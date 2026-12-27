@@ -5,6 +5,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { seedIndex, seedSession } from "../e2e/app";
+import { tools, usage } from "./reports-home";
 
 export type Scene = {
   seed: (home: string) => void;
@@ -136,7 +137,40 @@ const scrolls = (by: number): Step => ({
   gpui: ["move 700 500", `scroll 700 500 0 ${-by}`],
 });
 
+/** The page of the usage at one of its views, `1` cost, `2` tokens and `3` limits, and what is done on it. */
+const usagePage = (view: string, size: Scene["size"] = [1100, 1500], ...steps: Step[]): Scene => ({
+  seed: usage(view !== ""),
+  size,
+  web: async (page) => {
+    await page.keyboard.press("Meta+u");
+    await page.waitForTimeout(1200);
+    if (view) await page.keyboard.press(view);
+    await page.waitForTimeout(800);
+    for (const step of steps) {
+      await step.web(page);
+      await page.waitForTimeout(500);
+    }
+  },
+  gpui: ["key cmd-u", "wait 1200", ...(view ? [`key ${view}`] : []), "wait 800", ...steps.flatMap((step) => [...step.gpui, "wait 500"])],
+});
+
 export const SCENES: Record<string, Scene> = {
+  usage_access: usagePage(""),
+  usage_cost: usagePage("1"),
+  usage_tokens: usagePage("2"),
+  usage_limits: usagePage("3"),
+  usage_day: usagePage("1", [1100, 1500], presses("Day")),
+  usage_session: usagePage("1", [1100, 1500], presses("Session")),
+  usage_prices: usagePage("1", [1100, 900], presses("Set a price")),
+  usage_narrow: usagePage("1", [420, 1500]),
+  settings_diagnostics: settingsPage("Diagnostics"),
+  settings_diagnostics_details: settingsPage("Diagnostics", [1100, 2400], presses("View diagnostics")),
+  settings_providers: settingsPage("Providers"),
+  settings_providers_narrow: settingsPage("Providers", [640, 1400]),
+  settings_secrets: settingsPage("Secrets"),
+  settings_tools: { ...settingsPage("Tools", [1100, 2600]), seed: tools },
+  settings_tools_narrow: { ...settingsPage("Tools", [640, 2600]), seed: tools },
+  settings_tools_server: { ...settingsPage("Tools", [1100, 900], presses("Add server")), seed: tools },
   settings_general: settingsPage("General"),
   settings_appearance: settingsPage("Appearance"),
   settings_appearance_more: settingsPage("Appearance", [1100, 1400], scrolls(1100)),
