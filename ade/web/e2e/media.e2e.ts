@@ -6,6 +6,8 @@
 import { readFileSync, realpathSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, invoke, newHome, seedIndex, seedSession, test } from "./app";
+import type { Locator } from "@playwright/test";
+import { LOOKING, inPreview, painted, previews } from "./native";
 import { copiedPicture, copies } from "./reading";
 import { FAKE_VIDEO, blobsOf, fakeTools, png, removeFakeTools, silentWav, storeBlob } from "./media-fixtures";
 
@@ -129,6 +131,110 @@ test("a recording plays in place and is sought by key, and a video that cannot b
   expect(tools.opened()).toEqual([]);
   await prompt.getByRole("button", { name: "Open", exact: true }).click();
   await expect.poll(() => tools.opened()).toEqual([realpathSync(video)]);
+  await quit();
+});
+
+const clip = readFileSync(join(import.meta.dirname, "fixtures/clip.mp4"));
+const fields = readFileSync(join(import.meta.dirname, "../../tests/fixtures/fields.avif"));
+
+test("a video plays in its row, pauses the sound before it, and leaves with its row", async ({ launch }) => {
+  const home = newHome();
+  const sound = storeBlob(home, "silence.wav", silentWav(30));
+  const video = storeBlob(home, "clip.mp4", clip);
+  const tall = Array.from({ length: 40 }, (_, line) => `Line ${line}`).join("\n\n");
+  seedIndex(home, [session(home)]);
+  seedSession(
+    home,
+    "media",
+    records([
+      { type: "user", text: "Before", attachments: [] },
+      { type: "agent_text", text: tall },
+      { type: "user", text: "Watch", attachments: [sound, video] },
+    ]),
+  );
+  const { page, quit } = await launch(home);
+  const thread = page.getByTestId("chat");
+  const prompt = thread.locator('[data-row="user"]').filter({ hasText: "Watch" });
+  const film = prompt.locator('[data-tag="video"]');
+  const inFilm = <T>(script: string) => inPreview<T>(page, "clip.mp4", script);
+  const paused = () => inFilm<boolean>('document.querySelector("video").paused');
+
+  // A video nobody plays is its name, without a web view.
+  await expect(prompt.getByRole("button", { name: "Play", exact: true })).toBeVisible();
+  expect(await previews(page)).toEqual([]);
+  await prompt.getByRole("button", { name: "Play silence.wav" }).click();
+  await expect(prompt.getByRole("button", { name: "Pause silence.wav" })).toBeVisible();
+
+  // It plays by itself in the row, at its own size, and the recording pauses.
+  await prompt.getByRole("button", { name: "Play", exact: true }).click();
+  await expect(film).toHaveAttribute("aria-label", "clip.mp4");
+  await expect
+    .poll(() => inFilm('(({ videoWidth, videoHeight, controls }) => [videoWidth, videoHeight, controls])(document.querySelector("video"))'))
+    .toEqual([320, 180, true]);
+  await expect.poll(paused).toBe(false);
+  await expect.poll(() => inFilm<number>('document.querySelector("video").currentTime')).toBeGreaterThan(0);
+  await expect(prompt.getByRole("button", { name: "Play silence.wav" })).toBeVisible();
+  const { width, height } = (await film.boundingBox())!;
+  expect(width / height).toBeCloseTo(320 / 180, 1);
+  expect(width).toBeLessThanOrEqual(320);
+
+  // One sound at a time, the other way round too.
+  await prompt.getByRole("button", { name: "Play silence.wav" }).click();
+  await expect.poll(paused).toBe(true);
+  await inFilm('document.querySelector("video").play() && 0');
+  await expect(prompt.getByRole("button", { name: "Play silence.wav" })).toBeVisible();
+
+  // The wheel over it moves the thread; a row out of sight keeps no web view.
+  await inFilm('dispatchEvent(new WheelEvent("wheel", { deltaY: -3000 }))');
+  await expect(film).toHaveCount(0);
+  await expect.poll(() => previews(page)).toEqual([]);
+  await quit();
+});
+
+test("an AVIF is drawn as an attachment, as an agent's picture and in Markdown; a HEIC is a file with a name", async ({
+  launch,
+}) => {
+  const home = newHome();
+  const photo = storeBlob(home, "photo.avif", fields);
+  const phone = storeBlob(home, "phone.heic", "no picture");
+  const address = `data:image/avif;base64,${fields.toString("base64")}`;
+  seedIndex(home, [session(home)]);
+  seedSession(
+    home,
+    "media",
+    records([
+      { type: "user", text: "Look", attachments: [photo, phone] },
+      { type: "agent_image", mime: "image/avif", data: fields.toString("base64") },
+      { type: "agent_text", text: `![fields](${address})` },
+    ]),
+  );
+  const { page, quit } = await launch(home);
+  const thread = page.getByTestId("chat");
+  const prompt = thread.locator('[data-row="user"]');
+  // Four fields: red and green over blue and white.
+  const drawn = (place: Locator) =>
+    expect
+      .poll(async () => {
+        const at = await place.boundingBox();
+        if (!at) return null;
+        const color = await painted(page);
+        const near = (x: number, y: number) =>
+          [...color(at.x + at.width * x, at.y + at.height * y)].slice(0, 3).map((part) => (part > 128 ? 1 : 0)).join("");
+        return [near(0.25, 0.25), near(0.75, 0.25), near(0.25, 0.75), near(0.75, 0.75)];
+      }, LOOKING)
+      .toEqual(["100", "010", "001", "111"]);
+
+  await drawn(prompt.getByRole("button", { name: "Open photo.avif" }));
+  await drawn(thread.getByRole("button", { name: "Open image.png" }));
+  await drawn(thread.getByRole("link", { name: "Open image: fields" }));
+  await expect(prompt.getByRole("button", { name: "Open phone.heic" })).toHaveCount(0);
+  await expect(prompt).toContainText("phone.heic");
+
+  await prompt.getByRole("button", { name: "Open photo.avif" }).click();
+  const viewer = page.getByRole("dialog", { name: "photo.avif", exact: true });
+  await expect(viewer.getByRole("img", { name: "photo.avif" })).toHaveJSProperty("naturalWidth", 64);
+  await viewer.getByRole("button", { name: "Copy image" }).click();
+  await expect.poll(() => copiedPicture(page)).toEqual([64, 64]);
   await quit();
 });
 

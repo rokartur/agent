@@ -86,6 +86,7 @@ pub fn mime(path: &str) -> &'static str {
         "webm" => "video/webm",
         "mov" => "video/quicktime",
         "ogv" => "video/ogg",
+        "mkv" => "video/x-matroska",
         "mp3" => "audio/mpeg",
         "wav" => "audio/wav",
         "ogg" | "oga" | "opus" => "audio/ogg",

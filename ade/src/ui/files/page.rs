@@ -192,6 +192,29 @@ impl Render for Page {
     }
 }
 
+/// What a player tells whoever shows it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Heard {
+    Plays,
+    Rests,
+    Failed,
+    /// The wheel over the video, which has nothing to scroll itself: pixels, down is positive.
+    Rolled(f32),
+}
+
+impl EventEmitter<Heard> for Player {}
+
+/// What a page of `Player` posted: the size of its video, or what goes on.
+fn heard(message: &str) -> Option<Heard> {
+    match message.split_once(' ') {
+        Some(("wheel", by)) => by.parse().ok().filter(|by: &f32| by.is_finite()).map(Heard::Rolled),
+        None if message == "play" => Some(Heard::Plays),
+        None if message == "pause" => Some(Heard::Rests),
+        None if message == "failed" => Some(Heard::Failed),
+        _ => None,
+    }
+}
+
 /// A sound or a video with the system's controls.
 pub struct Player {
     video: bool,
@@ -209,22 +232,40 @@ fn escape(text: &str) -> String {
 impl Player {
     /// `label` is its name, `mime` its type.
     pub fn new(label: &str, mime: &'static str, bytes: Arc<Vec<u8>>, video: bool, cx: &mut Context<Player>) -> Player {
+        Player::build(label, mime, bytes, video, "", "", cx)
+    }
+
+    /// A video in a row of a thread (`VideoPreview` of `media-view.tsx`): it plays at once, on black with round corners.
+    pub fn inline(label: &str, mime: &'static str, bytes: Arc<Vec<u8>>, cx: &mut Context<Player>) -> Player {
+        let style = "video{width:100%;height:100%;border-radius:6px;background:#000}";
+        Player::build(label, mime, bytes, true, style, r#"addEventListener("wheel",e=>say("wheel "+e.deltaY),{passive:true});m.autoplay=true;"#, cx)
+    }
+
+    fn build(label: &str, mime: &'static str, bytes: Arc<Vec<u8>>, video: bool, style: &str, script: &str, cx: &mut Context<Player>) -> Player {
         let kind = if video { "video" } else { "audio" };
         let scheme = if look(cx).dark { "dark" } else { "light" };
         let html = format!(
-            r#"<!doctype html><meta charset="utf-8"><style>:root{{color-scheme:{scheme}}}html,body{{height:100%;margin:0;background:transparent;overflow:hidden}}body{{display:grid;place-items:center}}audio{{width:100%}}video{{max-width:100%;max-height:100%}}</style><{kind} controls preload="metadata" src="/0" aria-label="{}"></{kind}><script>const m=document.querySelector("{kind}"),say=t=>window.ipc.postMessage(t);m.onerror=()=>say("failed");m.onloadedmetadata=()=>say("size "+(m.videoWidth||0)+" "+(m.videoHeight||0));</script>"#,
+            r#"<!doctype html><meta charset="utf-8"><style>:root{{color-scheme:{scheme}}}html,body{{height:100%;margin:0;background:transparent;overflow:hidden}}body{{display:grid;place-items:center}}audio{{width:100%}}video{{max-width:100%;max-height:100%}}{style}</style><{kind} controls preload="metadata" src="/0" aria-label="{}"></{kind}><script>const m=document.querySelector("{kind}"),say=t=>window.ipc.postMessage(t);m.onerror=()=>say("failed");m.onplay=()=>say("play");m.onpause=()=>say("pause");m.onloadedmetadata=()=>say("size "+(m.videoWidth||0)+" "+(m.videoHeight||0));{script}</script>"#,
             escape(label)
         );
         let page = cx.new(|cx| Page::player(label, html, vec![(mime, bytes)], cx));
         let said = cx.subscribe(&page, |player: &mut Player, _, Said(message), cx| {
-            if message == "failed" {
-                player.failed = true;
+            if let Some(heard) = heard(message) {
+                player.failed |= heard == Heard::Failed;
+                cx.emit(heard);
+                if heard != Heard::Failed {
+                    return;
+                }
             } else if let Some((width, height)) = message.strip_prefix("size ").and_then(|size| size.split_once(' ')) {
                 player.size = width.parse().ok().zip(height.parse().ok()).filter(|(width, height)| *width > 0. && *height > 0.);
             }
             cx.notify();
         });
         Player { video, page, failed: false, size: None, _said: said }
+    }
+
+    pub fn pause(&self, cx: &App) {
+        self.page.read(cx).run("m.pause()", cx);
     }
 
     /// How large it is in a document `width` px wide and `height` px high.
@@ -501,6 +542,12 @@ impl Render for Document {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_player_says_what_goes_on() {
+        assert_eq!(["play", "pause", "failed", "wheel -12.5"].map(heard), [Some(Heard::Plays), Some(Heard::Rests), Some(Heard::Failed), Some(Heard::Rolled(-12.5))]);
+        assert_eq!(["size 32 18", "wheel NaN", "wheel", "stop"].map(heard), [None; 4]);
+    }
 
     #[test]
     fn a_player_reads_its_file_in_parts() {

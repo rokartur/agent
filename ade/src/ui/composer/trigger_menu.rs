@@ -276,18 +276,25 @@ impl TriggerMenu {
                                 async move { ade_host::thread::session_files(app.state(), id).await }
                             },
                             cx,
-                        ).fresh_for(Duration::from_secs(60), cx)
+                        )
+                        .fresh_for(Duration::from_secs(60), cx)
                     },
                     cx,
                 );
                 let id = session.clone();
                 read(&mut self.relations, |cx| query::blocking(format!("composer/{session}/relations"), move |app| ade_host::branches::branch_relations(app.state(), app.state(), id.clone()), cx), cx);
-                read(&mut self.machines, |cx| query::blocking("composer/machines", |app| ade_host::environments::environments_view(app.state(), app.state()), cx).fresh_for(Duration::from_secs(30), cx), cx);
+                read(
+                    &mut self.machines,
+                    |cx| query::blocking("composer/machines", |app| ade_host::environments::environments_view(app.state(), app.state()), cx).fresh_for(Duration::from_secs(30), cx),
+                    cx,
+                );
                 self.ask_host(trigger, cx);
             }
             // The forge client falls back to GitHub without a remote: a local-only repository and the scratch folder of a
             // remote session must not be asked about there.
-            TriggerKind::PullRequest if !self.offer.remote => read(&mut self.pulls, |cx| query::query(format!("composer/{session}/pull-requests"), move |app| pulls(app, session.clone()), cx).fresh_for(Duration::from_secs(60), cx), cx),
+            TriggerKind::PullRequest if !self.offer.remote => {
+                read(&mut self.pulls, |cx| query::query(format!("composer/{session}/pull-requests"), move |app| pulls(app, session.clone()), cx).fresh_for(Duration::from_secs(60), cx), cx)
+            }
             _ => {}
         }
     }

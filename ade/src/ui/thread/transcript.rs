@@ -1058,6 +1058,15 @@ impl Transcript {
         }
     }
 
+    /// The wheel over a web view of a row, which hears it instead of the window.
+    pub(super) fn roll(&mut self, by: Pixels, cx: &mut Context<Transcript>) {
+        self.detach(cx);
+        self.rest = px(0.);
+        self.list.scroll_by(by);
+        self.moved = true;
+        cx.notify();
+    }
+
     /// How far the list is from its first measured row.
     fn scrolled(&self) -> Pixels {
         -self.list.scroll_px_offset_for_scrollbar().y

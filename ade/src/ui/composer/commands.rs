@@ -24,8 +24,9 @@ use super::sending::with;
 use super::tokens::regex;
 use super::view::{Composer, Destination};
 use super::{limits, models};
-use crate::i18n::tr;
-use crate::look::look;
+use crate::i18n::{tr, tr_with};
+use crate::look::{look, text};
+use crate::ui::avif;
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::dialog::{self, Dialog, Handle, Header};
 use crate::ui::kit::toast_stack::{self, Toast};
@@ -56,13 +57,20 @@ fn is_plugin_field(command: &str, draft: Option<&str>) -> bool {
 
 /// Opens a picture of the message over the window.
 pub fn show_image(file: &Attachment, window: &mut Window, cx: &mut App) {
-    let Some(format) = ImageFormat::from_mime_type(&mime_for(&file.sized.name, &file.sized.kind)) else { return };
+    let mime = mime_for(&file.sized.name, &file.sized.kind);
+    let format = ImageFormat::from_mime_type(&mime);
+    if format.is_none() && mime != avif::MIME {
+        return;
+    }
     let (source, name) = (file.source.clone(), SharedString::from(file.sized.name.clone()));
-    let read = cx.background_spawn(async move { source.read() });
+    let read = cx.background_spawn(async move {
+        let bytes = source.read().ok()?;
+        format.map_or_else(|| avif::image(&bytes), |format| Some(Image::from_bytes(format, bytes.to_vec())))
+    });
     window
         .spawn(cx, async move |cx| {
-            let Ok(bytes) = read.await else { return };
-            let _ = cx.update(|window, cx| media::view(Arc::new(Image::from_bytes(format, bytes.to_vec())), name, window, cx));
+            let Some(image) = read.await else { return };
+            let _ = cx.update(|window, cx| media::view(Arc::new(image), name, window, cx));
         })
         .detach();
 }
