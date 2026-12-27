@@ -434,7 +434,7 @@ impl Transcript {
         let Some(found) = list.iter().find(|item| item.id == session) else { return chip("inbox", "Session unavailable", cx).into_any_element() };
         let title = if found.title.is_empty() { "Session".to_string() } else { found.title.clone() };
         let on_link = self.on_link.clone();
-        let open = move |event: &ClickEvent, window: &mut Window, cx: &mut App| on_link(&format!("ade://session/{session}"), event.modifiers().secondary(), window, cx);
+        let open = move |event: &ClickEvent, window: &mut Window, cx: &mut App| on_link(&format!("ade://session/{session}"), event.modifiers().secondary(cx), window, cx);
         chip("inbox", title.clone(), cx).id(("session", nth)).role(Role::Link).aria_label(title).cursor_pointer().on_click(open).into_any_element()
     }
 
@@ -450,7 +450,7 @@ impl Transcript {
         let Some(seq) = seq.filter(|_| matches!(link, "pr" | "issue") && number >= 1) else { return said("Unavailable") };
         let busy = made.is_some_and(|made| made.error.is_none());
         let error = made.and_then(|made| made.error.clone());
-        let mut button = |id: &'static str, label: &'static str, variant, linked| {
+        let button = |id: &'static str, label: &'static str, variant, linked| {
             let kind = link.to_string();
             Button::new(id).variant(variant).size_of(Size::Sm).label(label).disabled(busy).on_click(cx.listener(move |this: &mut Transcript, _: &ClickEvent, _, cx| this.decide(seq, kind.clone(), number, linked, cx)))
         };

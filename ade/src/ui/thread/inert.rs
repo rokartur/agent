@@ -73,8 +73,8 @@ impl TokenSink for Pictures {
 
     fn process_token(&self, token: Token, _: u64) -> TokenSinkResult<()> {
         let Token::TagToken(tag) = token else { return TokenSinkResult::Continue };
-        if tag.name.as_ref() == "img" && tag.kind == TagKind::StartTag {
-            let source = tag.attrs.iter().find(|attribute| attribute.name.local.as_ref() == "src").map(|attribute| attribute.value.to_string()).unwrap_or_default();
+        if &*tag.name == "img" && tag.kind == TagKind::StartTag {
+            let source = tag.attrs.iter().find(|attribute| &*attribute.name.local == "src").map(|attribute| attribute.value.to_string()).unwrap_or_default();
             let named = [".png", ".jpg", ".jpeg", ".gif", ".webp"].iter().any(|end| source.to_ascii_lowercase().ends_with(end));
             let mut found = self.0.borrow_mut();
             if named && source.len() <= MAX_PATH && !source.starts_with("//") && !source.contains(['\\', ':']) && found.len() < MAX_PICTURES && !found.contains(&source) {
@@ -94,7 +94,7 @@ struct Clean<'a> {
 
 impl Clean<'_> {
     fn tag(&self, tag: &Tag) {
-        let name = tag.name.as_ref().to_ascii_lowercase();
+        let name = tag.name.to_ascii_lowercase();
         let starts = tag.kind == TagKind::StartTag;
         let mut skipped = self.skipped.borrow_mut();
         if let Some((within, depth)) = skipped.as_ref() {

@@ -26,6 +26,7 @@ mod rail;
 mod row;
 pub mod rows;
 pub mod shown;
+pub mod side;
 pub mod speech;
 pub mod times;
 mod tools;

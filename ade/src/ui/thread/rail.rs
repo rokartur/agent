@@ -65,7 +65,7 @@ pub fn rail(this: &Transcript, window: &mut Window, cx: &mut Context<Transcript>
             .w(px(8.))
             .rounded_full()
             .bg(if lit { fade(foreground, 0.55) } else { fade(muted, 0.25) })
-            .group_hover("tick", move |mark| mark.w(px(24.)).when(!lit, |mark| mark.bg(fade(muted, 0.6))));
+            .group_hover("tick", move |mark| if lit { mark.w(px(24.)) } else { mark.w(px(24.)).bg(fade(muted, 0.6)) });
         let button = plain_button(("tick", nth), words.clone())
             .group("tick")
             .absolute()

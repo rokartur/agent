@@ -133,7 +133,7 @@ impl RenderOnce for Chevron {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         use crate::ui::kit::motion;
         let to = if self.open { 1. } else { 0. };
-        let turn = if look(cx).reduced_motion { to } else { gpui_kit::base::transition("chevron", to, gpui_kit::base::Transition::new(std::time::Duration::from_millis(150)).easing(motion::easing(motion::EXIT)), window, cx) };
+        let turn = if look(cx).reduced_motion { to } else { gpui_kit::base::transition("chevron", to, gpui_kit::base::Transition::new(std::time::Duration::from_millis(150)).easing(motion::easing(motion::ENTER)), window, cx) };
         icon("chevron-right", 16.).rotate(gpui_kit::radians(turn * std::f32::consts::FRAC_PI_2))
     }
 }

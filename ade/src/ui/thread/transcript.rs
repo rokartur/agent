@@ -12,7 +12,7 @@ use gpui_kit::component::input as field;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable, FollowMode, KeyDownEvent, ListAlignment, ListOffset, ListState, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point,
-    Role, ScrollDelta, ScrollWheelEvent, SharedString, Subscription, Task, Window, anchored, canvas, deferred, div, list, point, px,
+    Role, ScrollDelta, ScrollEvent, SharedString, Subscription, Task, Window, anchored, canvas, deferred, div, list, point, px,
 };
 
 use super::conversation::{Changed, Conversation};
@@ -877,7 +877,7 @@ impl Transcript {
 
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Transcript>) {
         let key = &event.keystroke;
-        if key.key == "f" && key.modifiers.secondary() && !key.modifiers.shift {
+        if key.key == "f" && key.modifiers.secondary(cx) && !key.modifiers.shift {
             cx.stop_propagation();
             return self.find(window, cx);
         }
@@ -911,7 +911,7 @@ impl Transcript {
     }
 
     /// A wheel with detents moves as many lines as the terminal's setting says; a trackpad keeps its own resolution.
-    fn wheel(&mut self, event: &ScrollWheelEvent, window: &mut Window, cx: &mut Context<Transcript>) {
+    fn wheel(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Transcript>) {
         self.detach(cx);
         let Some(lines) = self.host(cx).map(|host| host.scroll_lines).filter(|lines| *lines > 0) else { return };
         let ScrollDelta::Lines(delta) = event.delta else { return };
@@ -1095,7 +1095,7 @@ impl Render for Transcript {
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::pick))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, _| this.pressed = None))
-            .on_scroll_wheel(cx.listener(Self::wheel))
+            .on_scroll(cx.listener(Self::wheel))
             .child(list(self.list.clone(), cx.processor(Self::item)).size_full().pt(LIST_START).pb(LIST_END))
             .child(settle.absolute().size_0())
             .child(Scrollbars::new("thread-bars", &self.list, gpui_kit::base::ScrollbarAxis::Vertical, Kind::System))

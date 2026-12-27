@@ -816,6 +816,9 @@ impl Render for AppFrame {
             (_, true) => vec![button("close", "Close app", "close", |this, _, cx| this.close(cx), cx), button("reload", "Reload app", "rotate-cw", |this, window, cx| this.start(window, cx), cx)],
             _ => Vec::new(),
         };
+        // The theme is part of what the app is told; the comparison there is cheap.
+        let me = cx.weak_entity();
+        cx.defer(move |cx| drop(me.update(cx, |this, cx| this.context_changed(cx))));
         let look = look(cx);
         let name = tip(div().id("title").min_w_0().flex_1().truncate().child(title.clone()), self.app.uri.clone().into());
         let head = text(div(), 400, 12., 16.).flex().flex_none().items_center().gap(px(4.)).border_b_1().border_color(look.border_subtle).px(px(8.)).py(px(4.)).text_color(look.text_secondary).child(icon("layers", 14.)).child(name).children(buttons);
@@ -831,9 +834,6 @@ impl Render for AppFrame {
         )
         .absolute()
         .inset_0();
-        // The theme is part of what the app is told; the comparison there is cheap.
-        let me = cx.weak_entity();
-        cx.defer(move |cx| drop(me.update(cx, |this, cx| this.context_changed(cx))));
         let face = div().id("mcp-app").relative().flex().flex_col().child(measured).child(head).child(body);
         if !full {
             let bordered = self.app.prefers_border != Some(false);

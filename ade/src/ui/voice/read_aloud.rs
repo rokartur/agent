@@ -316,7 +316,7 @@ impl Reader {
             }
             return;
         };
-        if owner.is_some_and(|owner| owner != reads) {
+        if owner.is_some_and(|owner| owner != reads.as_ref()) {
             return;
         }
         if let Some(voice) = &mut self.voice {
@@ -722,7 +722,8 @@ impl Sounds {
             return;
         }
         let (reading, key, count) = (self.reading.clone(), key.to_string(), asked.len());
-        let found = host::call(move |app| ade_host::speech::reading::read_aloud_words(app, reading, asked.join(" "), wav.to_vec()), cx);
+        let wav = wav.to_vec();
+        let found = host::call(move |app| ade_host::speech::reading::read_aloud_words(app, reading, asked.join(" "), wav), cx);
         piece.placing = Some(cx.spawn(async move |this, cx| {
             let found = found.await.ok().flatten().filter(|found| found.len() == count);
             let _ = this.update(cx, |this, cx| {

@@ -10,7 +10,7 @@ use base64::Engine as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, ClipboardItem, Context, CursorStyle, ElementId, Entity, FocusHandle, Image, ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, Pixels, Point,
-    Role, ScrollHandle, ScrollWheelEvent, SharedString, Size, Task, Window, canvas, div, img, point, px, size,
+    Role, ScrollHandle, ScrollEvent, SharedString, Size, Task, Window, canvas, div, img, point, px, size,
 };
 
 use crate::host;
@@ -712,7 +712,7 @@ impl Render for Lightbox {
                         cx.notify();
                     }),
                 )
-                .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, window, cx| {
+                .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
                     if event.modifiers.control {
                         cx.stop_propagation();
                         let by = event.delta.pixel_delta(window.line_height()).y;
