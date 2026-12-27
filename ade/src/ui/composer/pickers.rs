@@ -821,6 +821,8 @@ impl Pickers {
             .when_some(checked, |row, checked| row.aria_toggled(if checked { gpui_kit::Toggled::True } else { gpui_kit::Toggled::False }))
             .aria_label(name)
             .when_some(focus, |row, focus| row.track_focus(&focus))
+            // Its Mod+D is the star's, not the command's that has the same.
+            .when(matches!(act, Act::Model(_) | Act::Star(_) | Act::Manage(_)), |row| row.key_context("ModelRow"))
             .when(opened, |row| row.on_prepaint(move |bounds, _, _| managed.set(bounds)))
             .relative()
             .flex()

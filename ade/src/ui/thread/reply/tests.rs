@@ -36,6 +36,7 @@ fn stage(cx: &mut TestAppContext) -> (Entity<Replies>, Ran, &mut VisualTestConte
         let view = cx.new(|_| Stage);
         Root::new(view, window, cx)
     });
+    cx.simulate_accessibility_activation();
     let replies = made.borrow().clone().unwrap();
     (replies, ran, cx)
 }

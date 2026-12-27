@@ -74,18 +74,21 @@ pub struct Tasks {
     groups: Vec<&'static str>,
     shown: Vec<Card>,
     rows: Rows,
-    _heard: Subscription,
+    _heard: [Subscription; 2],
 }
 
 impl Tasks {
     pub fn new(desk: Desk, reply: Rc<SessionReply>, scope: Option<SharedString>, window: &mut Window, cx: &mut Context<Tasks>) -> Tasks {
         bind_groups(cx);
         let query = cx.new(|cx| InputState::new(window, cx).placeholder("Filter tasks"));
-        let heard = cx.subscribe(&query, |this, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) {
-                this.find(cx);
-            }
-        });
+        let heard = [
+            cx.subscribe(&query, |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.find(cx);
+                }
+            }),
+            cx.observe(&desk.wait, |_, _, cx| cx.notify()),
+        ];
         let mut this = Tasks { desk, reply, scope: scope.unwrap_or_else(|| "all".into()), query, groups: Vec::new(), shown: Vec::new(), rows: Rows::new(0, cx), _heard: heard };
         this.find(cx);
         this
@@ -100,9 +103,8 @@ impl Tasks {
         self.find(cx);
     }
 
-    /// Puts the focus on the first task. The page around the list says when: the frame that showed the list keeps it a
-    /// moment after another answer took its place, and the list must not take the focus from that answer.
-    pub fn settle(&self, window: &mut Window, cx: &mut Context<Tasks>) {
+    /// Puts the focus on the first task. The answer's page asks for it: a list that was just replaced must not.
+    pub fn settle(&mut self, window: &mut Window, cx: &mut Context<Tasks>) {
         self.rows.go(0, window, cx);
     }
 

@@ -741,6 +741,8 @@ impl Render for Sessions {
         };
         let content = div()
             .track_focus(&self.focus)
+            // Its Control keys come before the commands that have the same (`keys/dispatch.rs`).
+            .when(self.managed(cx).is_some(), |content| content.key_context("SavedSessions"))
             .on_key_up(cx.listener(|list, _, _, _| list.held = None))
             .flex()
             .flex_col()
