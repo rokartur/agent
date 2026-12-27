@@ -2,11 +2,15 @@
 //! (`environment-*.ts*`, `linked-hosts-*.ts*`, `client-access-*.ts*`, `external-mcp-*.ts*`, `handoff-window.tsx`).
 
 mod add;
+pub mod client_access;
+mod confirm;
 mod data;
 mod handoff;
 mod handoff_view;
 mod job;
+pub mod linked;
 mod model;
+mod naming;
 mod page;
 mod parts;
 mod picker;

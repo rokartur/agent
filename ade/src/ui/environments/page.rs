@@ -13,7 +13,7 @@ use super::add::{add, describe, icon_of};
 use super::data::{environments, launch, refresh, show};
 use super::job::HostAction;
 use super::model::{AUTO, LOCAL, Status, WEIGHTS, ago, now_ms, host_status, local_status, weight_summary};
-use super::parts::{Section, environment_icon, framed, note, problem, sm, small, status, truncated, xs};
+use super::parts::{Section, environment_icon, framed, note, plain, problem, sm, small, status, truncated, xs};
 use crate::i18n::{tr, tr_with};
 use crate::look::{look, radius, text};
 use crate::query::{self, Held};
@@ -310,7 +310,7 @@ impl EnvironmentsSettings {
                     this.change(move |app| host_side::environment_default(app.state(), app.state(), name), cx);
                 })))
             })
-            .child(small("rename", Variant::Ghost, "Rename…").on_click(move |_, window, cx| describe(renamed.clone(), window, cx)))
+            .child(small("rename", Variant::Ghost, "Rename…").on_click(move |_, window, cx| describe(&renamed, window, cx)))
             .when(listed, |row| {
                 row.child(small("forget", Variant::Ghost, "Forget").disabled(busy).on_click(cx.listener(move |this, _, _, cx| {
                     let id = forgotten.clone();
@@ -355,7 +355,6 @@ impl EnvironmentsSettings {
             .child(sm().flex().items_center().gap(px(8.)).child("New sessions start on").child(select))
     }
 
-    /// The page's selects: `rounded-md border border-border bg-background px-2 py-1 text-sm`, as wide as their value.
     fn select<W: FnOnce(AppHandle) -> Result<EnvironmentsView, String> + Send + 'static>(
         &self,
         id: impl Into<gpui_kit::ElementId>,
@@ -366,19 +365,11 @@ impl EnvironmentsSettings {
         cx: &mut Context<EnvironmentsSettings>,
     ) -> Select {
         let this = cx.weak_entity();
-        let look = look(cx);
-        Select::new(id, label, value)
-            .options(choices)
-            .on_change(move |value, _, cx| {
-                let work = change(value.to_string());
-                let _ = this.update(cx, |this, cx| this.change(work, cx));
-            })
-            .w_auto()
-            .min_h(px(30.))
-            .rounded(radius::MD)
-            .border_color(look.border)
-            .bg(look.background)
-            .px(px(8.))
+        let select = Select::new(id, label, value).options(choices).on_change(move |value, _, cx| {
+            let work = change(value.to_string());
+            let _ = this.update(cx, |this, cx| this.change(work, cx));
+        });
+        plain(select, cx)
     }
 
     fn access(&self, view: &EnvironmentsView, cx: &App) -> impl IntoElement {
