@@ -247,7 +247,7 @@ impl Detail {
             .flex_col()
             .gap(px(8.))
             .child(Textarea::new(&self.review, tr("Review comment", cx)))
-            .children(crate::ui::diff::voice::comment(&self.review, window, cx))
+            .children(crate::ui::diff::voice::comment(&self.review, &self.session, window, cx))
             .children(line)
             .child(div().flex().gap(px(8.)).children(buttons))
             .into_any_element()
