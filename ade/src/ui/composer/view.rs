@@ -220,7 +220,7 @@ pub struct Composer {
     pub(super) lost_retry: Option<(String, usize)>,
     pub(super) lost_stash: Option<SharedString>,
     pub(super) destination: Option<Destination>,
-    folder_note: Option<(SharedString, #[allow(dead_code)] Task<()>)>,
+    folder_note: Option<(SharedString, Task<()>)>,
 
     // Sending.
     pub(super) sending: bool,
@@ -251,7 +251,7 @@ pub struct Composer {
     pub(super) exit_until: Option<Instant>,
     pub(super) feedback: Option<Entity<super::commands::Feedback>>,
     pub(super) dangerous: Option<(ConfigOption, String, dialog::Handle)>,
-    pub(super) background: Option<(Entity<Background>, #[allow(dead_code)] Subscription)>,
+    pub(super) background: Option<(Entity<Background>, Subscription)>,
 
     // The picture.
     /// The draft takes a row of its own, until the field is empty again.

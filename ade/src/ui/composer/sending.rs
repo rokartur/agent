@@ -8,7 +8,7 @@ use std::time::Duration;
 use ade_host::forge::ForgeKind;
 use ade_host::ipc::{self, SessionAction};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, AsyncWindowContext, ClipboardEntry, Context, Entity, SharedString, Task, WeakEntity, Window};
+use gpui_kit::{App, AppContext, AsyncWindowContext, ClipboardEntry, Context, Entity, SharedString, Task, WeakEntity, Window};
 use onig::Regex;
 
 use super::attachments::{Attachment, Sized, Source, check};
