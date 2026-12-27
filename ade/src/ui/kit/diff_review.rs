@@ -990,9 +990,6 @@ impl DiffReview {
             }
             // The text itself is being selected: the line only takes the keyboard, after whatever else the press focuses.
             Press::Text => {
-                if !self.commentable(block) {
-                    return;
-                }
                 self.lines.insert(block.id.clone(), (column, row));
                 let handle = self.line_handle(&block.id, cx);
                 window.defer(cx, move |window, cx| handle.focus(window, cx));
