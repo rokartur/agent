@@ -9,7 +9,7 @@ use gpui_kit::component::input as kit;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, BoxShadow, ClickEvent, Context, Div, ElementId, Empty, Entity, Focusable as _, Hsla, KeyDownEvent, MouseButton, Pixels, Render, Role, SharedString, Stateful, Subscription,
+    AnyElement, App, BoxShadow, ClickEvent, Context, Div, ElementId, Empty, Entity, Focusable as _, Hsla, KeyDownEvent, MouseButton, Pixels, Render, Role, SharedString, Stateful, Subscription, Toggled,
     Window, base, div, px,
 };
 
@@ -351,7 +351,15 @@ impl Sidebar {
             .id(ElementId::Name(key.to_string().into()))
             .role(Role::Button)
             .aria_label(name)
-            .aria_selected(current || picked)
+            .aria_selected(current)
+            .aria_toggled(if self.picked.contains(&id) { Toggled::True } else { Toggled::False })
+            .data("session", &id)
+            .data("section", item.shelf.name())
+            .data("draggable", !still)
+            .when(current, |row| row.data("aria-current", true))
+            .when_some(tint, |row, _| row.data("tint", true))
+            .when(drawing.swept.contains(&id), |row| row.data("sweeping", true))
+            .when(target, |row| row.data("drop", true))
             .track_focus(&focus)
             .relative()
             .flex()
@@ -419,10 +427,10 @@ impl Sidebar {
             .min_w_0()
             .h(px(20.))
             .child(div().flex().flex_none().items_center().justify_center().size(px(14.)).text_color(look.warning).child(icon("pencil", 12.)))
-            .child(text(div(), 400, 14., 20.).flex_1().min_w(px(48.)).truncate().text_color(look.text_secondary).child(label))
+            .child(text(div(), 400, 14., 20.).flex_1().min_w(px(48.)).truncate().data("class", "sb-title").text_color(look.text_secondary).child(label))
             .child(self.slot(None, controls, drawing.tones.label));
         let below = meta(drawing.tones.label).child(mark).child(div().min_w_0().truncate().child(thread.row.project_label.clone()));
-        let row = self.surface(item, key, name, drawing, window, cx).px(px(10.)).py(px(6.)).child(top).child(below);
+        let row = self.surface(item, key, name, drawing, window, cx).data("testid", "sidebar-draft-row").px(px(10.)).py(px(6.)).child(top).child(below);
         div().relative().py(px(2.)).child(row).into_any_element()
     }
 
@@ -491,12 +499,13 @@ impl Sidebar {
         let title = |wraps: bool| match field {
             Some(field) => field,
             None => {
-                let title = text(div(), if recede.is_some() { 400 } else { 500 }, size, 20.).flex_1().min_w(px(48.)).text_color(title_color);
+                let title = text(div(), if recede.is_some() { 400 } else { 500 }, size, 20.).data("class", "sb-title").flex_1().min_w(px(48.)).text_color(title_color);
                 if wraps { title.line_clamp(2) } else { title.truncate() }.child(row.title.clone()).into_any_element()
             }
         };
         let review = kept.and_then(|kept| kept.pull_request.as_ref()).map(|review| {
             meta(label)
+                .data("testid", "sidebar-pr-card")
                 .pl(px(20.))
                 .child(icon("github", 12.))
                 .child(div().min_w_0().truncate().child(format!("{} {}", review.label, review.branch)))
@@ -511,9 +520,17 @@ impl Sidebar {
         };
         let name = [if woke { "Woke" } else { status_label(row.status) }, &row.title, &time, &context].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ");
         let line = || div().flex().items_center().gap(px(6.)).min_w_0();
-        let project = || div().min_w_0().truncate().child(context.clone()).into_any_element();
+        let project = || div().data("class", "sb-project").min_w_0().truncate().child(context.clone()).into_any_element();
 
-        let mut surface = self.surface(item, key, name, drawing, window, cx);
+        let named = match variant {
+            Variant::Outline => "sidebar-row-outline",
+            _ if compact => "sidebar-row-folder",
+            _ => "sidebar-row-card",
+        };
+        let mut surface = self.surface(item, key, name, drawing, window, cx).data("testid", named);
+        if let Some(recede) = recede {
+            surface = surface.data("recede", if recede == Recedes::Working { "working" } else { "quiet" });
+        }
         if compact {
             let two = variant == Variant::Outline || self.facts.prefs.multiline || review.is_some() || state.is_some();
             let wraps = two && variant == Variant::Folder;
@@ -526,6 +543,7 @@ impl Sidebar {
                 .children(hot)
                 .child(title(wraps))
                 .child(self.slot(Some(time.into()), controls, label));
+            surface = surface.data("class", if two { "sb-row-two" } else { "sb-row-one" });
             surface = if two { surface.px(px(8.)).py(px(4.)) } else { surface.h(px(28.)).px(px(8.)).justify_center() };
             surface = surface.when(variant == Variant::Folder, |row| row.pl(px(24.))).child(top);
             if two {
@@ -655,7 +673,7 @@ impl Sidebar {
 
 /// `.sb-meta`: a line under the title.
 fn meta(color: Hsla) -> Div {
-    text(div(), 400, 12., 16.).flex().items_center().gap(px(6.)).min_w_0().mt(px(2.)).h(px(16.)).overflow_x_hidden().text_color(color)
+    text(div(), 400, 12., 16.).data("class", "sb-meta").flex().items_center().gap(px(6.)).min_w_0().mt(px(2.)).h(px(16.)).overflow_x_hidden().text_color(color)
 }
 
 fn bot_mark((name, avatar): &(SharedString, u32), cx: &App) -> AnyElement {

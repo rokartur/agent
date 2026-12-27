@@ -271,6 +271,20 @@ pub enum Shelf {
 }
 
 impl Shelf {
+    /// Its name in the lines' keys and in the end to end tests.
+    pub fn name(self) -> &'static str {
+        match self {
+            Shelf::Drafts => "drafts",
+            Shelf::Pinned => "pinned",
+            Shelf::Active => "active",
+            Shelf::Working => "working",
+            Shelf::Snoozed => "snoozed",
+            Shelf::Settled => "settled",
+            Shelf::Archived => "archived",
+            Shelf::Hidden => "hidden",
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Shelf::Drafts => "Drafts",
@@ -456,6 +470,14 @@ impl Boundary {
         }
     }
 
+    fn name(self) -> &'static str {
+        match self {
+            Boundary::Pinned => "pinned",
+            Boundary::NeedsYou => "needs-you",
+            Boundary::Idle => "active",
+        }
+    }
+
     pub fn shelf(self) -> Shelf {
         if self == Boundary::Pinned { Shelf::Pinned } else { Shelf::Active }
     }
@@ -537,15 +559,15 @@ impl Item {
         match self {
             Item::Row(row) => format!("row:{}", row.thread.id()),
             Item::Divider => "divider:drafts".into(),
-            Item::Boundary { is, .. } => format!("boundary:{is:?}"),
+            Item::Boundary { is, .. } => format!("boundary:{}", is.name()),
             Item::Group(GroupItem { group, shelf: Shelf::Pinned | Shelf::Active, .. }) => format!("group:{}", group.id),
-            Item::Group(GroupItem { group, shelf, .. }) => format!("group:{}@{shelf:?}", group.id),
+            Item::Group(GroupItem { group, shelf, .. }) => format!("group:{}@{}", group.id, shelf.name()),
             Item::Folder(folder) => format!("folder:{}", folder.project),
             Item::Bot { id, .. } => format!("bot:{id}"),
             Item::More { of: More::Settled, .. } => "more:settled".into(),
             Item::More { of: More::Folder(project), .. } => format!("more:{project}"),
             Item::Spacer => "spacer".into(),
-            Item::Shelf { is, .. } => format!("shelf:{is:?}"),
+            Item::Shelf { is, .. } => format!("shelf:{}", is.name()),
         }
     }
 

@@ -30,7 +30,7 @@ fn landing<E: Styled>(element: E, target: bool, tones: &Tones) -> E {
 }
 
 fn count(count: usize, size: f32, color: Hsla) -> Div {
-    text(div(), 400, size, 16.).flex_none().font_features(tabular()).text_color(color).child(count.to_string())
+    text(div(), 400, size, 16.).data("class", "sb-count").flex_none().font_features(tabular()).text_color(color).child(count.to_string())
 }
 
 impl Sidebar {
@@ -50,6 +50,7 @@ impl Sidebar {
         let button = text(head(item, &focus, window, cx), 500, 12., 16.)
             .accessibility_label(format!("{label} {rows}"))
             .aria_expanded(expanded)
+            .data("testid", format!("sidebar-{}-shelf-toggle", shelf.name()))
             .gap(px(8.))
             .h(px(32.))
             .mx(px(2.))
@@ -143,6 +144,7 @@ impl Sidebar {
         let toggle = text(head(item, &focus, window, cx), 400, 12., 16.)
             .accessibility_label(name)
             .aria_expanded(!folder.collapsed)
+            .data("class", "sb-folder-toggle")
             .flex_1()
             .gap(px(6.))
             .h_full()
@@ -157,10 +159,10 @@ impl Sidebar {
                 }
             }))
             .child(project_mark(&folder.label, own.as_deref(), folder.monogram.is_none(), cx))
-            .child(div().min_w_0().truncate().font_weight(gpui_kit::FontWeight::MEDIUM).text_color(foreground).child(folder.label.clone()))
+            .child(div().data("class", "sb-folder-name").min_w_0().truncate().font_weight(gpui_kit::FontWeight::MEDIUM).text_color(foreground).child(folder.label.clone()))
             .children(folder.pinned.then(|| small("pinned", "Pinned", "pin", cx)))
             .children(folder.hidden.then(|| small("hidden", "Hidden", "eye-off", cx)))
-            .children(status.map(|status| status_glyph(status, cx)))
+            .children(status.map(|status| div().data("class", "sb-urgency").child(status_glyph(status, cx))))
             .children((status.is_none() && folder.count > 0).then(|| count(folder.count, 11., muted)))
             .children(figures)
             .child(div().text_color(muted).child(fold));
@@ -169,9 +171,10 @@ impl Sidebar {
             .tail(item, "new", tr_with("New thread in {project}", &[("project", &folder.label)], cx), "plus", shown, Some(tones.hover), window, cx)
             .on_click(cx.listener(move |sidebar, _, window, cx| sidebar.start_in(project.clone(), None, window, cx)));
         let over = tones.hover;
-        let line = landing(line.hover(move |line| line.bg(over)), target, tones).child(toggle).child(new);
+        let line = landing(line.hover(move |line| line.bg(over)), target, tones).data("class", "sb-folder").data("project", &folder.project).child(toggle).child(new);
         let line = bots::lands_in_project(line, &folder.project, cx);
         let moves = self.facts.prefs.project_sort == ProjectSort::Manual && !folder.hidden;
+        let line = line.data("draggable", moves);
         if moves { drags(line, Dragged::Folder(folder.project.clone()), folder.label.clone(), cx).into_any_element() } else { line.into_any_element() }
     }
 
@@ -197,6 +200,7 @@ impl Sidebar {
         let toggle = text(head(item, &focus, window, cx), 400, 12., 16.)
             .accessibility_label(name)
             .aria_expanded(!of.collapsed)
+            .data("class", "sb-group-toggle")
             .flex_1()
             .gap(px(6.))
             .h_full()
@@ -204,19 +208,20 @@ impl Sidebar {
             .text_color(secondary)
             .on_click(cx.listener(move |sidebar, _, _, cx| sidebar.toggle_group(&toggled, cx)))
             .on_mouse_down(MouseButton::Right, cx.listener(move |sidebar, event: &MouseDownEvent, window, cx| sidebar.open_group_menu(pointed.clone(), Place::At(event.position), window, cx)))
-            .child(glyph.flex().flex_none().justify_center().w(px(16.)))
-            .child(div().min_w_0().truncate().font_weight(gpui_kit::FontWeight::MEDIUM).text_color(foreground).child(of.name.clone()))
-            .children(status.map(|status| status_glyph(status, cx)))
+            .child(glyph.data("class", "sb-group-icon").flex().flex_none().justify_center().w(px(16.)))
+            .child(div().data("class", "sb-group-name").min_w_0().truncate().font_weight(gpui_kit::FontWeight::MEDIUM).text_color(foreground).child(of.name.clone()))
+            .children(status.map(|status| div().data("class", "sb-urgency").child(status_glyph(status, cx))))
             .children(status.is_none().then(|| count(group.rows.len(), 11., muted)))
             .child(div().text_color(muted).child(fold));
         let (label, place) = (tr_with("Group actions for {name}", &[("name", &of.name)], cx), format!("actions:{item}"));
         let (this, measured) = (cx.weak_entity(), place.clone());
-        let actions = self.tail(item, "actions", label, "ellipsis", shown, None, window, cx);
+        let actions = self.tail(item, "actions", label, "ellipsis", shown, None, window, cx).data("class", "sb-group-actions");
         let actions = base::ElementExt::on_prepaint(actions, move |bounds, _, cx| {
             let _ = this.update(cx, |sidebar, _| sidebar.list.place(&measured, bounds));
         })
         .on_click(cx.listener(move |sidebar, _, window, cx| sidebar.open_group_menu(asked.clone(), Place::Under(sidebar.list.bounds(&place)), window, cx)));
         let line = landing(line.when_some(tint, |line, tint| line.bg(tint)).hover(move |line| line.bg(over)), target, tones).child(toggle).child(actions);
+        let line = line.data("class", "sb-group").data("group", &of.id).when_some(tint.and(of.color.as_ref()), |line, color| line.data("color", color));
         // In Pinned and Active the heading moves its members with it.
         let moves = matches!(group.shelf, Shelf::Pinned | Shelf::Active);
         if moves { drags(line, Dragged::Group(of.id.clone()), of.name.clone(), cx).into_any_element() } else { line.into_any_element() }

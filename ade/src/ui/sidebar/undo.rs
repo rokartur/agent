@@ -173,6 +173,6 @@ impl Sidebar {
         let notice = if self.undo_has_line() { notice.w_full().justify_between().pl(px(8.)) } else { notice.flex_1().justify_center() };
         // The live region is the notice itself, read as a whole when it comes.
         let live = div().id("undo-notice").role(Role::Status).aria_label(message.clone()).flex().items_center().gap(px(4.)).min_w_0().child(tooltip::tip(says, message));
-        Some(text(notice, 400, 12., 16.).child(live).children(button))
+        Some(text(notice, 400, 12., 16.).data("class", "sb-undo").child(live).children(button))
     }
 }

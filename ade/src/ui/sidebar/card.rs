@@ -112,6 +112,7 @@ impl Render for SessionCard {
         let review = review.filter(|review| review.1.branch == branch).and_then(|review| Some(format!("#{}: {}", review.1.pr?, review.1.checks.as_deref().unwrap_or_default())));
         let reply = self.reply.data(cx).map(|reply| reply.replace('`', "")).filter(|reply| !reply.is_empty());
         text(div(), 400, 14., 20.)
+            .data("card", &self.of.id)
             .flex()
             .flex_col()
             .gap(px(4.))

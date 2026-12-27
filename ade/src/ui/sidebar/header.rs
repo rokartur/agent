@@ -35,7 +35,7 @@ impl Sidebar {
         let (before, over) = if focused { (None, Some(field.absolute().inset_0().occlude())) } else { (Some(field), None) };
         let row = drags_window(div().id("search-row")).relative().flex().flex_1().min_w_0().items_center().justify_end().gap(px(4.)).text_color(look(cx).text_secondary);
         let row = row.children(before).children(scope).child(new).children(over);
-        drags_window(div().id("sidebar-header")).relative().flex().flex_none().items_center().h(TITLE_HEIGHT).min_w_0().pl(px(INSET)).pr(px(12.)).child(toggle).children(steps).child(row)
+        drags_window(div().id("sidebar-header")).data("class", "sidebar-header").relative().flex().flex_none().items_center().h(TITLE_HEIGHT).min_w_0().pl(px(INSET)).pr(px(12.)).child(toggle).children(steps).child(row)
     }
 
     /// An icon until it is used: then the field opens over the room the title bar leaves.

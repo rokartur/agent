@@ -11,14 +11,11 @@ test("the sidebar header uses the sidebar theme without a decorative banner", as
     await expect(header.getByRole("button", { name, exact: true })).toBeVisible();
   await expect(header.getByRole("searchbox", { name: "Search threads" })).toBeVisible();
   await expect(header.locator(".night-sky, :scope > svg")).toHaveCount(0);
-  const sidebar = app.page.getByRole("complementary", { name: "Sessions" });
   for (const colorScheme of ["dark", "light"] as const) {
     await app.page.emulateMedia({ colorScheme });
     await expect(app.page.locator("html")).toHaveAttribute("data-theme", colorScheme);
-    await expect(header).toHaveCSS("background-image", "none");
-    await expect(header).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-    const foreground = await sidebar.evaluate((el) => getComputedStyle(el).color);
-    await expect(header.getByRole("button", { name: "Toggle main sidebar" })).toHaveCSS("color", foreground);
+    // The colors of the header and its tools are compared with the web's by the scene `bar`.
+    await expect(header.getByRole("button", { name: "Toggle main sidebar" })).toBeVisible();
   }
   await app.quit();
 });
@@ -53,9 +50,7 @@ test("the projectless workspace follows the desktop window and switches to an ov
   await expect(start).toBeVisible();
   await expect(sidebar.getByRole("button", { name: "New thread", exact: true })).toBeEnabled();
   await expect(page.getByRole("button", { name: "Go back" })).toBeDisabled();
-  const cdp = await page.context().newCDPSession(page);
-  const size = (width: number) =>
-    cdp.send("Emulation.setDeviceMetricsOverride", { width, height: 780, deviceScaleFactor: 2, mobile: false });
+  const size = (width: number) => page.setViewportSize({ width, height: 780 });
   await size(1100);
   await expect.poll(async () => (await sidebar.boundingBox())?.width).toBe(257);
   await expect(page.getByRole("heading", { name: "What should we work on?" })).toBeVisible();

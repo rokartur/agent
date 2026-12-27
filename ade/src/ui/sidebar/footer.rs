@@ -186,6 +186,7 @@ impl Sidebar {
         let actions = self.session_actions(window, cx);
         div()
             .id("sidebar-tools")
+            .data("class", "sidebar-tools")
             .track_focus(&self.footer.focus)
             .flex()
             .flex_none()

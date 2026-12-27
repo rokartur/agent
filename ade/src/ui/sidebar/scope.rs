@@ -252,7 +252,7 @@ impl Sidebar {
                 }),
             )
             .child(sign)
-            .child(div().flex_1().min_w_0().truncate().child(name))
+            .child(div().data("class", "sb-scope-name").flex_1().min_w_0().truncate().child(name))
             .children(ends)
     }
 

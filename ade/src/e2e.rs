@@ -89,7 +89,7 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
         Some("tree") => reply(in_window(&label, cx, |window, cx| {
             window.inspect(true);
             window.render_frame(cx);
-            tree(window)
+            tree(window, cx)
         })),
         Some("input") => reply(input(&label, request["line"].as_str().unwrap_or_default(), cx)),
         Some("insert") => {
@@ -160,7 +160,7 @@ fn input(label: &str, line: &str, cx: &mut App) -> Result<Value, String> {
 }
 
 /// What the window shows: each element after the one it stands in, `parent` by its place in the list.
-fn tree(window: &Window) -> Value {
+fn tree(window: &Window, cx: &App) -> Value {
     let rect = |bounds: gpui_kit::Bounds<gpui_kit::Pixels>| json!([f32::from(bounds.origin.x), f32::from(bounds.origin.y), f32::from(bounds.size.width), f32::from(bounds.size.height)]);
     let nodes: Vec<Value> = window
         .inspected()
@@ -232,7 +232,8 @@ fn tree(window: &Window) -> Value {
         })
         .collect();
     let size = window.viewport_size();
-    json!({ "size": [f32::from(size.width), f32::from(size.height)], "title": window.window_title(), "active": window.is_window_active(), "nodes": nodes })
+    let theme = if crate::look::look(cx).dark { "dark" } else { "light" };
+    json!({ "size": [f32::from(size.width), f32::from(size.height)], "title": window.window_title(), "active": window.is_window_active(), "theme": theme, "nodes": nodes })
 }
 
 /// An argument of a command by the name the page gave it; one left out is `null`.

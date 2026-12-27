@@ -11,7 +11,7 @@ import {
   attentionTest as test,
   dragRow,
   listed,
-  recordCopies,
+  clipboard,
   seedPrefs,
   session,
   threeThreads,
@@ -51,16 +51,18 @@ test("a draft's menu copies its project path and branch, opens project settings 
   await draft("p").click({ button: "right" });
   await expect(menu).toBeVisible();
   await expect(menu.getByRole("menuitem")).toHaveText(["Copy", "Project settings", "Discard draft"]);
-  const copies = await recordCopies(page);
   await menu.getByRole("menuitem", { name: "Copy" }).hover();
   await page.getByRole("menuitem", { name: "Path", exact: true }).click();
+  await expect.poll(() => clipboard(page)).toBe(repo);
   await draft("p").click({ button: "right" });
   await menu.getByRole("menuitem", { name: "Copy" }).hover();
   await page.getByRole("menuitem", { name: "Branch", exact: true }).click();
+  await expect.poll(() => clipboard(page)).toBe("feature/sidebar");
+  await page.evaluate(() => navigator.clipboard.writeText(""));
   await page.locator('[data-session="a"]').click({ button: "right" });
   await page.getByRole("menuitem", { name: "Copy other" }).hover();
   await page.getByRole("menuitem", { name: "Branch", exact: true }).click();
-  expect(await copies()).toEqual([repo, "feature/sidebar", "feature/sidebar"]);
+  await expect.poll(() => clipboard(page)).toBe("feature/sidebar");
   await draft("p").click({ button: "right" });
   await menu.getByRole("menuitem", { name: "Project settings" }).click();
   const project = page.getByRole("dialog", { name: "Project settings" });
@@ -175,8 +177,8 @@ test("F2 renames the focused thread and Escape keeps its title without writing i
   await app.page.keyboard.press("F2");
   const field = row("b").getByRole("textbox", { name: "Thread title" });
   await expect(field).toBeFocused();
-  await expect(field).toHaveCSS("font-size", "14px");
-  await expect(field).toHaveCSS("height", "20px");
+  // Its type is compared with the web's by the scene `bar_rename`.
+  expect((await field.boundingBox())!.height).toBe(20);
   const card = (await row("b").boundingBox())!;
   const input = (await field.boundingBox())!;
   expect(input.x - card.x).toBe(30);
@@ -267,17 +269,18 @@ test("Copy link, Thread ID and Path copy this thread's; Branch is disabled witho
 }) => {
   const { app, home, row } = await threeThreads(launch);
   const { page } = app;
-  const copies = await recordCopies(page);
   await row("b").click({ button: "right" });
   await page.getByRole("menuitem", { name: "Copy link" }).click();
+  await expect.poll(() => clipboard(page)).toBe("agent://threads/b");
   await row("b").click({ button: "right" });
   await page.getByRole("menuitem", { name: "Copy other" }).hover();
   await expect(page.getByRole("menuitem", { name: "Branch", exact: true })).toBeDisabled();
   await page.getByRole("menuitem", { name: "Thread ID" }).click();
+  await expect.poll(() => clipboard(page)).toBe("b");
   await row("b").click({ button: "right" });
   await page.getByRole("menuitem", { name: "Copy other" }).hover();
   await page.getByRole("menuitem", { name: "Path", exact: true }).click();
-  expect(await copies()).toEqual(["agent://threads/b", "b", home]);
+  await expect.poll(() => clipboard(page)).toBe(home);
   await app.quit();
 });
 

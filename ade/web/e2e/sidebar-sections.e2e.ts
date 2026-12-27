@@ -152,10 +152,9 @@ test("BAR-55 BAR-56 project folders respect pins, shelves and long titles across
   const long = row(page, "long");
   await expect(long).toHaveClass(/sb-row-two/);
   await expect
-    .poll(() =>
-      long.locator(".sb-title").evaluate((node) => node.clientHeight / parseFloat(getComputedStyle(node).lineHeight)),
-    )
-    .toBe(2);
+    // Two lines of 20 px.
+    .poll(() => long.locator(".sb-title").evaluate((node) => node.clientHeight))
+    .toBe(40);
   await expect
     .poll(
       async () =>

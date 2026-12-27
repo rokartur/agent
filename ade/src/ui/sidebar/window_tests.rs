@@ -353,11 +353,11 @@ fn cards_stand_55_px_apart_and_the_shelves_at_the_bottom(cx: &mut TestAppContext
     let bounds = |key: &str, cx: &mut VisualTestContext| bar.sidebar.read_with(cx, |sidebar, _| sidebar.list.bounds(key));
     let tops = ["row:a", "row:b", "row:c"].map(|key| bounds(key, cx).top());
     assert_eq!([tops[1] - tops[0], tops[2] - tops[1]], [px(55.); 2]);
-    let (shelf, view) = (bounds("shelf:Settled", cx), bar.sidebar.read_with(cx, |sidebar, _| sidebar.list.handle.bounds()));
+    let (shelf, view) = (bounds("shelf:settled", cx), bar.sidebar.read_with(cx, |sidebar, _| sidebar.list.handle.bounds()));
     assert_eq!(view.bottom() - shelf.bottom(), px(8.));
     // Nothing moves once it is laid out.
     bar.draw(cx);
-    assert_eq!(bounds("shelf:Settled", cx), shelf);
+    assert_eq!(bounds("shelf:settled", cx), shelf);
 }
 
 #[gpui_kit::test]

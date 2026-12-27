@@ -195,6 +195,7 @@ impl Sidebar {
                 let (id, focus) = (notice.id.clone(), window.use_keyed_state(SharedString::from(format!("notice:{}", notice.id)), cx, |_, cx| cx.focus_handle()).read(cx).clone());
                 let ring = focus_visible(&focus, window).then(|| focus_ring(radius::SM, 0., 1., cx));
                 base::Button::new(ElementId::Name(notice.id.clone().into()))
+                    .data("class", "sb-notice")
                     .track_focus(&focus)
                     .accessibility_label(notice.text.clone())
                     .relative()

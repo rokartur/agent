@@ -74,7 +74,7 @@ fn fill(mut items: Items, nodes: &[Node], glyphs: bool, tight: bool, allowed: &A
         if let Some(glyph) = node.glyph().filter(|_| glyphs) {
             item = item.leading(icon(glyph, 16.).when(!node.danger, |icon| icon.text_color(muted)));
         } else if let Some(checked) = node.checked {
-            item = item.leading(div().flex().flex_none().justify_center().w(px(14.)).children(checked.then(|| icon("check", 14.))));
+            item = item.leading(div().flex().flex_none().justify_center().w(px(14.)).data("class", "sb-menu-check").children(checked.then(|| div().data("class", "sb-menu-tick").child(icon("check", 14.)))));
         }
         if node.danger {
             item = item.danger();

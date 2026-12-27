@@ -430,7 +430,7 @@ impl Sidebar {
             .map(|at| {
                 let (start, key, this) = (geometry.starts[at], facts.keys[at].clone(), this.clone());
                 let measured = facts.items[at] != Item::Spacer;
-                let line = div().absolute().left_0().w_full().top(px(start)).child(self.line(at, &drawing, window, cx));
+                let line = div().data("item-key", &key).absolute().left_0().w_full().top(px(start)).child(self.line(at, &drawing, window, cx));
                 if !measured {
                     return line.into_any_element();
                 }
@@ -488,6 +488,7 @@ impl Sidebar {
         let measured = this.clone();
         let scroller = div()
             .id("threads")
+            .data("class", "sb-list")
             .role(Role::Group)
             .aria_label(tr("Thread list", cx))
             .size_full()
@@ -513,7 +514,7 @@ impl Sidebar {
             .on_drop(cx.listener(|sidebar, dragged: &Dragged, window, cx| sidebar.dropped(dragged, window, cx)))
             .on_drop(cx.listener(|sidebar, paths: &ExternalPaths, window, cx| sidebar.dropped_files(paths.paths().to_vec(), window, cx)))
             .children(head)
-            .child(div().relative().w_full().h(px(geometry.height)).children(lines));
+            .child(div().data("class", "sb-list-inner").relative().w_full().h(px(geometry.height)).children(lines));
         div()
             .relative()
             .flex_1()
