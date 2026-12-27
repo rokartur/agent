@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+use ade_host::background::background_schedule;
 use ade_host::providers::maintenance::provider_maintenance;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, Entity, Global, Role, SharedString, Subscription, Task, Window, div, px};
@@ -170,8 +171,12 @@ pub fn automatic(cx: &mut App) -> Task<()> {
     cx.spawn(async move |cx| {
         let mut turns: Option<(u64, Task<()>)> = None;
         loop {
+            // The profile of the background work turns it off, holds it or spreads it further.
+            let schedule = cx.update(|cx| host::call(background_schedule, cx)).await.ok();
+            let least = schedule.map(|now| u64::from(now.health_check_seconds)).filter(|seconds| *seconds > 0);
             cx.update(|cx| {
-                let every = kept.read(cx).options(cx).filter(|options| options.automatic).map(|options| options.seconds.max(3600));
+                let options = kept.read(cx).options(cx).filter(|options| options.automatic);
+                let every = options.zip(least).map(|(options, least)| options.seconds.max(3600).max(least));
                 if turns.as_ref().map(|(every, _)| *every) != every {
                     let (free, run) = (kept.clone(), kept.clone());
                     turns = every.map(|every| (every, repeat_while_idle(Duration::from_secs(every), move |cx| !free.read(cx).saving && !free.read(cx).running, move |cx| update(&run, cx), cx)));
@@ -210,6 +215,12 @@ fn follow(window: &mut Window, cx: &mut App) -> Entity<Maintenance> {
     let of = kept.clone();
     window.use_keyed_state("follows maintenance", cx, move |_, cx: &mut Context<Subscription>| cx.observe(&of, |_, _, cx| cx.notify()));
     kept
+}
+
+/// Whether the checks are on, None until it is known, and the least seconds between two of them.
+pub(super) fn wanted(window: &mut Window, cx: &mut App) -> (Option<bool>, u64) {
+    let options = follow(window, cx).read(cx).options(cx);
+    (options.map(|options| options.checks), options.map_or(0, |options| options.seconds))
 }
 
 /// The switch of the checks with what it does, and what went wrong.

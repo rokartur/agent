@@ -228,7 +228,7 @@ impl Render for DiagnosticsSettings {
         let rows = Group::new().children(feedback).child(details).child(triage);
         let head = Section::new(tr("Diagnostics", cx)).id("diagnostics-section").hidden().child(rows);
         let (install, log) = (self.install(window, cx), self.log(window, cx));
-        div().flex().flex_col().gap(px(32.)).child(head).children(install).child(log).child(maintenance::checks(window, cx)).child(self.doctor.clone())
+        div().flex().flex_col().gap(px(32.)).child(head).child(install).child(log).children(maintenance::checks(window, cx)).child(self.doctor.clone())
     }
 }
 

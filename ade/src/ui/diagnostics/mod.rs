@@ -6,7 +6,7 @@ pub mod feedback;
 pub mod model;
 mod otlp;
 mod page;
-mod parts;
+pub(crate) mod parts;
 pub mod pressure;
 mod pressure_model;
 mod resources;
