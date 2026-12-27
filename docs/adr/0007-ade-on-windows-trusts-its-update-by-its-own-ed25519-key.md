@@ -39,3 +39,7 @@ Agent 0.1.138, the last gpui build tried, looks only for `Agent.zip` and `Agent-
 An update downloads the whole package: 169 MB on Linux and 191 MB on Windows in v0.1.138. Agent's own exe is 9.7 MB of the Windows zip; almost all of the rest is CEF, which changes only when the pinned CEF does. The download runs in the background and the app stays usable, so the size costs traffic, not waiting. That traffic is real: December had about three releases a day. There are no delta updates in the beta: a binary patch needs one patch per older version, a second format to sign and a full download as the fallback.
 
 If the traffic becomes a problem, the first step is not a binary patch. `update-manifest` already lists every file with its SHA-256, so Agent can copy the files that match from the installed folder and download only the others, about 10 MB when CEF is the same. The signature and the check of the whole folder stay as they are. macOS has no such manifest and needs one first.
+
+## Note, 2026-12-27: the app is native again (ADR 0011)
+
+The gpui app keeps the addendum's package and its names, so an installed Tauri build updates into it: the folder `ADE` with the executable `ade-tauri`, `update-manifest` and `update-manifest.sig`, and `Agent.app` with the same identifier. CEF's files are gone from the folder, which now holds the executable and `web`, the page phones get. The signer is `scripts/sign-update.py`, run by `scripts/package.sh`, and the public half is in `ade/host/src/updates/manifest.rs`.

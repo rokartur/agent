@@ -1228,7 +1228,7 @@ impl Render for Workspace {
             return root;
         }
         let listener = self.swipe_listener(cx);
-        let toasts = toast_stack::stack(window, cx);
+        let toasts = crate::ui::kit::toast_stack::stack(window, cx);
         self.window(root.child(listener), window, cx).child(toasts)
     }
 }

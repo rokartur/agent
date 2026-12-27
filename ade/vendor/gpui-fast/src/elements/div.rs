@@ -2471,6 +2471,9 @@ impl Interactivity {
 
         if let Some(focus_handle) = self.tracked_focus_handle.as_ref() {
             window.set_focus_handle(focus_handle, cx);
+            if window.inspection.on && global_id.is_some() {
+                window.inspects_focus(focus_handle.is_focused(window));
+            }
 
             if window.a11y.is_active() {
                 if let Some(global_id) = global_id {

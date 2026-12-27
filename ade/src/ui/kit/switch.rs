@@ -5,10 +5,10 @@ use std::time::Duration;
 
 use gpui_kit::base::{self, spring};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ElementId, FocusHandle, MouseButton, SharedString, StyleRefinement, Window, div, px};
+use gpui_kit::{App, ElementId, MouseButton, SharedString, StyleRefinement, Window, div, px};
 
-use super::{focus_ring, focus_visible, motion, part};
-use crate::look::{duration, look, resting, text};
+use super::{OFF, focus_ring, focus_visible, motion, off, part};
+use crate::look::{duration, fade, look, resting, text};
 
 const THUMB: f32 = 16.;
 const TRAVEL: f32 = 12.;
@@ -26,14 +26,13 @@ pub struct Switch {
     disabled: bool,
     label: Option<SharedString>,
     name: Option<SharedString>,
-    focus: Option<FocusHandle>,
     change: Option<Change>,
     style: StyleRefinement,
 }
 
 impl Switch {
     pub fn new(id: impl Into<ElementId>, on: bool) -> Switch {
-        Switch { id: id.into(), on, disabled: false, label: None, name: None, focus: None, change: None, style: StyleRefinement::default() }
+        Switch { id: id.into(), on, disabled: false, label: None, name: None, change: None, style: StyleRefinement::default() }
     }
 
     /// The text beside it, which is also its name.
@@ -50,11 +49,6 @@ impl Switch {
 
     pub fn disabled(mut self, disabled: bool) -> Switch {
         self.disabled = disabled;
-        self
-    }
-
-    pub fn track_focus(mut self, focus: &FocusHandle) -> Switch {
-        self.focus = Some(focus.clone());
         self
     }
 
@@ -79,7 +73,7 @@ struct Hold {
 
 impl RenderOnce for Switch {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let focus = self.focus.unwrap_or_else(|| window.use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle()).read(cx).clone());
+        let focus = window.use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle()).read(cx).clone();
         let hold = window.use_keyed_state(part(&self.id, "hold"), cx, |_, _| Hold::default());
         let on = self.on;
         let extra = if hold.read(cx).held && !self.disabled && !look(cx).reduced_motion { STRETCH } else { 0. };
@@ -90,18 +84,18 @@ impl RenderOnce for Switch {
         let held = hold.read(cx).released.is_some_and(|at| cx.background_executor().now().saturating_duration_since(at) < Duration::from_millis(250));
         if let Some((_, elapsed)) = turned.filter(|_| !held) {
             let at = elapsed.as_secs_f32() / TURN.as_secs_f32();
-            let grown = if at < 0.4 {
-                motion::easing([0., 0., 0.58, 1.]).sample(at / 0.4)
-            } else {
-                1. - motion::easing([0.42, 0., 0.58, 1.]).sample((at - 0.4) / 0.6)
-            };
+            let grown = if at < 0.4 { motion::easing([0., 0., 0.58, 1.]).sample(at / 0.4) } else { 1. - motion::easing([0.42, 0., 0.58, 1.]).sample((at - 0.4) / 0.6) };
             width *= 1. + 0.16 * grown;
         }
         let wider = width - THUMB - extra;
 
         let ring = (focus_visible(&focus, window) && !self.disabled).then(|| focus_ring(px(10.), 0., 2., cx));
         let look = look(cx);
-        let (track, over) = (look.control_track, look.control_track_hover);
+        let (mut track, over) = (look.control_track, look.control_track_hover);
+        let (mut filled, mut thumb) = (look.control_on, if on { look.control_thumb_on } else { look.control_thumb });
+        if self.disabled {
+            (track, filled, thumb) = (fade(track, OFF), off(filled, look), off(thumb, look));
+        }
         let group: SharedString = format!("switch {}", self.id).into();
         let press = |held: bool| {
             let hold = hold.clone();
@@ -127,7 +121,6 @@ impl RenderOnce for Switch {
             .gap(px(8.))
             .min_h(px(32.))
             .text_color(look.foreground)
-            .when(self.disabled, |switch| switch.opacity(0.45))
             .when(!self.disabled, |switch| switch.cursor_pointer());
         switch.style().refine(&self.style);
         switch
@@ -153,16 +146,7 @@ impl RenderOnce for Switch {
                     .bg(track)
                     .transition_colors(duration::FAST)
                     .when(!on && !self.disabled, |track| track.group_hover(group, move |style| style.bg(over)))
-                    .child(
-                        div()
-                            .id(part(&self.id, "on"))
-                            .absolute()
-                            .inset_0()
-                            .rounded_full()
-                            .bg(look.control_on)
-                            .opacity(if on { 1. } else { 0. })
-                            .transition_colors(duration::STANDARD),
-                    )
+                    .child(div().id(part(&self.id, "on")).absolute().inset_0().rounded_full().bg(filled).opacity(if on { 1. } else { 0. }).transition_colors(duration::STANDARD))
                     .child(
                         div()
                             .id(part(&self.id, "thumb"))
@@ -172,12 +156,12 @@ impl RenderOnce for Switch {
                             .w(px(width))
                             .h(px(THUMB))
                             .rounded_full()
-                            .bg(if on { look.control_thumb_on } else { look.control_thumb })
+                            .bg(thumb)
                             .shadow(resting())
                             .transition_colors(duration::STANDARD),
                     )
                     .children(ring),
             )
-            .children(self.label)
+            .children(self.label.map(|label| div().when(self.disabled, |label| label.opacity(OFF)).child(label)))
     }
 }

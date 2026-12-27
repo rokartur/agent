@@ -1,13 +1,13 @@
 //! `@rokartur/ui/scroll-area`, and the scrollbars of every other area, which the web leaves to macOS.
 
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui_kit::base::{ScrollbarAxis, ScrollbarHandle, Transition, transition};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Axis, Bounds, ElementId, FocusHandle, Hsla, KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, ScrollHandle,
-    SharedString, StyleRefinement, Window, canvas, div, linear_color_stop, linear_gradient, point, px,
+    AnyElement, App, Axis, Bounds, Context, ElementId, FocusHandle, Hsla, KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, ScrollHandle, SharedString, StyleRefinement,
+    Window, black, canvas, div, linear_color_stop, linear_gradient, point, px, white,
 };
 
 use super::motion::Glide;
@@ -26,44 +26,23 @@ pub enum Kind {
 }
 
 struct Measures {
-    /// Its distance from the area's edge, and from the ends.
+    /// Its distance from the area's edge, and from the ends; at the far end from the other bar when that is there too.
     edge: f32,
     ends: f32,
+    corner: f32,
     track: f32,
+    /// How much of the thumb is not drawn at both its ends.
+    trim: f32,
     /// The thumb's width and distance from the track's edge, and both once the pointer is over the track.
     thumb: (f32, f32),
     over: (f32, f32),
     shortest: f32,
-    color: (f32, f32),
     lingers: Duration,
 }
 
-impl Kind {
-    fn measures(self) -> Measures {
-        match self {
-            Kind::Kit => Measures {
-                edge: 1.,
-                ends: 3.,
-                track: 11.,
-                thumb: (5., 3.),
-                over: (7., 2.),
-                shortest: 28.,
-                color: (0.3, 0.46),
-                lingers: Duration::from_millis(900),
-            },
-            Kind::System => Measures {
-                edge: 0.,
-                ends: 2.,
-                track: 14.,
-                thumb: (8., 3.),
-                over: (12., 1.),
-                shortest: 18.,
-                color: (0.5, 0.5),
-                lingers: Duration::from_millis(500),
-            },
-        }
-    }
-}
+const KIT: Measures = Measures { edge: 1., ends: 3., corner: 13., track: 11., trim: 0., thumb: (5., 3.), over: (7., 2.), shortest: 28., lingers: Duration::from_millis(900) };
+/// Measured in Chromium on macOS 27.
+const SYSTEM: Measures = Measures { edge: 0., ends: 0., corner: 16., track: 16., trim: 2., thumb: (7., 2.), over: (11., 2.), shortest: 26., lingers: Duration::from_millis(500) };
 
 struct Drag {
     axis: Axis,
@@ -73,14 +52,35 @@ struct Drag {
 
 #[derive(Default)]
 struct State {
-    /// The pointer is over the area, and over the track of an axis.
+    /// The pointer is over the area, or over the track of an axis, which covers the area.
     over: bool,
     over_track: Option<Axis>,
+    /// The system's bar the pointer was over, which stays wide until it is gone.
+    wide: Option<Axis>,
     drag: Option<Drag>,
     seen: Option<Point<Pixels>>,
-    scrolled: Option<Instant>,
+    scrolled: bool,
     asleep: Option<gpui_kit::Task<()>>,
     glide: Option<(Axis, Glide)>,
+}
+
+impl State {
+    /// Shows the bars for as long as they linger.
+    fn wake(&mut self, lingers: Duration, cx: &mut Context<State>) {
+        self.scrolled = true;
+        self.asleep = Some(cx.spawn(async move |state, cx| {
+            cx.background_executor().timer(lingers).await;
+            let _ = state.update(cx, |state: &mut State, cx| {
+                state.scrolled = false;
+                cx.notify();
+            });
+        }));
+    }
+}
+
+/// How far a press beside the thumb or a key goes in a view of `view` px, as in Chromium.
+fn page(view: f32) -> f32 {
+    (view * 0.875).max(view - 40.)
 }
 
 fn along<T: Copy>(axis: Axis, x: T, y: T) -> T {
@@ -126,7 +126,8 @@ impl RenderOnce for Scrollbars {
         let Scrollbars { id, handle, axis, kind } = self;
         let state = window.use_keyed_state(part(&id, "bars"), cx, |_, _| State::default());
         let now = cx.background_executor().now();
-        let measures = kind.measures();
+        let system = kind == Kind::System;
+        let measures = if system { &SYSTEM } else { &KIT };
         if let Some((axis, glide)) = state.read(cx).glide {
             let (at, there) = glide.at(now);
             handle.set_offset(moved(&*handle, axis, px(-at)));
@@ -141,55 +142,64 @@ impl RenderOnce for Scrollbars {
             state.update(cx, |state, cx| {
                 // The first sight of it is no scroll.
                 if state.seen.replace(offset).is_some() {
-                    state.scrolled = Some(now);
-                    let lingers = measures.lingers;
-                    state.asleep = Some(cx.spawn(async move |state, cx| {
-                        cx.background_executor().timer(lingers).await;
-                        let _ = state.update(cx, |state: &mut State, cx| {
-                            state.scrolled = None;
-                            cx.notify();
-                        });
-                    }));
+                    state.wake(measures.lingers, cx);
                 }
             });
         }
-        let (dragged, over_track, shown) = {
+        let (dragged, wide, shown) = {
             let state = state.read(cx);
             let dragged = state.drag.as_ref().map(|drag| drag.axis);
-            (dragged, state.over_track, state.scrolled.is_some() || dragged.is_some() || state.over && (kind == Kind::Kit || state.over_track.is_some()))
+            (dragged, state.over_track.or(state.wide), state.scrolled || dragged.is_some() || state.over_track.is_some() || state.over && !system)
         };
-        let lasts = if shown { duration::FAST } else { duration::CONSIDERED };
-        let shown = transition(part(&id, "shown"), if shown { 1. } else { 0. }, Transition::new(lasts).easing(motion::easing(motion::STANDARD)), window, cx);
+        let (lasts, curve) = if shown { (duration::FAST, motion::STANDARD) } else { (duration::CONSIDERED, if system { motion::IN_OUT } else { motion::STANDARD }) };
+        let opacity = transition(part(&id, "shown"), if shown { 1. } else { 0. }, Transition::new(lasts).easing(motion::easing(curve)), window, cx);
+        // The system's are there at once.
+        let opacity = if system && shown { 1. } else { opacity };
+        if opacity == 0. && state.read(cx).wide.is_some() {
+            state.update(cx, |state, _| state.wide = None);
+        }
 
-        let both = axis.is_both();
+        // The kit leaves room for the other bar even when there is nothing to scroll that way.
+        let both = axis.is_both() && (!system || [Axis::Vertical, Axis::Horizontal].iter().all(|of| hidden(&*handle, *of) > px(0.5)));
+        let track_length = move |view: f32| view - measures.ends - if both { measures.corner } else { measures.ends };
         let bounds = handle.viewport_bounds();
         let bars: Vec<_> = [Axis::Vertical, Axis::Horizontal]
             .into_iter()
             .filter(|of| if *of == Axis::Vertical { axis.has_vertical() } else { axis.has_horizontal() })
-            .filter(|of| shown > 0. && hidden(&*handle, *of) > px(0.5))
+            .filter(|of| opacity > 0. && hidden(&*handle, *of) > px(0.5))
             .map(|of| {
-                let held = dragged == Some(of) || over_track == Some(of);
+                let held = dragged == Some(of) || wide == Some(of);
                 let id = |vertical, horizontal| part(&id, along(of, horizontal, vertical));
                 let grown = Transition::new(duration::FAST).easing(motion::easing(motion::STANDARD));
                 let grown = transition(id("tall", "wide"), if held { 1. } else { 0. }, grown, window, cx);
                 let between = |(from, to): (f32, f32)| from + (to - from) * grown;
                 let (width, inset) = (between((measures.thumb.0, measures.over.0)), between((measures.thumb.1, measures.over.1)));
                 let view = f32::from(along(of, bounds.size.width, bounds.size.height));
-                let other = if both { measures.track + 2. } else { measures.ends };
-                let length = view - measures.ends - other;
+                let length = track_length(view);
                 let (start, size) = thumb(length, view, view + f32::from(hidden(&*handle, of)), -f32::from(along(of, offset.x, offset.y)), measures.shortest);
-                let pill = div().absolute().rounded_full().bg(fade(look(cx).foreground, between(measures.color)));
-                let track = div().id(id("track", "track across")).absolute().occlude().opacity(shown);
+                let tokens = look(cx);
+                let ink = if tokens.dark { white() } else { black() };
+                let pill = div().absolute().rounded_full().bg(if system { fade(ink, 0.5) } else { fade(tokens.foreground, between((0.3, 0.46))) });
+                // The system begins its thumb at a whole pixel of the screen.
+                let scale = window.scale_factor();
+                let begin = if system { (start * scale).floor() / scale } else { start };
+                let (from, drawn) = (begin + measures.trim, size - 2. * measures.trim);
+                let track = div().id(id("track", "track across")).absolute().occlude().opacity(opacity);
+                // The track the system draws under a wide thumb, with a line at both its sides.
+                let ground = (system && held).then(|| {
+                    let (back, inner, outer) = if tokens.dark { (0.12, 0.175, 0.13) } else { (0.02, 0.102, 0.055) };
+                    let line = |alpha| div().absolute().bg(fade(ink, alpha));
+                    let lines = if of == Axis::Vertical {
+                        [line(inner).left_0(), line(outer).right_0()].map(|line| line.top_0().bottom_0().w(px(1.)))
+                    } else {
+                        [line(inner).top_0(), line(outer).bottom_0()].map(|line| line.left_0().right_0().h(px(1.)))
+                    };
+                    div().absolute().inset_0().bg(fade(ink, back)).children(lines)
+                });
                 let (track, pill) = if of == Axis::Vertical {
-                    (
-                        track.top(px(measures.ends)).right(px(measures.edge)).w(px(measures.track)).h(px(length)),
-                        pill.top(px(start)).h(px(size)).right(px(inset)).w(px(width)),
-                    )
+                    (track.top(px(measures.ends)).right(px(measures.edge)).w(px(measures.track)).h(px(length)), pill.top(px(from)).h(px(drawn)).right(px(inset)).w(px(width)))
                 } else {
-                    (
-                        track.left(px(measures.ends)).bottom(px(measures.edge)).h(px(measures.track)).w(px(length)),
-                        pill.left(px(start)).w(px(size)).bottom(px(inset)).h(px(width)),
-                    )
+                    (track.left(px(measures.ends)).bottom(px(measures.edge)).h(px(measures.track)).w(px(length)), pill.left(px(from)).w(px(drawn)).bottom(px(inset)).h(px(width)))
                 };
                 let (hovered, pressed, handle) = (state.clone(), state.clone(), handle.clone());
                 track
@@ -197,8 +207,12 @@ impl RenderOnce for Scrollbars {
                         hovered.update(cx, |state, cx| {
                             if *over {
                                 state.over_track = Some(of);
+                                state.wide = system.then_some(of);
                             } else if state.over_track == Some(of) {
                                 state.over_track = None;
+                                if system {
+                                    state.wake(measures.lingers, cx);
+                                }
                             }
                             cx.notify();
                         })
@@ -216,7 +230,8 @@ impl RenderOnce for Scrollbars {
                             } else {
                                 // A press beside the thumb pages toward it.
                                 let from = -f32::from(along(of, handle.offset().x, handle.offset().y));
-                                let to = from + view * if at < start { -0.9 } else { 0.9 };
+                                let step = if system { page(view) } else { view * 0.9 };
+                                let to = if at < start { from - step } else { from + step };
                                 let to = to.clamp(0., f32::from(hidden(&*handle, of)));
                                 if still {
                                     handle.set_offset(moved(&*handle, of, px(-to)));
@@ -227,6 +242,7 @@ impl RenderOnce for Scrollbars {
                             cx.notify();
                         });
                     })
+                    .children(ground)
                     .child(pill)
             })
             .collect();
@@ -245,30 +261,33 @@ impl RenderOnce for Scrollbars {
             .children(bars)
             // The pointer may leave the thumb while it drags it.
             .when(dragged.is_some(), |root| {
-                root.child(canvas(|_, _, _| (), move |_: Bounds<Pixels>, (), window, _| {
-                    let (drag, drop) = (state.clone(), state.clone());
-                    let (to, done) = (handle.clone(), handle.clone());
-                    window.on_mouse_event(move |event: &MouseMoveEvent, _, _, cx| {
-                        drag.update(cx, |state, cx| {
-                            let Some(drag) = &state.drag else { return };
-                            let view = f32::from(along(drag.axis, bounds.size.width, bounds.size.height));
-                            let length = view - measures.ends - if both { measures.track + 2. } else { measures.ends };
-                            let hidden = f32::from(hidden(&*to, drag.axis));
-                            let (_, size) = thumb(length, view, view + hidden, 0., measures.shortest);
-                            let travelled = along(drag.axis, event.position.x - drag.from.x, event.position.y - drag.from.y);
-                            let start = along(drag.axis, drag.offset.x, drag.offset.y);
-                            to.set_offset(moved(&*to, drag.axis, start - travelled * (hidden / (length - size).max(1.))));
-                            cx.notify();
-                        })
-                    });
-                    window.on_mouse_event(move |_: &MouseUpEvent, _, _, cx| {
-                        done.end_drag();
-                        drop.update(cx, |state, cx| {
-                            state.drag = None;
-                            cx.notify();
-                        })
-                    });
-                }))
+                root.child(canvas(
+                    |_, _, _| (),
+                    move |_: Bounds<Pixels>, (), window, _| {
+                        let (drag, drop) = (state.clone(), state.clone());
+                        let (to, done) = (handle.clone(), handle.clone());
+                        window.on_mouse_event(move |event: &MouseMoveEvent, _, _, cx| {
+                            drag.update(cx, |state, cx| {
+                                let Some(drag) = &state.drag else { return };
+                                let view = f32::from(along(drag.axis, bounds.size.width, bounds.size.height));
+                                let length = track_length(view);
+                                let hidden = f32::from(hidden(&*to, drag.axis));
+                                let (_, size) = thumb(length, view, view + hidden, 0., measures.shortest);
+                                let travelled = along(drag.axis, event.position.x - drag.from.x, event.position.y - drag.from.y);
+                                let start = along(drag.axis, drag.offset.x, drag.offset.y);
+                                to.set_offset(moved(&*to, drag.axis, start - travelled * (hidden / (length - size).max(1.))));
+                                cx.notify();
+                            })
+                        });
+                        window.on_mouse_event(move |_: &MouseUpEvent, _, _, cx| {
+                            done.end_drag();
+                            drop.update(cx, |state, cx| {
+                                state.drag = None;
+                                cx.notify();
+                            })
+                        });
+                    },
+                ))
             })
     }
 }
@@ -282,6 +301,7 @@ pub struct ScrollArea {
     name: Option<SharedString>,
     ground: Option<Hsla>,
     handle: Option<ScrollHandle>,
+    stop: bool,
     children: Vec<AnyElement>,
     style: StyleRefinement,
 }
@@ -289,17 +309,23 @@ pub struct ScrollArea {
 impl ScrollArea {
     /// `ScrollArea` of the kit, which fades into `ground`, the color behind it.
     pub fn new(id: impl Into<ElementId>, axis: ScrollbarAxis, ground: Hsla) -> ScrollArea {
-        ScrollArea { kind: Kind::Kit, ground: Some(ground), ..ScrollArea::plain(id, axis) }
+        ScrollArea { kind: Kind::Kit, ground: Some(ground), stop: true, ..ScrollArea::plain(id, axis) }
     }
 
     /// `overflow: auto`, with the system's scrollbars and no fade.
     pub fn plain(id: impl Into<ElementId>, axis: ScrollbarAxis) -> ScrollArea {
-        ScrollArea { id: id.into(), axis, kind: Kind::System, name: None, ground: None, handle: None, children: Vec::new(), style: StyleRefinement::default() }
+        ScrollArea { id: id.into(), axis, kind: Kind::System, name: None, ground: None, handle: None, stop: false, children: Vec::new(), style: StyleRefinement::default() }
     }
 
     /// What it holds, for a screen reader.
     pub fn name(mut self, name: impl Into<SharedString>) -> ScrollArea {
         self.name = Some(name.into());
+        self
+    }
+
+    /// The Tab key stops at a plain area too: Chromium does so when nothing in it can have the focus.
+    pub fn focusable(mut self) -> ScrollArea {
+        self.stop = true;
         self
     }
 
@@ -328,7 +354,7 @@ fn key_scroll(event: &KeyDownEvent, vertical: bool, at: f32, view: f32, most: f3
     if keys.modifiers.control || keys.modifiers.alt || keys.modifiers.platform {
         return None;
     }
-    let page = (view * 0.875).max(view - 40.);
+    let page = page(view);
     let to = match keys.key.as_str() {
         "down" if vertical => at + 40.,
         "up" if vertical => at - 40.,
@@ -346,10 +372,11 @@ fn key_scroll(event: &KeyDownEvent, vertical: bool, at: f32, view: f32, most: f3
 
 impl RenderOnce for ScrollArea {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let ScrollArea { id, axis, kind, name, ground, handle, children, style } = self;
+        let ScrollArea { id, axis, kind, name, ground, handle, stop, children, style } = self;
         let handle = handle.unwrap_or_else(|| window.use_keyed_state(part(&id, "scroll"), cx, |_, _| ScrollHandle::new()).read(cx).clone());
         let focus: FocusHandle = window.use_keyed_state(part(&id, "focus"), cx, |_, cx| cx.focus_handle()).read(cx).clone();
-        let ring = focus_visible(&focus, window).then(|| focus_ring(radius::MD, 0., -2., cx));
+        // The kit's area cuts its own ring off.
+        let ring = (kind == Kind::System && focus_visible(&focus, window)).then(|| focus_ring(radius::MD, 0., 1., cx));
         let (offset, most) = (handle.offset(), handle.max_offset());
         let fades = ground.map(|ground| {
             let clear = Hsla { a: 0., ..ground };
@@ -369,12 +396,14 @@ impl RenderOnce for ScrollArea {
         let bars = Scrollbars::new(part(&id, "scrollbars"), &handle, axis, kind);
         let state = window.use_keyed_state(part(&part(&id, "scrollbars"), "bars"), cx, |_, _| State::default());
         let (focused, scrolled) = (focus.clone(), handle.clone());
-        let mut root = div().relative().flex().flex_col().min_w_0().min_h_0().overflow_hidden();
+        let mut root = div().relative().flex().flex_col().min_w_0().min_h_0();
         root.style().refine(&style);
+        let mut area = div().id(id);
+        // A wheel moves both ways at once, and a way that does not scroll only in the kit's row, which it moves sideways.
+        area.style().allow_concurrent_scroll = Some(true);
+        area.style().restrict_scroll_to_axis = Some(!axis.is_both() && (kind == Kind::System || axis.has_vertical()));
         root.child(
-            div()
-                .id(id)
-                .track_focus(&focus.tab_stop(true))
+            area.track_focus(&focus.tab_stop(stop))
                 .when_some(name, |area, name| area.role(Role::Region).aria_label(name))
                 .flex_1()
                 .min_w_0()
