@@ -322,7 +322,7 @@ pub fn fold(window: &mut Window, cx: &mut App) -> AnyElement {
             }
         }
     }
-    div().flex().flex_col().gap(px(12.)).mx(px(inset)).child(div().flex().child(summary)).children(body).into_any_element()
+    div().id("generators").data("tag", "details").flex().flex_col().gap(px(12.)).mx(px(inset)).child(div().flex().child(summary)).children(body).into_any_element()
 }
 
 /// The chat's part: the model for titles, and what the project tells it.
