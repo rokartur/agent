@@ -43,7 +43,9 @@ aes = "0.9"
 crc32fast = "1"
 icu_normalizer = "2"
 image = { version = "0.25", default-features = false, features = ["png"] }
+html5ever = "0.27"
 markdown = "1"
+markup5ever_rcdom = "0.3"
 quick-xml = "0.41"
 ring = "0.17"
 rusqlite = { version = "0.44", default-features = false, features = ["bundled", "hooks", "serialize"] }

@@ -821,6 +821,7 @@ impl Render for FileEditor {
         div()
             .id("editor")
             .data("testid", "file")
+            .data("editor", cx.entity_id())
             .data("line", self.line)
             .data("wrap", self.wrap)
             .key_context("Editor")

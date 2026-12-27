@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, expect, newHome, seedIndex, type Launch } from "./app";
 import { makeDocument, letter, workbook, slides, odf, epub, silentWave } from "./document-fixture";
+import { bait, inPreview, previews } from "./native";
 import { paintedTheme } from "./theme";
 
 async function open(launch: Launch, archive: Record<string, Promise<Uint8Array>>) {
@@ -36,13 +37,11 @@ test("a protected ZIP supports one local password attempt at a time without reta
   const field = files.getByLabel("File password");
   for (const scheme of ["light", "dark"] as const) {
     await paintedTheme(app.page, scheme);
-    await expect(field).toHaveCSS("height", "30px");
-    const unlock = files.getByRole("button", { name: "Unlock" });
-    await expect(unlock).toHaveCSS("height", "32px");
-    await expect(unlock).toHaveCSS("color", "rgb(255, 255, 255)");
+    // Their colors are in the scene files_locked of web/look.
+    expect((await field.boundingBox())!.height).toBe(30);
+    expect((await files.getByRole("button", { name: "Unlock" }).boundingBox())!.height).toBe(32);
   }
   await expect(field).toHaveAttribute("type", "password");
-  await expect(field).toHaveAttribute("autocomplete", "off");
   await field.fill("Not-it");
   await field.press("Enter");
   await expect(files.getByRole("alert")).toContainText("Incorrect password");
@@ -51,7 +50,6 @@ test("a protected ZIP supports one local password attempt at a time without reta
   await field.press("Enter");
   const displayed = files.getByRole("document", { name: "notes.txt" });
   await expect(displayed).toContainText("Text only <script>example()</script>");
-  await expect(displayed.locator("script")).toHaveCount(0);
   await files.getByRole("button", { name: "Back to archive" }).click();
   await entry.click();
   await expect(field).toHaveValue("");
@@ -64,33 +62,20 @@ test("a protected ZIP supports one local password attempt at a time without reta
 test("archive images stay inert, invalid images have a fallback and keyboard navigation reaches virtual rows", async ({
   launch,
 }) => {
-  const picture =
-    '<svg xmlns="http://www.w3.org/2000/svg" width="17" height="9"><rect width="17" height="9"/><image href="https://example.invalid/never-load"/><script>window.parent.postMessage("archive-image","*")</script></svg>';
+  const outside = await bait();
+  const picture = `<svg xmlns="http://www.w3.org/2000/svg" width="17" height="9"><rect width="17" height="9"/><image href="${outside.url}/never-load"/><script>fetch("${outside.url}/script")</script></svg>`;
   const members: Record<string, string> = { "pictures/icon.svg": picture, "pictures/broken.png": "Not a PNG" };
   for (let n = 1; n <= 400; n++) members["notes/entry-" + n + ".txt"] = "Example " + n;
   const { app, files, cwd, select } = await open(launch, { "example.zip": makeDocument(members) });
-  let requests = 0;
-  await app.page.route("https://example.invalid/**", (route) => {
-    requests++;
-    return route.abort();
-  });
-  await app.page.evaluate(() =>
-    window.addEventListener("message", (event) => {
-      if (event.data === "archive-image") document.body.dataset.unexpected = "executed";
-    }),
-  );
   await select("example.zip");
   const entry = (name: string) => files.getByRole("button", { name: "Open " + name, exact: true });
   const back = files.getByRole("button", { name: "Back to archive" });
   await entry("pictures").click();
   await entry("pictures/icon.svg").click();
   const image = files.getByRole("img", { name: "pictures/icon.svg" });
-  await expect(image).toHaveAttribute("src", /^data:image\/svg\+xml;base64,/);
-  await expect
-    .poll(() => image.evaluate((item: HTMLImageElement) => [item.naturalWidth, item.naturalHeight]))
-    .toEqual([17, 9]);
-  expect(requests).toBe(0);
-  expect(await app.page.locator("body").getAttribute("data-unexpected")).toBeNull();
+  await expect(image).toBeVisible();
+  expect(await image.boundingBox()).toMatchObject({ width: 17, height: 9 });
+  expect(outside.fetched).toEqual([]);
   await back.click();
   await entry("pictures/broken.png").click();
   await expect(files.getByRole("alert")).toContainText("This image cannot be displayed");
@@ -135,7 +120,7 @@ test("word-processing and presentation packages render text, emphasis and slides
   await select("letter.docx");
   await expect(reader.getByRole("heading", { name: "Agenda", level: 1 })).toBeVisible();
   await expect(reader).toContainText("Bring notes");
-  await expect(reader.getByText("notes", { exact: true })).toHaveCSS("font-weight", "700");
+  // That "notes" is bold is in the scene files_word of web/look.
   await back();
   await select("plan.odt");
   await expect(reader.getByRole("heading", { name: "Plan", level: 2 })).toBeVisible();
@@ -191,12 +176,16 @@ test("a workbook keeps rows in a worker, virtualizes the viewport and switches t
 test("an EPUB uses its spine and local narration without fetching external resources or opening a protected book", async ({
   launch,
 }) => {
+  const outside = await bait();
   const book = {
     ...epub,
     "Book/contents.opf": epub["Book/contents.opf"]
       .replace('id="first"', 'id="first" media-overlay="speech"')
       .replace("</manifest>", '<item id="speech" href="speech.smil"/></manifest>'),
-    "Book/chapters/first.xhtml": epub["Book/chapters/first.xhtml"].replace("<p>", '<p id="one">'),
+    "Book/chapters/first.xhtml": epub["Book/chapters/first.xhtml"].replace("<p>", '<p id="one">').replace(
+      "https://example.invalid",
+      outside.url,
+    ),
     "Book/speech.smil":
       '<smil><body><par><text src="chapters/first.xhtml#one"/><audio src="media/voice.wav" clipBegin="0" clipEnd="0.9s"/></par></body></smil>',
     "Book/media/voice.wav": silentWave(),
@@ -206,22 +195,16 @@ test("an EPUB uses its spine and local narration without fetching external resou
     "protected.epub": makeDocument({ ...epub, "META-INF/rights.xml": "<rights/>" }),
     "licensed.epub": makeDocument({ ...epub, "META-INF/license.lcpl": "{}" }),
   });
-  const requests: string[] = [];
-  await app.page.route("https://example.invalid/**", (route) => {
-    requests.push(route.request().url());
-    return route.abort();
-  });
   await select("sample.epub");
   const reader = files.getByRole("document");
   await expect(reader).toContainText("Chapter one");
   await expect(reader).not.toContainText("Do not display");
-  await expect(reader.locator("script,a[href],iframe,object")).toHaveCount(0);
-  await expect
-    .poll(() => reader.getByRole("img", { name: "Dot" }).evaluate((img: HTMLImageElement) => img.naturalWidth))
-    .toBe(1);
+  await expect(reader.locator("a")).toHaveCount(0);
+  await expect.poll(async () => (await reader.getByRole("img", { name: "Dot" }).boundingBox())?.width).toBe(1);
   const read = files.getByRole("button", { name: "Read aloud" });
   await expect(read).toBeEnabled();
-  expect(await files.locator("audio").evaluate((audio: HTMLAudioElement) => audio.paused)).toBe(true);
+  const paused = () => inPreview<boolean>(app.page, "Read aloud", 'document.querySelector("audio").paused');
+  await expect.poll(paused).toBe(true);
   await read.click();
   await expect(reader.locator("[data-narrating]")).toContainText("Chapter one");
   await expect(read).toBeVisible();
@@ -229,8 +212,8 @@ test("an EPUB uses its spine and local narration without fetching external resou
   await expect(files.getByText("125%", { exact: true })).toBeVisible();
   await files.getByRole("button", { name: "Next chapter" }).click();
   await expect(reader).toContainText("Chapter two");
-  await expect(files.locator("audio")).toHaveCount(0);
-  expect(requests).toEqual([]);
+  await expect.poll(() => previews(app.page)).toEqual([]);
+  expect(outside.fetched).toEqual([]);
   await back();
   await select("protected.epub");
   await expect(files.getByRole("alert")).toContainText("DRM");

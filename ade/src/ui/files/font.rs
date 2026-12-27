@@ -8,7 +8,7 @@ use std::rc::Rc;
 use ade_host::file_preview::PreviewStat;
 use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, SharedString, Task, Window, div, px};
+use gpui_kit::{Context, Role, SharedString, Task, Window, div, px};
 
 use super::view::{Load, Preview, Source, load};
 use crate::look::{fade, look, mono_family};
@@ -245,7 +245,7 @@ impl Render for FontView {
         let page = div()
             .p(px(32.))
             .font_family(family)
-            .child(div().my(px(26.8)).text_size(px(40.)).child(line("Font preview")))
+            .child(div().id("title").role(Role::Heading).aria_level(1).aria_label("Font preview").my(px(26.8)).text_size(px(40.)).child(line("Font preview")))
             .child(div().my(px(24.)).text_size(px(24.)).line_height(px(33.6)).children(alphabet.map(line)))
             .children(samples);
         ScrollArea::plain("font", ScrollbarAxis::Vertical)

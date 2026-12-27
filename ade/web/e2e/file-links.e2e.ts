@@ -51,11 +51,7 @@ test("a reply opens the referenced source line and asks before reading an outsid
   const modal = page.getByRole("dialog", { name: /reference\.txt/ });
   await expect(modal).toContainText("Read-only");
   await expect(modal).not.toContainText(marker);
-  const pick = async (path: string) => {
-    const chooser = page.waitForEvent("filechooser");
-    await modal.getByRole("button", { name: "Choose file" }).click();
-    await (await chooser).setFiles(path);
-  };
+  const pick = (path: string) => modal.getByRole("button", { name: "Choose file" }).setInputFiles(path);
   await pick(mismatch);
   await expect(modal.getByRole("alert")).toContainText("different name");
   await expect(modal).not.toContainText("Not selected");

@@ -6,6 +6,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathS
 import { join } from "node:path";
 import { expect, newHome, seedIndex, test } from "./app";
 import { EDITOR } from "./editor";
+import { inPreview } from "./native";
 
 /** A stand-in for each of `names` that appends its name and arguments, one launch per line, to `launches.log`. */
 function fakeEditors(home: string, names: string[]) {
@@ -77,7 +78,7 @@ test("The files tab previews large logs and tables virtually, renders Markdown a
   await expect(grid).toBeFocused();
   await expect(files.getByRole("status").filter({ hasText: "5,000 rows" })).toContainText("3 columns");
   await expect(grid.getByRole("rowheader").first()).toHaveText("1");
-  await expect(grid.getByRole("rowheader").first()).toHaveCSS("width", "56px");
+  expect((await grid.getByRole("rowheader").first().boundingBox())!.width).toBe(56);
   await expect(grid.getByRole("columnheader", { name: "note, quoted" })).toBeVisible();
   await expect(grid.getByRole("gridcell", { name: 'said "hi" 1', exact: true })).toBeVisible();
   await app.page.keyboard.press("ControlOrMeta+f");
@@ -101,9 +102,9 @@ test("The files tab previews large logs and tables virtually, renders Markdown a
 
   await files.getByRole("treeitem", { name: /site/ }).click();
   await files.getByRole("treeitem", { name: /page\.html/ }).click();
-  const page = files.frameLocator('iframe[title="site/page.html"]');
-  await expect(page.getByRole("heading", { name: "Static page" })).toBeVisible();
-  await expect(page.getByText("script ran")).toHaveCount(0);
+  await expect(files.getByRole("document", { name: "site/page.html" })).toBeVisible();
+  const page = () => inPreview<string>(app.page, "site/page.html", "document.body.innerText.trim()");
+  await expect.poll(page).toBe("Static page");
   await app.quit();
 });
 

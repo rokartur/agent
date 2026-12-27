@@ -11,6 +11,7 @@ use gpui_kit::{App, Context, Entity, EventEmitter, FocusHandle, Focusable, Role,
 use gpui_webview::WebView;
 use wry::http::{Request, Response};
 
+use super::inert::inert;
 use super::kind::{FULL_MAX, Kind, kind, mime};
 use super::markdown::decode;
 use super::view::{Load, Preview, Source, failure, load, waiting};
@@ -18,24 +19,44 @@ use crate::i18n::tr;
 use crate::look::{look, text};
 use crate::ui::tabs::TabContent;
 
-/// Before every byte of the file, also of one with a malformed head.
-const POLICY: &str = "default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:";
-/// The controls of a page do not show, and it has no script, form or frame to drive them.
-const INERT: &str = "input,textarea,select,iframe,frame,object,embed,portal{display:none!important}button{all:unset}";
 const SCHEME: &str = "adepreview";
-
-/// The page of a file's `text`. The content stands in the body, so what the file says of its head comes too late to
-/// change the policy.
-fn inert(text: &str) -> String {
-    format!(r#"<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="{POLICY}"><style>{INERT}</style></head><body>{text}</body></html>"#)
-}
 
 /// A web view that is made when it first shows, and hidden while no frame draws it: a native view stays on the screen
 /// by itself.
 pub struct Page {
+    /// What the end to end tests call it: the file it shows.
+    #[cfg(feature = "driver")]
+    name: SharedString,
     builder: Option<Box<dyn FnOnce() -> wry::WebViewBuilder<'static>>>,
     view: Option<Result<Entity<WebView>, SharedString>>,
     _messages: Task<()>,
+}
+
+/// The web views of the previews, by the file they show, for the end to end tests.
+#[cfg(feature = "driver")]
+#[derive(Default)]
+pub struct Pages(Vec<(SharedString, gpui_kit::WeakEntity<WebView>)>);
+
+#[cfg(feature = "driver")]
+impl gpui_kit::Global for Pages {}
+
+#[cfg(feature = "driver")]
+impl Pages {
+    /// The names of the views there are.
+    pub fn names(cx: &mut App) -> Vec<SharedString> {
+        let pages = &mut cx.default_global::<Pages>().0;
+        pages.retain(|(_, view)| view.upgrade().is_some());
+        pages.iter().map(|(name, _)| name.clone()).collect()
+    }
+
+    /// Runs `script` in the last view of `name`; its value comes as JSON.
+    pub fn run(name: &str, script: &str, cx: &mut App) -> Option<async_channel::Receiver<String>> {
+        let pages = &cx.default_global::<Pages>().0;
+        let view = pages.iter().rev().filter(|(own, _)| own == name).find_map(|(_, view)| view.upgrade())?;
+        let (said, result) = async_channel::bounded(1);
+        view.read(cx).raw().evaluate_script_with_callback(script, move |value| drop(said.try_send(value))).ok()?;
+        Some(result)
+    }
 }
 
 /// What a page posted.
@@ -44,7 +65,7 @@ pub struct Said(pub String);
 impl EventEmitter<Said> for Page {}
 
 impl Page {
-    fn new(build: impl FnOnce(async_channel::Sender<String>) -> wry::WebViewBuilder<'static> + 'static, cx: &mut Context<Page>) -> Page {
+    fn new(_name: &str, build: impl FnOnce(async_channel::Sender<String>) -> wry::WebViewBuilder<'static> + 'static, cx: &mut Context<Page>) -> Page {
         let (send, messages) = async_channel::unbounded();
         let listening = cx.spawn(async move |this, cx| {
             while let Ok(message) = messages.recv().await {
@@ -53,13 +74,19 @@ impl Page {
                 }
             }
         });
-        Page { builder: Some(Box::new(move || build(send))), view: None, _messages: listening }
+        Page {
+            #[cfg(feature = "driver")]
+            name: _name.to_string().into(),
+            builder: Some(Box::new(move || build(send))),
+            view: None,
+            _messages: listening,
+        }
     }
 
-    /// Shows a page of HTML without scripts, links, storage or a way to any address.
-    pub fn html(html: &str, cx: &mut Context<Page>) -> Page {
-        let html = inert(html);
+    /// Shows a page made by `inert`, without scripts, storage or a way to any address.
+    pub fn html(name: &str, html: String, cx: &mut Context<Page>) -> Page {
         Page::new(
+            name,
             |_| {
                 wry::WebViewBuilder::new()
                     .with_javascript_disabled()
@@ -76,8 +103,9 @@ impl Page {
     }
 
     /// A page of ours with the files `media`, `/0` and on by their place.
-    fn player(html: String, media: Vec<(&'static str, Arc<Vec<u8>>)>, cx: &mut Context<Page>) -> Page {
+    fn player(name: &str, html: String, media: Vec<(&'static str, Arc<Vec<u8>>)>, cx: &mut Context<Page>) -> Page {
         Page::new(
+            name,
             move |said| {
                 let own = if cfg!(target_os = "windows") { format!("http://{SCHEME}.localhost/") } else { format!("{SCHEME}://localhost/") };
                 let start = own.clone();
@@ -140,6 +168,10 @@ impl Render for Page {
         if let Some(builder) = self.builder.take() {
             let made = WebView::build(builder(), window, cx);
             self.view = Some(made.map(|view| cx.new(|_| view)).map_err(|error| SharedString::from(format!("Cannot open a web view: {error}"))));
+            #[cfg(feature = "driver")]
+            if let Some(Ok(view)) = &self.view {
+                cx.default_global::<Pages>().0.push((self.name.clone(), view.downgrade()));
+            }
         }
         match &self.view {
             Some(Ok(view)) => {
@@ -183,7 +215,7 @@ impl Player {
             r#"<!doctype html><meta charset="utf-8"><style>:root{{color-scheme:{scheme}}}html,body{{height:100%;margin:0;background:transparent;overflow:hidden}}body{{display:grid;place-items:center}}audio{{width:100%}}video{{max-width:100%;max-height:100%}}</style><{kind} controls preload="metadata" src="/0" aria-label="{}"></{kind}><script>const m=document.querySelector("{kind}"),say=t=>window.ipc.postMessage(t);m.onerror=()=>say("failed");m.onloadedmetadata=()=>say("size "+(m.videoWidth||0)+" "+(m.videoHeight||0));</script>"#,
             escape(label)
         );
-        let page = cx.new(|cx| Page::player(html, vec![(mime, bytes)], cx));
+        let page = cx.new(|cx| Page::player(label, html, vec![(mime, bytes)], cx));
         let said = cx.subscribe(&page, |player: &mut Player, _, Said(message), cx| {
             if message == "failed" {
                 player.failed = true;
@@ -238,7 +270,7 @@ m.onended=next;m.onerror=()=>stop("failed");say("ready");
 </script>"#,
             serde_json::json!(cues)
         );
-        let page = cx.new(|cx| Page::player(html, media, cx));
+        let page = cx.new(|cx| Page::player("Read aloud", html, media, cx));
         let said = cx.subscribe(&page, |this: &mut Narration, _, Said(message), cx| {
             match message.split_once(' ') {
                 Some(("cue", cue)) => this.cue = cue.parse().ok(),
@@ -358,12 +390,15 @@ impl HtmlView {
     fn start(&mut self, cx: &mut Context<HtmlView>) {
         let place = |view: &mut HtmlView, read: Load<String>, cx: &mut Context<HtmlView>| {
             view.page = match read {
-                Load::Ready(html) => Load::Ready(cx.new(|cx| Page::html(&html, cx))),
+                Load::Ready(html) => {
+                    let name = view.file.path().to_string();
+                    Load::Ready(cx.new(|cx| Page::html(&name, html, cx)))
+                }
                 Load::Failed(error) => Load::Failed(error),
                 Load::Wait(line) => Load::Wait(line),
             };
         };
-        self._loading = load(&self.file, FULL_MAX, |bytes| Ok(decode(&bytes)), place, cx);
+        self._loading = load(&self.file, FULL_MAX, |bytes| Ok(inert(&decode(&bytes))), place, cx);
     }
 }
 
@@ -462,13 +497,6 @@ impl Render for Document {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_policy_stands_before_every_byte_of_the_file() {
-        let page = inert("</head><script>alert(1)</script><base href='https://example.com'>");
-        assert!(page.find("Content-Security-Policy").unwrap() < page.find("</head>").unwrap());
-        assert!(page.find("</head><body>").unwrap() < page.find("<script>").unwrap());
-    }
 
     #[test]
     fn a_player_reads_its_file_in_parts() {
