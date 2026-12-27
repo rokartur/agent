@@ -528,7 +528,7 @@ impl BotForm {
             let list = div().id("bots-groups").role(Role::ListBox).aria_label("Groups").w(px(240.)).p(px(4.)).rounded(radius::LG).border_1().border_color(border).bg(raised).occlude().children(names);
             div().absolute().top(px(60.)).left_0().child(gpui_kit::deferred(list).with_priority(1))
         });
-        let field = Input::new(&self.group, "Group").labelled().muted(look(cx).text_secondary).description("Its heading in the panel. Without one it stands right under the captains.");
+        let field = Input::new(&self.group, "Group").labelled().muted(look.text_secondary).description("Its heading in the panel. Without one it stands right under the captains.");
         div().relative().child(field).children(list).into_any_element()
     }
 
