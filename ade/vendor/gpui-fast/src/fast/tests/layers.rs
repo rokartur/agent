@@ -556,10 +556,10 @@ fn a_tile_scene_keeps_overlapping_primitives_in_drawing_order() {
     assert_eq!(t00.quads[1].bounds, sp(20., 20., 20., 20.));
 }
 
-/// Upstream's glyph quantization, as `Window::paint_glyph` had it.
+/// Upstream's glyph quantization, as `Window::paint_glyph` had it. Agent's change: ties go up.
 fn old_quantize(x: f32, y: f32) -> (f32, f32, u8) {
     use crate::{SUBPIXEL_VARIANTS_X as VX, SUBPIXEL_VARIANTS_Y as VY};
-    let qx = crate::util::round_half_toward_zero(x * VX as f32) / VX as f32;
+    let qx = (x * VX as f32 + 0.5).floor() / VX as f32;
     let qy = crate::util::round_half_toward_zero(y * VY as f32) / VY as f32;
     (qx.trunc(), qy.trunc(), (qx.fract() * VX as f32) as u8)
 }

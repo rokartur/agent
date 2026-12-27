@@ -16,7 +16,8 @@ use ade_host::window::SessionInfo;
 use gpui_kit::component::input::{MovePageDown, MovePageUp};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, InspectedPart, KeyDownEvent, Pixels, Render, Role, SharedString, Size as Area, Subscription, Task, Window, canvas, div, px, relative,
+    AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, InspectedPart, KeyDownEvent, Pixels, Render, Role, SharedString, Size as Area, Subscription, Task, Window, canvas, div, line_breaks, px,
+    relative,
 };
 
 use super::clone::Clone as Unfinished;
@@ -1232,7 +1233,7 @@ fn last_line(words: &str, room: Pixels, window: &Window) -> usize {
     let rest = SharedString::from(words[start..].to_string());
     let line = window.text_system().shape_line(rest.clone(), px(14.), &[window.text_style().to_run(rest.len())], None);
     let (from, mut fits) = (start, start);
-    for place in crate::ui::kit::typeset::breaks(&rest) {
+    for place in line_breaks(&rest) {
         let end = rest[..place].trim_end().len();
         if fits > start && line.x_for_index(end) - line.x_for_index(start - from) > room {
             start = fits;

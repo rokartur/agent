@@ -91,10 +91,9 @@ pub fn section(data: &Value, held: &Held<Value>, busy: bool, disabled: bool, edi
     let first = "Merge the example into your settings. Use a unique name without / and choose openai, anthropic or responses. A preset such as groq supplies the URL and key variable when omitted.";
     let second = "Use a trusted URL. Set api_key_env to a variable name, never a key. An empty string sends no key. Leave models empty to discover them.";
     let how = open.then(|| {
-        text(div(), 400, 14., 20.)
-            .child(div().child(tr(first, cx)))
-            .child(div().child(tr(second, cx)))
-            .child(div().id("example").flex().overflow_x_scroll().font(mono.clone()).whitespace_nowrap().child(div().flex_none().children(EXAMPLE.lines().map(|line| div().child(SharedString::from(line))))))
+        text(div(), 400, 14., 20.).child(div().child(tr(first, cx))).child(div().child(tr(second, cx))).child(
+            div().id("example").flex().overflow_x_scroll().font(mono.clone()).whitespace_nowrap().child(div().flex_none().children(EXAMPLE.lines().map(|line| div().child(SharedString::from(line))))),
+        )
     });
     body.push(div().id("how to").child(head.font_weight(FontWeight::NORMAL)).children(how).into_any_element());
     let words = "Edit custom_providers in ~/.agents/settings.json on this device. Save the file, then reload the list. New sessions use your changes.";

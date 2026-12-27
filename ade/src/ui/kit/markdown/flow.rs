@@ -10,7 +10,7 @@ use std::rc::Rc;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, AvailableSpace, Bounds, ClickEvent, Corners, Element, ElementId, Entity, Font, FontFeatureTag, FontFeatures, FontStyle, FontWeight, GlobalElementId, Hsla, InspectedPart,
-    InspectorElementId, LayoutId, Pixels, ShapedLine, SharedString, Size, Style, StyledText, TextRun, Window, div, fill, point, px, quad, size, transparent_black,
+    InspectorElementId, LayoutId, Pixels, ShapedLine, SharedString, Size, Style, StyledText, TextRun, Window, div, fill, line_breaks, point, px, quad, size, transparent_black,
 };
 use unicode_segmentation::UnicodeSegmentation as _;
 
@@ -19,7 +19,7 @@ use super::parse::Inline;
 use crate::look::{fade, look};
 use crate::ui::kit::focus_ring;
 use crate::ui::kit::selectable::{self, Instead, Place};
-use crate::ui::kit::typeset::{Even, above_and_below, baseline, breaks, cut, even, snapped, spaced};
+use crate::ui::kit::typeset::{Even, above_and_below, baseline, cut, even, snapped, spaced};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Mark {
@@ -270,19 +270,7 @@ impl Type {
     pub fn plain(cx: &App) -> Type {
         let look = look(cx);
         let chip = Chip { scale: 0.86, pad: 0.38, pad_y: 0.1, border: 0., radius: px(6.), font: look.mono.clone(), back: fade(look.foreground, 0.065), color: None, whole: false };
-        Type {
-            font: look.sans.clone(),
-            size: px(14.),
-            line: px(22.4),
-            weight: 400.,
-            strong: 500.,
-            tracking: 0.,
-            color: look.foreground,
-            even: Even::Auto,
-            fixed: false,
-            anywhere: false,
-            chip,
-        }
+        Type { font: look.sans.clone(), size: px(14.), line: px(22.4), weight: 400., strong: 500., tracking: 0., color: look.foreground, even: Even::Auto, fixed: false, anywhere: false, chip }
     }
 
     /// The face, the size and the empty room at both ends of a piece.
@@ -387,7 +375,7 @@ pub fn lay(content: &Content, look: &Type, width: AvailableSpace, window: &mut W
         let measure = |line: Range<usize>| whole(line.start..line.start + content.text[line].trim_end_matches(' ').len());
         // A hair over is no overflow: widths come from the same shaping, summed in another order.
         let fits = |line: Range<usize>| measure(line) <= limit + px(0.01);
-        let places: Vec<usize> = breaks(hard).into_iter().map(|at| range.start + at).collect();
+        let places: Vec<usize> = line_breaks(hard).into_iter().map(|at| range.start + at).collect();
         let mut breaks = places.iter().copied().peekable();
         let mut line = range.start;
         let mut rows = Vec::new();

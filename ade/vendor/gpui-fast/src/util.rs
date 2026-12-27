@@ -125,22 +125,27 @@ pub(crate) fn atomic_incr_if_not_zero(counter: &AtomicUsize) -> usize {
     }
 }
 
+/// Agent's change: from this fraction on a value rounds up. It lies between the last two units of layout (1/64) up to
+/// 0.5, so a half stays one whatever sums, or scrolling by whole pixels, led to it.
+pub(crate) const HALF: f32 = 0.5 - 1. / 256.;
+
 /// Rounds to the nearest integer. Agent's change: 0.5 ties go up, as in Blink's pixel snapping; upstream's, and the
 /// name, have them toward zero.
 #[inline]
 pub(crate) fn round_half_toward_zero(value: f32) -> f32 {
-    (value + 0.5).floor()
+    let whole = value.floor();
+    whole + f32::from(value - whole >= HALF)
 }
 
 #[inline]
 pub(crate) fn round_half_toward_zero_f64(value: f64) -> f64 {
-    (value + 0.5).floor()
+    let whole = value.floor();
+    whole + f64::from(value - whole >= f64::from(HALF))
 }
 
 #[inline]
 pub(crate) fn round_to_device_pixel(logical: f32, scale_factor: f32) -> f32 {
-    // Agent's change: from the layout's own unit, so a half stays one whatever sums led to it.
-    round_half_toward_zero((logical * scale_factor * 64.).round() / 64.)
+    round_half_toward_zero(logical * scale_factor)
 }
 
 /// Agent's change: a length keeps its fraction of a device pixel, cut to 1/64 as Blink's do. Upstream rounds every length
@@ -148,9 +153,6 @@ pub(crate) fn round_to_device_pixel(logical: f32, scale_factor: f32) -> f32 {
 #[inline]
 pub(crate) fn layout_unit(logical: f32, scale_factor: f32) -> f32 {
     let units = logical * scale_factor * 64.;
-    if old_lengths() {
-        return units.round() / 64.;
-    }
     // What only the arithmetic left under a whole unit is that unit.
     let near = units.round();
     if (units - near).abs() < 0.02 { near / 64. } else { units.trunc() / 64. }
@@ -176,12 +178,6 @@ pub(crate) fn ceil_to_device_pixel(logical: f32, scale_factor: f32) -> f32 {
     (logical * scale_factor).ceil()
 }
 
-/// For the time of one measurement: lengths as they were.
-pub(crate) fn old_lengths() -> bool {
-    static OLD: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("K3_OLD").is_some());
-    *OLD
-}
-
 #[cfg(test)]
 mod tests {
     use crate::{Task, TestAppContext};
@@ -190,19 +186,19 @@ mod tests {
 
     #[test]
     fn test_round_half_toward_zero() {
-        // Midpoint ties go toward zero
-        assert_eq!(round_half_toward_zero(0.5), 0.0);
-        assert_eq!(round_half_toward_zero(1.5), 1.0);
-        assert_eq!(round_half_toward_zero(2.5), 2.0);
+        // Agent's change: midpoint ties go up, also where a sum of floats left a midpoint a little under itself
+        assert_eq!(round_half_toward_zero(0.5), 1.0);
+        assert_eq!(round_half_toward_zero(1.5), 2.0);
+        assert_eq!(round_half_toward_zero(1.4999), 2.0);
         assert_eq!(round_half_toward_zero(-0.5), 0.0);
         assert_eq!(round_half_toward_zero(-1.5), -1.0);
-        assert_eq!(round_half_toward_zero(-2.5), -2.0);
+        assert_eq!(round_half_toward_zero(-1.5001), -1.0);
 
-        // Non-midpoint values round to nearest
-        assert_eq!(round_half_toward_zero(1.5001), 2.0);
-        assert_eq!(round_half_toward_zero(1.4999), 1.0);
-        assert_eq!(round_half_toward_zero(-1.5001), -2.0);
-        assert_eq!(round_half_toward_zero(-1.4999), -1.0);
+        // Other units of layout round to nearest
+        assert_eq!(round_half_toward_zero(1. + 33. / 64.), 2.0);
+        assert_eq!(round_half_toward_zero(1. + 31. / 64.), 1.0);
+        assert_eq!(round_half_toward_zero(-1. - 33. / 64.), -2.0);
+        assert_eq!(round_half_toward_zero(-1. - 31. / 64.), -1.0);
 
         // Integers are unchanged
         assert_eq!(round_half_toward_zero(0.0), 0.0);
@@ -212,19 +208,19 @@ mod tests {
 
     #[test]
     fn test_device_pixel_helpers() {
-        // Snap uses half-toward-zero: 1.0 * 1.5 = 1.5 ties toward 1.0.
-        assert_eq!(round_to_device_pixel(1.0, 1.5), 1.0);
+        // Agent's change: 1.0 * 1.5 = 1.5 ties go up.
+        assert_eq!(round_to_device_pixel(1.0, 1.5), 2.0);
         // Below the tie rounds down, above rounds up.
         assert_eq!(round_to_device_pixel(0.3, 2.0), 1.0);
         assert_eq!(round_to_device_pixel(1.4, 1.0), 1.0);
         assert_eq!(round_to_device_pixel(1.6, 1.0), 2.0);
 
-        // Stroke uses snap, but clamps non-zero input up to at least 1dp.
+        // Agent's change: strokes go down to a whole device pixel, but clamp non-zero input up to at least 1dp.
         assert_eq!(round_stroke_to_device_pixel(0.0, 1.0), 0.0);
         assert_eq!(round_stroke_to_device_pixel(0.4, 1.0), 1.0);
         assert_eq!(round_stroke_to_device_pixel(0.5, 1.0), 1.0);
         assert_eq!(round_stroke_to_device_pixel(1.0, 1.5), 1.0);
-        assert_eq!(round_stroke_to_device_pixel(1.6, 1.0), 2.0);
+        assert_eq!(round_stroke_to_device_pixel(1.6, 1.0), 1.0);
 
         // Cover's near edge floors, far edge ceils. Together they form a strict superset.
         assert_eq!(floor_to_device_pixel(0.3, 2.0), 0.0);
@@ -240,9 +236,9 @@ mod tests {
 
     #[test]
     fn test_round_half_toward_zero_f64() {
-        assert_eq!(round_half_toward_zero_f64(0.5), 0.0);
+        assert_eq!(round_half_toward_zero_f64(0.5), 1.0);
         assert_eq!(round_half_toward_zero_f64(-0.5), 0.0);
-        assert_eq!(round_half_toward_zero_f64(1.5), 1.0);
+        assert_eq!(round_half_toward_zero_f64(1.5), 2.0);
         assert_eq!(round_half_toward_zero_f64(-1.5), -1.0);
         assert_eq!(round_half_toward_zero_f64(2.5001), 3.0);
     }

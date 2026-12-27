@@ -331,9 +331,8 @@ impl TaffyLayoutEngine {
     // by `scale_factor`, so that snapping targets physical pixels. Bounds
     // are divided by `scale_factor` before being returned to GPUI.
     //
-    // Midpoints are rounded toward zero. This is a stylistic choice: a
-    // 1-logical-pixel line at 150% scale should render as 1 dp rather than
-    // 2 dp.
+    // Agent's change: midpoints are rounded up, as Blink's; a border goes
+    // down to a whole device pixel.
     //
     // Pixel snapping is done in two phases:
     //
@@ -815,7 +814,8 @@ mod tests {
         );
         assert_eq!(
             taffy_border.left,
-            taffy::style::LengthPercentage::length(2.0)
+            // Agent's change: 1.6 goes down, as a CSS border.
+            taffy::style::LengthPercentage::length(1.0)
         );
     }
 }

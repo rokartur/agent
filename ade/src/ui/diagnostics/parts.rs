@@ -216,7 +216,8 @@ pub fn stats(numbers: [Stat; 4], room: Room, window: &mut Window, cx: &mut App) 
                 let button = button.size(px(14.)).flex_none().text_color(fade(muted, 0.6)).hover(move |style| style.text_color(strong)).child(icon("info", 12.));
                 Tooltip::text(tip).side(Placement::Bottom).on(button)
             });
-            let head = small(500).flex().min_w_0().items_center().gap(px(6.)).text_color(fade(muted, 0.7)).child(div().min_w_0().overflow_hidden().child(caps(stat.label.clone()).truncate())).children(info);
+            let head =
+                small(500).flex().min_w_0().items_center().gap(px(6.)).text_color(fade(muted, 0.7)).child(div().min_w_0().overflow_hidden().child(caps(stat.label.clone()).truncate())).children(info);
             let value = mono(text(div(), 400, 18., 28.), cx).mt(px(4.)).truncate().text_color(tone_color(stat.tone, cx)).child(stat.value.clone());
             div().id(stat.label.clone()).role(Role::Group).aria_label(format!("{}: {}", stat.label, stat.value)).min_w_0().px(px(room.inset)).py(px(12.)).child(head).child(value).into_any_element()
         })
@@ -358,12 +359,11 @@ impl RenderOnce for Table {
             Kind::Dense => (small(700), 0.7, 16. + 16. + 1.),
             Kind::Open => (small(700), 0.7, 16. + 20. + 1.),
         };
-        let titles = self
-            .columns
-            .iter()
-            .enumerate()
-            .map(|(at, column)| cell(at, if open { 10. } else { 8. }).role(Role::ColumnHeader).aria_label(tr(column.title, cx)).when(column.right, |cell| cell.text_right()).child(caps(tr(column.title, cx))));
-        let head = head.id("head").role(Role::Row).flex().w_full().min_h(px(high)).items_center().border_b_1().border_color(fade(look.border, 0.6)).text_color(fade(look.text_muted, dim)).children(titles);
+        let titles = self.columns.iter().enumerate().map(|(at, column)| {
+            cell(at, if open { 10. } else { 8. }).role(Role::ColumnHeader).aria_label(tr(column.title, cx)).when(column.right, |cell| cell.text_right()).child(caps(tr(column.title, cx)))
+        });
+        let head =
+            head.id("head").role(Role::Row).flex().w_full().min_h(px(high)).items_center().border_b_1().border_color(fade(look.border, 0.6)).text_color(fade(look.text_muted, dim)).children(titles);
         let count = self.rows.len();
         let (over, hovers) = (self.hover.map(|share| fade(look.surface_muted, share)), self.hover.is_some());
         let mut rows = Vec::with_capacity(count);
@@ -378,15 +378,22 @@ impl RenderOnce for Table {
         let body = div().flex().flex_col().children(rows).children(empty);
         let id = ElementId::from(self.id);
         let table = div().relative().w_full().min_w(px(self.least));
+        // The group's own tint, made opaque: the rows pass under the head, and the edges fade into it.
+        let back = mix_srgb(look.surface_raised, 0.4, look.background);
         match self.highest {
             // The head stays in place over the rows, which pass under it.
             Some(highest) => {
                 let handle = window.use_keyed_state(part(&id, "scroll"), cx, |_, _| ScrollHandle::new()).read(cx).clone();
-                let back = mix_srgb(look.surface_raised, 0.4, look.background);
                 let head = head.relative().top(-handle.offset().y).bg(back);
-                ScrollArea::plain(id, ScrollbarAxis::Both).name(self.name).focusable().track_scroll(&handle).w_full().max_h(px(highest)).child(table.flex().flex_col_reverse().child(body).child(head))
+                ScrollArea::new(id, ScrollbarAxis::Both, back)
+                    .name(self.name)
+                    .focusable()
+                    .track_scroll(&handle)
+                    .w_full()
+                    .max_h(px(highest))
+                    .child(table.flex().flex_col_reverse().child(body).child(head))
             }
-            None => ScrollArea::plain(id, ScrollbarAxis::Horizontal).name(self.name).focusable().w_full().child(table.child(head).child(body)),
+            None => ScrollArea::new(id, ScrollbarAxis::Horizontal, back).name(self.name).focusable().w_full().child(table.child(head).child(body)),
         }
     }
 }

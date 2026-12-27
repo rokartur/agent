@@ -230,11 +230,7 @@ fn measure_inputs(
         .line_height
         .to_pixels(font_size.into(), window.rem_size());
     let scale_factor = window.scale_factor();
-    let line_height = if crate::util::old_lengths() {
-        window.pixel_snap(line_height)
-    } else {
-        Pixels(crate::util::layout_unit(line_height.0, scale_factor) / scale_factor)
-    };
+    let line_height = Pixels(crate::util::layout_unit(line_height.0, scale_factor) / scale_factor);
     TextMeasureInputs {
         text,
         runs,

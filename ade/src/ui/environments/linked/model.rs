@@ -355,7 +355,7 @@ pub fn revoke_note(label: &str) -> String {
 #[cfg(any(test, feature = "driver"))]
 #[cfg_attr(not(test), allow(dead_code, unused_imports))]
 pub mod tests {
-    use ade_host::linked_hosts::{InvitationTicket, Linked, RouteView, Sharing};
+    use ade_host::linked_hosts::{Linked, RouteView, Sharing};
     use serde_json::json;
 
     use ade_host::linked_hosts::Access;

@@ -794,7 +794,7 @@ impl DiffReview {
                 let place = self.items.iter().enumerate().find_map(|(at, item)| {
                     let Item::Lines(block, range) = item else { return None };
                     let row = (block.file.id == file).then(|| block.find(side, line)).flatten()?.1;
-                    range.contains(&row).then(|| (at, self.lines_down(block, range, row)))
+                    range.contains(&row).then(|| (at, self.down_lines(block, range, row)))
                 });
                 if let Some((item_ix, into)) = place {
                     self.list.scroll_to(self.above(item_ix, into, under, cx));
@@ -804,7 +804,7 @@ impl DiffReview {
                 let at = find(&|item| matches!(item, Item::Lines(own, range) if own.id == block && range.contains(&row)));
                 let Some((item_ix, Item::Lines(block, range))) = at.map(|at| (at, &self.items[at])) else { return };
                 // Lines that wrap are not counted here: the row is then a little under the place it is brought to.
-                let into = self.lines_down(block, range, row);
+                let into = self.down_lines(block, range, row);
                 let place = self.list.bounds_for_item(item_ix).map(|bounds| bounds.top() + into);
                 let seen = place.is_some_and(|place| place >= view.top() + px(80.) && place + draw::LINE <= view.bottom());
                 if !seen {
@@ -823,7 +823,7 @@ impl DiffReview {
     }
 
     /// How far down an entry one of its rows is, while none of them wraps.
-    fn lines_down(&self, block: &Block, range: &Range<usize>, row: usize) -> Pixels {
+    fn down_lines(&self, block: &Block, range: &Range<usize>, row: usize) -> Pixels {
         let pad = if self.edge(block, range.start) { px(4.) } else { px(0.) };
         pad + draw::LINE * (row - range.start) as f32
     }
@@ -848,10 +848,10 @@ impl DiffReview {
         let over = |at: &usize| self.list.bounds_for_item(*at).is_some_and(|bounds| bounds.top() <= view.center().y);
         let (at, block, range) = (top..self.items.len()).take_while(over).filter_map(|at| if let Item::Lines(block, range) = &self.items[at] { Some((at, block, range)) } else { None }).last()?;
         let start = self.list.bounds_for_item(at)?.top();
-        let down = (view.center().y - start - self.lines_down(block, range, range.start)) / draw::LINE;
+        let down = (view.center().y - start - self.down_lines(block, range, range.start)) / draw::LINE;
         let row = (range.start + down.max(0.) as usize).min(range.end.checked_sub(1)?);
         let (side, line) = block.columns().find_map(|column| positions(block.row(row, column)?, column).last())?;
-        Some(Goal::KeepLine { file: block.file.id.clone(), side, line, under: start + self.lines_down(block, range, row) - view.top() })
+        Some(Goal::KeepLine { file: block.file.id.clone(), side, line, under: start + self.down_lines(block, range, row) - view.top() })
     }
 
     fn scrolled(&mut self, cx: &mut Context<DiffReview>) {

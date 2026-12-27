@@ -1,6 +1,5 @@
 //! OPS-08, OPS-09, OPS-12: what the diagnostics pages work out before they draw anything.
 
-use ade_host::diagnostics::ResourceGroups;
 use gpui_kit::TestAppContext;
 
 use super::*;

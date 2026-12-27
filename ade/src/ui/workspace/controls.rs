@@ -101,6 +101,11 @@ impl RenderOnce for Tool {
 pub fn drags_window(bar: Stateful<Div>) -> Stateful<Div> {
     bar.window_control_area(WindowControlArea::Drag)
         .on_mouse_down(MouseButton::Left, |event, window, _| {
+            // A control in it took the press, or a bar inside this one.
+            if window.default_prevented() {
+                return;
+            }
+            window.prevent_default();
             if event.click_count == 2 {
                 window.titlebar_double_click();
             } else {
@@ -109,3 +114,40 @@ pub fn drags_window(bar: Stateful<Div>) -> Stateful<Div> {
         })
 }
 
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use gpui_kit::base::Root;
+    use gpui_kit::{Context, Modifiers, TestAppContext, div, point};
+
+    use super::*;
+
+    struct Bar(Rc<Cell<usize>>);
+
+    impl Render for Bar {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Bar>) -> impl IntoElement {
+            let clicks = self.0.clone();
+            drags_window(div().id("bar")).size_full().child(drags_window(div().id("inner")).size_full().child(Tool::new("One", "x").on_click(move |_, _, _| clicks.set(clicks.get() + 1))))
+        }
+    }
+
+    /// The window of a test cannot be moved: it panics when it is asked to.
+    #[gpui_kit::test]
+    fn a_press_on_a_control_of_the_title_bar_does_not_move_the_window(cx: &mut TestAppContext) {
+        let clicks = Rc::new(Cell::new(0));
+        let counted = clicks.clone();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::ui::kit::install(cx);
+        });
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            crate::look::install(crate::look::Choice::default(), window, cx);
+            let bar = cx.new(|_| Bar(counted));
+            Root::new(bar, window, cx)
+        });
+        cx.run_until_parked();
+        cx.simulate_click(point(px(14.), px(14.)), Modifiers::default());
+        assert_eq!(clicks.get(), 1);
+    }
+}

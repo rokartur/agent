@@ -237,25 +237,13 @@ pub fn display(id: impl Into<gpui_kit::ElementId>, formula: &Formula, text: Pixe
     let (up, down) = formula.extent(text, window);
     let (own, color, width) = (formula.clone(), look.foreground, formula.width(text));
     let selection = look.selection;
-    let line = div()
-        .data("class", "katex-display katex-html")
-        .h(up + down)
-        .w(width)
-        .flex_none()
-        .mx_auto()
-        .child(canvas(move |bounds, window, _| (own, window.exact_bounds(bounds)), move |_, (formula, bounds), window, cx| formula.paint(bounds.origin + point(px(0.), up), text, color, window, cx)).size_full());
+    let line = div().data("class", "katex-display katex-html").h(up + down).w(width).flex_none().mx_auto().child(
+        canvas(move |bounds, window, _| (own, window.exact_bounds(bounds)), move |_, (formula, bounds), window, cx| formula.paint(bounds.origin + point(px(0.), up), text, color, window, cx))
+            .size_full(),
+    );
     let line = selectable::whole(formula.copied(), "\n\n", selection, line);
     // The web sets it as a paragraph with KaTeX's margin of one em over and under it.
-    let frame = frame
-        .id(id)
-        .data("tex", &formula.tex)
-        .data("display", "")
-        .overflow_x_scroll()
-        .py(px(8.) + text * 0.9)
-        .flex()
-        .child(line)
-        .role(gpui_kit::Role::Math)
-        .aria_label(formula.tex.clone());
+    let frame = frame.id(id).data("tex", &formula.tex).data("display", "").overflow_x_scroll().py(px(8.) + text * 0.9).flex().child(line).role(gpui_kit::Role::Math).aria_label(formula.tex.clone());
     crate::ui::kit::sideways::Sideways(frame).into_any_element()
 }
 
