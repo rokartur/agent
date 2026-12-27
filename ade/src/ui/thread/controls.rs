@@ -4,10 +4,11 @@
 use gpui_kit::base::Button;
 use gpui_kit::component::input as field;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ClickEvent, Div, ElementId, Entity, Hsla, Role, SharedString, Stateful, Window, div, px};
+use gpui_kit::{App, ClickEvent, Div, ElementId, Entity, Focusable as _, Hsla, Role, SharedString, Stateful, Window, div, px};
 
 use crate::look::{duration, look, radius, text};
 use crate::ui::icons::icon;
+use crate::ui::kit::focus_ring;
 use crate::ui::kit::text_shimmer::TextShimmer;
 use crate::ui::kit::tooltip::tip;
 
@@ -71,16 +72,17 @@ pub fn bare_square(id: impl Into<ElementId>, label: impl Into<SharedString>, gly
 
 /// `FindBar`: a find field over a view. Its keys are the caller's.
 pub fn find_bar(
-    label: &'static str,
     input: &Entity<field::InputState>,
     count: SharedString,
     previous: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     next: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    window: &Window,
     cx: &App,
 ) -> Stateful<Div> {
     let look = look(cx);
-    let input = field::Input::new(input).appearance(false).bordered(false).focus_bordered(false).aria_label(label);
+    let ring = input.focus_handle(cx).is_focused(window).then(|| focus_ring(radius::MD, 0., 1., cx));
+    let input = field::Input::new(input).appearance(false).bordered(false).focus_bordered(false).aria_label("Find in thread").h_auto().p_0();
     div()
         .id("find")
         .role(Role::Search)
@@ -98,11 +100,11 @@ pub fn find_bar(
         .bg(look.surface)
         .text_color(look.foreground)
         .shadow(vec![crate::look::shadow(0.1, 4., 6., -1.), crate::look::shadow(0.1, 2., 4., -2.)])
-        .child(text(div(), 400, 13., 19.5).w(px(200.)).px(px(8.)).child(input))
+        .child(text(div(), 400, 13., 19.5).relative().w(px(200.)).px(px(8.)).child(input).children(ring))
         .child(text(div(), 400, 12., 16.).id("find-count").role(Role::Status).aria_label(count.clone()).w(px(72.)).text_color(look.text_secondary).child(count))
-        .child(icon_button("find-previous", "Previous match", "chevron-up", cx, previous))
-        .child(icon_button("find-next", "Next match", "chevron-down", cx, next))
-        .child(icon_button("find-close", "Close find", "close", cx, close))
+        .child(icon_button("find-previous", "Previous match", "chevron-up", cx, previous).h(px(36.)))
+        .child(icon_button("find-next", "Next match", "chevron-down", cx, next).h(px(36.)))
+        .child(icon_button("find-close", "Close find", "close", cx, close).h(px(36.)))
 }
 
 /// A line that opens what is under it (`Disclosure`).
