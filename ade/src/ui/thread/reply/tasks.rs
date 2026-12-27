@@ -74,28 +74,19 @@ pub struct Tasks {
     groups: Vec<&'static str>,
     shown: Vec<Card>,
     rows: Rows,
-    waited: bool,
-    _heard: [Subscription; 2],
+    _heard: Subscription,
 }
 
 impl Tasks {
     pub fn new(desk: Desk, reply: Rc<SessionReply>, scope: Option<SharedString>, window: &mut Window, cx: &mut Context<Tasks>) -> Tasks {
         bind_groups(cx);
         let query = cx.new(|cx| InputState::new(window, cx).placeholder("Filter tasks"));
-        let heard = [
-            cx.subscribe(&query, |this, _, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::Change) {
-                    this.find(cx);
-                }
-            }),
-            cx.observe_in(&desk.wait, window, |this, _, window, cx| {
-                let pending = this.desk.pending(cx);
-                if std::mem::replace(&mut this.waited, pending) && !pending {
-                    this.rows.go(0, window, cx);
-                }
-            }),
-        ];
-        let mut this = Tasks { waited: desk.pending(cx), desk, reply, scope: scope.unwrap_or_else(|| "all".into()), query, groups: Vec::new(), shown: Vec::new(), rows: Rows::new(0, cx), _heard: heard };
+        let heard = cx.subscribe(&query, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.find(cx);
+            }
+        });
+        let mut this = Tasks { desk, reply, scope: scope.unwrap_or_else(|| "all".into()), query, groups: Vec::new(), shown: Vec::new(), rows: Rows::new(0, cx), _heard: heard };
         this.find(cx);
         this
     }
@@ -104,12 +95,15 @@ impl Tasks {
         self.rows.handle(0)
     }
 
-    pub fn renew(&mut self, reply: Rc<SessionReply>, window: &mut Window, cx: &mut Context<Tasks>) {
+    pub fn renew(&mut self, reply: Rc<SessionReply>, cx: &mut Context<Tasks>) {
         self.reply = reply;
         self.find(cx);
-        if !self.desk.pending(cx) {
-            self.rows.go(0, window, cx);
-        }
+    }
+
+    /// Puts the focus on the first task. The page around the list says when: the frame that showed the list keeps it a
+    /// moment after another answer took its place, and the list must not take the focus from that answer.
+    pub fn settle(&self, window: &mut Window, cx: &mut Context<Tasks>) {
+        self.rows.go(0, window, cx);
     }
 
     /// The group that shows; all of them when the chosen one has none left.

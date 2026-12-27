@@ -132,7 +132,7 @@ impl Choices {
         self.tasks = match self.tasks.take() {
             _ if !self.nature.tasks => None,
             Some(tasks) => {
-                tasks.update(cx, |tasks, cx| tasks.renew(reply.clone(), window, cx));
+                tasks.update(cx, |tasks, cx| tasks.renew(reply.clone(), cx));
                 Some(tasks)
             }
             None => Some(cx.new(|cx| Tasks::new(self.desk.clone(), reply.clone(), self.panel.scope.clone(), window, cx))),
@@ -164,7 +164,9 @@ impl Choices {
             return;
         }
         let command = &self.panel.command;
-        if self.nature.shell {
+        if let Some(tasks) = &self.tasks {
+            tasks.update(cx, |tasks, cx| tasks.settle(window, cx));
+        } else if self.nature.shell {
             self.words.1.scroll_to_bottom();
             self.words.0.focus(window, cx);
         } else if self.nature.diff {

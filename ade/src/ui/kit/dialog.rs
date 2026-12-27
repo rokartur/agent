@@ -14,7 +14,7 @@ use std::rc::Rc;
 
 use gpui_kit::base::{self, Root, RootPlugin};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, Pixels, Role, ScrollHandle, SharedString, StyleRefinement, WeakEntity, Window, canvas, div, px, transparent_black};
+use gpui_kit::{AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, Pixels, Role, ScrollHandle, SharedString, StyleRefinement, Subscription, WeakEntity, Window, canvas, div, px, transparent_black};
 
 pub use super::markdown::prose;
 pub use super::overlay::Initial;
@@ -216,6 +216,12 @@ impl Handle {
         self.host.upgrade().is_some_and(|host| host.read(cx).stack.iter().any(|shown| shown.id == self.id && shown.layer.is_some()))
     }
 
+    /// Whether something in it has the focus, its close button too.
+    pub fn contains_focused(&self, window: &Window, cx: &App) -> bool {
+        let Some(host) = self.host.upgrade() else { return false };
+        host.read(cx).stack.iter().find(|shown| shown.id == self.id && shown.layer.is_some()).is_some_and(|shown| shown.focus.contains_focused(window, cx))
+    }
+
     /// What Escape does in it: it asks and closes.
     pub fn escape(&self, window: &mut Window, cx: &mut App) {
         self.ask(Reason::Escape, window, cx);
@@ -247,10 +253,25 @@ struct Shown {
 pub struct Dialogs {
     stack: Vec<Shown>,
     last: usize,
+    _lost: Subscription,
 }
 
 pub fn install(cx: &mut App) {
-    Root::register_plugin(cx, |_, _: &mut Context<Dialogs>| Dialogs { stack: Vec::new(), last: 0 });
+    Root::register_plugin(cx, |window, cx: &mut Context<Dialogs>| {
+        // A control that goes while it has the focus leaves it to its dialog, which hears the keys and gives the focus
+        // back when it closes. What closes or opens now moves the focus in the same step, which may come after this frame.
+        let lost = cx.on_focus_lost(window, |_, window, cx| {
+            let lost = window.focused(cx);
+            cx.defer_in(window, move |dialogs, window, cx| {
+                let top = dialogs.stack.iter().rfind(|shown| shown.layer.is_some());
+                if let Some(top) = top.filter(|_| window.focused(cx) == lost) {
+                    let panel = if top.dialog.own.is_some() { top.focus.clone() } else { top.panel.clone() };
+                    panel.focus(window, cx);
+                }
+            });
+        });
+        Dialogs { stack: Vec::new(), last: 0, _lost: lost }
+    });
 }
 
 /// Whether a dialog covers the window, whose own shortcuts rest then.
