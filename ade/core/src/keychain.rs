@@ -157,7 +157,14 @@ mod system {
             CredFree(found.cast());
             secret
         };
-        String::from_utf8(secret).map_err(|_| "The item in Windows Credential Manager is not text.".into())
+        // `write` stores UTF-8. `cmdkey` and Credential Manager's own window store UTF-16, whose letters have zero bytes.
+        let text = if secret.contains(&0) {
+            let units: Vec<u16> = secret.chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect();
+            String::from_utf16(&units).ok()
+        } else {
+            String::from_utf8(secret).ok()
+        };
+        text.ok_or("The item in Windows Credential Manager is not text.".into())
     }
 
     pub(super) fn remove(service: &str) -> Result<(), String> {
