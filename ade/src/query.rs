@@ -123,7 +123,7 @@ pub fn watch<T: 'static, V: 'static>(held: &Held<T>, cx: &mut Context<V>) -> Sub
 }
 
 /// The same for a view that acts on the answer.
-pub fn watch_in<T: 'static, V: 'static>(held: &Held<T>, window: &Window, cx: &mut Context<V>, mut changed: impl FnMut(&mut V, &mut Window, &mut Context<V>) + 'static) -> Subscription {
+pub fn watch_in<T: 'static, V: 'static>(held: &Held<T>, window: &mut Window, cx: &mut Context<V>, mut changed: impl FnMut(&mut V, &mut Window, &mut Context<V>) + 'static) -> Subscription {
     cx.observe_in(&held.query, window, move |view, _, window, cx| changed(view, window, cx))
 }
 

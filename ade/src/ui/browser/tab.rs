@@ -183,6 +183,11 @@ fn page_placement(place: Bounds<Pixels>, device: Viewport, zoom: f64) -> (Bounds
     (layout.bounds(place.origin), viewport::emulation(device, layout, zoom))
 }
 
+/// Asks the tab's page for `action`.
+fn does(action: fn() -> BrowserAction, cx: &mut Context<Browser>) -> impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static + use<> {
+    cx.listener(move |this: &mut Browser, _, _, cx| this.act(action(), cx))
+}
+
 fn extent_of(bounds: Bounds<Pixels>) -> Extent {
     extent(f32::from(bounds.size.width).into(), f32::from(bounds.size.height).into())
 }
@@ -1188,7 +1193,6 @@ impl Browser {
             let name = tr(label, cx);
             tool(id, name, glyph, window, cx).disabled(off).when(off, |button| button.opacity(0.4).hover(|style| style.bg(gpui_kit::transparent_black())))
         };
-        let does = |action: fn() -> BrowserAction, cx: &mut Context<Browser>| cx.listener(move |this: &mut Browser, _, _, cx| this.act(action(), cx));
         let back = button("back", "Back", "arrow-left", !back, window, cx).on_click(does(|| BrowserAction::Back, cx));
         let forward = button("forward", "Forward", "arrow-right", !forward, window, cx).on_click(does(|| BrowserAction::Forward, cx));
         let again = if loading {

@@ -73,9 +73,9 @@ fn a_switch_of_a_key_is_written_for_this_device(cx: &mut TestAppContext) {
     let view = page.read_with(cx, |page, cx| page.device.data(cx).cloned()).expect("the settings were read");
     let field = view.pages.iter().find(|page| page.title == "Notifications").unwrap().fields.iter().find(|field| field.value.is_boolean()).expect("a switch").clone();
     let turned = !field.value.as_bool().unwrap();
-    let done = page.update_in(cx, |page, window, cx| page.act(None, None, &field, Ask::Set(Some(turned.into())), window, cx));
+    page.update_in(cx, |page, window, cx| page.act(None, None, &field, Ask::Set(Some(turned.into())), window, cx)).detach();
     cx.run_until_parked();
-    assert!(cx.executor().block_test(done));
+    assert_eq!(page.read_with(cx, |page, _| page.error.clone()), "");
     let after = store(cx);
     assert_ne!(before, after);
     let at = field.path.iter().fold(&after, |value, key| &value[key]);
