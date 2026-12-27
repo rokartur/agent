@@ -15,9 +15,10 @@ use super::figure::Figure;
 use super::figures::tint;
 use super::model::{BotStatus, LineTone, age, belongings, last_active, line_of, status_of, talk_status, talks_of};
 use super::parts::{now, open_session, pressable};
-use crate::look::page::{icon, px, text};
+use crate::look::page::{px, text};
 use crate::look::color::parse;
 use crate::look::{duration, fade, floating, look, radius};
+use crate::ui::icons::icon;
 use crate::ui::kit::{motion, overlay, part, tabular};
 
 /// The colors of the sidebar the bots stand in (`--sb-*`, `--bots-*`).

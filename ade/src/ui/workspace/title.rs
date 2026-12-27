@@ -10,10 +10,11 @@ use gpui_kit::{AnyElement, App, Bounds, ClickEvent, Context, CursorStyle, Div, M
 
 use super::controls::{Tool, drags_window};
 use super::{Issue, Workspace, project_of};
-use crate::look::page::{icon, px, text};
+use crate::look::page::{px, text};
 use crate::i18n::tr;
 use crate::look::{color, fade, look, page_px, page_width, radius, raised, shadow, title_height};
 use crate::prefs;
+use crate::ui::icons::icon;
 use crate::ui::appearance::backdrop;
 use crate::ui::dock::layout::Region;
 use crate::ui::dock::view::Drag;
@@ -430,7 +431,7 @@ impl Workspace {
         let (dark, accent) = (look_.dark, look_.window_primary);
         let shadows = if dark { vec![inset(0.12), shadow(0.24, 1., 2., 0.)] } else { vec![inset(0.16), gpui_kit::BoxShadow { color: fade(accent, 0.24), ..shadow(1., 1., 2., 0.) }] };
         let own = |button: Button| button.h(px(28.)).min_h(px(28.)).px(px(9.)).rounded(radius::LG).gap(px(6.));
-        let glyph = |name: &str| icon(name, 16.).ml(px(-4.));
+        let glyph = |name: &str| icon(name, crate::look::page::length(16.)).ml(px(-4.));
         let add = own(Button::new("add-project"))
             .bg(accent)
             .text_color(gpui_kit::white())

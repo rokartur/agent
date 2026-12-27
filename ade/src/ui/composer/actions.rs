@@ -10,7 +10,7 @@ use gpui_kit::{AnyElement, App, ClickEvent, ElementId, Hsla, SharedString, Windo
 
 use super::send::Primary;
 use crate::i18n::tr;
-use crate::look::{fade, look, mix, text};
+use crate::look::{fade, look, mix, page, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::tooltip::Tooltip;
@@ -81,7 +81,7 @@ impl RenderOnce for Round {
         let focus = window.use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle()).read(cx).clone();
         let look = look(cx);
         let hint = mix(look.background, 0.58, look.foreground);
-        let ring = focus_visible(&focus, window).then(|| focus_ring(px(12.), 1., 1., cx));
+        let ring = focus_visible(&focus, window).then(|| focus_ring(page::px(12.), 1., 1., cx));
         let off = self.click.is_none() && self.look == Face::Night;
         let round = div()
             .id(self.id)
@@ -92,10 +92,10 @@ impl RenderOnce for Round {
             .relative()
             .flex()
             .flex_none()
-            .size(px(32.))
+            .size(page::px(32.))
             .items_center()
             .justify_center()
-            .rounded(px(12.))
+            .rounded(page::px(12.))
             .border_1()
             .border_color(transparent_black());
         let round = match self.look {

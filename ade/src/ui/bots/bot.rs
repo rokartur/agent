@@ -14,9 +14,10 @@ use super::model::{amount, belongings, dollars, folder_name, job_label, job_tone
 use super::parts::*;
 use super::state::{Acts, BOTS};
 use super::{new_job, new_memory};
-use crate::look::page::{icon, px};
+use crate::look::page::px;
 use crate::look::look;
 use crate::query::{self, Held};
+use crate::ui::icons::icon;
 use crate::ui::automations::model::format_when;
 use crate::ui::kit::badge::{Badge, Tone};
 use crate::ui::kit::button::Variant;

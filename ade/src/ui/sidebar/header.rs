@@ -7,9 +7,10 @@ use gpui_kit::{App, Context, CursorStyle, Div, Focusable as _, KeyDownEvent, Mou
 
 use super::Sidebar;
 use super::facts::has_filter;
-use crate::look::page::{icon, px, text};
+use crate::look::page::{px, text};
 use crate::i18n::tr;
 use crate::look::{look, radius, title_height};
+use crate::ui::icons::icon;
 use crate::ui::kit::{focus_ring, focus_visible, tooltip};
 use crate::ui::nav::{self, Go};
 use crate::ui::workspace::controls::{Tool, drags_window};

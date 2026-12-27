@@ -291,7 +291,7 @@ pub fn setting(id: &'static str, glyph: &str, label: SharedString, act: impl Fn(
         .cursor_pointer()
         .hover(move |style| style.bg(over))
         .on_click(move |_, window, cx| act(window, cx))
-        .child(div().text_color(look.text_muted).child(page::icon(glyph, 16.)))
+        .child(div().text_color(look.text_muted).child(icon(glyph, 16.)))
         .child(label)
         .into_any_element()
 }

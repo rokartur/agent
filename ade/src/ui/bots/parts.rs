@@ -10,9 +10,10 @@ use gpui_kit::{App, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, Pa
 
 use super::figure::Figure;
 use super::state::{Acts, bots};
-use crate::look::page::{icon, px, text};
+use crate::look::page::{px, text};
 use crate::look::{look, mix_srgb, radius};
 use crate::query::{self, Held};
+use crate::ui::icons::icon;
 use crate::ui::automations::model::relative_time;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::markdown::Markdown;

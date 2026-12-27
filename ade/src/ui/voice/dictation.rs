@@ -23,7 +23,7 @@ use super::mound::{Mound, Places, mound};
 use super::prefs::{self, VoiceLook};
 use crate::host;
 use crate::i18n::tr;
-use crate::look::{fade, look, text};
+use crate::look::{fade, look, page, text};
 use crate::query::{self, Held};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::spinner;
@@ -148,7 +148,7 @@ impl RenderOnce for VoiceButton {
         };
         let off = self.disabled || self.busy || transcribing;
         let look = look(cx);
-        let (side, corner) = if self.group { (px(32.), px(12.)) } else { (px(28.), px(14.)) };
+        let (side, corner) = if self.group { (page::px(32.), page::px(12.)) } else { (px(28.), px(14.)) };
         let (over, bright, color) = (look.surface_muted, look.foreground, look.text_secondary);
         let ring = focus_visible(&focus, window).then(|| focus_ring(corner, 0., 1., cx));
         let click = self.click;
@@ -713,8 +713,8 @@ impl Dictation {
             });
             // A long dictation keeps its last lines: the first ones leave over the top.
             let gap = (!before.is_empty()).then(|| div().w(px(4.)).into_any_element());
-            let line = text(div(), 400, 14., 20.).flex().flex_wrap().flex_none().text_color(foreground).children(old).children(gap).children(new);
-            div().flex().flex_col().flex_1().min_w_0().max_h(px(60.)).justify_end().overflow_hidden().child(line).into_any_element()
+            let line = page::text(div(), 400, 14., 20.).flex().flex_wrap().flex_none().text_color(foreground).children(old).children(gap).children(new);
+            div().flex().flex_col().flex_1().min_w_0().max_h(page::px(60.)).justify_end().overflow_hidden().child(line).into_any_element()
         };
         let mound = mound(&self.mound, kind, level, words, self.places.clone(), window, cx);
         let tail = self.tail(cx);
@@ -727,10 +727,10 @@ impl Dictation {
             .w_full()
             .min_w_0()
             .items_start()
-            .gap(px(8.))
-            .pt(px(4.))
-            .pr(px(4.))
-            .pl(px(8.))
+            .gap(page::px(8.))
+            .pt(page::px(4.))
+            .pr(page::px(4.))
+            .pl(page::px(8.))
             .text_color(secondary)
             .child(mound)
             .children(phase)
@@ -738,10 +738,10 @@ impl Dictation {
             .children(whole.map(said_whole))
             .children(tail);
         if still {
-            return Some(field.min_h(px(120.)).into_any_element());
+            return Some(field.min_h(page::px(120.)).into_any_element());
         }
         let ease = |at: f32| 1. - (1. - at).powi(2);
-        Some(field.with_animation("voice-field", Animation::new(Duration::from_millis(220)).with_easing(ease), |field, at| field.min_h(px(32. + 88. * at))).into_any_element())
+        Some(field.with_animation("voice-field", Animation::new(Duration::from_millis(220)).with_easing(ease), |field, at| field.min_h(page::px(32. + 88. * at))).into_any_element())
     }
 }
 

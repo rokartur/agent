@@ -19,7 +19,7 @@ use crate::ui::settings::layout::{Frame, Section};
 
 /// A titled section over `group(…)`.
 pub fn section(id: &'static str, title: &str, cx: &App) -> Section {
-    Section::new(tr(title, cx)).id(id).region()
+    Section::new(tr(title, cx)).id(id).region().fixed()
 }
 
 /// The line under a section's title.

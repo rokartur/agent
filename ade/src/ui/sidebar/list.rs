@@ -19,7 +19,7 @@ use super::prefs::Prefs;
 use super::row::Drawing;
 use super::{Carried, Sidebar, card, layout};
 use crate::i18n::tr;
-use crate::look::look;
+use crate::look::{look, page};
 use crate::ui::bots;
 use crate::ui::kit::overlay::Side;
 use crate::ui::kit::scroll_area::{Kind, Scrollbars};
@@ -381,7 +381,7 @@ impl Sidebar {
         let (item, key) = (&facts.items[at], &facts.keys[at]);
         let target = self.target.as_deref() == Some(key);
         match item {
-            Item::Divider => div().h(px(1.)).mx(px(4.)).my(px(4.)).bg(look(cx).border).into_any_element(),
+            Item::Divider => div().h(page::px(1.)).mx(px(4.)).my(page::px(4.)).bg(look(cx).border).into_any_element(),
             Item::Spacer => Empty.into_any_element(),
             Item::Boundary { is, count } => self.boundary(is.label(), *count, target, &drawing.tones, cx),
             Item::Shelf { is, count, expanded } => self.shelf_head(*is, *count, *expanded, key, &drawing.tones, window, cx),

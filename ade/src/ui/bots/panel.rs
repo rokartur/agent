@@ -23,9 +23,10 @@ use super::motion::Move;
 use super::parts::{Choice, button, go, now, open_bot, open_session};
 use super::prefs::{self, BotPrefs, Layout};
 use super::state::{Acts, BOTS, bots, change, shown};
-use crate::look::page::{icon, px, text};
+use crate::look::page::{px, text};
 use crate::look::{fade, look, mix_srgb, radius};
 use crate::query::{self, Held};
+use crate::ui::icons::icon;
 use crate::ui::kit::button::Variant;
 use crate::ui::kit::context_menu;
 use crate::ui::kit::menu::{Item, Items};
@@ -553,7 +554,8 @@ fn text_button(id: impl Into<ElementId>, label: impl Into<SharedString>, window:
     let id = id.into();
     let focus = window.use_keyed_state(part(&id, "focus"), cx, |_, cx| cx.focus_handle().tab_stop(true)).read(cx).clone();
     let ring = crate::ui::kit::focus_visible(&focus, window).then(|| crate::ui::kit::focus_ring(radius::SM, 0., -2., cx));
-    text(div(), 500, 12., 18.)
+    // The sidebar's own button: its measures grow with the text.
+    crate::look::text(div(), 500, 12., 18.)
         .id(id)
         .role(Role::Button)
         .aria_label(label.clone())
@@ -562,8 +564,8 @@ fn text_button(id: impl Into<ElementId>, label: impl Into<SharedString>, window:
         .flex()
         .flex_none()
         .items_center()
-        .h(px(24.))
-        .px(px(6.))
+        .h(gpui_kit::px(24.))
+        .px(gpui_kit::px(6.))
         .rounded(radius::SM)
         .text_color(color)
         .hover(move |button| button.bg(over))

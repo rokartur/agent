@@ -370,8 +370,6 @@ pub mod page {
 
     use gpui_kit::{Pixels, Styled};
 
-    use crate::ui::icons::{self, Icon};
-
     static GROWN: AtomicU32 = AtomicU32::new(0);
 
     pub(super) fn grow(by: f32) {
@@ -391,10 +389,6 @@ pub mod page {
 
     pub fn text<E: Styled>(element: E, weight: u16, size: f32, line: f32) -> E {
         super::text(element, weight, length(size), length(line))
-    }
-
-    pub fn icon(name: &str, size: f32) -> Icon {
-        icons::icon(name, length(size))
     }
 }
 
