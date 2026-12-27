@@ -17,6 +17,8 @@ use super::keys::mods_of;
 pub const WORD_ENDS: [char; 13] = [' ', '(', ')', '[', ']', '{', '}', '\'', ',', '"', '`', '\t', '\0'];
 /// How often a selection dragged past the edge scrolls on.
 pub const DRAG_SCROLL: Duration = Duration::from_millis(50);
+/// How soon a second click has to follow.
+const REPEAT: Duration = Duration::from_millis(500);
 /// Past the edge by this much, it scrolls the most.
 const DRAG_FAR: f32 = 50.;
 const DRAG_LINES: f32 = 15.;
@@ -58,6 +60,7 @@ impl Mouse {
         let mut drag = DragEvent::new().expect("a drag");
         let mut tick = AutoscrollTickEvent::new().expect("a tick");
         let _ = press.set_word_boundary_codepoints(Some(&WORD_ENDS[..]));
+        let _ = press.set_repeat_interval(Some(REPEAT));
         let _ = drag.set_word_boundary_codepoints(Some(&WORD_ENDS[..]));
         let _ = tick.set_word_boundary_codepoints(Some(&WORD_ENDS[..]));
         Mouse {

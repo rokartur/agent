@@ -73,7 +73,7 @@ impl Workspace {
             });
             div().flex().flex_col().flex_1().h_full().min_w_0().child(self.title_bar(window, cx)).children(environments::notice(window, cx)).children(problem).child(self.panes_view(window, cx))
         });
-        let content = div().relative().flex().flex_1().h_full().min_w_0().children(column).children(if sheet { None } else { dock.take() });
+        let content = div().data("class", "window-content").relative().flex().flex_1().h_full().min_w_0().children(column).children(if sheet { None } else { dock.take() });
         let page = self.page.as_ref().map(|open| {
             let left = if matches!(open.page, Page::Settings(_) | Page::Bots(_)) { self.beside(window) } else { 0. };
             div().absolute().top(TITLE_HEIGHT).right_0().bottom_0().left(px(left)).occlude().flex().bg(back).child(open.view.clone().cached(StyleRefinement::default().size_full()))
@@ -123,6 +123,7 @@ impl Workspace {
         let lit = matches!(self.drag, Some(Drag::Rail { .. }));
         let rail = div()
             .id("sidebar-rail")
+            .data("class", "sidebar-rail")
             .group("sidebar-rail")
             .role(gpui_kit::Role::Button)
             .aria_label(tr(if shown { "Resize Sidebar" } else { "Restore sidebar" }, cx))
@@ -158,7 +159,7 @@ impl Workspace {
     fn title_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (compact, shown) = (Self::compact(window), self.sidebar_shown(window));
         let small = f32::from(window.viewport_size().width) <= 560.;
-        let bar = drags_window(div().id("title-bar"))
+        let bar = drags_window(div().id("title-bar").data("tag", "header").data("class", "window-titlebar"))
             .flex()
             .flex_none()
             .items_center()
@@ -216,6 +217,7 @@ impl Workspace {
             .child(div().min_w_0().truncate().child(crumbs[0].clone()));
         let trail = div()
             .id("crumbs")
+            .data("class", "window-crumbs")
             .role(gpui_kit::Role::Navigation)
             .aria_label(tr("Breadcrumb", cx))
             .flex()
@@ -250,10 +252,13 @@ impl Workspace {
 
     fn thread_title(&self, chat: &SessionInfo, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let name: SharedString = if chat.title.is_empty() { tr("New thread", cx) } else { chat.title.clone().into() };
-        let title = div().min_w(px(8.)).truncate().line_height(px(21.875)).child(name.clone());
+        let title = div().id("title").role(gpui_kit::Role::Heading).aria_level(2).min_w(px(8.)).truncate().line_height(px(21.875)).child(name.clone());
         let title = thread::hover_card(title, chat, window, cx);
+        // Alone, the chat has no tab: its title stands for it.
+        let alone = self.alone();
+        let named = |part: Div| if alone { part.data("tab", "chat") } else { part };
         if chat.title.is_empty() {
-            return div().flex().min_w_0().items_center().child(title).into_any_element();
+            return named(div()).flex().min_w_0().items_center().child(title).into_any_element();
         }
         let focus = self.chip("title", cx);
         let muted = look(cx).text_muted;
@@ -295,7 +300,7 @@ impl Workspace {
             )
             .children(ring)
             .on_prepaint(move |now, _, cx| bounds.update(cx, |bounds, _| *bounds = now));
-        div().flex().min_w_0().items_center().child(button).into_any_element()
+        named(div()).flex().min_w_0().items_center().child(button).into_any_element()
     }
 
     fn title_tools(&self, chat: &SessionInfo, scratch: bool, small: bool, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {

@@ -26,6 +26,7 @@ fn window(cx: &mut TestAppContext) -> (AnyWindowHandle, tempfile::TempDir) {
     cx.update(ui::kit::install);
     let window = cx.open_window(size(px(900.), px(700.)), |window, cx| {
         look::install(Choice { reduced_motion: true, ..Choice::default() }, window, cx);
+        crate::host::opened("main", window, cx);
         let view = cx.new(|_| Empty);
         Root::new(view, window, cx)
     });

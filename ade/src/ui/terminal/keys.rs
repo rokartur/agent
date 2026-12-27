@@ -129,6 +129,24 @@ impl Keys {
         self.event.set_action(action).set_key(key).set_mods(mods_of(mods)).set_consumed_mods(consumed).set_unshifted_codepoint(unshifted).set_utf8(text.clone());
         let mut bytes = Vec::new();
         let _ = self.encoder.set_options_from_terminal(vt).encode_to_vec(&self.event, &mut bytes);
+        // Without the kitty protocol a program gets the key as xterm.js sent it: Shift+Enter is Enter to a shell.
+        if bytes.starts_with(b"\x1b[27;") && vt.kitty_keyboard_flags().is_ok_and(|flags| flags.is_empty()) {
+            let plain = match key {
+                Key::Enter => 13,
+                Key::Tab => 9,
+                Key::Escape => 27,
+                Key::Space => u8::from(!mods.control) * 32,
+                Key::Backspace => {
+                    if mods.control {
+                        8
+                    } else {
+                        127
+                    }
+                }
+                _ => return (text, bytes),
+            };
+            bytes = if mods.alt { vec![27, plain] } else { vec![plain] };
+        }
         (text, bytes)
     }
 }
@@ -238,6 +256,7 @@ mod tests {
         assert_eq!(typed(&mut keys, &vt, "up", None), Typed::Send(b"\x1b[A".into()));
         assert_eq!(typed(&mut keys, &vt, "shift-tab", None), Typed::Send(b"\x1b[Z".into()));
         assert_eq!(typed(&mut keys, &vt, "shift-enter", None), Typed::Send(b"\r".into()));
+        assert_eq!(typed(&mut keys, &vt, "alt-enter", None), Typed::Send(b"\x1b\r".into()));
         vt.vt_write(b"\x1b[?1h\x1b[>1u");
         assert_eq!(typed(&mut keys, &vt, "shift-enter", None), Typed::Send(b"\x1b[13;2u".into()));
     }
