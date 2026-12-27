@@ -4,10 +4,11 @@
 //! stronger, as in the web's `tool-settings.css`.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, ElementId, Entity, Role, SharedString, Task, Window, div, px};
+use gpui_kit::{AnyElement, App, Div, ElementId, Entity, Role, SharedString, Task, Window, div};
 
+use crate::look::page::{px, text};
 use crate::i18n::tr;
-use crate::look::{fade, look, mono_family, radius, text};
+use crate::look::{fade, look, mono_family, radius};
 use crate::ui::kit::badge::{Badge, Tone};
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::dialog::{self, Dialog, Header};

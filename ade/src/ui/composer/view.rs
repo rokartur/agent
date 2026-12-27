@@ -16,10 +16,7 @@ use ade_host::thread::DraftFresh;
 use ade_host::window::SessionInfo;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, App, Bounds, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, Global, KeyUpEvent, Keystroke, ModifiersChangedEvent, MouseDownEvent, Pixels, Role, SharedString, Stateful,
-    Subscription, Task, WeakEntity, Window, WindowId, div, px,
-};
+use gpui_kit::{AnyElement, App, Bounds, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, Global, KeyUpEvent, Keystroke, ModifiersChangedEvent, MouseDownEvent, Pixels, Role, SharedString, Stateful, Subscription, Task, WeakEntity, Window, WindowId, div};
 use serde_json::Value;
 
 use super::actions::{Action, Press, mid_turn, primary_action};
@@ -49,9 +46,10 @@ use super::side_question::SideQuestion;
 use super::stash_drawer::{StashDrawer, StashEvent};
 use super::trigger_menu::{MenuEvent, Offer, TriggerMenu};
 use super::workspace_paths::{WorkspacePaths, prefix};
+use crate::look::page::{px, text};
 use crate::i18n::{tr, tr_with};
 use crate::look::elements::{self, Asks, Hook};
-use crate::look::{fade, look, page_width, text};
+use crate::look::{fade, look, page_width};
 use crate::prefs::{self, FollowUp, SendShortcut};
 use crate::query::{self, Held};
 use crate::ui::data;

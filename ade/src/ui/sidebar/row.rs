@@ -19,7 +19,7 @@ use super::menu::Place;
 use super::model::{self, Dragged, RowItem, Shelf, Sweep, Thread};
 use super::{Carried, Sidebar, snooze};
 use crate::i18n::{tr, tr_with};
-use crate::look::{fade, look, radius, text};
+use crate::look::{fade, look, page, radius, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::{context_menu, focus_ring, focus_visible, tabular, tooltip};
 use crate::ui::{bots, nav};
@@ -459,7 +459,7 @@ impl Sidebar {
             .child(self.slot(None, controls, drawing.tones.label));
         let below = meta(drawing.tones.label).pl(px(20.)).child(mark).child(div().min_w_0().truncate().child(thread.row.project_label.clone()));
         let row = self.surface(item, key, name, drawing, window, cx).data("testid", "sidebar-draft-row").px(px(10.)).py(px(6.)).child(top).child(below);
-        div().relative().py(px(2.)).child(row).into_any_element()
+        div().relative().py(page::px(2.)).child(row).into_any_element()
     }
 
     /// `last` is whether a thread group ends with it.
@@ -656,8 +656,8 @@ impl Sidebar {
         let (border, subtle) = (look.border, look.border_subtle);
         div()
             .relative()
-            .py(px(2.))
-            .when(item.depth > 0, |place| place.pl(px(12.)).child(div().absolute().top(px(2.)).bottom(px(2.)).left(px(6.)).w(px(1.)).bg(subtle)))
+            .py(page::px(2.))
+            .when(item.depth > 0, |place| place.pl(px(12.)).child(div().absolute().top(page::px(2.)).bottom(page::px(2.)).left(px(6.)).w(page::px(1.)).bg(subtle)))
             .when(variant == Variant::Outline, |place| {
                 let rail = div().absolute().top_0().left(px(10.));
                 // The last row's rail turns into it.

@@ -4,13 +4,13 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Div, Role, SharedString, Stateful, Task, Window, base, div};
+use gpui_kit::{App, Context, Div, Role, SharedString, Stateful, Task, Window, base, div, px};
 
 use super::{Sidebar, Sidebars};
-use crate::look::page::{icon, px, text};
 use crate::i18n::{tr, tr_with};
-use crate::look::{look, radius};
+use crate::look::{look, radius, text};
 use crate::query;
+use crate::ui::icons::icon;
 use crate::ui::kit::{focus_ring, focus_visible, tooltip};
 use crate::ui::{data, keys};
 

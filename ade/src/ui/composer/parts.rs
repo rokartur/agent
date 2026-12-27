@@ -12,7 +12,7 @@ use super::attachments::Attachment;
 use super::chips::prompt_text;
 use super::mentions::Known;
 use crate::i18n::{tr, tr_with};
-use crate::look::{fade, look, radius, text};
+use crate::look::{fade, look, page, radius, text};
 use crate::ui::desktop::capture::{Mode, record_title};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
@@ -60,13 +60,13 @@ pub fn add_menu(pictures: &[Attachment], mentions: Vec<(SharedString, String)>, 
                 .name(name)
                 .tooltip(tip)
                 .disabled(disabled)
-                .size(px(32.))
+                .size(page::px(32.))
                 .min_h_0()
                 .p_0()
-                .rounded(px(9.))
+                .rounded(page::px(9.))
                 .text_color(foreground)
                 .when(trigger.open, |button| button.bg(ground))
-                .icon("plus", 16.)
+                .icon("plus", page::length(16.))
         })
         .content(move |items, _, cx| {
             let item = |label: SharedString, what: Add| {
@@ -275,23 +275,23 @@ pub fn small(id: impl Into<ElementId>, label: SharedString, variant: Variant, ac
 pub fn setting(id: &'static str, glyph: &str, label: SharedString, act: impl Fn(&mut Window, &mut App) + 'static, cx: &App) -> AnyElement {
     let look = look(cx);
     let over = look.surface_muted;
-    text(div(), 500, 14., 20.)
+    page::text(div(), 500, 14., 20.)
         .id(id)
         .role(Role::Button)
         .tab_index(0)
         .flex()
         .flex_none()
-        .h(px(28.))
+        .h(page::px(28.))
         .items_center()
         .justify_center()
-        .gap(px(4.))
-        .px(px(8.))
-        .rounded(px(6.))
+        .gap(page::px(4.))
+        .px(page::px(8.))
+        .rounded(page::px(6.))
         .text_color(fade(look.foreground, 0.8))
         .cursor_pointer()
         .hover(move |style| style.bg(over))
         .on_click(move |_, window, cx| act(window, cx))
-        .child(div().text_color(look.text_muted).child(icon(glyph, 16.)))
+        .child(div().text_color(look.text_muted).child(page::icon(glyph, 16.)))
         .child(label)
         .into_any_element()
 }
@@ -336,7 +336,7 @@ pub const TRAY: f32 = 23. + 24. + 5. + 1.;
 /// The surface of the tray, drawn before the form that covers its top. Over the form it would show through it.
 pub fn tray_ground(height: f32, cx: &App) -> Div {
     let look = look(cx);
-    div().absolute().bottom_0().left_0().right_0().h(px(height)).border_1().border_t_0().border_color(look.composer_outline).rounded_b(px(16.)).bg(crate::look::mix_srgb(
+    div().absolute().bottom_0().left_0().right_0().h(page::px(height)).border_1().border_t_0().border_color(look.composer_outline).rounded_b(page::px(16.)).bg(crate::look::mix_srgb(
         look.background,
         0.95,
         look.foreground,
@@ -345,7 +345,7 @@ pub fn tray_ground(height: f32, cx: &App) -> Div {
 
 /// The row under the field: it reaches under the field's rounded corners.
 pub fn tray(height: f32) -> Div {
-    div().flex().flex_none().items_center().gap(px(8.)).min_w_0().mt(px(-26.)).h(px(height)).pt(px(23.)).pr(px(9.)).pb(px(6.)).pl(px(8.))
+    div().flex().flex_none().items_center().gap(page::px(8.)).min_w_0().mt(page::px(-26.)).h(page::px(height)).pt(page::px(23.)).pr(page::px(9.)).pb(page::px(6.)).pl(page::px(8.))
 }
 
 /// Draws `element` over everything of the window.
