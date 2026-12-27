@@ -15,8 +15,8 @@ use gpui_kit::base::FocusTrapElement as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Bounds, ClickEvent, ElementId, Entity, FocusHandle, Pixels, Point, Role, SharedString, StyleRefinement, Window, div, px};
 
-use super::overlay::{Anchored, CONTEXT, Change, Close, Floating, Kind, Motion, Opens, Over, Place, Pointer, Popup};
 pub use super::overlay::{Align, Initial, Side, Trigger};
+use super::overlay::{Anchored, CONTEXT, Change, Close, Floating, Kind, Motion, Opens, Over, Place, Pointer, Popup};
 use crate::look::{look, radius, raised, text};
 use crate::ui::popup;
 

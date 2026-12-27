@@ -81,7 +81,8 @@ impl Servers {
     pub fn new(session: &str, lists: Lists, cx: &mut Context<Servers>) -> Servers {
         let of = session.to_string();
         let held = query::query(
-            format!("browser-servers/{session}"),
+            // The browser's start page keeps its own list of them under the shorter key.
+            format!("browser-servers/{session}/details"),
             move |app| {
                 let id = of.clone();
                 async move { browser_servers(app.state(), id).await }

@@ -175,9 +175,10 @@ impl FirstRun {
 
 /// Opens the welcome page in place of the workspace: `review` lists every project found, `setup` starts an agent's Set
 /// up. The caller saves the drafts first.
-pub fn open(review: bool, setup: Option<String>, window: &mut Window, cx: &mut App) {
+pub fn open(review: bool, setup: Option<String>, _: &mut Window, cx: &mut App) {
     let Some(gate) = cx.try_global::<Gate>().map(|gate| gate.0.clone()) else { return };
-    window.defer(cx, move |_, cx| {
+    // Outside this window: it is the main one, as a rule, and a window cannot be reached from within itself.
+    cx.defer(move |cx| {
         let Some(main) = crate::host::window("main", cx) else { return };
         let _ = main.update(cx, |_, window, cx| {
             let _ = gate.update(cx, |gate, cx| {

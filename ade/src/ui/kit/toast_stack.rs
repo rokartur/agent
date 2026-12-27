@@ -15,8 +15,8 @@ use gpui_kit::base::motion::{Spring, Transition, spring, transition};
 use gpui_kit::base::{self, TOP_PRIORITY};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, AvailableSpace, Bounds, Context, DispatchPhase, ElementId, Entity, FocusHandle, Global, Hitbox, HitboxBehavior, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, Role, SharedString, Task, Window, WindowId, canvas, div, point, px, size, transparent_black,
+    AnyElement, App, AvailableSpace, Bounds, Context, DispatchPhase, ElementId, Entity, FocusHandle, Global, Hitbox, HitboxBehavior, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    Point, Role, SharedString, Task, Window, WindowId, canvas, div, point, px, size, transparent_black,
 };
 
 use super::button::spinner;
@@ -628,7 +628,12 @@ impl Cards {
             let sunk = if leaving.sinks && !reduced { past * past } else { 0. };
             let to = if leaving.swiped > 0. && !reduced { wide + 40. } else { leaving.swiped };
             let aside = spring(ElementId::NamedInteger("aside".into(), leaving.shown.key as u64), to, THROWN, window, cx);
-            let target = Target { up: leaving.from.up - leaving.from.height * 0.6 * sunk, scale: leaving.from.scale - 0.03 * sunk, opacity: leaving.from.opacity * (1. - ease_standard().sample(past)), ..leaving.from };
+            let target = Target {
+                up: leaving.from.up - leaving.from.height * 0.6 * sunk,
+                scale: leaving.from.scale - 0.03 * sunk,
+                opacity: leaving.from.opacity * (1. - ease_standard().sample(past)),
+                ..leaving.from
+            };
             let fade = 1. - (aside / SWIPED).clamp(0., 1.) * 0.75;
             let card = surface(&leaving.shown.toast, None, leaving.sinks, target, fade, window, cx);
             drawn.push(place(card, target, aside, left, wide, bottom, window, cx));
@@ -673,7 +678,8 @@ fn surface(toast: &Toast, live: Option<(&Entity<Toasts>, usize, bool)>, front: b
         Kind::Loading => spinner(px(15.), tint).into_any_element(),
     };
     let live = live.filter(|(_, _, seen)| *seen);
-    let shown = live.and_then(|(stack, key, _)| stack.read(cx).toasts.iter().find(|shown| shown.key == key).map(|shown| (stack.clone(), key, shown.card.clone(), shown.act.clone(), shown.close.clone())));
+    let shown =
+        live.and_then(|(stack, key, _)| stack.read(cx).toasts.iter().find(|shown| shown.key == key).map(|shown| (stack.clone(), key, shown.card.clone(), shown.act.clone(), shown.close.clone())));
     let content = div()
         .flex()
         .items_start()
@@ -708,9 +714,7 @@ fn surface(toast: &Toast, live: Option<(&Entity<Toasts>, usize, bool)>, front: b
             let ring = close.as_ref().filter(|close| focus_visible(&close.2, window)).map(|_| focus_ring(px(14.), 1., 1., cx));
             base::Button::new("close")
                 .accessibility_label(tr("Dismiss notification", cx))
-                .when_some(close, |button, (stack, key, focus)| {
-                    button.track_focus(&focus).on_click(move |_, window, cx| stack.update(cx, |stack, cx| stack.close(key, window, cx)))
-                })
+                .when_some(close, |button, (stack, key, focus)| button.track_focus(&focus).on_click(move |_, window, cx| stack.update(cx, |stack, cx| stack.close(key, window, cx))))
                 .relative()
                 .flex()
                 .flex_none()
@@ -747,6 +751,7 @@ fn surface(toast: &Toast, live: Option<(&Entity<Toasts>, usize, bool)>, front: b
     let Some((stack, key, focus, ..)) = shown else { return card.into_any_element() };
     let (escape, name) = (stack.clone(), toast.title.clone());
     card.role(if toast.kind == Kind::Error { Role::Alert } else { Role::Status })
+        .data("class", "add-project-toasts")
         .aria_label(name)
         .track_focus(&focus.tab_stop(false))
         .occlude()

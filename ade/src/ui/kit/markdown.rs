@@ -399,8 +399,6 @@ struct At {
     numbers: usize,
     first: bool,
     tight: bool,
-    /// Its exact distance from the text's left edge.
-    left: Pixels,
 }
 
 impl Draw {
@@ -448,7 +446,7 @@ impl Draw {
             Node::Paragraph(parts) => {
                 // A tight item's text is no paragraph on the web, and only a paragraph ends evenly.
                 let even = if self.dress == Dress::Transcript || at.tight { Even::Auto } else { Even::Pretty };
-                self.prose(parts, &Type { even, left: at.left, ..face.clone() }, before, Side::Start, window, cx).into_any_element()
+                self.prose(parts, &Type { even, ..face.clone() }, before, Side::Start, window, cx).into_any_element()
             }
             Node::Code { language, meta, code, open, own } => {
                 let fence = Fence { language: language.clone().into(), code: code.clone(), open: *open || self.grows };
@@ -553,7 +551,7 @@ impl Draw {
     fn list(&mut self, list: &List, at: At, face: &Type, window: &mut Window, cx: &mut App) -> AnyElement {
         let answer = self.dress == Dress::Transcript;
         let tasks = !list.ordered && list.items.iter().any(|(checked, _)| checked.is_some());
-        let inside = At { item: true, bullets: at.bullets + usize::from(!list.ordered), numbers: at.numbers + usize::from(list.ordered), first: false, tight: list.tight, left: at.left };
+        let inside = At { item: true, bullets: at.bullets + usize::from(!list.ordered), numbers: at.numbers + usize::from(list.ordered), first: false, tight: list.tight };
         // The kit takes a task list's marks and indent away; the transcript's own rules bring them back.
         let indent = if answer {
             px(20.)
@@ -562,7 +560,6 @@ impl Draw {
         } else {
             face.size * 1.3
         };
-        let inside = At { left: at.left + indent, ..inside };
         let color = if answer { face.color } else { look(cx).text_muted };
         let mut column = div().flex().flex_col().min_w_0().pl(indent);
         for (index, (checked, children)) in list.items.iter().enumerate() {
@@ -829,8 +826,8 @@ fn marker(sign: Sign, face: &Type, color: Hsla) -> impl IntoElement {
     font.weight = FontWeight(face.weight);
     let (size_, line) = (face.size, face.line);
     canvas(
-        |_, _, _| (),
-        move |bounds, (), window, cx| {
+        |bounds, window, _| window.exact_bounds(bounds),
+        move |_, bounds, window, cx| {
             let left = bounds.left();
             let (above, below) = above_and_below(&font, size_, window);
             let top = snapped(bounds.top() + baseline((above, below), line, window), window) - above;
@@ -1011,6 +1008,8 @@ impl Element for Lazy {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
+        // The height that stands for the block must be its exact one, or the text under it moves when it comes into view.
+        let bounds = window.exact_bounds(bounds);
         if let Some((places, index)) = &self.place {
             places.borrow_mut().boxes[*index] = bounds;
         }

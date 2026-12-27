@@ -117,6 +117,19 @@ struct Warm {
 
 impl Global for Warm {}
 
+/// The key that was pressed last.
+#[derive(Default)]
+struct LastKey(String);
+
+impl Global for LastKey {}
+
+/// Whether the focus that has just come was given back by a menu, a popover or a dialog that a key closed. The web keeps
+/// the tooltip away then: no key took the person to the control, it is only where they were before.
+fn given_back(window: &Window, cx: &App) -> bool {
+    let moves = |key: &str| matches!(key, "tab" | "left" | "right" | "up" | "down" | "home" | "end");
+    window.last_input_was_keyboard() && cx.try_global::<LastKey>().is_some_and(|last| !last.0.is_empty() && !moves(&last.0))
+}
+
 #[derive(Default)]
 struct State {
     bounds: Bounds<Pixels>,
@@ -219,12 +232,17 @@ fn pose(state: &State, reduced: bool, now: Instant) -> (f32, f32, bool) {
 impl RenderOnce for Tooltip {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = window.use_keyed_state("tooltip", cx, |_, _| State::default());
+        if !cx.has_global::<LastKey>() {
+            cx.set_global(LastKey::default());
+            cx.intercept_keystrokes(|event, _, cx| cx.global_mut::<LastKey>().0.clone_from(&event.keystroke.key)).detach();
+        }
         // It comes with the focus the keyboard or the program gave, not with the one of a press.
         let focused = self.focus.as_ref().is_some_and(|focus| focus.is_focused(window));
         if focused != state.read(cx).focused {
+            let given_back = given_back(window, cx);
             state.update(cx, |state, cx| {
                 state.focused = focused;
-                if focused && !state.pressed {
+                if focused && !state.pressed && !given_back {
                     state.show(true, cx);
                 } else if !focused && state.by_focus {
                     state.hide(cx);

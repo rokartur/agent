@@ -13,7 +13,7 @@ use gpui_kit::{App, Context, Entity, Focusable as _, Role, SharedString, Subscri
 use super::data::{environments, show};
 use super::model::{name_problem, target_problem};
 use super::naming::{Naming, name};
-use super::parts::{footer, form, note, problem, sm, small, truncated, wide};
+use super::parts::{beside, footer, form, note, problem, sm, small, truncated, wide};
 use crate::host;
 use crate::look::look;
 use crate::query::{self, Held};
@@ -171,7 +171,7 @@ impl Add {
             sm().flex()
                 .items_center()
                 .gap(px(8.))
-                .child(div().flex_1().min_w_0().flex().items_baseline().child(truncated(device.name.clone())).child(note(about, cx).ml(px(8.)).flex_none()))
+                .child(div().flex_1().min_w_0().flex().child(truncated(device.name.clone())).child(beside(note(about, cx)).ml(px(8.))))
                 .child(
                     small(("add", index), Variant::Ghost, "Add")
                         .disabled(self.saving)
@@ -225,7 +225,7 @@ impl Add {
             sm().flex()
                 .items_center()
                 .gap(px(8.))
-                .child(div().flex_1().min_w_0().flex().items_baseline().child(truncated(distro.name.clone())).child(note(about, cx).ml(px(8.)).flex_none()))
+                .child(div().flex_1().min_w_0().flex().child(truncated(distro.name.clone())).child(beside(note(about, cx)).ml(px(8.))))
                 .child(add.on_click(cx.listener(move |this, _, window, cx| this.add_route(Route::Wsl { distro: name.clone() }, window, cx))))
         });
         let rows: Vec<_> = rows.collect();

@@ -12,8 +12,8 @@ use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::component::input as kit;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, Context, CursorStyle, DispatchPhase, Entity, Focusable as _, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, PinchEvent, Pixels, Point, Role, ScrollHandle, ScrollEvent, SharedString,
-    Subscription, Task, Window, base, canvas, div, fill, hsla, img, point, px, relative, rgba, white,
+    AnyElement, App, ClipboardItem, Context, CursorStyle, DispatchPhase, Entity, Focusable as _, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, PinchEvent,
+    Pixels, Point, Role, ScrollEvent, ScrollHandle, SharedString, Subscription, Task, Window, base, canvas, div, fill, hsla, img, point, px, relative, rgba, white,
 };
 
 use super::download::Download;
@@ -604,7 +604,18 @@ impl PdfView {
             .collect();
         let name = SharedString::from(format!("{} {}", tr("Page", cx), page + 1));
         let error = sheet.and_then(|sheet| sheet.error.clone()).map(|error| {
-            text(div(), 400, 14., 20.).id("failure").role(Role::Alert).aria_label(error.clone()).absolute().left_0().right_0().top_0().bg(look(cx).surface).p(px(12.)).text_color(look(cx).danger).child(error)
+            text(div(), 400, 14., 20.)
+                .id("failure")
+                .role(Role::Alert)
+                .aria_label(error.clone())
+                .absolute()
+                .left_0()
+                .right_0()
+                .top_0()
+                .bg(look(cx).surface)
+                .p(px(12.))
+                .text_color(look(cx).danger)
+                .child(error)
         });
         div()
             .id(("page", page))
@@ -616,7 +627,11 @@ impl PdfView {
             .overflow_hidden()
             .bg(white())
             .cursor(CursorStyle::IBeam)
-            .children(sheet.and_then(|sheet| sheet.drawn.as_ref()).map(|drawn| div().id("paper").role(Role::Image).aria_label(name).absolute().inset_0().child(img(drawn.image.clone()).size_full().object_fit(ObjectFit::Fill))))
+            .children(
+                sheet
+                    .and_then(|sheet| sheet.drawn.as_ref())
+                    .map(|drawn| div().id("paper").role(Role::Image).aria_label(name).absolute().inset_0().child(img(drawn.image.clone()).size_full().object_fit(ObjectFit::Fill))),
+            )
             .child(marks)
             .children(words)
             .children(links)
@@ -692,9 +707,20 @@ impl PdfView {
         let wrong = !matches!(reader.status, "" | "Searching…");
         let asked = !reader.query.is_empty();
         let count = if reader.status.is_empty() { SharedString::from(format!("{}/{}", reader.at.map_or(0, |at| at + 1), reader.results.len())) } else { tr(reader.status, cx) };
-        let count = (asked && !wrong).then(|| text(div(), 400, 12., 16.).font_features(tabular()).id("count").role(Role::Status).aria_label(count.clone()).pr(px(4.)).text_color(look.text_secondary).child(count));
+        let count = (asked && !wrong)
+            .then(|| text(div(), 400, 12., 16.).font_features(tabular()).id("count").role(Role::Status).aria_label(count.clone()).pr(px(4.)).text_color(look.text_secondary).child(count));
         let next = asked.then(|| round("next-match", "chevron-down", tr("Next matching page", cx), reader.results.is_empty()).on_click(cx.listener(|this, _, _, cx| this.step(true, cx))));
-        let input = kit::Input::new(&self.find).appearance(false).bordered(false).focus_bordered(false).role(Role::SearchInput).aria_label(label.clone()).h(px(26.)).py_0().pl(px(15.)).pr(px(6.)).text_size(px(14.));
+        let input = kit::Input::new(&self.find)
+            .appearance(false)
+            .bordered(false)
+            .focus_bordered(false)
+            .role(Role::SearchInput)
+            .aria_label(label.clone())
+            .h(px(26.))
+            .py_0()
+            .pl(px(15.))
+            .pr(px(6.))
+            .text_size(px(14.));
         let field = text(div(), 400, 14., 20.)
             .id("find")
             .role(Role::Search)
@@ -782,7 +808,14 @@ impl PdfView {
         )
         .absolute()
         .inset_0();
-        let area = ScrollArea::plain("pages", ScrollbarAxis::Both).name(self.file.path().to_string()).focusable().track_focus(&self.file.focus).track_scroll(&self.scroll).size_full().bg(fade(look(cx).foreground, 0.012)).children(content);
+        let area = ScrollArea::plain("pages", ScrollbarAxis::Both)
+            .name(self.file.path().to_string())
+            .focusable()
+            .track_focus(&self.file.focus)
+            .track_scroll(&self.scroll)
+            .size_full()
+            .bg(fade(look(cx).foreground, 0.012))
+            .children(content);
         div()
             .id("reader")
             .flex_1()

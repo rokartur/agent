@@ -384,9 +384,11 @@ impl Element for UniformList {
             .padding
             .to_pixels(bounds.size.into(), window.rem_size());
 
+        // Agent's change: the rows stand where layout put the list, between two pixels if it did.
+        let exact = window.exact_bounds(bounds);
         let padded_bounds = Bounds::from_corners(
-            bounds.origin + point(border.left + padding.left, border.top + padding.top),
-            bounds.bottom_right()
+            exact.origin + point(border.left + padding.left, border.top + padding.top),
+            exact.bottom_right()
                 - point(border.right + padding.right, border.bottom + padding.bottom),
         );
 

@@ -285,7 +285,8 @@ const NATIVE: f32 = 34.;
 
 /// The style of a page's own `<select>`, under what its caller writes over it.
 fn native(options: &[Choice], placeholder: Option<&SharedString>, own: &StyleRefinement, window: &mut Window, cx: &mut App) -> StyleRefinement {
-    let run = TextRun { len: 0, font: look(cx).sans.clone(), color: Default::default(), background_color: None, underline: None, strikethrough: None };
+    let font = gpui_kit::Font { weight: Default::default(), ..window.text_style().font() };
+    let run = TextRun { len: 0, font, color: Default::default(), background_color: None, underline: None, strikethrough: None };
     let labels = options.iter().map(|choice| &choice.label).chain(placeholder);
     let widest = labels.map(|label| f32::from(window.text_system().shape_line(label.clone(), px(14.), &[TextRun { len: label.len(), ..run.clone() }], None).width)).fold(0., f32::max);
     // Blink gives it whole device pixels.
@@ -301,14 +302,15 @@ fn arrow(cx: &App) -> impl IntoElement + use<> {
     let color = look(cx).foreground;
     let draw = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
         let mut path = PathBuilder::stroke(px(1.));
-        path.move_to(bounds.origin);
-        path.line_to(bounds.origin + point(bounds.size.width / 2., bounds.size.height));
-        path.line_to(bounds.top_right());
+        let middle = bounds.center();
+        path.move_to(point(bounds.left(), middle.y - px(2.)));
+        path.line_to(point(middle.x, middle.y + px(2.)));
+        path.line_to(point(bounds.right(), middle.y - px(2.)));
         if let Ok(path) = path.build() {
             window.paint_path(path, color);
         }
     };
-    canvas(|_, _, _| (), draw).absolute().right(px(1.5)).top(px(13.)).w(px(7.)).h(px(4.))
+    canvas(|_, _, _| (), draw).absolute().right(px(1.5)).top_0().bottom_0().w(px(7.))
 }
 
 impl RenderOnce for Select {
@@ -372,9 +374,7 @@ impl RenderOnce for Select {
             .flex_col()
             .min_w_0()
             .gap(px(6.))
-            .when(self.label_shown, |select| {
-                select.child(text(div(), 500, 14., 20.).id(part("label")).on_click(move |_, window, cx| focus.focus(window, cx)).child(self.label))
-            })
+            .when(self.label_shown, |select| select.child(text(div(), 500, 14., 20.).id(part("label")).on_click(move |_, window, cx| focus.focus(window, cx)).child(self.label)))
             .child(Anchored { child: control, popup, opens, at, floating, over: None })
             .children(self.description.map(|line| text(div(), 400, 12., 16.).text_color(muted).child(line)))
     }

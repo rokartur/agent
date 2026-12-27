@@ -26,7 +26,8 @@ const UNSAFE: &str = "This diagram includes resources, markup or custom configur
 
 /// Configuration, markup and addresses: the diagram would look or reach further than its own text says. In
 /// these expressions `^` is the start of any line.
-static UNSUPPORTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)%%\s*\{|^\s*---|<[/!a-z?]|@\s*\{|\b(?:img|image)\s*:|url\s*\(|@import|(?:https?|data|file|blob):").expect("the pattern is constant"));
+static UNSUPPORTED: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)%%\s*\{|^\s*---|<[/!a-z?]|@\s*\{|\b(?:img|image)\s*:|url\s*\(|@import|(?:https?|data|file|blob):").expect("the pattern is constant"));
 
 fn unsupported(source: &str) -> bool {
     UNSUPPORTED.find(source).is_some()
@@ -69,7 +70,11 @@ fn draw(source: &str, colors: &Colors) -> Option<String> {
     let engine = merman::MermaidEngine::new().with_site_config(merman::SourcePresentationConfig::from_value(theme));
     let mut request = merman::SvgRequest::default().with_prefer_shoal_layout(false);
     request.pipeline = Some(merman::svg::SvgPipeline::resvg_safe());
-    let drawn = merman::Renderer::new().with_presentation_engine(engine).render(merman::RenderRequest::svg(source, merman::OperationControl::new(), request)).inspect_err(|error| eprintln!("a Mermaid diagram was not drawn: {error}")).ok()?;
+    let drawn = merman::Renderer::new()
+        .with_presentation_engine(engine)
+        .render(merman::RenderRequest::svg(source, merman::OperationControl::new(), request))
+        .inspect_err(|error| eprintln!("a Mermaid diagram was not drawn: {error}"))
+        .ok()?;
     match drawn {
         merman::RenderOutput::Svg(Some(drawing)) => Some(drawing.svg().to_string()),
         _ => None,
@@ -144,7 +149,13 @@ impl MermaidView {
 fn diagram(image: &Arc<RenderImage>, cx: &App) -> gpui_kit::Stateful<gpui_kit::Div> {
     let size = image.size(0);
     let scale = density("diagram.svg");
-    div().id("diagram").role(Role::Image).aria_label(tr("Mermaid diagram", cx)).w(px(size.width.0 as f32 / scale)).h(px(size.height.0 as f32 / scale)).child(img(image.clone()).size_full().object_fit(gpui_kit::ObjectFit::Contain))
+    div()
+        .id("diagram")
+        .role(Role::Image)
+        .aria_label(tr("Mermaid diagram", cx))
+        .w(px(size.width.0 as f32 / scale))
+        .h(px(size.height.0 as f32 / scale))
+        .child(img(image.clone()).size_full().object_fit(gpui_kit::ObjectFit::Contain))
 }
 
 fn expand(image: Arc<RenderImage>, window: &mut Window, cx: &mut App) {
@@ -203,7 +214,9 @@ mod tests {
 
     #[test]
     fn a_source_that_reaches_out_is_refused() {
-        for source in ["%%{init: {}}%%\ngraph TD", "---\ntitle: a\n---\ngraph TD", "graph TD\n A[<b>x</b>]", "graph TD\n click A \"https://a\"", "graph TD\n A@{ shape: x }", "graph TD\n style A fill:url(x)"] {
+        for source in
+            ["%%{init: {}}%%\ngraph TD", "---\ntitle: a\n---\ngraph TD", "graph TD\n A[<b>x</b>]", "graph TD\n click A \"https://a\"", "graph TD\n A@{ shape: x }", "graph TD\n style A fill:url(x)"]
+        {
             assert!(unsupported(source), "{source}");
         }
         for source in ["graph TD\n A[one] --> B{two}\n %% note", "sequenceDiagram\n A->>B: hi", "graph LR\n A --- B"] {
@@ -214,7 +227,13 @@ mod tests {
     #[gpui_kit::test]
     fn a_diagram_becomes_a_picture_and_a_broken_one_says_so(cx: &mut gpui_kit::TestAppContext) {
         let svg = cx.update(|cx| cx.svg_renderer());
-        for source in ["graph TD\n A[one] --> B[two]", "flowchart LR\nA[Inbox] --> B[Archive]", "flowchart LR\n  A[Read] --> B{Known?}\n  B -->|yes| C[Show]\n  B -->|no| D[Ask]\n", "sequenceDiagram\n Alice->>Bob: hi", "pie\n \"a\" : 3\n \"b\" : 4"] {
+        for source in [
+            "graph TD\n A[one] --> B[two]",
+            "flowchart LR\nA[Inbox] --> B[Archive]",
+            "flowchart LR\n  A[Read] --> B{Known?}\n  B -->|yes| C[Show]\n  B -->|no| D[Ask]\n",
+            "sequenceDiagram\n Alice->>Bob: hi",
+            "pie\n \"a\" : 3\n \"b\" : 4",
+        ] {
             assert!(picture(source, &colors(), svg.clone()).unwrap().size(0).width.0 > 40, "{source}");
         }
         assert_eq!(picture("not a diagram", &colors(), svg).err(), Some(FAILED));

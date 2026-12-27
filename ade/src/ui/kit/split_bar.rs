@@ -185,46 +185,9 @@ fn shake(elapsed: Duration) -> f32 {
     STOPS[step] + (STOPS[step + 1] - STOPS[step]) * motion::easing(motion::STANDARD).sample(at - step as f32)
 }
 
-/// `RollingNumber`: each digit turns to its new value like a wheel, the way the whole number went.
+/// `RollingNumber`: each digit turns to its new value like a wheel.
 fn rolling(id: ElementId, value: f64, written: String, size: f32, line: f32, window: &mut Window, cx: &mut App) -> Div {
-    struct Wheel {
-        digit: u32,
-        target: f32,
-    }
-    let last = window.use_keyed_state(part(&id, "value"), cx, |_, _| (value, true));
-    if last.read(cx).0 != value {
-        last.update(cx, |last, _| *last = (value, value >= last.0));
-    }
-    let up = last.read(cx).1;
-    let count = written.chars().count();
-    let chars: Vec<AnyElement> = written
-        .chars()
-        .enumerate()
-        .map(|(index, char)| {
-            let Some(digit) = char.to_digit(10) else { return SharedString::from(char.to_string()).into_any_element() };
-            // A place counts from the right, so that a number that grows a digit keeps the wheels it has.
-            let id = ElementId::NamedChild(std::sync::Arc::new(id.clone()), (count - index).to_string().into());
-            let wheel = window.use_keyed_state(id.clone(), cx, |_, _| Wheel { digit, target: digit as f32 });
-            if wheel.read(cx).digit != digit {
-                wheel.update(cx, |wheel, _| {
-                    let steps = if up { (digit + 10 - wheel.digit) % 10 } else { (wheel.digit + 10 - digit) % 10 };
-                    wheel.target += if up { steps as f32 } else { -(steps as f32) };
-                    wheel.digit = digit;
-                });
-            }
-            let target = wheel.read(cx).target;
-            let at = spring(part(&id, "turn"), target, motion::SMOOTH.with_epsilon(0.002), window, cx);
-            if at == target {
-                return SharedString::from(char.to_string()).into_any_element();
-            }
-            let glyphs = [at.floor(), at.ceil()].map(|glyph| {
-                let away = glyph - at;
-                div().absolute().left_0().top(px(away * size)).opacity((1. - 1.2 * away.abs()).max(0.)).child(SharedString::from((glyph.rem_euclid(10.) as u32).to_string()))
-            });
-            div().relative().child(div().opacity(0.).child("0")).children(glyphs).into_any_element()
-        })
-        .collect();
-    div().flex().flex_none().line_height(px(line)).whitespace_nowrap().font_features(tabular()).children(chars)
+    motion::wheels(id, value, &written, size, line, 1.2, motion::Turning::Sprung, window, cx)
 }
 
 impl RenderOnce for SplitBar {

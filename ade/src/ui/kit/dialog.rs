@@ -15,9 +15,10 @@ use std::rc::Rc;
 use gpui_kit::base::{self, Root, RootPlugin};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, Role, ScrollHandle, SharedString, StyleRefinement, WeakEntity, Window, canvas, div, px, transparent_black,
+    AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, Pixels, Role, ScrollHandle, SharedString, StyleRefinement, WeakEntity, Window, canvas, div, px, transparent_black,
 };
 
+pub use super::markdown::prose;
 pub use super::overlay::Initial;
 use super::overlay::{CONTEXT, Close, Kind, Layer, Motion, Reason, give_back, listen, returning};
 use super::{focus_ring, focus_visible};
@@ -27,6 +28,7 @@ use crate::ui::popup;
 
 type Content = Rc<dyn Fn(&Handle, &mut Window, &mut App) -> AnyElement>;
 type Closed = Rc<dyn Fn(&mut Window, &mut App)>;
+type Named = Rc<dyn Fn(&App) -> SharedString>;
 type Asked = Rc<dyn Fn(Reason, &mut Window, &mut App) -> bool>;
 
 /// A dialog to open. The style methods write over its panel: 440 px wide, as high as its content up to the window.
@@ -34,6 +36,8 @@ pub struct Dialog {
     content: Content,
     alert: bool,
     name: Option<SharedString>,
+    names: Option<Named>,
+    widths: Option<Rc<dyn Fn(&App) -> Pixels>>,
     initial: Initial,
     returns: Option<FocusHandle>,
     asked: Option<Asked>,
@@ -47,6 +51,8 @@ impl Dialog {
             content: Rc::new(move |dialog, window, cx| content(dialog, window, cx).into_any_element()),
             alert: false,
             name: None,
+            names: None,
+            widths: None,
             initial: Initial::default(),
             returns: None,
             asked: None,
@@ -64,6 +70,18 @@ impl Dialog {
     /// Its name for a screen reader; the title it shows, as a rule.
     pub fn name(mut self, name: impl Into<SharedString>) -> Dialog {
         self.name = Some(name.into());
+        self
+    }
+
+    /// Its name where the title changes while it is open.
+    pub fn names(mut self, names: impl Fn(&App) -> SharedString + 'static) -> Dialog {
+        self.names = Some(Rc::new(names));
+        self
+    }
+
+    /// Its width where that changes while it is open.
+    pub fn widths(mut self, widths: impl Fn(&App) -> Pixels + 'static) -> Dialog {
+        self.widths = Some(Rc::new(widths));
         self
     }
 
@@ -104,7 +122,8 @@ impl Dialog {
         let layer = Layer::open(Kind::Dialog, &focus, returns, close, window, cx);
         host.update(cx, |host, cx| {
             let initial = Some(self.initial.clone());
-            host.stack.push(Shown { id, dialog: Rc::new(self), layer: Some(layer), focus, panel: cx.focus_handle(), scroll: ScrollHandle::new(), initial });
+            let name = self.name.clone();
+            host.stack.push(Shown { id, name, dialog: Rc::new(self), layer: Some(layer), focus, panel: cx.focus_handle(), scroll: ScrollHandle::new(), initial });
             cx.notify();
         });
         handle
@@ -142,6 +161,17 @@ impl Handle {
         }
     }
 
+    /// Its name for a screen reader, once its title says something else.
+    pub fn rename(&self, name: &'static str, cx: &mut App) {
+        let Some(host) = self.host.upgrade() else { return };
+        host.update(cx, |host, cx| {
+            if let Some(shown) = host.stack.iter_mut().find(|shown| shown.id == self.id) {
+                shown.name = Some(name.into());
+                cx.notify();
+            }
+        });
+    }
+
     pub fn is_open(&self, cx: &App) -> bool {
         self.host.upgrade().is_some_and(|host| host.read(cx).stack.iter().any(|shown| shown.id == self.id && shown.layer.is_some()))
     }
@@ -157,6 +187,7 @@ impl Handle {
 
 struct Shown {
     id: usize,
+    name: Option<SharedString>,
     dialog: Rc<Dialog>,
     /// Gone once it closes; it stays in the stack until it has faded.
     layer: Option<Rc<Layer>>,
@@ -241,6 +272,9 @@ fn draw(shown: &Shown, index: usize, top: bool, (opacity, off): (f32, f32), dim:
         .opacity(opacity);
     let ground = fade(look.background, 0.46);
     panel.style().refine(&shown.dialog.style);
+    if let Some(widths) = &shown.dialog.widths {
+        panel = panel.w(widths(cx));
+    }
     // The first frame that shows it knows where it stands and what in it can have the focus.
     let (host, id, scroll) = (host.clone(), shown.id, shown.scroll.clone());
     let marks = canvas(
@@ -259,7 +293,7 @@ fn draw(shown: &Shown, index: usize, top: bool, (opacity, off): (f32, f32), dim:
         },
     );
     let mut layer = base::Dialog::new(cx).stacked_layer(shown.id, index, top).focus_handle(shown.focus.clone()).close_on_escape(false).close_on_backdrop_press(false);
-    if let Some(name) = shown.dialog.name.clone() {
+    if let Some(name) = shown.dialog.names.as_ref().map(|names| names(cx)).or_else(|| shown.name.clone()) {
         layer = layer.accessibility_label(name);
     }
     layer
@@ -328,7 +362,7 @@ impl RenderOnce for Header {
                 div()
                     .min_w_0()
                     .children(self.title.map(title))
-                    .children(self.description.map(|line| text(div(), 400, 14., 20.).mt(px(4.)).text_color(look.text_muted).child(line)))
+                    .children(self.description.map(|line| div().mt(px(4.)).child(prose(line, 14., 20., look.text_muted).pretty())))
                     .children(self.children),
             )
             .child(Dismiss(self.dialog))

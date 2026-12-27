@@ -300,7 +300,7 @@ impl WorkflowsPage {
                 .role(Role::Tab)
                 .track_focus(&focus)
                 .accessibility_label(label.clone())
-                .selected(on)
+                .aria_selected(on)
                 .relative()
                 .mb(px(-1.))
                 .px(px(10.))
@@ -423,7 +423,7 @@ impl WorkflowsPage {
             div().flex().flex_col().gap(px(12.)).child(div().flex().child(toggle)).children(self.session.as_ref().filter(|_| self.linked).map(|linked| linked.draw(cx)))
         });
         let input = Some(run.prompt.clone()).filter(|prompt| !prompt.is_empty()).map(|prompt| {
-            text(div(), 400, 12., 16.).child(Details::new("run-input", "Input", move |_, cx| code_block("run-prompt", &prompt, cx).into_any_element()).fine())
+            text(div(), 400, 12., 16.).text_color(look(cx).text_secondary).child(Details::new("run-input", "Input", move |_, cx| code_block("run-prompt", &prompt, cx).into_any_element()).fine())
         });
         let asked = question.as_ref().map(|question| self.question(run, question, cx));
         let open = run.session.clone().map(|session| small_button("open-session", "Open session", Variant::Secondary).on_click(move |_, window, cx| go(Go::Session(session.clone()), window, cx)));

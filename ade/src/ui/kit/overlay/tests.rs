@@ -60,7 +60,9 @@ fn a_menu_at_the_pointer_moves_off_the_edges() {
     assert_eq!(corner.find(at(0., 0.), panel, WINDOW).0, point(px(8.), px(8.)));
 }
 
-struct Page(Box<dyn Fn(&mut Window, &mut App) -> AnyElement>);
+type Draw = Box<dyn Fn(&mut Window, &mut App) -> AnyElement>;
+
+struct Page(Draw);
 
 impl Render for Page {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Page>) -> impl IntoElement {
