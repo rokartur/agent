@@ -1,5 +1,6 @@
 // A window of the native app with the part of Playwright's Page and Locator the tests use.
 import type { App, Shown } from "./app";
+import { run } from "./dom";
 import {
   byRole,
   byText,
@@ -156,7 +157,10 @@ abstract class Queries {
   getByRole(role: string, options: RoleOptions = {}) {
     const { name, ...rest } = options;
     const told = Object.entries(rest).map(([key, value]) => `, ${key}: ${String(value)}`);
-    return this.from((scope) => byRole(scope, role, options), `getByRole(${line(role)}${name === undefined ? "" : `, name: ${String(name)}`}${told.join("")})`);
+    return this.from(
+      (scope) => byRole(scope, role, options),
+      `getByRole(${line(role)}${name === undefined ? "" : `, name: ${String(name)}`}${told.join("")})`,
+    );
   }
 
   getByText(text: Match, options: { exact?: boolean } = {}) {
@@ -164,12 +168,21 @@ abstract class Queries {
   }
 
   getByLabel(text: Match, options: { exact?: boolean } = {}) {
-    return this.from((scope) => [...scope.within()].filter((node) => node.raw.label !== undefined && matches(node.raw.label, text, options.exact)), `getByLabel(${String(text)})`);
+    return this.from(
+      (scope) =>
+        [...scope.within()].filter(
+          (node) => node.raw.label !== undefined && matches(node.raw.label, text, options.exact),
+        ),
+      `getByLabel(${String(text)})`,
+    );
   }
 
   getByPlaceholder(text: Match, options: { exact?: boolean } = {}) {
     return this.from(
-      (scope) => [...scope.within()].filter((node) => node.raw.placeholder !== undefined && matches(node.raw.placeholder, text, options.exact)),
+      (scope) =>
+        [...scope.within()].filter(
+          (node) => node.raw.placeholder !== undefined && matches(node.raw.placeholder, text, options.exact),
+        ),
       `getByPlaceholder(${String(text)})`,
     );
   }
@@ -179,12 +192,18 @@ abstract class Queries {
   }
 
   getByAltText(text: Match, options: { exact?: boolean } = {}) {
-    return this.from((scope) => byRole(scope, "img", { name: text, exact: options.exact }), `getByAltText(${String(text)})`);
+    return this.from(
+      (scope) => byRole(scope, "img", { name: text, exact: options.exact }),
+      `getByAltText(${String(text)})`,
+    );
   }
 
   getByTestId(id: Match) {
     return this.from(
-      (scope) => (typeof id === "string" ? select(scope, `[data-testid=${line(id)}]`) : [...scope.within()].filter((node) => node.raw.id !== undefined && matches(node.raw.id, id))),
+      (scope) =>
+        typeof id === "string"
+          ? select(scope, `[data-testid=${line(id)}]`)
+          : [...scope.within()].filter((node) => matches(node.attribute("data-testid") ?? "", id)),
       `getByTestId(${String(id)})`,
     );
   }
@@ -289,7 +308,7 @@ export class Locator extends Queries {
 
   private async ready(options: Timeout, wanted: (node: Node) => string | null): Promise<Node> {
     const until = Date.now() + (options.timeout ?? this.owner.patience);
-    for (let last = "no such element"; ; ) {
+    for (let last = "no such element"; ;) {
       const node = await this.one();
       const missing = node ? wanted(node) : "no such element";
       if (node && missing === null) return node;
@@ -310,10 +329,12 @@ export class Locator extends Queries {
       const shows = node.visibleBox;
       const box = String(node.raw.box);
       if (!shows) {
-        if (Date.now() > until) throw new Error(`${this.what}: it cannot be scrolled into view\n\n${await this.owner.outline()}`);
+        if (Date.now() > until)
+          throw new Error(`${this.what}: it cannot be scrolled into view\n\n${await this.owner.outline()}`);
         await this.owner.reveal(node);
       } else if (box === before || options.force) {
-        if (options.position) return { x: node.raw.box[0] + options.position.x, y: node.raw.box[1] + options.position.y };
+        if (options.position)
+          return { x: node.raw.box[0] + options.position.x, y: node.raw.box[1] + options.position.y };
         return { x: shows[0] + shows[2] / 2, y: shows[1] + shows[3] / 2 };
       }
       before = box;
@@ -366,7 +387,9 @@ export class Locator extends Queries {
   }
 
   async fill(text: string, options: Timeout = {}) {
-    const node = await this.ready(options, (node) => (!node.visible ? "it is not visible" : node.disabled ? "it is disabled" : null));
+    const node = await this.ready(options, (node) =>
+      !node.visible ? "it is not visible" : node.disabled ? "it is disabled" : null,
+    );
     await this.focusIn(node);
     await this.owner.keyboard.press("ControlOrMeta+a");
     if (text) await this.owner.request("insert", { text });
@@ -470,22 +493,33 @@ export class Locator extends Queries {
     const until = Date.now() + (options.timeout ?? this.owner.patience);
     for (;;) {
       const node = await this.one();
-      if (state === "visible" ? node?.visible : state === "attached" ? node : state === "hidden" ? !node?.visible : !node) return;
+      if (
+        state === "visible" ? node?.visible : state === "attached" ? node : state === "hidden" ? !node?.visible : !node
+      )
+        return;
       if (Date.now() > until) throw new Error(`${this.what} did not become ${state}\n\n${await this.owner.outline()}`);
       await pause(60);
     }
   }
 
-  evaluate(): Promise<never> {
-    return Promise.reject(new Unsupported(`${this.what}.evaluate: the app runs no scripts`));
+  async evaluate(script: unknown, arg?: unknown) {
+    const { index } = await this.ready({}, () => null);
+    return run(
+      this.owner,
+      script,
+      (root) => this.find(root).find((node) => node.index === index) ?? this.find(root)[0],
+      arg,
+    );
   }
 
-  evaluateAll(): Promise<never> {
-    return this.evaluate();
+  evaluateAll(script: unknown, arg?: unknown) {
+    return run(this.owner, script, (root) => this.find(root), arg);
   }
 
-  dispatchEvent(): Promise<never> {
-    return Promise.reject(new Unsupported(`${this.what}.dispatchEvent: the app has no DOM events`));
+  async dispatchEvent(type: string) {
+    if (type === "click") return this.click();
+    if (type === "contextmenu") return this.click({ button: "right" });
+    throw new Unsupported(`${this.what}.dispatchEvent(${type}): the app has no DOM events`);
   }
 
   setInputFiles(): Promise<never> {
@@ -522,7 +556,17 @@ export class Page extends Queries {
   }
 
   async outline() {
-    return outline(await this.tree().catch(() => new Node({ parent: null, box: [0, 0, 0, 0], clip: [0, 0, 0, 0], text: "the app closed" }, -1, { size: [0, 0], title: "", active: false, nodes: [] })));
+    return outline(
+      await this.tree().catch(
+        () =>
+          new Node({ parent: null, box: [0, 0, 0, 0], clip: [0, 0, 0, 0], text: "the app closed" }, -1, {
+            size: [0, 0],
+            title: "",
+            active: false,
+            nodes: [],
+          }),
+      ),
+    );
   }
 
   /** Turns the wheel over what clips `node`, toward it. */
@@ -531,12 +575,19 @@ export class Page extends Queries {
     const [width, height] = node.shown.size;
     // The place it is cut by may itself be scrolled away: then what holds that comes first.
     let area = [...clip];
-    for (let outer = node.parent; outer && (area[2] <= 0 || area[3] <= 0); outer = outer.parent) area = [...outer.raw.clip];
+    for (let outer = node.parent; outer && (area[2] <= 0 || area[3] <= 0); outer = outer.parent)
+      area = [...outer.raw.clip];
     const x = Math.min(Math.max(area[0] + area[2] / 2, 1), width - 1);
     const y = Math.min(Math.max(area[1] + area[3] / 2, 1), height - 1);
     const along = (start: number, size: number, from: number, room: number) =>
-      start < from ? start - from - 8 : start + Math.min(size, room) > from + room ? start + Math.min(size, room) - from - room + 8 : 0;
-    await this.input(`scroll ${x} ${y} ${-along(box[0], box[2], area[0], area[2])} ${-along(box[1], box[3], area[1], area[3])}`);
+      start < from
+        ? start - from - 8
+        : start + Math.min(size, room) > from + room
+          ? start + Math.min(size, room) - from - room + 8
+          : 0;
+    await this.input(
+      `scroll ${x} ${y} ${-along(box[0], box[2], area[0], area[2])} ${-along(box[1], box[3], area[1], area[3])}`,
+    );
   }
 
   invoke<T = unknown>(command: string, args: Record<string, unknown> = {}) {
@@ -582,7 +633,10 @@ export class Page extends Queries {
     return pause(ms);
   }
 
-  async waitForSelector(selector: string, options: Timeout & { state?: "visible" | "hidden" | "attached" | "detached" } = {}) {
+  async waitForSelector(
+    selector: string,
+    options: Timeout & { state?: "visible" | "hidden" | "attached" | "detached" } = {},
+  ) {
     await this.locator(selector).waitFor(options);
   }
 
@@ -614,20 +668,24 @@ export class Page extends Queries {
     return (await this.app.request<string[]>("windows")).map((label) => new Page(this.app, label));
   }
 
-  evaluate(): Promise<never> {
-    return Promise.reject(new Unsupported("page.evaluate: the app runs no scripts"));
+  evaluate(script: unknown, arg?: unknown) {
+    return run(this, script, null, arg);
   }
 
   evaluateHandle(): Promise<never> {
-    return this.evaluate();
+    return Promise.reject(new Unsupported("page.evaluateHandle: the app keeps nothing for a script"));
   }
 
-  waitForFunction(): Promise<never> {
-    return this.evaluate();
+  async waitForFunction(script: unknown, arg?: unknown, options: Timeout = {}) {
+    const until = Date.now() + (options.timeout ?? this.patience);
+    while (!(await this.evaluate(script, arg))) {
+      if (Date.now() > until) throw new Error(`the window did not come to what ${String(script)} waits for`);
+      await pause(60);
+    }
   }
 
   addInitScript(): Promise<never> {
-    return this.evaluate();
+    return Promise.reject(new Unsupported("page.addInitScript: the app runs no scripts"));
   }
 
   context(): never {
