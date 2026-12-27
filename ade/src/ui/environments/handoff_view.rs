@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use ade_core::event::{Event, MoveDestination};
 use ade_host::environments::EnvironmentsView;
-use ade_host::ipc::{self, SessionInfo};
+use ade_host::ipc;
+use ade_host::window::SessionInfo;
 use gpui_kit::base;
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::prelude::*;
@@ -16,14 +17,13 @@ use gpui_kit::{AnyElement, App, Context, Div, Entity, FontWeight, Role, SharedSt
 
 use super::data::environments;
 use super::handoff::{Command, Flow, NOTHING_CHANGED, Offer, PATH_PROBLEM, Props, Reply, Step, Surface, TITLE, TransferState, description, mode_label, transfer_state};
-use super::parts::{environment_icon, footer, small, sm, turning, xs};
+use super::parts::{environment_icon, footer, kept_focus, radio_dot, small, sm, turning, xs};
 use crate::look::{fade, look, mono_family, radius, resting, text};
 use crate::query::{self, Held};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::dialog::{Dialog, Handle, Header, body};
 use crate::ui::kit::input::{Input, InputState};
-use crate::ui::kit::{focus_ring, focus_visible};
 use crate::ui::nav::{Go, Page, go};
 use crate::ui::navigation::is_scratch;
 use crate::ui::{data, drafts};
@@ -372,7 +372,7 @@ impl Handoff {
 
     /// The computers as radios, named and drawn as this device knows them, or how to get one.
     fn offer(&self, offer: &Offer, window: &mut Window, cx: &mut Context<Handoff>) -> Div {
-        let look = look(cx);
+        let look = look(cx).tokens.clone();
         if offer.targets.is_empty() {
             let settings = cx.listener(|this, _: &gpui_kit::ClickEvent, window, cx| {
                 this.close(window, cx);
@@ -389,12 +389,9 @@ impl Handoff {
         let count = offer.targets.len();
         let targets = offer.targets.iter().enumerate().map(|(index, host)| {
             let chosen = offer.chosen.as_ref() == Some(host);
-            let focus = window.use_keyed_state(("machine-focus", index), cx, |_, cx| cx.focus_handle()).read(cx).clone();
-            let ring = focus_visible(&focus, window).then(|| focus_ring(px(8.), 1., 1., cx));
+            let focus = kept_focus(("machine-focus", index), window, cx);
             let label = self.label(host, cx);
             let (this, name) = (this.clone(), host.clone());
-            let dot = div().relative().mt(px(2.)).size(px(16.)).flex_none().rounded_full().children(ring);
-            let dot = if chosen { dot.border(px(5.)).border_color(look.control_on).bg(look.control_glyph) } else { dot.border_1().border_color(look.border_strong).bg(look.background) };
             base::Radio::new(("machine", index))
                 .checked(chosen)
                 .set_position(index + 1, count)
@@ -415,7 +412,7 @@ impl Handoff {
                 .flex()
                 .items_start()
                 .gap(px(10.))
-                .child(dot)
+                .child(radio_dot(chosen, &focus, window, cx))
                 .child(
                     text(div(), 500, 14., 20.)
                         .flex()

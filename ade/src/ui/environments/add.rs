@@ -6,20 +6,19 @@ use std::rc::Rc;
 
 use ade_host::environments::{self as host_side, Distro, EnvironmentsView, HostKind, HostView, Route, SshHost};
 use ade_host::shell::AppHandle;
-use gpui_kit::base;
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, Role, SharedString, Subscription, Task, Window, div, px};
+use gpui_kit::{App, Context, Entity, Focusable as _, Role, SharedString, Subscription, Task, Window, div, px};
 
 use super::data::{environments, show};
 use super::model::{name_problem, target_problem};
-use super::parts::{ICONS, environment_icon, footer, note, problem, sm, small, truncated, wide};
+use super::naming::{Naming, name};
+use super::parts::{footer, form, note, problem, sm, small, truncated, wide};
 use crate::host;
-use crate::look::{look, radius};
+use crate::look::look;
 use crate::query::{self, Held};
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::dialog::{Dialog, Handle, Header, Initial, body};
-use crate::ui::kit::{focus_ring, focus_visible};
 use crate::ui::kit::input::{Input, InputState};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -239,11 +238,6 @@ impl Add {
     }
 }
 
-/// `grid gap-3`.
-fn form() -> gpui_kit::Div {
-    div().flex().flex_col().gap(px(12.))
-}
-
 impl Render for Add {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Add>) -> impl IntoElement {
         let Some(view) = self.environments.data(cx).cloned() else { return form() };
@@ -262,20 +256,6 @@ impl Render for Add {
     }
 }
 
-/// This device's name and icon for a host.
-pub fn describe(host: HostView, window: &mut Window, cx: &mut App) {
-    let title = format!("Rename {}", host.label);
-    let view = cx.new(|cx| Describe::new(host, window, cx));
-    let (inside, first) = (view.clone(), view.read(cx).label.focus_handle(cx));
-    let name = title.clone();
-    let content = move |dialog: &Handle, _: &mut Window, _: &mut App| {
-        let header = Header::new(dialog).title(title.clone()).description("A name and an icon on this device. The computer keeps its Tailscale name.");
-        div().child(header).child(body().child(inside.clone()))
-    };
-    let dialog = wide(Dialog::new(content), 28., window).name(name).initial_focus(Initial::This(first)).open(window, cx);
-    view.update(cx, |view, _| view.dialog = Some(dialog));
-}
-
 /// The icon a host has when none was picked for it.
 pub fn icon_of(kind: HostKind) -> &'static str {
     match kind {
@@ -285,93 +265,24 @@ pub fn icon_of(kind: HostKind) -> &'static str {
     }
 }
 
-struct Describe {
-    dialog: Option<Handle>,
-    host: HostView,
-    label: Entity<InputState>,
-    icon: String,
-    error: SharedString,
-    _enter: Subscription,
-}
-
-impl Describe {
-    fn new(host: HostView, window: &mut Window, cx: &mut Context<Describe>) -> Describe {
-        let fallback = host.id.split_once(':').map_or(host.id.as_str(), |(_, name)| name).to_string();
-        let given = if host.label == fallback { String::new() } else { host.label.clone() };
-        let label = cx.new(|cx| InputState::new(window, cx).placeholder(fallback).default_value(given).validate(|text, _| text.encode_utf16().count() <= 64));
-        let enter = cx.subscribe_in(&label, window, |this, _, event, window, cx| {
-            if let InputEvent::PressEnter { .. } = event {
-                this.save(window, cx);
-            }
-        });
-        Describe { dialog: None, icon: host.icon.clone(), host, label, error: SharedString::default(), _enter: enter }
-    }
-
-    fn save(&mut self, window: &mut Window, cx: &mut Context<Describe>) {
-        let (id, label, icon) = (self.host.id.clone(), self.label.read(cx).value().to_string(), self.icon.clone());
+/// This device's name and icon for a host.
+pub fn describe(host: &HostView, window: &mut Window, cx: &mut App) {
+    let fallback = host.id.split_once(':').map_or(host.id.as_str(), |(_, name)| name).to_string();
+    let naming = Naming {
+        title: format!("Rename {}", host.label).into(),
+        about: "A name and an icon on this device. The computer keeps its Tailscale name.".into(),
+        hint: None,
+        label: if host.label == fallback { String::new() } else { host.label.clone() },
+        own: fallback.into(),
+        icon: host.icon.clone(),
+        fallback: icon_of(host.kind),
+        width: 28.,
+    };
+    let id = host.id.clone();
+    let save = move |label: String, icon: String, cx: &mut App| {
+        let id = id.clone();
         let saved = host::blocking(move |app| host_side::environment_describe(app.state(), app.state(), id, label, icon), cx);
-        cx.spawn_in(window, async move |this, cx| {
-            let saved = saved.await;
-            let _ = this.update_in(cx, |this, window, cx| match saved {
-                Ok(view) => {
-                    show(view, cx);
-                    this.close(window, cx);
-                }
-                Err(error) => {
-                    this.error = error.into();
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-    }
-
-    fn close(&self, window: &mut Window, cx: &mut App) {
-        if let Some(dialog) = &self.dialog {
-            dialog.close(window, cx);
-        }
-    }
-}
-
-impl Render for Describe {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Describe>) -> impl IntoElement {
-        let look = look(cx);
-        let count = ICONS.len() + 1;
-        let icons = std::iter::once("").chain(ICONS.iter().map(|(name, _)| *name)).enumerate().map(|(index, name)| {
-            let chosen = self.icon == name;
-            let focus = window.use_keyed_state(("icon-focus", index), cx, |_, cx| cx.focus_handle()).read(cx).clone();
-            let ring = focus_visible(&focus, window).then(|| focus_ring(radius::MD, 1., 0., cx));
-            let this = cx.weak_entity();
-            base::Radio::new(("icon", index))
-                .checked(chosen)
-                .set_position(index + 1, count)
-                .accessibility_label(if name.is_empty() { "Default icon" } else { name })
-                .track_focus(&focus)
-                .on_change(move |_, _, _, cx| {
-                    let _ = this.update(cx, |this, cx| {
-                        this.icon = name.into();
-                        cx.notify();
-                    });
-                })
-                .relative()
-                .rounded(radius::MD)
-                .border_1()
-                .border_color(if chosen { look.accent } else { gpui_kit::transparent_black() })
-                .when(chosen, |icon| icon.bg(look.surface_muted))
-                .hover(move |style| style.bg(look.surface_muted))
-                .p(px(8.))
-                .child(environment_icon(name, icon_of(self.host.kind), 16.))
-                .children(ring)
-        });
-        let icons: Vec<_> = icons.collect();
-        form()
-            .child(Input::new(&self.label, "Name").labelled())
-            .child(div().id("icons").role(Role::RadioGroup).aria_label("Icon").flex().flex_wrap().gap(px(4.)).children(icons))
-            .children((!self.error.is_empty()).then(|| problem("problem", self.error.clone(), cx)))
-            .child(
-                footer()
-                    .child(Button::new("cancel").variant(Variant::Ghost).label("Cancel").on_click(cx.listener(|this, _, window, cx| this.close(window, cx))))
-                    .child(Button::new("save").label("Save").on_click(cx.listener(|this, _, window, cx| this.save(window, cx)))),
-            )
-    }
+        cx.spawn(async move |cx| saved.await.map(|view| cx.update(|cx| show(view, cx))))
+    };
+    name(naming, save, window, cx);
 }
