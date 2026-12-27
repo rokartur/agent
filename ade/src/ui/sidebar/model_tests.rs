@@ -190,12 +190,12 @@ fn a_space_needs_a_name_and_projects_and_matches_the_scope_in_any_order() {
 fn hiding_the_last_computer_of_the_scope_widens_it_until_it_shows_again() {
     let computers = BTreeMap::from([("/work/repo".to_string(), vec![LOCAL.to_string()]), ("/work/other".into(), vec![LOCAL.into(), "studio".into()])]);
     let scoped = prefs(json!({ "projectScope": ["/work/repo"] }));
-    let hidden = scoped.toggle_environment(LOCAL, false, &computers);
+    let hidden = scoped.hide_environments(&[LOCAL.into()], &computers);
     assert_eq!(hidden, [(key::HIDDEN_ENVIRONMENTS, json!([LOCAL])), (key::PROJECT_SCOPE, json!([])), (key::REMEMBERED_SCOPE, json!(["/work/repo"]))]);
     let widened = prefs(hidden.into_iter().map(|(key, value)| (key.to_string(), value)).collect::<serde_json::Map<_, _>>().into());
-    let shown = widened.toggle_environment(LOCAL, true, &computers);
+    let shown = widened.hide_environments(&[], &computers);
     assert_eq!(shown, [(key::HIDDEN_ENVIRONMENTS, json!([])), (key::PROJECT_SCOPE, json!(["/work/repo"])), (key::REMEMBERED_SCOPE, json!([]))]);
-    assert_eq!(scoped.toggle_environment("studio", false, &computers).len(), 1);
+    assert_eq!(scoped.hide_environments(&["studio".into()], &computers).len(), 1);
 }
 
 #[test]

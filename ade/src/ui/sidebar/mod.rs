@@ -7,6 +7,7 @@ mod dialogs;
 mod facts;
 mod filters;
 mod footer;
+mod grain;
 mod heads;
 mod header;
 mod identity;
@@ -16,6 +17,7 @@ mod marks;
 mod menu;
 mod menus;
 mod model;
+mod pill;
 mod prefs;
 mod row;
 mod scope;
@@ -34,7 +36,7 @@ use ade_host::sidebar::views::{self, ViewsState};
 use ade_host::window::SessionInfo;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, FocusHandle, Focusable, Global, Pixels, Point, SharedString, Subscription, Task, WeakEntity, Window, WindowId};
+use gpui_kit::{AnyElement, App, Context, Entity, ExternalPaths, FocusHandle, Focusable, Global, Pixels, Point, Role, SharedString, Subscription, Task, WeakEntity, Window, WindowId, div, px};
 use jiff::Zoned;
 use serde_json::Value;
 
@@ -43,8 +45,10 @@ use self::model::{Asked, Checkout, Dragged, Item, partition, threads};
 use self::prefs::Prefs;
 pub use self::undo::{Undo, offer};
 use super::keys::Command;
+use super::kit::segmented_control::SegmentedControl;
 use super::nav::{self, Page, Shown};
 use super::{data, navigation};
+use crate::look::look;
 use crate::query::{self, Held};
 use crate::{i18n, storage};
 
@@ -500,6 +504,9 @@ impl Sidebar {
             elsewhere,
         };
         let before = std::mem::replace(&mut self.facts, Rc::new(facts));
+        if before.running != self.facts.running {
+            self.look_at_awake(cx);
+        }
         self.follow_focus(&before.items, window, cx);
         self.attend(window, cx);
         cx.notify();
@@ -593,6 +600,24 @@ impl Sidebar {
         self.open_title_menu(id, at, title, rename, window, cx)
     }
 
+    /// The bots over the list, with the choice between all and what is new once there is a bot.
+    fn bots_head(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.bots.as_ref()?;
+        let seen = self.has_bots(cx).then(|| {
+            let this = cx.weak_entity();
+            let new = if self.facts.news > 0 { i18n::tr_with("Unread ({n})", &[("n", &self.facts.news.to_string())], cx) } else { i18n::tr("Unread", cx) };
+            let chosen = usize::from(self.unread_only(cx));
+            let choice = SegmentedControl::new("seen", i18n::tr("Which sessions and bots", cx), [i18n::tr("All", cx), new], chosen).on_choose(move |chosen, window, cx| {
+                let _ = this.update(cx, |sidebar, cx| {
+                    sidebar.only_new = chosen == 1;
+                    sidebar.changed(window, cx);
+                });
+            });
+            choice.into_any_element()
+        });
+        super::bots::panel(&self.bots_listed(cx), seen, window, cx)
+    }
+
     /// What the footer's tools and the list's edges need to know of the page in front.
     fn bots_page(&self, cx: &App) -> bool {
         self.bots.is_some() && matches!(self.shown.read(cx).page, Some(Page::Bots(_)))
@@ -608,6 +633,49 @@ impl Sidebar {
 fn sessions_of_bots(view: &bots::View) -> HashSet<String> {
     let listed: HashSet<&str> = view.bots.iter().filter(|bot| bot.state != ade_core::bots::BotState::Archived).map(|bot| bot.id.as_str()).collect();
     view.sessions.iter().filter(|session| listed.contains(session.bot.as_str())).map(|session| session.id.clone()).collect()
+}
+
+impl Render for Sidebar {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The device's switch for the bots has no answer of the host that would say it changed.
+        if crate::prefs::get(cx).show_bots != self.bots.is_some() {
+            self.changed(window, cx);
+        }
+        let header = self.header(window, cx);
+        let narrowing = self.narrowing(window, cx);
+        let head = self.bots_head(window, cx);
+        let notes = self.notes(window, cx);
+        let border = look(cx).border;
+        // The notes stand over the list, or scroll with it between the bots and the projects.
+        let (above, head) = match head {
+            Some(head) => (Vec::new(), Some(div().flex().flex_col().child(head).child(div().h(px(1.)).m(px(8.)).bg(border)).children(notes).into_any_element())),
+            None => (notes, None),
+        };
+        let list = self.list_view(head, window, cx);
+        let switches = self.switches(window, cx);
+        let foot = self.foot(window, cx);
+        let start_error = (!self.start_error.is_empty()).then(|| filters::message("start-error", self.start_error.clone(), cx));
+        div()
+            .id("sidebar")
+            .role(Role::Complementary)
+            .aria_label(i18n::tr("Sessions", cx))
+            .relative()
+            .flex()
+            .flex_col()
+            .size_full()
+            .min_h_0()
+            .text_color(look(cx).foreground)
+            // A folder dropped beside the rows becomes a project.
+            .on_drop(cx.listener(|sidebar, dropped: &ExternalPaths, window, cx| sidebar.add_folders(dropped.paths().to_vec(), window, cx)))
+            .children(grain::grain(window, cx))
+            .child(header)
+            .children(narrowing)
+            .children(above)
+            .child(list)
+            .children(switches)
+            .child(foot)
+            .children(start_error)
+    }
 }
 
 impl Focusable for Sidebar {

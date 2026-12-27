@@ -317,6 +317,12 @@ impl Sidebar {
         });
     }
 
+    /// The bell's Mark all read, which leaves what needs the user.
+    pub fn mark_all_read(&mut self, ids: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let set = move |app: AppHandle| Ok(host_sidebar::set_unread(app.state(), app.state(), ids, false)?);
+        self.call(window, cx, set, |_, (), _, cx| query::invalidate(data::ACTIVITY, cx));
+    }
+
     pub fn mark(&mut self, ids: Vec<String>, unread: bool, window: &mut Window, cx: &mut Context<Self>) {
         if unread || ids.len() < 2 {
             let set = move |app: AppHandle| Ok(host_sidebar::set_unread(app.state(), app.state(), ids, unread)?);

@@ -251,23 +251,18 @@ impl Prefs {
         format!("{} of {} on", self.navigation().count(), ENTRIES.len())
     }
 
-    /// Shows or hides the computer `environment`. Hiding the last shown computer of every project in the scope widens
-    /// the list to all projects and remembers the scope; showing one of its computers again brings the scope back.
-    /// Answers what to store.
-    pub fn toggle_environment(&self, environment: &str, shown: bool, computers: &BTreeMap<String, Vec<String>>) -> Vec<(&'static str, Value)> {
-        let mut hidden = self.hidden_environments.clone();
-        hidden.retain(|each| each != environment);
-        if !shown {
-            hidden.push(environment.into());
-        }
+    /// Lists the sessions of every computer but `hidden`. Hiding the last shown computer of every project in the scope
+    /// widens the list to all projects and remembers the scope; showing one of its computers again brings the scope
+    /// back. Answers what to store.
+    pub fn hide_environments(&self, hidden: &[String], computers: &BTreeMap<String, Vec<String>>) -> Vec<(&'static str, Value)> {
         let visible = |project: &String| match computers.get(project) {
             Some(computers) => computers.iter().any(|computer| !hidden.contains(computer)),
             None => !hidden.iter().any(|hidden| hidden == super::model::LOCAL),
         };
         let mut changes = vec![(key::HIDDEN_ENVIRONMENTS, json!(hidden))];
-        if !shown && !self.project_scope.is_empty() && !self.project_scope.iter().any(visible) {
+        if !self.project_scope.is_empty() && !self.project_scope.iter().any(visible) {
             changes.extend([(key::PROJECT_SCOPE, json!([])), (key::REMEMBERED_SCOPE, json!(self.project_scope))]);
-        } else if shown && self.remembered_scope.iter().any(visible) {
+        } else if self.project_scope.is_empty() && self.remembered_scope.iter().any(visible) {
             changes.extend([(key::PROJECT_SCOPE, json!(self.remembered_scope)), (key::REMEMBERED_SCOPE, json!([]))]);
         }
         changes
