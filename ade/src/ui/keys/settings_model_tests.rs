@@ -76,6 +76,10 @@ fn a_key_two_commands_share_conflicts_both_ways_where_both_run() {
     assert!(row(&KeyState::read(None, linux()), "ade::NewSession").conflicts.is_empty());
     let never = state(r#"[{"key": "mod+k", "command": "sidebar.toggle", "when": "false"}]"#);
     assert!(row(&never, "ade::CommandPalette").conflicts.is_empty());
+    let said = |titles: &[&'static str]| conflict_text(&titles.iter().map(|title| SharedString::from(*title)).collect::<Vec<_>>());
+    assert_eq!(said(&["A", "B"]).as_deref(), Some("Conflicts with A, B."));
+    assert_eq!(said(&["A", "B", "C", "D"]).as_deref(), Some("Conflicts with A, B, C, and more."));
+    assert_eq!(said(&[]), None);
 }
 
 #[test]
@@ -124,6 +128,8 @@ fn a_mac_search_reads_the_symbols_of_the_hints() {
 fn a_condition_naming_no_context_says_so() {
     assert_eq!(unknown_conditions(parse_when("terminalFocus && fooBar || !menuOpen && true").as_ref()), ["fooBar"]);
     assert!(unknown_conditions(parse_when("Editor && browserFocus").as_ref()).is_empty());
+    assert_eq!(unknown_text(&["a"]).as_deref(), Some("Unknown condition: a"));
+    assert_eq!(unknown_text(&["a", "b"]).as_deref(), Some("Unknown conditions: a, b"));
 }
 
 fn input(command: &str, key: &str, when: &str) -> Input {

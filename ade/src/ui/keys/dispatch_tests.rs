@@ -25,11 +25,12 @@ struct Window {
     skip: Vec<Command>,
     undo: Undo,
     mac: bool,
+    modal: bool,
 }
 
 impl Window {
     fn new(text: Option<&str>) -> Window {
-        Window { state: KeyState::read(text, context(false, false)), values: BTreeMap::new(), skip: Vec::new(), undo: Undo::default(), mac: false }
+        Window { state: KeyState::read(text, context(false, false)), values: BTreeMap::new(), skip: Vec::new(), undo: Undo::default(), mac: false, modal: false }
     }
 
     fn mac() -> Window {
@@ -44,7 +45,7 @@ impl Window {
     fn decide(&mut self, press: &Press, focus: &str) -> Decision {
         let context = context(self.mac, false);
         let focus = stack(focus);
-        let keyboard = Keyboard { rules: &self.state.rules, spec: &|id| context.spec(id), mac: self.mac, focus: Focus(&focus), values: &self.values, skip: &self.skip };
+        let keyboard = Keyboard { rules: &self.state.rules, spec: &|id| context.spec(id), mac: self.mac, focus: Focus(&focus), values: &self.values, skip: &self.skip, modal: self.modal };
         keyboard.decide(press, &mut self.undo)
     }
 
@@ -193,7 +194,7 @@ fn keys_that_type_stay_with_the_field_the_list_and_the_button() {
     assert_eq!(window.decide(&press("enter", "enter", ""), "Workspace"), Decision::Left);
     assert_eq!(window.runs(&press("enter", "enter", ""), ""), is("ade::NewSession"));
     assert_eq!(window.runs(&press("escape", "escape", ""), "Composer Input"), is("ade::GoBack"));
-    assert_eq!(window.decide(&press("escape", "escape", ""), "Dialog"), Decision::Left);
+    assert_eq!(window.decide(&press("escape", "escape", ""), "Overlay"), Decision::Left);
 }
 
 #[test]
@@ -259,7 +260,9 @@ fn mod_z_undoes_only_while_the_sidebar_offers_it_and_first_of_all_right_after_th
     // A fresh notice owns the key in the composer too, but never in a terminal, nor under a dialog or the model picker.
     window.undo.offer(true);
     assert_eq!(window.decide(&z, "Terminal"), Decision::Left);
-    assert_eq!(window.decide(&z, "Dialog"), Decision::Left);
+    window.modal = true;
+    assert_eq!(window.decide(&z, "Overlay"), Decision::Left);
+    window.modal = false;
     window.values.insert("modelPickerOpen".into(), true);
     assert_eq!(window.decide(&z, ""), Decision::Left);
     window.values.clear();
@@ -289,7 +292,7 @@ fn mod_z_undoes_only_while_the_sidebar_offers_it_and_first_of_all_right_after_th
 #[test]
 fn ctrl_c_backs_out_of_a_dialog_or_a_menu_but_never_of_a_terminal() {
     let backs = |press: &Press, focus: &str| backs_out(press, &Focus(&stack(focus)));
-    assert!(backs(&ctrl("c"), "Workspace Dialog Input") && backs(&ctrl("c"), "Menu"));
-    assert!(!backs(&ctrl("c"), "Workspace Composer Input") && !backs(&ctrl("c"), "Dialog Terminal") && !backs(&ctrl("c"), "Dialog SideQuestion"));
-    assert!(!backs(&press("c", "c", "ctrl shift"), "Dialog") && !backs(&Press { composing: true, ..ctrl("c") }, "Dialog"));
+    assert!(backs(&ctrl("c"), "Workspace Overlay Input") && backs(&ctrl("c"), "Menu"));
+    assert!(!backs(&ctrl("c"), "Workspace Composer Input") && !backs(&ctrl("c"), "Overlay Terminal") && !backs(&ctrl("c"), "Overlay SideQuestion"));
+    assert!(!backs(&press("c", "c", "ctrl shift"), "Overlay") && !backs(&Press { composing: true, ..ctrl("c") }, "Overlay"));
 }
