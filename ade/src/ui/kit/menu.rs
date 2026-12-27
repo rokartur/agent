@@ -456,7 +456,9 @@ impl Tree {
         let this = tree.read(cx);
         let depth = this.active;
         let Some(level) = this.levels.get(depth) else { return true };
-        let (current, count, context) = (level.row, level.rows.len(), this.dress == Dress::Context);
+        // A screen reader may have given a row the keyboard itself.
+        let current = level.focus.iter().position(|focus| focus.is_focused(window)).or(level.row);
+        let (count, context) = (level.rows.len(), this.dress == Dress::Context);
         let now = cx.background_executor().now();
         let step = |by: isize| {
             // A context menu passes over the rows that are off.

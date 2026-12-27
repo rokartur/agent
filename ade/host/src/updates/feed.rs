@@ -36,7 +36,7 @@ pub struct Platform {
     pub asset: &'static str,
     /// The target the signed manifest names (Windows and Linux).
     pub target: &'static str,
-    /// What the asset unpacks to: the app bundle or the folder that holds the binary and CEF.
+    /// What the asset unpacks to: the app bundle or the folder that holds the binary.
     pub folder: &'static str,
 }
 

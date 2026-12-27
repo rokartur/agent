@@ -41,6 +41,8 @@ pub struct Cells {
     pub most: f32,
     /// Beside and over a text.
     pub pad: (f32, f32),
+    /// Over a text of the head.
+    pub head_pad: f32,
     /// A border around each cell, or only on its right and under it.
     pub boxed: bool,
     pub border: gpui_kit::Hsla,
@@ -84,7 +86,7 @@ pub fn table(rows: Rc<Vec<Vec<String>>>, name: Option<SharedString>, look: Cells
                 .flex_none()
                 .w(px(*width))
                 .px(px(look.pad.0))
-                .py(px(look.pad.1))
+                .py(px(if head { look.head_pad } else { look.pad.1 }))
                 .border_color(look.border)
                 .map(|cell| if look.boxed { cell.border_l_1().when(index == 0, |cell| cell.border_t_1()).when(column + 1 == widths.len(), |cell| cell.border_r_1()).border_b_1() } else { cell.border_r_1().border_b_1() })
                 .when(head, |cell| cell.font_weight(FontWeight::MEDIUM).whitespace_nowrap())

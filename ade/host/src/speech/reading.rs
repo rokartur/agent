@@ -663,7 +663,7 @@ echo '{"id":2,"words":[[0.0,0.5]]}'; exec sleep 30
         assert!(!engine.exists());
     }
 
-    /// Opt-in: a built app, a home with voices in it and their ids. tauri.yml runs it on Windows with the smallest one.
+    /// Opt-in: a built app, a home with voices in it and their ids. ade.yml runs it on Windows with the smallest one.
     #[test]
     #[ignore = "needs ADE_TEST_APP, ADE_TEST_VOICES_HOME and ADE_TEST_VOICES; run with --ignored"]
     fn a_built_app_reads_with_real_voices() {

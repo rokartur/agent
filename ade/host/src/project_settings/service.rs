@@ -1,4 +1,4 @@
-//! The commands without Tauri: what a target names, the snapshot, the review and the write.
+//! The commands without their host: what a target names, the snapshot, the review and the write.
 //!
 //! A review (`preview`) keeps the exact text it showed under a token; `apply` writes that text and nothing the page
 //! sends. The token is single use, bound to the folder it was made for, and refused once either file moved.

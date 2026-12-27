@@ -219,7 +219,7 @@ pub fn not_installed(program: Program) -> String {
 fn run_cancellable(mut command: Command, limit: Duration, cancel: &AtomicBool) -> Result<Output, String> {
     command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     // A group of its own, so Cancel reaches the helpers `git push` starts. `process_group`, not `pre_exec`, which
-    // can block forever in a CEF process.
+    // can block forever in a process with many threads.
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     #[cfg(windows)]

@@ -331,6 +331,8 @@ impl TreeView {
             .aria_position_in_set(place.0)
             .aria_size_of_set(place.1)
             .aria_selected(picked)
+            // The tree has the keyboard for its rows: this is the one the keys are at.
+            .when(self.focus.is_focused(window) && self.row() == index, |row| row.data("current", ""))
             .when(folder, |row| row.aria_expanded(open))
             .relative()
             .flex()
