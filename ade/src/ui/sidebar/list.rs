@@ -491,7 +491,7 @@ impl Sidebar {
         let measured = this.clone();
         let scroller = div()
             .id("threads")
-            .data("class", "sb-list")
+            .data("class", "session-list sb-list")
             .role(Role::Group)
             .aria_label(tr("Thread list", cx))
             .size_full()

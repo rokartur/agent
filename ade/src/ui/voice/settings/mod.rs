@@ -499,7 +499,7 @@ impl Page {
             .flex()
             .flex_col()
             .gap(px(8.))
-            .child(Input::new(&self.search, "Find a model").labelled())
+            .child(Input::new(&self.search, "Find a model").search().labelled())
             .child(small("↑ ↓ to select · Enter to use or download · Ctrl+D twice to delete or cancel", cx))
             .children((!pressed.notice.is_empty()).then(|| status("notice", pressed.notice.clone()).text_color(secondary)))
             .child(div().id("list").role(Role::List).aria_label(tr("Local models", cx)).data("voice-models", "").flex().flex_col().children(lines))

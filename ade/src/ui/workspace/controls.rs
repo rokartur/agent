@@ -22,13 +22,13 @@ pub struct Tool {
     glyph: f32,
     side: f32,
     corners: Pixels,
-    pressed: bool,
+    pressed: Option<bool>,
     click: Option<Click>,
 }
 
 impl Tool {
     pub fn new(label: &'static str, icon: &'static str) -> Tool {
-        Tool { label, title: None, icon, glyph: 16., side: 28., corners: radius::MD.into(), pressed: false, click: None }
+        Tool { label, title: None, icon, glyph: 16., side: 28., corners: radius::MD.into(), pressed: None, click: None }
     }
 
     /// What the pointer reads, when it is not the label.
@@ -56,7 +56,7 @@ impl Tool {
     }
 
     pub fn pressed(mut self, pressed: bool) -> Tool {
-        self.pressed = pressed;
+        self.pressed = Some(pressed);
         self
     }
 
@@ -85,7 +85,8 @@ impl RenderOnce for Tool {
             .size(px(self.side))
             .rounded(self.corners)
             .transition_colors(Duration::from_millis(120))
-            .when(self.pressed, |tool| tool.bg(over).text_color(color))
+            .when_some(self.pressed, |tool, pressed| tool.aria_toggled(if pressed { gpui_kit::Toggled::True } else { gpui_kit::Toggled::False }))
+            .when(self.pressed == Some(true), |tool| tool.bg(over).text_color(color))
             .when(self.click.is_none(), |tool| tool.opacity(0.5))
             .when_some(self.click, |tool, click| {
                 tool.cursor_pointer().hover(move |style| style.bg(over).text_color(color)).active(move |style| style.bg(held)).on_click(move |event, window, cx| click(event, window, cx))
