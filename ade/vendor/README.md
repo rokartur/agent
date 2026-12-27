@@ -49,3 +49,9 @@ Copies of `gpui-fast` and `gpui-fast-apple` 0.1.24 from crates.io (Apache-2.0, t
   `src/fast/misc/idle_frame_power.rs`).
 
 For a new version: copy the crates again, carry these over, and run `LOOK=pieces ade/web/look/run.sh both type_scale`.
+
+Their own tests run in a copy outside the workspace, whose `gpui-fast-apple/Cargo.toml` gets an empty `[workspace]`, a
+`[patch.crates-io]` with `gpui-fast = { path = "../gpui-fast" }` and the features `CVBase` and `bitflags` of
+`objc2-core-video`; beside the crates lie a link `gpui` to `gpui-fast` and `gpui_platform_linux` from its repository. Then `cargo test --lib` in the first and
+`RUST_MIN_STACK=67108864 cargo test --lib --features test-support,font-kit` in the second: a debug build of a hundred
+nested clips needs more than a test thread's 2 MB since elements carry the additions above.

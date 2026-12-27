@@ -338,8 +338,8 @@ mod tests {
         assert!(left[0] > 100 && left[2] > 80, "{left:?}");
         assert!((left[0] as i32 - right[2] as i32).abs() < 6, "{left:?} {right:?}");
         assert!(at(40, 32)[0] > 200, "{:?}", at(40, 32));
-        // The quad over it is as it was.
-        assert_eq!(at(60, 32), [0, 255, 0, 255]);
+        // The quad over it is as it was: gpui's green is CSS's, half as bright as the channel goes.
+        assert_eq!(at(60, 32), [0, 128, 0, 255]);
         assert!(at(59, 32)[1] < 4, "{:?}", at(59, 32));
     }
 
