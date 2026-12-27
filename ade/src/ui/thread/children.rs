@@ -48,7 +48,7 @@ pub struct Polled<T: 'static> {
     _heard: [Subscription; 2],
 }
 
-impl<T: 'static> Polled<T> {
+impl<T: Send + 'static> Polled<T> {
     fn new(held: Held<T>, busy: fn(&T) -> bool, stale: fn(&Update) -> bool, cx: &mut Context<Polled<T>>) -> Polled<T> {
         let came = cx.observe(&*held, |this: &mut Polled<T>, _, cx| {
             this.poll(cx);

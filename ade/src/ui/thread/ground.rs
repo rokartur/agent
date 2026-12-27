@@ -89,6 +89,8 @@ pub struct Ground {
     pub state: State,
     /// The message field's focus, which the field leaves here.
     pub field: Option<FocusHandle>,
+    /// The conversation with everything in it: a key pressed there can be the field's.
+    pub scope: Option<FocusHandle>,
     /// It sends, before the session reports a turn: Stop shows already.
     pub busy: bool,
 }
@@ -105,7 +107,7 @@ pub fn ground(id: &str, lane: bool, window: &Window, cx: &mut App) -> Entity<Gro
         return found;
     }
     let conversation = conversation(id, cx);
-    let made = cx.new(|_| Ground { conversation, state: State::default(), field: None, busy: false });
+    let made = cx.new(|_| Ground { conversation, state: State::default(), field: None, scope: None, busy: false });
     let shared = cx.global_mut::<Shared>();
     shared.0.retain(|_, ground| ground.upgrade().is_some());
     shared.0.insert(key, made.downgrade());

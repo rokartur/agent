@@ -446,7 +446,7 @@ impl Thread {
 
     /// Makes the message field, anew after a rewind: its draft is then the prompt that was taken back.
     fn compose(&mut self, window: &mut Window, cx: &mut Context<Thread>) {
-        self.ground.update(cx, |ground, _| ground.field = None);
+        self.ground.update(cx, |ground, _| (ground.field, ground.scope) = (None, Some(self.focus.clone())));
         let (id, lane) = (self.id.clone(), self.lane);
         self.composer = Some(cx.new(|cx| Composer::new(id, lane, window, cx)));
         for wish in std::mem::take(&mut self.wishes) {
@@ -1180,7 +1180,7 @@ impl Thread {
             .mx_auto()
             .mb(px(18.))
             .w(width)
-            .child(text(div(), 400, 30., 36.).id("welcome").role(Role::Heading).w_full().text_center().letter_spacing(px(-0.75)).child("What should we work on?"))
+            .child(text(div(), 400, 30., 36.).id("welcome").role(Role::Heading).w_full().text_center().child("What should we work on?"))
             .child(project)
             .into_any_element()
     }
@@ -1560,7 +1560,7 @@ impl Render for Thread {
         let ends = (tall - px(340.)).clamp(px(0.), px(100.));
         ground.child(self.measure(cx)).children(backdrop).child(
             div().relative().size_full().pr(inset).flex().flex_col().when(blank, |body| body.justify_center().pb(ends)).children(top).child(transcript).children(under),
-        )
+        ).children(self.composer.as_ref().map(|_| crate::ui::composer::parts::drop_zone(&self.id, cx)))
     }
 }
 

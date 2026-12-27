@@ -2130,7 +2130,7 @@ impl SessionReply {
     }
 }
 
-#[derive(Debug, serde::Deserialize, specta::Type)]
+#[derive(Clone, Copy, Debug, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum SessionAction {
     WorkspacePaths,
