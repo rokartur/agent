@@ -92,7 +92,7 @@ pub fn add_menu(pictures: &[Attachment], mentions: Vec<(SharedString, String)>, 
             if audio {
                 items = items.item(item(tr("Record audio", cx), Add::Audio));
             }
-            items = items.item(item(tr("Annotate an image", cx), Add::Annotate).disabled(!picture).when(!picture, |item| item.opacity(0.45)));
+            items = items.item(item(tr("Annotate an image", cx), Add::Annotate).disabled(!picture).opacity(if picture { 1. } else { 0.45 }));
             items.items(mentions.iter().map(|(file, mention)| item(tr_with("Mention {file}", &[("file", file)], cx), Add::Mention(mention.clone()))))
         })
         .into_any_element()
