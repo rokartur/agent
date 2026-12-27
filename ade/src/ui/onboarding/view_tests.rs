@@ -78,7 +78,7 @@ fn found_projects_are_listed_by_repository_and_picked(cx: &mut TestAppContext) {
         assert_eq!(window.within("/w/lib").find("pick").checked(), Some(true));
         assert_eq!(window.within("/w/app").find("pick").checked(), Some(true));
         assert_eq!(window.within("/w/app-review").find("pick").checked(), Some(false));
-        assert!(window.within("/w/notes").try_find("pick").is_none());
+        assert_eq!(window.find_all("pick").len(), 3);
         assert_eq!(projects.read(cx).picked(cx), (2, 2));
 
         // The box and its row each turn a project once.
