@@ -697,7 +697,7 @@ fn pick<const N: usize>(
     }
     let choices = options.iter().map(|label| Choice::new(*label, *label));
     let change = move |label: &SharedString, window: &mut Window, cx: &mut App| {
-        if let Some(at) = options.iter().position(|option| option == label) {
+        if let Some(at) = options.iter().position(|option| *option == label.as_ref()) {
             choose(&at, window, cx);
         }
     };

@@ -946,7 +946,7 @@ mod tests {
 
     #[test]
     fn keys_pick_the_view_and_the_period() {
-        let key = |keys: &str, days, metric| shortcut(&Keystroke::parse(keys).unwrap(), days, metric);
+        let key = |keys: &'static str, days, metric| shortcut(&Keystroke::parse(keys).unwrap(), days, metric);
         use Metric::*;
         assert_eq!([key("2", 30, Cost), key("3", 30, Cost), key("c", 30, Limits), key("t", 30, Cost), key("l", 30, Cost)], [Tokens, Limits, Cost, Tokens, Limits].map(|metric| Some(Shortcut::Metric(metric))));
         assert_eq!([key("[", 30, Cost), key("]", 30, Cost)], [Some(Shortcut::Window(7)), Some(Shortcut::Window(90))]);

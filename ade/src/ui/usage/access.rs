@@ -123,11 +123,11 @@ impl Access {
             if *on { this.declined.remove(agent) } else { this.declined.insert(*agent) };
             cx.notify();
         });
-        let answer = |allow: bool, cx: &mut Context<Access>| {
+        let answer = |allow: bool| {
             let agents = agents.clone();
-            cx.listener(move |this, _: &gpui_kit::ClickEvent, _, cx| this.save(choices(&agents, &this.declined, allow), cx))
+            move |this: &mut Access, _: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut Context<Access>| this.save(choices(&agents, &this.declined, allow), cx)
         };
-        let (deny, allow) = (answer(false, cx), answer(true, cx));
+        let (deny, allow) = (cx.listener(answer(false)), cx.listener(answer(true)));
         let shown = agents.iter().map(|agent| (agent.clone(), !self.declined.contains(&agent.agent))).collect();
         let intro = "Agent reads these from each agent's own history on this computer, never from its sign-in. Pick which agents to allow. You can change this later.";
         let title = "Show agent usage?";

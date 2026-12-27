@@ -217,7 +217,8 @@ impl Quotas {
         let urls: Vec<String> = self.hubs.data(cx).into_iter().flat_map(|list| list.iter().map(|hub| hub.url.clone())).collect();
         self.reads = ids.into_iter().map(|id| (id.clone(), read_source(&id, cx))).collect();
         self.limits = urls.into_iter().map(|url| (url.clone(), read_hub(&url, cx))).collect();
-        self.watched = self.reads.values().map(|held| query::watch(held, cx)).chain(self.limits.values().map(|held| query::watch(held, cx))).collect();
+        self.watched = self.reads.values().map(|held| query::watch(held, cx)).collect();
+        self.watched.extend(self.limits.values().map(|held| query::watch(held, cx)));
         cx.notify();
     }
 
