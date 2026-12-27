@@ -51,7 +51,7 @@ pub mod tree_view;
 pub mod typeset;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Div, ElementId, FocusHandle, FontFeatureTag, FontFeatures, Hsla, Pixels, Window, div, px};
+use gpui_kit::{App, Div, ElementId, FocusHandle, FontFeatureTag, FontFeatures, Hsla, InspectedPart, Pixels, SharedString, Window, canvas, div, px};
 
 use crate::look::{Look, look, mix_srgb};
 
@@ -96,6 +96,17 @@ pub fn known_by(data: impl IntoIterator<Item = (&'static str, String)>) -> Div {
 /// Digits of one width, `tabular-nums`.
 pub fn tabular() -> FontFeatures {
     FontFeatures::new(FontFeatureTag::new(*b"tnum").map(|tag| (tag, 1)))
+}
+
+/// Words only a screen reader hears. The name of what they stand in says them; here the end to end tests read them.
+pub fn unseen(words: impl Into<SharedString>) -> impl IntoElement {
+    let words = words.into();
+    let tell = move |bounds, window: &mut Window, _: &mut App| {
+        if window.is_inspected() {
+            window.inspects_part(InspectedPart { text: Some(words.to_string()), bounds, ..Default::default() }, |_| {});
+        }
+    };
+    canvas(tell, |_, (), _, _| {}).absolute().size_0()
 }
 
 /// The id of what a control named `id` keeps for one of its parts.
