@@ -18,6 +18,7 @@ fn wait(name: &str, cx: &App) -> AnyElement {
 pub(super) fn page(place: &Place, window: &mut Window, cx: &mut App) -> AnyElement {
     match place.section.as_ref() {
         "browser" => crate::ui::browser::settings_page(place.project.is_some(), window, cx),
+        "devices" => crate::ui::device::settings_page(window, cx),
         section => wait(section, cx),
     }
 }
