@@ -142,6 +142,7 @@ export const SCENES: Record<string, Scene> = {
   settings_appearance_more: settingsPage("Appearance", [1100, 1400], scrolls(1100)),
   settings_appearance_end: settingsPage("Appearance", [1100, 1400], scrolls(9000)),
   settings_appearance_import: settingsPage("Appearance", [1100, 900], presses("Import theme…")),
+  settings_appearance_editor: settingsPage("Appearance", [1100, 1400], presses("Customize…")),
   settings_appearance_narrow: settingsPage("Appearance", [640, 1400]),
   settings_chat: settingsPage("Chat"),
   settings_notifications: settingsPage("Notifications"),

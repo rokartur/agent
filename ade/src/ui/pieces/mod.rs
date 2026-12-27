@@ -18,6 +18,7 @@ mod kbd;
 mod keys_settings;
 mod keys_sheet;
 mod markdown;
+mod memory_editor;
 mod menu;
 mod popover;
 mod radio_cards;
@@ -60,6 +61,7 @@ const PAGES: &[(&str, Page)] = &[
     ("keys_settings", keys_settings::page),
     ("keys_sheet", keys_sheet::page),
     ("markdown", markdown::page),
+    ("memory_editor", memory_editor::page),
     ("menu", menu::page),
     ("popover", popover::page),
     ("radio_cards", radio_cards::page),
