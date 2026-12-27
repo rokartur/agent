@@ -2,6 +2,7 @@
 //! A page here is the twin of `web/look/pieces/<name>.tsx`, which shows the same variants at the same places.
 
 mod alert;
+mod automations;
 mod badge;
 mod button;
 mod checkbox;
@@ -59,6 +60,7 @@ const PAGES: &[(&str, Page)] = &[
     ("menu", menu::page),
     ("popover", popover::page),
     ("radio_cards", radio_cards::page),
+    ("scheduled_tasks", automations::scheduled_tasks),
     ("scroll_area", scroll_area::page),
     ("search_field", search_field::page),
     ("segmented_control", segmented_control::page),
@@ -68,12 +70,14 @@ const PAGES: &[(&str, Page)] = &[
     ("streaming", streaming::page),
     ("switch", switch::page),
     ("tabs", tabs::page),
+    ("task_form", automations::task_form),
     ("text_shimmer", text_shimmer::page),
     ("textarea", textarea::page),
     ("toast_stack", toast_stack::page),
     ("tooltip", tooltip::page),
     ("tree_view", tree_view::page),
     ("type_scale", type_scale::page),
+    ("workflows", automations::workflows),
 ];
 
 pub struct Piece(Option<Page>, SharedString);

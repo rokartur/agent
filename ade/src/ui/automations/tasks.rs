@@ -91,6 +91,11 @@ impl ScheduledTasks {
         self.upcoming = Some(((until, revision), held, watching));
     }
 
+    pub fn new_task(&mut self, window: &mut Window, cx: &mut Context<ScheduledTasks>) {
+        let form = TaskForm::empty(&self.project, self.agent.clone());
+        self.edit(form, window, cx);
+    }
+
     fn edit(&mut self, form: TaskForm, window: &mut Window, cx: &mut Context<ScheduledTasks>) {
         let has_workflows = self.view.data(cx).is_some_and(|view| view.settings.workflows);
         editor::open(form, self.session.clone(), has_workflows, cx.entity(), window, cx);
@@ -270,7 +275,6 @@ impl ScheduledTasks {
 
 /// The badge of a task's last run; none before the first.
 fn last_run(task: &Task) -> Option<(&'static str, Tone)> {
-
     match task.last_status {
         TaskStatus::Never => None,
         TaskStatus::Failed => Some(("Last run failed", Tone::Danger)),
@@ -320,10 +324,7 @@ impl Render for ScheduledTasks {
         let about = format!(
             "A task sends its prompt to a session on a schedule, or when a webhook arrives. Tasks run while Agent is open{hours}. A time that passed while it was closed runs once when it opens."
         );
-        let new = small_button("new-task", "New task", Variant::Secondary).disabled(view.is_none()).on_click(cx.listener(|page, _, window, cx| {
-            let form = TaskForm::empty(&page.project, page.agent.clone());
-            page.edit(form, window, cx);
-        }));
+        let new = small_button("new-task", "New task", Variant::Secondary).disabled(view.is_none()).on_click(cx.listener(|page, _, window, cx| page.new_task(window, cx)));
         let unread = self.view.error(cx).map(|error| {
             Alert::new("unread", AlertTone::Danger).title("The tasks could not be read").description(div().child(format!("{error} Nothing runs and nothing is overwritten until the file reads.")))
         });
