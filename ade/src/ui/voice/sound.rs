@@ -30,7 +30,8 @@ pub trait Sound {
     fn is_playing(&self) -> bool;
 }
 
-/// What a voice of the system says of an utterance.
+/// What a voice of the system says of an utterance. Linux has no such voice.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Told {
     Started,

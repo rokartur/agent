@@ -118,6 +118,7 @@ fn pair_label(pair: &[String]) -> SharedString {
 }
 
 /// The modifier keys that `flags`, those of an event of macOS, say are down.
+#[cfg(any(test, target_os = "macos"))]
 fn down(flags: u64) -> Vec<&'static str> {
     MODIFIERS.iter().filter(|(bit, _)| flags & bit != 0).map(|(_, name)| *name).collect()
 }
@@ -127,6 +128,7 @@ thread_local! {
     static HEARD: RefCell<Option<async_channel::Sender<Vec<&'static str>>>> = const { RefCell::new(None) };
 }
 
+#[cfg(any(feature = "driver", all(target_os = "macos", not(test))))]
 fn tell(down: Vec<&'static str>) {
     HEARD.with_borrow(|heard| {
         if let Some(heard) = heard {
