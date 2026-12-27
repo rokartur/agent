@@ -9,8 +9,11 @@ mkdir -p $out
 kind=pieces; [[ -z "${SCENES:-}" ]] || kind=scenes
 area=$(git branch --show-current)
 runs=offload.noindex/ade-gpui-runs/${area#t3/ade-gpui-}
-# ADE_KEEP=1 takes the app as it was built last.
-[[ -n "${ADE_KEEP:-}" || "${2:-both}" = web ]] || ade/web/look/bench.sh app || exit 1
+# ADE_KEEP=1 keeps the app of the last run.
+if [[ -z "${ADE_KEEP:-}" ]]; then
+  ade/web/look/bench.sh wait
+  ssh studio "rm -rf $runs; cp -cR offload.noindex/ade-gpui-runs/trunk-$(cat /tmp/ade-gpui-train/built) $runs" 2> /dev/null
+fi
 rsync -a --delete --exclude node_modules --exclude look/.out ade/web/ "studio:$runs/ade/web/" 2> /dev/null
 ssh studio bash -s > $out/run.log 2>&1 << REMOTE
 ulimit -n 10240; export PATH=\$HOME/.cargo/bin:\$HOME/.bun/bin:/opt/homebrew/bin:\$PATH
