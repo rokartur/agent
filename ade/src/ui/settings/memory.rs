@@ -284,7 +284,17 @@ fn draw(editor: &Entity<Editor>, dialog: &Handle, window: &mut Window, cx: &mut 
                     div().id("status").role(Role::Status).child(status).into_any_element()
                 } else {
                     // The engine keeps 10 px beside the text and 8 over it: together the web's 12 px.
-                    text(Textarea::new(&field, label), 400, 14., 20.).read_only(saving || asks).font(mono).w_full().h(height).rounded(radius::MD).border_color(border).bg(ground).px(px(2.)).py(px(4.)).into_any_element()
+                    text(Textarea::new(&field, label), 400, 14., 20.)
+                        .read_only(saving || asks)
+                        .font(mono)
+                        .w_full()
+                        .h(height)
+                        .rounded(radius::MD)
+                        .border_color(border)
+                        .bg(ground)
+                        .px(px(2.))
+                        .py(px(4.))
+                        .into_any_element()
                 })
                 .when(saving, |column| column.child(div().id("saving").role(Role::Status).child("Saving the document…")))
                 .when(failed, |column| {

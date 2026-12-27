@@ -31,13 +31,16 @@ pub(super) struct Outcome {
     pub reason: String,
 }
 
+/// The host and the project whose settings were asked for.
+type Question = (Option<String>, Option<String>);
+
 /// What the page keeps of the scopes.
 #[derive(Default)]
 pub(super) struct Picked {
     /// The scope picked in the menu; None leaves it to the page: this device or the chat's project.
     scope: Option<String>,
     report: Option<(String, Vec<Outcome>)>,
-    asked: HashMap<(Option<String>, Option<String>), (Held<HostSettings>, Subscription)>,
+    asked: HashMap<Question, (Held<HostSettings>, Subscription)>,
 }
 
 /// The scopes as they stand.

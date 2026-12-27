@@ -12,10 +12,15 @@ log=ade/web/look/.out/${ADE_LOG:-e2e}.log
 mkdir -p "$(dirname "$log")"
 path='ulimit -n 10240; export PATH=$HOME/.cargo/bin:$HOME/.bun/bin:/opt/homebrew/bin:$PATH'
 area=$(git branch --show-current)
-runs=offload.noindex/ade-gpui-runs/${area#t3/ade-gpui-}
+# ADE_RUNS names another folder of the Studio with an app in it, for ADE_KEEP=1.
+runs=${ADE_RUNS:-offload.noindex/ade-gpui-runs/${area#t3/ade-gpui-}}
 if [[ -z "${ADE_KEEP:-}" ]]; then
   ade/web/look/bench.sh wait
-  ssh studio "rm -rf $runs; cp -cR offload.noindex/ade-gpui-runs/trunk-$(cat /tmp/ade-gpui-train/built) $runs" 2> /dev/null
+  ssh studio "rm -rf $runs; cp -cR offload.noindex/ade-gpui-runs/trunk-$(cat /tmp/ade-gpui-train/built) $runs" 2> /dev/null || {
+    # The Studio refuses a session now and then; the tests would run on the app of the last run.
+    echo "the trunk's app was not copied to $runs: run it again"
+    exit 1
+  }
 fi
 rsync -a --delete --exclude node_modules --exclude look/.out --exclude /dist ade/web/ "studio:$runs/ade/web/" 2> /dev/null
 # One range of ports for each checkout: 62 of them from here.

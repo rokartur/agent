@@ -15,8 +15,8 @@ use gpui_kit::base::{self, ElementExt as _, Placement};
 use gpui_kit::component::input::{InputEvent, MoveDown, MoveUp};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Div, Element, ElementId, Entity, FocusHandle, Global, GlobalElementId, InspectorElementId, LayoutId, Pixels, Role, ScrollHandle, SharedString, Stateful, Subscription, Task, Transformation,
-    Window, WindowId, div, percentage, px,
+    AnyElement, App, Bounds, Div, Element, ElementId, Entity, FocusHandle, Global, GlobalElementId, InspectorElementId, LayoutId, Pixels, Role, ScrollHandle, SharedString, Stateful, Subscription,
+    Task, Transformation, Window, WindowId, div, percentage, px,
 };
 
 use super::policy;
@@ -131,6 +131,15 @@ struct Anchor {
     /// The frame it was last laid out in.
     drawn: Instant,
 }
+
+/// What a press does.
+pub(super) type Press = Rc<dyn Fn(&mut Window, &mut App)>;
+/// What is done with a value that was chosen or typed.
+pub(super) type Then<T> = Rc<dyn Fn(T, &mut Window, &mut App)>;
+/// Keeps a value.
+pub(super) type Save<T> = Rc<dyn Fn(T, &mut App)>;
+/// Takes a typed text, or says that it cannot be used.
+type Take = Rc<dyn Fn(&str, &mut Window, &mut App) -> bool>;
 
 /// What a page has on screen that a link can name.
 #[derive(Default)]
@@ -440,7 +449,7 @@ pub fn hover_group(row: &str) -> SharedString {
     format!("settings row {row}").into()
 }
 
-type Reset = (SharedString, Rc<dyn Fn(&mut Window, &mut App)>);
+type Reset = (SharedString, Press);
 
 #[derive(IntoElement)]
 pub struct Row {
@@ -582,7 +591,13 @@ impl RenderOnce for Row {
         let managed = if self.managed { policy::managed_by(window, cx) } else { None };
         let status = (self.status.is_some() || managed.is_some()).then(|| text(div(), 400, 12., 16.).mt(px(4.)).pt(px(2.)).text_color(muted).children(self.status).children(managed));
         // The room of the control's column stays when there is none.
-        let room = if self.control.is_some() || !frame.beside { 0. } else if self.beside { 24. } else { 32. };
+        let room = if self.control.is_some() || !frame.beside {
+            0.
+        } else if self.beside {
+            24.
+        } else {
+            32.
+        };
         let words = div()
             .min_w_0()
             .flex_1()
@@ -732,10 +747,10 @@ pub fn number_field(
         input: Entity<InputState>,
         value: i64,
         range: std::ops::RangeInclusive<i64>,
-        change: Rc<dyn Fn(i64, &mut Window, &mut App)>,
+        change: Then<i64>,
         _typed: Subscription,
     }
-    let change: Rc<dyn Fn(i64, &mut Window, &mut App)> = Rc::new(change);
+    let change: Then<i64> = Rc::new(change);
     let kept = window.use_keyed_state(id, cx, |window, cx| {
         let input = cx.new(|cx| InputState::new(window, cx).default_value(value.to_string()));
         let typed = cx.subscribe_in(&input, window, |this: &mut Number, input, event: &InputEvent, window, cx| match event {
@@ -866,10 +881,10 @@ pub fn text_field(
     struct Typed {
         input: Entity<InputState>,
         value: SharedString,
-        take: Rc<dyn Fn(&str, &mut Window, &mut App) -> bool>,
+        take: Take,
         _typed: Subscription,
     }
-    let take: Rc<dyn Fn(&str, &mut Window, &mut App) -> bool> = Rc::new(take);
+    let take: Take = Rc::new(take);
     let kept = window.use_keyed_state(id, cx, |window, cx| {
         let input = cx.new(|cx| InputState::new(window, cx).default_value(value.clone()));
         let typed = cx.subscribe_in(&input, window, |this: &mut Typed, input, event: &InputEvent, window, cx| {
