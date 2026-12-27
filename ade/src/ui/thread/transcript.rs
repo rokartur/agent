@@ -2,6 +2,7 @@
 //! holds a prompt just sent at the top while its answer grows under it, and finds, folds, quotes and steps through its
 //! turns. What a row looks like is in `row`; what its actions do is the session view's, which hears them as `Act`.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;

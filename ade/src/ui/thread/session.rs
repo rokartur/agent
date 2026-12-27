@@ -1250,7 +1250,7 @@ impl Thread {
             .mx_auto()
             .mb(px(18.))
             .w(width)
-            .child(text(div(), 400, 30., 36.).id("question").role(Role::Heading).aria_level(1).w_full().text_center().child("What should we work on?"))
+            .child(text(div(), 400, 30., 36.).id("question").role(Role::Heading).aria_level(1).w_full().text_center().child(crate::ui::kit::label::Label::new("What should we work on?").tracking(-0.025).balance()))
             .child(project)
             .into_any_element()
     }
