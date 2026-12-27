@@ -114,6 +114,10 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
                 focus.ok_or_else(|| String::from("it does not take the focus")).map(|focus| focus.focus(window, cx))
             }).and_then(|focused| focused).map(|()| Value::Null));
         }
+        Some("blur") => reply(in_window(&label, cx, |window, cx| {
+            window.blur(cx);
+            Value::Null
+        })),
         Some("media") => {
             // What the system asks for, as `emulateMedia` of a page said it: what is left out stays.
             let mut system = cx.try_global::<look::Emulated>().copied().unwrap_or_default();

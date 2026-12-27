@@ -206,6 +206,9 @@ export class Element {
   focus() {
     this.look.do(() => this.look.page.request("focus", { node: this.node.index }));
   }
+  blur() {
+    this.look.do(() => this.look.page.request("blur"));
+  }
   click() {
     const box = this.node.visibleBox;
     if (!box) throw new Unsupported("a click on what does not show");

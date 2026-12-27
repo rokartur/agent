@@ -402,6 +402,7 @@ function steps(selector: string): Step[] {
 
 export function select(scope: Node, selector: string): Node[] {
   const text = selector.startsWith("css=") ? selector.slice(4) : selector;
+  if (text === "html" || text === "body") return [scope];
   if (text === "..") return scope.parent ? [scope.parent] : [];
   if (/^(xpath=|\/\/|\.\.)/.test(text)) throw new Unsupported(`the app has no XPath (${selector})`);
   const all = [...scope.within()];
