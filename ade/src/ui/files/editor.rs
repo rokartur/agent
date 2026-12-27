@@ -867,12 +867,15 @@ impl Render for FileEditor {
                 .aria_label(self.file.path.clone());
             // Its ground ends with its text: under it is the panel's.
             let (state, ground, line) = (open.editor.clone(), look.surface, size + 7.);
+            let scrolled = state.clone();
             let rest = canvas(
-                |_, _, _| (),
-                move |bounds, (), window, cx| {
-                    let state = state.read(cx);
+                move |bounds, window, cx| {
+                    let state = scrolled.read(cx);
                     let high = state.display_map().display_row_count() as f32 * line + 2. * TOP;
                     window.inspects_scroll(state.scroll_offset(), point(px(0.), (px(high) - bounds.size.height).max(px(0.))));
+                },
+                move |bounds, (), window, cx| {
+                    let state = state.read(cx);
                     // The kit counts an empty rest of the view as content, so the last line itself tells where the text ends.
                     let last = state.row_bounds(state.text().lines_len().saturating_sub(1));
                     if let Some(end) = last.map(|last| last.bottom() + px(TOP)).filter(|end| *end < bounds.bottom()) {
