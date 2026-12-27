@@ -5,6 +5,7 @@
 //! its own block; a block out of view is a box of its last height.
 
 mod flow;
+pub mod links;
 mod math;
 mod parse;
 mod segment;
@@ -37,7 +38,7 @@ pub type DrawFence = Rc<dyn Fn(&Fence, &mut Window, &mut App) -> Option<AnyEleme
 pub struct Fence {
     pub language: SharedString,
     pub code: SharedString,
-    /// Its closing line has not come yet.
+    /// More of it may come.
     pub open: bool,
 }
 
@@ -61,7 +62,7 @@ pub struct Markdown {
     math: bool,
     wrap: bool,
     anchors: bool,
-    caret: bool,
+    streaming: bool,
     on_link: Option<OnLink>,
     fences: Option<DrawFence>,
     images: Option<FindImage>,
@@ -69,7 +70,7 @@ pub struct Markdown {
 
 impl Markdown {
     pub fn new(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Markdown {
-        Markdown { id: id.into(), text: text.into(), dress: Dress::Small, math: false, wrap: false, anchors: false, caret: false, on_link: None, fences: None, images: None }
+        Markdown { id: id.into(), text: text.into(), dress: Dress::Small, math: false, wrap: false, anchors: false, streaming: false, on_link: None, fences: None, images: None }
     }
 
     /// `size="base"`.
@@ -90,9 +91,10 @@ impl Markdown {
         self
     }
 
-    /// The text still comes: what is not closed yet reads as if it were, and the caret follows the last block.
+    /// The text still comes: what is not closed yet reads as if it were. No caret and no fade of its own, as in the web's
+    /// transcript, where they cost the frame budget with several answers coming at once.
     pub fn streaming(mut self, streaming: bool) -> Markdown {
-        self.caret = streaming;
+        self.streaming = streaming;
         self
     }
 
@@ -284,6 +286,8 @@ struct Draw {
     on_link: Option<OnLink>,
     fences: Option<DrawFence>,
     images: Option<FindImage>,
+    /// The block may still grow.
+    grows: bool,
     /// Numbers the elements of one block.
     next: usize,
 }
@@ -345,7 +349,7 @@ impl Draw {
                 self.prose(parts, &Type { even, left: at.left, ..face.clone() }, before, Side::Start, window, cx).into_any_element()
             }
             Node::Code { language, meta, code, open, own } => {
-                let fence = Fence { language: language.clone().into(), code: code.clone(), open: *open };
+                let fence = Fence { language: language.clone().into(), code: code.clone(), open: *open || self.grows };
                 if let Some(drawn) = self.fences.clone().filter(|_| *own).and_then(|draw| draw(&fence, window, cx)) {
                     return drawn;
                 }
@@ -746,7 +750,7 @@ impl RenderOnce for Markdown {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let answer = self.dress == Dress::Transcript;
         let state = window.use_keyed_state(self.id.clone(), cx, |_, _| Read::default());
-        let source = if self.caret { SharedString::from(parse::complete(&self.text)) } else { self.text.clone() };
+        let source = if self.streaming { SharedString::from(parse::complete(&self.text)) } else { self.text.clone() };
         let blocks: Vec<Rc<Node>> = state.update(cx, |read, _| {
             read.follow(&source, answer, self.math);
             read.blocks.iter().map(|(.., node)| node.clone()).collect()
@@ -765,24 +769,23 @@ impl RenderOnce for Markdown {
                 ..plain
             },
         };
-        let caret = self.caret.then(|| div().ml(px(2.)).h(px(14.)).w(px(6.)).rounded(px(2.)).bg(fade(look.foreground, 0.6)));
         let draw = Rc::new((self.anchors, self.wrap, self.on_link, self.fences, self.images));
         let gap = if answer { px(10.4) } else { px(12.) };
-        let dress = self.dress;
+        let (dress, last) = (self.dress, blocks.len().checked_sub(1).filter(|_| self.streaming));
         let blocks = blocks.into_iter().enumerate().map(|(index, node)| {
             let (draw, body) = (draw.clone(), body.clone());
             Lazy {
                 id: ("block", index).into(),
                 build: Some(Box::new(move |window, cx| {
                     let (anchors, wrap, on_link, fences, images) = (*draw).clone();
-                    let mut draw = Draw { dress, body: body.clone(), anchors, wrap, on_link, fences, images, next: 0 };
+                    let mut draw = Draw { dress, body: body.clone(), anchors, wrap, on_link, fences, images, grows: last == Some(index), next: 0 };
                     let at = At { first: index == 0, ..At::default() };
                     let above = draw.above(&node, at);
                     div().min_w_0().w_full().when(above > 0., |block| block.pt(px(above))).child(draw.block(&node, at, &body, "\n\n", window, cx)).into_any_element()
                 })),
             }
         });
-        selectable(self.id, div().flex().flex_col().min_w_0().w_full().gap(gap).children(blocks).children(caret))
+        selectable(self.id, div().flex().flex_col().min_w_0().w_full().gap(gap).children(blocks))
     }
 }
 
