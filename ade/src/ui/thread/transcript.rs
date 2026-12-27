@@ -19,6 +19,7 @@ use super::conversation::{Changed, Conversation};
 use super::rows::{Body, Call, DiffLine, Match, Row, find_matches, open_request};
 use super::shown::{self, CITATION_MAX, Citation, Copies, ForkRequest, Options, Pin, Retry, Shown};
 use super::prose::{OnLink, Seen, Spoken};
+use super::whole::{self, Widths};
 use super::{controls, rail};
 use crate::look::{look, radius, text};
 use crate::prefs;
@@ -181,6 +182,8 @@ pub struct Transcript {
     rest: Pixels,
     /// How far the wheel was turned since the last frame, beyond what the list itself moved for its lines.
     wheeled: Pixels,
+    /// How wide its rows are.
+    width: Rc<Cell<Pixels>>,
     /// The person scrolled since the last layout, and where the list was in it.
     moved: bool,
     was: Pixels,
@@ -280,6 +283,7 @@ impl Transcript {
             centers: None,
             rest: px(0.),
             wheeled: px(0.),
+            width: Rc::default(),
             moved: false,
             was: px(0.),
             flash: None,
@@ -1037,7 +1041,11 @@ impl Transcript {
     }
 
     fn item(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Transcript>) -> AnyElement {
-        if ix < self.shown.rows.len() { self.draw_row(ix, window, cx) } else { self.draw_end(cx) }
+        if ix >= self.shown.rows.len() {
+            return self.draw_end(cx);
+        }
+        let row = self.draw_row(ix, window, cx);
+        whole::whole(row, self.width.get(), window, cx)
     }
 
     /// Under the last row: a command's own output, and the room a held prompt's answer grows into.
@@ -1234,7 +1242,7 @@ impl Render for Transcript {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::pick))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::pick))
             .on_scroll(cx.listener(Self::wheel))
-            .child(list(self.list.clone(), cx.processor(Self::item)).size_full().pt(LIST_START).pb(LIST_END))
+            .child(Widths { list: list(self.list.clone(), cx.processor(Self::item)).size_full().pt(LIST_START).pb(LIST_END).into_any_element(), width: self.width.clone() })
             .child(settle.absolute().size_0())
             .child(Scrollbars::new("thread-bars", &self.list, gpui_kit::base::ScrollbarAxis::Vertical, Kind::System))
             .children(mini)
