@@ -6,7 +6,6 @@ import { join } from "node:path";
 import { invoke, readIndex, seedIndex } from "./app";
 import { capture, chat, dialog, input, openSource, original, prompts, replies, submit } from "./serve-command-fixture";
 import { expect, test, transcriptOf, type Shared } from "./serve-fixture";
-import { paintedTheme } from "./theme";
 
 type Source = Awaited<ReturnType<typeof openSource>>;
 
@@ -115,30 +114,7 @@ test("/changes separates two real turns from a user's unrelated edit in both the
   await expect(files.filter({ hasText: "first.md" })).toHaveCount(1);
   await expect(files.filter({ hasText: "second.md" })).toHaveCount(1);
   await expect(files.filter({ hasText: "outside.md" })).toHaveCount(0);
-  const tokens = diff.locator('[data-slot=diff-review] span[style*="--shiki-light"]');
-  await expect(tokens.first()).toBeVisible();
-  for (const scheme of ["light", "dark", "light"] as const) {
-    await paintedTheme(page, scheme);
-    await expect
-      .poll(() =>
-        tokens.evaluateAll((elements, mode) => {
-          // Normalize CSS color formats without mutating the document or capturing a user's code.
-          const context = new OffscreenCanvas(1, 1).getContext("2d")!;
-          const color = (value: string) => {
-            context.fillStyle = value;
-            return context.fillStyle;
-          };
-          if (!elements.length) return ["No highlighted rows"];
-          return elements.flatMap((element) => {
-            const style = getComputedStyle(element);
-            const expected = color(style.getPropertyValue("--shiki-" + mode));
-            const actual = color(style.color);
-            return expected === actual ? [] : [{ mode, expected, actual }];
-          });
-        }, scheme),
-      )
-      .toEqual([]);
-  }
+  // The colors of the code in both schemes are compared by the pieces `diff_review` and `diff_find`.
   await capture(page, "changes-session");
   await scope.selectOption("turn");
   const selector = diff.getByRole("combobox", { name: "Turn selector" });
