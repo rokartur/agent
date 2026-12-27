@@ -19,7 +19,7 @@ use super::parse::Inline;
 use crate::look::{fade, look};
 use crate::ui::kit::focus_ring;
 use crate::ui::kit::selectable::{self, Instead, Place};
-use crate::ui::kit::typeset::{Even, above_and_below, baseline, breaks, even, snapped, spaced};
+use crate::ui::kit::typeset::{Even, above_and_below, baseline, breaks, cut, even, snapped, spaced};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Mark {
@@ -359,7 +359,8 @@ pub fn lay(content: &Content, look: &Type, width: AvailableSpace, window: &mut W
         AvailableSpace::MinContent => (px(0.), true),
         AvailableSpace::MaxContent => (Pixels::MAX, false),
     };
-    let strut = baseline(above_and_below(&look.font, look.size, window), look.line, window);
+    let full = cut(look.line, window);
+    let strut = baseline(above_and_below(&look.font, look.size, window), full, window);
     let mut lines = Vec::new();
     let mut top = px(0.);
     let mut start = 0;
@@ -412,7 +413,7 @@ pub fn lay(content: &Content, look: &Type, width: AvailableSpace, window: &mut W
             even(&mut rows, &places, limit.into(), look.size.into(), look.even, |line, blanks| if blanks { whole(line) } else { measure(line) }.into());
         }
         for Range { start: line, end } in rows {
-            let (mut ascent, mut descent) = (strut, look.line - strut);
+            let (mut ascent, mut descent) = (strut, full - strut);
             let mut pieces = Vec::new();
             let mut x = px(0.);
             for segment in segments.iter().filter(|segment| segment.range.start < end && segment.range.end > line) {
@@ -426,7 +427,7 @@ pub fn lay(content: &Content, look: &Type, width: AvailableSpace, window: &mut W
                     PieceKind::Words | PieceKind::Note => {}
                     PieceKind::Chip | PieceKind::Tex => {
                         let (font, size, _) = look.face(segment.kind);
-                        let line = if look.fixed { look.line } else { look.line / look.size * size };
+                        let line = if look.fixed { full } else { cut(look.line / look.size * size, window) };
                         let up = baseline(above_and_below(font, size, window), line, window);
                         (ascent, descent) = (ascent.max(up), descent.max(line - up));
                     }
