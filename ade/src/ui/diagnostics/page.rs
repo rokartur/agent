@@ -53,6 +53,7 @@ impl Period {
         let (window, bucket) = windows[at];
         let ask = move |app: AppHandle| async move { host_diagnostics::diagnostics_resource_history(app.state(), window, bucket).await };
         let held = query::query(format!("{HISTORY}{window}/{bucket}"), ask, cx);
+        query::reopened(&held, cx);
         let again = held.downgrade();
         let pace = Duration::from_millis(bucket.min(30_000).into());
         let _again = cx.spawn(async move |_, cx| {
@@ -130,13 +131,13 @@ fn watch(caller: &shell::Window, app: &AppHandle, watching: bool) {
 
 impl DiagnosticsPage {
     pub fn new(window: &mut Window, cx: &mut Context<DiagnosticsPage>) -> DiagnosticsPage {
-        let snapshot = query::query(RESOURCES, |app: AppHandle| async move { host_diagnostics::diagnostics_resources(app.state()).await }, cx);
-        let traces = query::query("diagnostics/traces", |app: AppHandle| async move { host_diagnostics::diagnostics_traces(app.state()).await }, cx);
-        query::reopened(&snapshot, cx);
-        query::reopened(&traces, cx);
         // While the page shows them it says so, the app samples every two seconds and sends each sample as an event.
         let (caller, app) = (host::caller(window, cx), host::app(cx));
+        // Said before the first read, which then tells the pace of a page in view.
+        watch(&caller, &app, true);
         let last = (caller.clone(), app.clone());
+        let snapshot = query::query(RESOURCES, |app: AppHandle| async move { host_diagnostics::diagnostics_resources(app.state()).await }, cx);
+        let traces = query::query("diagnostics/traces", |app: AppHandle| async move { host_diagnostics::diagnostics_traces(app.state()).await }, cx);
         let _watched = vec![
             query::watch(&snapshot, cx),
             query::watch(&traces, cx),
@@ -145,8 +146,8 @@ impl DiagnosticsPage {
         ];
         let _beat = cx.spawn(async move |_, cx| {
             loop {
-                watch(&caller, &app, true);
                 cx.background_executor().timer(WATCH_BEAT).await;
+                watch(&caller, &app, true);
             }
         });
         DiagnosticsPage {

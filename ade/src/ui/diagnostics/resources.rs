@@ -84,7 +84,7 @@ fn icon_stat(stat: IconStat, room: Room, cx: &App) -> Div {
         .px(px(room.inset))
         .py(px(16.))
         .child(tiny(400).flex().items_center().gap(px(8.)).text_color(fade(muted, 0.7)).child(mark).child(caps(label)))
-        .child(number.child(Label::new(value).tracking(-0.05)))
+        .child(number.child(Label::new(value).tracking(-0.05).truncate()))
         .children(detail.map(|detail| tiny(400).mt(px(6.)).truncate().text_color(fade(muted, 0.6)).child(detail)))
 }
 
