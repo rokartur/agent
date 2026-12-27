@@ -325,7 +325,7 @@ impl KeysPage {
         let ring = (focus.is_focused(window) && !off).then(|| focus_ring(radius::MD, 1., 1., cx));
         let look = look(cx);
         let field = Field::new(&state).appearance(false).bordered(false).focus_bordered(false).disabled(off).aria_label(label);
-        let field = text(field, 400, 12., 16.).h_auto().p_0().px(px(6.)).font_family(mono_family(cx));
+        let field = text(field, 400, 12., 16.).h_auto().p_0().font_family(mono_family(cx));
         div()
             .flex()
             .h(px(24.))
@@ -335,11 +335,13 @@ impl KeysPage {
             .child(text(div(), 400, 12., 12.).id("when").text_color(look.text_muted).on_click(move |_, window, cx| focus.focus(window, cx)).child(tr("When", cx)))
             .child(
                 div()
+                    .data("field", "")
                     .relative()
                     .flex()
                     .items_center()
                     .h(px(24.))
                     .w(px(224.))
+                    .px(px(6.))
                     // Half a pixel lower, where Blink stands the text of a field.
                     .pt(px(1.))
                     .min_w_0()
