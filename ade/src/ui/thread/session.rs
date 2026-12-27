@@ -1238,7 +1238,7 @@ impl Thread {
             .mx_auto()
             .mb(px(18.))
             .w(width)
-            .child(text(div(), 400, 30., 36.).id("question").role(Role::Heading).w_full().text_center().child("What should we work on?"))
+            .child(text(div(), 400, 30., 36.).id("question").role(Role::Heading).aria_level(1).w_full().text_center().child("What should we work on?"))
             .child(project)
             .into_any_element()
     }
@@ -1548,6 +1548,11 @@ impl Render for Thread {
         let served = self.served();
 
         let mut top: Vec<AnyElement> = self.head.iter().map(|head| slot(head.clone().into_any_element()).into_any_element()).collect();
+        if !self.lane {
+            // The page's heading, for a screen reader alone.
+            let title = session.as_ref().map(|session| session.title.clone()).filter(|title| !title.is_empty()).unwrap_or_else(|| "Agent".into());
+            top.push(div().id("name").role(Role::Heading).aria_level(1).aria_label(title).absolute().size(px(1.)).into_any_element());
+        }
         top.push(live_region("said", self.said.ended * 8 + self.said.status as usize, self.said.text.into()).into_any_element());
         top.push(live_region("turn-detail", self.spoken.0, self.spoken.1.clone()).into_any_element());
         top.extend(self.setup(window, cx));

@@ -73,7 +73,7 @@ pub enum Ask {
 pub type Asked = Rc<dyn Fn(Ask, &mut Window, &mut App)>;
 
 fn heading(name: &'static str, cx: &App) -> impl IntoElement + use<> {
-    text(div(), 500, 14., 20.).id(name).role(Role::Heading).child(tr(name, cx))
+    text(div(), 500, 14., 20.).id(name).role(Role::Heading).aria_level(2).child(tr(name, cx))
 }
 
 /// `servers` is none until the first look ends.

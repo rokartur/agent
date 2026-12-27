@@ -213,7 +213,7 @@ impl Subagents {
                 let name = if phase.is_empty() { agent.title.clone() } else { phase.to_string() };
                 let head = (!phase.is_empty()).then(|| {
                     let words = SharedString::from(format!("{phase} · {}", done_of(members.iter().copied())));
-                    text(div(), 400, 12., 16.).id("phase-title").role(Role::Heading).aria_label(words.clone()).text_color(muted).child(words)
+                    text(div(), 400, 12., 16.).id("phase-title").role(Role::Heading).aria_level(3).aria_label(words.clone()).text_color(muted).child(words)
                 });
                 let members: Vec<_> = members.into_iter().map(|member| self.agent(member, window, cx)).collect();
                 div().id(("phase", at)).role(Role::Region).aria_label(name).mt(px(8.)).flex().flex_col().gap(px(8.)).children(head).children(members)
