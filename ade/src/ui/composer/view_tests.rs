@@ -150,20 +150,6 @@ fn a_private_drafts_picture_comes_back_from_the_hosts_memory(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
-fn an_avif_beside_the_message_shows_its_picture(cx: &mut TestAppContext) {
-    let avif = include_bytes!("../../../tests/fixtures/fields.avif");
-    let (_form, cx) = open("Look", cx);
-    let sized = Sized { name: "fields.avif".into(), size: avif.len() as u64, kind: "image/avif".into() };
-    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fields.avif");
-    for source in [Source::Bytes(avif[..].into()), Source::Disk(file.into()), Source::Draft(file.into())] {
-        let picture = cx.update(|_, cx| super::super::file_card::picture(&sized, &source, cx)).unwrap();
-        cx.update(|window, cx| super::super::file_card::natural_width(&picture, window, cx));
-        cx.run_until_parked();
-        assert_eq!(cx.update(|window, cx| super::super::file_card::natural_width(&picture, window, cx)), Some(64));
-    }
-}
-
-#[gpui_kit::test]
 fn the_thread_shown_again_has_what_was_typed_last(cx: &mut TestAppContext) {
     let (form, cx) = open("Sort", cx);
     cx.simulate_input(" the pears");

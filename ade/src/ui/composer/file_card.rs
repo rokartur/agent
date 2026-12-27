@@ -246,4 +246,28 @@ mod tests {
             assert_eq!(split(whole), None);
         }
     }
+
+    struct Shown(ImageSource, Option<i32>);
+
+    impl gpui_kit::Render for Shown {
+        fn render(&mut self, window: &mut Window, cx: &mut gpui_kit::Context<Shown>) -> impl IntoElement {
+            self.1 = natural_width(&self.0, window, cx);
+            div()
+        }
+    }
+
+    #[gpui_kit::test]
+    fn an_avif_shows_its_picture_wherever_its_bytes_are(cx: &mut gpui_kit::TestAppContext) {
+        let avif = include_bytes!("../../../tests/fixtures/fields.avif");
+        let sized = Sized { name: "fields.avif".into(), size: avif.len() as u64, kind: "image/avif".into() };
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fields.avif");
+        for source in [Source::Bytes(avif[..].into()), Source::Disk(file.into()), Source::Draft(file.into())] {
+            let picture = cx.update(|cx| picture(&sized, &source, cx)).unwrap();
+            let (shown, cx) = cx.add_window_view(|_, _| Shown(picture, None));
+            cx.run_until_parked();
+            shown.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+            assert_eq!(shown.read_with(cx, |shown, _| shown.1), Some(64));
+        }
+    }
 }
