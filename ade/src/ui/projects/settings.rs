@@ -294,7 +294,7 @@ impl Editor {
         let this = cx.entity();
         let switch = |id: &'static str, label: &'static str, on: bool, off: bool, set: fn(&mut ScriptInput, bool)| {
             let this = this.clone();
-            let switch = Switch::new(id, on).name(label).disabled(off).on_change(move |on, _, cx| this.update(cx, |editor, cx| editor.edit(|form| set(form, on), cx)));
+            let switch = Switch::new(id, on).label(label).flex_initial().min_w_0().text_center().disabled(off).on_change(move |on, _, cx| this.update(cx, |editor, cx| editor.edit(|form| set(form, on), cx)));
             small(div())
                 .flex()
                 .items_center()

@@ -277,7 +277,9 @@ impl Editor {
             })
             .collect();
         let says = if self.form.weekdays.is_empty() { "No day picked: every day." } else { "Only on the days picked." };
-        div().flex().flex_col().gap(px(6.)).child(field_label("Days")).child(div().flex().flex_wrap().gap(px(6.)).children(buttons)).child(note(says, cx))
+        // The browser leaves no gap under the legend of a fieldset.
+        let days = div().flex().flex_col().gap(px(6.)).child(div().flex().flex_wrap().gap(px(6.)).children(buttons)).child(note(says, cx));
+        div().flex().flex_col().child(field_label("Days")).child(days)
     }
 
     /// Which session a run uses.

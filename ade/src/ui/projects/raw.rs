@@ -7,7 +7,7 @@ use gpui_kit::base::{self, CheckboxState};
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::scroll::ScrollbarAxis;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, Hsla, SharedString, Stateful, StyledText, Subscription, Window, canvas, div, point, px, rgb};
+use gpui_kit::{AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, HighlightStyle, Hsla, SharedString, Stateful, StyledText, Subscription, Window, canvas, div, point, px, rgb};
 
 use crate::look::{look, radius, text};
 use crate::ui::icons::icon;
@@ -130,6 +130,7 @@ pub struct Details {
     summary: SharedString,
     leading: Option<AnyElement>,
     strong: bool,
+    fine: bool,
     content: Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>,
 }
 
@@ -146,8 +147,14 @@ impl Details {
         self
     }
 
+    /// `text-xs` on the summary.
+    pub fn fine(mut self) -> Details {
+        self.fine = true;
+        self
+    }
+
     pub fn new<E: IntoElement>(id: impl Into<ElementId>, summary: impl Into<SharedString>, content: impl Fn(&mut Window, &mut App) -> E + 'static) -> Details {
-        Details { id: id.into(), summary: summary.into(), leading: None, strong: false, content: Rc::new(move |window, cx| content(window, cx).into_any_element()) }
+        Details { id: id.into(), summary: summary.into(), leading: None, strong: false, fine: false, content: Rc::new(move |window, cx| content(window, cx).into_any_element()) }
     }
 }
 
@@ -166,6 +173,7 @@ impl RenderOnce for Details {
             .flex()
             .w_full()
             .items_center()
+            .justify_start()
             .gap(px(5.))
             .cursor_pointer()
             .on_click(move |_, _, cx| open.update(cx, |open, cx| {
@@ -173,10 +181,12 @@ impl RenderOnce for Details {
                 cx.notify();
             }))
             .child(marker(shown, look(cx).foreground))
-            .child(div().flex().items_center().gap(px(8.)).children(self.leading).child(self.summary))
+            // In the browser the middle of a picture and its words sits a little under the middle of the line.
+            .child(div().flex().items_center().gap(px(8.)).when(self.leading.is_some(), |words| words.h(px(21.5)).pt(px(1.5))).children(self.leading).child(self.summary))
             .children(ring);
         let weight = if self.strong { 500 } else { 400 };
-        div().flex().flex_col().child(text(summary, weight, 14., 20.)).children(shown.then(|| (self.content)(window, cx)))
+        let (size, line) = if self.fine { (12., 16.) } else { (14., 20.) };
+        div().flex().flex_col().child(text(summary, weight, size, line)).children(shown.then(|| (self.content)(window, cx)))
     }
 }
 
@@ -353,6 +363,8 @@ impl Area {
 
 /// A sentence with a path in it, in the monospaced font, that wraps as one text.
 pub fn sentence(before: &str, path: &str, after: &str, cx: &App) -> StyledText {
-    let highlight = (before.len()..before.len() + path.len(), look(cx).mono.family.clone());
-    StyledText::new(format!("{before}{path}{after}")).with_font_family_overrides([highlight])
+    let at = before.len()..before.len() + path.len();
+    // A font of its own reaches only a whole run, so the path is made one first.
+    let run = (at.clone(), HighlightStyle::default());
+    StyledText::new(format!("{before}{path}{after}")).with_highlights([run]).with_font_family_overrides([(at, look(cx).mono.family.clone())])
 }

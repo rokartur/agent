@@ -40,6 +40,7 @@ export default () => {
             onResume={none}
             onCancel={none}
             onOpenSession={none}
+            onToggleLinked={none}
             onTurnOn={none}
             onImport={none}
             onNew={none}

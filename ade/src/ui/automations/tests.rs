@@ -78,10 +78,11 @@ pub fn fill(name: &str, text: &str, window: &mut Window, cx: &mut App) {
 #[gpui_kit::test]
 async fn a_task_is_written_in_its_form_and_paused_in_its_row(cx: &mut TestAppContext) {
     let home = tempfile::tempdir().unwrap();
+    let site = home.path().to_str().unwrap().to_string();
     let automations = Automations::open(home.path(), &Policy::default());
     let (app, window, _) = open(cx, |app| {
         app.manage(automations);
-    }, |_, cx| cx.new(|cx| ScheduledTasks::new(Some("/work/site".into()), Vec::new(), None, cx)));
+    }, |_, cx| cx.new(|cx| ScheduledTasks::new(Some(site.clone().into()), Vec::new(), None, cx)));
     until(window, cx, |window, _| window.try_find("new-task").is_some_and(|button| button.disabled() != Some(true)));
     act(window, cx, |window, cx| window.click("new-task", cx));
     // Without a name nothing is saved, and the field says why.
@@ -97,7 +98,7 @@ async fn a_task_is_written_in_its_form_and_paused_in_its_row(cx: &mut TestAppCon
     until(window, cx, |window, cx| !any_open(window, cx) && window.try_find(("enabled", 0_usize)).is_some());
     let read = |app: &AppHandle| ade_host::shell::task::block_on(automations_view(app.clone())).unwrap().tasks;
     let tasks = read(&app);
-    assert_eq!((tasks.len(), tasks[0].task.title.as_str(), tasks[0].task.prompt.as_str(), tasks[0].task.project.as_str()), (1, "Morning check", "Check CI", "/work/site"));
+    assert_eq!((tasks.len(), tasks[0].task.title.as_str(), tasks[0].task.prompt.as_str(), tasks[0].task.project.as_str()), (1, "Morning check", "Check CI", &*site));
     assert!(tasks[0].task.enabled);
     act(window, cx, |window, cx| window.click(("enabled", 0_usize), cx));
     until(window, cx, |_, _| !read(&app)[0].task.enabled);
