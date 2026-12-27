@@ -284,7 +284,12 @@ impl Workspace {
         });
         let events = cx.subscribe_in(&field, window, |workspace, _, event: &kit::InputEvent, window, cx| match event {
             kit::InputEvent::PressEnter { .. } => workspace.named(true, true, window, cx),
-            kit::InputEvent::Blur => workspace.named(true, false, window, cx),
+            kit::InputEvent::Blur => {
+                // A thread's name is left as it was by a press on a button; one on anything else keeps what is written.
+                let thread = matches!(&workspace.renaming, Some(Renaming { what: Named::Thread(_), .. }));
+                let on_button = window.focused(cx).is_some_and(|focus| focus.tab_stop) && !window.context_stack().iter().any(|context| context.contains("Input"));
+                workspace.named(!(thread && on_button), false, window, cx);
+            }
             _ => {}
         });
         self.renaming = Some(Renaming { what, original, field, _events: events });

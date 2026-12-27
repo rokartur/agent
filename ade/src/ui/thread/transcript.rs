@@ -171,6 +171,10 @@ pub struct Transcript {
     opened: bool,
     room: Pixels,
     behind: bool,
+    /// A row that comes to the middle once what is around it has its height.
+    centers: Option<i64>,
+    /// What a long step has still to go: the list knows no height of rows it never drew, and drew those near the view.
+    rest: Pixels,
     /// The person scrolled since the last layout, and where the list was in it.
     moved: bool,
     was: Pixels,
@@ -204,11 +208,15 @@ impl Transcript {
         let list = ListState::new(1, ListAlignment::Top, OVERDRAW);
         list.set_follow_mode(FollowMode::Tail);
         let me = cx.weak_entity();
+        // The list is borrowed while it tells of a scroll: nothing here may ask it anything yet.
         list.set_scroll_handler(move |_, _, cx| {
-            let _ = me.update(cx, |this, cx| {
-                this.moved = true;
-                this.let_go();
-                cx.notify();
+            let me = me.clone();
+            cx.defer(move |cx| {
+                let _ = me.update(cx, |this, cx| {
+                    this.moved = true;
+                    this.let_go();
+                    cx.notify();
+                });
             });
         });
         let heard = vec![
@@ -257,6 +265,8 @@ impl Transcript {
             opened: false,
             room: px(0.),
             behind: false,
+            centers: None,
+            rest: px(0.),
             moved: false,
             was: px(0.),
             flash: None,
@@ -470,10 +480,16 @@ impl Transcript {
     /// Shows it in the middle of the view.
     fn center_row(&mut self, ix: usize, cx: &mut Context<Transcript>) {
         self.release();
-        let view = self.list.viewport_bounds().size.height;
-        let height = self.list.bounds_for_item(ix).map_or(px(64.), |bounds| bounds.size.height);
         self.list.scroll_to(ListOffset { item_ix: ix, offset_in_item: px(0.) });
-        self.list.scroll_by(-((view - height) / 2. - LIST_START).max(px(0.)));
+        self.centers = self.shown.rows.get(ix).map(|row| row.id);
+        cx.notify();
+    }
+
+    /// Scrolls by no more than what is drawn around the view; the rest follows in the next frames.
+    fn scroll(&mut self, by: Pixels, cx: &mut Context<Transcript>) {
+        let now = by.clamp(-OVERDRAW * 0.9, OVERDRAW * 0.9);
+        self.rest = by - now;
+        self.list.scroll_by(now);
         cx.notify();
     }
 
@@ -502,8 +518,7 @@ impl Transcript {
 
     pub fn scroll_lines(&mut self, lines: f32, cx: &mut Context<Transcript>) {
         self.release();
-        self.list.scroll_by(LINE * lines);
-        cx.notify();
+        self.scroll(LINE * lines, cx);
     }
 
     pub fn to_start(&mut self, cx: &mut Context<Transcript>) {
@@ -515,9 +530,8 @@ impl Transcript {
     pub fn scroll_page(&mut self, forward: bool, cx: &mut Context<Transcript>) {
         self.release();
         let view = self.list.viewport_bounds().size.height;
-        self.list.scroll_by(if forward { view } else { -view });
+        self.scroll(if forward { view } else { -view }, cx);
         self.moved = true;
-        cx.notify();
     }
 
     /// Opens every call and thought, or closes them, as Ctrl+O does in the terminal.
@@ -565,6 +579,15 @@ impl Transcript {
     fn settle(&mut self, cx: &mut Context<Transcript>) {
         self.frames.settle(cx);
         let view = self.list.viewport_bounds();
+        if let Some(row) = self.centers.take()
+            && let Some(at) = self.position(row).and_then(|ix| self.list.bounds_for_item(ix))
+        {
+            let above = ((view.size.height - at.size.height) / 2. - LIST_START).max(px(0.));
+            return self.scroll(at.top() - view.top() - LIST_START - above, cx);
+        }
+        if self.rest != px(0.) {
+            return self.scroll(self.rest, cx);
+        }
         let end = self.list.bounds_for_item(self.shown.rows.len());
         let mut changed = false;
         if let Some(anchor) = self.anchor
@@ -1097,7 +1120,15 @@ impl Render for Transcript {
             .role(Role::Log)
             .aria_label("Thread")
             // A log is live by itself, and what the thread says is said by its status alone.
-            .a11y_synthetic_children(|node| node.parent_node().set_live(gpui_kit::accesskit::Live::Off))
+            .a11y_synthetic_children({
+                let working = self.shown.working;
+                move |node| {
+                    node.parent_node().set_live(gpui_kit::accesskit::Live::Off);
+                    if working {
+                        node.parent_node().set_busy();
+                    }
+                }
+            })
             .track_focus(&self.focus)
             .relative()
             .size_full()

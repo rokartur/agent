@@ -30,6 +30,7 @@ export type Raw = {
   expanded?: boolean;
   toggled?: "true" | "false" | "mixed";
   live?: string;
+  popup?: string;
   orientation?: string;
   current?: string;
   now?: number;

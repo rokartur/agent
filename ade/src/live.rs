@@ -120,6 +120,20 @@ impl Live {
         self.transcript.as_ref().map_or(&[], |transcript| &transcript.records)
     }
 
+    /// The host was told that the records up to `seq` were seen: a view that opens the session again starts from there.
+    pub fn saw(&mut self, seq: u64) {
+        if let Some(transcript) = &mut self.transcript {
+            transcript.seen = Some(seq);
+        }
+    }
+
+    /// The host has saved this draft: a composer that opens the session again starts with it.
+    pub fn drafted(&mut self, text: String, paths: Vec<String>, fresh: bool) {
+        if let Some(transcript) = &mut self.transcript {
+            (transcript.draft, transcript.draft_attachments, transcript.draft_fresh) = (text, paths, fresh);
+        }
+    }
+
     /// Reads the transcript again, as after a rewind.
     pub fn read(&mut self, cx: &mut Context<Live>) {
         let id = self.id.clone();

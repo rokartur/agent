@@ -270,6 +270,7 @@ impl Workspace {
         let button = gpui_kit::base::Button::new("thread-title")
             .track_focus(&focus)
             .accessibility_label(crate::i18n::tr_with("Thread actions for {title}", &[("title", &name)], cx))
+            .a11y_synthetic_children(|node| node.parent_node().set_has_popup(gpui_kit::accesskit::HasPopup::Menu))
             .group("thread-title")
             .relative()
             .flex()

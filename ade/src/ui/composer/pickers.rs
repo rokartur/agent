@@ -732,6 +732,7 @@ impl Pickers {
             .id(("act", at))
             .when(model, |row| row.data("model-picker-row", ""))
             .role(if checked.is_some() { Role::MenuItemRadio } else { Role::MenuItem })
+            .when_some(checked, |row, checked| row.aria_toggled(if checked { gpui_kit::Toggled::True } else { gpui_kit::Toggled::False }))
             .aria_label(name)
             .relative()
             .flex()
@@ -1049,7 +1050,7 @@ impl Pickers {
                     if as_bars {
                         words = words.children(bars(&levels, value));
                     }
-                    let item = Item::new(name.clone()).checked(*checked);
+                    let item = Item::new(name.clone()).chosen(*checked);
                     let item = if more.is_empty() { item } else { item.py(px(6.)) };
                     item
                         .child(words.child(two_lines(name.clone(), more.clone(), cx)))
@@ -1084,7 +1085,7 @@ impl Pickers {
             .content(move |items, _, _| {
                 let rows = agents.iter().map(|agent| {
                     let (this, command) = (this.clone(), agent.command.join(" "));
-                    Item::new(agent.name.clone()).checked(command == current).on_select(move |window, cx| this.update(cx, |this, cx| this.act(Act::Agent(command.clone()), false, window, cx)))
+                    Item::new(agent.name.clone()).chosen(command == current).on_select(move |window, cx| this.update(cx, |this, cx| this.act(Act::Agent(command.clone()), false, window, cx)))
                 });
                 items.label(heading.clone()).items(rows.collect::<Vec<_>>()).min_w(px(192.))
             })

@@ -168,7 +168,14 @@ export class Node {
   }
 
   /** The attributes the page's elements had for what the accessibility node says. */
+  /** Its own; a bare text has none and tells those of the element it alone fills, as the page's locators found that. */
   attribute(name: string): string | null {
+    const bare = this.raw.text !== undefined && this.raw.id === undefined && this.raw.role === undefined;
+    const whole = bare && this.parent?.children.length === 1 ? this.parent : null;
+    return this.given(name) ?? whole?.given(name) ?? null;
+  }
+
+  private given(name: string): string | null {
     const { raw } = this;
     const text = (value: unknown) => (value === undefined ? null : String(value));
     const given = raw.data?.[name.replace(/^data-/, "")];
@@ -209,6 +216,8 @@ export class Node {
         return text(raw.modal);
       case "aria-live":
         return text(raw.live);
+      case "aria-haspopup":
+        return text(raw.popup);
       case "aria-level":
         return text(raw.level);
       case "aria-posinset":

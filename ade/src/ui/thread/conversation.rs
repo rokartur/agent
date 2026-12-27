@@ -23,6 +23,8 @@ pub struct Conversation {
     /// Both; empty while there is nothing above, as the live rows then are all.
     all: Vec<Rc<Row>>,
     previous: Option<Held<PreviousHistory>>,
+    /// The visit line the rows were folded with.
+    seen: Option<u64>,
     _previous: Option<Subscription>,
     _live: Subscription,
 }
@@ -80,7 +82,7 @@ impl Conversation {
             }
             cx.notify();
         });
-        let mut this = Conversation { id, live, shown: LiveThread::default(), before: Vec::new(), all: Vec::new(), previous: None, _previous: None, _live: heard };
+        let mut this = Conversation { id, live, shown: LiveThread::default(), before: Vec::new(), all: Vec::new(), previous: None, seen: None, _previous: None, _live: heard };
         this.fold(cx);
         this
     }
@@ -88,6 +90,7 @@ impl Conversation {
     fn fold(&mut self, cx: &mut Context<Conversation>) {
         let live = self.live.read(cx);
         let Some(transcript) = &live.transcript else { return };
+        self.seen = transcript.seen;
         self.shown = LiveThread::stored(&transcript.records, transcript.seen, transcript.working);
         // A preview nobody verified is not kept once the host recorded a durable boundary.
         if transcript.previous_session.is_some() {
@@ -95,6 +98,14 @@ impl Conversation {
         }
         self.gather(cx);
         cx.emit(Changed::Read);
+    }
+
+    /// A view opens the session: the visit line stands where the last one left it, also when another view kept the rows.
+    pub fn opened(&mut self, cx: &mut Context<Conversation>) {
+        if self.live.read(cx).transcript.as_ref().is_some_and(|transcript| transcript.seen != self.seen) {
+            self.fold(cx);
+            cx.notify();
+        }
     }
 
     /// The host has read the session's records.

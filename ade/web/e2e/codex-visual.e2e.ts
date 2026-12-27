@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, invoke, newHome, seedIndex, seedSession, test } from "./app";
-import { pageCalled } from "./reading";
+import { pageCalled, toEnd, toTop } from "./reading";
 
 test.skip(process.platform === "win32", "The isolated app-server uses a POSIX launcher.");
 test("CHAT-39: a project grant is exact and revocation reaches the next Codex tool call", async ({ launch }) => {
@@ -80,8 +80,12 @@ send({id,result:{}});
     await expect.poll(() => decided("call-2")).toMatchObject({ success: true });
     await expect.poll(() => decided("call-external")).toMatchObject({ success: false });
     const frames = page.locator('iframe[title="Agent frame"]');
-    // One for each call that was allowed. A frame out of sight holds no page, so a low window may show the last alone.
-    await expect(page.locator("[data-visual-reply]:not([data-visual-reply=mini])")).toHaveCount(2);
+    // One for each call that was allowed. The first may stand above the view, where nothing is drawn.
+    const drawnFor = async () => page.locator('[data-row="html"]').evaluateAll((rows) => rows.map((row) => row.getAttribute("data-reading-id")));
+    const both = new Set(await drawnFor());
+    await toTop(page.getByTestId("chat"));
+    await expect.poll(async () => (await drawnFor()).forEach((row) => both.add(row)) ?? both.size).toBe(2);
+    await toEnd(page.getByTestId("chat"));
     await expect(frames.last()).toBeVisible();
     const drawn = pageCalled(page, "Agent frame");
     await expect.poll(() => drawn.attribute("sandbox").catch(() => null)).toBe("");

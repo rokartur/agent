@@ -146,6 +146,22 @@ fn a_sent_prompt_stands_at_the_top_until_its_turn_works(cx: &mut TestAppContext)
     assert!(thread.below(cx).abs() < 1., "it stands {} px from its end", thread.below(cx));
 }
 
+/// The list tells of a wheel while it is borrowed: whoever asks it anything in that moment takes the app down.
+#[gpui_kit::test]
+fn a_wheel_takes_the_view_from_a_held_prompt(cx: &mut TestAppContext) {
+    let (thread, cx) = open(&turns(20), cx);
+    thread.come(&[user("What now?"), start()], cx);
+    let top = thread.top_of("What now?", cx).expect("the prompt is not drawn");
+    let middle = thread.transcript.read_with(cx, |this, _| this.list.viewport_bounds().center());
+    cx.simulate_event(ScrollEvent { position: middle, delta: ScrollDelta::Pixels(point(px(0.), px(120.))), ..ScrollEvent::default() });
+    settled(cx);
+    let moved = thread.top_of("What now?", cx).expect("the prompt is not drawn");
+    assert!((moved - top - 120.).abs() < 1., "the prompt went from {top} to {moved}");
+    thread.come(&[text("Let me look.")], cx);
+    let still = thread.top_of("What now?", cx).expect("the prompt is not drawn");
+    assert!((still - moved).abs() < 1., "the prompt moved to {still}");
+}
+
 #[gpui_kit::test]
 fn finding_steps_through_the_matches_and_shows_them(cx: &mut TestAppContext) {
     let (thread, cx) = open(&turns(30), cx);

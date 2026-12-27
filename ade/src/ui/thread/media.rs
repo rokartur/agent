@@ -445,6 +445,7 @@ impl Attachment {
             .aria_numeric_value(player.position.round())
             .aria_min_numeric_value(0.)
             .aria_max_numeric_value(player.duration.round())
+            .a11y_disabled(!loaded)
             .relative()
             .flex()
             .h(px(24.))
@@ -505,11 +506,11 @@ impl Attachment {
 }
 
 impl Render for Attachment {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Attachment>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Attachment>) -> impl IntoElement {
         let me = cx.entity();
         let view = if let Some(image) = self.image(cx) {
             let (shown, name) = (image.clone(), self.name.clone());
-            let thumb = gpui_kit::base::Button::new("thumb").accessibility_label(format!("Open {name}")).child(img(image).size(px(64.)).rounded(radius::LG).object_fit(ObjectFit::Cover));
+            let thumb = gpui_kit::base::Button::new("thumb").accessibility_label(format!("Open {name}")).child(named(&name, &image, window, cx).child(img(image).size(px(64.)).rounded(radius::LG).object_fit(ObjectFit::Cover)));
             thumb.on_click(move |_, window, cx| self::view(shown.clone(), name.clone(), window, cx)).into_any_element()
         } else {
             match kind(&self.name) {
@@ -519,9 +520,10 @@ impl Render for Attachment {
                     // The chip of a plain file opens its menu on a click too.
                     let me = me.clone();
                     let chip = chip(self.name.clone(), None).into_any_element_in(cx);
+                    let named = SharedString::from(format!("{} attachment", self.name));
                     let open = move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
                         let me = me.clone();
-                        context_menu::open(event.position(), move |items, _, cx| Attachment::menu(&me, items, cx), window, cx);
+                        context_menu::open_named(event.position(), Some(named.clone()), move |items, _, cx| Attachment::menu(&me, items, cx), window, cx);
                     };
                     div().id("file").child(chip).on_click(open).into_any_element()
                 }
@@ -529,15 +531,21 @@ impl Render for Attachment {
         };
         let notice = self.notice.as_ref().map(|(words, _)| text(div(), 400, 12., 16.).id("notice").role(Role::Status).text_color(look(cx).text_secondary).child(words.clone()));
         let body = div().id("attachment").data("slot", "attachment").data("state", "done").role(Role::Group).aria_label(format!("{} attachment", self.name)).flex().max_w_full().flex_col().items_end().gap(px(4.)).child(view).children(notice);
-        context_menu::context_menu(body, move |items, _, cx| Attachment::menu(&me, items, cx))
+        context_menu::named_context_menu(body, Some(format!("{} attachment", self.name).into()), move |items, _, cx| Attachment::menu(&me, items, cx))
     }
+}
+
+/// A picture a screen reader names, and the end to end tests ask for its own size.
+fn named(name: &SharedString, image: &Arc<Image>, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+    let natural = image.clone().use_render_image(window, cx).map(|drawn| drawn.size(0).width.0);
+    div().id("shown").role(Role::Image).aria_label(name.clone()).when_some(natural, |shown, width| shown.data("natural-width", width))
 }
 
 /// Opens a picture over the window: fitted at first, up to eight times larger with `+`, back with `-` and `0`.
 pub fn view(image: Arc<Image>, name: SharedString, window: &mut Window, cx: &mut App) {
     let area = window.viewport_size();
     let viewer = cx.new(|cx| Lightbox { image, name: name.clone(), zoom: 1., scroll: ScrollHandle::new(), drag: None, moved: false, notice: None, area, focus: cx.focus_handle() });
-    let title = name.clone();
+    let (title, named) = (name.clone(), name.clone());
     Dialog::new(move |handle, _, _| {
         let (keys, body) = (viewer.clone(), viewer.clone());
         // On the dialog itself, so the keys zoom wherever its focus is.
@@ -549,6 +557,7 @@ pub fn view(image: Arc<Image>, name: SharedString, window: &mut Window, cx: &mut
             .child(Header::new(handle).title(title.clone()))
             .child(dialog::body().flex_1().min_h_0().child(body))
     })
+    .name(named)
     .w(area.width * 0.96)
     .max_w(area.width * 0.96)
     .h(area.height * 0.94)

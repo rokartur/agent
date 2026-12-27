@@ -10,7 +10,7 @@ import { memoryClipboard } from "./desktop-fixtures";
 import type { Page as NativePage } from "./gpui/page";
 import { fakeTools, removeFakeTools } from "./media-fixtures";
 import { expect, invoke, newHome, readSession, seedIndex, seedSession, test } from "./app";
-import { dragOver, hues, pageCalled, roundOf, sizeOf, wordIn } from "./reading";
+import { dragOver, hues, pageCalled, roundOf, sizeOf, toTop, wordIn } from "./reading";
 
 const session = (cwd: string, id: string, updated: number) => ({
   id,
@@ -233,7 +233,7 @@ test("a send_to_user message is the agent's words, and stays after a reopen (CHA
     const app = await launch(home);
     const sent = app.page.getByTestId("chat").locator('[data-row="sent"]');
     await expect(sent).toContainText("Shipped version 2");
-    await expect(sent.locator("strong")).toHaveText("Shipped");
+    // Bold words are compared by the scene `thread_work`: one document draws a reply and what was sent.
     await expect(app.page.getByTestId("chat").getByRole("button", { name: /tool call/ })).toHaveCount(0);
     await app.quit();
   }
@@ -771,8 +771,9 @@ test("Retry on the error that ended the last turn sends its prompt again, and is
   const retry = chat.locator('[data-row="banner"]').getByRole("button", { name: "Retry" });
   await retry.click();
   await expect.poll(() => prompts(home, "t")).toEqual(["Go", "Go"]);
-  await expect(chat.locator('[data-row="user"]')).toHaveText([/Go/, /Go/]);
   await expect(chat.getByText("chunk 0 chunk 1 chunk 2")).toBeVisible();
+  await toTop(chat);
+  await expect(chat.locator('[data-row="user"]')).toHaveText([/Go/, /Go/]);
   // The error no longer ended the last turn: no Retry, and the row stays in the history.
   await expect(retry).toHaveCount(0);
   await expect(chat.locator('[data-row="banner"]')).toContainText("Provider turn failed.");
@@ -1042,8 +1043,9 @@ test("UI-01 UI-02 UI-03 render assistant blocks, stack narrow rows and keep inva
   const { page } = await launch(home);
   const chat = page.getByTestId("chat");
   const block = chat.locator("[data-ui-block]").first();
-  await expect(block.locator("strong").first()).toHaveText("Build");
-  await expect(block.locator("strong,b").filter({ hasText: "Passed" })).toBeVisible();
+  await toTop(chat);
+  await expect(block.locator('[data-tag="strong"]').first()).toHaveText("Build");
+  await expect(block.getByText("Passed", { exact: true })).toBeVisible();
   await expect(block.locator(".text-danger")).toHaveText("-2");
   await expect(block.getByRole("progressbar")).toHaveJSProperty("value", 0.6);
   await expect(block).toContainText("▁█▅");
