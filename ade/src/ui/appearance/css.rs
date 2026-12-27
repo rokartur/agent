@@ -980,9 +980,11 @@ mod tests {
         assert_eq!(found.variables, [("--y".to_string(), "2".to_string())].into());
         assert_eq!((found.rules, found.others), (6, false));
         assert_eq!(found.note().unwrap(), "Agent applies the variables this CSS sets on the root; 6 rules for single elements do not apply here.");
-        // An approval is no element a rule can reach, and the root cannot be hidden.
-        let found = applied("*{display:none!important} [role=alertdialog]{opacity:0}", &dark());
+        // The root cannot be hidden, nor can a rule reach what is in it.
+        let found = applied("*{display:none!important} main{opacity:0}", &dark());
         assert_eq!((found.variables.len(), found.rules, found.others), (0, 1, true));
+        // One about an approval is not even read.
+        assert_eq!(applied("[role=alertdialog]{opacity:0}", &dark()), Applied::default());
         // The same in both modes.
         let nested = ":root[data-theme=dark]{ &{--x:1} }";
         assert_eq!((applied(nested, &light()).rules, applied(nested, &dark()).rules), (0, 0));

@@ -127,12 +127,10 @@ impl SettingsPage {
         let name: SharedString = format!("settings page {}", section.id).into();
         let gutter = px(frame.gutter);
         if section.fill {
-            let line = hairline(cx);
             let top = (alert.is_some() || !strip.is_empty()).then(|| centered().flex_none().gap(px(8.)).pt(px(24.)).px(gutter).children(alert).children(strip));
-            let bottom = generated.map(|rows| {
-                let list = ScrollArea::plain("more", ScrollbarAxis::Vertical).max_h(gpui_kit::relative(0.4)).flex_none().border_t_1().border_color(line);
-                list.child(centered().gap(px(8.)).pt(px(12.)).pb(px(16.)).px(gutter).child(rows))
-            });
+            let mut under = if section.id == "appearance" && remote.is_none() { messages::rows(&place, window, cx) } else { Vec::new() };
+            under.extend(generated);
+            let bottom = (!under.is_empty()).then(|| below(under, window, cx));
             return div()
                 .id(name)
                 .flex()
@@ -313,7 +311,7 @@ fn own_rows(section: &Section, place: &Place, window: &mut Window, cx: &mut Cont
         "labs" => labs::rows(place, window, cx),
         "about" => about::rows(place, window, cx),
         "open-source-licenses" => about::licenses(window, cx),
-        "appearance" => vec![crate::ui::appearance::settings_page(place, window, cx), below(messages::rows(place, window, cx), window, cx)],
+        "appearance" => vec![crate::ui::appearance::settings_page(place, window, cx)],
         "background" => super::background::rows(place, window, cx),
         "keybindings" => vec![window.use_keyed_state("keybindings page", cx, crate::ui::keys::settings::KeysPage::new).into_any_element()],
         "snap-shot" => super::snapshots::rows(place, window, cx),

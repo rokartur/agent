@@ -4,7 +4,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Window};
 
-use super::device::select;
+use super::device::combo;
 use super::layout::{Group, Row, Section, advanced};
 use super::{Place, limits, others, sidebar};
 use crate::i18n::tr;
@@ -13,9 +13,10 @@ use crate::prefs::{self, Streaming};
 const STREAMING: &str = "response-streaming";
 
 pub(super) fn rows(place: &Place, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
-    let mut threads = sidebar::threads(window, cx);
-    threads.push(advanced(&[STREAMING.into()], |_, cx| vec![streaming(cx)], window, cx));
-    let mut body = vec![Section::new(tr("Threads", cx)).hidden().child(Group::new().children(threads)).into_any_element()];
+    let threads = sidebar::threads(window, cx);
+    let threads = sidebar::listed(threads, cx);
+    let more = advanced(&[STREAMING.into()], |_, cx| vec![streaming(cx)], window, cx);
+    let mut body = vec![Section::new(tr("Threads", cx)).hidden().child(Group::new().child(threads).child(more)).into_any_element()];
     body.extend(others::limit_recovery(place, window, cx));
     body.extend(limits::section(limits::Group::PruneSessions, false, window, cx));
     body
@@ -32,7 +33,7 @@ fn streaming(cx: &mut App) -> AnyElement {
     };
     let modes = [(Streaming::Turn, "Wait for the full response"), (Streaming::Paragraph, "Show finished paragraphs"), (Streaming::Live, "Show text as it arrives")];
     let options = modes.map(|(mode, label)| (mode, tr(label, cx))).to_vec();
-    let choice = select(title.clone(), now, options, false, |mode, cx| prefs::change(cx, |prefs| prefs.response_streaming_mode = mode));
+    let choice = combo(title.clone(), now, options, false, |mode, cx| prefs::change(cx, |prefs| prefs.response_streaming_mode = mode));
     let row = Row::new(title).id(STREAMING).description(tr(words, cx)).control(choice);
     if now == Streaming::default() { row } else { row.reset(tr("Reset response streaming to default", cx), |_, cx| prefs::change(cx, |prefs| prefs.response_streaming_mode = Default::default())) }
         .into_any_element()

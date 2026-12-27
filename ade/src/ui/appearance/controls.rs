@@ -114,10 +114,10 @@ pub(super) fn fold(open: bool, toggle: impl Fn(&mut Window, &mut App) + 'static,
             }
         },
     )
-    .size(px(9.24))
+    .size(px(9.75))
     .mt(px(1.));
     let summary = press("advanced", "Advanced", radius::SM, 1., window, cx).data("tag", "summary");
-    let summary = text(summary, 500, 14., 20.).w_full().justify_start().gap(px(5.6)).aria_expanded(open).on_click(move |_, window, cx| toggle(window, cx)).child(marker).child("Advanced");
+    let summary = text(summary, 500, 14., 20.).w_full().justify_start().gap(px(2.5)).aria_expanded(open).on_click(move |_, window, cx| toggle(window, cx)).child(marker).child("Advanced");
     let rows = open.then(|| rows(window, cx).stack(12., cx).mt(px(12.)));
     plain_row(true).gap_0().child(summary).children(rows).into_any_element()
 }
@@ -414,9 +414,9 @@ impl Render for FontField {
         }
         let note = font_note(&self.input.read(cx).value(), |name| has_font(name, cx));
         let installed: Vec<&'static str> = self.suggestions.iter().copied().filter(|name| has_font(name, cx)).collect();
-        let field = self.field;
+        let (field, typing) = (self.field, self.typing);
         let name: SharedString = format!("Fonts for {}", self.label).into();
-        let fonts = dropdown_menu("fonts").trigger(move |trigger| glyph_button_of("fonts", name, trigger)).content(move |items, _, _| {
+        let fonts = dropdown_menu("fonts").trigger(move |trigger| Arrow { name, typing, trigger }).content(move |items, _, _| {
             items.items(installed.iter().map(|font| {
                 let font = *font;
                 Item::new(font).on_select(move |_, cx| drop(set(cx, |settings| *field(settings) = font.into())))
@@ -426,6 +426,7 @@ impl Render for FontField {
             .min_w_0()
             .flex_1()
             .relative()
+            .group(FONT_FIELD)
             .on_action(cx.listener(|this, _: &Escape, window, cx| this.cancel(window, cx)))
             .child(Input::new(&self.input, self.label.clone()).labelled().description(note).pr(px(32.)))
             // Over the end of the field, whose label is 26 px high.
@@ -433,18 +434,22 @@ impl Render for FontField {
     }
 }
 
-/// The button of a menu, as small as an icon.
-#[derive(IntoElement)]
-struct Arrow(ElementId, SharedString, crate::ui::kit::overlay::Trigger);
+const FONT_FIELD: &str = "font field";
 
-fn glyph_button_of(id: &'static str, name: SharedString, trigger: crate::ui::kit::overlay::Trigger) -> Arrow {
-    Arrow(id.into(), name, trigger)
+/// The arrow of a field with suggestions: there while the field is under the pointer or in use, as the browser's.
+#[derive(IntoElement)]
+struct Arrow {
+    name: SharedString,
+    typing: bool,
+    trigger: crate::ui::kit::overlay::Trigger,
 }
 
 impl RenderOnce for Arrow {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let open = self.2.open;
-        glyph_button(self.0, "chevron-down", 14., self.1, window, cx).track_focus(&self.2.focus).aria_expanded(open)
+        let (open, focus) = (self.trigger.open, self.trigger.focus);
+        let shown = open || self.typing || focus.is_focused(window);
+        let button = glyph_button("fonts", "chevron-down", 14., self.name, window, cx).track_focus(&focus).aria_expanded(open);
+        button.when(!shown, |button| button.opacity(0.).group_hover(FONT_FIELD, |style| style.opacity(1.)))
     }
 }
 

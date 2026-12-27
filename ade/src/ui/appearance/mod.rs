@@ -47,6 +47,8 @@ pub struct Appearance {
     pub effective: Effective,
     /// Colors of the theme in use were changed so that its text can be read.
     corrected: bool,
+    /// What was read or written last, to tell a change made elsewhere from one of its own.
+    kept: Option<String>,
 }
 
 impl Global for Appearance {}
@@ -79,7 +81,15 @@ pub fn install(cx: &mut App) {
     let env = env(cx);
     let shown = store.shown();
     let effective = model::resolve(&shown, env);
-    cx.set_global(Appearance { store, shown, effective, corrected: false });
+    let kept = storage::get(model::STORAGE_KEY, cx);
+    cx.set_global(Appearance { store, shown, effective, corrected: false, kept });
+    let stored = storage::storage(cx);
+    cx.subscribe(&stored, |_, storage::Changed(key), cx| {
+        if key == model::STORAGE_KEY {
+            reread(cx);
+        }
+    })
+    .detach();
     let families = cx.text_system().all_font_names();
     cx.set_global(Fonts(Some(families.into_iter().map(|name| name.to_lowercase()).collect())));
     let corrected = !corrected(cx).is_empty();
@@ -105,7 +115,8 @@ pub fn install(cx: &mut App) {
             drop(change(cx, |store| store.rescue(env)));
             return;
         }
-        let Some(window) = cx.active_window() else { return };
+        // While Agent is not in front no window is the active one; the key still came to one of them.
+        let Some(window) = cx.active_window().or_else(|| cx.windows().into_iter().next()) else { return };
         cx.defer(move |cx| {
             let _ = window.update(cx, |_, window, cx| go(Go::Page(Page::Settings(Some("Appearance".into()))), window, cx));
         });
@@ -358,11 +369,25 @@ pub fn refresh(cx: &mut App) {
     cx.refresh_windows();
 }
 
+/// Takes over what something else wrote as the appearance.
+fn reread(cx: &mut App) {
+    let kept = storage::get(model::STORAGE_KEY, cx);
+    if appearance(cx).kept != kept {
+        let store = Store::new(|key| storage::get(key, cx));
+        let appearance = cx.global_mut::<Appearance>();
+        (appearance.store, appearance.kept) = (store, kept);
+        refresh(cx);
+    }
+}
+
 /// Changes the store, writes what it is to keep, and paints.
 fn change<T>(cx: &mut App, change: impl FnOnce(&mut Store) -> T) -> T {
     let store = &mut cx.global_mut::<Appearance>().store;
     let answer = change(store);
     for (key, value) in store.writes() {
+        if key == model::STORAGE_KEY {
+            cx.global_mut::<Appearance>().kept = Some(value.clone());
+        }
         storage::set(key, value, cx);
     }
     refresh(cx);

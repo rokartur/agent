@@ -228,7 +228,7 @@ impl AppearancePage {
             .row(row(
                 Some(rows::GLASS),
                 "Glass",
-                "How solid menus and panels are in the web interface, 40–100%. Menus and panels stay solid here: this version of Agent cannot blur what is behind them.",
+                "How solid menus and panels are, 40–100%. Kept, but not applied: here they stay solid.",
                 glass,
                 window,
                 cx,
@@ -346,7 +346,7 @@ impl AppearancePage {
             let shown = shown.clone();
             move |Kind { id, title, description, limits, size, kind, field }: Kind, window: &mut Window, cx: &mut App| {
                 let range = Range::of(format!("{title} size"), *size(&mut shown.clone()), limits, pixels, size);
-                let head = div().flex().flex_wrap().items_center().justify_between().gap(px(16.)).child(words(title, description, cx)).child(div().flex().min_w_0().max_w_full().child(range));
+                let head = div().flex().flex_wrap().items_center().justify_between().gap(px(16.)).py(px(20.)).child(words(title, description, cx)).child(div().flex().min_w_0().max_w_full().child(range));
                 let whole = plain_row(true).child(head).child(field).child(sample(kind, cx));
                 anchor(whole, id, window, cx).role(Role::Group).aria_label(title).into_any_element()
             }

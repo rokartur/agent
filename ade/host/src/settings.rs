@@ -168,6 +168,8 @@ pub(crate) fn view(store: &Store, project: Option<&str>) -> SettingsView {
     let layers = layers(store, project, &defaults);
     let group = |title: String, note: Option<&str>, keys: &[Key]| SettingsGroup { title, note: note.map(str::to_string), fields: keys.iter().map(|key| field(store, key, &layers)).collect() };
     let mut pages: Vec<SettingsGroup> = schema(&defaults).into_iter().map(|(title, keys)| group(title, None, &keys)).collect();
+    // By name, whether serde_json sorts an object's keys or, as another crate of the tree may ask it to, keeps their order.
+    pages.iter_mut().for_each(|page| page.fields.sort_by(|a, b| a.path.cmp(&b.path)));
     if project.is_some() {
         for page in &mut pages {
             page.fields.retain(|field| project_key(&field.path));
