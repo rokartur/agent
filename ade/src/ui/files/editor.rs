@@ -23,6 +23,7 @@ use super::{columns, comments, editor_keys, review};
 use crate::host;
 use crate::i18n::{tr, tr_with};
 use crate::look::{look, mono_family, text};
+use crate::ui::keys;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::scroll_area::{Kind, Scrollbars};
 use crate::ui::nav::OpenFile;
@@ -162,9 +163,13 @@ impl FileEditor {
                 view.reread(cx);
             }
         });
-        // Heard before the window's own keys: Cmd+D, Cmd+F and Cmd+/ belong to an editor that has the keyboard.
+        // Heard before the text's own keys: Cmd+D, Cmd+F and Cmd+/ belong to an editor that has the keyboard, unless a
+        // command has them there.
         let this = cx.weak_entity();
         let pressed = cx.intercept_keystrokes(move |event, window, cx| {
+            if keys::taken(cx) {
+                return;
+            }
             let _ = this.update(cx, |view, cx| {
                 let Some(open) = &view.open else { return };
                 let typing = open.editor.focus_handle(cx).is_focused(window);
