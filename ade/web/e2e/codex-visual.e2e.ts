@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, invoke, newHome, seedIndex, seedSession, test } from "./app";
+import { pageCalled } from "./reading";
 
 test.skip(process.platform === "win32", "The isolated app-server uses a POSIX launcher.");
 test("CHAT-39: a project grant is exact and revocation reaches the next Codex tool call", async ({ launch }) => {

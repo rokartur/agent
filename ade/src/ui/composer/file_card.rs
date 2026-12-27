@@ -140,6 +140,7 @@ impl FileCard {
 impl RenderOnce for FileCard {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let focus = window.use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle()).read(cx).clone();
+        let wide = self.picture.as_ref().and_then(|picture| natural_width(picture, window, cx));
         let look = look(cx);
         let failed = self.state == State::Failed;
         let (corners, inset, gap, side, (x, y)) = if self.small { (radius::PANEL, 5., 6., 28., (6., 4.)) } else { (radius::SURFACE, 7., 10., 32., (8., 6.)) };
@@ -157,10 +158,7 @@ impl RenderOnce for FileCard {
             .text_color(if failed { danger } else { look.foreground })
             .when(fading, |media| media.opacity(0.6))
             .map(|media| match self.picture {
-                Some(picture) => {
-                    let wide = natural_width(&picture, window, cx);
-                    media.child(div().id("picture").role(Role::Image).when_some(wide, |frame, wide| frame.data("natural-width", wide)).size_full().child(img(picture).size_full().object_fit(ObjectFit::Cover)))
-                }
+                Some(picture) => media.child(div().id("picture").role(Role::Image).when_some(wide, |frame, wide| frame.data("natural-width", wide)).size_full().child(img(picture).size_full().object_fit(ObjectFit::Cover))),
                 None => media.child(icon(self.icon, if self.small { 14. } else { 16. })),
             });
         let title = div().flex().max_w_full().min_w_0().font_weight(gpui_kit::FontWeight::MEDIUM);
