@@ -5,6 +5,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { seedIndex, seedSession } from "../e2e/app";
+import { seedPrefs } from "../e2e/sidebar-helpers";
 
 export type Scene = {
   seed: (home: string) => void;
@@ -100,6 +101,42 @@ const at = (...gpui: string[]): Scene => ({
   },
 });
 
+/** Threads in every state a row has, in three projects and a group, and the device's `prefs`. */
+const bar =
+  (prefs: Record<string, unknown> = {}, more: object[] = []) =>
+  (home: string) => {
+    work(home);
+    const [app, site, long] = [
+      join(home, "work", "app"),
+      join(home, "work", "site"),
+      join(home, "work", "a-project-with-a-very-long-name-indeed"),
+    ];
+    mkdirSync(long, { recursive: true });
+    const [hour, day] = [60, 60 * 24];
+    seedIndex(home, [
+      session(app, "t1", "Fix the answer", 1),
+      session(app, "t2", "Add a second page to the settings, with a very long title that does not fit", hour),
+      session(app, "unread", "Read me first", 2 * hour, { unread: true, seen: 1 }),
+      session(app, "failed", "Run the migration", 3 * hour, { failed: true }),
+      session(app, "child", "Look for the callers", 4 * hour, { parent: "t2" }),
+      session(app, "drafted", "Plan the release", 5 * hour, { draft: "Then write the notes" }),
+      session(app, "draft", "", 6 * hour, { draft: "A prompt that was never sent, long enough to be cut at the edge" }),
+      session(site, "pinned", "Site colors", 26 * hour, { section: "pinned" }),
+      session(site, "g1", "Write the page", 27 * hour, { sidebar: { group: "g" } }),
+      session(site, "g2", "Check the page", 28 * hour, { sidebar: { group: "g" } }),
+      session(site, "slept", "Wait for the review", 2 * day, { sidebar: { snoozedUntil: "9999-12-31T23:59:59.000Z" } }),
+      session(site, "settled", "Deploy", 9 * day, { section: "settled", sidebar: { settledAt: "2026-12-20T10:00:00.000Z" } }),
+      session(long, "long", "Name things", 3 * day),
+      ...more,
+    ]);
+    seedPrefs(home, {
+      threadGroupsEnabled: true,
+      threadGroups: [{ id: "g", name: "Launch", icon: "🚀", color: "blue", collapsed: false }],
+      sidebarAutoSettleAfterDays: null,
+      ...prefs,
+    });
+  };
+
 export const SCENES: Record<string, Scene> = {
   empty: { seed: () => {} },
   thread: { seed: work },
@@ -110,4 +147,14 @@ export const SCENES: Record<string, Scene> = {
   title: at("click 440 26 count=2"),
   narrow: { ...at(), size: [640, 700] },
   sheet: { ...at(), size: [900, 700] },
+  bar: { ...at(), seed: bar() },
+  bar_boring: { ...at(), seed: bar({ boringSidebarEnabled: true, boringSidebarMultilineRows: true, sidebarThreadGroupTint: true }) },
+  bar_spaces: {
+    ...at(),
+    seed: bar({
+      projectSpaces: [{ name: "Work", projects: ["/a"] }],
+      hiddenNavigationEntries: ["issues"],
+      shelvesExpanded: { working: true, snoozed: true, settled: true },
+    }),
+  },
 };
