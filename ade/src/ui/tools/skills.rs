@@ -170,7 +170,7 @@ fn new_profile(tools: &Tools, view: &SkillsView, window: &mut Window, cx: &mut A
                 .spawn(cx, async move |cx| {
                     if made.await {
                         let _ = cx.update(|window, cx| {
-                            Draft::clear(&draft, window, cx);
+                            Draft::sent(&draft, &name, window, cx);
                             choose(&tools, &name, window, cx);
                         });
                     }

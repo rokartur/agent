@@ -53,6 +53,13 @@ impl Draft {
         draft.update(cx, |_, cx| cx.notify());
     }
 
+    /// Empties the field once `sent` is kept, unless something else was typed since.
+    pub fn sent(draft: &Entity<Draft>, sent: &str, window: &mut Window, cx: &mut App) {
+        if Draft::text(draft, cx).trim() == sent.trim() {
+            Draft::clear(draft, window, cx);
+        }
+    }
+
     /// What Enter in the field does; nothing while there is nothing to save.
     pub fn on_submit(draft: &Entity<Draft>, submit: Option<Submit>, cx: &mut App) {
         draft.update(cx, |draft, _| draft.submit = submit);

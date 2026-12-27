@@ -111,7 +111,7 @@ fn install(tools: &Tools, command: &Entity<Command>, running: &Running, window: 
             window
                 .spawn(cx, async move |cx| {
                     if done.await {
-                        let _ = cx.update(|window, cx| Draft::clear(&draft, window, cx));
+                        let _ = cx.update(|window, cx| Draft::sent(&draft, &folder, window, cx));
                     }
                 })
                 .detach();
@@ -236,12 +236,12 @@ fn plugin_setting(tools: &Tools, plugin: &str, setting: &PluginSettingRow, windo
     let submit: Rc<dyn Fn(String, &mut Window, &mut App)> = {
         let (tools, key, draft) = (tools.clone(), key.clone(), draft.clone());
         Rc::new(move |text, window, cx| {
-            let (plugin, key, draft) = (plugin.clone(), key.clone(), draft.clone());
+            let (plugin, key, draft, sent) = (plugin.clone(), key.clone(), draft.clone(), text.clone());
             let saved = tools.act("Saving the setting", move |_| tool_settings_plugin_setting(plugin, key, PluginValue::String(text)), |_, _| {}, cx);
             window
                 .spawn(cx, async move |cx| {
                     if saved.await && hidden {
-                        let _ = cx.update(|window, cx| Draft::clear(&draft, window, cx));
+                        let _ = cx.update(|window, cx| Draft::sent(&draft, &sent, window, cx));
                     }
                 })
                 .detach();
