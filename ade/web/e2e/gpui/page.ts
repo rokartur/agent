@@ -247,10 +247,10 @@ export class Mouse {
     }
   }
 
-  async click(x: number, y: number, options: Click = {}) {
+  async click(x: number, y: number, options: Click = {}, on?: { id?: unknown; box: unknown }) {
     this.at = { x, y };
     const count = options.clickCount ? ` count=${options.clickCount}` : "";
-    await this.page.input(`click ${x} ${y} ${options.button ?? "left"}${count}${this.mods(options.modifiers)}`);
+    await this.page.input(`click ${x} ${y} ${options.button ?? "left"}${count}${this.mods(options.modifiers)}`, on);
   }
 
   async dblclick(x: number, y: number) {
@@ -266,13 +266,18 @@ export class Mouse {
     const send = (phase: string, dx: number, dy: number) =>
       this.page.request("wheel", { x, y, dx, dy, phase, lines: deltaMode !== 0, ctrl: given.ctrlKey, shift: given.shiftKey });
     const before = this.fingers;
-    clearTimeout(before?.rest);
+    clearInterval(before?.rest);
     const lifts = !deltaX && !deltaY;
     const lifted = before?.lifted || lifts;
-    const rest = setTimeout(() => {
+    // Only what the test lets pass is a rest: on a busy computer the window takes longer than that to tell its tree.
+    let rested = 0;
+    const rest = setInterval(() => {
+      if (!this.page.app.busy) rested += 20;
+      if (rested < 180) return;
+      clearInterval(rest);
       this.fingers = undefined;
       if (!lifted) void send("ended", 0, 0).catch(() => {});
-    }, 180);
+    }, 20);
     this.fingers = { lifted, rest };
     await send(lifts ? (before?.lifted ? "moved" : "ended") : before ? "moved" : "started", -deltaX, -deltaY);
   }
@@ -470,7 +475,7 @@ export class Locator extends Queries {
   }
 
   /** The point of it to press, scrolled into view and at rest. */
-  private async point(options: Click): Promise<{ x: number; y: number }> {
+  private async point(options: Click): Promise<{ x: number; y: number; on: Node["raw"] }> {
     const until = Date.now() + (options.timeout ?? this.owner.patience);
     let before = "";
     for (;;) {
@@ -497,8 +502,8 @@ export class Locator extends Queries {
         await this.owner.reveal(node);
       } else if (box === before || options.force) {
         if (options.position)
-          return { x: node.raw.box[0] + options.position.x, y: node.raw.box[1] + options.position.y };
-        return { x: shows[0] + shows[2] / 2, y: shows[1] + shows[3] / 2 };
+          return { x: node.raw.box[0] + options.position.x, y: node.raw.box[1] + options.position.y, on: node.raw };
+        return { x: shows[0] + shows[2] / 2, y: shows[1] + shows[3] / 2, on: node.raw };
       }
       before = box;
       // At rest over two frames, as Playwright asks: two looks right after one another see the same frame.
@@ -507,8 +512,16 @@ export class Locator extends Queries {
   }
 
   async click(options: Click = {}) {
-    const { x, y } = await this.point(options);
-    if (!options.trial) await this.owner.mouse.click(x, y, options);
+    for (const until = Date.now() + (options.timeout ?? this.owner.patience); ; ) {
+      const { x, y, on } = await this.point(options);
+      if (options.trial) return;
+      try {
+        // A list may take its new order between the look and the press; Playwright pressed again then too.
+        return await this.owner.mouse.click(x, y, options, options.force ? undefined : on);
+      } catch (error) {
+        if (!/it moved/.test(String(error)) || Date.now() > until) throw error;
+      }
+    }
   }
 
   async dblclick(options: Click = {}) {
@@ -748,8 +761,13 @@ export class Locator extends Queries {
     if (type === "click") return this.click();
     if (type === "contextmenu") return this.click({ button: "right" });
     if (type === "wheel") {
-      const [x, y, width, height] = (await this.ready({}, () => null)).raw.box;
-      return this.owner.mouse.gesture({ x: x + width / 2, y: y + height / 2 }, init);
+      const node = await this.ready({}, () => null);
+      const [x, y, width, height] = node.visibleBox ?? node.raw.box;
+      // The page's event went to its element wherever it said the pointer was.
+      const inside = (at: number | undefined, from: number, size: number) =>
+        at !== undefined && at >= from && at < from + size ? at : from + size / 2;
+      const at = { clientX: inside(init.clientX, x, width), clientY: inside(init.clientY, y, height) };
+      return this.owner.mouse.gesture({ x: at.clientX, y: at.clientY }, { ...init, ...at });
     }
     if ((type === "keydown" || type === "keyup") && (init.key ?? init.code)) {
       await this.focusIn({});
@@ -799,8 +817,9 @@ export class Page extends Queries {
     return this.app.request<T>(op, { window: this.label, ...fields });
   }
 
-  async input(command: string) {
-    await this.request("input", { line: command });
+  /** `on` is what the command is for: it fails when that is no longer where it was. */
+  async input(command: string, on?: { id?: unknown; box: unknown }) {
+    await this.request("input", { line: command, ...(on && { on: { id: on.id ?? null, box: on.box } }) });
   }
 
   async tree() {

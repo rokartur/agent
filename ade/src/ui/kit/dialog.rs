@@ -139,6 +139,10 @@ impl Dialog {
         let closes = handle.clone();
         let close = Box::new(move |reason, window: &mut Window, cx: &mut App| closes.ask(reason, window, cx));
         let layer = Layer::open(Kind::Dialog, &focus, returns, close, window, cx);
+        // What is typed before its first frame belongs to its field already.
+        if let Initial::This(field) = &self.initial {
+            field.focus(window, cx);
+        }
         host.update(cx, |host, cx| {
             let initial = Some(self.initial.clone());
             let name = self.name.clone();

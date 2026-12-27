@@ -447,7 +447,7 @@ for (const keyboard of [false, true])
       await allowOnce.click();
       await showWork(page);
       await expect(replies(page)).toHaveText([/Starting a receipt\./, /Signed\./, /One receipt\./]);
-      const note = (window: Page) => chat(window).getByText("Steered: " + steering, { exact: true });
+      const note = (window: Page) => chat(window).getByText("* agent: Steered: " + steering, { exact: true });
       await expect(note(page)).toHaveCount(1);
       await expect.poll(() => observer.lines.filter((line) => line.turn === "end")).toHaveLength(2);
       const turns = (lines: typeof observer.lines) => lines.map((line) => line.turn ?? line.steered).filter(Boolean);
