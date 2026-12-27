@@ -355,9 +355,16 @@ impl Composer {
         let fresh = cx.new(|_| FreshStart::new(id.clone(), armed, true));
         let saved = Saved { text, paths, fresh: armed };
         let draft = {
-            let (id, this) = (id.clone(), cx.weak_entity());
+            let (id, this, live) = (id.clone(), cx.weak_entity(), conversation.read(cx).live.downgrade());
             cx.new(|_| {
                 Writer::new(saved, move |next: &Saved, before: &Saved, cx: &mut App| {
+                    // The session as other views keep it goes along: opened again, it starts with this draft.
+                    let keep = |saved: &Saved| {
+                        let (live, saved) = (live.clone(), saved.clone());
+                        move |cx: &mut App| drop(live.update(cx, |live, _| live.drafted(saved.text, saved.paths, saved.fresh)))
+                    };
+                    keep(next)(cx);
+                    let undo = keep(before);
                     let (id, next, before) = (id.clone(), next.clone(), before.clone());
                     let fresh = DraftFresh { previous: before.fresh, value: next.fresh };
                     let saving = host::blocking(move |app| ade_host::thread::save_draft(app, id, next.text, Some(next.paths), Some(before.text), Some(before.paths), Some(fresh)), cx);
@@ -370,6 +377,8 @@ impl Composer {
                                     cx.notify();
                                 }
                             });
+                        } else {
+                            cx.update(undo);
                         }
                         saved
                     })
@@ -1047,7 +1056,7 @@ impl Composer {
         if self.field.read(cx).state.read(cx).is_composing() {
             return false;
         }
-        (self.facts.state.served && (self.served_key(stroke, repeated, window, cx) || self.command_key(stroke, repeated, window, cx))) || self.field.update(cx, |field, cx| field.key(stroke, window, cx))
+        (self.facts.state.served && (self.served_key(stroke, repeated, window, cx) || self.command_key(stroke, repeated, window, cx))) || Field::press(&self.field.clone(), stroke, window, cx)
     }
 
     /// The keys that work with the focus outside the field: on the thread, on a button, or nowhere.
@@ -1229,10 +1238,10 @@ impl Composer {
         let menu = parts::add_menu(&pictures, mentions, audio, self.around.disabled, &self.field.focus_handle(cx), act, cx);
         let look = look(cx);
         let bubble = self.folder_note.as_ref().map(|(words, _)| {
-            let bubble = text(div(), 400, 12., 16.).id("folder-note").data("in", "chat").role(Role::Status).absolute().bottom(px(40.)).left_0().w(px(288.)).rounded(px(8.)).bg(look.surface_raised).p(px(8.)).text_color(look.text_secondary);
+            let bubble = text(div(), 400, 12., 16.).id("folder-note").data("owner", "composer-add").role(Role::Status).absolute().bottom(px(40.)).left_0().w(px(288.)).rounded(px(8.)).bg(look.surface_raised).p(px(8.)).text_color(look.text_secondary);
             parts::above(bubble.shadow(vec![super::outline(look.composer_outline), crate::look::shadow(0.1, 4., 12., 0.)]).child(words.clone()))
         });
-        div().relative().flex_none().child(menu).children(bubble).into_any_element()
+        div().id("add-place").data("owns", "composer-add").relative().flex_none().child(menu).children(bubble).into_any_element()
     }
 
     /// Rows of the file tree are named after the whole draft: a selection in it is kept, not written over.
@@ -1339,7 +1348,7 @@ impl Composer {
             let again = small("attach-again", "Attach again", Variant::Secondary, |this, window, cx| this.add(Add::Files, window, cx));
             let remove = small("remove-lost", "Remove unavailable attachments", Variant::Ghost, |this, _, _| this.lost_stash = None);
             let words = tr_with("Attachments unavailable after a restart or 24 hours: {names}", &[("names", names)], cx);
-            notes.push(parts::offer("stash-lost", words, false, vec![again, remove], cx));
+            notes.push(parts::offer("stash-lost", words, true, vec![again, remove], cx));
         }
         if !self.notice.is_empty() {
             notes.push(div().data("composer-notice", "").child(pill::note("notice", tr(&self.notice, cx), false, cx)).into_any_element());
@@ -1438,8 +1447,9 @@ impl Composer {
         } else {
             let measured = this.clone();
             let field = div().id("message").data("slot", "prompt-input-body").relative().w_full().min_w_0().child(self.field.clone()).on_prepaint(move |bounds, window, cx| {
-                let tall = bounds.size.height > ONE_LINE;
                 let _ = measured.update(cx, |this, cx| {
+                    // Other things stand in the field too, such as the mode of its vim keys, so its height alone does not tell.
+                    let tall = bounds.size.height > ONE_LINE && this.field.read(cx).wraps(cx).unwrap_or(true);
                     this.place = Some(bounds);
                     if this.tall != tall {
                         this.tall = tall;

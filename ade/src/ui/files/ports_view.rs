@@ -116,7 +116,12 @@ impl Forwarded {
 
     fn row(&self, item: Port, cx: &mut Context<Forwarded>) -> AnyElement {
         let open = Button::new("open").size_of(Size::Sm).label(tr("Open", cx)).disabled(self.busy).on_click(cx.listener(move |view, _, window, cx| view.show(item, window, cx)));
-        let stop = Button::new("stop").size_of(Size::Sm).variant(Variant::Secondary).label(tr("Stop", cx)).disabled(self.busy).on_click(cx.listener(move |view, _, window, cx| view.change("stop", item.port, window, cx)));
+        let stop = Button::new("stop")
+            .size_of(Size::Sm)
+            .variant(Variant::Secondary)
+            .label(tr("Stop", cx))
+            .disabled(self.busy)
+            .on_click(cx.listener(move |view, _, window, cx| view.change("stop", item.port, window, cx)));
         div()
             .id(("port", usize::from(item.port)))
             .mt(px(12.))

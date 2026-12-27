@@ -47,7 +47,10 @@ pub enum Shown {
     Image(Arc<RenderImage>),
     /// What stands in the place of a picture nobody can read.
     Broken(Box<Shown>),
-    Text { text: Arc<str>, lines: Vec<Range<usize>> },
+    Text {
+        text: Arc<str>,
+        lines: Vec<Range<usize>>,
+    },
     Bytes(Arc<Vec<u8>>),
 }
 
@@ -104,7 +107,8 @@ impl Shown {
         // The longest line is only looked for by its bytes, so the width of a line of other letters is a guess.
         let wide = if wide.len() > 4000 { letter * wide.chars().count() as f32 } else { f32::from(window.text_system().shape_line(wide.into(), px(12.), &[run], None).width) };
         let shown = line.clone();
-        let build = move |view: &View, _: &mut Window, _: &mut App| view.rows.clone().map(|row| div().id(row).px(px(12.)).whitespace_nowrap().child(words(shown(row), "").said()).into_any_element()).collect();
+        let build =
+            move |view: &View, _: &mut Window, _: &mut App| view.rows.clone().map(|row| div().id(row).px(px(12.)).whitespace_nowrap().child(words(shown(row), "").said()).into_any_element()).collect();
         let list = rows("rows", count, LINE, build).wide(wide + 24.).copied(Unseen { text: line, columns: Some((12., letter)) });
         let area = ScrollArea::plain("entry", ScrollbarAxis::Both)
             .role(Role::Document)
@@ -273,7 +277,11 @@ impl ArchiveView {
         (self.folder, self.row) = (folder, 0);
         self.buttons = Rc::default();
         self.scroll.set_offset(gpui_kit::point(px(0.), px(0.)));
-        if self.folder.is_empty() { self.file.focus.focus(window, cx) } else { self.back.focus(window, cx) }
+        if self.folder.is_empty() {
+            self.file.focus.focus(window, cx)
+        } else {
+            self.back.focus(window, cx)
+        }
         cx.notify();
     }
 
@@ -457,12 +465,7 @@ impl ArchiveView {
             )
             .child(tooltip::title(div().id("current").flex_1().min_w_0().truncate().child(current.clone()), SharedString::from(current)))
             .child(
-                div()
-                    .id("size")
-                    .aria_label(if encrypted { format!("{line}, {}", tr("Password-protected entries", cx)) } else { line.clone() })
-                    .flex_none()
-                    .text_color(look.text_secondary)
-                    .child(line),
+                div().id("size").aria_label(if encrypted { format!("{line}, {}", tr("Password-protected entries", cx)) } else { line.clone() }).flex_none().text_color(look.text_secondary).child(line),
             )
             .child(bytes_button(cx.listener(|this, _, _, cx| this.show_bytes(cx)), cx))
             .into_any_element()
@@ -559,9 +562,11 @@ fn row(row: &Row, index: usize, button: &FocusHandle, view: gpui_kit::WeakEntity
         .children(entry.encrypted.then(|| div().flex_none().text_color(secondary).child(tr("Encrypted", cx))))
         .children(focus_visible(button, window).then(|| focus_ring(radius::SM, 0., -2., cx)));
     let name = if entry.link.is_none() {
-        name.role(Role::Button).track_focus(button).aria_label(format!("{} {}", tr("Open", cx), entry.name)).cursor_default().hover(move |style| style.text_color(primary)).on_click(move |_, window, cx| {
-            let _ = view.update(cx, |view, cx| view.open(index, window, cx));
-        })
+        name.role(Role::Button).track_focus(button).aria_label(format!("{} {}", tr("Open", cx), entry.name)).cursor_default().hover(move |style| style.text_color(primary)).on_click(
+            move |_, window, cx| {
+                let _ = view.update(cx, |view, cx| view.open(index, window, cx));
+            },
+        )
     } else {
         name
     };
@@ -628,7 +633,9 @@ pub fn failed(error: SharedString, click: impl Fn(&gpui_kit::ClickEvent, &mut Wi
     text(div(), 400, 14., 20.)
         .p(px(16.))
         .child(div().id("failure").role(Role::Alert).aria_label(error.clone()).text_color(danger).child(error))
-        .child(div().mt(px(8.)).flex().child(Button::new("show-bytes").variant(Variant::Ghost).p(px(4.)).min_h_0().font_weight(gpui_kit::FontWeight::NORMAL).label(tr("Show bytes", cx)).on_click(click)))
+        .child(
+            div().mt(px(8.)).flex().child(Button::new("show-bytes").variant(Variant::Ghost).p(px(4.)).min_h_0().font_weight(gpui_kit::FontWeight::NORMAL).label(tr("Show bytes", cx)).on_click(click)),
+        )
         .into_any_element()
 }
 

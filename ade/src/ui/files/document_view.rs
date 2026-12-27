@@ -152,16 +152,9 @@ impl DocumentView {
     fn show(&mut self, Package { document, assets }: Package, cx: &mut Context<DocumentView>) {
         self.opened = match document {
             Document::Sheets(sheets) => Opened::Sheets { sheets: Rc::new(sheets), sheet: 0, scroll: ScrollHandle::new() },
-            Document::Pages(format, pages) => Opened::Pages(Pages {
-                format,
-                pages: Rc::new(pages),
-                assets: hold(assets),
-                page: 0,
-                zoom: 1.,
-                scroll: ScrollHandle::new(),
-                media: HashMap::new(),
-                narration: None,
-            }),
+            Document::Pages(format, pages) => {
+                Opened::Pages(Pages { format, pages: Rc::new(pages), assets: hold(assets), page: 0, zoom: 1., scroll: ScrollHandle::new(), media: HashMap::new(), narration: None })
+            }
         };
         self.turn(0, cx);
     }
@@ -365,9 +358,10 @@ impl DocumentView {
                 let above = own.max(std::mem::replace(&mut below, own));
                 let view = cx.weak_entity();
                 let last = index + 1 == page.blocks.len();
-                div().pt(px(above)).when(last, |place| place.pb(px(own))).child(lazy(("block", index), move |window, cx| {
-                    view.update(cx, |view, cx| view.block(index, window, cx)).unwrap_or_else(|_| div().into_any_element())
-                }))
+                div()
+                    .pt(px(above))
+                    .when(last, |place| place.pb(px(own)))
+                    .child(lazy(("block", index), move |window, cx| view.update(cx, |view, cx| view.block(index, window, cx)).unwrap_or_else(|_| div().into_any_element())))
             })
             .collect();
         let empty = page.blocks.is_empty().then(|| text(div(), 400, 12., 16.).text_color(look(cx).text_secondary).child(tr("No readable content on this page.", cx)));
@@ -430,13 +424,16 @@ impl DocumentView {
                 div()
                     .id(("text", index))
                     .relative()
-                    .when(heading.is_some(), |line| line.role(Role::Heading).aria_level(heading.unwrap_or(1) as usize).aria_label(whole.clone()).font_weight(FontWeight(650.)).text_size(px(own)).line_height(px(own * 1.28)))
+                    .when(heading.is_some(), |line| {
+                        line.role(Role::Heading).aria_level(heading.unwrap_or(1) as usize).aria_label(whole.clone()).font_weight(FontWeight(650.)).text_size(px(own)).line_height(px(own * 1.28))
+                    })
                     .when(spoken, |line| line.bg(lit).data("narrating", true).child(in_view(&pages.scroll)))
                     .child(words(whole, "\n\n").styled(|text| text.with_highlights(marks)).map(|words| if heading.is_some() { words } else { words.said() }))
                     .into_any_element()
             }
             Block::Table(table) => {
-                let look = Cells { size: size * 0.9, line: size * 0.9 * 1.625, least: 17., most: f32::INFINITY, pad: (8., 4.), head_pad: 4., boxed: true, border: look(cx).border, head: None, stripe: None };
+                let look =
+                    Cells { size: size * 0.9, line: size * 0.9 * 1.625, least: 17., most: f32::INFINITY, pad: (8., 4.), head_pad: 4., boxed: true, border: look(cx).border, head: None, stripe: None };
                 let table = columns::table(Rc::new(table.clone()), None, look, room, window);
                 ScrollArea::plain(("table", index), ScrollbarAxis::Horizontal).child(table).into_any_element()
             }

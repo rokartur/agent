@@ -11,7 +11,7 @@ Copies of `gpui-fast` and `gpui-fast-apple` 0.1.24 from crates.io (Apache-2.0, t
   `src/fast/taffy.rs`, `text.rs`, `retained.rs`, `splice.rs`, `src/elements/list.rs`, `uniform_list.rs`,
   `container_query.rs`);
 - `ListState::set_item_heights` says how high each row of a list will about be before it is drawn, and a jump past the
-  end over such rows is laid out back from the end (`src/elements/list.rs`, `src/fast/list_height_hint.rs`);
+  end over such rows is laid out back from the end (`src/elements/list.rs`, `src/fast/list_height_hint.rs`); `bounds_for_item` counts the padding above;
 - weight 500 of a macOS font is its medium face, not the regular one and 500 and 600 of the
   system font weigh exactly that (`gpui-fast-apple/src/fast/font_traits.rs`);
 - `.transition_colors(duration)` on an element with an id moves its background, border, text color and opacity to a new

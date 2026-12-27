@@ -12,9 +12,9 @@ use ade_host::files::import_files;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::input as kit;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnimationExt as _, 
-    AnyElement, App, Bounds, ClipboardItem, Context, CursorStyle, Div, DragMoveEvent, Entity, EventEmitter, ExternalPaths, FocusHandle, Focusable, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Render, Role, SharedString, Stateful,
-    Subscription, Task, WeakEntity, Window, base, div, point, px, size,
+use gpui_kit::{
+    AnimationExt as _, AnyElement, App, Bounds, ClipboardItem, Context, CursorStyle, Div, DragMoveEvent, Entity, EventEmitter, ExternalPaths, FocusHandle, Focusable, KeyDownEvent, MouseButton,
+    MouseDownEvent, Pixels, Render, Role, SharedString, Stateful, Subscription, Task, WeakEntity, Window, base, div, point, px, size,
 };
 
 use super::download::Download;
@@ -58,7 +58,17 @@ struct Ghost(SharedString);
 impl Render for Ghost {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Ghost>) -> impl IntoElement {
         let look = look(cx);
-        text(div(), 400, 12., 12.).flex().h(px(24.)).max_w(px(256.)).items_center().rounded(radius::MD).bg(look.surface_raised).px(px(8.)).opacity(0.8).text_color(look.foreground).child(div().truncate().child(self.0.clone()))
+        text(div(), 400, 12., 12.)
+            .flex()
+            .h(px(24.))
+            .max_w(px(256.))
+            .items_center()
+            .rounded(radius::MD)
+            .bg(look.surface_raised)
+            .px(px(8.))
+            .opacity(0.8)
+            .text_color(look.foreground)
+            .child(div().truncate().child(self.0.clone()))
     }
 }
 
@@ -580,25 +590,24 @@ fn dressed(
     let (clicked, this) = (node.id.clone(), explorer.clone());
     let drag = FileDrag { path: node.id.clone(), tree: tree.clone() };
     let label = node.label.clone();
-    row.data("item-path", &node.id).when(drop, |row| {
-        row.bg(mix(colors.accent, 0.12, colors.background)).data("drop-target", true).child(div().absolute().inset_0().rounded(radius::MD).border_2().border_color(colors.accent))
-    })
-    .on_prepaint(move |bounds, _, _| {
-        places.borrow_mut().rows.insert(id.clone(), bounds);
-    })
-    .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, _, cx| {
-        let at = Bounds::new(event.position, size(px(0.), px(0.)));
-        let _ = this.update(cx, |view, cx| view.open_menu(&clicked, at, cx));
-        cx.stop_propagation();
-    })
-    .on_drag_move(move |event: &DragMoveEvent<ExternalPaths>, _, _| {
-        // The pane has said "the root" for this move; a row that is under the pointer knows better.
-        if event.bounds.contains(&event.event.position) {
-            pointed.set(Some(folder.clone()));
-        }
-    })
-    .on_drag(drag, move |_, _, _, cx| cx.new(|_| Ghost(label.clone())))
-    .children(letter)
+    row.data("item-path", &node.id)
+        .when(drop, |row| row.bg(mix(colors.accent, 0.12, colors.background)).data("drop-target", true).child(div().absolute().inset_0().rounded(radius::MD).border_2().border_color(colors.accent)))
+        .on_prepaint(move |bounds, _, _| {
+            places.borrow_mut().rows.insert(id.clone(), bounds);
+        })
+        .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, _, cx| {
+            let at = Bounds::new(event.position, size(px(0.), px(0.)));
+            let _ = this.update(cx, |view, cx| view.open_menu(&clicked, at, cx));
+            cx.stop_propagation();
+        })
+        .on_drag_move(move |event: &DragMoveEvent<ExternalPaths>, _, _| {
+            // The pane has said "the root" for this move; a row that is under the pointer knows better.
+            if event.bounds.contains(&event.event.position) {
+                pointed.set(Some(folder.clone()));
+            }
+        })
+        .on_drag(drag, move |_, _, _, cx| cx.new(|_| Ghost(label.clone())))
+        .children(letter)
 }
 
 impl Render for Explorer {
@@ -638,7 +647,17 @@ impl Render for Explorer {
         };
         let copying = (self.copies > 0).then(|| {
             let line = tr("Copying…", cx);
-            text(div(), 400, 12., 16.).id("copying").role(Role::Status).aria_label(line.clone()).flex_none().border_t_1().border_color(look.border_subtle).px(px(12.)).py(px(4.)).text_color(look.text_secondary).child(line)
+            text(div(), 400, 12., 16.)
+                .id("copying")
+                .role(Role::Status)
+                .aria_label(line.clone())
+                .flex_none()
+                .border_t_1()
+                .border_color(look.border_subtle)
+                .px(px(12.))
+                .py(px(4.))
+                .text_color(look.text_secondary)
+                .child(line)
         });
         let issue = issue.map(|issue| {
             text(div(), 400, 12., 16.)
