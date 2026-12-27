@@ -794,7 +794,7 @@ impl FileEditor {
 }
 
 /// Tells the end to end tests the lines that show with the words in them, and what is selected, as the elements of the
-/// web's editor did.
+/// web's editor did. A frame tells of its elements before it paints them.
 fn told(editor: &EditorState, bounds: Bounds<Pixels>, window: &mut Window) {
     if !window.is_inspected() {
         return;
@@ -873,12 +873,15 @@ impl Render for FileEditor {
                 .aria_label(self.file.path.clone());
             // Its ground ends with its text: under it is the panel's.
             let (state, ground, line) = (open.editor.clone(), look.surface, size + 7.);
+            let scrolled = state.clone();
             let rest = canvas(
-                |_, _, _| (),
-                move |bounds, (), window, cx| {
-                    let state = state.read(cx);
+                move |bounds, window, cx| {
+                    let state = scrolled.read(cx);
                     let high = state.display_map().display_row_count() as f32 * line + 2. * TOP;
                     window.inspects_scroll(state.scroll_offset(), point(px(0.), (px(high) - bounds.size.height).max(px(0.))));
+                },
+                move |bounds, (), window, cx| {
+                    let state = state.read(cx);
                     // The kit counts an empty rest of the view as content, so the last line itself tells where the text ends.
                     let last = state.row_bounds(state.text().lines_len().saturating_sub(1));
                     if let Some(end) = last.map(|last| last.bottom() + px(TOP)).filter(|end| *end < bounds.bottom()) {
@@ -887,7 +890,7 @@ impl Render for FileEditor {
                 },
             );
             let state = open.editor.clone();
-            let lines = canvas(|_, _, _| (), move |bounds, (), window, cx| told(state.read(cx), bounds, window)).absolute().inset_0();
+            let lines = canvas(move |bounds, window, cx| told(state.read(cx), bounds, window), |_, (), _, _| {}).absolute().inset_0();
             let editor = div().data("class", "cm-editor cm-content").relative().h_full().ml(px(-left)).mr(px(-RIGHT)).child(editor).child(lines);
             let text = div().data("class", "overflow-auto").relative().size_full().overflow_hidden().child(editor).child(rest.absolute().inset_0());
             if !open.finder.read(cx).is_open() {

@@ -529,6 +529,11 @@ impl Workspace {
             .max_w(px(192.))
             .rounded(radius::MD)
             .map(|chip| if first { chip.h(px(24.)).px(px(8.)).gap(px(4.)) } else { chip.h(px(28.)).px(px(10.)).gap(px(6.)) });
+        let name = div().data("tag", "span").data("class", "truncate").min_w_0().truncate().child(label.clone()).into_any_element();
+        let name = match place.filter(|_| matches!(tab, Tab::Chat | Tab::Lane { .. })) {
+            Some(session) => crate::ui::thread::hover_card(name, session, window, cx),
+            None => name,
+        };
         let chip = text(chip, if chosen && !first { 500 } else { 400 }, 13., 19.5)
             .map(|chip| if chosen { chip.text_color(foreground).bg(fade(foreground, if first { 0.03 } else { 0.07 })) } else { chip.text_color(secondary).hover(move |chip| chip.text_color(foreground)) })
             .on_prepaint(move |bounds, _, _| {
@@ -568,7 +573,7 @@ impl Workspace {
             }))
             .child(icon(tab_icon(tab), 14.).flex_none())
             .when(status.working, |chip| chip.child(div().id("working").role(Role::Image).aria_label(tr("Agent working", cx)).flex_none().size(px(8.)).rounded_full().bg(accent)))
-            .child(div().data("tag", "span").data("class", "truncate").min_w_0().truncate().child(label.clone()))
+            .child(name)
             .when(status.audible, |chip| chip.child(self.mute_button(keyed, label, status.muted, cx)))
             .children(ring);
         let chip = match tip {
