@@ -198,6 +198,7 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             window.blur(cx);
             Value::Null
         })),
+        Some("heard") => reply(Ok(json!(HEARD.lock().unwrap().get(request["channel"].as_str().unwrap_or_default())))),
         Some("voice") => reply(Ok(voice::run(&request))),
         Some("media") => {
             // What the system asks for, as `emulateMedia` of a page said it: what is left out stays.
@@ -435,6 +436,17 @@ fn arg<T: DeserializeOwned>(args: &Value, name: &str) -> Result<T, String> {
 
 fn answer<T: Serialize>(value: T) -> Result<Value, String> {
     serde_json::to_value(value).map_err(|error| error.to_string())
+}
+
+/// What came through each channel a test opened, under the name the test gave it.
+static HEARD: std::sync::Mutex<std::collections::BTreeMap<String, Vec<Value>>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+fn heard<T: Serialize + 'static>(args: &Value) -> Channel<T> {
+    let name = args["channel"].as_str().unwrap_or_default().to_string();
+    Channel::new(move |event| {
+        HEARD.lock().unwrap().entry(name.clone()).or_default().extend(serde_json::to_value(event));
+        true
+    })
 }
 
 /// Puts a file on the clipboard as Finder copies it: the engine only reads such an entry.

@@ -72,6 +72,8 @@ def main() -> None:
                 given.append("app.state()")
             elif re.fullmatch(r"&?(crate::shell::)?Window", kind):
                 given.append("&window" if kind[0] == "&" else "window")
+            elif kind == "Channel<DictationEvent>":
+                given.append("super::heard(&args)")
             elif re.match(r"(?:\w+::)*Channel<", kind):
                 # No test reads one: it listens to the window that has the channel.
                 given.append("Channel::new(|_| true)")
