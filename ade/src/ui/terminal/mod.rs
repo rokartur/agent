@@ -729,6 +729,7 @@ impl Terminal {
         div()
             .id("screen")
             .data("class", class)
+            .data("background", format!("#{:02x}{:02x}{:02x}", look.colors.background.r, look.colors.background.g, look.colors.background.b))
             .data("scroll-top", self.program.read(cx).vt.scrollbar().map_or(0, |bar| bar.offset))
             .role(Role::Terminal)
             .aria_label(tr("Terminal", cx))
