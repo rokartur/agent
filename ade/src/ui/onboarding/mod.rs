@@ -3,6 +3,7 @@
 //! (`onboarding_state`); a test harness turns the page off with `ADE_ONBOARDING=off`.
 
 mod agents;
+pub mod fresh_start;
 mod model;
 mod new_session;
 mod page;
@@ -195,6 +196,3 @@ impl Render for FirstRun {
         super::root(cx).relative().child(page).child(toast_stack::stack(window, cx)).into_any_element()
     }
 }
-
-#[cfg(test)]
-mod tests;

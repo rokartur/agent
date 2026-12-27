@@ -21,7 +21,8 @@ use crate::ui::icons::icon;
 use crate::ui::kit::badge::Tone;
 use crate::ui::kit::button::Variant;
 use crate::ui::kit::empty_state::EmptyState;
-use crate::ui::kit::input::{Input, InputState};
+use crate::ui::kit::input::InputState;
+use crate::ui::kit::search_field::SearchField;
 use crate::ui::kit::tooltip::tip;
 use crate::ui::kit::{focus_ring, focus_visible};
 
@@ -286,7 +287,7 @@ impl LinkedMap {
             .gap_y(px(6.))
             .px(px(12.))
             .py(px(6.))
-            .child(div().w(px(192.)).child(Input::new(&self.query, "Find a computer on the map")))
+            .child(div().w(px(192.)).child(SearchField::new(&self.query, "Find a computer on the map")))
             .child(status("found", note(said, cx).min_w_0()))
             .child(div().ml_auto().flex().items_center().gap(px(8.)).children(selected).children(several))
     }

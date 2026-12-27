@@ -168,8 +168,8 @@ fn set_fresh_draft(meta: &mut store::SessionMeta, fresh: bool) {
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DraftFresh {
-    previous: bool,
-    value: bool,
+    pub previous: bool,
+    pub value: bool,
 }
 
 pub fn save_draft(

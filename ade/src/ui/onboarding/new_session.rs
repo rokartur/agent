@@ -1,8 +1,6 @@
 //! New session without a project in view (`onboarding-new-session.tsx`): the projects, with No project among them, and
 //! a search. Picking one starts a session in its folder; Escape or closing creates nothing.
 
-use std::rc::Rc;
-
 use ade_host::projects::ProjectEntry;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Focusable as _, SharedString, Window, px};
@@ -44,13 +42,12 @@ pub fn choose_project(window: &mut Window, cx: &mut App) {
         .initial_focus(Initial::This(palette.focus_handle(cx)))
         .w(px(576.))
         .max_w(window.viewport_size().width * 0.9);
-    let hears = Rc::new([
-        cx.observe(&*list, { let (list, palette) = (list.clone(), palette.downgrade()); move |_, cx| {
-            let items = items(&list, cx);
-            let _ = palette.update(cx, |palette, cx| palette.set_items(items, cx));
-        } }),
-    ]);
-    let handle = dialog.on_close(move |_, _| drop(hears.clone())).open(window, cx);
+    let handle = dialog.open(window, cx);
+    // The palette goes with the dialog, and this with it.
+    palette.update(cx, |_, cx| {
+        let watched = list.clone();
+        cx.observe(&*list, move |palette, _, cx| palette.set_items(items(&watched, cx), cx)).detach();
+    });
     window
         .subscribe(&palette, cx, move |_, event: &Event, window, cx| match event {
             Event::Choose(id) if id == LOADING => {}
