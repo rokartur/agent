@@ -297,9 +297,8 @@ impl Replies {
 
     fn open(&mut self, first: Option<FocusHandle>, window: &mut Window, cx: &mut Context<Replies>) {
         let (me, asked, closed) = (cx.entity(), cx.weak_entity(), self.closed(cx));
-        let name = self.shown.as_ref().map(|shown| (shown.head)(cx).0).unwrap_or_default();
+        // The title of its header names it: an answer that takes this one's place may have another.
         let handle = Dialog::new(move |_, _, _| me.clone())
-            .name(name)
             .w_auto()
             .max_w(relative(0.94))
             .initial_focus(first.map_or(Initial::First, Initial::This))

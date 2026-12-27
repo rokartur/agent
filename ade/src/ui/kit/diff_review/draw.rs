@@ -1143,7 +1143,7 @@ impl DiffReview {
         } else {
             self.files_button(cx).into_any_element()
         };
-        let bar = div().flex().flex_none().items_center().border_b_1().border_color(look(cx).border).pl(px(12.)).pr(px(6.));
+        let bar = div().id("review-toolbar").data("slot", "diff-review-toolbar").flex().flex_none().items_center().border_b_1().border_color(look(cx).border).pl(px(12.)).pr(px(6.));
         if self.options.plain {
             return bar.h(px(44.)).gap(px(8.)).child(title);
         }
