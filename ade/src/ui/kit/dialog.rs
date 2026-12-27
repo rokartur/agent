@@ -15,7 +15,7 @@ use std::rc::Rc;
 use gpui_kit::base::{self, Root, RootPlugin};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, Pixels, Role, ScrollHandle, SharedString, StyleRefinement, WeakEntity, Window, canvas, div, px, transparent_black,
+    AnyElement, App, BorderStyle, Context, Div, ElementId, Entity, FocusHandle, Pixels, Role, ScrollHandle, SharedString, StyleRefinement, WeakEntity, Window, canvas, div, px, quad, transparent_black,
 };
 
 pub use super::markdown::prose;
@@ -312,6 +312,8 @@ fn draw(shown: &Shown, index: usize, top: bool, (opacity, off): (f32, f32), dim:
     }
     // The first frame that shows it knows where it stands and what in it can have the focus.
     let (host, id, scroll) = (host.clone(), shown.id, shown.scroll.clone());
+    // The ring of a dialog that has the keyboard itself. The panel clips what is in it, so it is painted beside it.
+    let ring = shown.dialog.own.as_ref().is_some_and(|own| focus_visible(own, window)).then(|| (look.focus_outline, if look.choice.high_contrast { 3. } else { 2. }));
     let marks = canvas(
         |_, _, _| {},
         move |_, (), window, cx| {
@@ -321,6 +323,11 @@ fn draw(shown: &Shown, index: usize, top: bool, (opacity, off): (f32, f32), dim:
                 Some((shown.initial.take(), shown.panel.clone()))
             });
             let Some((initial, panel)) = initial else { return };
+            if let Some((color, width)) = ring {
+                let out = 1. + width;
+                let corners = Pixels::from(radius::SURFACE) + px(out);
+                window.paint_quad(quad(scroll.bounds().dilate(px(out)), corners, transparent_black(), px(width), color, BorderStyle::default()));
+            }
             listen(window);
             if let Some(initial) = initial {
                 window.defer(cx, move |window, cx| initial.take(&panel, window, cx));
