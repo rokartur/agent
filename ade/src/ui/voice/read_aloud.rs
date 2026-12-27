@@ -842,17 +842,19 @@ impl Sounds {
             cx.defer(move |cx| tell(Event::Failed(Some(NO_SOUND.into())), cx));
             return false;
         }
+        // Asked for first: a sound that ends in between is at its start again, and the mark would go back with it.
+        let place = player.position();
         if !player.is_playing() {
             cx.defer(move |cx| tell(Event::Ended, cx));
             return false;
         }
         let Some(piece) = self.pieces.get(&turn.key) else { return false };
         // The times may come while it plays, and then the estimate gives way to them.
-        let at = starts(piece, player.duration()).iter().rposition(|start| *start <= player.position());
+        let at = starts(piece, player.duration()).iter().rposition(|start| *start <= place);
         if at.is_some() && at != turn.told {
             turn.told = at;
             #[cfg(feature = "driver")]
-            sound::heard::place(player.position());
+            sound::heard::place(place);
             let word = piece.words[at.unwrap_or_default()].range.clone();
             cx.defer(move |cx| tell(Event::Word(word), cx));
         }

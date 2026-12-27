@@ -14,7 +14,7 @@ import { join } from "node:path";
 import type { Relations } from "../src/side-chat-bindings";
 import { expect, invoke, newHome, readIndex, readSession, seedIndex, seedSession, test } from "./app";
 import type { Launch } from "./app";
-import { dragOver, toTop } from "./reading";
+import { dragOver, still, toTop } from "./reading";
 
 /** The folder under a test's home with the witness's script and what it was sent. It is not the app's. */
 const WITNESS = "witness-agent";
@@ -253,11 +253,14 @@ async function open(launch: Launch, home: string) {
 async function selectReply(page: Page) {
   const bar = page.getByRole("toolbar", { name: "Selection actions" });
   // A selection left from before is the same text: taken away first, so this one is a new one.
-  const log = page.getByTestId("chat").getByRole("log");
+  const log = page.getByTestId("chat").getByRole("log", { name: "Thread", exact: true });
   // Clear of the sidebar's edge, which takes the first eight pixels.
   if (await bar.count()) await log.click({ position: { x: 12, y: 3 } });
   await expect(bar).toHaveCount(0);
-  await dragOver(page, page.getByTestId("chat").locator('[data-row="text"] [data-cite-source]').first());
+  const reply = page.getByTestId("chat").locator('[data-row="text"] [data-cite-source]').first();
+  // A worktree's setup over the thread grows and goes, and the rows move with it.
+  await still(reply);
+  await dragOver(page, reply);
   await expect(bar).toBeVisible();
   return bar;
 }

@@ -39,7 +39,7 @@ pub(super) fn paint_covers(
         if !runs.is_empty() {
             #[cfg(any(test, all(debug_assertions, feature = "test-support")))]
             window.inspects_covers(text, &runs);
-            let _ = paint_line_background(origin, layout, line_height, align, align_width, &runs, wrap_boundaries, window);
+            let _ = paint_line_background(origin, text, layout, line_height, align, align_width, &runs, wrap_boundaries, window);
         }
     }
 }
