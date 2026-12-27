@@ -6,12 +6,26 @@
 //! apps/web/src/components/settings/SettingsBreadcrumb.tsx at 3f4e5a218213c8885d9fe10f2c4478829385e5fc.
 //! Copyright (c) 2026 T3 Tools Inc. MIT license in ade/web/public/licenses/t3-code-MIT.txt.
 
+mod about;
+mod archive;
+pub mod background;
+mod background_model;
+pub mod behavior;
 mod body;
+mod bots;
 mod catalog;
+pub mod chat;
+mod device;
 mod fields;
+pub mod forms;
+mod general;
+pub mod generators;
 pub mod hosts;
 pub mod inheritance;
+pub mod keybindings;
+mod labs;
 pub mod layout;
+pub mod limits;
 mod nav;
 pub mod nav_model;
 mod others;
@@ -20,6 +34,10 @@ pub mod routes;
 mod scopes;
 pub mod search;
 pub mod sections;
+mod sidebar;
+pub mod snapshots;
+mod start;
+mod threads;
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -39,6 +57,7 @@ use self::routes::{Location, resolve};
 use self::scopes::Picked;
 use self::search::Row;
 use self::sections::{GENERAL, Section};
+pub use self::start::install;
 use super::nav::{Go, go, shown};
 use crate::i18n::{tr, tr_with};
 use crate::look::{look, radius, text};

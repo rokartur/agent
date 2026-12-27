@@ -332,6 +332,11 @@ impl RenderOnce for Group {
     }
 }
 
+/// The group a row's hover shows things in.
+pub fn hover_group(row: &str) -> SharedString {
+    format!("settings row {row}").into()
+}
+
 type Reset = (SharedString, Rc<dyn Fn(&mut Window, &mut App)>);
 
 #[derive(IntoElement)]
@@ -339,6 +344,7 @@ pub struct Row {
     id: SharedString,
     linked: bool,
     title: SharedString,
+    badge: Option<AnyElement>,
     description: Option<AnyElement>,
     status: Option<AnyElement>,
     managed: bool,
@@ -354,12 +360,18 @@ impl Row {
     /// A row nothing links to.
     pub fn new(title: impl Into<SharedString>) -> Row {
         let title = title.into();
-        Row { id: title.clone(), linked: false, title, description: None, status: None, managed: false, reset: None, inheritance: None, quiet: false, beside: false, control: None, children: Vec::new() }
+        Row { id: title.clone(), linked: false, title, badge: None, description: None, status: None, managed: false, reset: None, inheritance: None, quiet: false, beside: false, control: None, children: Vec::new() }
     }
 
     /// The name a link and the search have for it.
     pub fn id(mut self, id: impl Into<SharedString>) -> Row {
         (self.id, self.linked) = (id.into(), true);
+        self
+    }
+
+    /// What stands after the title.
+    pub fn badge(mut self, badge: Option<impl IntoElement>) -> Row {
+        self.badge = badge.map(IntoElement::into_any_element);
         self
     }
 
@@ -421,7 +433,7 @@ impl RenderOnce for Row {
         frame.beside |= self.beside;
         let muted = look(cx).text_muted;
         let focus = window.use_keyed_state(ElementId::Name(format!("{} focus", self.id).into()), cx, |_, cx| cx.focus_handle()).read(cx).clone();
-        let hover: SharedString = format!("settings row {}", self.id).into();
+        let hover = hover_group(&self.id);
         let slot = || div().flex().size(px(20.)).flex_none().items_center().justify_center();
         let back = focus.clone();
         let reset = self.reset.map(|(label, reset)| {
@@ -445,7 +457,7 @@ impl RenderOnce for Row {
                     .min_h(px(20.))
                     .items_center()
                     .gap(px(6.))
-                    .child(text(div(), 500, 14., 20.).min_w_0().child(self.title.clone()))
+                    .child(text(div(), 500, 14., 20.).flex().min_w_0().items_center().gap(px(8.)).child(self.title.clone()).children(self.badge))
                     .children(reset)
                     .children(inheritance),
             )

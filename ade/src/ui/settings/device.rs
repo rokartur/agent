@@ -77,7 +77,7 @@ pub(super) fn select<T: Copy + PartialEq + 'static>(name: SharedString, value: T
 /// Puts the page's own rows back to what the app ships with; what the sidebar's hold, once its area has them.
 pub(super) fn restore_defaults(window: &mut Window, cx: &mut App) -> AnyElement {
     let mut changed: Vec<&'static str> = prefs::changed(prefs::get(cx));
-    let sidebar = super::others::changed_sidebar(cx);
+    let sidebar = super::sidebar::changed(cx);
     changed.extend(sidebar.iter().copied());
     changed.extend((super::chat::open_target(cx) != super::chat::OpenTarget::default()).then_some("Open subagents and side chats in"));
     let label = tr("Restore device defaults", cx);
@@ -119,7 +119,7 @@ pub(super) fn restore_defaults(window: &mut Window, cx: &mut App) -> AnyElement 
                             done(event, window, cx);
                             prefs::change(cx, prefs::restore);
                             storage::remove(super::chat::OPEN_TARGET_KEY, cx);
-                            super::others::restore_sidebar(cx);
+                            super::sidebar::restore(cx);
                         })),
                 )
         })
