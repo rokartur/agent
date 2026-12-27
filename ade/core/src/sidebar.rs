@@ -739,8 +739,7 @@ mod tests {
         let meta = SessionMeta { cwd: "/repo/.worktrees/status-test".into(), ..meta("s", "", 0) };
         assert_eq!(state_line(&meta, Status::Idle, None), "Idle");
         // The line `agent status hi` sends from a folder inside the worktree.
-        let line = std::io::Cursor::new(b"{\"cwd\":\"/repo/.worktrees/status-test/src\",\"status\":\"hi\"}\n".to_vec());
-        crate::terminal::read_hooks(line, &|_, _, _| {}, &|_, _, _| false, &|_| Err(String::new()));
+        crate::terminal::read_hooks(std::io::Cursor::new(b"{\"cwd\":\"/repo/.worktrees/status-test/src\",\"status\":\"hi\"}\n".to_vec()));
         assert_eq!(state_line(&meta, Status::Idle, None), "hi");
         assert_eq!(state_line(&meta, Status::Working, Some("Read main.rs".into())), "Read main.rs");
     }

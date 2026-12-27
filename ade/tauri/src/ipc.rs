@@ -3196,7 +3196,7 @@ async fn start_agent(live: &Live, meta: &SessionMeta, launch: &Launch) -> Result
         }
         launch.env.retain(|(name, _)| !matches!(name.as_str(), "AGENT_SOCKET" | "AGENT_ACTIVITY_TOKEN" | "AGENT_TERMINAL_ID"));
         launch.env.push(("AGENT_SOCKET".into(), live.root.join("ade.sock").to_string_lossy().into_owned()));
-        return agents::terminal::start(&meta.command[1..], &launch, &meta.cwd, &meta.agent_session, events).map(Agent::Terminal);
+        return agents::terminal::start_window(&meta.command[1..], &launch, &meta.cwd, &meta.agent_session, events).map(Agent::Terminal);
     }
     if meta.extra.get("terminal_replay").and_then(Value::as_str) == Some(&meta.agent_session) && !meta.agent_session.is_empty() && agents::abilities(&meta.command).replays {
         return agents::load(&meta.command, &launch, &meta.cwd, &meta.agent_session, events).await;
