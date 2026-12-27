@@ -19,6 +19,7 @@ mod kbd;
 mod markdown;
 mod menu;
 mod popover;
+mod projects;
 mod radio_cards;
 mod scroll_area;
 mod search_field;
@@ -59,6 +60,7 @@ const PAGES: &[(&str, Page)] = &[
     ("markdown", markdown::page),
     ("menu", menu::page),
     ("popover", popover::page),
+    ("project_scripts", projects::scripts),
     ("radio_cards", radio_cards::page),
     ("scheduled_tasks", automations::scheduled_tasks),
     ("scroll_area", scroll_area::page),
@@ -78,6 +80,7 @@ const PAGES: &[(&str, Page)] = &[
     ("tree_view", tree_view::page),
     ("type_scale", type_scale::page),
     ("workflows", automations::workflows),
+    ("worktree_jobs", projects::jobs),
 ];
 
 pub struct Piece(Option<Page>, SharedString);
