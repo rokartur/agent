@@ -345,7 +345,11 @@ impl Render for MediaView {
         let content = match self.player.show(cx) {
             Err(note) => note,
             Ok(player) if player.read(cx).failed => {
-                let line = if video { "This video format cannot be played here. Reveal it or open it in another app." } else { "This audio format cannot be played here. Reveal it or open it in another app." };
+                let line = if video {
+                    "This video format cannot be played here. Reveal it or open it in another app."
+                } else {
+                    "This audio format cannot be played here. Reveal it or open it in another app."
+                };
                 failure(tr(line, cx), cx)
             }
             Ok(player) if video => div().flex_1().min_h_0().p(px(16.)).child(player.clone()).into_any_element(),

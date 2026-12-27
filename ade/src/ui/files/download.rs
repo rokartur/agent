@@ -74,15 +74,10 @@ impl Render for Download {
         let Some((error, line)) = self.notice.clone() else { return div().into_any_element() };
         let look = look(cx);
         let color = if error { look.danger } else { look.foreground };
-        let dismiss = Button::new("dismiss")
-            .variant(Variant::Ghost)
-            .size_of(Size::Sm)
-            .name(tr("Dismiss download message", cx))
-            .icon("close", 16.)
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.notice = None;
-                cx.notify();
-            }));
+        let dismiss = Button::new("dismiss").variant(Variant::Ghost).size_of(Size::Sm).name(tr("Dismiss download message", cx)).icon("close", 16.).on_click(cx.listener(|this, _, _, cx| {
+            this.notice = None;
+            cx.notify();
+        }));
         let message = text(div(), 400, 12., 16.)
             .id("download")
             .role(if error { Role::Alert } else { Role::Status })

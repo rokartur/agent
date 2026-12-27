@@ -242,6 +242,10 @@ impl Models {
     fn of(id: &'static str, window: &mut Window, cx: &mut App) -> Entity<Models> {
         window.use_keyed_state(id, cx, |window, cx| {
             let listed = query::blocking(MODELS, |app| Ok(host_reading::read_aloud_models(app.state())), cx);
+            // What an earlier visit found stays in view while the disk is read again.
+            if listed.data(cx).is_some() {
+                listed.update(cx, |listed, cx| listed.refetch(cx));
+            }
             let reader = reader(window, cx);
             let mut failed = reader.read(cx).status == Status::Error;
             let heard = [

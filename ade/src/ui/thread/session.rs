@@ -164,7 +164,7 @@ fn live_region(id: &'static str, count: usize, words: SharedString) -> impl Into
     let told = undrawn(words.to_string());
     // The turn's status is one for a page's reader too; what its details say is only said.
     let role = if id == "said" { Role::Status } else { Role::Label };
-    let region = div().id((id, count)).data(id, "").role(role).absolute().size_0().a11y_synthetic_children(move |builder| {
+    let region = div().id((id, count)).data(id, "").role(role).absolute().size(px(1.)).overflow_hidden().a11y_synthetic_children(move |builder| {
         let node = builder.parent_node();
         node.set_value(words.to_string());
         node.set_live(gpui_kit::accesskit::Live::Polite);
@@ -232,6 +232,7 @@ pub struct Thread {
 impl Thread {
     pub fn new(session: String, lane: bool, window: &mut Window, cx: &mut Context<Thread>) -> Thread {
         let conversation = conversation(&session, cx);
+        conversation.update(cx, |conversation, cx| conversation.opened(cx));
         let transcript = cx.new(|cx| Transcript::new(conversation.clone(), window, cx));
         let ground = ground(&session, lane, window, cx);
         let sessions = data::sessions(cx);
@@ -351,7 +352,8 @@ impl Thread {
             self.show_session(false, window, cx);
         }
         if let Some(seen) = self.conversation.read(cx).last(cx) {
-            let id = self.id.clone();
+            let (id, live) = (self.id.clone(), self.conversation.read(cx).live.clone());
+            live.update(cx, |live, _| live.saw(seen));
             host::blocking(move |app| host_thread::mark_seen(app.state(), id, seen), cx).detach();
         }
     }
@@ -870,8 +872,9 @@ impl Thread {
                         this.composer = None;
                         this.facts = None;
                         this.reload(cx);
+                        // Closing tells this view so, which is being changed here.
                         if let Some((_, dialog)) = shown {
-                            dialog.close(window, cx);
+                            window.defer(cx, move |window, cx| dialog.close(window, cx));
                         }
                         this.notice = result.into();
                     }
@@ -1237,6 +1240,7 @@ impl Thread {
             .on_click(|_, window, cx| nav::go(Go::Page(Page::Projects), window, cx));
         let project = crate::ui::kit::tooltip::tip(project, info.folder.clone().into());
         div()
+            .id("welcome")
             .flex()
             .flex_col()
             .items_center()
@@ -1244,7 +1248,7 @@ impl Thread {
             .mx_auto()
             .mb(px(18.))
             .w(width)
-            .child(text(div(), 400, 30., 36.).id("welcome").role(Role::Heading).w_full().text_center().child("What should we work on?"))
+            .child(text(div(), 400, 30., 36.).id("question").role(Role::Heading).w_full().text_center().child("What should we work on?"))
             .child(project)
             .into_any_element()
     }
@@ -1622,7 +1626,7 @@ impl Render for Thread {
         let backdrop = blank.then(|| backdrop::behind(column, inset, window, cx)).flatten();
         let ends = (tall - px(340.)).clamp(px(0.), px(100.));
         ground.child(self.measure(cx)).children(backdrop).child(
-            div().relative().size_full().pr(inset).flex().flex_col().when(blank, |body| body.justify_center().pb(ends)).children(top).child(transcript).children(under),
+            div().data("class", "chat-body").data("empty", blank).relative().size_full().pr(inset).flex().flex_col().when(blank, |body| body.justify_center().pb(ends)).children(top).child(transcript).children(under),
         ).children(self.composer.as_ref().map(|_| crate::ui::composer::parts::drop_zone(&self.id, cx)))
     }
 }

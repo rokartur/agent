@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::net::TcpListener;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use ade_host::shell::{Channel, task};
 use gpui_kit::driver::Session;
@@ -41,6 +41,21 @@ type Answer = std::sync::mpsc::Sender<Value>;
 
 /// Whether a test holds a key that is no modifier: the system does not know of it.
 pub static HOLDING: AtomicBool = AtomicBool::new(false);
+
+/// Whether a test keeps what ends once the window loses the front.
+pub static FRONT: AtomicBool = AtomicBool::new(false);
+
+/// What a test does with the next session to start: nothing, let it wait, or it waits already.
+static START: AtomicU8 = AtomicU8::new(0);
+
+/// Waits for as long as a test holds the start of a session, which holds only the first one.
+pub async fn start_waits(cx: &gpui_kit::AsyncApp) {
+    if START.compare_exchange(1, 2, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
+        while START.load(Ordering::Relaxed) == 2 {
+            cx.background_executor().timer(std::time::Duration::from_millis(20)).await;
+        }
+    }
+}
 
 /// The pointer and the clicks of each window.
 #[derive(Default)]
@@ -139,6 +154,17 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
         Some("holding") => {
             HOLDING.store(request["key"] == true, Ordering::Relaxed);
             reply(Ok(Value::Null));
+        }
+        Some("front") => {
+            FRONT.store(request["held"] == true, Ordering::Relaxed);
+            reply(Ok(Value::Null));
+        }
+        // Holds the next start of a session or lets it go, and answers whether one waits.
+        Some("start") => {
+            if let Some(held) = request["held"].as_bool() {
+                START.store(held.into(), Ordering::Relaxed);
+            }
+            reply(Ok(json!(START.load(Ordering::Relaxed) == 2)));
         }
         Some("focus") => {
             let node = request["node"].as_u64().unwrap_or(u64::MAX) as usize;
@@ -455,6 +481,9 @@ fn tree(window: &Window, cx: &App) -> Value {
                 }
                 if let Some(toggled) = node.toggled() {
                     value["toggled"] = format!("{toggled:?}").to_lowercase().into();
+                }
+                if let Some(popup) = node.has_popup() {
+                    value["popup"] = format!("{popup:?}").to_lowercase().into();
                 }
                 if let Some(live) = node.live() {
                     value["live"] = format!("{live:?}").to_lowercase().into();

@@ -7,7 +7,10 @@ use gpui_kit::base::input::{Rope, RopeExt as _};
 use gpui_kit::base::{self, CheckboxState};
 use gpui_kit::component::input::{self as kit, EditorState, InputState, RangeDecoration, RangeDecorationCollection, RangeDecorationStyle};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, Entity, FocusHandle, Focusable as _, Hsla, Keystroke, Role, SharedString, Subscription, Window, div, linear_color_stop, linear_gradient, px, rgb, rgba, transparent_black};
+use gpui_kit::{
+    AnyElement, App, Context, Div, Entity, FocusHandle, Focusable as _, Hsla, Keystroke, Role, SharedString, Subscription, Window, div, linear_color_stop, linear_gradient, px, rgb, rgba,
+    transparent_black,
+};
 use regex::{Regex, RegexBuilder};
 
 use super::{editor, editor_keys};
@@ -494,15 +497,7 @@ struct Ink {
 fn ink(dark: bool) -> Ink {
     let of = |color: u32| Hsla::from(rgb(color));
     if dark {
-        Ink {
-            ground: of(0x333338),
-            edge: None,
-            text: of(0xffffff),
-            field: transparent_black(),
-            field_edge: of(0x555555),
-            button: [of(0x393939), of(0x111111)],
-            pressed: [of(0x111111), of(0x333333)],
-        }
+        Ink { ground: of(0x333338), edge: None, text: of(0xffffff), field: transparent_black(), field_edge: of(0x555555), button: [of(0x393939), of(0x111111)], pressed: [of(0x111111), of(0x333333)] }
     } else {
         Ink {
             ground: of(0xf5f5f5),

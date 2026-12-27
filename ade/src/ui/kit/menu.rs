@@ -49,6 +49,8 @@ pub struct Item {
     danger: bool,
     disabled: bool,
     checked: Option<bool>,
+    /// It is one of a group of which one is on.
+    one_of: bool,
     value: Option<SharedString>,
     stays: bool,
     select: Option<Select>,
@@ -66,6 +68,7 @@ impl Item {
             danger: false,
             disabled: false,
             checked: None,
+            one_of: false,
             value: None,
             stays: false,
             select: None,
@@ -104,6 +107,12 @@ impl Item {
     pub fn checked(mut self, checked: bool) -> Item {
         self.checked = Some(checked);
         self
+    }
+
+    /// One of a group of which only one is on (`DropdownMenuRadioItem`).
+    pub fn chosen(mut self, chosen: bool) -> Item {
+        self.one_of = true;
+        self.checked(chosen)
     }
 
     /// What it stands for where a menu chooses a value: the end to end tests find it by that.
@@ -320,6 +329,8 @@ impl Level {
 pub(super) struct Tree {
     popup: WeakEntity<Popup>,
     dress: Dress,
+    /// What a screen reader calls the menu, where it is not named by what opens it.
+    pub name: Option<SharedString>,
     session: usize,
     levels: Vec<Level>,
     /// The depth that has the keyboard.
@@ -336,14 +347,14 @@ const REST: Duration = Duration::from_millis(100);
 
 impl Tree {
     pub fn new(popup: &Entity<Popup>, dress: Dress) -> Tree {
-        Tree { popup: popup.downgrade(), dress, session: 0, levels: Vec::new(), active: 0, typing: Typing::default(), waits: None, safe: None, pointer: Point::default() }
+        Tree { popup: popup.downgrade(), dress, name: None, session: 0, levels: Vec::new(), active: 0, typing: Typing::default(), waits: None, safe: None, pointer: Point::default() }
     }
 
     /// Starts over when the menu opened again since the last frame.
     pub fn follow(tree: &Entity<Tree>, popup: &Entity<Popup>, cx: &mut App) {
         let (session, start) = (popup.read(cx).session, popup.read(cx).start);
         if tree.read(cx).session != session {
-            tree.update(cx, |tree, _| *tree = Tree { session, levels: vec![Level::new(start)], ..Tree::new(popup, tree.dress) });
+            tree.update(cx, |tree, _| *tree = Tree { session, name: tree.name.take(), levels: vec![Level::new(start)], ..Tree::new(popup, tree.dress) });
         }
         let weak = tree.downgrade();
         let key = move |stroke: &Keystroke, window: &mut Window, cx: &mut App| weak.upgrade().is_some_and(|tree| Tree::key(&tree, stroke, window, cx));
@@ -602,9 +613,11 @@ pub(super) fn panel(tree: &Entity<Tree>, depth: usize, content: &Build, anchor: 
         Dress::Dropdown => (px(192.), 4., raised()),
         Dress::Context => (px(208.), 5., floating()),
     };
+    let name = tree.read(cx).name.clone().filter(|_| depth == 0);
     let mut surface = text(popup(cx), 400, 14., 20.)
         .id(("menu", depth))
         .role(Role::Menu)
+        .when_some(name, |surface, name| surface.aria_label(name))
         .key_context("Menu")
         .flex()
         .flex_col()
@@ -687,6 +700,7 @@ fn draw(tree: &Entity<Tree>, depth: usize, index: usize, item: Item, submenu: Op
     let mut row = div()
         .id(("row", index))
         .role(match item.checked {
+            Some(_) if menu && item.one_of => Role::MenuItemRadio,
             Some(_) if menu => Role::MenuItemCheckBox,
             _ => Role::MenuItem,
         })

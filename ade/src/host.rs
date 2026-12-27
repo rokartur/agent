@@ -206,14 +206,17 @@ fn serve(request: Request, cx: &mut App) {
             cx.show_system_notification(SystemNotification { tag: key.into(), title: title.into(), body: body.into(), actions: Vec::new() });
         }
         Request::Menu => set_menu(cx),
-        Request::Pick { folder, start, answer, .. } => {
-            // shortcut: gpui's chooser opens where the last one was; pass `start` once it takes a folder.
-            let _ = start;
-            let picked = choose(PathPromptOptions { files: !folder, directories: folder, multiple: false, prompt: None }, cx);
-            cx.background_spawn(async move {
-                let _ = answer.send(picked.await.map(|paths| paths.into_iter().next())).await;
-            })
-            .detach();
+        Request::Pick { window: label, folder, start, answer } => {
+            #[cfg(feature = "driver")]
+            if let Some(chosen) = cx.default_global::<Chosen>().0.take() {
+                let _ = answer.try_send(Ok(chosen.into_iter().next()));
+                return;
+            }
+            let Some(handle) = window(&label, cx) else { return };
+            // In the next turn: the window may be the one that asked.
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, cx| crate::chooser::pick(start, folder, answer, window, cx));
+            });
         }
         Request::Page(spec, answer) => crate::pages::open(*spec, answer, cx),
         Request::View(label, act) => crate::pages::act(&label, act, cx),

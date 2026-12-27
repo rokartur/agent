@@ -170,19 +170,14 @@ pub fn bar(session: &str, path: &str, label: &'static str, children: Option<AnyE
         let (key, own, label) = (key.clone(), comment.clone(), comment.at.label());
         let words = SharedString::from(format!("{label} {}", comment.text));
         let words = gpui_kit::StyledText::new(words).with_highlights([(0..label.len(), look.text_secondary.into())]);
-        div()
-            .flex()
-            .items_start()
-            .gap(px(4.))
-            .child(div().flex_1().min_w_0().py(px(4.)).child(words))
-            .child(
-                Button::new(("delete", comment.id as usize))
-                    .size_of(Size::Sm)
-                    .variant(Variant::Ghost)
-                    .name(format!("{} {label}", tr("Delete comment on", cx)))
-                    .icon("close", 14.)
-                    .on_click(move |_, _, cx| comments::remove(&key, &own, cx)),
-            )
+        div().flex().items_start().gap(px(4.)).child(div().flex_1().min_w_0().py(px(4.)).child(words)).child(
+            Button::new(("delete", comment.id as usize))
+                .size_of(Size::Sm)
+                .variant(Variant::Ghost)
+                .name(format!("{} {label}", tr("Delete comment on", cx)))
+                .icon("close", 14.)
+                .on_click(move |_, _, cx| comments::remove(&key, &own, cx)),
+        )
     });
     let rows: Vec<_> = rows.collect();
     let send = (!all.is_empty()).then(|| {
@@ -216,13 +211,13 @@ pub fn bar(session: &str, path: &str, label: &'static str, children: Option<AnyE
                 .items_center()
                 .gap(px(4.))
                 .children(children)
-                .child(
-                    Button::new("comment").size_of(Size::Sm).variant(Variant::Ghost).ml_auto().name(label.clone()).title(label).icon("plus", 14.).child(tr("Comment", cx)).on_click(move |_, window, cx| {
+                .child(Button::new("comment").size_of(Size::Sm).variant(Variant::Ghost).ml_auto().name(label.clone()).title(label).icon("plus", 14.).child(tr("Comment", cx)).on_click(
+                    move |_, window, cx| {
                         if let Some(at) = selection(cx) {
                             add(&session, at, window, cx);
                         }
-                    }),
-                )
+                    },
+                ))
                 .children(send),
         )
         .into_any_element()
@@ -242,14 +237,7 @@ pub fn blocks(at: &Anchor, current: usize, count: usize, go: impl Fn(usize, &mut
     };
     let previous = step("previous-block", "chevron-up", "Previous Markdown block", current == 0, current.saturating_sub(1));
     let next = step("next-block", "chevron-down", "Next Markdown block", current + 1 >= count, current + 1);
-    div()
-        .flex()
-        .items_center()
-        .gap(px(4.))
-        .child(previous)
-        .child(div().font_features(tabular()).text_color(look(cx).text_secondary).child(line))
-        .child(next)
-        .into_any_element()
+    div().flex().items_center().gap(px(4.)).child(previous).child(div().font_features(tabular()).text_color(look(cx).text_secondary).child(line)).child(next).into_any_element()
 }
 
 /// The comments of a session over its composer (`ReviewChips`), each scope of its changes with a button that sends it.
