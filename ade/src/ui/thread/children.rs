@@ -480,6 +480,28 @@ impl ChildApprovals {
         }
     }
 
+    /// What waits for an answer, as the host last read it.
+    fn waiting(&self, cx: &App) -> Vec<ChildApproval> {
+        let held = &self.approvals.read(cx).held;
+        held.data(cx).filter(|_| held.error(cx).is_none()).map(|list| list.to_vec()).unwrap_or_default()
+    }
+
+    /// The conversation's own open request, when it takes a note.
+    fn own(&self, waiting: &[ChildApproval], cx: &App) -> Option<ChildApproval> {
+        let conversation = self.conversation.read(cx);
+        let asked = self.open.and_then(|open| conversation.shown.thread.rows.iter().find(|row| row.id == open)).and_then(|row| match &row.body {
+            Body::Permission(permission) if permission.subagent.as_ref().is_none_or(String::is_empty) => Some(permission.title.clone()),
+            _ => None,
+        })?;
+        waiting.iter().find(|item| item.child == conversation.id && item.feedback && item.title == asked).cloned()
+    }
+
+    /// Whether it has anything to show: without it the message field leaves no gap for it.
+    pub fn shows(&self, cx: &App) -> bool {
+        let (waiting, conversation) = (self.waiting(cx), self.conversation.read(cx));
+        waiting.iter().any(|item| item.child != conversation.id) || !inline(&conversation.shown.thread.rows, self.open).is_empty() || self.own(&waiting, cx).is_some()
+    }
+
     fn give(&mut self, key: String, answer: Task<Result<(), String>>, cx: &mut Context<ChildApprovals>) {
         self.given.insert(key.clone(), Given::Sent);
         cx.spawn(async move |this, cx| {
@@ -561,16 +583,10 @@ impl Render for ChildApprovals {
     fn render(&mut self, window: &mut Window, cx: &mut Context<ChildApprovals>) -> impl IntoElement {
         let conversation = self.conversation.clone();
         let (parent, rows) = (conversation.read(cx).id.clone(), conversation.read(cx).shown.thread.rows.clone());
-        let held = self.approvals.read(cx).held.clone();
-        let list: Vec<ChildApproval> = held.data(cx).filter(|_| held.error(cx).is_none()).map(|list| list.to_vec()).unwrap_or_default();
+        let list = self.waiting(cx);
         let known: HashSet<&str> = list.iter().map(|item| item.token.as_str()).collect();
         self.feedback.retain(|feedback| known.contains(feedback.read(cx).item.token.as_str()));
-        let asked = self.open.and_then(|open| rows.iter().find(|row| row.id == open)).and_then(|row| match &row.body {
-            Body::Permission(permission) if permission.subagent.as_ref().is_none_or(String::is_empty) => Some(permission.title.clone()),
-            _ => None,
-        });
-        let own = asked.and_then(|title| list.iter().find(|item| item.child == parent && item.feedback && item.title == title).cloned());
-        let own = own.map(|item| self.feedback_of(&item, window, cx));
+        let own = self.own(&list, cx).map(|item| self.feedback_of(&item, window, cx));
         let mut cards = Vec::new();
         for item in list.iter().filter(|item| item.child != parent) {
             let under = item.feedback.then(|| self.feedback_of(item, window, cx));

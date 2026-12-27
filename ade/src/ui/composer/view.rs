@@ -394,6 +394,7 @@ impl Composer {
             cx.observe_in(&parallel, window, |this, _, window, cx| this.changed(window, cx)),
             cx.observe_in(&dictation, window, |this, _, window, cx| this.changed(window, cx)),
             cx.observe(&menu, |_, _, cx| cx.notify()),
+            cx.observe(&approvals, |_, _, cx| cx.notify()),
             cx.observe(&outside, |_, _, cx| cx.notify()),
             cx.observe(&reviews, |_, _, cx| cx.notify()),
             cx.observe_self(|this, cx| {
@@ -1364,7 +1365,7 @@ impl Composer {
         let facts = self.facts.clone();
         let mut above: Vec<AnyElement> = crate::ui::voice::read_aloud::bar(window, cx).into_iter().collect();
         above.extend(self.notes(cx));
-        if !facts.private() && !facts.state.offline {
+        if !facts.private() && !facts.state.offline && self.approvals.read(cx).shows(cx) {
             above.push(self.approvals.clone().into_any_element());
         }
         if let Some((request, _, asked)) = &self.asked {
@@ -1667,3 +1668,7 @@ impl Render for Composer {
             .into_any_element()
     }
 }
+
+#[cfg(test)]
+#[path = "view_tests.rs"]
+mod tests;
