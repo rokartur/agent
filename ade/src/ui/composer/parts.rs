@@ -37,7 +37,10 @@ pub enum Add {
 
 /// The round plus with the menu of everything that can go into a message.
 pub fn add_menu(pictures: &[Attachment], mentions: Vec<(SharedString, String)>, audio: bool, disabled: bool, field: &FocusHandle, act: Rc<dyn Fn(Add, &mut Window, &mut App)>, cx: &App) -> AnyElement {
-    let foreground = fade(look(cx).foreground, 0.8);
+    let look = look(cx);
+    let foreground = fade(look.foreground, 0.8);
+    // The pointer that opened the menu rests on the button, whose ground stays under the menu.
+    let ground = if look.dark { fade(look.surface_muted, 0.5) } else { look.surface_muted };
     let name = tr("Add files and more", cx);
     let tip = name.clone();
     let picture = !pictures.is_empty();
@@ -60,6 +63,7 @@ pub fn add_menu(pictures: &[Attachment], mentions: Vec<(SharedString, String)>, 
                 .p_0()
                 .rounded(px(9.))
                 .text_color(foreground)
+                .when(trigger.open, |button| button.bg(ground))
                 .icon("plus", 16.)
         })
         .content(move |items, _, cx| {
