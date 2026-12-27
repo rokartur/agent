@@ -5,29 +5,12 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
+use ade_core::store::ToolCalls;
 use serde_json::Value;
 
 use super::calls;
 use super::rows::{Body, Call, Row, starts_word};
-
-/// `Settings.tool_calls`: T3 Code's `toolCallVisibility` showAll, hideSuccessful, hideAll and zen.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ToolCalls {
-    #[default]
-    All,
-    Failed,
-    None,
-    Zen,
-}
-
-/// T3 Code's `responseStreamingMode`, and `Live`, ADE's paced reveal of every chunk.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Streaming {
-    #[default]
-    Live,
-    Paragraph,
-    Turn,
-}
+use crate::prefs::Streaming;
 
 /// T3 Code's ASSISTANT_CITATION_MAX_TEXT_LENGTH, in UTF-16 units as there.
 pub const CITATION_MAX: usize = 8_000;

@@ -8,12 +8,15 @@ use gpui_kit::{AnyElement, App, Empty, Window};
 use super::unbuilt::unbuilt;
 
 pub mod calls;
+pub mod conversation;
+pub mod earlier;
 pub mod links;
 pub mod mcp_app;
 pub mod mcp_app_host;
 pub mod mentions;
 pub mod rows;
 pub mod shown;
+pub mod speech;
 pub mod times;
 
 unbuilt!(

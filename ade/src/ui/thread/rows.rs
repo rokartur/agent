@@ -146,6 +146,11 @@ impl Row {
         matches!(self.body, Body::User { .. })
     }
 
+    /// The text of a prompt, None for any other row.
+    pub fn prompt(&self) -> Option<&str> {
+        if let Body::User { text, .. } = &self.body { Some(text) } else { None }
+    }
+
     pub fn is_text(&self) -> bool {
         matches!(self.body, Body::Text(_))
     }
