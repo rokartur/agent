@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 
 use gpui_kit::base::Root;
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Focusable as _, KeyUpEvent, Modifiers, SharedString, TestAppContext, VisualTestContext};
 
 use super::*;
