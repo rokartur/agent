@@ -316,7 +316,7 @@ fn own_rows(section: &Section, place: &Place, window: &mut Window, cx: &mut Cont
         "keybindings" => vec![window.use_keyed_state("keybindings page", cx, crate::ui::keys::settings::KeysPage::new).into_any_element()],
         "snap-shot" => super::snapshots::rows(place, window, cx),
         "bots" => super::bots::rows(window, cx),
-        "projects" => others::projects(title, place, window, cx),
+        "projects" => super::projects::rows(title.clone(), place, window, cx),
         "voice" | "providers" | "devices" | "scheduled-tasks" | "source-control" | "connections" | "access" => whole(others::page(place, window, cx)),
         "tools" | "diagnostics" | "diagnostics-details" | "secrets" | "browser" => vec![others::page(place, window, cx)],
         _ => Vec::new(),
