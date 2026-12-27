@@ -8,14 +8,12 @@ import { newHome, sandboxEnv } from "../e2e/app";
 import { App as NativeApp } from "../e2e/gpui/app";
 import { Page as NativePage } from "../e2e/gpui/page";
 import { compare } from "./compare";
-import { environment, type Scene, SCENES } from "./scenes";
+import { chosen, environment, type Scene } from "./scenes";
 
 const out = process.env.LOOK_OUT!;
-const only = process.env.LOOK_SCENES?.split(",");
 mkdirSync(out, { recursive: true });
 
-for (const [name, scene] of Object.entries(SCENES)) {
-  if (only && !only.includes(name)) continue;
+for (const [name, scene] of chosen(process.env.LOOK_SCENES)) {
   const home = newHome();
   await scene.seed(home);
   if (scene.storage) {
@@ -26,7 +24,8 @@ for (const [name, scene] of Object.entries(SCENES)) {
   const shot = (theme: string) => join(out, `${name}-${theme}.gpui.png`);
   const lines = ["wait 1500", "appearance light", ...(scene.gpui ?? []), `move 1 ${height - 1}`, "wait 1000", `screenshot ${shot("light")}`, "appearance dark", "wait 1000", `screenshot ${shot("dark")}`];
   const env = { ...sandboxEnv(home, environment(scene, home)), GPUI_KIT_DRIVER: "stdin", GPUI_KIT_DRIVER_SIZE: `${width}x${height}`, ADE_REDUCED_MOTION: "1" };
-  if (!scene.gpui && scene.web) {
+  // LOOK_BOXES writes where every text stands, for `boxes.py` beside the page's own.
+  if (process.env.LOOK_BOXES || (!scene.gpui && scene.web)) {
     await press(name, scene, home, [width, height], shot);
     for (const theme of ["light", "dark"]) compare(`${name}-${theme}`, scene.area);
     continue;
@@ -36,6 +35,15 @@ for (const [name, scene] of Object.entries(SCENES)) {
   const code = await new Promise((resolve) => app.once("exit", resolve));
   if (code !== 0) console.log(`${name}: the app ended with ${code}`);
   for (const theme of ["light", "dark"]) compare(`${name}-${theme}`, scene.area);
+}
+
+/** Every text the window shows with its box. */
+async function texts(page: NativePage) {
+  const nodes = [...(await page.tree()).within()].map((node) => node.raw);
+  return nodes
+    .filter((node) => node.text?.trim())
+    .map((node) => `${node.box.map((side) => Math.round(side * 100) / 100).join(" ")} ${JSON.stringify(node.text)}`)
+    .join("\n");
 }
 
 /** The steps of the web page, done in the app through the stand-ins of the end to end tests. */
@@ -55,12 +63,14 @@ async function press(
     await page.setViewportSize({ width, height });
     await page.emulateMedia({ colorScheme: "light" });
     await page.waitForTimeout(1500);
-    await scene.web!(page as unknown as Page).catch((error: unknown) => console.log(`${name}: ${String(error).slice(0, 2000)}`));
+    if (scene.gpui) for (const line of scene.gpui) await page.input(line);
+    else await scene.web?.(page as unknown as Page).catch((error: unknown) => console.log(`${name}: ${String(error).slice(0, 2000)}`));
     await page.mouse.move(1, height - 1);
     for (const theme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme: theme });
       await page.waitForTimeout(1000);
       await page.screenshot({ path: shot(theme) });
+      if (process.env.LOOK_BOXES) writeFileSync(join(out, `${name}-${theme}.gpui.txt`), await texts(page));
     }
   } finally {
     app.kill();

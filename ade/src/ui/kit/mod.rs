@@ -75,9 +75,9 @@ pub fn focus_ring(radius: impl Into<Pixels>, border: f32, offset: f32, cx: &App)
     div().absolute().inset(px(-out - border)).rounded(radius.into() + px(out)).border(px(width)).border_color(look.focus_outline)
 }
 
-/// `:focus-visible`: it has the focus, and the keyboard was used last.
+/// `:focus-visible`: it has the focus, and a key was pressed after the pointer was.
 pub fn focus_visible(handle: &FocusHandle, window: &Window) -> bool {
-    handle.is_focused(window) && window.last_input_was_keyboard()
+    handle.is_focused(window) && window.focus_is_visible()
 }
 
 /// The opacity of a disabled control.

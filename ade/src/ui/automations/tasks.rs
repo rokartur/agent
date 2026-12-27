@@ -8,15 +8,16 @@ use ade_host::automations::model::{Run, SettingsPatch, Task, TaskStatus, TaskVie
 use ade_host::ipc::{SessionAction, SessionReply};
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, Entity, Role, SharedString, Subscription, Window, div, px, relative};
+use gpui_kit::{AnyElement, App, Context, Div, Entity, Role, SharedString, Subscription, Window, div, relative};
 
 use super::editor;
 use super::model::{TaskForm, describe_offset, describe_trigger, folder_name, format_when, iso, local_input, parse_local, relative_time, thread_mode_label};
 use super::parts::{self, Fails, KEY, act, clock, confirm, empty_note, failure_alert, group, head, now, quiet, row, row_main, row_title, run_list, section, told};
 use super::webhooks;
+use crate::look::page::{px, text};
 use crate::host;
 use crate::i18n::{tr, tr_with};
-use crate::look::{look, text};
+use crate::look::look;
 use crate::query::{self, Held};
 use crate::ui::kit::alert::{Alert, Tone as AlertTone};
 use crate::ui::kit::badge::{Badge, Tone};

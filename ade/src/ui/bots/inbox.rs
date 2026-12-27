@@ -7,13 +7,14 @@ use ade_core::event::Event;
 use ade_core::turn::Turn;
 use ade_host::bots::{BotChange, View};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, Entity, FocusHandle, ListAlignment, ListState, Role, SharedString, Subscription, Window, div, list, px};
+use gpui_kit::{AnyElement, App, Context, Div, Entity, FocusHandle, ListAlignment, ListState, Role, SharedString, Subscription, Window, div, list};
 use serde_json::{Value, json};
 
 use super::model::{InboxEntry, InboxKind, WorkEntry, WorkFilter, active_work, amount, dollars, folder_name, inbox, job_label, job_tone};
 use super::parts::*;
 use super::prefs;
 use super::state::{Acts, BOTS};
+use crate::look::page::px;
 use crate::host;
 use crate::look::{look, radius};
 use crate::query::{self, Held};

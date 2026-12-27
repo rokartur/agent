@@ -11,13 +11,14 @@ use ade_host::shell::AppHandle;
 use gpui_kit::base::Root;
 use gpui_kit::prelude::*;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, App, Entity, TestAppContext, Window, px, size};
+use gpui_kit::{AnyWindowHandle, App, Entity, TestAppContext, Window, size};
 use serde_json::json;
 
 use super::model::tests::{question, run};
 use super::parts::KEY;
 use super::tasks::ScheduledTasks;
 use super::{WorkflowsPage, session_workflows};
+use crate::look::page::px;
 use crate::look::{self, Choice};
 use crate::query;
 use crate::ui::kit;

@@ -13,12 +13,13 @@ use ade_host::shell::AppHandle;
 use gpui_kit::base::Root;
 use gpui_kit::prelude::*;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyElement, App, Context, Entity, Modifiers, SharedString, TestAppContext, VisualTestContext, Window, div, point, px, size};
+use gpui_kit::{AnyElement, App, Context, Entity, Modifiers, SharedString, TestAppContext, VisualTestContext, Window, div, point, size};
 use serde_json::{Value, json};
 
 use super::faces::with_card;
 use super::state::{BOTS, bots};
 use super::{BotsPage, answers, bots_to_ask};
+use crate::look::page::px;
 use crate::look::{self, Choice};
 use crate::ui::kit;
 use crate::ui::nav::{self, BotPlace, Go, Page, Shown};

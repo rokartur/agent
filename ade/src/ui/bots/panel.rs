@@ -11,9 +11,7 @@ use ade_host::bots::{BotChange, View};
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::input::{self as kit, InputEvent, InputState, MoveDown, MoveUp};
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, App, Bounds, Context, Div, DragMoveEvent, ElementId, Entity, FocusHandle, Focusable as _, Global, KeyDownEvent, Pixels, Point, Role, SharedString, Stateful, Subscription, Window, div, px, white,
-};
+use gpui_kit::{AnyElement, App, Bounds, Context, Div, DragMoveEvent, ElementId, Entity, FocusHandle, Focusable as _, Global, KeyDownEvent, Pixels, Point, Role, SharedString, Stateful, Subscription, Window, div, white};
 
 use super::faces::{Beside, Ghost, Moved, aim, aimed, color_of, glow, inset, line_color, mark, marked, outset, target, time, tones, with_card};
 use super::figure::{Figure, react};
@@ -25,9 +23,9 @@ use super::motion::Move;
 use super::parts::{Choice, button, go, now, open_bot, open_session};
 use super::prefs::{self, BotPrefs, Layout};
 use super::state::{Acts, BOTS, bots, change, shown};
-use crate::look::{fade, look, mix_srgb, radius, text};
+use crate::look::page::{icon, px, text};
+use crate::look::{fade, look, mix_srgb, radius};
 use crate::query::{self, Held};
-use crate::ui::icons::icon;
 use crate::ui::kit::button::Variant;
 use crate::ui::kit::context_menu;
 use crate::ui::kit::menu::{Item, Items};

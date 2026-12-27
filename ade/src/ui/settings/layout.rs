@@ -582,7 +582,7 @@ impl RenderOnce for Row {
                 reset(window, cx);
             }))
         });
-        let shown = !self.quiet || (window.last_input_was_keyboard() && focus.contains_focused(window, cx) && !focus.is_focused(window));
+        let shown = !self.quiet || (window.focus_is_visible() && focus.contains_focused(window, cx) && !focus.is_focused(window));
         let inheritance = self.inheritance.map(|button| slot().when(!shown, |slot| slot.opacity(0.).group_hover(hover.clone(), |style| style.opacity(1.))).child(button));
         let managed = if self.managed { policy::managed_by(window, cx) } else { None };
         let status = (self.status.is_some() || managed.is_some()).then(|| text(div(), 400, 12., 16.).mt(px(4.)).pt(px(2.)).text_color(muted).children(self.status).children(managed));

@@ -3,13 +3,13 @@
 
 use gpui_kit::component::input as kit;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, CursorStyle, Div, Focusable as _, KeyDownEvent, MouseButton, Role, Stateful, Toggled, Window, base, div, px};
+use gpui_kit::{App, Context, CursorStyle, Div, Focusable as _, KeyDownEvent, MouseButton, Role, Stateful, Toggled, Window, base, div};
 
 use super::Sidebar;
 use super::facts::has_filter;
+use crate::look::page::{icon, px, text};
 use crate::i18n::tr;
-use crate::look::{TITLE_HEIGHT, look, radius, text};
-use crate::ui::icons::icon;
+use crate::look::{look, radius, title_height};
 use crate::ui::kit::{focus_ring, focus_visible, tooltip};
 use crate::ui::nav::{self, Go};
 use crate::ui::workspace::controls::{Tool, drags_window};
@@ -41,7 +41,7 @@ impl Sidebar {
             .flex()
             .flex_none()
             .items_center()
-            .h(TITLE_HEIGHT)
+            .h(title_height())
             .min_w_0()
             .pl(px(INSET))
             .pr(px(12.))

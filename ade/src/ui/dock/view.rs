@@ -10,7 +10,7 @@ use gpui_kit::{AnyElement, App, Bounds, Context, CursorStyle, Div, Empty, KeyDow
 use super::layout::{Dock, Group, Id, Node, Region, Zone, tab_key};
 use super::selection::{self, Close};
 use crate::i18n::tr;
-use crate::look::{TITLE_HEIGHT, fade, grown, look, page_px, page_width, radius, shadow, text};
+use crate::look::{fade, grown, look, page_px, page_width, radius, shadow, text, title_height};
 use crate::prefs;
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
@@ -372,7 +372,7 @@ impl Workspace {
                     .flex()
                     .flex_none()
                     .items_center()
-                    .h(TITLE_HEIGHT)
+                    .h(title_height())
                     .min_w_0()
                     .gap(px(2.))
                     .pl(px(8.))

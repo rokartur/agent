@@ -10,13 +10,14 @@ use ade_host::bots::{BotChange, View};
 use ade_host::shell::Upload;
 use gpui_kit::component::input::{Enter, IndentInline, InputEvent, InputState, MoveDown, MoveUp};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, Focusable as _, PathPromptOptions, Role, ScrollHandle, SharedString, Subscription, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Entity, Focusable as _, PathPromptOptions, Role, ScrollHandle, SharedString, Subscription, Window, div};
 
 use super::figure::Figure;
 use super::form::{checks, fieldset};
 use super::model::{folder_name, job_label, job_tone, mention_at};
 use super::parts::*;
-use crate::look::{look, text};
+use crate::look::page::{px, text};
+use crate::look::look;
 use crate::ui::composer::attachments::{Sized, check, mime_for};
 use crate::ui::kit::badge::Badge;
 use crate::ui::kit::button::{Button, Variant};

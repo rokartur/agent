@@ -9,18 +9,15 @@ use ade_core::bots::{Bot, BotState};
 use ade_host::bots::View;
 use gpui_kit::base::{Align, ElementExt as _, Placement, Positioner, TOP_PRIORITY};
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, App, Bounds, BoxShadow, Canvas, Context, Div, ElementId, Entity, FocusHandle, Global, Hsla, PathBuilder, Pixels, Role, SharedString, Stateful, Subscription, Task, WeakEntity, Window,
-    canvas, deferred, div, point, px, rgb, white,
-};
+use gpui_kit::{AnyElement, App, Bounds, BoxShadow, Canvas, Context, Div, ElementId, Entity, FocusHandle, Global, Hsla, PathBuilder, Pixels, Role, SharedString, Stateful, Subscription, Task, WeakEntity, Window, canvas, deferred, div, point, rgb, white};
 
 use super::figure::Figure;
 use super::figures::tint;
 use super::model::{BotStatus, LineTone, age, belongings, last_active, line_of, status_of, talk_status, talks_of};
 use super::parts::{now, open_session, pressable};
+use crate::look::page::{icon, px, text};
 use crate::look::color::parse;
-use crate::look::{duration, fade, floating, look, radius, text};
-use crate::ui::icons::icon;
+use crate::look::{duration, fade, floating, look, radius};
 use crate::ui::kit::{motion, overlay, part, tabular};
 
 /// The colors of the sidebar the bots stand in (`--sb-*`, `--bots-*`).

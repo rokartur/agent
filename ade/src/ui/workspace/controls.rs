@@ -5,10 +5,10 @@ use std::time::Duration;
 
 use gpui_kit::base;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ClickEvent, Div, MouseButton, Pixels, Stateful, Window, WindowControlArea, px};
+use gpui_kit::{App, ClickEvent, Div, MouseButton, Pixels, Stateful, Window, WindowControlArea};
 
+use crate::look::page::{icon, px};
 use crate::look::{fade, look, radius};
-use crate::ui::icons::icon;
 use crate::ui::kit::{focus_ring, focus_visible, tooltip};
 
 type Click = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;

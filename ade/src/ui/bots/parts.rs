@@ -6,14 +6,14 @@ use ade_core::bots::{Bot, BotState};
 use ade_host::bots::{BotChange, View};
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, PathBuilder, Role, SharedString, Stateful, Subscription, Window, canvas, div, point, px};
+use gpui_kit::{App, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, PathBuilder, Role, SharedString, Stateful, Subscription, Window, canvas, div, point};
 
 use super::figure::Figure;
 use super::state::{Acts, bots};
-use crate::look::{look, mix_srgb, radius, text};
+use crate::look::page::{icon, px, text};
+use crate::look::{look, mix_srgb, radius};
 use crate::query::{self, Held};
 use crate::ui::automations::model::relative_time;
-use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::markdown::Markdown;
 use crate::ui::kit::scroll_area::ScrollArea;

@@ -5,9 +5,10 @@ use ade_host::automations as host_automations;
 use ade_host::automations::model::{Settings, SettingsPatch, View};
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Role, SharedString, Subscription, Window, div, px};
+use gpui_kit::{App, Context, Role, SharedString, Subscription, Window, div};
 
 use super::parts::{self, KEY, quiet};
+use crate::look::page::px;
 use crate::host;
 use crate::query::{self, Held};
 use crate::ui::kit::button::Variant;

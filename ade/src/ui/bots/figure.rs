@@ -5,13 +5,12 @@ use std::hash::{BuildHasher as _, Hasher as _};
 use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    App, Bounds, Context, DispatchPhase, ElementId, Entity, Global, Hsla, MouseMoveEvent, PathBuilder, Pixels, Point, SharedString, Task, WeakEntity, Window, canvas, div, point, px, white,
-};
+use gpui_kit::{App, Bounds, Context, DispatchPhase, ElementId, Entity, Global, Hsla, MouseMoveEvent, PathBuilder, Pixels, Point, SharedString, Task, WeakEntity, Window, canvas, div, point, white};
 
 use super::figures::{BOX, points, tint};
 use super::model::BotStatus;
 use super::motion::{Actor, Affine, Eyes, Frame, Move, drawing, pose_of, resting_move};
+use crate::look::page::px;
 use crate::look::look;
 
 /// How near the pointer comes before a figure looks at it.

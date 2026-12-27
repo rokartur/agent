@@ -10,11 +10,12 @@ use ade_host::automations::model::{Definition, Run, RunStatus, View};
 use ade_host::automations::{self as host_automations, EVENT};
 use ade_host::shell::AppHandle;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, Context, Div, ElementId, Entity, Hsla, Pixels, Role, ScrollHandle, SharedString, Stateful, Task, Window, canvas, div, point, px, relative};
+use gpui_kit::{AnyElement, App, Bounds, Context, Div, ElementId, Entity, Hsla, Pixels, Role, ScrollHandle, SharedString, Stateful, Task, Window, canvas, div, point, relative};
 
 use super::model::{cause_label, format_when, run_detail, status_badge};
+use crate::look::page::{px, text};
 use crate::host;
-use crate::look::{Look, look, radius, text};
+use crate::look::{Look, look, radius};
 use crate::query::{self, Held};
 use crate::ui::kit::alert::{Alert, Tone};
 use crate::ui::kit::badge::Badge;

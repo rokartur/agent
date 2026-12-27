@@ -7,12 +7,13 @@ use ade_host::automations::model::{Definition, Encoding, FilterOp, MAX_FILTERS, 
 use gpui_kit::base;
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, Entity, Role, SharedString, Subscription, Window, div, px, relative};
+use gpui_kit::{AnyElement, App, Context, Div, Entity, Role, SharedString, Subscription, Window, div, relative};
 
 use super::model::{FILTER_OPS, Field, FilterForm, Problem, TaskForm, TriggerKind, Unit, WEEK, placeholders, send_mode_label, thread_mode_label};
 use super::parts::{act, definitions, now};
 use super::tasks::{OpenSession, ScheduledTasks, field_label};
-use crate::look::{look, page_width, radius, text};
+use crate::look::page::{px, text};
+use crate::look::{look, page_width, radius};
 use crate::query::{self, Held};
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::dialog::{Dialog, Handle, Header, body};

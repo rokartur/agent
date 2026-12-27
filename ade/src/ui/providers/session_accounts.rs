@@ -167,7 +167,7 @@ fn draw(this: &Rc<SessionAccounts>, shown: &Entity<Shown>, window: &mut Window, 
             });
         }
         let (this, command) = (this.clone(), account.command.clone());
-        let marked = handle.is_focused(window) && window.last_input_was_keyboard();
+        let marked = handle.is_focused(window) && window.focus_is_visible();
         div()
             .id(at)
             .role(Role::Button)
