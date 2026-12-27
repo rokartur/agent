@@ -11,6 +11,7 @@ use serde::de::DeserializeOwned;
 
 use crate::look::{fade, look, mono_family, radius, text};
 use crate::ui::environments::parts::{FOLD, triangle};
+use crate::ui::keys::composing;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::input::Input;
 use crate::ui::kit::scroll_area::ScrollArea;
@@ -354,10 +355,7 @@ pub fn keys(root: &FocusHandle, pressed: impl Fn(&Keystroke, &mut Window, &mut A
         let this = cx.weak_entity();
         let heard = cx.intercept_keystrokes(move |event, window, cx| {
             let Some(pressed) = this.read_with(cx, |keys: &Keys, _| keys.pressed.clone()).ok() else { return };
-            // The engine takes a key without a character for one an input method still has; Tab and Enter may come so too.
-            let stroke = &event.keystroke;
-            let ours = matches!(stroke.key.as_str(), "tab" | "enter") || !stroke.is_ime_in_progress();
-            if ours && root.contains_focused(window, cx) && pressed(stroke, window, cx) {
+            if !composing(&event.keystroke) && root.contains_focused(window, cx) && pressed(&event.keystroke, window, cx) {
                 cx.stop_propagation();
             }
         });
