@@ -262,7 +262,10 @@ impl Projects {
         let history = sources_label(&self.sources);
         let about = format!("Agent can read your {history} session history to find the folders you worked in, and their git remotes.");
         let find = small("find", Variant::Secondary, "Find my projects").disabled(self.busy).on_click(cx.listener(|this, _, window, cx| this.find(window, cx)));
-        let words = div().flex_1().min_w_0().child(text(div(), 500, 14., 20.).child("Bring in your projects")).child(xs().text_color(look(cx).text_secondary).child(about));
+        let words = div().flex_1().min_w_0().child(text(div(), 500, 14., 20.).child("Bring in your projects")).child(
+            // The engine measures the first line a fraction wider than the page did, and would break it a word earlier.
+            xs().mr(px(-2.)).text_color(look(cx).text_secondary).child(about),
+        );
         let row = div().flex().flex_wrap().min_h(px(40.)).items_center().gap_x(px(12.)).gap_y(px(8.)).py(px(4.)).child(row_icon(cx).child(icon("folder-open", 16.))).child(words).child(find);
         let usage = Checkbox::new("usage", self.include_usage).label("Also show my usage stats from these agents, which can read their sign-in to check limits").disabled(self.busy).on_change(
             cx.processor(|this, on, _, cx| {
