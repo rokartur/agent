@@ -13,7 +13,7 @@ use ade_host::shell::AppHandle;
 use gpui_kit::base::Root;
 use gpui_kit::prelude::*;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyElement, App, Context, Entity, SharedString, TestAppContext, VisualTestContext, Window, div, px, size};
+use gpui_kit::{AnyElement, App, Context, Entity, Modifiers, SharedString, TestAppContext, VisualTestContext, Window, div, point, px, size};
 use serde_json::{Value, json};
 
 use super::faces::with_card;
@@ -198,6 +198,18 @@ fn a_bots_card_gives_way_to_what_takes_the_focus(cx: &mut TestAppContext) {
         cx.executor().advance_clock(Duration::from_millis(50));
         !desk.shows("bots-peek", cx)
     });
+
+    // The pointer stays on the bot it clicked while another page opens.
+    on.set(false);
+    desk.draw(cx);
+    let at = point(px(20.), px(20.));
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    cx.simulate_click(at, Modifiers::default());
+    assert!(desk.shows("bots-peek", cx), "a click does not wait");
+    cx.update(|window, cx| other.focus(window, cx));
+    desk.draw(cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    assert!(!desk.shows("bots-peek", cx), "it does not come back over the page");
 }
 
 #[gpui_kit::test]
