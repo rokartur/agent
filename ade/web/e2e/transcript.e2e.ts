@@ -99,6 +99,7 @@ test("a reply draws code, a table, details and diagrams; dollars stay text with 
   // The line is highlighted in tokens, wraps as `wordWrap` says until "Wrap lines" turns it off, and copies without
   // its line numbers.
   const line = reply.getByText("const answer = 42;").first();
+  await toTop(app.page.getByTestId("chat"));
   await expect.poll(async () => (await hues(line)).size).toBeGreaterThan(1);
   const height = async () => (await line.boundingBox())!.height;
   await expect.poll(height).toBeGreaterThan(30);
