@@ -115,7 +115,7 @@ fn archived(id: &str, window: &mut Window, cx: &mut App) -> AnyElement {
     div()
         .id("archived conversation")
         .w_full()
-        .role(Role::Group)
+        .role(Role::Region)
         .aria_label(tr("Archived conversation", cx))
         .children(conversation.map(|conversation| div().relative().h(px(320.)).overflow_hidden().child(conversation)))
         .child(text(div(), 400, 14., 20.).p(px(12.)).text_color(look(cx).text_secondary).child(words))

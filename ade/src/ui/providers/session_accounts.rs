@@ -27,8 +27,8 @@ pub struct Ran {
 pub struct SessionAccounts {
     pub session: String,
     pub reply: Rc<SessionReply>,
-    /// What stands after an account's line, by its command.
-    pub labels: Rc<HashMap<String, String>>,
+    /// What stands after an account's line, by its command; what plugins name there changes while the dialog is open.
+    pub labels: Rc<dyn Fn(&App) -> HashMap<String, String>>,
     pub ran: Entity<Ran>,
     /// Picks an account with its command.
     pub run: Rc<dyn Fn(&str, &mut Window, &mut App)>,
@@ -104,12 +104,13 @@ impl SessionAccounts {
             .spawn(cx, async move |cx| {
                 let answer = answer.await;
                 let _ = cx.update(|window, cx| {
+                    let labels = (this.labels)(cx);
                     let handle = shown.update(cx, |shown, cx| {
                         shown.busy = false;
                         cx.notify();
                         match answer {
                             Ok(reply) => {
-                                shown.index = rows(&reply, &this.labels, &shown.query).iter().position(|row| row.command == command).unwrap_or(0);
+                                shown.index = rows(&reply, &labels, &shown.query).iter().position(|row| row.command == command).unwrap_or(0);
                                 shown.reply = Some(Rc::new(reply));
                                 shown.status = if change == Change::Refresh { "Account usage refreshed.".into() } else { "Account priority saved.".into() };
                                 shown.rows.get(shown.index).cloned()
@@ -133,7 +134,8 @@ fn draw(this: &Rc<SessionAccounts>, shown: &Entity<Shown>, window: &mut Window, 
     let filter = Draft::of("filter", "", "Filter accounts", window, cx);
     let query = Draft::text(&filter, cx);
     let reply = shown.read(cx).reply.clone().unwrap_or_else(|| this.reply.clone());
-    let visible = rows(&reply, &this.labels, &query);
+    let labels = (this.labels)(cx);
+    let visible = rows(&reply, &labels, &query);
     shown.update(cx, |shown, cx| {
         if shown.query != query {
             (shown.query, shown.index) = (query, 0);
@@ -152,7 +154,7 @@ fn draw(this: &Rc<SessionAccounts>, shown: &Entity<Shown>, window: &mut Window, 
     let (over, back) = (look(cx).foreground, look(cx).surface_muted);
     let list = visible.iter().enumerate().map(|(at, account)| {
         let line = reply.choices.iter().find(|choice| choice.command == account.command).map(|choice| choice.label.as_str()).unwrap_or_default();
-        let words = format!("{line} {}", this.labels.get(&account.command).map(String::as_str).unwrap_or_default());
+        let words = format!("{line} {}", labels.get(&account.command).map(String::as_str).unwrap_or_default());
         let handle = &handles[at];
         // The one the keyboard stands on is the row the keys mean.
         if handle.is_focused(window) && at != index {

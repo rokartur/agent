@@ -86,8 +86,9 @@ function keystroke(key: string) {
     if (!known) throw new Error(`no modifier ${part}`);
     return known;
   });
-  // A capital letter is the letter with Shift, as the page's keyboard has it.
-  if (/^[A-Z]$/.test(last) && !modifiers.includes("shift")) modifiers.push("shift");
+  // A capital letter is the letter with Shift, as the page's keyboard has it. In a shortcut it is only the key's name:
+  // `Control+A` of a browser's test held no Shift.
+  if (/^[A-Z]$/.test(last) && modifiers.length === 0) modifiers.push("shift");
   const code = /^(?:Key([A-Z])|Digit(\d))$/.exec(last);
   const name = (code?.[1] ?? code?.[2] ?? PLACES[last] ?? last).toLowerCase();
   return [...modifiers, KEYS[name] ?? name].join("-");

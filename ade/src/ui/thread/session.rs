@@ -210,6 +210,8 @@ pub struct Thread {
     /// The offer to go on elsewhere, and other computers that ask to be let in: they hear the host all the time.
     proposal: Entity<MoveProposal>,
     requests: Entity<LinkRequests>,
+    /// What the plugins of the session's agent say, for as long as the thread is attached.
+    plugins: Entity<super::plugins::Plugins>,
     handoff: Option<(bool, Entity<Handoff>)>,
     clones: Held<Vec<CloneSnapshot>>,
     offline_folded: bool,
@@ -273,8 +275,10 @@ impl Thread {
         let view = ipc::new_id();
         let turn = Turn::of(&conversation.read(cx).shown);
         let ended = conversation.read(cx).shown.ended;
+        let plugins = super::plugins::Plugins::of(&session, cx);
         let mut thread = Thread {
             id: session,
+            plugins,
             lane,
             view,
             info: None,
@@ -559,6 +563,8 @@ impl Thread {
             panel: self.panel(cx),
         };
         self.ground.update(cx, |ground, cx| ground.set(state, cx));
+        let fed = facts.served && self.left.is_none() && !blocked && !self.private() && self.info.as_ref().is_some_and(|info| info.remote_host.is_none());
+        self.plugins.update(cx, |plugins, cx| plugins.feed(fed, cx));
         self.now.update(cx, |now, cx| now.set_connected(connected, cx));
         let reasons = self.reasons(cx);
         let free = |reason: fn(&BranchOptions) -> &String| reasons.as_ref().is_none_or(|reasons| reason(reasons).is_empty());

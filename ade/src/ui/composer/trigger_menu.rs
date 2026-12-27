@@ -495,6 +495,7 @@ impl TriggerMenu {
         let disabled = item.disabled;
         text(div(), 400, 12., 16.)
             .id(at)
+            .when_some(item.group, |row, group| row.data("group", group))
             .role(Role::ListBoxOption)
             .aria_selected(active)
             .aria_label(SharedString::from(

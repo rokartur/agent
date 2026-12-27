@@ -1144,6 +1144,7 @@ impl Render for Transcript {
             .data("thread-scroll", "")
             .data("class", "transcript")
             .data("aria-live", "off")
+            .when(self.conversation.read(cx).working(), |thread| thread.data("aria-busy", "true"))
             .key_context("Thread")
             .role(Role::Log)
             .aria_label("Thread")

@@ -108,6 +108,8 @@ pub struct Workspace {
     was_sheet: bool,
     /// Gets the keyboard once it is drawn.
     keyboard: Option<String>,
+    /// The conversation the chat was sent to, whose field gets the keyboard once the list has it.
+    awaited: Option<String>,
     sidebar: Entity<sidebar::Sidebar>,
     desktop: Entity<desktop::Desktop>,
     pub quit: Entity<Quit>,
@@ -258,6 +260,7 @@ impl Workspace {
             threads: recent::Recent::default(),
             was_sheet: false,
             keyboard: None,
+            awaited: None,
             sidebar: cx.new(|cx| sidebar::Sidebar::new(window, cx)),
             desktop,
             quit,
@@ -514,6 +517,10 @@ impl Workspace {
                 window.defer(cx, move |window, cx| chip.focus(window, cx));
             }
         }
+        if self.awaited.is_some() && self.keyboard.as_deref() == Some("chat") && self.awaited != self.chat_id() {
+            return;
+        }
+        self.awaited = None;
         let Some(key) = self.keyboard.take() else { return };
         // Whoever covers the panes keeps it.
         if self.page.is_some() || self.panes.is_none() {
@@ -679,6 +686,7 @@ impl Workspace {
 
     fn visit(&mut self, id: String, window: &Window, cx: &mut Context<Self>) {
         self.show_panes(window, cx);
+        self.awaited = None;
         self.visits.visit(Some(id));
     }
 
@@ -723,7 +731,7 @@ impl Workspace {
         self.visit(id.clone(), window, cx);
         self.edit(|panes| panes.remove(&format!("lane:{id}")), cx);
         self.uncover_chat(window, cx);
-        self.keyboard = Some("chat".into());
+        (self.keyboard, self.awaited) = (Some("chat".into()), Some(id));
     }
 
     fn show_lane(&mut self, id: String, replace: Option<String>, window: &Window, cx: &mut Context<Self>) {

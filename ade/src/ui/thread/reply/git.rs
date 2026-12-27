@@ -335,7 +335,7 @@ impl Git {
             },
         )
         .absolute()
-        .size_full()
+        .inset_0()
     }
 
     /// What the panes copy: the open file's changes, or the list as text.

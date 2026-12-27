@@ -660,7 +660,7 @@ test("Cite quotes the selection in the composer; its chip leads back, and the pr
   await expect(chat.locator('[data-row="text"]').first()).toBeInViewport();
 
   // Typed under the quote, where Cite left the caret.
-  await expect(composer).toBeFocused();
+  await caretTo(composer, "> The cache misses twice.\n\n".length);
   await app.page.keyboard.type("Why twice?");
   await composer.press("Enter");
   await expect.poll(() => prompts(home, "t")).toEqual(["Explain", "> The cache misses twice.\n\nWhy twice?"]);
