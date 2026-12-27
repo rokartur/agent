@@ -100,6 +100,7 @@ fn open(cx: &mut TestAppContext) -> Open {
         app.manage(Mutex::new(store));
         app.manage(Sessions::default());
     });
+    cx.update(crate::live::install);
     let mut made = None;
     let window = cx.open_window(size(px(1100.), px(700.)), |window, cx| {
         look::install(Choice { reduced_motion: true, ..Choice::default() }, window, cx);

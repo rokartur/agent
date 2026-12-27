@@ -426,7 +426,7 @@ impl Element for CodeLines {
                 let text = rows.text(row, side);
                 let named = text.filter(|_| window.is_inspected()).and_then(|_| rows.named(row, side, window, cx));
                 let mut lit = own;
-                let mut draw = |window: &mut Window, cx: &mut App| {
+                let draw = |window: &mut Window, cx: &mut App| {
                     let signs = look
                         .gutter
                         .into_iter()
