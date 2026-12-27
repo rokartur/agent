@@ -858,7 +858,7 @@ impl Render for FileEditor {
             // The panels stand right under the text, or at the end of the view when it is longer.
             let rows = open.editor.read(cx).display_map().display_row_count();
             let high = rows as f32 * (size + 7.) + 2. * TOP;
-            div().flex().flex_col().size_full().bg(look.surface).child(div().w_full().h(px(high)).min_h_0().flex_shrink().child(text)).child(div().flex_none().w_full().child(open.finder.clone()))
+            div().flex().flex_col().size_full().bg(look.surface).child(div().w_full().h(px(high)).min_h_0().flex_shrink_1().child(text)).child(div().flex_none().w_full().child(open.finder.clone()))
         });
         let (matches, matched) = self.open.as_ref().map(|open| open.finder.read(cx).found(cx)).unwrap_or_default();
         let attribution = self.attribution.clone().map(|own| {

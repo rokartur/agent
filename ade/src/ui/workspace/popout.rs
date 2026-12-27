@@ -302,7 +302,7 @@ impl PopOut {
         let bar = drags_window(div().id("pop-out-bar")).flex().flex_none().items_center().h(px(40.)).gap(px(8.)).border_b_1().border_color(border).pr(px(12.)).pl(px(if cfg!(target_os = "macos") { 90. } else { 12. }));
         let tool = |id: &'static str, label: &str, glyph: &str, pressed: bool, cx: &gpui_kit::App| {
             let pressed_back = look(cx).foreground.opacity(0.09);
-            Button::new(id).size_of(Size::Sm).variant(Variant::Ghost).name(tr(label, cx)).when(pressed, |button| button.bg(pressed_back)).child(icon(glyph, 16.))
+            Button::new(id).size_of(Size::Sm).variant(Variant::Ghost).name(tr(label, cx)).pressed(pressed).when(pressed, |button| button.bg(pressed_back)).child(icon(glyph, 16.))
         };
         text(bar, 400, 14., 20.)
             .child(div().flex_1().min_w_0().truncate().child(name))
@@ -317,7 +317,7 @@ impl PopOut {
     fn body(&self, narrow: bool, cx: &mut Context<PopOut>) -> gpui_kit::AnyElement {
         let fill = || StyleRefinement::default().size_full();
         let border = look(cx).border;
-        let message = |said: SharedString| text(div().p(px(16.)), 400, 14., 20.).child(said).into_any_element();
+        let message = |said: SharedString| text(div().id("message").role(gpui_kit::Role::Status).p(px(16.)), 400, 14., 20.).child(said).into_any_element();
         if matches!(self.tab, Tab::Browser { .. }) {
             let back = Button::new("view-browser").size_of(Size::Sm).variant(Variant::Secondary).child(tr("Return to main window to view browser", cx)).on_click(cx.listener(|pop, _, window, cx| pop.give_back(window, cx)));
             let page = div().size_full().flex().flex_col().items_center().justify_center().gap(px(12.)).p(px(16.));
@@ -328,8 +328,8 @@ impl PopOut {
             return message(tr(if self.list.data(cx).is_none() { "Opening session…" } else { "This session is unavailable. Close this window and reopen the session from the sidebar." }, cx));
         }
         let Some(view) = &self.view else { return message(tr("Select a session", cx)) };
-        let main = div().flex().flex_col().flex_1().min_w_0().child(div().flex_1().min_h_0().child(view.view().cached(fill()))).children(self.terminal.as_ref().filter(|_| self.show_terminal).map(|(_, terminal)| {
-            div().flex_none().h(gpui_kit::relative(0.4)).border_t_1().border_color(border).child(terminal.view().cached(fill()))
+        let main = div().flex().flex_col().flex_1().min_w_0().child(div().data("tab-content", "chat").flex_1().min_h_0().child(view.view().cached(fill()))).children(self.terminal.as_ref().filter(|_| self.show_terminal).map(|(id, terminal)| {
+            div().data("tab-content", format!("terminal:{id}")).flex_none().h(gpui_kit::relative(0.4)).border_t_1().border_color(border).child(terminal.view().cached(fill()))
         }));
         let panel = self.panel.as_ref().map(|(shown, view)| {
             let back = look(cx).background;
@@ -340,11 +340,15 @@ impl PopOut {
                     .size_of(Size::Sm)
                     .variant(Variant::Ghost)
                     .rounded(radius::CONTROL)
+                    .pressed(*shown == tab)
                     .when(*shown == tab, |button| button.bg(pressed))
                     .child(title(&tab, cx))
                     .on_click(cx.listener(move |pop, _, window, cx| pop.show_panel(of.clone(), window, cx)))
             });
             div()
+                .id("panel")
+                .role(gpui_kit::Role::Complementary)
+                .aria_label(tr("Workspace panel", cx))
                 .flex()
                 .flex_col()
                 .min_h_0()

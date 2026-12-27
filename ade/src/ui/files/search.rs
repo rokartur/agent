@@ -673,7 +673,7 @@ mod tests {
         assert_eq!(places(&Query { word: true, ..query("needle") }, text), [0..6, 15..21]);
         assert_eq!(places(&query("e.*"), text), [20..23]);
         assert_eq!(places(&query("s\\nn"), text), [13..16]);
-        assert_eq!(places(&query(""), text), []);
+        assert!(places(&query(""), text).is_empty());
         assert_eq!(places(&query("ŁÓDŹ"), "Łódź łódź"), [0..7, 8..15]);
     }
 
@@ -682,7 +682,7 @@ mod tests {
         let expression = |search: &str| Query { regexp: true, ..query(search) };
         assert_eq!(places(&expression("^b.$"), "ab\nbc\nbd"), [3..5, 6..8]);
         assert_eq!(places(&expression("x*"), "axxb"), [1..3]);
-        assert_eq!(places(&expression("(a"), "(a"), []);
+        assert!(places(&expression("(a"), "(a").is_empty());
         assert!(expression("(a").pattern().is_none());
     }
 
