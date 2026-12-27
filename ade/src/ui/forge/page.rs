@@ -613,7 +613,7 @@ impl Items {
             .items_center()
             .gap(px(8.))
             .children(choose)
-            .child(Input::new(&self.view_name, tr("View name", cx)))
+            .child(div().w(px(180.)).child(Input::new(&self.view_name, tr("View name", cx))))
             .child(
                 Button::new("save-view")
                     .variant(Variant::Ghost)

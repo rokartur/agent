@@ -142,7 +142,7 @@ pub fn confirm_bar(id: &'static str, state: &Entity<Confirmed>, cx: &mut App) ->
         shown.push(alert(part(&id, "error"), error, cx));
     }
     if !message.is_empty() && ask.is_none() {
-        shown.push(status(part(&id, "message"), message, cx).into_any_element());
+        shown.push(status(part(&id, "message"), message, cx).aria_label("Result").into_any_element());
     }
     if let Some(ask) = ask {
         let secondary = look(cx).text_secondary;
