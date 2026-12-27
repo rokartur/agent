@@ -46,7 +46,8 @@ export function matches(text: string, wanted: Match, exact = false) {
 }
 
 /** Whether `node` or something it stands in is so. */
-const upward = (node: Node | null, is: (node: Node) => boolean): boolean => !!node && (is(node) || upward(node.parent, is));
+const upward = (node: Node | null, is: (node: Node) => boolean): boolean =>
+  !!node && (is(node) || upward(node.parent, is));
 
 export class Node {
   readonly children: Node[] = [];
@@ -280,7 +281,7 @@ function compound(text: string): Simple {
       else {
         const roles = TAGS[tag];
         if (!roles) throw new Unsupported(`the app has no <${tag}> (${text})`);
-        tests.push((node) => roles.includes(node.role));
+        tests.push((node) => node.raw.data?.tag === tag || roles.includes(node.role));
       }
     } else if ((found = take(/^[.#]((?:\\.|[\w-])+)/))) {
       const hash = found[0][0] === "#";
