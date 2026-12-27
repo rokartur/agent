@@ -319,7 +319,7 @@ export async function run(
     getElementById: (id: string) => look.element(look.root).querySelector(`#${id}`),
     elementFromPoint(x: number, y: number) {
       const over = [...look.root.within()].filter(
-        ({ visibleBox: box }) => box && x >= box[0] && x < box[0] + box[2] && y >= box[1] && y < box[1] + box[3],
+        ({ raw, visibleBox: box }) => raw.data?.pointer !== "none" && box && x >= box[0] && x < box[0] + box[2] && y >= box[1] && y < box[1] + box[3],
       );
       return over.length ? look.element(over.at(-1)!) : null;
     },

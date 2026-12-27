@@ -250,6 +250,8 @@ impl RenderOnce for Scrollbars {
         let entered = state.clone();
         div()
             .id(id)
+            // It lies over what scrolls and leaves the pointer to it, as `pointer-events: none` does.
+            .data("pointer", "none")
             .absolute()
             .inset_0()
             .on_hover(move |over, _, cx| {
