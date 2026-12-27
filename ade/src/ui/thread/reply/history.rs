@@ -13,6 +13,7 @@ use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, Focusable as _, Re
 use super::parts::{Desk, GROUPS, NextGroup, PreviousGroup, Rows, alert, bind_groups, copy, inner, small};
 use super::{Page, WIDTH};
 use crate::look::{look, radius, text};
+use crate::ui::keys;
 use crate::ui::kit::button::Variant;
 use crate::ui::kit::search_field::SearchField;
 use crate::ui::kit::tooltip::tip;
@@ -131,7 +132,10 @@ impl History {
         self.shown.clear();
         self.rows.reset(0, cx);
         self.asked += 1;
-        self.query.focus_handle(cx).focus(window, cx);
+        // What is typed changes the field that has the focus; as Escape empties it, the dialog closes and gives the focus back.
+        if !typed {
+            self.query.focus_handle(cx).focus(window, cx);
+        }
         self.wait = Some(cx.spawn(async move |this, cx| {
             if typed {
                 cx.background_executor().timer(TYPED).await;
@@ -240,10 +244,16 @@ impl Render for History {
             .enumerate()
             .map(|(at, (scope, label, _))| {
                 let chosen = *scope == self.search.scope;
-                small(("scope", at), if chosen { Variant::Secondary } else { Variant::Ghost }, *label, pending, cx.listener(move |this, _, window, cx| {
-                    let target = Search { scope: SCOPES[at].0, page: 0, ..this.search.clone() };
-                    this.change(target, false, window, cx);
-                }))
+                small(
+                    ("scope", at),
+                    if chosen { Variant::Secondary } else { Variant::Ghost },
+                    *label,
+                    pending,
+                    cx.listener(move |this, _, window, cx| {
+                        let target = Search { scope: SCOPES[at].0, page: 0, ..this.search.clone() };
+                        this.change(target, false, window, cx);
+                    }),
+                )
             })
             .collect();
         let says = match (&self.reply, &self.failed) {
@@ -260,13 +270,19 @@ impl Render for History {
         let retry = self.failed.as_ref().map(|_| Search::clone(&self.search));
         let retry = retry.map(|target| small("retry", Variant::Secondary, "Retry search", false, cx.listener(move |this, _, window, cx| this.change(target.clone(), false, window, cx))));
         let problem = self.failed.clone().unwrap_or_else(|| self.desk.error(cx));
-        let copies = small("copy", Variant::Secondary, if self.copied { "Copied" } else { "Copy" }, self.reply.is_none() || pending, cx.listener(|this, _, _, cx| {
-            if let Some(reply) = &this.reply {
-                copy(reply.copy.clone().unwrap_or_else(|| reply.text.clone()), cx);
-                this.copied = true;
-                cx.notify();
-            }
-        }));
+        let copies = small(
+            "copy",
+            Variant::Secondary,
+            if self.copied { "Copied" } else { "Copy" },
+            self.reply.is_none() || pending,
+            cx.listener(|this, _, _, cx| {
+                if let Some(reply) = &this.reply {
+                    copy(reply.copy.clone().unwrap_or_else(|| reply.text.clone()), cx);
+                    this.copied = true;
+                    cx.notify();
+                }
+            }),
+        );
         let done = small("done", Variant::Primary, "Done", false, cx.listener(|this, _, window, cx| this.desk.close(window, cx)));
         div()
             .flex()
@@ -289,13 +305,13 @@ impl Render for History {
                     }))
                     .capture_action(cx.listener(|this, _: &field::Enter, window, cx| {
                         cx.stop_propagation();
-                        if let Some(choice) = this.shown.get(this.active).filter(|_| !this.desk.pending(cx)) {
+                        if let Some(choice) = this.shown.get(this.active).filter(|_| !keys::held(cx) && !this.desk.pending(cx)) {
                             this.desk.run(choice.command.clone(), window, cx);
                         }
                     }))
                     .child(SearchField::new(&self.query, "Filter choices")),
             )
-            .child(text(div(), 400, 12., 16.).id("found").role(Role::Status).min_h(px(16.)).text_color(secondary).child(readable("found-text", says)))
+            .child(text(div(), 400, 12., 16.).id("found").data("tag", "pre").role(Role::Status).min_h(px(16.)).text_color(secondary).child(readable("found-text", says)))
             .child(self.rows.draw("prompts", "Choices", 40., high * 0.41, inner(WIDTH, window), draw))
             .children(alert(problem, cx))
             .child(div().flex().flex_wrap().items_center().gap(px(8.)).children(previous).children(next).children(retry).child(div().flex_1()).child(copies).child(done))

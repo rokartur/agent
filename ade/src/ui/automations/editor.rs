@@ -22,7 +22,7 @@ use crate::ui::kit::select::{Choice, Select};
 use crate::ui::kit::switch::Switch;
 use crate::ui::kit::textarea::Textarea;
 use crate::ui::kit::{focus_ring, focus_visible};
-use crate::ui::projects::raw::{Area, Text, alert, footer, note, small_button};
+use crate::ui::projects::raw::{Area, Text, alert, footer, note, paragraph, small_button};
 
 /// Under this width the fields that stand side by side stand under each other.
 const NARROW: f32 = 576.;
@@ -350,7 +350,7 @@ impl Editor {
             .flex()
             .flex_col()
             .gap(px(12.))
-            .child(note("The task gets an address when it is saved. Whoever can send to it can start the task, so check a signature when the sender offers one.", cx))
+            .child(paragraph("The task gets an address when it is saved. Whoever can send to it can start the task, so check a signature when the sender offers one.", cx))
             .child(signed)
             .children(signature)
             .child(self.input(Part::ReplayKey, "Ignore a repeated request with the same", Some(Field::ReplayKey)).description("A request whose key was seen in the last 7 days starts nothing."))
@@ -441,7 +441,9 @@ impl Render for Editor {
                 let time = self.input(Part::Time, "Time", Some(Field::Time)).description("In this computer's time zone.");
                 div().flex().flex_col().gap(px(16.)).child(time).child(self.days(window, cx)).into_any_element()
             }
-            TriggerKind::Cron => self.input(Part::Cron, "Cron expression", Some(Field::Cron)).description("Minute, hour, day of month, month, weekday, in this computer's time zone.").into_any_element(),
+            TriggerKind::Cron => {
+                self.input(Part::Cron, "Cron expression", Some(Field::Cron)).description("Minute, hour, day of month, month, weekday, in this computer's time zone.").into_any_element()
+            }
             TriggerKind::Once => self.input(Part::RunAt, "Day and time", Some(Field::RunAt)).into_any_element(),
             TriggerKind::Webhook => self.webhook(narrow, cx).into_any_element(),
         };
@@ -472,7 +474,11 @@ impl Render for Editor {
             self.choice("workflow", "Workflow", options.collect(), at, move |form, at| form.workflow = files[at].clone(), cx)
         });
         let cancel = Button::new("cancel").variant(Variant::Ghost).label("Cancel").disabled(self.saving).on_click(cx.listener(|editor, _, window, cx| editor.close(window, cx)));
-        let save = Button::new("save").variant(Variant::Primary).label(if form.id.is_some() { "Save task" } else { "Add task" }).loading(self.saving).on_click(cx.listener(|editor, _, window, cx| editor.save(window, cx)));
+        let save = Button::new("save")
+            .variant(Variant::Primary)
+            .label(if form.id.is_some() { "Save task" } else { "Add task" })
+            .loading(self.saving)
+            .on_click(cx.listener(|editor, _, window, cx| editor.save(window, cx)));
         div()
             .flex()
             .flex_col()

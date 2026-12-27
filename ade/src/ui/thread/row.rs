@@ -9,17 +9,18 @@ use gpui_kit::{AnyElement, App, ClickEvent, ClipboardItem, Context, Div, FontWei
 use serde_json::Value;
 
 use super::controls::{FADE, action, card, card_head, disclosure, line, plain_button};
-use super::prose::{self, OnLink, document, plain};
+use super::links::{self, LinkKind};
+use super::prose::{self, OnAux, OnLink, document, plain};
 use super::rows::{Body, Call, Footer, Mention, Row, mentions, prompt_comments};
 use super::shown::{self, ForkRequest, is_bare_head, is_shell_result, visible_text};
 use super::transcript::{Act, LANE, Transcript};
-use super::links::{self, LinkKind};
 use super::{cards, media, prompt_link, times, tools};
 use crate::look::{fade, look, mix_srgb, mono_family, radius, text};
 use crate::prefs::Streaming;
+use crate::ui::data;
+use crate::ui::diagnostics::feedback::RequestCard;
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
-use crate::ui::data;
 use crate::ui::kit::markdown::Markdown;
 use crate::ui::kit::menu::{Item, Items, Menu};
 use crate::ui::kit::overlay::Align;
@@ -97,7 +98,7 @@ fn numbered(attachments: &[String]) -> Vec<(usize, bool)> {
 }
 
 /// What a turn's head says once it is over.
-fn ended_label(footer: &Footer) -> Option<String> {
+pub(super) fn ended_label(footer: &Footer) -> Option<String> {
     let ended = footer.ended.as_ref()?;
     let took = times::duration(footer.timing.as_ref().map_or(ended.at as f64 - footer.started as f64, |timing| timing.elapsed as f64));
     Some(match ended.reason.as_str() {
@@ -111,7 +112,18 @@ fn ended_label(footer: &Footer) -> Option<String> {
 /// A chip under a prompt: a file, a skill or a session it names.
 fn chip(glyph: &str, label: impl Into<SharedString>, cx: &App) -> Div {
     let look = look(cx);
-    text(div(), 400, 12., 16.).flex().h(px(28.)).items_center().gap(px(4.)).rounded_full().border_1().border_color(look.border).px(px(8.)).text_color(look.text_secondary).child(icon(glyph, 16.)).child(label.into())
+    text(div(), 400, 12., 16.)
+        .flex()
+        .h(px(28.))
+        .items_center()
+        .gap(px(4.))
+        .rounded_full()
+        .border_1()
+        .border_color(look.border)
+        .px(px(8.))
+        .text_color(look.text_secondary)
+        .child(icon(glyph, 16.))
+        .child(label.into())
 }
 
 /// What a row is called to the end to end tests, by the names the web's rows have.
@@ -165,7 +177,7 @@ impl Transcript {
         let wide = matches!(row.body, Body::Html { app: None, .. });
         let body = self.draw_body(ix, at, &row, window, cx);
         let side = if window.viewport_size().width >= px(640.) { 48. } else { 12. };
-        let feedback = self.draw_feedback(ix, window, cx);
+        let feedback = self.draw_feedback(ix);
         div()
             .id(("row", row.id as u64))
             .data("index", ix)
@@ -266,9 +278,11 @@ impl Transcript {
         action(label, label, glyph, cx, cx.listener(move |this, _, _, cx| this.copy(id, label, text.clone(), cx)))
     }
 
-    /// The reports the agent filed in a turn stand under its last row. Their cards belong to the diagnostics area.
-    fn draw_feedback(&mut self, _ix: usize, _: &mut Window, _: &mut Context<Transcript>) -> Option<AnyElement> {
-        None
+    /// The reports the agent filed in a turn stand under its last row.
+    fn draw_feedback(&self, ix: usize) -> Option<impl IntoElement + use<>> {
+        let filed = self.filed.get(&ix)?;
+        let cards = filed.iter().map(|request| RequestCard { request: request.clone(), thread: self.session.clone() });
+        Some(div().id("feedback").data("thread-feedback", "").flex().flex_col().gap(px(8.)).mx_auto().w_full().min_w_0().max_w(LANE).pb(px(8.)).children(cards))
     }
 
     fn draw_body(&mut self, ix: usize, at: usize, row: &Rc<Row>, window: &mut Window, cx: &mut Context<Transcript>) -> AnyElement {
@@ -284,7 +298,7 @@ impl Transcript {
                 _ => SharedString::default(),
             };
             let head = disclosure("sender", open, Some("inbox"), sender, false, secondary, cx.listener(move |this, _, _, cx| this.toggle(id, None, cx)));
-            let body = open.then(|| document("text", words_at(div()).pl(px(20.)).text_color(secondary).child(prose::linked("words", whole, &on_link)), self.marks(ix), None, cx));
+            let body = open.then(|| document("text", words_at(div()).pl(px(20.)).text_color(secondary).child(prose::linked("words", whole, &on_link).on_aux(on_aux(cx))), self.marks(ix), None, cx));
             return div().child(head).children(body).into_any_element();
         }
         // A request waits over the composer, with all it asks.
@@ -294,7 +308,7 @@ impl Transcript {
             Body::Text(text) => {
                 let (live, coming) = (self.streaming.mode == Streaming::Live, self.streamed == Some(ix));
                 let whole = self.words(row, text);
-                let paced = streaming::smooth("pace", &whole, coming && live, window, cx).0;
+                let paced = streaming::smooth(("pace", id as u64), &whole, coming && live, window, cx).0;
                 let visible = if coming && live {
                     paced
                 } else if coming {
@@ -312,7 +326,8 @@ impl Transcript {
                 let open = self.is_open(row, None, cx);
                 let head = disclosure("thinking", open, None, "Thinking", false, secondary, cx.listener(move |this, _, _, cx| this.toggle(id, None, cx)));
                 let words: SharedString = if open { self.words(row, thought) } else { thought.splitn(3, '\n').take(2).collect::<Vec<_>>().join("\n").into() };
-                let body = words_at(div()).pl(px(20.)).text_color(secondary).when(!open, |body| body.line_clamp(2)).map(|body| if open { body.child(plain(words)) } else { body.child(words) });
+                let body =
+                    words_at(div()).pl(px(20.)).text_color(secondary).when(!open, |body| body.line_clamp(2)).map(|body| if open { body.child(plain(words).pretty()) } else { body.child(words) });
                 div().child(head).child(document("text", body, self.marks(ix), None, cx)).into_any_element()
             }
             Body::Image { mime, data } => media::picture(("image", id as u64), mime, data, window, cx),
@@ -339,7 +354,14 @@ impl Transcript {
                     _ if *context => ("inbox", format!("Kept for the next prompt ({trigger})")),
                     _ => ("bell", format!("Woke on {trigger}")),
                 };
-                let line = words_at(div()).flex().items_center().gap(px(8.)).text_color(secondary).child(icon(glyph, 16.)).child(div().flex_none().font_weight(FontWeight::MEDIUM).child(lead)).child(div().min_w_0().truncate().child(text.clone()));
+                let line = words_at(div())
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .text_color(secondary)
+                    .child(icon(glyph, 16.))
+                    .child(div().flex_none().font_weight(FontWeight::MEDIUM).child(lead))
+                    .child(div().min_w_0().truncate().child(text.clone()));
                 line.into_any_element()
             }
             Body::LinkRequest { seq, link, number, answer } => {
@@ -364,7 +386,12 @@ impl Transcript {
                         _ => ("square", secondary, false),
                     };
                     let words = plain(entry.content.clone()).styled(if done { vec![(0..entry.content.len(), struck())] } else { Vec::new() });
-                    text(div(), 400, 13., 19.5).flex().items_center().gap(px(8.)).child(icon(glyph, 16.).text_color(color)).child(div().min_w_0().when(done, |words| words.text_color(secondary)).child(words))
+                    text(div(), 400, 13., 19.5)
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(icon(glyph, 16.).text_color(color))
+                        .child(div().min_w_0().when(done, |words| words.text_color(secondary)).child(words))
                 });
                 let body = div().flex().flex_col().gap(px(8.)).child(title).children(entries);
                 card(cx).child(document("text", body, self.marks(ix), None, cx)).into_any_element()
@@ -374,7 +401,7 @@ impl Transcript {
                 // An open question shows its hooks beside its buttons.
                 let preview = if permission.answer.is_some() || tools::push_hooks(&permission.tool).is_none() { tools::tool_preview(&permission.tool, cx) } else { Vec::new() };
                 let answer = permission.answer.clone().unwrap_or_else(|| "not answered".into());
-                let body = div().flex().flex_col().gap(px(8.)).children(preview).child(text(div(), 400, 12., 16.).text_color(secondary).child(plain(answer)));
+                let body = div().flex().flex_col().gap(px(8.)).children(preview).child(text(div(), 400, 12., 16.).text_color(secondary).child(plain(answer).pretty()));
                 card(cx).child(card_head("triangle-alert", warning, permission.title.clone())).child(document("text", body, self.marks(ix), None, cx)).into_any_element()
             }
             Body::Question(_) if pending => line("message-circle", secondary, "Input requested").into_any_element(),
@@ -385,12 +412,22 @@ impl Transcript {
                 }
                 let words = self.words(row, &question.message);
                 let answer = question.answer.clone().unwrap_or_else(|| "not answered".into());
-                let body = div().flex().flex_col().gap(px(8.)).child(self.markdown(words, false, cx)).child(text(div(), 400, 12., 16.).text_color(secondary).child(plain(answer)));
+                let body = div().flex().flex_col().gap(px(8.)).child(self.markdown(words, false, cx)).child(text(div(), 400, 12., 16.).text_color(secondary).child(plain(answer).pretty()));
                 card(cx).child(document("text", body, self.marks(ix), None, cx)).into_any_element()
             }
             Body::Divider(words) => {
                 let rule = || div().h(px(1.)).flex_1().bg(border);
-                text(div(), 400, 12., 16.).id("divider").role(Role::Splitter).flex().items_center().gap(px(12.)).text_color(secondary).child(rule()).child(words.clone()).child(rule()).into_any_element()
+                text(div(), 400, 12., 16.)
+                    .id("divider")
+                    .role(Role::Splitter)
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .text_color(secondary)
+                    .child(rule())
+                    .child(words.clone())
+                    .child(rule())
+                    .into_any_element()
             }
             Body::Note(whole) => {
                 let lower = whole.to_lowercase();
@@ -399,7 +436,7 @@ impl Transcript {
                 let (tag, said) = note(whole);
                 let lead = format!("* {tag}: ");
                 let medium = HighlightStyle { font_weight: Some(FontWeight::MEDIUM), ..Default::default() };
-                let words = plain(format!("{lead}{said}")).styled(vec![(0..lead.len(), medium)]);
+                let words = plain(format!("{lead}{said}")).pretty().styled(vec![(0..lead.len(), medium)]);
                 document("text", words_at(div()).when(failed, |words| words.data("class", "text-danger")).text_color(color).child(words), self.marks(ix), None, cx).into_any_element()
             }
             Body::Banner { text, rate_limit, at: came } => self.draw_banner(ix, at, text, *rate_limit, *came, cx),
@@ -407,22 +444,13 @@ impl Transcript {
         }
     }
 
-    /// An answer's Markdown. While it comes, `live` shows a caret after it.
     /// Markdown whose links open, and show what else can be done with them on a right click.
     fn markdown(&self, words: SharedString, streaming: bool, cx: &mut Context<Transcript>) -> Markdown {
-        let me = cx.weak_entity();
-        prose::markdown("words", words, streaming, &self.on_link, cx).on_aux(move |target, event, window, cx| {
-            let href = target.href.clone();
-            if event.is_middle_click() {
-                let modified = event.modifiers().secondary(cx);
-                let _ = me.update(cx, |_, cx| cx.emit(Act::Link { url: href.to_string(), modified }));
-            } else if event.is_right_click() && links::link_kind(&href) == LinkKind::Web {
-                let (me, url, image) = (me.clone(), links::web_url(&href), target.image);
-                context_menu::open(event.position(), move |items, _, _| link_menu(items, &url, image, &me), window, cx);
-            }
-        })
+        let on_aux = on_aux(cx);
+        prose::markdown("words", words, streaming, &self.on_link, cx).on_aux(move |target, event, window, cx| on_aux(&target.href, target.image, event, window, cx))
     }
 
+    /// An answer's Markdown. While it comes, `live` shows a caret after it.
     fn draw_reply(&mut self, ix: usize, id: i64, words: SharedString, coming: bool, live: bool, cx: &mut Context<Transcript>) -> AnyElement {
         let body = self.markdown(words, coming && live, cx);
         cited(document("text", div().px(px(4.)).py(px(2.)).child(body), self.marks(ix), self.spoken(id, cx), cx))
@@ -438,7 +466,8 @@ impl Transcript {
         let small = || text(div(), 400, 12., 16.);
         let mut fold = None;
         let words = if let Some(comments) = prompt_comments(prompt) {
-            let comments = comments.into_iter().map(|(anchor, comment)| div().child(small().font_family(mono.clone()).text_color(secondary).child(plain(anchor))).child(plain(comment)));
+            let comments =
+                comments.into_iter().map(|(anchor, comment)| div().child(small().font_family(mono.clone()).text_color(secondary).child(plain(anchor).pretty())).child(plain(comment).pretty()));
             div().flex().flex_col().gap(px(8.)).child(small().text_color(secondary).child(plain("Review comments"))).children(comments)
         } else {
             let (long, open) = (prompt.split('\n').nth(FOLD_AFTER).is_some(), self.is_open(row, None, cx));
@@ -447,9 +476,18 @@ impl Transcript {
                 text(plain_button("fold", label), 400, 12., 16.).pt(px(4.)).text_color(secondary).child(label).on_click(cx.listener(move |this, _, _, cx| this.toggle(id, None, cx)))
             });
             let shown: SharedString = if long && !open { prompt.split('\n').take(FOLDED_LINES).collect::<Vec<_>>().join("\n").into() } else { self.words(row, prompt) };
-            div().child(plain(shown))
+            div().child(plain(shown).pretty())
         };
-        let bubble = text(div(), 400, 14., 22.75).data("class", "bubble").relative().max_w(gpui_kit::relative(0.8)).min_w_0().rounded(radius::XL2).bg(bubble).p(px(12.)).child(document("text", words, self.marks(ix), None, cx)).children(fold);
+        let bubble = text(div(), 400, 14., 22.75)
+            .data("class", "bubble")
+            .relative()
+            .max_w(gpui_kit::relative(0.8))
+            .min_w_0()
+            .rounded(radius::XL2)
+            .bg(bubble)
+            .p(px(12.))
+            .child(document("text", words, self.marks(ix), None, cx))
+            .children(fold);
         let named = mentions(prompt);
         let chips: Vec<AnyElement> = named
             .into_iter()
@@ -504,7 +542,12 @@ impl Transcript {
         let error = made.and_then(|made| made.error.clone());
         let button = |id: &'static str, label: &'static str, variant, linked| {
             let kind = link.to_string();
-            Button::new(id).variant(variant).size_of(Size::Sm).label(label).disabled(busy).on_click(cx.listener(move |this: &mut Transcript, _: &ClickEvent, _, cx| this.decide(seq, kind.clone(), number, linked, cx)))
+            Button::new(id)
+                .variant(variant)
+                .size_of(Size::Sm)
+                .label(label)
+                .disabled(busy)
+                .on_click(cx.listener(move |this: &mut Transcript, _: &ClickEvent, _, cx| this.decide(seq, kind.clone(), number, linked, cx)))
         };
         let buttons = [button("link", "Link", Variant::Secondary, true), button("dismiss", "Dismiss", Variant::Ghost, false)];
         div().flex().flex_wrap().gap(px(4.)).children(buttons).children(error.map(|error| div().id("problem").role(Role::Alert).text_color(danger).child(error))).into_any_element()
@@ -544,14 +587,21 @@ impl Transcript {
         let report = steps.iter().rev().find_map(|step| step.input["message"].as_str());
         let title = if self.can.subagents {
             let id = call.id.clone();
-            plain_button("open", call.title.clone()).w_full().truncate().cursor_pointer().hover(|title| title.underline()).child(call.title.clone()).on_click(cx.listener(move |_, _, _, cx| cx.emit(Act::Subagent(id.clone())))).into_any_element()
+            plain_button("open", call.title.clone())
+                .w_full()
+                .truncate()
+                .cursor_pointer()
+                .hover(|title| title.underline())
+                .child(call.title.clone())
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(Act::Subagent(id.clone()))))
+                .into_any_element()
         } else {
             call.title.clone().into_any_element()
         };
         card(cx)
             .child(card_head("bot", secondary, title))
-            .child(text(div(), 400, 12., 16.).text_color(if status == "failed" { danger } else { secondary }).child(plain(format!("Subagent, {count}, {status}"))))
-            .children(report.map(|report| text(div(), 400, 13., 19.5).text_color(secondary).child(plain(report.to_string()))))
+            .child(text(div(), 400, 12., 16.).text_color(if status == "failed" { danger } else { secondary }).child(plain(format!("Subagent, {count}, {status}")).pretty()))
+            .children(report.map(|report| text(div(), 400, 13., 19.5).text_color(secondary).child(plain(report.to_string()).pretty())))
             .into_any_element()
     }
 
@@ -586,8 +636,16 @@ impl Transcript {
             .child(div().min_w_0().flex_1().font_weight(FontWeight::MEDIUM).text_color(color).child(plain(title)))
             .children(retry)
             .children(time);
-        let words = text(div(), 400, 14., 22.75).ml(px(30.)).py(px(4.)).text_color(fade(foreground, 0.8)).child(plain(message.to_string()));
-        div().id("banner").data("aria-live", "polite").role(Role::Alert).aria_label("Activity").a11y_synthetic_children(|node| node.parent_node().set_live(Live::Polite)).p(px(2.)).child(document("text", div().child(head).child(words), self.marks(ix), None, cx)).into_any_element()
+        let words = text(div(), 400, 14., 22.75).ml(px(30.)).py(px(4.)).text_color(fade(foreground, 0.8)).child(plain(message.to_string()).pretty());
+        div()
+            .id("banner")
+            .data("aria-live", "polite")
+            .role(Role::Alert)
+            .aria_label("Activity")
+            .a11y_synthetic_children(|node| node.parent_node().set_live(Live::Polite))
+            .p(px(2.))
+            .child(document("text", div().child(head).child(words), self.marks(ix), None, cx))
+            .into_any_element()
     }
 
     /// A turn's head, as T3 Code's: "Working for" while it runs, then how long it took and how it ended, which folds the
@@ -669,6 +727,20 @@ fn link_menu(items: Items, url: &str, image: bool, transcript: &WeakEntity<Trans
         .item(Item::new("Open in integrated browser").on_select(act(Act::Browser)))
         .item(Item::new("Open in system browser").on_select(act(|url| Act::Link { url, modified: false })))
         .item(Item::new(if image { "Copy URL" } else { "Copy Link" }).on_select(move |_, cx| cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()))))
+}
+
+/// The middle button opens a link as a click does, the right one shows its menu.
+fn on_aux(cx: &Context<Transcript>) -> OnAux {
+    let me = cx.weak_entity();
+    Rc::new(move |href, image, event, window, cx| {
+        if event.is_middle_click() {
+            let modified = event.modifiers().secondary(cx);
+            let _ = me.update(cx, |_, cx| cx.emit(Act::Link { url: href.to_string(), modified }));
+        } else if event.is_right_click() && links::link_kind(href) == LinkKind::Web {
+            let (me, url) = (me.clone(), links::web_url(href));
+            context_menu::open(event.position(), move |items, _, _| link_menu(items, &url, image, &me), window, cx);
+        }
+    })
 }
 
 /// What a click on a link of the transcript asks the session view.

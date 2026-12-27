@@ -11,8 +11,8 @@ use gpui_kit::component::input as field;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, ElementId, Entity, FocusHandle, Focusable, FontWeight, Hsla, KeyDownEvent, ListAlignment, ListState, Render, Role, ScrollHandle, SharedString, Subscription, Toggled, Window, div,
-    list, point, px, relative, transparent_black,
+    AnyElement, App, ClickEvent, Context, ElementId, Entity, FocusHandle, Focusable, FontWeight, Hsla, KeyDownEvent, ListAlignment, ListState, Render, Role, ScrollHandle, SharedString, Subscription,
+    Toggled, Window, div, list, point, px, relative, transparent_black,
 };
 
 use super::data;
@@ -31,7 +31,8 @@ use crate::query::{self, Held};
 /// Below this width the list and the reply show one at a time, Tailwind's `md`.
 const SPLIT: f32 = 768.;
 
-const KINDS: [(&str, Option<Kind>); 5] = [("all", None), ("needs_you", Some(Kind::NeedsYou)), ("finished", Some(Kind::Finished)), ("failed", Some(Kind::Failed)), ("new_worktree", Some(Kind::NewWorktree))];
+const KINDS: [(&str, Option<Kind>); 5] =
+    [("all", None), ("needs_you", Some(Kind::NeedsYou)), ("finished", Some(Kind::Finished)), ("failed", Some(Kind::Failed)), ("new_worktree", Some(Kind::NewWorktree))];
 
 /// The entries every word of `query` is in, of `kind`, the latest first unless `oldest`.
 fn matching(entries: &[Entry], query: &str, kind: Option<Kind>, oldest: bool) -> Vec<Rc<Entry>> {
@@ -330,16 +331,28 @@ impl ActivityPage {
         let words = [entry.title.as_str(), &entry.ago, entry.kind.label(), "in", &entry.project, &first, if entry.unread { "Unread" } else { "" }];
         let name = words.into_iter().filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ");
         let small = || text(div(), 400, 12., 16.);
-        let title = text(div(), if entry.unread { 600 } else { 400 }, 14., 20.).min_w_0().flex_1().truncate().child(entry.title.clone());
+        let title = text(div(), 400, 14., 20.).min_w_0().flex_1().truncate().child(entry.title.clone());
         let body = div()
             .flex()
             .flex_1()
             .min_w_0()
             .flex_col()
-            .child(div().flex().items_baseline().gap(px(8.)).child(title).child(small().flex_none().text_color(secondary).child(entry.ago.clone())))
-            .child(small().flex().gap(px(4.)).child(div().flex_none().text_color(kind).child(entry.kind.label())).child(div().min_w_0().truncate().text_color(secondary).child(format!("in {}", entry.project))))
+            .child(div().flex().items_start().gap(px(8.)).child(title).child(small().mt(px(2.5)).flex_none().text_color(secondary).child(entry.ago.clone())))
+            .child(
+                small()
+                    .flex()
+                    .gap(px(4.))
+                    .child(div().flex_none().text_color(kind).child(entry.kind.label()))
+                    .child(div().min_w_0().truncate().text_color(secondary).child(format!("in {}", entry.project))),
+            )
             .children((!entry.reply.is_empty()).then(|| small().truncate().text_color(secondary).child(first)));
-        let back = if checked { fade(accent, 0.1) } else if current { muted } else { transparent_black() };
+        let back = if checked {
+            fade(accent, 0.1)
+        } else if current {
+            muted
+        } else {
+            transparent_black()
+        };
         let focus = self.rows.get(&entry.id).cloned().unwrap_or_else(|| cx.focus_handle());
         let ring = super::kit::focus_visible(&focus, window).then(|| super::kit::focus_ring(px(0.), 0., -2., cx));
         let id = entry.id.clone();
@@ -387,7 +400,7 @@ impl ActivityPage {
         };
         let mark = button("mark-read", label, self.busy || unread.is_empty()).on_click(cx.listener(move |this, _, _, cx| this.change(Change::Read(unread.clone(), false), cx)));
         let header = div().flex().flex_wrap().items_center().gap(px(6.)).border_b_1().border_color(border).px(px(12.)).py(px(6.));
-        let title = text(div(), 500, 14., 20.).id("title").role(Role::Heading).aria_label("Activity").mr_auto().child("Activity");
+        let title = text(div(), 500, 14., 20.).id("title").role(Role::Heading).aria_level(1).aria_label("Activity").mr_auto().child("Activity");
         let count: Option<SharedString> = (!checked.is_empty()).then(|| format!("{} selected", checked.len()).into());
         let count = count.map(|count| text(div(), 400, 12., 16.).id("selected").role(Role::Status).aria_label(count.clone()).text_color(secondary).child(count));
         let selection = (!checked.is_empty()).then(|| {
@@ -462,10 +475,11 @@ impl ActivityPage {
             this.restart(cx);
         }));
         let orders = [Choice::new("newest", "Newest first"), Choice::new("oldest", "Oldest first")];
-        let order = Select::new("order", "Order", if self.oldest { "oldest" } else { "newest" }).options(orders).w_auto().gap(px(4.)).px(px(8.)).on_change(cx.listener(|this, value: &SharedString, _, cx| {
-            this.oldest = value == "oldest";
-            this.restart(cx);
-        }));
+        let order =
+            Select::new("order", "Order", if self.oldest { "oldest" } else { "newest" }).options(orders).w_auto().gap(px(4.)).px(px(8.)).on_change(cx.listener(|this, value: &SharedString, _, cx| {
+                this.oldest = value == "oldest";
+                this.restart(cx);
+            }));
         div().flex().flex_wrap().items_center().gap(px(6.)).border_b_1().border_color(border).px(px(8.)).py(px(6.)).child(search).child(kind).child(order).into_any_element()
     }
 
@@ -475,11 +489,21 @@ impl ActivityPage {
             let back = Button::new("back").size_of(Size::Sm).variant(Variant::Ghost).name("Back to the list").track_focus(&self.back).icon("arrow-left", 16.);
             back.on_click(cx.listener(|this, _, window, cx| this.focus_row(this.active() as isize, false, window, cx)))
         });
-        let title = text(div(), 500, 14., 20.).id("reply-title").role(Role::Heading).aria_label(entry.title.clone()).truncate().child(entry.title.clone());
+        let title = text(div(), 500, 14., 20.).id("reply-title").role(Role::Heading).aria_level(2).aria_label(entry.title.clone()).truncate().child(entry.title.clone());
         let title = super::kit::tooltip::tip(title, entry.title.clone().into());
         let where_ = text(div(), 400, 12., 16.).truncate().text_color(secondary).child(format!("{} in {}, {}", entry.kind.label(), entry.project, entry.ago));
         let open = Button::new("open").size_of(Size::Sm).variant(Variant::Secondary).label("Open session").on_click(cx.listener(|this, _, window, cx| this.open(window, cx)));
-        let bar = div().flex().items_center().gap(px(8.)).border_b_1().border_color(border).px(px(12.)).py(px(8.)).children(back).child(div().min_w_0().flex_1().child(title).child(where_)).child(div().flex_none().child(open));
+        let bar = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .border_b_1()
+            .border_color(border)
+            .px(px(12.))
+            .py(px(8.))
+            .children(back)
+            .child(div().min_w_0().flex_1().child(title).child(where_))
+            .child(div().flex_none().child(open));
         let reply = if entry.reply.is_empty() {
             text(div(), 400, 14., 20.).text_color(secondary).child("No reply yet.").into_any_element()
         } else {
@@ -508,13 +532,34 @@ impl Render for ActivityPage {
         let asking = self.feed.read(cx).loading;
         let issue = self.issue.clone().map(|issue| text(div(), 400, 14., 20.).id("issue").role(Role::Alert).aria_label(issue.clone()).px(px(12.)).py(px(8.)).text_color(danger).child(issue));
         let failed = error.clone().map(|error| {
-            let retry = Button::new("retry").size_of(Size::Sm).variant(Variant::Secondary).label("Retry").disabled(asking).on_click(cx.listener(|this, _, _, cx| this.feed.update(cx, |feed, cx| feed.refetch(cx))));
-            text(div(), 400, 14., 20.).id("failed").role(Role::Alert).aria_label(error.clone()).flex().items_center().gap(px(8.)).px(px(12.)).py(px(8.)).text_color(danger).child(div().min_w_0().child(error)).child(retry)
+            let retry = Button::new("retry")
+                .size_of(Size::Sm)
+                .variant(Variant::Secondary)
+                .label("Retry")
+                .disabled(asking)
+                .on_click(cx.listener(|this, _, _, cx| this.feed.update(cx, |feed, cx| feed.refetch(cx))));
+            text(div(), 400, 14., 20.)
+                .id("failed")
+                .role(Role::Alert)
+                .aria_label(error.clone())
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .px(px(12.))
+                .py(px(8.))
+                .text_color(danger)
+                .child(div().min_w_0().child(error))
+                .child(retry)
         });
-        let loading = (!loaded && error.is_none()).then(|| text(div(), 400, 14., 20.).id("loading").role(Role::Status).aria_label("Loading activity…").p(px(12.)).text_color(secondary).child("Loading activity…"));
+        let loading = (!loaded && error.is_none())
+            .then(|| text(div(), 400, 14., 20.).id("loading").role(Role::Status).aria_label("Loading activity…").p(px(12.)).text_color(secondary).child("Loading activity…"));
         let filtered = !self.query.read(cx).value().trim().is_empty() || self.kind != "all";
         let empty = (loaded && shown.is_none()).then(|| {
-            let (title, words) = if filtered { ("No matching activity", "Try a different title, project, status or reply.") } else { ("No activity yet", "Finished turns, agents waiting on you and new worktrees show here.") };
+            let (title, words) = if filtered {
+                ("No matching activity", "Try a different title, project, status or reply.")
+            } else {
+                ("No activity yet", "Finished turns, agents waiting on you and new worktrees show here.")
+            };
             EmptyState::new("empty", title).icon(icon("inbox", 20.)).description(words).min_h_0().flex_1()
         });
         let count: SharedString = format!("{} {}", self.entries.len(), if self.entries.len() == 1 { "session" } else { "sessions" }).into();

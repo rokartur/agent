@@ -76,7 +76,13 @@ fn install(entry: &Release, current: Option<&Managed>, added: Added, window: &mu
     };
     let updates = (!own && entry.verified).then(|| {
         let words = "Install verified updates when refreshing provider status";
-        div().flex().items_center().justify_between().gap(px(12.)).child(div().min_w_0().child(words)).child(Switch::new("auto", on).name("Automatic ACP updates").on_change(move |on, _, cx| put(&auto, on, cx)))
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(12.))
+            .child(div().min_w_0().child(words))
+            .child(Switch::new("auto", on).name("Automatic ACP updates").on_change(move |on, _, cx| put(&auto, on, cx)))
     });
     let said = Told::said(&told, executable.clone(), cx).and_then(Result::err).map(|error| failed(error, cx));
     let label = match (busy, own, current.is_some()) {
@@ -132,7 +138,7 @@ pub fn search(added: Added, window: &mut Window, cx: &mut App) -> AnyElement {
     // Another search starts at the top: its list is another one.
     let list = window.with_id(SharedString::from(wanted.clone()), |window| {
         let rows = rows.unwrap_or_default();
-        long_list("results", rows.len(), 58., 288., |at, window, cx| result(at, &rows[at], &chosen, window, cx), window, cx).name("Registry agents")
+        long_list("results", Role::List, rows.len(), 58., 288., |at, window, cx| result(at, &rows[at], &chosen, window, cx), window, cx).name("Registry agents")
     });
     div()
         .flex()
@@ -171,10 +177,14 @@ fn result(at: usize, entry: &Release, chosen: &Entity<Option<Release>>, window: 
 /// The version of the registry's agent `id`, with its executable and the way to remove it.
 pub fn installation(id: &str, locked: bool, window: &mut Window, cx: &mut App) -> AnyElement {
     let of = id.to_string();
-    let held = query::query(format!("acp-installation/{id}"), move |app| {
-        let request = json!({"action": "status", "id": of});
-        async move { read::<Option<Managed>>(provider_acp_registry(app, request).await?) }
-    }, cx);
+    let held = query::query(
+        format!("acp-installation/{id}"),
+        move |app| {
+            let request = json!({"action": "status", "id": of});
+            async move { read::<Option<Managed>>(provider_acp_registry(app, request).await?) }
+        },
+        cx,
+    );
     follow(&held, window, cx);
     let now = held.data(cx).and_then(|now| (**now).clone());
     let update = Work::of("update", window, cx);
@@ -203,9 +213,11 @@ pub fn installation(id: &str, locked: bool, window: &mut Window, cx: &mut App) -
     };
     let uninstall = {
         let (told, removing, request) = (told.clone(), removing.clone(), json!({"action": "remove", "id": id}));
-        Button::new("uninstall").variant(Variant::Danger).label(if asked { "Confirm uninstall" } else { "Uninstall" }).disabled(off).on_click(move |_, _, cx| {
-            if asked { change(&told, request.clone(), |_, _| {}, cx) } else { put(&removing, true, cx) }
-        })
+        Button::new("uninstall")
+            .variant(Variant::Danger)
+            .label(if asked { "Confirm uninstall" } else { "Uninstall" })
+            .disabled(off)
+            .on_click(move |_, _, cx| if asked { change(&told, request.clone(), |_, _| {}, cx) } else { put(&removing, true, cx) })
     };
     let cancel = asked.then(|| Button::new("cancel").variant(Variant::Ghost).label("Cancel").disabled(off).on_click(move |_, _, cx| put(&removing, false, cx)));
     let name = format!("ACP Registry · {id} · {}", now.as_ref().map(|now| now.version.as_str()).unwrap_or_default());

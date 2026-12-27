@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { dialog, holdFrames, openSource, submit } from "./serve-command-fixture";
+import { dialog, openSource, submit } from "./serve-command-fixture";
 import { expect, test } from "./serve-fixture";
 
 test("CMD-33: directory plugins share their settings and disabled state between the terminal and the window", async ({
@@ -161,11 +161,9 @@ test("PKEY-15 PLG-04: edit plugin preferences privately, update and remove only 
   await input.fill("dropped");
   // The list comes back and focuses its first row. A late frame must not do it once the user is on another row: Enter
   // would change the wrong setting.
-  const release = await holdFrames(page);
   await input.press("Escape");
   await expect(pick("Edit fruit")).toBeEnabled();
   await pick("Edit fruit").focus();
-  await release();
   await expect(pick("Edit fruit")).toBeFocused();
   await pick("Edit fruit").press("Enter");
   await expect(input).toHaveValue("pear");

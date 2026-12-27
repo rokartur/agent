@@ -42,7 +42,11 @@ impl Confirmed {
     /// Runs `call`; when the host asks first, the bar shows and `confirm` runs it again with the token. `after` hears
     /// of what was done, in whole or in part.
     pub fn run(
-        &mut self, call: impl Fn(Option<String>, &mut App) -> Task<Result<ForgeOutcome, String>> + 'static, after: impl Fn(&ForgeOutcome, &mut Window, &mut App) + 'static, window: &mut Window, cx: &mut Context<Self>,
+        &mut self,
+        call: impl Fn(Option<String>, &mut App) -> Task<Result<ForgeOutcome, String>> + 'static,
+        after: impl Fn(&ForgeOutcome, &mut Window, &mut App) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) {
         self.pending = Some((Rc::new(call), Rc::new(after)));
         self.message = SharedString::default();
@@ -78,13 +82,21 @@ impl Confirmed {
                 match answer {
                     Ok(ForgeOutcome { confirm: Some(ask), .. }) => {
                         this.ask = Some(ask);
-                        this.escape = Some(on_escape(window, cx, |this, _, cx| if this.ask.is_some() { this.cancel(cx) }));
+                        this.escape = Some(on_escape(window, cx, |this, _, cx| {
+                            if this.ask.is_some() {
+                                this.cancel(cx)
+                            }
+                        }));
                     }
                     Ok(outcome) => {
                         (this.pending, this.ask) = (None, None);
                         // What the host took only in part is still to be finished, so it reads as the failure it is.
                         let said = outcome.message.clone().into();
-                        if outcome.posted > 0 { this.error = said } else { this.message = said }
+                        if outcome.posted > 0 {
+                            this.error = said
+                        } else {
+                            this.message = said
+                        }
                         window.defer(cx, move |window, cx| after(&outcome, window, cx));
                     }
                     Err(error) => {
@@ -147,13 +159,7 @@ pub fn confirm_bar(id: &'static str, state: &Entity<Confirmed>, cx: &mut App) ->
     }
     if let Some(ask) = ask {
         let secondary = look(cx).text_secondary;
-        let words = div()
-            .flex()
-            .min_w_0()
-            .flex_1()
-            .flex_col()
-            .child(text(div(), 500, 14., 20.).child(ask.title.clone()))
-            .child(xs(div()).text_color(secondary).child(ask.detail.clone()));
+        let words = div().flex().min_w_0().flex_1().flex_col().child(text(div(), 500, 14., 20.).child(ask.title.clone())).child(xs(div()).text_color(secondary).child(ask.detail.clone()));
         let (yes, no) = (state.clone(), state.clone());
         let bar = boxed(cx)
             .id(part(&id, "ask"))
@@ -173,7 +179,12 @@ pub fn confirm_bar(id: &'static str, state: &Entity<Confirmed>, cx: &mut App) ->
 }
 
 /// A one-line text a view keeps, which draws the view again as it changes.
-pub fn input<V: 'static>(window: &mut Window, cx: &mut Context<V>, placeholder: Option<SharedString>, entered: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static) -> (Entity<InputState>, Subscription) {
+pub fn input<V: 'static>(
+    window: &mut Window,
+    cx: &mut Context<V>,
+    placeholder: Option<SharedString>,
+    entered: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+) -> (Entity<InputState>, Subscription) {
     let state = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder.unwrap_or_default()));
     let heard = cx.subscribe_in(&state, window, move |view, _, event: &InputEvent, window, cx| match event {
         InputEvent::Change => cx.notify(),
@@ -207,7 +218,14 @@ struct FieldText {
 /// with `initial`; a send that failed leaves the text to try again.
 #[allow(clippy::too_many_arguments)]
 pub fn field(
-    id: impl Into<ElementId>, label: impl Into<SharedString>, initial: impl Into<SharedString>, action: impl Into<SharedString>, busy: bool, send: impl Fn(String, Taken, &mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App,
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    initial: impl Into<SharedString>,
+    action: impl Into<SharedString>,
+    busy: bool,
+    send: impl Fn(String, Taken, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
 ) -> AnyElement {
     let (id, label, initial): (ElementId, SharedString, SharedString) = (id.into(), label.into(), initial.into());
     let kept = {
@@ -294,13 +312,25 @@ pub fn kind_tab(id: impl Into<ElementId>, label: impl Into<SharedString>, select
 }
 
 /// A plain button of the page: its text or row, without a look of its own.
-pub fn plain(id: impl Into<ElementId>, name: impl Into<SharedString>, click: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) -> gpui_kit::Stateful<Div> {
+pub fn plain(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    click: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui_kit::Stateful<Div> {
     pressable(id, name, (radius::SM, 2.), false, click, window, cx).0
 }
 
 /// A button without a look, whose ring has this radius and stands this far off its edge; and its focus.
 pub fn pressable(
-    id: impl Into<ElementId>, name: impl Into<SharedString>, (round, off): (impl Into<Pixels>, f32), disabled: bool, click: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App,
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    (round, off): (impl Into<Pixels>, f32),
+    disabled: bool,
+    click: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
 ) -> (gpui_kit::Stateful<Div>, FocusHandle) {
     let id: ElementId = id.into();
     let focus = window.use_keyed_state(part(&id, "focus"), cx, |_, cx| cx.focus_handle()).read(cx).clone();
@@ -318,7 +348,13 @@ pub fn pressable(
 }
 
 /// A `<select>` as the page's filters are: its text and an arrow, without a box.
-pub fn pick(id: impl Into<ElementId>, label: impl Into<SharedString>, value: impl Into<SharedString>, choices: impl IntoIterator<Item = Choice>, change: impl Fn(&SharedString, &mut Window, &mut App) + 'static) -> Select {
+pub fn pick(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    value: impl Into<SharedString>,
+    choices: impl IntoIterator<Item = Choice>,
+    change: impl Fn(&SharedString, &mut Window, &mut App) + 'static,
+) -> Select {
     Select::new(id, label, value).options(choices).on_change(change).bare().h(px(21.)).min_h(px(21.)).rounded(px(0.)).text_size(px(16.)).line_height(px(21.))
 }
 
@@ -328,7 +364,15 @@ pub fn named<S: AsRef<str>>(names: impl IntoIterator<Item = S>) -> impl Iterator
 }
 
 /// The system's checkbox in the page, 13 px wide.
-pub fn check(id: impl Into<ElementId>, name: impl Into<SharedString>, checked: bool, disabled: bool, change: impl Fn(bool, &mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) -> gpui_kit::Stateful<Div> {
+pub fn check(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    checked: bool,
+    disabled: bool,
+    change: impl Fn(bool, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui_kit::Stateful<Div> {
     let id: ElementId = id.into();
     let focus = window.use_keyed_state(part(&id, "focus"), cx, |_, cx| cx.focus_handle()).read(cx).clone();
     let ring = focus_visible(&focus, window);
@@ -372,7 +416,16 @@ pub fn check(id: impl Into<ElementId>, name: impl Into<SharedString>, checked: b
 
 /// A checkbox with its text beside it, both of which take the press.
 #[allow(clippy::too_many_arguments)]
-pub fn labelled_check(id: impl Into<ElementId>, name: impl Into<SharedString>, checked: bool, disabled: bool, label: impl IntoElement, change: impl Fn(bool, &mut Window, &mut App) + Clone + 'static, window: &mut Window, cx: &mut App) -> gpui_kit::Stateful<Div> {
+pub fn labelled_check(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    checked: bool,
+    disabled: bool,
+    label: impl IntoElement,
+    change: impl Fn(bool, &mut Window, &mut App) + Clone + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui_kit::Stateful<Div> {
     let id: ElementId = id.into();
     let pressed = change.clone();
     div()

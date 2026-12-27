@@ -1,4 +1,4 @@
-// What the linked environments tests draw and count: a view as `ade/tauri/src/linked_hosts.rs` sends it, with made-up
+// What the linked environments tests draw and count: a view as `ade/host/src/linked_hosts.rs` sends it, with made-up
 // computers, addresses and codes. No real computer, address or code is in here.
 import type {
   InboundView,

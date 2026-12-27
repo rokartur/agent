@@ -496,7 +496,7 @@ impl Page {
             .child(Input::new(&self.search, "Find a model").search().labelled())
             .child(small("↑ ↓ to select · Enter to use or download · Ctrl+D twice to delete or cancel", cx))
             .children((!pressed.notice.is_empty()).then(|| status("notice", pressed.notice.clone()).text_color(secondary)))
-            .child(div().id("list").role(Role::List).aria_label(tr("Local models", cx)).data("voice-models", "").flex().flex_col().children(lines))
+            .child(div().id("list").key_context("VoiceModels").role(Role::List).aria_label(tr("Local models", cx)).data("voice-models", "").flex().flex_col().children(lines))
             .children(rows.is_empty().then(|| quiet("No matching models.", cx)))
             .into_any_element()
     }
@@ -510,7 +510,7 @@ impl Page {
             }
         });
         // A reply that cannot be read leads here, and so does the search.
-        let section = crate::ui::settings::layout::anchor(div(), "read-aloud", window, cx).role(Role::Region).aria_label("Read aloud").flex().flex_col().gap(px(12.));
+        let section = crate::ui::settings::layout::section_anchor(div(), "read-aloud", window, cx).role(Role::Region).aria_label("Read aloud").flex().flex_col().gap(px(12.));
         section
             .child(heading("Read aloud"))
             .child(self.reading.clone())

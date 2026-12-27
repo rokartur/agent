@@ -267,7 +267,7 @@ impl Render for Tools {
             let target = self.app(&self.fields.app, cx);
             let good = valid_app_id(&target);
             let launch = self.button("relaunch", "Relaunch", false, good.then(|| DeviceAction::LaunchApp { app_id: target.clone() }), cx).into_any_element();
-            let terminate = self.button("terminate", "Terminate", true, good.then(|| DeviceAction::TerminateApp { app_id: target }), cx).into_any_element();
+            let terminate = self.button("terminate", "Terminate", true, good.then_some(DeviceAction::TerminateApp { app_id: target }), cx).into_any_element();
             let mut parts = vec![Input::new(&self.fields.app, "App ID").labelled().into_any_element(), row(vec![launch, terminate])];
             if !self.front.is_empty() {
                 parts.insert(0, quiet(format!("In front: {}", self.front)));

@@ -19,6 +19,7 @@ use super::links::{self, Decision, LINK_FAILED, LinkProject, LinkSession, PROMPT
 use super::prompt_link::{LinkedPrompt, NewThreadLink, PullRequest, Repository, repository_name};
 use super::{Desktop, notifications};
 use crate::i18n::{tr, tr_with};
+use crate::ui::data;
 use crate::ui::environments::data as environments;
 use crate::ui::environments::model::name_problem;
 use crate::ui::environments::parts::{footer, wide};
@@ -28,7 +29,6 @@ use crate::ui::kit::toast_stack::{Toast, show};
 use crate::ui::nav::{self, Forge, Go, Page};
 use crate::ui::navigation::is_scratch;
 use crate::ui::projects::{sources, toasts};
-use crate::ui::data;
 use crate::{host, query};
 
 /// The error of a call whose window went away meanwhile; nobody is left to read it.
@@ -52,11 +52,23 @@ async fn call<T: Send + 'static, F: Future<Output = Result<T, String>> + Send + 
 /// What a link may ask the person before it opens anything.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Question {
-    MissingRepository { repository: Repository, destination: String },
-    PullRequest { project: LinkProject, pull_request: PullRequest },
-    Pair { origin: String, machine: String },
+    MissingRepository {
+        repository: Repository,
+        destination: String,
+    },
+    PullRequest {
+        project: LinkProject,
+        pull_request: PullRequest,
+    },
+    Pair {
+        origin: String,
+        machine: String,
+    },
     /// `off`: linked environments are off here, and a yes turns them on.
-    Link { origin: String, off: bool },
+    Link {
+        origin: String,
+        off: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -125,16 +137,9 @@ pub fn open_question(question: &Question, answered: impl Fn(Option<Answer>) + Cl
                 dialog.close(window, cx);
             })
         });
-        div().child(Header::new(dialog).title(title.clone())).child(
-            body().child(
-                div().flex().flex_col().gap(px(12.)).child(div().child(words.clone())).child(
-                    footer()
-                        .flex_wrap()
-                        .child(Button::new("cancel").variant(Variant::Ghost).size_of(Size::Sm).label("Cancel").on_click(move |_, window, cx| cancel.close(window, cx)))
-                        .children(buttons),
-                ),
-            ),
-        )
+        div().child(Header::new(dialog).title(title.clone())).child(body().child(div().flex().flex_col().gap(px(12.)).child(div().child(words.clone())).child(
+            footer().flex_wrap().child(Button::new("cancel").variant(Variant::Ghost).size_of(Size::Sm).label("Cancel").on_click(move |_, window, cx| cancel.close(window, cx))).children(buttons),
+        )))
     };
     wide(Dialog::new(content), 30., window).name(name).on_close(move |_, _| backed_out(None)).open(window, cx)
 }
@@ -143,9 +148,17 @@ pub fn open_question(question: &Question, answered: impl Fn(Option<Answer>) + Cl
 async fn ask(question: Question, cx: &mut AsyncWindowContext) -> Option<Answer> {
     // The first word counts: closing after an answer says None too.
     let (says, answer) = async_channel::bounded(1);
-    cx.update(|window, cx| open_question(&question, move |answer| {
-        let _ = says.try_send(answer);
-    }, window, cx)).ok()?;
+    cx.update(|window, cx| {
+        open_question(
+            &question,
+            move |answer| {
+                let _ = says.try_send(answer);
+            },
+            window,
+            cx,
+        )
+    })
+    .ok()?;
     answer.recv().await.ok().flatten()
 }
 

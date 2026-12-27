@@ -7,7 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, Window, div, px};
 use jiff::Zoned;
 
-use super::layout::{Row, described, ruled, glyph_button, native_select, number_field, text_button, text_field};
+use super::layout::{Row, Save, described, glyph_button, native_select, number_field, ruled, text_button, text_field};
 use crate::look::look;
 use crate::ui::icons::icon;
 use crate::ui::kit::markdown::prose;
@@ -221,29 +221,23 @@ fn presets(presets: &[Preset], window: &mut Window, cx: &mut App) -> AnyElement 
         .into_any_element()
 }
 
-fn fields(preset: &Preset, change: Rc<dyn Fn(Preset, &mut App)>, window: &mut Window, cx: &mut App) -> AnyElement {
+fn fields(preset: &Preset, change: Save<Preset>, window: &mut Window, cx: &mut App) -> AnyElement {
     let when = match preset {
         Preset::After { .. } => "after".to_string(),
         Preset::At { day, .. } => day.value(),
     };
     let choices = std::iter::once(Choice::new("after", "After")).chain(snooze::DAYS.map(|day| Choice::new(day.value(), day.name()))).collect();
     let (now, choose) = (preset.clone(), change.clone());
-    let when = native_select(
-        "when",
-        "When",
-        when,
-        choices,
-        move |value, _, cx| {
-            let day = snooze::DAYS.into_iter().find(|day: &Day| day.value() == **value);
-            let next = match (day, &now) {
-                (None, Preset::After { minutes }) => Preset::After { minutes: *minutes },
-                (None, Preset::At { .. }) => Preset::After { minutes: 60 },
-                (Some(day), Preset::At { time, .. }) => Preset::At { day, time: time.clone() },
-                (Some(day), Preset::After { .. }) => Preset::At { day, time: "09:00".into() },
-            };
-            choose(next, cx);
-        },
-    );
+    let when = native_select("when", "When", when, choices, move |value, _, cx| {
+        let day = snooze::DAYS.into_iter().find(|day: &Day| day.value() == **value);
+        let next = match (day, &now) {
+            (None, Preset::After { minutes }) => Preset::After { minutes: *minutes },
+            (None, Preset::At { .. }) => Preset::After { minutes: 60 },
+            (Some(day), Preset::At { time, .. }) => Preset::At { day, time: time.clone() },
+            (Some(day), Preset::After { .. }) => Preset::At { day, time: "09:00".into() },
+        };
+        choose(next, cx);
+    });
     let row = div().flex().flex_wrap().items_center().gap(px(8.)).child(when);
     match preset {
         Preset::After { minutes } => {
@@ -251,20 +245,14 @@ fn fields(preset: &Preset, change: Rc<dyn Fn(Preset, &mut App)>, window: &mut Wi
             let set = change.clone();
             let amount = number_field("amount", "Amount".into(), minutes / size, 1..=LONGEST / size, move |amount, _, cx| set(Preset::After { minutes: amount * size }, cx), window, cx);
             let units = [("minutes", "Minutes"), ("hours", "Hours"), ("days", "Days")].map(|(value, label)| Choice::new(value, label)).into();
-            let units = native_select(
-                "unit",
-                "Unit",
-                name,
-                units,
-                move |value, _, cx| {
-                    let next = match &**value {
-                        "days" => 1440,
-                        "hours" => 60,
-                        _ => 1,
-                    };
-                    change(Preset::After { minutes: (minutes / size * next).min(LONGEST) }, cx);
-                },
-    );
+            let units = native_select("unit", "Unit", name, units, move |value, _, cx| {
+                let next = match &**value {
+                    "days" => 1440,
+                    "hours" => 60,
+                    _ => 1,
+                };
+                change(Preset::After { minutes: (minutes / size * next).min(LONGEST) }, cx);
+            });
             row.child(amount).child(units).into_any_element()
         }
         Preset::At { day, time } => {
@@ -273,7 +261,7 @@ fn fields(preset: &Preset, change: Rc<dyn Fn(Preset, &mut App)>, window: &mut Wi
                 "time",
                 "Time".into(),
                 time.clone().into(),
-                89.5,
+                89.,
                 move |typed, _, cx| match time_of(typed) {
                     Some(time) => {
                         change(Preset::At { day, time }, cx);
@@ -285,7 +273,7 @@ fn fields(preset: &Preset, change: Rc<dyn Fn(Preset, &mut App)>, window: &mut Wi
                 cx,
             );
             // The clock a page's field for a time has at its end.
-            let clock = div().absolute().right(px(9.)).top(px(9.)).text_color(look(cx).foreground).child(icon("clock", 14.));
+            let clock = div().absolute().right(px(12.5)).top(px(9.)).text_color(look(cx).foreground).child(icon("clock", 14.));
             row.child(described("at", cx)).child(div().relative().child(field).child(clock)).into_any_element()
         }
     }

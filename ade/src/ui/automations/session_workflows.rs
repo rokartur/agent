@@ -6,8 +6,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use ade_host::ipc::{SessionAction, SessionReply, SessionWorkflow, SessionWorkflowStep};
-use gpui_kit::component::scroll::ScrollbarAxis;
 use gpui_kit::TestSupportExt as _;
+use gpui_kit::component::scroll::ScrollbarAxis;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, Entity, FocusHandle, Focusable, KeyDownEvent, KeystrokeEvent, Role, ScrollHandle, SharedString, Subscription, Task, Window, div, px, relative,
@@ -379,7 +379,7 @@ impl SessionWorkflows {
 
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<SessionWorkflows>) {
         let keys = &event.keystroke;
-        if keys.modifiers.control || keys.modifiers.alt || keys.modifiers.platform || keys.modifiers.shift || self.working {
+        if keys.modifiers.control || keys.modifiers.alt || keys.modifiers.platform || keys.modifiers.shift || self.working || crate::ui::keys::composing(keys) {
             return;
         }
         if let ("p" | "s" | "x", false) = (keys.key.as_str(), event.is_held) {
@@ -538,9 +538,8 @@ impl SessionWorkflows {
             })
             .collect();
         let logs = (!run.logs.is_empty()).then(|| mono(text(div(), 400, 12., 16.), cx).child(run.logs.join("\n")));
-        let relaunch = run.resume_from_run_id.as_ref().map(|from| {
-            text(div(), 400, 12., 16.).child(crate::ui::projects::raw::sentence("Relaunch with resumeFromRunId ", from, " to reuse finished agents.", cx))
-        });
+        let relaunch =
+            run.resume_from_run_id.as_ref().map(|from| text(div(), 400, 12., 16.).child(crate::ui::projects::raw::sentence("Relaunch with resumeFromRunId ", from, " to reuse finished agents.", cx)));
         let frame = div().id(("run", at)).role(Role::Region).data("run", &run.id).flex().flex_col().gap(px(8.)).rounded(radius::LG).border_1().border_color(border).p(px(12.));
         self.placed(frame, Place::Run(run.id.clone()), format!("{} {}", run.name, run.id), window, cx)
             .child(head)

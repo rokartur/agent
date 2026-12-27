@@ -299,7 +299,17 @@ impl GitActions {
     }
 
     /// A tick box that changes this view.
-    fn tick(&self, id: impl Into<gpui_kit::ElementId>, name: &str, on: bool, off: bool, label: impl IntoElement, change: impl Fn(&mut GitActions, bool, &mut Context<GitActions>) + Clone + 'static, window: &mut Window, cx: &mut Context<GitActions>) -> gpui_kit::Stateful<gpui_kit::Div> {
+    fn tick(
+        &self,
+        id: impl Into<gpui_kit::ElementId>,
+        name: &str,
+        on: bool,
+        off: bool,
+        label: impl IntoElement,
+        change: impl Fn(&mut GitActions, bool, &mut Context<GitActions>) + Clone + 'static,
+        window: &mut Window,
+        cx: &mut Context<GitActions>,
+    ) -> gpui_kit::Stateful<gpui_kit::Div> {
         let this = cx.weak_entity();
         let change = move |on: bool, _: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |this, cx| {
@@ -324,7 +334,13 @@ impl GitActions {
                 }
                 this.picked = Some(chosen);
             };
-            let label = div().flex().min_w_0().items_center().gap(px(8.)).child(xs(div()).w(px(24.)).flex_none().text_color(secondary).child(file.status.clone())).child(div().min_w_0().truncate().child(file.path.clone()));
+            let label = div()
+                .flex()
+                .min_w_0()
+                .items_center()
+                .gap(px(8.))
+                .child(xs(div()).w(px(24.)).flex_none().text_color(secondary).child(file.status.clone()))
+                .child(div().min_w_0().truncate().child(file.path.clone()));
             files.push(self.tick(SharedString::from(file.path.clone()), &file.path, chosen.contains(&file.path), locked, label, change, window, cx).gap(px(8.)));
         }
         let branched = form == Offer::CommitBranch;
@@ -344,8 +360,20 @@ impl GitActions {
                 div()
                     .flex()
                     .gap(px(8.))
-                    .child(Button::new("send").variant(Variant::Secondary).label(tr(form.label(), cx)).disabled(locked || chosen.is_empty() || nameless).on_click(cx.listener(|this, _, window, cx| this.commit(true, window, cx))))
-                    .child(Button::new("write").variant(Variant::Ghost).label(tr(word, cx)).disabled(locked || chosen.is_empty()).on_click(cx.listener(|this, _, window, cx| this.write(ForgeWriteKind::Commit, Next::Read, window, cx))))
+                    .child(
+                        Button::new("send")
+                            .variant(Variant::Secondary)
+                            .label(tr(form.label(), cx))
+                            .disabled(locked || chosen.is_empty() || nameless)
+                            .on_click(cx.listener(|this, _, window, cx| this.commit(true, window, cx))),
+                    )
+                    .child(
+                        Button::new("write")
+                            .variant(Variant::Ghost)
+                            .label(tr(word, cx))
+                            .disabled(locked || chosen.is_empty())
+                            .on_click(cx.listener(|this, _, window, cx| this.write(ForgeWriteKind::Commit, Next::Read, window, cx))),
+                    )
                     .child(self.close(cx)),
             )
             .into_any_element()
@@ -428,8 +456,16 @@ impl GitActions {
                     .items_center()
                     .gap(px(8.))
                     .child(draft)
-                    .child(Button::new("create").variant(Variant::Secondary).label(tr("Create PR", cx)).disabled(locked).on_click(cx.listener(|this, _, window, cx| this.create_pull(true, window, cx))))
-                    .child(Button::new("write").variant(Variant::Ghost).label(tr(word, cx)).disabled(locked).on_click(cx.listener(|this, _, window, cx| this.write(ForgeWriteKind::PullRequest, Next::Read, window, cx))))
+                    .child(
+                        Button::new("create").variant(Variant::Secondary).label(tr("Create PR", cx)).disabled(locked).on_click(cx.listener(|this, _, window, cx| this.create_pull(true, window, cx))),
+                    )
+                    .child(
+                        Button::new("write")
+                            .variant(Variant::Ghost)
+                            .label(tr(word, cx))
+                            .disabled(locked)
+                            .on_click(cx.listener(|this, _, window, cx| this.write(ForgeWriteKind::PullRequest, Next::Read, window, cx))),
+                    )
                     .child(self.close(cx)),
             )
             .into_any_element()

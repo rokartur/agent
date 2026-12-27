@@ -17,7 +17,10 @@ use gpui_kit::base::motion::{Spring, Transition, spring};
 use gpui_kit::base::{self};
 use gpui_kit::component::input as kit;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, ElementId, Entity, EventEmitter, FocusHandle, Focusable, HighlightStyle, InspectedPart, Role, ScrollHandle, SharedString, Stateful, StyleRefinement, StyledText, Subscription, Window, canvas, div, point, px, rgb, transparent_black};
+use gpui_kit::{
+    AnyElement, App, Context, Div, ElementId, Entity, EventEmitter, FocusHandle, Focusable, HighlightStyle, InspectedPart, Role, ScrollHandle, SharedString, Stateful, StyleRefinement, StyledText,
+    Subscription, Window, canvas, div, point, px, rgb, transparent_black,
+};
 
 use super::input::InputState;
 use super::overlay::{arrive, ease_enter, ease_spring, ease_standard};
@@ -170,7 +173,9 @@ impl CommandPalette {
         let keys = cx.intercept_keystrokes(move |event, window, cx| {
             let taken = this.update(cx, |this, cx| {
                 let stroke = &event.keystroke;
-                if stroke.key == "k" && (stroke.modifiers.platform || stroke.modifiers.control) {
+                // One that closed still hears the keys until it is dropped, and what has the keyboard then is not its own.
+                let within = [&this.input.focus_handle(cx), &this.clear, &this.close, &this.back].iter().any(|own| own.is_focused(window));
+                if within && stroke.key == "k" && (stroke.modifiers.platform || stroke.modifiers.control) {
                     this.input.focus_handle(cx).focus(window, cx);
                     return true;
                 }
@@ -486,7 +491,6 @@ impl CommandPalette {
                     .child(text(div(), 500, 14., 20.).flex_none().max_w_full().truncate().child(item.label.clone()))
                     .children(description.map(|line| text(div(), 400, 12., 16.).min_w_0().pt(px(BASELINE)).truncate().text_color(muted).child(line.clone()))),
             )
-            // TODO: the kit's `kbd` once it is ported.
             .children(shortcut.map(|keys| {
                 text(div(), 500, 11., 11.)
                     .flex()

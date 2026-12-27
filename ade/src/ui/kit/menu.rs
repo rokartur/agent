@@ -328,7 +328,7 @@ impl Level {
 /// An open menu with its submenus: the row the pointer or the keys are on at each depth.
 pub(super) struct Tree {
     popup: WeakEntity<Popup>,
-    dress: Dress,
+    pub(super) dress: Dress,
     /// What a screen reader calls the menu, where it is not named by what opens it.
     pub name: Option<SharedString>,
     session: usize,
@@ -444,11 +444,17 @@ impl Tree {
             self.highlight(depth, Some(row), false, window, cx);
         }
         let level = &self.levels[depth];
-        let opens = level.open != Some(row) && level.rows.get(row).is_some_and(|does| does.submenu && !does.disabled);
-        self.waits = opens.then(|| {
+        let opens = level.rows.get(row).filter(|does| level.open != Some(row) && does.submenu && !does.disabled);
+        self.waits = opens.is_some().then(|| {
             cx.spawn(async move |tree, cx| {
                 cx.background_executor().timer(REST).await;
-                let _ = tree.update(cx, |tree: &mut Tree, cx| tree.open_submenu(depth, row, Start::None, cx));
+                // Rows may have come before it meanwhile, and the chosen one is still this one.
+                let _ = tree.update(cx, |tree: &mut Tree, cx| {
+                    let chosen = tree.levels.get(depth).and_then(|level| level.row.filter(|row| level.rows.get(*row).is_some_and(|does| does.submenu)));
+                    if let Some(row) = chosen {
+                        tree.open_submenu(depth, row, Start::None, cx);
+                    }
+                });
             })
         });
     }
@@ -575,10 +581,31 @@ impl Tree {
     /// Takes the rows of this frame, and gives each its focus handle.
     fn learn(&mut self, depth: usize, rows: Vec<Does>, window: &mut Window, cx: &mut Context<Tree>) {
         let Some(level) = self.levels.get_mut(depth) else { return };
+        let names = |rows: &[Does]| rows.iter().map(|does| does.name.clone()).collect::<Vec<_>>();
+        let (before, after) = (names(&level.rows), names(&rows));
+        if !before.is_empty() && before.len() != after.len() {
+            // An entry that came late moves the ones after it: what is chosen, open or has the keyboard goes with its row.
+            let to = |row: usize| if after.get(row) == before.get(row) { Some(row) } else { after.iter().position(|name| *name == before[row]) };
+            let mut focus: Vec<FocusHandle> = after.iter().map(|_| cx.focus_handle()).collect();
+            for (row, held) in level.focus.drain(..).take(before.len()).enumerate() {
+                if let Some(to) = to(row) {
+                    focus[to] = held;
+                }
+            }
+            level.focus = focus;
+            level.row = level.row.and_then(to);
+            let open = level.open.and_then(to);
+            if level.open.is_some() && open.is_none() {
+                level.open = None;
+                self.levels.truncate(depth + 1);
+            } else {
+                level.open = open;
+            }
+        }
+        let level = &mut self.levels[depth];
         while level.focus.len() < rows.len() {
             level.focus.push(cx.focus_handle());
         }
-        level.row = level.row.filter(|row| *row < rows.len());
         let start = std::mem::replace(&mut level.start, Start::None);
         let to = match start {
             Start::None => None,
@@ -617,7 +644,11 @@ pub(super) fn panel(tree: &Entity<Tree>, depth: usize, content: &Build, anchor: 
         Dress::Dropdown => (px(192.), 4., raised()),
         Dress::Context => (px(208.), 5., floating()),
     };
-    let name = tree.read(cx).name.clone().filter(|_| depth == 0);
+    let name = match depth.checked_sub(1).and_then(|over| tree.read(cx).levels.get(over)) {
+        // A submenu is called by the row it opened from.
+        Some(over) => over.open.and_then(|open| over.rows.get(open)).map(|row| row.name.clone()),
+        None => tree.read(cx).name.clone(),
+    };
     let mut surface = text(popup(cx), 400, 14., 20.)
         .id(("menu", depth))
         .role(Role::Menu)
@@ -796,7 +827,7 @@ fn shortcut(keys: SharedString, wide: bool) -> gpui_kit::Div {
 }
 
 /// `.popup`: 60 % of the time in for the fade, and 70 % of it out.
-const MOTION: Motion = Motion { enter: Duration::from_millis(87), exit: Duration::from_millis(61), slide: Duration::ZERO, from: 0., to: 0. };
+pub(super) const MOTION: Motion = Motion { enter: Duration::from_millis(87), exit: Duration::from_millis(61), slide: Duration::ZERO, from: 0., to: 0. };
 const DROPDOWN: Motion = Motion { enter: duration::FAST, exit: duration::INSTANT, slide: duration::CONSIDERED, from: 5., to: 2.5 };
 
 /// A menu and the control that opens it.

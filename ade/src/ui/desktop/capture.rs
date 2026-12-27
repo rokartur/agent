@@ -31,12 +31,8 @@ struct Copy {
     empty: &'static str,
 }
 
-const WINDOW: Copy = Copy {
-    title: "Attach a window snapshot",
-    description: "Choose a window to attach its picture and accessible text.",
-    loading: "Loading windows…",
-    empty: "No other windows are available.",
-};
+const WINDOW: Copy =
+    Copy { title: "Attach a window snapshot", description: "Choose a window to attach its picture and accessible text.", loading: "Loading windows…", empty: "No other windows are available." };
 const DEVICE: Copy = Copy {
     title: "Capture a device screen",
     description: "Choose a running simulator or a connected Android device to attach its screen.",
@@ -85,8 +81,15 @@ enum Doing {
     Choosing,
     /// The source with this key is being captured, or its recording is starting.
     Starting(String),
-    Recording { info: RecordingInfo, since: Instant, _ticks: Task<()> },
-    Saving { info: RecordingInfo, elapsed: u64 },
+    Recording {
+        info: RecordingInfo,
+        since: Instant,
+        _ticks: Task<()>,
+    },
+    Saving {
+        info: RecordingInfo,
+        elapsed: u64,
+    },
 }
 
 /// Either dialog.
@@ -430,7 +433,7 @@ mod tests {
         change(&view, cx, |view| view.doing = Doing::Saving { info, elapsed: 500 });
         assert!(says("3:00 / 3:00", cx));
         change(&view, cx, |view| view.doing = Doing::Choosing);
-        press("Close", cx);
+        press("Close dialog", cx);
         wait(cx, 500);
         assert!(!says("Record a window", cx));
     }

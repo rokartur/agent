@@ -32,11 +32,17 @@ impl Diff {
         let Some(snapshot) = self.shown(cx) else { return Empty.into_any_element() };
         let filtered = self.hide_tests && snapshot.files.iter().any(|file| is_test_file(&file.path));
         let files: Vec<FileStatusEntry> = snapshot.files.iter().filter(|file| !self.hide_tests || !is_test_file(&file.path)).cloned().collect();
-        let (staged, unstaged): (Vec<_>, Vec<_>) = (files.iter().filter(|file| file.staged).cloned().collect(), files.iter().filter(|file| file.unstaged || file.untracked || file.conflicted).cloned().collect());
+        let (staged, unstaged): (Vec<_>, Vec<_>) =
+            (files.iter().filter(|file| file.staged).cloned().collect(), files.iter().filter(|file| file.unstaged || file.untracked || file.conflicted).cloned().collect());
         let secondary = look(cx).text_secondary;
         let all = (!filtered && !files.is_empty()).then(|| {
             let button = |id: &'static str, label: &'static str, none: bool, stage: bool| {
-                Button::new(id).variant(Variant::Ghost).size_of(Size::Sm).label(label).disabled(self.busy.is_some() || none).on_click(cx.listener(move |diff, _: &ClickEvent, _, cx| diff.stage_all(stage, cx)))
+                Button::new(id)
+                    .variant(Variant::Ghost)
+                    .size_of(Size::Sm)
+                    .label(label)
+                    .disabled(self.busy.is_some() || none)
+                    .on_click(cx.listener(move |diff, _: &ClickEvent, _, cx| diff.stage_all(stage, cx)))
             };
             div().flex().items_center().gap(px(4.)).px(px(4.)).child(button("stage-all", "Stage all", unstaged.is_empty(), true)).child(button("unstage-all", "Unstage all", staged.is_empty(), false))
         });
@@ -72,9 +78,25 @@ impl Diff {
                     });
                     let (summary, _) = pressable(SharedString::from(format!("folder-{key}")), name.clone(), (px(0.), 0.), false, toggle, window, cx);
                     let mark = icon(if open { "chevron-down" } else { "chevron-right" }, 12.);
-                    let summary = summary.data("tag", "summary").aria_expanded(open).flex().min_w_0().items_center().gap(px(4.)).px(px(4.)).py(px(4.)).text_color(secondary).child(mark).child(div().min_w_0().truncate().child(name.clone()));
+                    let summary = summary
+                        .data("tag", "summary")
+                        .aria_expanded(open)
+                        .flex()
+                        .min_w_0()
+                        .items_center()
+                        .gap(px(4.))
+                        .px(px(4.))
+                        .py(px(4.))
+                        .text_color(secondary)
+                        .child(mark)
+                        .child(div().min_w_0().truncate().child(name.clone()));
                     let inside = if open { self.nodes(children, files, staged, window, cx) } else { Vec::new() };
-                    rows.push(div().child(tip(summary, name.clone().into())).when(open, |folder| folder.child(div().ml(px(8.)).border_l_1().border_color(border).pl(px(4.)).children(inside))).into_any_element());
+                    rows.push(
+                        div()
+                            .child(tip(summary, name.clone().into()))
+                            .when(open, |folder| folder.child(div().ml(px(8.)).border_l_1().border_color(border).pl(px(4.)).children(inside)))
+                            .into_any_element(),
+                    );
                 }
             }
         }
@@ -120,7 +142,14 @@ impl Diff {
             });
             let (button, _) = pressable(id("discard"), format!("Discard {}", file.path), (px(0.), 0.), busy, ask, window, cx);
             let danger = look.danger;
-            let button = button.flex_none().p(px(2.)).text_color(look.text_muted).opacity(0.).group_hover(group.clone(), |button| button.opacity(1.)).focus(|button| button.opacity(1.)).hover(move |button| button.text_color(danger));
+            let button = button
+                .flex_none()
+                .p(px(2.))
+                .text_color(look.text_muted)
+                .opacity(0.)
+                .group_hover(group.clone(), |button| button.opacity(1.))
+                .focus(|button| button.opacity(1.))
+                .hover(move |button| button.text_color(danger));
             tip(button.child(icon("undo-2", 12.)), if file.untracked { "Delete untracked file" } else { "Discard unstaged changes" }.into())
         });
         let line = div()
@@ -128,7 +157,7 @@ impl Diff {
             .items_center()
             .gap(px(6.))
             .child(select)
-            .child(tiny(div()).w(px(12.)).flex_none().flex().justify_center().font_family(mono_family(cx)).when(file.conflicted, |mark| mark.font_weight(FontWeight::SEMIBOLD)).text_color(color).child(mark))
+            .child(tiny(div()).w(px(12.)).flex_none().flex().justify_center().font_family(mono_family(cx)).text_color(color).child(mark))
             .child(open)
             .when(!sums.is_empty(), |line| line.child(text(div(), 400, 10., 15.).flex_none().font_family(mono_family(cx)).text_color(look.text_secondary).child(sums)))
             .children(discard);
@@ -138,7 +167,12 @@ impl Diff {
                 diff.doubt = None;
                 cx.notify();
             }));
-            let confirm = Button::new("confirm").variant(Variant::Danger).size_of(Size::Sm).label("Confirm").disabled(busy).on_click(cx.listener(move |diff, _: &ClickEvent, _, cx| diff.discard(of.clone(), untracked, cx)));
+            let confirm = Button::new("confirm")
+                .variant(Variant::Danger)
+                .size_of(Size::Sm)
+                .label("Confirm")
+                .disabled(busy)
+                .on_click(cx.listener(move |diff, _: &ClickEvent, _, cx| diff.discard(of.clone(), untracked, cx)));
             let words = tiny(div()).mr_auto().text_color(look.danger).child(if untracked { "Delete file?" } else { "Discard changes?" });
             div().mt(px(4.)).flex().items_center().justify_end().gap(px(4.)).pl(px(20.)).child(words).child(cancel).child(confirm)
         });
@@ -168,13 +202,30 @@ impl Diff {
         }
         let look = look(cx).tokens.clone();
         let slot = if long && change.is_none() { "diff-review-file-header" } else { "review-strip" };
-        let mut strip = xs(div()).id("strip").data("slot", slot).when(first, |strip| strip.data("testid", format!("review-file-actions-{path}"))).flex().flex_wrap().items_center().gap(px(6.)).border_t_1().border_color(look.border).bg(fade(look.surface, 0.6)).px(px(12.)).py(px(6.));
+        let mut strip = xs(div())
+            .id("strip")
+            .data("slot", slot)
+            .when(first, |strip| strip.data("testid", format!("review-file-actions-{path}")))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.))
+            .border_t_1()
+            .border_color(look.border)
+            .bg(fade(look.surface, 0.6))
+            .px(px(12.))
+            .py(px(6.));
         if first {
             strip = strip.children(self.names(file, open, long, &snapshot, window, cx)).child(div().flex_1());
             if let Some(status) = status.filter(|_| !conflicted) {
                 let whole = |id: &'static str, label: &'static str, staged: bool| {
                     let of = path.clone();
-                    Button::new(id).variant(Variant::Ghost).size_of(Size::Sm).label(label).disabled(self.busy.is_some()).on_click(cx.listener(move |diff, _: &ClickEvent, _, cx| diff.stage(of.clone(), staged, cx)))
+                    Button::new(id)
+                        .variant(Variant::Ghost)
+                        .size_of(Size::Sm)
+                        .label(label)
+                        .disabled(self.busy.is_some())
+                        .on_click(cx.listener(move |diff, _: &ClickEvent, _, cx| diff.stage(of.clone(), staged, cx)))
                 };
                 let can_stage = matches!(self.scope, DiffScope::Unstaged | DiffScope::Uncommitted | DiffScope::Branch { .. }) && (status.unstaged || status.untracked);
                 let can_unstage = matches!(self.scope, DiffScope::Staged | DiffScope::Uncommitted) && status.staged;
@@ -197,7 +248,8 @@ impl Diff {
         let look = look(cx).tokens.clone();
         let path = file.path.to_string();
         let status = snapshot.files.iter().find(|entry| entry.path == path);
-        let mono = |words: String| tiny(div()).min_w_0().truncate().font_family(mono_family(cx)).font_weight(FontWeight::MEDIUM).text_color(look.foreground).child(words);
+        // Half a pixel up, where the page's line stands.
+        let mono = |words: String| tiny(div()).relative().top(px(-0.5)).min_w_0().truncate().font_family(mono_family(cx)).font_weight(FontWeight::MEDIUM).text_color(look.foreground).child(words);
         let mut shown = Vec::new();
         if long {
             let name = mono(file.old_path.as_ref().map(|old| format!("{old} → {path}")).unwrap_or_else(|| path.clone()));
@@ -213,7 +265,6 @@ impl Diff {
                 .min_w_0()
                 .items_center()
                 .gap(px(4.))
-                
                 .px(px(4.))
                 .py(px(2.))
                 .hover(move |button| button.bg(over))
@@ -242,7 +293,7 @@ impl Diff {
         let (button, _) = pressable("copy", format!("Copy path {path}"), (px(0.), 0.), false, copy, window, cx);
         let (over, strong) = (look.surface_muted, look.foreground);
         let button = tiny(button).flex().flex_none().items_center().gap(px(4.)).px(px(6.)).py(px(2.)).text_color(look.text_secondary).hover(move |button| button.bg(over).text_color(strong));
-        shown.push(button.child(icon("copy", 12.)).child(if copied { "Copied" } else { "Copy" }).into_any_element());
+        shown.push(button.child(icon("copy", 12.)).child(div().relative().top(px(-0.5)).child(if copied { "Copied" } else { "Copy" })).into_any_element());
         let badge = |ground: Hsla, color: Hsla| tiny(div()).flex_none().px(px(6.)).py(px(2.)).bg(ground).text_color(color);
         if status.is_some_and(|file| file.conflicted) {
             shown.push(badge(fade(look.danger, 0.15), look.danger).font_weight(FontWeight::MEDIUM).child("Conflicted").into_any_element());
@@ -253,7 +304,13 @@ impl Diff {
         if let Some(lines) = snapshot.agent_lines.get(&path).filter(|lines| !lines.is_empty()) {
             let count = if lines.len() == 1 { "Agent: 1 line".to_string() } else { format!("Agent: {} lines", lines.len()) };
             let all = lines.iter().map(u32::to_string).collect::<Vec<_>>().join(", ");
-            shown.push(tip(badge(look.surface_muted, look.text_secondary).id("agent").data("testid", format!("agent-attribution-{path}")).data("title", format!("Agent-authored lines: {all}")).child(count), format!("Agent-authored lines: {all}").into()).into_any_element());
+            shown.push(
+                tip(
+                    badge(look.surface_muted, look.text_secondary).id("agent").data("testid", format!("agent-attribution-{path}")).data("title", format!("Agent-authored lines: {all}")).child(count),
+                    format!("Agent-authored lines: {all}").into(),
+                )
+                .into_any_element(),
+            );
         }
         shown
     }
@@ -287,7 +344,6 @@ impl Diff {
             .flex()
             .items_center()
             .gap(px(2.))
-            
             .border_1()
             .border_color(look.border)
             .bg(look.background)
@@ -298,7 +354,9 @@ impl Diff {
         if unstaged && self.doubt == Some(doubt) {
             let confirm = pressable(("confirm", at), format!("Confirm discard hunk {number} in {path}"), (px(0.), 0.), busy, discard, window, cx);
             let cancel = pressable(("cancel", at), "Cancel", (px(0.), 0.), false, cancel, window, cx);
-            row = row.child(look_of(confirm, white(), look.danger, busy).bg(look.danger).child("Confirm")).child(look_of(cancel, look.text_secondary, look.surface_muted, false).px(px(4.)).child("Cancel"));
+            row = row
+                .child(look_of(confirm, white(), look.danger, busy).bg(look.danger).child("Confirm"))
+                .child(look_of(cancel, look.text_secondary, look.surface_muted, false).px(px(4.)).child("Cancel"));
         } else if unstaged {
             let ask = pressable(("discard", at), format!("Discard hunk {number} in {path}"), (px(0.), 0.), busy, asks, window, cx);
             row = row.child(look_of(ask, look.danger, fade(look.danger, 0.1), busy).child("Discard"));

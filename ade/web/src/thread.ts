@@ -494,7 +494,7 @@ function applyOne(thread: Thread, at: number, event: Event, seq?: number) {
       return;
     case "turn_start": {
       thread.failed = false;
-      // As `turns_of` in ade/tauri/src/diagnostics/feedback.rs counts turns: a prompt since the last turn began this.
+      // As `turns_of` in ade/host/src/diagnostics/feedback.rs counts turns: a prompt since the last turn began this.
       const prompted = thread.prompted ?? false;
       thread.prompted = false;
       return push({

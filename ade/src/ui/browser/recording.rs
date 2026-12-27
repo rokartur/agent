@@ -109,6 +109,9 @@ pub enum Keep {
     Agent { limit: usize },
 }
 
+/// The path of a video that is done, none when it has no picture.
+type Video = Task<Result<Option<String>, String>>;
+
 /// Records the tab until it is told to stop, its video is full, or its page stops answering. `progress` hears of every
 /// picture: how many there are and since when. The task has the video's path, none when there was no picture.
 pub fn record(
@@ -118,7 +121,7 @@ pub fn record(
     mut progress: impl FnMut(usize, Duration, &mut Window, &mut App) + 'static,
     window: &mut Window,
     cx: &mut App,
-) -> Result<(Recording, Task<Result<Option<String>, String>>), String> {
+) -> Result<(Recording, Video), String> {
     let (say, said) = async_channel::unbounded::<String>();
     let page = crate::pages::helper(PAGE, say, window, cx)?;
     let (stop, stopped) = async_channel::bounded::<()>(1);

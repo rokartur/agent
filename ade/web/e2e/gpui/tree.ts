@@ -101,6 +101,17 @@ export class Node {
     );
   }
 
+  /** It has the keyboard, or is the row a focused list says it is at. */
+  get focused(): boolean {
+    if (this.raw.focused) return true;
+    return this.raw.data?.["active-descendant"] !== undefined && upward(this.parent, (node) => !!node.raw.focused);
+  }
+
+  /** What `innerText` was: a `pre` keeps its lines and tabs. */
+  get inner(): string {
+    return this.raw.data?.tag === "pre" ? this.texts.join("") : this.spaced;
+  }
+
   private leaves(): Node[] {
     if (this.raw.text !== undefined) return [this];
     return this.children.flatMap((child) => (child.raw.data?.again === undefined ? child.leaves() : []));
@@ -136,11 +147,13 @@ export class Node {
   /** As the page's: an element is visible with a size, also where it is scrolled away. */
   get visible(): boolean {
     if (this.choice !== undefined) return !!this.parent?.visible;
-    return !upward(this, (node) => !!node.raw.hidden) && this.raw.box[2] > 0 && this.raw.box[3] > 0;
+    // The kit's field may have no width beside its icon, which stands in the box of the page's field.
+    const [, , width, height] = (this.fieldBox ?? this.raw).box;
+    return !upward(this, (node) => !!node.raw.hidden) && width > 0 && height > 0;
   }
 
   get disabled(): boolean {
-    return this.fieldBox?.data?.["aria-disabled"] === "true" || upward(this, (node) => !!node.raw.disabled);
+    return (this.fieldBox ?? this.raw).data?.["aria-disabled"] === "true" || upward(this, (node) => !!node.raw.disabled);
   }
 
   /** Whether its text can only be read. */
@@ -159,9 +172,20 @@ export class Node {
     return undefined;
   }
 
+  /** How far it is scrolled and can be, `[left, top, most left, most top]`; a field's box tells it for the field. */
+  get scroll() {
+    return this.raw.scroll ?? this.fieldBox?.scroll;
+  }
+
   get description() {
     const box = this.fieldBox;
     return this.raw.description ?? (box?.description || box?.data?.description);
+  }
+
+  /** The words of an empty field, which the page's field kept while it had a text. */
+  get placeholder(): string | undefined {
+    // One that wraps is told with the ends of its lines.
+    return (this.raw.placeholder ?? (this.fieldBox?.data?.placeholder || undefined))?.replaceAll("\n", " ");
   }
 
   /** What a field holds: the value of a choice, which is not what it shows, or its text. */
@@ -200,6 +224,8 @@ export class Node {
       case "contenteditable":
         return this.role === "textbox" && !this.readonly ? "true" : null;
       case "aria-label":
+        // What its heading names had no label of its own in the page.
+        return raw.data?.["aria-labelledby"] === undefined ? text(raw.label) : null;
       case "title":
         return text(raw.label);
       case "aria-description":
@@ -230,6 +256,8 @@ export class Node {
         return text(raw.place);
       case "aria-setsize":
         return text(raw.of);
+      case "aria-rowcount":
+        return text(raw.rows);
       case "aria-valuenow":
         return text(raw.now);
       case "aria-valuemin":
@@ -244,8 +272,7 @@ export class Node {
       case "aria-keyshortcuts":
         return text(raw.shortcut);
       case "placeholder":
-        // One that wraps is told with the ends of its lines.
-        return raw.placeholder?.replaceAll("\n", " ") ?? null;
+        return this.placeholder ?? null;
       case "type":
         return raw.role === "PasswordInput" ? "password" : this.role === "textbox" ? "text" : null;
       case "readonly":
@@ -285,6 +312,9 @@ export function read(shown: Shown): Node {
     owned.set(popup.raw.role === "Dialog" ? popup : node, stands);
   }
   for (const node of nodes) {
+    // The kit's dialog is the layer over the whole window; to a page it is the panel in it.
+    const layer = node.raw.id === "dialog" && node.raw.parent !== null ? nodes[node.raw.parent] : undefined;
+    if (layer?.raw.role === "Dialog") [layer.raw.box, layer.raw.clip] = [node.raw.box, node.raw.clip];
     node.parent = owned.get(node) ?? (node.raw.parent === null ? root : nodes[node.raw.parent]);
     // What the kit's button cannot say of itself, a child says for it.
     if (node.raw.data?.["of-parent"] !== undefined) {
@@ -321,7 +351,7 @@ type Simple = (node: Node) => boolean;
 type Step = { combinator: " " | ">" | "+" | "~"; test: Simple };
 
 // No role is only theirs: the app names them, `.data("tag", "summary")`, as it can any other element.
-const NAMED = ["mark", "summary", "details", "dl", "dt", "dd", "time", "bdi", "iframe"];
+const NAMED = ["canvas", "mark", "summary", "details", "dl", "dt", "dd", "time", "bdi", "iframe", "rect", "polyline"];
 
 const TAGS: Record<string, string[]> = {
   a: ["link"],
@@ -329,6 +359,7 @@ const TAGS: Record<string, string[]> = {
   aside: ["complementary"],
   button: ["button", "switch", "checkbox", "radio", "tab", "menuitem", "combobox", "option"],
   dialog: ["dialog", "alertdialog"],
+  fieldset: ["group"],
   figure: ["figure"],
   footer: ["contentinfo"],
   form: ["form"],
@@ -375,13 +406,13 @@ function compound(text: string): Simple {
       if (/^h[1-6]$/.test(tag))
         tests.push((node) => node.role === "heading" && (node.raw.level ?? Number(tag[1])) === Number(tag[1]));
       else if (
-        ["div", "span", "p", "small", "strong", "em", "pre", "code", "label", "body", "kbd", "b", "i"].includes(
+        ["div", "span", "p", "small", "strong", "em", "code", "label", "body", "kbd", "b", "i"].includes(
           tag,
         )
       )
         continue;
       // A drawing has no role: it says what it is with `.data("tag", "svg")`.
-      else if (tag === "svg") tests.push((node) => node.raw.data?.tag === tag);
+      else if (tag === "svg" || tag === "pre") tests.push((node) => node.raw.data?.tag === tag);
       else {
         const roles = TAGS[tag] ?? (NAMED.includes(tag) ? [] : null);
         if (!roles) throw new Unsupported(`the app has no <${tag}> (${text})`);
@@ -419,7 +450,8 @@ function compound(text: string): Simple {
       const kind = found[1];
       const words = inner.replace(/^["']|["']$/g, "");
       if (kind === "has-text") tests.push((node) => containsText(node, words));
-      else if (kind === "text" || kind === "text-is") tests.push((node) => ownText(node, words, kind === "text-is"));
+      // The text of an element is a node of its own, which no selector names.
+      else if (kind === "text" || kind === "text-is") tests.push((node) => ownText(node, words, kind === "text-is", true));
       else if (kind === "has") tests.push((node) => select(node, inner).length > 0);
       else {
         const any = inner.split(/,(?![^(]*\))/).map((part) => compound(part.trim()));
@@ -514,12 +546,16 @@ export function select(scope: Node, selector: string): Node[] {
   return all.filter((node) => found.has(node));
 }
 
-export const containsText = (node: Node, wanted: Match) => matches(node.text, wanted) || matches(node.spaced, wanted);
+/** A terminal breaks a long line where its last column is, so its text is also looked at without the breaks. */
+export const containsText = (node: Node, wanted: Match) =>
+  matches(node.text, wanted) ||
+  matches(node.spaced, wanted) ||
+  ([...node.within()].some((inner) => inner.raw.role === "Terminal") && matches(node.text.replaceAll("\n", ""), wanted));
 
 /** The innermost element with that text, as `getByText` finds it. */
-function ownText(node: Node, wanted: Match, exact: boolean): boolean {
+function ownText(node: Node, wanted: Match, exact: boolean, elements = false): boolean {
   const has = (one: Node) => matches(one.text, wanted, exact) || matches(one.spaced, wanted, exact);
-  return has(node) && !node.children.some(has);
+  return has(node) && !node.children.some((child) => (!elements || child.raw.text === undefined) && has(child));
 }
 
 export const byText = (scope: Node, wanted: Match, exact = false) =>
@@ -545,7 +581,7 @@ export function byRole(scope: Node, role: string, options: RoleOptions = {}) {
       node.role === role &&
       // The page's own selects had no options in it until they opened, so only a question to the select finds these.
       (node.choice === undefined || node.parent === scope || node.parent?.parent === scope) &&
-      (options.includeHidden || node.visible) &&
+      (options.includeHidden || node.visible || [...node.within()].some((inside) => inside.visible)) &&
       (options.name === undefined || matches(node.name, options.name, options.exact)) &&
       state(options.checked, node.checked) &&
       state(options.pressed, node.raw.toggled) &&
@@ -567,6 +603,8 @@ export function outline(node: Node, depth = 0): string {
           raw.id && `#${raw.id}`,
           raw.data &&
             Object.entries(raw.data)
+              // What is typed in a field is in no page's markup either.
+              .filter(([name]) => name !== "value" || raw.data?.field === undefined)
               .map(([name, value]) => `[${name}=${value}]`)
               .join(""),
           node.raw.label && JSON.stringify(node.raw.label),

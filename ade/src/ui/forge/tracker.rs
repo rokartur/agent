@@ -8,7 +8,7 @@ use ade_host::shell::AppHandle;
 use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, FontWeight, Role, SharedString, Subscription, Task, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Entity, Role, SharedString, Subscription, Task, Window, div, px};
 use serde_json::Value;
 
 use super::data::{self, text};
@@ -132,7 +132,13 @@ impl TrackerPage {
                 div()
                     .flex()
                     .gap(px(8.))
-                    .child(Button::new("file").variant(Variant::Secondary).label(tr("File issue", cx)).disabled(filing.sending.is_some() || empty).on_click(cx.listener(|page, _, window, cx| page.file(window, cx))))
+                    .child(
+                        Button::new("file")
+                            .variant(Variant::Secondary)
+                            .label(tr("File issue", cx))
+                            .disabled(filing.sending.is_some() || empty)
+                            .on_click(cx.listener(|page, _, window, cx| page.file(window, cx))),
+                    )
                     .child(Button::new("cancel").variant(Variant::Ghost).label(tr("Cancel", cx)).on_click(cx.listener(|page, _, _, cx| {
                         page.filing = None;
                         cx.notify();
@@ -273,7 +279,9 @@ impl Render for Issue {
         let issue = self.tracker.issue(&raw);
         let linear = matches!(self.tracker, Tracker::Linear(_));
         let states = self.states.data(cx).and_then(|states| states.as_array().cloned()).unwrap_or_default();
-        let choices = [Choice::new("", if issue.state.is_empty() { "Move to…".into() } else { issue.state.clone() })].into_iter().chain(states.iter().map(|state| Choice::new(text(state, "id").to_string(), text(state, "name").to_string())));
+        let choices = [Choice::new("", if issue.state.is_empty() { "Move to…".into() } else { issue.state.clone() })]
+            .into_iter()
+            .chain(states.iter().map(|state| Choice::new(text(state, "id").to_string(), text(state, "name").to_string())));
         let move_to = {
             let this = cx.weak_entity();
             move |to: &SharedString, window: &mut Window, cx: &mut App| {
@@ -313,7 +321,12 @@ impl Render for Issue {
                             .child(heading(&issue.title))
                             .child(pick("state", if linear { "State" } else { "Transition" }, "", choices, move_to))
                             .when(is_web(&issue.url), |header| {
-                                header.child(Button::new("open").variant(Variant::Ghost).label(tr(if linear { "Open in Linear" } else { "Open in Jira" }, cx)).on_click(move |_, window, cx| data::open_link(&session, &url, window, cx)))
+                                header.child(
+                                    Button::new("open")
+                                        .variant(Variant::Ghost)
+                                        .label(tr(if linear { "Open in Linear" } else { "Open in Jira" }, cx))
+                                        .on_click(move |_, window, cx| data::open_link(&session, &url, window, cx)),
+                                )
                             }),
                     )
                     .child(xs(div()).text_color(look.text_secondary).child(about))
@@ -329,7 +342,7 @@ impl Render for Issue {
 
 /// The title of an open item, cut where it does not fit.
 pub fn heading(title: &str) -> gpui_kit::Stateful<gpui_kit::Div> {
-    div().id("title").role(Role::Heading).aria_level(2).aria_label(title.to_string()).min_w_0().flex_1().truncate().text_size(px(18.)).line_height(px(28.)).font_weight(FontWeight::SEMIBOLD).child(title.to_string())
+    div().id("title").role(Role::Heading).aria_level(2).aria_label(title.to_string()).min_w_0().flex_1().truncate().text_size(px(18.)).line_height(px(28.)).child(title.to_string())
 }
 
 /// The trackers the settings name.

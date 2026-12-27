@@ -895,7 +895,7 @@ test("CMD-68 CMD-82 CMD-83: /pwd, /release-notes and /stats answer during a turn
   await usage.getByRole("group", { name: "Show" }).getByRole("button", { name: "Tokens", exact: true }).click();
   await expect(usage).toContainText(/1 session · \d+ requests/);
   await expect(usage.getByLabel(/^Tokens \d+$/)).toHaveText(/^[1-9]\d*$/);
-  await expect(usage).toContainText(/Tokens per (hour|day)/);
+  await expect(usage.getByRole("figure", { name: /^Tokens per (hour|day)$/ })).toBeVisible();
   await capture(page, "stats");
   await usage.getByRole("button", { name: "Back to the session" }).click();
   await expect(replies(page).last()).toContainText("Still counting.");
@@ -1346,6 +1346,8 @@ test("/agents creates and edits a subagent the next turn can start, and skips an
   await submit(page, "/agents new reviewer ");
   const editor = dialog(page, "Edit subagent");
   const field = editor.getByRole("textbox", { name: "Document" });
+  // The file is there once its editor is.
+  await expect(field).toBeVisible();
   await expect(field).toHaveValue(readFileSync(file, "utf8"));
   const text = "---\nname: reviewer\ndescription: Reads pear diffs\ntools: Read\n---\nReview the pears.\n";
   await field.fill(text);

@@ -60,17 +60,21 @@ impl Page {
     /// Where the page lies: at the size it is told to have, which may differ from its place.
     fn bounds(&self) -> Rect {
         match self.metrics {
-            Some(metrics) => Rect { width: metrics.width * metrics.scale, height: metrics.height * metrics.scale, ..self.bounds },
+            Some(metrics) => Rect { width: (metrics.width * metrics.scale - 1e-6).ceil(), height: (metrics.height * metrics.scale - 1e-6).ceil(), ..self.bounds },
             None => self.bounds,
         }
     }
 
     fn lay_out(&self, cx: &App) {
         // A page is as large as the interface around it, and so are its pixels.
-        let drawn = self.metrics.map_or(1., |metrics| metrics.scale) * f64::from(crate::look::scale(cx));
+        let fit = self.metrics.map_or(1., |metrics| metrics.scale);
+        let drawn = fit * f64::from(crate::look::scale(cx));
         self.engine.zoom.set(self.zoom);
+        self.engine.fit.set(fit);
         self.engine.drawn.set(drawn);
-        said(self.view.read(cx).set_zoom(self.zoom * drawn));
+        // The page's own size is what its view's counts at the zoom, cut off: a hair less keeps a whole one whole.
+        let zoom = self.zoom * drawn;
+        said(self.view.read(cx).set_zoom(if self.metrics.is_some() && zoom != 1. { zoom * (1. - 1e-6) } else { zoom }));
         if !self.shown {
             said(self.view.read(cx).set_bounds(rect(self.bounds())));
         }

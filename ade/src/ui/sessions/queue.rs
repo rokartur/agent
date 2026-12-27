@@ -60,7 +60,7 @@ impl HostQueue {
         let look = look(cx);
         let (muted, danger, secondary) = (look.text_muted, look.danger, look.text_secondary);
         let named = |key: &'static str, cx: &gpui_kit::App| tr_with(key, &[("name", &message.from)], cx);
-        let small = |button: Button| button.size_of(Size::Sm).variant(Variant::Ghost).h(px(24.)).text_size(px(12.)).line_height(px(16.));
+        let small = |button: Button| button.size_of(Size::Sm).variant(Variant::Ghost).h(px(24.)).min_h(px(24.)).text_size(px(12.)).line_height(px(16.));
         let (send, cancel) = (message.id.clone(), message.id.clone());
         let send = small(Button::new("send"))
             .px(px(8.))

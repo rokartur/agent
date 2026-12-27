@@ -2,10 +2,11 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui_kit::base::Root;
-use gpui_kit::{TestAppContext, VisualTestContext};
+use gpui_kit::{KeyUpEvent, Keystroke, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
 use super::*;
+use crate::ui::desktop::stage::says;
 use crate::ui::kit;
 
 struct Stage;
@@ -35,6 +36,7 @@ fn stage(cx: &mut TestAppContext) -> (Entity<Replies>, Ran, &mut VisualTestConte
         let view = cx.new(|_| Stage);
         Root::new(view, window, cx)
     });
+    cx.simulate_accessibility_activation();
     let replies = made.borrow().clone().unwrap();
     (replies, ran, cx)
 }
@@ -45,8 +47,12 @@ fn show(replies: &Entity<Replies>, command: &str, reply: Value, cx: &mut VisualT
     cx.run_until_parked();
 }
 
-fn press(keys: &str, cx: &mut VisualTestContext) {
-    cx.simulate_keystrokes(keys);
+/// Each key goes down and up: a button is pressed once Enter is let go.
+fn press(keys: &'static str, cx: &mut VisualTestContext) {
+    for key in keys.split(' ') {
+        cx.simulate_keystrokes(key);
+        cx.simulate_event(KeyUpEvent { keystroke: Keystroke::parse(key).unwrap() });
+    }
     cx.run_until_parked();
 }
 
@@ -88,6 +94,19 @@ fn the_arrows_walk_the_changes_and_come_back_to_the_file(cx: &mut TestAppContext
     assert_eq!(ran.take(), ["/changes b.rs"]);
     press("escape", cx);
     assert_eq!(ran.take(), ["closed"]);
+}
+
+#[gpui_kit::test]
+fn enter_opens_the_file_the_arrows_stand_on(cx: &mut TestAppContext) {
+    let (replies, _, cx) = stage(cx);
+    let git = json!({"text": "", "git": {"checkouts": [
+        {"path": "/a", "repo": "a", "branch": "main", "linked": false, "files": [{"path": "one", "status": " M", "added": 1, "removed": 2, "command": "/git diff [\"/a\",\"one\"]"}]}
+    ]}});
+    show(&replies, "/git", git, cx);
+    press("home down", cx);
+    assert!(says("Select a changed file to see its diff.", cx));
+    press("enter", cx);
+    assert!(says("Diff for one", cx));
 }
 
 #[gpui_kit::test]
@@ -146,4 +165,28 @@ fn the_message_field_closes_the_dialog_without_being_told_so(cx: &mut TestAppCon
     cx.update(|window, cx| replies.update(cx, |replies, cx| replies.show(None, window, cx)));
     cx.run_until_parked();
     assert!(ran.borrow().is_empty() && !cx.update(|_, cx| replies.read(cx).is_open()));
+}
+
+#[gpui_kit::test]
+fn the_output_of_a_terminal_has_the_keys_once_it_shows(cx: &mut TestAppContext) {
+    let (replies, ran, cx) = stage(cx);
+    let tasks = json!({
+        "text": "",
+        "tasks": [{"id": "bt-1", "kind": "shell", "status": "running", "summary": "Report"}],
+        "choices": [{"label": "View", "command": "/tasks show shell bt-1"}, {"label": "Stop", "command": "/tasks stop shell bt-1"}],
+    });
+    show(&replies, "/tasks", tasks, cx);
+    press("enter", cx);
+    assert_eq!(ran.take(), ["/tasks show shell bt-1"]);
+    let waits = |waits, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| replies.update(cx, |replies, cx| replies.wait(waits, "", cx)));
+        cx.run_until_parked();
+    };
+    waits(true, cx);
+    // The answer comes before its command has ended.
+    let panel = Panel::new("/tasks show shell bt-1", Rc::new(serde_json::from_value(json!({"text": "one", "choices": [{"label": "Back", "command": "/tasks"}]})).unwrap()));
+    cx.update(|window, cx| replies.update(cx, |replies, cx| replies.show(Some(panel), window, cx)));
+    waits(false, cx);
+    press("x", cx);
+    assert_eq!(ran.take(), ["/tasks stop shell bt-1"]);
 }

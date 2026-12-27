@@ -1,5 +1,5 @@
 // A fake computer for the paired device's end-to-end tests: it serves the built `dist/` as client access does
-// (ade/tauri/src/client_access, plans/ade-t3-evidence/mobile.md "Kontrakt transportu"), with its headers, pairing,
+// (ade/host/src/client_access, plans/ade-t3-evidence/mobile.md "Kontrakt transportu"), with its headers, pairing,
 // scopes, call table, uploads and event stream, written from the computer's code and not from this device's own
 // table. Sessions, projects and widgets are made up; nothing touches a real home.
 import { randomBytes } from "node:crypto";

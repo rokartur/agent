@@ -116,7 +116,8 @@ impl Keys {
         let Some((key, unshifted)) = key_of(&keystroke.key) else { return (None, Vec::new()) };
         // Windows reports AltGr (the right Alt) as Ctrl+Alt: AltGr+A types `ą` on the Polish layout.
         let alt_gr = modifiers.control && modifiers.alt;
-        let text = keystroke.key_char.clone().filter(|text| !modifiers.control || (alt_gr && *text != keystroke.key));
+        // Enter and Tab type no text of their own: with one, Shift would count as spent on it.
+        let text = keystroke.key_char.clone().filter(|text| !text.contains(char::is_control) && (!modifiers.control || (alt_gr && *text != keystroke.key)));
         let mods = if alt_gr && text.is_some() { Modifiers { control: false, alt: false, ..modifiers } } else { modifiers };
         let mut consumed = key::Mods::empty();
         if text.is_some() && modifiers.shift {
@@ -146,6 +147,15 @@ impl Keys {
                 _ => return (text, bytes),
             };
             bytes = if mods.alt { vec![27, plain] } else { vec![plain] };
+        }
+        // A press is what a key's code says by itself (`ESC [ A`); the encoder writes it out as `ESC [ 1;1:1A`.
+        if action == key::Action::Press && bytes.starts_with(b"\x1b[") {
+            let last = bytes.len() - 1;
+            if let Some(rest) = bytes[2..last].strip_suffix(b":1") {
+                let rest = rest.strip_suffix(b";1").unwrap_or(rest);
+                let rest = if rest == b"1" && bytes[last].is_ascii_uppercase() { b"" } else { rest };
+                bytes = [b"\x1b[", rest, &bytes[last..]].concat();
+            }
         }
         // The encoder has no bytes for the three it could not tell from Tab, Enter and Escape; a shell knows them as those.
         if bytes.is_empty() && action != key::Action::Release && mods == (Modifiers { control: true, ..Modifiers::default() }) {
@@ -271,6 +281,7 @@ mod tests {
         assert_eq!(typed(&mut keys, &vt, "alt-enter", None), Typed::Send(b"\x1b\r".into()));
         vt.vt_write(b"\x1b[?1h\x1b[>1u");
         assert_eq!(typed(&mut keys, &vt, "shift-enter", None), Typed::Send(b"\x1b[13;2u".into()));
+        assert_eq!(typed(&mut keys, &vt, "shift-enter", Some("\n")), Typed::Send(b"\x1b[13;2u".into()));
         assert_eq!(typed(&mut keys, &vt, "ctrl-i", None), Typed::Send(b"\x1b[105;5u".into()));
     }
 

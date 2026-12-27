@@ -5,7 +5,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, SharedString, Subscription, Window, div, px};
 use serde::{Deserialize, Serialize};
 
-use super::raw::{Details, Text, check, note, select, small, small_button, status};
+use super::raw::{Details, Text, check, note, paragraph, select, small, small_button, status};
 use crate::host;
 use crate::query::{self, Held};
 use crate::ui::kit::button::Variant;
@@ -24,7 +24,14 @@ struct Triggers {
 
 impl Default for Triggers {
     fn default() -> Triggers {
-        Triggers { worktree_after_days: None, worktree_settled_after_days: None, worktree_on_merge: false, worktree_on_delete: false, worktree_unchanged: false, worktree_keep_when: "uncommitted-changes".into() }
+        Triggers {
+            worktree_after_days: None,
+            worktree_settled_after_days: None,
+            worktree_on_merge: false,
+            worktree_on_delete: false,
+            worktree_unchanged: false,
+            worktree_keep_when: "uncommitted-changes".into(),
+        }
     }
 }
 
@@ -202,15 +209,16 @@ impl CleanupRules {
         let Some(editor) = &self.editor else { return div().into_any_element() };
         let off = editor.of.locked || editor.saving;
         let line = |label: &'static str, control: AnyElement| div().flex().items_center().gap(px(4.)).child(label).child(control);
-        let scope = select("scope", "Cleanup scope", if environment { "environment" } else { "project" }, vec![("project".into(), "Project".into()), ("environment".into(), "Environment".into())], false, {
-            let this = this.clone();
-            move |scope, _, cx| {
-                this.update(cx, |this, cx| {
-                    (this.environment, this.editor) = (&**scope == "environment", None);
-                    cx.notify();
-                })
-            }
-        });
+        let scope =
+            select("scope", "Cleanup scope", if environment { "environment" } else { "project" }, vec![("project".into(), "Project".into()), ("environment".into(), "Environment".into())], false, {
+                let this = this.clone();
+                move |scope, _, cx| {
+                    this.update(cx, |this, cx| {
+                        (this.environment, this.editor) = (&**scope == "environment", None);
+                        cx.notify();
+                    })
+                }
+            });
         let mode = match editor.mode {
             Mode::Inherit => "inherit",
             Mode::Off => "off",
@@ -258,17 +266,17 @@ impl CleanupRules {
                 .child(toggle("unchanged", "No commits since creation", editor.rules.worktree_unchanged, |rules, on| rules.worktree_unchanged = on))
                 .child(line("Keep when", keep.into_any_element()));
         }
-        fields = fields.child(note("Rules select candidates for review. Active or shared checkouts are always kept. Final deletion also checks for ignored files and local changes.", cx));
+        fields = fields.child(paragraph("Rules select candidates for review. Active or shared checkouts are always kept. Final deletion also checks for ignored files and local changes.", cx));
         fields = if editor.of.locked {
             fields.children(crate::ui::settings::policy::managed_by(window, cx))
         } else {
             let save = this.clone();
-            fields.child(div().flex().child(small_button("save-rules", "Save cleanup rules", Variant::Secondary).w_full().disabled(off).on_click(move |_, _, cx| save.update(cx, |this, cx| this.save(cx)))))
+            fields.child(
+                div().flex().child(small_button("save-rules", "Save cleanup rules", Variant::Secondary).w_full().disabled(off).on_click(move |_, _, cx| save.update(cx, |this, cx| this.save(cx)))),
+            )
         };
         let Some(editor) = &self.editor else { return div().into_any_element() };
-        fields = fields
-            .children(editor.error.clone().map(|error| div().id("rules-failed").role(gpui_kit::Role::Alert).child(error)))
-            .children(editor.saved.then(|| status("rules-saved", "Saved")));
+        fields = fields.children(editor.error.clone().map(|error| div().id("rules-failed").role(gpui_kit::Role::Alert).child(error))).children(editor.saved.then(|| status("rules-saved", "Saved")));
         small(div()).flex().flex_col().gap(px(8.)).py(px(8.)).child(line("Scope", scope.into_any_element())).child(fields).into_any_element()
     }
 }

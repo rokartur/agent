@@ -27,12 +27,21 @@ pub fn brand_of(provider: &str) -> Option<&str> {
 
 /// A provider's mark, else the first letter of its name: never another brand's logo.
 pub fn mark(provider: &str, size: f32, cx: &App) -> AnyElement {
+    mark_of(provider, size, |letter| letter.size(px(size)), cx)
+}
+
+/// The mark beside a text, where a letter takes only its own room.
+pub fn mark_beside(provider: &str, size: f32, cx: &App) -> AnyElement {
+    mark_of(provider, size, |letter| letter, cx)
+}
+
+fn mark_of(provider: &str, size: f32, sized: impl FnOnce(Div) -> Div, cx: &App) -> AnyElement {
     if let Some(name) = brand_of(provider) {
         return brand(name, size).into_any_element();
     }
     let look = look(cx);
     let letter: String = model::provider_label(provider).chars().take(1).flat_map(char::to_uppercase).collect();
-    text(div(), 500, 9., 13.5).flex().flex_none().items_center().justify_center().size(px(size)).rounded(radius::SM).bg(look.surface_muted).text_color(look.text_secondary).child(letter).into_any_element()
+    sized(text(div(), 500, 9., 12.857)).flex().flex_none().items_center().justify_center().rounded(radius::SM).bg(look.surface_muted).text_color(look.text_secondary).child(letter).into_any_element()
 }
 
 /// `--usage-c1` to `--usage-c8`: one color per provider, from the design's tones.
@@ -68,8 +77,10 @@ pub fn notes(name: &'static str, lines: &[String], cx: &App) -> Option<impl Into
     (!lines.is_empty()).then(|| list.children(lines.iter().enumerate().map(row)))
 }
 
+/// An empty line takes no room.
 pub fn small(line: impl Into<SharedString>, cx: &App) -> Div {
-    text(div(), 400, 12., 16.).text_color(look(cx).text_secondary).child(line.into())
+    let line = line.into();
+    text(div(), 400, 12., 16.).text_color(look(cx).text_secondary).children((!line.is_empty()).then_some(line))
 }
 
 pub fn quiet(line: impl Into<SharedString>, cx: &App) -> Div {
@@ -150,11 +161,20 @@ pub struct Table {
 impl RenderOnce for Table {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let last = self.columns.len() - 1;
-        let around = |at: usize| if at == 0 { EDGE } else if at == last { BETWEEN + EDGE } else { BETWEEN };
+        let around = |at: usize| {
+            if at == 0 {
+                EDGE
+            } else if at == last {
+                BETWEEN + EDGE
+            } else {
+                BETWEEN
+            }
+        };
         let code = look(cx).mono.clone();
         let font = |mono: bool, window: &Window| gpui_kit::Font { features: tabular(), ..if mono { code.clone() } else { window.text_style().font() } };
         let color = look(cx).foreground;
-        let measure = |text: &SharedString, size: f32, mono: bool, window: &Window| f32::from(label::width(text.clone(), 0., &label::styled(window, font(mono, window), 400, size, color), window)).ceil();
+        let measure =
+            |text: &SharedString, size: f32, mono: bool, window: &Window| f32::from(label::width(text.clone(), 0., &label::styled(window, font(mono, window), 400, size, color), window)).ceil();
         let natural: Vec<f32> = self
             .columns
             .iter()
@@ -184,8 +204,16 @@ impl RenderOnce for Table {
         let rows = self.rows.into_iter().enumerate().map(|(row, cells)| {
             let name = cells.iter().map(|cell| cell.text.as_ref()).collect::<Vec<_>>().join(", ");
             let hover = look.surface_muted;
-            text(div(), 400, 14., 20.).id(("row", row)).role(Role::Row).aria_label(name).flex().w(px(whole)).border_b_1().border_color(fade(look.border, 0.5)).hover(move |style| style.bg(hover)).children(
-                cells.into_iter().enumerate().map(|(at, of)| {
+            text(div(), 400, 14., 20.)
+                .id(("row", row))
+                .role(Role::Row)
+                .aria_label(name)
+                .flex()
+                .w(px(whole))
+                .border_b_1()
+                .border_color(fade(look.border, 0.5))
+                .hover(move |style| style.bg(hover))
+                .children(cells.into_iter().enumerate().map(|(at, of)| {
                     let mark = of.mark.map(|provider| mark(&provider, 16., cx));
                     cell(at, self.columns[at].right)
                         .font_features(tabular())
@@ -193,19 +221,19 @@ impl RenderOnce for Table {
                         .when(of.mono, |cell| cell.font_family(look.mono.family.clone()))
                         .children(mark)
                         .child(of.text)
-                }),
-            )
+                }))
         });
         let sideways = gpui_kit::base::ScrollbarAxis::Horizontal;
         let down = gpui_kit::base::ScrollbarAxis::Vertical;
         let body = div().flex().flex_col().children(rows);
+        let table = div().id("table").role(Role::Table).aria_label(self.name.clone()).flex().flex_col();
         match self.highest {
             Some(highest) => {
                 // Two areas, so that the head stays while the rows go down under it.
                 let rows = ScrollArea::plain((self.id, 1usize), down).name(self.name.clone()).focusable().max_h(px(highest - 33.)).w(px(whole)).child(body);
-                ScrollArea::plain(self.id, sideways).child(div().flex().flex_col().w(px(whole)).child(head).child(rows)).into_any_element()
+                ScrollArea::plain(self.id, sideways).child(table.w(px(whole)).child(head).child(rows)).into_any_element()
             }
-            None => ScrollArea::plain(self.id, sideways).name(self.name).focusable().child(div().flex().flex_col().child(head).child(body)).into_any_element(),
+            None => ScrollArea::plain(self.id, sideways).name(self.name).focusable().child(table.child(head).child(body)).into_any_element(),
         }
     }
 }

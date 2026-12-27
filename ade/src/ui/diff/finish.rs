@@ -88,7 +88,11 @@ fn ask(finish: &Entity<Finish>, window: &mut Window, cx: &mut App) {
         let pending = shown.read(cx).pending.is_some();
         let look = look(cx).tokens.clone();
         let title = if merge { "Merge and remove worktree?" } else { "Discard worktree?" };
-        let told = if preview.threads > 1 { format!("This removes the checkout and archives all {} threads using it.", preview.threads) } else { "This removes the checkout and archives this thread.".into() };
+        let told = if preview.threads > 1 {
+            format!("This removes the checkout and archives all {} threads using it.", preview.threads)
+        } else {
+            "This removes the checkout and archives this thread.".into()
+        };
         let mono = mono_family(cx);
         let list = |id: &'static str, title: String, text: String, height: f32| {
             div().child(title).child(ScrollArea::plain(id, ScrollbarAxis::Vertical).name(id).focusable().max_h(px(height)).child(xs(div()).font_family(mono.clone()).child(text)))
@@ -113,7 +117,12 @@ fn ask(finish: &Entity<Finish>, window: &mut Window, cx: &mut App) {
             .justify_end()
             .gap(px(8.))
             .child(Button::new("cancel").variant(Variant::Ghost).label(tr("Cancel", cx)).disabled(pending).on_click(move |_, window, cx| no.close(window, cx)))
-            .child(Button::new("confirm").label(if merge { "Merge and remove" } else { "Discard and remove" }).disabled(pending).on_click(move |_, window, cx| act.update(cx, |this, cx| this.finish(merge, true, window, cx))));
+            .child(
+                Button::new("confirm")
+                    .label(if merge { "Merge and remove" } else { "Discard and remove" })
+                    .disabled(pending)
+                    .on_click(move |_, window, cx| act.update(cx, |this, cx| this.finish(merge, true, window, cx))),
+            );
         div().child(Header::new(dialog).title(title).description(told)).child(body().child(details.child(buttons)))
     })
     .alert()
@@ -136,7 +145,12 @@ impl Render for Finish {
         let disabled = self.busy || self.pending.is_some();
         let danger = look(cx).danger;
         let button = |id: &'static str, label: &'static str, merge: bool| {
-            Button::new(id).variant(Variant::Ghost).size_of(Size::Sm).label(label).disabled(disabled).on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.finish(merge, false, window, cx)))
+            Button::new(id)
+                .variant(Variant::Ghost)
+                .size_of(Size::Sm)
+                .label(label)
+                .disabled(disabled)
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.finish(merge, false, window, cx)))
         };
         div()
             .flex()

@@ -97,9 +97,8 @@ fn list(of: Of, window: &mut Window, cx: &mut App) -> AnyElement {
     let ask = small("list", "List sessions", Variant::Secondary).disabled(busy).on_click(asks(&listed, &of, None, Ask::List));
     let rows = rows.unwrap_or_default();
     // Another reading starts at the top.
-    let view = window.with_id(lists, |window| {
-        long_list("native", rows.len(), 56., 256., |at, _, cx| row(at, &rows[at], confirm.as_ref() == Some(&rows[at].id), busy, &listed, &of, cx), window, cx)
-    });
+    let view = window
+        .with_id(lists, |window| long_list("native", Role::List, rows.len(), 56., 256., |at, _, cx| row(at, &rows[at], confirm.as_ref() == Some(&rows[at].id), busy, &listed, &of, cx), window, cx));
     div()
         .flex()
         .flex_col()
@@ -132,8 +131,8 @@ fn row(at: usize, native: &Native, confirm: bool, busy: bool, listed: &Entity<Li
         ]
     } else {
         let resume = small("resume", if native.thread.is_some() { "Resume" } else { "Import and resume" }, Variant::Secondary).disabled(busy).on_click(go(Ask::Resume));
-        let delete = (native.can_delete && native.thread.is_none())
-            .then(|| small("ask", "Delete", Variant::Secondary).name(format!("Delete {name}")).disabled(busy).on_click(set(Some(native.id.clone()))));
+        let delete =
+            (native.can_delete && native.thread.is_none()).then(|| small("ask", "Delete", Variant::Secondary).name(format!("Delete {name}")).disabled(busy).on_click(set(Some(native.id.clone()))));
         [Some(resume), delete].into_iter().flatten().collect()
     };
     let title = Tooltip::text(name.clone()).on(div().id(("title", at)).truncate().child(name));

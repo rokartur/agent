@@ -12,8 +12,8 @@ use ade_host::providers::fx::provider_fx_update;
 use ade_host::providers::grok::provider_grok_switch;
 use ade_host::providers::setup::{provider_codex_key_login, provider_install_command};
 use ade_host::providers::{
-    AuthAction, ModelSource, ProviderChange, ProviderEntry, ProviderStatus, ProvidersView, RunPath, SessionLimits, TerminalCommand, provider_auth_command, provider_change, provider_status, providers_view,
-    session_limits, session_switch_account,
+    AuthAction, ModelSource, ProviderChange, ProviderEntry, ProviderStatus, ProvidersView, RunPath, SessionLimits, TerminalCommand, provider_auth_command, provider_change, provider_status,
+    providers_view, session_limits, session_switch_account,
 };
 use ade_host::shell::AppHandle;
 use gpui_kit::prelude::*;
@@ -27,6 +27,7 @@ use super::detail::{REGISTRY, Shown, mark};
 use super::model::{VIRTUAL_FROM, health, move_index, offered_providers, row_status, session_link, shown_account};
 use super::parts::{muted, quiet, read, small, status, titled};
 use super::{accounts, acp_login, add, antigravity, failover, forms, grok, history, maintenance, opencode, preferences, registry};
+use crate::host;
 use crate::look::{fade, look, radius, text};
 use crate::query::{self, Held};
 use crate::ui::icons::icon;
@@ -39,7 +40,6 @@ use crate::ui::settings::background::{repeat_while_idle, schedule};
 use crate::ui::settings::{generators, policy};
 use crate::ui::usage::plan::usage_button;
 use crate::ui::usage::quota::UsageProviders;
-use crate::host;
 
 pub const PROVIDERS: &str = "providers";
 /// A row's height in the list, T3's `min-h-18`.
@@ -107,6 +107,20 @@ pub struct Providers {
     _clock: Task<()>,
 }
 
+/// The provider a change is about, when it is one that is there.
+fn changed(made: &ProviderChange) -> Option<String> {
+    match made {
+        ProviderChange::Enable { id, .. }
+        | ProviderChange::AddAccount { id, .. }
+        | ProviderChange::RemoveAccount { id, .. }
+        | ProviderChange::DefaultAccount { id, .. }
+        | ProviderChange::MoveAccount { id, .. }
+        | ProviderChange::SetEnv { id, .. }
+        | ProviderChange::RemoveEnv { id, .. } => Some(id.clone()),
+        ProviderChange::AddCustom { .. } | ProviderChange::RemoveCustom { .. } | ProviderChange::Failover { .. } => None,
+    }
+}
+
 fn now() -> i64 {
     jiff::Timestamp::now().as_millisecond()
 }
@@ -116,6 +130,10 @@ impl Providers {
     pub fn new(session: Option<String>, project: Option<String>, room: f32, cx: &mut Context<Providers>) -> Providers {
         let view = query::blocking(PROVIDERS, |app| Ok(providers_view(app.state())), cx);
         let linked = session.clone().map(|id| query::blocking(format!("session-limits/{id}"), move |app| session_limits(app, id.clone()), cx));
+        query::reopened(&view, cx);
+        if let Some(linked) = &linked {
+            query::reopened(linked, cx);
+        }
         let mut follows = vec![query::watch(&view, cx)];
         follows.extend(linked.as_ref().map(|linked| query::watch(linked, cx)));
         let _clock = cx.spawn(async |page, cx| {
@@ -308,32 +326,26 @@ impl Providers {
 
     /// Makes the change; what comes back is why it was refused.
     fn apply(&mut self, made: ProviderChange, cx: &mut Context<Providers>) -> Task<Result<(), String>> {
-        let id = match &made {
-            ProviderChange::Enable { id, .. }
-            | ProviderChange::AddAccount { id, .. }
-            | ProviderChange::RemoveAccount { id, .. }
-            | ProviderChange::DefaultAccount { id, .. }
-            | ProviderChange::MoveAccount { id, .. }
-            | ProviderChange::SetEnv { id, .. }
-            | ProviderChange::RemoveEnv { id, .. } => Some(id.clone()),
-            ProviderChange::AddCustom { .. } | ProviderChange::RemoveCustom { .. } | ProviderChange::Failover { .. } => None,
-        };
+        let id = changed(&made);
         let answer = host::blocking(move |app| provider_change(app.state(), app.state(), made), cx);
         cx.spawn(async move |page, cx| {
             let view = answer.await?;
-            let _ = page.update(cx, |page, cx| {
-                query::set(PROVIDERS, view, cx);
-                // The host forgot the provider's statuses, and a session's accounts may have changed.
-                if let Some(id) = &id {
-                    query::invalidate(&format!("provider-status/{id}/"), cx);
-                }
-                query::invalidate("session-limits", cx);
-                if id.as_deref() == Some("antigravity") {
-                    page.sync_thread(cx);
-                }
-            });
+            let _ = page.update(cx, |page, cx| page.applied(id, view, cx));
             Ok(())
         })
+    }
+
+    /// Shows what the host answered to a change of the provider `id`.
+    fn applied(&mut self, id: Option<String>, view: ProvidersView, cx: &mut Context<Providers>) {
+        query::set(PROVIDERS, view, cx);
+        // The host forgot the provider's statuses, and a session's accounts may have changed.
+        if let Some(id) = &id {
+            query::invalidate(&format!("provider-status/{id}/"), cx);
+        }
+        query::invalidate("session-limits", cx);
+        if id.as_deref() == Some("antigravity") {
+            self.sync_thread(cx);
+        }
     }
 
     pub(super) fn change(&mut self, made: ProviderChange, cx: &mut Context<Providers>) {
@@ -347,14 +359,18 @@ impl Providers {
 
     /// `change`, with what follows once it is written.
     pub(super) fn change_then(&mut self, made: ProviderChange, window: &mut Window, cx: &mut Context<Providers>, done: impl FnOnce(&mut Window, &mut App) + 'static) {
-        let applied = self.apply(made, cx);
+        let id = changed(&made);
+        let answer = host::blocking(move |app| provider_change(app.state(), app.state(), made), cx);
         cx.spawn_in(window, async move |page, cx| {
-            let failure = applied.await.err().unwrap_or_default();
-            let _ = page.update_in(cx, |page, window, cx| {
-                if failure.is_empty() {
+            let answer = answer.await;
+            let _ = page.update_in(cx, |page, window, cx| match answer {
+                Ok(view) => {
+                    // In the frame that shows the change: a field is empty before the next name goes in.
+                    page.applied(id, view, cx);
+                    page.failed(String::new(), cx);
                     window.defer(cx, done);
                 }
-                page.failed(failure, cx);
+                Err(failure) => page.failed(failure, cx),
             });
         })
         .detach();
@@ -406,7 +422,11 @@ impl Providers {
                 let checked = page.recheck(&id, &account, false, false, cx);
                 cx.spawn(async move |page, cx| {
                     let _ = checked.await;
-                    let _ = page.update(cx, |page, cx| if id == "antigravity" { page.sync_thread(cx) });
+                    let _ = page.update(cx, |page, cx| {
+                        if id == "antigravity" {
+                            page.sync_thread(cx)
+                        }
+                    });
                 })
                 .detach();
             });
@@ -636,11 +656,21 @@ impl Providers {
             cx.notify();
         }));
         let confirm = asks.then(|| Button::new("confirm fx").label("Confirm update").disabled(off).on_click(cx.listener(|page, _, window, cx| page.update_fx(window, cx))));
-        div().flex().flex_col().gap(px(8.)).border_t_1().border_color(look(cx).border).py(px(12.)).child(muted(words, cx)).child(div().flex().gap(px(8.)).child(ask).children(confirm)).into_any_element()
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .border_t_1()
+            .border_color(look(cx).border)
+            .py(px(12.))
+            .child(muted(words, cx))
+            .child(div().flex().gap(px(8.)).child(ask).children(confirm))
+            .into_any_element()
     }
 
     // --- The list -------------------------------------------------------------------------------------------------
 
+    #[allow(clippy::too_many_arguments)]
     fn list(&mut self, providers: &[ProviderEntry], selected: &str, locked: bool, adds: bool, beside: bool, window: &mut Window, cx: &mut Context<Providers>) -> AnyElement {
         let rows: Vec<AnyElement> = providers.iter().enumerate().map(|(at, entry)| self.row(at, entry, entry.id == selected, locked, window, cx)).collect();
         let (border, ground, over, secondary) = (fade(look(cx).border, 0.6), fade(look(cx).surface_muted, 0.3), fade(look(cx).foreground, 0.04), look(cx).text_secondary);
@@ -656,7 +686,11 @@ impl Providers {
             page.pick(order[to].clone(), cx);
         });
         let list = div().id("providers list").role(Role::List).aria_label("Providers").on_key_down(keys).children(rows);
-        let list = if providers.len() >= VIRTUAL_FROM { ScrollArea::plain("providers scroll", gpui_kit::base::ScrollbarAxis::Vertical).max_h(px(640.)).child(list).into_any_element() } else { list.into_any_element() };
+        let list = if providers.len() >= VIRTUAL_FROM {
+            ScrollArea::plain("providers scroll", gpui_kit::base::ScrollbarAxis::Vertical).max_h(px(640.)).child(list).into_any_element()
+        } else {
+            list.into_any_element()
+        };
         let add = adds.then(|| {
             let focus = window.use_keyed_state("add focus", cx, |_, cx| cx.focus_handle()).read(cx).clone();
             let shown = focus_visible(&focus, window).then(|| fade(look(cx).foreground, 0.06));
@@ -723,8 +757,10 @@ impl Providers {
             );
         let id = entry.id.clone();
         let pick = gpui_kit::base::Button::new(("provider", at))
+            .data("provider", entry.id.clone())
             .track_focus(&focus.clone().tab_stop(selected))
             .accessibility_label(entry.name.clone())
+            .data("provider", entry.id.clone())
             .relative()
             .flex()
             .min_w_0()
@@ -744,11 +780,12 @@ impl Providers {
         });
         div()
             .id(("provider row", at))
-            .data("provider", entry.id.clone())
             .role(Role::ListItem)
             .aria_selected(selected)
             .flex()
-            .min_h(px(ROW))
+            // The line under it comes on top.
+            .min_h(px(ROW + 1.))
+            .when(at == 0, |row| row.rounded_tl(px(11.)).when(self.room < BESIDE, |row| row.rounded_tr(px(11.))))
             .items_center()
             .gap(px(12.))
             .px(px(self.inset(window)))
@@ -809,7 +846,7 @@ impl Render for Providers {
             .items_center()
             .gap(px(8.))
             .px(px(inset))
-            .child(titled(text(div(), 600, 16., 24.), "Providers", 2))
+            .child(titled(text(div(), 400, 16., 24.), "Providers", 2))
             .children(count)
             .child(div().flex_1())
             .child(refresh);
@@ -868,6 +905,7 @@ impl Render for Providers {
         });
         div()
             .id("providers")
+            .data("owns", "providers")
             .role(Role::Region)
             .aria_label("Providers")
             .track_focus(&self.focus)
@@ -912,7 +950,14 @@ impl Providers {
             self.detail(&shown, own, window, cx)
         });
         let (border, ground) = (fade(look(cx).border, 0.6), look(cx).surface);
-        let both = div().rounded(radius::XL).border_1().border_color(border).bg(ground).when(beside, |both| both.flex()).child(list).child(div().min_w_0().when(beside, |detail| detail.flex_1()).child(detail));
+        let both = div()
+            .rounded(radius::XL)
+            .border_1()
+            .border_color(border)
+            .bg(ground)
+            .when(beside, |both| both.flex())
+            .child(list)
+            .child(div().min_w_0().when(beside, |detail| detail.flex_1()).child(detail));
         Some(both.into_any_element())
     }
 }

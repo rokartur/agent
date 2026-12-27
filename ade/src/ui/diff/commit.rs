@@ -9,7 +9,10 @@ use ade_host::review::commands::{ReviewCommitResponse, review_commit};
 use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, ClickEvent, Context, CursorStyle, Entity, EventEmitter, Focusable as _, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Role, SharedString, Subscription, Task, WeakEntity, Window, black, canvas, div, point, px, white};
+use gpui_kit::{
+    AnyElement, App, Bounds, ClickEvent, Context, CursorStyle, Entity, EventEmitter, Focusable as _, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Role,
+    SharedString, Subscription, Task, WeakEntity, Window, black, canvas, div, point, px, white,
+};
 
 use super::model::{Counts, Question, Reason, commit_question, counts};
 use super::parts::{hint as ghost, small_pick, tiny};
@@ -106,7 +109,22 @@ impl CommitBar {
             InputEvent::PressEnter { secondary: true, .. } => bar.press(window, cx),
             _ => {}
         });
-        CommitBar { session, checkout: None, snapshot: None, busy: false, message, chosen: Chosen::Auto, picked: BTreeSet::new(), submitting: None, error: None, detail: false, outcome: None, tall: 0., held: None, _typed: typed }
+        CommitBar {
+            session,
+            checkout: None,
+            snapshot: None,
+            busy: false,
+            message,
+            chosen: Chosen::Auto,
+            picked: BTreeSet::new(),
+            submitting: None,
+            error: None,
+            detail: false,
+            outcome: None,
+            tall: 0.,
+            held: None,
+            _typed: typed,
+        }
     }
 
     /// What the review shows now.
@@ -181,7 +199,12 @@ impl CommitBar {
             }
             Ok(ReviewCommitResponse::Error(error)) => error,
             Err(error) => {
-                let told = ["Commit request failed.".into(), error, "Your commit message and staged changes were preserved.".into(), "Check that the repository is accessible, refresh status, and retry.".into()];
+                let told = [
+                    "Commit request failed.".into(),
+                    error,
+                    "Your commit message and staged changes were preserved.".into(),
+                    "Check that the repository is accessible, refresh status, and retry.".into(),
+                ];
                 self.error = Some(failed(CommitErrorKind::GitFailed, snapshot, told, snapshot.conflicts.clone()));
                 return;
             }
@@ -213,10 +236,16 @@ impl CommitBar {
         let files = (!error.conflicted_files.is_empty()).then(|| tiny(div()).pl(px(12.)).font_family(mono_family(cx)).text_color(look.danger).children(files));
         let detail = (!error.detail.is_empty()).then(|| {
             let word = if self.detail { "Hide git output" } else { "Show git output" };
-            let toggle = plain("detail", word, cx.listener(|bar, _, _, cx| {
-                bar.detail = !bar.detail;
-                cx.notify();
-            }), window, cx);
+            let toggle = plain(
+                "detail",
+                word,
+                cx.listener(|bar, _, _, cx| {
+                    bar.detail = !bar.detail;
+                    cx.notify();
+                }),
+                window,
+                cx,
+            );
             let output = self.detail.then(|| {
                 let text = tiny(div()).p(px(8.)).font_family(mono_family(cx)).child(error.detail.clone());
                 ScrollArea::plain("output", ScrollbarAxis::Vertical).name("Git output").focusable().mt(px(4.)).max_h(px(128.)).bg(look.background).child(text)
@@ -234,18 +263,13 @@ impl CommitBar {
             Button::new("retry").size_of(Size::Sm).label("Retry commit").disabled(self.submitting.is_some()).on_click(cx.listener(|bar, _, window, cx| bar.press(window, cx)))
         };
         let quiet = |id: &'static str, label: &'static str| Button::new(id).variant(Variant::Ghost).size_of(Size::Sm).label(label);
-        let buttons = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(6.))
-            .pt(px(2.))
-            .child(first)
-            .child(quiet("refresh", "Refresh status").on_click(cx.listener(|_, _, _, cx| cx.emit(Done::Refresh))))
-            .child(quiet("dismiss", "Dismiss").on_click(cx.listener(|bar, _, _, cx| {
-                bar.error = None;
-                cx.notify();
-            })));
+        let buttons =
+            div().flex().flex_wrap().items_center().gap(px(6.)).pt(px(2.)).child(first).child(quiet("refresh", "Refresh status").on_click(cx.listener(|_, _, _, cx| cx.emit(Done::Refresh)))).child(
+                quiet("dismiss", "Dismiss").on_click(cx.listener(|bar, _, _, cx| {
+                    bar.error = None;
+                    cx.notify();
+                })),
+            );
         div()
             .id("commit-error")
             .data("testid", "review-commit-error")
@@ -254,7 +278,6 @@ impl CommitBar {
             .flex()
             .flex_col()
             .gap(px(6.))
-            
             .border_1()
             .border_color(fade(look.danger, 0.4))
             .bg(fade(look.danger, 0.1))
@@ -268,10 +291,16 @@ impl CommitBar {
 
     fn made(&self, outcome: &CommitOutcome, window: &mut Window, cx: &mut Context<CommitBar>) -> AnyElement {
         let look = look(cx).tokens.clone();
-        let dismiss = plain("dismiss-notice", "Dismiss commit notice", cx.listener(|bar, _, _, cx| {
-            bar.outcome = None;
-            cx.notify();
-        }), window, cx);
+        let dismiss = plain(
+            "dismiss-notice",
+            "Dismiss commit notice",
+            cx.listener(|bar, _, _, cx| {
+                bar.outcome = None;
+                cx.notify();
+            }),
+            window,
+            cx,
+        );
         let words = div()
             .flex()
             .min_w_0()
@@ -286,7 +315,6 @@ impl CommitBar {
             .flex()
             .items_center()
             .gap(px(8.))
-            
             .border_1()
             .border_color(look.border)
             .bg(look.background)
@@ -351,7 +379,11 @@ impl CommitBar {
             let (this, of) = (cx.weak_entity(), path.clone());
             let pick = move |on: bool, _: &mut Window, cx: &mut App| {
                 let _ = this.update(cx, |bar, cx| {
-                    if on { bar.picked.insert(of.clone()) } else { bar.picked.remove(&of) };
+                    if on {
+                        bar.picked.insert(of.clone())
+                    } else {
+                        bar.picked.remove(&of)
+                    };
                     cx.notify();
                 });
             };
@@ -381,9 +413,7 @@ fn confirm(bar: WeakEntity<CommitBar>, question: Question, message: SharedString
             .child(Button::new("cancel").variant(Variant::Ghost).size_of(Size::Sm).label(tr("Cancel", cx)).on_click(move |_, window, cx| no.close(window, cx)))
             .child(Button::new("confirm").size_of(Size::Sm).label(question.confirm.clone()).on_click(commit));
         let text = xs(div()).border_1().border_color(look.border).bg(look.surface).p(px(8.)).font_family(mono_family(cx)).child(message.clone());
-        div()
-            .child(Header::new(dialog).title(question.title.clone()).description(question.description.clone()))
-            .child(body().child(div().flex().flex_col().gap(px(12.)).child(text).child(buttons)))
+        div().child(Header::new(dialog).title(question.title.clone()).description(question.description.clone())).child(body().child(div().flex().flex_col().gap(px(12.)).child(text).child(buttons)))
     })
     .alert()
     .name(title)
@@ -414,16 +444,23 @@ impl Render for CommitBar {
             Choice::new("paths", format!("Selected files ({selected})")),
             Choice::new("all", format!("All changes ({})", counts.total)),
         ];
-        let scope = small_pick("commit-scope", "Commit scope", value, choices, move |value, _, cx| {
-            let _ = this.update(cx, |bar, cx| {
-                bar.chosen = match value.as_ref() {
-                    "staged" => Chosen::Staged,
-                    "paths" => Chosen::Paths,
-                    _ => Chosen::All,
-                };
-                cx.notify();
-            });
-        }, cx);
+        let scope = small_pick(
+            "commit-scope",
+            "Commit scope",
+            value,
+            choices,
+            move |value, _, cx| {
+                let _ = this.update(cx, |bar, cx| {
+                    bar.chosen = match value.as_ref() {
+                        "staged" => Chosen::Staged,
+                        "paths" => Chosen::Paths,
+                        _ => Chosen::All,
+                    };
+                    cx.notify();
+                });
+            },
+            cx,
+        );
         let commit = Button::new("commit")
             .size_of(Size::Sm)
             .icon("git-commit-horizontal", 14.)
@@ -433,7 +470,8 @@ impl Render for CommitBar {
         let edge = if self.message.focus_handle(cx).is_focused(window) { fade(look.foreground, 0.4) } else { look.border };
         let field = xs(Textarea::new(&self.message, "Commit message")).w_full().h(px(self.tall.max(48.))).min_h(px(48.)).rounded(px(0.)).border_color(edge).bg(look.background).px(px(0.)).py(px(0.));
         let empty = self.message.read(cx).value().is_empty();
-        let message = div().relative().child(field).when(empty, |field| field.child(ghost(hint, cx).left(px(11.)).right(px(11.)).top(px(7.)))).child(self.grip(cx));
+        // The engine counts the blank a line ends with, so the words get as much more room as it takes.
+        let message = div().relative().overflow_hidden().child(field).when(empty, |field| field.child(ghost(hint, cx).left(px(11.)).right(px(7.5)).top(px(7.)))).child(self.grip(cx));
         let wide = window.viewport_size().width >= px(640.);
         let row = div()
             .flex()

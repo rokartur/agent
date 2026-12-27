@@ -176,6 +176,7 @@ impl ProjectsPage {
                         row((if index == 0 { "project" } else { "archived" }, at), project.name.clone(), chosen.as_ref() == Some(&path), false, window, cx)
                             .aria_toggled((chosen.as_ref() == Some(&path)).into())
                             .flex_col()
+                            .items_stretch()
                             .child(div().truncate().child(project.name.clone()))
                             .child(text(div(), 400, 12., 16.).truncate().text_color(secondary).child(project.path.clone()))
                             .on_click(cx.listener(move |page, _, window, cx| page.choose(path.clone(), window, cx)))
@@ -403,7 +404,10 @@ impl ProjectFolders {
                 })
                 .collect();
             let skipped = (!preview.skipped.is_empty()).then(|| status("skipped", format!("Skipped {} missing or unsupported folders.", preview.skipped.len())));
-            let attach = Button::new("attach-selected").label("Attach selected folders").disabled(self.selected.is_empty() || busy).on_click(cx.listener(|folders, _, window, cx| folders.change(Change::Add(folders.selected.clone()), window, cx)));
+            let attach = Button::new("attach-selected")
+                .label("Attach selected folders")
+                .disabled(self.selected.is_empty() || busy)
+                .on_click(cx.listener(|folders, _, window, cx| folders.change(Change::Add(folders.selected.clone()), window, cx)));
             let none = rows.is_empty().then(|| div().child("No new folders available."));
             div().flex().flex_col().gap(px(8.)).children(none).children(rows).children(skipped).child(attach.w_full())
         });

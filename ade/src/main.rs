@@ -36,7 +36,6 @@ use gpui_kit::component::TitleBar;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions, point, px, size};
 
-
 /// On Linux through X11, also on a Wayland desktop, as the versions on Chromium were: a browser tab is an X11 window
 /// inside this one, and Wayland has nothing like it.
 fn application() -> gpui_kit::Application {
@@ -71,11 +70,14 @@ fn main() {
     };
     let (host, requests) = shell::app();
     let app = application().with_assets(ui::icons::Icons);
-    // Before `run`: a link that launches the app arrives before its window exists.
-    let linked = host.clone();
+    // Before `run`: a link that launches the app arrives before the host is ready for it, and waits here until then.
+    let early = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let (linked, waiting) = (host.clone(), early.clone());
     app.on_open_urls(move |urls| {
         if linked.try_state::<desktop::Desktop>().is_some() {
             desktop::deliver(&linked, &urls, std::path::Path::new("/"));
+        } else {
+            waiting.borrow_mut().extend(urls);
         }
     });
     let raised = host.clone();
@@ -99,6 +101,10 @@ fn main() {
                 if let Err(error) = start(&host, &root, store, &args, asked, cx) {
                     eprintln!("ade: {error}");
                     exit(1);
+                }
+                let early = early.take();
+                if !early.is_empty() {
+                    desktop::deliver(&host, &early, std::path::Path::new("/"));
                 }
                 if asked == Some(bench::Bench::Start) {
                     bench::first_frame(started, cx);

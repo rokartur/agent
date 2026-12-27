@@ -225,14 +225,7 @@ impl AppearancePage {
             .row(dark)
             .row(row(Some(rows::CONTRAST), "Contrast", "Text and borders, 50–200%. 100% is the theme as designed.", contrast, window, cx))
             .row(row(None, "High contrast", said, high, window, cx))
-            .row(row(
-                Some(rows::GLASS),
-                "Glass",
-                "How solid menus and panels are, 40–100%. At 100% they are opaque.",
-                glass,
-                window,
-                cx,
-            ))
+            .row(row(Some(rows::GLASS), "Glass", "How solid menus and panels are, 40–100%. At 100% they are opaque.", glass, window, cx))
             .row(plain_row(false).child(reset));
         section("Color", None, lines, window, cx)
     }
@@ -346,7 +339,8 @@ impl AppearancePage {
             let shown = shown.clone();
             move |Kind { id, title, description, limits, size, kind, field }: Kind, window: &mut Window, cx: &mut App| {
                 let range = Range::of(format!("{title} size"), *size(&mut shown.clone()), limits, pixels, size);
-                let head = div().flex().flex_wrap().items_center().justify_between().gap(px(16.)).py(px(20.)).child(words(title, description, cx)).child(div().flex().min_w_0().max_w_full().child(range));
+                let head =
+                    div().flex().flex_wrap().items_center().justify_between().gap(px(16.)).py(px(20.)).child(words(title, description, cx)).child(div().flex().min_w_0().max_w_full().child(range));
                 let whole = plain_row(true).child(head).child(field).child(sample(kind, cx));
                 anchor(whole, id, window, cx).role(Role::Group).aria_label(title).into_any_element()
             }
@@ -405,14 +399,7 @@ impl AppearancePage {
             }
             if cfg!(target_os = "macos") {
                 let on = toggle("Font smoothing", smoothing, |on, settings| settings.font_smoothing = on);
-                lines = lines.row(row(
-                    Some(rows::FONT_SMOOTHING),
-                    "Font smoothing",
-                    "Antialiased text, as macOS draws light text on dark. Applies on macOS only.",
-                    on,
-                    window,
-                    cx,
-                ));
+                lines = lines.row(row(Some(rows::FONT_SMOOTHING), "Font smoothing", "Antialiased text, as macOS draws light text on dark. Applies on macOS only.", on, window, cx));
             }
             lines
         };
@@ -482,7 +469,6 @@ impl Render for AppearancePage {
             .w_full()
             .max_w(px(BODY))
             .gap(px(28.))
-            .pb(px(48.))
             .child(self.color(window, cx))
             .child(self.theme_section(room, window, cx))
             .children(self.editor.clone())

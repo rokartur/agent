@@ -8,16 +8,17 @@ use ade_host::thread::open_link;
 use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ClipboardItem, Div, ElementId, Entity, FocusHandle, Global, KeyBinding, KeyDownEvent, ListAlignment, ListSizingBehavior, ListState, Pixels, Role, ScrollHandle, SharedString, Stateful, Task,
-    Window, actions, div, list, point, px,
+    AnyElement, App, ClickEvent, ClipboardItem, Div, ElementId, Entity, FocusHandle, Global, KeyBinding, KeyDownEvent, ListAlignment, ListSizingBehavior, ListState, Pixels, Role, ScrollHandle,
+    SharedString, Stateful, Task, Window, actions, div, list, point, px,
 };
 
 use crate::host;
 use crate::look::{look, mono_family, radius, text};
+use crate::ui::keys::composing;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::scroll_area::{Kind, Scrollbars};
 use crate::ui::kit::toast_stack::{self, Toast};
-use crate::ui::kit::{focus_ring, focus_visible};
+use crate::ui::kit::{focus_ring, focus_visible, sideways};
 use crate::ui::thread::controls::plain_button;
 use crate::ui::thread::prose::OnLink;
 
@@ -194,13 +195,12 @@ pub fn scroll(pane: &ScrollHandle, by: f32) -> bool {
 pub fn pane(id: &'static str, wide: bool, focus: &FocusHandle, handle: &ScrollHandle, window: &Window, cx: &App, child: impl IntoElement) -> Div {
     let ring = focus_visible(focus, window).then(|| focus_ring(radius::MD, 0., 1., cx));
     let (focused, scrolled) = (focus.clone(), handle.clone());
-    let area = div()
-        .id(id)
+    let area = sideways::keeps(div().id(id), handle)
+        .data("tag", "pre")
         .track_focus(&focus.clone().tab_stop(true))
         .min_h_0()
         .flex_shrink(1.)
         .map(|area| if wide { area.overflow_scroll() } else { area.overflow_y_scroll() })
-        .track_scroll(handle)
         .on_key_down(move |event: &KeyDownEvent, window, cx| {
             let keys = &event.keystroke;
             if !focused.is_focused(window) || keys.modifiers.modified() {
@@ -257,5 +257,5 @@ pub fn copy(words: impl Into<String>, cx: &App) {
 
 /// Whether a key is one the panel may take: none is held with it, and it does not write a letter of another script.
 pub fn plain_key(event: &KeyDownEvent) -> bool {
-    !event.keystroke.modifiers.modified() && !event.keystroke.is_ime_in_progress()
+    !event.keystroke.modifiers.modified() && !composing(&event.keystroke)
 }

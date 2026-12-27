@@ -12,7 +12,7 @@ use ade_host::diagnostics::{DiagnosticsAbout, diagnostics_about, triage_prepare}
 use ade_host::shell::AppHandle;
 use gpui_kit::base::Placement;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClipboardItem, FontWeight, Global, Task, Window, div, px};
+use gpui_kit::{AnyElement, App, ClipboardItem, FontWeight, Global, Role, Task, Window, div, px};
 
 use super::parts::{Copied, mono};
 use crate::host;
@@ -124,7 +124,13 @@ pub fn hero(window: &mut Window, cx: &mut App) -> AnyElement {
         let words = if copied.read(cx).now {
             div().child(tr("Copied", cx))
         } else {
-            div().flex().min_w_0().items_center().child(div().flex_none().child(tr("or run", cx))).child(code(program).ml(px(4.)).min_w_0().truncate()).child(code(word).id("word").data("word", "").flex_none())
+            div()
+                .flex()
+                .min_w_0()
+                .items_center()
+                .child(div().flex_none().child(tr("or run", cx)))
+                .child(code(program).ml(px(4.)).min_w_0().truncate())
+                .child(code(word).id("word").data("word", "").flex_none())
         };
         let (tip, copy) = (command.clone(), command.clone());
         let tip = move |_: &mut Window, cx: &mut App| {
@@ -141,7 +147,18 @@ pub fn hero(window: &mut Window, cx: &mut App) -> AnyElement {
             .on_click(move |_, _, cx| copied.update(cx, |copied, cx| copied.copy(copy.clone(), Duration::from_millis(1500), cx)));
         [div().flex_none().text_color(muted).child("·").into_any_element(), Tooltip::rich(tip).side(Placement::Bottom).on(button).into_any_element()]
     });
-    let line = text(div(), 500, 14., 20.).id("line").data("line", "").flex().h(px(20.)).w_full().min_w_0().items_center().justify_center().gap(px(6.)).child(machine).children(command.into_iter().flatten());
-    let title = text(div(), 400, 30., 36.).w_full().flex().justify_center().text_color(strong).child(Label::new(tr("What went wrong?", cx)).tracking(-0.025));
+    let line =
+        text(div(), 500, 14., 20.).id("line").data("line", "").flex().h(px(20.)).w_full().min_w_0().items_center().justify_center().gap(px(6.)).child(machine).children(command.into_iter().flatten());
+    let words = tr("What went wrong?", cx);
+    let title = text(div(), 400, 30., 36.)
+        .id("title")
+        .role(Role::Heading)
+        .aria_level(1)
+        .aria_label(words.clone())
+        .w_full()
+        .flex()
+        .justify_center()
+        .text_color(strong)
+        .child(Label::new(words).tracking(-0.025));
     div().id("triage-hero").data("triage-hero", "").flex().flex_col().items_center().w_full().gap(px(10.)).mb(px(18.)).child(title).child(line).into_any_element()
 }

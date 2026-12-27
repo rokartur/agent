@@ -60,23 +60,22 @@ impl Allowed {
 type Run = Rc<dyn Fn(&mut Sidebar, &Act, &mut Window, &mut Context<Sidebar>)>;
 
 /// Draws `nodes`: a line before a group, a submenu for children, the keys or the time at the end.
-fn fill(mut items: Items, nodes: &[Node], glyphs: bool, tight: bool, allowed: &Allowed, this: &WeakEntity<Sidebar>, run: &Run, cx: &mut App) -> Items {
+fn fill(mut items: Items, nodes: &[Node], glyphs: bool, allowed: &Allowed, this: &WeakEntity<Sidebar>, run: &Run, cx: &mut App) -> Items {
     let muted = look(cx).text_muted;
     for node in nodes.iter().filter(|node| allowed.shows(node)) {
         if node.separated {
             items = items.separator();
         }
         let label = tr(&node.label, cx);
-        let mut item = Item::new(label).disabled(node.disabled);
-        if tight {
-            item = item.min_h(px(28.)).px(px(8.)).rounded(radius::SM);
-        }
+        let mut item = Item::new(label.clone()).disabled(node.disabled).min_h(px(28.)).px(px(8.)).rounded(radius::SM);
         if let Some(glyph) = node.glyph().filter(|_| glyphs) {
-            item = item.leading(icon(glyph, 16.).when(!node.danger, |icon| icon.text_color(muted)));
+            item = item.child(icon(glyph, 16.).flex_none().when(!node.danger, |icon| icon.text_color(muted)));
         } else if let Some(checked) = node.checked {
             item = item
-                .leading(div().flex().flex_none().justify_center().w(px(14.)).data("class", "sb-menu-check").children(checked.then(|| div().data("class", "sb-menu-tick").child(icon("check", 14.)))));
+                .child(div().flex().flex_none().justify_center().w(px(14.)).data("class", "sb-menu-check").children(checked.then(|| div().data("class", "sb-menu-tick").child(icon("check", 14.)))));
         }
+        // A long one ends in an ellipsis.
+        item = item.child(div().min_w_0().truncate().child(label));
         if node.danger {
             item = item.danger();
         }
@@ -90,7 +89,7 @@ fn fill(mut items: Items, nodes: &[Node], glyphs: bool, tight: bool, allowed: &A
             }));
         } else {
             let (this, run, allowed, children) = (this.clone(), run.clone(), allowed.clone(), node.children.clone());
-            items = items.submenu(item, move |items, _, cx| fill(items.min_w(px(192.)).max_w(px(320.)), &children, false, false, &allowed, &this, &run, cx));
+            items = items.submenu(item, move |items, _, cx| fill(items.min_w(px(192.)).max_w(px(320.)), &children, false, &allowed, &this, &run, cx));
         }
     }
     items
@@ -107,10 +106,13 @@ impl Sidebar {
             }
         };
         let this = cx.weak_entity();
-        let width = if title { 251. } else { 227. };
-        let content = move |items: Items, _: &mut Window, cx: &mut App| fill(items.w(px(width)).min_w(px(width)).rounded(radius::LG), &nodes, title, true, &allowed, &this, &run, cx);
+        let (width, padding) = if title { (251., 12.) } else { (227., 4.) };
+        let content = move |items: Items, _: &mut Window, cx: &mut App| {
+            let items = items.w(px(width)).min_w(px(width)).rounded(radius::LG);
+            fill(items, &nodes, title, &allowed, &this, &run, cx)
+        };
         // The view that asks is being updated, and the menu reads it as it opens.
-        window.defer(cx, move |window, cx| context_menu::open(at, content, window, cx));
+        window.defer(cx, move |window, cx| context_menu::open_menu(at, padding, content, window, cx));
     }
 
     fn branch_menu_asks(&self, allowed: &Allowed, id: &str, nodes: &[Node], cx: &mut Context<Self>) {

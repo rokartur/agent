@@ -10,8 +10,8 @@ use ade_host::linked_hosts::LinkedHostsView;
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, PinchEvent, Pixels,
-    Point, Role, ScrollDelta, ScrollEvent, Stateful, Subscription, Window, base, canvas, div, fill, point, px, size,
+    AnyElement, App, Bounds, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, PinchEvent,
+    Pixels, Point, Role, ScrollDelta, ScrollEvent, Stateful, Subscription, Window, base, canvas, div, fill, point, px, size,
 };
 
 use super::layout::{Edge, Kind, LOCAL, Node, Place, in_rectangle, map_of, matches, next};
@@ -76,19 +76,7 @@ impl LinkedMap {
         });
         // The frame before it is measured.
         let bounds = Bounds::new(Point::default(), size(px(640.), px(HEIGHT)));
-        LinkedMap {
-            focus: None,
-            selected: Vec::new(),
-            nodes: Vec::new(),
-            edges: Vec::new(),
-            manual: None,
-            query,
-            drag: None,
-            bounds,
-            handles: HashMap::new(),
-            plus: cx.focus_handle(),
-            _hears: hears,
-        }
+        LinkedMap { focus: None, selected: Vec::new(), nodes: Vec::new(), edges: Vec::new(), manual: None, query, drag: None, bounds, handles: HashMap::new(), plus: cx.focus_handle(), _hears: hears }
     }
 
     /// Forgets a computer that is gone from the list.
@@ -306,7 +294,7 @@ impl LinkedMap {
                 this.manual = None;
                 cx.notify();
             })));
-        div().flex().flex_wrap().items_center().justify_between().gap(px(12.)).px(px(12.)).py(px(4.)).child(note(what, cx).flex_1().min_w_0()).child(buttons)
+        div().flex().flex_wrap().items_center().justify_between().gap(px(12.)).px(px(12.)).py(px(4.)).child(note(what, cx).min_w_0()).child(buttons)
     }
 
     fn frame(&mut self, found: Option<&[String]>, locked: bool, window: &mut Window, cx: &mut Context<LinkedMap>) -> Stateful<Div> {
@@ -419,7 +407,13 @@ impl LinkedMap {
             Kind::Both => "Linked both ways",
             Kind::Out => "Linked from this computer",
         };
-        let border = if ticked || target { look.accent } else if focused { look.foreground } else { look.border };
+        let border = if ticked || target {
+            look.accent
+        } else if focused {
+            look.foreground
+        } else {
+            look.border
+        };
         let handle = &self.handles[&node.id];
         let ring = focus_visible(handle, window).then(|| focus_ring(px(8.), 1., 0., cx));
         // `ring-2`: two pixels around the border.
@@ -451,7 +445,6 @@ impl LinkedMap {
             .bg(look.surface)
             .px(px(8.))
             .py(px(4.))
-            .shadow_sm()
             .hover(move |style| style.bg(muted))
             .child(
                 div()
@@ -492,7 +485,6 @@ impl LinkedMap {
             .border_1()
             .border_color(look.border)
             .bg(look.surface)
-            .shadow_sm()
             .cursor_crosshair()
             .hover(move |style| style.bg(muted))
             .child(icon("plus", 12.))

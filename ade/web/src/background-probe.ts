@@ -1,4 +1,4 @@
-// How the page's own repeating work follows the background activity profile (ade/tauri/src/background/power.rs).
+// How the page's own repeating work follows the background activity profile (ade/host/src/background/power.rs).
 // There are two kinds of it, and each has its rule:
 //
 // - A read the page repeats to stay current (the linked pull requests, an open pull request) keeps its own interval.

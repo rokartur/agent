@@ -205,7 +205,8 @@ impl Page for Plan {
 impl Render for Plan {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Plan>) -> impl IntoElement {
         let (busy, ready, high) = (self.busy(cx), self.step == Step::Plan, window.viewport_size().height);
-        let words = ready.then(|| pane("plan", false, &self.words.0, &self.words.1, window, cx, mono(cx).data("tag", "pre").line_height(px(16.)).child(selectable("plan-text", plain(self.reply.text.clone())))).min_h(px(32.)));
+        let words =
+            ready.then(|| pane("plan", false, &self.words.0, &self.words.1, window, cx, mono(cx).line_height(px(16.)).child(selectable("plan-text", plain(self.reply.text.clone())))).min_h(px(32.)));
         let rows: Vec<Button> = match self.step {
             Step::Plan => ACTIONS
                 .iter()
@@ -238,13 +239,18 @@ impl Render for Plan {
             .filter(|(_, choice)| ready && !ACTIONS.contains(&choice.command.as_str()))
             .map(|(at, choice)| {
                 let command = choice.command.clone();
-                Button::new(("other", at)).variant(Variant::Secondary).label(choice.label.clone()).disabled(busy).on_click(cx.listener(move |this, _, window, cx| this.desk.run(command.clone(), window, cx)))
+                Button::new(("other", at))
+                    .variant(Variant::Secondary)
+                    .label(choice.label.clone())
+                    .disabled(busy)
+                    .on_click(cx.listener(move |this, _, window, cx| this.desk.run(command.clone(), window, cx)))
             })
             .collect();
-        let copies = ready.then(|| {
-            Button::new("copy").variant(Variant::Secondary).label("Copy").on_click(cx.listener(|this, _, _, cx| copy(this.reply.text.clone(), cx)))
-        });
-        let done = Button::new("done").label(if ready { "Done" } else { "Back" }).disabled(busy).on_click(cx.listener(|this, _, window, cx| if this.step == Step::Plan { this.desk.close(window, cx) } else { this.back(window, cx) }));
+        let copies = ready.then(|| Button::new("copy").variant(Variant::Secondary).label("Copy").on_click(cx.listener(|this, _, _, cx| copy(this.reply.text.clone(), cx))));
+        let done = Button::new("done")
+            .label(if ready { "Done" } else { "Back" })
+            .disabled(busy)
+            .on_click(cx.listener(|this, _, window, cx| if this.step == Step::Plan { this.desk.close(window, cx) } else { this.back(window, cx) }));
         let error = Some(self.desk.error(cx)).filter(|error| !error.is_empty()).unwrap_or_else(|| self.failure.clone());
         div()
             .flex()

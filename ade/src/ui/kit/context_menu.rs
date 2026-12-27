@@ -11,8 +11,8 @@ use gpui_kit::base::{ElementExt as _, Root, RootPlugin};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Bounds, Context, ElementId, Entity, KeyDownEvent, MouseButton, Pixels, Point, SharedString, Window, div, point, px, size};
 
-use super::menu::{Build, Dress, Items, Tree, panel};
-use super::overlay::{Align, Floating, Initial, Kind, Motion, Place, Popup, Side};
+use super::menu::{self, Build, Dress, Items, Tree, panel};
+use super::overlay::{Align, Floating, Initial, Kind, Motion, Place, Popup, Side, Start};
 use crate::look::duration;
 
 /// The context menu of a window; one is open at a time.
@@ -21,7 +21,11 @@ pub struct ContextMenus {
     tree: Entity<Tree>,
     at: Rc<Cell<Bounds<Pixels>>>,
     content: Option<Build>,
+    place: Place,
 }
+
+/// A context menu stands with its corner at the pointer, moved off the window's edges.
+const AT: Place = Place { side: Side::Bottom, align: Align::Start, offset: 0., align_offset: 0., padding: 8., corner: true };
 
 pub fn install(cx: &mut App) {
     Root::register_plugin(cx, |_, cx: &mut Context<ContextMenus>| {
@@ -30,7 +34,7 @@ pub fn install(cx: &mut App) {
         cx.observe(&popup, |_, _, cx| cx.notify()).detach();
         let tree = cx.new(|_| Tree::new(&popup, Dress::Context));
         cx.observe(&tree, |_, _, cx| cx.notify()).detach();
-        ContextMenus { popup, tree, at: Rc::default(), content: None }
+        ContextMenus { popup, tree, at: Rc::default(), content: None, place: AT }
     });
 }
 
@@ -41,16 +45,36 @@ pub fn open(at: Point<Pixels>, content: impl Fn(Items, &mut Window, &mut App) ->
 
 /// The same with what a screen reader calls it.
 pub fn open_named(at: Point<Pixels>, name: Option<SharedString>, content: impl Fn(Items, &mut Window, &mut App) -> Items + 'static, window: &mut Window, cx: &mut App) {
+    show(at, name, (Dress::Context, Start::None, AT), Rc::new(content), window, cx);
+}
+
+/// Opens a button's menu at a point without a button, as the web's `createMenuController` does: its rows are a menu's,
+/// the first one is chosen, and it keeps `padding` from the window's edges.
+pub fn open_menu(at: Point<Pixels>, padding: f32, content: impl Fn(Items, &mut Window, &mut App) -> Items + 'static, window: &mut Window, cx: &mut App) {
+    show(at, None, (Dress::Menu, Start::First, Place { padding, corner: false, ..AT }), Rc::new(content), window, cx);
+}
+
+fn show(at: Point<Pixels>, name: Option<SharedString>, (dress, start, place): (Dress, Start, Place), content: Build, window: &mut Window, cx: &mut App) {
     let Some(menus) = Root::read(window, cx).plugin::<ContextMenus>() else { return };
     let popup = menus.read(cx).popup.clone();
     Popup::close(&popup, window, cx);
     menus.update(cx, |menus, cx| {
         menus.at.set(Bounds::new(at, size(px(0.), px(0.))));
-        menus.content = Some(Rc::new(content));
-        menus.tree.update(cx, |tree, _| tree.name = name);
+        menus.content = Some(content);
+        menus.place = place;
+        menus.popup.update(cx, |popup, _| popup.start = start);
+        menus.tree.update(cx, |tree, _| (tree.name, tree.dress) = (name, dress));
         cx.notify();
     });
     Popup::ask(&popup, true, window, cx);
+}
+
+/// Closes the one that is open.
+pub fn close(window: &mut Window, cx: &mut App) {
+    if let Some(menus) = Root::read(window, cx).plugin::<ContextMenus>() {
+        let popup = menus.read(cx).popup.clone();
+        Popup::close(&popup, window, cx);
+    }
 }
 
 /// Opens it under a thing, where the keyboard has it.
@@ -106,12 +130,13 @@ impl Render for ContextMenus {
     fn render(&mut self, window: &mut Window, cx: &mut Context<ContextMenus>) -> impl IntoElement {
         Popup::sync(&self.popup, None, None, Initial::Panel, window, cx);
         Tree::follow(&self.tree, &self.popup, cx);
-        let shown = MOTION.sample(&ElementId::from("context-menu"), self.popup.read(cx).is_open(), window, cx);
+        let motion = if self.tree.read(cx).dress == Dress::Menu { menu::MOTION } else { MOTION };
+        let shown = motion.sample(&ElementId::from("context-menu"), self.popup.read(cx).is_open(), window, cx);
         let floating = shown.zip(self.content.clone()).map(|((opacity, _), content)| {
             let tree = self.tree.clone();
             Floating {
                 at: self.at.clone(),
-                place: Place { side: Side::Bottom, align: Align::Start, offset: 0., align_offset: 0., padding: 8., corner: true },
+                place: self.place,
                 popup: self.popup.clone(),
                 depth: 0,
                 shift: 0.,

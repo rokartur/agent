@@ -123,6 +123,15 @@ impl Global for Readers {}
 
 /// The window's reader.
 pub fn reader(window: &Window, cx: &mut App) -> Entity<Reader> {
+    // What a closed window was reading goes silent, as it did with the page.
+    if !cx.has_global::<Readers>() {
+        cx.on_window_closed(|cx, closed| {
+            if let Some(reader) = cx.global_mut::<Readers>().0.remove(&closed) {
+                reader.update(cx, |reader, cx| reader.stop(None, cx));
+            }
+        })
+        .detach();
+    }
     let handle = window.window_handle();
     let id = handle.window_id();
     if let Some(reader) = cx.default_global::<Readers>().0.get(&id) {

@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSyn
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import type { Candidate_Serialize, FrontendState_Serialize } from "../src/desktop-bindings";
-import { expect, invoke, test } from "./app";
+import { expect, invoke, pageTargets, test } from "./app";
 import {
   buildFolder,
   composer,
@@ -158,7 +158,7 @@ test("WIN-12: Use Custom Frontend… takes a build folder with index.html after 
   await trust.click();
   await expect(picker(page)).toHaveCount(0);
 
-  // The frontend is drawn over the window, in a frame that may run scripts and nothing more of the window.
+  // The frontend is drawn over the window, in a web view of its own: see the SECURITY scenario.
   await expect(layer(page)).toBeVisible();
   await expect(layer(page).locator("header")).toContainText(build);
   await expect.poll(() => shows(page), SOON).toBe("first build");
@@ -170,11 +170,6 @@ test("WIN-12: Use Custom Frontend… takes a build folder with index.html after 
   });
   expect(state.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/$/);
   await expect(page.locator(FRAME)).toHaveAttribute("src", state.url!);
-  await expect(page.locator(FRAME)).toHaveAttribute(
-    "sandbox",
-    "allow-scripts allow-same-origin allow-forms allow-modals",
-  );
-  await expect(page.locator(FRAME)).toHaveAttribute("referrerpolicy", "no-referrer");
   expect(savedFrontend(home)).toEqual({ kind: "directory", directory: build });
   // View names what is loaded, in a row that does nothing, and offers the way back.
   await expect.poll(() => frontendRows(page)).toEqual([USE_ROW, `View › ${build} (disabled)`, RESTORE_ROW]);
@@ -506,7 +501,7 @@ test("SECURITY: a custom frontend's page cannot call the app: it has no message 
   writeFileSync(join(build, "index.html"), hostile(listensOn(app)));
   const { url } = await use(page, build);
   await expect(layer(page)).toBeVisible();
-  const windows = page.context().pages().length;
+  const windows = (await pageTargets(app.port)).length;
   type Tried = { report: Record<string, string>; done: boolean; at: string };
   const ask = () => inFrame<Tried>(page, "({ report, done, at: location.href })");
   await expect.poll(async () => (await ask())?.done ?? false, { timeout: 90_000 }).toBe(true);
@@ -526,7 +521,7 @@ test("SECURITY: a custom frontend's page cannot call the app: it has no message 
   expect(await zoom(), `no call of the page took effect: ${all}`).toBe(0);
   // It can neither leave for an address of the app nor open a window.
   expect(new URL(at).origin).toBe(new URL(url!).origin);
-  expect(page.context().pages()).toHaveLength(windows);
+  expect(await pageTargets(app.port)).toHaveLength(windows);
 
   // The window itself still calls the app.
   await menuAction(page, "restore-frontend");

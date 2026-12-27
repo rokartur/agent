@@ -159,6 +159,10 @@ pub trait Native {
     /// The page as a PNG.
     fn picture(&self, clip: Option<Clip>, answer: Answer<Vec<u8>>);
     fn pointer(&self, pointer: Pointer);
+    /// Whether the page hears a pointer that only moves: macOS keeps it from a window that is not in front.
+    fn hovers(&self) -> bool {
+        true
+    }
     fn key(&self, key: &KeyPress);
     /// Writes into the focused field, as an input method does.
     fn insert(&self, text: &str);
@@ -216,6 +220,8 @@ pub struct Webkit {
     /// The page's zoom without the part that makes an emulated size fit.
     pub zoom: Cell<f64>,
     /// How much smaller than laid out an emulated size is drawn.
+    pub fit: Cell<f64>,
+    /// The same with the size of the interface.
     pub drawn: Cell<f64>,
     cx: AsyncApp,
     this: Weak<Webkit>,
@@ -243,6 +249,7 @@ impl Webkit {
             outside: Box::new(outside),
             state: RefCell::default(),
             zoom: Cell::new(1.),
+            fit: Cell::new(1.),
             drawn: Cell::new(1.),
             cx,
             this: this.clone(),
@@ -573,8 +580,18 @@ impl Webkit {
             held if held & 4 != 0 => Button::Middle,
             _ => Button::None,
         };
-        let place = |side: &str| params[side].as_f64().unwrap_or_default() * self.zoom.get();
+        // A script counts in the page's own pixels; the host counted in how much smaller an emulated size is drawn.
+        let within = |side: &str| params[side].as_f64().unwrap_or_default() / self.fit.get();
+        let place = |side: &str| within(side) * self.zoom.get() * self.drawn.get();
         let pointer = Pointer { kind, x: place("x"), y: place("y"), button: button(params["button"].as_str().unwrap_or_default()), held, clicks: params["clickCount"].as_i64().unwrap_or_default() };
+        // A press takes the pointer along as well: what it was over before hears that it left.
+        if (kind == Press::Down || (kind == Press::Move && held == Button::None)) && !self.native.hovers() {
+            let body = format!("{DRAG_SCRIPT}\nglobalThis.__adeHover({}, {}); return \"\";", within("x"), within("y"));
+            self.native.run(OWN, &body, Box::new(|_| {}));
+            if kind == Press::Move {
+                return;
+            }
+        }
         if pointer.button != Button::Middle {
             return self.native.pointer(pointer);
         }
@@ -586,8 +603,8 @@ impl Webkit {
                 target.dispatchEvent(event(\"mousedown\", 4)); target.dispatchEvent(event(\"mouseup\", 0));
                 const link = target.closest(\"a[href]\");
                 if (target.dispatchEvent(event(\"auxclick\", 0)) && link) window.open(link.href); return \"\";",
-                x = params["x"],
-                y = params["y"]
+                x = within("x"),
+                y = within("y")
             );
             self.native.run("", &body, Box::new(|_| {}));
         }

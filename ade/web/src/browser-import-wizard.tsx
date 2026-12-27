@@ -1,6 +1,6 @@
 // Settings → Browser → Browser profiles → Add profile → Import from: the wizard that copies another browser's cookies
 // into a profile of Agent's. It says what is in the way, asks which profile the cookies come from and where they go,
-// and nothing is read before the user says Import (browser-import.ts, ade/tauri/src/browser/import.rs).
+// and nothing is read before the user says Import (browser-import.ts, ade/host/src/browser/import.rs).
 // The steps and most of the words are T3 Code's, apps/web/src/components/settings/BrowserImportWizard.tsx at
 // 3f4e5a218213c8885d9fe10f2c4478829385e5fc. Copyright (c) 2026 T3 Tools Inc. MIT license in
 // public/licenses/t3-code-MIT.txt.

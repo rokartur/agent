@@ -1,6 +1,6 @@
 // The composer's voice input: a mic button, and while it records a meter, the words heard so far and the time. The
 // words go into the draft at the cursor when the recording ends; Escape drops it; Send while it records ends it,
-// adds its words and sends them (T3 Code's voice input, with the engines of ade/tauri/src/speech.rs). The composer's
+// adds its words and sends them (T3 Code's voice input, with the engines of ade/host/src/speech.rs). The composer's
 // `/voice` starts the same recording through the controls' ref, with the CLI's keys: Enter ends it and leaves the
 // words in the draft, Esc or Ctrl+C drops it. Given a `target`, the same controls stand under an agent's question and
 // write into its answer instead: only into the field the recording started in, and never into the message.

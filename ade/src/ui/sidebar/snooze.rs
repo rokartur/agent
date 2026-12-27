@@ -225,11 +225,6 @@ impl Unit {
         }
     }
 
-    /// The largest one that says `minutes` in whole numbers.
-    pub fn of(minutes: i64) -> Unit {
-        [Unit::Days, Unit::Hours].into_iter().find(|unit| minutes % unit.minutes() == 0).unwrap_or(Unit::Minutes)
-    }
-
     pub fn named(name: &str) -> Unit {
         UNITS.iter().find(|(_, each)| *each == name).map_or_else(Unit::default, |(unit, _)| *unit)
     }
@@ -237,12 +232,6 @@ impl Unit {
     pub fn name(self) -> &'static str {
         UNITS.iter().find(|(unit, _)| *unit == self).map_or("hours", |(_, name)| *name)
     }
-}
-
-/// The option that Settings adds next: the first of these waits that no option has.
-pub fn another(presets: &[Preset]) -> Preset {
-    let used = |minutes: &i64| presets.iter().any(|preset| matches!(preset, Preset::After { minutes: used } if used == minutes));
-    Preset::After { minutes: [30, 60, 120, 180, 240, 480, 1440, 2880].into_iter().find(|minutes| !used(minutes)).unwrap_or(60) }
 }
 
 pub const UNITS: [(Unit, &str); 3] = [(Unit::Minutes, "minutes"), (Unit::Hours, "hours"), (Unit::Days, "days")];
@@ -405,9 +394,7 @@ pub mod tests {
     }
 
     #[test]
-    fn an_option_is_edited_in_its_largest_whole_unit_and_a_new_one_repeats_none() {
-        assert_eq!([90, 60, 1440, 1500].map(Unit::of), [Unit::Minutes, Unit::Hours, Unit::Days, Unit::Hours]);
-        assert_eq!([another(&[]), another(&[Preset::After { minutes: 30 }, Preset::After { minutes: 60 }])], [30, 120].map(|minutes| Preset::After { minutes }));
+    fn a_time_steps_around_midnight() {
         assert_eq!([later("23:59", 1), later("00:00", -1), later("9", 1)], [Some("00:00".into()), Some("23:59".into()), None]);
     }
 

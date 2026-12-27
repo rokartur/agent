@@ -22,7 +22,7 @@ import {
 
 const FAST = { ADE_FAKE_CHUNKS: "3", ADE_FAKE_RATE: "1000" };
 const fakeAgent = () => [process.env.ADE_APP!, "--fake-agent"];
-/** `resume::PROMPT` of ade/tauri/src/background/resume.rs: what the app sends a thread it resumes. */
+/** `resume::PROMPT` of ade/host/src/background/resume.rs: what the app sends a thread it resumes. */
 const RESUME =
   "Resume working. Agent restarted while this turn ran, so a command or an edit it started may have finished or may still be running. Before you repeat one that changes state, check that it did not take effect and is not still running; if you cannot tell, say so instead of repeating it.";
 

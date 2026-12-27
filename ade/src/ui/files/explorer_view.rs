@@ -694,11 +694,15 @@ impl Render for Explorer {
                     over.set(event.bounds.contains(&event.event.position).then(SharedString::default));
                     let (over, settled) = (over.clone(), settled.clone());
                     cx.defer(move |cx| {
-                        let _ = settled.update(cx, |view, cx| view.hover(over.take(), cx));
+                        // Two moves may come before this runs, so the answer stays for the second.
+                        let folder = over.take();
+                        over.set(folder.clone());
+                        let _ = settled.update(cx, |view, cx| view.hover(folder, cx));
                     });
                 })
                 .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
-                    let folder = this.dressing.borrow().drop.clone().unwrap_or_default();
+                    // What the last move said, which may not have been drawn yet when the files are let go at once.
+                    let folder = this.over.take().unwrap_or_default().to_string();
                     this.hover(None, cx);
                     this.import(folder, paths.paths().to_vec(), cx);
                 }))

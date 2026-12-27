@@ -86,8 +86,9 @@ function keystroke(key: string) {
     if (!known) throw new Error(`no modifier ${part}`);
     return known;
   });
-  // A capital letter is the letter with Shift, as the page's keyboard has it.
-  if (/^[A-Z]$/.test(last) && !modifiers.includes("shift")) modifiers.push("shift");
+  // A capital letter is the letter with Shift, as the page's keyboard has it. In a shortcut it is only the key's name:
+  // `Control+A` of a browser's test held no Shift.
+  if (/^[A-Z]$/.test(last) && modifiers.length === 0) modifiers.push("shift");
   const code = /^(?:Key([A-Z])|Digit(\d))$/.exec(last);
   const name = (code?.[1] ?? code?.[2] ?? PLACES[last] ?? last).toLowerCase();
   return [...modifiers, KEYS[name] ?? name].join("-");
@@ -120,14 +121,22 @@ function top(node: Node) {
 
 export class Keyboard {
   private readonly held = new Set<string>();
+  private readonly places = new Set<string>();
   /** The other keys that are down: one pressed again repeats. */
   private readonly pressed = new Set<string>();
 
   constructor(private readonly page: Page) {}
 
-  /** The modifiers that are down now, as the app hears of each change. */
+  /** The modifiers that are down now, as the app hears of each change, with the places of those named by one. */
   private modifiers() {
-    return this.page.request("modifiers", { held: this.mods });
+    return this.page.request("modifiers", { held: this.mods, places: [...this.places] });
+  }
+
+  /** `ShiftLeft` is a modifier with a place. */
+  private modifier(key: string, down: boolean) {
+    const place = /^(Control|Shift|Alt|Meta)(?:Left|Right)$/.exec(key);
+    if (place) this.places[down ? "add" : "delete"](key);
+    return MODIFIERS[(place?.[1] ?? key).toLowerCase()];
   }
 
   async press(key: string, options: { delay?: number } = {}) {
@@ -137,7 +146,14 @@ export class Keyboard {
     }
     const stroke = keystroke(key);
     const held = [...this.held].filter((modifier) => !stroke.split("-").slice(0, -1).includes(modifier));
-    await this.page.input(`key ${[...held, stroke].join("-")}`);
+    const whole = [...held, stroke].join("-");
+    // The kit's driver sends Enter without its character, which a view takes for a key of an input method.
+    if (/(^|-)enter$/.test(whole)) {
+      await this.page.request("key", { key: whole });
+      if (options.delay) await pause(options.delay);
+      return this.page.request("key", { key: whole, up: true });
+    }
+    await this.page.input(`key ${whole}`);
     if (options.delay) await pause(options.delay);
   }
 
@@ -153,7 +169,7 @@ export class Keyboard {
   }
 
   async down(key: string) {
-    const modifier = MODIFIERS[key.toLowerCase()];
+    const modifier = this.modifier(key, true);
     if (modifier) {
       this.held.add(modifier);
       return this.modifiers();
@@ -164,7 +180,7 @@ export class Keyboard {
   }
 
   async up(key: string) {
-    const modifier = MODIFIERS[key.toLowerCase()];
+    const modifier = this.modifier(key, false);
     if (modifier) {
       this.held.delete(modifier);
       return this.modifiers();
@@ -188,14 +204,22 @@ export class Keyboard {
   }
 }
 
+/** What the driver says of a pointer past the window's edge. */
+const PAST = /is outside the window/;
+
 export class Mouse {
   private at = { x: 0, y: 0 };
+  private held = false;
   private fingers: { lifted: boolean; rest: NodeJS.Timeout } | undefined;
 
   constructor(private readonly page: Page) {}
 
+  private names(more: string[] = []) {
+    return [...new Set([...this.page.keyboard.mods, ...more.map((one) => MODIFIERS[one.toLowerCase()])])];
+  }
+
   private mods(more: string[] = []) {
-    const mods = [...new Set([...this.page.keyboard.mods, ...more.map((one) => MODIFIERS[one.toLowerCase()])])];
+    const mods = this.names(more);
     return mods.length ? ` mods=${mods.join(",")}` : "";
   }
 
@@ -203,22 +227,47 @@ export class Mouse {
     const steps = options.steps ?? 1;
     const from = this.at;
     for (let step = 1; step <= steps; step++)
-      await this.page.input(`move ${from.x + ((x - from.x) * step) / steps} ${from.y + ((y - from.y) * step) / steps}`);
+      await this.go(from.x + ((x - from.x) * step) / steps, from.y + ((y - from.y) * step) / steps);
     this.at = { x, y };
   }
 
+  private async go(x: number, y: number) {
+    try {
+      await this.page.input(`move ${x} ${y}`);
+    } catch (error) {
+      if (!PAST.test(String(error))) throw error;
+      // The system tells a window of the pointer past its edge only while a button is held.
+      if (this.held) await this.page.request("outside", { at: [x, y], held: true });
+    }
+  }
+
   async down(options: { button?: string } = {}) {
+    this.held = true;
     await this.page.input(`down ${this.at.x} ${this.at.y} ${options.button ?? "left"}${this.mods()}`);
   }
 
   async up(options: { button?: string } = {}) {
-    await this.page.input(`up ${this.at.x} ${this.at.y} ${options.button ?? "left"}${this.mods()}`);
+    this.held = false;
+    const lift = (x: number, y: number) => this.page.input(`up ${x} ${y} ${options.button ?? "left"}${this.mods()}`);
+    try {
+      await lift(this.at.x, this.at.y);
+    } catch (error) {
+      if (!PAST.test(String(error))) throw error;
+      await this.page.request("outside", { at: [this.at.x, this.at.y] });
+      // The driver of the kit forgets the button where it can be.
+      await lift(1, 1);
+    }
   }
 
-  async click(x: number, y: number, options: Click = {}) {
+  async click(x: number, y: number, options: Click = {}, on?: { id?: unknown; box: unknown }) {
     this.at = { x, y };
-    const count = options.clickCount ? ` count=${options.clickCount}` : "";
-    await this.page.input(`click ${x} ${y} ${options.button ?? "left"}${count}${this.mods(options.modifiers)}`);
+    const rest = `${x} ${y} ${options.button ?? "left"}${this.mods(options.modifiers)}`;
+    if ((options.clickCount ?? 1) < 2) return void (await this.page.input(`click ${rest}`, on));
+    // Each press on its own, as Playwright sent them: the app draws what the first click opened before the second comes.
+    await this.page.input(`move ${x} ${y}`, on);
+    const held = this.names(options.modifiers);
+    for (let count = 1; count <= options.clickCount!; count++)
+      for (const down of [true, false]) await this.page.request("press", { at: [x, y], button: options.button, held, count, down });
   }
 
   async dblclick(x: number, y: number) {
@@ -234,13 +283,18 @@ export class Mouse {
     const send = (phase: string, dx: number, dy: number) =>
       this.page.request("wheel", { x, y, dx, dy, phase, lines: deltaMode !== 0, ctrl: given.ctrlKey, shift: given.shiftKey });
     const before = this.fingers;
-    clearTimeout(before?.rest);
+    clearInterval(before?.rest);
     const lifts = !deltaX && !deltaY;
     const lifted = before?.lifted || lifts;
-    const rest = setTimeout(() => {
+    // Only what the test lets pass is a rest: on a busy computer the window takes longer than that to tell its tree.
+    let rested = 0;
+    const rest = setInterval(() => {
+      if (!this.page.app.busy) rested += 20;
+      if (rested < 180) return;
+      clearInterval(rest);
       this.fingers = undefined;
       if (!lifted) void send("ended", 0, 0).catch(() => {});
-    }, 180);
+    }, 20);
     this.fingers = { lifted, rest };
     await send(lifts ? (before?.lifted ? "moved" : "ended") : before ? "moved" : "started", -deltaX, -deltaY);
   }
@@ -281,10 +335,14 @@ abstract class Queries {
 
   getByLabel(text: Match, options: { exact?: boolean } = {}) {
     return this.from(
-      (scope) =>
-        [...scope.within()].filter(
+      (scope) => {
+        const named = [...scope.within()].filter(
           (node) => node.raw.label !== undefined && matches(node.raw.label, text, options.exact),
-        ),
+        );
+        // The app names a button by the words on it, which are no label to a page.
+        const labelled = named.filter((node) => node.text.trim() !== node.raw.label!.trim());
+        return labelled.length ? labelled : named;
+      },
       `getByLabel(${String(text)})`,
     );
   }
@@ -293,7 +351,7 @@ abstract class Queries {
     return this.from(
       (scope) =>
         [...scope.within()].filter(
-          (node) => node.raw.placeholder !== undefined && matches(node.raw.placeholder, text, options.exact),
+          (node) => node.placeholder !== undefined && matches(node.placeholder, text, options.exact),
         ),
       `getByPlaceholder(${String(text)})`,
     );
@@ -438,10 +496,10 @@ export class Locator extends Queries {
   }
 
   /** The point of it to press, scrolled into view and at rest. */
-  private async point(options: Click): Promise<{ x: number; y: number }> {
+  private async point(options: Click): Promise<{ x: number; y: number; on: Node["raw"] }> {
     const until = Date.now() + (options.timeout ?? this.owner.patience);
     let before = "";
-    for (let turn = 0; ; turn++) {
+    for (;;) {
       const node = await this.ready({ timeout: Math.max(0, until - Date.now()) }, (node) =>
         // A closed select's choice is not drawn, so there is nothing to press until the list is open. A plain text is
         // not disabled with what it stands in, only an element with a role is, as Playwright has it.
@@ -465,17 +523,26 @@ export class Locator extends Queries {
         await this.owner.reveal(node);
       } else if (box === before || options.force) {
         if (options.position)
-          return { x: node.raw.box[0] + options.position.x, y: node.raw.box[1] + options.position.y };
-        return { x: shows[0] + shows[2] / 2, y: shows[1] + shows[3] / 2 };
+          return { x: node.raw.box[0] + options.position.x, y: node.raw.box[1] + options.position.y, on: node.raw };
+        return { x: shows[0] + shows[2] / 2, y: shows[1] + shows[3] / 2, on: node.raw };
       }
       before = box;
-      if (turn) await pause(30);
+      // At rest over two frames, as Playwright asks: two looks right after one another see the same frame.
+      await pause(40);
     }
   }
 
   async click(options: Click = {}) {
-    const { x, y } = await this.point(options);
-    if (!options.trial) await this.owner.mouse.click(x, y, options);
+    for (const until = Date.now() + (options.timeout ?? this.owner.patience); ; ) {
+      const { x, y, on } = await this.point(options);
+      if (options.trial) return;
+      try {
+        // A list may take its new order between the look and the press; Playwright pressed again then too.
+        return await this.owner.mouse.click(x, y, options, options.force ? undefined : on);
+      } catch (error) {
+        if (!/it moved/.test(String(error)) || Date.now() > until) throw error;
+      }
+    }
   }
 
   async dblclick(options: Click = {}) {
@@ -483,8 +550,16 @@ export class Locator extends Queries {
   }
 
   async hover(options: Click = {}) {
-    const { x, y } = await this.point({ ...options, force: true });
-    await this.owner.mouse.move(x, y);
+    for (const until = Date.now() + (options.timeout ?? this.owner.patience); ; ) {
+      const { x, y, on } = await this.point({ ...options, force: true });
+      await this.owner.mouse.move(x, y);
+      // It may have moved between the look and the pointer, as a menu's entries do when one more comes: Playwright saw
+      // that the pointer was over something else, and tried again.
+      const now = (await this.nodes().catch(() => []))[0];
+      if (!now || String(now.raw.box) === String(on.box) || Date.now() > until) return;
+      const [left, top, width, height] = now.raw.box;
+      if (x >= left && x < left + width && y >= top && y < top + height) return;
+    }
   }
 
   async focus(options: Timeout = {}) {
@@ -632,7 +707,7 @@ export class Locator extends Queries {
   }
 
   async innerText(options: Timeout = {}) {
-    return (await this.ready(options, () => null)).spaced;
+    return (await this.ready(options, () => null)).inner;
   }
 
   async allTextContents() {
@@ -640,7 +715,7 @@ export class Locator extends Queries {
   }
 
   async allInnerTexts() {
-    return (await this.nodes()).map((node) => node.spaced);
+    return (await this.nodes()).map((node) => node.inner);
   }
 
   async inputValue(options: Timeout = {}) {
@@ -654,6 +729,11 @@ export class Locator extends Queries {
   async boundingBox(options: Timeout = {}) {
     const [x, y, width, height] = (await this.ready(options, () => null)).raw.box;
     return { x, y, width, height };
+  }
+
+  /** Everything it is made of, for a test that looks for what must not be there. */
+  innerHTML() {
+    return this.ariaSnapshot();
   }
 
   async ariaSnapshot() {
@@ -710,8 +790,13 @@ export class Locator extends Queries {
     if (type === "click") return this.click();
     if (type === "contextmenu") return this.click({ button: "right" });
     if (type === "wheel") {
-      const [x, y, width, height] = (await this.ready({}, () => null)).raw.box;
-      return this.owner.mouse.gesture({ x: x + width / 2, y: y + height / 2 }, init);
+      const node = await this.ready({}, () => null);
+      const [x, y, width, height] = node.visibleBox ?? node.raw.box;
+      // The page's event went to its element wherever it said the pointer was.
+      const inside = (at: number | undefined, from: number, size: number) =>
+        at !== undefined && at >= from && at < from + size ? at : from + size / 2;
+      const at = { clientX: inside(init.clientX, x, width), clientY: inside(init.clientY, y, height) };
+      return this.owner.mouse.gesture({ x: at.clientX, y: at.clientY }, { ...init, ...at });
     }
     if ((type === "keydown" || type === "keyup") && (init.key ?? init.code)) {
       await this.focusIn({});
@@ -719,7 +804,9 @@ export class Locator extends Queries {
       if (init.isComposing && (init.key ?? "").length > 1) return;
       const held = [init.ctrlKey && "ctrl", init.altKey && "alt", init.shiftKey && "shift", init.metaKey && "cmd"];
       const key = [...held.filter(Boolean), keystroke(init.code ?? init.key ?? "")].join("-");
-      return this.owner.request("key", { key, up: type === "keyup", held: !!init.repeat, composing: !!init.isComposing });
+      const typed = init.code && init.key?.length === 1 ? { typed: init.key } : {};
+      const how = { up: type === "keyup", held: !!init.repeat, composing: !!init.isComposing };
+      return this.owner.request("key", { key, ...how, ...typed });
     }
     throw new Unsupported(`${this.what}.dispatchEvent(${type}): the app has no DOM events`);
   }
@@ -761,8 +848,9 @@ export class Page extends Queries {
     return this.app.request<T>(op, { window: this.label, ...fields });
   }
 
-  async input(command: string) {
-    await this.request("input", { line: command });
+  /** `on` is what the command is for: it fails when that is no longer where it was. */
+  async input(command: string, on?: { id?: unknown; box: unknown }) {
+    await this.request("input", { line: command, ...(on && { on: { id: on.id ?? null, box: on.box } }) });
   }
 
   async tree() {
@@ -904,7 +992,9 @@ export class Page extends Queries {
     await this.locator(selector).waitFor(options);
   }
 
-  async bringToFront() {}
+  async bringToFront() {
+    await this.request("raise");
+  }
 
   /** The main window's view starts anew, from what the app stored. */
   async reload() {

@@ -73,7 +73,7 @@ pub enum Ask {
 pub type Asked = Rc<dyn Fn(Ask, &mut Window, &mut App)>;
 
 fn heading(name: &'static str, cx: &App) -> impl IntoElement + use<> {
-    text(div(), 500, 14., 20.).id(name).role(Role::Heading).child(tr(name, cx))
+    text(div(), 500, 14., 20.).id(name).role(Role::Heading).aria_level(2).child(tr(name, cx))
 }
 
 /// `servers` is none until the first look ends.
@@ -157,7 +157,7 @@ fn recent_page(index: usize, page: &RecentPage, asked: &Asked, window: &mut Wind
         .hover(move |style| style.bg(muted))
         .transition_colors(duration::FAST)
         .child(tip(row, page.url.clone().into()))
-        .child(div().id(("forget", index)).child(in_small(tool("forget", label, "close", window, cx), 5.).on_click(move |_, window, cx| forget(Ask::Forget(Some(gone.clone())), window, cx))))
+        .child(div().id(("forget", index)).child(in_small(tool(("forget", index), label, "close", window, cx), 5.).on_click(move |_, window, cx| forget(Ask::Forget(Some(gone.clone())), window, cx))))
         .into_any_element()
 }
 

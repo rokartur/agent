@@ -11,11 +11,14 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use gpui_kit::TestSupportExt as _;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::base::motion::Transition;
 use gpui_kit::prelude::*;
-use gpui_kit::TestSupportExt as _;
-use gpui_kit::{AnyElement, App, Bounds, ElementId, Entity, InspectedPart, Keystroke, MouseMoveEvent, PathBuilder, Pixels, Role, ScrollHandle, SharedString, StyleRefinement, Task, TextRun, Window, canvas, div, point, px, transparent_black};
+use gpui_kit::{
+    AnyElement, App, Bounds, ElementId, Entity, InspectedPart, Keystroke, MouseMoveEvent, PathBuilder, Pixels, Role, ScrollHandle, SharedString, StyleRefinement, Task, TextRun, Window, canvas, div,
+    point, px, transparent_black,
+};
 
 use super::dropdown_menu::chevron;
 use super::menu::Typing;
@@ -80,6 +83,7 @@ pub struct Select {
     label: SharedString,
     label_shown: bool,
     description: Option<SharedString>,
+    described_by: Option<SharedString>,
     placeholder: Option<SharedString>,
     value: SharedString,
     options: Vec<Choice>,
@@ -98,6 +102,7 @@ impl Select {
             label: label.into(),
             label_shown: false,
             description: None,
+            described_by: None,
             placeholder: None,
             value: value.into(),
             options: Vec::new(),
@@ -132,6 +137,12 @@ impl Select {
         self
     }
 
+    /// What a line elsewhere says of it, for a screen reader: `aria-describedby`.
+    pub fn described_by(mut self, text: impl Into<SharedString>) -> Select {
+        self.described_by = Some(text.into());
+        self
+    }
+
     /// What it shows with an empty value: "Select an option".
     pub fn placeholder(mut self, text: impl Into<SharedString>) -> Select {
         self.placeholder = Some(text.into());
@@ -159,6 +170,12 @@ impl Select {
     /// Looks as a page's `<select>` without a style: its words and the arrow, in the font its caller gives it.
     pub fn bare(mut self) -> Select {
         self.native = Some(Native { padding: 0., border: 0. });
+        self
+    }
+
+    /// As [`Select::bare`], with this much room beside its words and its arrow.
+    pub fn padded(mut self, padding: f32) -> Select {
+        self.native = Some(Native { padding, border: 0. });
         self
     }
 
@@ -306,7 +323,17 @@ fn native(of: Native, options: &[Choice], placeholder: Option<&SharedString>, ow
     let widest = labels.map(|label| f32::from(window.text_system().shape_line(label.clone(), size, &[TextRun { len: label.len(), ..run.clone() }], None).width)).fold(0., f32::max);
     // Blink gives it whole device pixels.
     let width = (widest * 2.).ceil() / 2. + NATIVE.0 + NATIVE.1 + 2. * (of.padding + of.border);
-    let style = StyleRefinement::default().w(px(width)).flex_none().h(px(32.)).min_h(px(32.)).pl(px(of.padding + NATIVE.0)).pr(px(of.padding + NATIVE.1)).border(px(of.border)).border_color(look(cx).border).rounded(radius::LG).bg(transparent_black());
+    let style = StyleRefinement::default()
+        .w(px(width))
+        .flex_none()
+        .h(px(32.))
+        .min_h(px(32.))
+        .pl(px(of.padding + NATIVE.0))
+        .pr(px(of.padding + NATIVE.1))
+        .border(px(of.border))
+        .border_color(look(cx).border)
+        .rounded(radius::LG)
+        .bg(transparent_black());
     let mut style = style;
     style.refine(own);
     style
@@ -325,7 +352,7 @@ fn arrow(cx: &App) -> impl IntoElement + use<> {
             window.paint_path(path, color);
         }
     };
-    canvas(|_, _, _| (), draw).absolute().right(px(1.5)).top_0().bottom_0().w(px(7.))
+    canvas(|_, _, _| (), draw).absolute().right(px(1.5)).top_0().bottom_0().w(px(8.))
 }
 
 impl RenderOnce for Select {
@@ -370,7 +397,23 @@ impl RenderOnce for Select {
         });
         let this = popup.read(cx);
         let (open, focus, at) = (this.is_open(), this.trigger.clone(), this.at.clone());
-        let control = control(&self.id, self.label.clone(), &self.value, chosen, self.placeholder, self.shown, self.disabled, self.native.is_some(), open, &focus, &own, &state, window, cx);
+        let control = control(
+            &self.id,
+            self.label.clone(),
+            &self.value,
+            chosen,
+            self.placeholder,
+            self.shown,
+            self.disabled,
+            self.native.is_some(),
+            self.description.clone().or(self.described_by),
+            open,
+            &focus,
+            &own,
+            &state,
+            window,
+            cx,
+        );
         let floating = MOTION.sample(&self.id, open, window, cx).map(|(opacity, shift)| {
             let (state, popup, options, style) = (state.clone(), popup.clone(), self.options, self.list);
             Floating {
@@ -405,6 +448,7 @@ fn control(
     shown: Option<AnyElement>,
     disabled: bool,
     native: bool,
+    says: Option<SharedString>,
     open: bool,
     focus: &gpui_kit::FocusHandle,
     style: &StyleRefinement,
@@ -435,7 +479,9 @@ fn control(
         .role(Role::ComboBox)
         .aria_label(label)
         .aria_expanded(open)
+        .aria_disabled(disabled)
         .aria_value(line.clone())
+        .when_some(says, |control, says| control.aria_description(says))
         .data("value", value)
         .track_focus(&focus.clone().tab_stop(!disabled))
         .relative()
@@ -453,7 +499,7 @@ fn control(
         .whitespace_nowrap()
         .text_color(look.foreground)
         .transition_colors(duration::FAST)
-        .when(disabled, |control| control.opacity(0.45));
+        .when(disabled, |control| control.aria_disabled(true).opacity(0.45));
     control.style().refine(style);
     control
         .when(!disabled, |control| {
@@ -563,10 +609,14 @@ fn list(state: &Entity<State>, menu: &Entity<Popup>, options: Vec<Choice>, style
             .when(chosen, |option| option.child(div().absolute().right(px(10.)).top_0().bottom_0().flex().items_center().child(icon("check", 16.))))
             .map(|option| match heading {
                 // Both are one child of the list, so that a row keeps its place among them.
-                Some(heading) => {
-                    div().flex().flex_none().flex_col().child(text(div(), 400, 12., 16.).px(px(10.)).pt(px(6.)).pb(px(4.)).text_color(muted).child(heading)).child(option).into_any_element()
-                }
-                None => option.into_any_element(),
+                Some(heading) => div()
+                    .flex()
+                    .flex_none()
+                    .flex_col()
+                    .child(text(div(), 400, 12., 16.).px(px(10.)).pt(px(6.)).pb(px(4.)).text_color(muted).child(heading))
+                    .child(option.test_support())
+                    .into_any_element(),
+                None => option.test_support().into_any_element(),
             })
     });
     let mut panel = text(popup(cx), 400, 14., 20.)

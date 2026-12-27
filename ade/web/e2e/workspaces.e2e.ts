@@ -71,6 +71,8 @@ for (const width of [1100, 720] as const)
     await page.getByRole("button", { name: /^Choose workspace, / }).click();
     const dialog = page.getByRole("dialog", { name: "New session workspace" });
     await dialog.getByRole("radio", { name: "New worktree", exact: true }).click();
+    // The dialog grows with the plan: the list of branches opens once it stands still.
+    await expect(dialog.getByLabel("What will be created").locator("dd").first()).toBeVisible();
     await dialog.getByRole("button", { name: /Base branch|Start from/ }).click();
     await page.getByRole("option", { name: /stable/ }).click();
     await expect(dialog).toContainText("stable");
@@ -252,8 +254,10 @@ test("branch shortcut copies the selected base and refuses a change during a tur
   const chat = page.getByTestId("chat");
   await expect(chat).toHaveAttribute("data-thread", "from");
   await page.keyboard.press("ControlOrMeta+Shift+g");
-  await page.getByRole("option", { name: /stable/ }).click();
   const dialog = page.getByRole("dialog", { name: "New session workspace" });
+  // The dialog grows with the plan, and the list of branches moves with it.
+  await expect(dialog.getByLabel("What will be created").locator("dd").first()).toBeVisible();
+  await page.getByRole("option", { name: /stable/ }).click();
   await dialog.getByRole("button", { name: "Base branch: stable" }).click({ button: "right" });
   await page.getByRole("menuitem", { name: "Copy branch name" }).click();
   await expect.poll(copied).toEqual(["stable"]);

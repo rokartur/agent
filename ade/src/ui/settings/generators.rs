@@ -8,17 +8,20 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::forms::Draft;
-use super::layout::{Work, follow, press, problem};
+use super::layout::{Work, follow, problem};
 use super::{others, policy};
 use crate::host;
 use crate::look::{look, text};
 use crate::query::{self, Held};
-use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::input::Input;
 use crate::ui::kit::select::{Choice, Select};
 use crate::ui::kit::switch::Switch;
 use crate::ui::kit::textarea::{Textarea, TextareaState};
+use crate::ui::providers::parts::summary;
+
+/// What follows an answer.
+type Done = Box<dyn FnOnce(Value, &mut App)>;
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Generator {
@@ -132,7 +135,7 @@ fn entry(item: &Generator, window: &mut Window, cx: &mut App) -> AnyElement {
     let (busy, id) = (work.read(cx).busy, item.id.clone());
     let ask = {
         let (work, id) = (work.clone(), id.clone());
-        move |action: &'static str, done: Box<dyn FnOnce(Value, &mut App)>, cx: &mut App| command(&work, json!({"action": action, "id": id}), done, cx)
+        move |action: &'static str, done: Done, cx: &mut App| command(&work, json!({"action": action, "id": id}), done, cx)
     };
     let update = |shown: &Entity<Shown>, change: fn(&mut Shown), cx: &mut App| {
         shown.update(cx, |shown, cx| {
@@ -289,17 +292,7 @@ fn close(adding: &Entity<Option<Adding>>, cx: &mut App) {
 
 /// The fold with every generator and the form of a new one.
 pub fn fold(window: &mut Window, cx: &mut App) -> AnyElement {
-    let open = window.use_keyed_state("text generators open", cx, |_, _| false);
-    let shown = *open.read(cx);
-    let button = press("text generators", "Text generators", px(4.), 1., window, cx);
-    // The triangle of a `<details>`.
-    let summary =
-        text(button, 500, 14., 20.).gap(px(6.)).aria_expanded(shown).child(icon(if shown { "chevron-down" } else { "chevron-right" }, 12.)).child("Text generators").on_click(move |_, _, cx| {
-            open.update(cx, |open, cx| {
-                *open = !*open;
-                cx.notify();
-            })
-        });
+    let (summary, shown) = summary("text generators", "Text generators", window, cx);
     let inset = super::layout::Frame::of(window, cx).inset;
     let held = generators(None, cx);
     follow(&held, window, cx);
@@ -332,7 +325,7 @@ pub fn fold(window: &mut Window, cx: &mut App) -> AnyElement {
             }
         }
     }
-    div().id("generators").data("tag", "details").flex().flex_col().gap(px(12.)).mx(px(inset)).child(div().flex().child(summary)).children(body).into_any_element()
+    div().id("generators").data("tag", "details").flex().flex_col().gap(px(12.)).mx(px(inset)).when(!shown, |fold| fold.pb(px(12.))).child(summary).children(body).into_any_element()
 }
 
 /// The chat's part: the model for titles, and what the project tells it.

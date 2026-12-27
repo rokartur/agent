@@ -11,9 +11,7 @@ use gpui_kit::component::input::InputEvent;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClipboardItem, Context, Div, ElementId, Entity, Role, ScrollHandle, SharedString, Stateful, Subscription, Task, Window, div, px};
 
-use super::model::{
-    client_name, client_status, network_note, network_off_note, parse_port, port_note, remove_address_note, since, ssh_forward, suggested_networks, switch_note, until,
-};
+use super::model::{client_name, client_status, network_note, network_off_note, parse_port, port_note, remove_address_note, since, ssh_forward, suggested_networks, switch_note, until};
 use super::pairing::{self, scope_badges};
 use crate::host;
 use crate::look::{look, mono_family, text};
@@ -26,6 +24,7 @@ use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::input::{Input, InputState};
 use crate::ui::kit::switch::Switch;
 use crate::ui::kit::tooltip::tip;
+use crate::ui::terminal::paired::PairedTerminals;
 
 const VIEW: &str = "client-access";
 
@@ -90,6 +89,7 @@ pub struct ClientAccessSettings {
     hinted: Option<u16>,
     address: Entity<InputState>,
     renaming: Option<Renaming>,
+    terminals: Option<Entity<PairedTerminals>>,
     /// Its bounds are where the list of devices is, which outside apps' Manage scrolls the settings to.
     pub clients: ScrollHandle,
     _follow: Task<()>,
@@ -126,6 +126,7 @@ impl ClientAccessSettings {
             hinted: None,
             address,
             renaming: None,
+            terminals: None,
             clients: ScrollHandle::new(),
             _follow: Task::ready(()),
             _hears: hears,
@@ -296,13 +297,7 @@ impl ClientAccessSettings {
             status("listens", line)
         });
         let bare = "This build has no mobile client: a paired device's browser gets the pairing page only.";
-        stack()
-            .child(div().flex().child(switch))
-            .child(about(what, cx))
-            .children(wrong)
-            .children(restricted)
-            .children(listens)
-            .when(view.running && !view.mobile, |part| part.child(about(bare, cx)))
+        stack().child(div().flex().child(switch)).child(about(what, cx)).children(wrong).children(restricted).children(listens).when(view.running && !view.mobile, |part| part.child(about(bare, cx)))
     }
 
     /// The switch, this computer's addresses on its networks, and what each does now.
@@ -439,13 +434,22 @@ impl ClientAccessSettings {
             let copy = self.copies("copy-forward", "Copy command", forward.clone());
             let inside = move |_: &mut Window, cx: &mut App| {
                 let secondary = look(cx).text_secondary;
-                let serve = [("Tailscale HTTPS: serve ", false), (local.as_str(), true), (" on this computer's tailnet name with Tailscale Serve, then add that ", false), ("https://", true), (" name above. Keep it inside your tailnet: do not use Funnel.", false)];
-                let ssh = [("SSH from another computer of yours: run ", false), (forward.as_str(), true), (" there and open ", false), (local.as_str(), true), (" on it. This needs no address here.", false)];
+                let serve = [
+                    ("Tailscale HTTPS: serve ", false),
+                    (local.as_str(), true),
+                    (" on this computer's tailnet name with Tailscale Serve, then add that ", false),
+                    ("https://", true),
+                    (" name above. Keep it inside your tailnet: do not use Funnel.", false),
+                ];
+                let ssh = [
+                    ("SSH from another computer of yours: run ", false),
+                    (forward.as_str(), true),
+                    (" there and open ", false),
+                    (local.as_str(), true),
+                    (" on it. This needs no address here.", false),
+                ];
                 let item = |inside: Div| div().flex().child(sm().w(px(20.)).pl(px(6.)).flex_none().text_color(secondary).child("•")).child(inside.flex_1().min_w_0());
-                stack()
-                    .mt(px(8.))
-                    .child(item(sm().child(mixed(&serve, secondary, cx))))
-                    .child(item(sm().child(mixed(&ssh, secondary, cx)).child(div().flex().child(copy))))
+                stack().mt(px(8.)).child(item(sm().child(mixed(&serve, secondary, cx)))).child(item(sm().child(mixed(&ssh, secondary, cx)).child(div().flex().child(copy))))
             };
             details("routes", about("How to route an address to this computer", cx), inside, window, cx)
         });
@@ -458,7 +462,13 @@ impl ClientAccessSettings {
         let (shown, cancelled) = (pairing.id.clone(), pairing.id.clone());
         let show = match pairing.kind.as_deref() {
             Some(kind) => {
-                let of = if kind == "agent" { "External app" } else if kind == "link" { "Linked computer" } else { "Other client" };
+                let of = if kind == "agent" {
+                    "External app"
+                } else if kind == "link" {
+                    "Linked computer"
+                } else {
+                    "Other client"
+                };
                 Badge::new("kind", of).tone(Tone::Info).into_any_element()
             }
             None => small("show", Variant::Ghost, "Show")
@@ -606,6 +616,11 @@ impl Render for ClientAccessSettings {
             self.port.update(cx, |port, cx| port.set_placeholder(hint, window, cx));
         }
         let error = (!self.error.is_empty()).then(|| problem("problem", self.error.clone(), cx));
+        if !view.terminals {
+            self.terminals = None;
+        } else if self.terminals.is_none() {
+            self.terminals = Some(cx.new(|cx| PairedTerminals::new(window, cx)));
+        }
         div()
             .id("client-access")
             .role(Role::Region)
@@ -617,6 +632,7 @@ impl Render for ClientAccessSettings {
             .child(self.switch(&view, cx))
             .child(self.network(&view, cx))
             .child(self.terminals(&view, cx))
+            .children(self.terminals.clone())
             .child(self.port_field(&view, cx))
             .child(self.addresses(&view, window, cx))
             .child(self.devices(&view, cx))

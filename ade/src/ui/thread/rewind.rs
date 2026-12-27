@@ -161,6 +161,9 @@ impl Progress {
     }
 }
 
+type Restores = Rc<dyn Fn(RewindScope, &mut Window, &mut App)>;
+type Stops = Rc<dyn Fn(&mut Window, &mut App)>;
+
 /// Asks what to do from `prompt` on: the terminal's four choices of /rewind. `restore` starts one; `stop` ends a summary
 /// the model still writes.
 pub fn ask(
@@ -172,7 +175,9 @@ pub fn ask(
     window: &mut Window,
     cx: &mut App,
 ) -> Handle {
-    let (restore, stop, prompt): (Rc<dyn Fn(RewindScope, &mut Window, &mut App)>, Rc<dyn Fn(&mut Window, &mut App)>, SharedString) = (Rc::new(restore), Rc::new(stop), prompt.into());
+    let restore: Restores = Rc::new(restore);
+    let stop: Stops = Rc::new(stop);
+    let prompt: SharedString = prompt.into();
     let (shown, stops) = (progress.clone(), stop.clone());
     // The dialog is drawn by its window's root, which does not know of it.
     cx.observe(&progress, |_, cx| cx.refresh_windows()).detach();
@@ -184,9 +189,12 @@ pub fn ask(
             Button::new(id).size_of(Size::Sm).variant(variant).disabled(busy).label(tr(label, cx)).on_click(move |_: &ClickEvent, window, cx| restore(scope, window, cx))
         };
         let (stop, dialog) = (stop.clone(), handle.clone());
-        let cancel = Button::new("cancel").size_of(Size::Sm).variant(Variant::Ghost).disabled(busy && !summarizing).label(tr("Cancel", cx)).on_click(move |_: &ClickEvent, window, cx| {
-            if summarizing { stop(window, cx) } else { dialog.close(window, cx) }
-        });
+        let cancel = Button::new("cancel")
+            .size_of(Size::Sm)
+            .variant(Variant::Ghost)
+            .disabled(busy && !summarizing)
+            .label(tr("Cancel", cx))
+            .on_click(move |_: &ClickEvent, window, cx| if summarizing { stop(window, cx) } else { dialog.close(window, cx) });
         let look = look(cx);
         let line = |words: SharedString| text(div(), 400, 14., 20.).text_color(look.text_secondary).child(words);
         let buttons = div()
@@ -205,7 +213,8 @@ pub fn ask(
             .when(!now.problem.is_empty(), |body| body.child(line(now.problem.clone()).id("problem").role(Role::Alert).text_color(look.danger)))
             .when(summarizing, |body| body.child(line(tr("Summarizing…", cx)).id("summarizing").role(Role::Status).mb(px(12.))))
             .child(buttons);
-        let says = "Remove this prompt and everything after it. The prompt will return to the composer. You can also keep the conversation and revert only the files, or replace it from here with a summary.";
+        let says =
+            "Remove this prompt and everything after it. The prompt will return to the composer. You can also keep the conversation and revert only the files, or replace it from here with a summary.";
         div().child(Header::new(handle).title(tr("Rewind session", cx)).description(tr(says, cx))).child(body)
     })
     .name(tr("Rewind session", cx))

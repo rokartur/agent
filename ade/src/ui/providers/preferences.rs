@@ -17,8 +17,8 @@ use crate::ui::kit::dialog::{Dialog, Header, body};
 use crate::ui::kit::input::Input;
 use crate::ui::kit::segmented_control::SegmentedControl;
 use crate::ui::kit::switch::Switch;
-use crate::ui::settings::forms::Draft;
-use crate::ui::settings::layout::{Frame, follow};
+use crate::ui::settings::forms::{Act, Draft, Submit, starts_at};
+use crate::ui::settings::layout::{Frame, follow, narrower};
 use crate::ui::settings::limits::{self, Group, routing, saving};
 
 const PART: &str = "agent-preferences";
@@ -80,7 +80,7 @@ pub fn preferences(locked: bool, window: &mut Window, cx: &mut App) -> Option<An
         .child(open(Panel::Token))
         .child(quiet(format!("{url} · {token}"), cx).min_w_0());
     let mut parts = vec![
-        text(div(), 600, 16., 24.).id("title").role(Role::Heading).aria_level(2).child("Agent CLI preferences").into_any_element(),
+        text(div(), 400, 16., 24.).id("title").role(Role::Heading).aria_level(2).child("Agent CLI preferences").into_any_element(),
         muted("Changes apply to new sessions on this device.", cx).into_any_element(),
         line([open(Panel::Order), open(Panel::Windows)]).items_center().into_any_element(),
         service.into_any_element(),
@@ -94,7 +94,8 @@ pub fn preferences(locked: bool, window: &mut Window, cx: &mut App) -> Option<An
         parts.push(failed(error, cx).into_any_element());
     }
     let inset = Frame::of(window, cx).inset;
-    Some(div().id("Agent CLI preferences").role(Role::Region).aria_label("Agent CLI preferences").flex().flex_col().gap(px(8.)).px(px(inset)).pb(px(12.)).children(parts).into_any_element())
+    let page = div().id("Agent CLI preferences").role(Role::Region).aria_label("Agent CLI preferences").flex().flex_col().gap(px(8.)).px(px(inset)).pb(px(12.)).children(parts);
+    Some(narrower(2. * inset, page).into_any_element())
 }
 
 fn show(panel: Panel, asking: &Entity<bool>, window: &mut Window, cx: &mut App) {
@@ -128,7 +129,7 @@ fn show(panel: Panel, asking: &Entity<bool>, window: &mut Window, cx: &mut App) 
     .open(window, cx);
 }
 
-fn value_form(panel: Panel, data: &Value, off: bool, close: Rc<dyn Fn(&mut Window, &mut App)>, window: &mut Window, cx: &mut App) -> AnyElement {
+fn value_form(panel: Panel, data: &Value, off: bool, close: Act, window: &mut Window, cx: &mut App) -> AnyElement {
     let secret = panel == Panel::Token;
     // The first answer only: a form is not written over while it is typed in.
     let stored = window.use_keyed_state("stored", cx, |_, _| if secret { String::new() } else { data["url"].as_str().unwrap_or_default().to_string() }).read(cx).clone();
@@ -136,7 +137,7 @@ fn value_form(panel: Panel, data: &Value, off: bool, close: Rc<dyn Fn(&mut Windo
     if secret {
         mask(&draft, window, cx);
     }
-    let submit: Rc<dyn Fn(String, &mut Window, &mut App)> = Rc::new(move |value, window, cx| {
+    let submit: Submit = Rc::new(move |value, window, cx| {
         let edit = if secret { RoutingEdit::Token { value } } else { RoutingEdit::Url { value } };
         let (kept, close) = (limits::save(PART, edit, |_| {}, cx), close.clone());
         window
@@ -149,7 +150,9 @@ fn value_form(panel: Panel, data: &Value, off: bool, close: Rc<dyn Fn(&mut Windo
     });
     Draft::on_submit(&draft, (!off).then(|| submit.clone()), cx);
     let words = if secret { "Enter a replacement or save an empty field to remove the token." } else { "Leave empty to use the local proxy." };
-    let input = Input::new(&draft.read(cx).input.clone(), panel.title()).labelled().description(words);
+    let field = draft.read(cx).input.clone();
+    starts_at(&field.focus_handle(cx), window, cx);
+    let input = Input::new(&field, panel.title()).labelled().description(words);
     let button = Button::new("save").label("Save").disabled(off).on_click(move |_, window, cx| submit(Draft::text(&draft, cx), window, cx));
     div().flex().flex_col().gap(px(12.)).child(div().id("preference").data("agent-preference", "").child(input)).child(div().flex().child(button)).into_any_element()
 }
@@ -251,17 +254,11 @@ fn routing_list(order: bool, data: &Value, off: bool, window: &mut Window, cx: &
         }
     };
     keys(&root, pressed, window, cx);
-    // The first control of a dialog has the focus; this one's is the field the keys mean.
-    let entered = window.use_keyed_state("entered", cx, |_, _| false);
-    if !*entered.read(cx) {
-        entered.update(cx, |entered, _| *entered = true);
-        let combo = combo.clone();
-        window.defer(cx, move |window, cx| window.defer(cx, move |window, cx| combo.focus(window, cx)));
-    }
+    starts_at(&combo, window, cx);
     let sort = order.then(|| {
         let at = SORTS.iter().position(|(value, _)| data["sort"] == *value).unwrap_or(0);
         let control = SegmentedControl::new("sort", "Provider sort", SORTS.map(|(_, label)| SharedString::from(label)), at);
-        div().flex().child(control.on_choose(|at, _, cx| save(RoutingEdit::Sort { value: SORTS[at].0.into() }, cx)))
+        control.on_choose(|at, _, cx| save(RoutingEdit::Sort { value: SORTS[at].0.into() }, cx))
     });
     let tabs = labels.into_iter().enumerate().map(|(at, label)| {
         let (enter, chosen) = (enter.clone(), second == (at == 1));
@@ -327,7 +324,7 @@ fn routing_list(order: bool, data: &Value, off: bool, window: &mut Window, cx: &
     let listed = if rows.is_empty() {
         div().min_h(px(40.)).child(muted("No matching models.", cx)).into_any_element()
     } else {
-        div().min_h(px(40.)).child(long_list("routing", rows.len(), ROW, most, draw, window, cx).name(labels[usize::from(second)])).into_any_element()
+        div().min_h(px(40.)).child(long_list("routing", Role::ListBox, rows.len(), ROW, most, draw, window, cx).name(labels[usize::from(second)])).into_any_element()
     };
     let step = |up: bool, label: &'static str, end: usize| {
         let shift = shift.clone();

@@ -230,7 +230,7 @@ test("cookies come from Firefox into a new profile, without the partitioned ones
     expect(app.printed()).not.toContain(SECRET);
     expect(readdirSync(join(home, ".agents", "app")).filter((name) => name.startsWith("cookie-import-"))).toEqual([]);
     const stores = holding(home, SECRET, [firefoxRoot(home)]);
-    expect(stores.filter((path) => !/[\\/]browser(-profile-[^\\/]+)?[\\/]/.test(path))).toEqual([]);
+    expect(stores.filter((path) => !/[\\/](browser(-profile-[^\\/]+)?|WebKit[\\/]ade[\\/]WebsiteDataStore)[\\/]/.test(path))).toEqual([]);
   } finally {
     await server.close();
     removeHome(home);
@@ -490,11 +490,11 @@ function keepInKeychain(home: string, { service, account }: { service: string; a
   security(home, "set-generic-password-partition-list", "-S", allowed, ...item, "-k", "fixture", keychain);
 }
 
-/** Safari in `home`, with the cookies macOS wrote for the unit tests (ade/tauri/src/browser/import/fixtures). */
+/** Safari in `home`, with the cookies macOS wrote for the unit tests (ade/host/src/browser/import/fixtures). */
 function makeSafari(home: string) {
   const cookies = join(home, "Library", "Containers", "com.apple.Safari", "Data", "Library", "Cookies");
   mkdirSync(cookies, { recursive: true });
-  const fixture = join(import.meta.dirname, "../../tauri/src/browser/import/fixtures/safari.binarycookies");
+  const fixture = join(import.meta.dirname, "../../host/src/browser/import/fixtures/safari.binarycookies");
   copyFileSync(fixture, join(cookies, "Cookies.binarycookies"));
   return cookies;
 }

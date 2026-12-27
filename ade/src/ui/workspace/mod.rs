@@ -2,8 +2,8 @@
 
 mod commands;
 pub mod controls;
-mod popout;
 mod menus;
+mod popout;
 mod recent;
 mod swipe;
 pub mod title;
@@ -18,7 +18,7 @@ use ade_core::layout::{Layout, Tab};
 use ade_host::window::SessionInfo;
 use ade_host::worktrees::ActionsView;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyView, AnyWindowHandle, Context, Entity, FocusHandle, Focusable as _, Pixels, SharedString, Size, Subscription, WeakFocusHandle, Window, div, px};
+use gpui_kit::{AnyView, AnyWindowHandle, Context, Entity, FocusHandle, Focusable as _, Pixels, SharedString, Size, Subscription, Task, WeakFocusHandle, Window, div, px};
 
 use super::dock::layout::{self as panes, Id, Origin, Panes, Region, lane, tab_key, terminal_owner};
 use super::dock::selection::{self, BrowserViews, Closed, Range};
@@ -27,7 +27,7 @@ use super::nav::{self, After, DiffRequest, Forge, Go, Insert, OpenFile, Page, Sh
 use super::navigation::{self, COMPACT, Details, SHEET, Visits, is_scratch};
 use super::quit::Quit;
 use super::tabs::{self, Ask, Status, TabContent, TabView};
-use super::{bots, browser, data, desktop, device, drafts, forge, keys, onboarding, projects, settings, sidebar, terminal, thread, usage};
+use super::{bots, browser, data, desktop, device, drafts, forge, keys, onboarding, projects, providers, settings, sidebar, terminal, thread, usage};
 use crate::query::{self, Held};
 use crate::{host, prefs};
 
@@ -95,7 +95,6 @@ pub struct Workspace {
     /// The tabs' own handles in the strips.
     chips: RefCell<HashMap<String, FocusHandle>>,
     pub boxes: Rc<RefCell<HashMap<Id, GroupBox>>>,
-    pub strips: HashMap<Id, gpui_kit::ScrollHandle>,
     pub selection: Option<Range>,
     closed: Vec<Closed>,
     browsers: BrowserViews,
@@ -108,6 +107,8 @@ pub struct Workspace {
     was_sheet: bool,
     /// Gets the keyboard once it is drawn.
     keyboard: Option<String>,
+    /// The conversation the chat was sent to, whose field gets the keyboard once the list has it.
+    awaited: Option<String>,
     sidebar: Entity<sidebar::Sidebar>,
     desktop: Entity<desktop::Desktop>,
     pub quit: Entity<Quit>,
@@ -115,10 +116,15 @@ pub struct Workspace {
     open: bool,
     /// The sidebar over the panes of a narrow window.
     drawer: bool,
+    /// Has the keyboard as the drawer opens, so that Escape is the drawer's, and what had it before.
+    drawer_focus: FocusHandle,
+    before_drawer: Option<FocusHandle>,
     pub drag: Option<Drag>,
     page: Option<OpenPage>,
     /// The right panel covers the panes.
     pub maximized: bool,
+    /// The web pages of links that wait for the session that starts for them.
+    pages: Option<Vec<String>>,
     /// The details card of this conversation was opened or closed here.
     details: Option<(String, bool)>,
     card: Option<(String, Entity<thread::Details>)>,
@@ -140,6 +146,7 @@ pub struct Workspace {
     /// The folders whose first scripts were offered.
     offered: HashSet<String>,
     _clones: Entity<projects::toasts::Clones>,
+    _provider_updates: Task<()>,
     _changes: Vec<Subscription>,
 }
 
@@ -188,11 +195,23 @@ impl Workspace {
         nav::serve(window, shown.clone(), cx, move |to, window, cx| {
             let _ = this.update(cx, |workspace, cx| workspace.go(to, window, cx));
         });
-        for (event, prefix) in [("session-progress", data::SIDEBAR), ("projects-changed", "clones"), ("projects-changed", data::PROJECTS), ("projects-changed", data::SIDEBAR), ("settings-changed", "settings")] {
+        for (event, prefix) in
+            [("session-progress", data::SIDEBAR), ("projects-changed", "clones"), ("projects-changed", data::PROJECTS), ("projects-changed", data::SIDEBAR), ("settings-changed", "settings")]
+        {
             query::refresh_on(event, prefix, cx);
         }
         let layout = ade_host::window::layout(host::app(cx).state());
-        let writer = cx.new(|_| drafts::Writer::new(layout, |layout: &Layout, _, cx| host::blocking({ let layout = layout.clone(); move |app| ade_host::window::save_layout(app.state(), layout) }, cx)));
+        let writer = cx.new(|_| {
+            drafts::Writer::new(layout, |layout: &Layout, _, cx| {
+                host::blocking(
+                    {
+                        let layout = layout.clone();
+                        move |app| ade_host::window::save_layout(app.state(), layout)
+                    },
+                    cx,
+                )
+            })
+        });
         let (sessions, activity, details_setting) = (data::sessions(cx), data::activity(cx), details_setting(cx));
         let rows = data::sidebar(ade_core::sidebar::View::default(), cx);
         let (width, open) = navigation::sidebar(f32::from(window.viewport_size().width), cx);
@@ -220,6 +239,11 @@ impl Workspace {
                 cx.notify();
             }),
             cx.observe_window_activation(window, |workspace, window, cx| {
+                // Every other app that starts beside one under test takes the front from it, also in the middle of a drag.
+                #[cfg(feature = "driver")]
+                if std::env::var_os("ADE_E2E_LISTEN").is_some() {
+                    return;
+                }
                 if !window.is_window_active() {
                     workspace.cancel_drag(cx);
                     workspace.threads.cancel();
@@ -248,7 +272,6 @@ impl Workspace {
             tabs: HashMap::new(),
             chips: RefCell::default(),
             boxes: Rc::default(),
-            strips: HashMap::new(),
             selection: None,
             closed: Vec::new(),
             browsers: BrowserViews::new(),
@@ -258,15 +281,19 @@ impl Workspace {
             threads: recent::Recent::default(),
             was_sheet: false,
             keyboard: None,
+            awaited: None,
             sidebar: cx.new(|cx| sidebar::Sidebar::new(window, cx)),
             desktop,
             quit,
             width,
             open,
             drawer: false,
+            drawer_focus: cx.focus_handle(),
+            before_drawer: None,
             drag: None,
             page: None,
             maximized: false,
+            pages: None,
             details: None,
             card: None,
             canvas: navigation::Canvas::default(),
@@ -283,6 +310,7 @@ impl Workspace {
             swipe: swipe::Swipe::default(),
             offered: HashSet::new(),
             _clones: cx.new(|cx| projects::toasts::Clones::new(window, cx)),
+            _provider_updates: providers::maintenance::automatic(cx),
             _changes: changes,
         }
     }
@@ -376,7 +404,11 @@ impl Workspace {
         let list = self.sessions.data(cx).cloned();
         let known = list.is_some() || self.sessions.error(cx).is_some();
         if let Some(list) = list {
-            self.list = list;
+            if !Rc::ptr_eq(&self.list, &list) {
+                self.list = list;
+                let now = self.chat_id();
+                self.threads.note(&self.list, now.as_deref());
+            }
             self.visits.start(&self.list, cx);
             self.visits.remember(&self.list, cx);
         }
@@ -438,7 +470,10 @@ impl Workspace {
             return;
         }
         let owners = self.worktree_owners();
-        let running = self.panes.as_ref().is_some_and(|panes| panes.all_tabs().iter().any(|tab| matches!(tab, Tab::Terminal { terminal } if terminal_owner(terminal).is_some_and(|owner| owners.contains(owner)))));
+        let running = self
+            .panes
+            .as_ref()
+            .is_some_and(|panes| panes.all_tabs().iter().any(|tab| matches!(tab, Tab::Terminal { terminal } if terminal_owner(terminal).is_some_and(|owner| owners.contains(owner)))));
         let first: Vec<String> = view.default_tabs.iter().filter(|id| view.actions.iter().any(|action| action.id == **id)).cloned().collect();
         if !running && !first.is_empty() {
             projects::run_defaults(chat.id, first, window, cx);
@@ -514,6 +549,10 @@ impl Workspace {
                 window.defer(cx, move |window, cx| chip.focus(window, cx));
             }
         }
+        if self.awaited.is_some() && self.keyboard.as_deref() == Some("chat") && self.awaited != self.chat_id() {
+            return;
+        }
+        self.awaited = None;
         let Some(key) = self.keyboard.take() else { return };
         // Whoever covers the panes keeps it.
         if self.page.is_some() || self.panes.is_none() {
@@ -557,7 +596,13 @@ impl Workspace {
         let (setting, locked) = self.details_setting.data(cx).map_or((true, false), |setting| **setting);
         let wanted = if locked { setting } else { prefs::get(cx).thread_details.unwrap_or(setting) };
         let details = match &self.details {
-            Some((id, open)) if Some(id) == chat.as_ref() => if *open { Details::Shown } else { Details::Hidden },
+            Some((id, open)) if Some(id) == chat.as_ref() => {
+                if *open {
+                    Details::Shown
+                } else {
+                    Details::Hidden
+                }
+            }
             _ if wanted => Details::Auto,
             _ => Details::Hidden,
         };
@@ -679,6 +724,7 @@ impl Workspace {
 
     fn visit(&mut self, id: String, window: &Window, cx: &mut Context<Self>) {
         self.show_panes(window, cx);
+        self.awaited = None;
         self.visits.visit(Some(id));
     }
 
@@ -723,7 +769,7 @@ impl Workspace {
         self.visit(id.clone(), window, cx);
         self.edit(|panes| panes.remove(&format!("lane:{id}")), cx);
         self.uncover_chat(window, cx);
-        self.keyboard = Some("chat".into());
+        (self.keyboard, self.awaited) = (Some("chat".into()), Some(id));
     }
 
     fn show_lane(&mut self, id: String, replace: Option<String>, window: &Window, cx: &mut Context<Self>) {
@@ -821,7 +867,10 @@ impl Workspace {
                 After::New => self.new_session(data::Start::In { project: project_of(Some(&source)), command: None }, Some(id), window, cx),
                 After::Next => {
                     let (chat, panes) = (self.chat_id(), self.panes.clone());
-                    let next = self.list.iter().find(|session| session.side_parent.is_none() && Some(&session.id) != chat.as_ref() && panes.as_ref().is_some_and(|panes| !panes.contains(&format!("lane:{}", session.id))));
+                    let next = self
+                        .list
+                        .iter()
+                        .find(|session| session.side_parent.is_none() && Some(&session.id) != chat.as_ref() && panes.as_ref().is_some_and(|panes| !panes.contains(&format!("lane:{}", session.id))));
                     if let Some(next) = next.map(|session| session.id.clone()) {
                         self.show_lane(next, Some(id), window, cx);
                     }
@@ -901,9 +950,14 @@ impl Workspace {
         cx.notify();
     }
 
-    pub fn toggle_sidebar(&mut self, window: &Window, cx: &mut Context<Self>) {
+    pub fn toggle_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if Self::compact(window) {
-            self.drawer = !self.drawer;
+            if self.drawer {
+                return self.close_drawer(window, cx);
+            }
+            self.drawer = true;
+            self.before_drawer = window.focused(cx);
+            self.drawer_focus.focus(window, cx);
         } else {
             self.open = !self.open;
             navigation::store_sidebar_open(self.open, cx);
@@ -1165,10 +1219,16 @@ impl Workspace {
     }
 
     fn web_page(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
-        let beside = self.chat().is_some() && self.page.is_none() && self.panes.as_ref().is_some_and(|panes| panes.shown_groups().iter().any(|group| matches!(group.shown(), Some(Tab::Browser { .. }))));
+        let beside =
+            self.chat().is_some() && self.page.is_none() && self.panes.as_ref().is_some_and(|panes| panes.shown_groups().iter().any(|group| matches!(group.shown(), Some(Tab::Browser { .. }))));
         if beside {
             return self.browser_tab(Some(url), None, window, cx);
         }
+        // Pages that come one after another share a session.
+        if let Some(pages) = &mut self.pages {
+            return pages.push(url);
+        }
+        self.pages = Some(vec![url]);
         // A link from another app cannot be asked again: it waits for the session that is starting.
         cx.spawn_in(window, async move |this, cx| {
             let started = loop {
@@ -1185,7 +1245,9 @@ impl Workspace {
                     Ok(None) => {}
                     Err(error) => workspace.problem(error, cx),
                 }
-                workspace.browser_tab(Some(url), None, window, cx);
+                for url in workspace.pages.take().unwrap_or_default() {
+                    workspace.browser_tab(Some(url), None, window, cx);
+                }
                 workspace.maximized = true;
             });
         })
@@ -1240,7 +1302,8 @@ fn stale<'a>(events: impl Iterator<Item = &'a Event>, cx: &mut Context<Workspace
     let (mut status, mut notice, mut listed, mut moved) = (false, false, false, false);
     for event in events {
         let titled = matches!(event, Event::Title { .. } | Event::User { .. } | Event::TurnEnd { .. } | Event::WorkspaceChanged { .. } | Event::TransferChanged { .. });
-        status |= titled || matches!(event, Event::TurnStart | Event::Permission { .. } | Event::Question { .. } | Event::Answered { .. } | Event::Error { .. } | Event::Link { .. } | Event::Started { .. });
+        status |=
+            titled || matches!(event, Event::TurnStart | Event::Permission { .. } | Event::Question { .. } | Event::Answered { .. } | Event::Error { .. } | Event::Link { .. } | Event::Started { .. });
         notice |= matches!(event, Event::Notice { .. });
         listed |= titled;
         moved |= matches!(event, Event::WorkspaceChanged { .. });
@@ -1273,7 +1336,17 @@ impl Render for Workspace {
         self.offer_scripts(window, cx);
         self.give_keyboard(window, cx);
         let (compact, shown) = (Self::compact(window), self.sidebar_shown(window));
-        let root = super::root(cx).id("workspace").role(gpui_kit::Role::Main).data("class", "workspace").data("compact", compact).data("sidebar", shown).data("session-in-front", self.chat_id().unwrap_or_default()).relative().flex().overflow_hidden().on_modifiers_changed(cx.listener(|workspace, event: &gpui_kit::ModifiersChangedEvent, window, cx| workspace.modifiers(event, window, cx)));
+        let root = super::root(cx)
+            .id("workspace")
+            .role(gpui_kit::Role::Main)
+            .data("class", "workspace")
+            .data("compact", compact)
+            .data("sidebar", shown)
+            .data("session-in-front", self.chat_id().unwrap_or_default())
+            .relative()
+            .flex()
+            .overflow_hidden()
+            .on_modifiers_changed(cx.listener(|workspace, event: &gpui_kit::ModifiersChangedEvent, window, cx| workspace.modifiers(event, window, cx)));
         let root = root.capture_any_mouse_down(cx.listener(|workspace, _, window, cx| workspace.remember_focus(window, cx))).capture_key_down(cx.listener(
             |workspace, event: &gpui_kit::KeyDownEvent, window, cx| {
                 workspace.remember_focus(window, cx);

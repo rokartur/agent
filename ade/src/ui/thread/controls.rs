@@ -4,16 +4,18 @@
 use gpui_kit::base::Button;
 use gpui_kit::component::input as field;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ClickEvent, Div, ElementId, Entity, Hsla, Role, SharedString, Stateful, Window, div, px};
+use gpui_kit::{App, ClickEvent, Div, ElementId, Entity, Focusable as _, Hsla, Role, SharedString, Stateful, Window, div, px};
 
 use crate::look::{duration, look, radius, text};
 use crate::ui::icons::icon;
+use crate::ui::kit::focus_ring;
 use crate::ui::kit::text_shimmer::TextShimmer;
 use crate::ui::kit::tooltip::tip;
 
 /// A button without a look of its own; `name` is what a screen reader hears.
 pub fn plain_button(id: impl Into<ElementId>, name: impl Into<SharedString>) -> Button {
-    Button::new(id).accessibility_label(name)
+    // The kit's own stands in the middle.
+    Button::new(id).accessibility_label(name).justify_start()
 }
 
 /// A button of the bar over a selection.
@@ -70,16 +72,17 @@ pub fn bare_square(id: impl Into<ElementId>, label: impl Into<SharedString>, gly
 
 /// `FindBar`: a find field over a view. Its keys are the caller's.
 pub fn find_bar(
-    label: &'static str,
     input: &Entity<field::InputState>,
     count: SharedString,
     previous: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     next: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    window: &Window,
     cx: &App,
 ) -> Stateful<Div> {
     let look = look(cx);
-    let input = field::Input::new(input).appearance(false).bordered(false).focus_bordered(false).aria_label(label);
+    let ring = input.focus_handle(cx).is_focused(window).then(|| focus_ring(radius::MD, 0., 1., cx));
+    let input = field::Input::new(input).appearance(false).bordered(false).focus_bordered(false).aria_label("Find in thread").h_auto().p_0();
     div()
         .id("find")
         .role(Role::Search)
@@ -97,15 +100,23 @@ pub fn find_bar(
         .bg(look.surface)
         .text_color(look.foreground)
         .shadow(vec![crate::look::shadow(0.1, 4., 6., -1.), crate::look::shadow(0.1, 2., 4., -2.)])
-        .child(text(div(), 400, 13., 19.5).w(px(200.)).px(px(8.)).child(input))
+        .child(text(div(), 400, 13., 19.5).relative().w(px(200.)).px(px(8.)).child(input).children(ring))
         .child(text(div(), 400, 12., 16.).id("find-count").role(Role::Status).aria_label(count.clone()).w(px(72.)).text_color(look.text_secondary).child(count))
-        .child(icon_button("find-previous", "Previous match", "chevron-up", cx, previous))
-        .child(icon_button("find-next", "Next match", "chevron-down", cx, next))
-        .child(icon_button("find-close", "Close find", "close", cx, close))
+        .child(icon_button("find-previous", "Previous match", "chevron-up", cx, previous).h(px(36.)))
+        .child(icon_button("find-next", "Next match", "chevron-down", cx, next).h(px(36.)))
+        .child(icon_button("find-close", "Close find", "close", cx, close).h(px(36.)))
 }
 
 /// A line that opens what is under it (`Disclosure`).
-pub fn disclosure(id: impl Into<ElementId>, open: bool, glyph: Option<&str>, label: impl Into<SharedString>, running: bool, color: Hsla, click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Button {
+pub fn disclosure(
+    id: impl Into<ElementId>,
+    open: bool,
+    glyph: Option<&str>,
+    label: impl Into<SharedString>,
+    running: bool,
+    color: Hsla,
+    click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Button {
     let (id, label) = (id.into(), label.into());
     let shown = if running { div().min_w_0().overflow_hidden().child(TextShimmer::new("shimmer", label.clone())) } else { div().min_w_0().truncate().child(label.clone()) };
     text(plain_button(id, label), 400, 13., 19.5)
@@ -142,7 +153,11 @@ impl RenderOnce for Chevron {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         use crate::ui::kit::motion;
         let to = if self.open { 1. } else { 0. };
-        let turn = if look(cx).reduced_motion { to } else { gpui_kit::base::transition("chevron", to, gpui_kit::base::Transition::new(std::time::Duration::from_millis(150)).easing(motion::easing(motion::ENTER)), window, cx) };
+        let turn = if look(cx).reduced_motion {
+            to
+        } else {
+            gpui_kit::base::transition("chevron", to, gpui_kit::base::Transition::new(std::time::Duration::from_millis(150)).easing(motion::easing(motion::ENTER)), window, cx)
+        };
         icon("chevron-right", 16.).rotate(gpui_kit::radians(turn * std::f32::consts::FRAC_PI_2))
     }
 }
@@ -155,7 +170,12 @@ pub fn card(cx: &App) -> Div {
 
 /// `CardHead`: an icon, and the title in one line.
 pub fn card_head(glyph: &str, color: Hsla, title: impl IntoElement) -> Div {
-    text(div(), 400, 13., 19.5).flex().items_center().gap(px(8.)).child(icon(glyph, 16.).text_color(color)).child(div().min_w_0().flex_1().truncate().font_weight(gpui_kit::FontWeight::MEDIUM).child(title))
+    text(div(), 400, 13., 19.5)
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .child(icon(glyph, 16.).text_color(color))
+        .child(div().min_w_0().flex_1().truncate().font_weight(gpui_kit::FontWeight::MEDIUM).child(title))
 }
 
 /// A row of icon and words that stands for a card while its question waits elsewhere.

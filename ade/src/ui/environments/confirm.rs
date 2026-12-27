@@ -102,15 +102,17 @@ impl Confirm {
     fn pick(&self, choices: &Choices, cx: &Context<Confirm>) -> impl IntoElement + use<> {
         let offered = choices.offered.iter().enumerate().map(|(index, offered)| {
             let (this, id) = (cx.weak_entity(), offered.id.clone());
-            Checkbox::new(("choice", index), choices.chosen.contains(&offered.id)).label(offered.label.clone()).description(offered.about.clone()).disabled(self.busy).on_change(move |picked, _, cx| {
-                let _ = this.update(cx, |this, cx| {
-                    if let Some(choices) = &mut this.choices {
-                        choices.chosen.retain(|chosen| *chosen != id);
-                        choices.chosen.extend(picked.then(|| id.clone()));
-                    }
-                    cx.notify();
-                });
-            })
+            Checkbox::new(("choice", index), choices.chosen.contains(&offered.id)).label(offered.label.clone()).description(offered.about.clone()).disabled(self.busy).on_change(
+                move |picked, _, cx| {
+                    let _ = this.update(cx, |this, cx| {
+                        if let Some(choices) = &mut this.choices {
+                            choices.chosen.retain(|chosen| *chosen != id);
+                            choices.chosen.extend(picked.then(|| id.clone()));
+                        }
+                        cx.notify();
+                    });
+                },
+            )
         });
         let legend = text(div(), 500, 14., 20.).child(choices.legend.clone());
         div().id("choices").role(Role::Group).aria_label(choices.legend.clone()).flex().flex_col().child(legend).child(div().flex().flex_col().gap(px(8.)).children(offered.collect::<Vec<_>>()))

@@ -20,7 +20,7 @@ export function profileLabel(profile: Profile, t: Translate): string {
   }
 }
 
-/** The bounds the app keeps a custom value within (`clamp` in ade/tauri/src/background/activity.rs). */
+/** The bounds the app keeps a custom value within (`clamp` in ade/host/src/background/activity.rs). */
 export const LIMITS = {
   git_fetch_seconds: { min: 5, max: 86_400, off: true },
   health_check_seconds: { min: 30, max: 86_400, off: true },

@@ -15,6 +15,7 @@ use gpui_kit::{
 
 use super::button::{Button, Size, Variant};
 use super::code_lines::{Metrics, RowLook, Rows, Sign, SignAt, code_lines};
+use super::sideways;
 use super::typeset::spaced;
 use crate::highlight::{self, Highlighted};
 use crate::look::elements::{self, Hook};
@@ -355,14 +356,16 @@ impl RenderOnce for CodeViewer {
         let region = div()
             .relative()
             .child(
-                div()
-                    .id("code")
+                sideways::keeps(div().id("code"), &scroll)
+                    .data("tag", "pre")
                     .role(gpui_kit::Role::Region)
                     .aria_label(format!("{label} code"))
-                    .track_scroll(&scroll)
+                    // As a row's own item the text is as wide as its longest line, which is what there is to scroll.
+                    .flex()
+                    .items_start()
                     .overflow_scroll()
                     .when(collapsed, |region| region.max_h(COLLAPSED))
-                    .child(div().flex().min_w_full().when(wrap, |row| row.w_full()).child(code_lines("lines", code.clone(), metrics).caret(caret))),
+                    .child(div().id("text").data("tag", "span").flex().flex_none().min_w_full().when(wrap, |row| row.w_full()).child(code_lines("lines", code.clone(), metrics).caret(caret))),
             )
             // The web fades the text out; over one flat surface that surface fading in is the same.
             .when(collapsed, |region| {

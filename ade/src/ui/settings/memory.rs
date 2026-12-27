@@ -14,6 +14,7 @@ use crate::host;
 use crate::look::{look, radius, text};
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::dialog::{Dialog, Handle, Header, body};
+use crate::ui::kit::overlay::Initial;
 use crate::ui::kit::textarea::{Textarea, TextareaState};
 
 actions!(memory, [Save]);
@@ -107,9 +108,9 @@ pub fn open(session: String, file: MemoryDocument, window: &mut Window, cx: &mut
         .on_close(move |_, cx| {
             cx.global_mut::<Open>().0.remove(&id);
         })
+        .initial_focus(Initial::This(first))
         .w(width)
         .open(window, cx);
-    window.defer(cx, move |window, cx| first.focus(window, cx));
     editor.update(cx, |editor, _| editor.dialog = Some(dialog));
     // A window that is closed with it open keeps no document.
     cx.on_window_closed(move |cx, closed| {
@@ -217,7 +218,7 @@ fn draw(editor: &Entity<Editor>, dialog: &Handle, window: &mut Window, cx: &mut 
     let (changed, copied, keep, field) = (state.changed(cx), state.copied, state.keep.clone(), state.text.clone());
     let (title, path, status, error) = (state.title(), SharedString::from(state.file.path.clone()), state.status.clone(), state.error.clone());
     let label = if state.file.title.is_some() { "Document" } else { "Memory document" };
-    let (danger, mono, ground) = (look(cx).danger, look(cx).mono.clone(), look(cx).background);
+    let (danger, mono, ground, border) = (look(cx).danger, look(cx).mono.clone(), look(cx).background, look(cx).border);
     let height = window.viewport_size().height * 0.44;
     let small = |id: &'static str, label: &'static str| Button::new(id).size_of(Size::Sm).label(label);
     let act = |act: fn(&mut Editor, &mut Window, &mut Context<Editor>)| {
@@ -282,7 +283,18 @@ fn draw(editor: &Entity<Editor>, dialog: &Handle, window: &mut Window, cx: &mut 
                 .child(if done {
                     div().id("status").role(Role::Status).child(status).into_any_element()
                 } else {
-                    text(Textarea::new(&field, label), 400, 14., 20.).read_only(saving || asks).font(mono).w_full().h(height).rounded(radius::MD).bg(ground).p(px(12.)).into_any_element()
+                    // The engine keeps 10 px beside the text and 8 over it: together the web's 12 px.
+                    text(Textarea::new(&field, label), 400, 14., 20.)
+                        .read_only(saving || asks)
+                        .font(mono)
+                        .w_full()
+                        .h(height)
+                        .rounded(radius::MD)
+                        .border_color(border)
+                        .bg(ground)
+                        .px(px(2.))
+                        .py(px(4.))
+                        .into_any_element()
                 })
                 .when(saving, |column| column.child(div().id("saving").role(Role::Status).child("Saving the document…")))
                 .when(failed, |column| {

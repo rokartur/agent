@@ -8,10 +8,10 @@ use ade_host::tool_settings::{
     tool_settings_plugin_set_enabled, tool_settings_plugin_setting, tool_settings_set_code_mode, tool_settings_set_native_web_search,
 };
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, SharedString, Task, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, Focusable as _, SharedString, Task, Window, div, px};
 
 use super::hooks;
-use super::layout::{Confirm, Row, about, code, controls, cross, facts, group, iconed, note, prose, section, small, state_badge, target};
+use super::layout::{Confirm, Row, about, code, controls, cross, facts, group, iconed, note, section, small, state_badge, target};
 use super::model::{list_of, plain_name, plugin_text};
 use super::page::Tools;
 use crate::look::{look, mono_family, text};
@@ -22,7 +22,7 @@ use crate::ui::kit::input::Input;
 use crate::ui::kit::switch::Switch;
 use crate::ui::kit::tooltip::Tooltip;
 use crate::ui::providers::parts::{mask, put, typed};
-use crate::ui::settings::forms::Draft;
+use crate::ui::settings::forms::{Act, Draft, Submit, starts_at};
 
 pub fn sections(tools: &Tools, view: &Rc<ToolSettingsView>, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     let of = tools.clone();
@@ -91,7 +91,7 @@ fn plugins(tools: &Tools, view: &PluginsView, window: &mut Window, cx: &mut App)
     rows.extend(view.plugins.iter().map(|row| plugin(tools, &command, &running, view.cli, row, cx)));
     let words = format!("Installed in `{}`. Installing, updating and removing run the Agent CLI's own `agent plugin`; sessions load the change when they next start.", view.dir);
     let rows = group(rows, cx);
-    section("tools-plugins", "Plugins", cx).description(about(prose(words), cx)).child(rows).into_any_element()
+    section("tools-plugins", "Plugins", cx).description(about(words, cx)).child(rows).into_any_element()
 }
 
 type Running = Option<(&'static str, String)>;
@@ -104,14 +104,14 @@ fn install(tools: &Tools, command: &Entity<Command>, running: &Running, window: 
     let draft = Draft::of("plugin folder", "", "/path/to/plugin", window, cx);
     let folder = typed(&draft, cx);
     let ready = !folder.is_empty() && running.is_none();
-    let submit: Rc<dyn Fn(String, &mut Window, &mut App)> = {
+    let submit: Submit = {
         let (tools, command, draft) = (tools.clone(), command.clone(), draft.clone());
         Rc::new(move |folder, window, cx| {
             let (done, draft) = (run(&tools, &command, PluginAction::Install, folder.trim(), cx), draft.clone());
             window
                 .spawn(cx, async move |cx| {
                     if done.await {
-                        let _ = cx.update(|window, cx| Draft::clear(&draft, window, cx));
+                        let _ = cx.update(|window, cx| Draft::sent(&draft, &folder, window, cx));
                     }
                 })
                 .detach();
@@ -121,7 +121,7 @@ fn install(tools: &Tools, command: &Entity<Command>, running: &Running, window: 
     let input = draft.read(cx).input.clone();
     let loading = busy(running, "install", &folder);
     let button = small("install", "Install", Variant::Secondary).disabled(!ready).loading(loading).on_click(move |_, window, cx| submit(folder.clone(), window, cx));
-    let form = div().flex().items_start().gap(px(8.)).child(div().w(px(256.)).child(Input::new(&input, "Plugin folder"))).child(button);
+    let form = div().data("tag", "form").flex().items_start().gap(px(8.)).child(div().w(px(256.)).child(Input::new(&input, "Plugin folder"))).child(button);
     Row::new("install", "Install from a folder").description("The full path of a folder that holds plugin.json.").control(form).into_any_element()
 }
 
@@ -233,15 +233,15 @@ fn plugin_setting(tools: &Tools, plugin: &str, setting: &PluginSettingRow, windo
         mask(&draft, window, cx);
     }
     let changed = Draft::text(&draft, cx) != stored;
-    let submit: Rc<dyn Fn(String, &mut Window, &mut App)> = {
+    let submit: Submit = {
         let (tools, key, draft) = (tools.clone(), key.clone(), draft.clone());
         Rc::new(move |text, window, cx| {
-            let (plugin, key, draft) = (plugin.clone(), key.clone(), draft.clone());
+            let (plugin, key, draft, sent) = (plugin.clone(), key.clone(), draft.clone(), text.clone());
             let saved = tools.act("Saving the setting", move |_| tool_settings_plugin_setting(plugin, key, PluginValue::String(text)), |_, _| {}, cx);
             window
                 .spawn(cx, async move |cx| {
                     if saved.await && hidden {
-                        let _ = cx.update(|window, cx| Draft::clear(&draft, window, cx));
+                        let _ = cx.update(|window, cx| Draft::sent(&draft, &sent, window, cx));
                     }
                 })
                 .detach();
@@ -298,7 +298,8 @@ fn languages(tools: &Tools, rows: &[LspRow], cx: &App) -> AnyElement {
             .badge(row.customized.then(|| state_badge("changed", if row.builtin { "Changed" } else { "Added" }, Tone::Info)))
             .status(status)
             .control(controls(buttons));
-        if row.off { line.description("Turned off.") } else { line.description(code(row.command.clone(), cx)) }.into_any_element()
+        // The lower baseline of code makes a line of a paragraph half a pixel taller.
+        if row.off { line.description("Turned off.") } else { line.described(code(row.command.clone(), cx).line_height(px(18.5))) }.into_any_element()
     });
     let words = "After each edit the Agent asks the language's server for errors in the file. An empty command turns a language off.";
     section("tools-lsp", "Language servers", cx).description(about(words, cx)).action(add).child(group(list.collect(), cx)).into_any_element()
@@ -323,7 +324,7 @@ fn language(tools: &Tools, row: Option<&LspRow>, taken: Rc<Vec<String>>, window:
         let command = Draft::of("command", &stored(|row| row.command.clone()), "zls", window, cx);
         let extensions = Draft::of("extensions", &stored(|row| row.extensions.join(", ")), "zig, zon", window, cx);
         let roots = Draft::of("roots", &stored(|row| row.roots.join(", ")), "", window, cx);
-        let submit: Rc<dyn Fn(&mut Window, &mut App)> = {
+        let submit: Act = {
             let (tools, state, dialog, taken) = (tools.clone(), state.clone(), dialog.clone(), taken.clone());
             let (name, command, extensions, roots) = (name.clone(), command.clone(), extensions.clone(), roots.clone());
             Rc::new(move |window, cx| {
@@ -359,11 +360,14 @@ fn language(tools: &Tools, row: Option<&LspRow>, taken: Rc<Vec<String>>, window:
                     .detach();
             })
         };
+        if adding {
+            starts_at(&name.read(cx).input.focus_handle(cx), window, cx);
+        }
         let State { problem, saving } = state.read(cx);
         let (problem, saving) = (*problem, *saving);
         for draft in [&name, &command, &extensions, &roots] {
             let submit = submit.clone();
-            Draft::on_submit(draft, (!saving).then(|| -> Rc<dyn Fn(String, &mut Window, &mut App)> { Rc::new(move |_, window, cx| submit(window, cx)) }), cx);
+            Draft::on_submit(draft, (!saving).then(|| -> Submit { Rc::new(move |_, window, cx| submit(window, cx)) }), cx);
         }
         let input = |draft: &Entity<Draft>, label: &'static str| Input::new(&draft.read(cx).input.clone(), label).labelled();
         let wrong = |of: bool| problem.filter(|(field, _)| *field == of).map(|(_, words)| words);

@@ -14,7 +14,7 @@ import type {
   ToolVersion_Serialize as ToolVersion,
 } from "./device-bindings";
 
-/** One image of a device's screen, as `ade/tauri/src/devices/frame.rs` frames it. */
+/** One image of a device's screen, as `ade/host/src/devices/frame.rs` frames it. */
 export type Frame = { seq: number; width: number; height: number; type: "image/png" | "image/jpeg"; bytes: Uint8Array };
 
 const MAGIC = [0x41, 0x44, 0x46, 0x31];

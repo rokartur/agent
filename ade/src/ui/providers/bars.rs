@@ -30,12 +30,8 @@ pub fn bars(limits: &Limits, now: i64, _: &mut Window, cx: &mut App) -> AnyEleme
         let shown = display(used.into(), show_used);
         let (name, reset) = (window_name(&limit.window), format_reset(limit.resets_at, now));
         let label = if reset.is_empty() { shown.label.clone() } else { format!("{} · {reset}", shown.label) };
-        let head = text(div(), 400, 12., 16.)
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .child(text(div(), 500, 12., 16.).child(name.clone()))
-            .child(div().ml_auto().text_color(look(cx).text_secondary).child(label));
+        let head =
+            text(div(), 400, 12., 16.).flex().items_center().gap(px(8.)).child(text(div(), 500, 12., 16.).child(name.clone())).child(div().ml_auto().text_color(look(cx).text_secondary).child(label));
         let meter = div()
             .id(("limit", at))
             .role(Role::ProgressIndicator)

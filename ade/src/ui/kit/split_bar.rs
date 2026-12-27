@@ -480,7 +480,8 @@ impl RenderOnce for SplitBar {
                     })
                     .children(ring),
             )
-            .child(div().relative().mt(px(-10.)).h(px(lane)).overflow_hidden().children(under.into_iter().map(|(line, words)| div().absolute().inset_0().child(line).child(words))))
+            // Without a share under the bar the empty lane keeps both of its gaps.
+            .child(div().relative().mt(px(-10. * lane / LANE)).h(px(lane)).overflow_hidden().children(under.into_iter().map(|(line, words)| div().absolute().inset_0().child(line).child(words))))
             .child(div().id(part(&id, "legend")).role(Role::List).aria_label(format!("{title} segments")).ml(px(-8.)).flex().flex_wrap().gap_x(px(4.)).gap_y(px(2.)).children(legend))
             .child(div().id(part(&id, "said")).role(Role::Status).aria_label(said).absolute().size(px(1.)))
     }

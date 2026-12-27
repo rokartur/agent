@@ -204,6 +204,9 @@ impl Global for Roots {}
 /// The window's root goes where its views ask.
 pub fn serve(window: &Window, shown: Entity<Shown>, cx: &mut App, handler: impl Fn(Go, &mut Window, &mut App) + 'static) {
     let id = window.window_handle().window_id();
+    if !cx.has_global::<Roots>() {
+        cx.on_window_closed(|cx, closed| drop(cx.global_mut::<Roots>().0.remove(&closed))).detach();
+    }
     cx.default_global::<Roots>().0.insert(id, Root { handler: Rc::new(handler), shown });
 }
 

@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use ade_host::diagnostics::feedback::{FeedbackAnswer, FeedbackPreview, FeedbackRequest};
+use ade_host::diagnostics::feedback::{FeedbackAnswer, FeedbackPreview, FeedbackRequest, FeedbackStatus};
 use ade_host::diagnostics::{FEEDBACK_EVENT, feedback_answer, feedback_requests};
 use ade_host::shell::AppHandle;
 use gpui_kit::component::scroll::ScrollbarAxis;
@@ -115,17 +115,27 @@ fn answer(answering: &Entity<Answering>, request: &FeedbackRequest, reply: Feedb
 }
 
 /// A line that opens what is under it, the arrow turned to the side while it is closed.
+#[allow(clippy::too_many_arguments)]
 fn fold(id: ElementId, words: Div, name: SharedString, weight: u16, before: Option<&str>, open: &Entity<bool>, window: &mut Window, cx: &mut App) -> Div {
     let shown = *open.read(cx);
     let arrow = icon("chevron-down", 14.).transform(Transformation::rotate(percentage(if shown { 0. } else { 0.75 })));
     let (muted, strong) = (look(cx).text_muted, look(cx).foreground);
     let open = open.clone();
-    let line = press(id, name, radius::MD, 1., window, cx).flex().justify_start().max_w_full().min_w_0().text_color(muted).hover(move |style| style.text_color(strong)).aria_expanded(shown).on_click(move |_, _, cx| {
-        open.update(cx, |open, cx| {
-            *open = !*open;
-            cx.notify();
-        })
-    });
+    let line = press(id, name, radius::MD, 1., window, cx)
+        .data("tag", "summary")
+        .flex()
+        .justify_start()
+        .max_w_full()
+        .min_w_0()
+        .text_color(muted)
+        .hover(move |style| style.text_color(strong))
+        .aria_expanded(shown)
+        .on_click(move |_, _, cx| {
+            open.update(cx, |open, cx| {
+                *open = !*open;
+                cx.notify();
+            })
+        });
     let line = text(line, weight, 12., 16.);
     // A card's line has its state before the words and the arrow after them; the outline's has the arrow first.
     let line = match before {
@@ -155,9 +165,9 @@ fn preview(id: &ElementId, preview: &FeedbackPreview, window: &mut Window, cx: &
         let summary: SharedString = feedback_trace_summary(trace, cx).into();
         let line = fold(part(id, "outline-line"), div().min_w_0().child(summary.clone()), summary, 400, None, &open, window, cx);
         let entries = open.read(cx).then(|| {
-            let lines = feedback_trace_lines(trace, cx).into_iter().map(|(line, words)| {
-                div().min_w_0().child(div().text_color(muted).child(line)).children(words.map(|words| div().mt(px(2.)).mb(px(4.)).text_color(strong).child(words)))
-            });
+            let lines = feedback_trace_lines(trace, cx)
+                .into_iter()
+                .map(|(line, words)| div().min_w_0().child(div().text_color(muted).child(line)).children(words.map(|words| div().mt(px(2.)).mb(px(4.)).text_color(strong).child(words))));
             let lines = mono(text(div(), 400, 12., 16.), cx).flex().flex_col().gap(px(4.)).children(lines);
             ScrollArea::plain(part(id, "outline-lines"), ScrollbarAxis::Vertical).mt(px(8.)).max_h(px(320.)).child(lines)
         });
@@ -199,14 +209,13 @@ impl RenderOnce for RequestCard {
             let (state, request) = (state.clone(), request.clone());
             Button::new(part(&id, name)).size_of(Size::Sm).variant(variant).label(tr(label, cx)).disabled(sending).on_click(move |_, _, cx| answer(&state, &request, reply(), cx))
         };
-        let buttons = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_end()
-            .gap(px(4.))
-            .child(button("save", "Save", Variant::Primary, || FeedbackAnswer::Save, cx))
-            .child(button("decline", "Don't save", Variant::Ghost, || FeedbackAnswer::Decline, cx));
+        let buttons = div().flex().flex_wrap().items_center().justify_end().gap(px(4.)).child(button("save", "Save", Variant::Primary, || FeedbackAnswer::Save, cx)).child(button(
+            "decline",
+            "Don't save",
+            Variant::Ghost,
+            || FeedbackAnswer::Decline,
+            cx,
+        ));
         let danger = look(cx).danger;
         let failed = (!error.is_empty()).then(|| text(div(), 400, 12., 16.).id(part(&id, "error")).role(Role::Alert).aria_label(error.clone()).px(px(4.)).text_color(danger).child(error));
         let report = div().px(px(4.)).child(preview(&id, &feedback_card_preview(&request, conversation), window, cx));
@@ -244,6 +253,7 @@ impl RenderOnce for RequestCard {
             .role(Role::Group)
             .aria_label(title)
             .data("feedback-request", &request.id)
+            .data("status", status(&request))
             .flex()
             .min_w_0()
             .flex_col()
@@ -255,6 +265,16 @@ impl RenderOnce for RequestCard {
             .child(head)
             .child(inside)
             .into_any_element()
+    }
+}
+
+/// How the tests know where a card stands.
+fn status(request: &FeedbackRequest) -> &'static str {
+    match request.status {
+        FeedbackStatus::Pending => "pending",
+        FeedbackStatus::Saved => "saved",
+        FeedbackStatus::Declined => "declined",
+        FeedbackStatus::Cancelled => "cancelled",
     }
 }
 
@@ -272,22 +292,21 @@ fn settled(id: ElementId, title: SharedString, request: &FeedbackRequest, displa
         let actions = (display == FeedbackDisplay::Saved).then(|| saved_actions(&id, &request.preview, window, cx));
         div().flex().min_w_0().flex_col().gap(px(8.)).pt(px(8.)).pb(px(4.)).pl(px(20.)).child(preview(&id, &request.preview, window, cx)).children(actions)
     });
-    div().id(id).data("feedback-request", &request.id).min_w_0().child(line).children(report)
+    div().id(id).data("tag", "details").data("feedback-request", &request.id).data("status", status(request)).min_w_0().child(line).children(report)
 }
 
 fn saved_actions(id: &ElementId, preview: &FeedbackPreview, window: &mut Window, cx: &mut App) -> AnyElement {
     let copied = window.use_keyed_state(part(id, "copied"), cx, |_, _| Copied::default());
     let now = copied.read(cx).now;
     let preview = preview.clone();
-    let copy = Button::new(part(id, "copy"))
-        .size_of(Size::Sm)
-        .variant(Variant::Ghost)
-        .icon(if now { "check" } else { "copy" }, 14.)
-        .label(tr(if now { "Copied" } else { "Copy report" }, cx))
-        .on_click(move |_, _, cx| {
-            let report = feedback_report_text(&preview, cx);
-            copied.update(cx, |copied, cx| copied.copy(report, Duration::from_millis(1500), cx));
-        });
-    let tracker = Button::new(part(id, "tracker")).size_of(Size::Sm).variant(Variant::Ghost).label(tr("Open issue tracker", cx)).on_click(|_, window, cx| policy::open(FEEDBACK_TRACKER_URL.into(), window, cx));
+    let copy =
+        Button::new(part(id, "copy")).size_of(Size::Sm).variant(Variant::Ghost).icon(if now { "check" } else { "copy" }, 14.).label(tr(if now { "Copied" } else { "Copy report" }, cx)).on_click(
+            move |_, _, cx| {
+                let report = feedback_report_text(&preview, cx);
+                copied.update(cx, |copied, cx| copied.copy(report, Duration::from_millis(1500), cx));
+            },
+        );
+    let tracker =
+        Button::new(part(id, "tracker")).size_of(Size::Sm).variant(Variant::Ghost).label(tr("Open issue tracker", cx)).on_click(|_, window, cx| policy::open(FEEDBACK_TRACKER_URL.into(), window, cx));
     div().flex().flex_wrap().items_center().gap(px(4.)).child(copy).child(tracker).into_any_element()
 }

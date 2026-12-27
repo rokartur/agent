@@ -176,10 +176,9 @@ pub fn ago(at: Option<f64>, now: f64) -> String {
 pub fn switch_notice(state: &UpdateState, to: Channel) -> String {
     let dropped = state.downloaded_version.as_ref().filter(|version| version.contains('-'));
     match (to, dropped) {
-        (Channel::Latest, _) if state.current_version.contains('-') => format!(
-            "Agent keeps {} until a stable release is newer. It never installs an older version, so your sessions and settings stay as they are.",
-            state.current_version
-        ),
+        (Channel::Latest, _) if state.current_version.contains('-') => {
+            format!("Agent keeps {} until a stable release is newer. It never installs an older version, so your sessions and settings stay as they are.", state.current_version)
+        }
         (Channel::Latest, Some(version)) => format!("The downloaded pre-release {version} is dropped. Agent then checks the stable channel."),
         (Channel::Latest, None) => "Agent checks the stable channel right away.".into(),
         (Channel::PreRelease, _) => "Pre-releases come out more often and can have rough edges. Agent checks the pre-release channel right away.".into(),

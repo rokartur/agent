@@ -2,7 +2,7 @@
 // offers or withholds. The containers that call the backend are exercised by e2e/project-settings.e2e.ts.
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, test } from "vitest";
-import contract from "../../tauri/src/project_settings/contract.json";
+import contract from "../../host/src/project_settings/contract.json";
 import { emptyForm, type Preview, type ScriptView, type Snapshot } from "./project-settings-model";
 import { LayoutView, ReviewView, ScriptForm, ScriptList, SourcesView } from "./project-settings-views";
 

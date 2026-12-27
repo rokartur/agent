@@ -188,6 +188,8 @@ fn serve(request: Request, cx: &mut App) {
     match request {
         Request::Run(run) => run(),
         Request::Event(event) => {
+            #[cfg(feature = "driver")]
+            crate::e2e::served(&event);
             crate::query::heard(&event, cx);
             let shell = cx.global::<Shared>().0.clone();
             shell.update(cx, |_, cx| cx.emit(event));
@@ -196,7 +198,10 @@ fn serve(request: Request, cx: &mut App) {
             let Some(handle) = window(&label, cx) else { return };
             // In the next turn: the window may be the one that asked.
             cx.defer(move |cx| {
-                let _ = handle.update(cx, |_, window, cx| perform(act, window, cx));
+                let _ = handle.update(cx, |_, window, cx| match act {
+                    WindowAct::Close => press_close(&label, window, cx),
+                    act => perform(act, window, cx),
+                });
             });
         }
         Request::Badge(count) => crate::badge::set(count, cx),
@@ -260,6 +265,11 @@ pub fn choose(options: PathPromptOptions, cx: &mut App) -> Task<Result<Vec<std::
 fn perform(act: WindowAct, window: &mut Window, cx: &mut App) {
     match act {
         WindowAct::Raise => {
+            // Closing the window hides the app, and only an activation the system grants would show it again.
+            #[cfg(target_os = "macos")]
+            if let Some(main) = objc2_foundation::MainThreadMarker::new() {
+                objc2_app_kit::NSApplication::sharedApplication(main).unhideWithoutActivation();
+            }
             cx.activate(true);
             window.activate_window();
         }
@@ -492,8 +502,7 @@ fn answer_termination(cx: &App) {
     }
 }
 
-/// What the window's close button does.
-#[cfg(feature = "driver")]
+/// What the window's close button and the menu's Close Window do.
 pub fn press_close(label: &str, window: &mut Window, cx: &mut App) {
     if may_close(label, window, cx) {
         window.remove_window();

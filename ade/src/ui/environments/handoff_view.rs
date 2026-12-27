@@ -13,13 +13,15 @@ use ade_host::window::SessionInfo;
 use gpui_kit::base;
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, Entity, FontWeight, Role, SharedString, Stateful, Subscription, Task, Window, div, px};
+use gpui_kit::{AnyElement, AnyWindowHandle, App, Context, Div, Entity, FontWeight, Role, SharedString, Stateful, Subscription, Task, Window, div, px};
 
 use super::data::environments;
 use super::handoff::{Command, Flow, NOTHING_CHANGED, Offer, PATH_PROBLEM, Props, Reply, Step, Surface, TITLE, TransferState, description, mode_label, transfer_state};
-use super::parts::{environment_icon, footer, kept_focus, radio_dot, small, sm, turning, xs};
+use super::parts::{environment_icon, footer, kept_focus, radio_dot, sm, small, turning, xs};
 use crate::look::{fade, look, mono_family, radius, resting, text};
 use crate::query::{self, Held};
+use crate::ui::composer::attachments::Attachment;
+use crate::ui::composer::queue::{Queue, queue_of};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::dialog::{Dialog, Handle, Header, body};
@@ -61,7 +63,7 @@ pub struct Handoff {
 
 /// Opens the dialog for a session. `defer` is asked before the move the owner accepted goes out, `closed` hears that
 /// the owner closed the dialog.
-pub fn open(session: SessionInfo, defer: Option<Defer>, closed: impl Fn(&mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) {
+pub fn open(session: SessionInfo, defer: Option<Defer>, closed: impl Fn(&mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) -> Handle {
     let scratch = is_scratch(&session.project);
     let view = cx.new(|cx| Handoff::new(session, false, Surface::Dialog, defer, window, cx));
     let (inside, asked, sized) = (view.clone(), view.clone(), view.clone());
@@ -78,9 +80,10 @@ pub fn open(session: SessionInfo, defer: Option<Defer>, closed: impl Fn(&mut Win
         .on_close(closed)
         .open(window, cx);
     view.update(cx, |view, cx| {
-        view.dialog = Some(dialog);
+        view.dialog = Some(dialog.clone());
         view.begin(window, cx);
     });
+    dialog
 }
 
 impl Handoff {
@@ -106,7 +109,14 @@ impl Handoff {
     fn new(session: SessionInfo, detached: bool, surface: Surface, defer: Option<Defer>, window: &mut Window, cx: &mut Context<Handoff>) -> Handoff {
         let environments = environments(cx);
         let path = cx.new(|cx| InputState::new(window, cx));
-        let hears = vec![query::watch(&environments, cx), cx.subscribe(&path, |_, _, event, cx| if matches!(event, InputEvent::Change) { cx.notify() })];
+        let hears = vec![
+            query::watch(&environments, cx),
+            cx.subscribe(&path, |_, _, event, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify()
+                }
+            }),
+        ];
         Handoff { session, detached, surface, support: Support::Asking, flow: None, dialog: None, defer, path, environments, _asking: Task::ready(()), _hears: hears }
     }
 
@@ -267,9 +277,7 @@ impl Handoff {
         let end = || footer().mt(px(16.));
         let said = |id: &'static str, alert: bool| div().id(id).role(if alert { Role::Alert } else { Role::Status }).flex().flex_col();
         match step {
-            Step::Listing => div()
-                .child(busy("Asking your computers…", cx))
-                .child(end().child(self.closes("Cancel", cx)).child(small("move", Variant::Primary, "Move thread").disabled(true))),
+            Step::Listing => div().child(busy("Asking your computers…", cx)).child(end().child(self.closes("Cancel", cx)).child(small("move", Variant::Primary, "Move thread").disabled(true))),
             Step::Pick(offer) => {
                 let label = offer.chosen.as_ref().map_or("Move thread".into(), |host| format!("Move to {}", self.label(host, cx)));
                 let go = self.button("move", label, Flow::go, cx).disabled(offer.chosen.is_none());
@@ -284,14 +292,14 @@ impl Handoff {
                 };
                 div().child(busy(line, cx)).child(end().child(self.closes("Cancel", cx)).child(small("move", Variant::Primary, label).disabled(true)))
             }
-            Step::Confirm { question, .. } => div()
-                .child(question.text.clone())
-                .child(end().child(self.button("decline", question.cancel.label.clone(), Flow::decline, cx).variant(Variant::Secondary)).child(self.button(
+            Step::Confirm { question, .. } => {
+                div().child(question.text.clone()).child(end().child(self.button("decline", question.cancel.label.clone(), Flow::decline, cx).variant(Variant::Secondary)).child(self.button(
                     "accept",
                     question.accept.label.clone(),
                     Flow::accept,
                     cx,
-                ))),
+                )))
+            }
             Step::Moving { host, normal } => {
                 let line = if *normal { "Making this a normal thread…".into() } else { format!("Moving to {}…", self.label(host, cx)) };
                 div().child(busy(line, cx)).child(end().child(self.closes("Cancel", cx).disabled(true)))
@@ -299,9 +307,11 @@ impl Handoff {
             Step::Moved { text, destination } => {
                 let there = self.label(&destination.host, cx);
                 let line = if text.is_empty() { format!("Moved the conversation to {there}.") } else { text.clone() };
-                div()
-                    .child(said("moved", false).gap(px(8.)).child(line).child(arrived(destination, &there, cx)))
-                    .child(end().child(self.closes("Done", cx)).child(self.opens(destination, Variant::Primary, cx)))
+                div().child(said("moved", false).gap(px(8.)).child(line).child(arrived(destination, &there, cx))).child(end().child(self.closes("Done", cx)).child(self.opens(
+                    destination,
+                    Variant::Primary,
+                    cx,
+                )))
             }
             Step::Missing { host, text, problem } => {
                 let empty = self.path.read(cx).value().trim().is_empty();
@@ -341,9 +351,7 @@ impl Handoff {
             Step::Failed { text, .. } => div()
                 .child(said("failed", true).gap(px(4.)).child(div().text_color(look(cx).danger).child(text.clone())).child(div().text_color(muted).child(NOTHING_CHANGED)))
                 .child(end().child(self.closes("Close", cx)).child(self.button("retry", "Try again", Flow::retry, cx))),
-            Step::Done(text) => {
-                div().child(said("done", false).child(text.clone())).child(end().child(self.closes("Close", cx)).child(self.button("retry", "Try again", Flow::retry, cx)))
-            }
+            Step::Done(text) => div().child(said("done", false).child(text.clone())).child(end().child(self.closes("Close", cx)).child(self.button("retry", "Try again", Flow::retry, cx))),
             Step::Owner => div().child("Only the window that controls this session can move it.").child(end().child(self.closes("Close", cx))),
             Step::Update => {
                 let here = self.session.remote_host.as_deref().unwrap_or("this computer");
@@ -351,13 +359,15 @@ impl Handoff {
             }
             Step::Continues(destination) => {
                 let there = self.label(&destination.host, cx);
-                div()
-                    .child(said("continues", false).child(format!("This thread continues on {there}. This copy is read-only.")))
-                    .child(end().child(self.closes("Done", cx)).child(self.opens(destination, Variant::Primary, cx)))
+                div().child(said("continues", false).child(format!("This thread continues on {there}. This copy is read-only."))).child(end().child(self.closes("Done", cx)).child(self.opens(
+                    destination,
+                    Variant::Primary,
+                    cx,
+                )))
             }
-            Step::Unreadable => div()
-                .child(said("unreadable", true).child("This thread's transfer state is unreadable. Check the original session before continuing."))
-                .child(end().child(self.closes("Close", cx))),
+            Step::Unreadable => {
+                div().child(said("unreadable", true).child("This thread's transfer state is unreadable. Check the original session before continuing.")).child(end().child(self.closes("Close", cx)))
+            }
             Step::Limited(mode) => {
                 let mode = mode_label(mode);
                 let normal = self.allowed().then(|| self.button("normal", "Make it a normal thread", Flow::normal, cx));
@@ -460,11 +470,9 @@ impl Handoff {
                     ..say("info")
                 }
             }
-            Step::Unreadable => Notice {
-                title: Some("This thread's transfer state is unreadable".into()),
-                detail: Some("Check the original session before continuing.".into_any_element()),
-                ..say("triangle-alert")
-            },
+            Step::Unreadable => {
+                Notice { title: Some("This thread's transfer state is unreadable".into()), detail: Some("Check the original session before continuing.".into_any_element()), ..say("triangle-alert") }
+            }
             Step::Limited(mode) => Notice {
                 title: Some("This thread was moved here with limited access".into()),
                 detail: Some(format!("It runs at most in {} mode until you make it a normal thread.", mode_label(mode)).into_any_element()),
@@ -631,7 +639,11 @@ pub struct MoveProposal {
     accepted: Option<Command>,
     /// Which suggestion this is: what was started for an older one ends without effect.
     round: usize,
-    _hears: [Subscription; 2],
+    /// The dialog of the review, and its window.
+    review: Option<(Handle, AnyWindowHandle)>,
+    /// The messages that wait for the agent: one of them cancels the move, as a sent one does.
+    queue: Entity<Queue<Attachment>>,
+    _hears: [Subscription; 3],
 }
 
 impl MoveProposal {
@@ -641,6 +653,7 @@ impl MoveProposal {
                 return;
             }
             match signal.state.as_str() {
+                _ if this.queued(cx) => this.cancel(cx),
                 "offer" => {
                     this.cancel(cx);
                     this.stage = Some(Stage::Offer);
@@ -662,14 +675,33 @@ impl MoveProposal {
                 this.cancel(cx);
             }
         });
-        MoveProposal { session, stage: None, ready: false, accepted: None, round: 0, _hears: [signals, records] }
+        let queue = queue_of::<Attachment>(&session, cx);
+        let waits = cx.observe(&queue, |this, _, cx| {
+            if this.queued(cx) {
+                this.cancel(cx);
+            }
+        });
+        MoveProposal { session, stage: None, ready: false, accepted: None, round: 0, review: None, queue, _hears: [signals, records, waits] }
     }
 
-    /// Forgets the suggestion; also for a composer whose queue gets a message.
-    pub fn cancel(&mut self, cx: &mut Context<MoveProposal>) {
+    #[cfg(test)]
+    pub fn offered(session: &str, window: &mut Window, cx: &mut Context<MoveProposal>) -> MoveProposal {
+        MoveProposal { stage: Some(Stage::Offer), ..MoveProposal::new(session.into(), window, cx) }
+    }
+
+    fn queued(&self, cx: &App) -> bool {
+        let queue = self.queue.read(cx);
+        !queue.entries.is_empty() || queue.editing.is_some()
+    }
+
+    /// Forgets the suggestion.
+    fn cancel(&mut self, cx: &mut Context<MoveProposal>) {
         if self.stage.take().is_some() {
             (self.ready, self.accepted) = (false, None);
             self.round += 1;
+            if let Some((dialog, window)) = self.review.take() {
+                cx.defer(move |cx| drop(window.update(cx, |_, window, cx| dialog.close(window, cx))));
+            }
             cx.notify();
         }
     }
@@ -692,14 +724,18 @@ impl MoveProposal {
         // The move goes out now when the reply has ended, and with its end when it has not.
         let defer: Defer = Rc::new(move |command, _, cx| {
             held.update(cx, |this, cx| {
-                if this.ready || this.round != round {
+                // Cancelled meanwhile: nothing is sent any more.
+                if this.round != round {
+                    return true;
+                }
+                if this.ready {
                     return false;
                 }
                 (this.accepted, this.stage) = (Some(command.clone()), Some(Stage::Waiting));
                 cx.notify();
                 true
             })
-            .unwrap_or(false)
+            .unwrap_or(true)
         });
         let closed = move |_: &mut Window, cx: &mut App| {
             let _ = closed.update(cx, |this, cx| {
@@ -708,7 +744,11 @@ impl MoveProposal {
                 }
             });
         };
-        window.defer(cx, move |window, cx| open(session, Some(defer), closed, window, cx));
+        let me = cx.weak_entity();
+        window.defer(cx, move |window, cx| {
+            let dialog = open(session, Some(defer), closed, window, cx);
+            let _ = me.update(cx, |this, _| this.review = Some((dialog, window.window_handle())));
+        });
     }
 
     fn go(&mut self, command: Command, window: &mut Window, cx: &mut Context<MoveProposal>) {
@@ -717,9 +757,7 @@ impl MoveProposal {
         cx.spawn_in(window, async move |this, cx| {
             let saved = saved.await;
             // A message may have cancelled it while the drafts were saved.
-            let asked = this.update(cx, |this, cx| {
-                saved.map(|()| (this.round == round).then(|| host::call(move |app| ipc::session_handoff(app, id, command.text, Some(command.options.into())), cx)))
-            });
+            let asked = this.update(cx, |this, cx| saved.map(|()| (this.round == round).then(|| host::call(move |app| ipc::session_handoff(app, id, command.text, Some(command.options.into())), cx))));
             let moved = match asked {
                 Ok(Ok(Some(asked))) => asked.await.and_then(|reply| match reply.moved {
                     Some(true) => Ok(()),
@@ -768,9 +806,7 @@ impl Render for MoveProposal {
             .p(px(12.))
             .child(div().id("line").role(Role::Status).flex_1().child(line))
             .when(self.stage != Some(Stage::Moving), |row| row.child(small("decline", Variant::Secondary, decline).on_click(cx.listener(|this, _, _, cx| this.dismiss(cx)))))
-            .when(self.stage == Some(Stage::Offer), |row| {
-                row.child(small("choose", Variant::Primary, "Choose machine").on_click(cx.listener(|this, _, window, cx| this.review(window, cx))))
-            })
+            .when(self.stage == Some(Stage::Offer), |row| row.child(small("choose", Variant::Primary, "Choose machine").on_click(cx.listener(|this, _, window, cx| this.review(window, cx)))))
             .into_any_element()
     }
 }

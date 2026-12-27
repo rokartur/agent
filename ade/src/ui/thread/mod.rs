@@ -20,8 +20,8 @@ mod clone;
 mod controls;
 pub mod conversation;
 pub mod details;
-pub mod earlier;
 mod diagram;
+pub mod earlier;
 mod fences;
 mod frames;
 pub mod ground;
@@ -43,8 +43,8 @@ pub mod reply;
 mod rewind;
 mod row;
 pub mod rows;
-pub mod shown;
 pub mod session;
+pub mod shown;
 pub mod side;
 mod side_head;
 pub mod speech;
@@ -53,6 +53,7 @@ pub mod times;
 mod tools;
 mod transcript;
 mod ui_block;
+mod whole;
 
 /// What the session's plugins say in the title bar, None when they say nothing (`ThreadPluginStatus`).
 pub fn plugin_status(session: &str, window: &mut Window, cx: &mut App) -> Option<AnyElement> {

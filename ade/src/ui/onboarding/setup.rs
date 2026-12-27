@@ -222,7 +222,13 @@ impl Setup {
         (run.starting, run.sign_in_error) = (true, None);
         let (turn, method, id) = (run.sign_ins, run.method.clone(), id.to_string());
         cx.notify();
-        let started = host::blocking({ let id = id.clone(); move |app| host_side::onboarding_auth_start(app, id, method) }, cx);
+        let started = host::blocking(
+            {
+                let id = id.clone();
+                move |app| host_side::onboarding_auth_start(app, id, method)
+            },
+            cx,
+        );
         cx.spawn_in(window, async move |this, cx| {
             let started = started.await;
             let running = started.as_ref().ok().filter(|flow| signing_in(Some(flow))).map(|flow| flow.id.clone());
@@ -345,7 +351,10 @@ impl Setup {
         let Some(entry) = self.entries(cx).iter().find(|entry| entry.id == id) else { return };
         let (id, name, account) = (entry.id.clone(), entry.name.clone(), entry.default_account.clone());
         let command = host::blocking(
-            { let id = id.clone(); move |app| providers::provider_auth_command(app.state(), app.state(), app.state(), id, account, AuthAction::Login, None) },
+            {
+                let id = id.clone();
+                move |app| providers::provider_auth_command(app.state(), app.state(), app.state(), id, account, AuthAction::Login, None)
+            },
             cx,
         );
         cx.spawn_in(window, async move |this, cx| {
@@ -375,7 +384,13 @@ impl Setup {
         // Only an install this page started: the one it shows as running.
         if installing(run.install.as_ref()) {
             let id = id.to_string();
-            let cancelled = host::blocking({ let id = id.clone(); move |app| host_side::onboarding_install_cancel(app, id) }, cx);
+            let cancelled = host::blocking(
+                {
+                    let id = id.clone();
+                    move |app| host_side::onboarding_install_cancel(app, id)
+                },
+                cx,
+            );
             cx.spawn(async move |this, cx| {
                 if let Some(state) = cancelled.await {
                     let _ = this.update(cx, |setup, cx| {

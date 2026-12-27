@@ -1,4 +1,4 @@
-// The desktop shell's commands and events (ade/tauri/src/desktop.rs). The state queries are TanStack Query's: an event
+// The desktop shell's commands and events (ade/host/src/desktop.rs). The state queries are TanStack Query's: an event
 // from the app writes the query's data, so every reader sees the change without asking again.
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
@@ -48,7 +48,7 @@ export const CONTROL_EVENT = "desktop-control";
 export const FRONTEND_EVENT = "desktop-frontend";
 /** Something a menu item did failed: `Notice`. */
 export const NOTICE_EVENT = "desktop-notice";
-/** Folders and notification clicks wait in the app: take them with `takeOpened` (ade/tauri/src/os.rs). */
+/** Folders and notification clicks wait in the app: take them with `takeOpened` (ade/host/src/os.rs). */
 export const OPENED_EVENT = "opened";
 
 export const desktopState = () => invoke<DesktopState>("desktop_state");

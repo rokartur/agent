@@ -1,4 +1,4 @@
-// The commands of `ade/tauri/src/branches.rs`: forks and side chats. Tauri turns a Rust parameter `side_chat` into
+// The commands of `ade/host/src/branches.rs`: forks and side chats. Tauri turns a Rust parameter `side_chat` into
 // the argument `sideChat`, so the arguments below are camelCase.
 import { invoke } from "@tauri-apps/api/core";
 import type {

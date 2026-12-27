@@ -10,9 +10,9 @@ mod chart;
 mod dialogs;
 pub mod format;
 mod limits;
+pub mod model;
 #[cfg(test)]
 mod page_tests;
-pub mod model;
 pub mod parts;
 pub mod plan;
 pub mod quota;
@@ -34,7 +34,7 @@ use self::access::Access;
 use self::chart::Chart;
 use self::dialogs::{ModelView, segment, share_bar, stat, token_bar};
 use self::model::{Aliases, METRICS, Merged, Metric, ModelTotals, Period, Preferences, Prices, ProviderTotals, Shortcut, Span, WINDOWS};
-use self::parts::{action, ghost, heading, mark, meter, notes, small};
+use self::parts::{action, ghost, heading, mark_beside, meter, notes, small};
 use self::quota::{Quotas, UsageCredits};
 use crate::look::{fade, look, radius, text};
 use crate::query::{self, Held};
@@ -50,8 +50,8 @@ use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::segmented_control::SegmentedControl;
 use crate::ui::kit::select::{Choice, Select};
 use crate::ui::kit::skeleton::Skeleton;
-use crate::ui::kit::tabular;
 use crate::ui::kit::tooltip::Tooltip;
+use crate::ui::kit::{focus_ring, focus_visible, tabular};
 use crate::ui::nav::{Go, go};
 
 /// The clock's step; what is shown is read again every second one.
@@ -213,6 +213,7 @@ impl UsagePage {
             let key = format!("{LIMITS}{}", self.signature);
             if self.limits.as_ref().is_none_or(|read| read.key != key) {
                 let held = query::query(key.clone(), |app: AppHandle| async move { ade_host::usage::usage_limits(app.state()).await }, cx);
+                query::reopened(&held, cx);
                 self.limits = Some(Read { key, _answer: query::watch(&held, cx), held, at: cx.background_executor().now() });
             }
             return;
@@ -226,12 +227,14 @@ impl UsagePage {
             return;
         }
         let edges: Vec<u64> = span.edges.iter().map(|edge| *edge as u64).collect();
-        let prices: HashMap<String, CustomPrice> = self.prices.iter().map(|(model, of)| (model.clone(), CustomPrice { input: of.input, output: of.output, cache_read: of.cache_read, cache_write: of.cache_write })).collect();
+        let prices: HashMap<String, CustomPrice> =
+            self.prices.iter().map(|(model, of)| (model.clone(), CustomPrice { input: of.input, output: of.output, cache_read: of.cache_read, cache_write: of.cache_write })).collect();
         let read = move |app: AppHandle| {
             let input = UsageSummaryInput { edges: edges.clone(), aliases: Some(targets.clone()), prices: Some(prices.clone()) };
             async move { ade_host::usage::usage_summary(app.state(), input).await }
         };
         let held = query::query(key.clone(), read, cx);
+        query::reopened(&held, cx);
         let _answer = cx.observe(&held, |page: &mut UsagePage, _, cx| page.count(cx));
         self.span = Rc::new(span);
         self.summary = Some(Read { key, held, at: cx.background_executor().now(), _answer });
@@ -411,7 +414,13 @@ impl UsagePage {
                     .child("Back")
                     .on_click(|_, window, cx| go(Go::Panes, window, cx)),
             )
-            .child(div().flex_1().min_w_0().child(text(div(), 500, 16., 24.).id("title").role(Role::Heading).aria_label("Usage").truncate().child("Usage")).child(small(under, cx).truncate()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(text(div(), 500, 16., 24.).id("title").role(Role::Heading).aria_level(1).aria_label("Usage").truncate().child("Usage"))
+                    .child(small(under, cx).truncate()),
+            )
             .child(div().flex().flex_wrap().items_center().gap(px(8.)).children(filter).children(period).child(show).children(prices).children(access).child(refresh))
     }
 
@@ -447,13 +456,19 @@ impl UsagePage {
                     .map(|of| {
                         let (page, provider) = (page.clone(), of.provider.clone());
                         let figure = if tokens { format!("{} tokens", format::tokens(of.totals.total_tokens, &tag)) } else { format::usd(of.totals.cost_usd, &tag) };
-                        Checkbox::new(SharedString::from(of.provider.clone()), !hidden.contains(&of.provider)).label(model::provider_label(&of.provider)).description(figure).on_change(move |on, _, cx| {
-                            page.update(cx, |page, cx| {
-                                page.update(cx, |preferences| {
-                                    if on { preferences.hidden_providers.remove(&provider) } else { preferences.hidden_providers.insert(provider.clone()) };
+                        Checkbox::new(SharedString::from(of.provider.clone()), !hidden.contains(&of.provider)).label(model::provider_label(&of.provider)).description(figure).on_change(
+                            move |on, _, cx| {
+                                page.update(cx, |page, cx| {
+                                    page.update(cx, |preferences| {
+                                        if on {
+                                            preferences.hidden_providers.remove(&provider)
+                                        } else {
+                                            preferences.hidden_providers.insert(provider.clone())
+                                        };
+                                    })
                                 })
-                            })
-                        })
+                            },
+                        )
                     })
                     .collect();
                 let reset = (!hidden.is_empty()).then(|| ghost("all", "Show all").on_click(move |_, _, cx| page.update(cx, |page, cx| page.show_all(cx))));
@@ -626,7 +641,8 @@ impl UsagePage {
             format!("{}{}", if totals.unpriced_records > 0 { "≥ " } else { "" }, format::usd(totals.cost_usd, &tag))
         };
         let (title, name) = if tokens { ("Tokens", "Tokens") } else { ("Cost, API estimate", "Cost") };
-        let sessions = format!("{}{} {}", format::count(merged.sessions_total as f64, &tag), if merged.sessions_exact { "" } else { "+" }, if merged.sessions_total == 1 { "session" } else { "sessions" });
+        let sessions =
+            format!("{}{} {}", format::count(merged.sessions_total as f64, &tag), if merged.sessions_exact { "" } else { "+" }, if merged.sessions_total == 1 { "session" } else { "sessions" });
         let under = format!("{sessions} · {} requests", format::count(totals.records.into(), &tag));
         let missing = (totals.unpriced_records > 0).then(|| {
             let line = format!("{} tokens ({}) have no price, so their cost is unknown, not zero.", format::tokens(totals.unpriced_tokens, &tag), format::share(merged.unpriced_share, &tag));
@@ -646,7 +662,7 @@ impl UsagePage {
                     .flex_col()
                     .gap(px(4.))
                     .child(small(title, cx))
-                    .child(text(div(), 600, 30., 36.).id("big").aria_label(format!("{name} {big}")).font_features(tabular()).child(Label::new(big).tracking(-0.025)))
+                    .child(text(div(), 400, 30., 36.).id("big").role(Role::Paragraph).aria_label(format!("{name} {big}")).font_features(tabular()).child(Label::new(big).tracking(-0.025)))
                     .child(small(under, cx)),
             )
             .children(missing)
@@ -660,7 +676,9 @@ impl UsagePage {
             cx.notify();
         });
         let idle = look(cx).text_secondary;
-        let control = SegmentedControl::new("breakdown", "Break down by", ["Model", if shown.span.hourly { "Hour" } else { "Day" }, "Session"], at).idle(idle).on_choose(move |at, window, cx| choose(&at, window, cx));
+        let control = SegmentedControl::new("breakdown", "Break down by", ["Model", if shown.span.hourly { "Hour" } else { "Day" }, "Session"], at)
+            .idle(idle)
+            .on_choose(move |at, window, cx| choose(&at, window, cx));
         let table = match self.view {
             Breakdown::Model => {
                 let open = cx.listener(|page, key: &str, window, cx| page.open_model(key, window, cx));
@@ -696,7 +714,7 @@ fn pick<const N: usize>(
     cx: &App,
 ) -> AnyElement {
     if wide {
-        let control = SegmentedControl::new(name, name, options, chosen).idle(look(cx).text_secondary).on_choose(move |at, window, cx| choose(&at, window, cx));
+        let control = SegmentedControl::new(name, name, options, chosen).idle(look(cx).text_secondary).tint(fade(look(cx).foreground, 0.09)).on_choose(move |at, window, cx| choose(&at, window, cx));
         return Tooltip::text(keys).on(div().id((name, 0usize)).relative().child(control)).into_any_element();
     }
     let choices = options.iter().map(|label| Choice::new(*label, *label));
@@ -724,7 +742,7 @@ fn provider_row(of: &ProviderTotals, tokens: bool, providers: &[String], tag: &s
         .flex()
         .items_center()
         .gap(px(8.))
-        .child(mark(&of.provider, 16., cx))
+        .child(mark_beside(&of.provider, 16., cx))
         .child(div().flex_1().min_w_0().truncate().child(model::provider_label(&of.provider)))
         .child(div().flex_none().font_features(tabular()).child(figure));
     let percent = if unpriced { String::new() } else { format::share(share, tag) };
@@ -745,6 +763,7 @@ impl Render for UsagePage {
         let room = px(width.min(1024.) - 2. * padding);
         let header = self.header(width, cx);
         let content = self.content(width, room, window, cx);
+        let ring = focus_visible(&self.focus, window).then(|| focus_ring(radius::MD, 0., 1., cx));
         let page = cx.entity();
         let column = div().flex().flex_col().gap(px(24.)).w_full().max_w(px(1024.)).mx_auto().px(px(padding)).py(px(20.)).child(header).children(content);
         div()
@@ -752,6 +771,7 @@ impl Render for UsagePage {
             .role(Role::Region)
             .aria_label("Usage")
             .track_focus(&self.focus)
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -765,5 +785,6 @@ impl Render for UsagePage {
                 })
             })
             .child(ScrollArea::plain("usage-scroll", ScrollbarAxis::Vertical).flex_1().child(column))
+            .children(ring)
     }
 }

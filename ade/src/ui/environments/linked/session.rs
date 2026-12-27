@@ -11,11 +11,12 @@ use gpui_kit::{AnyElement, App, Context, Div, Entity, Role, ScrollHandle, Shared
 use serde::Deserialize;
 
 use super::call::{LinkedCall, link_named};
-use super::data::{self, hold};
+use super::data;
 use super::model::{Kind, Line, Lines, RemoteSession, read_updates};
 use crate::host;
 use crate::look::{look, text};
 use crate::query::{self, Held};
+use crate::ui::diagnostics::pressure;
 use crate::ui::environments::parts::{kept_focus, note, problem, rows, short_note, sm, small, status, truncated, wide, xs};
 use crate::ui::kit::badge::{Badge, Tone};
 use crate::ui::kit::button::Variant;
@@ -60,7 +61,7 @@ impl Sessions {
     fn new(through: Through, cx: &mut Context<Sessions>) -> Sessions {
         let list = data::sessions(&through.id, cx);
         let hears = query::watch(&list, cx);
-        Sessions { _reads: Some(hold(&through.id, cx)), through, list, open: None, _hears: hears }
+        Sessions { _reads: Some(pressure::watch(&through.id, cx)), through, list, open: None, _hears: hears }
     }
 
     fn read(&mut self, session: &RemoteSession, window: &mut Window, cx: &mut Context<Sessions>) {
@@ -75,7 +76,7 @@ impl Render for Sessions {
         let label = self.through.label.clone();
         if let Some(pane) = &self.open {
             let back = small("back", Variant::Ghost, format!("← All sessions on {label}")).on_click(cx.listener(|this, _, _, cx| {
-                (this.open, this._reads) = (None, Some(hold(&this.through.id, cx)));
+                (this.open, this._reads) = (None, Some(pressure::watch(&this.through.id, cx)));
                 cx.notify();
             }));
             return div().flex().flex_col().gap(px(8.)).child(div().flex().child(back)).child(pane.clone()).into_any_element();
@@ -187,8 +188,21 @@ impl Pane {
             }
         })
         .detach();
-        let reads = Some(hold(&through.id, cx));
-        Pane { through, session, title, read, lines: Lines::new(), working: None, closed: String::new(), follow: String::new(), connecting: Connecting::Idle, scroll: ScrollHandle::new(), reads, _hears: hears }
+        let reads = Some(pressure::watch(&through.id, cx));
+        Pane {
+            through,
+            session,
+            title,
+            read,
+            lines: Lines::new(),
+            working: None,
+            closed: String::new(),
+            follow: String::new(),
+            connecting: Connecting::Idle,
+            scroll: ScrollHandle::new(),
+            reads,
+            _hears: hears,
+        }
     }
 
     fn heard(&mut self, event: &str, data: String, cx: &mut Context<Pane>) {
@@ -204,7 +218,7 @@ impl Pane {
             }
             "hello" => {
                 self.closed.clear();
-                self.reads = Some(hold(&self.through.id, cx));
+                self.reads = Some(pressure::watch(&self.through.id, cx));
             }
             _ => return,
         }
@@ -213,7 +227,7 @@ impl Pane {
 
     fn again(&mut self, cx: &mut Context<Pane>) {
         self.lines.clear();
-        (self.working, self.closed, self.reads) = (None, String::new(), Some(hold(&self.through.id, cx)));
+        (self.working, self.closed, self.reads) = (None, String::new(), Some(pressure::watch(&self.through.id, cx)));
         self.read.update(cx, |read, cx| read.refetch(cx));
         cx.notify();
     }
@@ -280,13 +294,7 @@ fn transcript_line(line: &Line, cx: &App) -> Div {
         Kind::Error => ("Error", look.danger),
         Kind::Waits | Kind::Turn => ("Waiting", look.warning),
     };
-    div()
-        .flex_none()
-        .flex()
-        .flex_col()
-        .gap(px(2.))
-        .child(text(div(), 500, 12., 16.).text_color(look.text_secondary).child(who))
-        .child(sm().text_color(color).child(line.text.clone()))
+    div().flex_none().flex().flex_col().gap(px(2.)).child(text(div(), 500, 12., 16.).text_color(look.text_secondary).child(who)).child(sm().text_color(color).child(line.text.clone()))
 }
 
 impl Render for Pane {
@@ -340,9 +348,7 @@ impl Render for Pane {
             note(format!("To work in this session yourself, pair this device with {label}: make a pairing link in its Client access settings. Only a link with full access connects in one step."), cx)
         });
         let went = match &self.connecting {
-            Connecting::Opened => {
-                Some(status("opened", note(format!("Opened a one-time pairing link for {label} in your browser. It works once, for five minutes."), cx)).into_any_element())
-            }
+            Connecting::Opened => Some(status("opened", note(format!("Opened a one-time pairing link for {label} in your browser. It works once, for five minutes."), cx)).into_any_element()),
             Connecting::Failed(reason) => Some(xs().id("failed").role(Role::Alert).text_color(look.danger).child(reason.clone()).into_any_element()),
             _ => None,
         };
@@ -444,9 +450,7 @@ impl Render for Watch {
         };
         match &self.pane {
             Some(pane) => pane.clone().into_any_element(),
-            None if !view.enabled => {
-                line.child("Linked environments are off here. Turn them on in Settings → Environments → Linked environments to watch this session.").into_any_element()
-            }
+            None if !view.enabled => line.child("Linked environments are off here. Turn them on in Settings → Environments → Linked environments to watch this session.").into_any_element(),
             None => line.child(format!("{} is no longer linked here.", self.started.environment)).into_any_element(),
         }
     }

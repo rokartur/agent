@@ -13,7 +13,7 @@ function Notice({ width }: { width: number }) {
 
 const page = answered(
   {},
-  <div style={{ display: "flex", flexDirection: "column", gap: 24, padding: 24 }}>
+  <div style={{ display: "flex", flexDirection: "column", gap: 24 }}>
     {[736, 520, 420, 300].map((width) => (
       <Notice key={width} width={width} />
     ))}

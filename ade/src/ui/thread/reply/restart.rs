@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use gpui_kit::{App, Global, Window};
 
-type Review = Rc<dyn Fn(&mut Window, &mut App)>;
+pub type Review = Rc<dyn Fn(&mut Window, &mut App)>;
 
 #[derive(Default)]
 struct Fields {
@@ -35,7 +35,7 @@ pub fn forget(field: Registered, cx: &mut App) {
 }
 
 /// Asks before the agent of `session` restarts; None when no field of it shows.
-pub fn of(session: &str, cx: &App) -> Option<Rc<dyn Fn(&mut Window, &mut App)>> {
+pub fn of(session: &str, cx: &App) -> Option<Review> {
     cx.try_global::<Fields>()?.fields.get(session).map(|(_, review)| review.clone())
 }
 

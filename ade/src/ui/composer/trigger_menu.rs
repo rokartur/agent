@@ -398,7 +398,7 @@ impl TriggerMenu {
         Shown { label: menu_label(kind), items: Rc::new(items), note }
     }
 
-    fn active(&self) -> Option<usize> {
+    pub(super) fn active(&self) -> Option<usize> {
         let items = &self.shown.items;
         items.get(self.picked).filter(|item| !item.disabled).map(|_| self.picked).or_else(|| items.iter().position(|item| !item.disabled))
     }
@@ -496,6 +496,7 @@ impl TriggerMenu {
         let disabled = item.disabled;
         text(div(), 400, 12., 16.)
             .id(at)
+            .when_some(item.group, |row, group| row.data("group", group))
             .role(Role::ListBoxOption)
             .aria_selected(active)
             .aria_label(SharedString::from(

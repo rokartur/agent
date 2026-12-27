@@ -19,6 +19,7 @@ use super::otlp::TelemetryExport;
 use super::parts::{COLUMN, Room};
 use super::resources::{self, Act, Processes, Read};
 use super::traces;
+use crate::host;
 use crate::i18n::{tr, tr_with};
 use crate::query::{self, Held};
 use crate::ui::kit::button::{Button, Variant};
@@ -26,7 +27,6 @@ use crate::ui::kit::dialog::{self, Dialog, Header};
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::toast_stack::{self, Toast};
 use crate::ui::settings::layout;
-use crate::host;
 
 const RESOURCES: &str = "diagnostics/resources";
 const HISTORY: &str = "diagnostics/history/";
@@ -53,6 +53,7 @@ impl Period {
         let (window, bucket) = windows[at];
         let ask = move |app: AppHandle| async move { host_diagnostics::diagnostics_resource_history(app.state(), window, bucket).await };
         let held = query::query(format!("{HISTORY}{window}/{bucket}"), ask, cx);
+        query::reopened(&held, cx);
         let again = held.downgrade();
         let pace = Duration::from_millis(bucket.min(30_000).into());
         let _again = cx.spawn(async move |_, cx| {
@@ -130,11 +131,13 @@ fn watch(caller: &shell::Window, app: &AppHandle, watching: bool) {
 
 impl DiagnosticsPage {
     pub fn new(window: &mut Window, cx: &mut Context<DiagnosticsPage>) -> DiagnosticsPage {
-        let snapshot = query::query(RESOURCES, |app: AppHandle| async move { host_diagnostics::diagnostics_resources(app.state()).await }, cx);
-        let traces = query::query("diagnostics/traces", |app: AppHandle| async move { host_diagnostics::diagnostics_traces(app.state()).await }, cx);
         // While the page shows them it says so, the app samples every two seconds and sends each sample as an event.
         let (caller, app) = (host::caller(window, cx), host::app(cx));
+        // Said before the first read, which then tells the pace of a page in view.
+        watch(&caller, &app, true);
         let last = (caller.clone(), app.clone());
+        let snapshot = query::query(RESOURCES, |app: AppHandle| async move { host_diagnostics::diagnostics_resources(app.state()).await }, cx);
+        let traces = query::query("diagnostics/traces", |app: AppHandle| async move { host_diagnostics::diagnostics_traces(app.state()).await }, cx);
         let _watched = vec![
             query::watch(&snapshot, cx),
             query::watch(&traces, cx),
@@ -143,8 +146,8 @@ impl DiagnosticsPage {
         ];
         let _beat = cx.spawn(async move |_, cx| {
             loop {
-                watch(&caller, &app, true);
                 cx.background_executor().timer(WATCH_BEAT).await;
+                watch(&caller, &app, true);
             }
         });
         DiagnosticsPage {
@@ -180,15 +183,13 @@ impl DiagnosticsPage {
         let (name, decided) = (title.clone(), kill.clone());
         let content = move |dialog: &dialog::Handle, _: &mut Window, cx: &mut App| {
             let (cancel, sent, kill) = (dialog.clone(), dialog.clone(), kill.clone());
-            let buttons = div()
-                .flex()
-                .justify_end()
-                .gap(px(8.))
-                .child(Button::new("cancel").variant(Variant::Ghost).label(tr("Cancel", cx)).on_click(move |_, window, cx| cancel.close(window, cx)))
-                .child(Button::new("kill").variant(Variant::Danger).label(tr("Send SIGKILL", cx)).on_click(move |_, window, cx| {
-                    kill.set(true);
-                    sent.close(window, cx);
-                }));
+            let buttons =
+                div().flex().justify_end().gap(px(8.)).child(Button::new("cancel").variant(Variant::Ghost).label(tr("Cancel", cx)).on_click(move |_, window, cx| cancel.close(window, cx))).child(
+                    Button::new("kill").variant(Variant::Danger).label(tr("Send SIGKILL", cx)).on_click(move |_, window, cx| {
+                        kill.set(true);
+                        sent.close(window, cx);
+                    }),
+                );
             div().child(Header::new(dialog).title(title.clone()).description(tr("This cannot be handled by the process.", cx))).child(dialog::body().child(buttons))
         };
         let closed = move |window: &mut Window, cx: &mut App| {

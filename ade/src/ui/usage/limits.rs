@@ -53,16 +53,7 @@ pub fn view(limits: &UsageLimits, now: i64, room: Pixels, window: &mut Window, c
         .flex()
         .flex_col()
         .gap(px(32.))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(12.))
-                .child(heading("usage-reported", "Reported by agents"))
-                .children(limits.chatgpt.then(|| shared_usage(cx)))
-                .children(pools)
-                .child(groups),
-        )
+        .child(div().flex().flex_col().gap(px(12.)).child(heading("usage-reported", "Reported by agents")).children(limits.chatgpt.then(|| shared_usage(cx))).children(pools).child(groups))
         .when(!limits.local.is_empty(), |view| view.child(local(limits, now, room, cx)))
         .child(accounts(limits, now, room, cx))
         .children(notes("About these limits", &lines, cx))

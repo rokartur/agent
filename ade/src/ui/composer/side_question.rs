@@ -35,7 +35,6 @@ pub struct SideQuestion {
     revision: u64,
     follow: Entity<InputState>,
     words: (FocusHandle, ScrollHandle),
-    focus: FocusHandle,
     dialog: Option<Handle>,
     /// Puts an answer into the draft.
     insert: Tell,
@@ -79,7 +78,6 @@ impl SideQuestion {
             revision: 0,
             follow,
             words: (cx.focus_handle(), ScrollHandle::new()),
-            focus: cx.focus_handle(),
             dialog: None,
             insert,
             report,
@@ -168,7 +166,8 @@ impl SideQuestion {
         let (this, closed) = (cx.entity(), cx.weak_entity());
         let dialog = Dialog::new(move |dialog, _, cx| {
             let head = Header::new(dialog).title("/btw").description(tr("This side question stays out of the main conversation.", cx));
-            div().child(head).child(body().child(this.clone()))
+            // Its own Ctrl+C, from the close button too: elsewhere the key closes a dialog.
+            div().key_context("SideQuestion").child(head).child(body().child(this.clone()))
         })
         .name("/btw")
         .w(px(672.))
@@ -228,7 +227,7 @@ impl SideQuestion {
 
     /// The keys of the terminal's panel, wherever the focus is in the dialog.
     fn key(&mut self, stroke: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if !self.focus.contains_focused(window, cx) || self.follow.read(cx).is_composing() {
+        if !self.dialog.as_ref().is_some_and(|dialog| dialog.contains_focused(window, cx)) || self.follow.read(cx).is_composing() {
             return false;
         }
         let modifiers = stroke.modifiers;
@@ -288,8 +287,6 @@ impl Render for SideQuestion {
         let done = Button::new("done").size_of(Size::Sm).label(tr(if waiting { "Cancel" } else { "Done" }, cx)).on_click(cx.listener(|this, _, window, cx| this.close(window, cx)));
         text(div(), 400, 14., 20.)
             .id("side-question")
-            .key_context("SideQuestion")
-            .track_focus(&self.focus)
             .flex()
             .flex_col()
             .gap(px(12.))

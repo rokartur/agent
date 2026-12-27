@@ -11,8 +11,8 @@ use gpui_kit::base::{POPUP_PRIORITY, TOP_PRIORITY, layer_priority};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, AvailableSpace, Bounds, Context, DispatchPhase, Element, ElementId, Entity, FocusHandle, Global, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, KeyBinding,
-    KeyDownEvent, Keystroke, LayoutId, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, Size, Style, Subscription, Task, WeakEntity, Window,
-    WindowId, actions, canvas, div, point, px, size,
+    KeyDownEvent, Keystroke, LayoutId, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, NoAction, Pixels, Point, ScrollEvent, Size, Style, Subscription, Task, WeakEntity,
+    Window, WindowId, actions, canvas, div, point, px, size,
 };
 
 use crate::look::duration;
@@ -24,7 +24,8 @@ pub const CONTEXT: &str = "Overlay";
 
 pub fn install(cx: &mut App) {
     cx.set_global(Layers::default());
-    cx.bind_keys([KeyBinding::new("escape", Close, Some(CONTEXT))]);
+    // The base's dialog takes Enter as "confirm" before a list in it hears the key; its buttons press themselves.
+    cx.bind_keys([KeyBinding::new("escape", Close, Some(CONTEXT)), KeyBinding::new("enter", NoAction {}, Some(CONTEXT))]);
     // A menu has the whole keyboard, whatever the window binds; what opens without taking the focus still hears Escape.
     cx.intercept_keystrokes(|event, window, cx| {
         cx.default_global::<Layers>().answered = false;
@@ -138,6 +139,11 @@ pub fn any_open(window: &Window, cx: &App) -> bool {
     open(window, cx).iter().any(|layer| matches!(layer.kind, Kind::Menu | Kind::Context | Kind::Popover))
 }
 
+/// Whether `at` is over what opened last.
+pub fn top_holds(at: Point<Pixels>, window: &Window, cx: &App) -> bool {
+    open(window, cx).last().is_some_and(|layer| layer.holds(at))
+}
+
 /// Where the focus returns to once what opens now closes. What a menu's row opens returns to the menu's trigger, since
 /// the row is gone by then.
 pub(super) fn returning(window: &Window, cx: &App) -> Option<FocusHandle> {
@@ -202,7 +208,8 @@ pub(super) fn listen(window: &mut Window) {
 /// What has the focus when a popup opens.
 #[derive(Clone, Default)]
 pub enum Initial {
-    /// The first control in it, as Tab would find it, or else the panel.
+    /// The first control in it, as Tab would find it, or else the panel. A control that took the focus while the popup
+    /// was drawn first keeps it.
     #[default]
     First,
     Panel,
@@ -216,6 +223,9 @@ impl Initial {
     pub(super) fn take(self, panel: &FocusHandle, window: &mut Window, cx: &mut App) {
         match self {
             Initial::First => {
+                if panel.contains_focused(window, cx) && !panel.is_focused(window) {
+                    return;
+                }
                 panel.focus(window, cx);
                 window.focus_next(cx);
                 if !panel.contains_focused(window, cx) {
@@ -341,6 +351,8 @@ impl Popup {
         if !open {
             let this = popup.update(cx, |this, cx| {
                 (this.open, this.hovered) = (false, false);
+                // Closed before its first frame, it takes no focus in the last one.
+                this.initial = None;
                 this.blur = None;
                 cx.notify();
                 (this.layer.take(), this.panel.clone())
@@ -384,20 +396,17 @@ impl Popup {
     }
 }
 
-/// The focus goes back from a closing `panel`, unless what closed it moved the focus on.
+/// The focus goes back from a closing `panel`, unless it has already moved on. It goes at once: a frame without the panel
+/// and with its focus would count as focus lost, which a page answers by taking the focus itself. What closed the panel can
+/// still move it on after this.
 pub(super) fn give_back(panel: &FocusHandle, returns: Option<FocusHandle>, window: &mut Window, cx: &mut App) {
     if !panel.contains_focused(window, cx) {
         return;
     }
-    let before = window.focused(cx);
-    window.defer(cx, move |window, cx| {
-        if window.focused(cx) == before {
-            match returns {
-                Some(returns) => returns.focus(window, cx),
-                None => window.blur(cx),
-            }
-        }
-    });
+    match returns {
+        Some(returns) => returns.focus(window, cx),
+        None => window.blur(cx),
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -625,9 +634,17 @@ impl Element for Deferred {
         if let Some(panel) = panel {
             panel.paint(window, cx);
         }
-        let (initial, handle) = popup.update(cx, |popup, _| (popup.initial.take(), popup.panel.clone()));
+        let (initial, session) = popup.update(cx, |popup, _| (popup.initial.take(), popup.session));
         if let Some(initial) = initial {
-            window.defer(cx, move |window, cx| initial.take(&handle, window, cx));
+            let popup = popup.clone();
+            window.defer(cx, move |window, cx| {
+                // Closed in the meantime, it would take the focus from what closed it.
+                let shown = popup.read(cx);
+                if shown.open && shown.session == session {
+                    let panel = shown.panel.clone();
+                    initial.take(&panel, window, cx);
+                }
+            });
         }
     }
 }
@@ -773,7 +790,8 @@ fn opener(popup: WeakEntity<Popup>, opens: Opens, hitbox: Hitbox, window: &mut W
         }
     });
     window.on_key_event(move |event: &KeyDownEvent, phase, window, cx| {
-        let Some(popup) = popup.upgrade().filter(|popup| phase.capture() && popup.read(cx).trigger.is_focused(window)) else { return };
+        // The key that closed a menu gave the trigger its focus back, and must not open it again.
+        let Some(popup) = popup.upgrade().filter(|popup| phase.capture() && !answered(cx) && popup.read(cx).trigger.is_focused(window)) else { return };
         if event.keystroke.modifiers.modified() {
             return;
         }

@@ -2,6 +2,7 @@
 //! holds a prompt just sent at the top while its answer grows under it, and finds, folds, quotes and steps through its
 //! turns. What a row looks like is in `row`; what its actions do is the session view's, which hears them as `Act`.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
@@ -11,22 +12,26 @@ use gpui_kit::base::TextSelection;
 use gpui_kit::component::input as field;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable, FollowMode, InspectedPart, KeyDownEvent, ListAlignment, ListOffset, ListState, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point,
-    Role, ScrollDelta, ScrollEvent, SharedString, Subscription, Task, Window, anchored, canvas, deferred, div, list, point, px,
+    AnyElement, App, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable, FollowMode, InspectedPart, KeyDownEvent, ListAlignment, ListOffset, ListState, MouseButton, MouseDownEvent,
+    MouseUpEvent, Pixels, Point, Role, ScrollDelta, ScrollEvent, SharedString, Subscription, Task, Window, anchored, canvas, deferred, div, list, point, px,
 };
 
 use super::conversation::{Changed, Conversation};
+use super::prose::{OnLink, Seen, Spoken};
 use super::rows::{Body, Call, DiffLine, Match, Row, find_matches, open_request};
 use super::shown::{self, CITATION_MAX, Citation, Copies, ForkRequest, Options, Pin, Retry, Shown};
-use super::prose::{OnLink, Seen, Spoken};
+use super::whole::{self, Widths};
 use super::{controls, rail};
 use crate::look::{look, radius, text};
 use crate::prefs;
+use crate::query::Held;
+use crate::ui::diagnostics::feedback;
 use crate::ui::icons::icon;
 use crate::ui::kit::scroll_area::{Kind, Scrollbars};
+use crate::ui::kit::sideways::Sideways;
 use crate::ui::nav::DiffRequest;
 use crate::ui::voice::read_aloud::{self, Reader};
-use crate::query::Held;
+use ade_host::diagnostics::feedback::FeedbackRequest;
 use ade_host::window::SessionInfo;
 
 /// From the end, within which the list keeps following new output.
@@ -44,6 +49,8 @@ const FLASH: Duration = Duration::from_millis(1600);
 const COPIED: Duration = Duration::from_millis(1600);
 /// A line of the thread, as the detents of a wheel and the scroll commands count them.
 const LINE: Pixels = px(24.);
+/// What the list itself moves for a line of the wheel.
+const LIST_LINE: Pixels = px(20.);
 /// What a step of an arrow key scrolls, as Chromium's.
 const STEP: Pixels = px(40.);
 
@@ -71,7 +78,10 @@ pub struct Can {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Act {
     /// `modified`: with the platform's modifier held.
-    Link { url: String, modified: bool },
+    Link {
+        url: String,
+        modified: bool,
+    },
     Browser(String),
     /// In the system's browser.
     Outside(String),
@@ -79,7 +89,10 @@ pub enum Act {
     Watch(super::calls::LinkedSession),
     Edit(String),
     /// Rewind to the `nth` current prompt, which reads `prompt`.
-    Rewind { nth: usize, prompt: String },
+    Rewind {
+        nth: usize,
+        prompt: String,
+    },
     Fork(ForkRequest),
     /// For the composer; `cited` tells the transcript that it took it.
     Cite(Citation),
@@ -102,6 +115,9 @@ impl Drawn {
         Drawn(prefs.response_streaming_mode, prefs.word_wrap, prefs.math)
     }
 }
+
+/// The recorded diffs drawn lately: by row, call and part.
+type Diffs = HashMap<(i64, usize, usize), (Rc<Call>, Rc<Vec<DiffLine>>)>;
 
 /// The part of a row that is open: the row itself, or one of its calls.
 pub type Part = (i64, Option<usize>);
@@ -175,6 +191,10 @@ pub struct Transcript {
     centers: Option<i64>,
     /// What a long step has still to go: the list knows no height of rows it never drew, and drew those near the view.
     rest: Pixels,
+    /// How far the wheel was turned since the last frame, beyond what the list itself moved for its lines.
+    wheeled: Pixels,
+    /// How wide its rows are.
+    width: Rc<Cell<Pixels>>,
     /// The person scrolled since the last layout, and where the list was in it.
     moved: bool,
     was: Pixels,
@@ -187,7 +207,7 @@ pub struct Transcript {
     pub(super) copied: HashMap<(i64, &'static str), Task<()>>,
     /// The texts of the rows drawn lately, which a frame does not copy again.
     texts: HashMap<i64, (Rc<Row>, SharedString)>,
-    diffs: HashMap<(i64, usize, usize), (Rc<Call>, Rc<Vec<DiffLine>>)>,
+    diffs: Diffs,
     pub(super) decisions: BTreeMap<u64, super::row::Decision>,
     /// The sessions a prompt names, asked for with the first one.
     pub(super) sessions: Option<(Held<Vec<SessionInfo>>, Subscription)>,
@@ -199,6 +219,9 @@ pub struct Transcript {
     pub(super) frames: super::frames::Frames,
     visible: bool,
     tick: Option<Task<()>>,
+    /// The reports the agent filed, and those under each shown row.
+    feedback: Held<Vec<FeedbackRequest>>,
+    pub(super) filed: BTreeMap<usize, Vec<FeedbackRequest>>,
     _heard: Vec<Subscription>,
 }
 
@@ -219,7 +242,11 @@ impl Transcript {
                 });
             });
         });
+        let session: SharedString = conversation.read(cx).id.clone().into();
+        let (reports, [answered, _]) = feedback::follow(&session, cx);
         let heard = vec![
+            answered,
+            cx.observe(&*reports, |this, _, cx| this.file(cx)),
             cx.subscribe(&conversation, |this, _, event, cx| {
                 if matches!(event, Changed::Read) {
                     this.texts.clear();
@@ -239,7 +266,6 @@ impl Transcript {
                 }
             }),
         ];
-        let session = conversation.read(cx).id.clone().into();
         let mut this = Transcript {
             conversation,
             session,
@@ -267,6 +293,8 @@ impl Transcript {
             behind: false,
             centers: None,
             rest: px(0.),
+            wheeled: px(0.),
+            width: Rc::default(),
             moved: false,
             was: px(0.),
             flash: None,
@@ -287,15 +315,20 @@ impl Transcript {
             frames: Default::default(),
             visible: true,
             tick: None,
+            feedback: reports,
+            filed: BTreeMap::new(),
             _heard: heard,
         };
         this.sync(cx);
         this
     }
 
-    /// What the host says of the terminal's own transcript; None for an agent that says nothing.
+    /// What `agent` says of how its own sessions show, None for another agent: its records may hold it from before a
+    /// handoff.
     fn host<'a>(&self, cx: &'a App) -> Option<&'a ade_core::event::TranscriptPreferences> {
-        self.conversation.read(cx).shown.thread.transcript.as_ref()
+        let conversation = self.conversation.read(cx);
+        let served = conversation.live.read(cx).transcript.as_ref().is_some_and(|transcript| transcript.served);
+        conversation.shown.thread.transcript.as_ref().filter(|_| served)
     }
 
     pub(super) fn inline_diffs(&self, cx: &App) -> bool {
@@ -326,6 +359,13 @@ impl Transcript {
         self.clock(cx);
     }
 
+    /// A page of the window lies over the thread, or no longer does: a web page would show through and take its clicks.
+    pub fn cover(&mut self, covered: bool, cx: &mut Context<Transcript>) {
+        if std::mem::replace(&mut self.frames.covered, covered) != covered {
+            cx.notify();
+        }
+    }
+
     /// Reads the conversation's rows again and tells the list what changed of them.
     pub fn sync(&mut self, cx: &mut Context<Transcript>) {
         let conversation = self.conversation.clone();
@@ -333,6 +373,7 @@ impl Transcript {
         let rows = conversation.rows();
         let preferences = prefs::get(cx);
         let turn = rows.last().filter(|row| row.open_footer().is_some()).map(|row| row.id);
+        let at_last_prompt = preferences.open_at_last_prompt;
         self.streaming = self.streaming.follow(turn, preferences.response_streaming_mode);
         self.folded = if self.tool_calls == ToolCalls::Zen {
             HashSet::new()
@@ -363,13 +404,12 @@ impl Transcript {
             rows.iter().skip((at + 1).max(self.running)).any(work)
         });
         self.splice(shown);
+        self.file(cx);
         let rows = &self.shown.rows;
 
         if !self.opened && !rows.is_empty() {
             self.opened = true;
-            if preferences.open_at_last_prompt
-                && let Some(at) = shown::opening_row(rows)
-            {
+            if at_last_prompt && let Some(at) = shown::opening_row(rows) {
                 self.list.scroll_to(ListOffset { item_ix: at, offset_in_item: px(0.) });
             }
         }
@@ -389,7 +429,7 @@ impl Transcript {
             {
                 self.behind = false;
                 // A replay opens the thread anew: at its end, or at its last prompt.
-                if prompt >= replayed || preferences.open_at_last_prompt {
+                if prompt >= replayed || at_last_prompt {
                     self.hold(prompt);
                 } else {
                     self.anchor = None;
@@ -413,7 +453,7 @@ impl Transcript {
         let head = old.iter().zip(new).take_while(|(old, new)| old.id == new.id).count();
         let tail = old[head..].iter().rev().zip(new[head..].iter().rev()).take_while(|(old, new)| old.id == new.id).count();
         let (gone, come) = (head..old.len() - tail, new.len() - head - tail);
-        let ends = old[..head].iter().zip(&new[..head]).enumerate().map(|(ix, pair)| (ix, pair));
+        let ends = old[..head].iter().zip(&new[..head]).enumerate();
         let after = old[old.len() - tail..].iter().zip(&new[new.len() - tail..]).enumerate().map(|(ix, pair)| (new.len() - tail + ix, pair));
         let changed: Vec<usize> = ends.chain(after).filter(|(_, (old, new))| !Rc::ptr_eq(old, new)).map(|(ix, _)| ix).collect();
         if !gone.is_empty() || come > 0 {
@@ -423,6 +463,27 @@ impl Transcript {
             self.list.remeasure_items(ix..ix + 1);
         }
         self.shown = shown;
+    }
+
+    /// Puts each report under the last shown row of its turn.
+    fn file(&mut self, cx: &mut Context<Transcript>) {
+        let mut filed = BTreeMap::new();
+        if let Some(reports) = self.feedback.data(cx).filter(|reports| !reports.is_empty()) {
+            let turns: Vec<u64> = reports.iter().map(|report| report.turn).collect();
+            let (mut places, end) = shown::feedback_places(self.conversation.read(cx).rows(), &self.shown, &turns);
+            if let Some(last) = self.shown.rows.len().checked_sub(1).filter(|_| !end.is_empty()) {
+                places.entry(last).or_default().extend(end);
+            }
+            filed = places.into_iter().map(|(ix, cards)| (ix, cards.into_iter().map(|card| reports[card].clone()).collect())).collect();
+        }
+        let before = std::mem::replace(&mut self.filed, filed);
+        if before == self.filed {
+            return;
+        }
+        for ix in before.keys().chain(self.filed.keys()).filter(|ix| **ix < self.shown.rows.len()) {
+            self.list.remeasure_items(*ix..*ix + 1);
+        }
+        cx.notify();
     }
 
     fn remeasure_end(&self) {
@@ -460,7 +521,7 @@ impl Transcript {
         self.list.pause_following_tail();
     }
 
-    pub fn to_end(&mut self, cx: &mut Context<Transcript>) {
+    pub fn go_to_end(&mut self, cx: &mut Context<Transcript>) {
         self.behind = false;
         if self.anchor.take().is_some() {
             self.room = px(0.);
@@ -521,7 +582,7 @@ impl Transcript {
         self.scroll(LINE * lines, cx);
     }
 
-    pub fn to_start(&mut self, cx: &mut Context<Transcript>) {
+    pub fn go_to_start(&mut self, cx: &mut Context<Transcript>) {
         self.release();
         self.list.scroll_to(ListOffset::default());
         cx.notify();
@@ -566,6 +627,10 @@ impl Transcript {
     /// Shows `text` under the last row; it goes with the next prompt.
     pub fn say(&mut self, command: SharedString, text: SharedString, cx: &mut Context<Transcript>) {
         let prompt = self.last_prompt(cx);
+        // Another command's output comes folded.
+        if self.command.as_ref().is_some_and(|before| before.command != command) {
+            self.open.remove(&(i64::MIN, None));
+        }
         self.command = Some(CommandText { command, text, prompt });
         self.remeasure_end();
         cx.notify();
@@ -578,12 +643,20 @@ impl Transcript {
     /// Reads where the list came to: how much room a held prompt needs, and whether the end is in view.
     fn settle(&mut self, cx: &mut Context<Transcript>) {
         self.frames.settle(cx);
+        self.wheeled = px(0.);
+        let scrolled = self.scrolled();
+        // The first steps up are still within the slack. To follow again there would take the person back down.
+        let up = scrolled < std::mem::replace(&mut self.was, scrolled);
         let view = self.list.viewport_bounds();
         if let Some(row) = self.centers.take()
             && let Some(at) = self.position(row).and_then(|ix| self.list.bounds_for_item(ix))
         {
             let above = ((view.size.height - at.size.height) / 2. - LIST_START).max(px(0.));
             return self.scroll(at.top() - view.top() - LIST_START - above, cx);
+        }
+        let top = self.list.logical_scroll_top();
+        if self.rest < px(0.) && top.item_ix == 0 && top.offset_in_item <= px(0.) {
+            self.rest = px(0.);
         }
         if self.rest != px(0.) {
             return self.scroll(self.rest, cx);
@@ -603,12 +676,8 @@ impl Transcript {
         }
         let held = self.anchor.is_some_and(|anchor| anchor.held);
         let at_end = end.is_some_and(|end| end.top() + LIST_END - view.bottom() < FOLLOW_SLACK);
-        let scrolled = -self.list.scroll_px_offset_for_scrollbar().y;
-        // The first steps up are still within the slack. To follow again there would take the person back down.
-        let up = scrolled < self.was;
-        self.was = scrolled;
         if std::mem::take(&mut self.moved) && at_end && !held && !up && !self.list.is_following_tail() {
-            self.to_end(cx);
+            self.go_to_end(cx);
         }
         let behind = !at_end && !held && !self.shown.rows.is_empty();
         if behind != self.behind {
@@ -830,7 +899,11 @@ impl Transcript {
             let row = &self.shown.rows[ix];
             let bounds = gpui_kit::Bounds::new(point(view.left(), y), gpui_kit::size(view.size.width, px(40.)));
             let data = vec![("row", super::row::kind_of(&row.body).into()), ("index", ix.to_string()), ("reading-id", format!("{}-{}", self.session, row.id)), ("beside", String::new())];
-            let words = InspectedPart { text: Some(super::rows::row_text(row)), bounds, ..Default::default() };
+            let said = match &row.body {
+                super::rows::Body::Footer(footer) => super::row::ended_label(footer).unwrap_or_default(),
+                _ => super::rows::row_text(row),
+            };
+            let words = InspectedPart { text: Some(said), bounds, ..Default::default() };
             window.inspects_part(InspectedPart { data, bounds, ..Default::default() }, |window| window.inspects_part(words, |_| {}));
         }
     }
@@ -950,30 +1023,52 @@ impl Transcript {
             "pageup" => self.scroll_page(false, cx),
             "pagedown" => self.scroll_page(true, cx),
             "space" => self.scroll_page(!key.modifiers.shift, cx),
-            "home" => self.to_start(cx),
-            "end" => self.to_end(cx),
+            "home" => self.go_to_start(cx),
+            "end" => self.go_to_end(cx),
             _ => return,
         }
         cx.stop_propagation();
     }
 
-    /// A wheel with detents moves as many lines as the terminal's setting says; a trackpad keeps its own resolution.
+    /// A wheel with detents moves as many lines as the terminal's setting says; a trackpad keeps its own resolution. The
+    /// list heard the event before and moved from where the last frame had it, by all that was turned since.
     fn wheel(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Transcript>) {
         self.detach(cx);
-        let Some(lines) = self.host(cx).map(|host| host.scroll_lines).filter(|lines| *lines > 0) else { return };
-        let ScrollDelta::Lines(delta) = event.delta else { return };
-        if delta.y == 0. || event.modifiers.control || event.modifiers.shift {
-            return;
+        self.rest = px(0.);
+        let turned = |before: Pixels, now: Pixels| if before * f32::from(now) < px(0.) { now } else { before + now };
+        match event.delta {
+            // It knows no height of rows it never drew and stops at the first of them: the next frames go on from there.
+            ScrollDelta::Pixels(delta) => {
+                self.wheeled = turned(self.wheeled, -delta.y);
+                if self.wheeled.abs() > OVERDRAW * 0.9 {
+                    self.rest = self.wheeled - (self.scrolled() - self.was);
+                    cx.notify();
+                }
+            }
+            ScrollDelta::Lines(delta) if delta.y != 0. && !event.modifiers.control && !event.modifiers.shift => {
+                let Some(lines) = self.host(cx).map(|host| host.scroll_lines).filter(|lines| *lines > 0) else { return };
+                cx.stop_propagation();
+                self.let_go();
+                self.wheeled = turned(self.wheeled, -(LINE * lines as f32 - LIST_LINE) * delta.y);
+                self.list.scroll_by(self.wheeled);
+                self.moved = true;
+                cx.notify();
+            }
+            _ => {}
         }
-        cx.stop_propagation();
-        self.let_go();
-        self.list.scroll_by(-LINE * delta.y * lines as f32);
-        self.moved = true;
-        cx.notify();
+    }
+
+    /// How far the list is from its first measured row.
+    fn scrolled(&self) -> Pixels {
+        -self.list.scroll_px_offset_for_scrollbar().y
     }
 
     fn item(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Transcript>) -> AnyElement {
-        if ix < self.shown.rows.len() { self.draw_row(ix, window, cx) } else { self.draw_end(cx) }
+        if ix >= self.shown.rows.len() {
+            return self.draw_end(cx);
+        }
+        let row = self.draw_row(ix, window, cx);
+        whole::whole(row, self.width.get(), window, cx)
     }
 
     /// Under the last row: a command's own output, and the room a held prompt's answer grows into.
@@ -984,9 +1079,25 @@ impl Transcript {
             let look = look(cx);
             let open = self.open.contains(&(i64::MIN, None));
             let line = SharedString::from(format!("* {} · Only in this tab", command.command));
-            let head = text(super::controls::plain_button("command", line.clone()), 400, 14., 20.).data("tag", "summary").aria_expanded(open).cursor_pointer().child(line).on_click(cx.listener(|this, _, _, cx| this.toggle(i64::MIN, None, cx)));
+            let head = text(super::controls::plain_button("command", line.clone()), 400, 14., 20.)
+                .data("tag", "summary")
+                .aria_expanded(open)
+                .cursor_pointer()
+                .child(line)
+                .on_click(cx.listener(|this, _, _, cx| this.toggle(i64::MIN, None, cx)));
             let output = open.then(|| {
-                div().id("output").data("tag", "pre").mt(px(8.)).max_h(px(240.)).overflow_scroll().font(look.mono.clone()).text_size(px(12.)).line_height(px(20.)).child(super::prose::plain(command.text.clone()))
+                Sideways(
+                    div()
+                        .id("output")
+                        .data("tag", "pre")
+                        .mt(px(8.))
+                        .max_h(px(240.))
+                        .overflow_scroll()
+                        .font(look.mono.clone())
+                        .text_size(px(12.))
+                        .line_height(px(20.))
+                        .child(super::prose::plain(command.text.clone())),
+                )
             });
             div().data("tag", "details").mx_auto().w_full().max_w(LANE).px(px(12.)).py(px(8.)).text_color(look.text_secondary).child(head).children(output)
         });
@@ -1025,9 +1136,17 @@ impl Transcript {
             .shadow(crate::look::raised())
             .when(self.can.cite && current, |bar| {
                 let (label, name) = if long { ("Shorten selection", "Selection is too long to cite") } else { ("Cite", "Cite selection in composer") };
-                bar.child(controls::bar_button("cite", "paperclip", label, name, long, cx, cx.listener(|this, _, _, cx| {
-                    this.cite_selection(cx);
-                })))
+                bar.child(controls::bar_button(
+                    "cite",
+                    "paperclip",
+                    label,
+                    name,
+                    long,
+                    cx,
+                    cx.listener(|this, _, _, cx| {
+                        this.cite_selection(cx);
+                    }),
+                ))
             })
             .when(self.can.side_chat && current, |bar| {
                 let ask = cx.listener(|this: &mut Transcript, _, _, cx| {
@@ -1046,15 +1165,23 @@ impl Transcript {
                 });
                 bar.child(controls::bar_button("read", "volume-2", "Read from here", "Read from here", false, cx, read))
             })
-            .child(controls::bar_button("copy", "copy", "Copy", "Copy", false, cx, cx.listener(|this, _, _, cx| {
-                if let Some(picked) = &this.picked {
-                    cx.write_to_clipboard(ClipboardItem::new_string(picked.text.clone()));
-                }
-            })));
+            .child(controls::bar_button(
+                "copy",
+                "copy",
+                "Copy",
+                "Copy",
+                false,
+                cx,
+                cx.listener(|this, _, _, cx| {
+                    if let Some(picked) = &this.picked {
+                        cx.write_to_clipboard(ClipboardItem::new_string(picked.text.clone()));
+                    }
+                }),
+            ));
         Some(deferred(anchored().anchor(anchor).position(point(center, y)).child(bar)).with_priority(1).into_any_element())
     }
 
-    fn draw_find(&self, cx: &mut Context<Transcript>) -> Option<AnyElement> {
+    fn draw_find(&self, window: &Window, cx: &mut Context<Transcript>) -> Option<AnyElement> {
         let find = self.find.as_ref()?;
         let count = match (find.query.is_empty(), find.matches.len()) {
             (true, _) => String::new(),
@@ -1074,7 +1201,7 @@ impl Transcript {
             _ => {}
         });
         let close = cx.listener(|this: &mut Transcript, _: &gpui_kit::ClickEvent, window, cx| this.end_find(window, cx));
-        let bar = controls::find_bar("Find in thread", &find.field, count.into(), step(false), step(true), close, cx);
+        let bar = controls::find_bar(&find.field, count.into(), step(false), step(true), close, window, cx);
         Some(bar.capture_key_down(keys).into_any_element())
     }
 
@@ -1107,7 +1234,10 @@ impl Render for Transcript {
             move |_, window, cx| {
                 if window.is_inspected() {
                     let _ = beside.update(cx, |this, _| this.tell_beside(window));
-                    window.inspects_scroll(scrolled.scroll_px_offset_for_scrollbar(), scrolled.max_offset_for_scrollbar());
+                    let (offset, mut most) = (scrolled.scroll_px_offset_for_scrollbar(), scrolled.max_offset_for_scrollbar());
+                    // The list leaves out the room over its first row and under its last.
+                    most.y = if most.y > px(0.) { most.y + LIST_START + LIST_END } else { -offset.y };
+                    window.inspects_scroll(offset, most);
                 }
             },
             move |_, _, window, cx| {
@@ -1133,7 +1263,7 @@ impl Render for Transcript {
                     .shadow(crate::look::resting())
                     .child(icon("arrow-down", 16.))
                     .child("Scroll to bottom")
-                    .on_click(cx.listener(|this, _, _, cx| this.to_end(cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.go_to_end(cx))),
             )
         });
         let mini = self.draw_mini(window, cx);
@@ -1144,6 +1274,7 @@ impl Render for Transcript {
             .data("thread-scroll", "")
             .data("class", "transcript")
             .data("aria-live", "off")
+            .data("aria-busy", if self.conversation.read(cx).working() { "true" } else { "false" })
             .key_context("Thread")
             .role(Role::Log)
             .aria_label("Thread")
@@ -1166,12 +1297,12 @@ impl Render for Transcript {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::pick))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::pick))
             .on_scroll(cx.listener(Self::wheel))
-            .child(list(self.list.clone(), cx.processor(Self::item)).size_full().pt(LIST_START).pb(LIST_END))
+            .child(Widths { list: list(self.list.clone(), cx.processor(Self::item)).size_full().pt(LIST_START).pb(LIST_END).into_any_element(), width: self.width.clone() })
             .child(settle.absolute().size_0())
             .child(Scrollbars::new("thread-bars", &self.list, gpui_kit::base::ScrollbarAxis::Vertical, Kind::System))
             .children(mini)
             .children(rail)
-            .children(self.draw_find(cx))
+            .children(self.draw_find(window, cx))
             .children(pill)
             .children(bar)
     }

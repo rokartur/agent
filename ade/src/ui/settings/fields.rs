@@ -15,7 +15,7 @@ use serde_json::Value;
 
 use super::hosts::{HostField, host_values};
 use super::inheritance::{Inheritance, Input as Chain, LayerKey, Override, State, display_value, inheritance};
-use super::layout::{Combo, Frame, Group, Row, advanced, hairline, link, native_select, press};
+use super::layout::{Combo, Frame, Group, Press, Row, Then, advanced, hairline, link, native_select, press};
 use super::policy;
 use super::sections::{field_anchor, is_advanced, is_replaced};
 use crate::i18n::{tr, tr_with};
@@ -46,6 +46,10 @@ pub(super) enum Ask {
 
 /// Answers whether the change was written.
 pub(super) type Act = Rc<dyn Fn(&SettingField, Ask, &mut Window, &mut App) -> Task<bool>>;
+/// The same for a key of other computers.
+type HostAct = Rc<dyn Fn(&HostField, Ask, &mut Window, &mut App) -> Task<bool>>;
+type Overrides<'a> = Box<dyn Fn(&SettingField) -> Vec<Override> + 'a>;
+type Add = Rc<dyn Fn(String, String, &mut Window, &mut App) -> Task<bool>>;
 
 pub(super) struct Rows<'a> {
     pub fields: &'a [SettingField],
@@ -55,7 +59,7 @@ pub(super) struct Rows<'a> {
     /// The same keys read at device scope, under a project's own.
     pub device: Option<&'a [SettingField]>,
     /// The projects that override a key, while the page shows this device.
-    pub overrides: Box<dyn Fn(&SettingField) -> Vec<Override> + 'a>,
+    pub overrides: Overrides<'a>,
     pub act: Act,
 }
 
@@ -93,7 +97,7 @@ pub(super) fn generated(rows: Rows, window: &mut Window, cx: &mut App) -> Option
 }
 
 /// The rows of a page read on other computers, every key they answered with: no page of theirs draws one apart.
-pub(super) fn of_hosts(fields: &[HostField], project_scope: bool, act: Rc<dyn Fn(&HostField, Ask, &mut Window, &mut App) -> Task<bool>>) -> Option<AnyElement> {
+pub(super) fn of_hosts(fields: &[HostField], project_scope: bool, act: HostAct) -> Option<AnyElement> {
     let row = |host: &HostField| {
         let (of, act) = (host.clone(), act.clone());
         FieldRow { field: host.field.clone(), host: Some(host.clone()), chain: None, project_scope, act: Rc::new(move |_, ask, window, cx| act(&of, ask, window, cx)) }
@@ -140,23 +144,35 @@ impl RenderOnce for FieldRow {
             Rc::new(move |value: Option<Value>, window: &mut Window, cx: &mut App| act(&field, Ask::Set(value), window, cx).detach())
         };
         let mixed = host.as_ref().is_some_and(|host| host.mixed);
+        let says: SharedString = match &host {
+            Some(host) if host.on.len() > 1 => host_status(host, cx).1,
+            _ => field.marker.clone().into(),
+        };
+        // The engine's text field cannot be described: the group of its row is, in its place.
+        let group = (scripts || !matches!(field.kind, FieldKind::Switch | FieldKind::Choice)).then(|| says.clone());
         let control = match field.kind {
-            FieldKind::Switch | FieldKind::Choice if mixed => mixed_select(&field, title.clone(), set.clone(), window, cx).into_any_element(),
+            FieldKind::Switch | FieldKind::Choice if mixed => mixed_select(&field, title.clone(), set.clone(), window, cx).described_by(says).into_any_element(),
             FieldKind::Switch => {
                 let set = set.clone();
-                Switch::new("switch", field.value == true).name(title.clone()).disabled(field.locked).on_change(move |on, window, cx| set(Some(on.into()), window, cx)).into_any_element()
+                Switch::new("switch", field.value == true)
+                    .name(title.clone())
+                    .described_by(says)
+                    .disabled(field.locked)
+                    .on_change(move |on, window, cx| set(Some(on.into()), window, cx))
+                    .into_any_element()
             }
             FieldKind::Choice => {
                 let set = set.clone();
                 let choices = field.choices.iter().map(|choice| Choice::new(choice.clone(), choice.clone()));
                 let select = Select::new("choice", field.label.clone(), field.value.as_str().unwrap_or_default().to_string())
                     .options(choices)
+                    .described_by(says)
                     .disabled(field.locked)
                     .on_change(move |value, window, cx| set(Some(value.to_string().into()), window, cx));
                 Combo(select).into_any_element()
             }
-            _ if scripts => Scripts { field: field.clone(), mixed, act: act.clone() }.into_any_element(),
-            _ => TextRow { field: field.clone(), mixed, act: act.clone() }.into_any_element(),
+            _ if scripts => Scripts { field: field.clone(), mixed, says, act: act.clone() }.into_any_element(),
+            _ => TextRow { field: field.clone(), mixed, says, act: act.clone() }.into_any_element(),
         };
         let bare = field.marker.is_empty() && host.as_ref().is_none_or(|host| host.on.len() <= 1);
         let marker = |cx: &App| -> AnyElement { if field.locked { policy::linked("marker", field.marker.clone(), cx) } else { SharedString::from(field.marker.clone()).into_any_element() } };
@@ -168,11 +184,7 @@ impl RenderOnce for FieldRow {
         let named = (field.path.join(".") == "worktree.branchNamingMode").then(|| format!("{} {}", tr(NAMING[0], cx), tr(NAMING[1], cx)).into());
         let help = if scripts { Some(SharedString::from(SCRIPTS)) } else { named };
         let secondary = look(cx).text_secondary;
-        let says = match &host {
-            Some(host) if host.on.len() > 1 => host_status(host, cx).1,
-            _ => field.marker.clone().into(),
-        };
-        let row = Row::new(title).id(id).status((!bare).then_some(status)).says(says).roomy();
+        let row = Row::new(title).id(id).status((!bare).then_some(status)).says(group).roomy();
         let row = match words {
             Some((_, device, project)) => row.description(tr(if project_scope { project } else { device }, cx)),
             None => row,
@@ -232,7 +244,16 @@ impl RenderOnce for Layers {
                 let close = Rc::new(closes(popup));
                 let overridden = (!chain.overridden_by.is_empty()).then(|| part().border_t_1().border_color(border).child(overridden_by(&chain.overridden_by, &field, act, close, window, cx)));
                 // Out to the popup's own edge, which is the box the web gives this name.
-                div().id("chain").data("class", "settings-inheritance").m(px(-1.)).border_1().border_color(gpui_kit::transparent_black()).max_h(px(512.)).overflow_y_scroll().child(first).children(overridden)
+                div()
+                    .id("chain")
+                    .data("class", "settings-inheritance")
+                    .m(px(-1.))
+                    .border_1()
+                    .border_color(gpui_kit::transparent_black())
+                    .max_h(px(512.))
+                    .overflow_y_scroll()
+                    .child(first)
+                    .children(overridden)
             })
     }
 }
@@ -309,7 +330,7 @@ fn host_status(host: &HostField, cx: &App) -> (AnyElement, SharedString) {
 }
 
 /// A switch or a choice the computers hold different values of: nothing is chosen until one is chosen for all.
-fn mixed_select(field: &SettingField, title: SharedString, set: Rc<dyn Fn(Option<Value>, &mut Window, &mut App)>, _: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
+fn mixed_select(field: &SettingField, title: SharedString, set: Then<Option<Value>>, _: &mut Window, cx: &mut App) -> Select {
     let switch = field.kind == FieldKind::Switch;
     let choices =
         if switch { vec![Choice::new("true", tr("On", cx)), Choice::new("false", tr("Off", cx))] } else { field.choices.iter().map(|choice| Choice::new(choice.clone(), choice.clone())).collect() };
@@ -337,6 +358,8 @@ struct TextRow {
     field: SettingField,
     /// The computers hold different values: the field is empty and says so.
     mixed: bool,
+    /// Where the value comes from, as the line under the title has it.
+    says: SharedString,
     act: Act,
 }
 
@@ -377,7 +400,7 @@ impl TextRow {
 
 impl RenderOnce for TextRow {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let TextRow { field, mixed, act } = self;
+        let TextRow { field, mixed, says, act } = self;
         let numeric = matches!(field.kind, FieldKind::Number | FieldKind::Whole);
         let environment = field.path[0] == "env";
         let stored: SharedString = match (mixed, numeric) {
@@ -433,7 +456,7 @@ impl RenderOnce for TextRow {
                 }
                 held.update(cx, |input, cx| input.set_value(stored.clone(), window, cx));
             })
-            .child(Input::new(&input, field.label.clone()).disabled(field.locked).w_full())
+            .child(Input::new(&input, field.label.clone()).described_by(says).disabled(field.locked).w_full())
     }
 }
 
@@ -442,12 +465,13 @@ impl RenderOnce for TextRow {
 struct Scripts {
     field: SettingField,
     mixed: bool,
+    says: SharedString,
     act: Act,
 }
 
 impl RenderOnce for Scripts {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Scripts { field, mixed, act } = self;
+        let Scripts { field, mixed, says, act } = self;
         let stored: SharedString = if mixed { SharedString::default() } else { field.own.clone().into() };
         let hint = if mixed { tr("Mixed", cx) } else { r#"[{"name":"Build","command":"bun run build","icon":"build"}]"#.into() };
         let draft = window.use_keyed_state("draft", cx, |window, cx| {
@@ -468,14 +492,30 @@ impl RenderOnce for Scripts {
         draft.update(cx, |draft, _| (draft.stored, draft.row) = (stored.clone(), (field.clone(), act)));
         let held = input.clone();
         let (border, mono) = (look(cx).border, look(cx).mono.clone());
+        // It stood in a line of text on the web, with the room for the line's descenders under it.
         div()
+            .pb(px(6.))
             .on_action(move |_: &Escape, window, cx| {
                 if held.read(cx).value() == stored {
                     return cx.propagate();
                 }
                 held.update(cx, |input, cx| input.set_value(stored.clone(), window, cx));
             })
-            .child(text(Textarea::new(&input, field.label.clone()).disabled(field.locked).min_h(px(96.)).w_full().rounded(radius::MD).border_color(border).bg(gpui_kit::transparent_black()).p(px(0.)).font(mono), 400, 12., 16.))
+            .child(text(
+                Textarea::new(&input, field.label.clone())
+                    .described_by(says)
+                    .disabled(field.locked)
+                    .min_h(px(96.))
+                    .w_full()
+                    .rounded(radius::MD)
+                    .border_color(border)
+                    .bg(gpui_kit::transparent_black())
+                    .p(px(0.))
+                    .font(mono),
+                400,
+                12.,
+                16.,
+            ))
     }
 }
 
@@ -485,8 +525,8 @@ pub(super) struct McpServers {
     pub servers: Vec<McpEntry>,
     /// Why they cannot be changed; empty when they can.
     pub locked: String,
-    pub add: Rc<dyn Fn(String, String, &mut Window, &mut App) -> Task<bool>>,
-    pub remove: Rc<dyn Fn(usize, &mut Window, &mut App)>,
+    pub add: Add,
+    pub remove: Then<usize>,
 }
 
 impl RenderOnce for McpServers {
@@ -521,7 +561,7 @@ impl RenderOnce for McpServers {
             .collect();
         let list = (!rows.is_empty()).then(|| div().id("servers").role(Role::List).aria_label(tr("MCP servers", cx)).children(rows));
         let refused = locked.then(|| super::layout::note(self.locked.clone(), window, cx));
-        let submit: Rc<dyn Fn(&mut Window, &mut App)> = {
+        let submit: Press = {
             let (add, fields) = (self.add, fields.clone());
             Rc::new(move |window, cx| {
                 if locked {
@@ -551,7 +591,7 @@ impl RenderOnce for McpServers {
                 enter(window, cx);
             })
             .child(Input::new(&fields[0], tr("Name", cx)).labelled().w(px(144.)))
-            .child(Input::new(&fields[1], tr("Command and arguments, or an http URL", cx)).labelled().min_w(px(192.)).flex_1())
+            .child(div().min_w(px(192.)).flex_1().child(Input::new(&fields[1], tr("Command and arguments, or an http URL", cx)).labelled()))
             .child(Button::new("add server").variant(Variant::Secondary).disabled(locked).label(tr("Add server", cx)).on_click(move |_, window, cx| submit(window, cx)));
         Group::new().children(list).children(refused).child(form)
     }

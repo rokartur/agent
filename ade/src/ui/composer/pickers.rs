@@ -3,15 +3,20 @@
 //! folds them into one menu, after T3 Code's `CompactComposerControlsMenu.tsx` at 3f4e5a2. Copyright (c) 2026 T3 Tools
 //! Inc. MIT license in ade/web/public/licenses/t3-code-MIT.txt.
 
+use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
+use std::time::Duration;
 
 use ade_core::event::ConfigOption;
 use ade_host::shell::AppHandle;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::input::{self, InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, ElementId, Entity, EventEmitter, FocusHandle, Focusable as _, Keystroke, Role, ScrollHandle, SharedString, Subscription, Window, div, point, px, relative};
+use gpui_kit::{
+    AnyElement, App, Bounds, Context, ElementId, Entity, EventEmitter, FocusHandle, Focusable as _, Keystroke, MouseMoveEvent, Pixels, Role, ScrollHandle, SharedString, Subscription, Task, Window,
+    canvas, div, point, px, relative,
+};
 use serde_json::Value;
 
 use super::models::{self, Choice, Harness};
@@ -23,7 +28,7 @@ use crate::query::{self, Held};
 use crate::ui::icons::{brand, icon};
 use crate::ui::keys;
 use crate::ui::kit::menu::{Item, Items, Menu};
-use crate::ui::kit::overlay::{Align, Initial, Side, Trigger};
+use crate::ui::kit::overlay::{self, Align, Initial, Side, Trigger};
 use crate::ui::kit::popover::Popover;
 use crate::ui::kit::toast_stack::{self, Toast};
 use crate::ui::kit::tooltip::{Tooltip, tip};
@@ -74,13 +79,19 @@ struct Panel {
     search: Entity<InputState>,
     /// The tab of the rail; empty for the favorites.
     provider: String,
-    /// The focus of the rows. They have it together, and `at` is the one it is on.
+    /// The panel's own focus, which it has until a row or the search takes it.
     list: FocusHandle,
+    /// The row the keyboard or the pointer is on, and the focus of each.
     at: Option<usize>,
+    focus: Vec<FocusHandle>,
     rail: Vec<FocusHandle>,
     /// The row under the pointer: it shows its effort levels.
     over: Option<String>,
+    /// The model whose side menu is open, empty for the hidden models' own, and where its row is.
     managing: Option<String>,
+    managed: Rc<Cell<Bounds<Pixels>>>,
+    /// The pointer rests on a row with a side menu, which opens it.
+    rests: Option<Task<()>>,
     scroll: ScrollHandle,
     /// The keyboard moved to another row, which comes into view.
     follows: bool,
@@ -144,7 +155,17 @@ impl Pickers {
         if self.session == session {
             return;
         }
+        let before = self.rows(cx).len();
         self.session = session;
+        // The panel was opened before the agent told its models.
+        if before == 0 && self.panel.is_some() {
+            let rows = self.rows(cx);
+            let provider = self.first_provider(&rows);
+            if let Some(panel) = &mut self.panel {
+                panel.provider = provider;
+                panel.rail = (0..=names(&rows).len()).map(|_| cx.focus_handle()).collect();
+            }
+        }
         if let Some((model, effort)) = &self.wanted
             && self.model().is_some_and(|option| option.current == *model)
         {
@@ -154,6 +175,12 @@ impl Pickers {
             self.wanted = None;
         }
         cx.notify();
+    }
+
+    /// The tab the panel opens with: that of the model in use.
+    fn first_provider(&self, rows: &[Choice]) -> String {
+        let current = self.model().and_then(|option| rows.iter().find(|row| row.value == option.current)).or(rows.first());
+        current.map(|row| models::provider_of(row).to_string()).unwrap_or_default()
     }
 
     fn model(&self) -> Option<&ConfigOption> {
@@ -301,13 +328,13 @@ impl Pickers {
             Act::Star(value) => self.star(&value, cx),
             Act::Manage(value) => {
                 if let Some(panel) = &mut self.panel {
-                    panel.managing = (panel.managing.as_deref() != Some(&value)).then_some(value);
+                    panel.managing = Some(value);
                     cx.notify();
                 }
             }
             Act::Hidden => {
                 if let Some(panel) = &mut self.panel {
-                    panel.managing = (panel.managing.as_deref() != Some("")).then(String::new);
+                    panel.managing = Some(String::new());
                     cx.notify();
                 }
             }
@@ -350,11 +377,24 @@ impl Pickers {
             }
         });
         let rows = self.rows(cx);
-        let current = self.model().and_then(|option| rows.iter().find(|row| row.value == option.current)).or(rows.first());
-        let provider = current.map(|row| models::provider_of(row).to_string()).unwrap_or_default();
+        let provider = self.first_provider(&rows);
         self.error = SharedString::default();
         let rail = (0..=names(&rows).len()).map(|_| cx.focus_handle()).collect();
-        self.panel = Some(Panel { search, provider, list: cx.focus_handle(), at: None, rail, over: None, managing: None, scroll: ScrollHandle::new(), follows: false, _heard: vec![written, pressed] });
+        self.panel = Some(Panel {
+            search,
+            provider,
+            list: cx.focus_handle(),
+            at: None,
+            focus: Vec::new(),
+            rail,
+            over: None,
+            managing: None,
+            managed: Rc::default(),
+            rests: None,
+            scroll: ScrollHandle::new(),
+            follows: false,
+            _heard: vec![written, pressed],
+        });
         cx.notify();
     }
 
@@ -405,6 +445,7 @@ impl Pickers {
             })
         };
         let at = at(true).or_else(|| at(false));
+        self.learn(cx);
         if let Some(panel) = &mut self.panel {
             (panel.at, panel.follows) = (at, true);
         }
@@ -479,15 +520,18 @@ impl Pickers {
         acts
     }
 
-    fn harnesses(&self) -> Vec<Harness> {
+    pub(super) fn harnesses(&self) -> Vec<Harness> {
         models::harness_choices(&self.session.agents, &self.session.agent)
     }
 
     fn panel_key(&mut self, stroke: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(panel) = &mut self.panel else { return false };
+        let focused = panel.focus.iter().position(|focus| focus.is_focused(window));
+        panel.at = focused.or(panel.at);
         let Some(panel) = &self.panel else { return false };
         let held = stroke.modifiers;
         let searching = panel.search.focus_handle(cx).is_focused(window);
-        let (listed, railed) = (panel.list.is_focused(window), panel.rail.iter().position(|focus| focus.is_focused(window)));
+        let (listed, railed) = (focused.is_some() || panel.list.is_focused(window), panel.rail.iter().position(|focus| focus.is_focused(window)));
         if (searching && panel.search.read(cx).is_composing()) || !(searching || listed || railed.is_some()) {
             return false;
         }
@@ -589,10 +633,42 @@ impl Pickers {
         }
     }
 
+    /// Each row has a focus of its own.
+    fn learn(&mut self, cx: &mut Context<Self>) {
+        let count = self.acts(cx).len();
+        if let Some(panel) = &mut self.panel {
+            while panel.focus.len() < count {
+                panel.focus.push(cx.focus_handle());
+            }
+        }
+    }
+
+    /// The pointer is on the row `at`: it has the keyboard, unless that is in the search, and its side menu opens.
+    fn point(&mut self, at: usize, act: &Act, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(panel) = self.panel.as_mut().filter(|panel| panel.at != Some(at)) else { return };
+        if panel.focus.iter().any(|focus| focus.is_focused(window)) {
+            panel.focus[at].clone().focus(window, cx);
+        }
+        panel.at = Some(at);
+        let act = act.clone();
+        panel.rests = matches!(act, Act::Manage(_) | Act::Hidden).then(|| {
+            cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(Duration::from_millis(100)).await;
+                let _ = this.update_in(cx, |this, window, cx| {
+                    if this.panel.as_ref().is_some_and(|panel| panel.at == Some(at)) {
+                        this.act(act, false, window, cx);
+                    }
+                });
+            })
+        });
+        cx.notify();
+    }
+
     fn go(&mut self, to: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(panel) = self.panel.as_mut().filter(|_| to.is_some()) else { return };
+        self.learn(cx);
+        let (Some(panel), Some(at)) = (&mut self.panel, to) else { return };
         (panel.at, panel.follows) = (to, true);
-        panel.list.clone().focus(window, cx);
+        panel.focus.get(at).unwrap_or(&panel.list).clone().focus(window, cx);
         cx.notify();
     }
 }
@@ -730,15 +806,24 @@ impl Pickers {
         let chosen = this.read(cx).panel.as_ref().is_some_and(|panel| panel.at == Some(at));
         let follows = this.read(cx).panel.as_ref().filter(|panel| chosen && panel.follows).map(|panel| panel.scroll.clone());
         let followed = this.clone();
+        let (focus, managed) = this.read(cx).panel.as_ref().map(|panel| (panel.focus.get(at).cloned(), panel.managed.clone())).unwrap_or_default();
         let look = look(cx);
-        let (over, picked) = (this.clone(), this.clone());
-        let model = matches!(act, Act::Model(_));
+        let (over, picked, rests) = (this.clone(), this.clone(), act.clone());
+        let side = match &act {
+            Act::Manage(value) => Some(value.as_str()),
+            Act::Hidden => Some(""),
+            _ => None,
+        };
+        let opened = side.is_some() && this.read(cx).panel.as_ref().is_some_and(|panel| panel.managing.as_deref() == side);
         div()
             .id(("act", at))
-            .when(model, |row| row.data("model-picker-row", ""))
             .role(if checked.is_some() { Role::MenuItemRadio } else { Role::MenuItem })
             .when_some(checked, |row, checked| row.aria_toggled(if checked { gpui_kit::Toggled::True } else { gpui_kit::Toggled::False }))
             .aria_label(name)
+            .when_some(focus, |row, focus| row.track_focus(&focus))
+            // Its Mod+D is the star's, not the command's that has the same.
+            .when(matches!(act, Act::Model(_) | Act::Star(_) | Act::Manage(_)), |row| row.key_context("ModelRow"))
+            .when(opened, |row| row.on_prepaint(move |bounds, _, _| managed.set(bounds)))
             .relative()
             .flex()
             .flex_none()
@@ -764,14 +849,7 @@ impl Pickers {
             })
             .when(disabled, |row| row.opacity(0.5))
             .when(!disabled, |row| row.cursor_pointer())
-            .on_mouse_move(move |_, _, cx| {
-                over.update(cx, |this, cx| {
-                    if let Some(panel) = this.panel.as_mut().filter(|panel| panel.at != Some(at)) {
-                        panel.at = Some(at);
-                        cx.notify();
-                    }
-                });
-            })
+            .on_mouse_move(move |_, window, cx| over.update(cx, |this, cx| this.point(at, &rests, window, cx)))
             .when(!disabled, |row| row.on_click(move |event, window, cx| picked.update(cx, |this, cx| this.act(act.clone(), event.modifiers().shift, window, cx))))
             .child(content)
             .when(checked == Some(true), |row| row.child(div().absolute().right(px(8.)).top_0().bottom_0().flex().items_center().text_color(look.foreground).child(icon("check", 16.))))
@@ -828,6 +906,7 @@ impl Pickers {
             drawn.push(
                 div()
                     .id(("model", at))
+                    .data("model-picker-row", "")
                     .flex()
                     .flex_none()
                     .items_center()
@@ -865,20 +944,42 @@ impl Pickers {
         let content = move |items: Items, _: &mut Window, cx: &mut App| {
             let does = |what: fn(&mut Pickers, &str, &mut Context<Pickers>)| {
                 let (this, value) = (this.clone(), value.clone());
-                move |_: &mut Window, cx: &mut App| this.update(cx, |this, cx| what(this, &value, cx))
+                move |window: &mut Window, cx: &mut App| {
+                    this.update(cx, |this, cx| {
+                        what(this, &value, cx);
+                        this.close(window, cx);
+                    })
+                }
             };
             items
                 .item(Item::new(tr("Move up", cx)).disabled(!moves.0).on_select(does(|this, value, cx| this.move_by(value, false, cx))))
                 .item(Item::new(tr("Move down", cx)).disabled(!moves.1).on_select(does(|this, value, cx| this.move_by(value, true, cx))))
                 .item(Item::new(tr(if hidden { "Show model" } else { "Hide model" }, cx)).on_select(does(|this, value, cx| this.hide(value, cx))))
         };
-        side_menu(("manage", at), row, content, changed)
+        side_menu(("manage", at), at, row, content, changed, cx)
     }
 
     /// What the open panel holds.
     fn draw(this: &Entity<Self>, window: &mut Window, cx: &mut App) -> AnyElement {
+        this.update(cx, |this, cx| this.learn(cx));
         let pickers = this.read(cx);
         let Some(panel) = &pickers.panel else { return div().into_any_element() };
+        // An open side menu has the pointer to itself, so the panel looks for it on the other rows.
+        let leaves = panel.managing.is_some().then(|| {
+            let (this, scroll, managed) = (this.clone(), panel.scroll.clone(), panel.managed.clone());
+            let hear = move |_: Bounds<Pixels>, _: (), window: &mut Window, _: &mut App| {
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                    let at = event.position;
+                    if phase.capture() && scroll.bounds().contains(&at) && !managed.get().contains(&at) && !overlay::top_holds(at, window, cx) {
+                        this.update(cx, |this, cx| {
+                            this.panel.iter_mut().for_each(|panel| panel.managing = None);
+                            cx.notify();
+                        });
+                    }
+                })
+            };
+            canvas(|_, _, _| (), hear).absolute().size_0()
+        });
         let (session, error, compact) = (pickers.session.clone(), pickers.error.clone(), pickers.session.compact);
         let (list, scroll) = (panel.list.clone(), panel.scroll.clone());
         let agents = if compact { pickers.harnesses() } else { Vec::new() };
@@ -939,7 +1040,19 @@ impl Pickers {
                 next += 1;
             }
         }
-        text(div(), 400, 14., 20.).id("panel").role(Role::Menu).track_focus(&list).flex().flex_col().max_h_full().min_w_0().overflow_y_scroll().track_scroll(&scroll).children(drawn).into_any_element()
+        text(div(), 400, 14., 20.)
+            .id("panel")
+            .role(Role::Menu)
+            .track_focus(&list)
+            .flex()
+            .flex_col()
+            .max_h_full()
+            .min_w_0()
+            .overflow_y_scroll()
+            .track_scroll(&scroll)
+            .children(drawn)
+            .children(leaves)
+            .into_any_element()
     }
 
     /// The providers beside the search and its models.
@@ -1028,11 +1141,16 @@ impl Pickers {
         let content = move |items: Items, _: &mut Window, cx: &mut App| {
             let rows = hidden.iter().map(|choice| {
                 let (this, value) = (this.clone(), choice.value.clone());
-                Item::new(tr_with("Show {model}", &[("model", &models::label(choice))], cx)).on_select(move |_, cx| this.update(cx, |this, cx| this.hide(&value, cx)))
+                Item::new(tr_with("Show {model}", &[("model", &models::label(choice))], cx)).on_select(move |window, cx| {
+                    this.update(cx, |this, cx| {
+                        this.hide(&value, cx);
+                        this.close(window, cx);
+                    })
+                })
             });
             items.items(rows.collect::<Vec<_>>())
         };
-        side_menu("hidden", row, content, changed)
+        side_menu("hidden", at, row, content, changed, cx)
     }
 
     /// The menu of a picker that is no model.
@@ -1112,7 +1230,7 @@ impl Pickers {
     /// The panel's button and the panel.
     fn panel_menu(&self, button: impl FnOnce(Trigger) -> AnyElement + 'static, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let (this, turned) = (cx.entity(), cx.entity().downgrade());
-        let initial = self.panel.as_ref().map_or(Initial::Panel, |panel| Initial::This(panel.list.clone()));
+        let initial = self.panel.as_ref().map_or(Initial::Panel, |panel| Initial::This(panel.at.and_then(|at| panel.focus.get(at)).unwrap_or(&panel.list).clone()));
         Popover::new("models")
             .open(self.panel.is_some())
             .on_change(move |open, window, cx| {
@@ -1139,8 +1257,19 @@ impl Pickers {
 }
 
 /// A menu to the right of a row, as a submenu opens.
-fn side_menu(id: impl Into<ElementId>, row: impl IntoElement + 'static, content: impl Fn(Items, &mut Window, &mut App) -> Items + 'static, pickers: Entity<Pickers>) -> AnyElement {
-    Menu::new(id)
+fn side_menu(
+    id: impl Into<ElementId>,
+    at: usize,
+    row: impl IntoElement + 'static,
+    content: impl Fn(Items, &mut Window, &mut App) -> Items + 'static,
+    pickers: Entity<Pickers>,
+    cx: &App,
+) -> AnyElement {
+    let focus = pickers.read(cx).panel.as_ref().and_then(|panel| panel.focus.get(at).cloned());
+    let menu = Menu::new(id);
+    focus
+        .iter()
+        .fold(menu, Menu::return_focus)
         .trigger(move |_| row)
         .content(content)
         .side(Side::Right)

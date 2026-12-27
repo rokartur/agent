@@ -395,7 +395,10 @@ mod tests {
 
     #[test]
     fn a_click_opens_in_the_chosen_place_and_a_modified_one_in_the_other() {
-        assert_eq!([(Place::Panel, false), (Place::Panel, true), (Place::Main, false), (Place::Main, true)].map(|(at, other)| place(at, other, true)), [Place::Panel, Place::Main, Place::Main, Place::Panel]);
+        assert_eq!(
+            [(Place::Panel, false), (Place::Panel, true), (Place::Main, false), (Place::Main, true)].map(|(at, other)| place(at, other, true)),
+            [Place::Panel, Place::Main, Place::Main, Place::Panel]
+        );
         assert_eq!(place(Place::Panel, false, false), Place::Main);
         assert_eq!(place(Place::Main, true, false), Place::Main);
     }
@@ -426,7 +429,8 @@ mod tests {
 
     #[test]
     fn a_session_without_a_title_is_named_by_what_it_is() {
-        let names = [related(" Plan ", BranchKind::Side, false), related("", BranchKind::Side, false), related("", BranchKind::Fork, false), related("", BranchKind::Fork, true)].map(|related| title_of(&related, false).to_string());
+        let names = [related(" Plan ", BranchKind::Side, false), related("", BranchKind::Side, false), related("", BranchKind::Fork, false), related("", BranchKind::Fork, true)]
+            .map(|related| title_of(&related, false).to_string());
         assert_eq!(names, ["Plan", "Side chat", "Fork", "Deleted session"]);
         assert_eq!(title_of(&related("", BranchKind::Side, false), true), "Untitled");
     }

@@ -1,10 +1,10 @@
 //! Antigravity's own parts of its page: the CLI that Agent can download, how an account signs in, and its limits
 //! (`antigravity-runtime.tsx`, `antigravity-auth.tsx`).
 
+use ade_host::providers::AuthAction;
 use ade_host::providers::antigravity::provider_antigravity_runtime;
 use ade_host::providers::antigravity_auth::provider_antigravity_auth;
 use ade_host::providers::antigravity_auth::usage::provider_antigravity_usage;
-use ade_host::providers::AuthAction;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, Role, SharedString, Window, div, px};
 use serde::{Deserialize, Serialize};
@@ -111,12 +111,14 @@ struct Profile {
 
 const METHODS: [(&str, &str); 4] = [("oauth-personal", "Google"), ("oauth-business", "Gemini Enterprise"), ("gemini-api-key", "Gemini API key"), ("agent-platform", "Vertex AI")];
 
+type OnAuth = std::rc::Rc<dyn Fn(AuthAction, &mut Window, &mut App)>;
+
 pub struct Connection {
     pub account: String,
     pub enabled: bool,
     pub installed: bool,
     pub locked: bool,
-    pub auth: std::rc::Rc<dyn Fn(AuthAction, &mut Window, &mut App)>,
+    pub auth: OnAuth,
     /// The connection was written: the open thread reads the accounts again.
     pub saved: std::rc::Rc<dyn Fn(&mut App)>,
 }
@@ -146,13 +148,7 @@ pub fn connection(of: Connection, window: &mut Window, cx: &mut App) -> Option<A
     let project = field(&id("project"), &base.project, "", &told, window, cx);
     let location = field(&id("location"), &base.location, "", &told, window, cx);
     let secret = field(&id("key"), &base.key, "keychain:gemini-work", &told, window, cx);
-    let form = Profile {
-        global_mcp: global_mcp.unwrap_or(kept.global_mcp),
-        method: base.method.clone(),
-        project: text_in(&project, cx),
-        location: text_in(&location, cx),
-        key: typed(&secret, cx),
-    };
+    let form = Profile { global_mcp: global_mcp.unwrap_or(kept.global_mcp), method: base.method.clone(), project: text_in(&project, cx), location: text_in(&location, cx), key: typed(&secret, cx) };
     let dirty = form != kept || chosen.is_some();
     let (enterprise, vertex) = (form.method == "oauth-business", form.method == "agent-platform");
     let google = enterprise || form.method == "oauth-personal";
@@ -182,7 +178,8 @@ pub fn connection(of: Connection, window: &mut Window, cx: &mut App) -> Option<A
         fields.extend(secrets::source(&input, off, true, window, cx));
         let default = if vertex { "For Application Default Credentials, give a project and location and no key. " } else { "" };
         let variable = if vertex { "GOOGLE_API_KEY" } else { "GEMINI_API_KEY" };
-        let words = format!("{default}Give keychain:<service> or op://<vault>/<item>/<field>, never the key itself. An empty field uses {variable} from Environment. Keys are read when a session starts.");
+        let words =
+            format!("{default}Give keychain:<service> or op://<vault>/<item>/<field>, never the key itself. An empty field uses {variable} from Environment. Keys are read when a session starts.");
         fields.push(muted(words, cx).into_any_element());
     }
     let flip = changed.clone();

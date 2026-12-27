@@ -314,13 +314,26 @@ async function launchNative(
     child.once("error", () => resolve(null));
   });
   const app = await NativeApp.connect(port, () => child.exitCode === null && child.signalCode === null).catch(
-    (error: unknown) => {
+    async (error: unknown) => {
+      // What ended it, if it ended by itself.
+      await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 500))]);
+      const ended = child.signalCode ?? child.exitCode;
       child.kill("SIGKILL");
-      throw error;
+      if (ended === null) throw error;
+      throw new Error(`the app ended as it started (${ended})`, { cause: error });
     },
   );
-  const page = new NativePage(app) as unknown as Page;
+  const native = new NativePage(app);
+  // The page's root was there before a test began. The window's panes come with the first list of sessions; a window that
+  // opens on something else has none.
+  for (const until = Date.now() + 2_000; Date.now() < until; await new Promise((resolve) => setTimeout(resolve, 50))) {
+    const { nodes } = await app.request<{ nodes: { data?: Record<string, string> }[] }>("tree", { window: "main" }).catch(() => ({ nodes: [] }));
+    if (nodes.some(({ data }) => data?.["tab-content"] !== undefined)) break;
+  }
+  const page = native as unknown as Page;
   natives.set(port, page as unknown as NativePage);
+  // A key pressed before the window has its first content goes nowhere.
+  await page.locator("main").first().waitFor({ timeout: 5_000 }).catch(() => {});
   child.once("exit", () => natives.delete(port));
   return {
     page,

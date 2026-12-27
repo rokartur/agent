@@ -254,7 +254,8 @@ async function selectReply(page: Page) {
   const bar = page.getByRole("toolbar", { name: "Selection actions" });
   // A selection left from before is the same text: taken away first, so this one is a new one.
   const log = page.getByTestId("chat").getByRole("log");
-  if (await bar.count()) await log.click({ position: { x: 3, y: 3 } });
+  // Clear of the sidebar's edge, which takes the first eight pixels.
+  if (await bar.count()) await log.click({ position: { x: 12, y: 3 } });
   await expect(bar).toHaveCount(0);
   await dragOver(page, page.getByTestId("chat").locator('[data-row="text"] [data-cite-source]').first());
   await expect(bar).toBeVisible();
@@ -449,7 +450,7 @@ test("Ask in side chat opens one with the selection as its unsent draft, deleted
   // "Delete side chat" asks first, and then the source shows in its place.
   await act(head, "Delete side chat").click();
   const ask = page
-    .locator('[role="alertdialog"], [role="dialog"]')
+    .getByRole("alertdialog")
     .filter({ hasText: 'Delete side chat "Side chat"?' });
   await expect(ask).toContainText("This permanently clears its conversation history.");
   await ask.getByRole("button", { name: "Cancel", exact: true }).click();
@@ -1134,7 +1135,7 @@ test("deleting a session from the sidebar deletes its side chats with it, and it
   const { app, page } = await open(launch, home);
   const kept = () => ["s", "c", "f", "o", "oc"].map((id) => traces(home, id).log);
   const ALL = [true, true, true, true, true];
-  const ask = page.locator('[role="alertdialog"], [role="dialog"]').filter({ hasText: 'Delete thread "Source"?' });
+  const ask = page.getByRole("alertdialog").filter({ hasText: 'Delete thread "Source"?' });
   const fromMenu = async () => {
     await row(page, "s").click({ button: "right" });
     await page.getByRole("menuitem", { name: "Delete…", exact: true }).click();

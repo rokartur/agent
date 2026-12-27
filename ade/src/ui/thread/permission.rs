@@ -8,7 +8,9 @@ use ade_core::event::PermissionOption;
 use gpui_kit::component::input as field;
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, Context, FocusHandle, Focusable as _, FontWeight, KeyDownEvent, Render, Role, ScrollHandle, SharedString, Subscription, Task, Window, div, px, transparent_black};
+use gpui_kit::{
+    AnyElement, App, ClickEvent, Context, FocusHandle, Focusable as _, FontWeight, KeyDownEvent, Render, Role, ScrollHandle, SharedString, Subscription, Task, Window, div, px, transparent_black,
+};
 use serde_json::{Value, json};
 
 use super::children::REJECT_WITH_NOTE;
@@ -18,6 +20,7 @@ use super::tools::tool_preview;
 use crate::i18n::tr;
 use crate::look::{fade, look, mono_family, text};
 use crate::ui::composer::pill::Pill;
+use crate::ui::keys::composing;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::textarea::Textarea;
 use crate::ui::kit::toast_stack::{self, Toast};
@@ -105,7 +108,19 @@ impl PermissionCard {
             }
         });
         let rows = asks.options.iter().map(|_| cx.focus_handle()).collect();
-        PermissionCard { asks, send, busy: false, error: SharedString::default(), noted: None, note, root: cx.focus_handle(), rows, scroll: ScrollHandle::new(), opened: Instant::now(), _heard: heard }
+        PermissionCard {
+            asks,
+            send,
+            busy: false,
+            error: SharedString::default(),
+            noted: None,
+            note,
+            root: cx.focus_handle(),
+            rows,
+            scroll: ScrollHandle::new(),
+            opened: cx.background_executor().now(),
+            _heard: heard,
+        }
     }
 
     /// Its keys are heard only while the focus is in it: a digit typed in another field must never answer the request.
@@ -177,7 +192,7 @@ impl PermissionCard {
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<PermissionCard>) {
         let (stroke, held) = (&event.keystroke, event.is_held);
         let modifiers = stroke.modifiers;
-        if self.busy || modifiers.platform || modifiers.shift || stroke.is_ime_in_progress() {
+        if self.busy || modifiers.platform || modifiers.shift || composing(stroke) {
             return;
         }
         // Control+C backs out by one level, as in the terminal.
@@ -198,9 +213,10 @@ impl PermissionCard {
                 return;
             }
             let key = if cancel { "escape" } else { stroke.key.as_str() };
-            let settling = self.opened.elapsed() < SETTLING;
+            let now = cx.background_executor().now();
+            let settling = now.duration_since(self.opened) < SETTLING;
             if settling && !cancel && key.chars().count() == 1 {
-                self.opened = Instant::now();
+                self.opened = now;
             }
             if ["pageup", "pagedown"].contains(&key) {
                 let high = f32::from(self.scroll.bounds().size.height);
@@ -251,7 +267,11 @@ impl PermissionCard {
     }
 
     fn writing(&self, option: &PermissionOption, cx: &mut Context<PermissionCard>) -> AnyElement {
-        let label = if option.id == REJECT_WITH_NOTE { "What should the agent do instead?".to_string() } else { format!("{}: note for the agent", if option.name.is_empty() { &option.id } else { &option.name }) };
+        let label = if option.id == REJECT_WITH_NOTE {
+            "What should the agent do instead?".to_string()
+        } else {
+            format!("{}: note for the agent", if option.name.is_empty() { &option.id } else { &option.name })
+        };
         let button = |id: &'static str, label: &'static str, variant: Variant| Button::new(id).size_of(Size::Sm).variant(variant).label(label).disabled(self.busy);
         div()
             .flex()
@@ -398,7 +418,14 @@ mod tests {
         let answers = sent.clone();
         let (_, cx) = cx.add_window_view(move |window, cx| {
             crate::look::install(crate::look::Choice::default(), window, cx);
-            let asks = Permission { subagent: None, request: json!(1), title: "rm -r build".into(), options: options(note), tool: json!({"kind": "execute", "rawInput": {"command": "rm -r build"}}), answer: None };
+            let asks = Permission {
+                subagent: None,
+                request: json!(1),
+                title: "rm -r build".into(),
+                options: options(note),
+                tool: json!({"kind": "execute", "rawInput": {"command": "rm -r build"}}),
+                answer: None,
+            };
             let send: Send = Rc::new(move |value, _| {
                 answers.borrow_mut().push(value);
                 Task::ready(refused.map_or(Ok(()), |refused| Err(refused.to_string())))
@@ -416,7 +443,7 @@ mod tests {
         let (sent, cx) = stage(false, None, cx);
         cx.simulate_keystrokes("y enter");
         assert!(sent.borrow().is_empty());
-        std::thread::sleep(SETTLING);
+        cx.executor().advance_clock(SETTLING);
         cx.simulate_keystrokes("y");
         cx.run_until_parked();
         assert_eq!(sent.take(), [answer("a", "")]);

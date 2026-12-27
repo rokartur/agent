@@ -49,8 +49,9 @@ use self::facts::{Facts, Keep, core_view, has_filter};
 pub use self::layout_editor::LayoutEditor;
 pub use self::marks::status_glyph;
 use self::model::{Asked, Checkout, Dragged, Item, partition, threads};
+pub use self::pill::Shown as ShownUpdate;
 use self::prefs::Prefs;
-pub use self::settings::{Navigation, Part, Rows};
+pub use self::settings::Navigation;
 pub use self::undo::{Revert, Undo, offer};
 use super::keys::Command;
 use super::kit::segmented_control::SegmentedControl;
@@ -659,7 +660,7 @@ impl Render for Sidebar {
         let border = look(cx).border;
         // The notes stand over the list, or scroll with it between the bots and the projects.
         let (above, head) = match head {
-            Some(head) => (Vec::new(), Some(div().flex().flex_col().child(head).child(div().h(px(1.)).m(px(8.)).bg(border)).children(notes).into_any_element())),
+            Some(head) => (Vec::new(), Some(div().flex().flex_col().child(head).children(notes).into_any_element())),
             None => (notes, None),
         };
         let list = self.list_view(head, window, cx);

@@ -34,13 +34,13 @@ use self::search::Search;
 use crate::i18n::tr;
 use crate::look::{look, text};
 use crate::query::{self, Held};
-use crate::ui::{composer, data, files};
 use crate::ui::kit::command_palette::{CommandPalette, Event, Item, Rows};
 use crate::ui::kit::dialog::{Dialog, Handle};
 use crate::ui::kit::overlay::{Initial, Reason};
 use crate::ui::kit::toast_stack::{Toast, show};
 use crate::ui::nav::{self, Go, OpenFile, go};
 use crate::ui::sidebar::prefs::{self, key};
+use crate::ui::{composer, data, files};
 use crate::{host, prefs as device};
 
 /// How long typing pauses before a search runs.
@@ -114,6 +114,9 @@ pub fn open(kind: Kind, window: &mut Window, cx: &mut App) {
     let dialog = Dialog::new(move |_, _, _| shown.clone()).name(kind.title()).initial_focus(Initial::This(field)).w(px(576.)).max_w(relative(0.9));
     let handle = dialog.on_ask(move |reason, window, cx| left(kind, reason, window, cx)).open(window, cx);
     palette.update(cx, |palette, _| palette.handle = Some(handle.clone()));
+    if !cx.has_global::<Open>() {
+        cx.on_window_closed(|cx, closed| drop(cx.global_mut::<Open>().0.remove(&closed))).detach();
+    }
     cx.default_global::<Open>().0.insert(window.window_handle().window_id(), (palette, handle));
 }
 
@@ -371,7 +374,8 @@ impl Palette {
         let popped = own.is_some_and(|id| nav::shown(window, cx).read(cx).popped_out.contains_key(id));
         let views = asked.views.data(cx).cloned();
         let ports = asked.ports.as_ref().and_then(|held| held.data(cx)).cloned();
-        let (projects, actions, servers) = (asked.projects.data(cx).cloned(), asked.actions.as_ref().and_then(|held| held.data(cx)).cloned(), asked.servers.as_ref().and_then(|held| held.data(cx)).cloned());
+        let (projects, actions, servers) =
+            (asked.projects.data(cx).cloned(), asked.actions.as_ref().and_then(|held| held.data(cx)).cloned(), asked.servers.as_ref().and_then(|held| held.data(cx)).cloned());
         let here = Here {
             chat: self.chat.as_ref(),
             projects: projects.as_deref().map(Vec::as_slice).unwrap_or_default(),
@@ -441,7 +445,10 @@ impl Palette {
             return cx.spawn(async move |_| {
                 let lines: HashMap<String, String> = hits.await.unwrap_or_default().into_iter().map(|hit| (hit.id, hit.line)).collect();
                 // The newest first, as the jump to a session lists them.
-                let found = sessions.iter().flat_map(|sessions| sessions.iter()).filter_map(|session| Some(Item::new(session.id.clone(), session.title.clone()).description(Some(lines.get(&session.id)?.clone()))));
+                let found = sessions
+                    .iter()
+                    .flat_map(|sessions| sessions.iter())
+                    .filter_map(|session| Some(Item::new(session.id.clone(), session.title.clone()).description(Some(lines.get(&session.id)?.clone()))));
                 found.collect()
             });
         }
@@ -514,9 +521,9 @@ impl Asked {
     fn new(chat: Option<&SessionInfo>, window: &mut Window, cx: &mut App) -> Asked {
         let views = data::views(cx);
         let own = chat.map(|chat| chat.id.clone());
-        let unread = views.data(cx).is_some_and(|views| views.sessions.iter().any(|view| Some(&view.id) == own.as_ref() && view.unread));
-        // A title is no proof of a finished turn, so the host says whether there is anything to mark.
-        let can_mark = own.clone().filter(|_| !unread).map(|id| {
+        // A title is no proof of a finished turn, so the host says whether there is anything to mark. It is asked of an
+        // unread one too: the views may still be from before it was read.
+        let can_mark = own.clone().map(|id| {
             let key = format!("{}/can-mark-unread/{id}", data::VIEWS);
             let held = query::blocking(key, move |app: ade_host::shell::AppHandle| Ok(can_mark_unread(app.state(), app.state(), id.clone())), cx);
             again(held, cx)

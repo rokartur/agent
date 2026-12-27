@@ -127,6 +127,15 @@ pub fn watch_in<T: 'static, V: 'static>(held: &Held<T>, window: &mut Window, cx:
     cx.observe_in(&held.query, window, move |view, _, window, cx| changed(view, window, cx))
 }
 
+/// Asks again for an answer that was there before the view that opens now: with nobody looking it may have changed.
+/// The old one is shown until then.
+pub fn reopened<T: Send + 'static>(held: &Held<T>, cx: &mut App) {
+    let query = held.query.read(cx);
+    if query.data.is_some() && !query.loading {
+        held.query.update(cx, |query, cx| query.refetch(cx));
+    }
+}
+
 fn forget(cx: &mut App) {
     let cache = cx.global_mut::<Cache>();
     let (entries, mut dropped) = (&mut cache.entries, Vec::new());
@@ -137,6 +146,18 @@ fn forget(cx: &mut App) {
         }
         !unused
     });
+}
+
+/// `query` for a view that opens and must not show what an earlier one left: an answer that is there already is shown
+/// and asked for again.
+pub fn fresh<T: Send + 'static, F: Future<Output = Result<T, String>> + Send + 'static>(key: impl Into<String>, fetch: impl Fn(AppHandle) -> F + 'static, cx: &mut App) -> Held<T> {
+    let held = query(key, fetch, cx);
+    held.update(cx, |query, cx| {
+        if !query.loading {
+            query.refetch(cx);
+        }
+    });
+    held
 }
 
 /// Asks again for every answer whose key starts with `prefix`; those no view shows are forgotten.
@@ -235,6 +256,22 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    async fn a_view_that_opens_asks_again_for_what_an_earlier_one_left(cx: &mut TestAppContext) {
+        let _app = crate::host::tests::host(cx, |_| {});
+        let calls = Arc::new(AtomicUsize::new(0));
+        let ask = |cx: &mut App| {
+            let calls = calls.clone();
+            fresh("opened/a", move |_| std::future::ready(Ok(calls.fetch_add(1, Ordering::SeqCst))), cx)
+        };
+        let first = cx.update(|cx| ask(cx));
+        until(cx, |cx| first.data(cx).is_some()).await;
+        assert_eq!(cx.update(|cx| **first.data(cx).unwrap()), 0);
+        let second = cx.update(|cx| ask(cx));
+        assert_eq!(cx.update(|cx| second.data(cx).map(|count| **count)), Some(0), "what was there is shown meanwhile");
+        until(cx, |cx| second.data(cx).is_some_and(|count| **count == 1)).await;
+    }
+
+    #[gpui_kit::test]
     async fn views_share_an_answer_until_it_is_stale(cx: &mut TestAppContext) {
         let app = crate::host::tests::host(cx, |_| {});
         let calls = Arc::new(AtomicUsize::new(0));
@@ -254,6 +291,10 @@ mod tests {
         assert_eq!(calls.load(Ordering::SeqCst), 2);
         let third = cx.update(ask);
         until(cx, |cx| third.data(cx).is_some_and(|count| **count == 2)).await;
+        // A page that opens on an answer from before shows it, and asks again.
+        cx.update(|cx| reopened(&third, cx));
+        assert!(cx.update(|cx| third.data(cx).is_some()));
+        until(cx, |cx| third.data(cx).is_some_and(|count| **count == 3)).await;
     }
 
     #[gpui_kit::test]

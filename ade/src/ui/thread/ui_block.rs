@@ -7,11 +7,11 @@ use std::rc::Rc;
 
 use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, FontWeight, Hsla, PathBuilder, Pixels, Role, SharedString, Window, canvas, div, point, px, relative};
+use gpui_kit::{AnyElement, App, Div, FontWeight, Hsla, PathBuilder, Pixels, Role, SharedString, Window, canvas, div, point, px, relative, rgb};
 use serde_json::{Map, Value};
 
 use super::prose::plain;
-use crate::look::{Look, fade, look, mono_family, radius, text};
+use crate::look::{Look, fade, look, mono_family, text};
 use crate::ui::kit::markdown::Markdown;
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::tabular;
@@ -20,6 +20,8 @@ use crate::ui::kit::tooltip::tip;
 /// The longest source that is read, in the web's units of text.
 const LONGEST: usize = 128_000;
 const DEEPEST: usize = 32;
+/// The size of its text: what measures it while it is built is not inside it yet.
+const SIZE: f32 = 14.;
 const MOST_VALUES: usize = 4096;
 
 /// Why a fence stays code.
@@ -46,9 +48,16 @@ enum Part {
     Column(Vec<Node>),
     Row(Vec<Node>),
     Text(SharedString),
-    Stat { value: SharedString, delta: SharedString },
+    Stat {
+        value: SharedString,
+        delta: SharedString,
+    },
     Progress(f64),
-    Spark { bars: SharedString, last: SharedString, all: SharedString },
+    Spark {
+        bars: SharedString,
+        last: SharedString,
+        all: SharedString,
+    },
     /// Each phase with where it starts and how long it is, as shares of the whole, and its two numbers.
     Timeline(Vec<Phase>),
     Chart(Chart),
@@ -177,7 +186,10 @@ fn phases(timeline: &Value) -> Result<Vec<Phase>, Refusal> {
     });
     let rows = rows.collect::<Result<Vec<_>, _>>()?;
     let (low, span) = range(rows.iter().flat_map(|(_, start, end)| [*start, *end]));
-    let phase = |(name, start, end): (String, f64, f64)| Phase { name: name.into(), start: (start - low) / span, share: (end - start) / span, numbers: format!("{} – {}", digits(start), digits(end)).into() };
+    let phase =
+        |(name, start, end): (String, f64, f64)| Phase {
+            name: name.into(), start: (start - low) / span, share: (end - start) / span, numbers: format!("{} – {}", digits(start), digits(end)).into()
+        };
     Ok(rows.into_iter().map(phase).collect())
 }
 
@@ -247,6 +259,7 @@ fn tone(look: &Look, series: usize) -> Hsla {
 fn width_of(words: &SharedString, size: f32, weight: f32, window: &Window) -> Pixels {
     let mut run = window.text_style().to_run(words.len());
     run.font.weight = FontWeight(weight);
+    run.font.features = tabular();
     window.text_system().shape_line(words.clone(), px(size), &[run], None).width
 }
 
@@ -255,12 +268,13 @@ fn strong(words: SharedString) -> Div {
 }
 
 pub fn draw(node: &Node, window: &mut Window, cx: &mut App) -> AnyElement {
-    div().data("ui-block", "").min_w_0().font_features(tabular()).child(draw_node(node, window, cx)).into_any_element()
+    let color = fade(look(cx).foreground, 0.9);
+    text(div(), 400, SIZE, 22.75).text_color(color).data("ui-block", "").min_w_0().font_features(tabular()).child(draw_node(node, window, cx)).into_any_element()
 }
 
 fn draw_node(node: &Node, window: &mut Window, cx: &mut App) -> AnyElement {
     let look = look(cx);
-    let (secondary, danger, success, sky, track) = (look.text_secondary, look.danger, look.success, look.tone_sky, look.control_track);
+    let (secondary, danger, success, sky) = (look.text_secondary, look.danger, look.success, look.tone_sky);
     let part = match &node.part {
         Part::Column(children) => {
             let children: Vec<_> = children.iter().enumerate().map(|(at, child)| div().id(("node", at)).min_w_0().child(draw_node(child, window, cx))).collect();
@@ -284,17 +298,27 @@ fn draw_node(node: &Node, window: &mut Window, cx: &mut App) -> AnyElement {
                 .aria_max_numeric_value(1.)
                 .min_w_0()
                 .flex_1()
-                .h(px(6.))
-                .rounded_full()
-                .overflow_hidden()
-                .bg(track)
-                .child(div().h_full().rounded_full().bg(sky).w(relative(*fraction as f32)));
+                // The browser's own bar of a `<progress>`, in both themes.
+                .h(px(14.))
+                .bg(rgb(0x808080))
+                .child(div().h_full().bg(rgb(0x008000)).w(relative(*fraction as f32)));
             let share = format!("{}%", (fraction * 100. + 0.5).floor());
             div().flex().items_center().gap(px(8.)).child(plain(node.label.clone())).child(bar).child(plain(share)).into_any_element()
         }
         Part::Spark { bars, last, all } => {
             // What does not fit is cut at its start, as the newest values matter most.
-            let bars = div().id("spark").role(Role::Image).aria_label(all.clone()).min_w_0().flex().justify_end().overflow_hidden().whitespace_nowrap().font_family(mono_family(cx)).text_color(sky).child(div().flex_none().child(plain(bars.clone())));
+            let bars = div()
+                .id("spark")
+                .role(Role::Image)
+                .aria_label(all.clone())
+                .min_w_0()
+                .flex()
+                .justify_end()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .font_family(mono_family(cx))
+                .text_color(sky)
+                .child(div().flex_none().child(plain(bars.clone())));
             div().flex().items_center().gap(px(8.)).child(plain(node.label.clone())).child(bars).child(plain(last.clone())).into_any_element()
         }
         Part::Timeline(phases) => draw_timeline(phases, window, cx),
@@ -310,10 +334,8 @@ fn draw_node(node: &Node, window: &mut Window, cx: &mut App) -> AnyElement {
 fn draw_row(children: &[Node], window: &mut Window, cx: &mut App) -> AnyElement {
     let known = window.use_keyed_state("width", cx, |_, _| Cell::new(None::<Pixels>));
     let room = known.read(cx).get();
-    let style = window.text_style();
-    let size = style.font_size.to_pixels(window.rem_size());
-    let font = window.text_system().resolve_font(&style.font());
-    let least = window.text_system().ch_advance(font, size).unwrap_or(size * 0.6) * 20.;
+    let font = window.text_system().resolve_font(&window.text_style().font());
+    let least = window.text_system().ch_advance(font, px(SIZE)).unwrap_or(px(SIZE * 0.6)) * 20.;
     let folds = room.is_some_and(|room| (room + px(16.)) / children.len().max(1) as f32 - px(16.) < least);
     let measure = canvas(
         move |bounds, window, cx| {
@@ -336,12 +358,11 @@ fn draw_row(children: &[Node], window: &mut Window, cx: &mut App) -> AnyElement 
 }
 
 fn draw_timeline(phases: &[Phase], window: &mut Window, cx: &App) -> AnyElement {
-    let size = f32::from(window.text_style().font_size.to_pixels(window.rem_size()));
-    let widest = |words: &dyn Fn(&Phase) -> SharedString| phases.iter().map(|phase| width_of(&words(phase), size, 400., window)).fold(px(0.), Pixels::max).ceil();
+    let widest = |words: &dyn Fn(&Phase) -> SharedString| phases.iter().map(|phase| width_of(&words(phase), SIZE, 400., window)).fold(px(0.), Pixels::max).ceil();
     let (names, numbers) = (widest(&|phase| phase.name.clone()), widest(&|phase| phase.numbers.clone()));
     let (track, sky) = (look(cx).text_secondary, look(cx).tone_sky);
     let rows = phases.iter().map(|phase| {
-        let bar = div().h(px(8.)).min_w(px(1.)).rounded(radius::SM).bg(sky).ml(relative(phase.start as f32)).w(relative(phase.share as f32));
+        let bar = div().h(px(8.)).min_w(px(1.)).bg(sky).ml(relative(phase.start as f32)).w(relative(phase.share as f32));
         div()
             .flex()
             .items_center()
@@ -427,7 +448,7 @@ fn draw_plot(chart: &Chart, window: &mut Window, cx: &mut App) -> AnyElement {
                     }
                 },
             );
-            marks.push(div().data("class", "polyline").absolute().inset_0().child(line.size_full()).into_any_element());
+            marks.push(div().data("tag", "polyline").absolute().inset_0().child(line.size_full()).into_any_element());
         }
         for (row, (label, values)) in chart.rows.iter().enumerate() {
             let value = values[series];
@@ -436,7 +457,7 @@ fn draw_plot(chart: &Chart, window: &mut Window, cx: &mut App) -> AnyElement {
                 mark.left(px(center(row) + 77.)).top(px(across(value) + 11.)).size(px(6.)).rounded_full()
             } else {
                 let [left, top, width, height] = chart.bar(row, series, value);
-                mark.data("class", "rect").left(px(left + 80.)).top(px(top + 14.)).w(px(width)).h(px(height))
+                mark.data("tag", "rect").left(px(left + 80.)).top(px(top + 14.)).w(px(width)).h(px(height))
             };
             marks.push(tip(mark, format!("{label} · {name}: {}", digits(value)).into()).into_any_element());
         }
@@ -446,25 +467,31 @@ fn draw_plot(chart: &Chart, window: &mut Window, cx: &mut App) -> AnyElement {
 
 /// The numbers of a drawing for a screen reader, as a table that takes no room.
 fn unseen_table(chart: &Chart) -> impl IntoElement {
-    let head = div().id("head").role(Role::Row).children(chart.header.iter().enumerate().map(|(at, name)| div().id(("name", at)).role(Role::ColumnHeader).aria_label(name.clone())));
+    let head = div()
+        .id("head")
+        .role(Role::Row)
+        .children(chart.header.iter().enumerate().map(|(at, name)| div().id(("name", at)).role(Role::ColumnHeader).aria_label(name.clone()).child(plain(name.clone()))));
     let rows = chart.rows.iter().enumerate().map(|(at, (label, values))| {
-        let values = values.iter().enumerate().map(|(at, value)| div().id(("value", at)).role(Role::Cell).aria_label(digits(*value)));
-        div().id(("row", at)).role(Role::Row).child(div().id("label").role(Role::RowHeader).aria_label(label.clone())).children(values)
+        let values = values.iter().enumerate().map(|(at, value)| div().id(("value", at)).role(Role::Cell).aria_label(digits(*value)).child(plain(digits(*value))));
+        div().id(("row", at)).role(Role::Row).child(div().id("label").role(Role::RowHeader).aria_label(label.clone()).child(plain(label.clone()))).children(values)
     });
     div().id("table").role(Role::Table).absolute().size_0().overflow_hidden().child(head).children(rows)
 }
 
 /// The numbers over their colors. A column has its widest word and its share of the room left, as a page's table.
 fn draw_heatmap(chart: &Chart, window: &mut Window, cx: &App) -> AnyElement {
-    let size = f32::from(window.text_style().font_size.to_pixels(window.rem_size()));
     let columns: Vec<Pixels> = (0..chart.header.len())
         .map(|at| {
-            let cells = chart.rows.iter().map(|(label, values)| if at == 0 { width_of(label, size, 700., window) } else { width_of(&digits(values[at - 1]).into(), size, 400., window) });
-            cells.fold(width_of(&chart.header[at], size, 700., window), Pixels::max).ceil() + px(8.)
+            let cells = chart.rows.iter().map(|(label, values)| if at == 0 { width_of(label, SIZE, 700., window) } else { width_of(&digits(values[at - 1]).into(), SIZE, 400., window) });
+            cells.fold(width_of(&chart.header[at], SIZE, 700., window), Pixels::max).ceil() + px(8.)
         })
         .collect();
     let of = |at: usize| div().flex_grow(f32::from(columns[at])).flex_basis(columns[at]).min_w_0().p(px(4.));
-    let head = chart.header.iter().enumerate().map(|(at, name)| of(at).id(("name", at)).role(Role::ColumnHeader).aria_label(name.clone()).text_right().font_weight(FontWeight::BOLD).child(plain(name.clone())));
+    let head = chart
+        .header
+        .iter()
+        .enumerate()
+        .map(|(at, name)| of(at).id(("name", at)).role(Role::ColumnHeader).aria_label(name.clone()).text_right().font_weight(FontWeight::BOLD).child(plain(name.clone())));
     let sky = tone(look(cx), 0);
     let rows = chart.rows.iter().enumerate().map(|(row, (label, values))| {
         let values = values.iter().enumerate().map(|(at, value)| {

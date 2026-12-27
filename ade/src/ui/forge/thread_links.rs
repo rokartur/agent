@@ -63,7 +63,15 @@ fn tip(label: impl Into<SharedString>, focus: &FocusHandle) -> Tooltip {
 
 /// A round action of the card, named by its tooltip.
 #[allow(clippy::too_many_arguments)]
-fn icon_action(id: impl Into<SharedString>, label: &'static str, color: Hsla, build: impl FnOnce(Stateful<Div>) -> Stateful<Div>, press: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+fn icon_action(
+    id: impl Into<SharedString>,
+    label: &'static str,
+    color: Hsla,
+    build: impl FnOnce(Stateful<Div>) -> Stateful<Div>,
+    press: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
     let over = hover(look(cx));
     let (button, focus) = pressable(id.into(), label, (radius::MD, -2.), false, press, window, cx);
     let button = build(button.flex().flex_none().size(px(24.)).items_center().justify_center().rounded(radius::MD).text_color(color).hover(move |button| button.bg(over)));
@@ -154,7 +162,11 @@ impl ThreadLinks {
 
     fn toggle(&mut self, list: &str, cx: &mut Context<ThreadLinks>) {
         let key = expanded_key(&self.session, list);
-        if self.expanded(list, cx) { storage::remove(&key, cx) } else { storage::set(&key, "1".to_string(), cx) }
+        if self.expanded(list, cx) {
+            storage::remove(&key, cx)
+        } else {
+            storage::set(&key, "1".to_string(), cx)
+        }
         cx.notify();
     }
 
@@ -265,7 +277,12 @@ impl ThreadLinks {
                 };
                 let name = if is_web(&check.url) {
                     let (session, url) = (session.clone(), check.url.clone());
-                    plain(("check", at), check.name.clone(), move |_, window, cx| data::open_link(&session, &url, window, cx), window, cx).min_w_0().truncate().hover(|name| name.underline()).child(check.name).into_any_element()
+                    plain(("check", at), check.name.clone(), move |_, window, cx| data::open_link(&session, &url, window, cx), window, cx)
+                        .min_w_0()
+                        .truncate()
+                        .hover(|name| name.underline())
+                        .child(check.name)
+                        .into_any_element()
                 } else {
                     div().min_w_0().truncate().child(check.name).into_any_element()
                 };
@@ -276,7 +293,7 @@ impl ThreadLinks {
                 .flex_col()
                 .gap(px(8.))
                 .child(text(div(), 500, 14., 20.).px(px(4.)).child(line))
-                .child(ScrollArea::plain("checks", ScrollbarAxis::Vertical).name("Checks").max_h(px(256.)).child(xs(div()).flex().flex_col().children(rows)))
+                .child(ScrollArea::plain("checks", ScrollbarAxis::Vertical).max_h(px(256.)).child(xs(div()).id("rows").role(Role::List).aria_label("Checks").flex().flex_col().children(rows)))
         };
         Popover::new(("checks", number)).trigger(trigger).content(move |_, window, cx| content(window, cx)).w(px(288.)).p(px(8.)).into_any_element()
     }
@@ -398,7 +415,17 @@ impl ThreadLinks {
         });
         let comments = (link.comments > 0).then(|| {
             let label = format!("{} comment{}", link.comments, if link.comments == 1 { "" } else { "s" });
-            div().id(("comments", number)).role(Role::Image).aria_label(label).flex().flex_none().items_center().gap(px(2.)).font_features(tabular()).child(icon("message-circle", 12.)).child(link.comments.to_string())
+            div()
+                .id(("comments", number))
+                .role(Role::Image)
+                .aria_label(label)
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(2.))
+                .font_features(tabular())
+                .child(icon("message-circle", 12.))
+                .child(link.comments.to_string())
         });
         let meta = meta_line(cx)
             .gap(px(6.))
@@ -406,7 +433,14 @@ impl ThreadLinks {
             .when(link.provider == "github", |meta| meta.child(brand("github", 12.)))
             .children(faces)
             .children(comments);
-        div().id(("issue", number)).data("issue", number).pb(px(6.)).child(title).child(meta).when(!link.error.is_empty(), |row| row.child(under(format!("issue-error-{number}"), link.error.clone(), look.warning))).into_any_element()
+        div()
+            .id(("issue", number))
+            .data("issue", number)
+            .pb(px(6.))
+            .child(title)
+            .child(meta)
+            .when(!link.error.is_empty(), |row| row.child(under(format!("issue-error-{number}"), link.error.clone(), look.warning)))
+            .into_any_element()
     }
 }
 

@@ -1,6 +1,6 @@
 // Where a generated key's value comes from, as the chain T3 Code shows behind its layers button: the project's own
 // settings, this device's settings.json, the repository's agent.json and the built-in default. Rust resolves the
-// layers and says which one wins in the field's marker (ade/tauri/src/settings.rs); this reads the marker back, and
+// layers and says which one wins in the field's marker (ade/host/src/settings.rs); this reads the marker back, and
 // the same key at device scope fills in the layers under the project's.
 import { interpolate, msg } from "./internationalization";
 import type { SettingField } from "./ipc";

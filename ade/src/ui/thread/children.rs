@@ -465,7 +465,14 @@ impl ChildApprovals {
         let stale = |update: &Update| {
             matches!(
                 update.record.event,
-                Event::Permission { .. } | Event::Answered { .. } | Event::TurnEnd { .. } | Event::Replay | Event::Link { .. } | Event::TransferChanged { .. } | Event::Title { .. } | Event::Handoff { .. }
+                Event::Permission { .. }
+                    | Event::Answered { .. }
+                    | Event::TurnEnd { .. }
+                    | Event::Replay
+                    | Event::Link { .. }
+                    | Event::TransferChanged { .. }
+                    | Event::Title { .. }
+                    | Event::Handoff { .. }
             )
         };
         let approvals = cx.new(|cx| Polled::new(held, |list: &Vec<ChildApproval>| !list.is_empty(), stale, cx));
@@ -546,7 +553,12 @@ impl ChildApprovals {
             .map(|(at, option)| {
                 let choose = choose.clone();
                 let label = if option.name.is_empty() { option.id.clone() } else { option.name.clone() };
-                Button::new(("option", at)).size_of(Size::Sm).variant(Variant::Secondary).label(label).disabled(pending).on_click(cx.listener(move |this, _, _, cx| choose(this, option.id.clone(), cx)))
+                Button::new(("option", at))
+                    .size_of(Size::Sm)
+                    .variant(Variant::Secondary)
+                    .label(label)
+                    .disabled(pending)
+                    .on_click(cx.listener(move |this, _, _, cx| choose(this, option.id.clone(), cx)))
             })
             .collect();
         let look = look(cx);

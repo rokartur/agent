@@ -1,4 +1,4 @@
-// Add project's commands (ade/tauri/src/project_sources.rs and folder_dialog.rs). Tauri turns a Rust parameter
+// Add project's commands (ade/host/src/project_sources.rs and folder_dialog.rs). Tauri turns a Rust parameter
 // `partial_path` into the argument `partialPath`, so the arguments below are camelCase; the results keep Rust's names.
 
 import { invoke } from "@tauri-apps/api/core";

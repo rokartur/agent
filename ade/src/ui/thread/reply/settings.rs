@@ -15,6 +15,7 @@ use super::nature::Row;
 use super::parts::{Desk, GROUPS, NextGroup, PreviousGroup, Rows, bind_groups, copy, inner, mono, pane, scroll, status};
 use super::{Page, nature};
 use crate::look::{look, radius, text};
+use crate::ui::keys::{self, composing};
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::focus_ring;
 use crate::ui::kit::input::Input;
@@ -188,7 +189,11 @@ impl Settings {
 
     fn lay(&mut self, cx: &mut Context<Settings>) {
         let all = nature::rows(&self.page, false);
-        self.repos = if self.editing.is_empty() { HashMap::new() } else { all.iter().filter_map(|row| profile(row).filter(|[action, ..]| action == "repo").map(|[.., name]| (name, row.label.clone()))).collect() };
+        self.repos = if self.editing.is_empty() {
+            HashMap::new()
+        } else {
+            all.iter().filter_map(|row| profile(row).filter(|[action, ..]| action == "repo").map(|[.., name]| (name, row.label.clone()))).collect()
+        };
         let (config, searching) = (self.config(), self.searching());
         let words = |row: Row| {
             if config {
@@ -500,8 +505,15 @@ impl Settings {
     }
 
     fn take_action(&mut self, key: &str, window: &mut Window, cx: &mut Context<Settings>) {
-        if self.take_key(key, false, false, None, window, cx) {
+        if self.take_key(key, false, keys::held(cx), None, window, cx) {
             cx.stop_propagation();
+        }
+    }
+
+    /// ⌘← and ^A are the field's own way to its start, which its action does not tell from Home.
+    fn take_edge(&mut self, key: &str, window: &mut Window, cx: &mut Context<Settings>) {
+        if !window.modifiers().modified() {
+            self.take_action(key, window, cx);
         }
     }
 
@@ -559,8 +571,13 @@ impl Settings {
             .iter()
             .enumerate()
             .map(|(at, name)| {
-                let click = cx.listener(move |this: &mut Settings, _, window: &mut Window, cx: &mut Context<Settings>| if this.list.is_some() { this.providers(if at == 1 { "web" } else { "models" }, None, window, cx) } else { this.open(at, window, cx) });
-                let button = Button::new(("tab", at)).variant(Variant::Secondary).label(*name).disabled(busy).on_click(click).when(at == chosen, |tab| tab.bg(accent).font_weight(gpui_kit::FontWeight::BOLD));
+                let click = cx.listener(
+                    move |this: &mut Settings, _, window: &mut Window, cx: &mut Context<Settings>| {
+                        if this.list.is_some() { this.providers(if at == 1 { "web" } else { "models" }, None, window, cx) } else { this.open(at, window, cx) }
+                    },
+                );
+                let button =
+                    Button::new(("tab", at)).variant(Variant::Secondary).label(*name).disabled(busy).on_click(click).when(at == chosen, |tab| tab.bg(accent).font_weight(gpui_kit::FontWeight::BOLD));
                 div().id(("tab-of", at)).role(Role::Tab).aria_label(*name).aria_selected(at == chosen).child(button)
             })
             .collect();
@@ -572,7 +589,13 @@ impl Settings {
             Button::new(id).variant(Variant::Secondary).label(label).on_click(cx.listener(move |this, _, window, cx| click(this, window, cx)))
         };
         let choices = match self.tab {
-            USAGE => Some(div().flex().gap(px(4.)).child(button("day", "Day", cx, |this, window, cx| this.report(0, false, window, cx))).child(button("week", "Week", cx, |this, window, cx| this.report(1, false, window, cx)))),
+            USAGE => Some(
+                div()
+                    .flex()
+                    .gap(px(4.))
+                    .child(button("day", "Day", cx, |this, window, cx| this.report(0, false, window, cx)))
+                    .child(button("week", "Week", cx, |this, window, cx| this.report(1, false, window, cx))),
+            ),
             STATS => {
                 let period = ["All time", "Last 7 days", "Last 30 days"][self.period];
                 let ring = self.focused.then(|| focus_ring(radius::MD, 0., 2., cx));
@@ -583,14 +606,15 @@ impl Settings {
                         .gap(px(4.))
                         .rounded(radius::MD)
                         .child(button("period", period, cx, |this, window, cx| this.report((this.period + 1) % 3, this.models, window, cx)))
-                        .child(button("overview", "Overview", cx, |this, window, cx| this.report(this.period, false, window, cx)))
-                        .child(button("by-model", "Models", cx, |this, window, cx| this.report(this.period, true, window, cx)))
+                        .child(button("overview", "Overview", cx, |this, window, cx| this.report(this.period, false, window, cx)).pressed(!self.models))
+                        .child(button("by-model", "Models", cx, |this, window, cx| this.report(this.period, true, window, cx)).pressed(self.models))
                         .children(ring),
                 )
             }
             _ => None,
         };
-        let words = pane("summary", true, &self.summary.0, &self.summary.1, window, cx, mono(cx).data("tag", "pre").whitespace_nowrap().child(selectable("summary-text", plain(self.page.text.clone())))).max_h(window.viewport_size().height * 0.48);
+        let words = pane("summary", true, &self.summary.0, &self.summary.1, window, cx, mono(cx).whitespace_nowrap().child(selectable("summary-text", plain(self.page.text.clone()))))
+            .max_h(window.viewport_size().height * 0.48);
         div().flex().flex_col().min_h_0().gap(px(8.)).children(choices).child(words).child(button("copy", "Copy · Ctrl+S", cx, |this, _, cx| this.copy(cx)))
     }
 }
@@ -624,7 +648,7 @@ impl Page for Settings {
 
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Settings>) -> bool {
         let (stroke, held) = (&event.keystroke, event.is_held);
-        if stroke.modifiers.platform || stroke.modifiers.alt || stroke.is_ime_in_progress() || stroke.key == "escape" {
+        if stroke.modifiers.platform || stroke.modifiers.alt || composing(stroke) || stroke.key == "escape" {
             return false;
         }
         if stroke.modifiers.control {
@@ -654,6 +678,7 @@ impl Render for Settings {
         let (busy, high) = (self.busy(cx), window.viewport_size().height);
         let column = div()
             .id("settings")
+            .data("aria-busy", busy)
             .track_focus(&self.body)
             .key_context(GROUPS)
             .flex()
@@ -676,6 +701,8 @@ impl Render for Settings {
             .capture_action(cx.listener(|this, _: &field::MoveRight, window, cx| this.take_action("right", window, cx)))
             .capture_action(cx.listener(|this, _: &field::MovePageUp, window, cx| this.take_action("pageup", window, cx)))
             .capture_action(cx.listener(|this, _: &field::MovePageDown, window, cx| this.take_action("pagedown", window, cx)))
+            .capture_action(cx.listener(|this, _: &field::MoveHome, window, cx| this.take_edge("home", window, cx)))
+            .capture_action(cx.listener(|this, _: &field::MoveEnd, window, cx| this.take_edge("end", window, cx)))
             .capture_action(cx.listener(|this, _: &field::Enter, window, cx| this.take_action("enter", window, cx)));
         let column = match self.naming.clone() {
             Some(owner) => column.child(self.naming(&owner, busy, cx)),
@@ -683,6 +710,11 @@ impl Render for Settings {
                 let editing = !self.editing.is_empty();
                 let tabs = (!editing).then(|| self.tabs(busy, cx));
                 let filter = if editing { "Filter skills" } else { "Filter choices" };
+                self.field.update(cx, |field, cx| {
+                    if field.presentation().placeholder().as_ref() != filter {
+                        field.set_placeholder(filter, window, cx);
+                    }
+                });
                 let search = self.searching().then(|| {
                     let clicked = cx.listener(|this: &mut Settings, _: &gpui_kit::MouseDownEvent, _, _| this.typing |= this.config());
                     div().id("filter").capture_any_mouse_down(clicked).child(Input::new(&self.field, filter).labelled())
@@ -691,7 +723,8 @@ impl Render for Settings {
                     self.summary(window, cx).into_any_element()
                 } else {
                     let draw = cx.processor(move |this: &mut Settings, at: usize, _, cx| this.draw(at, busy, cx));
-                    let rows = self.rows.draw("rows", "Settings", 0., high * 0.42, inner(WIDTH, window), draw).flex_shrink(1.).h(high * 0.42).when(self.shown.is_empty(), |rows| rows.child("No matches."));
+                    let rows =
+                        self.rows.draw("rows", "Settings", 0., high * 0.42, inner(WIDTH, window), draw).flex_shrink(1.).h(high * 0.42).when(self.shown.is_empty(), |rows| rows.child("No matches."));
                     let help: Option<SharedString> = if self.list.is_some() {
                         Some("Shift + ↑ / ↓ to move · Tab to switch lists".into())
                     } else if editing {
@@ -703,7 +736,10 @@ impl Render for Settings {
                     };
                     div().flex().flex_col().min_h_0().gap(px(8.)).child(rows).children(help).into_any_element()
                 };
-                let back = Button::new("back").variant(Variant::Secondary).label(if self.list.is_some() || editing { "Back" } else { "Done" }).on_click(cx.listener(|this, _, window, cx| this.back(window, cx)));
+                let back = Button::new("back")
+                    .variant(Variant::Secondary)
+                    .label(if self.list.is_some() || editing { "Back" } else { "Done" })
+                    .on_click(cx.listener(|this, _, window, cx| this.back(window, cx)));
                 column.children(tabs).children(search).child(content).child(back)
             }
         };

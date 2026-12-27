@@ -64,10 +64,27 @@ fn user_agent() -> String {
     format!("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/{safari}.0 Safari/605.1.15")
 }
 
+thread_local! {
+    /// The cookies of a session last as long as its store, and WebKit drops that with the profile's last page.
+    static STORES: RefCell<HashMap<[u8; 16], Retained<WKWebsiteDataStore>>> = RefCell::default();
+    static SAVES: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Writes a store's cookies to the disk now: WebKit does it a while after they came, and an app that quits before that
+/// loses them.
+fn save_cookies(store: &WKWebsiteDataStore) {
+    // SAFETY: on the main thread, with a handler WebKit copies.
+    unsafe {
+        let cookies = store.httpCookieStore();
+        if cookies.respondsToSelector(sel!(_flushCookiesToDiskWithCompletionHandler:)) {
+            let done = RcBlock::new(|| {});
+            let _: () = msg_send![&*cookies, _flushCookiesToDiskWithCompletionHandler: &*done];
+        }
+    }
+}
+
 pub fn builder<'a>(profile: Option<&std::path::Path>) -> WebViewBuilder<'a> {
     if let Some(profile) = profile {
-        // The cookies of a session last as long as its store, and WebKit drops that with the profile's last page.
-        thread_local!(static STORES: RefCell<HashMap<[u8; 16], Retained<WKWebsiteDataStore>>> = RefCell::default());
         let id = store_id(profile);
         // SAFETY: on the main thread.
         let store = unsafe { WKWebsiteDataStore::dataStoreForIdentifier(&NSUUID::from_bytes(id), main_thread()) };
@@ -83,10 +100,26 @@ pub fn builder<'a>(profile: Option<&std::path::Path>) -> WebViewBuilder<'a> {
 }
 
 pub fn engine(view: &wry::WebView, allows: Allows, heard: Listener, cx: AsyncApp, outside: impl Fn(Outside) + 'static) -> Result<Rc<Webkit>, String> {
+    if !SAVES.replace(true) {
+        // The app is busy opening the page.
+        cx.spawn(async move |cx| {
+            cx.update(|cx| {
+                let save = |_: &mut gpui_kit::App| {
+                    STORES.with_borrow(|stores| stores.values().for_each(|store| save_cookies(store)));
+                    async {}
+                };
+                cx.on_app_quit(save).detach();
+            });
+        })
+        .detach();
+    }
     Ok(Webkit::new(heard, cx, outside, |engine| Box::new(Mac::new(view, allows, engine))))
 }
 
 pub fn forget(profile: &std::path::Path) {
+    // The store's class sets WebKit up only with a store of its own, and the app forgets as it starts, before any page.
+    // SAFETY: on the main thread.
+    drop(unsafe { WKWebsiteDataStore::nonPersistentDataStore(main_thread()) });
     let done = RcBlock::new(|error: *mut NSError| {
         // SAFETY: WebKit passes an error or null.
         if let Some(error) = unsafe { error.as_ref() } {
@@ -284,7 +317,7 @@ define_class!(
         #[unsafe(method(webView:resourceLoad:didCompleteWithError:response:))]
         fn completed(&self, _view: &WKWebView, load: &AnyObject, error: Option<&NSError>, _response: Option<&NSURLResponse>) {
             let (Some(engine), Some(error)) = (self.ivars().engine.upgrade(), error) else { return };
-            engine.protocol("Network.loadingFailed", json!({ "requestId": load_id(load), "errorText": error.localizedDescription().to_string(), "canceled": is_cancelled(error) }));
+            engine.protocol("Network.loadingFailed", json!({ "requestId": load_id(load), "errorText": reason(error), "canceled": is_cancelled(error) }));
         }
     }
 );
@@ -305,6 +338,26 @@ fn address(view: &WKWebView) -> Option<Url> {
 }
 
 /// A load another one replaced, one the user stopped, or one a delegate of ours refused.
+/// Why a load failed, by the name every agent and developer knows from Chromium; WebKit's words, in the system's
+/// language, for the rest.
+fn reason(error: &NSError) -> String {
+    let name = match error.code() {
+        _ if error.domain().to_string() != "NSURLErrorDomain" => "",
+        -1001 => "TIMED_OUT",
+        -1003 | -1006 => "NAME_NOT_RESOLVED",
+        -1004 => "CONNECTION_REFUSED",
+        -1005 => "CONNECTION_CLOSED",
+        -1007 => "TOO_MANY_REDIRECTS",
+        -1009 => "INTERNET_DISCONNECTED",
+        -1011 | -1017 => "INVALID_RESPONSE",
+        -1200 => "SSL_PROTOCOL_ERROR",
+        -1201 | -1204 => "CERT_DATE_INVALID",
+        -1202 | -1203 => "CERT_AUTHORITY_INVALID",
+        _ => "",
+    };
+    if name.is_empty() { error.localizedDescription().to_string() } else { format!("net::ERR_{name}") }
+}
+
 fn is_cancelled(error: &NSError) -> bool {
     let domain = error.domain().to_string();
     (domain == "NSURLErrorDomain" && error.code() == -999) || (domain == "WebKitErrorDomain" && error.code() == 102)
@@ -345,7 +398,7 @@ impl Delegate {
         let Some(engine) = self.ivars().engine.upgrade() else { return };
         if !is_cancelled(error) {
             let failing = error.userInfo().objectForKey(ns_string!("NSErrorFailingURLKey")).and_then(|url| url.downcast::<NSURL>().ok());
-            engine.protocol("Network.loadingFailed", json!({ "requestId": "", "type": "Document", "errorText": error.localizedDescription().to_string() }));
+            engine.protocol("Network.loadingFailed", json!({ "requestId": "", "type": "Document", "errorText": reason(error) }));
             if let Some(url) = failing.and_then(|url| parsed(&url)) {
                 engine.hear(Heard::Frame(Frame::NavigationFailed { url }));
             }
@@ -802,6 +855,10 @@ impl Native for Mac {
         engine.later(async move { png.recv().await.ok().flatten() }, move |png| answer(png.ok_or_else(none)));
     }
 
+    fn hovers(&self) -> bool {
+        self.view.window().is_some_and(|window| window.isKeyWindow())
+    }
+
     fn pointer(&self, pointer: Pointer) {
         let kind = match (pointer.kind, pointer.button, pointer.held) {
             (Press::Down, Button::Right, _) => NSEventType::RightMouseDown,
@@ -953,6 +1010,7 @@ impl Drop for Mac {
             self.view.stopLoading();
             self.view.setNavigationDelegate(None);
             self.view.setUIDelegate(None);
+            save_cookies(&self.view.configuration().websiteDataStore());
             if self.view.respondsToSelector(sel!(_setResourceLoadDelegate:)) {
                 let _: () = msg_send![&*self.view, _setResourceLoadDelegate: None::<&AnyObject>];
             }
