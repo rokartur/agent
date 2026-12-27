@@ -1,6 +1,28 @@
 //! The file tree, the editor and the previews (`file*.ts*`, `editor-*.ts`, `pdf-*.ts*`, `outside-file.tsx`,
 //! `annotate*.ts*`).
 
+mod annotate;
+mod binary;
+pub mod comments;
+mod crypto;
+mod csv;
+mod database;
+mod disk;
+mod documents;
+pub mod editors;
+mod explorer;
+mod find;
+mod kind;
+mod lines;
+pub mod link;
+mod notebook;
+mod office;
+mod package;
+mod pdf;
+pub mod ports;
+mod xml;
+mod zip;
+
 use ade_core::layout::Tab;
 use gpui_kit::{App, Task, Window};
 

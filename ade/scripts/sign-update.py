@@ -4,12 +4,12 @@
 A Windows or Linux package is a folder, ADE, zipped or tarred. Agent takes it as an update only when ADE holds
 `update-manifest`, its version, its target and every other file with its SHA-256 and size, and `update-manifest.sig`,
 the manifest's Ed25519 signature by the release key, whose public half Agent holds as RELEASE_KEY in
-tauri/src/updates/manifest.rs. This script is the release side of that contract:
+host/src/updates/manifest.rs. This script is the release side of that contract:
 
-    sign-tauri-update.py sign FOLDER --version VERSION --target TARGET < key.pem
-    sign-tauri-update.py sign-file FILE < key.pem
-    sign-tauri-update.py verify PACKAGE [--version VERSION] [--target TARGET] [--detached SIGNATURE]
-    sign-tauri-update.py release-key
+    sign-update.py sign FOLDER --version VERSION --target TARGET < key.pem
+    sign-update.py sign-file FILE < key.pem
+    sign-update.py verify PACKAGE [--version VERSION] [--target TARGET] [--detached SIGNATURE]
+    sign-update.py release-key
 
 `sign` writes FOLDER/update-manifest and FOLDER/update-manifest.sig; `sign-file` writes FILE.sig, the detached
 signature of FILE. `verify` checks a folder, .zip or .tar.gz as Agent checks a download: the signature by RELEASE_KEY,
@@ -20,7 +20,7 @@ The private key is an Ed25519 key in PKCS#8 PEM (`openssl genpkey -algorithm ed2
 only: it never sits in a file, an argument or another program's environment. The script signs only with the key
 whose public half is RELEASE_KEY in the Rust source beside it, so a wrong secret fails the release instead of shipping
 updates every installed Agent refuses. Ed25519 is RFC 8032's, in Python's standard library; it is deterministic, so
-the signatures are byte for byte OpenSSL's. sign-tauri-update_test.py checks them against the RFC's vectors and
+the signatures are byte for byte OpenSSL's. sign-update_test.py checks them against the RFC's vectors and
 OpenSSL, and manifest.rs's tests check them with ring, as Agent does.
 """
 
@@ -40,7 +40,7 @@ import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
-RUST_SOURCE = Path(__file__).resolve().parent.parent / "tauri" / "src" / "updates" / "manifest.rs"
+RUST_SOURCE = Path(__file__).resolve().parent.parent / "host" / "src" / "updates" / "manifest.rs"
 MANIFEST = "update-manifest"
 SIGNATURE = "update-manifest.sig"
 HEADER = "agent-update-manifest 1"
@@ -607,7 +607,7 @@ def verify_package(package: Path, version: str | None, target: str | None, detac
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="sign-tauri-update.py", description=__doc__.split("\n\n")[0])
+    parser = argparse.ArgumentParser(prog="sign-update.py", description=__doc__.split("\n\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
     command = commands.add_parser("sign", help="write FOLDER/update-manifest and its signature; the key on stdin")
     command.add_argument("folder", type=Path)
@@ -632,7 +632,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(_b64(release_key()))
     except Refusal as refusal:
-        print(f"sign-tauri-update.py: {refusal}", file=sys.stderr)
+        print(f"sign-update.py: {refusal}", file=sys.stderr)
         return 1
     return 0
 

@@ -28,7 +28,8 @@ export default defineConfig(({ command }) => {
     optimizeDeps: { rolldownOptions: { plugins: [icons()] } },
     build: {
       rolldownOptions: {
-        input: { main: "index.html", mobile: "mobile.html" },
+        // The app is native: only the page phones and browsers get is packaged.
+        input: { mobile: "mobile.html" },
         output: { codeSplitting: { groups: chunkGroups } },
       },
     },
