@@ -24,10 +24,10 @@ use crate::prefs;
 use crate::ui::icons::icon;
 use crate::ui::kit::badge::Badge;
 use crate::ui::kit::button::{Button, Size, Variant};
+use crate::ui::kit::combobox::{Choice, Combobox};
 use crate::ui::kit::kbd::Kbd;
 use crate::ui::kit::menu::{Item, Menu};
 use crate::ui::kit::overlay::Align;
-use crate::ui::kit::select::{Choice, Select};
 use crate::ui::kit::switch::Switch;
 use crate::ui::kit::toast_stack::{self, Toast};
 use crate::ui::kit::tooltip::{Tooltip, tip};
@@ -510,18 +510,23 @@ impl KeysPage {
         let choices = choices.into_iter().map(|spec| {
             let keys = self.rows.iter().filter(|row| row.command == spec.id && row.rule.is_some() && !row.unassigned).filter_map(|row| caps(&row.key));
             let row = div().flex().w_full().items_center().justify_between().gap(px(8.)).child(div().min_w_0().truncate().child(spec.title.clone()));
-            Choice::new(spec.id.clone(), spec.title.clone()).row(row.child(div().flex().flex_none().items_center().gap(px(4.)).children(keys)))
+            // Found by its title, its id and T3 Code's name for it.
+            let words = commands::T3_ALIASES.iter().filter(|(_, id)| spec.id == *id).map(|(name, _)| *name).chain([spec.id.as_ref()]);
+            Choice::new(spec.id.clone(), spec.title.clone()).keywords(words.map(|word| word.to_string())).row(row.child(div().flex().flex_none().items_center().gap(px(4.)).children(keys)))
         });
         let this = cx.weak_entity();
-        // The kit's combobox, which finds a command as its name is typed, is not ported yet.
-        let picker = Select::new("command", tr("Command", cx), command.clone()).placeholder(tr("Search", cx)).options(choices).disabled(off).w(px(256.)).on_change(
-            move |command, _, cx| {
+        let picker = Combobox::new("command", tr("Command", cx), command.clone())
+            .placeholder(tr("Search", cx))
+            .options(choices)
+            .disabled(off)
+            .auto_focus()
+            .w(px(256.))
+            .on_change(move |command, _, cx| {
                 let _ = this.update(cx, |this, cx| {
                     this.adding = Some(command.clone());
                     cx.notify();
                 });
-            },
-        );
+            });
         let blocked = problem.is_some_and(|(blocking, _)| blocking);
         let busy = self.saving.as_deref() == Some(NEW);
         let focus = window.use_keyed_state("cancel focus", cx, |_, cx| cx.focus_handle()).read(cx).clone();
@@ -552,7 +557,7 @@ impl KeysPage {
             .child(icon("close", 14.))
             .children(ring);
         let controls = div()
-            .child(div().w(px(256.)).child(picker))
+            .child(picker)
             .children(self.key_control(&id, command, title_of.as_ref(), &draft, true, blocked, off, window, cx).into_iter().flatten())
             .child(Tooltip::text(tr("Cancel", cx)).focus(&focus).on(cancel));
         let row = self.layout(id, texts, controls, window).role(Role::Group).aria_label(named).into_any_element();
