@@ -1,4 +1,4 @@
-//! The programs forge runs: a fixed list, never a name the page gives. Each call names its `Program`, and a value the
+//! The programs forge runs: a fixed list, never a name the window gives. Each call names its `Program`, and a value the
 //! user typed goes in as `--flag=value` or after `--`, so text that starts with `-` stays text.
 
 use std::io::Read;
@@ -146,7 +146,7 @@ impl Cli {
         self.redact(&format!("{} {} failed: {}", program.name(), named(args), said.trim()))
     }
 
-    /// `text` without the tokens this `Cli` carries: an error goes to the page and the log.
+    /// `text` without the tokens this `Cli` carries: an error goes to the window and the log.
     pub fn redact(&self, text: &str) -> String {
         let mut text = text.to_string();
         for (_, value) in &self.env {

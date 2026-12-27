@@ -95,7 +95,7 @@ fn workspace(value: Value) -> Result<ControlRequest, Value> {
 struct Pending {
     request: ControlRequest,
     answer: mpsc::Sender<Value>,
-    /// The page load that took it; None while it waits.
+    /// The load of the window that took it; None while it waits.
     taken_by: Option<String>,
 }
 
@@ -131,8 +131,8 @@ impl Broker {
         Ok(answered)
     }
 
-    /// The next request for the page load `page`, or None while it still works on one. A request an earlier load
-    /// took and never answered is failed: that page is gone.
+    /// The next request for the load `page` of the window, or None while it still works on one. A request an earlier load
+    /// took and never answered is failed: that load is gone.
     pub fn take(&self, page: &str) -> Option<ControlRequest> {
         let mut queue = self.0.lock().unwrap();
         queue.pending.retain(|pending| match &pending.taken_by {
@@ -226,7 +226,7 @@ pub fn user_id() -> Option<u32> {
     None
 }
 
-/// What a request does besides waiting for the window: raise it and tell the page.
+/// What a request does besides waiting for the window: raise it and tell the window.
 pub type Announce = dyn Fn() + Send + Sync;
 
 /// The listening socket. Dropping it stops the listener, which then removes the socket it made.
@@ -1109,7 +1109,7 @@ mod tests {
         assert_eq!(ask("a").unwrap_err(), failure("a", ControlCode::InvalidRequest, "The request id is already in use."));
         assert_eq!(broker.take("page-1").unwrap().request_id, "a");
         assert_eq!(broker.take("page-1"), None);
-        // The page reloads: the request it held is failed, the next one is handed out.
+        // The window reloads: the request it held is failed, the next one is handed out.
         assert_eq!(broker.take("page-2").unwrap().request_id, "b");
         assert_eq!(first.try_recv(), Ok(failure("a", ControlCode::RendererUnavailable, "The Agent window reloaded before it opened the project.")));
         // An answer to a request that is gone changes nothing.

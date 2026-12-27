@@ -31,7 +31,7 @@ pub const WINDOW: &str = "main";
 const TABS_EVENT: &str = "agent-browsers";
 /// A tab the agent wants the user to see.
 const SHOW_EVENT: &str = "agent-browser-show";
-/// The window's page starts or ends a recording of a tab.
+/// The window starts or ends a recording of a tab.
 const RECORD_EVENT: &str = "agent-browser-record";
 
 const DENIED: &str = "This session cannot use the shared browser. Start a new one with Agent browser access on in Settings → Browser.";
@@ -68,7 +68,7 @@ pub struct Agents {
     defaults: Mutex<Defaults>,
 }
 
-/// How the user has new tabs start and the profiles there are, as the window's page keeps them (`browser-prefs.ts`).
+/// How the user has new tabs start and the profiles there are, as the window keeps them.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Defaults {
@@ -146,7 +146,7 @@ struct Inner {
     /// What a drag under way carries, once the page started one.
     drag: Option<Value>,
     viewport: Value,
-    /// Where the window's page shows the tab, or where it last did.
+    /// Where the window shows the tab, or where it last did.
     bounds: BrowserBounds,
     shown: bool,
     console: VecDeque<Value>,
@@ -159,7 +159,7 @@ struct Inner {
     used: std::time::Instant,
 }
 
-/// What the window's page knows of an agent's tab beside its `BrowserState`.
+/// What the window knows of an agent's tab beside its `BrowserState`.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentBrowser {
@@ -302,7 +302,7 @@ impl AgentTab {
         self.inner.lock().unwrap().dialog.is_some()
     }
 
-    /// The window's page placed the tab, or took it off the screen: then it goes on out of sight, since a hidden view
+    /// The window placed the tab, or took it off the screen: then it goes on out of sight, since a hidden view
     /// draws nothing and the agent would see nothing. None hides it: no agent looks at it.
     pub(super) fn place(&self, bounds: Option<BrowserBounds>) -> Option<BrowserBounds> {
         let mut inner = self.inner.lock().unwrap();
@@ -314,7 +314,7 @@ impl AgentTab {
         inner.followed.then(|| inner.bounds.out_of_sight())
     }
 
-    /// One of the tab's protocol events, on CEF's thread. Says whether the window's page has something new to show.
+    /// One of the tab's protocol events, on the tab's own task. Says whether the window has something new to show.
     pub(super) fn heard(&self, method: &str, params: &Value, cdp: &Cdp) -> bool {
         if !HEARD.contains(&method) || !self.is_followed() {
             return false;
@@ -408,7 +408,7 @@ fn agents(app: &AppHandle) -> &Agents {
     &app.state::<Browsers>().inner().agents
 }
 
-/// The tabs an agent works with, as the window's page hears of them.
+/// The tabs an agent works with, as the window hears of them.
 fn followed(agents: &Agents) -> Vec<AgentBrowser> {
     agents.tabs.lock().unwrap().iter().filter(|tab| tab.is_followed()).map(|tab| tab.view()).collect()
 }
@@ -532,7 +532,7 @@ fn call(app: &AppHandle, token: &str, tool: &str, input: &Value) -> Result<Value
     act::run(app, &session, tool, input)
 }
 
-/// What the window's page does with an agent's tab.
+/// What the window does with an agent's tab.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum AgentBrowserAction {
@@ -558,7 +558,7 @@ fn tab(browsers: &Browsers, id: &str) -> Result<Arc<AgentTab>, String> {
     browsers.agents.tabs.lock().unwrap().iter().find(|tab| tab.id == id).cloned().ok_or_else(|| "This tab has closed.".into())
 }
 
-/// An agent's tab as the window's page finds it: the tab opened before the page heard of it.
+/// An agent's tab as the window finds it: the tab opened before the window heard of it.
 pub fn agent_browser_state(webview: Window, browsers: State<Browsers>, id: String) -> Result<BrowserState, String> {
     let known = browsers.get(&policy::tab_label(&own_window(&webview)?, &id)?).ok_or("This tab has closed.")?;
     let view = known.inner.lock().unwrap().view.clone();

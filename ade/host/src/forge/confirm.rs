@@ -1,4 +1,4 @@
-//! Confirmation the page cannot skip: an action that merges, closes, deletes, publishes or writes on the default
+//! Confirmation the window cannot skip: an action that merges, closes, deletes, publishes or writes on the default
 //! branch does nothing without the token of its own ask. The token is bound to this process, the folder, the action
 //! and the state it was asked in, so a yes to one state is not a yes to another.
 

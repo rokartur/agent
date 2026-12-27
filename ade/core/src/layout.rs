@@ -33,7 +33,7 @@ pub struct Dock {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Node {
     /// Children side by side (`row`) or stacked (`column`); `sizes` are their shares, in any unit. Integers: a float
-    /// reaches the page typed as nullable, for NaN.
+    /// reaches the phone page typed as nullable, for NaN.
     Split {
         axis: Axis,
         sizes: Vec<u32>,
@@ -94,7 +94,7 @@ pub enum Tab {
         line: Option<u32>,
         column: Option<u32>,
         preview: Option<bool>,
-        /// Open the local HTML viewer, which has no access to the page's IPC.
+        /// Open the local HTML viewer, which has no way to call the app.
         document: bool,
     },
     Terminal {

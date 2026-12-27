@@ -228,8 +228,8 @@ pub fn start(app: &AppHandle, root: &Path, store: Store, args: &[String], bench:
     app.manage(environments::Environments::default());
     app.manage(local_page::LocalPages::default());
     app.manage(browser::Browsers::default());
-    app.manage(media::Media::new());
-    app.manage(speech::Speech::new());
+    app.manage(media::Media::default());
+    app.manage(speech::Speech::default());
     app.manage(providers::Probes::default());
     app.manage(worktrees::Worktrees::default());
     #[cfg(windows)]

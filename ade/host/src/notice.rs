@@ -1,4 +1,4 @@
-//! System notifications that open what they name. A click brings the window to the front and hands the page an `Opened`
+//! System notifications that open what they name. A click brings the window to the front and hands it an `Opened`
 //! item, which it resolves then: the session may have moved or gone since the notice was posted.
 
 use crate::shell::AppHandle;

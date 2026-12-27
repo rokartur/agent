@@ -19,12 +19,13 @@ mod thread_links;
 mod tracker;
 mod tracker_model;
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use ade_core::layout::Tab;
 use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, FocusHandle, Focusable, Window, div, px};
+use gpui_kit::{App, Context, Entity, FocusHandle, Focusable, Global, Window, div, px};
 
 pub use self::git_actions::GitActions;
 use self::links::LinkedList;
@@ -56,8 +57,33 @@ impl PullRequestPanel {
         let tab = Tab::PullRequest { session: session.clone() };
         let close: Close = Rc::new(move |window, cx| nav::go(Go::CloseTab(tab.clone()), window, cx));
         let project = project_of(&session, cx);
-        PullRequestPanel(cx.new(|cx| Items::new(session, project, Forge::PullRequests, None, close, window, cx)))
+        let kept = cx.default_global::<Kept>().0.get(&session).copied();
+        let (kind, number) = kept.map_or((Forge::PullRequests, None), |(kind, number)| (kind, Some(number)));
+        cx.on_release({
+            let session = session.clone();
+            move |panel: &mut PullRequestPanel, cx| {
+                let shown = panel.0.read(cx).kept();
+                let kept = &mut cx.default_global::<Kept>().0;
+                match shown {
+                    Some(shown) => kept.insert(session, shown),
+                    None => kept.remove(&session),
+                };
+            }
+        })
+        .detach();
+        PullRequestPanel(cx.new(|cx| Items::new(session, project, kind, number, close, window, cx)))
     }
+}
+
+/// What the pull requests panel of a session showed when it went away, for the tab brought back.
+#[derive(Default)]
+struct Kept(HashMap<String, (Forge, u64)>);
+
+impl Global for Kept {}
+
+/// A new tab for the session starts at the list.
+pub fn starts_anew(session: &str, cx: &mut App) {
+    cx.default_global::<Kept>().0.remove(session);
 }
 
 impl TabContent for PullRequestPanel {}

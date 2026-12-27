@@ -562,6 +562,14 @@ impl DispatchTree {
         self.focusable_node_ids.get(&target).copied()
     }
 
+    // Agent's change: where keys go when nothing has the focus.
+    pub(crate) fn body_node_id(&self) -> Option<DispatchNodeId> {
+        self.nodes
+            .iter()
+            .position(|node| node.context.as_ref().is_some_and(|context| context.contains("Body")))
+            .map(DispatchNodeId)
+    }
+
     pub(crate) fn root_node_id(&self) -> DispatchNodeId {
         debug_assert!(!self.nodes.is_empty());
         DispatchNodeId(0)

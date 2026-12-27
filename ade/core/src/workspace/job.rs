@@ -189,7 +189,7 @@ impl Failure {
     }
 }
 
-/// The worktree a job made, as the page gets it.
+/// The worktree a job made, as the window gets it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct WorktreeInfo {
@@ -659,7 +659,7 @@ pub fn approval_status(root: &Path, repo: &Path, layers: &Layers) -> Result<Vec<
     Ok(statuses)
 }
 
-/// Approves `script` only when it is one of the scripts `repo` runs on its own right now: the page cannot approve a
+/// Approves `script` only when it is one of the scripts `repo` runs on its own right now: the window cannot approve a
 /// text the repository does not hold, or one edited since the user saw it.
 pub fn approve_current(root: &Path, repo: &Path, layers: &Layers, script: &str) -> Result<(), String> {
     if !approval_status(root, repo, layers)?.iter().any(|status| !status.kind.starts_with("worktreeLayout.") && status.script == script) {
@@ -696,7 +696,7 @@ pub enum SettleResult {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Settled {
     pub results: Vec<SettleResult>,
-    /// The actions whose terminals and processes the page stops (`stopOnSettle`), by id.
+    /// The actions whose terminals and processes the window stops (`stopOnSettle`), by id.
     pub stop: Vec<String>,
 }
 
@@ -1171,7 +1171,7 @@ mod tests {
         assert_eq!(status[0].file, "agent.json");
         approve_current(&root, &repo, &Layers::default(), "bun install").unwrap();
         assert!(approval_status(&root, &repo, &Layers::default()).unwrap()[0].approved);
-        // The page cannot approve a text the repository does not hold, or an edited one.
+        // The window cannot approve a text the repository does not hold, or an edited one.
         let error = approve_current(&root, &repo, &Layers::default(), "rm -rf /").unwrap_err();
         assert!(error.contains("Nothing was approved"), "{error}");
         assert!(!approved(&root, &repo, "rm -rf /").unwrap());

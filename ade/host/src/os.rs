@@ -1,4 +1,4 @@
-//! What the OS hands the app: links, later launches' arguments and notification clicks become `Opened` items the page
+//! What the OS hands the app: links, later launches' arguments and notification clicks become `Opened` items the window
 //! takes; notifications, sounds and the unread badge go the other way.
 
 use std::sync::Mutex;
@@ -17,14 +17,14 @@ pub fn skip_window_restoration() {
     defaults.setBool_forKey(true, &objc2_foundation::NSString::from_str("ApplePersistenceIgnoreState"));
 }
 
-/// Something the OS asked the window to show. The page takes them with `take_opened` at start and on each `opened`
-/// event, so one that arrives before the page loads waits here.
+/// Something the OS asked the window to show. The window takes them with `take_opened` at start and on each `opened`
+/// event, so one that arrives before the window is up waits here.
 #[derive(Clone, Debug, PartialEq, Serialize, specta::Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Opened {
     /// A directory a launch named, as an absolute path.
     Project { dir: String },
-    /// A click on the notification of this session; the page finds where it shows at click time.
+    /// A click on the notification of this session; the window finds where it shows at click time.
     Session { session: String },
     /// A click on a bot's notification.
     Thread { id: String },
@@ -38,7 +38,7 @@ impl Inbox {
     }
 }
 
-/// Queues `opened` for the page. The caller brings the window to the front when a person asked for it.
+/// Queues `opened` for the window. The caller brings the window to the front when a person asked for it.
 pub fn deliver(app: &AppHandle, opened: Vec<Opened>) {
     app.state::<Inbox>().0.lock().unwrap().extend(opened);
     let _ = app.emit("opened", ());

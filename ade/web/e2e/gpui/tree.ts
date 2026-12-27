@@ -276,6 +276,10 @@ export function read(shown: Shown): Node {
       node.parent.raw.data = { ...node.parent.raw.data, ...data };
       continue;
     }
+    // What is drawn over everything stands at the end of the tree; `.data("in", "chat")` says where it belongs.
+    const home = node.raw.data?.in;
+    const belongs = home && nodes.find((other) => other.raw.data?.testid === home);
+    if (belongs) node.parent = belongs;
     node.parent.children.push(node);
   }
   return root;
