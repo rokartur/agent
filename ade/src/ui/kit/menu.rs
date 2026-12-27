@@ -336,7 +336,8 @@ pub(super) struct Tree {
     /// The depth that has the keyboard.
     active: usize,
     typing: Typing,
-    waits: Option<Task<()>>,
+    /// What happens soon at a row, by its depth and place.
+    waits: Option<(usize, usize, Task<()>)>,
     safe: Option<Safe>,
     pointer: Point<Pixels>,
 }
@@ -424,13 +425,14 @@ impl Tree {
             if let Some((safe, submenu)) = self.safe.as_mut().zip(submenu)
                 && safe.holds(at, submenu)
             {
-                self.waits = Some(cx.spawn_in(window, async move |tree, cx| {
+                let soon = cx.spawn_in(window, async move |tree, cx| {
                     cx.background_executor().timer(REST).await;
                     let _ = tree.update_in(cx, |tree, window, cx| {
                         tree.safe = None;
                         tree.enter(depth, row, window, cx);
                     });
-                }));
+                });
+                self.waits = Some((depth, row, soon));
                 return;
             }
         }
@@ -446,7 +448,7 @@ impl Tree {
         let level = &self.levels[depth];
         let opens = level.rows.get(row).filter(|does| level.open != Some(row) && does.submenu && !does.disabled);
         self.waits = opens.is_some().then(|| {
-            cx.spawn(async move |tree, cx| {
+            let soon = cx.spawn(async move |tree, cx| {
                 cx.background_executor().timer(REST).await;
                 // Rows may have come before it meanwhile, and the chosen one is still this one.
                 let _ = tree.update(cx, |tree: &mut Tree, cx| {
@@ -455,7 +457,8 @@ impl Tree {
                         tree.open_submenu(depth, row, Start::None, cx);
                     }
                 });
-            })
+            });
+            (depth, row, soon)
         });
     }
 
@@ -781,7 +784,8 @@ fn draw(tree: &Entity<Tree>, depth: usize, index: usize, item: Item, submenu: Op
                 if tree.levels.get(depth).is_some_and(|level| level.open == Some(index)) {
                     tree.safe = Some(Safe { from: at, last: at });
                 } else {
-                    tree.waits = None;
+                    // The row the pointer came to may have heard of it first, and waits for its own submenu.
+                    tree.waits.take_if(|(at, row, _)| (*at, *row) == (depth, index));
                     // A context menu has no row chosen between its rows; the others keep the last one.
                     if dress == Dress::Context && tree.levels.get(depth).is_some_and(|level| level.row == Some(index)) {
                         tree.highlight(depth, None, false, window, cx);
