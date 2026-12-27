@@ -2,6 +2,7 @@
 //! A page here is the twin of `web/look/pieces/<name>.tsx`, which shows the same variants at the same places.
 
 mod alert;
+mod annotate;
 mod badge;
 mod button;
 mod checkbox;
@@ -49,6 +50,7 @@ type Page = fn(&mut Window, &mut App) -> AnyElement;
 
 const PAGES: &[(&str, Page)] = &[
     ("alert", alert::page),
+    ("annotate", annotate::page),
     ("badge", badge::page),
     ("button", button::page),
     ("checkbox", checkbox::page),

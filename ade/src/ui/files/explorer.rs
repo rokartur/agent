@@ -1,0 +1,207 @@
+//! What the file tree knows beside its rows: the mentions a dragged one carries, the crumbs over a file, the git status a
+//! folder rolls up from its files, and the order of names (`file-explorer.ts`).
+
+use std::cmp::Ordering;
+use std::collections::HashMap;
+
+/// `@path` for a row of the tree, a folder's trailing `/` dropped; None for the root.
+pub fn mention(path: &str) -> Option<String> {
+    let relative = path.trim_matches('/');
+    (!relative.is_empty()).then(|| format!("@{relative}"))
+}
+
+/// The mentions a drag from `path` carries: the selection when the row is in it, else the row alone.
+pub fn dragged(path: &str, selection: &[String]) -> String {
+    let one = [path.to_string()];
+    let dragged = if selection.iter().any(|selected| selected == path) { selection } else { &one };
+    dragged.iter().filter_map(|path| mention(path)).collect::<Vec<_>>().join(" ")
+}
+
+/// What a drop of `value` adds at the end of `draft`; None for anything but mentions of paths inside the folder. The
+/// CLI reads `@paths`, so a drop never brings another line or an absolute path.
+pub fn mention_suffix(draft: &str, value: &str) -> Option<String> {
+    let paths = value.strip_prefix('@').filter(|_| !value.contains(['\r', '\n', '\0']))?;
+    for path in paths.split(" @") {
+        let drive = path.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) && path.as_bytes().get(1) == Some(&b':');
+        if path.is_empty() || drive || path.split(['\\', '/']).any(|part| matches!(part, "" | "." | "..")) {
+            return None;
+        }
+    }
+    let gap = if draft.is_empty() || draft.ends_with(char::is_whitespace) { "" } else { " " };
+    Some(format!("{gap}{value} "))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Crumb {
+    pub label: String,
+    pub path: String,
+}
+
+/// From the session's folder to `path`; the crumb of a folder ends in `/`, as its id in the tree does.
+pub fn breadcrumbs(root: &str, path: &str) -> Vec<Crumb> {
+    let mut crumbs = vec![Crumb { label: root.into(), path: String::new() }];
+    let parts: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
+    for (index, part) in parts.iter().enumerate() {
+        let prefix = parts[..=index].join("/");
+        let file = index == parts.len() - 1 && !path.ends_with('/');
+        crumbs.push(Crumb { label: part.to_string(), path: if file { prefix } else { format!("{prefix}/") } });
+    }
+    crumbs
+}
+
+/// Strongest first: a conflict outweighs an edit, an edit a deletion.
+const SEVERITY: &str = "!MDAU";
+
+/// The strongest status of anything under each folder, by the folder's id.
+pub fn folder_statuses(changes: &HashMap<String, String>) -> HashMap<String, String> {
+    let rank = |status: &str| SEVERITY.find(status).unwrap_or(SEVERITY.len());
+    let mut found: HashMap<String, String> = HashMap::new();
+    for (path, status) in changes {
+        for (slash, _) in path.match_indices('/') {
+            let best = found.entry(path[..=slash].to_string()).or_insert_with(|| status.clone());
+            if rank(status) < rank(best) {
+                *best = status.clone();
+            }
+        }
+    }
+    found
+}
+
+/// The word a status letter stands for.
+pub fn status_label(status: &str) -> &str {
+    match status {
+        "A" => "Added",
+        "M" => "Modified",
+        "D" => "Deleted",
+        "U" => "Untracked",
+        "!" => "Conflicted",
+        other => other,
+    }
+}
+
+/// The paths that hold every word of `query`, case aside.
+pub fn filter(paths: &[String], query: &str) -> Vec<String> {
+    let query = query.to_lowercase();
+    let words: Vec<&str> = query.split_whitespace().collect();
+    paths
+        .iter()
+        .filter(|path| {
+            let path = path.to_lowercase();
+            words.iter().all(|word| path.contains(word))
+        })
+        .cloned()
+        .collect()
+}
+
+/// The order of `Intl.Collator("en-US", { numeric: true, sensitivity: "base" })` for the names files have: punctuation,
+/// numbers by their value, then letters without their case and accents.
+pub fn natural(a: &str, b: &str) -> Ordering {
+    let (mut a, mut b) = (a.chars().peekable(), b.chars().peekable());
+    loop {
+        let (Some(&left), Some(&right)) = (a.peek(), b.peek()) else { return a.peek().is_some().cmp(&b.peek().is_some()) };
+        let order = if left.is_ascii_digit() && right.is_ascii_digit() {
+            let (left, right) = (number(&mut a), number(&mut b));
+            left.len().cmp(&right.len()).then_with(|| left.cmp(&right))
+        } else {
+            a.next();
+            b.next();
+            weight(left).cmp(&weight(right))
+        };
+        if order != Ordering::Equal {
+            return order;
+        }
+    }
+}
+
+fn number(chars: &mut std::iter::Peekable<std::str::Chars>) -> String {
+    let mut digits = String::new();
+    while let Some(digit) = chars.next_if(char::is_ascii_digit) {
+        digits.push(digit);
+    }
+    digits.trim_start_matches('0').to_string()
+}
+
+fn weight(char: char) -> (u8, u32) {
+    const PUNCTUATION: &str = " _-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$";
+    if let Some(at) = PUNCTUATION.find(char) {
+        return (0, at as u32);
+    }
+    if char.is_ascii_digit() {
+        return (1, char as u32);
+    }
+    let lower = char.to_lowercase().next().unwrap_or(char);
+    let base = match lower {
+        'à'..='å' | 'ā' | 'ă' | 'ą' => 'a',
+        'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' => 'c',
+        'ď' => 'd',
+        'è'..='ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' => 'e',
+        'ĝ' | 'ğ' | 'ġ' | 'ģ' => 'g',
+        'ì'..='ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' => 'i',
+        'ñ' | 'ń' | 'ņ' | 'ň' => 'n',
+        'ò'..='ö' | 'ō' | 'ŏ' | 'ő' => 'o',
+        'ŕ' | 'ŗ' | 'ř' => 'r',
+        'ś' | 'ŝ' | 'ş' | 'š' => 's',
+        'ţ' | 'ť' => 't',
+        'ù'..='ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' => 'u',
+        'ý' | 'ÿ' => 'y',
+        'ź' | 'ż' | 'ž' => 'z',
+        other => other,
+    };
+    // `ł` is a letter of its own after `l`; doubled, the others leave it room.
+    if base == 'ł' { (2, 'l' as u32 * 2 + 1) } else { (2, base as u32 * 2) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn paths(paths: &[&str]) -> Vec<String> {
+        paths.iter().map(ToString::to_string).collect()
+    }
+
+    #[test]
+    fn a_dragged_row_mentions_its_path_without_a_trailing_slash() {
+        assert_eq!(mention("src/a.rs").as_deref(), Some("@src/a.rs"));
+        assert_eq!(mention("src/lib/").as_deref(), Some("@src/lib"));
+        assert_eq!((mention("/"), mention("")), (None, None));
+    }
+
+    #[test]
+    fn dragging_a_selected_row_takes_the_whole_selection_another_row_only_itself() {
+        let selection = paths(&["a.rs", "b.rs"]);
+        assert_eq!(dragged("b.rs", &selection), "@a.rs @b.rs");
+        assert_eq!(dragged("c.rs", &selection), "@c.rs");
+    }
+
+    #[test]
+    fn a_drop_keeps_the_message_and_adds_one_separated_mention_for_every_path() {
+        assert_eq!(mention_suffix("", "@docs/a file.md").as_deref(), Some("@docs/a file.md "));
+        assert_eq!(mention_suffix("Read", "@docs/a.md @docs/b.md").as_deref(), Some(" @docs/a.md @docs/b.md "));
+        assert_eq!(mention_suffix("Read\n", "@src").as_deref(), Some("@src "));
+        for bad in ["", "plain text", "@", "@../notes", "@a @/tmp/outside", "@a\n/check", "@a\0b"] {
+            assert_eq!(mention_suffix("Read", bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn breadcrumbs_lead_from_the_folder_to_the_file() {
+        let crumbs = |path| breadcrumbs("repo", path).into_iter().map(|crumb| (crumb.label, crumb.path)).collect::<Vec<_>>();
+        let expected = [("repo", ""), ("src", "src/"), ("lib", "src/lib/"), ("a.rs", "src/lib/a.rs")];
+        assert_eq!(crumbs("src/lib/a.rs"), expected.map(|(label, path)| (label.to_string(), path.to_string())));
+        assert_eq!(crumbs(""), [("repo".to_string(), String::new())]);
+    }
+
+    #[test]
+    fn a_folder_shows_the_strongest_change_of_anything_under_it() {
+        let changes = [("src/a.rs", "M"), ("src/new.rs", "U"), ("docs/x.md", "!"), ("b.txt", "D")];
+        let found = folder_statuses(&changes.iter().map(|(path, status)| (path.to_string(), status.to_string())).collect());
+        assert_eq!((found["src/"].as_str(), found["docs/"].as_str(), found.get("empty/")), ("M", "!", None));
+    }
+
+    #[test]
+    fn names_sort_as_people_count() {
+        let mut names = vec!["b10", "B2", "ąb", "a", "_x", ".git", "10", "9", "Zoe", "łan", "lz", "ma"];
+        names.sort_by(|a, b| natural(a, b));
+        assert_eq!(names, ["_x", ".git", "9", "10", "a", "ąb", "B2", "b10", "lz", "łan", "ma", "Zoe"]);
+    }
+}

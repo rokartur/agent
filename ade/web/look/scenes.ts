@@ -7,9 +7,10 @@ import type { Page } from "@playwright/test";
 import { seedIndex, seedSession } from "../e2e/app";
 import { threadScenes } from "./scenes-thread";
 import { seedPrefs } from "../e2e/sidebar-helpers";
+import { FILES } from "./files";
 
 export type Scene = {
-  seed: (home: string) => void;
+  seed: (home: string) => void | Promise<void>;
   web?: (page: Page) => Promise<void>;
   gpui?: string[];
   size?: [width: number, height: number];
@@ -246,4 +247,5 @@ export const SCENES: Record<string, Scene> = {
   bar_filters: clicked(bar(), ["Filters"]),
   bar_archived: clicked(bar(), ["Show archived"]),
   bar_import: clicked(bar(), ["Import Claude Code or Codex history"], "wait 1500"),
+  ...FILES,
 };

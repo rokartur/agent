@@ -40,6 +40,21 @@ async-lock = "3"
 # Code's colors: Shiki's TextMate grammars, whose expressions are written for Oniguruma (src/textmate.rs).
 onig = { version = "6.5.3", default-features = false }
 flate2 = "1"
+# Previews of files: protected documents, the parts of Office files, databases, checksums of ZIP entries, pictures and
+# drawings. Each is already in the tree of the host, gpui or a plist.
+aes = "0.9"
+crc32fast = "1"
+icu_normalizer = "2"
+image = { version = "0.25", default-features = false, features = ["png"] }
+html5ever = "0.27"
+markdown = "1"
+markup5ever_rcdom = "0.3"
+quick-xml = "0.41"
+ring = "0.17"
+rusqlite = { version = "0.44", default-features = false, features = ["bundled", "hooks", "serialize"] }
+url = "2"
+# Diagrams of Mermaid files, parsed and laid out here; Zed draws its own with it. The default features leave out ELK (EPL).
+merman = "0.14"
 # Formulas set by KaTeX's rules, with its fonts (MIT, the fonts OFL).
 katex-native = "0.1.1"
 # Mermaid diagrams, parsed and laid out here; Zed draws its own with it. The default features leave out ELK (EPL).
