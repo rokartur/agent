@@ -374,6 +374,8 @@ impl Delegate {
                     self.hear(Heard::Frame(Frame::AddressChanged { url }));
                 }
             }
+            // WebKit takes this back before it says that the load failed: the failure says so itself, after what failed.
+            _ if !loading && self.ivars().under_way.get() => {}
             "loading" => self.hear(Heard::Frame(Frame::LoadingStateChanged { is_loading: loading })),
             // Where the page can go changed without a load, as `pushState` does.
             _ if !loading => self.hear(Heard::Frame(Frame::LoadingStateChanged { is_loading: false })),
