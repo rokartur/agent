@@ -510,7 +510,7 @@ impl Page {
             }
         });
         // A reply that cannot be read leads here, and so does the search.
-        let section = crate::ui::settings::layout::anchor(div(), "read-aloud", window, cx).role(Role::Region).aria_label("Read aloud").flex().flex_col().gap(px(12.));
+        let section = crate::ui::settings::layout::section_anchor(div(), "read-aloud", window, cx).role(Role::Region).aria_label("Read aloud").flex().flex_col().gap(px(12.));
         section
             .child(heading("Read aloud"))
             .child(self.reading.clone())

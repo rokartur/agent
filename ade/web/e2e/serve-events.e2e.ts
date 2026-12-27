@@ -427,11 +427,18 @@ test("TOOL-37 a named agent type takes the prompt and tools of its Markdown file
     expect(child.model).toBe("second");
     expect((child.tools as { name: string }[]).map((tool) => tool.name).sort()).toEqual(["Grep", "Read"]);
   }
-  const cards = chat(page).locator('[data-row="tools"] pre');
-  await expect(cards.filter({ hasText: '"subagent_type": "counter"' })).toHaveCount(2);
-  for (const answer of ["Six pairs of pears.", "Two pairs of plums."])
-    await expect(cards.filter({ hasText: answer })).toHaveCount(1);
-  await expect(cards.last()).toContainText("Unknown subagent_type `florist`. Use /agents to list available");
+  const rows = chat(page).locator('[data-row="tools"]');
+  await expect(rows.last().locator("pre").last()).toContainText("Unknown subagent_type `florist`. Use /agents to list available");
+  for (const [fruit, answer] of [
+    ["Plums", "Two pairs of plums."],
+    ["Pears", "Six pairs of pears."],
+  ] as const) {
+    // The native list draws the rows around the view alone.
+    const row = rows.filter({ hasText: fruit });
+    await row.scrollIntoViewIfNeeded();
+    await expect(row.locator("pre").filter({ hasText: '"subagent_type": "counter"' })).toHaveCount(1);
+    await expect(row.locator("pre").filter({ hasText: answer })).toHaveCount(1);
+  }
   await capture(page, "agent-type");
   await submit(page, "/tasks ");
   const tasks = dialog(page, "/tasks");

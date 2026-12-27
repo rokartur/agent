@@ -980,7 +980,7 @@ fn paste_preview(paste: &str, cx: &App) -> AnyElement {
         .rounded(radius::MD)
         .shadow(vec![super::outline(look.composer_outline)])
         .text_color(look.text_muted)
-        .children(lines.into_iter().map(|line| div().h(px(18.)).font(look.mono.clone()).text_color(look.foreground).truncate().child(SharedString::from(line.to_string()))))
+        .child(div().data("tag", "pre").children(lines.into_iter().map(|line| div().h(px(18.)).font(look.mono.clone()).text_color(look.foreground).truncate().child(SharedString::from(line.to_string())))))
         .when(more > 0, |preview| preview.child(tr_with("… {count} more lines", &[("count", &more)], cx)))
         .child(tr("Paste again or double-click the tag to expand", cx))
         .into_any_element()
