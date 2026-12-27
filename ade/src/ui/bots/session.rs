@@ -4,9 +4,9 @@
 use std::rc::Rc;
 
 use ade_core::bots::{Bot, BotState, Job, JobState, Link};
-use ade_core::session::SessionInfo;
+use ade_host::window::SessionInfo;
 use ade_host::bots::{BotChange, View};
-use ade_host::forge::{ForgeScope, forge_repo, host::ForgeRepo};
+use ade_host::forge::{ForgeRepo, ForgeScope, forge_repo};
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, FontWeight, Role, SharedString, Subscription, Task, Window, div, px};

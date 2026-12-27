@@ -21,7 +21,7 @@ use crate::ui::kit::textarea::TextareaState;
 use crate::ui::kit::{focus_ring, focus_visible, tooltip};
 use crate::ui::nav::{self, BotPlace, Go, Page};
 
-pub use gpui_kit::component::scroll::ScrollbarAxis;
+pub use gpui_kit::base::ScrollbarAxis;
 
 /// What every page of the bots has: the view, and its changes with what is said of them.
 pub struct Ctx {
