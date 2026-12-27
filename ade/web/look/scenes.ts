@@ -85,7 +85,10 @@ export function work(home: string) {
     seedSession(home, id, records([prompt(`Work on ${id}`), ...turn({ type: "agent_text", text: "Done." })]));
 }
 
-/** The thread after these lines of the driver, done in the web interface with the same pointer. */
+/** The driver's names of keys, as Playwright has them. */
+const KEYS: Record<string, string> = { down: "ArrowDown", up: "ArrowUp", left: "ArrowLeft", right: "ArrowRight", enter: "Enter", escape: "Escape", f2: "F2" };
+
+/** The thread after these lines of the driver, done in the web interface with the same pointer and keys. */
 const at = (...gpui: string[]): Scene => ({
   seed: work,
   gpui,
@@ -93,9 +96,14 @@ const at = (...gpui: string[]): Scene => ({
     for (const line of gpui) {
       const [what, x, y, ...more] = line.split(" ");
       if (what === "wait") await page.waitForTimeout(Number(x));
+      if (what === "type") await page.keyboard.type(line.slice(5));
+      if (what === "key") for (const key of [x, y, ...more].filter(Boolean)) await page.keyboard.press(KEYS[key]);
       if (what !== "click") continue;
       const button = more.includes("right") ? ("right" as const) : ("left" as const);
+      const mod = more.includes("mods=cmd") ? "Meta" : more.includes("mods=shift") ? "Shift" : undefined;
+      if (mod) await page.keyboard.down(mod);
       await page.mouse.click(Number(x), Number(y), { button, clickCount: Number(more.find((part) => part.startsWith("count="))?.slice(6) ?? 1) });
+      if (mod) await page.keyboard.up(mod);
       await page.waitForTimeout(300);
     }
   },
@@ -180,4 +188,18 @@ export const SCENES: Record<string, Scene> = {
       shelvesExpanded: { working: true, snoozed: true, settled: true },
     }),
   },
+  // The second thread of the list is at 287 px, the one that was not read at 374.
+  bar_menu: { ...at("click 120 287 right", "wait 400"), seed: bar() },
+  bar_snooze: { ...at("click 120 287 right", "wait 400", "key down down right", "wait 400"), seed: bar() },
+  bar_custom: { ...at("click 120 287 right", "wait 400", "key down down right up enter", "wait 600"), seed: bar() },
+  bar_delete: { ...at("click 120 287 right", "wait 400", "key up enter", "wait 600"), seed: bar() },
+  bar_undo: { ...at("click 120 374 right", "wait 400", "key down down down enter", "wait 600"), seed: bar() },
+  bar_card: { ...at("click 120 374", "wait 600", "key up", "wait 300", "key down", "wait 1200"), seed: bar() },
+  bar_rename: { ...at("click 120 374", "wait 600", "key f2", "wait 400"), seed: bar() },
+  bar_picked: { ...at("click 120 287 mods=cmd", "click 120 407 mods=shift", "wait 400"), seed: bar() },
+  bar_search: { ...at("click 166 26", "wait 400", "type page", "wait 800"), seed: bar() },
+  bar_nothing: { ...at("click 166 26", "wait 400", "type nothing like it", "wait 800"), seed: bar() },
+  bar_filters: clicked(bar(), ["Filters"]),
+  bar_archived: clicked(bar(), ["Show archived"]),
+  bar_import: clicked(bar(), ["Import Claude Code or Codex history"], "wait 1500"),
 };
