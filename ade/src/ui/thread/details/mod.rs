@@ -18,7 +18,7 @@ use gpui_kit::{AnyElement, AnyView, App, Bounds, Context, Div, DragMoveEvent, En
 use super::conversation::{Conversation, conversation};
 use super::ground::{Wish, ground};
 use super::slots;
-use crate::look::{fade, look, mix, radius, text};
+use crate::look::{fade, look, radius, text};
 use crate::query::{self, Held};
 use crate::ui::icons::icon;
 use crate::ui::kit::context_menu;
@@ -582,7 +582,7 @@ impl Render for Details {
             .border_color(border)
             .rounded(radius::XL2)
             .bg(surface)
-            .text_color(mix(strong, 0.8, gpui_kit::transparent_black()))
+            .text_color(fade(strong, 0.8))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
                     cx.stop_propagation();
