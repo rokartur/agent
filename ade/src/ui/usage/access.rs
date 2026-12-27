@@ -46,6 +46,7 @@ pub struct Access {
 impl Access {
     pub fn new(cx: &mut Context<Access>) -> Access {
         let held = answers(cx);
+        query::reopened(&held, cx);
         let _answers = query::watch(&held, cx);
         Access { held, saving: None, failed: None, declined: HashSet::new(), _answers }
     }

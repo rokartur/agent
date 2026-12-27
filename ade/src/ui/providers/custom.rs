@@ -83,7 +83,7 @@ pub fn section(data: &Value, held: &Held<Value>, busy: bool, disabled: bool, edi
                     text(div(), 400, 14., 20.).flex().flex_wrap().gap_x(px(4.)).child(id).child(format!("· {sizes}"))
                 }))
             });
-            div().id("details").child(head.font_weight(FontWeight::NORMAL)).children(rows)
+            div().id(("details", at)).child(head.font_weight(FontWeight::NORMAL)).children(rows)
         });
         body.push(fold.into_any_element());
     }

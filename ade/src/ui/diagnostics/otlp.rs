@@ -49,6 +49,7 @@ pub struct TelemetryExport {
 impl TelemetryExport {
     pub fn new(window: &mut Window, cx: &mut Context<TelemetryExport>) -> TelemetryExport {
         let state = query::blocking(KEY, |app| Ok(otlp_state(app.state(), app.state())), cx);
+        query::reopened(&state, cx);
         let mut _changes = vec![cx.observe_in(&state, window, |form, _, window, cx| form.arrived(window, cx))];
         let fields = OTLP_SIGNALS.iter().enumerate().map(|(at, (signal, _))| {
             let input = cx.new(|cx| InputState::new(window, cx).placeholder(format!("http://localhost:4318/v1/{}", signal.name())));

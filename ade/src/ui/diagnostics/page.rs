@@ -132,6 +132,8 @@ impl DiagnosticsPage {
     pub fn new(window: &mut Window, cx: &mut Context<DiagnosticsPage>) -> DiagnosticsPage {
         let snapshot = query::query(RESOURCES, |app: AppHandle| async move { host_diagnostics::diagnostics_resources(app.state()).await }, cx);
         let traces = query::query("diagnostics/traces", |app: AppHandle| async move { host_diagnostics::diagnostics_traces(app.state()).await }, cx);
+        query::reopened(&snapshot, cx);
+        query::reopened(&traces, cx);
         // While the page shows them it says so, the app samples every two seconds and sends each sample as an event.
         let (caller, app) = (host::caller(window, cx), host::app(cx));
         let last = (caller.clone(), app.clone());
