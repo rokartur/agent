@@ -80,11 +80,6 @@ macro_rules! field_methods {
                 self.field.disabled = disabled;
                 self
             }
-
-            pub fn read_only(mut self, read_only: bool) -> Self {
-                self.field.read_only = read_only;
-                self
-            }
         }
 
         /// The style methods write over the field's box; its padding and text reach the text itself.

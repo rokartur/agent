@@ -132,22 +132,6 @@ fn open(mode: Option<Mode>, copy: Copy, files: Files, window: &mut Window, cx: &
     view
 }
 
-/// The dialog with what it would have found on this computer, for its tests and the comparison with the web. With
-/// `saving` it saves a recording, with false it still records.
-pub fn sample(mode: Option<Mode>, found: MediaSources, permissions: MediaPermissions, saving: Option<bool>, window: &mut Window, cx: &mut App) {
-    let copy = if mode.is_some() { WINDOW } else { recording_copy(false) };
-    open(mode, copy, Rc::new(|_, _, _, _| ()), window, cx).update(cx, |capture, cx| {
-        capture.sources = Sources { listed: Some(Ok(found)), permissions: Some(permissions) };
-        let info = RecordingInfo { id: "sample".into(), name: "Notes".into(), limit_seconds: 180 };
-        capture.doing = match saving {
-            None => Doing::Choosing,
-            Some(true) => Doing::Saving { info, elapsed: 65 },
-            Some(false) => Doing::Recording { info, since: cx.background_executor().now() - Duration::from_secs(65), _ticks: Task::ready(()) },
-        };
-        cx.notify();
-    });
-}
-
 impl Capture {
     fn load(cx: &mut Context<Capture>) {
         let sources = host::call(|_| media::media_sources(), cx);

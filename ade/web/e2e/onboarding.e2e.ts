@@ -626,7 +626,7 @@ test("WIN-40 the star prompt waits for idle, leaves the draft focused and stays 
   await page.evaluate(() => localStorage.removeItem("agent:github-star-prompt:dismissed"));
   await page.locator('[data-session="first"]').click({ button: "right" });
   await page.getByRole("menuitem", { name: "Pop out into window" }).click();
-  const target = await poppedTab(app.port, "chat", 2);
+  const target = await poppedTab(app.port, 2);
   await withPopup(app.port, target, async (popup) => {
     await expect(message(popup)).toHaveValue("Draft remainsx");
     expect(await invoke(popup, "onboarding_state")).toMatchObject({ star_dismissed: true });

@@ -352,7 +352,11 @@ test("the mouse's thumb buttons go back and forward, over the page and over the 
       const bar = tab.getByRole("textbox", { name: "Address" });
       const box = (await bar.boundingBox())!;
       const thumb = (forward: boolean) =>
-        (app.page as unknown as NativePage).request("thumb", { x: box.x + box.width / 2, y: box.y + box.height / 2, forward });
+        (app.page as unknown as NativePage).request("thumb", {
+          x: box.x + box.width / 2,
+          y: box.y + box.height / 2,
+          forward,
+        });
       // Both presses are taken: the field does not get the focus.
       await thumb(false);
       await expect.poll(() => pages.title(url)).toBe("Two");

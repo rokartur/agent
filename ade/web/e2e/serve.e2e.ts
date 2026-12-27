@@ -757,9 +757,7 @@ test("SES-01: the CLI receives several GUI choices in schema order and a typed a
       [1440, 900],
     ] as const) {
       await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile: false });
-      await expect
-        .poll(() => page.evaluate(() => [innerWidth, innerHeight]))
-        .toEqual([width, height]);
+      await expect.poll(() => page.evaluate(() => [innerWidth, innerHeight])).toEqual([width, height]);
       await page.mouse.move(width - 1, height - 1);
       for (const scheme of ["light", "dark"] as const) {
         await paintedTheme(page, scheme);
@@ -845,7 +843,7 @@ test("WIN-59: an active CLI turn follows the detached chat and returns with one 
   await expect(replies(page)).toHaveText([/Preparing the receipt\./]);
   await page.locator('[data-tab="chat"]').click({ button: "right" });
   await page.getByRole("menuitem", { name: "Pop out" }).click();
-  const target = await poppedTab(app.port, "chat", 2);
+  const target = await poppedTab(app.port, 2);
   const approval = (p: Page) => chat(p).getByRole("button", { name: "Allow once", exact: true });
   await withPopup(
     app.port,

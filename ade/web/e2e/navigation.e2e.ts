@@ -516,7 +516,7 @@ test("a card waiting to open stays away from the menu of a right-click", async (
     await trigger.click({ button: "right" });
     const item = page.getByRole("menuitem", { name: /^Rename/ });
     await expect(item).toBeVisible();
-    for (const until = Date.now() + 700; Date.now() < until; ) await expect(card).toHaveCount(0);
+    for (const until = Date.now() + 700; Date.now() < until;) await expect(card).toHaveCount(0);
     await item.hover();
     await expect(card).toHaveCount(0);
     await page.keyboard.press("Escape");

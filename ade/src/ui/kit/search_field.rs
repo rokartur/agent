@@ -18,18 +18,11 @@ use crate::ui::icons::icon;
 pub struct SearchField {
     state: Entity<InputState>,
     label: SharedString,
-    label_shown: bool,
 }
 
 impl SearchField {
     pub fn new(state: &Entity<InputState>, label: impl Into<SharedString>) -> SearchField {
-        SearchField { state: state.clone(), label: label.into(), label_shown: false }
-    }
-
-    /// Shows its label over it; without this only a screen reader hears it.
-    pub fn labelled(mut self) -> SearchField {
-        self.label_shown = true;
-        self
+        SearchField { state: state.clone(), label: label.into() }
     }
 }
 
@@ -73,8 +66,7 @@ impl RenderOnce for SearchField {
                 .child(icon("x", 16.))
                 .children(ring)
         });
-        let label = self.label_shown.then(|| text(div(), 500, 14., 20.).id("label").on_click(move |_, window, cx| focus.focus(window, cx)).child(self.label));
-        div().id(("search-field", id)).flex().flex_col().min_w_0().gap(px(6.)).children(label).child(
+        div().id(("search-field", id)).flex().flex_col().min_w_0().gap(px(6.)).child(
             div()
                 .id("search")
                 .relative()

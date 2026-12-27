@@ -464,7 +464,10 @@ test.describe("layout", () => {
         const colors = drawn.colors([x, y + height * 0.2, 120, height * 0.6]);
         const ground = colors[0]![0];
         const all = colors.reduce((sum, [, count]) => sum + count, 0);
-        const ink = colors.reduce((most, [color]) => (contrast(color, ground) > contrast(most, ground) ? color : most), ground);
+        const ink = colors.reduce(
+          (most, [color]) => (contrast(color, ground) > contrast(most, ground) ? color : most),
+          ground,
+        );
         return { ground: ground[0], ink: ink[0], lit: 1 - colors[0]![1] / all };
       });
       await session.open();
@@ -655,7 +658,9 @@ test.describe("layout", () => {
     expect(Object.values(narrow).every((seen) => seen.inside)).toBe(true);
   });
 
-  test("glass: the page shows through a select, a dialog and a menu by as much as the slider leaves", async ({ session }) => {
+  test("glass: the page shows through a select, a dialog and a menu by as much as the slider leaves", async ({
+    session,
+  }) => {
     let { page } = session;
     // A page and a menu far apart in color, so that the page showing through a menu can be told from the menu: a
     // dark blue page, dark red menus, and white text, which reads on both.
@@ -685,7 +690,8 @@ test.describe("layout", () => {
     const menu = page.getByRole("menu");
     const composer = page.locator(COMPOSER);
     /** The padding just inside the left edge of what floats, where nothing of its own is drawn but its ground. */
-    const strip = ([x, y, , height]: readonly [number, number, number, number]) => [x + 2, y + height / 4, 2, height / 2] as const;
+    const strip = ([x, y, , height]: readonly [number, number, number, number]) =>
+      [x + 2, y + height / 4, 2, height / 2] as const;
     /** Blue less red at that edge: the page is blue and a menu is red. */
     const blueness = (locator: Locator) =>
       read(locator, (drawn, box) => {
@@ -696,7 +702,9 @@ test.describe("layout", () => {
     const brightest = (locator: Locator) =>
       read(locator, (drawn, box) => Math.max(...drawn.colors(strip(box)).map(([color]) => color[1])));
     const seeThrough = async (locator: Locator, name: string) => {
-      await expect.poll(() => blueness(locator), { message: `the blue page shows through the red ${name}` }).toBeGreaterThan(10);
+      await expect
+        .poll(() => blueness(locator), { message: `the blue page shows through the red ${name}` })
+        .toBeGreaterThan(10);
       expect(await brightest(locator), `the page is blurred behind the ${name}`).toBeLessThan(110);
     };
 
@@ -1176,7 +1184,8 @@ test.describe("custom CSS", () => {
     .chat-body { display: none; }
     .message:hover { color: red; }
   `;
-  const marked = '[data-slot="prompt-input"] { outline: 3px solid rgb(255, 0, 0); } :root { --border: rgb(255, 0, 0); }';
+  const marked =
+    '[data-slot="prompt-input"] { outline: 3px solid rgb(255, 0, 0); } :root { --border: rgb(255, 0, 0); }';
   const outline = (page: Page) => outlined(page.locator(COMPOSER));
   const border = (page: Page) => rootVar(page, "--border");
   const RED = /^#ff0000/;
@@ -1273,8 +1282,18 @@ test.describe("custom CSS", () => {
     await withCustomTheme(page);
     const editor = page.getByTestId("theme-editor");
     // Every element the CSS can name, blanked.
-    const named = [".chat-body", ".session-list", ".composer-wrap", ".composer-editor", ".transcript-markdown", ".transcript-code", ".thread-details", '[data-slot="button"]'];
-    const blank = "opacity: 0 !important; color: transparent !important; background: rgb(255, 238, 221) !important; font-size: 1px !important;";
+    const named = [
+      ".chat-body",
+      ".session-list",
+      ".composer-wrap",
+      ".composer-editor",
+      ".transcript-markdown",
+      ".transcript-code",
+      ".thread-details",
+      '[data-slot="button"]',
+    ];
+    const blank =
+      "opacity: 0 !important; color: transparent !important; background: rgb(255, 238, 221) !important; font-size: 1px !important;";
     await editor.getByLabel("CSS of this theme").fill(named.map((name) => `${name} { ${blank} }`).join("\n"));
     await editor.getByRole("button", { name: "Save CSS" }).click();
     await session.leave();

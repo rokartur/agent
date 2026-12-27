@@ -42,7 +42,7 @@ test("every icon the app and the components it uses draw has an Iconly glyph", (
   const kit = join(import.meta.dirname, "../node_modules/@rokartur/ui");
   const files = readdirSync(import.meta.dirname, { recursive: true, encoding: "utf8" })
     // The gallery is a test page: a production build leaves it out.
-    .filter((file) => /\.tsx?$/.test(file) && !file.includes(".test.") && file !== "components-page.tsx")
+    .filter((file) => /\.tsx?$/.test(file) && !file.includes(".test."))
     .map((file) => join(import.meta.dirname, file));
   const missing = new Set<string>();
   // The loop also visits what it appends: the kit's files that the app's files import.

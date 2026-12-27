@@ -15,14 +15,13 @@ import { createDevicePreferencesStore } from "./settings-store";
 const here = import.meta.dirname;
 
 /**
- * Every source string the settings and the diagnostics pages and the keybindings editor mark for translation: the
- * first argument of `t(…)` and `msg(…)`.
+ * Every source string the page marks for translation: the first argument of `t(…)` and `msg(…)`.
  */
 function sources(): Set<string> {
   const found = new Set<string>();
   const files = readdirSync(here).filter(
     (file) =>
-      /^(settings-|appearance-themes-panel|automations-workflows|automations-tasks|agent-defaults|agent-account|tool-settings-|sidebar-layout-editor|usage-credits|usage-hub|environment-page|host-pressure|composer-controls|composer-paste-preview|rewind-picker|parallel-models|child-approvals|child-sessions|voice-settings|microphone-tests|cli-custom-providers|internationalization|locale|broadcast|diagnostics|keys-settings|browser-settings|browser-comment|browser-recording|desktop-frontend|browser-views|floating-browser|palette|managed-policy|chatgpt-plan|provider-limits|read-aloud|browser-agent-strip|browser-import|desktop-links|desktop-shell|linked-hosts-views|update-|environment-job|host-queue).*\.tsx?$/.test(
+      /^(settings-|appearance-themes-panel|host-pressure|composer-controls|composer-paste-preview|rewind-picker|parallel-models|child-approvals|child-sessions|internationalization|locale|diagnostics|browser-comment|browser-recording|desktop-frontend|browser-views|managed-policy|chatgpt-plan|provider-limits|read-aloud|browser-agent-strip|desktop-links|linked-hosts-views|host-queue).*\.tsx?$/.test(
         file,
       ) && !/\.test\.tsx?$/.test(file),
   );
@@ -57,33 +56,12 @@ describe("catalogs", () => {
   test("the page marks its text for translation", () => {
     const marked = sources();
     for (const expected of [
-      "Search settings",
-      "No settings found",
-      "Applying settings for",
       "Language",
       "Time format",
       "Navigation entries",
       "Broadcast mode",
-      "Labs features are not stable",
-      "I understand",
-      "Go back",
       "Advanced",
       "Open source licenses",
-    ])
-      expect(marked.has(expected), expected).toBe(true);
-  });
-
-  test("the keybindings editor marks its text too, and what it translates from its model is marked for it", () => {
-    const marked = sources();
-    for (const expected of [
-      "Keybindings",
-      "Search keybindings",
-      "Add keybinding",
-      "Press shortcut",
-      "No keybindings match your search.",
-      // A group's name and a condition's error reach the editor from its model.
-      "Preview & diff",
-      "Use variables with !, &&, ||, and parentheses.",
     ])
       expect(marked.has(expected), expected).toBe(true);
   });
@@ -95,13 +73,17 @@ describe("catalogs", () => {
   });
 
   test("every language of T3 Code has a catalog whose messages the page uses, with the same named places", async () => {
-    const marked = sources();
+    // A message can reach `t` through a value too, so one is stale when no module has it as a string.
+    const text = readdirSync(here)
+      .filter((file) => /\.tsx?$/.test(file) && !/\.test\.tsx?$/.test(file))
+      .map((file) => readFileSync(join(here, file), "utf8"))
+      .join("\n");
     for (const locale of SUPPORTED_LOCALES.filter((code) => code !== "en")) {
       const catalog = await loadCatalog(locale);
       const keys = translated(catalog);
       expect(keys.length, locale).toBeGreaterThan(20);
       expect(
-        keys.filter((key) => !marked.has(key)),
+        keys.filter((key) => !text.includes(JSON.stringify(key))),
         `${locale}: stale messages`,
       ).toEqual([]);
       for (const key of keys)
@@ -114,22 +96,9 @@ describe("catalogs", () => {
     expect((await loadCatalog("pl"))["Search settings"]).toBe("Szukaj w ustawieniach");
     expect((await loadCatalog("de"))["Language"]).toBe("Sprache");
     expect((await loadCatalog("ja"))["Settings"]).toBe("設定");
-    expect((await loadCatalog("pl"))["Keybindings"]).toBe("Skróty klawiszowe");
-    expect((await loadCatalog("de"))["Add keybinding"]).toBe("Tastenkürzel hinzufügen");
     expect((await loadCatalog("pl"))["Response streaming"]).toBe("Streamowanie odpowiedzi");
     expect((await loadCatalog("de"))["Word wrap"]).toBe("Zeilenumbruch");
     expect((await loadCatalog("ja"))["Open threads at your last message"]).toBeTruthy();
-    // A mode only ADE has reads in English where T3 Code's translators had nothing to translate, and in Polish here.
-    expect((await loadCatalog("de"))["Show text as it arrives"]).toBeUndefined();
-    expect((await loadCatalog("pl"))["Show text as it arrives"]).toBe("Pokazuj tekst na bieżąco");
-  });
-
-  test("every catalog says what automatic detection of the spoken language costs", async () => {
-    const cost =
-      "The language whisper listens for. Automatic detection takes about 0.2 s longer and can misread a clip of a second or two.";
-    expect(sources()).toContain(cost);
-    for (const locale of SUPPORTED_LOCALES.filter((code) => code !== "en"))
-      expect((await loadCatalog(locale))[cost], locale).toMatch(/0[.,]2/);
   });
 
   test("English needs no catalog", async () => {

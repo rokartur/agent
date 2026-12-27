@@ -422,7 +422,7 @@ test("SES-06: popping the chat out and back restores an unfinished answer in bot
   await app.page.locator('[data-tab="chat"]').click({ button: "right" });
   await app.page.getByRole("menuitem", { name: "Pop out" }).click();
   await expect(form).toHaveCount(0);
-  const target = await poppedTab(app.port, "chat", 2);
+  const target = await poppedTab(app.port, 2);
   await withPopup(app.port, target, async (popup) => {
     const detached = popup.locator("[data-question-form]");
     await expect(detached).toHaveAttribute("data-question", "q1");

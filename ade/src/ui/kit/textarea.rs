@@ -21,6 +21,11 @@ impl Textarea {
     pub fn new(state: &Entity<TextareaState>, label: impl Into<SharedString>) -> Textarea {
         Textarea { state: state.clone(), field: Field { label: label.into(), ..Field::default() } }
     }
+
+    pub fn read_only(mut self, read_only: bool) -> Textarea {
+        self.field.read_only = read_only;
+        self
+    }
 }
 
 impl RenderOnce for Textarea {

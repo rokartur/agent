@@ -73,7 +73,7 @@ if wants e2e; then
   beside() { ls -A "$(dirname "$app")"; }
   digest > "$run/before.sha256"
   beside > "$run/before.ls"
-  (cd "$ade/web" && ADE_APP=$exe ADE_E2E_PORT=${ADE_E2E_PORT:-29630} bunx bonker test e2e/updates.e2e.ts --reporter=list --output="$run/e2e" "$@" 2>&1 | tee "$run/e2e.log" | grep -E '✓|✘|-  |passed|failed|skipped|flaky') || failed=1
+  (cd "$ade/web" && ADE_APP=$exe ADE_E2E_PORT=${ADE_E2E_PORT:-29630} bunx playwright test e2e/updates.e2e.ts --reporter=list --output="$run/e2e" "$@" 2>&1 | tee "$run/e2e.log" | grep -E '✓|✘|-  |passed|failed|skipped|flaky') || failed=1
   # shellcheck disable=SC2329 # check runs it
   unchanged() { digest | cmp -s - "$run/before.sha256"; }
   # shellcheck disable=SC2329 # check runs it

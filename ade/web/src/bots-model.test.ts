@@ -28,9 +28,7 @@ import {
   week,
   type PanelInput,
 } from "./bots-model";
-import { parseBotPrefs } from "./bots-prefs";
 import type { Bot, Job } from "./bots-ipc";
-import { TEMPLATES } from "./bots-templates";
 
 const status = (patch: Parameters<typeof view>[0]) => {
   const all = view({ bots: [bot("ada")], ...patch });
@@ -375,18 +373,6 @@ test("ages and token counts are short", () => {
   expect([999, 1234, 45_600, 999_960, 1_250_000].map(amount)).toEqual(["999", "1.2k", "46k", "1M", "1.3M"]);
 });
 
-test("damaged panel preferences fall back to the defaults", () => {
-  const defaults = parseBotPrefs(null);
-  expect(defaults).toMatchObject({ collapsed: [], zone: "" });
-  expect(parseBotPrefs("{")).toEqual(defaults);
-  expect(parseBotPrefs("[]")).toEqual(defaults);
-  expect(parseBotPrefs('{"collapsed":["Site",3],"filter":{"group":"Site"}}')).toEqual({
-    ...defaults,
-    collapsed: ["Site"],
-    filter: { ...defaults.filter, group: "Site" },
-  });
-});
-
 test("an import's progress counts the pass that runs", () => {
   const one = (phase: string, read: Record<string, Record<string, number>>, partial = {}) =>
     ({ analysis: { phase, read, partial }, conversations: [{ messages: 3 }] }) as unknown as Parameters<
@@ -445,14 +431,5 @@ describe("the bots of a session", () => {
     const used = (updated: number) => [job("1", "a", { state: "done", tokens: 5_000, updated })];
     expect(why({ daily_tokens: 5_000 }, used(NOW - 1))).toContain("used its 5k tokens for 24 hours");
     expect(why({ daily_tokens: 5_000 }, used(NOW - 25 * 60 * 60 * 1000))).toBe("Starts when the bot is free.");
-  });
-
-  test("offers roles whose names a bot may have, and that grant nothing", () => {
-    expect(new Set(TEMPLATES.map((one) => one.name)).size).toBe(TEMPLATES.length);
-    for (const one of TEMPLATES) {
-      expect(one.name.length).toBeLessThanOrEqual(60);
-      expect(Object.keys(one)).not.toEqual(expect.arrayContaining(["access"]));
-      expect(Object.keys(one)).not.toEqual(expect.arrayContaining(["mode"]));
-    }
   });
 });

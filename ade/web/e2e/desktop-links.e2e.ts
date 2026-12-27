@@ -22,8 +22,19 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { Browser, Page } from "@playwright/test";
-import { expect, invoke, launchAgain, pageTargets, readIndex, sandboxEnv, seedIndex, show, test } from "./app";
+import type { Page } from "@playwright/test";
+import {
+  expect,
+  invoke,
+  launchAgain,
+  pageTargets,
+  readIndex,
+  sandboxEnv,
+  seedIndex,
+  show,
+  test,
+  type Launch,
+} from "./app";
 import {
   added,
   askApp,
@@ -755,8 +766,8 @@ const website = () =>
 /** The browser tabs there are, those behind another too, which the native app does not draw. */
 const browserTabs = async (page: Page) => (await (page as unknown as NativePage).request<unknown[]>("tabs")).length;
 const frontTab = (page: Page) => page.locator("[data-browser-tab]:visible");
-/** The tab in front shows `url`, which a page of the app's own Chromium has open. */
-async function shows(app: { page: Page; browser: Browser }, url: string) {
+/** The tab in front shows `url`, which a page of its browser has open. */
+async function shows(app: { page: Page; browser: Awaited<ReturnType<Launch>>["browser"] }, url: string) {
   await expect(frontTab(app.page)).toHaveAttribute("data-browser-location", url, SOON);
   const pages = await nativePages(app.browser);
   await expect.poll(() => pages.title(url), SOON).toBe(`Page ${new URL(url).pathname}`);

@@ -52,11 +52,6 @@ pub fn updates(cx: &mut App) -> Entity<Updates> {
 }
 
 impl Updates {
-    /// These states, which nothing changes any more.
-    pub fn with(app: UpdateState, cli: CliUpdate) -> Updates {
-        Updates { app: Some(app), cli: Some(cli), ..Updates::default() }
-    }
-
     pub fn heard(&mut self, next: UpdateState, cx: &mut Context<Updates>) {
         if self.app.as_ref().is_none_or(|current| current.revision < next.revision) {
             self.app = Some(next);

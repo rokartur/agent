@@ -378,7 +378,9 @@ test("a press on Settle swept over the rows below settles them all; Escape drops
   await app.quit();
 });
 
-test("from light to dark the open, hovered and picked rows stay what they are (SES-01's report)", async ({ launch }) => {
+test("from light to dark the open, hovered and picked rows stay what they are (SES-01's report)", async ({
+  launch,
+}) => {
   // Their tones are compared by the scenes `bar*` and by the window test `in_the_dark_the_rows_are_tints_of_the_text`.
   const { app, row } = await threeThreads(launch);
   const { page } = app;

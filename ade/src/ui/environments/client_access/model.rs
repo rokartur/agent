@@ -202,7 +202,7 @@ pub fn dark_runs(qr: &QrCode) -> Vec<(f32, f32, f32)> {
 }
 
 /// Its made-up computers are what the pieces draw too.
-#[cfg(any(test, feature = "driver"))]
+#[cfg(test)]
 #[cfg_attr(not(test), allow(dead_code, unused_imports))]
 pub mod tests {
     use ade_host::client_access::{AddressView, NetworkView, PairingView};

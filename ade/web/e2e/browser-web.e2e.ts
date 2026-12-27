@@ -471,8 +471,12 @@ test("a page that cannot be reached is tried again where it was, and a load can 
  * that the host notes for the profile (`store_id` in src/pages/mac.rs).
  */
 function storeOf(home: string, profile: string): string {
-  const noted = readdirSync(home, { recursive: true, encoding: "utf8" }).find((path) => path.endsWith("browser-profiles.json"))!;
-  const { directories } = JSON.parse(readFileSync(join(home, noted), "utf8")) as { directories: Record<string, string> };
+  const noted = readdirSync(home, { recursive: true, encoding: "utf8" }).find((path) =>
+    path.endsWith("browser-profiles.json"),
+  )!;
+  const { directories } = JSON.parse(readFileSync(join(home, noted), "utf8")) as {
+    directories: Record<string, string>;
+  };
   const hash = (seed: bigint) =>
     [...Buffer.from(directories[profile]!)].reduce(
       (hash, byte) => BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n),

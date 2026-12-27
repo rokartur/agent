@@ -215,9 +215,11 @@ test("VOX-16 restarting dictation drops the first result and cancelling drops th
   const start = (channel: number) =>
     invoke(page, "dictation_start", { channel: `recording-${channel}`, options: { mode: "transcribe" } });
   const events = async (channel: number) =>
-    ((await (page as unknown as Native).request<{ kind: string }[] | null>("heard", {
-      channel: `recording-${channel}`,
-    })) ?? []).map((event) => event.kind);
+    (
+      (await (page as unknown as Native).request<{ kind: string }[] | null>("heard", {
+        channel: `recording-${channel}`,
+      })) ?? []
+    ).map((event) => event.kind);
   await start(0);
   await expect.poll(() => events(0)).toContain("partial");
   await start(1);

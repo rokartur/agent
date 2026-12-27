@@ -49,7 +49,7 @@ async function theme(page: Page, mode: "light" | "dark") {
 async function settingsFromSecondWindow(app: Awaited<ReturnType<Launch>>, run: (popup: Page) => Promise<void>) {
   await app.page.locator('[data-tab="overview"]').click({ button: "right" });
   await app.page.getByRole("menuitem", { name: "Pop out" }).click();
-  await withPopup(app.port, await poppedTab(app.port, "overview", 2), run);
+  await withPopup(app.port, await poppedTab(app.port, 2), run);
 }
 
 /** Every color `locator` is painted in. */

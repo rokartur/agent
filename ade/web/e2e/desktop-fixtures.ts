@@ -7,7 +7,7 @@
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { connect } from "node:net";
 import { delimiter, join } from "node:path";
@@ -15,8 +15,7 @@ import type { Page } from "@playwright/test";
 import type { Action, CliCommandState_Serialize, DesktopState, FrontendState_Serialize } from "../src/desktop-bindings";
 import { desktopFrontendMiddleware, worktreeKey } from "../src/desktop-frontend-vite";
 import type { SessionInfo_Serialize, Transcript_Serialize } from "../src/bindings";
-import { expect, invoke, NATIVE, newHome, seedIndex, type Launch } from "./app";
-import { Page as NativePage } from "./gpui/page";
+import { expect, invoke, native, newHome, seedIndex, type Launch } from "./app";
 
 /** The fake agent answers in three chunks, at once. */
 export const FAST = { ADE_FAKE_CHUNKS: "3", ADE_FAKE_RATE: "1000" };
@@ -38,28 +37,9 @@ export function desktopHome(sessions: { id: string; title: string; cwd?: string 
   return home;
 }
 
-const shellWord = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
-
-/**
- * Launches the app with `args` after the harness's own, as the OS starts it for a link or a folder. The harness's
- * `launch` takes no arguments, so for this one launch `ADE_APP` is a script that `exec`s the app with them: the
- * process the harness started is then the app itself, as its DevTools check asks.
- */
-export async function launchWith(launch: Launch, home: string, args: string[], env: Record<string, string> = {}) {
-  // The native harness passes them on. A script would lose its library too: macOS drops DYLD_ variables on the way
-  // through /bin/sh.
-  if (NATIVE) return launch(home, env, { args });
-  const app = process.env.ADE_APP;
-  if (!app) throw new Error("ADE_APP names the built app's executable");
-  const script = join(home, "launch-with-arguments.sh");
-  writeFileSync(script, `#!/bin/sh\nexec ${shellWord(app)} "$@" ${args.map(shellWord).join(" ")}\n`);
-  chmodSync(script, 0o755);
-  process.env.ADE_APP = script;
-  try {
-    return await launch(home, env);
-  } finally {
-    process.env.ADE_APP = app;
-  }
+/** Launches the app with `args` after the harness's own, as the OS starts it for a link or a folder. */
+export function launchWith(launch: Launch, home: string, args: string[], env: Record<string, string> = {}) {
+  return launch(home, env, { args });
 }
 
 export const chat = (page: Page) => page.getByTestId("chat");
@@ -81,12 +61,10 @@ export async function notice(page: Page, ...texts: string[]) {
 
 /** Waits for the workspace with session `id` in front. */
 export async function front(page: Page, id: string) {
-  // A maximized panel covers the chat, which the native app then does not draw; its window says whose session it is.
-  if (page instanceof NativePage) {
-    const workspace = page.locator("main#workspace");
-    await expect(workspace).toHaveAttribute("data-session-in-front", id, { timeout: 20_000 });
-    if ((await page.locator("[data-panel-mode]").getAttribute("data-panel-mode")) === "maximized") return;
-  }
+  // A maximized panel covers the chat, which the app then does not draw; its window says whose session it is.
+  const workspace = page.locator("main#workspace");
+  await expect(workspace).toHaveAttribute("data-session-in-front", id, { timeout: 20_000 });
+  if ((await page.locator("[data-panel-mode]").getAttribute("data-panel-mode")) === "maximized") return;
   await expect(chat(page)).toHaveAttribute("data-thread", id, { timeout: 20_000 });
 }
 
@@ -118,30 +96,16 @@ export async function run(page: Page, title: string) {
   await page.keyboard.press("Enter");
 }
 
-/**
- * What the app copied so far, oldest first. The page writes to a variable, and the native app has a clipboard of its own
- * (scripts/e2e-behind.m), read at each look: no test touches the desktop's clipboard.
- */
+/** What the app copied so far, oldest first. Its clipboard is its own (scripts/e2e-behind.m), read at each look. */
 export async function memoryClipboard(page: Page) {
-  if (page instanceof NativePage) {
-    const kept: string[] = [];
-    let last = (await page.clipboard("")) || "";
-    return async () => {
-      const now = (await page.clipboard()) || "";
-      if (now !== last) kept.push(now);
-      last = now;
-      return kept.slice();
-    };
-  }
-  await page.evaluate(() => {
-    const kept: string[] = [];
-    Object.defineProperty(window, "__copied", { value: kept, configurable: true });
-    Object.defineProperty(navigator, "clipboard", {
-      configurable: true,
-      value: { writeText: async (text: string) => void kept.push(text) },
-    });
-  });
-  return () => page.evaluate(() => (window as unknown as { __copied: string[] }).__copied.slice());
+  const kept: string[] = [];
+  let last = (await native(page).clipboard("")) || "";
+  return async () => {
+    const now = (await native(page).clipboard()) || "";
+    if (now !== last) kept.push(now);
+    last = now;
+    return kept.slice();
+  };
 }
 
 const windows = process.platform === "win32";
@@ -292,11 +256,10 @@ export const frontendPage = (mark: string) =>
 
 /** What `expression` is in the custom frontend's own page; null while there is no such page or it does not answer. */
 export async function inFrame<T>(page: Page, expression: string): Promise<T | null> {
-  const native = page as unknown as NativePage;
-  const pages = await native.request<{ label: string }[]>("pages");
+  const pages = await native(page).request<{ label: string }[]>("pages");
   const frame = pages.find((one) => one.label.startsWith("custom-frontend-"));
   if (!frame) return null;
-  const answer = await native
+  const answer = await native(page)
     .request<{ result?: { value?: string } }>("call", {
       page: frame.label,
       method: "Runtime.evaluate",
@@ -308,32 +271,11 @@ export async function inFrame<T>(page: Page, expression: string): Promise<T | nu
 
 /** What the frame shows now: its page's mark and load number; null while no page of `frontendPage` answers in it. */
 export async function frameShows(page: Page) {
-  if (page instanceof NativePage) {
-    const shown = await inFrame<{ shows: string; load: string }>(
-      page,
-      '({ shows: document.title, load: typeof load === "string" ? load : "" })',
-    );
-    return shown?.load ? shown : null;
-  }
-  return page.evaluate(
-    (selector) =>
-      new Promise<{ shows: string; load: string } | null>((resolve) => {
-        const frame = document.querySelector<HTMLIFrameElement>(selector);
-        if (!frame?.contentWindow) return resolve(null);
-        const done = (answer: { shows: string; load: string } | null) => {
-          clearTimeout(timer);
-          removeEventListener("message", heard);
-          resolve(answer);
-        };
-        const heard = (event: MessageEvent) => {
-          if (event.source === frame.contentWindow && typeof event.data?.shows === "string") done(event.data);
-        };
-        const timer = setTimeout(() => done(null), 700);
-        addEventListener("message", heard);
-        frame.contentWindow.postMessage("agent-test:which", "*");
-      }),
-    FRAME,
+  const shown = await inFrame<{ shows: string; load: string }>(
+    page,
+    '({ shows: document.title, load: typeof load === "string" ? load : "" })',
   );
+  return shown?.load ? shown : null;
 }
 
 /** A build folder whose `index.html` shows `mark`. */

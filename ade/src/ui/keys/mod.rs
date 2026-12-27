@@ -376,15 +376,6 @@ pub fn sheet(window: &mut Window, cx: &mut App) {
     }
 }
 
-/// Shows `text` as what keybindings.json holds, for a piece that is held against the web's.
-#[cfg(feature = "driver")]
-pub fn pretend(path: &'static str, text: &'static str, window: &mut Window, cx: &mut App) {
-    install(window, cx);
-    if file::path(cx).is_none_or(|shown| shown != path) {
-        cx.defer(move |cx| file::pretend(path, text, cx));
-    }
-}
-
 #[cfg(test)]
 #[path = "mod_tests.rs"]
 mod tests;

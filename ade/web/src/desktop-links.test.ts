@@ -16,7 +16,13 @@ import {
   type LinkWorld,
 } from "./desktop-links";
 import { pairingLink, parseNewThreadLink, type NewThreadLink } from "./desktop-prompt-link";
-import { nameProblem } from "./environment-model";
+
+/** Stands in for the environments' own check of a machine's name. */
+const nameProblem = (name: string) =>
+  /^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/.test(name.trim()) &&
+  !["local", "auto"].includes(name.trim().toLowerCase())
+    ? ""
+    : `${name} is no machine's name.`;
 
 const sessions = [
   { id: "7", project: "/work/widgets" },

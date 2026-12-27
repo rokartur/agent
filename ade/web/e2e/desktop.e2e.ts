@@ -350,9 +350,7 @@ test("WIN-07: Paste as Text puts a large clipboard text into the field as it is,
   await app.quit();
 });
 
-test("WIN-02: off macOS a lone Alt tap asks for the menu; a chord or a click does not", async ({
-  launch,
-}) => {
+test("WIN-02: off macOS a lone Alt tap asks for the menu; a chord or a click does not", async ({ launch }) => {
   const app = await launch(desktopHome(), { ...FAST, ADE_DESKTOP_FAKE_PLATFORM: "linux" });
   const { page } = app;
   await front(page, "a");

@@ -78,11 +78,6 @@ pub fn open(cx: &App) -> Task<Result<(), String>> {
     host::blocking(|app| open_keybinding_file(app.state::<Mutex<Store>>()), cx)
 }
 
-#[cfg(feature = "driver")]
-pub fn pretend(path: &str, text: &str, cx: &mut App) {
-    query::set(KEY, KeyFile { path: path.into(), text: Some(text.into()), error: None }, cx);
-}
-
 /// The problem to warn of now, given the one already warned of: once per distinct problem, so a reload of the same file
 /// says nothing again (T3 Code's KeybindingsConfigWarning).
 pub fn warning(issues: &[Issue], warned: &mut Option<String>) -> Option<String> {

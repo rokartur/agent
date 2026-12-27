@@ -15,7 +15,13 @@ async function open(launch: Launch) {
       command: [process.env.ADE_APP!, "--fake-agent"],
     })),
   );
-  const wide = ["```ts", `const wide = "${"scrollable ".repeat(60)}";`, "```", "", `|${" column with a long name |".repeat(16)}`];
+  const wide = [
+    "```ts",
+    `const wide = "${"scrollable ".repeat(60)}";`,
+    "```",
+    "",
+    `|${" column with a long name |".repeat(16)}`,
+  ];
   const events = [
     { type: "user", text: "Show something wide", attachments: [] },
     { type: "turn_start" },
@@ -83,9 +89,7 @@ test("NAV-08: vertical, reversed, short and modified wheel streams stay in the t
   await expect(chat).toHaveAttribute("data-thread", "b");
 });
 
-test("NAV-08: a wide table, code and a live terminal keep horizontal scrolling", async ({
-  launch,
-}) => {
+test("NAV-08: a wide table, code and a live terminal keep horizontal scrolling", async ({ launch }) => {
   const { page, chat } = await open(launch);
   // Code scrolls sideways once its lines do not wrap.
   await chat.getByRole("button", { name: "Wrap lines" }).click();

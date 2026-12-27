@@ -114,7 +114,6 @@ test("/changes separates two real turns from a user's unrelated edit in both the
   await expect(files.filter({ hasText: "first.md" })).toHaveCount(1);
   await expect(files.filter({ hasText: "second.md" })).toHaveCount(1);
   await expect(files.filter({ hasText: "outside.md" })).toHaveCount(0);
-  // The colors of the code in both schemes are compared by the pieces `diff_review` and `diff_find`.
   await capture(page, "changes-session");
   await scope.selectOption("turn");
   const selector = diff.getByRole("combobox", { name: "Turn selector" });

@@ -45,12 +45,6 @@ impl Checkbox {
         self
     }
 
-    /// The same with more than text in it; `name` it then.
-    pub fn label_with(mut self, label: impl IntoElement) -> Checkbox {
-        self.label = Some(label.into_any_element());
-        self
-    }
-
     pub fn description(mut self, description: impl Into<SharedString>) -> Checkbox {
         self.description = Some(description.into());
         self

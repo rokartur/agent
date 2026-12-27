@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ade_host::updates::{Channel, Status};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, AnyView, App, Context, Div, Entity, Role, SharedString, Subscription, Task, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Div, Entity, Role, SharedString, Subscription, Task, Window, div, px};
 
 use super::everything_dialog::open_update_everything;
 use super::{CHANNELS, Updates, channel_label, check, cli_line, run_cli, set_channel, status_line, switch_notice, updates};
@@ -198,17 +198,6 @@ pub fn section(window: &mut Window, cx: &mut App) -> AnyElement {
             About::new(states, cx)
         })
         .into_any_element()
-}
-
-/// The section with these states and this error, for the comparison with the web.
-pub fn sample(states: Updates, error: &'static str, cx: &mut App) -> AnyView {
-    let states = cx.new(|_| states);
-    cx.new(|cx| {
-        let mut about = About::new(states, cx);
-        about.error = error.into();
-        about
-    })
-    .into()
 }
 
 #[cfg(test)]

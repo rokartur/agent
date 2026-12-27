@@ -45,7 +45,7 @@ test("a large diff remains navigable across pop-out, line search and comments", 
     await tab.click({ button: "right" });
     await page.getByRole("menuitem", { name: "Pop out" }).click();
     await expect(tab).toHaveCount(0);
-    const detached = await poppedTab(app.port, "diff", 2);
+    const detached = await poppedTab(app.port, 2);
     const closedAt = Date.now();
     await closeTarget(app.port, detached);
     await expect(tab).toHaveCount(1);

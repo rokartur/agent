@@ -428,7 +428,9 @@ test("TOOL-37 a named agent type takes the prompt and tools of its Markdown file
     expect((child.tools as { name: string }[]).map((tool) => tool.name).sort()).toEqual(["Grep", "Read"]);
   }
   const rows = chat(page).locator('[data-row="tools"]');
-  await expect(rows.last().locator("pre").last()).toContainText("Unknown subagent_type `florist`. Use /agents to list available");
+  await expect(rows.last().locator("pre").last()).toContainText(
+    "Unknown subagent_type `florist`. Use /agents to list available",
+  );
   for (const [fruit, answer] of [
     ["Plums", "Two pairs of plums."],
     ["Pears", "Six pairs of pears."],

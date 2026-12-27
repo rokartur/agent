@@ -1,4 +1,4 @@
-grammars.pack holds the TextMate grammars of @shikijs/langs 4.8.1 and two themes of @shikijs/themes 4.8.1 (web/look/grammars.ts).
+grammars.pack holds the TextMate grammars of @shikijs/langs 4.8.1 and two themes of @shikijs/themes 4.8.1 (web/grammars.ts).
 Shiki collects them from their authors: https://github.com/shikijs/textmate-grammars-themes/blob/main/packages/tm-grammars/NOTICE
 names each grammar's source and license.
 

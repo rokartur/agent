@@ -1,5 +1,4 @@
 import { describe, expect, test } from "vitest";
-import { backgroundSection } from "./background-settings";
 import type { SettingsView } from "./ipc";
 import { normalizeSearchText, searchSettings, type SettingsSearchItem } from "./settings-search";
 import {
@@ -232,23 +231,6 @@ describe("settings search", () => {
     expect(ids(searchSettings("branch prefix", all, english))[0]).toBe(fieldAnchor(["worktree", "branchPrefix"]));
     // A key is found by its name in settings.json too.
     expect(ids(searchSettings("hibernate_minutes", all, english))).toEqual([fieldAnchor(["hibernate_minutes"])]);
-  });
-
-  test("the keys Background activity draws are found on its rows, not as generated keys of General", () => {
-    const page = mergeSections(sections, [backgroundSection]);
-    const all = [...sectionSearchItems(page), ...generatedSearchItems(view, page)];
-    const context = { label: (id: string) => sectionLabel(page, id), translate: (source: string) => source };
-    expect(ids(searchSettings("keep awake", all, context))).toEqual(["keep-awake-while-agents-work"]);
-    expect(ids(searchSettings("resume", all, context))).toEqual([
-      "auto-resume-limited-threads",
-      "continue-threads-after-server-update",
-    ]);
-    expect(all.find((item) => item.id === "keep-awake-while-agents-work")?.section).toBe("background");
-    for (const id of [fieldAnchor(["keep_awake"]), fieldAnchor(["resume_on_start"])])
-      expect(
-        all.some((item) => item.id === id),
-        id,
-      ).toBe(false);
   });
 
   test("a secondary result sorts after the others whatever its rank", () => {

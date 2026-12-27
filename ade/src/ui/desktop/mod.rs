@@ -41,8 +41,6 @@ use super::{data, drafts, keys::Command};
 use crate::query::Held;
 use crate::host;
 
-#[cfg(feature = "driver")]
-pub use arrivals::{Question, open_question};
 pub use application_menu::{hears_paste, listens};
 
 /// The commands that are items of the application menu too: the app does them on the same way as a click there.

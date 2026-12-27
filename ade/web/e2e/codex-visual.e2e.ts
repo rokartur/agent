@@ -81,7 +81,8 @@ send({id,result:{}});
     await expect.poll(() => decided("call-external")).toMatchObject({ success: false });
     const frames = page.locator('iframe[title="Agent frame"]');
     // One for each call that was allowed. The first may stand above the view, where nothing is drawn.
-    const drawnFor = async () => page.locator('[data-row="html"]').evaluateAll((rows) => rows.map((row) => row.getAttribute("data-reading-id")));
+    const drawnFor = async () =>
+      page.locator('[data-row="html"]').evaluateAll((rows) => rows.map((row) => row.getAttribute("data-reading-id")));
     const both = new Set(await drawnFor());
     await toTop(page.getByTestId("chat"));
     await expect.poll(async () => (await drawnFor()).forEach((row) => both.add(row)) ?? both.size).toBe(2);

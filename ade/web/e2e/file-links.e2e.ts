@@ -34,7 +34,6 @@ test("a reply opens the referenced source line and asks before reading an outsid
   const source = page.locator(EDITOR);
   await onLine(page, "const selected = 2;");
   await expect(source).toBeFocused();
-  // Its colors are in the scene files_editor of web/look.
   const readSource = () => readFileSync(join(cwd, "src", "index.ts"), "utf8");
   const original = readSource();
   await page.keyboard.type("edited");

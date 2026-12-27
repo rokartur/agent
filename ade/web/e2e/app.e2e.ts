@@ -67,7 +67,9 @@ test("8 fake agent sessions stream every chunk to the window", async ({ launch, 
   const chunks = async () => {
     const sessions = (await invoke(page, "sessions")) as { id: string }[];
     const read = sessions.map(({ id }) => invoke(page, "session_records", { id }) as Promise<Records>);
-    return (await Promise.all(read)).map(({ records }) => records.filter((row) => row.event.type === "agent_text").length);
+    return (await Promise.all(read)).map(
+      ({ records }) => records.filter((row) => row.event.type === "agent_text").length,
+    );
   };
   try {
     await expect.poll(chunks, { timeout: 30_000 }).toEqual(Array(8).fill(FAKE_CHUNKS));

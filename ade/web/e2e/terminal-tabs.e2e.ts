@@ -253,7 +253,7 @@ test("TERM-08: OSC 7 updates the folder on hover and Ctrl+~ floats the same PTY"
   const pid = readFileSync(join(cwd, "before"), "utf8").trim();
   expect(pid).toMatch(/^\d+$/);
   await page.keyboard.press("Control+Shift+Backquote");
-  const target = await poppedTab(app.port, "terminal", 2);
+  const target = await poppedTab(app.port, 2);
   await withPopup(app.port, target, async (popup) => {
     await popup.locator("[data-terminal]").click();
     await popup.keyboard.type("echo $$ > after\n");
@@ -392,7 +392,7 @@ test("TERM-08: Ctrl+~ starts a floating terminal when the current folder has no 
   await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "from");
   await expect(page.locator("[data-terminal]")).toHaveCount(0);
   await page.keyboard.press("Control+Shift+Backquote");
-  const target = await poppedTab(app.port, "terminal", 2);
+  const target = await poppedTab(app.port, 2);
   await withPopup(app.port, target, async (popup) => {
     const shell = popup.locator("[data-terminal]");
     await expect(shell).toHaveAttribute("data-terminal", /^from-/);
@@ -452,7 +452,7 @@ test("TERM-04: showing hidden scrollback again preserves live output without rep
   expect(readFileSync(join(cwd, "after"), "utf8")).toBe(readFileSync(join(cwd, "before"), "utf8"));
   // The detached view must receive the restored cells once, without re-emitting historical output.
   await page.keyboard.press("Control+Shift+Backquote");
-  const target = await poppedTab(app.port, "terminal", 2);
+  const target = await poppedTab(app.port, 2);
   await withPopup(app.port, target, async (popup) => {
     await popup.locator("[data-terminal]").click();
     await popup.keyboard.press(modifier + "f");

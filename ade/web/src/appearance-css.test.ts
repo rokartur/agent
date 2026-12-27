@@ -769,15 +769,6 @@ describe("the form the document adopts", () => {
     const question = tags("question-form.tsx");
     expect(question.filter((tag) => tag.name === "section" && "data-question-form" in tag.attributes)).toHaveLength(1);
     expect(question.some((tag) => tag.attributes.type === "password")).toBe(true);
-    // A workflow's question, where the Automations page shows it.
-    const workflow = tags("automations-workflows.tsx").filter(classed("automations-question"));
-    expect(workflow.map((tag) => [tag.name, tag.attributes.role])).toEqual([["div", "group"]]);
-    // The app's own dialogs that are not the kit's.
-    expect(
-      tags("workspace.tsx").some(
-        (tag) => tag.attributes.role === "alertdialog" && tag.attributes["aria-label"] === "Quitting",
-      ),
-    ).toBe(true);
   });
 
   test("a rule about the root element is bound to the root while nothing asks, before any pseudo-element", () => {

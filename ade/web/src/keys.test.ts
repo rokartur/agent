@@ -1,7 +1,5 @@
-import { matchesKeyboardEvent } from "@tanstack/react-hotkeys";
 import { expect, test, vi } from "vitest";
 import { keyState, effectiveStrokes } from "./keys-rules";
-import { definitions, toChord } from "./hotkeys";
 import {
   COMMANDS,
   RULE_CONTEXT,
@@ -141,89 +139,6 @@ test("a stroke matches the key under the finger with exactly its modifiers", () 
   expect(matches(press("F6", "F6"), parse("f6")!)).toBe(true);
 });
 
-test("TanStack matches a key as the window's own matcher does, by its place on the keyboard", () => {
-  const same = (text: string, event: ReturnType<typeof press>) => {
-    const ours = matches(event, parse(text)!);
-    const theirs = matchesKeyboardEvent(event as never, toChord(parse(text)!), "windows");
-    expect(theirs, `${text} on ${event.code} ${event.key}`).toBe(ours);
-    return theirs;
-  };
-  expect(same("ctrl-shift-]", press("BracketRight", "}", { ctrl: true, shift: true }))).toBe(true);
-  expect(same("ctrl-shift-]", press("BracketRight", "]", { ctrl: true }))).toBe(false);
-  expect(same("ctrl-alt-b", press("KeyB", "∫", { ctrl: true, alt: true }))).toBe(true);
-  expect(same("ctrl-b", press("KeyB", "b", { ctrl: true, alt: true }))).toBe(false);
-  expect(same("ctrl-`", press("Backquote", "`", { ctrl: true }))).toBe(true);
-  expect(same("ctrl-~", press("Backquote", "~", { ctrl: true, shift: true }))).toBe(true);
-  expect(same("f6", press("F6", "F6"))).toBe(true);
-  expect(same("shift-f6", press("F6", "F6", { shift: true }))).toBe(true);
-  expect(same("ctrl-tab", press("Tab", "Tab", { ctrl: true }))).toBe(true);
-  expect(same("ctrl--", press("Minus", "-", { ctrl: true }))).toBe(true);
-  expect(same("ctrl-,", press("Comma", ",", { ctrl: true }))).toBe(true);
-  expect(same("ctrl-/", press("Slash", "/", { ctrl: true }))).toBe(true);
-  // A Polish or German layout types another letter on the place; the place still counts.
-  expect(same("ctrl-y", press("KeyY", "z", { ctrl: true }))).toBe(true);
-});
-
-test("a key an input method composes runs no command, in either matcher", () => {
-  const composed = press("KeyK", "k", { ctrl: true }, { isComposing: true });
-  expect(matches(composed, parse("ctrl-k")!)).toBe(false);
-  expect(matchesKeyboardEvent(composed as never, toChord(parse("ctrl-k")!), "windows")).toBe(false);
-  // Safari's and CEF's keydown during composition: keyCode 229, key Process.
-  const processed = press("KeyK", "Process", { ctrl: true }, { keyCode: 229 });
-  expect(matches(processed, parse("ctrl-k")!)).toBe(false);
-  expect(matchesKeyboardEvent(processed as never, toChord(parse("ctrl-k")!), "windows")).toBe(false);
-  expect(recorded(processed)).toBeNull();
-});
-
-test("a registration runs its command only in its context, once per press for a toggle, and leaves Quit out", () => {
-  const ran: CommandId[] = [];
-  const registered = definitions(resolveBindings({}), (id) => ran.push(id), ["ade::Quit"]);
-  const named = (id: CommandId) => registered.filter((entry) => entry.options?.meta?.description === id);
-  expect(named("ade::Quit")).toHaveLength(0);
-  expect(named("terminal::ToggleTerminal")).toHaveLength(2);
-  const [sidebar] = named("ade::ToggleSidebar");
-  sidebar!.callback(press("KeyB", "b", { ctrl: true }) as never, {} as never);
-  sidebar!.callback(press("KeyB", "b", { ctrl: true }, { repeat: true }) as never, {} as never);
-  const [next] = named("ade::NextTab");
-  next!.callback(press("BracketRight", "}", { ctrl: true, shift: true }, { repeat: true }) as never, {} as never);
-  expect(ran).toEqual(["ade::ToggleSidebar", "ade::NextTab"]);
-
-  const enabled = (id: CommandId, focused: unknown) => {
-    vi.stubGlobal("document", { activeElement: focused });
-    try {
-      const value = named(id)[0]!.options!.enabled;
-      return typeof value === "function" ? value() : value;
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  };
-  expect(enabled("ade::NewSession", inside())).toBe(true);
-  expect(enabled("ade::NewSession", inside(".xterm"))).toBe(false);
-  expect(enabled("terminal::NewTerminal", inside(".xterm"))).toBe(true);
-  expect(enabled("terminal::NewTerminal", inside())).toBe(false);
-  expect(enabled("ade::ShowShortcuts", inside(".cm-editor"))).toBe(false);
-  expect(enabled("ade::ReviewChanges", inside(".cm-editor"))).toBe(false);
-  // Off macOS ctrl-w in a shell deletes a word, so Close tab waits for the tab's focus; New terminal is for the terminal.
-  expect(enabled("ade::CloseTab", inside(".xterm"))).toBe(false);
-  expect(enabled("ade::CloseTab", inside())).toBe(true);
-  for (const id of ["ade::GoBack", "ade::GoForward"] as const) {
-    expect(enabled(id, inside(".xterm"))).toBe(false);
-    expect(enabled(id, inside("[data-terminal]"))).toBe(false);
-    expect(enabled(id, inside())).toBe(true);
-  }
-  expect(enabled("terminal::ToggleTerminal", inside(".xterm"))).toBe(true);
-});
-
-test("the recorder writes a key as keybindings.json does, and waits past a lone modifier", () => {
-  expect(recorded(press("KeyU", "U", { ctrl: true, shift: true }))).toBe("ctrl-shift-u");
-  expect(recorded(press("BracketRight", "]", { meta: true }))).toBe("super-]");
-  expect(recorded(press("ShiftLeft", "Shift", { shift: true }))).toBeNull();
-  expect(parse(recorded(press("F6", "F6"))!)).toEqual(parse("f6"));
-  expect(recorded(press("KeyU", "U", { meta: true, shift: true }))).toBe("super-shift-u");
-  expect(recorded(press("PageDown", "PageDown", { ctrl: true }))).toBe("ctrl-pagedown");
-  expect(toChord(parse("ctrl-pagedown")!)).toMatchObject({ code: "PageDown", ctrl: true });
-});
-
 test("the recorder writes a numpad key as the main block's: its digit with NumLock on, End with it off", () => {
   expect(recorded(press("Numpad1", "1", { ctrl: true }))).toBe("ctrl-1");
   expect(recorded(press("Numpad2", "Unidentified", { ctrl: true }))).toBe("ctrl-2");
@@ -238,96 +153,6 @@ test("the minus key and a bad modifier parse as 0.1.138 read them", () => {
 });
 
 /** Whether a registration takes its key with the focus on `focused`, as TanStack reads `enabled` on each press. */
-const liveWith = (entry: ReturnType<typeof definitions>[number], focused: unknown) => {
-  vi.stubGlobal("document", { activeElement: focused });
-  try {
-    const value = entry.options!.enabled;
-    return typeof value === "function" ? value() : value;
-  } finally {
-    vi.unstubAllGlobals();
-  }
-};
-
-test("the window's reload and zoom keys yield to a browser tab, which reloads and zooms its own page", () => {
-  // browser.e2e.ts on nav15: mod+= with the focus in the tab's address field zoomed the window instead of the page.
-  const registered = definitions(resolveBindings({}), () => {});
-  const tab = inside("[data-browser-tab]");
-  for (const id of [
-    "desktop::Reload",
-    "desktop::ForceReload",
-    "desktop::ZoomIn",
-    "desktop::ZoomOut",
-    "desktop::ZoomReset",
-  ] as const) {
-    const keys = registered.filter((entry) => entry.options?.meta?.description === id);
-    // Actual size has a registration for the numpad's 0 too.
-    expect(keys.length, id).toBeGreaterThanOrEqual(resolveBindings({}).get(id)!.length);
-    for (const entry of keys) {
-      expect(liveWith(entry, tab), `${id} in a browser tab`).toBe(false);
-      expect(liveWith(entry, inside()), `${id} elsewhere`).toBe(true);
-    }
-  }
-  expect(inContext("!Browser", tab)).toBe(false);
-  expect(inContext("!Browser", inside(".xterm"))).toBe(true);
-  // Only those five yield: the window's other keys work from a browser tab too.
-  for (const id of ["ade::ToggleSidebar", "ade::OpenBrowser", "desktop::ToggleDevTools", "ade::GoBack"] as const) {
-    const [entry] = registered.filter((each) => each.options?.meta?.description === id);
-    expect(liveWith(entry!, tab), id).toBe(true);
-  }
-});
-
-test("plain ctrl-r stays with the Agent CLI's history search in the Message field, where it is no reload", () => {
-  // Off macOS Reload is ctrl-r; a served session's Message field searches /history on it and marks itself.
-  const registered = definitions(resolveBindings({}), () => {});
-  const field = inside("[data-cli-history]");
-  const [reload] = registered.filter((entry) => entry.options?.meta?.description === "desktop::Reload");
-  expect(liveWith(reload!, field)).toBe(false);
-  expect(liveWith(reload!, inside())).toBe(true);
-  // Only plain ctrl-r: force reload and the rest stay the window's there.
-  const [force] = registered.filter((entry) => entry.options?.meta?.description === "desktop::ForceReload");
-  expect(liveWith(force!, field)).toBe(true);
-  expect(historyOwns(parse("ctrl-r")!, field)).toBe(true);
-  expect(historyOwns(parse("ctrl-shift-r")!, field)).toBe(false);
-  expect(historyOwns(parse("cmd-r")!, field)).toBe(false);
-  expect(historyOwns(parse("ctrl-r")!, inside())).toBe(false);
-  // A rule of the user's on ctrl-r yields there too.
-  const [mine] = definitions(resolveBindings({ "ade::ToggleSidebar": "ctrl-r" }), () => {}).filter(
-    (entry) => entry.options?.meta?.description === "ade::ToggleSidebar",
-  );
-  expect(liveWith(mine!, field)).toBe(false);
-});
-
-test("split right is on the backslash key, by its place", () => {
-  const [split] = definitions(resolveBindings({}), () => {}).filter(
-    (entry) => entry.options?.meta?.description === "ade::SplitRight",
-  );
-  expect(split!.hotkey).toEqual({ code: "Backslash", ctrl: true, alt: false, shift: false, meta: false });
-  expect(
-    matchesKeyboardEvent(press("Backslash", "\\", { ctrl: true }) as never, split!.hotkey as never, "windows"),
-  ).toBe(true);
-  // A German layout types # on that key: the place still splits.
-  expect(
-    matchesKeyboardEvent(press("Backslash", "#", { ctrl: true }) as never, split!.hotkey as never, "windows"),
-  ).toBe(true);
-  expect(matchesKeyboardEvent(press("Slash", "/", { ctrl: true }) as never, split!.hotkey as never, "windows")).toBe(
-    false,
-  );
-});
-
-test("desktop shortcuts use the same TanStack registry, including numpad variants and overrides", () => {
-  const keys = resolveBindings({});
-  for (const [command, code, key] of [
-    ["desktop::ZoomIn", "NumpadAdd", "+"],
-    ["desktop::ZoomOut", "NumpadSubtract", "-"],
-    ["desktop::Reload", "KeyR", "r"],
-  ] as const) {
-    const event = press(code, key, { ctrl: true });
-    const strokes = keys.get(command) ?? [];
-    expect(strokes.some((stroke) => matchesKeyboardEvent(event as never, toChord(stroke), "windows"))).toBe(true);
-    expect(resolveBindings({ [command]: null }).get(command)).toEqual([]);
-  }
-});
-
 test("the thread shortcuts keep the T3 defaults and leave the terminal and browser alone", () => {
   const commands = new Map<string, { key: string | null; when?: string; context?: string }>(
     COMMANDS.map((command) => [command.id, command]),
@@ -356,30 +181,6 @@ test("the diff owns Find without changing document preview rules or the other de
   expect(inContext(find.when, inside())).toBe(true);
   for (const panel of [".xterm", ".cm-editor", "[data-file-preview]", "[data-browser-tab]", "[data-diff-review]"]) {
     expect(inContext(find.when, inside(panel)), panel).toBe(false);
-  }
-});
-
-test("effort keys stay distinct on AZERTY and follow typed angle brackets on Dvorak", () => {
-  const keys = definitions(resolveBindings({}), () => {});
-  for (const [code, key, command] of [
-    ["Comma", ".", "ade::DecreaseEffort"],
-    ["Period", "/", "ade::IncreaseEffort"],
-    ["KeyW", "<", "ade::DecreaseEffort"],
-    ["KeyE", ">", "ade::IncreaseEffort"],
-    ["Comma", "<", "ade::DecreaseEffort"],
-    ["Period", ">", "ade::IncreaseEffort"],
-  ] as const) {
-    const event = press(code, key, { ctrl: true, shift: true });
-    vi.stubGlobal("window", { event });
-    try {
-      const winners = keys.filter((entry) => typeof entry.options?.enabled === "function" && entry.options.enabled());
-      expect(
-        winners.map((entry) => entry.options?.meta?.description),
-        code,
-      ).toEqual([command]);
-    } finally {
-      vi.unstubAllGlobals();
-    }
   }
 });
 

@@ -1,5 +1,8 @@
 //! The interface. Each area of it is a module that ports the web interface's modules of the same area, view by view and
 //! pixel by pixel: colors come from `look`, icons from `icons`, texts from `i18n`, data from `query` and `live`.
+//!
+//! A comment that names a `.tsx`, `.ts` or `.css` file means the web interface's module, whose behavior and look the code
+//! follows. Those the phone's page does not use are in the history: `git show 7ba96d174:ade/web/src/<file>`.
 
 pub mod activity;
 pub mod appearance;
@@ -28,7 +31,6 @@ pub mod navigation;
 pub mod onboarding;
 pub mod palette;
 #[cfg(feature = "driver")]
-pub mod pieces;
 pub mod projects;
 pub mod providers;
 pub mod quit;

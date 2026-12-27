@@ -6,9 +6,8 @@
     "dev": "vite",
     "build": "vite build",
     "test": "vitest run",
-    "e2e": "bonker test",
-    "e2e:gallery": "bonker test --config e2e/gallery.config.ts",
-    "e2e:mobile": "bonker test --config e2e/mobile.config.ts",
+    "e2e": "playwright test",
+    "e2e:mobile": "playwright test --config e2e/mobile.config.ts",
     "lint": "oxlint",
     "fmt": "oxfmt --check",
     "typecheck": "tsc --noEmit"
@@ -18,13 +17,11 @@
     "@codemirror/language-data": "^6.5.2",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.4",
-    "@fontsource-variable/inter": "^5.3.2",
     "@lezer/highlight": "1.2.5",
     "@noble/ciphers": "2.5.0",
     "@noble/hashes": "2.5.1",
     "@rokartur/ui": "^6.2.0",
     "@tabler/icons-react": "^3.61.0",
-    "@tanstack/hotkeys": "1.1.0",
     "@tanstack/react-hotkeys": "1.1.0",
     "@tanstack/react-query": "^5.108.9",
     "@tanstack/react-router": "^1.171.0",
@@ -37,7 +34,6 @@
     "@xterm/addon-serialize": "0.15.0-beta.334",
     "@xterm/addon-webgl": "0.20.0-beta.333",
     "@xterm/xterm": "6.1.0-beta.340",
-    "@xyflow/react": "^13.1.0",
     "@zip.js/zip.js": "2.28.0",
     "cn": "^0.5.2",
     "codemirror": "^6.0.2",
@@ -57,13 +53,11 @@
     "@axe-core/playwright": "^4.14.1",
     "@playwright/test": "^1.66.1",
     "@tailwindcss/vite": "^4.3.5",
-    "@tauri-apps/cli": "3.0.0-alpha.7",
     "@types/bun": "^1.5.0",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@types/sql.js": "1.16.1",
     "@vitejs/plugin-react": "^6.4.0",
-    "bonker-browser": "https://github.com/andreaskruszakin/Bonker/releases/download/v0.3.0/bonker-browser-0.3.0.tgz",
     "lucide-static": "^1.95.0",
     "oxfmt": "^0.84.0",
     "oxlint": "^1.99.0",
@@ -74,7 +68,6 @@
   },
   "patchedDependencies": {
     "@rokartur/ui@6.2.0": "patches/@rokartur%2Fui@6.2.0.patch",
-    "@xterm/xterm@6.1.0-beta.340": "patches/@xterm%2Fxterm@6.1.0-beta.340.patch",
-    "bonker-browser@https://github.com/andreaskruszakin/Bonker/releases/download/v0.3.0/bonker-browser-0.3.0.tgz": "patches/bonker-browser@0.3.0.patch"
+    "@xterm/xterm@6.1.0-beta.340": "patches/@xterm%2Fxterm@6.1.0-beta.340.patch"
   }
 }

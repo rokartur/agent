@@ -185,6 +185,7 @@ impl Store {
         !self.future.is_empty()
     }
 
+    #[cfg(any(test, feature = "driver"))]
     pub fn previewing(&self) -> bool {
         self.preview.is_some() || self.edit.is_some()
     }

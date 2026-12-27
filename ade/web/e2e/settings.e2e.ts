@@ -335,9 +335,9 @@ test("CFG-02 CFG-08 language changes keep the session, draft and localized and E
   await expect(again.getByRole("textbox", { name: "Message", exact: true })).toHaveValue("Unsent draft — żółć");
   await next.page.keyboard.press("ControlOrMeta+Comma");
   await expect(next.page.locator("nav.settings-nav")).toBeVisible();
-  expect(
-    await next.page.evaluate(() => JSON.parse(localStorage.getItem("agent.settings.device.v1")!).language),
-  ).toBe("xx-future");
+  expect(await next.page.evaluate(() => JSON.parse(localStorage.getItem("agent.settings.device.v1")!).language)).toBe(
+    "xx-future",
+  );
   await next.quit();
 });
 
@@ -368,9 +368,7 @@ test("CFG-03 settings links resolve aliases and unknown paths, and licenses retu
   await app.quit();
 });
 
-test("CFG-09 the clock follows its format and the native application menu follows the language", async ({
-  launch,
-}) => {
+test("CFG-09 the clock follows its format and the native application menu follows the language", async ({ launch }) => {
   const { app, page, settings, open } = await settingsWorkspace(launch);
   await open();
   const clock = settings.getByRole("combobox", { name: "Time format" });

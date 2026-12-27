@@ -347,12 +347,7 @@ test("AGT-41: an app that Launch Services starts takes PATH and variables from t
   try {
     execFileSync(
       "/usr/bin/open",
-      [
-        "-n",
-        "-g",
-        ...Object.entries(env).flatMap(([name, value]) => ["--env", `${name}=${value}`]),
-        copy,
-      ],
+      ["-n", "-g", ...Object.entries(env).flatMap(([name, value]) => ["--env", `${name}=${value}`]), copy],
       // What this test runs with must not be what the app finds.
       { env: { HOME: process.env.HOME!, PATH: "/usr/bin:/bin" } },
     );

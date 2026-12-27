@@ -352,7 +352,7 @@ pub fn revoke_note(label: &str) -> String {
 }
 
 /// Its made-up computers are what the pieces draw too.
-#[cfg(any(test, feature = "driver"))]
+#[cfg(test)]
 #[cfg_attr(not(test), allow(dead_code, unused_imports))]
 pub mod tests {
     use ade_host::linked_hosts::{Linked, RouteView, Sharing};

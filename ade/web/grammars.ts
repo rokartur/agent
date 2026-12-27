@@ -1,5 +1,5 @@
-// On the Studio, in ade/web: bun look/grammars.ts pack writes assets/syntax/grammars.pack, the TextMate grammars and
-// the two GitHub themes of the installed Shiki for src/textmate.rs. bun look/grammars.ts expect <folder> writes
+// On the Studio, in ade/web: bun grammars.ts pack writes assets/syntax/grammars.pack, the TextMate grammars and
+// the two GitHub themes of the installed Shiki for src/textmate.rs. bun grammars.ts expect <folder> writes
 // <folder>/shiki.json, the colors Shiki gives each file there, which the tests of src/highlight.rs compare with.
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { extname, join } from "node:path";

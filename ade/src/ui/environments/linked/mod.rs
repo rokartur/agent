@@ -13,7 +13,7 @@ mod settings;
 
 pub use call::LinkedCall;
 pub use data::view;
-#[cfg(any(test, feature = "driver"))]
+#[cfg(test)]
 pub use model::tests as fixtures;
 pub use model::{Kind, plural, read_sessions, read_transcript};
 pub use requests::LinkRequests;

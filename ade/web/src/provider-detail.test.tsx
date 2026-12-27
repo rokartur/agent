@@ -4,7 +4,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, test } from "vitest";
 import { ProviderDetail, type ProviderDetailProps } from "./provider-detail.tsx";
 import { LimitBanner, StoppedPrompt } from "./provider-limits.tsx";
-import { AddProvider, FailoverSettings, ProviderList } from "./providers-page.tsx";
 import {
   resendFailed,
   type ProviderEntry,
@@ -223,88 +222,6 @@ describe("a provider's detail", () => {
     };
     const live = detail({ entry: agent, session, status: status({ id: "agent-serve", models: [], limits: null }) });
     for (const name of ["Accounts", "Models", "Usage"]) expect(button(live, name)).toBeDefined();
-  });
-});
-
-describe("the list", () => {
-  const providers = [
-    entry(),
-    entry({ id: "kiro", name: "Kiro", path: null }),
-    entry({ id: "fx", name: "fx", enabled: false }),
-  ];
-  const statuses = [
-    { status: status(), failure: "" },
-    { status: undefined, failure: "" },
-    { status: undefined, failure: "" },
-  ];
-
-  test("each row says its state in words, the selected one is current and its switch is named", () => {
-    const out = html(
-      <ProviderList
-        providers={providers}
-        statuses={statuses}
-        selected="codex"
-        locked={false}
-        onSelect={noop}
-        onToggle={noop}
-        onAdd={noop}
-      />,
-    );
-    expect(out).toContain('aria-current="true"');
-    expect(out).toContain('data-provider="codex"');
-    expect(out).toContain("Signed in as dev@example.test · Pro");
-    expect(out).toContain("Not installed");
-    expect(out).toContain("Turned off");
-    for (const name of ["Codex", "Kiro", "fx"]) expect(out).toContain(`aria-label="Enable ${name}"`);
-    expect(button(out, "Add provider")?.disabled).toBe(false);
-  });
-
-  test("a lock of policy.json leaves the providers as they are", () => {
-    const out = html(
-      <ProviderList
-        providers={providers}
-        statuses={statuses}
-        selected="codex"
-        locked
-        onSelect={noop}
-        onToggle={noop}
-        onAdd={noop}
-      />,
-    );
-    expect(button(out, "Add provider")?.disabled).toBe(true);
-  });
-});
-
-describe("the failover", () => {
-  const view = (patch: Partial<ProvidersView> = {}): ProvidersView => ({
-    providers: [entry(), entry({ id: "muse", name: "Muse Code", run: "terminal" })],
-    failover: { mode: "auto", when_all_limited: "fallback", resume: true, fallback: "codex" },
-    providers_locked: false,
-    agents_locked: false,
-    max_mode: "",
-    ...patch,
-  });
-
-  test("its choices show, the fallback only when every account is limited", () => {
-    const out = html(<FailoverSettings view={view()} onChange={noop} />);
-    expect(out).toContain("When a limit is reached");
-    expect(out).toContain("Once its turn ends, the session moves to the next account that no limit holds.");
-    expect(out).toContain("Fall back to");
-    expect(out).toContain('aria-label="Send the stopped prompt again"');
-    const waits = html(
-      <FailoverSettings view={view({ failover: { ...view().failover, when_all_limited: "wait" } })} onChange={noop} />,
-    );
-    expect(waits).not.toContain("Fall back to");
-  });
-
-  test("a lock shows the policy as words", () => {
-    const out = html(<FailoverSettings view={view({ providers_locked: true })} onChange={noop} />);
-    expect(out).toContain("Automatic");
-    expect(out).toContain("Codex");
-  });
-
-  test("the local ACP dialog stays closed until asked for", () => {
-    expect(html(<AddProvider open={false} onClose={noop} onAdd={async () => ""} />)).not.toContain("Add agent");
   });
 });
 

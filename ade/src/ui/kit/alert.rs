@@ -14,7 +14,6 @@ use crate::ui::icons::icon;
 pub enum Tone {
     #[default]
     Info,
-    Success,
     Warning,
     Danger,
 }
@@ -134,7 +133,6 @@ impl RenderOnce for Alert {
         let look = look(cx);
         let (sign, color) = match self.tone {
             Tone::Info => ("info", look.accent),
-            Tone::Success => ("check", look.success),
             Tone::Warning => ("triangle-alert", look.warning),
             Tone::Danger => ("circle-x", look.danger),
         };

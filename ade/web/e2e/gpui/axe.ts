@@ -76,13 +76,25 @@ export default class AxeBuilder {
     const root = await this.page.tree();
     const scopes = this.scopes.length ? this.scopes.flatMap((selector) => select(root, selector)) : [root];
     if (!scopes.length) throw new Error(`nothing in the window is ${this.scopes.join(", ")}`);
-    const out = new Set(this.without.flatMap((selector) => select(root, selector)).flatMap((one) => [one, ...one.within()]));
-    const nodes = scopes.flatMap((scope) => [scope, ...scope.within()]).filter((node) => node.visible && !out.has(node));
+    const out = new Set(
+      this.without.flatMap((selector) => select(root, selector)).flatMap((one) => [one, ...one.within()]),
+    );
+    const nodes = scopes
+      .flatMap((scope) => [scope, ...scope.within()])
+      .filter((node) => node.visible && !out.has(node));
     const violations = Object.entries(RULES).flatMap(([id, passes]) => {
       const failing = nodes.filter((node) => !passes(node));
       return failing.length
         ? // Each of the rules is one axe called serious or critical, which some tests ask for alone.
-          [{ id, impact: "serious", nodes: failing.map((node) => `${node.role} ${node.raw.id ?? ""} "${node.name}" ${node.text.slice(0, 60)}`) }]
+          [
+            {
+              id,
+              impact: "serious",
+              nodes: failing.map(
+                (node) => `${node.role} ${node.raw.id ?? ""} "${node.name}" ${node.text.slice(0, 60)}`,
+              ),
+            },
+          ]
         : [];
     });
     return { violations };

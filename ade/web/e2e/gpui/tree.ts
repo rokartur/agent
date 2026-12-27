@@ -153,7 +153,9 @@ export class Node {
   }
 
   get disabled(): boolean {
-    return (this.fieldBox ?? this.raw).data?.["aria-disabled"] === "true" || upward(this, (node) => !!node.raw.disabled);
+    return (
+      (this.fieldBox ?? this.raw).data?.["aria-disabled"] === "true" || upward(this, (node) => !!node.raw.disabled)
+    );
   }
 
   /** Whether its text can only be read. */
@@ -209,7 +211,8 @@ export class Node {
     const text = (value: unknown) => (value === undefined ? null : String(value));
     const given = raw.data?.[name.replace(/^data-/, "")];
     if (given !== undefined) return given;
-    if (this.index < 0) return this.shown.look?.attributes[name] ?? (name === "data-theme" ? (this.shown.theme ?? null) : null);
+    if (this.index < 0)
+      return this.shown.look?.attributes[name] ?? (name === "data-theme" ? (this.shown.theme ?? null) : null);
     const box = this.fieldBox?.data;
     if (name.startsWith("aria-") && box && box[name] !== undefined) return box[name];
     if (name === "data-slot" && box?.slot !== undefined) return box.slot;
@@ -405,11 +408,7 @@ function compound(text: string): Simple {
       const tag = found[0].toLowerCase();
       if (/^h[1-6]$/.test(tag))
         tests.push((node) => node.role === "heading" && (node.raw.level ?? Number(tag[1])) === Number(tag[1]));
-      else if (
-        ["div", "span", "p", "small", "strong", "em", "code", "label", "body", "kbd", "b", "i"].includes(
-          tag,
-        )
-      )
+      else if (["div", "span", "p", "small", "strong", "em", "code", "label", "body", "kbd", "b", "i"].includes(tag))
         continue;
       // A drawing has no role: it says what it is with `.data("tag", "svg")`.
       else if (tag === "svg" || tag === "pre") tests.push((node) => node.raw.data?.tag === tag);
@@ -451,7 +450,8 @@ function compound(text: string): Simple {
       const words = inner.replace(/^["']|["']$/g, "");
       if (kind === "has-text") tests.push((node) => containsText(node, words));
       // The text of an element is a node of its own, which no selector names.
-      else if (kind === "text" || kind === "text-is") tests.push((node) => ownText(node, words, kind === "text-is", true));
+      else if (kind === "text" || kind === "text-is")
+        tests.push((node) => ownText(node, words, kind === "text-is", true));
       else if (kind === "has") tests.push((node) => select(node, inner).length > 0);
       else {
         const any = inner.split(/,(?![^(]*\))/).map((part) => compound(part.trim()));
@@ -550,7 +550,8 @@ export function select(scope: Node, selector: string): Node[] {
 export const containsText = (node: Node, wanted: Match) =>
   matches(node.text, wanted) ||
   matches(node.spaced, wanted) ||
-  ([...node.within()].some((inner) => inner.raw.role === "Terminal") && matches(node.text.replaceAll("\n", ""), wanted));
+  ([...node.within()].some((inner) => inner.raw.role === "Terminal") &&
+    matches(node.text.replaceAll("\n", ""), wanted));
 
 /** The innermost element with that text, as `getByText` finds it. */
 function ownText(node: Node, wanted: Match, exact: boolean, elements = false): boolean {

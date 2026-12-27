@@ -408,7 +408,7 @@ test("a pop-out confirms the layout even when background save timers are suspend
   });
   await tab.click({ button: "right" });
   await first.page.getByRole("menuitem", { name: "Pop out" }).click();
-  await poppedTab(first.port, "chat", 2);
+  await poppedTab(first.port, 2);
   await expect(tab).toHaveCount(0);
   const saved = readIndex(home).findLast((record) => record.kind === "layout");
   expect(saved).toMatchObject({ dock: { version: 2, layout: { center: { kind: "tabs", tabs: [] } } } });

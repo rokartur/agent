@@ -311,8 +311,7 @@ test("BAR-10: project glyph, emoji, file and fallback survive edits and reload",
     await expect(picker.getByRole("alert")).toContainText("could not be opened");
     await expect(mark).toHaveText("👩‍🔬");
     // One transparent pixel.
-    const png =
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+    const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
     await upload.setInputFiles({ name: "icon.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
     await expect(mark.locator("img")).toHaveAttribute("src", /^data:image\/png;base64,/);
     await expect(picker.getByRole("button", { name: "Use monogram" })).toBeEnabled();

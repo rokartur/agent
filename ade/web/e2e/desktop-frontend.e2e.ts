@@ -476,7 +476,9 @@ const call = (url, init) => async () => {
 function listensOn(app: { process: { pid?: number }; port: number }) {
   if (process.platform === "win32") return [];
   const args = ["-nP", "-a", "-p", String(app.process.pid), "-iTCP", "-sTCP:LISTEN", "-Fn"];
-  const ports = [...spawnSync("lsof", args, { encoding: "utf8" }).stdout.matchAll(/^n.*:(\d+)$/gm)].map((found) => Number(found[1]));
+  const ports = [...spawnSync("lsof", args, { encoding: "utf8" }).stdout.matchAll(/^n.*:(\d+)$/gm)].map((found) =>
+    Number(found[1]),
+  );
   expect(ports, "lsof sees the app").toContain(app.port);
   return [...new Set(ports)].filter((port) => port !== app.port);
 }

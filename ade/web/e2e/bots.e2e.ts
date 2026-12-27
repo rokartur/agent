@@ -260,9 +260,7 @@ test("faces show who works, open a card, unfold their conversations and take a j
   for (const colorScheme of ["light", "dark"] as const) {
     await paintedTheme(page, colorScheme);
     const { violations } = await new AxeBuilder({ page }).setLegacyMode().include(".bots-panel").analyze();
-    expect(violations.flatMap(({ id, nodes }) => nodes.map((node) => `${colorScheme} ${id}: ${node}`))).toEqual(
-      [],
-    );
+    expect(violations.flatMap(({ id, nodes }) => nodes.map((node) => `${colorScheme} ${id}: ${node}`))).toEqual([]);
     if (colorScheme === "light") await shot(page, "faces-light");
   }
   await panel.getByRole("button", { name: "Conversations of bugs, 3" }).click();

@@ -216,9 +216,7 @@ test("the webhook listener is off until its switch is turned, answers on 127.0.0
   await dialog.getByLabel("Prompt").fill("Look at {{body.ref}} pushed by {{body.pusher}}.");
   await dialog.getByRole("combobox", { name: "Runs" }).click();
   await app.page.getByRole("option", { name: "Webhook" }).click();
-  await expect(
-    dialog.getByText("Filled from each request: body.ref, body.pusher."),
-  ).toBeVisible();
+  await expect(dialog.getByText("Filled from each request: body.ref, body.pusher.")).toBeVisible();
   await dialog.getByRole("button", { name: "Add task" }).click();
   await expect(dialog).toHaveCount(0);
 

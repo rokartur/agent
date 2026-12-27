@@ -63,7 +63,7 @@ test("TERM-09: a program that asks for the kitty keyboard gets every chord, and 
 
   // The view in a window of its own speaks the protocol its program already asked for.
   await page.keyboard.press("Control+Shift+Backquote");
-  const target = await poppedTab(app.port, "terminal", 2);
+  const target = await poppedTab(app.port, 2);
   const before = readFileSync(join(home, "keys"), "utf8");
   await withPopup(app.port, target, async (popup) => {
     // No click: before the terminal fills its new window, one lands beside it and takes the focus away.

@@ -169,7 +169,11 @@ test("a video plays in its row, pauses the sound before it, and leaves with its 
   await prompt.getByRole("button", { name: "Play", exact: true }).click();
   await expect(film).toHaveAttribute("aria-label", "clip.mp4");
   await expect
-    .poll(() => inFilm('(({ videoWidth, videoHeight, controls }) => [videoWidth, videoHeight, controls])(document.querySelector("video"))'))
+    .poll(() =>
+      inFilm(
+        '(({ videoWidth, videoHeight, controls }) => [videoWidth, videoHeight, controls])(document.querySelector("video"))',
+      ),
+    )
     .toEqual([320, 180, true]);
   await expect.poll(paused).toBe(false);
   await expect.poll(() => inFilm<number>('document.querySelector("video").currentTime')).toBeGreaterThan(0);
@@ -219,7 +223,10 @@ test("an AVIF is drawn as an attachment, as an agent's picture and in Markdown; 
         if (!at) return null;
         const color = await painted(page);
         const near = (x: number, y: number) =>
-          [...color(at.x + at.width * x, at.y + at.height * y)].slice(0, 3).map((part) => (part > 128 ? 1 : 0)).join("");
+          [...color(at.x + at.width * x, at.y + at.height * y)]
+            .slice(0, 3)
+            .map((part) => (part > 128 ? 1 : 0))
+            .join("");
         return [near(0.25, 0.25), near(0.75, 0.25), near(0.25, 0.75), near(0.75, 0.75)];
       }, LOOKING)
       .toEqual(["100", "010", "001", "111"]);

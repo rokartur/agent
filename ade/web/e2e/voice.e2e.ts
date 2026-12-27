@@ -544,8 +544,7 @@ const installFakeVoice = (page: Page) => voiceOp(page, { does: "install" });
 /** What the fake voice was asked so far. */
 const voiceOf = (page: Page) => voiceOp(page);
 /** The fake voice reaches the word at `index` of what it says. */
-const reachWord = (page: Page, index: number, length: number) =>
-  voiceOp(page, { does: "word", at: index, length });
+const reachWord = (page: Page, index: number, length: number) => voiceOp(page, { does: "word", at: index, length });
 /** The fake voice reaches the end of what it says. */
 const endVoice = (page: Page) => voiceOp(page, { does: "end" });
 
@@ -662,8 +661,7 @@ test("VOX-09: seek in the spoken reply, stop following on user scroll, return to
     const first = reply.getByText(lines[0], { exact: true });
     const last = reply.getByText(lines.at(-1)!, { exact: true });
     const marked = page.locator('[data-highlight="read-aloud"]');
-    const current = () =>
-      marked.evaluateAll((words) => words.map((word) => word.getAttribute("data-said")));
+    const current = () => marked.evaluateAll((words) => words.map((word) => word.getAttribute("data-said")));
     await last.scrollIntoViewIfNeeded();
     await last.hover();
     await reply.getByRole("button", { name: "Read aloud" }).click();

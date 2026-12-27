@@ -1,6 +1,5 @@
 // What the browser, local page and MCP App suites share: homes named for this milestone, a fixture server on
-// 127.0.0.1, and a DevTools session that reaches the browser tab's native page, which Playwright does not list as a
-// page of its own (it connected before the page existed).
+// 127.0.0.1, and the browser tab's pages, which the system draws and the app passes the calls on to.
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
@@ -9,10 +8,8 @@ import { createServer as createHttpServer, type RequestListener } from "node:htt
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Browser, Locator, Page } from "@playwright/test";
-import { expect, NATIVE } from "./app";
-import type { App as NativeApp } from "./gpui/app";
-import type { Page as NativePage } from "./gpui/page";
+import type { Locator, Page } from "@playwright/test";
+import { expect, native, type Launch } from "./app";
 
 /** A home for one app under `/tmp/ade-t3-6517-browser2-*`, as the Studio's shared /tmp asks. */
 export function browserHome() {
@@ -21,7 +18,7 @@ export function browserHome() {
   return mkdtempSync(join(root, "ade-t3-6517-browser2-"));
 }
 
-/** Removes a home once its app quit; CEF's helpers may hold it for a moment. */
+/** Removes a home once its app quit; its helpers may hold it for a moment. */
 export function removeHome(home: string) {
   rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }
@@ -70,16 +67,10 @@ export async function openBrowser(page: Page) {
   return tab;
 }
 
-type Pages = Awaited<ReturnType<typeof chromiumPages>>;
 type Target = { targetId: string; type: string; url: string; title: string };
 
-/** How long a page has to answer a DevTools call. */
+/** How long a page has to answer a call. */
 const ANSWER_MS = 5_000;
-
-/** The browser tab's native pages, seen over the app's DevTools port. */
-export async function nativePages(browser: Browser): Promise<Pages> {
-  return NATIVE ? systemPages((browser as unknown as { native: NativeApp }).native) : chromiumPages(browser);
-}
 
 type SystemPage = {
   label: string;
@@ -91,19 +82,19 @@ type SystemPage = {
   zoom: number;
 };
 
-/** What a page is while a menu, a list or a dialog of the app is over it. A native view draws above every popup of a web
- *  page, so there it has to go; in the native app what opens draws above the page, which stays. */
-export const UNDER_POPUP = NATIVE && process.platform !== "win32" ? "visible" : "hidden";
+/** What a page is while a menu, a list or a dialog of the app is over it. What opens draws above the page, which stays;
+ *  on Windows the page's own window is above everything the app draws, so there it has to go. */
+export const UNDER_POPUP = process.platform !== "win32" ? "visible" : "hidden";
 
-/** What the browser tab `id` says of itself, one behind another too, which the native app does not draw. */
+/** What the browser tab `id` says of itself, one behind another too, which the app does not draw. */
 export async function tabState(page: Page, id: string, name: string): Promise<string | null> {
-  if (!NATIVE) return page.locator(`[data-browser-tab="${id}"]`).getAttribute(name);
-  const tabs = await (page as unknown as NativePage).request<Record<string, string>[]>("tabs");
+  const tabs = await native(page).request<Record<string, string>[]>("tabs");
   return tabs.find((tab) => tab["browser-tab"] === id)?.[name.replace(/^data-/, "")] ?? null;
 }
 
-/** The same of the native app, whose pages are the system's: the app passes the calls on (`pages` of ade/src/e2e.rs). */
-function systemPages(app: NativeApp): Pages {
+/** The browser tab's pages: the app passes the calls on (`pages` of ade/src/e2e.rs). */
+export async function nativePages(browser: Awaited<ReturnType<Launch>>["browser"]) {
+  const app = browser.native;
   const open = () => app.request<SystemPage[]>("pages");
   const targets = async () =>
     (await open()).map(({ label, url }) => ({ targetId: label, type: "page", url, title: "" }));
@@ -114,7 +105,11 @@ function systemPages(app: NativeApp): Pages {
     return target!;
   };
   const send = async (prefix: string, method: string, params: Record<string, unknown>) => {
-    const call = app.request<Record<string, unknown>>("call", { page: (await reached(prefix)).targetId, method, params });
+    const call = app.request<Record<string, unknown>>("call", {
+      page: (await reached(prefix)).targetId,
+      method,
+      params,
+    });
     const silence = new Promise<never>((_, reject) => {
       setTimeout(() => reject(new Error(`The page did not answer ${method}.`)), ANSWER_MS).unref();
     });
@@ -137,7 +132,8 @@ function systemPages(app: NativeApp): Pages {
     inspectors: async () => (await open()).filter((page) => page.inspected).map((page) => page.url),
     find,
     send,
-    title: async (prefix: string) => ((await find(prefix)) ? ((await evaluate(prefix, "document.title")) as string) : undefined),
+    title: async (prefix: string) =>
+      (await find(prefix)) ? ((await evaluate(prefix, "document.title")) as string) : undefined,
     evaluate,
     ...pointer(send),
     thumb: async (prefix: string, button: "back" | "forward", x = 20, y = 20) => {
@@ -152,7 +148,7 @@ function systemPages(app: NativeApp): Pages {
 
 type Send = (prefix: string, method: string, params: Record<string, unknown>) => Promise<unknown>;
 
-/** What a user does to a page, by the protocol both kinds of page answer. */
+/** What a user does to a page. */
 const pointer = (send: Send) => ({
   /** Presses `key` in the page with the platform's command key, as the user would with the page focused. */
   press: async (prefix: string, key: string, code: string, shift = false) => {
@@ -170,111 +166,6 @@ const pointer = (send: Send) => ({
     }
   },
 });
-
-async function chromiumPages(browser: Browser) {
-  const devtools = await browser.newBrowserCDPSession();
-  let nextMessage = 1;
-  const all = async () => ((await devtools.send("Target.getTargets")) as { targetInfos: Target[] }).targetInfos;
-  const targets = async () => (await all()).filter((target) => target.type === "page");
-  const find = async (prefix: string) => (await targets()).find((target) => target.url.startsWith(prefix));
-
-  /** Sends `method` to the page at `prefix` over a session of the test's own; the app's session is another. */
-  const send = async (prefix: string, method: string, params: Record<string, unknown>) => {
-    let target: Target | undefined;
-    await expect.poll(async () => (target = await find(prefix))?.targetId ?? "").not.toBe("");
-    const { sessionId } = (await devtools.send("Target.attachToTarget", {
-      targetId: target!.targetId,
-      flatten: false,
-    })) as { sessionId: string };
-    try {
-      const id = nextMessage++;
-      const reply = new Promise<{ result?: unknown; error?: { message: string } }>((resolve) => {
-        const heard = (event: { sessionId: string; message: string }) => {
-          if (event.sessionId !== sessionId) return;
-          const message = JSON.parse(event.message) as { id?: number; result?: unknown; error?: { message: string } };
-          if (message.id !== id) return;
-          devtools.off("Target.receivedMessageFromTarget", heard);
-          resolve(message);
-        };
-        devtools.on("Target.receivedMessageFromTarget", heard);
-      });
-      await devtools.send("Target.sendMessageToTarget", { sessionId, message: JSON.stringify({ id, method, params }) });
-      // A page whose process ended never answers; whoever asked tries again once there is a page.
-      let late: ReturnType<typeof setTimeout> | undefined;
-      const silence = new Promise<never>((_, reject) => {
-        late = setTimeout(() => reject(new Error(`The page did not answer ${method}.`)), ANSWER_MS);
-      });
-      const answer = await Promise.race([reply, silence]).finally(() => clearTimeout(late));
-      if (answer.error) throw new Error(answer.error.message);
-      return answer.result as Record<string, unknown>;
-    } finally {
-      await devtools.send("Target.detachFromTarget", { sessionId }).catch(() => undefined);
-    }
-  };
-
-  return {
-    targets,
-    /** How many processes render pages now, the window's own among them. */
-    renderers: async () => {
-      const { processInfo } = await devtools.send("SystemInfo.getProcessInfo");
-      return processInfo.filter((each) => each.type === "renderer").length;
-    },
-    /** The titles of the open DevTools windows, which name the page each inspects. */
-    inspectors: async () =>
-      (await all()).filter((target) => target.url.startsWith("devtools://")).map((target) => target.title),
-    find,
-    /** One DevTools call to the page at `prefix`; what it set for its session ends with the call. */
-    send,
-    title: async (prefix: string) => (await find(prefix))?.title,
-    /** Evaluates `expression` in the page's own world, awaiting a promise, as a click there would. */
-    evaluate: async (prefix: string, expression: string) => {
-      const result = await send(prefix, "Runtime.evaluate", {
-        expression,
-        awaitPromise: true,
-        returnByValue: true,
-        userGesture: true,
-      });
-      return (result.result as { value?: unknown } | undefined)?.value;
-    },
-    ...pointer(send),
-    /** Presses one of a mouse's thumb buttons over the page, as a mouse with side buttons does. */
-    thumb: async (prefix: string, button: "back" | "forward", x = 20, y = 20) => {
-      const buttons = button === "back" ? 8 : 16;
-      await send(prefix, "Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
-      await send(prefix, "Input.dispatchMouseEvent", { type: "mousePressed", x, y, button, buttons, clickCount: 1 });
-      await send(prefix, "Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button, clickCount: 1 });
-    },
-    /** Ends the page's process, as one that ran out of memory ends. A process that is gone sends no answer. */
-    crash: async (prefix: string) => {
-      let target: Target | undefined;
-      await expect.poll(async () => (target = await find(prefix))?.targetId ?? "").not.toBe("");
-      const { sessionId } = (await devtools.send("Target.attachToTarget", {
-        targetId: target!.targetId,
-        flatten: false,
-      })) as { sessionId: string };
-      // Detaching immediately can discard Page.crash before it reaches the renderer.
-      // Keep this session until Chromium confirms the crash, distinct from the app's recovery.
-      let crashed = false;
-      const heard = (event: { sessionId: string; message: string }) => {
-        if (event.sessionId === sessionId && JSON.parse(event.message).method === "Inspector.targetCrashed") {
-          crashed = true;
-        }
-      };
-      devtools.on("Target.receivedMessageFromTarget", heard);
-      try {
-        for (const method of ["Inspector.enable", "Page.crash"]) {
-          const message = JSON.stringify({ id: nextMessage++, method, params: {} });
-          await devtools.send("Target.sendMessageToTarget", { sessionId, message });
-        }
-        await expect.poll(() => crashed, { message: "Chromium reported a renderer crash" }).toBe(true);
-      } finally {
-        devtools.off("Target.receivedMessageFromTarget", heard);
-        await devtools.send("Target.detachFromTarget", { sessionId }).catch(() => undefined);
-      }
-    },
-    close: () => devtools.detach(),
-  };
-}
 
 /** Clicks the page while it waits for a pick, until `picked` shows. On Windows the real cursor, outside the page, can send
  *  a mouse leave in the middle of the click, and the pick then misses it. */

@@ -161,7 +161,7 @@ test("WIN-58/59: Labs gates the thread menu, and both windows can return the las
       if (!(await action.isVisible())) await title.click({ timeout: 2000 });
       await action.click({ timeout: 2000 });
     }).toPass();
-    const id = await poppedTab(app.port, "chat", 2);
+    const id = await poppedTab(app.port, 2);
     await withPopup(
       app.port,
       id,
@@ -206,7 +206,7 @@ test("WIN-58: the thread.popout binding and sidebar return a thread even after d
   await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "first");
   await enableThreadWindows(page);
   await page.keyboard.press("ControlOrMeta+Shift+KeyU");
-  const target = await poppedTab(app.port, "chat", 2);
+  const target = await poppedTab(app.port, 2);
   await withPopup(
     app.port,
     target,
@@ -268,7 +268,7 @@ test("CFG-21: the palette's Broadcast mode shows in the title bar and masks Sett
 
   await enableThreadWindows(page);
   await palette(page, "Pop out into window");
-  await withPopup(app.port, await poppedTab(app.port, "chat", 2), async (popup) => {
+  await withPopup(app.port, await poppedTab(app.port, 2), async (popup) => {
     await expect(popup.getByText(text)).toBeVisible();
     await expect.poll(() => maskedText(popup)).toContain("ada@example.com");
   });
@@ -287,7 +287,7 @@ test("WIN-58: command palette moves a conversation and brings it back", async ({
   await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "first");
   await enableThreadWindows(page);
   await palette(page, "Pop out into window");
-  const id = await poppedTab(app.port, "chat", 2);
+  const id = await poppedTab(app.port, 2);
   await withPopup(
     app.port,
     id,
@@ -312,7 +312,7 @@ test("WIN-60: closing the main window closes both detached windows", async ({ la
   ] as const) {
     await app.page.locator('[data-tab="' + tab + '"]').click({ button: "right" });
     await app.page.getByRole("menuitem", { name: "Pop out", exact: true }).click();
-    await poppedTab(app.port, tab, count);
+    await poppedTab(app.port, count);
   }
   await closeTarget(app.port, main!.id);
   await expect.poll(() => app.process.exitCode, { timeout: 10000 }).toBe(0);
@@ -328,7 +328,7 @@ test("WIN-60: the native browser stays in the main window when its tab is popped
   const tab = page.locator('[data-tab^="browser"]');
   await tab.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Pop out", exact: true }).click();
-  const target = await poppedTab(app.port, "browser", 2);
+  const target = await poppedTab(app.port, 2);
   await withPopup(
     app.port,
     target,
@@ -357,7 +357,7 @@ test("a layout saved while the chat is popped out has the chat in the center aft
   await enableThreadWindows(app.page);
   await app.page.locator('[data-tab="chat"]').click({ button: "right" });
   await app.page.getByRole("menuitem", { name: "Pop out" }).click();
-  await poppedTab(app.port, "chat", 2);
+  await poppedTab(app.port, 2);
   await expect(app.page.locator('[data-tab="chat"]')).toHaveCount(0);
   await expect.poll(() => savedWithout(home, "chat")).toBe(true);
 
@@ -374,12 +374,12 @@ test("a layout saved while the chat is popped out has the chat in the center aft
   };
   await popOut("diff");
   await popOut("files");
-  await poppedTab(app.port, "files", 3);
-  await closeTarget(app.port, await poppedTab(app.port, "diff", 3));
+  await poppedTab(app.port, 3);
+  await closeTarget(app.port, await poppedTab(app.port, 3));
   await expect(app.page.locator('[data-tab="diff"]')).toHaveCount(1);
   expect(await inDock(app.page, "diff")).toBe("right");
   await popOut("overview");
-  await poppedTab(app.port, "overview", 3);
+  await poppedTab(app.port, 3);
   await app.quit();
 });
 
@@ -394,7 +394,7 @@ test("a detached chat stays on the selected session even when the most recent se
   await enableThreadWindows(app.page);
   await app.page.locator('[data-tab="chat"]').click({ button: "right" });
   await app.page.getByRole("menuitem", { name: "Pop out" }).click();
-  const target = await poppedTab(app.port, "chat", 2);
+  const target = await poppedTab(app.port, 2);
   await withPopup(app.port, target, async (popup) => {
     await expect(popup.getByTestId("chat")).toHaveAttribute("data-thread", "007");
   });
@@ -421,7 +421,7 @@ test("closing a subscribed chat window releases its read state and keeps the mai
   await enableThreadWindows(page);
   await page.locator('[data-tab="chat"]').click({ button: "right" });
   await page.getByRole("menuitem", { name: "Pop out" }).click();
-  const target = await poppedTab(app.port, "chat", 2);
+  const target = await poppedTab(app.port, 2);
   await withPopup(app.port, target, async (popup) => {
     const detached = popup.getByTestId("chat");
     await expect(detached.getByRole("textbox", { name: "Message", exact: true })).toBeEnabled();
@@ -523,7 +523,7 @@ ask();
   const tab = page.locator('[data-tab^="terminal:"]');
   await tab.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Pop out" }).click();
-  const target = await poppedTab(app.port, "terminal", 2);
+  const target = await poppedTab(app.port, 2);
   await withPopup(app.port, target, async (popup) => {
     await expect(popup.locator("[data-pop-out]")).toHaveAttribute("data-session", "shell-owner");
     // Let the PTY itself mark an idle interval with the other window in front. Reactivating the popup
@@ -623,7 +623,7 @@ test("WIN-61: returning a detached terminal keeps its process until the main win
     await tab.click({ button: "right" });
     await page.getByRole("menuitem", { name: "Pop out" }).click();
     await expect(tab).toHaveCount(0);
-    return poppedTab(app.port, "terminal", 2);
+    return poppedTab(app.port, 2);
   };
   await closeTarget(app.port, await detach());
   await expect(tab).toHaveCount(1);
@@ -804,7 +804,11 @@ test("The diff tab shows every changed and untracked file of the session's repos
   await expect(source).toHaveValue("uncommitted");
   await source.selectOption("branch");
   await diff.getByRole("combobox", { name: "Diff base" }).selectOption("initial");
-  await expect(diff.locator("[data-slot=diff-review-file-header]")).toHaveText([/a\.txt/, /committed\.txt/, /new\.txt/]);
+  await expect(diff.locator("[data-slot=diff-review-file-header]")).toHaveText([
+    /a\.txt/,
+    /committed\.txt/,
+    /new\.txt/,
+  ]);
   await diff.getByRole("combobox", { name: "Diff base" }).selectOption("");
   await source.selectOption("uncommitted");
   await expect(diff.locator("[data-slot=diff-review-file-header]")).toHaveText([/a\.txt/, /new\.txt/]);
@@ -982,7 +986,7 @@ test("WIN-59: closing the window immediately after an edit retains the draft", a
   await message(app.page).fill("before");
   await app.page.locator('[data-tab="chat"]').click({ button: "right" });
   await app.page.getByRole("menuitem", { name: "Pop out" }).click();
-  const id = await poppedTab(app.port, "chat", 2);
+  const id = await poppedTab(app.port, 2);
   await withPopup(app.port, id, async (popup) => {
     await expect(message(popup)).toHaveValue("before");
     // Hold the autosave until destruction without pausing IPC timers in the main window.
@@ -1047,7 +1051,7 @@ test("WIN-59 returning a chat keeps its terminal process and working directory",
   const pid = await record("before.pid");
   await page.locator('[data-tab="chat"]').click({ button: "right" });
   await page.getByRole("menuitem", { name: "Pop out" }).click();
-  const id = await poppedTab(app.port, "chat", 2);
+  const id = await poppedTab(app.port, 2);
   await withPopup(
     app.port,
     id,
@@ -1351,7 +1355,7 @@ test("WIN-58: a thread popup has independent details and review panes, and its o
   await enableThreadWindows(page);
   await row.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Pop out into window" }).click();
-  const target = await poppedTab(app.port, "chat", 2);
+  const target = await poppedTab(app.port, 2);
   const record = async (window: Page, name: string) => {
     await window.locator("[data-terminal]").click();
     await window.keyboard.type("echo $$ > " + name + "\n");

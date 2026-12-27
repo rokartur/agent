@@ -37,7 +37,6 @@ test("a protected ZIP supports one local password attempt at a time without reta
   const field = files.getByLabel("File password");
   for (const scheme of ["light", "dark"] as const) {
     await paintedTheme(app.page, scheme);
-    // Their colors are in the scene files_locked of web/look.
     expect((await field.boundingBox())!.height).toBe(30);
     expect((await files.getByRole("button", { name: "Unlock" }).boundingBox())!.height).toBe(32);
   }
@@ -120,7 +119,6 @@ test("word-processing and presentation packages render text, emphasis and slides
   await select("letter.docx");
   await expect(reader.getByRole("heading", { name: "Agenda", level: 1 })).toBeVisible();
   await expect(reader).toContainText("Bring notes");
-  // That "notes" is bold is in the scene files_word of web/look.
   await back();
   await select("plan.odt");
   await expect(reader.getByRole("heading", { name: "Plan", level: 2 })).toBeVisible();

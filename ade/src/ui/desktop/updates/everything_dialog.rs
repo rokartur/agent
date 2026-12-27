@@ -93,8 +93,9 @@ pub fn open_update_everything(cx: &mut App) {
     });
 }
 
-/// The window with this plan and how far it is, for its tests and the comparison with the web.
-pub fn sample(plan: Plan, phase: Phase, progress: Progresses, window: &mut Window, cx: &mut App) -> Entity<UpdateEverything> {
+/// The window with this plan and how far it is.
+#[cfg(test)]
+fn sample(plan: Plan, phase: Phase, progress: Progresses, window: &mut Window, cx: &mut App) -> Entity<UpdateEverything> {
     install(window, cx);
     let view = cx.global::<Shared>().0.clone();
     view.update(cx, |view, cx| {

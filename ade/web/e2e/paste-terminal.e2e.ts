@@ -3,9 +3,7 @@ import { join } from "node:path";
 import { expect, test } from "./app";
 import { desktopHome, FAST, front } from "./desktop-fixtures";
 
-test("WIN-07: Paste as Text types the clipboard's line into the terminal and does not run it", async ({
-  launch,
-}) => {
+test("WIN-07: Paste as Text types the clipboard's line into the terminal and does not run it", async ({ launch }) => {
   test.skip(process.platform === "win32", "the fixture uses a POSIX shell");
   const home = desktopHome();
   const app = await launch(home, { ...FAST, SHELL: "/bin/sh" }, { inheritEnv: false });

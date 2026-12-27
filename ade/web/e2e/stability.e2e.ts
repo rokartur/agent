@@ -47,7 +47,7 @@ async function start(launch: Launch) {
 async function pop(app: App, kind: "files" | "terminal") {
   await app.page.locator('[data-tab^="' + kind + '"]').click({ button: "right" });
   await app.page.getByRole("menuitem", { name: "Pop out" }).click();
-  return poppedTab(app.port, kind, 2);
+  return poppedTab(app.port, 2);
 }
 
 async function pidFrom(home: string, file: string) {

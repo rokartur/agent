@@ -731,9 +731,7 @@ test.describe("with other computers", () => {
     await expect(dialog).toHaveCount(0);
     await about.getByRole("button", { name: "Update everything…" }).click();
     await answerUntil("Update 2 computers?");
-    expect((await leftOut(dialog)).join("\n")).toMatch(
-      /^beta: Cannot check for updates: GitHub answered 403\.$/,
-    );
+    expect((await leftOut(dialog)).join("\n")).toMatch(/^beta: Cannot check for updates: GitHub answered 403\.$/);
     await expect(dialog.getByRole("list", { name: "What this does" })).not.toContainText("npm");
     await dialog.getByRole("button", { name: "Cancel" }).click();
 
@@ -796,9 +794,7 @@ test.describe("with other computers", () => {
     await about.getByRole("button", { name: "Update everything…" }).click();
     const dialog = app.page.getByRole("dialog");
     await expect(dialog).toContainText("Update 1 computer?", { timeout: 60_000 });
-    expect((await leftOut(dialog)).join("\n")).toMatch(
-      /^Other computers: .*environments\.json is broken/,
-    );
+    expect((await leftOut(dialog)).join("\n")).toMatch(/^Other computers: .*environments\.json is broken/);
     await dialog.getByRole("button", { name: "Update", exact: true }).click();
     await expect(dialog).toContainText("0 of 1 updated", { timeout: 60_000 });
     await expect(dialog.getByText(command, { exact: true })).toBeVisible({ timeout: 60_000 });

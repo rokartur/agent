@@ -4,7 +4,7 @@ mod model;
 pub(super) mod pairing;
 mod settings;
 
-#[cfg(any(test, feature = "driver"))]
+#[cfg(test)]
 pub use model::tests;
 pub use model::{since, until};
 pub use pairing::{PairReview, review};

@@ -181,15 +181,6 @@ fn icon() -> Option<std::sync::Arc<image::RgbaImage>> {
 }
 
 fn open_main(show: bool, cx: &mut App) {
-    #[cfg(feature = "driver")]
-    if let Ok(name) = std::env::var("ADE_PIECE") {
-        gpui_kit::open_window(window_options(cx), cx, |window, cx| {
-            look::install(look::Choice::default(), window, cx);
-            cx.new(|_| ui::pieces::Piece::new(name))
-        })
-        .detach_and_log_err(cx);
-        return;
-    }
     let options = WindowOptions { show, focus: show, ..window_options(cx) };
     gpui_kit::open_window(options, cx, move |window, cx| {
         look::install(ui::appearance::choice(cx), window, cx);

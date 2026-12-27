@@ -452,9 +452,7 @@ test("Ask in side chat opens one with the selection as its unsent draft, deleted
 
   // "Delete side chat" asks first, and then the source shows in its place.
   await act(head, "Delete side chat").click();
-  const ask = page
-    .getByRole("alertdialog")
-    .filter({ hasText: 'Delete side chat "Side chat"?' });
+  const ask = page.getByRole("alertdialog").filter({ hasText: 'Delete side chat "Side chat"?' });
   await expect(ask).toContainText("This permanently clears its conversation history.");
   await ask.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(ask).toHaveCount(0);

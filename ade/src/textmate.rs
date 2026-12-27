@@ -1,5 +1,5 @@
 //! TextMate grammars as vscode-textmate runs them for Shiki, so code gets the colors the web gave it: the same grammars
-//! and themes (`assets/syntax/grammars.pack`, written by `web/look/grammars.ts`) over the same Oniguruma expressions.
+//! and themes (`assets/syntax/grammars.pack`, written by `web/grammars.ts`) over the same Oniguruma expressions.
 //! The names below follow vscode-textmate's, where every odd-looking rule here is explained by a grammar that needs it.
 
 use std::cell::RefCell;

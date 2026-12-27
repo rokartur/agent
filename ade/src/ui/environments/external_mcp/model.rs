@@ -381,7 +381,7 @@ pub fn tools(count: usize) -> String {
 }
 
 /// Its made-up computers are what the pieces draw too.
-#[cfg(any(test, feature = "driver"))]
+#[cfg(test)]
 #[cfg_attr(not(test), allow(dead_code, unused_imports))]
 pub mod tests {
     use ade_host::client_access::AddressView;

@@ -66,7 +66,12 @@ export function heard(place: Locator) {
   };
 }
 
-const selection = (field: Locator) => field.page().locator("[data-selection]").filter({ has: field.page().getByRole("textbox", { name: "Message" }) }).last();
+const selection = (field: Locator) =>
+  field
+    .page()
+    .locator("[data-selection]")
+    .filter({ has: field.page().getByRole("textbox", { name: "Message" }) })
+    .last();
 
 /** Where the selection in the message field starts and ends, counted as a page counts letters. */
 export async function selected(field: Locator) {
@@ -127,7 +132,8 @@ export async function copies(page: Page) {
 export const copiedPicture = (page: Page) => (page as unknown as Native).request<[number, number] | null>("picture");
 
 /** Turns the wheel over `place` by whole lines. */
-export const wheelLines = (place: Locator, lines: number) => place.dispatchEvent("wheel", { deltaY: lines, deltaMode: 1 });
+export const wheelLines = (place: Locator, lines: number) =>
+  place.dispatchEvent("wheel", { deltaY: lines, deltaMode: 1 });
 
 /** A line of the thread, as its wheel counts them. */
 export const LINE = 24;

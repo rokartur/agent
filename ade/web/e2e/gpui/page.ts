@@ -267,7 +267,8 @@ export class Mouse {
     await this.page.input(`move ${x} ${y}`, on);
     const held = this.names(options.modifiers);
     for (let count = 1; count <= options.clickCount!; count++)
-      for (const down of [true, false]) await this.page.request("press", { at: [x, y], button: options.button, held, count, down });
+      for (const down of [true, false])
+        await this.page.request("press", { at: [x, y], button: options.button, held, count, down });
   }
 
   async dblclick(x: number, y: number) {
@@ -281,7 +282,16 @@ export class Mouse {
   async gesture(at: { x: number; y: number }, { deltaX = 0, deltaY = 0, deltaMode = 0, ...given }: Wheel) {
     const [x, y] = [given.clientX ?? at.x, given.clientY ?? at.y];
     const send = (phase: string, dx: number, dy: number) =>
-      this.page.request("wheel", { x, y, dx, dy, phase, lines: deltaMode !== 0, ctrl: given.ctrlKey, shift: given.shiftKey });
+      this.page.request("wheel", {
+        x,
+        y,
+        dx,
+        dy,
+        phase,
+        lines: deltaMode !== 0,
+        ctrl: given.ctrlKey,
+        shift: given.shiftKey,
+      });
     const before = this.fingers;
     clearInterval(before?.rest);
     const lifts = !deltaX && !deltaY;
@@ -362,7 +372,9 @@ abstract class Queries {
     return this.from(
       (scope) =>
         [...scope.within()].filter(({ raw }) =>
-          [raw.label, raw.description, raw.data?.title].some((said) => said !== undefined && matches(said, text, options.exact)),
+          [raw.label, raw.description, raw.data?.title].some(
+            (said) => said !== undefined && matches(said, text, options.exact),
+          ),
         ),
       `getByTitle(${String(text)})`,
     );
@@ -534,7 +546,7 @@ export class Locator extends Queries {
   }
 
   async click(options: Click = {}) {
-    for (const until = Date.now() + (options.timeout ?? this.owner.patience); ; ) {
+    for (const until = Date.now() + (options.timeout ?? this.owner.patience); ;) {
       const { x, y, on } = await this.point(options);
       if (options.trial) return;
       try {
@@ -551,7 +563,7 @@ export class Locator extends Queries {
   }
 
   async hover(options: Click = {}) {
-    for (const until = Date.now() + (options.timeout ?? this.owner.patience); ; ) {
+    for (const until = Date.now() + (options.timeout ?? this.owner.patience); ;) {
       const { x, y, on } = await this.point({ ...options, force: true });
       await this.owner.mouse.move(x, y);
       // It may have moved between the look and the pointer, as a menu's entries do when one more comes: Playwright saw
@@ -642,7 +654,10 @@ export class Locator extends Queries {
   }
 
   /** Opens the select and presses the option of that value or name, as a person does. */
-  async selectOption(wanted: string | { value?: string; label?: string; index?: number } | null, options: Timeout = {}) {
+  async selectOption(
+    wanted: string | { value?: string; label?: string; index?: number } | null,
+    options: Timeout = {},
+  ) {
     const { value, label, index } = typeof wanted === "string" ? { value: wanted, label: wanted } : (wanted ?? {});
     const open = async () => (await this.ready(options, () => null)).raw.expanded;
     const choices = new Locator(

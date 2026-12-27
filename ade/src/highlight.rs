@@ -445,7 +445,7 @@ mod tests {
     }
 
     /// `ADE_HIGHLIGHT=<folder> cargo nextest run --run-ignored all measured --no-capture` over any files, after
-    /// `bun look/grammars.ts expect <folder>`.
+    /// `bun grammars.ts expect <folder>`.
     #[test]
     #[ignore = "needs a folder of files"]
     fn colors_measured_on_a_folder() {

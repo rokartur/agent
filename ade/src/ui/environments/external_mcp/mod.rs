@@ -7,7 +7,5 @@ mod settings;
 mod views;
 mod wizard;
 
-#[cfg(feature = "driver")]
-pub use model::tests as fixtures;
 pub use settings::{ExternalMcpSettings, notice};
 pub use wizard::use_in_another_app;

@@ -1,9 +1,8 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Rolldown } from "vite";
-import { afterEach, expect, test, vi } from "vitest";
-import { appFile, bundleReport, galleryFlag, groupOf, packages, type ModuleGraph } from "../bundling.ts";
-import viteConfig from "../vite.config.ts";
+import { expect, test } from "vitest";
+import { appFile, bundleReport, groupOf, packages, type ModuleGraph } from "../bundling.ts";
 
 // plans/ade-t3-evidence/bundling.md: how the app splits into files and what every build checks.
 
@@ -13,30 +12,6 @@ const sources = () =>
   readdirSync(src, { recursive: true, encoding: "utf8" })
     .filter((file) => /\.[jt]sx?$/.test(file))
     .map((file) => ({ file, text: readFileSync(join(src, file), "utf8") }));
-
-afterEach(() => void vi.unstubAllEnvs());
-
-test("ADE_GALLERY builds the gallery in with 1 and leaves it out with 0; without it the command decides", () => {
-  expect(galleryFlag(undefined)).toBeUndefined();
-  expect(galleryFlag("")).toBeUndefined();
-  expect(galleryFlag("1")).toBe(true);
-  expect(galleryFlag("0")).toBe(false);
-  expect(() => galleryFlag("yes")).toThrow(
-    'ADE_GALLERY is 1 to build the @rokartur/ui gallery or 0 to leave it out, not "yes"',
-  );
-});
-
-test("a build leaves the gallery out unless ADE_GALLERY=1, and the dev server has it (NAV-20)", async () => {
-  const define = async (command: "build" | "serve") =>
-    (await viteConfig({ command, mode: command === "build" ? "production" : "development" })).define;
-  vi.stubEnv("ADE_GALLERY", "");
-  expect(await define("build")).toEqual({ __ADE_GALLERY__: "false" });
-  expect(await define("serve")).toEqual({ __ADE_GALLERY__: "true" });
-  vi.stubEnv("ADE_GALLERY", "1");
-  expect(await define("build")).toEqual({ __ADE_GALLERY__: "true" });
-  vi.stubEnv("ADE_GALLERY", "0");
-  expect(await define("serve")).toEqual({ __ADE_GALLERY__: "false" });
-});
 
 test("each library of the first frame has a file; what loads on demand joins none of them", () => {
   expect(groupOf(nm("react-dom/cjs/react-dom-client.production.js"), true)).toBe("react");
@@ -209,7 +184,7 @@ test("the report follows each page's scripts and their static imports; a dynamic
     asset("assets/index-c.css", "c".repeat(700_000)),
     asset("assets/inter-h.woff2", "h".repeat(800_000)),
   );
-  const report = bundleReport(bundle, { limit: 500, gallery: false });
+  const report = bundleReport(bundle, { limit: 500 });
   expect(report.pages).toEqual([
     {
       html: "index.html",
@@ -228,20 +203,16 @@ test("the report follows each page's scripts and their static imports; a dynamic
   expect(report.errors).toEqual([]);
 });
 
-test("a production build fails when the gallery or a grammar gets where it does not belong", () => {
+test("a build fails when a demo or a grammar gets where it does not belong", () => {
   const bundle = bundleOf(
     page("index.html", ["assets/index-a.js"], []),
     chunk("assets/index-a.js", { moduleIds: [nm("@shikijs/themes/dist/github-dark.mjs")] }),
     chunk("assets/button-b.js", { moduleIds: [nm("@rokartur/ui/demos/button.tsx")] }),
-    asset("assets/components-page-c.css", ""),
   );
-  expect(bundleReport(bundle, { limit: 500, gallery: false }).errors).toEqual([
+  expect(bundleReport(bundle, { limit: 500 }).errors).toEqual([
     `assets/index-a.js loads ${nm("@shikijs/themes/dist/github-dark.mjs")} at startup: Shiki's grammars and themes load on demand`,
-    `assets/button-b.js carries the gallery's ${nm("@rokartur/ui/demos/button.tsx")}: a production build leaves out NAV-20's demos`,
-    "assets/components-page-c.css is the gallery's style sheet: a production build leaves out NAV-20's demos",
+    `assets/button-b.js carries ${nm("@rokartur/ui/demos/button.tsx")}: a build leaves out the demos of @rokartur/ui`,
   ]);
-  // With the gallery (ADE_GALLERY=1) its demos and styles belong; a grammar at startup still does not.
-  expect(bundleReport(bundle, { limit: 500, gallery: true }).errors).toHaveLength(1);
 });
 
 /** Two pages: the window, and the phone's client that loads the shared views after pairing. */
@@ -270,7 +241,7 @@ test("each page loads only its own code, runs at startup only what it imports st
     chunk("assets/mobile-b.js", { dynamicImports: ["assets/mobile-app-c.js"], moduleIds: phone }),
     chunk("assets/mobile-app-c.js", { imports: ["assets/index~mobile-s.js"], moduleIds: ["/web/src/mobile-app.tsx"] }),
   );
-  expect(bundleReport(bundle, { limit: 500, gallery: false, graph }).errors).toEqual([]);
+  expect(bundleReport(bundle, { limit: 500, graph }).errors).toEqual([]);
 });
 
 test("one file for both pages' first frames runs each page's entry on the other", () => {
@@ -285,7 +256,7 @@ test("one file for both pages' first frames runs each page's entry on the other"
     }),
     chunk("assets/mobile-app-c.js", { moduleIds: ["/web/src/mobile-app.tsx"] }),
   );
-  const errors = bundleReport(bundle, { limit: 500, gallery: false, graph }).errors;
+  const errors = bundleReport(bundle, { limit: 500, graph }).errors;
   expect(errors).toContain("index.html loads assets/app-a.js, which carries /web/src/mobile-main.tsx of another page");
   expect(errors).toContain("mobile.html loads assets/app-a.js, which carries /web/src/main.tsx of another page");
   expect(errors).toContain(
@@ -306,12 +277,12 @@ test("a style sheet that loads ahead of the one its modules import first fails t
       css: "assets/theme-t.css",
     }),
   );
-  expect(bundleReport(bundle, { limit: 500, gallery: false, graph }).errors).toEqual([
+  expect(bundleReport(bundle, { limit: 500, graph }).errors).toEqual([
     "index.html loads the style sheet of /web/src/appearance.css before that of /web/src/index.css, which it imports first",
   ]);
 });
 
-test("only the gallery brings the demos and their styles (NAV-20)", () => {
+test("the page brings neither the demos of @rokartur/ui nor their styles", () => {
   expect(readFileSync(join(src, "index.css"), "utf8")).not.toContain("@rokartur/ui/sources/demos.css");
   // A static import would make `bunx rokartur-ui sources` put demos.css back into index.css.
   const imported = sources().filter(({ text }) => /from\s*["']@rokartur\/ui\/demos["']/.test(text));
@@ -323,8 +294,8 @@ test("index.css names the sources of every @rokartur/ui item the app imports, so
   const missing = new Set<string>();
   for (const { text } of sources()) {
     for (const [, id] of text.matchAll(/(?:from\s*|import\(\s*)["']@rokartur\/ui\/([\w-]+)["']/g)) {
-      // The demos come with the gallery's own components-page.css; the motion presets have no markup.
-      if (id !== "demos" && id !== "motion" && !css.includes(`"@rokartur/ui/sources/${id}.css"`)) missing.add(id);
+      // The motion presets have no markup.
+      if (id !== "motion" && !css.includes(`"@rokartur/ui/sources/${id}.css"`)) missing.add(id);
     }
   }
   // `bunx rokartur-ui sources` adds the line of each static import; a dynamic import needs it by hand.
