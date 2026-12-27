@@ -237,6 +237,7 @@ impl DatabaseView {
             least: 128.,
             most: 320.,
             pad: (12., 6.),
+            head_pad: 8.,
             boxed: false,
             border: look.border_subtle,
             head: Some(look.background),

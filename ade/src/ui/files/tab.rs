@@ -31,7 +31,7 @@ use crate::ui::data;
 use crate::ui::icons::icon;
 use crate::ui::kit::{focus_ring, focus_visible, tooltip};
 use crate::ui::nav::{Go, OpenFile, go};
-use crate::ui::tabs::{Ask, TabContent};
+use crate::ui::tabs::{Ask, Status, TabContent};
 
 /// Past this a text opens in the large text viewer instead of the editor.
 const EDITOR_LIMIT: u64 = 4 << 20;
@@ -145,6 +145,8 @@ pub struct Files {
     /// The same for a file on another computer.
     remote: Option<(OpenFile, Entity<RemoteDocument>, Entity<OpenIn>, [Subscription; 2])>,
     announced: Option<String>,
+    /// The tab is called after the file it shows.
+    status: Entity<Status>,
     visible: bool,
     explorer_open: bool,
     wrap: bool,
@@ -207,6 +209,7 @@ impl Files {
             opened: None,
             remote: None,
             announced: None,
+            status: cx.new(|_| Status::default()),
             visible: false,
             explorer_open: enabled(EXPLORER_OPEN, cx),
             wrap: enabled(WRAP, cx),
@@ -375,6 +378,14 @@ impl Files {
             place.explorer.update(cx, |explorer, cx| explorer.select(path.as_deref(), cx));
         }
         if path != self.announced {
+            if self.tab == Tab::Files {
+                let tip = path.clone().map(SharedString::from);
+                let title = path.as_ref().and_then(|path| path.rsplit('/').next()).map(|name| SharedString::from(name.to_string()));
+                self.status.update(cx, |status, cx| {
+                    (status.title, status.tip) = (title, tip);
+                    cx.notify();
+                });
+            }
             self.announced = path;
             go(Go::FileShown { tab: self.tab.clone(), owner: self.session.clone(), file: self.shown_file().cloned() }, window, cx);
         }
@@ -901,6 +912,10 @@ impl Focusable for Files {
 }
 
 impl TabContent for Files {
+    fn status(&self) -> Option<Entity<Status>> {
+        Some(self.status.clone())
+    }
+
     fn ask(&mut self, ask: Ask, window: &mut Window, cx: &mut Context<Files>) -> bool {
         match ask {
             Ask::File(file) => {

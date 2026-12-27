@@ -403,6 +403,8 @@ fn code_colors(look: &Look) -> serde_json::Value {
         ("type", &kind),
         ("tag", &kind),
         ("variable", &variable),
+        // Where a variable or a function is made (`crate::highlight`).
+        ("variant", &of("variable", "#a94406", "#ffa657")),
         ("property", &variable),
         ("attribute", &variable),
         ("label", &variable),

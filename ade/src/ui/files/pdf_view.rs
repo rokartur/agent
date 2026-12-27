@@ -24,7 +24,7 @@ use super::pdf::{Area, Drawn, GAP, MAX_HEIGHT, MAX_ZOOM, MIN_ZOOM, Pdf, Selectio
 use super::view::{Load, Preview, Source, failure, load, waiting};
 use super::zip::Refused;
 use crate::i18n::{tr, tr_with};
-use crate::look::{fade, look, radius, raised, shadow, text};
+use crate::look::{fade, look, radius, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::input::InputState;
@@ -581,6 +581,27 @@ impl PdfView {
                 Some(link)
             })
             .collect();
+        // Nothing to see: the picture has the letters, this has the words a screen reader says.
+        let lines = sheet.and_then(|sheet| sheet.drawn.as_ref()).map(|drawn| drawn.lines.as_slice()).unwrap_or_default();
+        let words: Vec<_> = lines
+            .iter()
+            .enumerate()
+            .map(|(index, (area, line))| {
+                let high = (area.height * width).max(1.);
+                text(div(), 400, high * 0.8, high)
+                    .id(("line", index))
+                    .role(Role::Label)
+                    .absolute()
+                    .left(px(area.x * width))
+                    .top(px(area.y * width))
+                    .w(px(area.width * width))
+                    .h(px(high))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_color(gpui_kit::transparent_black())
+                    .child(line.clone())
+            })
+            .collect();
         let name = SharedString::from(format!("{} {}", tr("Page", cx), page + 1));
         let error = sheet.and_then(|sheet| sheet.error.clone()).map(|error| {
             text(div(), 400, 14., 20.).id("failure").role(Role::Alert).aria_label(error.clone()).absolute().left_0().right_0().top_0().bg(look(cx).surface).p(px(12.)).text_color(look(cx).danger).child(error)
@@ -594,10 +615,10 @@ impl PdfView {
             .h(px(high))
             .overflow_hidden()
             .bg(white())
-            .shadow(vec![shadow(0.1, 1., 3., 0.), shadow(0.1, 1., 2., -1.)])
             .cursor(CursorStyle::IBeam)
             .children(sheet.and_then(|sheet| sheet.drawn.as_ref()).map(|drawn| div().id("paper").role(Role::Image).aria_label(name).absolute().inset_0().child(img(drawn.image.clone()).size_full().object_fit(ObjectFit::Fill))))
             .child(marks)
+            .children(words)
             .children(links)
             .children(error)
             .into_any_element()
@@ -683,7 +704,6 @@ impl PdfView {
             .border_color(fade(look.foreground, 0.18))
             .bg(fade(look.surface_raised, 0.84))
             .pr(px(4.))
-            .shadow(raised())
             .child(div().flex_1().min_w_0().child(input))
             .children(count)
             .children(next)

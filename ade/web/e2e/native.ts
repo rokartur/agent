@@ -18,8 +18,10 @@ export const previews = (page: Page) => native(page).request<string[]>("previews
 
 /** The value of `script` in the web view that shows `name`. */
 export async function inPreview<T>(page: Page, name: string, script: string) {
-  const value = await native(page).request<string>("preview", { name, script });
-  return (value ? JSON.parse(value) : null) as T;
+  // The page writes its own answer: the system's writer ends the app at a NaN. A page not ready yet answers null.
+  const asked = `(() => { try { return JSON.stringify(${script}) ?? "null" } catch { return "null" } })()`;
+  const value = await native(page).request<string>("preview", { name, script: asked });
+  return (value ? JSON.parse(JSON.parse(value) as string) : null) as T;
 }
 
 /** Where the window draws a text that reads exactly `text`, each time it does. */

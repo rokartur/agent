@@ -385,6 +385,7 @@ impl Explorer {
             .appearance(false)
             .bordered(false)
             .focus_bordered(false)
+            .role(Role::SearchInput)
             .aria_label(tr_with("Search {project} files", &[("project", &project_name(&self.cwd))], cx))
             .h(px(26.))
             .py_0()
@@ -406,7 +407,6 @@ impl Explorer {
             .child(
                 div()
                     .id("search")
-                    .role(Role::Search)
                     .flex_1()
                     .min_w_0()
                     .when(typing, |field| field.rounded(radius::MD).bg(over))
@@ -570,7 +570,7 @@ fn dressed(
     let letter = status.map(|status| {
         let color = status_color(&status, colors);
         let label = tr(status_label(&status), cx);
-        tip(div().id("status").aria_label(label.clone()).flex_none().ml_auto().pl(px(8.)).font_family(mono_family(cx)).text_size(px(10.)).text_color(color).child(status), label)
+        tip(div().id("status").role(Role::Label).aria_label(label.clone()).flex_none().ml_auto().pl(px(8.)).font_family(mono_family(cx)).text_size(px(10.)).text_color(color).child(status), label)
     });
     let folder: SharedString = folder_of(&node.id).to_string().into();
     let (id, places, pointed) = (node.id.clone(), dressing.clone(), over.clone());
