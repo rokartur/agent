@@ -18,7 +18,7 @@ use crate::i18n::tr;
 use crate::look::{look, mono_family, radius, text};
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::dialog::{Dialog, Handle, Header, body};
-use crate::ui::kit::input::{Input, InputState};
+use crate::ui::kit::input::{Input, InputContentType, InputState};
 
 type Changed = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -324,8 +324,8 @@ impl Render for PromptForm {
                 .disabled(self.sending)
                 .on_click(cx.listener(move |this, _, window, cx| this.send(answer.map(String::from), window, cx)))
         };
-        let frame = |name: &'static str, cx: &App| framed(cx).id("prompt").role(Role::Region).aria_label(name).flex().flex_col().gap(px(8.)).p(px(12.));
-        let asked = |cx: &App| xs().font_family(mono_family(cx)).child(words("text", self.prompt.text.clone(), cx));
+        let frame = |name: &'static str, cx: &App| framed(cx).id("prompt").data("prompt", &self.prompt.prompt).role(Role::Region).aria_label(name).flex().flex_col().gap(px(8.)).p(px(12.));
+        let asked = |cx: &App| xs().data("class", "ssh-asks").font_family(mono_family(cx)).child(words("text", self.prompt.text.clone(), cx));
         if self.prompt.confirm {
             let compare = "Compare the fingerprint with the host's own before you trust it. Declining ends the action and runs nothing on the host.";
             return frame("Question from ssh", cx)
@@ -344,7 +344,7 @@ impl Render for PromptForm {
             .disabled(self.sending || self.typed.read(cx).value().is_empty())
             .on_click(cx.listener(|this, _, window, cx| this.send_typed(window, cx)));
         frame("Question from ssh", cx)
-            .child(Input::new(&self.typed, label).labelled().description("Sent to ssh once. Agent does not save or log it."))
+            .child(Input::new(&self.typed, label).content(InputContentType::Password).labelled().description("Sent to ssh once. Agent does not save or log it."))
             .child(footer().child(answer("decline", "Decline", Variant::Ghost, None, cx)).child(send))
     }
 }

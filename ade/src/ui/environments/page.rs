@@ -233,7 +233,7 @@ impl EnvironmentsSettings {
             .when(host.is_default, |row| row.child(Badge::new("default", "Default").tone(Tone::Info).small()))
             .when(host.discovered, |row| row.child(Badge::new("found", "Found on tailnet").small()));
         let id = host.id.clone();
-        let manage = small("manage", Variant::Ghost, "Manage").name(format!("Manage {}", host.label)).on_click(cx.listener(move |this, _, _, cx| {
+        let manage = small("manage", Variant::Ghost, "Manage").name(format!("Manage {}", host.label)).finish(move |button| button.aria_expanded(open)).on_click(cx.listener(move |this, _, _, cx| {
             if !this.open.remove(&id) {
                 this.open.insert(id.clone());
             }

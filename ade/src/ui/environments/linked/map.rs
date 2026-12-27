@@ -340,6 +340,7 @@ impl LinkedMap {
             .role(Role::Group)
             .aria_label("Map of linked environments")
             .aria_description(about)
+            .data("place", format!("{} {} {}", place.x, place.y, place.scale))
             .relative()
             .h(px(HEIGHT))
             .overflow_hidden()
@@ -426,7 +427,8 @@ impl LinkedMap {
         let (this, id, muted) = (cx.weak_entity(), node.id.clone(), look.surface_muted);
         let button = base::Button::new("node")
             .accessibility_label(format!("{}. {role}. {}", node.label, node.detail))
-            .selected(ticked)
+            .data("node", &node.id)
+            .when(node.kind != Kind::Local, |button| button.aria_toggled(ticked.into()))
             .track_focus(handle)
             .on_click(move |event: &ClickEvent, _, cx| {
                 let _ = this.update(cx, |this, cx| {
