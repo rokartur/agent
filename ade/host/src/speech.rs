@@ -534,6 +534,7 @@ fn choose(setup: &Setup, options: &DictationOptions) -> Result<Engine, Failure> 
     })
 }
 
+#[derive(Default)]
 pub struct Speech {
     available: Mutex<Option<(bool, Instant)>>,
     active: Mutex<Option<Active>>,
@@ -568,20 +569,6 @@ impl Reach {
 }
 
 impl Speech {
-    pub fn new() -> Speech {
-        Speech {
-            available: Mutex::new(None),
-            active: Mutex::new(None),
-            clip: Clip::default(),
-            downloads: models::Downloads::default(),
-            models: whisper::runtime::Cache::default(),
-            listed: Arc::default(),
-            sign_ins: sign_in::SignIns::default(),
-            lending: Mutex::new(()),
-            reading: reading::Reading::default(),
-        }
-    }
-
     fn available_with(&self, now: Instant, probe: impl FnOnce() -> bool) -> bool {
         let mut cached = self.available.lock().unwrap();
         if let Some((available, read_at)) = *cached
@@ -1069,7 +1056,7 @@ mod tests {
 
     #[test]
     fn availability_is_asked_once_per_two_seconds() {
-        let speech = Speech::new();
+        let speech = Speech::default();
         let start = Instant::now();
         let calls = std::cell::Cell::new(0);
         let probe = || {
@@ -1354,7 +1341,7 @@ mod tests {
                 }),
             };
             let (events, seen) = recorded();
-            let speech = Speech::new();
+            let speech = Speech::default();
             speech.start(&setup, &DictationOptions { engine: Some("environment:a".into()), ..options(DictationMode::Transcribe) }, &reach, events).unwrap();
             assert_eq!(seen.recv_timeout(Duration::from_secs(20)).unwrap(), DictationEvent::Started { engine: "environment:a".into() });
             std::thread::sleep(Duration::from_millis(300));
@@ -1387,7 +1374,7 @@ mod tests {
 
     #[test]
     fn a_fake_recording_reports_words_then_the_text() {
-        let speech = Speech::new();
+        let speech = Speech::default();
         let (events, seen) = recorded();
         speech.start(&fake("fix the parser"), &options(DictationMode::Transcribe), &nowhere(), events).unwrap();
         wait_for(&seen, |event| matches!(event, DictationEvent::Partial { .. }));
@@ -1397,7 +1384,7 @@ mod tests {
 
     #[test]
     fn a_fake_recording_starts_with_started_a_level_and_all_but_the_last_word() {
-        let speech = Speech::new();
+        let speech = Speech::default();
         let (events, seen) = recorded();
         speech.start(&fake("fix the parser"), &options(DictationMode::Transcribe), &nowhere(), events).unwrap();
         let first: Vec<_> = (0..3).map(|_| seen.recv_timeout(Duration::from_secs(20)).unwrap()).collect();
@@ -1407,7 +1394,7 @@ mod tests {
 
     #[test]
     fn a_cancelled_recording_ends_without_a_result() {
-        let speech = Speech::new();
+        let speech = Speech::default();
         let (events, seen) = recorded();
         speech.start(&fake("fix the parser"), &options(DictationMode::Transcribe), &nowhere(), events).unwrap();
         wait_for(&seen, |event| matches!(event, DictationEvent::Partial { .. }));
@@ -1419,7 +1406,7 @@ mod tests {
 
     #[test]
     fn a_new_start_ends_the_recording_before_it() {
-        let speech = Speech::new();
+        let speech = Speech::default();
         let (first_events, first) = recorded();
         speech.start(&fake("one"), &options(DictationMode::Transcribe), &nowhere(), first_events).unwrap();
         wait_for(&first, |event| matches!(event, DictationEvent::Partial { .. }));
@@ -1433,7 +1420,7 @@ mod tests {
 
     #[test]
     fn a_fake_audio_recording_is_a_wav_the_page_takes_once() {
-        let speech = Speech::new();
+        let speech = Speech::default();
         let (events, seen) = recorded();
         speech.start(&fake("spoken words"), &options(DictationMode::Audio), &nowhere(), events).unwrap();
         wait_for(&seen, |event| matches!(event, DictationEvent::Started { .. }));
@@ -1450,7 +1437,7 @@ mod tests {
 
     #[test]
     fn the_fake_reaches_the_errors_the_page_shows() {
-        let speech = Speech::new();
+        let speech = Speech::default();
         let (events, seen) = recorded();
         speech.start(&fake(FAKE_SILENCE), &options(DictationMode::Transcribe), &nowhere(), events).unwrap();
         wait_for(&seen, |event| matches!(event, DictationEvent::Started { .. }));
