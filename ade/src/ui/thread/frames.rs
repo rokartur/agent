@@ -194,6 +194,7 @@ impl Visual {
         let (shown, closed) = (me.clone(), me);
         let area = window.viewport_size();
         let handle = Dialog::new(move |handle, window, cx| {
+            let _ = shown.read(cx);
             let body = shown.update(cx, |this, cx| this.body(window, cx));
             div().flex().flex_col().size_full().child(Header::new(handle).title("HTML preview")).child(body)
         })

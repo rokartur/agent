@@ -20,7 +20,12 @@ use crate::ui::kit::{focus_ring, focus_visible, part};
 
 /// `<label><input type="checkbox"> …</label>`: a press on the label toggles it too.
 pub fn check(id: impl Into<ElementId>, name: impl Into<SharedString>, on: bool, disabled: bool, label: impl IntoElement, change: impl Fn(bool, &mut Window, &mut App) + 'static) -> impl IntoElement {
-    Check { id: id.into(), name: name.into(), on, disabled, label: label.into_any_element(), change: Rc::new(change) }
+    Check { id: id.into(), name: name.into(), on, disabled, label: label.into_any_element(), change: Rc::new(change), gap: 8. }
+}
+
+/// `check` with its name for a label, 4 px beside the box.
+pub fn close_check(id: impl Into<ElementId>, name: SharedString, on: bool, change: impl Fn(bool, &mut Window, &mut App) + 'static) -> impl IntoElement {
+    Check { id: id.into(), name: name.clone(), on, disabled: false, label: name.into_any_element(), change: Rc::new(change), gap: 4. }
 }
 
 #[derive(IntoElement)]
@@ -31,6 +36,7 @@ struct Check {
     disabled: bool,
     label: AnyElement,
     change: Rc<dyn Fn(bool, &mut Window, &mut App)>,
+    gap: f32,
 }
 
 impl RenderOnce for Check {
@@ -63,7 +69,7 @@ impl RenderOnce for Check {
             .when(on, |square| square.child(tick(glyph)))
             .children(ring);
         let label = div().id(part(&self.id, "label")).min_w_0().child(self.label).when(!self.disabled, |label| label.on_click(move |_, window, cx| pressed(!on, window, cx)));
-        div().flex().items_center().gap(px(8.)).child(square).child(label)
+        div().flex().items_center().gap(px(self.gap)).child(square).child(label)
     }
 }
 
@@ -107,6 +113,7 @@ pub fn select(
                 .disabled(disabled)
                 .accessibility_label(name)
                 .aria_value(shown.clone())
+                .data("tag", "select")
                 .data("value", now)
                 .flex()
                 .items_center()
@@ -179,10 +186,12 @@ impl RenderOnce for Details {
             .justify_start()
             .gap(px(size * 0.854 - 10.))
             .cursor_pointer()
-            .on_click(move |_, _, cx| open.update(cx, |open, cx| {
-                *open = !*open;
-                cx.notify();
-            }))
+            .on_click(move |_, _, cx| {
+                open.update(cx, |open, cx| {
+                    *open = !*open;
+                    cx.notify();
+                })
+            })
             .child(marker(shown, size, foot))
             // In the browser the middle of a picture and its words sits a little under the middle of the line.
             .child(div().flex().items_center().gap(px(8.)).when(self.leading.is_some(), |words| words.h(px(21.5)).pt(px(1.5))).children(self.leading).child(self.summary))
@@ -256,7 +265,6 @@ pub fn alert(id: impl Into<ElementId>, message: impl Into<SharedString>, cx: &Ap
 pub fn status(id: impl Into<ElementId>, message: impl Into<SharedString>) -> Stateful<Div> {
     small(div()).id(id).role(gpui_kit::Role::Status).child(message.into())
 }
-
 
 /// `<h1>` to `<h6>`: a title a screen reader can go to.
 pub fn heading(level: usize, title: impl Into<SharedString>, element: Div) -> Stateful<Div> {

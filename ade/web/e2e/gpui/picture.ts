@@ -40,19 +40,26 @@ export class Picture {
       at += length + 12;
     }
     const raw = inflateSync(Buffer.concat(parts));
-    const row = this.width * this.channels;
-    this.bytes = Buffer.alloc(row * this.height);
+    const [row, step] = [this.width * this.channels, this.channels];
+    const bytes = Buffer.alloc(row * this.height);
+    // A window has twenty million of them, so each filter has a loop of its own.
     for (let y = 0; y < this.height; y++) {
-      const filter = raw[y * (row + 1)]!;
-      for (let x = 0; x < row; x++) {
-        const at = y * row + x;
-        const left = x >= this.channels ? this.bytes[at - this.channels]! : 0;
-        const up = y ? this.bytes[at - row]! : 0;
-        const corner = y && x >= this.channels ? this.bytes[at - row - this.channels]! : 0;
-        const guess = [0, left, up, (left + up) >> 1, paeth(left, up, corner)][filter]!;
-        this.bytes[at] = raw[y * (row + 1) + 1 + x]! + guess;
-      }
+      const [from, to] = [y * (row + 1) + 1, y * row];
+      const filter = raw[from - 1];
+      const above = to - row;
+      if (filter === 0) raw.copy(bytes, to, from, from + row);
+      else if (filter === 1)
+        for (let x = 0; x < row; x++) bytes[to + x] = raw[from + x]! + (x < step ? 0 : bytes[to + x - step]!);
+      else if (filter === 2) for (let x = 0; x < row; x++) bytes[to + x] = raw[from + x]! + (y ? bytes[above + x]! : 0);
+      else
+        for (let x = 0; x < row; x++) {
+          const left = x < step ? 0 : bytes[to + x - step]!;
+          const up = y ? bytes[above + x]! : 0;
+          const corner = y && x >= step ? bytes[above + x - step]! : 0;
+          bytes[to + x] = raw[from + x]! + (filter === 3 ? (left + up) >> 1 : paeth(left, up, corner));
+        }
     }
+    this.bytes = bytes;
   }
 
   /** The color at a point of the window. */

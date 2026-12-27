@@ -15,6 +15,10 @@ while :; do
   echo "$tip" > "$out/tried"
   git clean -fdq -e ade/assets/iconly
   git checkout -q --detach -f "$tip"
+  : > "$out/building.log"
+  # The app is taken as soon as it stands; the unit tests run on.
+  (until grep -q "the app is ready" "$out/building.log"; do sleep 2; done; echo "$tip" > "$out/built") &
+  ready=$!
   offload "ulimit -n 10240; export PATH=\$HOME/.cargo/bin:\$HOME/.bun/bin:/opt/homebrew/bin:\$PATH
     (cd cli && cargo build --locked -q) && cd ade && cargo build -q -p ade --features driver && cargo build -q -p ade-host --bins || exit 1
     runs=\$HOME/offload.noindex/ade-gpui-runs new=\$HOME/offload.noindex/ade-gpui-runs/trunk-$tip
@@ -29,9 +33,10 @@ while :; do
     cargo nextest run -p ade --features driver --no-fail-fast 2>&1 | cat" > "$out/building.log" 2>&1
   if grep -q "the app is ready" "$out/building.log"; then
     cp "$out/building.log" "$out/tests.log"
-    echo "$tip" > "$out/built"
+    echo "$tip" > "$out/tested"
     echo "$(date +%H:%M) $tip $(grep -a Summary "$out/tests.log" | tail -1)"
   else
+    kill $ready 2> /dev/null
     echo "$(date +%H:%M) $tip does not build"
     grep -E "^error" -A8 "$out/building.log" | head -40
   fi

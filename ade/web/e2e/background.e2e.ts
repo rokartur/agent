@@ -579,7 +579,7 @@ test("CMD-92 the switches decide what closing the window does, and the login ite
   const home = newHome();
   seedIndex(home, [meta(home, "a", 1, { working: false })]);
   const item = loginItem(home);
-  const app = await launch(home, FAST);
+  const app = await launch(home, FAST, { bundled: true });
   const pid = app.process.pid!;
   await expect.poll(() => windowsOf(pid)).toBe(1);
   const settings = await openBackground(app.page);

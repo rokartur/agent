@@ -106,6 +106,8 @@ fn main() {
             }
             Err(error) => {
                 eprintln!("ade: {error}");
+                #[cfg(feature = "driver")]
+                e2e::listen(cx);
                 recovery::open(cx);
             }
         }

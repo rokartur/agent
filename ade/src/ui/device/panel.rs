@@ -321,7 +321,7 @@ impl Device {
             .flex_col()
             .gap(px(12.))
             .p(px(16.))
-            .child(text(div(), 500, 16., 24.).child("Set up devices"))
+            .child(text(div(), 500, 16., 24.).id("setup-title").role(Role::Heading).aria_level(2).aria_label("Set up devices").child("Set up devices"))
             .child(div().text_color(secondary).child("Review what runs on this environment before using simulators and emulators."))
             .child(div().flex().flex_col().gap(px(4.)).text_color(secondary).children(points.map(point)))
             .child(div().flex().child(agents))

@@ -17,7 +17,7 @@ use gpui_kit::base::motion::{Spring, Transition, spring};
 use gpui_kit::base::{self};
 use gpui_kit::component::input as kit;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, ElementId, Entity, EventEmitter, FocusHandle, Focusable, HighlightStyle, Role, ScrollHandle, SharedString, Stateful, StyleRefinement, StyledText, Subscription, Window, div, point, px, rgb, transparent_black};
+use gpui_kit::{AnyElement, App, Context, Div, ElementId, Entity, EventEmitter, FocusHandle, Focusable, HighlightStyle, InspectedPart, Role, ScrollHandle, SharedString, Stateful, StyleRefinement, StyledText, Subscription, Window, canvas, div, point, px, rgb, transparent_black};
 
 use super::input::InputState;
 use super::overlay::{arrive, ease_enter, ease_spring, ease_standard};
@@ -468,10 +468,12 @@ impl CommandPalette {
         if self.rows == Rows::Lines {
             // Blanks run together, as in a page: the indentation of a line of code does not move it.
             let line = item.description.iter().flat_map(|line| line.split_whitespace()).collect::<Vec<_>>().join(" ");
-            let marks = marked(&line, query).map(|range| (range, HighlightStyle { color: Some(rgb(0x000000).into()), background_color: Some(rgb(0xffff00).into()), ..HighlightStyle::default() }));
+            let found = marked(&line, query);
+            let said = found.clone().map(|range| line[range].to_string());
+            let marks = found.map(|range| (range, HighlightStyle { color: Some(rgb(0x000000).into()), background_color: Some(rgb(0xffff00).into()), ..HighlightStyle::default() }));
             return row
                 .child(text(div(), 400, 14., 20.).min_w_0().truncate().child(item.label.clone()))
-                .child(text(div(), 400, 14., 20.).min_w_0().flex_1().truncate().text_color(look.text_secondary).child(StyledText::new(line).with_highlights(marks)))
+                .child(text(div(), 400, 14., 20.).min_w_0().flex_1().truncate().text_color(look.text_secondary).relative().child(StyledText::new(line).with_highlights(marks)).children(said.map(told)))
                 .into_any_element();
         }
         row.child(div().flex().flex_none().size(px(16.)).items_center().justify_center().text_color(muted).child(icon(item.icon, 16.)))
@@ -578,6 +580,26 @@ impl CommandPalette {
             .child(tr("Esc Close", cx))
             .into_any_element()
     }
+}
+
+/// Tells the end to end tests the words that are marked, as a page's `<mark>` had them. The line says them too, so its text
+/// leaves these out.
+fn told(said: String) -> impl IntoElement {
+    let tag = |name: &'static str, value: &str, bounds| InspectedPart { data: vec![(name, value.into())], bounds, ..Default::default() };
+    canvas(
+        move |bounds, window, _| {
+            if window.is_inspected() {
+                window.inspects_part(tag("again", "", bounds), |window| {
+                    window.inspects_part(tag("tag", "mark", bounds), |window| {
+                        window.inspects_part(InspectedPart { text: Some(said), bounds, ..Default::default() }, |_| {});
+                    });
+                });
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
 }
 
 /// Where `query` first is in `line`, whatever its case.

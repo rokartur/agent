@@ -591,7 +591,7 @@ impl Settings {
             }
             _ => None,
         };
-        let words = pane("summary", true, &self.summary.0, &self.summary.1, window, cx, mono(cx).whitespace_nowrap().child(selectable("summary-text", plain(self.page.text.clone())))).max_h(window.viewport_size().height * 0.48);
+        let words = pane("summary", true, &self.summary.0, &self.summary.1, window, cx, mono(cx).data("tag", "pre").whitespace_nowrap().child(selectable("summary-text", plain(self.page.text.clone())))).max_h(window.viewport_size().height * 0.48);
         div().flex().flex_col().min_h_0().gap(px(8.)).children(choices).child(words).child(button("copy", "Copy · Ctrl+S", cx, |this, _, cx| this.copy(cx)))
     }
 }

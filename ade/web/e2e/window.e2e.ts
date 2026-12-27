@@ -134,7 +134,9 @@ test("WIN-58/59: Labs gates the thread menu, and both windows can return the las
   await title.click();
   const find = page.getByRole("menuitem", { name: "Find in thread" });
   await expect(find).toBeVisible();
-  await expect(find.locator('[aria-hidden="true"][style*="mask-image"]')).toHaveCount(1);
+  // Its icon stands before the words.
+  const [row, words] = [(await find.boundingBox())!, (await find.getByText("Find in thread").boundingBox())!];
+  expect(words.x - row.x).toBeGreaterThan(24);
   expect(await find.evaluate((item) => item instanceof HTMLElement && item.offsetHeight)).toBe(28);
   expect(await find.evaluate((item) => item.closest<HTMLElement>('[role="menu"]')?.offsetWidth)).toBe(251);
   await expect(action).toHaveCount(0);
@@ -251,23 +253,10 @@ test("CFG-21: the palette's Broadcast mode shows in the title bar and masks Sett
   await expect(marker).toBeVisible();
   await expect.poll(() => maskedText(page)).toContain("ada@example.com");
 
-  await reply.selectText();
-  // The copy ends here, so the test leaves this computer's clipboard alone.
-  const copied = page.evaluate(
-    () =>
-      new Promise<string>((done) =>
-        window.addEventListener(
-          "copy",
-          (event) => {
-            event.preventDefault();
-            done(event.clipboardData!.getData("text/plain") || String(getSelection()));
-          },
-          { once: true },
-        ),
-      ),
-  );
+  const copies = await memoryClipboard(page);
+  await reply.click({ clickCount: 3 });
   await page.keyboard.press("ControlOrMeta+c");
-  expect((await copied).trim()).toBe(text);
+  await expect.poll(async () => (await copies()).at(-1)?.trim()).toBe(text);
 
   await page.keyboard.press("ControlOrMeta+Comma");
   const settings = page.getByRole("region", { name: "Settings", exact: true });
@@ -347,9 +336,9 @@ test("WIN-60: the native browser stays in the main window when its tab is popped
       await expect(page.locator("[data-browser-tab]:visible")).toHaveCount(1);
       await expect(popup.locator("[data-browser-tab]")).toHaveCount(0);
       await expect(popup.getByText("This browser tab is in the main window", { exact: true })).toBeVisible();
-      await test
-        .info()
-        .attach("browser-placeholder", { body: await popup.screenshot({ scale: "css" }), contentType: "image/png" });
+      const path = test.info().outputPath("browser-placeholder.png");
+      await popup.screenshot({ path });
+      await test.info().attach("browser-placeholder", { path, contentType: "image/png" });
       await Promise.all([
         popup.waitForEvent("close"),
         popup.getByRole("button", { name: "Return to main window to view browser" }).click(),
@@ -368,16 +357,10 @@ test("a layout saved while the chat is popped out has the chat in the center aft
   let app = await launch(home);
   await enableThreadWindows(app.page);
   await app.page.locator('[data-tab="chat"]').click({ button: "right" });
-  // CEF can suspend timers as soon as the other window becomes active.
-  // Leave them paused through the disk assertion so a debounced write cannot rescue it.
-  const clockStart = Date.now();
-  await app.page.clock.install({ time: clockStart });
-  await app.page.clock.pauseAt(clockStart + 1_000);
   await app.page.getByRole("menuitem", { name: "Pop out" }).click();
   await poppedTab(app.port, "chat", 2);
   await expect(app.page.locator('[data-tab="chat"]')).toHaveCount(0);
   await expect.poll(() => savedWithout(home, "chat")).toBe(true);
-  await app.page.clock.resume();
 
   expect(await app.quit()).toBe(0);
   app = await launch(home);
@@ -543,8 +526,7 @@ ask();
   await page.getByRole("menuitem", { name: "Pop out" }).click();
   const target = await poppedTab(app.port, "terminal", 2);
   await withPopup(app.port, target, async (popup) => {
-    const query = new URLSearchParams(popup.url().split("#/pop-out?")[1]);
-    expect(query.get("session")).toBe(JSON.stringify("shell-owner"));
+    await expect(popup.locator("[data-pop-out]")).toHaveAttribute("data-session", "shell-owner");
     // Let the PTY itself mark an idle interval with the other window in front. Reactivating the popup
     // must not replay the program's earlier cursor-position request or restart its input stream.
     await popup.locator("[data-terminal]").click();

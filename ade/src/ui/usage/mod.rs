@@ -337,6 +337,7 @@ impl UsagePage {
         let (page, of) = (cx.entity(), key.to_string());
         let name = self.shown.as_ref().and_then(|shown| shown.models.iter().find(|model| model.key == key)).map(|model| model.model.clone()).unwrap_or_default();
         let dialog = Dialog::new(move |dialog, window, cx| {
+            let _ = page.read(cx);
             let view = page.update(cx, |page, cx| page.model(&of, cx));
             match view {
                 Some(view) => dialogs::model(view, dialog, window, cx).into_any_element(),

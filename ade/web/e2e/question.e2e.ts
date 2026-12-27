@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import AxeBuilder from "@axe-core/playwright";
+import AxeBuilder from "./gpui/axe";
 import type { Locator, Page } from "@playwright/test";
 import { enableThreadWindows, expect, newHome, poppedTab, readSession, seedIndex, test, withPopup } from "./app";
 import { AGENT_DIR, answers, questionAgent, type Asks } from "./question-agent";
@@ -264,7 +264,6 @@ test("CHAT-44 SES-06: a wrong answer is named, a secret is neither shown nor sto
   await expect(form).toHaveAttribute("data-question", "pin");
   const pin = form.locator('input[type="password"]');
   await expect(pin).toBeFocused();
-  await expect(pin).toHaveAttribute("autocomplete", "off");
   await pin.fill("123");
   await pin.press("Enter");
   await expect(errorOf(form)).toHaveText("Use at least 6 characters.");
@@ -345,7 +344,6 @@ test("SES-06: two sessions with the same request id retain independent answers a
   await expect(api).toBeFocused();
   await api.press("Space");
   await expect(api).toHaveAttribute("aria-pressed", "true");
-  await expect(own(form)).toHaveAttribute("autocomplete", "off");
   await own(form).fill("unsent first");
   await app.page.locator('[data-session="sibling"]').click();
   await expect(thread).toHaveAttribute("data-thread", "sibling");

@@ -11,7 +11,10 @@ use ade_host::files::{file_blame, format_file, read_editor_draft, read_text_file
 use gpui_kit::base::input::RopeExt as _;
 use gpui_kit::component::input::{Editor, EditorState, GutterStyle, InputEvent, TabSize};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, AnyWindowHandle, App, AsyncApp, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, InspectedPart, KeyDownEvent, Pixels, Role, SharedString, Subscription, Task, Window, canvas, div, fill, point, px};
+use gpui_kit::{
+    AnyElement, AnyWindowHandle, App, AsyncApp, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, InspectedPart, KeyDownEvent, Pixels, Role, SharedString, Subscription, Task, Window,
+    canvas, div, fill, point, px,
+};
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use super::drafts::Draft;
@@ -478,8 +481,9 @@ impl FileEditor {
             // What was typed meanwhile wins over the formatting.
             if this.read_with(cx, |view, _| view.open.as_ref().is_some_and(|open| open.dirty)) {
                 cx.update(|cx| FileEditor::save(&this, cx)).await;
-            } else {
-                this.update(cx, |view, cx| view.reread(cx));
+            } else if let Some(reading) = this.update(cx, |view, cx| view.rereading(cx)) {
+                // Waited for: the reading would clear the failure that is told after it.
+                reading.await;
             }
             if let Some(failure) = failure {
                 this.update(cx, |view, cx| view.fail(failure, cx));
@@ -490,14 +494,17 @@ impl FileEditor {
 
     /// Takes the disk's text when nothing here is unsaved, else marks the conflict.
     pub fn reread(&mut self, cx: &mut Context<FileEditor>) {
-        let Some(open) = &self.open else { return };
-        if open.turn.try_lock().is_none() {
-            return;
+        if let Some(reading) = self.rereading(cx) {
+            reading.detach();
         }
+    }
+
+    fn rereading(&mut self, cx: &mut Context<FileEditor>) -> Option<Task<()>> {
+        self.open.as_ref().filter(|open| open.turn.try_lock().is_some())?;
         self.readings += 1;
         let request = self.readings;
         let reading = self.read(cx);
-        cx.spawn(async move |this, cx| {
+        Some(cx.spawn(async move |this, cx| {
             let read = reading.await;
             let _ = this.update(cx, |view, cx| {
                 if view.readings != request {
@@ -508,8 +515,7 @@ impl FileEditor {
                     Err(error) => view.fail(error, cx),
                 }
             });
-        })
-        .detach();
+        }))
     }
 
     fn compare(&mut self, disk: Option<String>, revision: Option<String>, cx: &mut Context<FileEditor>) {
@@ -788,7 +794,7 @@ impl FileEditor {
 }
 
 /// Tells the end to end tests the lines that show with the words in them, and what is selected, as the elements of the
-/// web's editor did.
+/// web's editor did. A frame tells of its elements before it paints them.
 fn told(editor: &EditorState, bounds: Bounds<Pixels>, window: &mut Window) {
     if !window.is_inspected() {
         return;
@@ -867,12 +873,15 @@ impl Render for FileEditor {
                 .aria_label(self.file.path.clone());
             // Its ground ends with its text: under it is the panel's.
             let (state, ground, line) = (open.editor.clone(), look.surface, size + 7.);
+            let scrolled = state.clone();
             let rest = canvas(
-                |_, _, _| (),
-                move |bounds, (), window, cx| {
-                    let state = state.read(cx);
+                move |bounds, window, cx| {
+                    let state = scrolled.read(cx);
                     let high = state.display_map().display_row_count() as f32 * line + 2. * TOP;
                     window.inspects_scroll(state.scroll_offset(), point(px(0.), (px(high) - bounds.size.height).max(px(0.))));
+                },
+                move |bounds, (), window, cx| {
+                    let state = state.read(cx);
                     // The kit counts an empty rest of the view as content, so the last line itself tells where the text ends.
                     let last = state.row_bounds(state.text().lines_len().saturating_sub(1));
                     if let Some(end) = last.map(|last| last.bottom() + px(TOP)).filter(|end| *end < bounds.bottom()) {
@@ -881,7 +890,7 @@ impl Render for FileEditor {
                 },
             );
             let state = open.editor.clone();
-            let lines = canvas(|_, _, _| (), move |bounds, (), window, cx| told(state.read(cx), bounds, window)).absolute().inset_0();
+            let lines = canvas(move |bounds, window, cx| told(state.read(cx), bounds, window), |_, (), _, _| {}).absolute().inset_0();
             let editor = div().data("class", "cm-editor cm-content").relative().h_full().ml(px(-left)).mr(px(-RIGHT)).child(editor).child(lines);
             let text = div().data("class", "overflow-auto").relative().size_full().overflow_hidden().child(editor).child(rest.absolute().inset_0());
             if !open.finder.read(cx).is_open() {

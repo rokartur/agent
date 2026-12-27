@@ -277,6 +277,8 @@ pub struct Composer {
     expanded: bool,
     /// It takes more than one line now.
     tall: bool,
+    /// The one-line row was pressed: the field is drawn, so that it can take the focus.
+    unfolded: bool,
     width: Pixels,
     /// Where the field is in the window: what flies there needs it.
     pub(super) place: Option<Bounds<Pixels>>,
@@ -329,6 +331,8 @@ impl EventEmitter<()> for Composer {}
 impl Composer {
     /// The composer of session `id`; `lane` is one beside the chat. The conversation's records are read already.
     pub fn new(id: String, lane: bool, window: &mut Window, cx: &mut Context<Composer>) -> Composer {
+        // The window's keys hear a press before the composer does: only so it knows a held key from a new press.
+        keys::install(window, cx);
         let ground = ground(&id, lane, window, cx);
         let conversation = ground.read(cx).conversation.clone();
         let (text, paths, armed) = {
@@ -568,6 +572,7 @@ impl Composer {
             background: None,
             expanded: false,
             tall: false,
+            unfolded: false,
             width: px(0.),
             place: None,
             todos: false,
@@ -765,7 +770,7 @@ impl Composer {
         };
         if self.around != around {
             self.around = around.clone();
-            self.field.update(cx, |field, cx| field.around(around, window, cx));
+            self.field.update(cx, |field, cx| field.around(around, cx));
         }
         let folders = facts.state.served && prefix(&value).is_some();
         let mut commands = facts.commands.clone();
@@ -776,7 +781,7 @@ impl Composer {
             remote: facts.remote(),
             served: facts.state.served,
             commands,
-            config: if facts.state.served { facts.config.clone() } else { Vec::new() },
+            config: facts.config.clone(),
             agent: facts.agent.clone(),
             show_skills: skills,
             hidden_skills: facts.hidden_skills.clone(),
@@ -1460,8 +1465,7 @@ impl Composer {
 
     /// The box with the field in it.
     fn form_box(&mut self, collapsed: bool, value: &SharedString, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let answering = self.form().is_some_and(|form| form.read(cx).is_editor(cx));
-        let recording = !answering && self.dictation.read(cx).recording(cx);
+        let recording = self.dictation.read(cx).recording(cx);
         let count = self.files.read(cx).list.len();
         let primary = self.primary(value, count, cx);
         let this = cx.weak_entity();
@@ -1471,7 +1475,12 @@ impl Composer {
         let wide = self.expanded || recording || strip.is_some();
 
         let inside = if collapsed {
-            let expand = Rc::new(move |window: &mut Window, cx: &mut App| drop(this.update(cx, |this, cx| this.focus_field(window, cx))));
+            let expand = Rc::new(move |window: &mut Window, cx: &mut App| {
+                drop(this.update(cx, |this, cx| {
+                    this.unfolded = true;
+                    this.focus_field(window, cx);
+                }))
+            });
             let placeholder = self.offer.clone().or_else(|| self.around.placeholder.clone()).unwrap_or_else(|| tr("Ask Agent…  @ files, / commands, $ skills", cx));
             vec![parts::collapsed(value, placeholder, &self.around.known, primary, expand, cx)]
         } else {
@@ -1515,7 +1524,7 @@ impl Composer {
                 let label = if self.width < px(SMALL) { SharedString::default() } else { tr("Open provider settings", cx) };
                 actions.push(parts::setting("provider-settings", "circle-alert", label, |window, cx| nav::go(Go::Page(Page::Settings(Some("Providers".into()))), window, cx), cx));
             }
-            let voice = if answering { None } else { self.dictation.update(cx, |dictation, cx| dictation.button(true, cx)) };
+            let voice = self.dictation.update(cx, |dictation, cx| dictation.button(true, cx));
             let phase = self.dictation.read(cx).phase_name(cx);
             let group = div().id("send-group").data("voice", phase).flex().flex_none().items_center().rounded(px(12.)).bg(fade(look(cx).foreground, 0.07)).children(voice).children(primary);
             let actions = div().flex().flex_none().items_center().gap(px(8.)).children(actions).child(group);
@@ -1546,15 +1555,12 @@ impl Composer {
         let line = match (high, within) {
             (true, true) => look.foreground,
             (true, false) => look.border_strong,
-            (false, true) => fade(look.focus_outline, 0.65),
+            // Neutral, so that no accent here reads as the action to take: 45 % of the text's color is the focus here.
+            (false, true) => fade(look.foreground, 0.45 * 0.65),
             _ => look.composer_outline,
         };
-        let mut shadows = vec![crate::look::shadow(0.05, 1., 2., 0.)];
-        if within {
-            let mut ring = crate::look::shadow(0., 0., 0., 3.);
-            ring.color = fade(look.focus_outline, 0.18);
-            shadows.push(ring);
-        }
+        // A glow around the box: a shadow would show through its glass.
+        let ring = within.then(|| div().absolute().inset(px(-3.)).rounded(px(19.)).border(px(3.)).border_color(fade(look.foreground, 0.45 * 0.18)));
         let places = (self.menu.clone(), self.paths.clone(), self.drawer.clone());
         let form = div()
             .id("composer-form")
@@ -1571,18 +1577,17 @@ impl Composer {
             .border_color(line)
             .rounded(px(16.))
             .map(|form| crate::look::glass(form, cx))
-            .shadow(shadows)
+            .shadow(vec![crate::look::shadow(0.05, 1., 2., 0.)])
             .max_h(px(480.).min(window.viewport_size().height * 0.56))
             .overflow_y_scroll()
-            .on_prepaint(move |bounds, _, cx| anchor(&places, bounds, cx))
+            .on_prepaint(move |bounds, _, cx| anchor(&places, bounds.dilate(px(1.)), cx))
             .children(inside);
-        elements::hook(form, Hook::ComposerBox, cx).into_any_element()
+        div().relative().flex().flex_none().flex_col().children(ring).child(elements::hook(form, Hook::ComposerBox, cx)).into_any_element()
     }
 
-    /// The row under the field: where the thread runs on the left, its agent on the right.
-    fn tray(&mut self, collapsed: bool, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The row under the field, with its height: where the thread runs on the left, its agent on the right.
+    fn tray(&mut self, collapsed: bool, window: &mut Window, cx: &mut Context<Self>) -> Option<(f32, AnyElement)> {
         let facts = self.facts.clone();
-        let answering = self.form().is_some_and(|form| form.read(cx).is_editor(cx));
         let branch = facts.info.as_ref().is_some_and(|info| info.branch.is_some());
         let row = facts.state.blank || branch;
         let workspace = facts.info.as_ref().filter(|_| row).map(|info| crate::ui::projects::workspace_controls(info, window, cx));
@@ -1607,13 +1612,16 @@ impl Composer {
         });
         let thread = &self.conversation.read(cx).shown.thread;
         let (usage, cost) = (thread.usage.filter(|(_, size)| *size > 0), thread.cost);
-        let picks = !answering && !collapsed && (!facts.config.is_empty() || !self.agents(cx).is_empty() || usage.is_some());
+        let picks = !facts.config.is_empty() || !self.agents(cx).is_empty() || usage.is_some();
         if !picks && permissions.is_none() && !(row && facts.info.is_some()) {
             return None;
         }
+        // A composer at rest hides the pickers and keeps the edge of their row.
+        let height = if collapsed && permissions.is_none() && workspace.is_none() { parts::TRAY - 24. } else { parts::TRAY };
         let meta = row.then(|| div().flex().flex_1().min_w_0().items_center().children(workspace).children(permissions));
-        let pickers = picks.then(|| div().flex().min_w_0().items_center().ml_auto().child(self.pickers.clone()).children(usage.map(|usage| parts::context_usage(usage, cost, cx))));
-        Some(parts::tray().data("class", "composer-meta composer-pickers").children(meta).children(pickers).into_any_element())
+        let pickers = (picks && !collapsed).then(|| div().flex().min_w_0().items_center().ml_auto().child(self.pickers.clone()).children(usage.map(|usage| parts::context_usage(usage, cost, cx))));
+        let tray = parts::tray(height).data("class", "composer-meta composer-pickers").children(meta).children(pickers);
+        Some((height, tray.into_any_element()))
     }
 
     fn open_file(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
@@ -1684,9 +1692,11 @@ impl Render for Composer {
             return div().into_any_element();
         }
         let value = self.field.read(cx).value(cx);
+        let focused = self.focus.contains_focused(window, cx);
+        self.unfolded &= !focused;
         let collapsed = collapses(Rest {
             narrow: window.viewport_size().width < px(NARROW_VIEW),
-            focused: self.focus.contains_focused(window, cx),
+            focused: focused || self.unfolded,
             text: &value,
             wrapped: self.tall,
             files: self.files.read(cx).list.len(),
@@ -1696,8 +1706,11 @@ impl Render for Composer {
         });
         let above = self.above(window, cx);
         let approvals = !self.facts.private() && !self.facts.state.offline && self.approvals.read(cx).shows(cx);
-        let form = self.form_box(collapsed, &value, window, cx);
-        let tray = self.tray(collapsed, window, cx);
+        // An answer in writing has the message field's place; the draft waits until a follow-up brings the field back.
+        let answering = self.form().is_some_and(|form| form.read(cx).is_editor(cx));
+        let form = (!answering).then(|| self.form_box(collapsed, &value, window, cx));
+        let tray = if answering { None } else { self.tray(collapsed, window, cx) };
+        let (ground, tray) = tray.map(|(height, tray)| (parts::tray_ground(height, cx), tray)).unzip();
         let exits = self.exit_until.is_some_and(|until| Instant::now() < until) && value.is_empty();
         let exits = exits.then(|| text(div(), 400, 14., 20.).id("exit-hint").role(Role::Status).text_color(look(cx).text_secondary).child(tr("Press Ctrl+C again to exit", cx)));
         let said = div().id("said").role(Role::Status).absolute().size(px(1.)).overflow_hidden().opacity(0.).child(self.said.clone());
@@ -1713,6 +1726,7 @@ impl Render for Composer {
             .min_h_0()
             .gap(px(8.))
             .when(asks, |wrap| wrap.overflow_y_scroll())
+            .when(answering && !self.facts.state.blank, |wrap| wrap.mb(px(-4.)))
             .on_drop(cx.listener(|this, dropped: &FileDrag, window, cx| this.drop_files(dropped, window, cx)))
             .on_drop(cx.listener(|this, dropped: &Carried, window, cx| this.drop_session(dropped, window, cx)))
             .on_key_up(cx.listener(Self::released))
@@ -1730,7 +1744,7 @@ impl Render for Composer {
             .children((asks || approvals).then_some(Asks))
             .children(above)
             .children(exits)
-            .child(div().relative().flex().flex_none().flex_col().gap(px(8.)).children(tray.is_some().then(|| parts::tray_ground(cx))).child(form).children(tray))
+            .child(div().relative().flex().flex_none().flex_col().gap(px(8.)).children(ground).children(form).children(tray))
             .children(self.background.as_ref().map(|(rows, _)| rows.clone()))
             .child(self.menu.clone())
             .child(self.paths.clone())
