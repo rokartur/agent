@@ -239,11 +239,73 @@ pub fn change(cx: &mut App, change: impl FnOnce(&mut Preferences)) {
     cx.refresh_windows();
 }
 
+/// What "Restore device defaults" puts back: each preference by the name its row has, in the order the question lists
+/// them, and its field from one document into another. The Labs consent is not a setting and stays.
+type Restored = (&'static str, fn(&Preferences, &Preferences) -> bool, fn(&mut Preferences, &Preferences));
+
+macro_rules! restored {
+    ($($field:ident: $name:literal,)*) => {
+        &[$(($name, |left, right| left.$field == right.$field, |to, from| to.$field = from.$field.clone())),*]
+    };
+}
+
+const RESTORED: &[Restored] = restored! {
+    screen_reader_announcements: "Screen reader announcements",
+    screen_reader_window_title: "Turn status in window title",
+    language: "Language",
+    thread_details: "Thread details",
+    timestamp_format: "Time format",
+    proactive_panels_enabled: "Open the Subagents panel automatically",
+    broadcast_mode: "Broadcast mode",
+    thread_popout_windows_enabled: "Thread pop-out windows",
+    confirm_quit: "Quit shortcut",
+    show_bots: "Bots",
+    confirm_terminal_close: "Terminal close confirmation",
+    diff_layout: "Diff layout",
+    diff_color_scheme: "Diff colors",
+    diff_ignore_whitespace: "Hide whitespace changes",
+    diff_files_collapsed: "Collapse files by default",
+    usage_limits_show_used: "Show usage consumed",
+    ade_navigation_keys: "Use ADE navigation shortcuts",
+    effort_display: "Effort display",
+    math: "Render math",
+    word_wrap: "Word wrap",
+    show_skills_in_slash_menu: "Show skills in the slash menu",
+    composer_rich_text_enabled: "Rich text composer",
+    resize_image_attachments: "Resize image attachments",
+    send_shortcut: "Send shortcut",
+    // A behavior the user chose is a change even when it is the default's.
+    follow_up_override: "Follow-up behavior",
+    open_at_last_prompt: "Open threads at your last message",
+    response_streaming_mode: "Response streaming",
+};
+
+/// The names of the preferences that differ from their defaults.
+pub fn changed(preferences: &Preferences) -> Vec<&'static str> {
+    let defaults = Preferences::default();
+    RESTORED.iter().filter(|(_, same, _)| !same(preferences, &defaults)).map(|(name, ..)| *name).collect()
+}
+
+/// Puts every preference the settings edit back to its default.
+pub fn restore(preferences: &mut Preferences) {
+    let defaults = Preferences::default();
+    RESTORED.iter().for_each(|(_, _, copy)| copy(preferences, &defaults));
+    preferences.follow_up_behavior = defaults.follow_up_behavior;
+}
+
 #[cfg(test)]
 mod tests {
     use gpui_kit::TestAppContext;
 
     use super::*;
+
+    #[test]
+    fn restoring_puts_everything_back_but_the_consent() {
+        let mut preferences = Preferences { word_wrap: false, language: Some("pl".into()), follow_up_override: true, labs_warning_accepted: true, ..Default::default() };
+        assert_eq!(changed(&preferences), ["Language", "Word wrap", "Follow-up behavior"]);
+        restore(&mut preferences);
+        assert_eq!(preferences, Preferences { labs_warning_accepted: true, ..Default::default() });
+    }
 
     #[test]
     fn a_field_of_the_wrong_type_takes_its_default_and_an_unknown_one_stays() {

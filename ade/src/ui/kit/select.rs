@@ -54,6 +54,12 @@ impl Choice {
         self.row = Some(row.into_any_element());
         self
     }
+
+    /// Starts a group with it, under this heading.
+    pub fn group(mut self, heading: impl Into<SharedString>) -> Choice {
+        self.group = Some(heading.into());
+        self
+    }
 }
 
 type Change = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
@@ -435,7 +441,8 @@ fn list(state: &Entity<State>, menu: &Entity<Popup>, options: Vec<Choice>, style
         }
         state.update(cx, |state, _| state.reveal = false);
     }
-    let rows = options.into_iter().enumerate().map(|(index, choice)| {
+    let rows = options.into_iter().enumerate().map(|(index, mut choice)| {
+        let heading = choice.group.take();
         let (moved, released, clicked) = (state.downgrade(), (state.clone(), menu.clone()), (state.clone(), menu.clone()));
         let chosen = choice.value == value;
         let disabled = choice.disabled;
@@ -479,6 +486,13 @@ fn list(state: &Entity<State>, menu: &Entity<Popup>, options: Vec<Choice>, style
                 None => option.child(div().min_w_0().truncate().child(choice.label)),
             })
             .when(chosen, |option| option.child(div().absolute().right(px(10.)).top_0().bottom_0().flex().items_center().child(icon("check", 16.))))
+            .map(|option| match heading {
+                // Both are one child of the list, so that a row keeps its place among them.
+                Some(heading) => {
+                    div().flex().flex_none().flex_col().child(text(div(), 400, 12., 16.).px(px(10.)).pt(px(6.)).pb(px(4.)).text_color(muted).child(heading)).child(option).into_any_element()
+                }
+                None => option.into_any_element(),
+            })
     });
     let mut panel = text(popup(cx), 400, 14., 20.)
         .id("options")
@@ -540,16 +554,14 @@ fn list(state: &Entity<State>, menu: &Entity<Popup>, options: Vec<Choice>, style
     let measured = (state.downgrade(), scroll.clone());
     panel
         .when(offset < px(0.), |panel| panel.child(arrow(true)))
-        .child(
-            div().id("rows").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().track_scroll(&scroll).children(rows).on_prepaint(move |_, _, cx| {
-                if measured.1.max_offset().y != most {
-                    let state = measured.0.clone();
-                    cx.defer(move |cx| {
-                        let _ = state.update(cx, |_, cx| cx.notify());
-                    });
-                }
-            }),
-        )
+        .child(div().id("rows").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().track_scroll(&scroll).children(rows).on_prepaint(move |_, _, cx| {
+            if measured.1.max_offset().y != most {
+                let state = measured.0.clone();
+                cx.defer(move |cx| {
+                    let _ = state.update(cx, |_, cx| cx.notify());
+                });
+            }
+        }))
         .when(offset > -most, |panel| panel.child(arrow(false)))
         .into_any_element()
 }

@@ -44,6 +44,20 @@ const KEYS: Record<string, string> = {
   esc: "escape",
   return: "enter",
 };
+/** The keys Playwright names by their place, as an American keyboard has them. */
+const PLACES: Record<string, string> = {
+  Backquote: "`",
+  Backslash: "\\",
+  BracketLeft: "[",
+  BracketRight: "]",
+  Comma: ",",
+  Equal: "=",
+  Minus: "-",
+  Period: ".",
+  Quote: "'",
+  Semicolon: ";",
+  Slash: "/",
+};
 const MODIFIERS: Record<string, string> = {
   control: "ctrl",
   ctrl: "ctrl",
@@ -66,7 +80,7 @@ function keystroke(key: string) {
   // A capital letter is the letter with Shift, as the page's keyboard has it.
   if (/^[A-Z]$/.test(last) && !modifiers.includes("shift")) modifiers.push("shift");
   const code = /^(?:Key([A-Z])|Digit(\d))$/.exec(last);
-  const name = (code?.[1] ?? code?.[2] ?? last).toLowerCase();
+  const name = (code?.[1] ?? code?.[2] ?? PLACES[last] ?? last).toLowerCase();
   return [...modifiers, KEYS[name] ?? name].join("-");
 }
 
@@ -79,6 +93,8 @@ const CHOICES = ["option", "menuitem", "menuitemcheckbox", "menuitemradio"];
 
 export class Keyboard {
   private readonly held = new Set<string>();
+  /** The other keys that are down: one pressed again repeats. */
+  private readonly pressed = new Set<string>();
 
   constructor(private readonly page: Page) {}
 
@@ -102,12 +118,25 @@ export class Keyboard {
 
   async down(key: string) {
     const modifier = MODIFIERS[key.toLowerCase()];
-    if (modifier) this.held.add(modifier);
-    else await this.press(key);
+    if (modifier) return void this.held.add(modifier);
+    await this.page.request("key", { key: this.stroke(key), held: this.pressed.has(key) });
+    this.pressed.add(key);
   }
 
   async up(key: string) {
-    this.held.delete(MODIFIERS[key.toLowerCase()]);
+    const modifier = MODIFIERS[key.toLowerCase()];
+    if (modifier) return void this.held.delete(modifier);
+    this.pressed.delete(key);
+    await this.page.request("key", { key: this.stroke(key), up: true });
+  }
+
+  private stroke(key: string) {
+    return [...this.held, keystroke(key)].join("-");
+  }
+
+  /** What an input method shows of a text it has not committed, or with `commit` what it writes. */
+  async compose(text: string, commit = false) {
+    await this.page.request("compose", { text, commit });
   }
 
   get mods() {
@@ -117,6 +146,7 @@ export class Keyboard {
 
 export class Mouse {
   private at = { x: 0, y: 0 };
+  private fingers: { lifted: boolean; rest: NodeJS.Timeout } | undefined;
 
   constructor(private readonly page: Page) {}
 
@@ -151,11 +181,41 @@ export class Mouse {
     await this.click(x, y, { clickCount: 2 });
   }
 
+  /**
+   * One event of two fingers on a trackpad. The first begins a gesture, one without a distance lifts the fingers, and so
+   * does a rest; what comes between the two is what the scrolling had left.
+   */
+  async gesture(at: { x: number; y: number }, { deltaX = 0, deltaY = 0, deltaMode = 0, ...given }: Wheel) {
+    const [x, y] = [given.clientX ?? at.x, given.clientY ?? at.y];
+    const send = (phase: string, dx: number, dy: number) =>
+      this.page.request("wheel", { x, y, dx, dy, phase, lines: deltaMode !== 0, ctrl: given.ctrlKey, shift: given.shiftKey });
+    const before = this.fingers;
+    clearTimeout(before?.rest);
+    const lifts = !deltaX && !deltaY;
+    const lifted = before?.lifted || lifts;
+    const rest = setTimeout(() => {
+      this.fingers = undefined;
+      if (!lifted) void send("ended", 0, 0).catch(() => {});
+    }, 180);
+    this.fingers = { lifted, rest };
+    await send(lifts ? (before?.lifted ? "moved" : "ended") : before ? "moved" : "started", -deltaX, -deltaY);
+  }
+
   /** The page's wheel: down is positive. */
   async wheel(dx: number, dy: number) {
     await this.page.input(`scroll ${this.at.x} ${this.at.y} ${-dx} ${-dy}`);
   }
 }
+
+type Wheel = {
+  deltaX?: number;
+  deltaY?: number;
+  deltaMode?: number;
+  ctrlKey?: boolean;
+  shiftKey?: boolean;
+  clientX?: number;
+  clientY?: number;
+};
 
 type Find = (root: Node) => Node[];
 
@@ -524,9 +584,13 @@ export class Locator extends Queries {
     return run(this.owner, script, (root) => this.find(root), arg);
   }
 
-  async dispatchEvent(type: string) {
+  async dispatchEvent(type: string, init: Wheel = {}) {
     if (type === "click") return this.click();
     if (type === "contextmenu") return this.click({ button: "right" });
+    if (type === "wheel") {
+      const [x, y, width, height] = (await this.ready({}, () => null)).raw.box;
+      return this.owner.mouse.gesture({ x: x + width / 2, y: y + height / 2 }, init);
+    }
     throw new Unsupported(`${this.what}.dispatchEvent(${type}): the app has no DOM events`);
   }
 
@@ -539,7 +603,7 @@ export class Locator extends Queries {
       writeFileSync(path, file.buffer);
       return path;
     });
-    await this.owner.request("files", { paths });
+    await this.owner.request("chosen", { paths });
     await this.click();
   }
 

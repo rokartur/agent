@@ -118,6 +118,11 @@ pub fn install(settings: ade_core::store::Language, cx: &mut App) {
     cx.refresh_windows();
 }
 
+/// What the language row shows as chosen: "system" or a locale code.
+pub fn chosen(cx: &App) -> String {
+    cx.try_global::<Language>().map_or_else(|| DEFAULT.into(), |language| language.chosen.clone())
+}
+
 /// The system's languages, most preferred first.
 #[cfg(target_os = "macos")]
 pub fn system_languages() -> Vec<String> {
@@ -165,6 +170,35 @@ fn interpolate(message: &str, values: &[(&str, &dyn std::fmt::Display)]) -> Stri
         }
     }
     text + rest
+}
+
+/// A whole number with its digits in groups, as the language writes one.
+pub fn count(number: u64, cx: &App) -> String {
+    grouped(number, cx.try_global::<Language>().map_or(DEFAULT, |language| &language.formats))
+}
+
+fn grouped(number: u64, tag: &str) -> String {
+    let (language, region) = tag.split_once('-').unwrap_or((tag, ""));
+    let mark = match language {
+        "de" if region == "CH" || region == "LI" => "’",
+        "es" if ["MX", "US", "PR", "GT", "HN", "NI", "PA", "PE", "SV", "DO"].contains(&region) => ",",
+        "de" | "es" => ".",
+        "pt" if region != "PT" => ".",
+        "fr" => "\u{202f}",
+        "pl" | "ru" | "sv" | "pt" => "\u{a0}",
+        _ => ",",
+    };
+    // Four digits stay together where the language only parts longer numbers.
+    let together = (language == "pl" || (language == "es" && mark == ".") || (language == "pt" && region == "PT")) && number < 10_000;
+    let digits = number.to_string();
+    let mut text = String::new();
+    for (at, digit) in digits.chars().enumerate() {
+        if at > 0 && !together && (digits.len() - at) % 3 == 0 {
+            text.push_str(mark);
+        }
+        text.push(digit);
+    }
+    text
 }
 
 /// A time of day, `at` in milliseconds since 1970, in the chosen clock and language.
@@ -272,6 +306,16 @@ mod tests {
     fn a_day_reads_as_the_language_writes_it() {
         let of = |tag| figures(jiff::civil::date(2026, 3, 7), tag);
         assert_eq!([of("en-US"), of("en-GB"), of("pl"), of("de-DE"), of("ja")], ["3/7/2026", "07/03/2026", "7.03.2026", "7.3.2026", "2026/3/7"]);
+    }
+
+    #[test]
+    fn a_whole_number_is_grouped_as_the_language_groups_it() {
+        for (tag, thousand, many) in
+            [("en-US", "1,234", "1,234,567"), ("de", "1.234", "1.234.567"), ("pl-PL", "1234", "1\u{a0}234\u{a0}567"), ("fr", "1\u{202f}234", "1\u{202f}234\u{202f}567"), ("ja", "1,234", "1,234,567")]
+        {
+            assert_eq!((grouped(1234, tag).as_str(), grouped(1_234_567, tag).as_str(), grouped(12, tag).as_str()), (thousand, many, "12"), "{tag}");
+        }
+        assert_eq!(grouped(12_345, "pl"), "12\u{a0}345");
     }
 
     #[test]

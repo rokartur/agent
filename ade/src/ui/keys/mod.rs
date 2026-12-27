@@ -35,9 +35,9 @@
 //! gpui calls the first key listener in the capture phase even for a press taken here, so a `capture_key_down` must not
 //! assume that every press it hears is still free.
 
-mod commands;
+pub(in crate::ui) mod commands;
 mod dispatch;
-mod file;
+pub(in crate::ui) mod file;
 mod press;
 mod rules;
 pub mod settings;
@@ -186,12 +186,12 @@ pub fn release_undo(window: &mut Window, cx: &mut App) {
     }
 }
 
-fn context(cx: &App) -> &'static Context {
+pub(in crate::ui) fn context(cx: &App) -> &'static Context {
     commands::context(MAC, prefs::get(cx).ade_navigation_keys)
 }
 
 /// `keybindings.json`'s rules in force and what cannot be used of the file; None before the first window is installed.
-fn state(cx: &App) -> Option<Rc<KeyState>> {
+pub(in crate::ui) fn state(cx: &App) -> Option<Rc<KeyState>> {
     Some(cx.try_global::<Keys>()?.states[usize::from(prefs::get(cx).ade_navigation_keys)].clone())
 }
 

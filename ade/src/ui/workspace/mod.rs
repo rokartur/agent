@@ -26,7 +26,7 @@ use super::dock::view::{Drag, GroupBox};
 use super::nav::{self, After, DiffRequest, Forge, Go, Insert, OpenFile, Page, Shown};
 use super::navigation::{self, COMPACT, Details, SHEET, Visits, is_scratch};
 use super::quit::Quit;
-use super::tabs::{self, Ask, Status, TabView};
+use super::tabs::{self, Ask, Status, TabContent, TabView};
 use super::{bots, browser, data, desktop, device, drafts, forge, onboarding, projects, settings, sidebar, terminal, thread, usage};
 use crate::query::{self, Held};
 use crate::{host, prefs};
@@ -562,6 +562,11 @@ impl Workspace {
             Some(_) => {}
             None => self.floating_device = None,
         }
+        if let Some((_, device)) = &self.floating_device {
+            // A page or the panel's sheet over the chat covers it.
+            let seen = self.page.is_none() && !self.sheet(window);
+            device.update(cx, |device, cx| TabContent::show(device, seen, window, cx));
+        }
         let chat = self.chat_id();
         if self.floating_page.as_ref().is_some_and(|(id, _)| Some(id) != chat.as_ref()) {
             self.floating_page = None;
@@ -902,9 +907,12 @@ impl Workspace {
     }
 
     fn save_and_quit(&mut self, cx: &mut Context<Self>) {
-        let saved = drafts::flush(cx);
         cx.spawn(async move |this, cx| {
-            let saved = saved.await;
+            // Not before this window is free: the document it edits asks about its edits in it.
+            if !cx.update(super::settings::memory::can_leave) {
+                return;
+            }
+            let saved = cx.update(drafts::flush).await;
             let _ = this.update(cx, |workspace, cx| match saved {
                 Ok(()) => ade_host::window::quit(&host::app(cx)),
                 Err(error) => {

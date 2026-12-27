@@ -15,10 +15,12 @@ export type Scene = {
   gpui?: string[];
   size?: [width: number, height: number];
   /** More of the launch's environment, for the home it was seeded in. */
-  env?: (home: string) => Record<string, string>;
+  env?: Record<string, string> | ((home: string) => Record<string, string>);
   /** What `localStorage` holds before the interface reads it. */
   storage?: Record<string, string>;
 };
+
+export const environment = ({ env = {} }: Scene, home: string) => (typeof env === "function" ? env(home) : env);
 
 const NOW = 1_800_000_000_000;
 export const session = (cwd: string, id: string, title: string, updated: number, more: object = {}) => ({
@@ -203,8 +205,78 @@ const bar =
       ...prefs,
     });
   };
+/** The command `id` on the same home, called with a key that keybindings.json gives it, then what `after` does. */
+const command = (id: string, after: Pick<Scene, "web" | "gpui" | "size"> = {}): Scene => ({
+  size: after.size,
+    mkdirSync(join(home, ".agents", "app"), { recursive: true });
+    writeFileSync(join(home, ".agents", "app", "keybindings.json"), JSON.stringify({ [id]: "ctrl-alt-p" }));
+  },
+    await page.keyboard.press("Control+Alt+KeyP");
+    await page.waitForTimeout(1_000);
+    await after.web?.(page);
+  },
+  gpui: ["key ctrl-alt-p", "wait 1000", ...(after.gpui ?? [])],
+
+const press = (role: "button" | "menuitem", name: string) => ({
+  web: async (page: Page) => {
+    await page.getByRole(role, { name, exact: true }).first().click();
+    await page.waitForTimeout(800);
+  },
+  gpui: [`click "label:${name}"`, "wait 800"],
+
+const PHONES = { env: { AGENT_FEATURE_FLAGS: "phones" } };
+
+type Step = { web: (page: Page) => Promise<void>; gpui: string[] };
+
+/** A page of the settings, tall enough to show most of it, and what is done on it. */
+const settingsPage = (section: string, size: Scene["size"] = [1100, 1400], ...steps: Step[]): Scene => ({
+  seed: work,
+  size,
+    await page.keyboard.press("Meta+Comma");
+    await page
+      .getByRole("navigation", { name: "Settings pages" })
+      .getByRole("button", { name: section, exact: true })
+      .click();
+    await page.waitForTimeout(800);
+    for (const step of steps) {
+      await step.web(page);
+      await page.waitForTimeout(500);
+    }
+  },
+  gpui: ["key cmd-,", "wait 800", `click role:button label:"${section}" nth=0`, "wait 800", ...steps.flatMap((step) => [...step.gpui, "wait 500"])],
+
+/** Presses the button `name`. */
+const presses = (name: string): Step => ({
+  web: (page) => page.getByRole("button", { name, exact: true }).first().click(),
+  gpui: [`click role:button label:"${name}" nth=0`],
+
+/** Turns the wheel over the page. */
+const scrolls = (by: number): Step => ({
+    await page.mouse.move(700, 500);
+    await page.mouse.wheel(0, by);
+  },
+  gpui: ["move 700 500", `scroll 700 500 0 ${-by}`],
 
 export const SCENES: Record<string, Scene> = {
+  settings_general: settingsPage("General"),
+  settings_appearance: settingsPage("Appearance"),
+  settings_appearance_more: settingsPage("Appearance", [1100, 1400], scrolls(1100)),
+  settings_appearance_end: settingsPage("Appearance", [1100, 1400], scrolls(9000)),
+  settings_appearance_import: settingsPage("Appearance", [1100, 900], presses("Import theme…")),
+  settings_appearance_narrow: settingsPage("Appearance", [640, 1400]),
+  settings_chat: settingsPage("Chat"),
+  settings_notifications: settingsPage("Notifications"),
+  settings_keybindings: settingsPage("Keybindings"),
+  settings_snapshots: settingsPage("SnapShots"),
+  settings_mcp: settingsPage("MCP servers"),
+  settings_archive: settingsPage("Archive"),
+  settings_threads: settingsPage("Threads"),
+  settings_wake: settingsPage("Wake"),
+  settings_worktree: settingsPage("Worktree"),
+  settings_environment: settingsPage("Environment"),
+  settings_labs: settingsPage("Labs"),
+  settings_background: settingsPage("Background activity"),
+  settings_about: settingsPage("About"),
   empty: { seed: () => {} },
   thread: { seed: work },
   // The window's own parts: what the areas draw in it is in their scenes.
@@ -248,4 +320,23 @@ export const SCENES: Record<string, Scene> = {
   bar_archived: clicked(bar(), ["Show archived"]),
   bar_import: clicked(bar(), ["Import Claude Code or Codex history"], "wait 1500"),
   ...FILES,
+  browser: command("ade::OpenBrowser"),
+  browser_menu: command("ade::OpenBrowser", press("button", "More browser actions")),
+  terminal: command("terminal::ToggleTerminal"),
+  terminal_find: command("terminal::ToggleTerminal", {
+    web: async (page) => {
+      await page.keyboard.press("Meta+KeyF");
+      await page.waitForTimeout(500);
+    },
+    gpui: ["key cmd-f", "wait 500"],
+  }),
+  terminal_menu: command("terminal::ToggleTerminal", {
+    web: async (page) => {
+      await page.mouse.click(600, 700, { button: "right" });
+      await page.waitForTimeout(500);
+    },
+    gpui: ["click 600 700 right", "wait 500"],
+  }),
+  settings_browser: settingsPage("Browser"),
+  settings_devices: { ...settingsPage("Devices"), ...PHONES },
 };

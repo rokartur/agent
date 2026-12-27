@@ -22,10 +22,10 @@ use ade_core::store::{self, SessionMeta, Settings, Store};
 use serde_json::Value;
 use crate::shell::AppHandle;
 
-use activity::{Profile, Values};
+pub use activity::{Profile, Values};
 pub use power::{Pause, Schedule};
-use state::Resume;
-pub use state::{Awake, BackgroundState};
+pub use resume::{Report, Skip};
+pub use state::{Awake, BackgroundState, Resume};
 
 /// Carries the state after every change, so each window's settings page and footer follow the others'.
 const EVENT: &str = "background-state";

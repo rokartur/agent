@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, newHome, test } from "../e2e/app";
 import { boxes } from "./boxes";
-import { SCENES } from "./scenes";
+import { environment, SCENES } from "./scenes";
 
 const out = process.env.LOOK_OUT!;
 mkdirSync(out, { recursive: true });
@@ -15,7 +15,7 @@ for (const [name, scene] of Object.entries(SCENES)) {
   test(name, async ({ launch }) => {
     const home = newHome();
     await scene.seed(home);
-    const app = await launch(home, scene.env?.(home));
+    const app = await launch(home, environment(scene, home));
     const [width, height] = scene.size ?? [1100, 780];
     const cdp = await app.page.context().newCDPSession(app.page);
     await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile: false });

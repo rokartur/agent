@@ -55,7 +55,7 @@ pub use peer::{Forgotten, Linked, There};
 pub(crate) use peer::said;
 pub use place::{Considered, Placement};
 pub use requests::{Answer, RequestState, RequestView};
-pub use settings::{Change, HostSettings};
+pub use settings::{Change, Edit, HostProject, HostSettings};
 
 /// The window event that says the settings' view changed.
 pub const CHANGED: &str = "linked-hosts";
