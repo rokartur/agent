@@ -14,6 +14,7 @@ use std::time::Duration;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::base::motion::Transition;
 use gpui_kit::prelude::*;
+use gpui_kit::TestSupportExt as _;
 use gpui_kit::{AnyElement, App, Bounds, ElementId, Entity, InspectedPart, Keystroke, MouseMoveEvent, PathBuilder, Pixels, Role, ScrollHandle, SharedString, StyleRefinement, Task, TextRun, Window, canvas, div, point, px, transparent_black};
 
 use super::dropdown_menu::chevron;
@@ -455,6 +456,7 @@ fn control(
         .map(|control| if native { control.child(arrow(cx)) } else { control.child(div().flex_none().text_color(muted).child(turned)) })
         .when(ring, |control| control.child(focus_ring(corners, 1., 1., cx)))
         .when(cfg!(debug_assertions) && !open, |control| control.child(told(state)))
+        .test_support()
         .into_any_element()
 }
 

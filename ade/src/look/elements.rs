@@ -142,6 +142,8 @@ mod tests {
                 cx.notify();
             });
             cx.run_until_parked();
+            // What a frame no longer has goes with the end of the next turn.
+            cx.update(|_, _| ());
             cx.update(|_, cx| hook(div(), Hook::Chat, cx).style().opacity)
         };
         assert_eq!([0, 2, 1, 0].map(|asks| opacity(asks, cx)), [Some(0.), None, None, Some(0.)]);
