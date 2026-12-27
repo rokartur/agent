@@ -558,7 +558,7 @@ export function byRole(scope: Node, role: string, options: RoleOptions = {}) {
       node.role === role &&
       // The page's own selects had no options in it until they opened, so only a question to the select finds these.
       (node.choice === undefined || node.parent === scope || node.parent?.parent === scope) &&
-      (options.includeHidden || node.visible) &&
+      (options.includeHidden || node.visible || [...node.within()].some((inside) => inside.visible)) &&
       (options.name === undefined || matches(node.name, options.name, options.exact)) &&
       state(options.checked, node.checked) &&
       state(options.pressed, node.raw.toggled) &&
