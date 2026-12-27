@@ -13,11 +13,7 @@ pub const ZOOM_SHOWS: Duration = Duration::from_millis(1500);
 
 /// The level one step in or out of `current`, which may sit between two.
 pub fn step_zoom(current: f64, larger: bool) -> f64 {
-    if larger {
-        ZOOM_LEVELS.into_iter().find(|level| *level > current + 0.001).unwrap_or(5.)
-    } else {
-        ZOOM_LEVELS.into_iter().rev().find(|level| *level < current - 0.001).unwrap_or(0.25)
-    }
+    if larger { ZOOM_LEVELS.into_iter().find(|level| *level > current + 0.001).unwrap_or(5.) } else { ZOOM_LEVELS.into_iter().rev().find(|level| *level < current - 0.001).unwrap_or(0.25) }
 }
 
 pub fn zoom_label(zoom: f64) -> String {

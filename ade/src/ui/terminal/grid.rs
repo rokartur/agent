@@ -216,7 +216,11 @@ fn build(mut cells: libghostty_vt::render::CellIteration<'_, '_>, colors: &Color
         row.text.push_str(&text);
         let front = Hsla { a: if style.faint { 0.5 } else { 1. }, ..hsla(front) };
         let line = color(style.underline_color, style.bold, colors).map_or(front, hsla);
-        let rules = [(style.underline != Underline::None).then_some((Rule::Under(style.underline), line)), style.strikethrough.then_some((Rule::Through, front)), style.overline.then_some((Rule::Over, front))];
+        let rules = [
+            (style.underline != Underline::None).then_some((Rule::Under(style.underline), line)),
+            style.strikethrough.then_some((Rule::Through, front)),
+            style.overline.then_some((Rule::Over, front)),
+        ];
         for (rule, color) in rules.into_iter().flatten() {
             match row.rules.iter_mut().rev().find(|(_, end, kind, _)| *end == column && *kind == rule) {
                 Some((_, end, _, last)) if *last == color => *end += width,
@@ -317,7 +321,14 @@ impl Picture {
         let Some(cursor) = self.cursor else { return };
         self.cursor(cursor, place, window, cx);
         if let Some(text) = self.marks.composing.clone() {
-            let run = TextRun { len: text.len(), font: self.look.font.clone(), color: hsla(self.look.colors.foreground), background_color: Some(hsla(self.look.colors.background)), underline: None, strikethrough: None };
+            let run = TextRun {
+                len: text.len(),
+                font: self.look.font.clone(),
+                color: hsla(self.look.colors.foreground),
+                background_color: Some(hsla(self.look.colors.background)),
+                underline: None,
+                strikethrough: None,
+            };
             let line = window.text_system().shape_line(text, self.look.size, &[run], None);
             let origin = place.cells(cursor.row, cursor.column, 1).origin;
             let bounds = Bounds::new(origin, size(line.width(), place.cell.height));

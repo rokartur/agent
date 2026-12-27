@@ -9,9 +9,10 @@ use std::ptr::null_mut;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
-use ade_host::shell::Url;
-use ade_host::view::{Cookie, Frame, Heard, SameSite};
+use ade_host::shell::{Url, task};
+use ade_host::view::{Cookie, Frame, Heard, Listener, SameSite};
 use block2::{DynBlock, RcBlock};
+use gpui_kit::AsyncApp;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool, NSObject, ProtocolObject};
 use objc2::{AllocAnyThread as _, DefinedClass as _, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
@@ -31,7 +32,7 @@ use objc2_web_kit::{
 use serde_json::{Value, json};
 use wry::{WebViewBuilder, WebViewBuilderExtDarwin as _, WebViewExtMacOS as _};
 
-use super::webkit::{Answer, Button, Clip, DialogAnswer, Failed, FilesAnswer, KeyPress, Kind, Native, Pointer, Press, Webkit};
+use super::webkit::{Answer, Button, Clip, DialogAnswer, Failed, FilesAnswer, KeyPress, Kind, Native, Outside, Pointer, Press, Webkit};
 
 type Allows = Arc<dyn Fn(&Url) -> bool + Send + Sync>;
 
@@ -68,6 +69,10 @@ pub fn builder<'a>(profile: Option<&std::path::Path>) -> WebViewBuilder<'a> {
         Some(profile) => builder.with_data_store_identifier(store_id(profile)),
         None => builder.with_incognito(true),
     }
+}
+
+pub fn engine(view: &wry::WebView, allows: Allows, heard: Listener, cx: AsyncApp, outside: impl Fn(Outside) + 'static) -> Result<Rc<Webkit>, String> {
+    Ok(Webkit::new(heard, cx, outside, |engine| Box::new(Mac::new(view, allows, engine))))
 }
 
 pub fn forget(profile: &std::path::Path) {
@@ -432,90 +437,6 @@ impl Mac {
         unsafe { self.store().removeDataOfTypes_modifiedSince_completionHandler(&NSSet::from_retained_slice(&kinds), &NSDate::distantPast(), &done) };
     }
 
-    /// Turns the page's sound off or on, and says what it then is; WebKit has only a call of its own for it.
-    pub fn mute(&self, muted: bool) -> Result<bool, String> {
-        if !self.view.respondsToSelector(sel!(_setPageMuted:)) {
-            return Err("This version of macOS cannot mute a page.".into());
-        }
-        // SAFETY: `_WKMediaMutedState` is an NSInteger of flags, the first of them sound.
-        unsafe { msg_send![&*self.view, _setPageMuted: isize::from(muted)] }
-        Ok(muted)
-    }
-
-    pub fn inspect(&self) {
-        if !self.view.respondsToSelector(sel!(_inspector)) {
-            return;
-        }
-        // SAFETY: `_WKInspector` has both; beside the page there is no room for it.
-        unsafe {
-            let inspector: Option<Retained<AnyObject>> = msg_send![&*self.view, _inspector];
-            if let Some(inspector) = inspector {
-                let _: () = msg_send![&*inspector, show];
-                let _: () = msg_send![&*inspector, detach];
-            }
-        }
-    }
-
-    pub fn load(&self, url: &Url) {
-        let Some(url) = NSURL::URLWithString(&NSString::from_str(url.as_str())) else { return };
-        // SAFETY: on the main thread.
-        unsafe { self.view.loadRequest(&NSURLRequest::requestWithURL(&url)) };
-    }
-
-    pub fn back(&self) {
-        // SAFETY: on the main thread.
-        unsafe { self.view.goBack() };
-    }
-
-    pub fn forward(&self) {
-        // SAFETY: on the main thread.
-        unsafe { self.view.goForward() };
-    }
-
-    pub fn reload(&self) {
-        // SAFETY: on the main thread.
-        unsafe { self.view.reload() };
-    }
-
-    /// Puts the cookies in the page's profile and answers with the hosts of those that are not there afterwards.
-    pub fn store_cookies(&self, cookies: Vec<Cookie>, answer: async_channel::Sender<Result<Vec<String>, String>>) {
-        // SAFETY: on the main thread.
-        let store = unsafe { self.store().httpCookieStore() };
-        let wanted: Vec<(String, Option<Retained<NSHTTPCookie>>)> = cookies.into_iter().map(|cookie| (cookie.host.clone(), made(cookie))).collect();
-        let made: Vec<_> = wanted.iter().filter_map(|(_, cookie)| cookie.clone()).collect();
-        let left = Rc::new(Cell::new(made.len()));
-        let check = {
-            let store = store.clone();
-            let wanted = Rc::new(wanted);
-            move || {
-                let (wanted, answer) = (wanted.clone(), answer.clone());
-                let read = RcBlock::new(move |stored: std::ptr::NonNull<NSArray<NSHTTPCookie>>| {
-                    // SAFETY: WebKit passes the cookies it has.
-                    let stored: HashSet<_> = unsafe { stored.as_ref() }.iter().map(|cookie| named(&cookie)).collect();
-                    let refused = wanted.iter().filter(|(_, cookie)| cookie.as_ref().is_none_or(|cookie| !stored.contains(&named(cookie)))).map(|(host, _)| host.clone()).collect();
-                    let _ = answer.try_send(Ok(refused));
-                });
-                // SAFETY: on the main thread, with a handler WebKit copies.
-                unsafe { store.getAllCookies(&read) };
-            }
-        };
-        if made.is_empty() {
-            return check();
-        }
-        let check = Rc::new(check);
-        for cookie in made {
-            let (left, check) = (left.clone(), check.clone());
-            let done = RcBlock::new(move || {
-                left.set(left.get().saturating_sub(1));
-                if left.get() == 0 {
-                    check();
-                }
-            });
-            // SAFETY: on the main thread, with a handler WebKit copies.
-            unsafe { store.setCookie_completionHandler(&cookie, Some(&done)) };
-        }
-    }
-
     /// The point of the window that `x` and `y` of the view are at.
     fn in_window(&self, x: f64, y: f64) -> NSPoint {
         let y = if self.view.isFlipped() { y } else { self.view.frame().size.height - y };
@@ -534,7 +455,8 @@ fn named(cookie: &NSHTTPCookie) -> (String, String, String) {
 
 fn made(cookie: Cookie) -> Option<Retained<NSHTTPCookie>> {
     use objc2_foundation::{
-        NSHTTPCookieDomain, NSHTTPCookieExpires, NSHTTPCookieName, NSHTTPCookiePath, NSHTTPCookieSameSiteLax, NSHTTPCookieSameSitePolicy, NSHTTPCookieSameSiteStrict, NSHTTPCookieSecure, NSHTTPCookieValue,
+        NSHTTPCookieDomain, NSHTTPCookieExpires, NSHTTPCookieName, NSHTTPCookiePath, NSHTTPCookieSameSiteLax, NSHTTPCookieSameSitePolicy, NSHTTPCookieSameSiteStrict, NSHTTPCookieSecure,
+        NSHTTPCookieValue,
     };
     let text = |text: &str| -> Retained<AnyObject> { Retained::into_super(Retained::into_super(NSString::from_str(text))) };
     let object = |object: Retained<NSObject>| -> Retained<AnyObject> { Retained::into_super(object) };
@@ -615,6 +537,88 @@ impl Picture {
 }
 
 impl Native for Mac {
+    fn mute(&self, muted: bool) -> Result<bool, String> {
+        if !self.view.respondsToSelector(sel!(_setPageMuted:)) {
+            return Err("This version of macOS cannot mute a page.".into());
+        }
+        // SAFETY: `_WKMediaMutedState` is an NSInteger of flags, the first of them sound.
+        unsafe { msg_send![&*self.view, _setPageMuted: isize::from(muted)] }
+        Ok(muted)
+    }
+
+    fn inspect(&self) {
+        if !self.view.respondsToSelector(sel!(_inspector)) {
+            return;
+        }
+        // SAFETY: `_WKInspector` has both; beside the page there is no room for it.
+        unsafe {
+            let inspector: Option<Retained<AnyObject>> = msg_send![&*self.view, _inspector];
+            if let Some(inspector) = inspector {
+                let _: () = msg_send![&*inspector, show];
+                let _: () = msg_send![&*inspector, detach];
+            }
+        }
+    }
+
+    fn load(&self, url: &Url) {
+        let Some(url) = NSURL::URLWithString(&NSString::from_str(url.as_str())) else { return };
+        // SAFETY: on the main thread.
+        unsafe { self.view.loadRequest(&NSURLRequest::requestWithURL(&url)) };
+    }
+
+    fn back(&self) {
+        // SAFETY: on the main thread.
+        unsafe { self.view.goBack() };
+    }
+
+    fn forward(&self) {
+        // SAFETY: on the main thread.
+        unsafe { self.view.goForward() };
+    }
+
+    fn reload(&self) {
+        // SAFETY: on the main thread.
+        unsafe { self.view.reload() };
+    }
+
+    fn store_cookies(&self, cookies: Vec<Cookie>, answer: async_channel::Sender<Result<Vec<String>, String>>) {
+        // SAFETY: on the main thread.
+        let store = unsafe { self.store().httpCookieStore() };
+        let wanted: Vec<(String, Option<Retained<NSHTTPCookie>>)> = cookies.into_iter().map(|cookie| (cookie.host.clone(), made(cookie))).collect();
+        let made: Vec<_> = wanted.iter().filter_map(|(_, cookie)| cookie.clone()).collect();
+        let left = Rc::new(Cell::new(made.len()));
+        let check = {
+            let store = store.clone();
+            let wanted = Rc::new(wanted);
+            move || {
+                let (wanted, answer) = (wanted.clone(), answer.clone());
+                let read = RcBlock::new(move |stored: std::ptr::NonNull<NSArray<NSHTTPCookie>>| {
+                    // SAFETY: WebKit passes the cookies it has.
+                    let stored: HashSet<_> = unsafe { stored.as_ref() }.iter().map(|cookie| named(&cookie)).collect();
+                    let refused = wanted.iter().filter(|(_, cookie)| cookie.as_ref().is_none_or(|cookie| !stored.contains(&named(cookie)))).map(|(host, _)| host.clone()).collect();
+                    let _ = answer.try_send(Ok(refused));
+                });
+                // SAFETY: on the main thread, with a handler WebKit copies.
+                unsafe { store.getAllCookies(&read) };
+            }
+        };
+        if made.is_empty() {
+            return check();
+        }
+        let check = Rc::new(check);
+        for cookie in made {
+            let (left, check) = (left.clone(), check.clone());
+            let done = RcBlock::new(move || {
+                left.set(left.get().saturating_sub(1));
+                if left.get() == 0 {
+                    check();
+                }
+            });
+            // SAFETY: on the main thread, with a handler WebKit copies.
+            unsafe { store.setCookie_completionHandler(&cookie, Some(&done)) };
+        }
+    }
+
     fn run(&self, world: &str, body: &str, answer: Answer<String>) {
         let answer = once(answer);
         let done = RcBlock::new(move |value: *mut AnyObject, error: *mut NSError| {
@@ -692,7 +696,7 @@ impl Native for Mac {
             let picture = unsafe { image.as_ref().and_then(|image| image.CGImageForProposedRect_context_hints(null_mut(), None, None)) }.map(Picture);
             let send = send.clone();
             match picture {
-                Some(picture) => drop(ade_host::shell::task::spawn_blocking(move || drop(send.try_send(picture.png())))),
+                Some(picture) => drop(task::spawn_blocking(move || drop(send.try_send(picture.png())))),
                 None => drop(send.try_send(None)),
             }
         });
@@ -744,7 +748,9 @@ impl Native for Mac {
     }
 
     fn key(&self, key: &KeyPress) {
-        if !key.up && let Some(command) = key.commands.first() {
+        if !key.up
+            && let Some(command) = key.commands.first()
+        {
             let command = match command.as_str() {
                 "selectAll" => sel!(selectAll:),
                 "copy" => sel!(copy:),
@@ -909,9 +915,42 @@ fn mac_key(key: &KeyPress) -> (u16, String) {
         return special.get(&key.code).map_or((0, String::new()), |(code, text)| (*code, (*text).into()));
     }
     const LETTERS: [(char, u16); 36] = [
-        ('a', 0), ('b', 11), ('c', 8), ('d', 2), ('e', 14), ('f', 3), ('g', 5), ('h', 4), ('i', 34), ('j', 38), ('k', 40), ('l', 37),
-        ('m', 46), ('n', 45), ('o', 31), ('p', 35), ('q', 12), ('r', 15), ('s', 1), ('t', 17), ('u', 32), ('v', 9), ('w', 13), ('x', 7),
-        ('y', 16), ('z', 6), ('0', 29), ('1', 18), ('2', 19), ('3', 20), ('4', 21), ('5', 23), ('6', 22), ('7', 26), ('8', 28), ('9', 25),
+        ('a', 0),
+        ('b', 11),
+        ('c', 8),
+        ('d', 2),
+        ('e', 14),
+        ('f', 3),
+        ('g', 5),
+        ('h', 4),
+        ('i', 34),
+        ('j', 38),
+        ('k', 40),
+        ('l', 37),
+        ('m', 46),
+        ('n', 45),
+        ('o', 31),
+        ('p', 35),
+        ('q', 12),
+        ('r', 15),
+        ('s', 1),
+        ('t', 17),
+        ('u', 32),
+        ('v', 9),
+        ('w', 13),
+        ('x', 7),
+        ('y', 16),
+        ('z', 6),
+        ('0', 29),
+        ('1', 18),
+        ('2', 19),
+        ('3', 20),
+        ('4', 21),
+        ('5', 23),
+        ('6', 22),
+        ('7', 26),
+        ('8', 28),
+        ('9', 25),
     ];
     let letter = char::from_u32(key.code).map(|letter| letter.to_ascii_lowercase());
     let code = LETTERS.iter().find(|(known, _)| Some(*known) == letter).map_or(0, |(_, code)| *code);

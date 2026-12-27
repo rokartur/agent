@@ -61,11 +61,7 @@ pub fn bind(cx: &mut App) {
     cx.set_global(Bound);
     cx.bind_keys([KeyBinding::new("tab", NoAction {}, Some(CONTEXT)), KeyBinding::new("shift-tab", NoAction {}, Some(CONTEXT))]);
     #[cfg(target_os = "macos")]
-    cx.bind_keys([
-        KeyBinding::new("cmd-c", kit::Copy, Some(CONTEXT)),
-        KeyBinding::new("cmd-v", kit::Paste, Some(CONTEXT)),
-        KeyBinding::new("cmd-a", kit::SelectAll, Some(CONTEXT)),
-    ]);
+    cx.bind_keys([KeyBinding::new("cmd-c", kit::Copy, Some(CONTEXT)), KeyBinding::new("cmd-v", kit::Paste, Some(CONTEXT)), KeyBinding::new("cmd-a", kit::SelectAll, Some(CONTEXT))]);
     #[cfg(not(target_os = "macos"))]
     cx.bind_keys([
         KeyBinding::new("ctrl-c", NoAction {}, Some(CONTEXT)),

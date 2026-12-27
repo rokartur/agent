@@ -96,9 +96,7 @@ impl PairedTerminals {
             .child(Button::new("cancel").variant(Variant::Ghost).disabled(busy).child(tr("Cancel", cx)).on_click(move |_, window, cx| stay.close(window, cx)))
             .child(Button::new("end").variant(Variant::Danger).disabled(busy).child(tr(action, cx)).on_click(cx.listener(|this, _, window, cx| this.end(window, cx))));
         let error = self.error.clone().map(|error| text(div(), 400, 14., 20.).id("error").role(Role::Alert).text_color(danger).child(error));
-        div()
-            .child(Header::new(handle).title(title))
-            .child(body().flex().flex_col().gap_4().child(text(div(), 400, 14., 20.).child(tr(note, cx))).children(error).child(buttons))
+        div().child(Header::new(handle).title(title)).child(body().flex().flex_col().gap_4().child(text(div(), 400, 14., 20.).child(tr(note, cx))).children(error).child(buttons))
     }
 }
 
@@ -130,13 +128,7 @@ impl Render for PairedTerminals {
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(
-                    div()
-                        .min_w_0()
-                        .flex_1()
-                        .child(line(format!("{} · {}", row.device, row.label).into()))
-                        .child(line(format!("{about} · {how}").into()).text_color(secondary)),
-                )
+                .child(div().min_w_0().flex_1().child(line(format!("{} · {}", row.device, row.label).into())).child(line(format!("{about} · {how}").into()).text_color(secondary)))
                 .child(
                     Button::new(("end", at))
                         .size_of(Size::Sm)

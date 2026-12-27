@@ -151,7 +151,11 @@ fn screen(cols: u16, rows: u16) -> Vt<'static> {
     // bytes would come first otherwise.
     let _ = vt.set_scrollback_max_lines(Some(HISTORY_LINES + 512)).and_then(|vt| vt.set_scrollback_max_bytes(Some(usize::MAX))).and_then(|vt| vt.set_terminfo_name(b"xterm-256color".as_slice()));
     let effects = vt.register_effects(Answers::default());
-    let _ = effects.and_then(|effects| effects.with_on_pty_write()).and_then(|effects| effects.with_on_clipboard_write()).and_then(|effects| effects.with_on_device_attributes()).and_then(|effects| effects.with_on_xtversion());
+    let _ = effects
+        .and_then(|effects| effects.with_on_pty_write())
+        .and_then(|effects| effects.with_on_clipboard_write())
+        .and_then(|effects| effects.with_on_device_attributes())
+        .and_then(|effects| effects.with_on_xtversion());
     vt
 }
 
@@ -351,17 +355,15 @@ impl Program {
         let (pty, (cols, rows), cwd, agent) = (self.pty, self.size, self.cwd.clone(), self.agent.clone());
         let opening = host::blocking(move |app| term::term_open(app.caller(OWNER), app.state(), pty, command, cwd, cols, rows, output, ended, activity, browser, agent, history), cx);
         self._output = vec![
-            cx.spawn(async move |this, cx| {
-                match opening.await {
-                    Ok(()) => {
-                        let _ = this.update(cx, |program, cx| program.opened(cx));
-                        if let Some(started) = started {
-                            cx.update(started);
-                        }
+            cx.spawn(async move |this, cx| match opening.await {
+                Ok(()) => {
+                    let _ = this.update(cx, |program, cx| program.opened(cx));
+                    if let Some(started) = started {
+                        cx.update(started);
                     }
-                    Err(error) => {
-                        let _ = this.update(cx, |program, cx| program.end(error.into(), cx));
-                    }
+                }
+                Err(error) => {
+                    let _ = this.update(cx, |program, cx| program.end(error.into(), cx));
                 }
             }),
             cx.spawn(async move |this, cx| {
@@ -473,7 +475,11 @@ impl Program {
         }
         self.colors = Some(*colors);
         self.generation += 1;
-        let _ = self.vt.set_default_fg_color(Some(colors.foreground)).and_then(|vt| vt.set_default_bg_color(Some(colors.background))).and_then(|vt| vt.set_default_color_palette(Some(colors.to_palette())));
+        let _ = self
+            .vt
+            .set_default_fg_color(Some(colors.foreground))
+            .and_then(|vt| vt.set_default_bg_color(Some(colors.background)))
+            .and_then(|vt| vt.set_default_color_palette(Some(colors.to_palette())));
     }
 
     /// Nobody looks at it from now on, or somebody does again.

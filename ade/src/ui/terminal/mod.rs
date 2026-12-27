@@ -22,9 +22,8 @@ use std::time::{Duration, Instant};
 use gpui_kit::component::input as kit;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Bounds, ClipboardItem, Context, CursorStyle, ElementInputHandler, Entity, EntityInputHandler, FocusHandle, Focusable, KeyDownEvent, KeyUpEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, ScrollDelta, ScrollEvent, SharedString, Task, UTF16Selection, Window, canvas,
-    div, point, px,
+    App, Bounds, ClipboardItem, Context, CursorStyle, ElementInputHandler, Entity, EntityInputHandler, FocusHandle, Focusable, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, Role, ScrollDelta, ScrollEvent, SharedString, Task, UTF16Selection, Window, canvas, div, point, px,
 };
 use libghostty_vt::Terminal as Vt;
 use libghostty_vt::fmt::{Format, Formatter};
@@ -730,7 +729,13 @@ impl Terminal {
             .overflow_hidden()
             .p_1()
             .bg(ground)
-            .cursor(if self.link.is_some() { CursorStyle::PointingHand } else if self.tracks(cx) { CursorStyle::Arrow } else { CursorStyle::IBeam })
+            .cursor(if self.link.is_some() {
+                CursorStyle::PointingHand
+            } else if self.tracks(cx) {
+                CursorStyle::Arrow
+            } else {
+                CursorStyle::IBeam
+            })
             .on_action(move |_: &kit::Copy, window, cx| copy(&(), window, cx))
             .on_action(move |_: &kit::Paste, window, cx| paste(&(), window, cx))
             .on_action(move |_: &kit::SelectAll, window, cx| all(&(), window, cx))

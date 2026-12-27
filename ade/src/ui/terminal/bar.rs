@@ -84,7 +84,13 @@ impl Bar {
             window.request_animation_frame();
         }
         let Some(part) = self.part(vt).filter(|_| opacity > 0.) else { return };
-        let strength = if self.held.is_some() { 0.5 } else if part.contains(&window.mouse_position()) { 0.4 } else { 0.2 };
+        let strength = if self.held.is_some() {
+            0.5
+        } else if part.contains(&window.mouse_position()) {
+            0.4
+        } else {
+            0.2
+        };
         window.paint_quad(fill(part, Hsla { a: strength * opacity, ..color }));
     }
 }

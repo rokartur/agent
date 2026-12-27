@@ -38,6 +38,8 @@ async-lock = "3"
 onig = { version = "6.5.3", default-features = false }
 flate2 = "1"
 notify = "9"
+# Cuts the part of a page's screenshot a comment is on, and reads the window's icon on X11.
+image = { version = "0.25", default-features = false, features = ["png"] }
 # The kit's own strings use it, so one set_locale switches both.
 rust-i18n = "4.2.4"
 # The browser tab, HTML renders and design mode: the system WKWebView, created only while one shows.
@@ -60,16 +62,13 @@ libghostty-vt.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSBitmapImageRep", "NSApplication", "NSDockTile", "NSEvent", "NSGraphicsContext", "NSImage", "NSImageRep", "NSResponder", "NSWindow", "NSWorkspace"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-core-foundation", "objc2-core-graphics", "NSAlert", "NSApplication", "NSBitmapImageRep", "NSButton", "NSControl", "NSDockTile", "NSEvent", "NSGraphicsContext", "NSImage", "NSImageRep", "NSOpenPanel", "NSPanel", "NSResponder", "NSSavePanel", "NSTextField", "NSView", "NSWindow", "NSWorkspace"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFCGTypes", "CFDictionary", "CFNumber", "CFString"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSBundle", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSNotification", "NSObject", "NSOperation", "NSString", "NSURL", "NSUserDefaults", "NSValue"] }
-# Design mode's screenshot of the picked element, from the page itself.
-objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKWebView", "WKSnapshotConfiguration"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "bitflags", "block2", "NSArray", "NSBundle", "NSData", "NSDate", "NSDictionary", "NSEnumerator", "NSError", "NSGeometry", "NSHTTPCookie", "NSJSONSerialization", "NSKeyValueObserving", "NSNotification", "NSObject", "NSObjCRuntime", "NSOperation", "NSProcessInfo", "NSRange", "NSSet", "NSString", "NSURL", "NSURLRequest", "NSURLResponse", "NSUserDefaults", "NSUUID", "NSValue"] }
+# The web pages (src/pages/mac.rs).
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGImage"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKBackForwardList", "WKBackForwardListItem", "WKContentWorld", "WKFrameInfo", "WKHTTPCookieStore", "WKNavigation", "WKNavigationAction", "WKNavigationDelegate", "WKNavigationResponse", "WKOpenPanelParameters", "WKPreferences", "WKScriptMessage", "WKScriptMessageHandler", "WKSecurityOrigin", "WKSnapshotConfiguration", "WKUIDelegate", "WKUserContentController", "WKUserScript", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore", "WKWindowFeatures"] }
 objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNUserNotificationCenter"] }
-
-[target.'cfg(target_os = "linux")'.dependencies]
-# The window's icon on X11.
-image = { version = "0.25", default-features = false, features = ["png"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 # The update's signature check (update.rs); one crate, without its key generation.

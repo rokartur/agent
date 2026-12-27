@@ -156,7 +156,9 @@ fn is_loopback(host: &str) -> bool {
 
 /// A custom search address: http or https with `%s` where the query goes, never in the host or the sign-in.
 pub fn is_search_template(template: &str) -> bool {
-    let authority = |query: &str| Url::parse(&fill(template, query)).ok().map(|url| (url.scheme().to_string(), url.username().to_string(), url.password().map(str::to_string), url.host_str().map(str::to_string), url.port()));
+    let authority = |query: &str| {
+        Url::parse(&fill(template, query)).ok().map(|url| (url.scheme().to_string(), url.username().to_string(), url.password().map(str::to_string), url.host_str().map(str::to_string), url.port()))
+    };
     let (Some(one), Some(other)) = (authority("a"), authority("b")) else { return false };
     template.contains("%s") && (one.0 == "http" || one.0 == "https") && one == other
 }

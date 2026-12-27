@@ -8,9 +8,7 @@ use libghostty_vt::color::{Palette, PaletteIndex, Rgb};
 use crate::look::{Choice, look};
 
 /// xterm.js's own 16 colors, which a program's output had in the web interface.
-const ANSI: [u32; 16] = [
-    0x2e3436, 0xcc0000, 0x4e9a06, 0xc4a000, 0x3465a4, 0x75507b, 0x06989a, 0xd3d7cf, 0x555753, 0xef2929, 0x8ae234, 0xfce94f, 0x729fcf, 0xad7fa8, 0x34e2e2, 0xeeeeec,
-];
+const ANSI: [u32; 16] = [0x2e3436, 0xcc0000, 0x4e9a06, 0xc4a000, 0x3465a4, 0x75507b, 0x06989a, 0xd3d7cf, 0x555753, 0xef2929, 0x8ae234, 0xfce94f, 0x729fcf, 0xad7fa8, 0x34e2e2, 0xeeeeec];
 
 /// The user's Ghostty config, read once when the app starts its first terminal.
 struct Ghostty(Option<GhosttyLook>);
@@ -167,12 +165,8 @@ mod tests {
     use super::*;
 
     fn ghostty() -> GhosttyLook {
-        let dark = GhosttyColors {
-            background: Some("#101010".into()),
-            foreground: Some("#eeeeee".into()),
-            palette: BTreeMap::from([(1, "#cc0011".into()), (17, "#000011".into())]),
-            ..Default::default()
-        };
+        let dark =
+            GhosttyColors { background: Some("#101010".into()), foreground: Some("#eeeeee".into()), palette: BTreeMap::from([(1, "#cc0011".into()), (17, "#000011".into())]), ..Default::default() };
         GhosttyLook { light: GhosttyColors::default(), dark, font_family: vec!["Fira Code".into(), "Menlo".into()], font_size: Some(15.) }
     }
 

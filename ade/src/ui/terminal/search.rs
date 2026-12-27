@@ -26,7 +26,7 @@ pub struct Matches {
 /// Both ends of `selection`, the earlier one first.
 pub fn ends(vt: &Vt<'static>, selection: &Selection<'_>) -> Option<Found> {
     let selection = selection.to_ordered(Order::Forward).ok()?;
-    let at = |cell| vt.point_from_grid_ref(&cell, Space::Screen).ok().flatten().map(|point: Coordinate| (point.y, point.x));
+    let at = |cell| vt.point_from_grid_ref(cell, Space::Screen).ok().flatten().map(|point: Coordinate| (point.y, point.x));
     Some(Found { start: at(selection.start())?, end: at(selection.end())? })
 }
 

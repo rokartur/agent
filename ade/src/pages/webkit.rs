@@ -3,11 +3,13 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
+use std::ops::Deref;
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
-use ade_host::view::{Heard, Listener};
+use ade_host::shell::Url;
+use ade_host::view::{Cookie, Heard, Listener};
 use base64::Engine as _;
 use gpui_kit::AsyncApp;
 use serde_json::{Value, json};
@@ -123,6 +125,16 @@ pub type FilesAnswer = Box<dyn FnOnce(Option<Vec<PathBuf>>)>;
 
 /// What the platform's web view does itself. Worlds are named, the page's own is "".
 pub trait Native {
+    fn load(&self, url: &Url);
+    fn back(&self);
+    fn forward(&self);
+    fn reload(&self);
+    /// Turns the page's sound off or on, and says what it then is.
+    fn mute(&self, muted: bool) -> Result<bool, String>;
+    /// Shows the inspector.
+    fn inspect(&self);
+    /// Puts the cookies in the page's profile and answers with the hosts of those that are not there afterwards.
+    fn store_cookies(&self, cookies: Vec<Cookie>, answer: async_channel::Sender<Result<Vec<String>, String>>);
     /// Runs the body of an async function in the main frame; it returns a string.
     fn run(&self, world: &str, body: &str, answer: Answer<String>);
     /// Runs statements in the page's world and answers with the last one's value.
@@ -188,12 +200,14 @@ struct State {
 }
 
 pub struct Webkit {
-    pub native: Box<dyn Native>,
+    native: Box<dyn Native>,
     heard: Listener,
     outside: Box<dyn Fn(Outside)>,
     state: RefCell<State>,
     /// The page's zoom without the part that makes an emulated size fit.
     pub zoom: Cell<f64>,
+    /// How much smaller than laid out an emulated size is drawn.
+    pub drawn: Cell<f64>,
     cx: AsyncApp,
     this: Weak<Webkit>,
 }
@@ -204,6 +218,14 @@ fn parsed(text: &str) -> Result<Value, String> {
 
 const GONE: &str = "Cannot find context with specified id";
 
+impl Deref for Webkit {
+    type Target = dyn Native;
+
+    fn deref(&self) -> &Self::Target {
+        &*self.native
+    }
+}
+
 impl Webkit {
     pub fn new(heard: Listener, cx: AsyncApp, outside: impl Fn(Outside) + 'static, native: impl FnOnce(Weak<Webkit>) -> Box<dyn Native>) -> Rc<Webkit> {
         let engine = Rc::new_cyclic(|this: &Weak<Webkit>| Webkit {
@@ -212,6 +234,7 @@ impl Webkit {
             outside: Box::new(outside),
             state: RefCell::default(),
             zoom: Cell::new(1.),
+            drawn: Cell::new(1.),
             cx,
             this: this.clone(),
         });
@@ -230,9 +253,9 @@ impl Webkit {
         self.hear(Heard::Protocol { method: method.into(), params });
     }
 
-    /// Whether the host wants to hear of requests and failures.
-    pub fn heeds_requests(&self) -> bool {
-        self.state.borrow().heeds_requests
+    /// Waits away from the caller, and goes on with what came.
+    pub fn later<T: 'static>(&self, wait: impl Future<Output = T> + 'static, then: impl FnOnce(T) + 'static) {
+        self.cx.spawn(async move |_| then(wait.await)).detach();
     }
 
     /// The main frame has another document now.
@@ -396,7 +419,7 @@ impl Webkit {
             }
             "Page.captureScreenshot" => {
                 let clip = params.get("clip").map(|clip| {
-                    let side = |name: &str| clip[name].as_f64().unwrap_or_default() * self.zoom.get();
+                    let side = |name: &str| clip[name].as_f64().unwrap_or_default() * self.zoom.get() * self.drawn.get();
                     Clip { x: side("x"), y: side("y"), width: side("width"), height: side("height"), scale: clip["scale"].as_f64().unwrap_or(1.) }
                 });
                 let answer = move |png: Result<Vec<u8>, Failed>| {
@@ -449,10 +472,8 @@ impl Webkit {
             "Runtime.evaluate" => self.evaluate(params, reply),
             "Runtime.callFunctionOn" => self.call_function(params, reply),
             "Runtime.releaseObjectGroup" => {
-                let body = format!(
-                    "for (const [number, {{ group }}] of globalThis.__adeKept?.all ?? []) if (group === {}) globalThis.__adeKept.all.delete(number); return \"\";",
-                    params["objectGroup"]
-                );
+                let body =
+                    format!("for (const [number, {{ group }}] of globalThis.__adeKept?.all ?? []) if (group === {}) globalThis.__adeKept.all.delete(number); return \"\";", params["objectGroup"]);
                 self.native.run(OWN, &body, Box::new(move |_| drop(reply.try_send(Ok(json!({}))))));
             }
             "DOM.resolveNode" => {
@@ -462,7 +483,11 @@ impl Webkit {
             "DOM.setFileInputFiles" => self.set_files(params, reply),
             "Overlay.setInspectMode" => {
                 let colors = if params["mode"] == "none" { Value::Null } else { params["highlightConfig"].clone() };
-                self.native.run(OWN, &format!("{PICK_SCRIPT}\nglobalThis.__adePick({colors}); return \"\";"), Box::new(move |result| drop(reply.try_send(result.map(|_| json!({})).map_err(Failed::text)))));
+                self.native.run(
+                    OWN,
+                    &format!("{PICK_SCRIPT}\nglobalThis.__adePick({colors}); return \"\";"),
+                    Box::new(move |result| drop(reply.try_send(result.map(|_| json!({})).map_err(Failed::text)))),
+                );
             }
             "Emulation.setEmulatedMedia" => {
                 let scheme = params["features"].as_array().into_iter().flatten().find(|feature| feature["name"] == "prefers-color-scheme");
