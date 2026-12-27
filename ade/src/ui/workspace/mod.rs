@@ -1272,7 +1272,7 @@ impl Render for Workspace {
         self.offer_scripts(window, cx);
         self.give_keyboard(window, cx);
         let (compact, shown) = (Self::compact(window), self.sidebar_shown(window));
-        let root = super::root(cx).id("workspace").role(gpui_kit::Role::Main).data("class", "workspace").data("compact", compact).data("sidebar", shown).relative().flex().overflow_hidden().on_modifiers_changed(cx.listener(|workspace, event: &gpui_kit::ModifiersChangedEvent, window, cx| workspace.modifiers(event, window, cx)));
+        let root = super::root(cx).id("workspace").role(gpui_kit::Role::Main).data("class", "workspace").data("compact", compact).data("sidebar", shown).data("session-in-front", self.chat_id().unwrap_or_default()).relative().flex().overflow_hidden().on_modifiers_changed(cx.listener(|workspace, event: &gpui_kit::ModifiersChangedEvent, window, cx| workspace.modifiers(event, window, cx)));
         let root = root.capture_any_mouse_down(cx.listener(|workspace, _, window, cx| workspace.remember_focus(window, cx))).capture_key_down(cx.listener(
             |workspace, event: &gpui_kit::KeyDownEvent, window, cx| {
                 workspace.remember_focus(window, cx);

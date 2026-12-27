@@ -336,7 +336,8 @@ async function launchNative(
 }
 
 async function launchOnPort(home: string, port: number, env: Record<string, string>, options?: LaunchOptions) {
-  if (NATIVE) return launchNative(NATIVE, home, port, env, options);
+  // Read here, not once: a test may start a copy of the app, or a script that starts it.
+  if (NATIVE) return launchNative(process.env.ADE_APP!, home, port, env, options);
   const exe = process.env.ADE_APP;
   if (!exe) throw new Error("ADE_APP names the built app's executable");
   const isolated = sandboxEnv(home, env, options);

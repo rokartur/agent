@@ -61,6 +61,9 @@ pub static FRONT: AtomicBool = AtomicBool::new(false);
 /// What a test does with the next session to start: nothing, let it wait, or it waits already.
 static START: AtomicU8 = AtomicU8::new(0);
 
+/// Whether the window stands for one that is still loading.
+pub static LOADING: AtomicBool = AtomicBool::new(false);
+
 /// Waits for as long as a test holds the start of a session, which holds only the first one.
 pub async fn start_waits(cx: &gpui_kit::AsyncApp) {
     if START.compare_exchange(1, 2, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
@@ -126,7 +129,19 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             let (app, command, args) = (host::app(cx), request["command"].as_str().unwrap_or_default().to_string(), request["args"].clone());
             if command == "quit" {
                 reply(Ok(Value::Null));
-                return cx.defer(host::quit);
+                // As the page's own command did, it asks nothing, also while a turn runs.
+                if !ade_host::window::working(app.state()) {
+                    return cx.defer(host::quit);
+                }
+                let saved = crate::ui::drafts::flush(cx);
+                return cx
+                    .spawn(async move |_| {
+                        if let Err(error) = saved.await {
+                            eprintln!("ade: {error}");
+                        }
+                        ade_host::window::quit(&app);
+                    })
+                    .detach();
             }
             let running = task::spawn(async move { commands::invoke(app, &label, &command, args).await });
             cx.background_spawn(async move { reply(running.await.unwrap_or_else(|error| Err(format!("the command ended early: {error}")))) }).detach();
@@ -331,7 +346,18 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
         // As the close button of its title bar.
         Some("stored") => reply(Ok(json!(crate::storage::all(cx)))),
         Some("page") => {
-            let page = match request["page"].as_str().unwrap_or("/") {
+            // A window that is still loading takes nothing of what others hand the app: `/about` stands for one.
+            let route = request["page"].as_str().unwrap_or("/");
+            let loading = route == "/about";
+            if LOADING.swap(loading, Ordering::Relaxed) && !loading {
+                for event in ["desktop-links", "opened", "desktop-control"] {
+                    let _ = host::app(cx).emit_to("main", event, ());
+                }
+            }
+            if loading {
+                return reply(Ok(Value::Null));
+            }
+            let page = match route {
                 "/" => crate::ui::nav::Go::Panes,
                 route if route.starts_with("/settings") => crate::ui::nav::Go::Page(crate::ui::nav::Page::Settings(Some(route.into()))),
                 route if route.starts_with("/welcome") => {
