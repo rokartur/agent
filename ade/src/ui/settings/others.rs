@@ -6,9 +6,14 @@ use std::rc::Rc;
 use ade_host::thread::Transcript;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Empty, Entity, Window, div, px};
+use gpui_kit::{AnyElement, App, Empty, Entity, SharedString, Window, div, px};
 
 use super::Place;
+use super::layout::scroll_to_top;
+use crate::ui::environments::client_access::ClientAccessSettings;
+use crate::ui::environments::external_mcp::ExternalMcpSettings;
+use crate::ui::environments::linked::LinkedHostsSettings;
+use crate::ui::environments::EnvironmentsSettings;
 use crate::ui::unbuilt::note;
 use crate::ui::{diagnostics, providers, tools};
 
@@ -39,8 +44,8 @@ pub(super) fn thread_row_layout(_: &mut Window, cx: &mut App) -> AnyElement {
 }
 
 /// The way to the welcome page that lists every project found (`ImportProjectsSetting`): `onboarding::settings`.
-pub(super) fn import_projects(_: &mut Window, cx: &mut App) -> AnyElement {
-    wait("import projects", cx)
+pub(super) fn import_projects(window: &mut Window, cx: &mut App) -> AnyElement {
+    crate::ui::onboarding::import_projects_setting(window, cx).into_any_element()
 }
 
 /// The scripts and the settings of a project (`ProjectSettings`): `projects::settings_page`.
@@ -64,8 +69,8 @@ pub(super) fn update_settings(_: &Place, _: &mut Window, cx: &mut App) -> AnyEle
 }
 
 /// Shows the welcome again (`onboarding-settings.tsx`).
-pub(super) fn welcome_page(_: &Place, _: &mut Window, cx: &mut App) -> AnyElement {
-    wait("welcome", cx)
+pub(super) fn welcome_page(_: &Place, window: &mut Window, cx: &mut App) -> AnyElement {
+    crate::ui::onboarding::welcome_page_setting(window, cx).into_any_element()
 }
 
 /// The switch and the choices of workflows (`session-workflows.tsx`).

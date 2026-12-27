@@ -311,7 +311,7 @@ impl Projects {
             .child(text(div(), 500, 14., 20.).child(import_label(count)))
             .child(xs().text_color(look.text_secondary).child(format!("From your {label} history")));
         let reviewing = self.reviewing;
-        let review = Button::new("review").variant(Variant::Ghost).size_of(Size::Sm).label(if reviewing { "Hide".into() } else { format!("Review all {all}") }).child(turned("chevron-down", 14., reviewing, 0.5));
+        let review = Button::new("review").variant(Variant::Ghost).size_of(Size::Sm).finish(move |button| button.aria_expanded(reviewing)).label(if reviewing { "Hide".into() } else { format!("Review all {all}") }).child(turned("chevron-down", 14., reviewing, 0.5));
         let review = review.on_click(cx.listener(|this, _, _, cx| {
             this.reviewing = !this.reviewing;
             cx.notify();

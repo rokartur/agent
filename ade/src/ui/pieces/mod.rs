@@ -16,6 +16,7 @@ mod dialog;
 mod diff_review;
 mod dropdown_menu;
 mod empty_state;
+mod environments;
 mod external_mcp;
 mod hover_card;
 mod input;
@@ -67,6 +68,7 @@ const PAGES: &[(&str, Page)] = &[
     ("diff_review_split", diff_review::split),
     ("dropdown_menu", dropdown_menu::page),
     ("empty_state", empty_state::page),
+    ("environments", environments::page),
     ("external_mcp", external_mcp::page),
     ("hover_card", hover_card::page),
     ("input", input::page),

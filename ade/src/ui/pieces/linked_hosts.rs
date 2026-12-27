@@ -4,7 +4,7 @@ use gpui_kit::{AnyElement, App, Window};
 
 use super::answered;
 use crate::ui::environments::linked::LinkedHostsSettings;
-use crate::ui::environments::linked::fixtures::{DAY, NOW, inbound, invitation, link, linked};
+use crate::ui::environments::linked::fixtures::{NOW, inbound, invitation, link, linked};
 
 fn view() -> LinkedHostsView {
     let build = LinkView {
@@ -15,7 +15,7 @@ fn view() -> LinkedHostsView {
         icon: "cloud".into(),
         access: Access::Auto,
         status: Status::Unreachable,
-        reached: NOW - 2 * DAY,
+        reached: NOW - 2 * 24 * 60 * 60_000,
         weight: 100,
         ..link()
     };

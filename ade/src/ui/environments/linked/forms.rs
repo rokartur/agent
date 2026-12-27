@@ -457,7 +457,7 @@ impl Invite {
             until(ticket.expires, view.now)
         );
         // `text-lg tracking-widest`: letters set apart cannot be selected here, so the button is what copies them.
-        let code_line = text(div(), 400, 18., 28.).font_family(mono_family(cx)).child(Label::new(ticket.code.clone()).tracking(0.1));
+        let code_line = text(div(), 400, 18., 28.).data("class", "pairing-code").font_family(mono_family(cx)).child(Label::new(ticket.code.clone()).tracking(0.1));
         let pairing = div()
             .flex()
             .flex_col()

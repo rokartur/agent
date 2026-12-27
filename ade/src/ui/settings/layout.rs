@@ -125,6 +125,16 @@ pub fn scrolls(handle: &ScrollHandle, window: &Window, cx: &mut App) {
     page.scrolls.drain(..extra);
 }
 
+/// Scrolls the page until `bounds` stand at its top, or as far as it goes (`scrollIntoView`).
+pub fn scroll_to_top(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+    let scroll = page(window, cx).scrolls.iter().rev().find(|scroll| scroll.bounds().left() <= bounds.left() && scroll.bounds().right() >= bounds.right()).cloned();
+    if let Some(scroll) = scroll {
+        let to = (scroll.offset().y + scroll.bounds().top() - bounds.top()).clamp(-scroll.max_offset().y, px(0.));
+        scroll.set_offset(gpui_kit::point(scroll.offset().x, to));
+        window.refresh();
+    }
+}
+
 pub(super) struct Found {
     pub scroll: Option<ScrollHandle>,
     pub bounds: Bounds<Pixels>,

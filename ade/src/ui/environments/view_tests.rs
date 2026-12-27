@@ -100,7 +100,7 @@ fn turning_off_what_is_in_use_asks_first(cx: &mut TestAppContext) {
     see(window, cx, |window, cx| window.click("linked", cx));
     cx.run_until_parked();
     see(window, cx, |window, cx| {
-        assert!(crate::ui::kit::overlay::any_open(window, cx));
+        assert!(shows(window, "confirm") && shows(window, "cancel"));
         assert!(held.data(cx).unwrap().enabled);
     });
 }

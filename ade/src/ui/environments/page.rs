@@ -42,6 +42,13 @@ pub struct EnvironmentsSettings {
 impl EnvironmentsSettings {
     /// Opening the page is the request to look: it asks Tailscale and the hosts once, then only on Refresh.
     pub fn new(project: Option<String>, window: &mut Window, cx: &mut Context<EnvironmentsSettings>) -> EnvironmentsSettings {
+        let mut page = EnvironmentsSettings::unasked(project, cx);
+        page.refresh(window, cx);
+        page
+    }
+
+    /// The page over what is known already.
+    pub fn unasked(project: Option<String>, cx: &mut Context<EnvironmentsSettings>) -> EnvironmentsSettings {
         let environments = environments(cx);
         let this = cx.weak_entity();
         let action = cx.new(|_| {
@@ -50,9 +57,7 @@ impl EnvironmentsSettings {
             })
         });
         let hears = [query::watch(&environments, cx), cx.observe(&action, |_, _, cx| cx.notify())];
-        let mut page = EnvironmentsSettings { project, environments, action, refreshing: false, changing_mode: false, error: SharedString::default(), open: HashSet::new(), _hears: hears };
-        page.refresh(window, cx);
-        page
+        EnvironmentsSettings { project, environments, action, refreshing: false, changing_mode: false, error: SharedString::default(), open: HashSet::new(), _hears: hears }
     }
 
     fn refresh(&mut self, window: &mut Window, cx: &mut Context<EnvironmentsSettings>) {
@@ -233,7 +238,7 @@ impl EnvironmentsSettings {
             .when(host.is_default, |row| row.child(Badge::new("default", "Default").tone(Tone::Info).small()))
             .when(host.discovered, |row| row.child(Badge::new("found", "Found on tailnet").small()));
         let id = host.id.clone();
-        let manage = small("manage", Variant::Ghost, "Manage").name(format!("Manage {}", host.label)).on_click(cx.listener(move |this, _, _, cx| {
+        let manage = small("manage", Variant::Ghost, "Manage").name(format!("Manage {}", host.label)).finish(move |button| button.aria_expanded(open)).on_click(cx.listener(move |this, _, _, cx| {
             if !this.open.remove(&id) {
                 this.open.insert(id.clone());
             }

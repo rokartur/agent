@@ -244,7 +244,8 @@ impl Render for Add {
         let wsl = (view.platform == "windows").then_some((Kind::Wsl, "wsl", "WSL"));
         let kinds = [(Kind::Tailscale, "tailscale", "Tailscale"), (Kind::Ssh, "ssh", "SSH")].into_iter().chain(wsl).map(|(kind, id, label)| {
             let variant = if self.kind == kind { Variant::Secondary } else { Variant::Ghost };
-            small(id, variant, label).on_click(cx.listener(move |this, _, window, cx| this.turn(kind, window, cx)))
+            let picked = self.kind == kind;
+            small(id, variant, label).finish(move |tab| tab.role(Role::Tab).aria_selected(picked)).on_click(cx.listener(move |this, _, window, cx| this.turn(kind, window, cx)))
         });
         let kinds = div().id("kinds").role(Role::TabList).aria_label("How to reach it").flex().gap(px(4.)).children(kinds.collect::<Vec<_>>());
         let fields = match self.kind {
