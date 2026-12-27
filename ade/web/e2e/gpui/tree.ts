@@ -331,6 +331,7 @@ const TAGS: Record<string, string[]> = {
   aside: ["complementary"],
   button: ["button", "switch", "checkbox", "radio", "tab", "menuitem", "combobox", "option"],
   dialog: ["dialog", "alertdialog"],
+  fieldset: ["group"],
   figure: ["figure"],
   footer: ["contentinfo"],
   form: ["form"],
