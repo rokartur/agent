@@ -712,6 +712,7 @@ impl Flow {
             .h(bounds.size.height)
             .track_focus(&focus)
             .role(gpui_kit::Role::Link)
+            .data("href", target.href.clone())
             .aria_label(name)
             .cursor_pointer()
             .on_hover(move |over, _, cx| {
