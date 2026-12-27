@@ -73,7 +73,17 @@ objc2-core-graphics = { version = "0.3", default-features = false, features = ["
 objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKBackForwardList", "WKBackForwardListItem", "WKContentWorld", "WKFrameInfo", "WKHTTPCookieStore", "WKNavigation", "WKNavigationAction", "WKNavigationDelegate", "WKNavigationResponse", "WKOpenPanelParameters", "WKPreferences", "WKScriptMessage", "WKScriptMessageHandler", "WKSecurityOrigin", "WKSnapshotConfiguration", "WKUIDelegate", "WKUserContentController", "WKUserScript", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore", "WKWindowFeatures"] }
 objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNUserNotificationCenter"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# The versions wry has.
+gtk = "0.19"
+javascriptcore-rs = "2.1"
+soup = { package = "soup3", version = "0.9" }
+webkit2gtk = { version = "3.1", features = ["v2_40"] }
+
 [target.'cfg(target_os = "windows")'.dependencies]
+# The versions wry has.
+webview2-com = "0.39"
+windows = "0.62"
 # The update's signature check (update.rs); one crate, without its key generation.
 ed25519-compact = { version = "2.6", default-features = false, features = ["std"] }
 

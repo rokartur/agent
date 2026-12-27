@@ -187,8 +187,10 @@ dependencies = [
  "flate2",
  "gpui-kit",
  "gpui-webview",
+ "gtk",
  "icu_normalizer",
  "image",
+ "javascriptcore-rs",
  "jiff 0.2.46",
  "libc",
  "libghostty-vt",
@@ -207,8 +209,12 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "soup3",
  "tempfile",
  "url",
+ "webkit2gtk",
+ "webview2-com",
+ "windows 0.62.2",
  "wry",
 ]
 
