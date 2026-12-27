@@ -132,11 +132,6 @@ pub fn time(text: &str) -> Option<Time> {
     Time::new(part(hour)?, part(minute)?, 0, 0).ok()
 }
 
-/// A written time `minutes` later, around midnight.
-pub fn later(text: &str, minutes: i64) -> Option<String> {
-    Some(time(text)?.wrapping_add(minutes.minutes()).strftime("%H:%M").to_string())
-}
-
 fn on(date: Date, at: Time, now: &Zoned) -> Option<Zoned> {
     date.to_datetime(at).to_zoned(now.time_zone().clone()).ok()
 }
@@ -388,11 +383,6 @@ pub mod tests {
         assert_eq!(summary(&[], &now(), &english), "Menu now: Indefinitely");
         let evenings = [preset(Day::Today, "18:00"), preset(Day::Today, "20:00")];
         assert_eq!(summary(&evenings, &now(), &english), "Menu now: This evening 6:00 PM · This evening 8:00 PM · Indefinitely");
-    }
-
-    #[test]
-    fn a_time_steps_around_midnight() {
-        assert_eq!([later("23:59", 1), later("00:00", -1), later("9", 1)], [Some("00:00".into()), Some("23:59".into()), None]);
     }
 
     #[test]

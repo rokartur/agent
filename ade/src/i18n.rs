@@ -232,6 +232,50 @@ pub fn time_of_day(at: u64, seconds: bool, cx: &App) -> String {
     clock(at.to_zoned(jiff::tz::TimeZone::system()).time(), seconds, format, &tag)
 }
 
+/// The tag dates and times are written by.
+pub fn formats(cx: &App) -> String {
+    cx.try_global::<Language>().map_or(DEFAULT.into(), |language| language.formats.clone())
+}
+
+/// `time` as the language writes it, whatever clock is chosen for the app.
+pub fn locale_clock(time: jiff::civil::Time, tag: &str) -> String {
+    clock(time, false, TimestampFormat::Locale, tag)
+}
+
+/// The name of a half of the day.
+pub fn half(afternoon: bool, tag: &str) -> &'static str {
+    match (tag.split('-').next().unwrap_or_default(), afternoon) {
+        ("ko", false) => "오전",
+        ("ko", true) => "오후",
+        ("ja", false) => "午前",
+        ("ja", true) => "午後",
+        ("zh", false) => "上午",
+        ("zh", true) => "下午",
+        (_, false) => "AM",
+        (_, true) => "PM",
+    }
+}
+
+/// Whether a week starts on Sunday where the language is spoken, as CLDR says; else on Monday, or Saturday.
+pub fn first_weekday(tag: &str) -> jiff::civil::Weekday {
+    use jiff::civil::Weekday;
+    let region = tag.split('-').skip(1).find(|part| part.len() == 2).unwrap_or(match tag.split('-').next().unwrap_or_default() {
+        "en" => "US",
+        "ja" => "JP",
+        "ko" => "KR",
+        "pt" => "BR",
+        _ => "",
+    });
+    const SUNDAY: &str = "AG AS BD BR BS BT BW BZ CA CO DM DO ET GT GU HK HN ID IL IN JM JP KE KH KR LA MH MM MO MT MX MZ NI NP PA PE PH PK PR PT PY SA SV TH TT TW UM US VE VI WS YE ZA ZW";
+    const SATURDAY: &str = "AE AF BH DJ DZ EG IQ IR JO KW LY OM QA SD SY";
+    let among = |list: &str| list.split(' ').any(|each| each == region);
+    match () {
+        () if among(SUNDAY) => Weekday::Sunday,
+        () if among(SATURDAY) => Weekday::Saturday,
+        () => Weekday::Monday,
+    }
+}
+
 /// A day as `template` asks for it, in the language's own order: `EEE` is `Thu`, `MMMd` is `Dec 28` or `28 gru`.
 #[cfg(target_os = "macos")]
 pub fn date(at: &jiff::Zoned, template: &str, cx: &App) -> String {
@@ -269,6 +313,20 @@ fn written(date: jiff::civil::Date, template: &str, tag: &str) -> String {
     let nth = |list: &'static str, at: i8| list.split(' ').nth(at as usize).unwrap_or_default();
     let (year, month, day) = (date.year(), nth(months, date.month() - 1), date.day());
     let weekday = nth(weekdays, date.weekday().to_sunday_zero_offset());
+    if template == "EEEEE" {
+        return if ["zh", "ja", "ko"].contains(&language) { weekday.chars().last() } else { weekday.chars().next().map(|first| first.to_uppercase().next().unwrap_or(first)) }
+            .map(String::from)
+            .unwrap_or_default();
+    }
+    if template == "MMM" || template == "yMMMM" {
+        let month = if month.is_empty() { format!("{}{}", date.month(), if language == "ko" { "월" } else { "月" }) } else { month.into() };
+        return match language {
+            _ if template == "MMM" => month,
+            "ja" | "zh" => format!("{year}年{month}"),
+            "ko" => format!("{year}년 {month}"),
+            _ => format!("{month} {year}"),
+        };
+    }
     if template == "EEE" {
         // Alone it has no point in German.
         return if language == "de" { weekday.trim_end_matches('.') } else { weekday }.into();
@@ -318,11 +376,11 @@ fn clock(time: jiff::civil::Time, seconds: bool, format: TimestampFormat, tag: &
     };
     let afternoon = time.hour() >= 12;
     let digits = format!("{hour}:{:02}{tail}", time.minute());
+    let half = half(afternoon, tag);
     match language {
-        "ko" => format!("{} {digits}", if afternoon { "오후" } else { "오전" }),
-        "ja" => format!("{}{digits}", if afternoon { "午後" } else { "午前" }),
-        "zh" => format!("{}{digits}", if afternoon { "下午" } else { "上午" }),
-        _ => format!("{digits} {}", if afternoon { "PM" } else { "AM" }),
+        "ko" => format!("{half} {digits}"),
+        "ja" | "zh" => format!("{half}{digits}"),
+        _ => format!("{digits} {half}"),
     }
 }
 
@@ -332,7 +390,7 @@ pub fn day(date: jiff::civil::Date, cx: &App) -> String {
     figures(date, &tag)
 }
 
-fn figures(date: jiff::civil::Date, tag: &str) -> String {
+pub fn figures(date: jiff::civil::Date, tag: &str) -> String {
     let (year, month, day) = (date.year(), date.month(), date.day());
     match tag {
         "en-US" | "en" => format!("{month}/{day}/{year}"),
