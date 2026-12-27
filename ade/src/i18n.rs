@@ -118,6 +118,11 @@ pub fn install(settings: ade_core::store::Language, cx: &mut App) {
     cx.refresh_windows();
 }
 
+/// What the language row shows as chosen: "system" or a locale code.
+pub fn chosen(cx: &App) -> String {
+    cx.try_global::<Language>().map_or_else(|| DEFAULT.into(), |language| language.chosen.clone())
+}
+
 /// The system's languages, most preferred first.
 #[cfg(target_os = "macos")]
 fn system_languages() -> Vec<String> {
@@ -173,6 +178,29 @@ pub fn time_of_day(at: u64, seconds: bool, cx: &App) -> String {
     let tag = cx.try_global::<Language>().map_or(DEFAULT.to_string(), |language| language.formats.clone());
     let Ok(at) = jiff::Timestamp::from_millisecond(at as i64) else { return String::new() };
     clock(at.to_zoned(jiff::tz::TimeZone::system()).time(), seconds, format, &tag)
+}
+
+/// A day as `template` asks for it, in the language's own order: `EEE` is `Thu`, `MMMd` is `Dec 28` or `28 gru`.
+#[cfg(target_os = "macos")]
+pub fn date(at: &jiff::Zoned, template: &str, cx: &App) -> String {
+    use objc2_foundation::{NSDate, NSDateFormatter, NSLocale, NSString, NSTimeZone};
+    let tag = cx.try_global::<Language>().map_or(DEFAULT, |language| &language.formats);
+    let formatter = NSDateFormatter::new();
+    formatter.setLocale(Some(&NSLocale::localeWithLocaleIdentifier(&NSString::from_str(tag))));
+    formatter.setTimeZone(Some(&NSTimeZone::timeZoneForSecondsFromGMT(at.offset().seconds() as isize)));
+    formatter.setLocalizedDateFormatFromTemplate(&NSString::from_str(template));
+    formatter.stringFromDate(&NSDate::dateWithTimeIntervalSince1970(at.timestamp().as_millisecond() as f64 / 1000.)).to_string()
+}
+
+/// shortcut: English off macOS; ask the system for its formats once one of those builds ships.
+#[cfg(not(target_os = "macos"))]
+pub fn date(at: &jiff::Zoned, template: &str, _: &App) -> String {
+    let format = match template {
+        "EEE" => "%a",
+        "MMMd" => "%b %-d",
+        _ => "%b %-d, %Y",
+    };
+    at.strftime(format).to_string()
 }
 
 fn clock(time: jiff::civil::Time, seconds: bool, format: TimestampFormat, tag: &str) -> String {

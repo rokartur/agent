@@ -1,2 +1,278 @@
-//! Themes, colors, fonts and backdrops: the page of the settings and what it writes into `look` (`appearance*.ts*`,
-//! `backdrop*.ts*`, `editor-appearance.ts`).
+//! Appearance, colors and typography: the settings behind the page of that name, written to `look::Choice`
+//! (`appearance.ts`, `appearance-apply.ts`, `appearance-published.ts`).
+//!
+//! `install` before the first window, so its first frame is already the user's; `follow` once the host runs. A view
+//! reads what is no part of `look` with `appearance(cx)`: the width of a page an agent wrote, whether the composer
+//! keeps its branch and worktree controls in a started thread, the mark of a thread's machine, a theme's syntax colors
+//! and which parts of the terminal's look were chosen here.
+
+pub mod backdrop;
+mod legible;
+mod model;
+mod page;
+pub mod scenes;
+mod store;
+mod themes;
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::Mutex;
+use std::time::Duration;
+
+use ade_core::store::Store as Host;
+use gpui_kit::{App, AppContext as _, Entity, Global, KeyBinding, SharedString, actions};
+
+pub use self::model::{ChatWidth, Effective, Env, Identification, PreviewWidth, Scheme, Settings, TerminalChoices};
+pub use self::page::settings_page;
+use self::store::{Outcome, Store};
+use self::themes::{Mode, Theme};
+use crate::look::{self, Choice, color, look};
+use crate::ui::workspace::Page;
+use crate::{a11y, host, storage};
+
+actions!(appearance, [CycleScheme, ChooseTheme]);
+
+pub struct Appearance {
+    store: Store,
+    /// The settings as shown: the saved ones under a preview.
+    pub shown: Settings,
+    pub effective: Effective,
+}
+
+impl Global for Appearance {}
+
+pub fn appearance(cx: &App) -> &Appearance {
+    cx.global::<Appearance>()
+}
+
+impl Appearance {
+    /// Which of the terminal's font, size and colors the user chose here, over those of their Ghostty config.
+    pub fn terminal_choices(&self) -> TerminalChoices {
+        model::terminal_choices(&self.shown, &self.effective)
+    }
+
+    /// The syntax color of the theme in use for `class` (`keyword`, `string`, …), where it brings one.
+    pub fn syntax(&self, class: &str, cx: &App) -> Option<gpui_kit::Hsla> {
+        let theme = self.store.find(&self.effective.theme)?;
+        let text = theme.syntax(self.effective.mode)?.get(class)?.replace("ACCENT", &look::accent_text(cx));
+        color::parse(&text, &|_| None).map(color::hsla)
+    }
+
+    /// The name of the theme in use.
+    pub fn theme_name(&self) -> SharedString {
+        self.store.find(&self.effective.theme).map(|theme| theme.name.clone()).unwrap_or_default().into()
+    }
+}
+
+/// Reads the saved appearance; the first window opens with `choice`.
+pub fn install(cx: &mut App) {
+    let store = Store::new(|key| storage::get(key, cx));
+    let env = env(cx);
+    let shown = store.shown();
+    let effective = model::resolve(&shown, env);
+    cx.set_global(Appearance { store, shown, effective });
+    let keys = if cfg!(target_os = "macos") { ["cmd-alt-shift-a", "cmd-alt-a"] } else { ["ctrl-alt-shift-a", "ctrl-alt-a"] };
+    // Without a context: both work from any field.
+    cx.bind_keys([KeyBinding::new(keys[0], CycleScheme, None), KeyBinding::new(keys[1], ChooseTheme, None)]);
+    cx.on_action(|_: &CycleScheme, cx| {
+        let _ = change(cx, |store| {
+            store.update(|settings| {
+                settings.scheme = match settings.scheme {
+                    Scheme::System => Scheme::Light,
+                    Scheme::Light => Scheme::Dark,
+                    Scheme::Dark => Scheme::System,
+                }
+            })
+        });
+    });
+    cx.on_action(|_: &ChooseTheme, cx| {
+        let Some(window) = cx.active_window() else { return };
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, cx| crate::ui::workspace::open(Page::Settings(Some(crate::ui::settings::APPEARANCE.into())), window, cx));
+        });
+    });
+}
+
+fn env(cx: &App) -> Env {
+    Env { dark: look::system_dark(cx), reduced_motion: cx.reduce_motion(), more_contrast: a11y::more_contrast() }
+}
+
+/// What the windows are painted with. Its colors stand on the system's accent, which `refresh` hears of later.
+pub fn choice(cx: &App) -> Choice {
+    let Appearance { store, shown, effective } = appearance(cx);
+    let accent = look::accent_text(cx);
+    let own = |list: &str| if shown.separate_fonts { model::families(list) } else { Vec::new() };
+    Choice {
+        dark: match shown.scheme {
+            Scheme::System => None,
+            Scheme::Light => Some(false),
+            Scheme::Dark => Some(true),
+        },
+        light: written_over(store, shown, Mode::Light, effective.contrast, &accent),
+        darks: written_over(store, shown, Mode::Dark, effective.contrast, &accent),
+        sans: model::families(&shown.font_family_sans),
+        mono: model::families(&shown.font_family_code),
+        composer: own(&shown.font_family_composer),
+        terminal: own(&shown.font_family_terminal),
+        interface_size: shown.font_size_interface.into(),
+        prompt_size: shown.prompt_size(),
+        code_size: shown.font_size_code.into(),
+        terminal_size: shown.terminal_size(),
+        glass: f32::from(shown.glass) / 100.,
+        panel_animation: Duration::from_millis(effective.panel_animation_ms.into()),
+        reduced_motion: effective.reduced_motion,
+        high_contrast: effective.high_contrast,
+        chat_width: match shown.chat_width {
+            ChatWidth::Comfortable => look::ChatWidth::Comfortable,
+            ChatWidth::Wide => look::ChatWidth::Wide,
+            ChatWidth::Full => look::ChatWidth::Full,
+        },
+        shared_panel_width: shown.shared_panel_width,
+    }
+}
+
+/// The variables the theme for `mode` and the contrast write over the sheet's.
+fn written_over(store: &Store, shown: &Settings, mode: Mode, contrast: u16, accent: &str) -> BTreeMap<String, String> {
+    let theme = store.visible(shown.theme(mode)).unwrap_or_else(|| themes::builtins()[0].clone());
+    let mut over = colors_of(&theme, mode, accent);
+    let sheet = |over: &BTreeMap<String, String>, name: &str| look::variable(mode == Mode::Dark, over, accent, name);
+    let moved = model::contrast_overrides(contrast, |name| sheet(&over, name));
+    over.extend(moved.into_iter().map(|(name, value)| (name.to_string(), value)));
+    over
+}
+
+/// The variables `theme` sets for `mode`. A palette that is not the app's own is measured, and what would leave text
+/// that cannot be read on what it is written on is changed until it can: no palette blanks an approval.
+fn colors_of(theme: &Theme, mode: Mode, accent: &str) -> BTreeMap<String, String> {
+    let empty = themes::Palette::new();
+    let palette = theme.palette(mode).unwrap_or(&empty);
+    let mut over: BTreeMap<String, String> = themes::TOKENS
+        .iter()
+        .filter_map(|(token, variable, _)| Some((variable.to_string(), palette.get(*token)?.clone())))
+        // One that no engine reads is as if it were not there.
+        .filter(|(_, value)| color::parse(&value.replace("ACCENT", accent), &|_| None).is_some())
+        .collect();
+    if theme.builtin {
+        return over;
+    }
+    // A theme names its accent with a color of its own: `ACCENT` is the system's.
+    let own_accent = over.get("--accent").is_some_and(|color| !color.contains("ACCENT"));
+    let read = |name: &str| {
+        let text = look::variable(mode == Mode::Dark, &over, accent, name)?;
+        let color = color::parse(&text, &|name| look::variable(mode == Mode::Dark, &over, accent, name))?;
+        // As a screen shows it: eight bits a channel.
+        Some(color.map(|channel| (f64::from(channel) * 255.).round() / 255.))
+    };
+    let fixed = legible::overrides(read, own_accent);
+    over.extend(fixed);
+    over
+}
+
+/// Paints every window as the store and the system are now.
+pub fn refresh(cx: &mut App) {
+    let env = env(cx);
+    let appearance = cx.global_mut::<Appearance>();
+    appearance.shown = appearance.store.shown();
+    appearance.effective = model::resolve(&appearance.shown, env);
+    if look::is_installed(cx) {
+        let choice = choice(cx);
+        if look(cx).choice != choice {
+            look::choose(choice, cx);
+        }
+    }
+    cx.refresh_windows();
+}
+
+/// Changes the store, writes what it is to keep, and paints.
+fn change<T>(cx: &mut App, change: impl FnOnce(&mut Store) -> T) -> T {
+    let store = &mut cx.global_mut::<Appearance>().store;
+    let answer = change(store);
+    for (key, value) in store.writes() {
+        storage::set(key, value, cx);
+    }
+    refresh(cx);
+    answer
+}
+
+/// Changes a setting for good.
+pub fn set(cx: &mut App, update: impl FnOnce(&mut Settings)) -> Outcome {
+    change(cx, |store| store.update(update))
+}
+
+/// Shows a change without keeping it; None goes back to what is kept. Nothing is painted for the same change again.
+fn preview(cx: &mut App, change: Option<impl FnOnce(&mut Settings)>) {
+    if cx.global_mut::<Appearance>().store.preview(change) {
+        refresh(cx);
+    }
+}
+
+/// Whether glyphs keep their weight instead of being thickened, by the settings saved in `root`. The text system asks
+/// once, before the first window, so a change holds from the next start.
+pub fn smooths(root: &Path) -> bool {
+    model::read_stored(storage::peek(root, model::STORAGE_KEY).as_deref()).settings.font_smoothing
+}
+
+/// Hears of the themes published for this computer, and of the system's accent and appearance.
+pub fn follow(cx: &mut App) {
+    cx.observe_global::<look::Look>(|cx| {
+        let env = env(cx);
+        let Appearance { shown, effective, .. } = appearance(cx);
+        // The colors measured stand on the accent, and `look` has just learnt another one.
+        if model::resolve(shown, env) != *effective || look(cx).choice != choice(cx) {
+            cx.defer(refresh);
+        }
+    })
+    .detach();
+    let watch: Entity<()> = cx.new(|cx| {
+        host::on("themes-changed", cx, |(), _: serde_json::Value, cx| read_published(cx)).detach();
+    });
+    cx.set_global(Watch(watch));
+    read_published(cx);
+}
+
+/// Hears `themes-changed` for as long as the app runs.
+struct Watch(#[expect(dead_code, reason = "held for its subscription")] Entity<()>);
+
+impl Global for Watch {}
+
+fn read_published(cx: &mut App) {
+    let app = host::app(cx);
+    let read = cx.background_spawn(async move { ade_host::themes::themes(app.state::<Mutex<Host>>()) });
+    cx.spawn(async move |cx| match read.await {
+        Ok(read) => cx.update(|cx| change(cx, |store| store.set_published(read.themes, &read.selection, read.skipped))),
+        Err(error) => eprintln!("ade: the themes published for this computer cannot be read: {error}"),
+    })
+    .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stranger_s_palette_is_measured_and_the_app_s_own_is_not() {
+        let blank = themes::parse_import(r##"{"name":"Blank","mode":"dark","colors":{"background":"#000","foreground":"#000","ring":"rgb(foo)"}}"##, &[], None).unwrap().theme;
+        let over = colors_of(&blank, Mode::Dark, "#3584e4");
+        assert_eq!(over["--background"], "#000");
+        assert_ne!(over["--foreground"], "#000");
+        assert!(!over.contains_key("--focus-outline"));
+        for theme in themes::builtins() {
+            for mode in Mode::ALL {
+                assert_eq!(colors_of(theme, mode, "#3584e4").len(), theme.palette(mode).unwrap().len());
+                // And would pass if it were.
+                let measured = colors_of(&Theme { builtin: false, ..theme.clone() }, mode, "#3584e4");
+                let changed: Vec<_> = measured.iter().filter(|(name, value)| themes::TOKENS.iter().any(|(token, variable, _)| variable == name && theme.palette(mode).unwrap().get(*token) != Some(value))).collect();
+                assert!(changed.iter().all(|(name, _)| *name == "--accent-foreground"), "{} {mode:?}: {changed:?}", theme.id);
+            }
+        }
+    }
+
+    #[test]
+    fn contrast_moves_the_theme_s_own_colors() {
+        let mut store = Store::new(|_| None);
+        store.update(|settings| (settings.contrast, settings.dark_theme) = (150, "ocean".into())).unwrap();
+        let over = written_over(&store, &store.shown(), Mode::Dark, 150, "#3584e4");
+        assert_eq!(over["--text-muted"], "color-mix(in oklab, oklch(0.74 0.02 235) 50%, var(--foreground))");
+        assert_eq!(over["--border"], "color-mix(in oklab, oklch(0.32 0.03 235) 87.5%, var(--foreground))");
+    }
+}
