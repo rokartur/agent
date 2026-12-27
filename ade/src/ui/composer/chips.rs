@@ -260,7 +260,7 @@ impl RenderOnce for CitationChip {
         });
         let (name, title) = if reply { (tr("Cancel reply", cx), tr("Cancel reply", cx)) } else { (named("Remove citation: {label}", cx), tr("Remove citation", cx)) };
         let remove = tool(&id, "remove", "close", name, Some(title), true, doing(&self.acts.remove), window, cx);
-        shell(id, 288., cx).child(face).children(comment).child(remove)
+        shell(id, 288., cx).data("chip", "citation").when(reply, |chip| chip.data("reply", "")).child(face).children(comment).child(remove)
     }
 }
 

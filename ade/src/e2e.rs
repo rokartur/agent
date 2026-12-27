@@ -463,6 +463,9 @@ fn tree(window: &Window, cx: &App) -> Value {
                 if let Some(toggled) = node.toggled() {
                     value["toggled"] = format!("{toggled:?}").to_lowercase().into();
                 }
+                if let Some(popup) = node.has_popup() {
+                    value["popup"] = format!("{popup:?}").to_lowercase().into();
+                }
                 if let Some(live) = node.live() {
                     value["live"] = format!("{live:?}").to_lowercase().into();
                 }

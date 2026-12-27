@@ -869,7 +869,10 @@ impl QuestionForm {
         }
         let tall = px(384.).min(window.viewport_size().height * 0.4);
         // The rows stick out 6 px on their left, so that their text lines up with the question's.
-        ScrollArea::new(("options", index), gpui_kit::base::ScrollbarAxis::Vertical, pill::ground(cx)).name("Question and its options").track_scroll(&self.scroll).max_h(tall).pl(px(4.)).pr(px(6.)).children(rows).into_any_element()
+        let area = ScrollArea::new(("options", index), gpui_kit::base::ScrollbarAxis::Vertical, pill::ground(cx)).name("Question and its options").track_scroll(&self.scroll).max_h(tall).pl(px(4.)).pr(px(6.)).children(rows);
+        // The options are a group named by their question; the rows themselves stay the area's own, which scrolls to them.
+        let named = if reviewing { Some("Review your answers".into()) } else { question.as_ref().map(|question| SharedString::from(question.text.clone())) };
+        div().id("choices").flex().flex_col().min_h_0().when_some(named, |group, name| group.role(Role::Group).aria_label(name)).child(area).into_any_element()
     }
 
     /// The field for typed text: the answer box, or a line for a value with a format.

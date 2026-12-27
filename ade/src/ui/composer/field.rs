@@ -289,7 +289,18 @@ impl Field {
     // --- Keys ------------------------------------------------------------------------------------------------------
 
     /// What a key does in the field while it has the focus; false leaves it to the engine's own.
-    pub fn key(&mut self, stroke: &Keystroke, window: &mut Window, cx: &mut Context<Field>) -> bool {
+    pub fn press(field: &Entity<Field>, stroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool {
+        let menu = {
+            let this = field.read(cx);
+            let closed = this.around.disabled || this.state.read(cx).is_composing() || this.around.vim && this.vim.normal;
+            this.menu.clone().filter(|_| !closed)
+        };
+        // An open menu has the keys that steer it; it reads and writes the field itself. In NORMAL mode the message is no
+        // longer being typed.
+        menu.is_some_and(|menu| menu(stroke, window, cx)) || field.update(cx, |field, cx| field.key(stroke, window, cx))
+    }
+
+    fn key(&mut self, stroke: &Keystroke, window: &mut Window, cx: &mut Context<Field>) -> bool {
         // While an input method composes, every key is its own.
         if self.around.disabled || self.state.read(cx).is_composing() {
             return false;
@@ -316,10 +327,6 @@ impl Field {
             self.vim.pending = None;
         }
         let vim_enter = normal && stroke.key == "enter" && plain;
-        // An open menu has the keys that steer it. In NORMAL mode the message is no longer being typed.
-        if !normal && self.menu.clone().is_some_and(|menu| menu(stroke, window, cx)) {
-            return true;
-        }
         if self.around.vim && !normal && stroke.key == "escape" && plain {
             let step = vim::on_tags(&self.pastes.borrow(), &self.vim, &value, selection.start, vim::normal);
             self.vim = step.vim;
@@ -655,12 +662,23 @@ impl Field {
     }
 }
 
+impl Field {
+    /// Whether the text takes more than one row; None while it is not laid out.
+    pub fn wraps(&self, cx: &App) -> Option<bool> {
+        let state = self.state.read(cx);
+        let end = state.value().len();
+        let (first, last) = (state.range_to_bounds(&(0..0))?, state.range_to_bounds(&(end..end))?);
+        Some(last.top() - first.top() > LINE / 2.)
+    }
+}
+
 /// The rows of the screen that `range` stands in, with the place of its part of each: what is laid out and shows.
 fn rows(state: &TextareaState, value: &str, range: &Range<usize>, window: &Window) -> Vec<(Range<usize>, Bounds<Pixels>)> {
     let place = |at: usize| state.range_to_bounds(&(at..at));
     let mut found = Vec::new();
     let mut start = range.start;
-    for line in value[range.clone()].split('\n') {
+    // The marks are of the last value read: one that has just been emptied no longer has them.
+    for line in value.get(range.clone()).unwrap_or_default().split('\n') {
         let end = start + line.len();
         let mut from = start;
         while from < end {
