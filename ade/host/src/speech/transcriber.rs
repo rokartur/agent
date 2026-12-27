@@ -394,7 +394,7 @@ mod tests {
         assert!(Ears::open(&dir.path().join("missing.gguf"), true, None).is_err());
     }
 
-    /// Opt-in: a built app, models of the list and whisper.cpp's samples/jfk.wav, all given by the environment. tauri.yml
+    /// Opt-in: a built app, models of the list and whisper.cpp's samples/jfk.wav, all given by the environment. ade.yml
     /// runs it on Windows, where no other test hears speech with a real model.
     #[test]
     #[ignore = "needs ADE_TEST_APP, ADE_TEST_SPEECH_MODELS and ADE_TEST_SPEECH_WAV; run with --ignored"]

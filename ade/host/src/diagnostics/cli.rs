@@ -1,7 +1,7 @@
 //! The commands the app answers in a terminal without opening its window: `triage`, `trace summary` and
 //! `feedback list`, as T3 Code's `t3` has them. The word is the first argument and nothing else, so a folder of that
-//! name opens as `./triage`. Each command reads the files the window reads, from the same store root, before CEF
-//! starts and without opening the store.
+//! name opens as `./triage`. Each command reads the files the window reads, from the same store root, before the
+//! window opens and without opening the store.
 //!
 //! Exit codes: 0 done, 1 the command failed, 2 the arguments are wrong.
 

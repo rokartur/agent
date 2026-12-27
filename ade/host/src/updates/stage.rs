@@ -92,7 +92,7 @@ fn outside(name: &str) -> bool {
 }
 
 /// ditto writes a `../` entry outside `dir`, and a file through an unpacked symlink, before any signature check runs,
-/// so an archive with either is refused unopened. A packaged Agent.app holds no symlink: CEF's framework is flat. The
+/// so an archive with either is refused unopened. A packaged Agent.app holds no symlink. The
 /// listing is zipinfo's own: sealed, it reads no ZIPINFO that would print names alone and hide a link's `l`.
 #[cfg(target_os = "macos")]
 fn extract(archive: &Path, dir: &Path) -> Result<(), String> {

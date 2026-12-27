@@ -389,4 +389,60 @@ mod tests {
         assert_eq!(answer("a", " \n"), json!({"outcome": {"outcome": "selected", "optionId": "a"}}));
         assert_eq!(answer("a", " no ")["_meta"], json!({"agent": {"note": "no"}}));
     }
+
+    /// A window with a card alone, its focus in it, and what it sent; `refused` is what the agent says to it.
+    fn stage<'a>(note: bool, refused: Option<&'static str>, cx: &'a mut gpui_kit::TestAppContext) -> (Rc<std::cell::RefCell<Vec<Value>>>, &'a mut gpui_kit::VisualTestContext) {
+        crate::host::tests::host(cx, |_| {});
+        cx.update(crate::ui::kit::install);
+        let sent = Rc::<std::cell::RefCell<Vec<Value>>>::default();
+        let answers = sent.clone();
+        let (_, cx) = cx.add_window_view(move |window, cx| {
+            crate::look::install(crate::look::Choice::default(), window, cx);
+            let asks = Permission { subagent: None, request: json!(1), title: "rm -r build".into(), options: options(note), tool: json!({"kind": "execute", "rawInput": {"command": "rm -r build"}}), answer: None };
+            let send: Send = Rc::new(move |value, _| {
+                answers.borrow_mut().push(value);
+                Task::ready(refused.map_or(Ok(()), |refused| Err(refused.to_string())))
+            });
+            let card = cx.new(|cx| PermissionCard::new(asks, send, window, cx));
+            card.read(cx).root.clone().focus(window, cx);
+            gpui_kit::base::Root::new(card, window, cx)
+        });
+        cx.run_until_parked();
+        (sent, cx)
+    }
+
+    #[gpui_kit::test]
+    fn words_typed_as_the_request_opens_allow_nothing(cx: &mut gpui_kit::TestAppContext) {
+        let (sent, cx) = stage(false, None, cx);
+        cx.simulate_keystrokes("y enter");
+        assert!(sent.borrow().is_empty());
+        std::thread::sleep(SETTLING);
+        cx.simulate_keystrokes("y");
+        cx.run_until_parked();
+        assert_eq!(sent.take(), [answer("a", "")]);
+        // It is on its way: a second answer would be to nothing.
+        cx.simulate_keystrokes("n");
+        assert!(sent.borrow().is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn an_answer_the_agent_did_not_take_can_be_given_again(cx: &mut gpui_kit::TestAppContext) {
+        let (sent, cx) = stage(false, Some("The session has ended."), cx);
+        cx.simulate_keystrokes("n");
+        cx.run_until_parked();
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert_eq!(sent.take(), [answer("c", ""), answer("c", "")]);
+    }
+
+    #[gpui_kit::test]
+    fn a_note_is_written_and_sent_with_the_refusal(cx: &mut gpui_kit::TestAppContext) {
+        let (sent, cx) = stage(true, None, cx);
+        cx.simulate_keystrokes("4");
+        cx.run_until_parked();
+        cx.simulate_input("keep it");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(sent.take(), [answer(REJECT_WITH_NOTE, "keep it")]);
+    }
 }

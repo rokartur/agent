@@ -1,4 +1,4 @@
-//! The client-access methods of Agent's Home Screen widgets, without Tauri: who may call which, and what a caller
+//! The client-access methods of Agent's Home Screen widgets, without the app: who may call which, and what a caller
 //! sees of a widget's session link. A device (the owner's phone or tablet) lists, taps and deletes widgets, like T3
 //! Code's `homeWidgets.subscribe`, `applyEdits` and `delete`; an app outside Agent, paired as an agent, sets, lists and
 //! deletes its own widgets, like `t3_widget_*`, behind the `home_widgets` flag. `device.rs` plugs this into

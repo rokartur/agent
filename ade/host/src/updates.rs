@@ -131,14 +131,14 @@ struct Inner {
     cli: Arc<cli::CliJob>,
 }
 
-/// The app's updater, managed by Tauri.
+/// The app's updater, one for the whole app.
 #[derive(Clone)]
 pub struct Updater(Arc<Inner>);
 
 /// What the start settled before the window opened (`settle_launch`).
 static LAUNCH: OnceLock<Launch> = OnceLock::new();
 
-/// To run in `main` before CEF starts: settles an install the last run made, counts starts of a new version and puts
+/// To run in `main` before the window opens: settles an install the last run made, counts starts of a new version and puts
 /// the last working version back after `MAX_UNCONFIRMED_LAUNCHES` starts that never opened a window. Returns true when
 /// this process must exit now because the restored version starts in its place.
 pub fn settle_launch(root: &Path) -> bool {

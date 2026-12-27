@@ -224,7 +224,7 @@ impl Inner {
 
     /// The main frame set out for `url`.
     fn started(&mut self, url: &Url) {
-        // CEF can report loading before the main-frame start. A Stop issued in between
+        // The web view can report loading before the main-frame start. A Stop issued in between
         // belongs to this load, even if a redirect or a queued start reaches us later.
         if !self.view.loading {
             self.stopped = false;
@@ -271,7 +271,7 @@ impl Inner {
         if loading && !self.view.loading {
             self.stopped = false;
         }
-        // CEF sends the final loading=false after the frame's load-end/error.
+        // The web view sends the final loading=false after the frame's load-end/error.
         // A later failure from a dying renderer no longer owns this navigation.
         if !loading {
             self.pending = None;
@@ -280,7 +280,7 @@ impl Inner {
     }
 
     fn renderer_terminated(&mut self) {
-        // CEF may still report a navigation failure for the dead renderer. Only a
+        // The web view may still report a navigation failure for the dead renderer. Only a
         // new main-frame start can own a failure after this point.
         self.pending = None;
         let url = self.view.shown.clone();
@@ -1537,7 +1537,7 @@ mod tests {
         inner.view.audible = true;
         inner.view.title = "Song".into();
         at(&mut inner, "https://example.com/next", "https://example.com/next");
-        // CEF's mute is the browser's, not the document's.
+        // The mute is the tab's, not the document's.
         assert!(inner.view.muted);
         assert!(!inner.view.audible);
         assert_eq!(inner.view.title, "");

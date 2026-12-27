@@ -6,6 +6,7 @@ mod application_menu;
 mod arrivals;
 pub mod capture;
 mod copy;
+mod frontend;
 pub mod hotkey;
 pub mod linked;
 pub mod links;
@@ -27,7 +28,7 @@ use ade_host::desktop::{desktop_menu_action, desktop_state};
 use ade_host::forge::{self, ForgeScope};
 use ade_host::window::SessionInfo;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ClipboardItem, Context, Role, SharedString, Subscription, Window, div, px};
+use gpui_kit::{App, ClipboardItem, Context, Entity, Role, SharedString, Subscription, Window, div, px};
 use serde_json::Value;
 
 use self::copy::{NO_DRAFT, NO_REPOSITORY, NO_SESSION, PROMPT_COPY_FAILED, Reference};
@@ -71,6 +72,8 @@ pub struct Desktop {
     waiting: Option<Waiting>,
     /// What a screen reader hears of the sessions in the background.
     said: SharedString,
+    /// The custom frontend over the window, while one is in use.
+    frontend: Entity<frontend::Layer>,
     _changes: Vec<Subscription>,
 }
 
@@ -103,8 +106,10 @@ impl Desktop {
         }
         everything_dialog::install(window, cx);
         let page = format!("{:?}", window.window_handle().window_id());
+        let frontend = cx.new(|cx| frontend::Layer::new(window, cx));
+        changes.push(cx.observe(&frontend, |_, _, cx| cx.notify()));
         let mut desktop =
-            Desktop { links: VecDeque::new(), opening: false, paired: HashSet::new(), page, sessions, ready: false, activity, waiting: None, said: SharedString::default(), _changes: changes };
+            Desktop { links: VecDeque::new(), opening: false, paired: HashSet::new(), page, sessions, ready: false, activity, waiting: None, said: SharedString::default(), frontend, _changes: changes };
         desktop.begin(window, cx);
         desktop.attend(window, cx);
         desktop
@@ -172,6 +177,7 @@ impl Desktop {
                 })
                 .detach();
             }
+            "custom-frontend" => frontend::pick(self.frontend.read(cx).saved(), window, cx),
             "reload" => self.reload(Action::ReloadNow, window, cx),
             "force-reload" => self.reload(Action::ForceReloadNow, window, cx),
             _ => {}
@@ -214,13 +220,19 @@ impl Desktop {
             "desktop::CopyPromptLink" => self.copy_prompt_link(false, window, cx),
             "desktop::CopyPromptLinkWithContext" => self.copy_prompt_link(true, window, cx),
             "desktop::CopyReference" => self.copy_reference(window, cx),
-            // The interface is no web page: there is nothing to inspect and nothing to load in its place. The keys a user
-            // gave these commands stay in their file.
+            "desktop::CustomFrontend" => frontend::pick(self.frontend.read(cx).saved(), window, cx),
+            "desktop::RestoreFrontend" => frontend::restore(window, cx),
+            // The interface is no web page, so there is nothing to inspect. The keys a user gave the command stay in
+            // their file.
             "desktop::ToggleDevTools" => gone("Agent has no developer tools", window, cx),
-            "desktop::CustomFrontend" | "desktop::RestoreFrontend" => gone("Agent no longer loads a custom frontend", window, cx),
             _ => return false,
         }
         true
+    }
+
+    /// The custom frontend, while one lies over the window.
+    pub fn over(&self, cx: &App) -> Option<Entity<frontend::Layer>> {
+        self.frontend.read(cx).is_shown().then(|| self.frontend.clone())
     }
 
     fn copy_prompt_link(&mut self, with_context: bool, window: &mut Window, cx: &mut Context<Self>) {
