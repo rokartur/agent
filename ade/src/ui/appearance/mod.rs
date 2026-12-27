@@ -230,6 +230,11 @@ pub fn choice(cx: &App) -> Choice {
             ChatWidth::Wide => look::ChatWidth::Wide,
             ChatWidth::Full => look::ChatWidth::Full,
         },
+        html_preview_width: match shown.html_preview_width {
+            PreviewWidth::Chat => look::ChatWidth::Comfortable,
+            PreviewWidth::Wide => look::ChatWidth::Wide,
+            PreviewWidth::Full => look::ChatWidth::Full,
+        },
         shared_panel_width: shown.shared_panel_width,
     }
 }
