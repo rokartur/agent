@@ -10,7 +10,7 @@ use ade_host::bots::View;
 use gpui_kit::base::{Align, ElementExt as _, Placement, Positioner, TOP_PRIORITY};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, BoxShadow, Context, Div, ElementId, Entity, Global, Hsla, PathBuilder, Pixels, Role, SharedString, Stateful, Subscription, Task, WeakEntity, Window, canvas, deferred,
+    AnyElement, App, Bounds, BoxShadow, Canvas, Context, Div, ElementId, Entity, Global, Hsla, PathBuilder, Pixels, Role, SharedString, Stateful, Subscription, Task, WeakEntity, Window, canvas, deferred,
     div, point, px, rgb, white,
 };
 
@@ -201,11 +201,17 @@ pub fn marked(id: impl Into<ElementId>, bot: &Bot, size: f32, status: BotStatus,
         .children(mark(part(&id, "mark"), status, beside, false, window, cx))
 }
 
-/// A bot at work glows in its color: `radial-gradient(closest-side, …, transparent)`.
+/// A bot at work glows in its color.
 pub fn glow(color: Hsla) -> impl IntoElement {
+    radial(color.opacity(0.42 * 0.8)).absolute().top(px(-6.)).bottom(px(8.)).inset_x_0()
+}
+
+/// `radial-gradient(closest-side, color, transparent)`.
+pub fn radial(color: Hsla) -> Canvas<()> {
     const RINGS: usize = 24;
     // Nested, each adds its share, so the color falls evenly from the middle to the edge.
-    let layer = 1. - (1. - 0.42_f32 * 0.8).powf(1. / RINGS as f32);
+    let layer = 1. - (1. - color.a).powf(1. / RINGS as f32);
+    let color = Hsla { a: 1., ..color };
     canvas(
         |_, _, _| (),
         move |bounds: Bounds<Pixels>, (), window, _| {
@@ -228,10 +234,6 @@ pub fn glow(color: Hsla) -> impl IntoElement {
             }
         },
     )
-    .absolute()
-    .top(px(-6.))
-    .bottom(px(8.))
-    .inset_x_0()
 }
 
 // ---- The card beside a bot ------------------------------------------------------------------------------------------

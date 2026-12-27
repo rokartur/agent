@@ -119,7 +119,7 @@ impl CalendarPage {
             }
         }
         entries.sort_by_key(|entry| entry.at);
-        let (tag, today) = (crate::i18n::tag(cx), day_in(now, zone));
+        let (tag, today) = (tag(cx), day_in(now, zone));
         let (border, accent, muted, secondary) = (look(cx).border, look(cx).accent, look(cx).surface_muted, look(cx).text_secondary);
         let days = days.iter().map(|day| {
             let here: Vec<&Entry> = entries.iter().filter(|entry| day_in(entry.at, zone) == *day).collect();
@@ -132,7 +132,7 @@ impl CalendarPage {
                     let title = &entry.task.task.title;
                     let tip = format!("{title}: {}", past.map_or_else(|| describe_trigger(&entry.task.task.trigger), str::to_string));
                     let (session, task) = (entry.run.and_then(|run| run.session.clone()), entry.task.clone());
-                    let event = pressable(SharedString::from(entry.key.clone()), format!("{} {title}", time_in(entry.at, zone, tag)), px(5.), window, cx)
+                    let event = pressable(SharedString::from(entry.key.clone()), format!("{} {title}", time_in(entry.at, zone, &tag)), px(5.), window, cx)
                         .flex()
                         .flex_col()
                         .min_w_0()
@@ -144,7 +144,7 @@ impl CalendarPage {
                             Some(session) => open_session(session, window, cx),
                             None => page.edit(Some(task.clone()), window, cx),
                         }))
-                        .child(div().font_features(crate::ui::kit::tabular()).text_color(secondary).child(time_in(entry.at, zone, tag)))
+                        .child(div().font_features(crate::ui::kit::tabular()).text_color(secondary).child(time_in(entry.at, zone, &tag)))
                         .child(div().truncate().child(SharedString::from(title.clone())))
                         .children(past.map(|past| quiet(past, cx)));
                     tooltip::tip(text(event, 400, 12., 16.), tip.into()).into_any_element()
@@ -246,7 +246,7 @@ impl CalendarPage {
         } else if let Some(blocked) = &of.blocked {
             blocked.clone()
         } else {
-            of.next_run_at.map_or("No next run".into(), |next| format!("Next {}: {} {}", relative_time(next, now), day_in(next, zone), time_in(next, zone, crate::i18n::tag(cx))))
+            of.next_run_at.map_or("No next run".into(), |next| format!("Next {}: {} {}", relative_time(next, now), day_in(next, zone), time_in(next, zone, &tag(cx))))
         };
         let missed = if task.skip_missed { "A run more than 10 minutes late is left out." } else { "A missed time runs once when Agent opens." };
         let mut said = format!("{next}. {missed}");
@@ -355,7 +355,12 @@ fn act<T: Send + 'static, F: Future<Output = Result<T, String>> + Send + 'static
 
 /// `Mon, 20 Dec`, as the interface's language has it.
 fn day_name(day: civil::Date, cx: &App) -> String {
-    crate::i18n::day(day, cx)
+    day.at(12, 0, 0, 0).to_zoned(TimeZone::UTC).map(|at| crate::i18n::date(&at, "EEEMMMd", cx)).unwrap_or_default()
+}
+
+/// The language the interface writes its times in.
+fn tag(cx: &App) -> String {
+    cx.try_global::<crate::i18n::Language>().map_or("en".to_string(), |language| language.formats.clone())
 }
 
 /// Asks before a routine is deleted.
@@ -626,7 +631,7 @@ impl Render for Postpone {
             .flex()
             .flex_col()
             .gap(px(12.))
-            .child(Input::new(&self.at, tr_with("New time, on this computer ({zone})", &[("zone", here())], cx)).labelled().error(error))
+            .child(Input::new(&self.at, tr_with("New time, on this computer ({zone})", &[("zone", &here())], cx)).labelled().error(error))
             .child(
                 div()
                     .flex()
