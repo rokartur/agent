@@ -15,7 +15,7 @@ use super::model::{import_sources, imported_title, says_something, start_label};
 use super::projects::{Imported, Projects};
 use super::{Exit, ONBOARDING};
 use crate::host;
-use crate::look::{fade, look, text};
+use crate::look::{fade, look, page_width, text};
 use crate::query;
 use crate::ui::environments::parts::sm;
 use crate::ui::kit::button::Button;
@@ -202,7 +202,7 @@ impl Render for Welcome {
             .gap(px(12.))
             .child(later)
             .child(div().flex().items_center().gap(px(12.)).children(back).children(folder).children(without).child(start));
-        let top = if f32::from(window.viewport_size().width) >= 640. { 80. } else { 48. };
+        let top = if page_width(window, cx) >= 640. { 80. } else { 48. };
         let page = div()
             .mx_auto()
             .flex()

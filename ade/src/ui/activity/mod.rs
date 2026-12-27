@@ -25,7 +25,7 @@ use super::kit::search_field::SearchField;
 use super::kit::select::{Choice, Select};
 use super::nav::{self, Go};
 use crate::host;
-use crate::look::{fade, look, text};
+use crate::look::{fade, look, page_width, text};
 use crate::query::{self, Held};
 
 /// Below this width the list and the reply show one at a time, Tailwind's `md`.
@@ -212,7 +212,7 @@ impl ActivityPage {
             self.selected = select_rows(&self.checked(), self.shown().map(|entry| entry.id.clone()).as_deref(), &self.order(), &id, keys.shift);
         } else {
             (self.selected, self.picked) = (Vec::new(), Some(id));
-            if window.viewport_size().width < px(SPLIT) {
+            if page_width(window, cx) < SPLIT {
                 self.reading = true;
                 self.back.focus(window, cx);
             }
@@ -524,7 +524,7 @@ impl Render for ActivityPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<ActivityPage>) -> impl IntoElement {
         let look = look(cx);
         let (border, secondary, danger) = (look.border, look.text_secondary, look.danger);
-        let wide = window.viewport_size().width >= px(SPLIT);
+        let wide = page_width(window, cx) >= SPLIT;
         let checked = self.checked();
         let shown = self.shown();
         let loaded = self.feed.data(cx).is_some();

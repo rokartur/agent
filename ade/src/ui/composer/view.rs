@@ -51,7 +51,7 @@ use super::trigger_menu::{MenuEvent, Offer, TriggerMenu};
 use super::workspace_paths::{WorkspacePaths, prefix};
 use crate::i18n::{tr, tr_with};
 use crate::look::elements::{self, Asks, Hook};
-use crate::look::{fade, look, text};
+use crate::look::{fade, look, page_width, text};
 use crate::prefs::{self, FollowUp, SendShortcut};
 use crate::query::{self, Held};
 use crate::ui::data;
@@ -1729,7 +1729,7 @@ impl Render for Composer {
         let focused = self.focus.contains_focused(window, cx);
         self.unfolded &= !focused;
         let collapsed = collapses(Rest {
-            narrow: window.viewport_size().width < px(NARROW_VIEW),
+            narrow: page_width(window, cx) < NARROW_VIEW,
             focused: focused || self.unfolded,
             text: &value,
             wrapped: self.tall,

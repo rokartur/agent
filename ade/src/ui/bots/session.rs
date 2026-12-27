@@ -417,7 +417,7 @@ impl Render for Give {
             .child(who)
             .child(how)
             .children(account.map(|account| quiet(format!("It goes on under the account {account}, with its history."), cx)))
-            .child(Textarea::new(&self.text, if self.hand { "What to do next (optional)" } else { "What to do" }).labelled())
+            .child(Textarea::new(&self.text, if self.hand { "What to do next (optional)" } else { "What to do" }).muted(look(cx).text_secondary).labelled())
             .children(notices(&self.ctx.acts, cx))
             .child(foot(&self.dialog, does))
     }
@@ -593,7 +593,7 @@ impl Render for Order {
             .flex_col()
             .gap(px(12.))
             .child(who)
-            .child(Textarea::new(&self.text, "What to do").labelled())
+            .child(Textarea::new(&self.text, "What to do").muted(look(cx).text_secondary).labelled())
             .child(Checkbox::new("order-worktree", self.worktree || own).label("In a new worktree").disabled(own).on_change(cx.processor(|form: &mut Order, on: bool, _, cx| {
                 form.worktree = on;
                 cx.notify();

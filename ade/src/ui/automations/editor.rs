@@ -12,7 +12,7 @@ use gpui_kit::{AnyElement, App, Context, Div, Entity, Role, SharedString, Subscr
 use super::model::{FILTER_OPS, Field, FilterForm, Problem, TaskForm, TriggerKind, Unit, WEEK, placeholders, send_mode_label, thread_mode_label};
 use super::parts::{act, definitions, now};
 use super::tasks::{OpenSession, ScheduledTasks, field_label};
-use crate::look::{look, radius, text};
+use crate::look::{look, page_width, radius, text};
 use crate::query::{self, Held};
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::dialog::{Dialog, Handle, Header, body};
@@ -417,7 +417,7 @@ fn pair(narrow: bool, left: impl IntoElement, right: impl IntoElement) -> Div {
 
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Editor>) -> impl IntoElement {
-        let narrow = f32::from(window.viewport_size().width) <= NARROW;
+        let narrow = page_width(window, cx) <= NARROW;
         let form = &self.form;
         let hook = form.kind == TriggerKind::Webhook;
         let names = placeholders(&form.prompt);

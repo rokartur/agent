@@ -516,7 +516,7 @@ impl gpui_kit::Element for Cards {
         let viewport = window.viewport_size();
         let wide = f32::from(viewport.width).min(360. + 2. * 12.) - 24.;
         // A narrow window has it in the middle, and closer to its edge.
-        let narrow = viewport.width <= px(480.);
+        let narrow = crate::look::page_width(window, cx) <= 480.;
         let left = if narrow { (f32::from(viewport.width) - wide) / 2. } else { f32::from(viewport.width) - 16. - wide };
         let bottom = f32::from(viewport.height) - if narrow { 12. } else { 16. };
         let keys: Vec<usize> = stack.read(cx).toasts.iter().map(|shown| shown.key).collect();

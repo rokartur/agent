@@ -197,7 +197,7 @@ impl BotPage {
             let own = bot.worktree;
             let starts = self.ctx.acts.read(cx).busy == "start";
             let ready = !self.job.prompt.read(cx).value().trim().is_empty() && !view.read_only;
-            let form = card("new-job", "New job", cx).role(Role::Form).child(Textarea::new(&self.job.prompt, if bot.captain { "Give the team a job" } else { "Give it a job" }).labelled()).child(
+            let form = card("new-job", "New job", cx).role(Role::Form).child(Textarea::new(&self.job.prompt, if bot.captain { "Give the team a job" } else { "Give it a job" }).muted(look(cx).text_secondary).labelled()).child(
                 line()
                     .child(Checkbox::new("job-worktree", self.job.worktree || own).label("Work in a new worktree").disabled(bot.project.is_empty() || own).on_change(cx.processor(
                         |page, on, _, cx| {
@@ -345,7 +345,7 @@ impl BotPage {
                     cx.notify();
                 });
             }))
-            .child(Input::new(&self.memories.what, "What to look at").labelled())
+            .child(Input::new(&self.memories.what, "What to look at").muted(look(cx).text_secondary).labelled())
             .child(line().child(button("learn", "Learn from it", Variant::Primary).disabled(off).on_click(cx.listener(|page, _, window, cx| {
                 let what = page.memories.what.read(cx).value().to_string();
                 let change = BotChange::Learn { bot: page.id.clone(), session: page.memories.session.clone(), what };
@@ -366,8 +366,8 @@ impl BotPage {
         let this = cx.weak_entity();
         card("memory-form", "Memory", cx)
             .role(Role::Form)
-            .when(procedure, |card| card.child(Input::new(&form.title, "Name").labelled()))
-            .child(Textarea::new(&form.text, if procedure { "Steps" } else { "Text" }).labelled())
+            .when(procedure, |card| card.child(Input::new(&form.title, "Name").muted(look(cx).text_secondary).labelled()))
+            .child(Textarea::new(&form.text, if procedure { "Steps" } else { "Text" }).muted(look(cx).text_secondary).labelled())
             .child(Choice::new("memory-scope", "Who reads it", scope_key(form.scope)).options(SCOPES.iter().take(known).map(|(scope, label)| (scope_key(*scope), *label))).on_change(
                 move |chosen, _, cx| {
                     let _ = this.update(cx, |page, cx| {

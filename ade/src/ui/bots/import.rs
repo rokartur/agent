@@ -357,7 +357,7 @@ impl Render for Start {
         let choose = card("choose", "2. Choose what to read", cx)
             .role(Role::Form)
             .child(heading("2. Choose what to read"))
-            .child(Input::new(&self.path, "A ZIP, a transcript.md, or a folder with exports of several bots").labelled())
+            .child(Input::new(&self.path, "A ZIP, a transcript.md, or a folder with exports of several bots").muted(look(cx).text_secondary).labelled())
             .child(
                 line()
                     .child(
@@ -982,10 +982,10 @@ impl Render for RoutineForm {
             .flex_col()
             .gap(px(8.))
             .child(runs)
-            .child(Input::new(&self.schedule, "Schedule").labelled())
+            .child(Input::new(&self.schedule, "Schedule").muted(look(cx).text_secondary).labelled())
             .child(zones)
-            .child(Textarea::new(&self.steps, "Steps").labelled())
-            .child(Input::new(&self.recipients, "Recipients").labelled())
+            .child(Textarea::new(&self.steps, "Steps").muted(look(cx).text_secondary).labelled())
+            .child(Input::new(&self.recipients, "Recipients").muted(look(cx).text_secondary).labelled())
             .child(
                 div()
                     .flex()

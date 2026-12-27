@@ -19,7 +19,7 @@ use super::model::{
 use super::page::Providers;
 use super::parts::{Part, card, code, long_list, put, quiet, small, titled};
 use super::secrets;
-use crate::look::{Look, fade, look, mono_family, radius, text};
+use crate::look::{Look, fade, look, mono_family, page_width, radius, text};
 use crate::ui::diagnostics::parts::Copied;
 use crate::ui::icons::{brand, icon};
 use crate::ui::kit::badge::Badge;
@@ -94,7 +94,7 @@ impl Providers {
     pub(super) fn detail(&self, shown: &Shown, own: Vec<AnyElement>, window: &mut Window, cx: &mut Context<Providers>) -> AnyElement {
         let Shown { entry, status, session, .. } = shown;
         let status = status.as_deref();
-        let inset = if window.viewport_size().width >= px(640.) { 16. } else { 12. };
+        let inset = if page_width(window, cx) >= 640. { 16. } else { 12. };
         let registry = entry.command.first().is_some_and(|word| word == REGISTRY);
         let installs = (entry.path.is_none() && entry.id != "antigravity").then(|| self.install(shown, window, cx));
         let signs = !matches!(entry.id.as_str(), "antigravity" | "agent-serve") && (entry.can_login || entry.can_logout);

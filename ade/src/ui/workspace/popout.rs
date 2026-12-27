@@ -8,7 +8,7 @@ use gpui_kit::{AnyWindowHandle, Context, Entity, SharedString, StyleRefinement, 
 use super::controls::drags_window;
 use super::{Away, Issue, Workspace, new_terminal};
 use crate::i18n::tr;
-use crate::look::{look, radius, text};
+use crate::look::{look, page_width, radius, text};
 use crate::ui::dock::layout::{self as panes, Region, tab_key};
 use crate::ui::dock::view::title;
 use crate::ui::icons::icon;
@@ -378,7 +378,7 @@ impl Render for PopOut {
         let raised = look(cx).surface_raised;
         let danger = look(cx).danger;
         let problem = (!self.problem.is_empty()).then(|| text(div().id("problem").role(gpui_kit::Role::Alert).px(px(12.)).py(px(8.)).text_color(danger), 400, 14., 20.).child(self.problem.clone()));
-        let narrow = window.viewport_size().width < px(640.);
+        let narrow = page_width(window, cx) < 640.;
         let toasts = crate::ui::kit::toast_stack::stack(window, cx);
         let flight = desktop::hotkey::flight(window, cx);
         desktop::listens(crate::ui::root(cx).id("pop-out").data("pop-out", serde_json::to_string(&self.tab).unwrap_or_default()).data("session", self.session.clone().unwrap_or_default()), window, cx).relative().flex().flex_col().child(self.header(name, session.is_some() && self.conversation(), cx)).children(problem).child(div().flex_1().min_h_0().bg(raised).child(self.body(narrow, cx))).child(toasts).children(flight)

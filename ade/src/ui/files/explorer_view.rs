@@ -24,7 +24,7 @@ use super::kind::{Kind, kind};
 use super::view::Tool;
 use crate::host;
 use crate::i18n::{tr, tr_with};
-use crate::look::{Look, fade, look, mix, mono_family, radius, text};
+use crate::look::{Look, fade, look, mix, mono_family, page_width, radius, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::context_menu::asked_by;
 use crate::ui::kit::input::InputState;
@@ -415,7 +415,7 @@ impl Explorer {
             .border_color(look.border_subtle)
             .px(px(8.))
             // The narrow window of the web has none.
-            .when(window.viewport_size().width > px(800.), |header| header.pb(px(4.)))
+            .when(page_width(window, cx) > 800., |header| header.pb(px(4.)))
             .child(title(button("refresh", refresh.clone()).on_click(cx.listener(|_, _, _, cx| cx.emit(Event::Refresh))).child(arrows), refresh))
             .child(
                 div()

@@ -23,7 +23,7 @@ use super::parts::{self, Fails, act, clock, confirm, definitions, empty_note, fa
 use super::webhooks::code_block;
 use crate::i18n::tr_with;
 use crate::look::elements::Asks;
-use crate::look::{Look, look, radius, text};
+use crate::look::{Look, look, page_width, radius, text};
 use crate::query::{self, Held};
 use crate::ui::data;
 use crate::ui::kit::alert::{Alert, Tone as AlertTone};
@@ -710,7 +710,7 @@ impl Render for WorkflowsPage {
         }
         let error = self.view.error(cx).or(self.runs.error(cx)).or(self.definitions.error(cx)).cloned();
         let read = self.view.data(cx).cloned().zip(self.definitions.data(cx).cloned()).filter(|_| self.runs.data(cx).is_some());
-        let wide = f32::from(window.viewport_size().width) >= WIDE;
+        let wide = page_width(window, cx) >= WIDE;
         let face = read.map(|(view, known)| self.face(&view.settings, &known, wide, window, cx)).unwrap_or_default();
         self.reveal = false;
         let done = small_button("done", "Done", Variant::Secondary).tooltip("Done (Esc)").on_click(|_, window, cx| go(Go::Panes, window, cx));

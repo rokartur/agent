@@ -11,7 +11,7 @@ use gpui_kit::{App, Context, Entity, Focusable, Role, Window, div, px};
 
 use super::{Terminal, program};
 use crate::i18n::tr;
-use crate::look::{fade, look, radius, text};
+use crate::look::{fade, look, page_width, radius, text};
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::dialog::{Dialog, Handle, Header, Initial, body};
 use crate::ui::kit::overlay::Reason;
@@ -60,7 +60,7 @@ impl Render for SignIn {
     fn render(&mut self, window: &mut Window, cx: &mut Context<SignIn>) -> impl IntoElement {
         let look = look(cx);
         let ended = self.terminal.read(cx).exited(cx);
-        let height = if window.viewport_size().width < px(640.) { 320. } else { 384. };
+        let height = if page_width(window, cx) < 640. { 320. } else { 384. };
         let (label, variant) = if ended.is_some() { ("Done", Variant::Primary) } else { ("Close", Variant::Secondary) };
         let says = ended.clone().unwrap_or_else(|| tr("Running. Closing ends the command.", cx));
         let button = Button::new("close").size_of(Size::Sm).variant(variant).label(tr(label, cx)).on_click(cx.listener(move |this, _, window, cx| {

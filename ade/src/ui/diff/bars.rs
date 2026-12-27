@@ -9,7 +9,7 @@ use super::Diff;
 use super::model::{counts, default_scope, eval_builder, reach};
 use super::parts::{hint, small_pick};
 use super::recorded;
-use crate::look::{fade, look, mono_family, radius, text};
+use crate::look::{fade, look, mono_family, page_width, radius, text};
 use crate::prefs;
 use crate::ui::files::comments;
 use crate::ui::forge::parts::{pressable, sm, xs};
@@ -96,7 +96,7 @@ impl Diff {
             (_, true) => "0 matches".into(),
             _ => format!("{}/{}", self.match_at + 1, self.matches.len()),
         };
-        let place = self.matches.get(self.match_at).filter(|_| window.viewport_size().width >= px(768.)).map(|found| {
+        let place = self.matches.get(self.match_at).filter(|_| page_width(window, cx) >= 768.).map(|found| {
             let line = found.line.map(|line| format!(":{line}")).unwrap_or_default();
             tip(div().id("place").max_w(px(176.)).truncate().text_color(look.text_muted).child(format!("{}{line}", found.file)), found.file.clone())
         });

@@ -21,7 +21,7 @@ use super::parts::{action, ghost, small};
 use super::rows::{CardLimit, LimitRows, OpenUsage};
 use crate::host;
 use crate::i18n::{tr, tr_with};
-use crate::look::{look, radius, text};
+use crate::look::{look, page_width, radius, text};
 use crate::prefs;
 use crate::query::{self, Held};
 use crate::ui::icons::icon;
@@ -610,8 +610,8 @@ impl UsageProviders {
                 .flex_col()
                 .gap(px(8.))
                 .child(small(about, cx))
-                .child(Input::new(&form.url, "Hub URL").labelled().content(InputContentType::Url).disabled(form.fixed || self.changing_hub))
-                .child(Input::new(&form.secret, "Management key").labelled().content(InputContentType::Password).disabled(self.changing_hub))
+                .child(Input::new(&form.url, "Hub URL").muted(look(cx).text_secondary).labelled().content(InputContentType::Url).disabled(form.fixed || self.changing_hub))
+                .child(Input::new(&form.secret, "Management key").muted(look(cx).text_secondary).labelled().content(InputContentType::Password).disabled(self.changing_hub))
                 .child(
                     div()
                         .flex()
@@ -679,8 +679,8 @@ impl Render for UsageProviders {
                 .rounded(radius::LG)
                 .border_1()
                 .border_color(look(cx).border)
-                .child(Input::new(&form.url, "Quota endpoint").labelled().content(InputContentType::Url))
-                .child(Input::new(&form.secret, "Bearer token (optional)").labelled().content(InputContentType::Password))
+                .child(Input::new(&form.url, "Quota endpoint").muted(look(cx).text_secondary).labelled().content(InputContentType::Url))
+                .child(Input::new(&form.secret, "Bearer token (optional)").muted(look(cx).text_secondary).labelled().content(InputContentType::Password))
                 .child(small(about, cx))
                 .child(
                     div()
@@ -701,7 +701,7 @@ impl Render for UsageProviders {
             .flex()
             .flex_col()
             .gap(px(8.))
-            .px(px(if f32::from(window.viewport_size().width) >= 640. { 16. } else { 12. }))
+            .px(px(if page_width(window, cx) >= 640. { 16. } else { 12. }))
             .child(div().flex().items_center().justify_between().gap(px(8.)).child(div().font_weight(FontWeight::MEDIUM).child("Usage providers")).child(add))
             .children(rows)
             .children(form)
@@ -916,8 +916,8 @@ impl UsageCredits {
 
     fn claude(&mut self, ready: bool, cx: &mut Context<UsageCredits>) -> impl IntoElement + use<> {
         let about = "Claude access lasts until you remove it, revoke usage access or quit the app. Reset credits are unavailable for macOS Keychain logins.";
-        let organization = Input::new(&self.organization, tr("Claude organization ID", cx)).labelled().disabled(self.pending);
-        let token = Input::new(&self.token, tr("Claude usage token", cx)).labelled().content(InputContentType::Password).disabled(self.pending);
+        let organization = Input::new(&self.organization, tr("Claude organization ID", cx)).muted(look(cx).text_secondary).labelled().disabled(self.pending);
+        let token = Input::new(&self.token, tr("Claude usage token", cx)).muted(look(cx).text_secondary).labelled().content(InputContentType::Password).disabled(self.pending);
         let label = tr(if ready { "Remove Claude access" } else { "Allow Claude for this session" }, cx);
         let press = action("claude-access", label).disabled(self.pending).on_click(cx.listener(move |this, _, window, cx| this.configure(ready, window, cx)));
         let plan = ready.then(|| self.plan("claude", String::new(), cx));

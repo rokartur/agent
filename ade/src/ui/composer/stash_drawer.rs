@@ -12,7 +12,7 @@ use super::layout::NARROW_VIEW;
 use super::queue_list::attachments;
 use super::stash::{Entry, Stash, age, stash};
 use crate::i18n::{tr, tr_with};
-use crate::look::{duration, fade, look, radius, text};
+use crate::look::{duration, fade, look, page_width, radius, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::overlay::{Align, Initial, Side};
 use crate::ui::kit::popover::Popover;
@@ -245,7 +245,7 @@ impl StashDrawer {
 
 impl Render for StashDrawer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let narrow = window.viewport_size().width < px(NARROW_VIEW);
+        let narrow = page_width(window, cx) < NARROW_VIEW;
         let width = self.anchor.size.width - px(44.);
         let list = self.open.then(|| self.list(narrow, window, cx));
         let this = cx.entity();

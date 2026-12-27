@@ -21,7 +21,7 @@ use gpui_kit::{
 
 use super::policy;
 use crate::i18n::tr;
-use crate::look::{fade, look, mix_srgb, radius, shadow, text};
+use crate::look::{fade, grown, look, mix_srgb, page_width, radius, shadow, text};
 use crate::query::{self, Held};
 use crate::ui::icons::icon;
 use crate::ui::kit::input::{Input, InputState};
@@ -56,10 +56,11 @@ pub const COLUMN: f32 = 896.;
 impl Frame {
     pub fn of(window: &Window, cx: &mut App) -> Frame {
         let whole = f32::from(window.viewport_size().width);
+        let (seen, grown) = (page_width(window, cx), grown(cx));
         let shown = nav::shown(window, cx).read(cx);
-        let sidebar = if shown.sidebar && !shown.compact { shown.sidebar_width + 1. } else { 0. };
+        let sidebar = if shown.sidebar && !shown.compact { (shown.sidebar_width + 1.) / grown } else { 0. };
         let less = LESS.get();
-        Frame::new(whole, whole - sidebar, less)
+        Frame::new(seen, whole - sidebar, less)
     }
 
     /// `less` is how much narrower than the column the rows are.

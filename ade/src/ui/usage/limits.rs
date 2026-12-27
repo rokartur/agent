@@ -9,7 +9,7 @@ use super::format;
 use super::model::{Pace, Runs, STALE, ago, display, limit_notes, pooled, provider_label, resets_in, window_state, window_title};
 use super::parts::{Cell, Table, column, ghost, heading, heat, meter, notes, quiet, small};
 use super::plan::shared_usage;
-use crate::look::{fade, look, radius, text};
+use crate::look::{fade, look, page_width, radius, text};
 use crate::prefs;
 use crate::ui::icons::icon;
 use crate::ui::kit::badge::{self, Badge};
@@ -45,7 +45,7 @@ pub fn view(limits: &UsageLimits, now: i64, room: Pixels, window: &mut Window, c
     let groups = if limits.groups.is_empty() {
         quiet("No agent has reported a limit in the last 7 days. Codex and Claude Code do while a session runs.", cx)
     } else {
-        let columns = if f32::from(window.viewport_size().width) >= 768. { 2 } else { 1 };
+        let columns = if page_width(window, cx) >= 768. { 2 } else { 1 };
         let cards: Vec<_> = limits.groups.iter().enumerate().map(|(at, of)| group(at, of, now, show_used, window, cx)).collect();
         div().grid().grid_cols(columns).gap(px(16.)).children(cards)
     };

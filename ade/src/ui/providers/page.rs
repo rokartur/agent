@@ -28,7 +28,7 @@ use super::model::{VIRTUAL_FROM, health, move_index, offered_providers, row_stat
 use super::parts::{muted, quiet, read, small, status, titled};
 use super::{accounts, acp_login, add, antigravity, failover, forms, grok, history, maintenance, opencode, preferences, registry};
 use crate::host;
-use crate::look::{fade, look, radius, text};
+use crate::look::{fade, look, page_width, radius, text};
 use crate::query::{self, Held};
 use crate::ui::icons::icon;
 use crate::ui::kit::alert::{Alert, Tone};
@@ -705,7 +705,7 @@ impl Providers {
                 .items_center()
                 .justify_start()
                 .gap(px(12.))
-                .px(px(self.inset(window)))
+                .px(px(self.inset(window, cx)))
                 .text_color(secondary)
                 .when_some(shown, |row, shown| row.bg(shown))
                 .when(locked, |row| row.opacity(0.5))
@@ -718,8 +718,8 @@ impl Providers {
         if beside { pane.flex_none().w(px(272.)).border_r_1().rounded_l(px(11.)) } else { pane.border_b_1().rounded_t(px(11.)) }.into_any_element()
     }
 
-    fn inset(&self, window: &Window) -> f32 {
-        if window.viewport_size().width >= px(640.) { 16. } else { 12. }
+    fn inset(&self, window: &Window, cx: &App) -> f32 {
+        if page_width(window, cx) >= 640. { 16. } else { 12. }
     }
 
     fn row(&mut self, at: usize, entry: &ProviderEntry, selected: bool, locked: bool, window: &mut Window, cx: &mut Context<Providers>) -> AnyElement {
@@ -789,7 +789,7 @@ impl Providers {
             .when(at == 0, |row| row.rounded_tl(px(11.)).when(self.room < BESIDE, |row| row.rounded_tr(px(11.))))
             .items_center()
             .gap(px(12.))
-            .px(px(self.inset(window)))
+            .px(px(self.inset(window, cx)))
             .py(px(12.))
             .border_b_1()
             .border_color(border)
@@ -830,7 +830,7 @@ impl Render for Providers {
         let (view, unread) = (self.view.data(cx).cloned(), self.view.error(cx).cloned());
         let offered = self.offered(cx);
         let installed = offered.iter().filter(|entry| entry.path.is_some()).count();
-        let inset = self.inset(window);
+        let inset = self.inset(window, cx);
         let count = view.is_some().then(|| quiet(format!("{installed} of {} installed", offered.len()), cx));
         let refresh = Button::new("refresh all")
             .variant(Variant::Ghost)

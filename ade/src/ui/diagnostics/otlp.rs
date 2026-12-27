@@ -308,7 +308,7 @@ impl TelemetryExport {
 
 impl Render for TelemetryExport {
     fn render(&mut self, window: &mut Window, cx: &mut Context<TelemetryExport>) -> impl IntoElement {
-        let room = Room::of(window);
+        let room = Room::of(window, cx);
         let body = match (self.state.data(cx).cloned(), self.state.error(cx).cloned()) {
             (Some(state), _) => self.form(&state, room, cx).into_any_element(),
             (None, Some(error)) => empty_rows(error.clone(), room, cx).id("export-failed").role(Role::Alert).aria_label(error).text_color(look(cx).danger).into_any_element(),

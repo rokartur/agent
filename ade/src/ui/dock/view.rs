@@ -10,7 +10,7 @@ use gpui_kit::{AnyElement, App, Bounds, Context, CursorStyle, Div, Empty, KeyDow
 use super::layout::{Dock, Group, Id, Node, Region, Zone, tab_key};
 use super::selection::{self, Close};
 use crate::i18n::tr;
-use crate::look::{TITLE_HEIGHT, fade, look, radius, shadow, text};
+use crate::look::{TITLE_HEIGHT, fade, grown, look, page_px, page_width, radius, shadow, text};
 use crate::prefs;
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
@@ -135,8 +135,8 @@ pub struct PanelItem {
 
 impl Workspace {
     /// The width of the row with the panes, the right dock included.
-    pub fn row_width(&self, window: &Window) -> f32 {
-        f32::from(window.viewport_size().width) - self.beside(window)
+    pub fn row_width(&self, window: &Window, cx: &App) -> f32 {
+        page_width(window, cx) - self.beside(window, cx)
     }
 
     /// The width of the right dock beside the panes.
@@ -148,8 +148,8 @@ impl Workspace {
                 navigation::panel_width(&key, cx).or(self.panes.as_ref().and_then(|panes| Some(panes.right.as_ref()?.size as f32))).unwrap_or(PANEL_WIDTH)
             }
         };
-        let viewport = f32::from(window.viewport_size().width);
-        wanted.max(MIN_PANEL_WIDTH).min((viewport * 0.7).min(self.row_width(window) - 360.).max(MIN_PANEL_WIDTH))
+        let viewport = page_width(window, cx);
+        wanted.max(MIN_PANEL_WIDTH).min((viewport * 0.7).min(self.row_width(window, cx) - 360.).max(MIN_PANEL_WIDTH))
     }
 
     fn panel_key(&self, cx: &App) -> String {
@@ -178,7 +178,7 @@ impl Workspace {
                 .flex_none()
                 .min_h_0()
                 .min_w_0()
-                .w(px(dock.size as f32))
+                .w(page_px(dock.size as f32, cx))
                 .max_w(relative(0.48))
                 .data("dock", "left")
                 .child(div().flex().flex_1().min_w_0().min_h_0().child(self.node(&dock.node, Region::Left, window, cx)))
@@ -191,7 +191,7 @@ impl Workspace {
                 .flex_none()
                 .min_h_0()
                 .min_w_0()
-                .h(px(dock.size as f32))
+                .h(page_px(dock.size as f32, cx))
                 .max_h(relative(0.65))
                 .data("dock", "bottom")
                 .child(self.dock_handle(Region::Bottom, cx))
@@ -202,9 +202,9 @@ impl Workspace {
 
     /// The right dock: beside the panes from the window's top, over them in a narrow window, or in their place.
     pub fn right_view(&self, dock: &Dock, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let (sheet, maximized) = (self.sheet(window), self.maximized());
+        let (sheet, maximized) = (self.sheet(window, cx), self.maximized());
         let (back, border) = (look(cx).background, look(cx).border);
-        let viewport = f32::from(window.viewport_size().width);
+        let viewport = page_width(window, cx);
         let view = div()
             .id("right-dock")
             .data("dock", "right")
@@ -222,7 +222,7 @@ impl Workspace {
             view.w_full()
         } else if sheet {
             let width = if viewport <= 760. { (viewport * 0.88).min(384.) } else { (viewport * 0.42).clamp(320., 448.) };
-            view.absolute().top_0().bottom_0().right_0().w(px(width)).occlude().shadow(vec![gpui_kit::BoxShadow { offset: point(px(-2.), px(0.)), ..shadow(0.04, 0., 12., 0.) }]).on_key_down(cx.listener(
+            view.absolute().top_0().bottom_0().right_0().w(page_px(width, cx)).occlude().shadow(vec![gpui_kit::BoxShadow { offset: point(px(-2.), px(0.)), ..shadow(0.04, 0., 12., 0.) }]).on_key_down(cx.listener(
                 |workspace, event: &KeyDownEvent, _, cx| {
                     if event.keystroke.key == "escape" && !event.is_held {
                         cx.stop_propagation();
@@ -231,7 +231,7 @@ impl Workspace {
                 },
             ))
         } else {
-            view.w(px(self.panel_width(window, cx)))
+            view.w(page_px(self.panel_width(window, cx), cx))
         };
         let view = view.child(div().flex().flex_1().min_w_0().min_h_0().child(self.node(&dock.node, Region::Right, window, cx)));
         if sheet || maximized { view.into_any_element() } else { view.child(self.panel_divider(window, cx)).into_any_element() }
@@ -241,7 +241,7 @@ impl Workspace {
         let focus = window.use_keyed_state("panel-divider", cx, |_, cx| cx.focus_handle().tab_stop(true)).read(cx).clone();
         let accent = look(cx).accent;
         let lit = matches!(self.drag, Some(Drag::Panel { .. })) || focus_visible(&focus, window);
-        let limit = navigation::panel_limit(f32::from(window.viewport_size().width), self.row_width(window));
+        let limit = navigation::panel_limit(page_width(window, cx), self.row_width(window, cx));
         let width = self.panel_width(window, cx);
         div()
             .id("panel-divider")
@@ -421,7 +421,7 @@ impl Workspace {
     /// The tab in front of a group.
     fn content(&self, tab: &Tab, region: Region, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let back = look(cx).background;
-        let ground = div().data("tab-content", tab_key(tab)).relative().size_full().overflow_hidden().when(*tab == Tab::Chat || region == Region::Right && self.sheet(window), |ground| ground.bg(back));
+        let ground = div().data("tab-content", tab_key(tab)).relative().size_full().overflow_hidden().when(*tab == Tab::Chat || region == Region::Right && self.sheet(window, cx), |ground| ground.bg(back));
         let chat = *tab == Tab::Chat;
         let Some(open) = self.tabs.get(&tab_key(tab)) else {
             if chat && self.chat().is_none() {
@@ -689,16 +689,18 @@ impl Workspace {
     }
 
     fn dragged(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let limit = navigation::panel_limit(f32::from(window.viewport_size().width), self.row_width(window));
+        let limit = navigation::panel_limit(page_width(window, cx), self.row_width(window, cx));
         let Some(mut drag) = self.drag.take() else { return };
+        // The pointer moves in the interface's pixels, the widths are in the page's.
+        let grown = grown(cx);
         match &mut drag {
             Drag::Rail { from, width, open, shown } => {
-                let next = if *open { *width } else { 0. } + f32::from(at.x - *from);
+                let next = if *open { *width } else { 0. } + f32::from(at.x - *from) * grown;
                 *shown = next >= if *open { navigation::COLLAPSE_WIDTH } else { 48. };
                 let next = if *shown { next } else { *width };
                 self.set_sidebar_width_in(next, window, false, cx);
             }
-            Drag::Panel { from, width, now } => *now = (*width + f32::from(*from - at.x)).round().clamp(MIN_PANEL_WIDTH, limit),
+            Drag::Panel { from, width, now } => *now = (*width + f32::from(*from - at.x) * grown).round().clamp(MIN_PANEL_WIDTH, limit),
             Drag::Split { id, index, row, extent, last } => {
                 let to = if *row { at.x } else { at.y };
                 let moved = f32::from(to - *last) / *extent;
@@ -711,7 +713,7 @@ impl Workspace {
             Drag::Dock { region, last } => {
                 let (to, sign) = if *region == Region::Bottom { (at.y, -1.) } else { (at.x, 1.) };
                 let size = self.panes.as_ref().and_then(|panes| panes.dock(*region)).map_or(0., |dock| dock.size as f32);
-                let size = (size + sign * f32::from(to - *last)).round().max(160.);
+                let size = (size + sign * f32::from(to - *last) * grown).round().max(160.);
                 *last = to;
                 self.edit(|panes| panes.size_dock(*region, size as u32), cx);
             }

@@ -352,6 +352,22 @@ pub fn scale(cx: &App) -> f32 {
     look.choice.interface_size / 16. * look.zoom
 }
 
+/// How much larger the settings alone make the interface: the page's `rem` against its usual 16 px.
+pub fn grown(cx: &App) -> f32 {
+    look(cx).choice.interface_size / 16.
+}
+
+/// The width of the window as the page counted it, for its media queries and the widths it kept in `px`: a larger
+/// interface has larger parts in a page as wide as before, while the View menu's zoom made the page narrower.
+pub fn page_width(window: &Window, cx: &App) -> f32 {
+    f32::from(window.viewport_size().width) * grown(cx)
+}
+
+/// A length in the page's `px`, which a larger interface left alone, in the interface's own pixels.
+pub fn page_px(length: f32, cx: &App) -> Pixels {
+    px(length / grown(cx))
+}
+
 /// The window the change was asked in is being updated now, and would be left out.
 fn resize(cx: &mut App) {
     cx.defer(|cx| {

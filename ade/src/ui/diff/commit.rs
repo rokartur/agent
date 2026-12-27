@@ -18,7 +18,7 @@ use super::model::{Counts, Question, Reason, commit_question, counts};
 use super::parts::{hint as ghost, small_pick, tiny};
 use crate::host;
 use crate::i18n::tr;
-use crate::look::{fade, look, mono_family};
+use crate::look::{fade, look, mono_family, page_width};
 use crate::ui::forge::parts::{labelled_check, plain, xs};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
@@ -472,7 +472,7 @@ impl Render for CommitBar {
         let empty = self.message.read(cx).value().is_empty();
         // The engine counts the blank a line ends with, so the words get as much more room as it takes.
         let message = div().relative().overflow_hidden().child(field).when(empty, |field| field.child(ghost(hint, cx).left(px(11.)).right(px(7.5)).top(px(7.)))).child(self.grip(cx));
-        let wide = window.viewport_size().width >= px(640.);
+        let wide = page_width(window, cx) >= 640.;
         let row = div()
             .flex()
             .flex_col()

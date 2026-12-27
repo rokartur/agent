@@ -25,7 +25,7 @@ use super::sources::{
 use super::toasts;
 use crate::host;
 use crate::look::elements::Asks;
-use crate::look::{duration, fade, look, shadow, text};
+use crate::look::{duration, fade, look, page_width, shadow, text};
 use crate::query::{self, Held};
 use crate::ui::data;
 use crate::ui::icons::icon;
@@ -54,7 +54,7 @@ pub fn open(window: &mut Window, cx: &mut App) {
     let palette = cx.new(|cx| Palette::new(cwd, window, cx));
     let (view, asked, field) = (palette.clone(), palette.clone(), palette.read(cx).text.state.focus_handle(cx));
     let height = f32::from(window.viewport_size().height);
-    let narrow = f32::from(window.viewport_size().width) < NARROW;
+    let narrow = page_width(window, cx) < NARROW;
     let (top, highest) = place(height, narrow);
     let (font, width) = (look(cx).sans.clone(), px(576.));
     let handle = Dialog::new(move |_, _, _| view.clone())

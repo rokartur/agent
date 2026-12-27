@@ -415,7 +415,7 @@ impl Render for Resume {
                 cx.notify();
             })));
         };
-        div().flex().flex_col().w_full().gap(px(8.)).child(Textarea::new(text, "What should it do now?").labelled()).child(
+        div().flex().flex_col().w_full().gap(px(8.)).child(Textarea::new(text, "What should it do now?").muted(look(cx).text_secondary).labelled()).child(
             div()
                 .flex()
                 .gap(px(8.))

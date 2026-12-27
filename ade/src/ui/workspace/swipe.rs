@@ -6,7 +6,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Animation, AnimationExt as _, Context, DispatchPhase, Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent, TouchPhase, Window, canvas, div, point, px};
 
 use super::Workspace;
-use crate::look::look;
+use crate::look::{look, page_px};
 use crate::ui::icons::icon;
 use crate::ui::kit::dialog;
 
@@ -205,7 +205,7 @@ impl Workspace {
                 })
                 .into_any_element(),
         };
-        Some(div().absolute().top_0().bottom_0().right_0().left(px(self.beside(window))).overflow_hidden().child(sign))
+        Some(div().absolute().top_0().bottom_0().right_0().left(page_px(self.beside(window, cx), cx)).overflow_hidden().child(sign))
     }
 }
 

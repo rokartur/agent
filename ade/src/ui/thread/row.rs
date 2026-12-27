@@ -15,7 +15,7 @@ use super::rows::{Body, Call, Footer, Mention, Row, mentions, prompt_comments};
 use super::shown::{self, ForkRequest, is_bare_head, is_shell_result, visible_text};
 use super::transcript::{Act, LANE, Transcript};
 use super::{cards, media, prompt_link, times, tools};
-use crate::look::{fade, look, mix_srgb, mono_family, radius, text};
+use crate::look::{fade, look, mix_srgb, mono_family, page_width, radius, text};
 use crate::prefs::Streaming;
 use crate::ui::data;
 use crate::ui::diagnostics::feedback::RequestCard;
@@ -176,7 +176,7 @@ impl Transcript {
         let flash = self.flash.as_ref().is_some_and(|(id, _)| *id == row.id);
         let wide = matches!(row.body, Body::Html { app: None, .. });
         let body = self.draw_body(ix, at, &row, window, cx);
-        let side = if window.viewport_size().width >= px(640.) { 48. } else { 12. };
+        let side = if page_width(window, cx) >= 640. { 48. } else { 12. };
         let feedback = self.draw_feedback(ix);
         div()
             .id(("row", row.id as u64))

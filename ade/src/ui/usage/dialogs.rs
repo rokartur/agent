@@ -13,7 +13,7 @@ use super::chart::Chart;
 use super::format;
 use super::model::{Aliases, ModelTotals, Prices, Rates, parse_rate, provider_label, resolve_aliases};
 use super::parts::{action, quiet, small};
-use crate::look::{look, mix, text};
+use crate::look::{look, mix, page_width, text};
 use crate::ui::kit::badge::{self, Badge};
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::dialog::{Dialog, Handle, Header, body};
@@ -74,7 +74,7 @@ pub fn model(view: ModelView, dialog: &Handle, window: &Window, cx: &mut App) ->
         ("Per million tokens", model.cost_per_million.map_or("Unknown".into(), |cost| format::usd(cost, &tag))),
         ("Cache savings", of.savings_usd.map_or("Unavailable".into(), |savings| format::usd(savings, &tag))),
     ];
-    let columns = if f32::from(window.viewport_size().width) >= 640. { 3 } else { 2 };
+    let columns = if page_width(window, cx) >= 640. { 3 } else { 2 };
     let unpriced = (of.unpriced_records > 0).then(|| quiet(format!("{} have no billed cost and no catalog price, so their cost is unknown, not zero.", requests(of.unpriced_records)), cx));
     let custom = (of.custom_records > 0).then(|| div().flex().child(Badge::new("custom", format!("Custom price on {}", requests(of.custom_records))).tone(badge::Tone::Info)));
     let priced = (of.unpriced_records > 0 || of.custom_records > 0).then(|| {
@@ -220,9 +220,9 @@ impl Render for PriceForm {
             .flex_col()
             .gap(px(16.))
             .child(Select::new("model", "Model", self.model.clone()).options(options).on_change(pick))
-            .child(Input::new(&self.target, "Map to").labelled())
+            .child(Input::new(&self.target, "Map to").muted(look(cx).text_secondary).labelled())
             .child(small("Map this ID to another model to combine usage and use its price. Leave blank to set rates for unpriced requests.", cx))
-            .child(div().grid().grid_cols(2).gap(px(12.)).children(self.rates.iter().zip(FIELDS).map(|(field, label)| Input::new(field, label).labelled().disabled(mapping))))
+            .child(div().grid().grid_cols(2).gap(px(12.)).children(self.rates.iter().zip(FIELDS).map(|(field, label)| Input::new(field, label).muted(look(cx).text_secondary).labelled().disabled(mapping))))
             .child(text(div(), 400, 14., 20.).id("price-error").role(Role::Alert).min_h(px(20.)).text_color(look(cx).danger).child(self.error.clone()))
             .child(div().flex().justify_end().gap(px(8.)).children(removal).child(Button::new("save").label(if mapping { "Save mapping" } else { "Save price" }).on_click(save)))
             .into_any_element()

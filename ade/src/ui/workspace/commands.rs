@@ -14,6 +14,7 @@ use crate::ui::nav::{Forge, OpenFile, Page};
 use crate::ui::navigation::is_scratch;
 use crate::ui::projects::Intent;
 use crate::ui::tabs::{Area, Ask};
+use crate::ui::thread::ground::ground;
 use crate::ui::{data, environments, files, keys, palette, projects, sessions, settings};
 
 /// Commands about the list of threads or the one in front, which the sidebar runs.
@@ -164,8 +165,16 @@ impl Workspace {
         if there { projects::run(chat, id.into(), window, cx) } else { self.problem("This project has no manual action for that shortcut.", cx) }
     }
 
+    /// Whether a turn runs in the chat. The conversation knows before the sidebar has read its row again.
+    fn turn_runs(&self, window: &Window, cx: &mut Context<Self>) -> bool {
+        let Some(id) = self.chat().map(|chat| chat.id.clone()) else { return false };
+        let ground = ground(&id, false, window, cx).read(cx);
+        let conversation = ground.conversation.read(cx);
+        if conversation.loaded(cx) { ground.busy || conversation.working() } else { self.working(cx) }
+    }
+
     fn pick_workspace(&mut self, intent: Intent, window: &mut Window, cx: &mut Context<Self>) {
-        if matches!(intent, Intent::Base) && self.working(cx) {
+        if matches!(intent, Intent::Base) && self.turn_runs(window, cx) {
             return self.problem("Wait for the current turn to finish before changing branches.", cx);
         }
         match self.chat().filter(|chat| data::is_local_project(chat)).map(|chat| chat.id.clone()) {
@@ -297,7 +306,7 @@ impl Workspace {
         }
         self.remember_focus(window, cx);
         // The sidebar, when it shows, is the first stop.
-        let list = usize::from(self.sidebar_shown(window));
+        let list = usize::from(self.sidebar_shown(window, cx));
         let mut stops: Vec<Area> = Vec::new();
         if list == 1 {
             stops.push(Area { within: self.sidebar.read(cx).focus_handle(cx), first: None });

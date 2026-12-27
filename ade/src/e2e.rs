@@ -605,7 +605,7 @@ fn modifiers(held: &Value) -> Modifiers {
 /// pixels; the View menu's zoom gave the page fewer, as it does here.
 fn grown(cx: &App) -> f32 {
     // The window of a store that cannot be read has no look.
-    cx.try_global::<look::Look>().map_or(1., |look| look.choice.interface_size / 16.)
+    cx.try_global::<look::Look>().map_or(1., |_| look::grown(cx))
 }
 
 /// `line` with the numbers that stand in it as places, the two after its first word and after `to`, in the interface's

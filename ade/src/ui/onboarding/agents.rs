@@ -11,7 +11,7 @@ use gpui_kit::{AnyElement, App, ClickEvent, ClipboardItem, Context, Div, Element
 use super::model::{Agent, AgentState, AgentStep, Groups, SetupStep, SignInStatus, agent_steps, auth_text, headline, installing};
 use super::setup::{Setup, all_queued, to_set_up};
 use crate::host;
-use crate::look::{fade, look, mono_family, radius, text};
+use crate::look::{fade, look, mono_family, page_width, radius, text};
 use crate::ui::environments::parts::{code, kept_focus, sm, small, status, words, xs};
 use crate::ui::icons::{brand, icon};
 use crate::ui::kit::button::{Button, Size, Variant};
@@ -72,7 +72,7 @@ fn mark(entry: &ProviderEntry, size: f32, cx: &App) -> AnyElement {
 
 /// A labelled band of the page: Agents, Projects. Its title stands beside it from 640 px on.
 pub fn section(title: &'static str, window: &Window, cx: &App) -> Section {
-    Section { title, wide: f32::from(window.viewport_size().width) >= 640., border: fade(look(cx).border, 0.6), children: Vec::new() }
+    Section { title, wide: page_width(window, cx) >= 640., border: fade(look(cx).border, 0.6), children: Vec::new() }
 }
 
 #[derive(IntoElement)]
@@ -731,7 +731,7 @@ impl Agents {
             }));
         let mut rows = vec![fold.into_any_element()];
         if shown {
-            let columns = if f32::from(window.viewport_size().width) >= 640. { 2 } else { 1 };
+            let columns = if page_width(window, cx) >= 640. { 2 } else { 1 };
             let available: Vec<_> = groups.available.iter().map(|agent| self.other_row(agent, true, listed, cx).min_w_0()).collect();
             rows.push(div().grid().grid_cols(columns).gap_x(px(32.)).children(available).into_any_element());
             let add = small("add", Variant::Secondary, "Add").disabled(!listed).on_click(|_, window, cx| provider_views::add_custom(window, cx));

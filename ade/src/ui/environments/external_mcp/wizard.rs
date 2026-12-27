@@ -13,7 +13,7 @@ use super::model::{APPS, Gate, McpApp, OTHER_STEPS, Reach, clock, gate, handoff_
 use super::settings::{WIZARD_TITLE, view};
 use super::views::{Card, Levels, card, copy_line, copy_row, emphasized, heading, levels, numbered, pending_list, problem_line, stack};
 use crate::host;
-use crate::look::{look, mono_family, radius, text};
+use crate::look::{look, mono_family, page_width, radius, text};
 use crate::query::Held;
 use crate::ui::environments::client_access;
 use crate::ui::environments::model::now_ms;
@@ -269,7 +269,7 @@ impl Wizard {
     }
 
     fn which(&self, window: &mut Window, cx: &mut Context<Wizard>) -> Div {
-        let columns = if window.viewport_size().width >= px(640.) { 4 } else { 3 };
+        let columns = if page_width(window, cx) >= 640. { 4 } else { 3 };
         let muted = look(cx).surface_muted;
         let cards = APPS.iter().map(|app| {
             let mark = match app.brand {

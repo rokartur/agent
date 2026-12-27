@@ -18,7 +18,7 @@ use super::api::{self, Reply};
 use super::prefs::{self, DEFAULT_PROFILE, INCOGNITO, PROFILES_MAX, Preferences};
 use crate::host;
 use crate::i18n::{count, tr, tr_with};
-use crate::look::{look, radius, text};
+use crate::look::{look, page_width, radius, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::dialog::{Dialog, Handle, Header, body};
@@ -411,7 +411,7 @@ impl Wizard {
         };
         let from = RadioCards::new("from cards", from_title.clone(), from, start).on_choose(choose(|wizard, directory| wizard.directory = directory, directories, cx));
         let into = RadioCards::new("into cards", into_title.clone(), into, at).on_choose(choose(|wizard, target| wizard.target = target, targets, cx));
-        let wide = window.viewport_size().width >= px(640.);
+        let wide = page_width(window, cx) >= 640.;
         let grid = div().flex().gap(px(16.)).when(!wide, |grid| grid.flex_col()).child(list("from", from_title, from)).child(list("into", into_title, into));
         (grid.into_any_element(), at.is_some())
     }

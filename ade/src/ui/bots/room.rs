@@ -236,7 +236,7 @@ impl RoomPage {
         let ready = !edit.name.read(cx).value().trim().is_empty() && !edit.members.is_empty();
         let none = bots.is_empty();
         let back = room.is_some();
-        let fields = fieldset("").child(Input::new(&edit.name, "Name").labelled()).child(checks("room-bots", "Bots").children(bots)).when(none, |fields| fields.child(quiet("Make a bot first.", cx)));
+        let fields = fieldset("").child(Input::new(&edit.name, "Name").muted(look(cx).text_secondary).labelled()).child(checks("room-bots", "Bots").children(bots)).when(none, |fields| fields.child(quiet("Make a bot first.", cx)));
         let foot = div()
             .flex()
             .justify_end()
@@ -397,7 +397,7 @@ impl RoomPage {
             .flex_col()
             .gap(px(6.))
             .pb(px(16.))
-            .child(Textarea::new(&self.message, "Message"))
+            .child(Textarea::new(&self.message, "Message").muted(look(cx).text_secondary))
             .when(!self.refused.is_empty(), |form| form.child(div().id("room-refused").role(Role::Alert).child(self.refused.clone())))
             .child(foot)
             .children(names)

@@ -29,7 +29,7 @@ use super::models;
 use super::triggers::{Trigger, TriggerKind, detect_trigger, insert_skill_command, replace_trigger};
 use crate::host;
 use crate::i18n::{tr, tr_with};
-use crate::look::{look, radius, text};
+use crate::look::{look, page_width, radius, text};
 use crate::query::{self, Held};
 use crate::ui::bots::bots_to_ask;
 use crate::ui::data;
@@ -566,7 +566,7 @@ async fn pulls(app: ade_host::shell::AppHandle, session: String) -> Result<Optio
 impl Render for TriggerMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.field.focus_handle(cx).is_focused(window);
-        let height = if window.viewport_size().width < px(NARROW_VIEW) { 32. } else { 28. };
+        let height = if page_width(window, cx) < NARROW_VIEW { 32. } else { 28. };
         let count = self.shown.items.len();
         let room = f32::from(self.anchor.top()) - 10.;
         let list = (count as f32 * height + 2. * PADDING).min(288.).min(room.max(0.));

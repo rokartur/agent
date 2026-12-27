@@ -16,6 +16,7 @@ use gpui_kit::{App, Div, Edges, Entity, EntityId, FocusHandle, Focusable as _, H
 pub use kit::{InputContentType, InputState};
 
 use super::focus_ring;
+use super::placeholder::tinted;
 use crate::look::elements::Asks;
 use crate::look::{duration, fade, look, radius, text};
 
@@ -50,7 +51,7 @@ macro_rules! field_methods {
                 self
             }
 
-            /// The color of that line, the muted one without it.
+            /// The color of that line and of the placeholder, the muted one without it.
             pub fn muted(mut self, color: gpui_kit::Hsla) -> Self {
                 self.field.muted = Some(color);
                 self
@@ -171,7 +172,7 @@ impl RenderOnce for Input {
         // While a secret is typed no theme's CSS applies.
         let secret = matches!(self.content, Some(InputContentType::Password)).then_some(Asks);
         let inside =
-            div().children(secret).flex().flex_1().min_w_0().capture_action(move |_: &kit::MoveUp, window, cx| up(window, cx)).capture_action(move |_: &kit::MoveDown, window, cx| down(window, cx)).child(inside);
+            div().children(secret).flex().flex_1().min_w_0().capture_action(move |_: &kit::MoveUp, window, cx| up(window, cx)).capture_action(move |_: &kit::MoveDown, window, cx| down(window, cx)).child(tinted(inside, &self.state, self.field.muted));
         // A masked field tells nobody its text and one with a text none its placeholder, only an end to end test.
         frame(self.state.entity_id(), self.field, &focus, 32., inside, window, cx)
             .data("value", self.state.read(cx).value())

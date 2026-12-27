@@ -107,7 +107,7 @@ impl Render for BotComputer {
             )
             .child(
                 bar()
-                    .child(div().flex_1().min_w_0().child(Input::new(&self.address, "Address")))
+                    .child(div().flex_1().min_w_0().child(Input::new(&self.address, "Address").muted(look(cx).text_secondary)))
                     .child(button("visit", if tab.is_empty() { "Open its browser" } else { "Go" }, Variant::Secondary).on_click(cx.listener(|computer, _, _, cx| computer.visit(cx)))),
             )
             .child(match &self.stage {

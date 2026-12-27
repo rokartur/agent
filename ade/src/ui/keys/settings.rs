@@ -17,7 +17,7 @@ use super::rules::{self, Context as Commands, Edit, Input, KeyState};
 use super::settings_model::{self as model, KeyRow};
 use super::{Command, MAC, Recorded, Recording, commands, file};
 use crate::i18n::{tr, tr_with};
-use crate::look::{duration, fade, look, mix_srgb, mono_family, radius, shadow, text};
+use crate::look::{duration, fade, look, mix_srgb, mono_family, page_width, radius, shadow, text};
 use crate::prefs;
 use crate::ui::icons::icon;
 use crate::ui::kit::badge::Badge;
@@ -241,7 +241,7 @@ fn section(id: impl Into<ElementId>, title: SharedString, description: Option<Sh
         .flex_col()
         .min_h(px(28.))
         .gap(px(4.))
-        .px(inset(window))
+        .px(inset(window, cx))
         .child(text(div(), 600, 16., 24.).flex().min_h(px(28.)).items_center().child(title.clone()))
         .children(description.map(|line| text(div(), 400, 12., 16.).text_color(look(cx).text_muted).child(line)));
     div().id(id).role(Role::Region).aria_label(title).flex().flex_col().gap(px(10.)).child(head)
@@ -250,12 +250,12 @@ fn section(id: impl Into<ElementId>, title: SharedString, description: Option<Sh
 /// The space at both sides of a row and a head, more from 40 rem of the window on.
 /// Whether a row of a page of this width has its controls beside its texts: by what its padding and the line around its
 /// group leave of it.
-fn is_wide(page: Pixels, window: &Window) -> bool {
-    page - inset(window) * 2. - px(2.) >= WIDE
+fn is_wide(page: Pixels, window: &Window, cx: &App) -> bool {
+    page - inset(window, cx) * 2. - px(2.) >= WIDE
 }
 
-fn inset(window: &Window) -> Pixels {
-    if window.viewport_size().width >= px(640.) { px(16.) } else { px(12.) }
+fn inset(window: &Window, cx: &App) -> Pixels {
+    if page_width(window, cx) >= 640. { px(16.) } else { px(12.) }
 }
 
 /// `.settings-group`: rows with a line between them.
@@ -282,11 +282,11 @@ fn title(text_: impl Into<SharedString>) -> Div {
 
 impl KeysPage {
     /// `.settings-row`: its texts, and its controls beside them, or under them in a narrow column.
-    fn layout(&self, id: impl Into<ElementId>, texts: Div, controls: Div, window: &Window) -> Stateful<Div> {
-        let wide = is_wide(self.width, window);
+    fn layout(&self, id: impl Into<ElementId>, texts: Div, controls: Div, window: &Window, cx: &App) -> Stateful<Div> {
+        let wide = is_wide(self.width, window, cx);
         div()
             .id(id)
-            .px(inset(window))
+            .px(inset(window, cx))
             .py(px(12.))
             .flex()
             .map(|row| if wide { row.items_center().gap(px(32.)) } else { row.flex_col().gap(px(12.)) })
@@ -502,7 +502,7 @@ impl KeysPage {
         let blocked = problem.is_some_and(|(blocking, _)| blocking);
         let menu = self.row_menu(row, row.id.clone(), focus.contains_focused(window, cx), off, cx);
         let controls = div().children(menu).children(self.key_control(&row.id, &row.command, name, &draft, dirty, blocked, off, window, cx).into_iter().flatten());
-        let line = self.layout(row.id.clone(), texts, controls, window).group(row.id.clone()).track_focus(&focus.tab_stop(false)).role(Role::Group).aria_label(row.title.clone());
+        let line = self.layout(row.id.clone(), texts, controls, window, cx).group(row.id.clone()).track_focus(&focus.tab_stop(false)).role(Role::Group).aria_label(row.title.clone());
         // A link of the settings names the command.
         anchor(div(), format!("keybinding-{}", row.command), window, cx).data("keybinding-row", &row.command).child(line).into_any_element()
     }
@@ -567,7 +567,7 @@ impl KeysPage {
             .child(picker)
             .children(self.key_control(&id, command, title_of.as_ref(), &draft, true, blocked, off, window, cx).into_iter().flatten())
             .child(Tooltip::text(tr("Cancel", cx)).focus(&focus).on(cancel));
-        let row = self.layout(id, texts, controls, window).role(Role::Group).aria_label(named).into_any_element();
+        let row = self.layout(id, texts, controls, window, cx).role(Role::Group).aria_label(named).into_any_element();
         group([row], cx).into_any_element()
     }
 
@@ -579,7 +579,7 @@ impl KeysPage {
         let name = tr("Search keybindings", cx);
         let look = look(cx);
         let strong = look.border_strong;
-        let narrow = window.viewport_size().width < px(640.);
+        let narrow = page_width(window, cx) < 640.;
         let field = text(Field::new(&self.search).appearance(false).bordered(false).focus_bordered(false).role(Role::SearchInput).aria_label(name), 400, 14., 20.).h_auto().p_0();
         let search = div()
             .id("search")
@@ -652,7 +652,7 @@ impl Render for KeysPage {
             .disabled(locked)
             .on_change(|on, _, cx| prefs::change(cx, |preferences| preferences.ade_navigation_keys = on));
         let texts = div().child(title(tr("Use ADE navigation shortcuts", cx))).child(Self::description(cx).child(pretty(&tr_with(explained, &[("keys", &keys)], cx))));
-        let navigation = anchor(div(), "ade-navigation-keys", window, cx).child(self.layout("navigation", texts, div().child(switch), window)).into_any_element();
+        let navigation = anchor(div(), "ade-navigation-keys", window, cx).child(self.layout("navigation", texts, div().child(switch), window, cx)).into_any_element();
 
         let issues = state.issues();
         let warnings = (!issues.is_empty()).then(|| {
@@ -686,7 +686,7 @@ impl Render for KeysPage {
         let measure = canvas(
             move |bounds, window, cx| {
                 let _ = page.update(cx, |page, cx| {
-                    if is_wide(page.width, window) != is_wide(bounds.size.width, window) {
+                    if is_wide(page.width, window, cx) != is_wide(bounds.size.width, window, cx) {
                         cx.notify();
                     }
                     page.width = bounds.size.width;

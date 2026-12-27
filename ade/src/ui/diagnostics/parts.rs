@@ -17,7 +17,7 @@ use gpui_kit::{
 
 use super::model::{self, RelativeTime, Tone, around_value, next_relative_change, relative_time};
 use crate::i18n::{tr, tr_with};
-use crate::look::{fade, look, mix_srgb, radius, text};
+use crate::look::{fade, look, mix_srgb, page_width, radius, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::label::Label;
 use crate::ui::kit::part;
@@ -45,8 +45,8 @@ pub struct Room {
 pub const COLUMN: f32 = 1152.;
 
 impl Room {
-    pub fn of(window: &Window) -> Room {
-        let whole = f32::from(window.viewport_size().width);
+    pub fn of(window: &Window, cx: &App) -> Room {
+        let whole = page_width(window, cx);
         let (inset, gutter) = if whole >= 640. { (20., 24.) } else { (16., 20.) };
         Room { sm: whole >= 640., md: whole >= 768., lg: whole >= 1024., inset, gutter }
     }
@@ -305,7 +305,7 @@ pub struct Table {
 
 impl RenderOnce for Table {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let room = Room::of(window);
+        let room = Room::of(window, cx);
         let look = look(cx).tokens.clone();
         let last = self.columns.len() - 1;
         let open = self.kind == Kind::Open;

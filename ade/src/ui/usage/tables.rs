@@ -11,7 +11,7 @@ use gpui_kit::{AnyElement, App, Div, ElementId, Role, ScrollHandle, SharedString
 use super::format;
 use super::model::{ModelTotals, Period, Span, ago, provider_label, sum};
 use super::parts::{Cell, Table, color, column, mark};
-use crate::look::{duration, fade, look, radius, text};
+use crate::look::{duration, fade, look, page_width, radius, text};
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::tooltip::Tooltip;
 use crate::ui::kit::{focus_ring, focus_visible, part, tabular};
@@ -118,7 +118,7 @@ fn cost(id: impl Into<ElementId>, unknown: bool, partial: bool, usd: f64, custom
 pub fn models(models: Rc<Vec<ModelTotals>>, tokens: bool, providers: Rc<Vec<String>>, select: Choose, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
     let amount = move |model: &ModelTotals| if tokens { model.totals.total_tokens as f64 } else { model.totals.cost_usd };
     let peak = models.iter().map(amount).fold(0., f64::max);
-    let wide = f32::from(window.viewport_size().width) >= 640.;
+    let wide = page_width(window, cx) >= 640.;
     let mut heads = vec![Head("#", Some(32.), false), Head("Model", None, false), Head("Cost", Some(104.), true)];
     if wide {
         heads.push(Head("Share", Some(72.), true));
@@ -157,7 +157,7 @@ pub fn models(models: Rc<Vec<ModelTotals>>, tokens: bool, providers: Rc<Vec<Stri
 }
 
 pub fn sessions(list: Rc<Vec<UsageSessionRow>>, now: i64, open: Choose, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
-    let wide = f32::from(window.viewport_size().width) >= 768.;
+    let wide = page_width(window, cx) >= 768.;
     let mut heads = vec![Head("Session", None, false)];
     if wide {
         heads.push(Head("Project", Some(144.), false));

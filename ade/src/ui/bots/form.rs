@@ -396,7 +396,7 @@ impl BotForm {
         let can = !self.wish.read(cx).value().trim().is_empty() && !busy;
         let mut parts = vec![
             grid(roles).id("bots-roles").role(Role::Group).aria_label("Templates").into_any_element(),
-            Textarea::new(&self.wish, "What should it do?").labelled().into_any_element(),
+            Textarea::new(&self.wish, "What should it do?").muted(look(cx).text_secondary).labelled().into_any_element(),
             div()
                 .flex()
                 .child(button("draft", "Write the profile for me", Variant::Secondary).disabled(!can).loading(drafting).on_click(cx.listener(|form, _, window, cx| form.draft(window, cx))))
@@ -803,8 +803,8 @@ impl Render for BotForm {
             .flex()
             .flex_wrap()
             .gap(px(12.))
-            .child(div().flex_1().flex_basis(px(200.)).min_w(px(200.)).child(Input::new(&self.name, "Name").labelled()))
-            .child(div().flex_1().flex_basis(px(200.)).min_w(px(200.)).child(Input::new(&self.role, "Role").labelled()));
+            .child(div().flex_1().flex_basis(px(200.)).min_w(px(200.)).child(Input::new(&self.name, "Name").muted(look(cx).text_secondary).labelled()))
+            .child(div().flex_1().flex_basis(px(200.)).min_w(px(200.)).child(Input::new(&self.role, "Role").muted(look(cx).text_secondary).labelled()));
         let form = div()
             .id("bot-form")
             .role(Role::Form)

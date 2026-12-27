@@ -19,7 +19,7 @@ use ade_core::layout::{Layout, Tab};
 use ade_host::window::SessionInfo;
 use ade_host::worktrees::ActionsView;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyView, AnyWindowHandle, Context, Entity, FocusHandle, Focusable as _, Pixels, SharedString, Size, Subscription, Task, WeakFocusHandle, Window};
+use gpui_kit::{AnyView, AnyWindowHandle, App, Context, Entity, FocusHandle, Focusable as _, Pixels, SharedString, Size, Subscription, Task, WeakFocusHandle, Window};
 
 use super::dock::layout::{self as panes, Id, Origin, Panes, Region, lane, tab_key, terminal_owner};
 use super::dock::selection::{self, BrowserViews, Closed, Range};
@@ -29,6 +29,7 @@ use super::navigation::{self, COMPACT, Details, SHEET, Visits, is_scratch};
 use super::quit::Quit;
 use super::tabs::{self, Ask, Status, TabContent, TabView};
 use super::{bots, browser, data, desktop, device, drafts, forge, keys, onboarding, projects, providers, settings, sidebar, terminal, thread, usage};
+use crate::look::page_width;
 use crate::query::{self, Held};
 use crate::{host, prefs};
 
@@ -215,7 +216,7 @@ impl Workspace {
         });
         let (sessions, activity, details_setting) = (data::sessions(cx), data::activity(cx), details_setting(cx));
         let rows = data::sidebar(ade_core::sidebar::View::default(), cx);
-        let (width, open) = navigation::sidebar(f32::from(window.viewport_size().width), cx);
+        let (width, open) = navigation::sidebar(page_width(window, cx), cx);
         let quit = cx.new(|cx| Quit::new(window, cx));
         let mut changes = vec![
             query::watch(&sessions, cx),
@@ -234,7 +235,7 @@ impl Workspace {
                 cx.notify();
             }),
             cx.observe_window_bounds(window, |workspace, window, cx| {
-                let viewport = f32::from(window.viewport_size().width);
+                let viewport = page_width(window, cx);
                 workspace.width = navigation::clamp_sidebar(workspace.width, viewport);
                 workspace.drawer &= viewport < COMPACT;
                 cx.notify();
@@ -346,12 +347,12 @@ impl Workspace {
         self.chat()
     }
 
-    fn compact(window: &Window) -> bool {
-        f32::from(window.viewport_size().width) < COMPACT
+    fn compact(window: &Window, cx: &App) -> bool {
+        page_width(window, cx) < COMPACT
     }
 
-    pub fn sheet(&self, window: &Window) -> bool {
-        f32::from(window.viewport_size().width) <= SHEET && self.is_open(Region::Right) && !self.maximized()
+    pub fn sheet(&self, window: &Window, cx: &App) -> bool {
+        page_width(window, cx) <= SHEET && self.is_open(Region::Right) && !self.maximized()
     }
 
     pub fn is_open(&self, region: Region) -> bool {
@@ -362,8 +363,8 @@ impl Workspace {
         self.maximized && self.is_open(Region::Right)
     }
 
-    fn sidebar_shown(&self, window: &Window) -> bool {
-        if Self::compact(window) {
+    fn sidebar_shown(&self, window: &Window, cx: &App) -> bool {
+        if Self::compact(window, cx) {
             return self.drawer;
         }
         match self.drag {
@@ -544,7 +545,7 @@ impl Workspace {
 
     fn give_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // A sheet takes the keyboard as it opens and gives it back to the chat.
-        let sheet = self.sheet(window);
+        let sheet = self.sheet(window, cx);
         if std::mem::replace(&mut self.was_sheet, sheet) != sheet && sheet && self.keyboard.is_none() {
             let front = self.panes.as_ref().and_then(|panes| panes.right.as_ref()?.node.groups().first()?.shown().map(tab_key));
             if let Some(key) = front {
@@ -626,7 +627,7 @@ impl Workspace {
         }
         if let Some((_, device)) = &self.floating_device {
             // A page or the panel's sheet over the chat covers it.
-            let seen = self.page.is_none() && !self.sheet(window);
+            let seen = self.page.is_none() && !self.sheet(window, cx);
             device.update(cx, |device, cx| TabContent::show(device, seen, window, cx));
         }
         let chat = self.chat_id();
@@ -676,7 +677,7 @@ impl Workspace {
             }
             front = panes.shown_groups().iter().filter_map(|group| group.shown()).map(tab_key).collect();
         }
-        let (compact, sidebar) = (Self::compact(window), self.sidebar_shown(window));
+        let (compact, sidebar) = (Self::compact(window, cx), self.sidebar_shown(window, cx));
         let next = Shown {
             session: self.chat_id(),
             page: self.page.as_ref().map(|open| open.page.clone()),
@@ -718,7 +719,7 @@ impl Workspace {
 
     /// Leaves the pages and the drawer for the panes. The composer takes the keyboard when the drawer had it.
     fn show_panes(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if Self::compact(window) && std::mem::take(&mut self.drawer) {
+        if Self::compact(window, cx) && std::mem::take(&mut self.drawer) {
             self.keyboard = Some("chat".into());
         }
         self.page = None;
@@ -759,13 +760,13 @@ impl Workspace {
 
     /// The chat, uncovered: neither a sheet nor the maximized panel stays over it.
     fn uncover_chat(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let sheet = self.sheet(window);
+        let sheet = self.sheet(window, cx);
         self.maximized = false;
         self.edit(|panes| if sheet { panes.open_dock(Region::Right, false).show(Tab::Chat) } else { panes.show(Tab::Chat) }, cx);
     }
 
     fn show_related(&mut self, id: String, panel: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if panel && !Self::compact(window) && self.chat_id().as_ref() != Some(&id) {
+        if panel && !Self::compact(window, cx) && self.chat_id().as_ref() != Some(&id) {
             self.page = None;
             return self.edit(|panes| panes.show_in_panel(&id), cx);
         }
@@ -806,7 +807,7 @@ impl Workspace {
             self.visits.visit(Some(id));
         }
         if region != Some(Region::Right) {
-            if self.sheet(window) {
+            if self.sheet(window, cx) {
                 self.edit(|panes| panes.open_dock(Region::Right, false), cx);
             }
             self.maximized = false;
@@ -954,7 +955,7 @@ impl Workspace {
     }
 
     pub fn toggle_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if Self::compact(window) {
+        if Self::compact(window, cx) {
             if self.drawer {
                 return self.close_drawer(window, cx);
             }
@@ -1293,7 +1294,7 @@ impl Workspace {
         if !floating {
             return self.edit(|panes| panes.show(Tab::Device { name: None }), cx);
         }
-        let sheet = self.sheet(window);
+        let sheet = self.sheet(window, cx);
         self.maximized = false;
         self.edit(|panes| panes.remove("device").open_dock(Region::Right, panes.is_open(Region::Right) && !sheet), cx);
         cx.notify();
@@ -1338,7 +1339,7 @@ impl Render for Workspace {
         self.sync(window, cx);
         self.offer_scripts(window, cx);
         self.give_keyboard(window, cx);
-        let (compact, shown) = (Self::compact(window), self.sidebar_shown(window));
+        let (compact, shown) = (Self::compact(window, cx), self.sidebar_shown(window, cx));
         let root = super::root(cx)
             .id("workspace")
             .role(gpui_kit::Role::Main)

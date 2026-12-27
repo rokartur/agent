@@ -520,7 +520,8 @@ export class Locator extends Queries {
       if (!shows) {
         if (Date.now() > until)
           throw new Error(`${this.what}: it cannot be scrolled into view\n\n${await this.owner.outline()}`);
-        await this.owner.reveal(node);
+        // A menu's first frame may not have its place yet: only what rests out of view is scrolled to.
+        if (box === before) await this.owner.reveal(node);
       } else if (box === before || options.force) {
         if (options.position)
           return { x: node.raw.box[0] + options.position.x, y: node.raw.box[1] + options.position.y, on: node.raw };

@@ -7,6 +7,7 @@ use gpui_kit::{App, Edges, Entity, Focusable as _, SharedString, Window, px};
 pub use kit::TextareaState;
 
 use super::input::{Field, field_methods, frame, inner_style};
+use super::placeholder::tinted;
 
 #[derive(IntoElement)]
 pub struct Textarea {
@@ -30,6 +31,7 @@ impl RenderOnce for Textarea {
         let mut inside = kit::Textarea::new(&self.state).appearance(false).bordered(false).disabled(self.field.disabled).readonly(self.field.read_only).aria_label(self.field.label.clone());
         let style = inner_style(&self.field, edges, cx);
         gpui_kit::Styled::style(&mut inside).refine(&style);
+        let inside = tinted(inside, &self.state, self.field.muted);
         // Tab goes on to the next control, as it does from the web's: a field that took it would hold the keyboard for good.
         let leaves = |to: &'static str| {
             move |window: &mut Window, cx: &mut App| {

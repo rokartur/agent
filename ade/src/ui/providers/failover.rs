@@ -6,7 +6,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Role, SharedString, Window, div, px};
 
 use super::parts::{card, quiet, titled};
-use crate::look::text;
+use crate::look::{page_width, text};
 use crate::ui::kit::segmented_control::SegmentedControl;
 use crate::ui::kit::select::{Choice, Select};
 use crate::ui::kit::switch::Switch;
@@ -34,7 +34,7 @@ fn limited(policy: &FailoverPolicy, next: AllLimited, first: Option<&str>) -> Fa
 
 pub fn settings(view: &ProvidersView, change: Change, window: &mut Window, cx: &mut App) -> AnyElement {
     let (policy, locked) = (view.failover.clone(), view.providers_locked);
-    let inset = if window.viewport_size().width >= px(640.) { 16. } else { 12. };
+    let inset = if page_width(window, cx) >= 640. { 16. } else { 12. };
     let row = |title: &'static str, about: &'static str, control: AnyElement| {
         let words = div().min_w_0().flex_1().child(text(div(), 500, 14., 20.).child(title)).child(quiet(about, cx));
         div().flex().flex_wrap().items_center().gap_x(px(16.)).gap_y(px(8.)).px(px(inset)).py(px(12.)).child(words).child(control).into_any_element()

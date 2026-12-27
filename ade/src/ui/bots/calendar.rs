@@ -500,7 +500,7 @@ impl RoutineForm {
         ];
         match self.form.kind {
             TriggerKind::FixedTime => {
-                fields.push(Input::new(&self.time, "Time").labelled().into_any_element());
+                fields.push(Input::new(&self.time, "Time").muted(look(cx).text_secondary).labelled().into_any_element());
                 let days = WEEK.map(|(day, label)| {
                     let on = self.form.weekdays.contains(&day);
                     button(label, label, if on { Variant::Primary } else { Variant::Secondary }).on_click(cx.listener(move |form, _, _, cx| {
@@ -514,10 +514,10 @@ impl RoutineForm {
                 let unit = Choice::new("routine-unit", "Unit", self.form.unit.label()).options(units).on_change(sets(|form, label| {
                     form.unit = Unit::ALL.into_iter().find(|unit| unit.label() == label).unwrap_or(form.unit);
                 }));
-                fields.push(div().flex().items_end().gap(px(8.)).child(Input::new(&self.every, "Every").labelled()).child(unit).into_any_element());
+                fields.push(div().flex().items_end().gap(px(8.)).child(Input::new(&self.every, "Every").muted(look(cx).text_secondary).labelled()).child(unit).into_any_element());
             }
-            TriggerKind::Cron => fields.push(Input::new(&self.cron, "Cron").labelled().into_any_element()),
-            _ => fields.push(Input::new(&self.run_at, format!("Day and time, on this computer ({})", here())).labelled().into_any_element()),
+            TriggerKind::Cron => fields.push(Input::new(&self.cron, "Cron").muted(look(cx).text_secondary).labelled().into_any_element()),
+            _ => fields.push(Input::new(&self.run_at, format!("Day and time, on this computer ({})", here())).muted(look(cx).text_secondary).labelled().into_any_element()),
         }
         if matches!(self.form.kind, TriggerKind::FixedTime | TriggerKind::Cron) {
             let zones = zone_options(("", format!("This computer's, wherever it is ({})", here())));
@@ -547,8 +547,8 @@ impl Render for RoutineForm {
             .child(Choice::new("routine-bot", "Bot", self.form.bot.clone()).options(bot_options(&self.view, ("", "Choose a bot"))).on_change(move |bot, _, cx| {
                 let _ = this.update(cx, |form, cx| form.set(|form| form.bot = bot, cx));
             }))
-            .child(Input::new(&self.title, "Name").labelled())
-            .child(Textarea::new(&self.prompt, "What to do").labelled())
+            .child(Input::new(&self.title, "Name").muted(look(cx).text_secondary).labelled())
+            .child(Textarea::new(&self.prompt, "What to do").muted(look(cx).text_secondary).labelled())
             .children(when)
             .when(!problem.is_empty(), |form| form.child(div().id("routine-problem").role(Role::Alert).text_color(danger).child(problem)))
             .child(
@@ -610,7 +610,7 @@ impl Render for Postpone {
         let known = parse_local(&self.at.read(cx).value()).is_some();
         let failed = Some(self.acts.read(cx).error.clone()).filter(|error| !error.is_empty());
         let error = if known { failed } else { Some(tr("Pick the day and time.", cx)) };
-        div().flex().flex_col().gap(px(12.)).child(Input::new(&self.at, tr_with("New time, on this computer ({zone})", &[("zone", &here())], cx)).labelled().error(error)).child(
+        div().flex().flex_col().gap(px(12.)).child(Input::new(&self.at, tr_with("New time, on this computer ({zone})", &[("zone", &here())], cx)).muted(look(cx).text_secondary).labelled().error(error)).child(
             div()
                 .flex()
                 .justify_end()
