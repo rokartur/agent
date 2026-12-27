@@ -136,21 +136,22 @@ pub fn picture(id: impl Into<ElementId>, mime: &str, data: &std::rc::Rc<str>, wi
         None
     });
     let Some(image) = held.read(cx).clone() else { return div().into_any_element() };
-    let Some(image) = image else { return chip("image.png", None).into_any_element_in(cx) };
+    let Some(image) = image else { return div().flex().child(chip("image.png", None).into_any_element_in(cx)).into_any_element() };
     let fitted = image.clone().use_render_image(window, cx).map(|drawn| {
         let natural = drawn.size(0).map(|side| side.0 as f32);
         let scale = (480. / natural.width).min(360. / natural.height).min(1.);
         natural.map(|side| px(side * scale))
     });
     let shown = image.clone();
-    gpui_kit::base::Button::new("picture")
+    let button = gpui_kit::base::Button::new("picture")
         .accessibility_label("Open image.png")
         .when_some(fitted, |button, fitted| {
             let picture = img(image).w(fitted.width).h(fitted.height).rounded(radius::MD);
             button.child(div().id("image").role(Role::Image).data("tag", "img").data("src", format!("data:{mime};base64,")).child(picture))
         })
-        .on_click(move |_, window, cx| view(shown.clone(), "image.png".into(), window, cx))
-        .into_any_element()
+        .on_click(move |_, window, cx| view(shown.clone(), "image.png".into(), window, cx));
+    // As wide as the picture: a click beside it is not on it.
+    div().flex().items_start().child(button).into_any_element()
 }
 
 /// The chip of a file: an icon, its name, and what else it offers.
