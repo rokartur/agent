@@ -180,6 +180,7 @@ impl Workspace {
                 .min_w_0()
                 .w(px(dock.size as f32))
                 .max_w(relative(0.48))
+                .data("dock", "left")
                 .child(div().flex().flex_1().min_w_0().min_h_0().child(self.node(&dock.node, Region::Left, window, cx)))
                 .child(self.dock_handle(Region::Left, cx))
         });
@@ -192,6 +193,7 @@ impl Workspace {
                 .min_w_0()
                 .h(px(dock.size as f32))
                 .max_h(relative(0.65))
+                .data("dock", "bottom")
                 .child(self.dock_handle(Region::Bottom, cx))
                 .child(div().flex().flex_1().min_w_0().min_h_0().child(self.node(&dock.node, Region::Bottom, window, cx)))
         });
@@ -205,6 +207,7 @@ impl Workspace {
         let viewport = f32::from(window.viewport_size().width);
         let view = div()
             .id("right-dock")
+            .data("dock", "right")
             .relative()
             .flex()
             .flex_none()
@@ -391,6 +394,7 @@ impl Workspace {
         };
         div()
             .id(("group", id))
+            .data("group", id)
             .role(Role::Region)
             .aria_label(name)
             .relative()
@@ -417,7 +421,7 @@ impl Workspace {
     /// The tab in front of a group.
     fn content(&self, tab: &Tab, region: Region, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let back = look(cx).background;
-        let ground = div().relative().size_full().overflow_hidden().when(*tab == Tab::Chat || region == Region::Right && self.sheet(window), |ground| ground.bg(back));
+        let ground = div().data("tab-content", tab_key(tab)).relative().size_full().overflow_hidden().when(*tab == Tab::Chat || region == Region::Right && self.sheet(window), |ground| ground.bg(back));
         let chat = *tab == Tab::Chat;
         let Some(open) = self.tabs.get(&tab_key(tab)) else {
             if chat && self.chat().is_none() {
@@ -452,6 +456,7 @@ impl Workspace {
         let boxes = self.boxes.clone();
         let mut strip = div()
             .id(("strip", id))
+            .data("strip", id)
             .role(Role::TabList)
             .relative()
             .flex()
@@ -469,7 +474,7 @@ impl Workspace {
         if let Some(tab @ (Tab::Lane { .. } | Tab::Terminal { .. })) = group.shown()
             && let Some(session) = place(tab)
         {
-            let note = div().id(("subtitle", id)).ml_auto().truncate().px(px(8.)).text_color(muted).child(session.branch.clone().unwrap_or_else(|| session.folder.clone()));
+            let note = div().id(("subtitle", id)).data("subtitle", id).ml_auto().truncate().px(px(8.)).text_color(muted).child(session.branch.clone().unwrap_or_else(|| session.folder.clone()));
             strip = strip.child(tooltip::tip(text(note, 400, 12., 16.), session.cwd.clone().into()));
         }
         // Outside the strip's own scrolling, which would move the measure along.
@@ -510,6 +515,8 @@ impl Workspace {
         let (pressed, closed, doubled, keyed) = (key.clone(), tab.clone(), tab.clone(), key.clone());
         let chip = div()
             .id(SharedString::from(format!("tab-{key}")))
+            .data("tab", &key)
+            .data("active-tab", group.active == index)
             .track_focus(&focus)
             .role(Role::Tab)
             .aria_label(label.clone())

@@ -47,6 +47,7 @@ wry = "0.58"
 percent-encoding = "2"
 # The settings' search finds "Język" as "jezyk".
 icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
+regex = "1"
 # The kit derives an action with data through its schema.
 schemars = "1"
 jiff = "0.2"
