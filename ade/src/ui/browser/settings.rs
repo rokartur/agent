@@ -217,6 +217,8 @@ pub fn settings_page(read_only: bool, window: &mut Window, cx: &mut App) -> AnyE
             disabled: false,
         };
         let field = draft(field, |typed, _, cx| prefs::change(cx, |preferences| preferences.custom_search = typed.trim().into()), window, cx);
+        // The width a page gives a field that says none.
+        let field = div().w_full().min_w(px(180.)).child(field).into_any_element();
         let row = row("browser-custom-search-url", "Custom search URL", "Use %s where the search terms go.", None, field, window, cx);
         let usable = is_search_template(&preferences.custom_search);
         row.status((!usable).then(|| tr("Enter an http or https URL containing %s. Searches use DuckDuckGo until then.", cx)))

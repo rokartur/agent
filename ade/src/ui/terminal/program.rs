@@ -601,7 +601,12 @@ fn steers(c: char) -> bool {
 fn directory(address: &str) -> Option<String> {
     let rest = address.strip_prefix("file://")?;
     let path = &rest[rest.find('/')?..];
-    let path = percent_encoding::percent_decode_str(path.split(['?', '#']).next()?).decode_utf8().ok()?;
+    let path = path.split(['?', '#']).next()?;
+    // A percent sign without its two digits is no address.
+    if path.split('%').skip(1).any(|code| !code.get(..2).is_some_and(|code| code.bytes().all(|byte| byte.is_ascii_hexdigit()))) {
+        return None;
+    }
+    let path = percent_encoding::percent_decode_str(path).decode_utf8().ok()?;
     (path.len() <= 4096 && !path.chars().any(steers)).then(|| path.into_owned())
 }
 
@@ -613,7 +618,7 @@ mod tests {
     fn the_folder_a_shell_reports_is_a_plain_path_or_nothing() {
         assert_eq!(directory("file://host/tmp/a%20b").as_deref(), Some("/tmp/a b"));
         assert_eq!(directory("file:///tmp").as_deref(), Some("/tmp"));
-        for bad in ["", "/tmp", "http://host/tmp", "file://host/a%0ab", "file://host/a%E2%80%AEb", "file://host/%ff"] {
+        for bad in ["", "/tmp", "http://host/tmp", "file://host/a%0ab", "file://host/a%E2%80%AEb", "file://host/%ff", "file://host/%ZZ", "file://host/a%2"] {
             assert_eq!(directory(bad), None, "{bad}");
         }
         assert_eq!(directory(&format!("file:///{}", "a".repeat(4096))), None);
