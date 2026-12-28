@@ -1,5 +1,8 @@
+use ::image::codecs::jpeg::JpegEncoder;
+use ::image::error::LimitErrorKind;
+use ::image::{DynamicImage, ImageDecoder, ImageError, ImageReader, ImageResult, Rgb, RgbImage};
 use serde_json::{Value, json};
-use std::io::Write;
+use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -57,6 +60,9 @@ fn unescape(text: &str) -> String {
 /// The Anthropic API refuses images whose base64 data is over 5 MB; base64 carries 3 bytes in 4 chars.
 const MAX_IMAGE_BYTES: u64 = (5 << 20) / 4 * 3;
 
+/// Claude Code's budget for one image. Each request uploads the whole history again, so an image's bytes are sent every turn.
+const FIT_BYTES: usize = 500 << 10;
+
 /// Larger files are not read at all: shrinking one would hold it whole in memory.
 const MAX_SOURCE_BYTES: u64 = 100 << 20;
 
@@ -70,7 +76,7 @@ pub fn block(path: &Path) -> Result<Value, String> {
     let size = metadata.len();
     if size > MAX_SOURCE_BYTES {
         return Err(format!(
-            "{} is {}; images over {} are not attached. Shrink it first, e.g. magick in.png -resize 50% out.jpg.",
+            "{} is {}; images over {} are not attached. Shrink it first.",
             path.display(),
             crate::tools::format_size(size as usize),
             crate::tools::format_size(MAX_SOURCE_BYTES as usize)
@@ -85,44 +91,70 @@ pub(crate) const MAX_IMAGE_SIDE: u32 = 3000;
 
 fn bytes_block(mut bytes: Vec<u8>) -> Result<Value, String> {
     let mut media_type = sniffed_media_type(&bytes).ok_or("Not a PNG, JPEG, GIF or WebP image")?;
-    let longest_side = dimensions(&bytes).map(|(width, height)| width.max(height));
-    let too_wide = longest_side.is_some_and(|side| side > MAX_IMAGE_SIDE);
-    let too_heavy = bytes.len() as u64 > MAX_IMAGE_BYTES;
-    if too_wide || too_heavy {
-        // A 3000 px PNG photo can still be over the byte limit; JPEG brings it under.
-        let format = if too_heavy { "image/jpeg" } else { media_type };
-        (media_type, bytes) = shrunk(&bytes, format, longest_side.unwrap_or(MAX_IMAGE_SIDE).min(MAX_IMAGE_SIDE))?;
+    let too_wide = dimensions(&bytes).is_some_and(|(width, height)| width.max(height) > MAX_IMAGE_SIDE);
+    if too_wide || bytes.len() as u64 > MAX_IMAGE_BYTES {
+        (media_type, bytes) = ("image/jpeg", jpeg(&opaque(&bytes)?, 90)?);
     }
     if bytes.len() as u64 > MAX_IMAGE_BYTES {
         return Err(format!("Still {} after shrinking; the API takes images up to {}", crate::tools::format_size(bytes.len()), crate::tools::format_size(MAX_IMAGE_BYTES as usize)));
     }
-    Ok(json!({"type": "image", "source": {"type": "base64", "media_type": media_type, "data": base64(&bytes)}}))
+    Ok(base64_block(media_type, &bytes))
 }
 
-/// Shrinks the oversized images in `messages`, so a session saved before the side limit can be sent again.
-/// An image that fails to shrink stays as it was; the API's own refusal then names it.
+fn base64_block(media_type: &str, bytes: &[u8]) -> Value {
+    json!({"type": "image", "source": {"type": "base64", "media_type": media_type, "data": base64(bytes)}})
+}
+
+/// Turns the images in `messages` over `FIT_BYTES` or `MAX_IMAGE_SIDE` into JPEGs within both, one thread per image.
+/// An image that cannot be decoded stays as it was; the API's own refusal then names it.
 pub fn fit_history(messages: &mut [Value]) {
-    for message in messages {
-        let Some(blocks) = message["content"].as_array_mut() else { continue };
-        for block in blocks {
-            for result in block.get_mut("content").and_then(Value::as_array_mut).into_iter().flatten() {
-                let _ = fit_block(result);
-            }
-            let _ = fit_block(block);
+    let is_image = |block: &Value| block["type"] == "image";
+    let mut images = Vec::new();
+    for block in messages.iter_mut().filter_map(|message| message["content"].as_array_mut()).flatten() {
+        if is_image(block) {
+            images.push(block);
+        } else if let Some(results) = block.get_mut("content").and_then(Value::as_array_mut) {
+            images.extend(results.iter_mut().filter(|block| is_image(block)));
         }
+    }
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    for batch in images.chunks_mut(cores) {
+        std::thread::scope(|scope| {
+            for image in batch {
+                scope.spawn(|| fit_block(image));
+            }
+        });
     }
 }
 
 fn fit_block(block: &mut Value) -> Result<(), String> {
-    let Some(data) = block.get("source").and_then(|source| source.get("data")?.as_str()).filter(|_| block.get("type").is_some_and(|kind| kind == "image")) else { return Ok(()) };
+    let Some(data) = block["source"]["data"].as_str() else { return Ok(()) };
     // 64 KiB of base64 reaches the frame header of any JPEG but one with a huge EXIF block.
     let head = unbase64(&data[..data.len().min(1 << 16)]);
-    if !head.and_then(|head| dimensions(&head)).is_some_and(|(width, height)| width.max(height) > MAX_IMAGE_SIDE) {
+    let too_wide = head.and_then(|head| dimensions(&head)).is_some_and(|(width, height)| width.max(height) > MAX_IMAGE_SIDE);
+    if !too_wide && data.len() <= FIT_BYTES.div_ceil(3) * 4 {
         return Ok(());
     }
     let bytes = unbase64(data).ok_or("An image in the session is not valid base64")?;
-    *block = bytes_block(bytes)?;
+    *block = base64_block("image/jpeg", &fitted(&bytes)?);
     Ok(())
+}
+
+fn fitted(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let mut image = opaque(bytes)?;
+    for quality in [90, 75] {
+        let jpeg = jpeg(&image, quality)?;
+        if jpeg.len() <= FIT_BYTES {
+            return Ok(jpeg);
+        }
+    }
+    loop {
+        let jpeg = jpeg(&image, 50)?;
+        if jpeg.len() <= FIT_BYTES {
+            return Ok(jpeg);
+        }
+        image = image.thumbnail(image.width() / 2, image.height() / 2);
+    }
 }
 
 /// Width and height from the image header, None when the header is not one this reads.
@@ -156,51 +188,41 @@ pub(crate) fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     }
 }
 
-const SHRINK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+/// A small file can decode to gigabytes, and a failed allocation ends the process.
+const MAX_DECODED_BYTES: u64 = 512 << 20;
 
-/// Scales the image so its longest side is `side` px, with `sips` on macOS, ImageMagick elsewhere. A JPEG stays JPEG,
-/// the rest become PNG: sips cannot write WebP, and a GIF keeps only its first frame.
-fn shrunk(bytes: &[u8], media_type: &'static str, side: u32) -> Result<(&'static str, Vec<u8>), String> {
-    let (media_type, format) = if media_type == "image/jpeg" { ("image/jpeg", "jpeg") } else { ("image/png", "png") };
-    let dir = std::env::temp_dir().join(format!("agent-images-{}", std::process::id()));
-    crate::process::private_dir(&dir)?;
-    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("clock is after 1970").as_nanos();
-    let input = dir.join(format!("{nonce}-in"));
-    let output = dir.join(format!("{nonce}-out.{format}"));
-    std::fs::write(&input, bytes).map_err(|e| format!("Cannot write {}: {e}", input.display()))?;
-    let side = side.to_string();
-    // ImageMagick 6, as Ubuntu ships it, has `convert` and no `magick`; on Windows `convert` is System32's disk converter.
-    let programs: &[&str] = if cfg!(target_os = "macos") {
-        &["sips"]
-    } else if cfg!(windows) {
-        &["magick"]
-    } else {
-        &["magick", "convert"]
+/// The image within `MAX_IMAGE_SIDE` and without transparency, which JPEG lacks. An animation keeps its first frame.
+fn opaque(bytes: &[u8]) -> Result<DynamicImage, String> {
+    let image = decoded(bytes).map_err(|e| format!("Cannot decode the image: {e}"))?;
+    let image = if image.width().max(image.height()) > MAX_IMAGE_SIDE { image.thumbnail(MAX_IMAGE_SIDE, MAX_IMAGE_SIDE) } else { image };
+    if !image.color().has_alpha() {
+        return Ok(image.into_rgb8().into());
+    }
+    let image = image.into_rgba8();
+    // Transparent pixels are usually stored as black, which would hide a screenshot's dark text.
+    let on_white = |x, y| {
+        let [red, green, blue, alpha] = image.get_pixel(x, y).0.map(u32::from);
+        Rgb([red, green, blue].map(|color| ((color * alpha + 255 * (255 - alpha)) / 255) as u8))
     };
-    let mut program = programs[0];
-    let mut result = Err(std::io::ErrorKind::NotFound.into());
-    for &candidate in programs {
-        program = candidate;
-        let mut command = crate::process::command(program);
-        if program == "sips" {
-            command.args(["-s", "format", format, "-Z", &side]).arg(&input).arg("--out").arg(&output);
-        } else {
-            command.arg(format!("{}[0]", input.display())).args(["-resize", &format!("{side}x{side}")]).arg(&output);
-        }
-        result = crate::process::output_within(&mut command, SHRINK_TIMEOUT);
-        if !result.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
-            break;
-        }
+    Ok(RgbImage::from_fn(image.width(), image.height(), on_white).into())
+}
+
+fn decoded(bytes: &[u8]) -> ImageResult<DynamicImage> {
+    let mut decoder = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?.into_decoder()?;
+    if decoder.total_bytes() > MAX_DECODED_BYTES {
+        return Err(ImageError::Limits(LimitErrorKind::InsufficientMemory.into()));
     }
-    let shrunk = std::fs::read(&output);
-    let _ = std::fs::remove_file(&input);
-    let _ = std::fs::remove_file(&output);
-    let finished = result.map_err(|e| format!("Cannot run {program} to shrink an image to {side} px: {e}"))?.ok_or(format!("{program} timed out shrinking an image"))?;
-    if !finished.status.success() {
-        return Err(format!("{program} could not shrink the image: {}", String::from_utf8_lossy(&finished.stderr).trim()));
-    }
-    let shrunk = shrunk.map_err(|e| format!("Cannot read {}: {e}", output.display()))?;
-    Ok((media_type, shrunk))
+    // A phone stores a portrait photo sideways with a note to turn it, and the new JPEG has no such note.
+    let orientation = decoder.orientation()?;
+    let mut image = DynamicImage::from_decoder(decoder)?;
+    image.apply_orientation(orientation);
+    Ok(image)
+}
+
+fn jpeg(image: &DynamicImage, quality: u8) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    image.write_with_encoder(JpegEncoder::new_with_quality(&mut out, quality)).map_err(|e| format!("Cannot write the image as JPEG: {e}"))?;
+    Ok(out)
 }
 
 /// The API rejects a media type that disagrees with the bytes, and a `.png` file can hold a JPEG.
@@ -328,6 +350,7 @@ pub(crate) fn unbase64(text: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use ::image::ImageFormat;
 
     /// A 1x1 PNG.
     pub const PIXEL: [u8; 70] = [
@@ -393,29 +416,85 @@ pub(crate) mod tests {
 
     #[test]
     fn an_oversized_image_in_the_history_is_shrunk_to_the_side_limit() {
-        let file = std::env::temp_dir().join(format!("agent-wide-image-{}.png", std::process::id()));
-        std::fs::write(&file, PIXEL).unwrap();
-        let mut upscale = if cfg!(target_os = "macos") {
-            let mut command = crate::process::command("sips");
-            command.args(["-z", "1920", "3840"]).arg(&file);
-            command
-        } else {
-            let mut command = crate::process::command(if cfg!(windows) { "magick" } else { "convert" });
-            command.arg(&file).args(["-resize", "3840x1920!"]).arg(&file);
-            command
-        };
-        assert!(upscale.output().unwrap().status.success());
-        let wide = std::fs::read(&file).unwrap();
-        std::fs::remove_file(&file).unwrap();
-        assert_eq!(dimensions(&wide), Some((3840, 1920)));
+        let wide = png(3200, 160, || [9, 9, 9, 255]);
+        assert_eq!(dimensions(&wide), Some((3200, 160)));
 
         let image = |bytes: &[u8]| json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": base64(bytes)}});
         let mut messages = [json!({"role": "user", "content": [{"type": "tool_result", "content": [image(&wide)]}, image(&PIXEL), {"type": "text", "text": "look"}]})];
         fit_history(&mut messages);
         let side = |block: &Value| dimensions(&unbase64(block["source"]["data"].as_str().unwrap()).unwrap());
-        assert_eq!(side(&messages[0]["content"][0]["content"][0]), Some((3000, 1500)));
+        assert_eq!(side(&messages[0]["content"][0]["content"][0]), Some((3000, 150)));
         assert_eq!(messages[0]["content"][1], image(&PIXEL));
         assert_eq!(messages[0]["content"][2], json!({"type": "text", "text": "look"}));
+    }
+
+    fn png(width: u32, height: u32, mut pixel: impl FnMut() -> [u8; 4]) -> Vec<u8> {
+        let mut out = Cursor::new(Vec::new());
+        ::image::RgbaImage::from_fn(width, height, |_, _| ::image::Rgba(pixel())).write_to(&mut out, ImageFormat::Png).unwrap();
+        out.into_inner()
+    }
+
+    /// Noise, which compresses to about its raw size: 1.4 MB. Fully transparent, so on white it is one flat color.
+    pub fn heavy_png() -> Vec<u8> {
+        let mut seed = 88_172_645_463_325_252_u64;
+        png(600, 600, || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            [seed as u8, (seed >> 8) as u8, (seed >> 16) as u8, 0]
+        })
+    }
+
+    #[test]
+    fn heavy_images_in_the_history_become_jpegs_on_white() {
+        let heavy = heavy_png();
+        let mut webp = Cursor::new(Vec::new());
+        ::image::load_from_memory(&heavy).unwrap().write_to(&mut webp, ImageFormat::WebP).unwrap();
+        let webp = webp.into_inner();
+        assert!([&heavy, &webp].iter().all(|bytes| bytes.len() > FIT_BYTES && (bytes.len() as u64) < MAX_IMAGE_BYTES));
+        let small = base64_block("image/png", &PIXEL);
+        let mut messages = [json!({"role": "user", "content": [{"type": "tool_result", "content": [base64_block("image/png", &heavy)]}, small, base64_block("image/webp", &webp)]})];
+        fit_history(&mut messages);
+        let content = &messages[0]["content"];
+        for block in [&content[0]["content"][0], &content[2]] {
+            let jpeg = unbase64(block["source"]["data"].as_str().unwrap()).unwrap();
+            assert_eq!((block["source"]["media_type"].as_str(), sniffed_media_type(&jpeg), dimensions(&jpeg)), (Some("image/jpeg"), Some("image/jpeg"), Some((600, 600))));
+            assert!(::image::load_from_memory(&jpeg).unwrap().into_rgb8().pixels().all(|pixel| pixel.0 == [255; 3]));
+        }
+        assert_eq!(content[1], small);
+    }
+
+    #[test]
+    fn an_image_too_detailed_for_the_budget_gets_smaller() {
+        let mut seed = 1_u32;
+        let noise = png(800, 800, || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            [(seed >> 8) as u8, (seed >> 16) as u8, (seed >> 24) as u8, 255]
+        });
+        let jpeg = fitted(&noise).unwrap();
+        assert!(jpeg.len() <= FIT_BYTES, "{}", jpeg.len());
+        assert_eq!(dimensions(&jpeg), Some((400, 400)));
+    }
+
+    #[test]
+    fn a_photo_stored_sideways_is_turned_upright() {
+        let mut photo = jpeg(&DynamicImage::new_rgb8(40, 20), 90).unwrap();
+        // An EXIF block of one tag: orientation 6, turn a quarter clockwise.
+        let exif = b"\xff\xe1\x00\x22Exif\0\0MM\0\x2a\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0";
+        photo.splice(2..2, *exif);
+        assert_eq!(dimensions(&fitted(&photo).unwrap()), Some((20, 40)));
+    }
+
+    #[test]
+    fn an_image_that_would_decode_to_gigabytes_is_refused() {
+        let mut bomb = PIXEL.to_vec();
+        bomb[16..24].copy_from_slice(&[0, 0, 0xff, 0xff, 0, 0, 0xff, 0xff]);
+        // The header's checksum has to match, or the decoder refuses it for that.
+        let mut crc = flate2::Crc::new();
+        crc.update(&bomb[12..29]);
+        bomb[29..33].copy_from_slice(&crc.sum().to_be_bytes());
+        let error = opaque(&bomb).unwrap_err();
+        assert!(error.contains("Memory limit"), "{error}");
     }
 
     #[test]

@@ -575,6 +575,21 @@ fn a_request_over_the_size_limit_is_sent_again_after_a_compaction() {
 }
 
 #[test]
+fn a_heavy_image_is_saved_to_the_session_already_fitted() {
+    let home = std::env::temp_dir().join(format!("agent-fit-image-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let settings = crate::settings::load(&home).unwrap();
+    let session = Session::start(&home.join("sessions"), true, &home, "m").unwrap();
+    let mut agent = Agent::new(Client::new(&home).unwrap(), &settings, home.clone(), home.clone(), session, home.join("sessions"), None);
+    let image = json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": crate::image::base64(&crate::image::tests::heavy_png())}});
+    agent.push(json!({"role": "user", "content": [image]})).unwrap();
+    let resumed = Session::history(agent.session.path.as_ref().unwrap()).unwrap().history;
+    std::fs::remove_dir_all(&home).unwrap();
+    assert_eq!(agent.history.messages[0]["content"][0]["source"]["media_type"], "image/jpeg");
+    assert_eq!(agent.history, resumed);
+}
+
+#[test]
 fn the_small_model_summarizes_only_a_session_that_fits_its_window() {
     let home = std::env::temp_dir().join(format!("agent-summary-model-{}", std::process::id()));
     let cwd = home.join("project");

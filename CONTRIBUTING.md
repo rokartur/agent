@@ -10,11 +10,11 @@ Thank you for your help. Bug reports, fixes and small features are welcome.
 
 ## Build and test
 
-You need a stable Rust toolchain. The tests also run `rg` (ripgrep), `fd` and ImageMagick, so these must be on your `PATH`:
+You need a stable Rust toolchain. The tests also run `rg` (ripgrep) and `fd`, so these must be on your `PATH`:
 
-- macOS: `brew install ripgrep fd imagemagick`
-- Debian or Ubuntu: `sudo apt-get install ripgrep fd-find imagemagick`, then `sudo ln -s "$(command -v fdfind)" /usr/local/bin/fd`
-- Windows: `choco install ripgrep fd imagemagick.app`
+- macOS: `brew install ripgrep fd`
+- Debian or Ubuntu: `sudo apt-get install ripgrep fd-find`, then `sudo ln -s "$(command -v fdfind)" /usr/local/bin/fd`
+- Windows: `choco install ripgrep fd`
 
 ```sh
 cd cli

@@ -1250,7 +1250,10 @@ impl Agent {
     }
 
     /// Saves `entry` to the session file, then applies it to `history`, so memory matches what a resume rebuilds.
-    fn record(&mut self, entry: Value) -> Result<(), String> {
+    fn record(&mut self, mut entry: Value) -> Result<(), String> {
+        if let Some(message) = entry.get_mut("message") {
+            crate::image::fit_history(std::slice::from_mut(message));
+        }
         self.session.append(&entry)?;
         self.history.apply(entry)
     }

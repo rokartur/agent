@@ -79,7 +79,7 @@ For a known name that needs a key, an API key saved in `/login` does the same wi
 
 Rerun the install command to fill in missing tools. Set `AGENT_INSTALL_DEPS` in the environment of the installer to choose what it installs.
 
-- `all` (default) includes the core tools plus Poppler (`pdftotext`), FFmpeg (`ffmpeg` and `ffprobe`), yt-dlp and ImageMagick (macOS uses its built-in `sips`). On macOS and Linux it also checks for SSH and rsync. With Homebrew it installs whisper-cpp for transcription.
+- `all` (default) includes the core tools plus Poppler (`pdftotext`), FFmpeg (`ffmpeg` and `ffprobe`), yt-dlp and, except on macOS, ImageMagick for the model's own commands. On macOS and Linux it also checks for SSH and rsync. With Homebrew it installs whisper-cpp for transcription.
 - `core` checks for Bun, ripgrep and fd. On macOS and Linux it also checks for Git, Bash and grep. On Windows these three are optional and the installer leaves them alone.
 - `none` installs only the agent.
 
