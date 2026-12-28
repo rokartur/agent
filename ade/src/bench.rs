@@ -271,7 +271,14 @@ async fn terminals(board: &Entity<Board>, cx: &mut AsyncWindowContext) -> Result
     let echo = open(board, "echo", ECHO, true, cx)?;
     let program = echo.read_with(cx, |terminal, _| terminal.program().clone());
     let heard = Rc::new(Cell::new(false));
-    let _heard = cx.update(|_, cx| cx.observe(&program, { let heard = heard.clone(); move |_, _| heard.set(true) })).map_err(|_| GONE)?;
+    let _heard = cx
+        .update(|_, cx| {
+            cx.observe(&program, {
+                let heard = heard.clone();
+                move |_, _| heard.set(true)
+            })
+        })
+        .map_err(|_| GONE)?;
     let drawn = board.read_with(cx, |board, _| board.drawn.clone());
     // The program says "ready" and has the keyboard raw.
     sleep(1_500, cx).await;

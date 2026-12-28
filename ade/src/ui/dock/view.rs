@@ -5,7 +5,10 @@ use std::rc::Rc;
 use ade_core::layout::{Axis, Tab};
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, Context, CursorStyle, Div, Empty, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Role, SharedString, Stateful, StyleRefinement, Window, canvas, div, point, px, relative, size};
+use gpui_kit::{
+    AnyElement, App, Bounds, Context, CursorStyle, Div, Empty, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Role, SharedString, Stateful, StyleRefinement, Window, canvas, div, point, px,
+    relative, size,
+};
 
 use super::layout::{Dock, Group, Id, Node, Region, Zone, tab_key};
 use super::selection::{self, Close};
@@ -22,14 +25,37 @@ use crate::ui::workspace::Workspace;
 /// A press that is followed: what it moves, and where it was.
 pub enum Drag {
     /// The edge of the sidebar. `shown` is what the sidebar does while it is dragged.
-    Rail { from: Pixels, width: f32, open: bool, shown: bool },
+    Rail {
+        from: Pixels,
+        width: f32,
+        open: bool,
+        shown: bool,
+    },
     /// The edge of the right panel, `width` wide at the press and `now` since.
-    Panel { from: Pixels, width: f32, now: f32 },
+    Panel {
+        from: Pixels,
+        width: f32,
+        now: f32,
+    },
     /// The handle before child `index` of a split, `extent` long.
-    Split { id: Id, index: usize, row: bool, extent: f32, last: Pixels },
+    Split {
+        id: Id,
+        index: usize,
+        row: bool,
+        extent: f32,
+        last: Pixels,
+    },
     /// The handle of the left or bottom dock.
-    Dock { region: Region, last: Pixels },
-    Tab { key: String, from: Point<Pixels>, moved: bool, drop: Option<Drop> },
+    Dock {
+        region: Region,
+        last: Pixels,
+    },
+    Tab {
+        key: String,
+        from: Point<Pixels>,
+        moved: bool,
+        drop: Option<Drop>,
+    },
 }
 
 /// Where a tab lands when it is let go.
@@ -222,14 +248,14 @@ impl Workspace {
             view.w_full()
         } else if sheet {
             let width = if viewport <= 760. { (viewport * 0.88).min(384.) } else { (viewport * 0.42).clamp(320., 448.) };
-            view.absolute().top_0().bottom_0().right_0().w(page_px(width, cx)).occlude().shadow(vec![gpui_kit::BoxShadow { offset: point(px(-2.), px(0.)), ..shadow(0.04, 0., 12., 0.) }]).on_key_down(cx.listener(
-                |workspace, event: &KeyDownEvent, _, cx| {
+            view.absolute().top_0().bottom_0().right_0().w(page_px(width, cx)).occlude().shadow(vec![gpui_kit::BoxShadow { offset: point(px(-2.), px(0.)), ..shadow(0.04, 0., 12., 0.) }]).on_key_down(
+                cx.listener(|workspace, event: &KeyDownEvent, _, cx| {
                     if event.keystroke.key == "escape" && !event.is_held {
                         cx.stop_propagation();
                         workspace.close_sheet(cx);
                     }
-                },
-            ))
+                }),
+            )
         } else {
             view.w(page_px(self.panel_width(window, cx), cx))
         };
@@ -317,14 +343,8 @@ impl Workspace {
         };
         let row = axis == Axis::Row;
         let boxes = self.boxes.clone();
-        let mut view = div()
-            .flex()
-            .flex_1()
-            .min_h_0()
-            .min_w_0()
-            .when(!row, |view| view.flex_col())
-            .relative()
-            .on_prepaint(move |bounds, _, _| boxes.borrow_mut().entry(id).or_default().bounds = bounds);
+        let mut view =
+            div().flex().flex_1().min_h_0().min_w_0().when(!row, |view| view.flex_col()).relative().on_prepaint(move |bounds, _, _| boxes.borrow_mut().entry(id).or_default().bounds = bounds);
         for (index, child) in children.iter().enumerate() {
             if index > 0 {
                 view = view.child(self.handle(("split", id * 64 + index as u64), row, cx).on_mouse_down(
@@ -421,7 +441,8 @@ impl Workspace {
     /// The tab in front of a group.
     fn content(&self, tab: &Tab, region: Region, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let back = look(cx).background;
-        let ground = div().data("tab-content", tab_key(tab)).relative().size_full().overflow_hidden().when(*tab == Tab::Chat || region == Region::Right && self.sheet(window, cx), |ground| ground.bg(back));
+        let ground =
+            div().data("tab-content", tab_key(tab)).relative().size_full().overflow_hidden().when(*tab == Tab::Chat || region == Region::Right && self.sheet(window, cx), |ground| ground.bg(back));
         let chat = *tab == Tab::Chat;
         let Some(open) = self.tabs.get(&tab_key(tab)) else {
             if chat && self.chat().is_none() {
@@ -478,14 +499,7 @@ impl Workspace {
             strip = strip.child(tooltip::tip(text(note, 400, 12., 16.), session.cwd.clone().into()));
         }
         // Outside the strip's own scrolling, which would move the measure along.
-        div()
-            .relative()
-            .flex()
-            .min_w_0()
-            .when(!first, |frame| frame.flex_1())
-            .on_prepaint(move |bounds, _, _| boxes.borrow_mut().entry(id).or_default().strip = bounds)
-            .child(strip)
-            .into_any_element()
+        div().relative().flex().min_w_0().when(!first, |frame| frame.flex_1()).on_prepaint(move |bounds, _, _| boxes.borrow_mut().entry(id).or_default().strip = bounds).child(strip).into_any_element()
     }
 
     fn tab(&self, group: &Group, index: usize, first: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -535,7 +549,11 @@ impl Workspace {
             None => name,
         };
         let chip = page::text(chip, if chosen && !first { 500 } else { 400 }, 13., 19.5)
-            .map(|chip| if chosen { chip.text_color(foreground).bg(fade(foreground, if first { 0.03 } else { 0.07 })) } else { chip.text_color(secondary).hover(move |chip| chip.text_color(foreground)) })
+            .map(
+                |chip| {
+                    if chosen { chip.text_color(foreground).bg(fade(foreground, if first { 0.03 } else { 0.07 })) } else { chip.text_color(secondary).hover(move |chip| chip.text_color(foreground)) }
+                },
+            )
             .on_prepaint(move |bounds, _, _| {
                 if let Some(place) = boxes.borrow_mut().entry(id).or_default().tabs.get_mut(index) {
                     *place = bounds;
@@ -761,7 +779,8 @@ impl Workspace {
             Drag::Tab { moved, drop, .. } => (if *moved { CursorStyle::ClosedHand } else { CursorStyle::Arrow }, drop.map(|drop| drop.preview())),
         };
         let accent = look(cx).accent;
-        let preview = preview.map(|bounds| div().absolute().left(bounds.left()).top(bounds.top()).w(bounds.size.width).h(bounds.size.height).rounded(radius::MD).border_2().border_color(accent).bg(fade(accent, 0.15)));
+        let preview = preview
+            .map(|bounds| div().absolute().left(bounds.left()).top(bounds.top()).w(bounds.size.width).h(bounds.size.height).rounded(radius::MD).border_2().border_color(accent).bg(fade(accent, 0.15)));
         let (moved, ended) = (cx.weak_entity(), cx.weak_entity());
         let follow = press::follow(
             cursor,
@@ -775,7 +794,6 @@ impl Workspace {
     pub fn thread_windows(cx: &App) -> bool {
         prefs::get(cx).thread_popout_windows_enabled
     }
-
 }
 
 /// The shares of a split once the handle before child `index` moved by the part `moved` of its length; neither side of

@@ -79,7 +79,8 @@ const LOCAL: &str = "local";
 
 /// The one computer the sidebar's filter still shows, when it is another one and `project` has a session there.
 fn filtered_host(hidden: &[String], sessions: &[SessionInfo], project: &str) -> Option<String> {
-    let mut shown: Vec<&str> = std::iter::once(LOCAL).chain(sessions.iter().map(|session| environment_of(&session.command).unwrap_or(LOCAL))).filter(|name| !hidden.iter().any(|hidden| hidden == name)).collect();
+    let mut shown: Vec<&str> =
+        std::iter::once(LOCAL).chain(sessions.iter().map(|session| environment_of(&session.command).unwrap_or(LOCAL))).filter(|name| !hidden.iter().any(|hidden| hidden == name)).collect();
     shown.sort_unstable();
     shown.dedup();
     let [only] = shown[..] else { return None };

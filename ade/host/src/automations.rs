@@ -27,8 +27,8 @@ use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
-use ade_core::store::now_ms;
 use crate::shell::AppHandle;
+use ade_core::store::now_ms;
 
 use engine::{Engine, Host, SessionEvent};
 use listener::Listener;

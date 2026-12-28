@@ -3,10 +3,10 @@
 
 use std::sync::Mutex;
 
+use crate::shell::State;
 use ade_core::projects::Form;
 use ade_core::store::Store;
 use serde::Serialize;
-use crate::shell::State;
 
 #[derive(Debug, Serialize, specta::Type)]
 pub struct ProjectEntry {

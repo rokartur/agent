@@ -26,8 +26,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use ade_core::policy::{UpdateLimits, UpdateMode};
 use crate::shell::{AppHandle, State};
+use ade_core::policy::{UpdateLimits, UpdateMode};
 
 pub use cli::{CliCheck, CliUpdate};
 use feed::{Offer, Platform, Source};

@@ -13,8 +13,8 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use serde_json::json;
 use crate::shell::AppHandle;
+use serde_json::json;
 
 use crate::client_access;
 

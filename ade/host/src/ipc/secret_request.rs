@@ -4,11 +4,11 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::shell::AppHandle;
 use ade_core::event::Event;
 use ade_core::store::{SessionMeta, Store};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use crate::shell::AppHandle;
 
 use super::Sessions;
 use super::app_approval::{self, Ended};

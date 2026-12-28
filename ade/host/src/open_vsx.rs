@@ -49,7 +49,8 @@ fn read(url: &str, limit: usize) -> Result<Vec<u8>, String> {
     }
     let curl = crate::updates::tools::tool(if cfg!(windows) { "curl.exe" } else { "curl" })?;
     let limits = limit.to_string();
-    let args = ["-q", "--silent", "--fail", "--proto", "=https", "--proto-redir", "=https", "--location", "--max-redirs", "5", "--connect-timeout", "8", "--max-time", "15", "--max-filesize", &limits, "--"];
+    let args =
+        ["-q", "--silent", "--fail", "--proto", "=https", "--proto-redir", "=https", "--location", "--max-redirs", "5", "--connect-timeout", "8", "--max-time", "15", "--max-filesize", &limits, "--"];
     let answer = curl.sealed().args(args).arg(whole.as_str()).stdin(Stdio::null()).stderr(Stdio::null()).output().map_err(|error| error.to_string())?;
     // 63 is curl's own word for a file past the limit.
     if answer.stdout.len() > limit || answer.status.code() == Some(63) {
@@ -141,7 +142,10 @@ mod tests {
         })
         .unwrap();
         assert_eq!(found.iter().map(|found| (&*found.title, &*found.version, &*found.license)).collect::<Vec<_>>(), [("Night", "1.2.0", "MIT")]);
-        assert_eq!(search_with("x", |url, _| if url.contains("search") { Ok(br#"{"extensions":[{"namespace":"a","name":"b"}]}"#.to_vec()) } else { Err("no".into()) }).unwrap_err(), "Could not read the Open VSX results.");
+        assert_eq!(
+            search_with("x", |url, _| if url.contains("search") { Ok(br#"{"extensions":[{"namespace":"a","name":"b"}]}"#.to_vec()) } else { Err("no".into()) }).unwrap_err(),
+            "Could not read the Open VSX results."
+        );
         assert_eq!(search_with("x", |_, _| Ok(b"{}".to_vec())).unwrap_err(), INVALID);
     }
 

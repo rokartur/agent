@@ -5,10 +5,10 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use crate::shell::State;
 pub use ade_core::store::EditorDraft;
 use ade_core::store::{self, EditorDrafts, Store};
 use serde::{Deserialize, Serialize};
-use crate::shell::State;
 
 /// Past this a file does not open in the editor.
 const EDITOR_LIMIT: u64 = 4 << 20;

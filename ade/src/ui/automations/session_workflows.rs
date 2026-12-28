@@ -12,8 +12,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClipboardItem, Context, FocusHandle, Focusable, KeyDownEvent, KeystrokeEvent, Role, ScrollHandle, SharedString, Subscription, Task, Window, div, relative};
 
 use super::parts::reveal;
-use crate::look::page::{px, text};
 use crate::host;
+use crate::look::page::{px, text};
 use crate::look::{look, radius};
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::dialog::{Dialog, Handle, Header, Initial, body};

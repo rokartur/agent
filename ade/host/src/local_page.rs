@@ -8,8 +8,8 @@ mod server;
 use std::path::{PathBuf, is_separator};
 use std::sync::{Arc, Mutex};
 
-use serde::Serialize;
 use crate::shell::{State, Url, Window};
+use serde::Serialize;
 
 pub use app_document::{McpAppCsp, content_policy};
 pub use server::random_id;

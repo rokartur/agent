@@ -1,6 +1,7 @@
 //! Automatic branch names are opt-in. Repository files cannot enable a side
 //! turn or supply model instructions. Private and remote threads never participate.
 use super::{Live, Sessions, command_of, launch_of};
+use crate::shell::AppHandle;
 use ade_core::{
     agents,
     event::Event,
@@ -11,7 +12,6 @@ use std::{
     path::Path,
     sync::{Arc, Mutex},
 };
-use crate::shell::AppHandle;
 
 fn preferences(store: &Store, project: &str) -> Option<WorktreeDefaults> {
     let layers = store.layers(project);

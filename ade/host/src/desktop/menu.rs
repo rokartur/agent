@@ -529,10 +529,7 @@ mod tests {
             lines[from..from + 5].to_vec()
         };
         assert_eq!(view(None)[1], "View › ---");
-        assert_eq!(
-            view(Some(("http://127.0.0.1:5173", true)))[..4],
-            ["View › Use Custom Frontend…", "View › http://127.0.0.1:5173 (disabled)", "View › Restore Bundled Frontend", "View › ---"]
-        );
+        assert_eq!(view(Some(("http://127.0.0.1:5173", true)))[..4], ["View › Use Custom Frontend…", "View › http://127.0.0.1:5173 (disabled)", "View › Restore Bundled Frontend", "View › ---"]);
         assert_eq!(
             view(Some(("/work/R&D/dist", false))),
             ["View › Use Custom Frontend…", "View › /work/R&D/dist (disabled)", "View › Saved frontend unavailable (disabled)", "View › Restore Bundled Frontend", "View › ---"]

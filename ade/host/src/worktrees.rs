@@ -12,6 +12,7 @@ pub mod finish;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::shell::{AppHandle, State};
 use ade_core::store::{Layers, Section, SessionMeta, Store};
 use ade_core::workspace::job::{self, Control, Event, Log, Outcome, ScriptStatus, Settled};
 use ade_core::workspace::layout::{self, Layout};
@@ -19,7 +20,6 @@ use ade_core::workspace::plan::{self, Action, BranchPreview, Options, Pick, Plan
 use ade_core::workspace::recover::{self, Candidate, Entry, Kind, Pruned, Rules, Verdict};
 use ade_core::workspace::{self, Creation, Discard};
 use serde::{Deserialize, Serialize};
-use crate::shell::{AppHandle, State};
 
 /// The event every window hears: one `JobEvent` per step, line and end of a job.
 pub const EVENT: &str = "worktree-job";

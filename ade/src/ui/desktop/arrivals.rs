@@ -284,14 +284,18 @@ async fn open_new(link: NewThreadLink, cx: &mut AsyncWindowContext) -> Result<()
             }
             return Ok(());
         }
-        Decision::Scratch => return {
-            let _: () = drop(start_draft("", &link, false, cx).await);
-            Ok(())
-        },
-        Decision::Draft(project) => return {
-            let _: () = drop(start_draft(&project.path, &link, false, cx).await);
-            Ok(())
-        },
+        Decision::Scratch => {
+            return {
+                let _: () = drop(start_draft("", &link, false, cx).await);
+                Ok(())
+            };
+        }
+        Decision::Draft(project) => {
+            return {
+                let _: () = drop(start_draft(&project.path, &link, false, cx).await);
+                Ok(())
+            };
+        }
         Decision::PullRequest { project, pull_request } => {
             if ask(Question::PullRequest { project: project.clone(), pull_request: pull_request.clone() }, cx).await.is_none() {
                 return Ok(());
@@ -310,10 +314,12 @@ async fn open_new(link: NewThreadLink, cx: &mut AsyncWindowContext) -> Result<()
     let destination = clone_destination(&info, &repository);
     match ask(Question::MissingRepository { repository: repository.clone(), destination: destination.clone() }, cx).await {
         None => return Ok(()),
-        Some(Answer::Without) => return {
-            let _: () = drop(start_draft("", &link, true, cx).await);
-            Ok(())
-        },
+        Some(Answer::Without) => {
+            return {
+                let _: () = drop(start_draft("", &link, true, cx).await);
+                Ok(())
+            };
+        }
         Some(Answer::Yes) => {}
     }
     let url = repository.url.clone();

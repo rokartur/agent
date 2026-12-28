@@ -14,11 +14,11 @@ use super::model::{amount, belongings, dollars, folder_name, job_label, job_tone
 use super::parts::*;
 use super::state::{Acts, BOTS};
 use super::{new_job, new_memory};
-use crate::look::page::px;
 use crate::look::look;
+use crate::look::page::px;
 use crate::query::{self, Held};
-use crate::ui::icons::icon;
 use crate::ui::automations::model::format_when;
+use crate::ui::icons::icon;
 use crate::ui::kit::badge::{Badge, Tone};
 use crate::ui::kit::button::Variant;
 use crate::ui::kit::checkbox::Checkbox;
@@ -198,21 +198,24 @@ impl BotPage {
             let own = bot.worktree;
             let starts = self.ctx.acts.read(cx).busy == "start";
             let ready = !self.job.prompt.read(cx).value().trim().is_empty() && !view.read_only;
-            let form = card("new-job", "New job", cx).role(Role::Form).child(Textarea::new(&self.job.prompt, if bot.captain { "Give the team a job" } else { "Give it a job" }).muted(look(cx).text_secondary).labelled()).child(
-                line()
-                    .child(Checkbox::new("job-worktree", self.job.worktree || own).label("Work in a new worktree").disabled(bot.project.is_empty() || own).on_change(cx.processor(
-                        |page, on, _, cx| {
-                            page.job.worktree = on;
+            let form = card("new-job", "New job", cx)
+                .role(Role::Form)
+                .child(Textarea::new(&self.job.prompt, if bot.captain { "Give the team a job" } else { "Give it a job" }).muted(look(cx).text_secondary).labelled())
+                .child(
+                    line()
+                        .child(Checkbox::new("job-worktree", self.job.worktree || own).label("Work in a new worktree").disabled(bot.project.is_empty() || own).on_change(cx.processor(
+                            |page, on, _, cx| {
+                                page.job.worktree = on;
+                                cx.notify();
+                            },
+                        )))
+                        .child(Checkbox::new("job-no-merge", !self.job.may_merge).label("Nothing may be merged").on_change(cx.processor(|page, on: bool, _, cx| {
+                            page.job.may_merge = !on;
                             cx.notify();
-                        },
-                    )))
-                    .child(Checkbox::new("job-no-merge", !self.job.may_merge).label("Nothing may be merged").on_change(cx.processor(|page, on: bool, _, cx| {
-                        page.job.may_merge = !on;
-                        cx.notify();
-                    })))
-                    .child(spacer())
-                    .child(button("job-start", "Start", Variant::Primary).disabled(!ready).loading(starts).on_click(cx.listener(|page, _, window, cx| page.start(window, cx)))),
-            );
+                        })))
+                        .child(spacer())
+                        .child(button("job-start", "Start", Variant::Primary).disabled(!ready).loading(starts).on_click(cx.listener(|page, _, window, cx| page.start(window, cx)))),
+                );
             parts.push(form.into_any_element());
         }
         let mut jobs: Vec<_> = view.jobs.iter().filter(|job| job.bot == bot.id).collect();

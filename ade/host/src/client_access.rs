@@ -38,8 +38,8 @@ pub(crate) mod uploads;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use serde::Serialize;
 use crate::shell::{AppHandle, State};
+use serde::Serialize;
 
 // What a module that mounts routes is written against.
 #[allow(unused_imports)]

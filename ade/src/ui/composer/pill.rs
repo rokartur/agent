@@ -9,8 +9,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Animation, AnimationExt as _, AnyElement, App, Div, ElementId, Hsla, SharedString, Stateful, Window, div, relative};
 
 use crate::look::page::{px, text};
-use crate::ui::icons::icon;
 use crate::look::{fade, look, mix_srgb, radius, shadow};
+use crate::ui::icons::icon;
 use crate::ui::kit::{focus_ring, focus_visible, tabular};
 
 type Toggle = Rc<dyn Fn(&mut Window, &mut App)>;

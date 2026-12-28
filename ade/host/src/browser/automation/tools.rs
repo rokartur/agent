@@ -5,8 +5,8 @@
 //! its `t3_preview_list` and `t3_preview_close` carry Agent's name here.
 //! Copyright (c) 2026 T3 Tools Inc. MIT license in web/public/licenses/t3-code-MIT.txt.
 
-use serde_json::{Map, Value, json};
 use crate::shell::Url;
+use serde_json::{Map, Value, json};
 
 pub const LIST: &str = "agent_preview_list";
 pub const CLOSE: &str = "agent_preview_close";

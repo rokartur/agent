@@ -16,6 +16,7 @@ use std::sync::Mutex;
 use std::task::Poll;
 use std::time::Duration;
 
+use crate::shell::AppHandle;
 use ade_core::agents;
 use ade_core::sidebar::{Kind, Status, View};
 use ade_core::store::{Section, Store, read_json, write_json};
@@ -23,7 +24,6 @@ use ade_core::workspace::plan::Pick;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use crate::shell::AppHandle;
 
 use crate::sidebar::Listing;
 

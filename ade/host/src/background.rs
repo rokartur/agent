@@ -18,9 +18,9 @@ mod tests;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::shell::AppHandle;
 use ade_core::store::{self, SessionMeta, Settings, Store};
 use serde_json::Value;
-use crate::shell::AppHandle;
 
 pub use activity::{Profile, Values};
 pub use power::{Pause, Schedule};
@@ -164,9 +164,7 @@ pub fn stays(app: &AppHandle) -> bool {
 /// The schedule in effect, for the page's own probes and for the settings page, which shows a pause. This is the one
 /// command that may run `pmset` and `ioreg`, so it works off the main thread.
 pub async fn background_schedule(app: AppHandle) -> Result<Schedule, String> {
-    crate::shell::task::spawn_blocking(move || schedule(&app))
-        .await
-        .map_err(|error| format!("Agent could not read the power state ({error}). Background probes keep their last schedule. Try again."))
+    crate::shell::task::spawn_blocking(move || schedule(&app)).await.map_err(|error| format!("Agent could not read the power state ({error}). Background probes keep their last schedule. Try again."))
 }
 
 /// At the window's start: the sessions whose turn the last quit cut off resume, each at most once, and the others

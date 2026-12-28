@@ -5,9 +5,9 @@ use super::{
     model::{Run, RunStatus},
     workflows,
 };
+use crate::shell::AppHandle;
 use ade_core::store::now_ms;
 use serde_json::{Value, json};
-use crate::shell::AppHandle;
 
 pub(crate) fn workflow_request(app: &AppHandle, args: &[String]) -> Result<Value, String> {
     let automations = app.try_state::<Automations>().ok_or("Workflows are not ready.")?;

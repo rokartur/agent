@@ -24,8 +24,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
 use crate::shell::{AppHandle, Edit, Request, State, Window, WindowAct};
+use serde::{Deserialize, Serialize};
 
 use crate::os::{self, Opened};
 pub use cli_command::CliCommandState;

@@ -68,7 +68,6 @@ impl Appearance {
     pub fn terminal_choices(&self) -> TerminalChoices {
         model::terminal_choices(&self.shown, &self.effective)
     }
-
 }
 
 /// Reads the saved appearance; the first window opens with `choice`.

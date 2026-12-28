@@ -6,9 +6,9 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
+use crate::shell::{State, Window};
 use ade_core::store::Store;
 use serde_json::{Value, json};
-use crate::shell::{State, Window};
 
 use super::Browsers;
 use crate::environments::{self, Environments};

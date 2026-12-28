@@ -4,12 +4,12 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use crate::shell::State;
 use ade_core::review::git::{self, CheckoutInfo, CommitError, CommitOutcome, CommitRequest, DiffScope, LineCounts, ReviewSnapshot};
 use ade_core::review::hunks::{self, HunkAction};
 use ade_core::store::Store;
 use ade_core::workspace;
 use serde::Serialize;
-use crate::shell::State;
 
 /// Result of `review_commit`: either the created commit or a structured, recoverable error.
 #[derive(Debug, Serialize, specta::Type)]

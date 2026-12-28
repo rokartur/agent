@@ -12,8 +12,8 @@ use gpui_kit::{Bounds, Context, Entity, Pixels, Role, SharedString, Subscription
 
 use super::parts::{acts_on, button, empty, field};
 use super::state::{Acts, BOTS, bots};
-use crate::look::page::px;
 use crate::host;
+use crate::look::page::px;
 use crate::look::{look, radius};
 use crate::query::{self, Held};
 use crate::ui::device::Device;

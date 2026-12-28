@@ -3,7 +3,6 @@
 use std::sync::{Mutex, OnceLock};
 use std::thread::JoinHandle;
 
-
 /// Whether a middle click pastes the PRIMARY selection. Blink does it on every platform that has one; the desktop's
 /// own setting decides, and only Linux has such a setting.
 pub struct PrimaryPaste {

@@ -3,9 +3,9 @@
 
 use std::sync::Mutex;
 
+use crate::shell::AppHandle;
 use ade_core::store::{NotificationMode, Notifications, Store};
 use serde::Serialize;
-use crate::shell::AppHandle;
 
 use crate::notice::{self, About};
 

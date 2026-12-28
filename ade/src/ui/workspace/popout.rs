@@ -56,7 +56,14 @@ impl Workspace {
         let after = if matches!(tab, Tab::Browser { .. }) { before.clone() } else { before.remove(&key) };
         let label = ade_host::window::next_pop_out();
         let owner_id = owner.as_ref().map(|owner| owner.id.clone());
-        self.away.push(Away { tab: tab.clone(), origin: panes::Origin { before, after: after.clone() }, owner: owner_id.clone().filter(|_| conversation), label: label.clone(), window: None, terminal: None });
+        self.away.push(Away {
+            tab: tab.clone(),
+            origin: panes::Origin { before, after: after.clone() },
+            owner: owner_id.clone().filter(|_| conversation),
+            label: label.clone(),
+            window: None,
+            terminal: None,
+        });
         self.issue = None;
         self.change(after, cx);
         let saved = drafts::flush(cx);
@@ -155,7 +162,9 @@ impl PopOut {
         query::watch(&list, cx).detach();
         desktop::hears_paste(window, cx).detach();
         // The other commands are the main window's; a tab that is no conversation has none.
-        let own = |id: &str| matches!(id, "ade::PopOutTab" | "ade::ThreadDetails" | "ade::TogglePanel" | "terminal::ToggleTerminal" | "ade::ReviewChanges" | "ade::PickModel") || id.starts_with("modelPicker.");
+        let own = |id: &str| {
+            matches!(id, "ade::PopOutTab" | "ade::ThreadDetails" | "ade::TogglePanel" | "terminal::ToggleTerminal" | "ade::ReviewChanges" | "ade::PickModel") || id.starts_with("modelPicker.")
+        };
         let conversation = matches!(tab, Tab::Chat | Tab::Lane { .. });
         let others: Vec<_> = keys::commands(cx).iter().map(|spec| spec.id.clone()).filter(|id| !conversation || !own(id)).collect();
         keys::skip(window, others, cx);
@@ -303,7 +312,11 @@ impl PopOut {
 
     fn header(&self, name: SharedString, buttons: bool, cx: &mut Context<PopOut>) -> impl IntoElement + use<> {
         let border = look(cx).border_subtle;
-        let bar = drags_window(div().id("pop-out-bar")).flex().flex_none().items_center().h(px(40.)).gap(px(8.)).border_b_1().border_color(border).pr(px(12.)).pl(px(if cfg!(target_os = "macos") { 90. } else { 12. }));
+        let bar = drags_window(div().id("pop-out-bar")).flex().flex_none().items_center().h(px(40.)).gap(px(8.)).border_b_1().border_color(border).pr(px(12.)).pl(px(if cfg!(target_os = "macos") {
+            90.
+        } else {
+            12.
+        }));
         let tool = |id: &'static str, label: &str, glyph: &str, pressed: bool, cx: &gpui_kit::App| {
             let pressed_back = look(cx).foreground.opacity(0.09);
             Button::new(id).size_of(Size::Sm).variant(Variant::Ghost).name(tr(label, cx)).pressed(pressed).when(pressed, |button| button.bg(pressed_back)).child(icon(glyph, 16.))
@@ -323,7 +336,11 @@ impl PopOut {
         let border = look(cx).border;
         let message = |said: SharedString| text(div().id("message").role(gpui_kit::Role::Status).p(px(16.)), 400, 14., 20.).child(said).into_any_element();
         if matches!(self.tab, Tab::Browser { .. }) {
-            let back = Button::new("view-browser").size_of(Size::Sm).variant(Variant::Secondary).child(tr("Return to main window to view browser", cx)).on_click(cx.listener(|pop, _, window, cx| pop.give_back(window, cx)));
+            let back = Button::new("view-browser")
+                .size_of(Size::Sm)
+                .variant(Variant::Secondary)
+                .child(tr("Return to main window to view browser", cx))
+                .on_click(cx.listener(|pop, _, window, cx| pop.give_back(window, cx)));
             let page = div().size_full().flex().flex_col().items_center().justify_center().gap(px(12.)).p(px(16.));
             return text(page, 400, 14., 20.).child(tr("This browser tab is in the main window", cx)).child(back).into_any_element();
         }
@@ -332,9 +349,11 @@ impl PopOut {
             return message(tr(if self.list.data(cx).is_none() { "Opening session…" } else { "This session is unavailable. Close this window and reopen the session from the sidebar." }, cx));
         }
         let Some(view) = &self.view else { return message(tr("Select a session", cx)) };
-        let main = div().flex().flex_col().flex_1().min_w_0().child(div().data("tab-content", "chat").flex_1().min_h_0().child(view.view().cached(fill()))).children(self.terminal.as_ref().filter(|_| self.show_terminal).map(|(id, terminal)| {
-            div().data("tab-content", format!("terminal:{id}")).flex_none().h(gpui_kit::relative(0.4)).border_t_1().border_color(border).child(terminal.view().cached(fill()))
-        }));
+        let main = div().flex().flex_col().flex_1().min_w_0().child(div().data("tab-content", "chat").flex_1().min_h_0().child(view.view().cached(fill()))).children(
+            self.terminal.as_ref().filter(|_| self.show_terminal).map(|(id, terminal)| {
+                div().data("tab-content", format!("terminal:{id}")).flex_none().h(gpui_kit::relative(0.4)).border_t_1().border_color(border).child(terminal.view().cached(fill()))
+            }),
+        );
         let panel = self.panel.as_ref().map(|(shown, view)| {
             let back = look(cx).background;
             let pressed = look(cx).foreground.opacity(0.09);
@@ -381,6 +400,14 @@ impl Render for PopOut {
         let narrow = page_width(window, cx) < 640.;
         let toasts = crate::ui::kit::toast_stack::stack(window, cx);
         let flight = desktop::hotkey::flight(window, cx);
-        desktop::listens(crate::ui::root(cx).id("pop-out").data("pop-out", serde_json::to_string(&self.tab).unwrap_or_default()).data("session", self.session.clone().unwrap_or_default()), window, cx).relative().flex().flex_col().child(self.header(name, session.is_some() && self.conversation(), cx)).children(problem).child(div().flex_1().min_h_0().bg(raised).child(self.body(narrow, cx))).child(toasts).children(flight)
+        desktop::listens(crate::ui::root(cx).id("pop-out").data("pop-out", serde_json::to_string(&self.tab).unwrap_or_default()).data("session", self.session.clone().unwrap_or_default()), window, cx)
+            .relative()
+            .flex()
+            .flex_col()
+            .child(self.header(name, session.is_some() && self.conversation(), cx))
+            .children(problem)
+            .child(div().flex_1().min_h_0().bg(raised).child(self.body(narrow, cx)))
+            .child(toasts)
+            .children(flight)
     }
 }

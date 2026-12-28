@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex};
 
+use crate::shell::AppHandle;
 use ade_core::bots::plan::{Import, Item};
 use ade_core::bots::routines::Routine;
 use ade_core::bots::{self as core, Action, Approval, Bot, BotState, Job, Memory, Message, Room, Version};
@@ -25,7 +26,6 @@ use ade_core::log::redact;
 use ade_core::store::{SessionMeta, Store, now_ms};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use crate::shell::AppHandle;
 
 use crate::ipc::{self, Sessions};
 

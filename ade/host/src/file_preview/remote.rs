@@ -5,10 +5,10 @@ use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::sync::Mutex;
 
+use crate::shell::AppHandle;
 use ade_core::log::redact;
 use ade_core::store::Store;
 use serde_json::{Value, json};
-use crate::shell::AppHandle;
 
 use super::{OpenTarget, RemoteRead, RemoteWorkspace};
 

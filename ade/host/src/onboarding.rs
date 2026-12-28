@@ -19,10 +19,10 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use crate::shell::AppHandle;
 use ade_core::event::{Event, Record};
 use ade_core::store::{self, SessionMeta, Store};
 use serde_json::{Map, Value};
-use crate::shell::AppHandle;
 
 use history::Source;
 pub use types::*;

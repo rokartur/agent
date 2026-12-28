@@ -168,8 +168,7 @@ impl Node {
         match self {
             Node::Group(group) => (!group.tabs.is_empty()).then_some(Node::Group(group)),
             Node::Split { id, axis, sizes, children } => {
-                let (mut kept, sizes): (Vec<Node>, Vec<u32>) =
-                    children.into_iter().enumerate().filter_map(|(at, child)| Some((child.pruned()?, sizes.get(at).copied().unwrap_or(SHARE)))).unzip();
+                let (mut kept, sizes): (Vec<Node>, Vec<u32>) = children.into_iter().enumerate().filter_map(|(at, child)| Some((child.pruned()?, sizes.get(at).copied().unwrap_or(SHARE)))).unzip();
                 match kept.len() {
                     0 => None,
                     1 => kept.pop(),

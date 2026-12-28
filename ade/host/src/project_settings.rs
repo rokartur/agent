@@ -19,9 +19,9 @@ mod tests;
 
 use std::sync::Mutex;
 
+use crate::shell::AppHandle;
 use ade_core::store::Store;
 use serde::Serialize;
-use crate::shell::AppHandle;
 
 use model::{Change, Preview, Snapshot, Target};
 

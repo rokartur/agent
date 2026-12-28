@@ -4,10 +4,10 @@
 
 use std::sync::Mutex;
 
+use crate::shell::State;
 use ade_core::agents;
 use ade_core::event::{Event, PluginStatus};
 use ade_core::store::{SessionMeta, Store};
-use crate::shell::State;
 
 use super::Sessions;
 

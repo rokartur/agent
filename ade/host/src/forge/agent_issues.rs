@@ -1,10 +1,10 @@
 //! The issue tools of a session's agent, by T3 Code's names, on the tracker of its folder's repository. The links of a
 //! thread are in `issue_links.rs`; the agent's own permission mode decides whether a call runs.
 
+use crate::shell::AppHandle;
 use ade_core::store::SessionMeta;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use crate::shell::AppHandle;
 
 use super::agent::{self, BAD_CURSOR, BODY, Desk, PAGE, cursor, cut, or_null, page_of, parse, text};
 use super::issue_links::{Target, Tracker, number};

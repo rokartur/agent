@@ -60,11 +60,20 @@ pub enum Request {
     /// The unread count on the app's icon; None clears it.
     Badge(Option<u32>),
     /// Posts a system notification; a click on it goes to `notice::clicked` with `key`.
-    Notify { key: String, title: String, body: String },
+    Notify {
+        key: String,
+        title: String,
+        body: String,
+    },
     /// Builds the application menu anew: its language or what it lists changed.
     Menu,
     /// The system's folder or file chooser over the window; None for a cancel.
-    Pick { window: String, folder: bool, start: Option<PathBuf>, answer: async_channel::Sender<std::result::Result<Option<PathBuf>, String>> },
+    Pick {
+        window: String,
+        folder: bool,
+        start: Option<PathBuf>,
+        answer: async_channel::Sender<std::result::Result<Option<PathBuf>, String>>,
+    },
     /// Makes a web page over a window, and answers once it is there.
     Page(Box<crate::view::Spec>, async_channel::Sender<std::result::Result<(), String>>),
     View(String, crate::view::Act),

@@ -77,11 +77,13 @@ fn known(cx: &App) -> bool {
 
 impl Layer {
     pub fn new(window: &mut Window, cx: &mut Context<Layer>) -> Layer {
-        let heard = known(cx).then(|| host::on_in("desktop-frontend", window, cx, |layer: &mut Layer, _: Value, window, cx| {
-            // The View menu names the saved frontend.
-            host::set_menu(cx);
-            layer.read(window, cx);
-        }));
+        let heard = known(cx).then(|| {
+            host::on_in("desktop-frontend", window, cx, |layer: &mut Layer, _: Value, window, cx| {
+                // The View menu names the saved frontend.
+                host::set_menu(cx);
+                layer.read(window, cx);
+            })
+        });
         let mut layer = Layer { state: FrontendState::default(), problem: SharedString::default(), busy: false, page: None, _changes: heard };
         layer.read(window, cx);
         layer
@@ -484,14 +486,7 @@ impl Picker {
             .flex_col()
             .gap(px(12.))
             .child(div().text_color(quiet).child("Agent will load this frontend at startup. Switch back anytime from View."))
-            .child(
-                div()
-                    .flex()
-                    .items_end()
-                    .gap(px(8.))
-                    .child(div().flex_1().min_w_0().child(Input::new(&self.source, FIELD).labelled().error(self.error.clone())))
-                    .child(browse),
-            )
+            .child(div().flex().items_end().gap(px(8.)).child(div().flex_1().min_w_0().child(Input::new(&self.source, FIELD).labelled().error(self.error.clone()))).child(browse))
             .child(text(div(), 400, 12., 16.).text_color(quiet).child(hint))
             .child(note)
             .child(div().flex().justify_end().gap(px(8.)).child(cancel).child(trust))

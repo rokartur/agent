@@ -5,12 +5,12 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
+use crate::shell::AppHandle;
 use ade_core::forge::{self, Outcome};
 use ade_core::store::{SessionMeta, Store};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use crate::shell::AppHandle;
 
 use super::ci::Run;
 use super::pr::{self, ForgeLineComment, ForgeQuery};

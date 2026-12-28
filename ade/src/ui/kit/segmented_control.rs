@@ -106,7 +106,14 @@ impl RenderOnce for SegmentedControl {
                 .child(label)
                 .children(ring)
         });
-        let list = div().relative().flex().flex_none().p(px(PADDING)).child(pill(px(x), px(width), cx)).children(self.tint.map(|color| pill(px(x), px(width), cx).border_0().shadow_none().bg(color))).children(options);
+        let list = div()
+            .relative()
+            .flex()
+            .flex_none()
+            .p(px(PADDING))
+            .child(pill(px(x), px(width), cx))
+            .children(self.tint.map(|color| pill(px(x), px(width), cx).border_0().shadow_none().bg(color)))
+            .children(options);
         div()
             .id(self.id.clone())
             .role(Role::Group)

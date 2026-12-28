@@ -5,6 +5,7 @@ use super::{
     config::{self, Custom},
     probe, registry,
 };
+use crate::shell::Window;
 use ade_core::{
     agents::{
         Launch, acp,
@@ -18,7 +19,6 @@ use std::{
     sync::{Arc, LazyLock, Mutex},
     time::Duration,
 };
-use crate::shell::Window;
 
 const BAD: &str = "Choose an enabled local ACP provider.";
 const FAILED: &str = "The ACP agent could not complete sign-in. Check its login and try again.";

@@ -1,9 +1,9 @@
 //! An opt-in pair of physical modifiers, only when another app has focus.
 //! The monitor never subscribes to key presses or reads typed characters.
+use crate::shell::AppHandle;
 use ade_core::snap::Window;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use crate::shell::AppHandle;
 
 use super::{Permission, Tools, permissions};
 

@@ -2,6 +2,7 @@
 //! credentials. A fresh check under the same store lock as send_prompt claims
 //! the original user message only if no intervening work makes replay unsafe.
 use super::{FailoverMode, Probes, Resend, Suggestion, failover};
+use crate::shell::{AppHandle, State};
 use crate::{
     diagnostics::time::iso,
     ipc::{self, Sessions},
@@ -19,7 +20,6 @@ use std::{
     sync::{Mutex, OnceLock, mpsc},
     time::Duration,
 };
-use crate::shell::{AppHandle, State};
 
 const DELAYS: [u64; 3] = [2, 5, 15];
 

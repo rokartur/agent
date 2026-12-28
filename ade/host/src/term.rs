@@ -6,9 +6,9 @@ use std::io::{Read, Write};
 use std::sync::{Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 use crate::shell::Channel;
 use crate::shell::{AppHandle, State, Window};
+use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 
 #[cfg(any(target_os = "linux", all(test, unix)))]
 mod browser;

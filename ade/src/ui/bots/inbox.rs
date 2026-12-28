@@ -14,8 +14,8 @@ use super::model::{InboxEntry, InboxKind, WorkEntry, WorkFilter, active_work, am
 use super::parts::*;
 use super::prefs;
 use super::state::{Acts, BOTS};
-use crate::look::page::px;
 use crate::host;
+use crate::look::page::px;
 use crate::look::{look, radius};
 use crate::query::{self, Held};
 use crate::ui::composer::question_form::{QuestionForm, Request, Send, to_host};

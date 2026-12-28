@@ -74,7 +74,8 @@ fn spoken(lines: Lines) -> String {
 impl ThreadChanges {
     pub fn new(session: String, open: impl Fn(&mut Window, &mut App) + 'static, cx: &mut Context<ThreadChanges>) -> ThreadChanges {
         let id = session.clone();
-        let counts = query::query(format!("thread-changes/{session}"), move |app: AppHandle| ade_host::review::commands::review_line_counts(app.state(), id.clone()), cx).fresh_for(Duration::from_secs(5), cx);
+        let counts =
+            query::query(format!("thread-changes/{session}"), move |app: AppHandle| ade_host::review::commands::review_line_counts(app.state(), id.clone()), cx).fresh_for(Duration::from_secs(5), cx);
         let seen = query::watch(&counts, cx);
         let looks = cx.spawn(async move |this, cx| {
             loop {
@@ -86,7 +87,6 @@ impl ThreadChanges {
         });
         ThreadChanges { counts, open: Rc::new(open), focus: cx.focus_handle(), _looks: looks, _seen: seen }
     }
-
 }
 
 /// The table of the tooltip: each kind with its lines, then all of them.

@@ -216,7 +216,6 @@ impl Stash {
     pub fn has_files(&self, id: &str, now: u64) -> bool {
         self.files.contains_key(id) && self.list.iter().any(|entry| entry.id == id && now.saturating_sub(entry.at) < FILE_LIFETIME)
     }
-
 }
 
 #[cfg(test)]

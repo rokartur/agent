@@ -17,8 +17,7 @@ pub enum Kind {
 
 pub const KINDS: [Kind; 5] = [Kind::Code, Kind::Tests, Kind::Mocks, Kind::Generated, Kind::Docs];
 
-impl Kind {
-}
+impl Kind {}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Lines {

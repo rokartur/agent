@@ -8,13 +8,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use crate::shell::AppHandle;
 use ade_core::bots::import::{self, Conversation, Package};
 use ade_core::bots::plan::{self, Found, Import, Placed};
 use ade_core::bots::routines::{Routine, When};
 use ade_core::log::redact;
 use ade_core::store::{SessionMeta, Store, now_ms};
 use serde::Serialize;
-use crate::shell::AppHandle;
 
 use super::{PlanView, RoutineView, report, state};
 use crate::automations::Automations;

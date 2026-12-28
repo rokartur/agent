@@ -93,13 +93,26 @@ pub enum Go {
     /// The chat shows this session, in front of any page.
     Session(String),
     /// Shows a session in a lane beside the chat, or in the place of the lane of `replace`.
-    Lane { session: String, replace: Option<String> },
+    Lane {
+        session: String,
+        replace: Option<String>,
+    },
     /// Shows a side conversation or its parent: in the right panel, or in the chat.
-    Related { session: String, panel: bool },
+    Related {
+        session: String,
+        panel: bool,
+    },
     /// A side conversation ends: its lane goes, or the chat goes back to its parent.
-    CloseSide { session: String, parent: String },
+    CloseSide {
+        session: String,
+        parent: String,
+    },
     /// A message was sent with an intent for what the pane shows next; `lane` is the session of the lane it was sent in.
-    Advance { lane: Option<String>, after: After, next: Option<String> },
+    Advance {
+        lane: Option<String>,
+        after: After,
+        next: Option<String>,
+    },
     /// Shows the session where it already is: its own window, its lane, or the chat.
     Reveal(String),
     /// Shows a tab, where it is or in the place its kind has.
@@ -114,41 +127,85 @@ pub enum Go {
     Forward,
     /// Starts a session: in `project`, an empty one for none, or in the project in front. `command` is the agent's
     /// command line, None for the computer the sidebar's filter leaves.
-    New { project: Option<String>, command: Option<Vec<String>> },
+    New {
+        project: Option<String>,
+        command: Option<Vec<String>>,
+    },
     /// Starts a session, or asks for its project first when there are several; `here` never asks.
-    StartThread { here: bool },
+    StartThread {
+        here: bool,
+    },
     /// Opens a project's latest session, or its first.
     Project(String),
     /// The worktree of this session's review was removed: its tabs close and a session of the repository opens.
-    WorktreeRemoved { tab: Tab, repository: String },
+    WorktreeRemoved {
+        tab: Tab,
+        repository: String,
+    },
     /// Shows the browser, at `url`.
-    Browser { url: Option<String>, remember: bool },
+    Browser {
+        url: Option<String>,
+        remember: bool,
+    },
     /// A page another app opens, Agent being the default browser: a tab beside the page that shows, else a session of
     /// its own with the page large.
     WebPage(String),
     /// The tabs of the agents of the session in front; `front` comes to the front.
-    AgentTabs { tabs: Vec<Tab>, front: Option<Tab> },
+    AgentTabs {
+        tabs: Vec<Tab>,
+        front: Option<Tab>,
+    },
     /// A page over the chat in a small window, in the tab `agent` of an agent when it is there; None closes it.
     FloatPage(Option<(String, Option<String>)>),
     /// A browser tab of its own.
-    BrowserTab { url: Option<String>, profile: Option<String> },
+    BrowserTab {
+        url: Option<String>,
+        profile: Option<String>,
+    },
     /// A terminal for the session, in the drawer or the right panel.
-    Terminal { owner: Option<String>, panel: bool },
+    Terminal {
+        owner: Option<String>,
+        panel: bool,
+    },
     /// Shows a terminal a project action has started.
     AddTerminal(String),
     /// Shows the file in the session's file view.
-    File { owner: String, file: OpenFile },
+    File {
+        owner: String,
+        file: OpenFile,
+    },
     /// The file in a tab of its own; `document` shows a page of HTML without access to the app.
-    FileTab { owner: String, file: OpenFile, document: bool },
+    FileTab {
+        owner: String,
+        file: OpenFile,
+        document: bool,
+    },
     /// The file view of `tab` shows another file now, None when it shows none.
-    FileShown { tab: Tab, owner: String, file: Option<OpenFile> },
-    Diff { request: DiffRequest, lane: Option<String> },
+    FileShown {
+        tab: Tab,
+        owner: String,
+        file: Option<OpenFile>,
+    },
+    Diff {
+        request: DiffRequest,
+        lane: Option<String>,
+    },
     /// The panel of subagents, at a call.
-    Subagent { session: String, call: Option<String>, automatic: bool },
+    Subagent {
+        session: String,
+        call: Option<String>,
+        automatic: bool,
+    },
     /// The panel of linked pull requests and issues, at one of them.
-    Linked { session: String, item: Option<(Forge, u64)> },
+    Linked {
+        session: String,
+        item: Option<(Forge, u64)>,
+    },
     /// Shows the session's composer with this in it.
-    Insert { session: String, insert: Insert },
+    Insert {
+        session: String,
+        insert: Insert,
+    },
     /// The conversation goes to a window of its own, or comes back from it.
     ThreadWindow(String),
     /// The device floats over the chat, or goes back to the panel.

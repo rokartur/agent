@@ -81,8 +81,7 @@ mod tests {
         let (cwd, absolute, joined) = if cfg!(windows) { (r"C:\home\me", r"D:\work\app", r"C:\home\me\project") } else { ("/home/me", "/work/app", "/home/me/project") };
         let cwd = Path::new(cwd);
         let arguments =
-            ["--harness", "agent://new?prompt=fix+it", "AGENT://thread/7", "agent:pair?x=1", "project", "", "https://example.com/x", "ssh://example.com/x", "-psn_0_1", absolute]
-                .map(String::from);
+            ["--harness", "agent://new?prompt=fix+it", "AGENT://thread/7", "agent:pair?x=1", "project", "", "https://example.com/x", "ssh://example.com/x", "-psn_0_1", absolute].map(String::from);
         let asked = asked(&arguments, cwd);
         assert_eq!(asked.links, ["agent://new?prompt=fix+it", "AGENT://thread/7", "agent:pair?x=1", "https://example.com/x"]);
         assert_eq!(asked.folders, [joined, absolute]);

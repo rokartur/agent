@@ -4,10 +4,10 @@
 use std::path::Path;
 use std::sync::Mutex;
 
+use crate::shell::State;
 use ade_core::agents::{self, attach};
 use ade_core::store::{self, SessionMeta, Store};
 use serde::{Deserialize, Serialize};
-use crate::shell::State;
 
 #[derive(Debug, Default, Deserialize, Serialize, specta::Type)]
 pub struct CliSession {

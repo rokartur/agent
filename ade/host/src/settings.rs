@@ -4,13 +4,13 @@
 use std::path::Path;
 use std::sync::Mutex;
 
+use crate::shell::State;
 use ade_core::event::SECRET;
 use ade_core::log::redact;
 use ade_core::settings_page::{Key, Layer, choices, marker, mcp_server, parse, schema, set, text};
 use ade_core::store::{Layers, Settings, Store};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use crate::shell::State;
 
 #[derive(Debug, Serialize, specta::Type)]
 pub struct SettingsView {

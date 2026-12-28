@@ -54,11 +54,11 @@ pub fn more_contrast() -> bool {
 #[cfg(windows)]
 use ade_core::windows::reduces_motion as system_reduces_motion;
 
-#[cfg(target_os = "linux")]
-use portal::reduces_motion as system_reduces_motion;
 /// The desktop asks for more contrast.
 #[cfg(target_os = "linux")]
 pub use portal::more_contrast;
+#[cfg(target_os = "linux")]
+use portal::reduces_motion as system_reduces_motion;
 
 /// The desktop's settings, which its portal tells later than the first window needs them: a change follows then.
 #[cfg(target_os = "linux")]

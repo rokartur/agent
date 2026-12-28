@@ -1,9 +1,9 @@
 //! Pointer positions for an explicitly recorded tab. The isolated world keeps
 //! only the latest coordinates and expires even if the owning window closes.
 use super::{Browsers, Window, own_window, tab_of};
+use crate::shell::State;
 use serde_json::{Value, json};
 use std::io::Write;
-use crate::shell::State;
 
 const POINTER: &str = r#"function(active) {
   const key = Symbol.for("ade.recordPointer");

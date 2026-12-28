@@ -1,6 +1,7 @@
 //! An app-owned Codex profile for ChatGPT device authorization. Only Codex interacts with the
 //! credentials. ADE activates this profile after an account/read response confirms the sign-in.
 use super::{AuthAction, Probes, TerminalCommand, accounts, config, profile};
+use crate::shell::AppHandle;
 use ade_core::{
     agents::{Launch, codex},
     store::{SessionMeta, Store},
@@ -12,7 +13,6 @@ use std::{
     sync::Mutex,
     time::Duration,
 };
-use crate::shell::AppHandle;
 
 const SETTING: &str = "codexChatGptConnections";
 const PATH_ERROR: &str = "Cannot open the private Codex home.";

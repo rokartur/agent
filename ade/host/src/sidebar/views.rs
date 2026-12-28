@@ -7,13 +7,13 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use crate::shell::{AppHandle, State};
 use crate::worktrees::finish;
 use ade_core::agents;
 use ade_core::store::{Section, SessionMeta, Store};
 use ade_core::workspace;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use crate::shell::{AppHandle, State};
 
 /// The extension key in a session's index record.
 const KEY: &str = "sidebar";

@@ -11,10 +11,10 @@ use serde_json::Value;
 use super::layout::{Group, Row, Section, block, hairline, native_select, press};
 use super::sidebar::listed;
 use super::{Place, others};
-use crate::ui::environments::parts::{FOLD, triangle};
 use crate::i18n::tr;
 use crate::look::{look, text};
 use crate::query;
+use crate::ui::environments::parts::{FOLD, triangle};
 use crate::ui::kit::select::Choice;
 use crate::ui::sidebar::prefs::{self, Grouping, ProjectSort, ThreadSort, key};
 

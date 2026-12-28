@@ -6,7 +6,10 @@ use std::time::Duration;
 
 use gpui_kit::component::input::{Escape, InputEvent};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, Context, Div, ElementId, Entity, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Role, SharedString, Subscription, Window, canvas, div, point, relative};
+use gpui_kit::{
+    AnyElement, App, Bounds, Context, Div, ElementId, Entity, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Role, SharedString, Subscription,
+    Window, canvas, div, point, relative,
+};
 
 use super::model::{self, Limits, Settings};
 use super::{has_font, preview, set};

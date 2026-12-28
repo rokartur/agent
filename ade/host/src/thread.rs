@@ -3,6 +3,7 @@
 use std::path::Path;
 use std::sync::Mutex;
 
+use crate::shell::{AppHandle, State};
 use ade_core::agents;
 use ade_core::document::{is_document, local_file};
 use ade_core::event::{self, Event, Record};
@@ -10,7 +11,6 @@ use ade_core::store::{self, Store};
 use base64::Engine as _;
 use serde::Serialize;
 use serde_json::Value;
-use crate::shell::{AppHandle, State};
 
 #[derive(Clone, Debug, Serialize, specta::Type)]
 pub struct Transcript {

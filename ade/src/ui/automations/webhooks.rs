@@ -12,8 +12,8 @@ use gpui_kit::{AnyElement, App, Context, Div, Role, SharedString, Subscription, 
 
 use super::model::{curl_example, delivery_badge, format_when, relative_time};
 use super::parts::{KEY, code_line, empty_note, now};
-use crate::look::page::{px, text};
 use crate::host;
+use crate::look::page::{px, text};
 use crate::look::{look, radius};
 use crate::query::{self, Held};
 use crate::ui::kit::badge::Badge;

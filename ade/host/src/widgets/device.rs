@@ -4,8 +4,8 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use serde_json::{Value, json};
 use crate::shell::AppHandle;
+use serde_json::{Value, json};
 
 use super::methods::{self, Fail, Kind};
 use super::store;

@@ -16,10 +16,10 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::shell::State;
 use ade_core::store::Store;
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
-use crate::shell::State;
 
 /// The player and the viewer take a whole file at once: past this it is opened in its own app instead.
 const ATTACHMENT_LIMIT: u64 = 64 * 1024 * 1024;

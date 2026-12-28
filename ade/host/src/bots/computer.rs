@@ -3,10 +3,10 @@
 //! page, on this computer or on a device host. The user watches both there, and takes them over: from then on the
 //! bot's tools are refused until the user hands them back.
 
-use ade_core::bots::Bot;
-use serde_json::{Value, json};
 use crate::shell::AppHandle;
 use crate::shell::task::block_on;
+use ade_core::bots::Bot;
+use serde_json::{Value, json};
 
 use super::state;
 use crate::browser::page::Page;

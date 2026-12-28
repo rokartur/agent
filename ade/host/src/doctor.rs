@@ -18,8 +18,8 @@ mod report;
 use std::collections::HashSet;
 use std::sync::Mutex;
 
-use ade_core::store::Store;
 use crate::shell::{AppHandle, State};
+use ade_core::store::Store;
 
 use model::{AccountsReport, RepairId, RepairOutcome, Report};
 

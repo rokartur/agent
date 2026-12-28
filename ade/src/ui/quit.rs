@@ -190,7 +190,8 @@ impl Render for Quit {
         let said = if asking.twice { "Press {shortcut} again to quit." } else { "Keep holding {shortcut} or press it twice to quit." };
         let said = tr_with(said, &[("shortcut", &shortcut)], cx);
         let look = look(cx);
-        let bar = div().h_full().rounded_full().bg(look.accent).with_animation(("quit", asking.count as u64), Animation::new(if asking.twice { TWICE } else { HOLD }), |bar, done| bar.w(relative(done)));
+        let bar =
+            div().h_full().rounded_full().bg(look.accent).with_animation(("quit", asking.count as u64), Animation::new(if asking.twice { TWICE } else { HOLD }), |bar, done| bar.w(relative(done)));
         let card = div()
             .id("quit")
             .role(gpui_kit::Role::AlertDialog)

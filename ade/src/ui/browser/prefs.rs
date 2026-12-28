@@ -265,7 +265,6 @@ impl Preferences {
             self.default_profile = DEFAULT_PROFILE.into();
         }
     }
-
 }
 
 pub fn get(cx: &App) -> Preferences {

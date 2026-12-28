@@ -6,10 +6,10 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+use crate::shell::{AppHandle, State};
 use ade_core::layout::Layout;
 use ade_core::store::Store;
 use serde::Serialize;
-use crate::shell::{AppHandle, State};
 
 /// What a tab shows of a session: its title in the tab, its folder and branch in the pane's subtitle.
 #[derive(Clone, Debug, Serialize, specta::Type)]

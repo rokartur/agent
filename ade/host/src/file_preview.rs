@@ -14,9 +14,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
 
+use crate::shell::State;
 use ade_core::store::Store;
 use serde::{Deserialize, Serialize};
-use crate::shell::State;
 
 #[derive(Debug, Deserialize, Serialize, specta::Type)]
 pub struct RemoteWorkspace {

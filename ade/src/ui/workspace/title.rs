@@ -10,14 +10,14 @@ use gpui_kit::{AnyElement, App, Bounds, ClickEvent, Context, CursorStyle, Div, M
 
 use super::controls::{Tool, drags_window};
 use super::{Issue, Workspace, project_of};
-use crate::look::page::{px, text};
 use crate::i18n::tr;
+use crate::look::page::{px, text};
 use crate::look::{color, fade, look, page_px, page_width, radius, raised, shadow, title_height};
 use crate::prefs;
-use crate::ui::icons::icon;
 use crate::ui::appearance::backdrop;
 use crate::ui::dock::layout::Region;
 use crate::ui::dock::view::Drag;
+use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::{context_menu, focus_ring, focus_visible, tooltip};
 use crate::ui::nav::Page;
@@ -144,12 +144,19 @@ impl Workspace {
             .absolute()
             .occlude()
             .bottom_0()
-            .map(|rail| if shown { rail.top_0().left(page_px(width, cx) - px(8.)).w(px(16.)).cursor(CursorStyle::ResizeLeftRight) } else { rail.top(title_height()).left_0().w(px(8.)).cursor(CursorStyle::ResizeRight) })
+            .map(|rail| {
+                if shown {
+                    rail.top_0().left(page_px(width, cx) - px(8.)).w(px(16.)).cursor(CursorStyle::ResizeLeftRight)
+                } else {
+                    rail.top(title_height()).left_0().w(px(8.)).cursor(CursorStyle::ResizeRight)
+                }
+            })
             .child(
                 div()
                     .id("rail-line")
                     .absolute()
-                    .top_0().bottom_0()
+                    .top_0()
+                    .bottom_0()
                     .map(|line| if shown { line.left(px(7.)).w(px(2.)) } else { line.left_0().w(px(3.)) })
                     .transition_colors(std::time::Duration::from_millis(150))
                     .when(lit, |line| line.bg(accent))
@@ -253,10 +260,7 @@ impl Workspace {
             .h_full()
             .gap(px(if small { 6. } else { 12. }))
             .when(!(draft && scratch), |heading| {
-                heading.on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |workspace, event: &MouseDownEvent, window, cx| workspace.thread_menu(&id, event.position, false, window, cx)),
-                )
+                heading.on_mouse_down(MouseButton::Right, cx.listener(move |workspace, event: &MouseDownEvent, window, cx| workspace.thread_menu(&id, event.position, false, window, cx)))
             })
             .child(trail)
             .child(self.title_field(window, cx).unwrap_or_else(|| self.thread_title(chat, window, cx)))
@@ -342,7 +346,8 @@ impl Workspace {
             tools.extend(self.panel_buttons(window, cx));
         }
         let focus = self.chip("title-tools", cx);
-        let mut row = div().id("title-tools").group("title-tools").track_focus(&focus).flex().flex_none().items_center().gap(px(if small { 0. } else { 4. })).text_color(fade(look(cx).foreground, 0.7));
+        let mut row =
+            div().id("title-tools").group("title-tools").track_focus(&focus).flex().flex_none().items_center().gap(px(if small { 0. } else { 4. })).text_color(fade(look(cx).foreground, 0.7));
         // The first tool waits for the pointer or the keyboard, unless a bot or a plugin stands before it.
         let hides = own.is_empty() && !focus.contains_focused(window, cx);
         let first = own.is_empty();
@@ -414,8 +419,16 @@ impl Workspace {
             .flex_wrap()
             .justify_center()
             .gap(px(8.))
-            .child(Button::new("bring-back").size_of(Size::Sm).child(tr("Bring back here", cx)).on_click(cx.listener(move |workspace, _, window, cx| workspace.toggle_window(back.clone(), window, cx))))
-            .child(Button::new("show-window").size_of(Size::Sm).variant(Variant::Secondary).child(tr("Show window", cx)).on_click(cx.listener(move |workspace, _, window, cx| workspace.reveal(show.clone(), window, cx))));
+            .child(
+                Button::new("bring-back").size_of(Size::Sm).child(tr("Bring back here", cx)).on_click(cx.listener(move |workspace, _, window, cx| workspace.toggle_window(back.clone(), window, cx))),
+            )
+            .child(
+                Button::new("show-window")
+                    .size_of(Size::Sm)
+                    .variant(Variant::Secondary)
+                    .child(tr("Show window", cx))
+                    .on_click(cx.listener(move |workspace, _, window, cx| workspace.reveal(show.clone(), window, cx))),
+            );
         Some(div().flex().flex_col().items_center().justify_center().gap(px(12.)).p(px(16.)).child(title).child(buttons).into_any_element())
     }
 
@@ -454,7 +467,22 @@ impl Workspace {
             .on_click(cx.listener(|workspace, _, window, cx| workspace.start_in(String::new(), None, window, cx)));
         let title = text(div().text_color(look_.window_heading), 600, 30., 36.).id("home-title").role(gpui_kit::Role::Heading).child(tr("What should we work on?", cx));
         let line = text(div().mt(px(4.)).text_color(muted), 400, 14., 20.).child(tr("Add a project, or start without one.", cx));
-        page.children(behind).child(div().id("home").data("testid", "chat").relative().role(gpui_kit::Role::Region).aria_label(tr("Home", cx)).flex().flex_col().items_center().child(title).child(line).child(div().flex().mt(px(24.)).gap(px(8.)).child(add).child(start))).into_any_element()
+        page.children(behind)
+            .child(
+                div()
+                    .id("home")
+                    .data("testid", "chat")
+                    .relative()
+                    .role(gpui_kit::Role::Region)
+                    .aria_label(tr("Home", cx))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .child(title)
+                    .child(line)
+                    .child(div().flex().mt(px(24.)).gap(px(8.)).child(add).child(start)),
+            )
+            .into_any_element()
     }
 
     /// What went wrong with the window, at its bottom, with a way to try again.

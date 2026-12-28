@@ -1,12 +1,12 @@
 //! Only a user-initiated installation may open npm. A Codex API key goes
 //! from the agent's existing secret reference directly to its CLI's stdin.
 use super::{Probes, TerminalCommand, accounts, catalog, config, profile};
+use crate::shell::State;
 use ade_core::{agents, store::Store};
 use std::io::Write;
 use std::process::Stdio;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use crate::shell::State;
 
 fn install(store: &Store, id: &str) -> Result<TerminalCommand, String> {
     if store.locked(&["providers"]) || store.locked(&["agents"]) {

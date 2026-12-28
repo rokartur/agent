@@ -114,22 +114,21 @@ pub fn drags_window(bar: Stateful<Div>) -> Stateful<Div> {
             window.start_window_move();
         }
     });
-    bar.window_control_area(WindowControlArea::Drag)
-        .on_mouse_down(MouseButton::Left, |event, window, _| {
-            // A control in it took the press, or a bar inside this one.
-            if window.default_prevented() {
-                return;
-            }
-            window.prevent_default();
-            if event.click_count == 2 {
-                window.titlebar_double_click();
-            } else {
-                #[cfg(target_os = "linux")]
-                PRESSED.set(true);
-                #[cfg(not(target_os = "linux"))]
-                window.start_window_move();
-            }
-        })
+    bar.window_control_area(WindowControlArea::Drag).on_mouse_down(MouseButton::Left, |event, window, _| {
+        // A control in it took the press, or a bar inside this one.
+        if window.default_prevented() {
+            return;
+        }
+        window.prevent_default();
+        if event.click_count == 2 {
+            window.titlebar_double_click();
+        } else {
+            #[cfg(target_os = "linux")]
+            PRESSED.set(true);
+            #[cfg(not(target_os = "linux"))]
+            window.start_window_move();
+        }
+    })
 }
 
 #[cfg(test)]

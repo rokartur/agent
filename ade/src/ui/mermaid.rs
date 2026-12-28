@@ -83,8 +83,7 @@ fn with_small_arrows(svg: &str) -> String {
 /// `svg` with its letters as low as pele's, which stand 0.35 em under the middle of a line. A renderer that centers them
 /// by the font's height puts Helvetica's a pixel above that.
 fn with_lower_letters(svg: &str) -> String {
-    svg.replace(r#" dominant-baseline="central" alignment-baseline="central""#, r#" dy="0.35em""#)
-        .replace("dominant-baseline:central;alignment-baseline:central;", "")
+    svg.replace(r#" dominant-baseline="central" alignment-baseline="central""#, r#" dy="0.35em""#).replace("dominant-baseline:central;alignment-baseline:central;", "")
 }
 
 /// Colors for a test.

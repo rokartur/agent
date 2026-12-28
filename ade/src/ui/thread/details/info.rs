@@ -88,7 +88,8 @@ impl Servers {
                 async move { browser_servers(app.state(), id).await }
             },
             cx,
-        ).fresh_for(Duration::from_secs(5), cx);
+        )
+        .fresh_for(Duration::from_secs(5), cx);
         let watched = query::watch(&held, cx);
         let poll = poll(&held, Duration::from_secs(5), cx);
         Servers { session: session.into(), held, picked: None, shown: SERVERS_SHOWN, stopping: false, issue: None, lists, _poll: poll, _watched: watched }

@@ -31,6 +31,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::client_access::uploads;
+use crate::shell::Channel;
+use crate::shell::{AppHandle, State, Window};
 use ade_core::agents::{self, Agent, Launch};
 use ade_core::event::{self, ConfigOption, Event, Record};
 use ade_core::prompt::prompt_blocks;
@@ -44,8 +46,6 @@ use base64::Engine as _;
 use serde::Serialize;
 use serde_json::{Value, json};
 use state::SessionState;
-use crate::shell::Channel;
-use crate::shell::{AppHandle, State, Window};
 
 /// One frame at 120 Hz: a burst of records reaches the window at most this often (mechanic 1 in `plans/ade.md`).
 const FRAME: Duration = Duration::from_millis(8);

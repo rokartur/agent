@@ -20,8 +20,8 @@ use crate::ui::kit::input::Input;
 use crate::ui::kit::menu::Item;
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::select::Choice;
-use crate::ui::kit::tooltip::tip;
 use crate::ui::kit::tabular;
+use crate::ui::kit::tooltip::tip;
 
 fn quiet(id: &'static str) -> Button {
     Button::new(id).variant(Variant::Ghost).size_of(Size::Sm)

@@ -23,6 +23,7 @@ use super::stash::{self, KeyAction, restore_into, restore_problem, stash};
 use super::tokens::{MentionKind, mention_ranges, regex};
 use super::view::{Composer, Submitted};
 use super::{pastes, pull_request, shell_review, stash_drawer};
+use crate::host;
 use crate::i18n::tr_with;
 use crate::prefs::FollowUp;
 use crate::ui::bots::bots_to_ask;
@@ -36,7 +37,6 @@ use crate::ui::thread::conversation::Conversation;
 use crate::ui::thread::ground;
 use crate::ui::thread::rows::{Body, TurnEnd};
 use crate::ui::voice::controller::Sound;
-use crate::host;
 
 const GONE: &str = "The composer closed.";
 const BUSY: &str = "The session is busy. Wait for the turn to finish, steer it or queue your message.";

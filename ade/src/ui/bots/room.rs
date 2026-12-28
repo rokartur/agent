@@ -16,8 +16,8 @@ use super::figure::Figure;
 use super::form::{checks, fieldset};
 use super::model::{folder_name, job_label, job_tone, mention_at};
 use super::parts::*;
-use crate::look::page::{px, text};
 use crate::look::look;
+use crate::look::page::{px, text};
 use crate::ui::composer::attachments::{Sized, check, mime_for};
 use crate::ui::kit::badge::Badge;
 use crate::ui::kit::button::{Button, Variant};
@@ -237,7 +237,10 @@ impl RoomPage {
         let ready = !edit.name.read(cx).value().trim().is_empty() && !edit.members.is_empty();
         let none = bots.is_empty();
         let back = room.is_some();
-        let fields = fieldset("").child(Input::new(&edit.name, "Name").muted(look(cx).text_secondary).labelled()).child(checks("room-bots", "Bots").children(bots)).when(none, |fields| fields.child(quiet("Make a bot first.", cx)));
+        let fields = fieldset("")
+            .child(Input::new(&edit.name, "Name").muted(look(cx).text_secondary).labelled())
+            .child(checks("room-bots", "Bots").children(bots))
+            .when(none, |fields| fields.child(quiet("Make a bot first.", cx)));
         let foot = div()
             .flex()
             .justify_end()

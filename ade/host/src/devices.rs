@@ -33,10 +33,10 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use ade_core::store::Store;
-use serde_json::json;
 use crate::shell::Channel;
 use crate::shell::{AppHandle, Window};
+use ade_core::store::Store;
+use serde_json::json;
 
 use config::Config;
 use exec::{Exec, Local};
@@ -855,15 +855,7 @@ pub async fn device_shutdown(app: AppHandle, host: String, device: String) -> Re
 }
 
 /// Streams an opened device's screen to the calling window; the stream's id, for `device_stream_stop`.
-pub async fn device_stream_start(
-    window: Window,
-    app: AppHandle,
-    thread: String,
-    host: String,
-    device: String,
-    frames: Channel<Vec<u8>>,
-    events: Channel<StreamEvent>,
-) -> Result<u32, String> {
+pub async fn device_stream_start(window: Window, app: AppHandle, thread: String, host: String, device: String, frames: Channel<Vec<u8>>, events: Channel<StreamEvent>) -> Result<u32, String> {
     let label = window.label().to_string();
     blocking(app, move |devices, env| {
         let screens = devices.screens.clone();

@@ -9,10 +9,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use crate::shell::{AppHandle, State};
 use ade_core::store::{Appearance, Store};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use crate::shell::{AppHandle, State};
 
 /// The themes the windows come with, the stock one first; `BUILTIN_THEMES` in appearance-themes.ts.
 pub const BUILT_IN: [&str; 5] = [STOCK, "grove", "ocean", "ember", "iris"];
@@ -560,20 +560,8 @@ pub const HOOKS: [(&str, &str); 8] = [
 ];
 
 /// Colors a theme's CSS can set that no role of the file names, among them.
-const VARIABLES: [&str; 12] = [
-    "--background",
-    "--surface",
-    "--surface-raised",
-    "--foreground",
-    "--text-muted",
-    "--border",
-    "--accent",
-    "--control-on",
-    "--success",
-    "--warning",
-    "--details-surface",
-    "--composer-outline",
-];
+const VARIABLES: [&str; 12] =
+    ["--background", "--surface", "--surface-raised", "--foreground", "--text-muted", "--border", "--accent", "--control-on", "--success", "--warning", "--details-surface", "--composer-outline"];
 
 #[cfg(test)]
 #[path = "themes_tests.rs"]

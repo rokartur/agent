@@ -11,8 +11,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use ade_core::store::{SessionMeta, Store};
 use crate::shell::AppHandle;
+use ade_core::store::{SessionMeta, Store};
 
 use super::disk::{self, Record};
 use super::life::{Backend, Fault, Gate, Key, Read, Spec, Ticket};

@@ -1,12 +1,12 @@
 //! Review and finish the worktree belonging to a local session.
 //! The window can confirm a snapshot but cannot supply a directory to remove.
 use super::{Worktrees, blocking};
+use crate::shell::AppHandle;
 use ade_core::store::{SessionMeta, Store};
 use ade_core::workspace::{self, Discard, Script, Worktree};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use crate::shell::AppHandle;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct Confirmation {

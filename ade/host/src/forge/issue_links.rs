@@ -1,10 +1,10 @@
 //! Issue links for a trusted local ACP session. Keep the title and repository
 //! observed at link time so listing links needs no network and survives a rename.
+use crate::shell::AppHandle;
 use ade_core::store::{SessionMeta, Store};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Mutex;
-use crate::shell::AppHandle;
 
 use super::{Blocked, ForgeKind, ForgeScope, Provider, Reach, place};
 

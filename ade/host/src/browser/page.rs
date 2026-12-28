@@ -3,9 +3,9 @@
 
 use std::time::{Duration, Instant};
 
-use serde_json::{Value, json};
 use crate::shell::AppHandle;
 use crate::shell::task::block_on;
+use serde_json::{Value, json};
 
 /// A page has this long to load before a read goes on without it.
 const LOAD: Duration = Duration::from_secs(15);

@@ -10,8 +10,8 @@ use gpui_kit::{App, Bounds, Context, DispatchPhase, ElementId, Entity, Global, H
 use super::figures::{BOX, points, tint};
 use super::model::BotStatus;
 use super::motion::{Actor, Affine, Eyes, Frame, Move, drawing, pose_of, resting_move};
-use crate::look::page::px;
 use crate::look::look;
+use crate::look::page::px;
 
 /// How near the pointer comes before a figure looks at it.
 const NEAR: f64 = 170.;

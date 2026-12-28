@@ -15,11 +15,11 @@ use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 
+use crate::shell::{AppHandle, State, Window};
+use crate::view::View;
 use ade_core::store::{SessionMeta, Store};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use crate::shell::{AppHandle, State, Window};
-use crate::view::View;
 
 use super::cdp::Cdp;
 use super::{BrowserBounds, BrowserState, Browsers, own_window, policy};

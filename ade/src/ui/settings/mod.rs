@@ -46,8 +46,8 @@ mod threads;
 
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::Instant;
 use std::time::Duration;
+use std::time::Instant;
 
 use ade_host::linked_hosts::LinkedHostsView;
 use ade_host::settings::{SettingField, SettingsView, reset_project_overrides, set_setting, set_setting_text, settings_view};

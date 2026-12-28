@@ -7,11 +7,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use crate::shell::{AppHandle, State};
 use ade_core::agents::Agent;
 use ade_core::event::Event;
 use ade_core::store::{Store, write_json};
 use serde_json::{Value, json};
-use crate::shell::{AppHandle, State};
 
 const UNSUPPORTED: &str = "This thread's agent cannot run MCP app requests.";
 

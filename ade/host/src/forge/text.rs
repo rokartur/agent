@@ -1,5 +1,6 @@
 //! Optional text-only requests. A generator never receives tools, attachments or agent credentials.
 use super::run::{Cli, Program};
+use crate::shell::AppHandle;
 use ade_core::{agents, event::Event, store::Store};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -8,7 +9,6 @@ use std::{
     sync::{LazyLock, Mutex},
     time::Duration,
 };
-use crate::shell::AppHandle;
 
 const INVALID: &str = "Choose a configured text generator.";
 const KEY: &str = "The API key is unavailable. Re-enter it or add a secret reference.";

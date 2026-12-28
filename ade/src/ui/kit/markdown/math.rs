@@ -311,8 +311,7 @@ fn renamed(data: &[u8], family: &str) -> Vec<u8> {
     head
 }
 
-impl Formula {
-}
+impl Formula {}
 
 #[cfg(test)]
 mod tests {

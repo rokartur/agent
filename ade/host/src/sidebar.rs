@@ -8,11 +8,11 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
+use crate::shell::{AppHandle, State};
 use ade_core::activity::{Entry, Feed};
 use ade_core::sidebar::{self, Card, Filed, Group, Landing, View};
 use ade_core::store::{Section, Store};
 use serde::Serialize;
-use crate::shell::{AppHandle, State};
 
 /// The sessions whose folder was gone at start: the callout names them until they are opened.
 pub struct Missing(pub HashSet<String>);

@@ -273,7 +273,8 @@ pub fn card(session: &str, window: &mut Window, cx: &mut App) -> Option<AnyEleme
             async move { read::<Vec<Server>>(mcp_oauth(app, input).await?) }
         },
         cx,
-    ).fresh_for(Duration::from_secs(15), cx);
+    )
+    .fresh_for(Duration::from_secs(15), cx);
     follow(&held, window, cx);
     let server = held.data(cx)?.first()?.clone();
     let (border, ground, muted) = (look(cx).border, look(cx).surface, look(cx).text_muted);

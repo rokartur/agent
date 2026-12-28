@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use crate::shell::{AppHandle, State};
 use ade_core::agents;
 use ade_core::event::{self, Event, Record};
 use ade_core::store::{self, Layers, SessionMeta, Store};
@@ -23,7 +24,6 @@ use ade_core::workspace::plan::Pick;
 use ade_core::workspace::{self, Script};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use crate::shell::{AppHandle, State};
 
 use crate::ipc::Sessions;
 use copy::{ORIGIN, Origin};

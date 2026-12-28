@@ -21,12 +21,22 @@ pub struct Rect {
 /// What the main frame did.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Frame {
-    NavigationStarted { url: Url },
-    DocumentCommitted { url: Url },
+    NavigationStarted {
+        url: Url,
+    },
+    DocumentCommitted {
+        url: Url,
+    },
     /// The document changed its own address.
-    AddressChanged { url: Url },
-    NavigationFailed { url: Url },
-    LoadingStateChanged { is_loading: bool },
+    AddressChanged {
+        url: Url,
+    },
+    NavigationFailed {
+        url: Url,
+    },
+    LoadingStateChanged {
+        is_loading: bool,
+    },
     RendererTerminated,
 }
 
@@ -42,7 +52,10 @@ pub enum Heard {
     /// The page offered a file; it is not kept.
     Download(Url),
     /// An event of the protocol.
-    Protocol { method: String, params: Value },
+    Protocol {
+        method: String,
+        params: Value,
+    },
 }
 
 pub type Listener = Arc<dyn Fn(Heard) + Send + Sync>;
@@ -109,7 +122,11 @@ pub enum Act {
     Mute(bool, Answer<bool>),
     /// Puts the cookies in the page's profile, and answers with the host of each one that was refused.
     Cookies(Vec<Cookie>, Answer<Vec<String>>),
-    Call { method: String, params: Value, answer: Answer<Value> },
+    Call {
+        method: String,
+        params: Value,
+        answer: Answer<Value>,
+    },
 }
 
 /// A page by its label.

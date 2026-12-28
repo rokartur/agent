@@ -1,11 +1,11 @@
 //! No secret value or diagnostic from op crosses this boundary.
+use crate::shell::AppHandle;
 use ade_core::{
     agents::onepassword::{self, Mode},
     store::Store,
 };
 use serde_json::{Value, json};
 use std::sync::Mutex;
-use crate::shell::AppHandle;
 
 fn enabled(flags: &str) -> bool {
     flags

@@ -1,12 +1,12 @@
 //! A terminal view borrows the session's PTY. Closing a view never kills the agent.
 use super::{Sessions, command_of, require_unarchived};
+use crate::shell::AppHandle;
 use ade_core::{
     agents::{self, Agent},
     store::Store,
     terminal::{Activity, Terminal},
 };
 use std::sync::{Arc, Mutex};
-use crate::shell::AppHandle;
 
 pub(crate) fn attach(app: &AppHandle, id: &str) -> Result<Arc<Terminal>, String> {
     let sessions = app.state::<Sessions>();

@@ -4,10 +4,10 @@
 
 use std::sync::Mutex;
 
+use crate::shell::AppHandle;
 use ade_core::event::{self, Event, Record};
 use ade_core::store::{SessionMeta, Store};
 use serde_json::json;
-use crate::shell::AppHandle;
 
 use super::copy::{self, ORIGIN};
 use super::{Branch, BranchKind};

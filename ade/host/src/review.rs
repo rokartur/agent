@@ -7,11 +7,11 @@ pub mod commands;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
+use crate::shell::State;
 use ade_core::review;
 use ade_core::store::Store;
 use ade_core::workspace::{self, Worktree};
 use serde::{Deserialize, Serialize};
-use crate::shell::State;
 
 #[derive(Debug, Serialize, specta::Type)]
 pub struct Changes {

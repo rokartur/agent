@@ -26,7 +26,16 @@ pub struct Checkbox {
 
 impl Checkbox {
     pub fn new(id: impl Into<ElementId>, checked: bool) -> Checkbox {
-        Checkbox { id: id.into(), state: if checked { CheckboxState::Checked } else { CheckboxState::Unchecked }, disabled: false, label: None, description: None, muted: None, name: None, change: None }
+        Checkbox {
+            id: id.into(),
+            state: if checked { CheckboxState::Checked } else { CheckboxState::Unchecked },
+            disabled: false,
+            label: None,
+            description: None,
+            muted: None,
+            name: None,
+            change: None,
+        }
     }
 
     /// Neither on nor off: some of what it stands for is.

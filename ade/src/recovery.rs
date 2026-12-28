@@ -1,9 +1,18 @@
 //! The window of a store that cannot be read: it says so and offers the details, and nothing else of Agent runs.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Bounds, ClipboardItem, Context, FocusHandle, FontWeight, Menu, MenuItem, Role, SharedString, StyledText, TextRun, Window, WindowAppearance, WindowBounds, WindowOptions, div, font, px, rgb, size};
+use gpui_kit::{
+    App, Bounds, ClipboardItem, Context, FocusHandle, FontWeight, Menu, MenuItem, Role, SharedString, StyledText, TextRun, Window, WindowAppearance, WindowBounds, WindowOptions, div, font, px, rgb,
+    size,
+};
 
-const MONO: &str = if cfg!(target_os = "macos") { "Menlo" } else if cfg!(windows) { "Consolas" } else { "monospace" };
+const MONO: &str = if cfg!(target_os = "macos") {
+    "Menlo"
+} else if cfg!(windows) {
+    "Consolas"
+} else {
+    "monospace"
+};
 const TITLE: &str = "Agent couldn’t open your session index";
 const FOUND: [&str; 3] = ["The format of ", "~/.agents/app/index.log", " is unrecognized or the first record is incomplete. Agent left the file unchanged."];
 const ADVICE: &str = "Quit Agent and open the file with a compatible version of Agent. If the file is damaged, keep a copy before restoring a backup.";

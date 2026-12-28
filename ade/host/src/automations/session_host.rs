@@ -8,10 +8,10 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::shell::AppHandle;
 use ade_core::event::{Event, Record};
 use ade_core::store::{Section, SessionMeta, Store};
 use serde_json::{Map, Value, json};
-use crate::shell::AppHandle;
 
 use super::Automations;
 use super::engine::{Host, Launch, Launched, SessionEvent, SessionState, Target, Via};

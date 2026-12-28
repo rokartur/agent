@@ -8,8 +8,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Role, SharedString, Subscription, Window, div};
 
 use super::parts::{self, KEY, quiet};
-use crate::look::page::px;
 use crate::host;
+use crate::look::page::px;
 use crate::query::{self, Held};
 use crate::ui::kit::button::Variant;
 use crate::ui::kit::input::Input;

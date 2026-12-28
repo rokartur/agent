@@ -307,7 +307,6 @@ impl Offer {
             Offer::Cancel => "Cancel",
         }
     }
-
 }
 
 /// What the Git actions row offers for a checkout with `picked` files chosen, the likeliest first in `primary`, and why

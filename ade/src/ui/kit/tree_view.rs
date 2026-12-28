@@ -14,12 +14,12 @@ use std::rc::Rc;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClickEvent, Context, Div, EventEmitter, FocusHandle, Focusable, KeyDownEvent, Role, ScrollStrategy, SharedString, Stateful, UniformListScrollHandle, Window, div, uniform_list};
 
-use crate::ui::icons::icon;
 use super::file_glyph::file_glyph;
 use super::scroll_area::{Kind, Scrollbars};
 use super::{focus_ring, focus_visible};
 use crate::look::page::{px, text};
 use crate::look::{duration, fade, look, radius};
+use crate::ui::icons::icon;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Node {

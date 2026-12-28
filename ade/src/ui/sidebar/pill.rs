@@ -8,9 +8,7 @@ use std::time::Duration;
 use ade_host::shell::AppHandle;
 use ade_host::updates::{self, Status, Step, UpdateState};
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, App, Context, Div, FontWeight, Role, SharedString, Subscription, Task, Transformation, Window, base, div, percentage, px, relative,
-};
+use gpui_kit::{Animation, AnimationExt as _, AnyElement, App, Context, Div, FontWeight, Role, SharedString, Subscription, Task, Transformation, Window, base, div, percentage, px, relative};
 use serde_json::Value;
 
 use super::Sidebar;

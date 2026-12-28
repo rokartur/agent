@@ -11,9 +11,9 @@ mod chooser;
 mod clipboard;
 #[cfg(feature = "driver")]
 mod e2e;
-mod highlight;
 #[cfg(not(target_os = "macos"))]
 mod hiding;
+mod highlight;
 mod host;
 mod i18n;
 mod live;

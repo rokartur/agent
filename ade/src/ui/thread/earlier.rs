@@ -123,9 +123,7 @@ pub fn sent_prompts(rows: &[Rc<Row>], count: usize) -> (Vec<Prompt>, bool) {
 mod tests {
     use ade_host::ipc::previous::PreviousRow;
     use gpui_kit::TestAppContext;
-    
 
-    
     use super::*;
 
     fn row(id: i64, body: Body) -> Rc<Row> {

@@ -10,9 +10,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::shell::Url;
 use base64::Engine as _;
 use serde_json::{Value, json};
-use crate::shell::Url;
 
 use super::access::Access;
 use super::events::{self, Asked, Feed, Feeds, Filter, Kept, Position};
