@@ -1,4 +1,5 @@
-import type { Page } from "@playwright/test";
+import { writeFileSync } from "node:fs";
+import type { CDPSession, Page } from "@playwright/test";
 
 /** How far apart the pictures of a movement are, a frame of a 60 Hz screen, and how many are taken of each. */
 export const FRAME = 16;
@@ -6,6 +7,8 @@ export const FRAMES = 26;
 
 /** The page's time, held still and moved by hand: its timers and frames, and the animations the browser runs itself. */
 export class WebClock {
+  private cdp?: CDPSession;
+
   private constructor(private readonly page: Page) {}
 
   /** Before the page is loaded, since a library keeps the functions it finds then. */
@@ -23,7 +26,7 @@ export class WebClock {
         set(this: Animation, time: number | null) {
           if (time === null || !(globalThis as { held?: boolean }).held) return start.set!.call(this, time);
           known.set(this, time);
-          this.currentTime = Math.max(0, performance.now() - time);
+          start.set!.call(this, Number(document.timeline.currentTime) - Math.max(0, performance.now() - time));
         },
       });
     });
@@ -31,7 +34,7 @@ export class WebClock {
   }
 
   async hold() {
-    const cdp = await this.page.context().newCDPSession(this.page);
+    const cdp = (this.cdp = await this.page.context().newCDPSession(this.page));
     await cdp.send("Animation.enable");
     await cdp.send("Animation.setPlaybackRate", { playbackRate: 0 });
     await this.page.clock.pauseAt((await this.page.evaluate(() => Date.now())) + 50);
@@ -44,6 +47,12 @@ export class WebClock {
       while (!drawn) await controller.runFor(1);
     });
     await this.by(320);
+  }
+
+  /** What the page shows now. Playwright's own picture waits for the clock that stands. */
+  async picture(path: string) {
+    const { data } = await this.cdp!.send("Page.captureScreenshot", { format: "png" });
+    writeFileSync(path, Buffer.from(data, "base64"));
   }
 
   async by(time: number) {

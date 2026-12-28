@@ -10,14 +10,31 @@ type Area = [left: number, top: number, right: number, bottom: number];
 /** The largest step between two colors of a pixel that nobody sees. */
 const SAME = 12;
 
-/** Of how many pixels in a thousand, within `area`, the two differ, and by how much on average. */
+/** Whether a pixel of `a` has a color that none around its place in `b` has, half a point away at most. */
+function strange(a: Picture, b: Picture, x: number, y: number) {
+  const i = (y * a.width + x) * 4;
+  for (let c = 0; c < 3; c++) {
+    let [least, most] = [255, 0];
+    for (let v = Math.max(0, y - 1); v <= Math.min(b.height - 1, y + 1); v++)
+      for (let u = Math.max(0, x - 1); u <= Math.min(b.width - 1, x + 1); u++) {
+        const value = b.data[(v * b.width + u) * 4 + c]!;
+        least = Math.min(least, value);
+        most = Math.max(most, value);
+      }
+    const value = a.data[i + c]!;
+    if (value < least - SAME || value > most + SAME) return true;
+  }
+  return false;
+}
+
+/** How much of `area` differs by more than an edge that lies half a point away, and by how much on average. */
 function apart(a: Picture, b: Picture, [left, top, right, bottom]: Area) {
   let [count, sum] = [0, 0];
   for (let y = top; y < Math.min(bottom, a.height, b.height); y++)
     for (let x = left; x < Math.min(right, a.width, b.width); x++) {
       const [i, j] = [(y * a.width + x) * 4, (y * b.width + x) * 4];
       const gap = Math.max(...[0, 1, 2].map((c) => Math.abs(a.data[i + c]! - b.data[j + c]!)));
-      if (gap > SAME) count++;
+      if (gap > SAME && (strange(a, b, x, y) || strange(b, a, x, y))) count++;
       sum += gap;
     }
   const all = Math.max(1, (right - left) * (bottom - top));
@@ -66,7 +83,7 @@ export function compareFrames(name: string, count: number) {
   const now = lags[1]!;
   // A movement as a whole may begin a frame apart: the page draws the start of some once more before it moves them.
   const worst = Math.max(...best.frames.map((frame) => frame?.share ?? 0));
-  const mark = worst < 1 ? "ok " : "OFF";
+  const mark = worst < 0.3 ? "ok " : "OFF";
   console.log(
     `${mark} ${name}: worst ${worst.toFixed(1)}% of ${(area[2] - area[0]) / 2}×${(area[3] - area[1]) / 2} at ${area[0] / 2},${area[1] / 2}` +
       (best.lag ? `, best a frame ${best.lag > 0 ? "later" : "earlier"} (${best.sum.toFixed(2)} for ${now.sum.toFixed(2)})` : "") +

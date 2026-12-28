@@ -19,6 +19,7 @@ for (const name of PIECES)
     await cdp.send("Browser.setContentsSize", { windowId, width: size[0], height: size[1] });
     page.on("pageerror", (error) => console.log(`${name}: ${error.message}`));
     const clock = await WebClock.install(page);
+    page.setDefaultTimeout(4000);
     await page.goto(`${baseURL}?piece=${name}`);
     await page.locator("html[data-ready]").waitFor();
     await page.mouse.move(size[0] - 1, size[1] - 1);
@@ -27,7 +28,7 @@ for (const name of PIECES)
     const film = async (step: string) => {
       for (let frame = 0; frame < FRAMES; frame++) {
         if (frame) await clock.by(FRAME);
-        await page.screenshot({ path: join(out, `motion-${name}-${step}-${frame}.web.png`), scale: "device" });
+        await clock.picture(join(out, `motion-${name}-${step}-${frame}.web.png`));
       }
       await clock.by(1200);
     };
