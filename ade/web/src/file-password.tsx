@@ -43,7 +43,7 @@ export function Unlock({ lock }: { lock: Password }) {
         </div>
         <Button
           type="submit"
-          className="h-8 gap-2 rounded-lg border-[var(--window-primary)] bg-[var(--window-primary)] px-[11px] text-[#fff]! shadow-[var(--window-shadow)] hover:bg-[var(--window-primary)] hover:brightness-110"
+          className="h-8 gap-2 rounded-lg border-[var(--window-primary)] bg-[var(--window-primary)] px-[11px] text-[var(--window-primary-foreground,#fff)]! shadow-[var(--window-shadow)] hover:bg-[var(--window-primary)] hover:brightness-110"
         >
           Unlock
         </Button>

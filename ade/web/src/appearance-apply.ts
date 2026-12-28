@@ -4,6 +4,7 @@ import { applicableCss } from "./appearance-css";
 import {
   CONTRAST_TOKENS,
   LEGIBILITY_TOKENS,
+  accentColors,
   contrastOverrides,
   legibilityOverrides,
   resolveEffective,
@@ -63,13 +64,21 @@ export function createDocumentApplier(doc: Document = document) {
   const layer = (appearance: Appearance, systemDark: boolean, accent: string) => {
     if (!current) return null;
     const { effective, theme } = activeTheme(current);
-    const palette = theme ? paletteFor(theme, effective.mode) : {};
+    const palette = { ...(theme && paletteFor(theme, effective.mode)) };
+    const chosen = accentColors(current.settings.accent);
+    if (chosen) {
+      palette["primary.background"] = chosen.color;
+      palette["primary.foreground"] = chosen.label;
+      // Without the theme's own, the app makes these two from the accent.
+      delete palette.ring;
+      delete palette["selection.background"];
+    }
     if (Object.keys(palette).length === 0) return null;
     return themeOf(
       appearance,
       systemDark,
-      accent,
-      JSON.stringify({ name: theme!.name, mode: effective.mode, colors: palette }),
+      chosen?.color ?? accent,
+      JSON.stringify({ mode: effective.mode, colors: palette }),
     );
   };
 

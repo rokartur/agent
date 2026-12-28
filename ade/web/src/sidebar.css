@@ -1104,6 +1104,9 @@ button.sb-pin:focus-visible {
   color: var(--accent);
   box-shadow: inset 0 0 0 1px var(--border-strong);
 }
+:root[data-theme="light"] .sb-chip-on {
+  color: oklch(from var(--accent) min(l, 0.6) c h);
+}
 .sb-space {
   max-width: 10rem;
   overflow: hidden;

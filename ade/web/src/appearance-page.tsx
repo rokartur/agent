@@ -7,7 +7,7 @@
 import { Button } from "@rokartur/ui/button";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { BackdropCards } from "./appearance-backdrops";
-import { AppIconPicker } from "./appearance-icons";
+import { AccentPicker, AppIconPicker } from "./appearance-icons";
 import { Choice, Fold, FontField, Range, Row, Section, Select, Toggle } from "./appearance-controls";
 import { appearanceStore, useAppearance } from "./appearance";
 import { readEnv } from "./appearance-apply";
@@ -237,6 +237,19 @@ export function AppearancePage({
                 onChange={(scheme) => set({ scheme })}
               />
             </Row>
+            <Row
+              id={ROWS.accent}
+              title="Accent color"
+              description="Buttons, switches, links, the text selection and the focus ring. Auto takes the theme's color or your computer's."
+            >
+              <AccentPicker
+                current={state.settings.accent}
+                choose={(accent, name) => {
+                  set({ accent });
+                  say(`${name} is the accent color.`);
+                }}
+              />
+            </Row>
             <Row title="Light theme" description="Used when the interface is light.">
               <Select
                 label="Light theme"
@@ -305,7 +318,7 @@ export function AppearancePage({
               <Button
                 variant="ghost"
                 onClick={() => {
-                  store.reset(["scheme", "lightTheme", "darkTheme", "contrast", "highContrast", "glass"]);
+                  store.reset(["scheme", "accent", "lightTheme", "darkTheme", "contrast", "highContrast", "glass"]);
                   say("Color settings reset.");
                 }}
               >

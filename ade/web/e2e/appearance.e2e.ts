@@ -563,6 +563,63 @@ test.describe("layout", () => {
     expect(await attr(page, "data-shared-panel-width")).toBe("true");
   });
 
+  test("accent color: a figure's color takes over from the theme's and the system's, can be read as text in light, is kept, and goes with Auto", async ({
+    session,
+  }) => {
+    let { page } = session;
+    const accent = (name: string) =>
+      appearance(page)
+        .getByRole("radiogroup", { name: "Accent color", exact: true })
+        .getByRole("radio", { name, exact: true });
+    const colors = () =>
+      page.evaluate(() => {
+        const root = getComputedStyle(document.documentElement);
+        const canvas = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+        const probe = document.body.appendChild(document.createElement("span"));
+        const names = ["--accent", "--accent-foreground", "--system-accent", "--window-primary", "--accent-ink"];
+        const read = [...names, "--focus-outline"].map((name) => {
+          if (!root.getPropertyValue(name)) return [name, ""];
+          probe.style.color = `var(${name})`;
+          canvas.fillStyle = getComputedStyle(probe).color;
+          canvas.fillRect(0, 0, 1, 1);
+          const [r, g, b] = canvas.getImageData(0, 0, 1, 1).data;
+          return [name, `#${[r, g, b].map((channel) => channel!.toString(16).padStart(2, "0")).join("")}`];
+        });
+        probe.remove();
+        return Object.fromEntries(read) as Record<string, string>;
+      });
+    /** The contrast of `hex` on white, as WCAG counts it. */
+    const onWhite = (hex: string) => {
+      const [r, g, b] = [1, 3, 5].map((at) => {
+        const channel = parseInt(hex.slice(at, at + 2), 16) / 255;
+        return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+      });
+      return 1.05 / (0.2126 * r! + 0.7152 * g! + 0.0722 * b! + 0.05);
+    };
+    await choose(page, "Color scheme", "Light");
+    await expect(accent("Auto")).toHaveAttribute("aria-checked", "true");
+    const shipped = await colors();
+
+    await accent("Yellow").click();
+    await expect(accent("Yellow")).toHaveAttribute("aria-checked", "true");
+    const yellow = { "--accent": "#ffb300", "--system-accent": "#ffb300", "--window-primary": "#ffb300" };
+    await expect.poll(colors).toMatchObject({ ...yellow, "--accent-foreground": "#000000" });
+    for (const name of ["--accent-ink", "--focus-outline"])
+      expect(onWhite((await colors())[name]!), name).toBeGreaterThanOrEqual(3);
+    // It wins over a theme with an accent, a focus ring and a selection of its own.
+    await card(page, "ocean").click();
+    await expect.poll(colors).toMatchObject(yellow);
+    expect(await rootVar(page, "--focus-outline")).toBe("");
+    expect(await rootVar(page, "--selection")).toBe("");
+
+    page = await session.restart();
+    await expect(accent("Yellow")).toHaveAttribute("aria-checked", "true");
+    await expect.poll(colors).toMatchObject(yellow);
+    await card(page, "agent").click();
+    await accent("Auto").click();
+    await expect.poll(colors).toEqual(shipped);
+  });
+
   test("app icon: a shape in a color, with eyes, near or far, is kept for the Dock and the next start, and Agent's own icon takes it away", async ({
     session,
   }) => {

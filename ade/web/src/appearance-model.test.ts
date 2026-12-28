@@ -2,12 +2,14 @@
 import { readdirSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import {
+  ACCENTS,
   DEFAULT_SETTINGS,
   LEGIBILITY_TOKENS,
   LEGIBLE_CONTRAST,
   LIMITS,
   TEXT_CONTRAST,
   STORAGE_VERSION,
+  accentColors,
   contrastOverrides,
   fontStack,
   legibilityOverrides,
@@ -23,7 +25,7 @@ import {
   type Rgba,
 } from "./appearance-model";
 import { drawEyes } from "./app-icon-drawing";
-import { APP_ICONS, ICON_BODIES, MOODS, partsOf } from "./app-icons";
+import { APP_ICONS, ICON_BODIES, ICON_TONES, MOODS, partsOf } from "./app-icons";
 import { SCENE_IDS } from "./backdrops";
 
 const env = (patch: Partial<Env> = {}): Env => ({
@@ -93,6 +95,44 @@ describe("A-11 composer context", () => {
   });
 });
 
+describe("the accent", () => {
+  const paint = (accent: (typeof ACCENTS)[number]) => {
+    const settings = { ...DEFAULT_SETTINGS, accent };
+    return rootStyle(settings, resolveEffective(settings, env()), env());
+  };
+
+  test("a save from before the setting, or one that names no accent there is, leaves it to the theme", () => {
+    for (const bad of [undefined, "", "white", "black", "gold", "#ff0000", 1, null, []])
+      expect(normalizeSettings({ accent: bad }).accent).toBe("auto");
+    expect(accentColors("auto")).toBeNull();
+    expect(paint("auto").remove).toEqual(expect.arrayContaining(["--window-primary", "--window-primary-foreground"]));
+  });
+
+  test("it has every color of the app icon's figures but white and black, and is kept", () => {
+    expect(["white", "black", ...ACCENTS.slice(1)]).toEqual(Object.keys(ICON_TONES));
+    for (const accent of ACCENTS) {
+      const text = writeStored({ settings: { ...DEFAULT_SETTINGS, accent }, themes: [] }, {});
+      expect(readStored(text).settings.accent).toBe(accent);
+      if (accent !== "auto") expect(paint(accent).properties["--window-primary"]).toBe(ICON_TONES[accent][1]);
+    }
+  });
+
+  test("what is written on it can be read", () => {
+    const luminance = (hex: string) => {
+      const [r, g, b] = [1, 3, 5].map((at) => {
+        const channel = parseInt(hex.slice(at, at + 2), 16) / 255;
+        return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+    };
+    for (const accent of ACCENTS.slice(1)) {
+      const { color, label } = accentColors(accent)!;
+      const [dark, light] = [luminance(color), luminance(label)].toSorted((a, b) => a - b);
+      expect((light! + 0.05) / (dark! + 0.05), accent).toBeGreaterThanOrEqual(TEXT_CONTRAST);
+    }
+  });
+});
+
 describe("the app icon", () => {
   test("a save from before the setting, or one that names no icon there is, has Agent's mark in white", () => {
     for (const bad of [undefined, "", "agent", "cat-red-far", "cat-gold-far-sad", "sad-far-red-cat", 1, null, []])
@@ -119,6 +159,7 @@ describe("the rows a link or a settings search result asks for", () => {
   test("they carry the ids T3 Code's settings search names the same settings with, and our own for the background", () => {
     expect(Object.values(ROWS).toSorted()).toEqual(
       [
+        "accent-color",
         "app-icon",
         "chat-width",
         "html-preview-width",

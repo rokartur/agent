@@ -130,6 +130,8 @@
   "Appearance": "外观",
   "Color scheme": "配色模式",
   "appearance light dark system mode": "外观 浅色 深色 系统 模式",
+  "Accent color": "强调色",
+  "highlight tint buttons links selection red orange yellow green teal blue violet purple magenta pink": "高亮 色调 按钮 链接 选中 红 橙 黄 绿 青 蓝 紫罗兰 紫 洋红 粉",
   "Themes": "主题",
   "appearance colors palette custom import": "外观 颜色 调色板 自定义 导入",
   "Contrast": "对比度",

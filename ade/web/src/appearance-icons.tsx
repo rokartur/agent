@@ -1,4 +1,5 @@
-// Agent's icon on the appearance page: its mark or a bot's figure, the color, the eyes, and how near it stands.
+// Agent's icon on the appearance page: its mark or a bot's figure, the color, the eyes, and how near it stands. And the
+// accent, which has the same colors.
 import { useRef, type ReactNode } from "react";
 import { eyeColor, eyesPicture, facePath } from "./app-icon-drawing";
 import {
@@ -15,6 +16,7 @@ import {
   type IconTone,
 } from "./app-icons";
 import { Choice, Row } from "./appearance-controls";
+import { ACCENTS, type Accent } from "./appearance-model";
 
 const STEPS: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
 const TONE_LABEL: Partial<Record<IconTone, string>> = { white: "White on black", black: "Black on white" };
@@ -62,6 +64,22 @@ function Radios<Id extends string>({
         </button>
       ))}
     </div>
+  );
+}
+
+const ANY_COLOR = { background: "conic-gradient(red, yellow, lime, aqua, blue, magenta, red)" };
+
+export function AccentPicker({ current, choose }: { current: Accent; choose: (accent: Accent, name: string) => void }) {
+  return (
+    <Radios
+      label="Accent color"
+      options={ACCENTS}
+      current={current}
+      name={capital}
+      choose={(accent) => choose(accent, capital(accent))}
+    >
+      {(accent) => <span className="appearance-icon-tone" style={accent === "auto" ? ANY_COLOR : paintOf(accent)} />}
+    </Radios>
   );
 }
 

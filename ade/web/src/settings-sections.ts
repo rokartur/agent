@@ -198,6 +198,13 @@ const BUILT_IN: readonly SettingsSectionDefinition[] = [
         searchTerms: [msg("appearance light dark system mode")],
       },
       {
+        id: "accent-color",
+        title: msg("Accent color"),
+        searchTerms: [
+          msg("highlight tint buttons links selection red orange yellow green teal blue violet purple magenta pink"),
+        ],
+      },
+      {
         id: "theme",
         targetId: "settings-page-appearance",
         title: msg("Themes"),

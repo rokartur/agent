@@ -79,11 +79,11 @@
 }
 .composer-highlight-text [data-md="marker"],
 .composer-highlight-text [data-md="task-done"] {
-  color: var(--system-accent);
+  color: var(--accent-ink);
 }
 .composer-highlight-text [data-md="link"],
 .composer-highlight-text [data-md="url"] {
-  color: var(--system-accent);
+  color: var(--accent-ink);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
