@@ -72,18 +72,12 @@ pub fn one_time_code(code: impl Into<SharedString>, window: &mut Window, cx: &mu
             }
         },
     );
-    let letters = div()
-        .id("letters")
-        .relative()
-        .cursor_text()
-        .child(ground.absolute().inset_0())
-        .child(Label::new(code).tracking(0.1))
-        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-            // Not the start of a drag from one letter to another.
-            GlobalState::suppress_text_selection(cx);
-            taken.set_local_selection(true, cx);
-            window.refresh();
-        });
+    let letters = div().id("letters").relative().cursor_text().child(ground.absolute().inset_0()).child(Label::new(code).tracking(0.1)).on_mouse_down(MouseButton::Left, move |_, window, cx| {
+        // Not the start of a drag from one letter to another.
+        GlobalState::suppress_text_selection(cx);
+        taken.set_local_selection(true, cx);
+        window.refresh();
+    });
     text(div(), 400, 18., 28.).id("code").data("class", "pairing-code").flex().font_family(mono_family(cx)).child(letters)
 }
 

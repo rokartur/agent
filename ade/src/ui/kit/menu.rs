@@ -838,7 +838,8 @@ fn shortcut(keys: SharedString, wide: bool) -> gpui_kit::Div {
 }
 
 /// `.popup`: 60 % of the time in for the fade, and 70 % of it out.
-pub(super) const MOTION: Motion = Motion { enter: Duration::from_millis(87), exit: Duration::from_millis(61), slide: Duration::ZERO, from: 0., to: 0., grow: duration::STANDARD, small: 0.96, shrunk: 0.96 };
+pub(super) const MOTION: Motion =
+    Motion { enter: Duration::from_millis(87), exit: Duration::from_millis(61), slide: Duration::ZERO, from: 0., to: 0., grow: duration::STANDARD, small: 0.96, shrunk: 0.96 };
 const DROPDOWN: Motion = Motion { enter: duration::FAST, exit: duration::INSTANT, slide: duration::CONSIDERED, from: 5., to: 2.5, grow: GROW, small: 0.97, shrunk: 0.985 };
 
 /// A menu and the control that opens it.

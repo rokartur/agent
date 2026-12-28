@@ -10,9 +10,7 @@ use std::time::Duration;
 use ade_host::file_preview::{PreviewStat, preview_read};
 use gpui_kit::component::input as kit;
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, AnyView, App, AsyncApp, ClickEvent, Context, Div, Entity, FocusHandle, KeyDownEvent, Role, SharedString, Stateful, Subscription, Task, Window, base, div, px,
-};
+use gpui_kit::{AnyElement, AnyView, App, AsyncApp, ClickEvent, Context, Div, Entity, FocusHandle, KeyDownEvent, Role, SharedString, Stateful, Subscription, Task, Window, base, div, px};
 
 use super::{binary, find};
 use crate::i18n::tr;
@@ -436,4 +434,3 @@ pub fn strip(line: impl Into<SharedString>, muted: bool, cx: &App) -> Div {
         .when(muted, |line| line.bg(look.surface_muted))
         .child(line.into())
 }
-

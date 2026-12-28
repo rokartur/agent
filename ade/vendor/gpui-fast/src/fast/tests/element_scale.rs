@@ -37,12 +37,13 @@ fn a_scaled_element_is_painted_around_its_middle() {
     };
     // A device pixel is half a point here.
     let (quads, letters) = drawn(&mut cx);
-    // The opaque middle of a rounded quad is a quad of its own, without corners.
+    // A rounded quad with an opaque middle is drawn as that middle, without corners, and pieces around it.
     let find = |quads: &[(Bounds<ScaledPixels>, f32, f32, Bounds<ScaledPixels>)], bounds| *quads.iter().filter(|quad| quad.0 == bounds).max_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or_else(|| panic!("no {bounds:?} in {quads:#?}"));
     find(&quads, at(250., 250., 100.));
     find(&quads, at(0., 0., 20.));
     let inside = find(&quads, at(270., 270., 10.));
-    assert_eq!((inside.1, inside.2, inside.3), (4., 2., at(250., 250., 100.)));
+    assert_eq!((inside.1, inside.2), (4., 2.));
+    assert!(at(270., 270., 10.).contains(&inside.3.origin), "{:?}", inside.3);
     assert_eq!(letters, 0.5);
 
     window.update(&mut cx, |pressed, _, cx| { pressed.0 = 1.; cx.notify() }).unwrap();

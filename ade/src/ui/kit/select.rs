@@ -172,7 +172,6 @@ impl Select {
         self.native = Some(Native { padding, border: 0. });
         self
     }
-
 }
 
 impl Styled for Select {

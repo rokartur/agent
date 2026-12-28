@@ -6,8 +6,8 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, AvailableSpace, Bounds, BoxShadow, Corners, ElementId, GlobalElementId, Hsla, InspectorElementId, LayoutId, PathBuilder, Pixels, Point, Radians, Size,
-    TransformationMatrix, Window, canvas, point, px,
+    AnyElement, App, AvailableSpace, Bounds, BoxShadow, Corners, ElementId, GlobalElementId, Hsla, InspectorElementId, LayoutId, PathBuilder, Pixels, Point, Radians, Size, TransformationMatrix,
+    Window, canvas, point, px,
 };
 
 /// Clockwise, in degrees.
@@ -56,12 +56,9 @@ fn moved(from: Point<Pixels>) -> Point<Pixels> {
 fn outline(mut path: PathBuilder, size: Size<Pixels>, radius: Pixels, middle: Point<Pixels>) -> PathBuilder {
     let (x, y, corner) = (size.width / 2., size.height / 2., point(radius, radius));
     path.move_to(point(-x + radius, -y));
-    for (line, arc) in [
-        (point(x - radius, -y), point(x, -y + radius)),
-        (point(x, y - radius), point(x - radius, y)),
-        (point(-x + radius, y), point(-x, y - radius)),
-        (point(-x, -y + radius), point(-x + radius, -y)),
-    ] {
+    for (line, arc) in
+        [(point(x - radius, -y), point(x, -y + radius)), (point(x, y - radius), point(x - radius, y)), (point(-x + radius, y), point(-x, y - radius)), (point(-x, -y + radius), point(-x + radius, -y))]
+    {
         path.line_to(line);
         path.arc_to(corner, px(0.), false, true, arc);
     }

@@ -15,7 +15,8 @@ use std::rc::Rc;
 use gpui_kit::base::{self, Root, RootPlugin};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, BorderStyle, Context, Div, ElementId, Entity, FocusHandle, Pixels, Role, ScrollHandle, SharedString, StyleRefinement, Subscription, WeakEntity, Window, canvas, div, px, quad, transparent_black,
+    AnyElement, App, BorderStyle, Context, Div, ElementId, Entity, FocusHandle, Pixels, Role, ScrollHandle, SharedString, StyleRefinement, Subscription, WeakEntity, Window, canvas, div, px, quad,
+    transparent_black,
 };
 
 pub use super::markdown::prose;

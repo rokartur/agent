@@ -12,7 +12,10 @@ use ade_host::bots::{BotChange, View};
 use gpui_kit::base::{ElementExt as _, Transition, transition};
 use gpui_kit::component::input::{self as kit, InputEvent, InputState, MoveDown, MoveUp};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, Context, Div, DragMoveEvent, ElementId, Entity, FocusHandle, Focusable as _, Global, KeyDownEvent, Pixels, Point, Role, SharedString, Stateful, Subscription, Window, div, size, white};
+use gpui_kit::{
+    AnyElement, App, Bounds, Context, Div, DragMoveEvent, ElementId, Entity, FocusHandle, Focusable as _, Global, KeyDownEvent, Pixels, Point, Role, SharedString, Stateful, Subscription, Window, div,
+    size, white,
+};
 
 use super::faces::{Beside, Ghost, Moved, aim, aimed, color_of, glow, inset, line_color, mark, marked, outset, target, time, tones, with_card};
 use super::figure::{Figure, react};
