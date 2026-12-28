@@ -429,6 +429,25 @@ pub(super) fn iso(ms: u64) -> String {
 mod tests {
     use super::*;
 
+    const BINDINGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../web/src/external-mcp-bindings.ts");
+
+    /// The web's types for this module follow the Rust ones: `UPDATE_BINDINGS=1 cargo test -p ade-host` rewrites them.
+    #[test]
+    fn external_mcp_bindings_match_the_rust_types() {
+        let types = specta_util::Remapper::new().dangerous_bigints_as_number().remap_types(specta::Types::default().register::<ExternalMcpView>());
+        let header = "// `UPDATE_BINDINGS=1 cargo test -p ade-host` regenerates this file from the Rust types of `ade/host/src/external_mcp/state.rs`.";
+        let bindings = specta_typescript::Typescript::default().header(header).export(&types, specta_serde::PhasesFormat).unwrap();
+        if std::env::var_os("UPDATE_BINDINGS").is_some() {
+            std::fs::write(BINDINGS, &bindings).unwrap();
+        }
+        // The web's formatter rewrites the file, as it has no exception for it: layout and separators are not compared.
+        let bare = |text: &str| text.chars().filter(|c| !c.is_whitespace() && !matches!(c, ',' | ';' | '|' | '*' | '/')).collect::<String>();
+        assert!(
+            bare(&std::fs::read_to_string(BINDINGS).unwrap_or_default()) == bare(&bindings),
+            "ade/web/src/external-mcp-bindings.ts is stale: run UPDATE_BINDINGS=1 cargo test -p ade-host, then oxfmt on it"
+        );
+    }
+
     #[test]
     fn a_time_is_written_as_utc_with_milliseconds() {
         assert_eq!(iso(0), "1970-01-01T00:00:00.000Z");
