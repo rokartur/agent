@@ -2,7 +2,7 @@
 // of every element that shows in <scene>-<theme>.web.txt.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, test } from "../e2e/app";
+import { expect, test } from "./reference-app";
 import { boxes } from "./boxes";
 import { chosen, environment, homeOf } from "./scenes";
 

@@ -17,7 +17,7 @@ area=$(git branch --show-current)
 runs=${ADE_RUNS:-offload.noindex/ade-gpui-runs/${area#t3/ade-gpui-}}
 if [[ -z "${ADE_KEEP:-}" ]]; then
   ade/web/look/bench.sh wait
-  ssh studio "rm -rf $runs; cp -cR offload.noindex/ade-gpui-runs/trunk-$(cat /tmp/ade-gpui-train/built) $runs" 2> /dev/null || { echo "the app could not be copied on the Studio, run it again"; exit 1; }
+  ssh studio "test -e $runs; and mv $runs $runs.old$$; rm -rf $runs.old$$; cp -cR offload.noindex/ade-gpui-runs/trunk-$(cat /tmp/ade-gpui-train/built) $runs" 2> /dev/null || { echo "the app could not be copied on the Studio, run it again"; exit 1; }
 fi
 rsync -a --delete --exclude node_modules --exclude look/.out --exclude /dist ade/web/ "studio:$runs/ade/web/" 2> /dev/null
 # One range of ports for each checkout and log: 62 of them from here.

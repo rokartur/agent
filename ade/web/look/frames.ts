@@ -64,12 +64,13 @@ export function compareFrames(name: string, count: number) {
   });
   const best = lags.reduce((best, lag) => (lag.sum < best.sum ? lag : best));
   const now = lags[1]!;
-  const worst = Math.max(...now.frames.map((frame) => frame!.share));
+  // A movement as a whole may begin a frame apart: the page draws the start of some once more before it moves them.
+  const worst = Math.max(...best.frames.map((frame) => frame?.share ?? 0));
   const mark = worst < 1 ? "ok " : "OFF";
   console.log(
     `${mark} ${name}: worst ${worst.toFixed(1)}% of ${(area[2] - area[0]) / 2}×${(area[3] - area[1]) / 2} at ${area[0] / 2},${area[1] / 2}` +
       (best.lag ? `, best a frame ${best.lag > 0 ? "later" : "earlier"} (${best.sum.toFixed(2)} for ${now.sum.toFixed(2)})` : "") +
-      `; ${now.frames.map((frame) => frame!.share.toFixed(0)).join(" ")}`,
+      `; ${best.frames.map((frame) => frame?.share.toFixed(1) ?? "-").join(" ")}`,
   );
   // Every other frame, up to where nothing moves any more.
   const shown = [0, 1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 25].filter((frame) => frame < count);

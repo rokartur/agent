@@ -11,6 +11,22 @@ export class WebClock {
   /** Before the page is loaded, since a library keeps the functions it finds then. */
   static async install(page: Page) {
     await page.clock.install();
+    // A library starts the browser's animations at a time of the page's clock, which the browser's own does not follow.
+    await page.addInitScript(() => {
+      const start = Object.getOwnPropertyDescriptor(Animation.prototype, "startTime")!;
+      const known = new WeakMap<Animation, number>();
+      Object.defineProperty(Animation.prototype, "startTime", {
+        ...start,
+        get(this: Animation) {
+          return known.get(this) ?? start.get!.call(this);
+        },
+        set(this: Animation, time: number | null) {
+          if (time === null || !(globalThis as { held?: boolean }).held) return start.set!.call(this, time);
+          known.set(this, time);
+          this.currentTime = Math.max(0, performance.now() - time);
+        },
+      });
+    });
     return new WebClock(page);
   }
 
@@ -21,6 +37,7 @@ export class WebClock {
     await this.page.clock.pauseAt((await this.page.evaluate(() => Date.now())) + 50);
     // From here on a frame of the page falls on every sixteenth millisecond.
     await this.page.evaluate(async () => {
+      (globalThis as { held?: boolean }).held = true;
       const { controller } = (globalThis as unknown as Held).__pwClock;
       let drawn = false;
       requestAnimationFrame(() => (drawn = true));

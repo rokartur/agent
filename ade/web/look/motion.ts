@@ -12,7 +12,6 @@ import { FRAME, FRAMES } from "./web-clock";
 
 const out = process.env.LOOK_OUT!;
 mkdirSync(out, { recursive: true });
-const port = process.env.ADE_E2E_PORT!;
 const pause = (time: number) => new Promise((resolve) => setTimeout(resolve, time));
 
 /** Moves the app's held clock on, in the steps of the page's. */
@@ -23,15 +22,16 @@ export async function by(page: NativePage, time: number) {
   await page.request("clock", { by: 0 });
 }
 
-for (const name of PIECES) {
+/** Films one piece in an app of its own, which listens on `port`. */
+async function shoot(name: string, port: number) {
   const { size = [640, 480], then = {}, seed } = await steps(name);
   const home = newHome();
   seed?.(home);
-  const env = { ...sandboxEnv(home, {}), ADE_E2E_LISTEN: port, ADE_PIECE: name };
+  const env = { ...sandboxEnv(home, {}), ADE_E2E_LISTEN: String(port), ADE_PIECE: name };
   const app = spawn(process.env.ADE_GPUI!, ["--harness"], { env, stdio: ["ignore", "inherit", "inherit"] });
   const ended = new Promise((resolve) => app.once("exit", resolve));
   try {
-    const page = new NativePage(await NativeApp.connect(Number(port), () => app.exitCode === null));
+    const page = new NativePage(await NativeApp.connect(port, () => app.exitCode === null));
     await page.setViewportSize({ width: size[0], height: size[1] });
     await page.emulateMedia({ colorScheme: "light", reducedMotion: "no-preference" });
     await page.input(`move ${size[0] - 1} ${size[1] - 1}`);
@@ -60,6 +60,15 @@ for (const name of PIECES) {
     app.kill();
     await ended;
   }
+  await pause(0);
   for (const step of ["rest", ...Object.keys(then)]) compareFrames(`motion-${name}-${step}`, FRAMES);
 }
+
+const waiting = [...PIECES];
+await Promise.all(
+  Array.from({ length: 6 }, async (_, worker) => {
+    for (let name = waiting.shift(); name; name = waiting.shift())
+      await shoot(name, Number(process.env.ADE_E2E_PORT!) + 100 * (worker + 1)).catch((error: unknown) => console.log(`${name}: ${String(error).slice(0, 300)}`));
+  }),
+);
 process.exit(0);
