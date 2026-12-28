@@ -586,7 +586,10 @@ test.describe("layout", () => {
     const medium = readFileSync(kept);
     await choose(session.page, "App icon distance", "Far");
     await expect.poll(() => readFileSync(kept).equals(medium)).toBe(false);
+    // As if Agent had quit before it kept the last choices: the next start makes up for it.
+    writeFileSync(kept, white);
     await session.restart();
+    await expect.poll(() => readFileSync(kept).equals(white)).toBe(false);
     await expect(option("App icon color", "Blue")).toHaveAttribute("aria-checked", "true");
     await expect(option("App icon eyes", "Happy")).toHaveAttribute("aria-checked", "true");
     const distance = appearance(session.page).getByRole("group", { name: "App icon distance", exact: true });

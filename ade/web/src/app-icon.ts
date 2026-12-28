@@ -1,5 +1,5 @@
-// Gives Agent the icon chosen on the appearance page. Rust keeps the picture and shows it again at the next launch, so
-// only a change is sent.
+// Gives Agent the icon chosen on the appearance page. Rust keeps the picture and shows it again at the next launch,
+// before there is a page.
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { readEnv } from "./appearance-apply";
 import type { AppearanceStore } from "./appearance-store";
@@ -38,7 +38,7 @@ async function pngOf(icon: AppIcon, mac: boolean) {
 
 export function startAppIcon(store: AppearanceStore): () => void {
   if (!isTauri()) return () => {};
-  let shown = store.getState().settings.appIcon;
+  let shown: AppIcon | null = null;
   const show = async () => {
     const icon = store.getState().settings.appIcon;
     if (icon === shown) return;
@@ -48,8 +48,12 @@ export function startAppIcon(store: AppearanceStore): () => void {
       // Another one may be chosen by now.
       if (shown === icon) await invoke("set_app_icon", { png });
     } catch (error) {
+      // The next change of any setting tries again, and so does the next start.
+      if (shown === icon) shown = null;
       console.warn("The app icon is not changed:", error);
     }
   };
+  // The kept picture is not of this icon if Agent quit too soon, and an update may have drawn the icon anew.
+  requestIdleCallback(() => void show());
   return store.subscribe(() => void show());
 }

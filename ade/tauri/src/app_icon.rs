@@ -22,12 +22,21 @@ fn file(app: &AppHandle) -> PathBuf {
 #[tauri::command]
 pub fn set_app_icon(app: AppHandle, png: Option<String>) -> Result<(), String> {
     let png = png.map(|text| base64::engine::general_purpose::STANDARD.decode(text)).transpose().map_err(|error| error.to_string())?;
-    show(&app, png.as_deref())?;
     let file = file(&app);
-    match png {
-        Some(png) => crate::themes::replace(&file, &png)?,
-        None if file.exists() => std::fs::remove_file(&file).map_err(|error| error.to_string())?,
-        None => {}
+    let kept = std::fs::read(&file).ok();
+    // The page sends its icon at every start, and mostly that is the one shown already.
+    if png == kept {
+        return Ok(());
+    }
+    show(&app, png.as_deref())?;
+    let written = match &png {
+        Some(png) => crate::themes::replace(&file, png),
+        None => std::fs::remove_file(&file).map_err(|error| error.to_string()),
+    };
+    if written.is_err() {
+        // What is shown is always what is kept.
+        show(&app, kept.as_deref())?;
+        return written;
     }
     #[cfg(target_os = "macos")]
     tell_dock();

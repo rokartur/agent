@@ -6,7 +6,6 @@
 // font rows turn "Separate fonts" on, since they are only there with it.
 import { Button } from "@rokartur/ui/button";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { isTauri } from "@tauri-apps/api/core";
 import { BackdropCards } from "./appearance-backdrops";
 import { AppIconPicker } from "./appearance-icons";
 import { Choice, Fold, FontField, Range, Row, Section, Select, Toggle } from "./appearance-controls";
@@ -16,6 +15,7 @@ import { DEFAULT_SETTINGS, LIMITS, ROWS, resolveEffective, revealOf, type Settin
 import { knownThemes } from "./appearance-store";
 import { ExportDialog, ImportDialog, ThemeCards, ThemeEditor, slotOf } from "./appearance-themes-panel";
 import { supportsMode, type Mode, type Theme } from "./appearance-themes";
+import { platformContext } from "./keys-context";
 
 const SANS = ["Inter", "SF Pro Text", "Segoe UI", "Roboto", "Helvetica Neue", "Arial", "Noto Sans", "Georgia"];
 const MONO = [
@@ -380,7 +380,7 @@ export function AppearancePage({
             />
           </Section>
 
-          {isTauri() && (
+          {platformContext().isDesktop && (
             <Section title="App icon" id={ROWS.appIcon}>
               <AppIconPicker
                 current={state.settings.appIcon}
