@@ -5629,13 +5629,13 @@ impl Window {
         self.paint_drop_shadows_of(bounds, corner_radii, shadows, false);
     }
 
-    /// Agent's change: the shadows of an element whose backdrop shows leave out the element itself.
+    /// Agent's change: shadows that leave out the element itself when `cut`, as those of CSS do.
     pub(crate) fn paint_drop_shadows_of(
         &mut self,
         bounds: Bounds<Pixels>,
         corner_radii: Corners<Pixels>,
         shadows: &[BoxShadow],
-        backdrop: bool,
+        cut: bool,
     ) {
         self.invalidator.debug_assert_paint();
 
@@ -5666,7 +5666,7 @@ impl Window {
                 inset: false.into(),
                 pad: 0,
             };
-            if backdrop {
+            if cut {
                 crate::fast::backdrop::cut_out(&mut shadow, element);
             }
             self.next_frame.scene.insert_primitive(shadow);

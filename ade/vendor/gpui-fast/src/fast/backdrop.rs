@@ -97,7 +97,7 @@ pub fn backdrop_sprite(
     }
 }
 
-/// Keeps the shadow of an element with a backdrop out of the element, as CSS does with every shadow. `bounds` are the
+/// Keeps the shadow of an element out of the element, as CSS does. `bounds` are the
 /// element's. The free corners say how far its edges stand from the shadow's: left, top, right and bottom.
 pub(crate) fn cut_out(shadow: &mut Shadow, bounds: Bounds<ScaledPixels>) {
     let shape = shadow.shape_bounds;

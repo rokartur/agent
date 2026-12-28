@@ -5063,8 +5063,9 @@ mod tests {
         assert_eq!(*hover_transitions.borrow(), [true, false]);
     }
 
+    // Agent's change: a key leaves what lies under the pointer hovered.
     #[gpui::test]
-    fn default_hover_listener_ends_after_key_press(cx: &mut TestAppContext) {
+    fn default_hover_listener_stays_after_key_press(cx: &mut TestAppContext) {
         let hover_transitions = Rc::new(RefCell::new(Vec::new()));
         let window = cx.add_window({
             let hover_transitions = hover_transitions.clone();
@@ -5085,7 +5086,7 @@ mod tests {
         key_down(cx, any_window, "a");
         cx.update_window(any_window, |_, window, cx| window.draw(cx).clear(cx))
             .unwrap();
-        assert_eq!(*hover_transitions.borrow(), [true, false]);
+        assert_eq!(*hover_transitions.borrow(), [true]);
     }
 
     struct HoverListenerModeLayoutTestView {

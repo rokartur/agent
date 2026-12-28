@@ -745,9 +745,10 @@ impl Style {
             .to_pixels(rem_size)
             .clamp_radii_for_quad_size(bounds.size);
 
-        // Agent's change: what is under the element is blurred before its background covers it.
+        // Agent's change: a shadow is not under its element, whose background may let it through, and what is under the
+        // element is blurred before its background covers it.
         let backdrop = self.backdrop.filter(|_| crate::blurs_backdrops());
-        window.paint_drop_shadows_of(bounds, corner_radii, &self.box_shadow, backdrop.is_some());
+        window.paint_drop_shadows_of(bounds, corner_radii, &self.box_shadow, true);
         if let Some(backdrop) = backdrop {
             window.paint_backdrop(bounds, corner_radii, backdrop);
         }

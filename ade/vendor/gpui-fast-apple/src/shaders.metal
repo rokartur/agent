@@ -629,7 +629,7 @@ fragment float4 shadow_fragment(ShadowFragmentInput input [[stage_in]],
         quad_sdf(input.position.xy, shadow.bounds, shadow.corner_radii);
     alpha *= saturate(0.5 - element_distance);
   } else if (shadow.pad != 0u) {
-    // Agent's change: the shadow of an element with a backdrop is not under it. `corner_radii` holds how far the
+    // Agent's change: the shadow of an element is not under it, as in CSS. `corner_radii` holds how far the
     // element's edges stand from the shadow's: left, top, right and bottom.
     Bounds_ScaledPixels element = shadow.shape_bounds;
     element.origin.x += shadow.corner_radii.top_left;

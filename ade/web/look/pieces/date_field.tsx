@@ -10,7 +10,7 @@ export default () => (
     <Input type="datetime-local" label="Empty" value="" onChange={none} />
     <Input type="date" label="Wrong" value="" onChange={none} error="Pick the day." />
     <Input type="date" label="Off" value="2027-01-02" onChange={none} disabled />
-    <div className="sb-dialog-row">
+    <div className="sb-dialog-row text-sm">
       <label className="sb-field">
         <span>Date</span>
         <input className="sb-input" type="date" value="2027-01-02" onChange={none} />

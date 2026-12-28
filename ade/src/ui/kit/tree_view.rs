@@ -508,8 +508,8 @@ impl Render for TreeView {
             .size_full()
             .text_color(look(cx).foreground)
             .on_key_down(cx.listener(TreeView::key))
-            .child(rows.track_scroll(&self.scroll).size_full())
-            .children(strays)
+            // As high as its rows, and cut there: those on their way up from below come into sight at its end.
+            .child(div().relative().size_full().max_h(px(self.drawn.len() as f32 * ROW)).overflow_hidden().child(rows.track_scroll(&self.scroll).size_full()).children(strays))
             .child(Scrollbars::new("bars", &self.scroll, gpui_kit::base::ScrollbarAxis::Vertical, Kind::System))
     }
 }

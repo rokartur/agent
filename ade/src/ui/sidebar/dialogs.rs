@@ -104,7 +104,7 @@ fn verbatim(text: String, cx: &App) -> Div {
 }
 
 fn error(says: Option<&'static str>, cx: &App) -> Option<Stateful<Div>> {
-    let line = text(div(), 400, 12., 16.).id("error").role(Role::Alert).text_color(look(cx).danger);
+    let line = text(div(), 400, 12., LINE).id("error").role(Role::Alert).text_color(look(cx).danger);
     says.map(|says| line.child(tr(says, cx)))
 }
 
@@ -217,9 +217,12 @@ fn dressed(name: &'static str, focused: bool, inside: impl IntoElement, cx: &App
         .children(focused.then(|| focus_ring(radius::MD, 1., 1., cx)))
 }
 
+/// The line of small words in a dialog, which keep the ratio of the 14 px words around them.
+const LINE: f32 = 12. * 20. / 14.;
+
 /// A field with its label over it, `.sb-field`.
 fn labelled(label: &'static str, field: impl IntoElement, cx: &App) -> Div {
-    text(div(), 400, 12., 16.).flex().flex_1().flex_col().gap(px(4.)).min_w_0().child(tr(label, cx)).child(field)
+    text(div(), 400, 12., LINE).flex().flex_1().flex_col().gap(px(4.)).min_w_0().child(tr(label, cx)).child(field)
 }
 
 fn body() -> Div {

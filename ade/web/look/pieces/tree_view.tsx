@@ -1,5 +1,5 @@
 import { TreeView } from "@rokartur/ui/tree-view";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { fileTree } from "../../src/file-explorer";
 import { FileGlyph } from "../../src/file-glyph";
 import { Icon } from "../../src/icon";
@@ -12,8 +12,11 @@ const nodes = fileTree([
 
 export default () => {
   const [open, setOpen] = useState(["src/", "web/"]);
+  const tree = useRef<HTMLDivElement>(null);
+  // The Files pane chooses files, never folders.
+  useLayoutEffect(() => tree.current?.querySelectorAll('[role="treeitem"]').forEach((row) => row.setAttribute("aria-selected", "false")));
   return (
-    <div style={{ padding: 24 }}>
+    <div ref={tree} style={{ padding: 24 }}>
       <div data-file-explorer="" style={{ width: 260 }}>
         <TreeView
           nodes={nodes}

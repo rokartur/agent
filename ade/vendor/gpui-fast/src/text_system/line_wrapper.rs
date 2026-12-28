@@ -193,7 +193,10 @@ impl LineWrapper {
 
                     let next_indent = match indent_adjustment {
                         IndentAdjustment::NoIndent => 0,
-                        IndentAdjustment::SameIndent => base_indent.unwrap_or(0),
+                        // Agent's change: blanks that hang may be wider than the row, which leaves no room beside them.
+                        IndentAdjustment::SameIndent => base_indent
+                            .filter(|indent| width_for_char(' ') * (*indent + 2) as f32 <= wrap_width)
+                            .unwrap_or(0),
                         IndentAdjustment::ExtraColumns(extra) => {
                             if let Some(base_indent) = base_indent {
                                 let candidate = base_indent.saturating_add(extra);
@@ -918,11 +921,8 @@ mod tests {
                     IndentAdjustment::default()
                 )
                 .collect::<Vec<_>>(),
-            &[
-                Boundary::new(7, 0),
-                Boundary::new(14, 0),
-                Boundary::new(21, 0)
-            ]
+            // Agent's change: blanks hang past the end of a line.
+            &[]
         );
         assert_eq!(
             wrapper
@@ -932,12 +932,7 @@ mod tests {
                     IndentAdjustment::default()
                 )
                 .collect::<Vec<_>>(),
-            &[
-                Boundary::new(7, 0),
-                Boundary::new(14, 3),
-                Boundary::new(18, 3),
-                Boundary::new(22, 3),
-            ]
+            &[Boundary::new(10, 0), Boundary::new(17, 0)]
         );
 
         // Test wrapping multiple text fragments
@@ -974,11 +969,8 @@ mod tests {
                     IndentAdjustment::default()
                 )
                 .collect::<Vec<_>>(),
-            &[
-                Boundary::new(5, 0),
-                Boundary::new(9, 0),
-                Boundary::new(11, 0)
-            ],
+            // Agent's change: the blank after the second element hangs, so that one stays on its row.
+            &[Boundary::new(5, 0), Boundary::new(11, 0)],
         );
 
         // Test with element at the beginning and text afterward
@@ -1017,7 +1009,7 @@ mod tests {
             &[
                 Boundary::new(6, 0),
                 Boundary::new(11, 0),
-                Boundary::new(12, 0),
+                Boundary::new(13, 0),
                 Boundary::new(18, 0)
             ],
         );
@@ -1031,7 +1023,9 @@ mod tests {
                     IndentAdjustment::default()
                 )
                 .collect::<Vec<_>>(),
-            &[Boundary::new(12, 0),], // special chars above take up 3, 2 and 3 bytes, so boundary ends up at 12
+            // Special chars above take up 3, 2 and 3 bytes, so the letter after the blank is at 13.
+            // Agent's change: the blank hangs at the end of the row, upstream begins the next one with it.
+            &[Boundary::new(13, 0),],
         );
     }
 
@@ -1944,16 +1938,13 @@ mod tests {
 
         // When base_indent + extra fits within wrap width (6 + 2 + 2 <= 10),
         // the extra indent is applied and not clamped.
-        // Spaces count toward the width, so the separators occupy their own rows
-        // rather than overflowing the preceding row or splitting the following word.
+        // Agent's change: a blank at the end of a row hangs past it.
         //
         // Expected wrapped lines (10 columns):
         //   |      ab  |  (row 0: 6 spaces + "ab ", len 9)
-        //   |        cd|  (row 1: 8 spaces + "cd", len 10)
-        //   |          |  (row 2: 8 spaces + " ", len 9)
-        //   |        ef|  (row 3: 8 spaces + "ef", len 10)
-        //   |          |  (row 4: 8 spaces + " ", len 9)
-        //   |        gh|  (row 5: 8 spaces + "gh", len 10)
+        //   |        cd|  (row 1: 8 spaces + "cd", and a blank past the end)
+        //   |        ef|  (row 2: 8 spaces + "ef", and a blank past the end)
+        //   |        gh|  (row 3: 8 spaces + "gh", len 10)
         assert_eq!(
             wrapper
                 .wrap_line(
@@ -1964,9 +1955,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             &[
                 Boundary::new(9, 8),
-                Boundary::new(11, 8),
                 Boundary::new(12, 8),
-                Boundary::new(14, 8),
                 Boundary::new(15, 8),
             ]
         );
@@ -2089,8 +2078,7 @@ mod tests {
             ]
         );
 
-        // A line of only whitespace wrapping before any non-whitespace character
-        // must not have extra columns added to subsequent rows.
+        // Agent's change: a line of blanks alone hangs past the end of its row.
         let spaces = "                    "; // 20 spaces
         assert_eq!(
             wrapper
@@ -2100,32 +2088,19 @@ mod tests {
                     IndentAdjustment::ExtraColumns(8),
                 )
                 .collect::<Vec<_>>(),
-            &[Boundary::new(10, 0)]
+            &[]
         );
 
-        // When leading whitespace wraps before the first non-whitespace character,
-        // base_indent should reflect the leading whitespace on the row where non-whitespace begins.
-        // 14 spaces followed by "ab cd ef gh", wrap width 10:
-        // Row 0: 10 spaces (len 10) -> wraps at ix 10 with indent 0
-        // Row 1: 4 spaces + "ab cd" (len 9) -> wraps at ix 20
-        //        base_indent is 14 - 10 = 4.
-        //        With ExtraColumns(2), candidate = 4 + 2 = 6. 6 + 2 (headroom) = 8 <= 10.
-        //        Row 2 and subsequent rows get indent 6.
+        // Agent's change: so do blanks before the first word that are wider than the row, whose rows then have no indent.
         let multiline_indent_text = "              ab cd ef gh";
-        assert_eq!(
-            wrapper
-                .wrap_line(
-                    &[LineFragment::text(multiline_indent_text)],
-                    wrap_width,
-                    IndentAdjustment::ExtraColumns(2),
-                )
-                .collect::<Vec<_>>(),
-            &[
-                Boundary::new(10, 0),
-                Boundary::new(20, 6),
-                Boundary::new(23, 6),
-            ]
-        );
+        for indent in [IndentAdjustment::ExtraColumns(2), IndentAdjustment::SameIndent] {
+            assert_eq!(
+                wrapper
+                    .wrap_line(&[LineFragment::text(multiline_indent_text)], wrap_width, indent)
+                    .collect::<Vec<_>>(),
+                &[Boundary::new(14, 0), Boundary::new(23, 0)]
+            );
+        }
 
         // When a word boundary precedes an oversized carried suffix that itself
         // exceeds wrap_width (e.g. text followed by an inline element), wrapping

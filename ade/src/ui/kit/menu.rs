@@ -753,10 +753,10 @@ fn draw(tree: &Entity<Tree>, depth: usize, index: usize, item: Item, submenu: Op
     let (chosen, open, focus) = (level.row == Some(index), level.open == Some(index), level.focus[index].clone());
     let look = look(cx);
     let menu = dress == Dress::Menu;
-    // The icons of a menu are its muted color, those of the other two the secondary one.
+    // The icons of a menu have the color of its text, those of the other two the secondary one.
     let (color, tint) = match (item.danger, menu) {
         (true, _) => (look.danger, look.danger),
-        (false, true) => (look.foreground, look.text_muted),
+        (false, true) => (look.foreground, look.foreground),
         (false, false) => (look.foreground, look.text_secondary),
     };
     let back = if item.danger && !menu { mix(look.danger, 0.1, look.surface) } else { look.surface_muted };

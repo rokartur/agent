@@ -12,7 +12,7 @@ export default () => (
         {["⌃", "⇧", "K"].map((part) => <Kbd key={part} size="sm"><span>{part}</span></Kbd>)}
       </span>
       <Kbd size="sm" aria-hidden>/</Kbd>
-      <Kbd size="sm"><Icon name="search" size={12} /></Kbd>
+      <Kbd size="sm"><Icon name="search" className="size-3" /></Kbd>
     </div>
   </div>
 );
