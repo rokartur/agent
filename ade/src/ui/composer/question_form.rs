@@ -11,7 +11,10 @@ use std::time::Duration;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::input::{self, InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, ClipboardEntry, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, Keystroke, PathPromptOptions, Pixels, Point, Role, ScrollHandle, SharedString, Subscription, Task, Toggled, WeakEntity, Window, WindowId, div, relative};
+use gpui_kit::{
+    AnyElement, App, Bounds, ClipboardEntry, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, Keystroke, PathPromptOptions, Pixels, Point, Role, ScrollHandle, SharedString, Subscription,
+    Task, Toggled, WeakEntity, Window, WindowId, div, relative,
+};
 use serde_json::Value;
 
 use super::answers::{self, Answers};
@@ -20,10 +23,10 @@ use super::field::hint_in;
 use super::question::{Asked, Draft, Format, Kind, Question, answer_failure, ask, cancel, decline, reply};
 use super::question_files;
 use super::{file_card, pill};
-use crate::look::page::{px, text};
-use crate::ui::icons::icon;
 use crate::host;
+use crate::look::page::{px, text};
 use crate::look::{duration, fade, look, mix_srgb, radius};
+use crate::ui::icons::icon;
 use crate::ui::keys;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::date_field::{self, DateEvent, DateField, DateState};

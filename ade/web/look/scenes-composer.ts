@@ -133,7 +133,7 @@ export const composerScenes = (): Record<string, Scene> => ({
     await page.keyboard.press("Enter");
     await page.locator("[data-question-form]").waitFor();
   }),
-  composer_voice: { ...field({}, size, opens("Start voice input")), env: { ADE_FAKE_DICTATION: "hello from the microphone" } },
+  composer_voice: { ...field({}, [1100, 780], opens("Start voice input")), env: { ADE_FAKE_DICTATION: "hello from the microphone" } },
   settings_voice: {
     ...field({}, [1100, 1650]),
     web: async (page) => {

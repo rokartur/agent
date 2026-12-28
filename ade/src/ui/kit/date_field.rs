@@ -21,7 +21,7 @@ use super::input::{Field, field_methods, frame, inner_style};
 use super::overlay::Initial;
 use super::popover::Popover;
 use crate::i18n::{self, tr};
-use crate::look::{color, look};
+use crate::look::{color, fade, look};
 use crate::ui::icons::chromium;
 use picker::Picker;
 
@@ -78,10 +78,13 @@ enum Piece {
 fn pieces(kind: Kind, tag: &str) -> Vec<Piece> {
     // Every number of this one is another segment.
     let day = i18n::figures(Date::constant(3333, 11, 22), tag);
-    let time = i18n::locale_clock(Time::constant(13, 44, 0, 0), tag);
+    formed(kind, tag, [&day, &i18n::locale_clock(Time::constant(13, 44, 0, 0), tag)])
+}
+
+fn formed(kind: Kind, tag: &str, [day, time]: [&str; 2]) -> Vec<Piece> {
     let mut pieces = Vec::new();
     if kind != Kind::Time {
-        cut(&day, "", &mut pieces);
+        cut(day, "", &mut pieces);
     }
     if kind == Kind::DateTime {
         let blank = match tag.split('-').next().unwrap_or_default() {
@@ -91,7 +94,7 @@ fn pieces(kind: Kind, tag: &str) -> Vec<Piece> {
         pieces.push(Piece::Between(blank.into()));
     }
     if kind != Kind::Date {
-        cut(&time, i18n::half(true, tag), &mut pieces);
+        cut(time, i18n::half(true, tag), &mut pieces);
     }
     pieces
 }
@@ -101,7 +104,7 @@ fn cut(written: &str, half: &str, pieces: &mut Vec<Piece>) {
     while let Some(first) = rest.chars().next() {
         let digits = rest.find(|letter: char| !letter.is_ascii_digit()).unwrap_or(rest.len());
         let (part, long) = match &rest[..digits] {
-            "3333" => (Part::Year, 4),
+            "3333" | "33" => (Part::Year, digits),
             "11" => (Part::Month, 2),
             "22" => (Part::Day, 2),
             "1" | "13" | "01" => (Part::Hour, digits),
@@ -159,9 +162,16 @@ impl Focusable for DateState {
 impl DateState {
     pub fn new(kind: Kind, value: &str, cx: &mut Context<DateState>) -> DateState {
         let tag = i18n::formats(cx);
+        // The tests have the same order on every computer.
+        let own = (!cfg!(test)).then(|| i18n::system_forms(&tag)).flatten();
+        let own = own.map(|(own, [day, time])| (formed(kind, &own, [&day, &time]), own));
+        let whole = pieces(kind, &tag);
+        let parts = |pieces: &[Piece]| pieces.iter().filter(|piece| matches!(piece, Piece::Part(part) if *part != Part::Half)).count();
+        // Digits of another script are not understood.
+        let (pieces, tag) = own.filter(|(own, _)| parts(own) == parts(&whole)).unwrap_or((whole, tag));
         let state = DateState {
             kind,
-            pieces: pieces(kind, &tag),
+            pieces,
             tag,
             values: [None; 6],
             focus: cx.focus_handle(),
@@ -519,6 +529,10 @@ impl RenderOnce for DateField {
         let size = style.text.font_size.map_or(px(14.), |size| size.to_pixels(window.rem_size()));
         let mut inside = inside(&self.state, self.field.disabled, f32::from(size), window, cx).aria_label(self.field.label.clone());
         inside.style().refine(&style);
+        if self.field.disabled {
+            // The engine halves only the text of the kit's own fields.
+            inside = inside.text_color(fade(look(cx).foreground, 0.45));
+        }
         let focus = self.state.focus_handle(cx);
         frame(self.state.entity_id(), self.field, &focus, 32., inside, window, cx).data("value", self.state.read(cx).value())
     }

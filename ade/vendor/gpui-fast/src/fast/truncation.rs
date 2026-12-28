@@ -60,7 +60,7 @@ pub(crate) fn fit<'a>(
             }
             fitted = (longer, Cow::Owned(runs));
         }
-        return fitted;
+        return first_kept(text, runs, fitted, affix);
     }
 
     // Keeping as many characters as the line wrapper did overflows; keeping
@@ -84,7 +84,25 @@ pub(crate) fn fit<'a>(
             overflows = kept;
         }
     }
-    let (text, runs) = keep(text, runs, fitting, affix, truncate_from, room);
+    let (cut, cut_runs) = keep(text, runs, fitting, affix, truncate_from, room);
+    let cut = (cut, Cow::Owned(cut_runs));
+    if matches!((room, truncate_from), (Room::Line(_), TruncateFrom::End)) {
+        return first_kept(text, runs, cut, affix);
+    }
+    cut
+}
+
+/// Agent's change: `text-overflow` always keeps the first letter, and clips it with the ellipsis where both do not fit.
+fn first_kept<'a>(
+    text: &SharedString,
+    runs: &'a [TextRun],
+    cut: (SharedString, Cow<'a, [TextRun]>),
+    affix: &str,
+) -> (SharedString, Cow<'a, [TextRun]>) {
+    if cut.0.as_str() != affix || text.is_empty() {
+        return cut;
+    }
+    let (text, runs) = keep(text, runs, 1, affix, TruncateFrom::End, Room::Line(Pixels::ZERO));
     (text, Cow::Owned(runs))
 }
 

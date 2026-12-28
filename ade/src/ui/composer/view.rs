@@ -1578,13 +1578,21 @@ impl Composer {
             });
             if wide {
                 let row = div().flex().w_full().items_end().justify_between().child(add).child(actions);
+                if recording {
+                    // The buttons lie over the foot of the recording.
+                    let field = div().relative().w_full().child(field).child(row.absolute().bottom_0().left_0());
+                    return self.boxed(strip.into_iter().chain(over).chain([field.into_any_element()]).collect(), window, cx);
+                }
                 strip.into_iter().chain([field.into_any_element()]).chain(over).chain([row.into_any_element()]).collect()
             } else {
                 let row = div().flex().w_full().items_end().child(add).child(div().flex_1().min_w_0().self_center().child(field)).child(actions);
                 std::iter::once(row.into_any_element()).chain(over).collect()
             }
         };
+        self.boxed(inside, window, cx)
+    }
 
+    fn boxed(&mut self, inside: Vec<AnyElement>, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let look = look(cx);
         let within = self.field.focus_handle(cx).contains_focused(window, cx);
         let high = look.choice.high_contrast;
