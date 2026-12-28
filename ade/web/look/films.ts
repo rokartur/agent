@@ -113,10 +113,10 @@ export const FILMS: Record<string, Film> = {
   app_snooze: on("bar_undo", { menu: at(120, 374, { button: "right" }), leaves: (page) => page.keyboard.press("ArrowDown").then(() => page.keyboard.press("ArrowDown")).then(() => page.keyboard.press("Enter")) }),
   app_activity: on("thread_activity", { open: button(/^Notifications/), shown: button("Show activity") }, warm([button(/^Notifications/), key("Escape")])),
   app_work: on("thread_work", {
-    fold: (page) => log(page).getByRole("button", { name: /^Worked for/ }).first().click(),
     unfold: (page) => log(page).getByRole("button", { name: /^Worked for/ }).first().click(),
     calls: (page) => log(page).getByRole("button", { name: /tool calls/ }).first().click(),
     thought: (page) => log(page).getByRole("button", { name: /^Th(inking|ought)/ }).first().click(),
+    fold: (page) => log(page).getByRole("button", { name: /^Worked for/ }).first().click(),
   }),
   app_find: on("thread_find", { open: key("Meta+f"), typed: typed("test"), close: key("Escape") }, (page) => log(page).click({ position: { x: 30, y: 8 } })),
   // A prompt of this agent that says "hold" goes on until it is stopped.
