@@ -1,6 +1,6 @@
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Modifiers, TestAppContext, VisualTestContext, size};
+use gpui_kit::{Modifiers, Point, TestAppContext, VisualTestContext, size};
 
 use super::*;
 use crate::look;
@@ -38,6 +38,13 @@ fn open<'a>(kind: Kind, value: &'static str, cx: &'a mut TestAppContext) -> (Ent
 fn value(state: &Entity<DateState>, cx: &mut VisualTestContext) -> String {
     cx.run_until_parked();
     state.read_with(cx, |state, _| state.value())
+}
+
+fn center(id: &'static str, cx: &mut VisualTestContext) -> Point<Pixels> {
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.find(id).bounds().center()
+    })
 }
 
 #[test]
@@ -109,10 +116,10 @@ fn the_calendar_moves_with_the_arrows_and_escape_takes_it_back(cx: &mut TestAppC
 #[gpui_kit::test]
 fn a_press_on_the_icon_opens_the_times_and_a_row_of_them_is_taken(cx: &mut TestAppContext) {
     let (state, cx) = open(Kind::Time, "09:05", cx);
-    let icon = cx.update(|window, _| window.find("indicator").bounds().center());
+    let icon = center("indicator", cx);
     cx.simulate_click(icon, Modifiers::none());
     cx.run_until_parked();
-    let row = cx.update(|window, _| window.find("0-11").bounds().center());
+    let row = center("0-11", cx);
     cx.simulate_click(row, Modifiers::none());
     assert_eq!(value(&state, cx), "11:05");
     cx.simulate_keystrokes("right down right down enter");

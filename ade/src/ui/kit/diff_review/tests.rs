@@ -175,7 +175,7 @@ fn a_deleted_comment_comes_back_until_its_time_is_over(cx: &mut TestAppContext) 
 
 #[gpui_kit::test]
 fn a_deleted_comment_folds_away_between_others(cx: &mut TestAppContext) {
-    let open = open(read_only(), parse_patch(PATCH), 700., cx);
+    let open = open_with(false, read_only(), parse_patch(PATCH), 700., cx);
     open.update(cx, |review, _, cx| {
         review.set_comments(vec![commented("one", 2), commented("two", 2)], cx);
         review.delete("one", cx);
