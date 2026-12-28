@@ -8,7 +8,7 @@ use std::rc::Rc;
 use ade_host::linked_hosts::{self as host_side, Access, Answer, BatchReport, InvitationTicket, LinkedHostsView, Pr, RequestView};
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClipboardItem, Context, Entity, Focusable as _, Role, SharedString, Subscription, Window, base, div, px};
+use gpui_kit::{AnyElement, App, ClipboardItem, Context, Entity, Role, SharedString, Subscription, Window, base, div, px};
 
 use super::data;
 use super::model::{ACCESS_NOTE, Said, address_problem, ended, linked_notice, looks_like_code, outcome, request_outcome, request_title, until};

@@ -6,7 +6,7 @@ use std::rc::Rc;
 use gpui_kit::base;
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, Focusable as _, SharedString, Subscription, Task, Window, div, px};
+use gpui_kit::{App, Context, Entity, SharedString, Subscription, Task, Window, div, px};
 
 use super::parts::{ICONS, environment_icon, footer, form, kept_focus, problem, wide};
 use crate::look::{look, radius};
