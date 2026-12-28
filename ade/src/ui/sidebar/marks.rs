@@ -77,22 +77,22 @@ pub fn sign(name: SharedString) -> Stateful<Div> {
     div().id(ElementId::Name(name.clone())).role(Role::Image).aria_label(name).flex().flex_none().items_center().justify_center().size(px(14.))
 }
 
-/// One sign per status, the same in a row, a card and the bell.
+/// One icon per status, the same in a row, a card and the bell. The web had dots of 7 px, which only their colors told
+/// apart.
 pub fn status_glyph(status: Status, cx: &App) -> Stateful<Div> {
     let look = look(cx);
-    let dot = |color: Hsla| div().size(px(7.)).rounded_full().bg(color).into_any_element();
-    let ring = |color: Hsla| div().size(px(7.)).rounded_full().border_1().border_color(color).into_any_element();
-    let glyph = match status {
-        Status::Working => turning(cx),
-        Status::Starting => ring(look.foreground),
-        Status::NeedsYou => dot(look.warning),
-        Status::Done => dot(look.foreground),
-        Status::Failed => dot(look.danger),
-        Status::Waiting => icon("bell", 14.).into_any_element(),
-        Status::Idle => ring(look.text_muted),
-        Status::Asleep => icon("moon", 14.).into_any_element(),
+    let (name, color) = match status {
+        Status::Working => ("", look.text_muted),
+        Status::Starting => ("loader", look.foreground),
+        Status::NeedsYou => ("circle-question-mark", look.warning),
+        Status::Done => ("circle-check", look.foreground),
+        Status::Failed => ("circle-x", look.danger),
+        Status::Waiting => ("bell", look.text_muted),
+        Status::Idle => ("message-circle", look.text_muted),
+        Status::Asleep => ("moon", look.text_muted),
     };
-    sign(tr(status_label(status), cx)).data("class", "sb-glyph").data("status", status_name(status)).text_color(look.text_muted).child(glyph)
+    let glyph = if status == Status::Working { turning(cx) } else { icon(name, 14.).into_any_element() };
+    sign(tr(status_label(status), cx)).data("class", "sb-glyph").data("status", status_name(status)).text_color(color).child(glyph)
 }
 
 /// `.sb-spinner`: a ring of 12 px whose top side is dark, 800 ms a turn.
