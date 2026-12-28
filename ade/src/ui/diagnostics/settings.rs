@@ -25,6 +25,7 @@ use crate::look::{look, text};
 use crate::query::{self, Held};
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::label::Label;
+use crate::ui::kit::markdown::prose;
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::select::{Choice, Select};
 use crate::ui::kit::selectable;
@@ -210,8 +211,7 @@ impl DiagnosticsSettings {
 /// `label` beside `value`, a line of a list of facts.
 fn fact(label: &str, value: String, command: bool, window: &Window, cx: &mut App) -> AnyElement {
     let frame = Frame::of(window, cx);
-    // A path has no place to break a line at.
-    let value: Div = if command { mono(text(div(), 400, 12., 20.), cx).child(value) } else { div().child(Label::new(value).anywhere(true)) };
+    let value: Div = if command { mono(text(div(), 400, 12., 20.), cx).child(value) } else { div().child(prose(value, 14., 20., look(cx).foreground)) };
     let label = div().w(px(96.)).flex_none().text_color(look(cx).text_muted).child(tr(label, cx));
     text(div(), 400, 14., 20.).flex().gap(px(12.)).px(px(frame.inset)).py(px(10.)).child(label).child(value.min_w_0().flex_1()).into_any_element()
 }

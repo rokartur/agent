@@ -19,7 +19,7 @@ use super::script_form::visible_script;
 use super::worktrees::{by_hand, primary_action};
 use crate::host;
 use crate::i18n::tr;
-use crate::look::{duration, fade, look, radius, text};
+use crate::look::{duration, fade, look, page, radius, text};
 use crate::query::{self, Held};
 use crate::ui::browser::ServersStatus;
 use crate::ui::icons::icon;
@@ -151,13 +151,13 @@ impl Render for Question {
 
 /// How a button under the composer looks: `.composer-meta button`.
 fn meta<E: Styled>(button: E, cx: &App) -> E {
-    text(button, 400, 12., 16.).px(px(7.)).rounded(px(6.)).text_color(fade(look(cx).foreground, 0.7))
+    page::text(button, 400, 12., 16.).px(page::px(7.)).rounded(page::px(6.)).text_color(fade(look(cx).foreground, 0.7))
 }
 
 /// One without a frame of its own.
 fn bare(id: &'static str, name: impl Into<SharedString>, window: &mut Window, cx: &mut App) -> base::Button {
     let muted = look(cx).surface_muted;
-    let button = row(id, name, false, false, window, cx).w_auto().flex_none().items_center().justify_center().gap(px(4.)).h(px(24.)).py_0();
+    let button = row(id, name, false, false, window, cx).w_auto().flex_none().items_center().justify_center().gap(page::px(4.)).h(page::px(24.)).py_0();
     meta(button, cx).hover(move |style| style.bg(muted)).transition_colors(duration::FAST)
 }
 
@@ -223,7 +223,7 @@ fn menu(session: &SessionInfo, window: &mut Window, cx: &mut App) -> Option<AnyE
     let more = Popover::new("more-actions")
         .trigger(move |trigger| {
             let more = Button::new("more-actions-button").size_of(Size::Sm).variant(Variant::Ghost).name("More actions").track_focus(&trigger.focus).child("…");
-            text(more, 400, 12., 16.).px(px(7.)).rounded(px(6.)).text_color(color).hovered(move |style| style.bg(muted).text_color(color))
+            page::text(more, 400, 12., 16.).px(page::px(7.)).rounded(page::px(6.)).text_color(color).hovered(move |style| style.bg(muted).text_color(color))
         })
         .content(move |popup, window, cx| {
             let rows: Vec<_> = actions

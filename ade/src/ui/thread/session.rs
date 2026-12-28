@@ -126,7 +126,7 @@ enum Left {
 
 /// The width of the conversation's column in a pane of `width`: `--content-width` over `--content-gutter`.
 pub fn column(width: Pixels, choice: ChatWidth) -> Pixels {
-    let gutter = (width * 0.1 - px(24.)).clamp(px(12.), px(48.));
+    let gutter = (width * 0.1 - page::px(24.)).clamp(page::px(12.), page::px(48.));
     let room = (width - gutter * 2.).max(px(0.));
     match choice {
         ChatWidth::Comfortable => room.min(LANE),

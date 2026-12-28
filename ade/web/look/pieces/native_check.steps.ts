@@ -30,7 +30,7 @@ export default {
     up_on: { web: (page) => page.mouse.up(), gpui: ["up label:On"] },
     hover_some: over("Some"),
     hover_off: over("On, disabled"),
-    label: { web: (page) => page.getByText("Create a worktree").hover(), gpui: ['move "text:Create a worktree"'] },
+    label: { web: (page) => page.mouse.move(100, 59), gpui: ["move 100 59", "wait 200"] },
     accent: over("Staged"),
     accent_down: {
       web: async (page) => {

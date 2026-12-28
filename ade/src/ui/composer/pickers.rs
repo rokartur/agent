@@ -23,7 +23,7 @@ use super::models::{self, Choice, Harness};
 use super::parallel::Parallel;
 use crate::host;
 use crate::i18n::{tr, tr_with};
-use crate::look::{duration, fade, look, radius, raised, text};
+use crate::look::{duration, fade, look, page, radius, raised, text};
 use crate::query::{self, Held};
 use crate::ui::icons::{brand, icon};
 use crate::ui::keys;
@@ -756,7 +756,8 @@ impl RenderOnce for PickerButton {
         let ring = focus_visible(&focus, window).then(|| focus_ring(radius::MD, 0., 1., cx));
         let look = look(cx);
         let (back, foreground) = (look.surface_muted, look.foreground);
-        let button = text(div(), 400, 12., 16.)
+        // The tray keeps its size under a larger interface, but for its icons.
+        let button = page::text(div(), 400, 12., 16.)
             .id(self.id)
             .role(Role::Button)
             .aria_label(self.name)
@@ -764,12 +765,12 @@ impl RenderOnce for PickerButton {
             .relative()
             .flex()
             .min_w_0()
-            .max_w(px(200.))
-            .h(px(24.))
+            .max_w(page::px(200.))
+            .h(page::px(24.))
             .items_center()
-            .gap(px(6.))
-            .rounded(radius::MD)
-            .px(px(7.))
+            .gap(page::px(6.))
+            .rounded(page::px(6.))
+            .px(page::px(7.))
             .text_color(look.text_secondary)
             .track_focus(&focus.tab_stop(!self.disabled))
             .transition_colors(duration::FAST)
@@ -1430,7 +1431,7 @@ impl RenderOnce for MoreButton {
             .relative()
             .flex()
             .flex_none()
-            .h(px(24.))
+            .h(page::px(24.))
             .w(px(28.))
             .items_center()
             .justify_center()
