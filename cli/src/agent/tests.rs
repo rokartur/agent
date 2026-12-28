@@ -535,6 +535,46 @@ fn a_summary_written_before_the_limit_is_the_one_compaction_swaps_in() {
 }
 
 #[test]
+fn a_request_over_the_size_limit_is_sent_again_after_a_compaction() {
+    let home = std::env::temp_dir().join(format!("agent-too-large-{}", std::process::id()));
+    let cwd = home.join("project");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let ok = anthropic_reply(None);
+    let (client, requests) = crate::api::images::tests::fake_anthropic_client(&home, &[(413, ""), (200, &ok), (200, &ok), (413, ""), (200, &ok), (413, ""), (413, "")]);
+    let listed = Model { provider: "anthropic".into(), id: "claude-x".into(), context_window: 200_000, max_tokens: 8192, ..Default::default() };
+    std::fs::create_dir_all(home.join(".agents/cache")).unwrap();
+    std::fs::write(home.join(".agents/cache/models.json"), crate::api::models::to_cache(&[listed])).unwrap();
+    assert!(client.load_cached_catalog("claude-x"));
+    let settings = crate::settings::load(&home).unwrap();
+    let session = Session::start(&home.join("sessions"), true, &cwd, "m").unwrap();
+    let mut agent = Agent::new(client, &settings, home.clone(), cwd, session, home.join("sessions"), None);
+    (agent.model, agent.cheap_model, agent.context_window, agent.keep_recent_tokens) = ("claude-x".into(), "claude-x".into(), 200_000, 0);
+    agent.tools = agent.tool_schemas();
+    let image = json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": crate::image::base64(&crate::image::tests::PIXEL)}});
+    agent.push(json!({"role": "user", "content": [image, {"type": "text", "text": "one"}]})).unwrap();
+    agent.push(assistant("first")).unwrap();
+    let next = || requests.recv_timeout(Duration::from_secs(10)).unwrap().2.to_string();
+
+    let recovered = agent.prompt("two", &mut |_| {});
+    let sent = [next(), next(), next()];
+    let refused_twice = agent.prompt("three", &mut |_| {});
+    let after_refusals = [next(), next(), next()].len();
+    let asked_more = requests.try_recv().is_ok();
+    agent.auto_compact = false;
+    let switched_off = agent.prompt("four", &mut |_| {});
+    std::fs::remove_dir_all(&home).ok();
+
+    assert_eq!(recovered, Ok("ok".into()));
+    assert!(sent[0].contains("base64"), "{}", sent[0]);
+    assert!(sent[1].contains("[User]: one") && !sent[1].contains("base64"), "{}", sent[1]);
+    assert!(sent[2].contains("<summary>") && sent[2].contains("two") && !sent[2].contains("base64"), "{}", sent[2]);
+    assert!(refused_twice.as_ref().is_err_and(|error| error.contains("413") && error.contains("/compact")), "{refused_twice:?}");
+    assert_eq!((after_refusals, asked_more), (3, false), "a second refusal ends the turn");
+    assert!(switched_off.is_err_and(|error| error.contains("/compact")));
+    assert_eq!(agent.history.compactions.len(), 2, "no compaction once it is off");
+}
+
+#[test]
 fn the_small_model_summarizes_only_a_session_that_fits_its_window() {
     let home = std::env::temp_dir().join(format!("agent-summary-model-{}", std::process::id()));
     let cwd = home.join("project");

@@ -960,16 +960,14 @@ impl Agent {
     fn run_turns(&mut self, emit: &mut dyn FnMut(Event)) -> Result<String, String> {
         self.edited.clear();
         let mut fix_rounds = 0;
+        let mut compacted_for_size = false;
         loop {
             if let Some(mut work) = self.between_requests.take() {
                 work(self);
                 self.between_requests = Some(work);
             }
             if self.auto_compact && self.last_context_tokens > self.context_window.saturating_sub(self.reserve_tokens) {
-                emit(Event::Notice("Compacting context...".into()));
-                if let Some(summary) = self.compact(None)? {
-                    emit(Event::Compacted { summary });
-                }
+                self.compact_in_turn(emit)?;
             }
             self.refresh_memory(emit);
             let messages = self.provider_view();
@@ -996,6 +994,14 @@ impl Agent {
             });
             let mut reply = match sent {
                 Ok(reply) => reply,
+                // Images fill the size limit long before the token limit that auto-compact watches.
+                Err(error) if error.starts_with(api::TOO_LARGE) => {
+                    if self.auto_compact && !compacted_for_size && self.compact_in_turn(emit)? {
+                        compacted_for_size = true;
+                        continue;
+                    }
+                    return Err(format!("{error} The conversation is too large to send: /compact it, or /rewind to before the last images."));
+                }
                 Err(error) => {
                     // Each retry needs a strictly lower limit, so a provider repeating the same one ends the turn.
                     let Some(limit) = context::limit_in_error(&error).filter(|&limit| limit < self.provider_window) else { return Err(error) };
@@ -1005,6 +1011,7 @@ impl Agent {
                     continue;
                 }
             };
+            compacted_for_size = false;
             drop_reminders(&mut reply.message);
             self.turns += 1;
             self.record_usage(reply.usage);
@@ -1204,6 +1211,14 @@ impl Agent {
             let public_title = self.session.path.as_ref().map(|_| self.title.as_str());
             inbox.describe(&self.session.id, &self.first_session, public_title, &self.cwd, busy, self.started_by.as_deref());
         }
+    }
+
+    /// Returns whether there was anything old enough to summarize.
+    fn compact_in_turn(&mut self, emit: &mut dyn FnMut(Event)) -> Result<bool, String> {
+        emit(Event::Notice("Compacting context...".into()));
+        let Some(summary) = self.compact(None)? else { return Ok(false) };
+        emit(Event::Compacted { summary });
+        Ok(true)
     }
 
     fn push_tool_results(&mut self, mut results: Vec<Value>, stopped: bool, emit: &mut dyn FnMut(Event)) -> Result<bool, String> {

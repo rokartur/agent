@@ -783,6 +783,23 @@ fn a_usagefleet_pool_sends_gpt_and_grok_to_its_responses_route() {
 }
 
 #[test]
+fn a_request_over_the_pools_size_limit_fails_without_an_upload() {
+    let (url, requests) = mock_pool(r#"{"data":[]}"#);
+    let home = std::env::temp_dir().join(format!("agent-pool-too-large-{}", std::process::id()));
+    let client = Client::new(&home).unwrap();
+    client.reload(vec![Account { provider: accounts::POOL.into(), name: "fleet".into(), secret: Secret::Pool { url, token: "uf_1".into() } }]);
+    *client.catalog.write().unwrap() = vec![Model { provider: accounts::POOL.into(), id: "usagefleet/claude/claude".into(), ..Model::default() }].into();
+    let mut request = turn(&[user(&"x".repeat(pool_upload::MAX_BODY))]);
+    request["model"] = json!("usagefleet/claude/claude");
+
+    let sent = client.send(&request, &AtomicBool::new(false), &mut |_| {});
+    std::fs::remove_dir_all(&home).ok();
+
+    assert!(sent.is_err_and(|error| error.starts_with(TOO_LARGE)));
+    assert!(requests.try_recv().is_err());
+}
+
+#[test]
 fn a_gzipped_body_decodes_to_the_same_json() {
     let body = json!({"messages": [{"role": "user", "content": "hi ".repeat(1000)}]}).to_string();
     let compressed = gzipped(body.as_bytes());

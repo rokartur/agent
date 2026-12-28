@@ -6,6 +6,8 @@ use std::thread;
 use std::time::Duration;
 
 pub(super) const THRESHOLD: usize = 64 * 1024;
+/// `MAX_BODY` in UsageFleet's `pool-messages.ts`, and Anthropic's own limit.
+pub(super) const MAX_BODY: usize = 32 << 20;
 
 pub(super) struct Upload<'a> {
     remaining: &'a [u8],
