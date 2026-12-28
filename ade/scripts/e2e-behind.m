@@ -22,6 +22,9 @@
     NSEventMask pointer = NSEventMaskMouseMoved | NSEventMaskMouseEntered | NSEventMaskMouseExited;
     if (!(NSEventMaskFromType(event.type) & pointer)) sent(app, @selector(sendEvent:), event);
   }));
+  // For pictures: a window behind the others looks as the one in front does.
+  if (getenv("ADE_TEST_FRONT"))
+    method_setImplementation(class_getInstanceMethod(NSWindow.class, @selector(isKeyWindow)), imp_implementationWithBlock(^BOOL(id window) { return YES; }));
   NSPasteboard *own = [NSPasteboard pasteboardWithUniqueName];
   method_setImplementation(class_getClassMethod(NSPasteboard.class, @selector(generalPasteboard)),
                            imp_implementationWithBlock(^(id type) { return own; }));

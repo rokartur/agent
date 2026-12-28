@@ -57,7 +57,7 @@ Copies of `gpui-fast` and `gpui-fast-apple` 0.1.24 from crates.io (Apache-2.0, t
   meets it stay (`gpui-fast/src/fast/element_scale.rs`, `src/scene.rs`, `src/style.rs`, `src/elements/div.rs`), and what
   is drawn so is not kept for the next frame (`src/fast/retained.rs`, `splice.rs`, `layers`);
 - `.fade(…)`, `.fade_blurred(…)` and `.translate(…)` fade, blur and move an element with all that is in it as one
-  picture, as `opacity`, `filter` and `transform` do in a page (`gpui-fast/src/fast/backdrop.rs`,
+  picture, as `opacity`, `filter` and `transform` do in a page, and so does `.opacity(…)` (`gpui-fast/src/fast/backdrop.rs`,
   `src/fast/element_scale.rs`, `gpui-fast-apple/src/fast/backdrop.rs`). Without the Metal renderer each thing in it
   fades by itself and nothing blurs;
 - what moves so stands between the pixels of the screen, and its edges are smoothed there (`src/shaders.metal`);

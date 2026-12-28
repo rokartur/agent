@@ -347,7 +347,8 @@ fn draw(shown: &Shown, index: usize, top: bool, Pose { opacity, shift, scale }: 
         .rounded(radius::SURFACE)
         .border_1()
         .border_color(look.border)
-        .map(|panel| crate::look::glass(panel, cx))
+        // One that asks is solid.
+        .map(|panel| if shown.dialog.alert { panel.bg(look.surface_raised) } else { crate::look::glass(panel, cx) })
         .shadow(floating())
         .fade(opacity)
         .scale(scale);

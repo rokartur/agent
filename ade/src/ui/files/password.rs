@@ -3,10 +3,10 @@
 
 use gpui_kit::component::input as kit;
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Entity, EventEmitter, Focusable as _, Role, Subscription, Window, div, px, white};
+use gpui_kit::{Context, Entity, EventEmitter, Focusable as _, Hsla, Rgba, Role, Subscription, Window, div, px, transparent_black, white};
 
 use crate::i18n::tr;
-use crate::look::{look, radius, text};
+use crate::look::{fade, look, radius, shadow, text};
 use crate::ui::kit::button::Button;
 use crate::ui::kit::input::{Input, InputContentType, InputState};
 
@@ -51,9 +51,27 @@ impl Unlock {
 }
 
 impl Render for Unlock {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Unlock>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Unlock>) -> impl IntoElement {
         let line = tr(if self.incorrect { "Incorrect password. Try again." } else { "This file requires a password." }, cx);
-        let primary = look(cx).window_primary;
+        let look = look(cx);
+        let primary = look.window_primary;
+        // `--window-shadow`, and `brightness(1.1)` under the pointer.
+        let light = if look.dark { 0.12 } else { 0.16 };
+        let under = shadow(0.24, 1., 2., 0.);
+        let drop = if look.dark { under } else { gpui_kit::BoxShadow { color: fade(primary, 0.24), ..under } };
+        let bright = Rgba::from(primary);
+        let bright: Hsla = Rgba { r: (bright.r * 1.1).min(1.), g: (bright.g * 1.1).min(1.), b: (bright.b * 1.1).min(1.), a: bright.a }.into();
+        let edge = if self.field.focus_handle(cx).contains_focused(window, cx) { look.ring } else { look.border_strong };
+        let field = Input::new(&self.field, tr("File password", cx)).content(InputContentType::Password).min_h(px(30.)).rounded(radius::LG).border_0().bg(transparent_black()).px(px(11.));
+        let field = div()
+            .flex_1()
+            .min_w_0()
+            .rounded(radius::LG)
+            .border_1()
+            .border_color(edge)
+            .bg(if look.dark { white().opacity(0.04) } else { look.background })
+            .shadow(vec![shadow(0.05, 1., 2., 0.)])
+            .child(field);
         div()
             .flex()
             .flex_1()
@@ -65,25 +83,19 @@ impl Render for Unlock {
             .p(px(16.))
             .child(text(div(), 400, 14., 20.).id("status").role(if self.incorrect { Role::Alert } else { Role::Status }).aria_label(line.clone()).child(line))
             .child(
-                div()
-                    .flex()
-                    .w_full()
-                    .max_w(px(320.))
-                    .items_center()
-                    .gap(px(8.))
-                    .child(div().flex_1().min_w_0().child(Input::new(&self.field, tr("File password", cx)).content(InputContentType::Password).rounded(radius::LG)))
-                    .child(
-                        Button::new("unlock")
-                            .h(px(32.))
-                            .rounded(radius::LG)
-                            .px(px(11.))
-                            .border_color(primary)
-                            .bg(primary)
-                            .text_color(white())
-                            .hovered(move |style| style.bg(primary).opacity(0.9))
-                            .label(tr("Unlock", cx))
-                            .on_click(cx.listener(|this, _, window, cx| this.send(window, cx))),
-                    ),
+                div().flex().w_full().max_w(px(320.)).items_center().gap(px(8.)).child(field).child(
+                    Button::new("unlock")
+                        .h(px(32.))
+                        .rounded(radius::LG)
+                        .px(px(11.))
+                        .border_color(primary)
+                        .bg(primary)
+                        .text_color(white())
+                        .shadow(vec![gpui_kit::BoxShadow { color: white().opacity(light), inset: true, ..shadow(0., 1., 0., 0.) }, drop])
+                        .hovered(move |style| style.bg(bright).border_color(bright))
+                        .label(tr("Unlock", cx))
+                        .on_click(cx.listener(|this, _, window, cx| this.send(window, cx))),
+                ),
             )
     }
 }

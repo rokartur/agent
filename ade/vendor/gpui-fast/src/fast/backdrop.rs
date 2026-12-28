@@ -12,7 +12,9 @@ use crate::{
     AtlasTextureId, AtlasTextureKind, AtlasTile, Bounds, ContentMask, Corners, DevicePixels, Pixels, PolychromeSprite,
     ScaledPixels, Shadow, TileId, Window, point, size,
 };
-use std::sync::atomic::{AtomicI32, Ordering};
+use gpui_util::collections::FxHasher;
+use std::cell::Cell;
+use std::hash::{Hash as _, Hasher as _};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -24,6 +26,11 @@ pub struct Backdrop {
     pub blur: Pixels,
     /// How strong the colors are, 1 as they were.
     pub saturate: f32,
+}
+
+thread_local! {
+    /// How many elements that fade the one that is painted now is in.
+    static FADING: Cell<u32> = const { Cell::new(0) };
 }
 
 /// The last index of the range dynamic textures count up in from its other end.
@@ -137,9 +144,12 @@ impl Window {
         if !blurs_backdrops() || opacity <= 0. {
             return self.with_element_opacity(Some(opacity), f);
         }
-        static FADES: AtomicI32 = AtomicI32::new(0);
-        let of = DevicePixels(FADES.fetch_add(1, Ordering::Relaxed));
         let bounds = self.cover_bounds(bounds);
+        // Tells what fades at the same time apart, and is the same in the next frame, or a layer would draw its tiles anew.
+        let depth = FADING.get();
+        let mut name = FxHasher::default();
+        (depth, [bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height].map(|side| side.0.to_bits())).hash(&mut name);
+        let of = DevicePixels(name.finish() as i32);
         let sprite = |kind: u32, window: &Self| {
             let mut sprite = backdrop_sprite(Backdrop { blur, saturate: 1. }, window.scale_factor(), opacity, bounds, window.snapped_content_mask(), Corners::default());
             sprite.tile.tile_id = TileId(kind);
@@ -148,7 +158,9 @@ impl Window {
         };
         let (keep, fade) = (sprite(1, self), sprite(2, self));
         self.next_frame.scene.insert_primitive(keep);
+        FADING.set(depth + 1);
         let result = f(self);
+        FADING.set(depth);
         self.next_frame.scene.insert_primitive(fade);
         result
     }

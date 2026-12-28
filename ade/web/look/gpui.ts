@@ -13,7 +13,7 @@ import { chosen, environment, homeOf, type Scene } from "./scenes";
 const out = process.env.LOOK_OUT!;
 mkdirSync(out, { recursive: true });
 // Keeps the Studio's own pointer out of the windows: it took the hover from what a picture shows.
-const BEHIND = process.env.ADE_TEST_BEHIND ? { DYLD_INSERT_LIBRARIES: process.env.ADE_TEST_BEHIND } : {};
+const BEHIND = process.env.ADE_TEST_BEHIND ? { DYLD_INSERT_LIBRARIES: process.env.ADE_TEST_BEHIND, ADE_TEST_FRONT: "1" } : {};
 
 for (const [name, scene] of chosen(process.env.LOOK_SCENES)) {
   const home = homeOf(name);

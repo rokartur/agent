@@ -850,7 +850,7 @@ pub fn inert(id: impl Into<ElementId>, reason: SharedString, name: SharedString,
         .flex()
         .items_center()
         .rounded(radius::MD)
-        .child(div().flex().items_center().gap(px(8.)).child(control))
+        .child(div().flex().items_center().gap(px(8.)).fade(0.5).child(control))
         // Over the control, so a press does not reach it.
         .child(div().absolute().inset_0().occlude().cursor_not_allowed())
         .children(ring);

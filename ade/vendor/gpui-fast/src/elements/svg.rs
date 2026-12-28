@@ -29,7 +29,7 @@ pub struct Svg {
 #[track_caller]
 pub fn svg() -> Svg {
     Svg {
-        interactivity: Interactivity::new(),
+        interactivity: Interactivity { one_layer: true, ..Interactivity::new() },
         transformation: None,
         path: None,
         external_path: None,

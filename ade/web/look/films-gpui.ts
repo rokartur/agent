@@ -15,7 +15,7 @@ import { FRAME, FRAMES } from "./web-clock";
 const out = process.env.LOOK_OUT!;
 mkdirSync(out, { recursive: true });
 const pause = (time: number) => new Promise((resolve) => setTimeout(resolve, time));
-const BEHIND = process.env.ADE_TEST_BEHIND ? { DYLD_INSERT_LIBRARIES: process.env.ADE_TEST_BEHIND } : {};
+const BEHIND = process.env.ADE_TEST_BEHIND ? { DYLD_INSERT_LIBRARIES: process.env.ADE_TEST_BEHIND, ADE_TEST_FRONT: "1" } : {};
 
 async function shoot(name: string, { scene, ready, steps, still }: Film, port: number) {
   const home = homeOf(name);

@@ -12332,8 +12332,11 @@ mod tests {
                         let quads = &window.rendered_frame.scene.quads;
                         assert_eq!(quads.len(), 1);
                         let alpha = quads.first().expect("child quad").background.solid.a;
+                        // Agent's change: the wrapper fades as one picture.
+                        let sprites = &window.rendered_frame.scene.polychrome_sprites;
+                        let whole = sprites.last().map_or(1., |fade| fade.opacity);
                         (
-                            alpha,
+                            alpha * whole,
                             child.read(cx).renders,
                             window.simulate_next_frame(cx),
                         )
@@ -12356,15 +12359,15 @@ mod tests {
         let inside = point(px(50.), px(50.));
         let beside = point(px(250.), px(50.));
 
-        // Changing the wrapper's opacity redraws the child; unchanged opacity reuses it.
+        // Agent's change: the child is reused whatever the opacity of the wrapper, which fades as one picture.
         let move_outside = |_: &mut Root, window: &mut Window, cx: &mut Context<Root>| {
             window.simulate_mouse_move(outside, cx)
         };
         assert_eq!(update_and_draw(window, &child, cx, move_outside), (1., 1));
         assert_eq!(update_and_draw(window, &child, cx, |_, _, _| {}), (1., 1));
         let fade = |root: &mut Root, _: &mut Window, _: &mut Context<Root>| root.opacity = 0.5;
-        assert_eq!(update_and_draw(window, &child, cx, fade), (0.5, 2));
-        assert_eq!(update_and_draw(window, &child, cx, |_, _, _| {}), (0.5, 2));
+        assert_eq!(update_and_draw(window, &child, cx, fade), (0.5, 1));
+        assert_eq!(update_and_draw(window, &child, cx, |_, _, _| {}), (0.5, 1));
 
         // Hover opacity applies when the mouse enters and leaves.
         let move_inside = |_: &mut Root, window: &mut Window, cx: &mut Context<Root>| {

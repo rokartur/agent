@@ -90,6 +90,12 @@ impl<T: 'static> DragMoveEvent<T> {
 }
 
 impl Interactivity {
+    /// Agent's addition: the `opacity` by which the element fades with all that is in it as one picture, as in CSS,
+    /// where the renderer can. Without it each layer fades by itself.
+    fn fades_whole(&self, style: &Style) -> Option<f32> {
+        style.opacity.filter(|opacity| !self.one_layer && *opacity > 0. && *opacity < 1. && crate::blurs_backdrops())
+    }
+
     /// Create an `Interactivity`, capturing the caller location in debug mode.
     #[cfg(any(feature = "inspector", debug_assertions))]
     #[track_caller]
@@ -2348,6 +2354,8 @@ pub struct Interactivity {
     /// Whether the element was hovered. This will only be present after paint if an hitbox
     /// was created for the interactive element.
     pub hovered: Option<bool>,
+    /// Agent's addition: it is one layer, whose own opacity is that of the whole.
+    pub(crate) one_layer: bool,
     pub(crate) tooltip_id: Option<TooltipId>,
     pub(crate) content_size: Size<Pixels>,
     /// Agent's change: the element's own size and its content's, not snapped to device pixels as `content_size` is.
@@ -2650,7 +2658,8 @@ impl Interactivity {
 
                             let scroll_offset =
                                 self.clamp_scroll_position(bounds, &style, window, cx);
-                            let result = window.with_element_opacity(style.opacity, |window| {
+                            let opacity = style.opacity.filter(|_| self.fades_whole(&style).is_none());
+                            let result = window.with_element_opacity(opacity, |window| {
                                 // Agent's change: `scale`, here and in the other two phases.
                                 window.with_style_scale(&style, Some(bounds), |window| {
                                     f(&style, scroll_offset, hitbox, window, cx)
@@ -2804,9 +2813,12 @@ impl Interactivity {
                     tab_group = self.tab_index;
                 }
 
+                let whole = self.fades_whole(&style);
                 let (fade, blur) = style.fade.unwrap_or((1., Pixels::ZERO));
-                let reach = if style.fade.is_some() { style.reach(bounds, blur) } else { bounds };
-                window.with_style_scale(&style, Some(bounds), |window| window.with_fade(fade, blur, reach, |window| window.with_element_opacity(style.opacity, |window| {
+                let fade = fade * whole.unwrap_or(1.);
+                let opacity = style.opacity.filter(|_| whole.is_none());
+                let reach = if fade < 1. || style.fade.is_some() { style.reach(bounds, blur) } else { bounds };
+                window.with_style_scale(&style, Some(bounds), |window| window.with_fade(fade, blur, reach, |window| window.with_element_opacity(opacity, |window| {
                     style.paint(bounds, window, cx, |window: &mut Window, cx: &mut App| {
                         window.with_text_style(style.text_style().cloned(), |window| {
                             window.with_content_mask(

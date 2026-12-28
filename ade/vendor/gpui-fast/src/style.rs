@@ -713,9 +713,9 @@ impl Style {
         }
     }
 
-    /// Agent's addition: the bounds of all an element paints of itself, its shadows too.
+    /// Agent's addition: the bounds of all an element paints, its shadows too and what hangs over its edges a little.
     pub(crate) fn reach(&self, bounds: Bounds<Pixels>, blur: Pixels) -> Bounds<Pixels> {
-        let around = self.box_shadow.iter().filter(|shadow| !shadow.inset).fold(bounds.dilate(px(4.) + blur * 3.), |around, shadow| {
+        let around = self.box_shadow.iter().filter(|shadow| !shadow.inset).fold(bounds.dilate(px(24.) + blur * 3.), |around, shadow| {
             around.union(&(bounds + shadow.offset).dilate(shadow.spread_radius + shadow.blur_radius * 3.))
         });
         around

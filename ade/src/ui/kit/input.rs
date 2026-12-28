@@ -202,6 +202,7 @@ pub(super) fn frame(id: EntityId, field: Field, focus: &FocusHandle, height: f32
     let invalid = field.invalid || field.error.is_some();
     let focused = focus.contains_focused(window, cx) && !field.disabled;
     let corners = field.style.corner_radii.top_left.map_or(radius::CONTROL.into(), |corner| corner.to_pixels(window.rem_size()));
+    let edge = field.style.border_widths.top.map_or(1., |edge| f32::from(edge.to_pixels(window.rem_size())));
     let border = match (invalid, focused) {
         (true, _) => look.danger,
         (false, true) => look.ring,
@@ -223,7 +224,7 @@ pub(super) fn frame(id: EntityId, field: Field, focus: &FocusHandle, height: f32
         .transition_colors(duration::FAST)
         .when(!invalid && !field.disabled, |outside| outside.hover(move |style| style.border_color(strong)));
     outside.style().refine(&StyleRefinement { padding: Default::default(), text: Default::default(), ..field.style });
-    let outside = outside.child(inside).children(field.over).when(focused, |outside| outside.child(focus_ring(corners, 1., 1., cx)));
+    let outside = outside.child(inside).children(field.over).when(focused, |outside| outside.child(focus_ring(corners, edge, 1., cx)));
     let label = field.label_shown.then(|| {
         let focus = focus.clone();
         text(div(), 500, 14., 20.).id("label").mb(px(6.)).on_click(move |_, window, cx| focus.focus(window, cx)).child(field.label)
