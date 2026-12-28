@@ -167,6 +167,17 @@ test("KEY-17: Control+C preserves selections and clears an unselected draft with
   await field.fill("another draft");
   await field.press("Control+Shift+c");
   await expect(field).toHaveValue("another draft");
+  // Without one of its own the field copies what is selected in the transcript. The user's clipboard is put back.
+  const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+  const before = await clipboard();
+  await replies(page).getByText("Original answer.").click({ clickCount: 3 });
+  await field.focus();
+  await field.press("ControlOrMeta+c");
+  const copied = await clipboard();
+  await page.evaluate((text) => navigator.clipboard.writeText(text ?? ""), before);
+  expect(copied.trim()).toBe("Original answer.");
+  await field.press("Control+c");
+  await expect(field).toHaveValue("another draft");
   expect(shared.model.requests).toHaveLength(1);
 });
 

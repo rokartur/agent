@@ -4,7 +4,7 @@
 
 mod actions;
 pub mod card;
-mod dialogs;
+pub mod dialogs;
 mod facts;
 mod filters;
 mod footer;

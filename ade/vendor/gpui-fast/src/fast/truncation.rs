@@ -46,7 +46,21 @@ pub(crate) fn fit<'a>(
     window: &Window,
 ) -> (SharedString, Cow<'a, [TextRun]>) {
     if fits(&truncated.0, &truncated.1, room, font_size, window) {
-        return truncated;
+        // Agent's change: kerning can make the shaped text narrower than the sum, so a line keeps what still fits, as
+        // `text-overflow: ellipsis` does.
+        if !matches!((room, truncate_from), (Room::Line(_), TruncateFrom::End)) || truncated.0 == *text {
+            return truncated;
+        }
+        let mut fitted = truncated;
+        let kept = fitted.0.chars().count().saturating_sub(affix.chars().count());
+        for kept in kept + 1..text.chars().count() {
+            let (longer, runs) = keep(text, runs, kept, affix, truncate_from, room);
+            if !fits(&longer, &runs, room, font_size, window) {
+                break;
+            }
+            fitted = (longer, Cow::Owned(runs));
+        }
+        return first_kept(text, runs, fitted, affix);
     }
 
     // Keeping as many characters as the line wrapper did overflows; keeping
@@ -63,20 +77,38 @@ pub(crate) fn fit<'a>(
     let mut fitting = 0;
     while fitting + 1 < overflows {
         let kept = (fitting + overflows) / 2;
-        let (candidate, candidate_runs) = keep(text, runs, kept, affix, truncate_from);
+        let (candidate, candidate_runs) = keep(text, runs, kept, affix, truncate_from, room);
         if fits(&candidate, &candidate_runs, room, font_size, window) {
             fitting = kept;
         } else {
             overflows = kept;
         }
     }
-    let (text, runs) = keep(text, runs, fitting, affix, truncate_from);
+    let (cut, cut_runs) = keep(text, runs, fitting, affix, truncate_from, room);
+    let cut = (cut, Cow::Owned(cut_runs));
+    if matches!((room, truncate_from), (Room::Line(_), TruncateFrom::End)) {
+        return first_kept(text, runs, cut, affix);
+    }
+    cut
+}
+
+/// Agent's change: `text-overflow` always keeps the first letter, and clips it with the ellipsis where both do not fit.
+fn first_kept<'a>(
+    text: &SharedString,
+    runs: &'a [TextRun],
+    cut: (SharedString, Cow<'a, [TextRun]>),
+    affix: &str,
+) -> (SharedString, Cow<'a, [TextRun]>) {
+    if cut.0.as_str() != affix || text.is_empty() {
+        return cut;
+    }
+    let (text, runs) = keep(text, runs, 1, affix, TruncateFrom::End, Room::Line(Pixels::ZERO));
     (text, Cow::Owned(runs))
 }
 
 /// `text` truncated with `affix` to `kept` of its characters, the way the
-/// line wrapper truncates: from the end, cut back past whitespace and ASCII
-/// punctuation; from the start; or in the middle, keeping two thirds of them
+/// line wrapper truncates: from the end, cut back past whitespace where the
+/// text has several lines (Agent's change); from the start; or in the middle, keeping two thirds of them
 /// before the affix.
 fn keep(
     text: &str,
@@ -84,11 +116,12 @@ fn keep(
     kept: usize,
     affix: &str,
     truncate_from: TruncateFrom,
+    room: Room,
 ) -> (SharedString, Vec<TextRun>) {
     match truncate_from {
         TruncateFrom::End => {
-            let kept = text[..first_chars(text, kept)]
-                .trim_end_matches(|c: char| c.is_whitespace() || c.is_ascii_punctuation());
+            let kept = &text[..first_chars(text, kept)];
+            let kept = if matches!(room, Room::Lines { .. }) { kept.trim_end() } else { kept };
             let result = SharedString::from(format!("{kept}{affix}"));
             let runs = truncate_runs(runs, kept.len()..text.len(), affix, TruncateFrom::End);
             (result, runs)

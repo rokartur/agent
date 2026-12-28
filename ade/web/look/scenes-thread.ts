@@ -265,6 +265,19 @@ export const threadScenes = (): Record<string, Scene> => ({
       await page.waitForTimeout(800);
     },
   }),
+  /** A file of the system held over the window. */
+  thread_drop: thread(work(), usual, {
+    web: async (page) => {
+      const native = page as unknown as { dragFiles?: (at: object, paths: string[]) => Promise<void> };
+      if (native.dragFiles) return native.dragFiles({ x: 600, y: 300 }, ["/etc/hosts"]);
+      await page.evaluate(() => {
+        const dataTransfer = new DataTransfer();
+        dataTransfer.items.add(new File(["a"], "a.txt"));
+        document.body.dispatchEvent(new DragEvent("dragenter", { bubbles: true, dataTransfer }));
+      });
+      await page.waitForTimeout(500);
+    },
+  }),
   thread_activity: {
     seed: (home) => {
       seedIndex(home, [

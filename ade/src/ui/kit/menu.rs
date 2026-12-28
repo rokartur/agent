@@ -19,8 +19,8 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, ElementId, Entity, FocusHandle, Keystroke, MouseMoveEvent, Pixels, Point, Role, ScrollHandle, SharedString, StyleRefinement, Task, Toggled, WeakEntity, Window,
-    div, px,
+    AnyElement, App, Bounds, Context, ElementId, Entity, FocusHandle, HoverListenerMode, Keystroke, MouseMoveEvent, Pixels, Point, Role, ScrollHandle, SharedString, StyleRefinement, Task, Toggled,
+    WeakEntity, Window, div, px,
 };
 
 pub use super::overlay::{Align, Side, Trigger};
@@ -700,10 +700,13 @@ pub(super) fn panel(tree: &Entity<Tree>, depth: usize, content: &Build, anchor: 
         })
         .collect();
     let leave = tree.downgrade();
-    // Its rows are cut at its edge, so the ring stands around it.
-    let ring = focus.as_ref().is_some_and(|focus| dress == Dress::Context && focus_visible(focus, window)).then(|| focus_ring(radius::PANEL, 0., 1., cx));
+    // In the page the chosen row takes the focus from the menu.
+    let itself = dress == Dress::Context && tree.read(cx).levels[depth].row.is_none();
+    let ring = focus.as_ref().is_some_and(|focus| itself && focus_visible(focus, window)).then(|| focus_ring(radius::PANEL, 0., 1., cx));
     let surface = surface
         .when_some(focus, |surface, focus| surface.track_focus(&focus))
+        // A key does not take the pointer away, and would drop the row it has just chosen.
+        .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
         .on_hover(move |hovered, window, cx| {
             let _ = leave.update(cx, |tree, cx| {
                 let level = tree.levels.get(depth);
@@ -714,9 +717,10 @@ pub(super) fn panel(tree: &Entity<Tree>, depth: usize, content: &Build, anchor: 
             });
         })
         .children(rows);
-    if ring.is_none() {
+    if dress != Dress::Context {
         return surface.into_any_element();
     }
+    // Its rows are cut at its edge, so the ring stands around it.
     div().relative().flex().flex_col().max_w_full().max_h_full().child(surface).children(ring).into_any_element()
 }
 
@@ -783,6 +787,7 @@ fn draw(tree: &Entity<Tree>, depth: usize, index: usize, item: Item, submenu: Op
             }
             let _ = moved.update(cx, |tree, cx| tree.moved(depth, index, event.position, window, cx));
         })
+        .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
         .on_hover(move |inside, window, cx| {
             let at = window.mouse_position();
             let _ = hovered.update(cx, |tree, cx| {

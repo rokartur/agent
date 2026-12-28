@@ -1598,6 +1598,8 @@ pub struct Window {
     pub(crate) fast_glyph_transformation: crate::fast::glyph_transform::GlyphTransformation,
     /// Agent's addition: the origin of the bounds `layout_bounds` gave last, before it was snapped; text starts there.
     pub(crate) exact_bounds: Bounds<Pixels>,
+    /// Agent's addition: see `with_exact_bounds`.
+    gives_exact_bounds: bool,
     pub(crate) fast_layers: crate::fast::layers::WindowLayers,
     pub(crate) fast_composition: crate::fast::composition::WindowCompositionHandle,
     pub(crate) fast_popups: crate::fast::beyond_window::WindowPopups,
@@ -2822,6 +2824,7 @@ impl Window {
             fast_glyph_bounds: crate::fast::glyphs::GlyphBoundsCache::default(),
             fast_glyph_transformation: crate::fast::glyph_transform::GlyphTransformation::default(),
             exact_bounds: Bounds::default(),
+            gives_exact_bounds: false,
             fast_layers: crate::fast::layers::WindowLayers::default(),
             fast_composition: crate::fast::composition::WindowCompositionHandle::default(),
             fast_popups: Default::default(),
@@ -2866,7 +2869,8 @@ impl Window {
             #[cfg(feature = "profiler")]
             window_profiler: profiler::WindowProfiler::with_clock(handle.window_id(), clock)?,
             last_input_modality: InputModality::Mouse,
-            last_press_was_keyboard: false,
+            // As in Chromium: until the pointer is pressed, what gets the focus shows it.
+            last_press_was_keyboard: true,
             touch_gestures: TouchGestureRecognizer::new(
                 cx.platform
                     .gestures()
@@ -6522,7 +6526,16 @@ impl Window {
         // snaps by where both put it together. Scroll offsets are whole pixels (`snap_scroll_offset`).
         bounds.origin += self.element_offset();
         self.exact_bounds = bounds;
-        self.snap_edges(bounds)
+        if self.gives_exact_bounds { bounds } else { self.snap_edges(bounds) }
+    }
+
+    /// Agent's change: elements prepainted in `f` are given their exact bounds, not the snapped ones, for an element from
+    /// elsewhere that places lines of text in its bounds and does not ask `exact_bounds`.
+    pub fn with_exact_bounds<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let before = std::mem::replace(&mut self.gives_exact_bounds, true);
+        let result = f(self);
+        self.gives_exact_bounds = before;
+        result
     }
 
     /// Agent's change: `bounds` with each edge on a whole device pixel.
@@ -6928,7 +6941,7 @@ impl Window {
             }
             _ => {}
         }
-        if self.last_input_modality != old_modality || self.last_press_was_keyboard != shown {
+        if self.last_input_modality != old_modality || (self.last_press_was_keyboard != shown && self.focus.is_some()) {
             self.refresh();
         }
 

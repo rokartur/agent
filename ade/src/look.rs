@@ -358,9 +358,10 @@ pub fn grown(cx: &App) -> f32 {
 }
 
 /// The width of the window as the page counted it, for its media queries and the widths it kept in `px`: a larger
-/// interface has larger parts in a page as wide as before, while the View menu's zoom made the page narrower.
+/// interface has larger parts in a page as wide as before, while the View menu's zoom made the page narrower. By the
+/// scale the window has now, which follows a changed setting a moment later.
 pub fn page_width(window: &Window, cx: &App) -> f32 {
-    f32::from(window.viewport_size().width) * grown(cx)
+    f32::from(window.viewport_size().width) * window.interface_scale() / look(cx).zoom
 }
 
 /// The page's own `px`, for what it measured in them: like [`page_px`], where no app is at hand. `use look::page::{icon, px,

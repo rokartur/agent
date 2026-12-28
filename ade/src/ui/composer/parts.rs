@@ -2,10 +2,12 @@
 //! plan of the running turn, the row of a composer at rest, and the notes over the field.
 
 use std::rc::Rc;
+use std::time::Duration;
 
 use ade_core::event::PlanEntry;
+use gpui_kit::base::motion::Transition;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, ElementId, ExternalPaths, FocusHandle, Role, SharedString, Window, deferred, div, px, relative};
+use gpui_kit::{AnyElement, App, Div, ElementId, FocusHandle, Role, SharedString, Window, deferred, div, px, relative};
 
 use super::actions::{gauge, share_of_window};
 use super::attachments::Attachment;
@@ -17,6 +19,7 @@ use crate::ui::desktop::capture::{Mode, record_title};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::menu::{Align, Item, Menu, Side};
+use crate::ui::kit::overlay::{arrive, ease_standard};
 use crate::ui::kit::popover::{self, Popover};
 use crate::ui::kit::tabular;
 
@@ -296,13 +299,14 @@ pub fn setting(id: &'static str, glyph: &str, label: SharedString, act: impl Fn(
         .into_any_element()
 }
 
-/// Lies over a conversation and takes the files that are dropped on it; it shows only while files are over it. What has
-/// a drop of its own and stands above keeps it.
-pub fn drop_zone(session: &str, cx: &App) -> AnyElement {
+/// Lies over the message field while files of the system are over the window. It is higher than a field of one line, which
+/// cuts it off.
+pub fn drop_hint(window: &mut Window, cx: &mut App) -> AnyElement {
+    let shown = arrive("drop-shown".into(), false, Transition::new(Duration::from_millis(170)).easing(ease_standard()), window, cx);
     let look = look(cx);
-    let id = session.to_string();
     let card = text(div(), 400, 14., 20.)
         .flex()
+        .flex_none()
         .flex_col()
         .items_center()
         .gap(px(8.))
@@ -316,16 +320,16 @@ pub fn drop_zone(session: &str, cx: &App) -> AnyElement {
         .child(div().text_color(look.foreground).child(icon("paperclip", 24.)))
         .child(tr("Drop files to attach", cx));
     div()
-        .id("drop-zone")
         .absolute()
         .inset_0()
         .flex()
         .items_center()
         .justify_center()
+        .overflow_hidden()
+        .rounded(px(15.))
         .bg(fade(look.background, 0.8))
-        .opacity(0.)
-        .drag_over::<ExternalPaths>(|style, _, _, _| style.opacity(1.))
-        .on_drop(move |dropped: &ExternalPaths, window, cx| super::attach(&id, dropped.paths().to_vec(), window, cx))
+        .backdrop_blur(px(8.), 1.)
+        .opacity(shown)
         .child(card)
         .into_any_element()
 }

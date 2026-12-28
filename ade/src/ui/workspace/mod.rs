@@ -544,9 +544,9 @@ impl Workspace {
     }
 
     fn give_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // A sheet takes the keyboard as it opens and gives it back to the chat.
+        // A sheet takes the keyboard as it opens and gives it back to the chat. Under a page it opens unseen.
         let sheet = self.sheet(window, cx);
-        if std::mem::replace(&mut self.was_sheet, sheet) != sheet && sheet && self.keyboard.is_none() {
+        if std::mem::replace(&mut self.was_sheet, sheet) != sheet && sheet && self.keyboard.is_none() && self.page.is_none() {
             let front = self.panes.as_ref().and_then(|panes| panes.right.as_ref()?.node.groups().first()?.shown().map(tab_key));
             if let Some(key) = front {
                 let chip = self.chip(&key, cx);
@@ -1240,10 +1240,18 @@ impl Workspace {
                 let start = this.update(cx, |_, cx| data::start(data::Start::In { project: String::new(), command: Some(Vec::new()) }, cx));
                 let Ok(start) = start else { return };
                 match start.await {
-                    Ok(None) => cx.background_executor().timer(std::time::Duration::from_millis(50)).await,
+                    Ok(None) => cx.background_executor().timer(Duration::from_millis(50)).await,
                     started => break started,
                 }
             };
+            // A launch hands its pages over before the sessions are read, and without them there are no panes to add a tab to.
+            let laid_out = |workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>| {
+                workspace.sync(window, cx);
+                workspace.panes.is_some()
+            };
+            while this.update_in(cx, laid_out).is_ok_and(|ready| !ready) {
+                cx.background_executor().timer(Duration::from_millis(20)).await;
+            }
             let _ = this.update_in(cx, |workspace, window, cx| {
                 match started {
                     Ok(Some(id)) => workspace.visit(id, window, cx),
@@ -1351,7 +1359,13 @@ impl Render for Workspace {
             .relative()
             .flex()
             .overflow_hidden()
-            .on_modifiers_changed(cx.listener(|workspace, event: &gpui_kit::ModifiersChangedEvent, window, cx| workspace.modifiers(event, window, cx)));
+            .on_modifiers_changed(cx.listener(|workspace, event: &gpui_kit::ModifiersChangedEvent, window, cx| workspace.modifiers(event, window, cx)))
+            // Files that nothing under the pointer takes go to the thread in front.
+            .on_drop(cx.listener(|workspace, dropped: &gpui_kit::ExternalPaths, window, cx| {
+                if let Some(id) = workspace.chat_id() {
+                    crate::ui::composer::attach(&id, dropped.paths().to_vec(), window, cx);
+                }
+            }));
         let root = root.capture_any_mouse_down(cx.listener(|workspace, _, window, cx| workspace.remember_focus(window, cx))).capture_key_down(cx.listener(
             |workspace, event: &gpui_kit::KeyDownEvent, window, cx| {
                 workspace.remember_focus(window, cx);

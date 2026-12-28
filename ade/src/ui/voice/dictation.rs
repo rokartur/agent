@@ -730,7 +730,8 @@ impl Dictation {
             .gap(page::px(8.))
             .pt(page::px(4.))
             .pr(page::px(4.))
-            .pl(page::px(8.))
+            // Beside the unseen phase there is the gap of a flex row.
+            .pl(page::px(if phase.is_some() { 16. } else { 8. }))
             .text_color(secondary)
             .child(mound)
             .children(phase)

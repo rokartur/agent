@@ -11,6 +11,8 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject};
 use objc2::{MainThreadMarker, Message as _, msg_send};
 use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType};
+use objc2_core_foundation::CGPoint;
+use objc2_core_graphics::{CGEvent, CGScrollEventUnit};
 use objc2_foundation::{NSArray, NSError, NSPoint, NSString};
 use objc2_web_kit::{WKContentWorld, WKFrameInfo, WKWebView};
 use wry::WebViewExtMacOS as _;
@@ -103,5 +105,19 @@ pub fn click(name: &str, x: f64, y: f64, cx: &mut App) -> Option<()> {
     view.mouseMoved(&*event(NSEventType::MouseMoved, 0, 0.)?);
     view.mouseDown(&*event(NSEventType::LeftMouseDown, 1, 1.)?);
     view.mouseUp(&*event(NSEventType::LeftMouseUp, 1, 0.)?);
+    Some(())
+}
+
+/// Turns the wheel by `by` px, down is positive, over a point of the page.
+pub fn wheel(name: &str, x: f64, y: f64, by: i32, cx: &mut App) -> Option<()> {
+    let view = page(name, cx)?;
+    let place = view.convertPoint_toView(NSPoint::new(x, y), None);
+    let event = CGEvent::new_scroll_wheel_event2(None, CGScrollEventUnit::Pixel, 1, -by, 0, 0)?;
+    // An event made here has no window: AppKit then gives its place on the screen, which WebKit takes for one in the
+    // window. The first point tells how high the screen is.
+    CGEvent::set_location(Some(&event), CGPoint::new(0., 0.));
+    let high = NSEvent::eventWithCGEvent(&event)?.locationInWindow().y;
+    CGEvent::set_location(Some(&event), CGPoint::new(place.x, high - place.y));
+    view.scrollWheel(&*NSEvent::eventWithCGEvent(&event)?);
     Some(())
 }

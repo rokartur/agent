@@ -100,8 +100,13 @@ fn the_order_of_projects_is_chosen(cx: &mut TestAppContext) {
     cx.update(|window, cx| window.click("project order", cx));
     settle(cx);
     cx.simulate_keystrokes("down enter");
-    settle(cx);
-    assert_eq!(cx.update(|_, cx| prefs(cx).project_sort), ProjectSort::CreatedAt);
+    // It is written and read back by the host's own threads, which this test's clock does not wait for.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while cx.update(|_, cx| prefs(cx).project_sort) != ProjectSort::CreatedAt {
+        assert!(std::time::Instant::now() < until, "the order chosen is not the one in use");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        settle(cx);
+    }
 }
 
 #[gpui_kit::test]

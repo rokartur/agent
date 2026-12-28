@@ -1,6 +1,8 @@
 // Loaded into the app under test: winit activates every app as it starts, which takes the keyboard from whoever works
-// at this Mac. It also gets a clipboard of its own: what a test copies is neither the user's nor another test's. The
-// library validation of a release signature refuses this file, so such a build still comes to the front.
+// at this Mac. The Mac's own pointer, which stands where it was left, does not reach it either: the tests move a pointer
+// of theirs, and a window that opens under the real one would lose what they point at. The app also gets a clipboard of
+// its own: what a test copies is neither the user's nor another test's. The library validation of a release signature
+// refuses this file, so such a build still comes to the front.
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
 
@@ -14,6 +16,12 @@
   IMP nothing = imp_implementationWithBlock(^(id app) {});
   method_setImplementation(class_getInstanceMethod(NSApplication.class, @selector(activate)), nothing);
   method_setImplementation(class_getInstanceMethod(NSApplication.class, @selector(activateIgnoringOtherApps:)), nothing);
+  Method send = class_getInstanceMethod(NSApplication.class, @selector(sendEvent:));
+  void (*sent)(id, SEL, NSEvent *) = (void (*)(id, SEL, NSEvent *))method_getImplementation(send);
+  method_setImplementation(send, imp_implementationWithBlock(^(id app, NSEvent *event) {
+    NSEventMask pointer = NSEventMaskMouseMoved | NSEventMaskMouseEntered | NSEventMaskMouseExited;
+    if (!(NSEventMaskFromType(event.type) & pointer)) sent(app, @selector(sendEvent:), event);
+  }));
   NSPasteboard *own = [NSPasteboard pasteboardWithUniqueName];
   method_setImplementation(class_getClassMethod(NSPasteboard.class, @selector(generalPasteboard)),
                            imp_implementationWithBlock(^(id type) { return own; }));

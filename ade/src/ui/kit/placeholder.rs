@@ -12,6 +12,15 @@ type Tint = Box<dyn Fn(&mut App)>;
 pub struct Tinted {
     inside: AnyElement,
     tint: Option<Tint>,
+    exact: bool,
+}
+
+impl Tinted {
+    /// Its lines start where layout puts them, not on the next whole pixel: of several, each then falls on the browser's row.
+    pub fn exact(mut self) -> Tinted {
+        self.exact = true;
+        self
+    }
 }
 
 /// `inside`, the field of `state`, with its placeholder in `color`; without one in the theme's.
@@ -44,7 +53,7 @@ fn restyled<M: InputModeKind>(inside: impl IntoElement, state: &Entity<InputBase
             state.update(cx, |state, _| state.set_editor_style(style));
         }) as Tint
     });
-    Tinted { inside: inside.into_any_element(), tint }
+    Tinted { inside: inside.into_any_element(), tint, exact: false }
 }
 
 /// The color a browser gives a placeholder that has none of its own: half of the text's.
@@ -74,7 +83,11 @@ impl Element for Tinted {
     }
 
     fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, (): &mut (), window: &mut Window, cx: &mut App) {
-        self.inside.prepaint(window, cx);
+        if self.exact {
+            window.with_exact_bounds(|window| self.inside.prepaint(window, cx));
+        } else {
+            self.inside.prepaint(window, cx);
+        }
     }
 
     fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, (): &mut (), (): &mut (), window: &mut Window, cx: &mut App) {

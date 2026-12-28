@@ -11,6 +11,15 @@ use gpui_kit::{AssetSource, Result, SharedString, Styled as _, px};
 
 pub struct Icons;
 
+/// The drawings in Chromium's own date and time fields (BSD, `assets/chromium/LICENSE`).
+const CHROMIUM: &[(&str, &[u8])] = &[
+    ("chromium/calendar.svg", include_bytes!("../../assets/chromium/calendar.svg")),
+    ("chromium/months.svg", include_bytes!("../../assets/chromium/months.svg")),
+    ("chromium/next.svg", include_bytes!("../../assets/chromium/next.svg")),
+    ("chromium/previous.svg", include_bytes!("../../assets/chromium/previous.svg")),
+    ("chromium/time.svg", include_bytes!("../../assets/chromium/time.svg")),
+];
+
 const BRANDS: &[(&str, &[u8])] = &[
     ("brands/agent.svg", include_bytes!("../../assets/brands/agent.svg")),
     ("brands/claude.svg", include_bytes!("../../assets/brands/claude.svg")),
@@ -248,7 +257,7 @@ mod iconly {
 
 impl AssetSource for Icons {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        if let Some((_, svg)) = BRANDS.iter().find(|(brand, _)| *brand == path) {
+        if let Some((_, svg)) = BRANDS.iter().chain(CHROMIUM).find(|(known, _)| *known == path) {
             return Ok(Some(Cow::Borrowed(*svg)));
         }
         let Some((_, svg, transform)) = ICONLY.iter().find(|(icon, ..)| *icon == path) else {
@@ -311,6 +320,10 @@ pub fn icon(name: &str, size: f32) -> Icon {
 /// The mark of an agent or model provider under `assets/brands`, in the text's color.
 pub fn brand(name: &str, size: f32) -> Icon {
     Icon::empty().path(format!("brands/{name}.svg")).flex_none().size(px(size))
+}
+
+pub fn chromium(name: &str, size: f32) -> Icon {
+    Icon::empty().path(format!("chromium/{name}.svg")).flex_none().size(px(size))
 }
 
 /// Whether an agent or provider has a mark of its own.

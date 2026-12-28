@@ -8,6 +8,7 @@ mod checkbox;
 mod code_viewer;
 mod combobox;
 mod context_menu;
+mod date_field;
 mod dialog;
 mod dropdown_menu;
 mod empty_state;
@@ -45,6 +46,7 @@ const PAGES: &[(&str, Page)] = &[
     ("code_viewer", code_viewer::page),
     ("combobox", combobox::page),
     ("context_menu", context_menu::page),
+    ("date_field", date_field::page),
     ("dialog", dialog::page),
     ("dropdown_menu", dropdown_menu::page),
     ("empty_state", empty_state::page),

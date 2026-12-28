@@ -19,6 +19,7 @@ use gpui_kit::{
     transparent_black,
 };
 
+use super::label::Label;
 pub use super::markdown::prose;
 pub use super::overlay::Initial;
 use super::overlay::{CONTEXT, Close, GROW, Kind, Layer, Motion, Pose, Reason, give_back, listen, returning};
@@ -456,9 +457,9 @@ impl RenderOnce for Header {
     }
 }
 
-/// `DialogTitle`.
+/// `DialogTitle`, its lines of an even length.
 pub fn title(title: impl Into<SharedString>) -> Div {
-    text(div(), 500, 16., 24.).child(title.into())
+    text(div(), 500, 16., 24.).child(Label::new(title).balance())
 }
 
 /// `DialogBody`.

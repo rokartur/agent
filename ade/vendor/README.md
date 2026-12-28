@@ -7,7 +7,7 @@ Copies of `gpui-fast` and `gpui-fast-apple` 0.1.24 from crates.io (Apache-2.0, t
   `src/fast/glyphs.rs`), and halves of a pixel round up as there (`src/util.rs`);
 - layout keeps fractions of a pixel, cut to 1/64 as Blink cuts them, line heights of text too, through the whole tree, nested roots such as a list's rows too; only what
   is painted snaps to whole pixels. An element is still given its snapped bounds, and one that lays out children of its
-  own takes the exact ones from `Window::exact_bounds` (`src/util.rs`, `src/window.rs`, `src/element.rs`,
+  own takes the exact ones from `Window::exact_bounds`, one of another crate through `Window::with_exact_bounds` (`src/util.rs`, `src/window.rs`, `src/element.rs`,
   `src/fast/taffy.rs`, `text.rs`, `retained.rs`, `splice.rs`, `src/elements/list.rs`, `uniform_list.rs`,
   `container_query.rs`);
 - how far a scroll container scrolls comes from exact sizes, so one that fits does not scroll by a pixel
@@ -19,8 +19,8 @@ Copies of `gpui-fast` and `gpui-fast-apple` 0.1.24 from crates.io (Apache-2.0, t
 - `.transition_colors(duration)` on an element with an id moves its background, border, text color and opacity to a new
   value, as a CSS `transition` does, and its `scale` as the web's buttons do (`gpui-fast/src/fast/transitions.rs`, `src/elements/div.rs`);
 - text cut with an ellipsis keeps at least its first character and all others that fit, blanks and signs too, as
-  `text-overflow` does
-  (`gpui-fast/src/text_system/line_wrapper.rs`);
+  `text-overflow` does, by the width they have together
+  (`gpui-fast/src/text_system/line_wrapper.rs`, `src/fast/truncation.rs`);
 - `App::cover_text` paints over parts of every line of text, for Broadcast mode
   (`gpui-fast/src/text_system/covered.rs`, `line.rs`);
 - `App::entity_count` counts what is alive, `App::entity_types` by type in a debug build (`gpui-fast/src/app.rs`);
@@ -45,7 +45,7 @@ Copies of `gpui-fast` and `gpui-fast-apple` 0.1.24 from crates.io (Apache-2.0, t
   body, not to the root of the tree above it (`gpui-fast/src/window.rs`, `src/key_dispatch.rs`);
 - `Window::inspect` records what a frame drew, and `.data(name, value)` names an element there, for the end to end tests (`gpui-fast/src/window/inspected.rs`,
   `src/element.rs`, `src/elements/div.rs`, `src/fast/text.rs`);
-- a focus the keyboard showed stays shown until the pointer is pressed, not until it moves, as `:focus-visible`
+- a focus shows from the start of the window and from a key until the pointer is pressed, not until it moves, as `:focus-visible`
   (`Window::focus_is_visible` in `gpui-fast/src/window.rs`, `src/elements/div.rs`), and what the program focuses from a
   field of text shows it too (`Window::takes_focus_from_field`);
 - `.scale(…)` paints an element and what is in it smaller or larger, as CSS does; its layout and where the pointer

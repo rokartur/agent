@@ -1234,6 +1234,13 @@ test("CHAT-73 CHAT-75: inline HTML follows visibility, expands and returns from 
   await expect(inline.locator("iframe")).toBeVisible();
   expect(await shown.attribute("sandbox")).toBe("");
   expect(await heading()).toBe("Quarterly revenue");
+  // The document fits its frame, so the wheel over it moves the thread.
+  const top = () => scroll.evaluate((el) => el.scrollTop);
+  const before = await top();
+  await shown.wheel(60);
+  await expect.poll(async () => (await top()) - before).toBeGreaterThan(30);
+  await shown.wheel(-60);
+  await expect.poll(async () => Math.abs((await top()) - before)).toBeLessThan(5);
   await inline.getByRole("button", { name: "Expand preview" }).click();
   const dialog = page.getByRole("dialog", { name: "HTML preview" });
   await expect(dialog.locator("iframe")).toBeVisible();

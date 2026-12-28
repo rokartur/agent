@@ -20,6 +20,7 @@ use crate::i18n::tr;
 use crate::look::{fade, look, radius, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::kbd::Kbd;
+use crate::ui::kit::placeholder::tinted;
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::tooltip::Tooltip;
 use crate::ui::kit::{focus_ring, focus_visible};
@@ -213,6 +214,7 @@ impl SettingsPage {
             Kbd::cap("/").into_any_element()
         };
         let color = if focused { look(cx).foreground } else { look(cx).text_muted };
+        let faint = fade(look(cx).text_muted, 0.8);
         let ring = focused.then(|| focus_ring(radius::MD, 0., 0., cx));
         text(div(), 500, 14., 20.)
             .id("settings search")
@@ -232,7 +234,7 @@ impl SettingsPage {
             .capture_action(cx.listener(|page, _: &MoveDown, window, cx| page.search_moved("down", window, cx)))
             .on_action(cx.listener(|page, _: &Escape, window, cx| page.search_pressed("escape", window, cx)))
             .child(icon("search", 16.))
-            .child(div().min_w_0().flex_1().child(input))
+            .child(div().min_w_0().flex_1().child(tinted(input, &self.nav.query, Some(faint))))
             .child(end)
             .children(ring)
     }

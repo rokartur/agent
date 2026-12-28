@@ -13,8 +13,9 @@ use gpui_kit::{
 
 use super::block::{Block, gutter};
 use super::model::{Node, tree};
+use super::moves::CONTENT;
 use super::*;
-use crate::look::{duration, fade, floating, look, mix, radius, text};
+use crate::look::{fade, floating, look, mix, radius, text};
 use crate::ui::composer::limits::grouped;
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant, spinner};
@@ -24,6 +25,7 @@ use crate::ui::kit::input::{Field, inner_style};
 use crate::ui::kit::markdown::image_source;
 use crate::ui::kit::menu;
 use crate::ui::kit::motion::Turning;
+use crate::ui::kit::overlay::arrive;
 use crate::ui::kit::popover::{Initial, Popover};
 use crate::ui::kit::scroll_area::{Kind, ScrollArea, Scrollbars};
 use crate::ui::kit::selectable::selectable;
@@ -259,7 +261,8 @@ impl DiffReview {
         icon(name, 16.).flex_none().text_color(color)
     }
 
-    fn progress_icon(&self, progress: Progress, cx: &App) -> Option<impl IntoElement + use<>> {
+    /// The sign of how far `of`, a file or a change, is decided. It grows in when that has just changed.
+    fn progress_icon(&self, of: &SharedString, progress: Progress, window: &mut Window, cx: &mut App) -> Option<impl IntoElement + use<>> {
         let [accepted, rejected] = self.change_colors(cx);
         let (name, color) = match progress {
             Progress::Pending => return None,
@@ -267,7 +270,12 @@ impl DiffReview {
             Progress::Done(Decision::Accepted) => ("check", accepted),
             Progress::Done(Decision::Rejected) => ("close", rejected),
         };
-        Some(icon(name, 14.).flex_none().text_color(color))
+        let now = cx.background_executor().now();
+        let still = look(cx).reduced_motion || self.decided.is_none_or(|decided| now.saturating_duration_since(decided) > CONTENT);
+        let motion = Transition::new(CONTENT).easing(motion::easing(motion::ENTER));
+        let come = arrive(ElementId::from((ElementId::from(of.clone()), name)), still, motion, window, cx);
+        let glyph = icon(name, 14. * (0.5 + 0.5 * come)).flex_none().text_color(color).opacity(come);
+        Some(div().flex().flex_none().size(px(14.)).items_center().justify_center().child(glyph))
     }
 
     // The list's entries.
@@ -278,7 +286,7 @@ impl DiffReview {
         let decided = progress != Progress::Pending && !file.streaming;
         let name = format!("{} {}", if open { "Collapse" } else { "Expand" }, file.path);
         let (sign, counts) = (fold((ElementId::from(file.id.clone()), "fold").into(), name, open, window, cx), self.file_counts(&file, window, cx));
-        let look = look(cx);
+        let look = look(cx).clone();
         let (folder, name) = file.path.rsplit_once('/').map_or(("", &*file.path), |(folder, name)| (&file.path[..folder.len() + 1], name));
         let title = mono(cx)
             .flex()
@@ -291,7 +299,7 @@ impl DiffReview {
         } else {
             self.progress_text(&file)
                 .filter(|_| width >= px(384.))
-                .map(|label| small(cx).flex().flex_none().items_center().gap(px(4.)).children(self.progress_icon(progress, cx)).child(label).into_any_element())
+                .map(|label| small(cx).flex().flex_none().items_center().gap(px(4.)).children(self.progress_icon(&file.id, progress, window, cx)).child(label).into_any_element())
         };
         let toggle = {
             let file = file.clone();
@@ -423,9 +431,9 @@ impl DiffReview {
         let blank = self.hide_whitespace && decision.is_none() && !self.block(at, index).changes;
         let counts = self.counts(None, hunk.added, hunk.removed, if decision.is_some() { 0.6 } else { 1. }, window, cx);
         let actions = (!self.options.read_only).then(|| self.hunk_actions(&file, hunk, decision, window, cx));
-        let look = look(cx);
+        let look = look(cx).clone();
         let said = decision.map(|decision| {
-            let progress = self.progress_icon(Progress::Done(decision), cx);
+            let progress = self.progress_icon(&hunk.id, Progress::Done(decision), window, cx);
             let word = if decision == Decision::Accepted { "Accepted" } else { "Rejected" };
             div().flex().flex_none().items_center().gap(px(8.)).children(progress).child(div().font_weight(gpui_kit::FontWeight::MEDIUM).child(word))
         });
@@ -648,7 +656,14 @@ impl DiffReview {
         if deleted {
             let id = comment.id.clone();
             let undo = word("undo", "Undo", cx).on_click(Self::click(cx, move |this, _, cx| this.restore(&id, cx)));
-            return row.child(small(cx).flex().items_center().gap(px(4.)).px(px(12.)).py(px(6.)).child("Comment deleted ·").child(div().my(px(-4.)).child(undo)));
+            let said = small(cx).flex().items_center().gap(px(4.)).px(px(12.)).py(px(6.)).child("Comment deleted ·").child(div().my(px(-4.)).child(undo));
+            let now = cx.background_executor().now();
+            let sway = self.deleted.iter().find(|deleted| deleted.comment.id == comment.id).and_then(|deleted| deleted.sway.as_ref());
+            // One that has folded is taken out a moment later.
+            return match sway.filter(|sway| sway.runs(now) || !sway.opens()) {
+                Some(sway) => row.child(sway.frame(vec![said.into_any_element()], true, now)),
+                None => row.child(said),
+            };
         }
         let avatar = portrait(&comment.author, window, cx);
         let look = look(cx).clone();
@@ -816,7 +831,8 @@ impl DiffReview {
                     let done = matches!(progress, Progress::Done(_));
                     let id = file.id.clone();
                     let name = file.path.rsplit('/').next().unwrap_or(&file.path).to_owned();
-                    let state = if file.streaming { Some(spinner(px(14.), look.foreground).into_any_element()) } else { self.progress_icon(progress, cx).map(IntoElement::into_any_element) };
+                    let state =
+                        if file.streaming { Some(spinner(px(14.), look.foreground).into_any_element()) } else { self.progress_icon(&file.id, progress, window, cx).map(IntoElement::into_any_element) };
                     let counts = self.file_counts(file, window, cx);
                     let title = mono(cx)
                         .id("name")
