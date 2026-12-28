@@ -25,7 +25,7 @@ use crate::i18n::{tr, tr_with};
 use crate::look::{look, mono_family, text};
 use crate::ui::keys;
 use crate::ui::kit::button::{Button, Size, Variant};
-use crate::ui::kit::placeholder::no_active_line;
+use crate::ui::kit::placeholder::unmarked;
 use crate::ui::kit::scroll_area::{Kind, Scrollbars};
 use crate::ui::nav::OpenFile;
 
@@ -844,11 +844,10 @@ fn told(editor: &EditorState, bounds: Bounds<Pixels>, window: &mut Window) {
 }
 
 /// CodeMirror's `foldGutter`: a mark beside every line that folds, `wide` from `at` on, in letters of `size`. The kit
-/// shows its own only under the pointer, so these stand over them, on the ground of their lines.
+/// shows its own only under the pointer, so these stand in their place.
 fn fold_marks(state: &Entity<EditorState>, at: Pixels, wide: f32, size: f32, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     let (editor, look) = (state.read(cx), look(cx));
-    let active = editor.focus_handle(cx).is_focused(window).then(|| editor.cursor_position().line as usize);
-    let (plain, active_ground, color) = (look.background, look.surface_muted, look.text_secondary);
+    let color = look.text_secondary;
     let rows = editor.fold_candidates().iter().map(|fold| fold.start_line);
     let rows: Vec<_> = rows.filter_map(|row| Some((row, editor.row_bounds(row)?, editor.display_map().is_folded_at(row)))).collect();
     let mono = mono_family(cx);
@@ -861,7 +860,6 @@ fn fold_marks(state: &Entity<EditorState>, at: Pixels, wide: f32, size: f32, win
             .cursor_pointer()
             .w(px(wide))
             .pl(px(1.))
-            .bg(if active == Some(row) { active_ground } else { plain })
             .text_color(color)
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 window.prevent_default();
@@ -922,7 +920,7 @@ impl Render for FileEditor {
                 .gutter_style(gutter)
                 .role(Role::MultilineTextInput)
                 .aria_label(self.file.path.clone());
-            let editor = no_active_line(editor, &open.editor, !open.editor.focus_handle(cx).is_focused(window));
+            let editor = unmarked(editor, &open.editor, !open.editor.focus_handle(cx).is_focused(window));
             // Its ground ends with its text: under it is the panel's.
             let rows = open.editor.read(cx).display_map().display_row_count();
             let (state, line) = (open.editor.clone(), size + 7.);
