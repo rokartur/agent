@@ -1,19 +1,20 @@
-//! Where each item of a thread's row stands, in Settings, Appearance (`sidebar-layout-editor.tsx`).
+//! Where each item of a thread's row stands: a dialog of Settings, Appearance (`sidebar-layout-editor.tsx`, and
+//! `SidebarRowLayoutRow.tsx` of T3 Code).
 
 use ade_host::sidebar::views::ViewsState;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Bounds, Context, Div, PathBuilder, Pixels, Render, Role, SharedString, Subscription, Window, base, canvas, div, point, px};
+use gpui_kit::{App, Context, Div, Entity, Render, Role, SharedString, Subscription, Window, div, px};
 
 use super::layout::{self, LINES, Layout, item, known};
-use super::prefs::{Prefs, key, set_all};
+use super::prefs::{Prefs, StoredLayout, key, set_all};
 use crate::i18n::tr;
-use crate::look::{look, radius, text};
+use crate::look::{look, text};
 use crate::query::{self, Held};
 use crate::ui::data;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::checkbox::Checkbox;
+use crate::ui::kit::dialog::{Dialog, Header, body};
 use crate::ui::kit::select::{Choice, Select};
-use crate::ui::kit::{focus_ring, focus_visible};
 
 const LABELS: [&str; 4] = ["Top", "Middle", "Bottom", "Hidden"];
 
@@ -43,26 +44,7 @@ fn forms(id: &str) -> &'static [(&'static str, &'static str)] {
     }
 }
 
-/// The triangle a page's `<summary>` has before its words, in the first line of 24 px.
-fn marker(open: bool, cx: &App) -> impl IntoElement + use<> {
-    let color = look(cx).foreground;
-    let corners = if open { [(0., 8.), (10.5, 8.), (5.25, 17.25)] } else { [(0., 7.25), (9.25, 12.5), (0., 17.75)] };
-    let draw = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
-        let [first, second, third] = corners.map(|(x, y)| bounds.origin + point(px(x), px(y)));
-        let mut path = PathBuilder::fill();
-        path.move_to(first);
-        path.line_to(second);
-        path.line_to(third);
-        path.close();
-        if let Ok(path) = path.build() {
-            window.paint_path(path, color);
-        }
-    };
-    canvas(|_, _, _| (), draw).flex_none().w(px(14.)).h(px(24.))
-}
-
 pub struct LayoutEditor {
-    open: bool,
     busy: bool,
     error: Option<SharedString>,
     views: Held<ViewsState>,
@@ -73,7 +55,7 @@ impl LayoutEditor {
     pub fn new(cx: &mut Context<Self>) -> LayoutEditor {
         let views = data::views(cx);
         let watch = query::watch(&views, cx);
-        LayoutEditor { open: false, busy: false, error: None, views, _watch: watch }
+        LayoutEditor { busy: false, error: None, views, _watch: watch }
     }
 
     fn save(&mut self, layout: serde_json::Value, cx: &mut Context<Self>) {
@@ -165,41 +147,42 @@ impl LayoutEditor {
             .variant(Variant::Secondary)
             .disabled(self.busy)
             .label(tr("Reset row layout", cx))
-            .on_click(cx.listener(|editor, _, _, cx| editor.save(serde_json::json!({}), cx)));
+            .on_click(cx.listener(|editor, _, _, cx| editor.reset(cx)));
         div().id("fields").data("tag", "fieldset").aria_disabled(self.busy).flex().flex_col().gap(px(8.)).py(px(8.)).children(lines).child(keep).child(add).child(reset)
     }
 }
 
+impl LayoutEditor {
+    /// Whether nothing of its own is stored.
+    pub fn is_default(&self, cx: &App) -> bool {
+        self.stored(cx).is_empty()
+    }
+
+    pub fn reset(&mut self, cx: &mut Context<Self>) {
+        self.save(serde_json::json!({}), cx);
+    }
+
+    fn stored(&self, cx: &App) -> StoredLayout {
+        self.views.data(cx).map_or_else(Prefs::default, |views| Prefs::read(&views.prefs)).row_layout
+    }
+
+    pub fn open(this: &Entity<LayoutEditor>, window: &mut Window, cx: &mut App) {
+        let editor = this.clone();
+        Dialog::new(move |dialog, _, cx| {
+            let done = dialog.clone();
+            let done = Button::new("done").label(tr("Done", cx)).on_click(move |_, window, cx| done.close(window, cx));
+            let words = tr("Choose what sidebar thread rows show, and where.", cx);
+            div().child(Header::new(dialog).title(tr("Sidebar thread rows", cx)).description(words)).child(body().child(editor.clone()).child(div().flex().justify_end().pt(px(8.)).child(done)))
+        })
+        .w(px(640.))
+        .open(window, cx);
+    }
+}
+
 impl Render for LayoutEditor {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let raw = self.views.data(cx).map_or_else(Prefs::default, |views| Prefs::read(&views.prefs)).row_layout;
-        let layout = layout::resolve(&raw);
-        let focus = window.use_keyed_state("row-layout", cx, |_, cx| cx.focus_handle()).read(cx).clone();
-        let ring = focus_visible(&focus, window).then(|| focus_ring(radius::SM, 0., -2., cx));
-        let summary = base::Button::new("row-layout")
-            .data("tag", "summary")
-            .track_focus(&focus)
-            .accessibility_label(tr("Thread row layout", cx))
-            .aria_expanded(self.open)
-            .relative()
-            .flex()
-            .items_center()
-            .justify_start()
-            .w_full()
-            .on_click(cx.listener(|editor, _, _, cx| {
-                editor.open = !editor.open;
-                cx.notify();
-            }))
-            .child(marker(self.open, cx))
-            .child(tr("Thread row layout", cx))
-            .children(ring);
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let layout = layout::resolve(&self.stored(cx));
         let error = self.error.clone().map(|error| div().id("row-layout-error").role(Role::Alert).child(error));
-        text(div(), 400, 16., 24.)
-            .id("sidebar-row-layout")
-            .data("tag", "details")
-            .text_color(look(cx).foreground)
-            .child(summary)
-            .when(self.open, |editor| editor.child(self.fields(&layout, cx)))
-            .children(error)
+        text(div(), 400, 14., 20.).id("sidebar-row-layout").text_color(look(cx).foreground).child(self.fields(&layout, cx)).children(error)
     }
 }

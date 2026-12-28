@@ -700,5 +700,12 @@
   "Dialog": "Dialog",
   "Side panel": "Seitenleiste",
   "Reset where file links open to default": "Ort zum Öffnen von Dateilinks auf Standard zurücksetzen",
-  "Open in panel": "In der Seitenleiste öffnen"
+  "Open in panel": "In der Seitenleiste öffnen",
+  "Sidebar thread rows": "Thread-Zeilen in der Seitenleiste",
+  "Choose what sidebar thread rows show, and where.": "Wähle, was Thread-Zeilen in der Seitenleiste zeigen und wo.",
+  "Customize": "Anpassen",
+  "Reset sidebar thread rows to default": "Thread-Zeilen in der Seitenleiste auf Standard zurücksetzen",
+  "Configure background activity": "Hintergrundaktivität konfigurieren",
+  "Set how often the background checks run and when they pause.": "Lege fest, wie oft die Prüfungen im Hintergrund laufen und wann sie pausieren.",
+  "There is no preview of this file.": "Für diese Datei gibt es keine Vorschau."
 }

@@ -10,13 +10,15 @@ use gpui_kit::{AnyElement, App, Entity, SharedString, Window, div, px};
 
 use super::Place;
 use super::generators::{self, Task};
-use super::layout::scroll_to_top;
+use super::layout::{Group, Row, Section, scroll_to_top};
+use crate::i18n::tr;
 use crate::ui::automations::tasks::OpenSession;
 use crate::ui::environments::EnvironmentsSettings;
 use crate::ui::environments::client_access::ClientAccessSettings;
 use crate::ui::environments::external_mcp::ExternalMcpSettings;
 use crate::ui::environments::linked::LinkedHostsSettings;
 use crate::ui::forge::{Extras, SourceControl};
+use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::sidebar::LayoutEditor;
 use crate::ui::thread::details::items::{Items, customize};
 use crate::ui::{automations, diagnostics, providers, tools};
@@ -74,10 +76,18 @@ pub(super) fn agent_defaults(area: &'static str, locked: bool, _: &Place, window
     div().flex().flex_col().gap(px(32.)).children(providers::agent_defaults(area, locked, window, cx)).into_any_element()
 }
 
-/// The editor of what a thread's row in the sidebar shows and where (`sidebar-layout-editor.tsx`), under the
-/// appearance page.
+/// What a thread's row in the sidebar shows and where, under the appearance page; the editor opens in a dialog.
 pub(super) fn thread_row_layout(window: &mut Window, cx: &mut App) -> AnyElement {
-    window.use_keyed_state("thread row layout", cx, |_, cx| LayoutEditor::new(cx)).into_any_element()
+    let editor = window.use_keyed_state("thread row layout", cx, |_, cx| LayoutEditor::new(cx));
+    let (own, opens, resets) = (!editor.read(cx).is_default(cx), editor.clone(), editor);
+    let title = tr("Sidebar thread rows", cx);
+    let button = Button::new("customize").variant(Variant::Secondary).size_of(Size::Sm).label(tr("Customize", cx));
+    let button = button.on_click(move |_, window, cx| LayoutEditor::open(&opens, window, cx));
+    let mut row = Row::new(title.clone()).id("sidebar-row-layout").description(tr("Choose what sidebar thread rows show, and where.", cx)).control(button);
+    if own {
+        row = row.reset(tr("Reset sidebar thread rows to default", cx), move |_, cx| resets.update(cx, |editor, cx| editor.reset(cx)));
+    }
+    Section::new(title).hidden().child(Group::new().child(row)).into_any_element()
 }
 
 /// The way to the welcome page that lists every project found (`ImportProjectsSetting`): `onboarding::settings`.

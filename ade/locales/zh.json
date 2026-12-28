@@ -700,5 +700,12 @@
   "Dialog": "对话框",
   "Side panel": "侧边面板",
   "Reset where file links open to default": "将文件链接的打开位置重置为默认值",
-  "Open in panel": "在面板中打开"
+  "Open in panel": "在面板中打开",
+  "Sidebar thread rows": "侧边栏线程行",
+  "Choose what sidebar thread rows show, and where.": "选择侧边栏线程行显示的内容及其位置。",
+  "Customize": "自定义",
+  "Reset sidebar thread rows to default": "将侧边栏线程行重置为默认值",
+  "Configure background activity": "配置后台活动",
+  "Set how often the background checks run and when they pause.": "设置后台检查的运行频率和暂停条件。",
+  "There is no preview of this file.": "此文件没有预览。"
 }

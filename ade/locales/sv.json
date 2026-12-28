@@ -700,5 +700,12 @@
   "Dialog": "Dialogruta",
   "Side panel": "Sidopanel",
   "Reset where file links open to default": "Återställ var fillänkar öppnas till standard",
-  "Open in panel": "Öppna i panelen"
+  "Open in panel": "Öppna i panelen",
+  "Sidebar thread rows": "Trådrader i sidofältet",
+  "Choose what sidebar thread rows show, and where.": "Välj vad trådraderna i sidofältet visar och var.",
+  "Customize": "Anpassa",
+  "Reset sidebar thread rows to default": "Återställ trådrader i sidofältet till standard",
+  "Configure background activity": "Konfigurera bakgrundsaktivitet",
+  "Set how often the background checks run and when they pause.": "Ange hur ofta bakgrundskontrollerna körs och när de pausas.",
+  "There is no preview of this file.": "Det finns ingen förhandsvisning av filen."
 }

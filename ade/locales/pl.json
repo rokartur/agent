@@ -1142,7 +1142,6 @@
   "Style": "Styl",
   "Subagents": "Podagenci",
   "Terminals": "Terminale",
-  "Thread row layout": "Układ wiersza wątku",
   "Title": "Tytuł",
   "Top": "Góra",
   "Truncate": "Skróć",
@@ -1515,5 +1514,12 @@
   "Dialog": "Okno dialogowe",
   "Side panel": "Panel boczny",
   "Reset where file links open to default": "Przywróć domyślne miejsce otwierania linków do plików",
-  "Open in panel": "Otwórz w panelu"
+  "Open in panel": "Otwórz w panelu",
+  "Sidebar thread rows": "Wiersze wątków w pasku bocznym",
+  "Choose what sidebar thread rows show, and where.": "Wybierz, co pokazują wiersze wątków w pasku bocznym i gdzie.",
+  "Customize": "Dostosuj",
+  "Reset sidebar thread rows to default": "Przywróć domyślne wiersze wątków w pasku bocznym",
+  "Configure background activity": "Skonfiguruj aktywność w tle",
+  "Set how often the background checks run and when they pause.": "Ustaw, jak często działają sprawdzenia w tle i kiedy się wstrzymują.",
+  "There is no preview of this file.": "Nie ma podglądu tego pliku."
 }

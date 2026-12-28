@@ -262,7 +262,7 @@ impl Files {
         .detach();
     }
 
-    /// The strip over the message, sideways when it is long. A press on a picture opens it.
+    /// The strip over the message, sideways when it is long. A press on a file opens it.
     pub fn strip(&self, open: impl Fn(u64, &mut Window, &mut App) + Clone + 'static, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.list.is_empty() {
             return None;
@@ -282,10 +282,8 @@ impl Files {
             };
             let picture = picture(&file.sized, &file.source, cx);
             let mut card = FileCard::new(("file", id), name.clone()).small().state(state).description(line);
-            if picture.is_some() {
-                let open = open.clone();
-                card = card.picture(picture).on_open(tr_with("Preview {name}", &[("name", &name)], cx), move |_, window, cx| open(id, window, cx));
-            }
+            let open = open.clone();
+            card = card.picture(picture).on_open(tr_with("Preview {name}", &[("name", &name)], cx), move |_, window, cx| open(id, window, cx));
             if state == State::Failed {
                 card = card.action(tr_with("Retry {name}", &[("name", &name)], cx), "", "refresh-cw", cx.listener(move |this, _, _, cx| this.retry(id, cx)));
             }

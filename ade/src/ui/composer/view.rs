@@ -1686,7 +1686,7 @@ impl Composer {
 
     fn open_file(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(file) = self.files.read(cx).list.iter().find(|file| file.id == id).cloned() else { return };
-        super::commands::show_image(&file, window, cx);
+        super::commands::show_file(&file, window, cx);
     }
 
     pub(super) fn set_mid_turn(&mut self, waits: bool, cx: &mut Context<Self>) {

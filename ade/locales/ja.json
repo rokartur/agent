@@ -700,5 +700,12 @@
   "Dialog": "ダイアログ",
   "Side panel": "サイドパネル",
   "Reset where file links open to default": "ファイルリンクを開く場所を既定値に戻す",
-  "Open in panel": "パネルで開く"
+  "Open in panel": "パネルで開く",
+  "Sidebar thread rows": "サイドバーのスレッド行",
+  "Choose what sidebar thread rows show, and where.": "サイドバーのスレッド行に表示する項目と位置を選びます。",
+  "Customize": "カスタマイズ",
+  "Reset sidebar thread rows to default": "サイドバーのスレッド行を既定値に戻す",
+  "Configure background activity": "バックグラウンドアクティビティを設定",
+  "Set how often the background checks run and when they pause.": "バックグラウンドの確認を行う間隔と、一時停止する条件を設定します。",
+  "There is no preview of this file.": "このファイルのプレビューはありません。"
 }

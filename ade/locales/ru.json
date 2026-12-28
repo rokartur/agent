@@ -700,5 +700,12 @@
   "Dialog": "Диалоговое окно",
   "Side panel": "Боковая панель",
   "Reset where file links open to default": "Сбросить место открытия ссылок на файлы",
-  "Open in panel": "Открыть в панели"
+  "Open in panel": "Открыть в панели",
+  "Sidebar thread rows": "Строки тредов в боковой панели",
+  "Choose what sidebar thread rows show, and where.": "Выберите, что показывают строки тредов в боковой панели и где.",
+  "Customize": "Настроить",
+  "Reset sidebar thread rows to default": "Сбросить строки тредов в боковой панели",
+  "Configure background activity": "Настроить фоновую активность",
+  "Set how often the background checks run and when they pause.": "Задайте, как часто выполняются фоновые проверки и когда они приостанавливаются.",
+  "There is no preview of this file.": "Для этого файла нет предпросмотра."
 }

@@ -700,5 +700,12 @@
   "Dialog": "Boîte de dialogue",
   "Side panel": "Panneau latéral",
   "Reset where file links open to default": "Rétablir l’emplacement d’ouverture par défaut des liens vers des fichiers",
-  "Open in panel": "Ouvrir dans le panneau"
+  "Open in panel": "Ouvrir dans le panneau",
+  "Sidebar thread rows": "Lignes des fils de la barre latérale",
+  "Choose what sidebar thread rows show, and where.": "Choisissez ce que montrent les lignes des fils de la barre latérale, et où.",
+  "Customize": "Personnaliser",
+  "Reset sidebar thread rows to default": "Rétablir les lignes des fils de la barre latérale par défaut",
+  "Configure background activity": "Configurer l’activité en arrière-plan",
+  "Set how often the background checks run and when they pause.": "Définissez la fréquence des vérifications en arrière-plan et quand elles s’interrompent.",
+  "There is no preview of this file.": "Ce fichier n’a pas d’aperçu."
 }

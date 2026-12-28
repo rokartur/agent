@@ -4,6 +4,7 @@
 mod annotate;
 mod annotate_view;
 mod archive;
+pub mod attached;
 mod binary;
 mod columns;
 pub mod comments;

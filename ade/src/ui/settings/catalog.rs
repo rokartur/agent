@@ -127,6 +127,7 @@ pub const BUILT_IN: &[Fixed] = &[
         row("effort-display", "Effort display", &["reasoning thinking label bars"]),
         row("math-rendering", "Render math", &["latex tex katex equations formulas markdown"]),
         row("word-wrap", "Word wrap", &["long lines code blocks diffs file previews"]),
+        row("sidebar-row-layout", "Sidebar thread rows", &["customize layout items branch environment provider pull request time spacer"]),
     ]),
     section("chat", "Chat", Preferences, "message-square-text").device().rows(&[
         row("agent-defaults-chat", "Reasoning effort", &["thinking model high low medium minimal max"]),

@@ -14,7 +14,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, AsyncWindowContext, ClipboardItem, Context, Entity, Focusable, Image, ImageFormat, Keystroke, Role, SharedString, Task, WeakEntity, Window, div, px};
 use onig::Regex;
 
-use super::attachments::{Attachment, Sized, Source, check, mime_for};
+use super::attachments::{Attachment, Sized, Source, check, format_size, mime_for};
 use super::background::{self, Background, BackgroundEvent};
 use super::citations::{self, Quote, comment_place, insert_quote, known_quotes, quote_blocks, quote_markdown, reply_opening};
 use super::history::{self, Search, SearchState};
@@ -36,7 +36,7 @@ use crate::ui::thread::ground::{self, Said, Wish};
 use crate::ui::thread::reply::{Panel, Replies};
 use crate::ui::thread::shown::Citation;
 use crate::ui::thread::{earlier, media, side};
-use crate::ui::{data, drafts, environments, providers, sessions, settings};
+use crate::ui::{data, drafts, environments, files, providers, sessions, settings};
 use crate::{host, query};
 
 /// The second Ctrl+C ends the session within this time.
@@ -56,12 +56,13 @@ fn is_plugin_field(command: &str, draft: Option<&str>) -> bool {
     target.zip(data).is_some_and(|(target, data)| target.len() == 2 && data.len() == 3 && data[..2] == target[..])
 }
 
-/// Opens a picture of the message over the window.
-pub fn show_image(file: &Attachment, window: &mut Window, cx: &mut App) {
+/// Opens a file of the message over the window: a picture as one, any other as text.
+pub fn show_file(file: &Attachment, window: &mut Window, cx: &mut App) {
     let mime = mime_for(&file.sized.name, &file.sized.kind);
     let format = ImageFormat::from_mime_type(&mime);
     if format.is_none() && mime != avif::MIME {
-        return;
+        let source = file.source.clone();
+        return files::attached::open(file.sized.name.clone(), format_size(file.sized.size).into(), move || source.read().ok(), window, cx);
     }
     let (source, name) = (file.source.clone(), SharedString::from(file.sized.name.clone()));
     let read = cx.background_spawn(async move {

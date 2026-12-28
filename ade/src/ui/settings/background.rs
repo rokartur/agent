@@ -22,6 +22,8 @@ use crate::host;
 use crate::i18n::{tr, tr_with};
 use crate::look::{look, radius, text};
 use crate::query::{self, Held};
+use crate::ui::kit::button::{Button, Size, Variant};
+use crate::ui::kit::dialog::{Dialog, Header, body};
 use crate::ui::kit::input::{Input, InputState};
 use crate::ui::kit::switch::Switch;
 
@@ -104,6 +106,8 @@ struct Changes {
     failure: Option<(At, SharedString)>,
     /// Counts the failures, so an interval shows what is saved again after one.
     failures: usize,
+    /// Custom was chosen: its values open for editing once it is in effect.
+    opens: bool,
 }
 
 type Answer = Result<BackgroundState, String>;
@@ -113,6 +117,7 @@ fn change(changes: &Entity<Changes>, at: At, act: impl FnOnce(&App) -> Task<Answ
     changes.update(cx, |changes, cx| {
         changes.on_the_way += 1;
         changes.failure = None;
+        changes.opens = false;
         cx.notify();
         cx.spawn(async move |changes, cx| {
             let answer = answer.await;
@@ -181,42 +186,28 @@ pub(super) fn rows(_: &Place, window: &mut Window, cx: &mut App) -> Vec<AnyEleme
     let choose = combo(tr("Background activity profile", cx), now, options, saving, move |profile, cx| {
         if profile != now {
             change(&turn, At::Activity, at_once(move |app| host_background::background_set_profile(app, profile)), cx);
+            turn.update(cx, |changes, _| changes.opens = profile == host_background::Profile::Custom);
         }
     });
+    let custom = now == host_background::Profile::Custom;
+    if custom && changes.update(cx, |changes, _| std::mem::take(&mut changes.opens)) {
+        let changes = changes.clone();
+        window.defer(cx, move |window, cx| configure(changes, window, cx));
+    }
+    let configured = custom.then(|| {
+        let changes = changes.clone();
+        let button = Button::new("configure").variant(Variant::Secondary).size_of(Size::Sm).icon("settings-2", 16.).name(tr("Configure background activity", cx));
+        button.tooltip(tr("Configure background activity", cx)).on_click(move |_, window, cx| configure(changes.clone(), window, cx))
+    });
     let choose = guard(activity.locked, title.clone(), choose.into_any_element(), window, cx);
+    let choose = div().flex().items_center().gap(px(8.)).children(configured).child(choose);
     let paused = schedule.map(|schedule| tr(pause_line(schedule.paused), cx)).unwrap_or_default();
     let mut row = Row::new(title.clone()).id("background-activity").managed(activity.locked).description(summary(&activity.values, cx)).status(Some(status(At::Activity, paused, cx))).control(choose);
     if !activity.locked && (now != host_background::Profile::Balanced || activity.has_custom) {
         let changes = changes.clone();
         row = row.reset(tr("Reset background activity to default", cx), move |_, cx| change(&changes, At::Activity, at_once(host_background::background_reset_activity), cx));
     }
-    let mut group = Group::new().child(row);
-    if now == host_background::Profile::Custom {
-        let custom = changes.read(cx).sent.unwrap_or(activity.custom);
-        let set = {
-            let (changes, stored) = (changes.clone(), activity.custom);
-            Rc::new(move |edit: &dyn Fn(&mut Values), cx: &mut App| {
-                let mut values = changes.read(cx).sent.unwrap_or(stored);
-                edit(&mut values);
-                changes.update(cx, |changes, _| changes.sent = Some(values));
-                change(&changes, At::Activity, at_once(move |app| host_background::background_set_custom(app, values)), cx);
-            })
-        };
-        let failures = changes.read(cx).failures;
-        for interval in &INTERVALS {
-            let (set, seconds) = (set.clone(), interval.seconds);
-            let stored = *seconds(&mut activity.custom.clone());
-            let save = move |next: u32, cx: &mut App| set(&move |values| *seconds(values) = next, cx);
-            group = group.child(interval_row(interval, stored, failures, activity.locked, save, window, cx));
-        }
-        for (id, title, pauses) in PAUSES {
-            let (set, title) = (set.clone(), tr(title, cx));
-            let on = *pauses(&mut custom.clone());
-            let switch = Switch::new("switch", on).name(title.clone()).disabled(activity.locked).on_change(move |on, _, cx| set(&move |values| *pauses(values) = on, cx));
-            group = group.child(Row::new(title).id(id).control(switch));
-        }
-    }
-    let first = Section::new(title).id("background-section").hidden().child(group);
+    let first = Section::new(title).id("background-section").hidden().child(Group::new().child(row));
 
     let switch = |at: At, title: &'static str, on: bool, set: fn(ade_host::shell::AppHandle, bool) -> Answer, cx: &App| {
         let changes = changes.clone();
@@ -269,6 +260,52 @@ pub(super) fn rows(_: &Place, window: &mut Window, cx: &mut App) -> Vec<AnyEleme
 
     let second = Section::new(tr("While agents work", cx)).id("background-agents").child(Group::new().child(awake).child(resume).child(hides).child(login));
     vec![first.into_any_element(), second.into_any_element()]
+}
+
+/// Custom's values in a dialog of their own, as T3 Code has its advanced ones.
+fn configure(changes: Entity<Changes>, window: &mut Window, cx: &mut App) {
+    let title = tr("Background activity", cx);
+    let name = title.clone();
+    Dialog::new(move |dialog, window, cx| {
+        let rows = state(window, cx).data(cx).cloned().map(|state| values(&changes, &state, window, cx));
+        let failure = changes.read(cx).failure.as_ref().filter(|(at, _)| *at == At::Activity).map(|(_, error)| problem(error.clone(), cx));
+        let done = dialog.clone();
+        let buttons = div().flex().justify_end().child(Button::new("done").label(tr("Done", cx)).on_click(move |_, window, cx| done.close(window, cx)));
+        let words = tr("Set how often the background checks run and when they pause.", cx);
+        div().child(Header::new(dialog).title(title.clone()).description(words)).child(body().flex().flex_col().gap(px(12.)).children(rows).children(failure).child(buttons))
+    })
+    .name(name)
+    .w(px(640.))
+    .open(window, cx);
+}
+
+fn values(changes: &Entity<Changes>, state: &BackgroundState, window: &mut Window, cx: &mut App) -> Group {
+    let activity = &state.activity;
+    let custom = changes.read(cx).sent.unwrap_or(activity.custom);
+    let set = {
+        let (changes, stored) = (changes.clone(), activity.custom);
+        Rc::new(move |edit: &dyn Fn(&mut Values), cx: &mut App| {
+            let mut values = changes.read(cx).sent.unwrap_or(stored);
+            edit(&mut values);
+            changes.update(cx, |changes, _| changes.sent = Some(values));
+            change(&changes, At::Activity, at_once(move |app| host_background::background_set_custom(app, values)), cx);
+        })
+    };
+    let failures = changes.read(cx).failures;
+    let mut group = Group::new();
+    for interval in &INTERVALS {
+        let (set, seconds) = (set.clone(), interval.seconds);
+        let stored = *seconds(&mut activity.custom.clone());
+        let save = move |next: u32, cx: &mut App| set(&move |values| *seconds(values) = next, cx);
+        group = group.child(interval_row(interval, stored, failures, activity.locked, save, window, cx));
+    }
+    for (id, title, pauses) in PAUSES {
+        let (set, title) = (set.clone(), tr(title, cx));
+        let on = *pauses(&mut custom.clone());
+        let switch = Switch::new("switch", on).name(title.clone()).disabled(activity.locked).on_change(move |on, _, cx| set(&move |values| *pauses(values) = on, cx));
+        group = group.child(Row::new(title).id(id).control(switch));
+    }
+    group
 }
 
 /// One of Custom's intervals: saved when the field is left or Enter is pressed, and never as a value out of bounds.
@@ -328,7 +365,7 @@ fn interval_row(interval: &'static Interval, stored: u32, failures: usize, locke
         .rounded(radius::LG)
         .border_color(border)
         .bg(gpui_kit::transparent_black());
-    // Escape puts the saved value back first; pressed again it closes the page.
+    // Escape puts the saved value back first; pressed again it closes the dialog.
     let field = div().flex_none().child(field).capture_action(move |_: &Escape, window, cx| {
         let kept = typed.read(cx).stored.to_string();
         if *input.read(cx).value() == *kept {

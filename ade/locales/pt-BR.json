@@ -700,5 +700,12 @@
   "Dialog": "Caixa de diálogo",
   "Side panel": "Painel lateral",
   "Reset where file links open to default": "Redefinir onde os links de arquivos são abertos",
-  "Open in panel": "Abrir no painel"
+  "Open in panel": "Abrir no painel",
+  "Sidebar thread rows": "Linhas de threads da barra lateral",
+  "Choose what sidebar thread rows show, and where.": "Escolha o que as linhas de threads da barra lateral mostram e onde.",
+  "Customize": "Personalizar",
+  "Reset sidebar thread rows to default": "Redefinir as linhas de threads da barra lateral",
+  "Configure background activity": "Configurar atividade em segundo plano",
+  "Set how often the background checks run and when they pause.": "Defina com que frequência as verificações em segundo plano são feitas e quando elas pausam.",
+  "There is no preview of this file.": "Este arquivo não tem prévia."
 }
