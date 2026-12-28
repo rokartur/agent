@@ -517,8 +517,8 @@ test("the panel holds many teams and long names at 295 px and at any other width
   };
   for (const shown of ["Faces", "Rows"] as const) {
     if (shown === "Rows") await layout("Rows");
-    // 257 is the narrowest the panel gets: 256 px and its border.
-    for (const width of [295, 257, 420]) {
+    // 223 is the narrowest the panel gets: the buttons of its head beside the window's lights, and its border.
+    for (const width of [295, 257, 223, 420]) {
       const real = await widen(width);
       expect(real).toBe(width);
       const seen = await drawn();

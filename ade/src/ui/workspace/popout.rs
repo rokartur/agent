@@ -75,7 +75,7 @@ impl Workspace {
                 let of = (tab.clone(), owner_id);
                 let opening = cx.update(|_, cx| {
                     let bounds = gpui_kit::Bounds::centered(None, size(px(720.), px(560.)), cx);
-                    let options = WindowOptions { window_bounds: Some(gpui_kit::WindowBounds::Windowed(bounds)), window_min_size: None, ..crate::window_options(cx) };
+                    let options = WindowOptions { window_bounds: Some(gpui_kit::WindowBounds::Windowed(bounds)), ..crate::window_options(cx) };
                     let choice = look(cx).choice.clone();
                     gpui_kit::open_window(options, cx, move |window, cx| {
                         crate::look::install(choice, window, cx);

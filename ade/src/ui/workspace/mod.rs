@@ -232,7 +232,7 @@ impl Workspace {
         });
         let (sessions, activity, details_setting) = (data::sessions(cx), data::activity(cx), details_setting(cx));
         let rows = data::sidebar(ade_core::sidebar::View::default(), cx);
-        let (width, open) = navigation::sidebar(page_width(window, cx), cx);
+        let (width, open) = navigation::sidebar(cx);
         let quit = cx.new(|cx| Quit::new(window, cx));
         let mut changes = vec![
             query::watch(&sessions, cx),
@@ -251,9 +251,7 @@ impl Workspace {
                 cx.notify();
             }),
             cx.observe_window_bounds(window, |workspace, window, cx| {
-                let viewport = page_width(window, cx);
-                workspace.width = navigation::clamp_sidebar(workspace.width, viewport);
-                workspace.drawer &= viewport < COMPACT;
+                workspace.drawer &= page_width(window, cx) < COMPACT;
                 cx.notify();
             }),
             cx.observe_window_activation(window, |workspace, window, cx| {

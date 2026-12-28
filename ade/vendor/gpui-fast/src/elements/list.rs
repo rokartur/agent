@@ -218,6 +218,8 @@ pub enum ListHorizontalSizingBehavior {
 struct LayoutItemsResponse {
     max_item_width: Pixels,
     scroll_top: ListOffset,
+    /// What the first of `item_layouts` take over the scroll top, in the padding.
+    height_above: Pixels,
     item_layouts: VecDeque<ItemLayout>,
 }
 
@@ -1373,12 +1375,42 @@ impl StateInner {
         }
 
         // Measure items in the leading overdraw
+        // Agent's change: one whose end shows in the padding over the scroll top is drawn too.
+        let mut height_above = px(0.);
         if !provisional {
             let mut leading_overdraw = scroll_top.offset_in_item;
-            while leading_overdraw < self.overdraw {
+            while leading_overdraw < self.overdraw.max(padding.top) {
                 cursor.prev();
                 if let Some(item) = cursor.item() {
-                    let size = if let ListItem::Measured { size, .. } = item {
+                    let item_index = cursor.start().0;
+                    let shows = available_width.is_some()
+                        && leading_overdraw < padding.top
+                        && !crate::fast::layers::lists::keeps_row(
+                            window,
+                            &self.version,
+                            item_index,
+                            item.size().is_some(),
+                        );
+                    let size = if shows {
+                        let mut element = render_item(item_index, window, cx);
+                        let size = crate::fast::layout_key::layout_as_list_item(
+                            &mut element,
+                            item_index,
+                            available_item_space,
+                            window,
+                            cx,
+                        );
+                        item_layouts.push_front(ItemLayout {
+                            index: item_index,
+                            element,
+                            size,
+                        });
+                        height_above += size.height;
+                        if item.contains_focused(window, cx) {
+                            rendered_focused_item = true;
+                        }
+                        size
+                    } else if let ListItem::Measured { size, .. } = item {
                         *size
                     } else {
                         let mut element = render_item(cursor.start().0, window, cx);
@@ -1450,6 +1482,7 @@ impl StateInner {
         LayoutItemsResponse {
             max_item_width,
             scroll_top,
+            height_above,
             item_layouts,
         }
     }
@@ -1494,6 +1527,7 @@ impl StateInner {
                     &layout_response.scroll_top,
                     &mut item_origin,
                 );
+                item_origin.y -= layout_response.height_above;
                 for item in &mut layout_response.item_layouts {
                     crate::fast::layers::lists::place_list_item(
                         window,
@@ -4103,6 +4137,41 @@ mod test {
     }
 
     #[gpui::test]
+    fn items_above_the_scroll_top_show_in_the_padding(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        let state = ListState::new(10, crate::ListAlignment::Top, px(100.));
+        let painted = Rc::new(RefCell::new(Vec::new()));
+        struct Padded(ListState, Rc<RefCell<Vec<(usize, Pixels)>>>);
+        impl Render for Padded {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let painted = self.1.clone();
+                list(self.0.clone(), move |ix, _, _| {
+                    let painted = painted.clone();
+                    canvas(
+                        |_, _, _| {},
+                        move |bounds, _, _, _| painted.borrow_mut().push((ix, bounds.top())),
+                    )
+                    .h(px(20.))
+                    .w_full()
+                    .into_any()
+                })
+                .pt(px(24.))
+                .size_full()
+            }
+        }
+        for (offset, above) in [(0., 2), (3., 2), (4., 1), (24., 0)] {
+            state.scroll_to(list_offset(5 + (offset / 20.) as usize, offset % 20.));
+            painted.borrow_mut().clear();
+            cx.draw(point(px(0.), px(0.)), size(px(100.), px(60.)), |_, cx| {
+                cx.new(|_| Padded(state.clone(), painted.clone())).into_any_element()
+            });
+            let first = 5 + (offset / 20.) as usize - if offset < 20. { above } else { 1 };
+            let top = 24. - offset - (5 - first as i32) as f32 * 20.;
+            assert_eq!(painted.borrow().first(), Some(&(first, px(top))), "at {offset}");
+        }
+    }
+
+    #[gpui::test]
     fn test_scroll_to_reveal_already_visible_item_keeps_scroll_offset(cx: &mut TestAppContext) {
         let cx = cx.add_empty_window();
 
@@ -4141,7 +4210,10 @@ mod test {
                 assert_eq!(state.bounds_for_item(60).is_some(), measured);
                 for _ in 0..2 {
                     state.scroll_to_reveal_item(60);
-                    assert_eq!(draw(cx)[0], (60, px(top), px(top + 90.)));
+                    // Agent's change: the row above shows in the padding.
+                    let painted = draw(cx);
+                    let shown = painted.iter().find(|(ix, ..)| *ix == 60);
+                    assert_eq!(shown, Some(&(60, px(top), px(top + 90.))));
                 }
             }
         }

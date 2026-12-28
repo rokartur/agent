@@ -43,7 +43,17 @@ fn crumbs(session: &SessionInfo) -> Vec<String> {
 impl Workspace {
     /// What the sidebar takes of the window's width.
     pub fn beside(&self, window: &Window, cx: &App) -> f32 {
-        if self.sidebar_shown(window, cx) && !Self::compact(window, cx) { self.width + 1. } else { 0. }
+        if self.sidebar_shown(window, cx) && !Self::compact(window, cx) { self.sidebar_width(window, cx) + 1. } else { 0. }
+    }
+
+    /// As wide as this window lets it be: one too narrow for the width it was given does not change that.
+    pub fn sidebar_width(&self, window: &Window, cx: &App) -> f32 {
+        let (least, most) = Self::sidebar_limits(window, cx);
+        self.width.clamp(least, most)
+    }
+
+    pub fn sidebar_limits(window: &Window, cx: &App) -> (f32, f32) {
+        navigation::sidebar_limits(page_width(window, cx), look(cx).choice.interface_size)
     }
 
     pub fn set_sidebar_width(&mut self, width: f32, store: bool, cx: &mut Context<Self>) {
@@ -55,8 +65,8 @@ impl Workspace {
     }
 
     pub fn set_sidebar_width_in(&mut self, width: f32, window: &Window, store: bool, cx: &mut Context<Self>) {
-        let width = navigation::clamp_sidebar(width, page_width(window, cx));
-        self.set_sidebar_width(width, store, cx);
+        let (least, most) = Self::sidebar_limits(window, cx);
+        self.set_sidebar_width(width.round().clamp(least, most), store, cx);
     }
 
     /// The window: everything in the order it lies over the other.
@@ -108,7 +118,7 @@ impl Workspace {
                 .child(sidebar(div().w(window.viewport_size().width - px(12.))).id("drawer-panel").occlude().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()))
         });
         // Tab goes through the sidebar and to its edge before the rest.
-        root.children((shown && !compact).then(|| sidebar(div().w(page_px(self.width + 1., cx))).tab_group().tab_index(-2)))
+        root.children((shown && !compact).then(|| sidebar(div().w(page_px(self.sidebar_width(window, cx) + 1., cx))).tab_group().tab_index(-2)))
             .child(content)
             .children((!compact).then(|| self.rail(window, cx)))
             .children(sheet.then(|| div().id("sheet-backdrop").absolute().inset_0().occlude().on_mouse_down(MouseButton::Left, cx.listener(|workspace, _, _, cx| workspace.close_sheet(cx)))))
@@ -136,7 +146,7 @@ impl Workspace {
 
     /// The edge of the sidebar: it drags its width, hides it, and brings it back.
     fn rail(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let (shown, accent, width) = (self.sidebar_shown(window, cx), look(cx).system_accent, self.width);
+        let (shown, accent, width) = (self.sidebar_shown(window, cx), look(cx).system_accent, self.sidebar_width(window, cx));
         let focus = window.use_keyed_state("rail-focus", cx, |_, cx| cx.focus_handle().tab_stop(true).tab_index(-1)).read(cx).clone();
         // With the keyboard its line is the ring.
         let ring = focus_visible(&focus, window).then(|| {

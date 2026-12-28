@@ -7,30 +7,43 @@ use ade_host::window::SessionInfo;
 use gpui_kit::{App, Global};
 
 use crate::storage;
+use crate::ui::workspace::title::INSET;
 
 /// A window narrower than this shows the sidebar over the panes.
 pub const COMPACT: f32 = 768.;
 /// A window narrower than this shows the right panel over the panes: `(max-width: 980px)`.
 pub const SHEET: f32 = 980.;
 pub const SIDEBAR_WIDTH: f32 = 256.;
-/// The sidebar closes once it is dragged past three quarters of its least width.
-pub const COLLAPSE_WIDTH: f32 = SIDEBAR_WIDTH / 4.;
+/// What the panes keep beside the sidebar, as in T3 Code.
+const BESIDE_SIDEBAR: f32 = 640.;
+/// The buttons in the sidebar's head: they stay whole beside the window's lights.
+const HEAD: f32 = INSET + 28. + 28. + 4. + 28. + 4. + 28. + 12.;
 const SIDEBAR_SIZE: &str = "agent:sidebar-width";
 const SIDEBAR_OPEN: &str = "agent:sidebar-open";
 const LAST_SESSION: &str = "agent.workspace.active-session.v1";
 
 pub const PANEL_WIDTH: f32 = 540.;
 pub const MIN_PANEL_WIDTH: f32 = 360.;
+const MIN_BOTTOM_HEIGHT: f32 = 180.;
+/// A chat's composer with its margins.
+const ABOVE_BOTTOM: f32 = 160.;
 
-pub fn clamp_sidebar(width: f32, viewport: f32) -> f32 {
-    let width = if width.is_finite() { width } else { SIDEBAR_WIDTH };
-    width.min(viewport - 360.).clamp(SIDEBAR_WIDTH, 640.).round()
+/// The narrowest and the widest the sidebar gets in a window of `viewport`, as in T3 Code: 13 letters' height of the
+/// `interface` at least, and the buttons of its head.
+pub fn sidebar_limits(viewport: f32, interface: f32) -> (f32, f32) {
+    let least = (13. * interface).max(208.).max(HEAD).ceil();
+    (least, (viewport.floor() - BESIDE_SIDEBAR).max(least))
 }
 
-/// The sidebar's stored width and whether it is open. A drawer over the panes never changes them.
-pub fn sidebar(viewport: f32, cx: &App) -> (f32, bool) {
-    let width = storage::get(SIDEBAR_SIZE, cx).and_then(|width| width.trim().parse().ok()).unwrap_or(0.);
-    (clamp_sidebar(width, viewport), storage::get(SIDEBAR_OPEN, cx).as_deref() != Some("false"))
+/// The sidebar closes once it is dragged past three quarters of its least width.
+pub fn sidebar_collapses((least, _): (f32, f32)) -> f32 {
+    least / 4.
+}
+
+/// The sidebar's stored width and whether it is open. Neither a narrow window nor a drawer over the panes changes them.
+pub fn sidebar(cx: &App) -> (f32, bool) {
+    let width = storage::get(SIDEBAR_SIZE, cx).and_then(|width| width.trim().parse::<f32>().ok()).filter(|width| width.is_finite() && *width > 0.);
+    (width.unwrap_or(SIDEBAR_WIDTH), storage::get(SIDEBAR_OPEN, cx).as_deref() != Some("false"))
 }
 
 pub fn store_sidebar_width(width: f32, cx: &mut App) {
@@ -44,6 +57,13 @@ pub fn store_sidebar_open(open: bool, cx: &mut App) {
 /// The widest the right panel gets in a window of `viewport` whose row of panes is `row` wide.
 pub fn panel_limit(viewport: f32, row: f32) -> f32 {
     (viewport * 0.7).floor().min(row.floor() - 360.).max(MIN_PANEL_WIDTH)
+}
+
+/// The least and the most height of the bottom dock in a window of `viewport` whose panes are `area` high: T3 Code's limits
+/// of its terminal. The composer over it is never pushed out.
+pub fn bottom_limits(viewport: f32, area: f32) -> (f32, f32) {
+    let most = (viewport * 0.75).floor().max(MIN_BOTTOM_HEIGHT).min((area - ABOVE_BOTTOM).floor()).max(0.);
+    (MIN_BOTTOM_HEIGHT.min(most), most)
 }
 
 /// Where the width of the panel is stored: per conversation, or one for all. A private one's stays in this window.
@@ -277,7 +297,12 @@ pub mod tests {
 
     #[test]
     fn sizes_leave_room_for_the_chat() {
-        assert_eq!([(f32::NAN, 900.), (-1., 900.), (333.2, 1100.), (900., 800.)].map(|(width, viewport)| clamp_sidebar(width, viewport)), [256., 256., 333., 440.]);
+        let least = HEAD.max(208.);
+        assert_eq!(
+            [(1100., 16.), (1440., 12.), (800., 16.), (1440., 20.)].map(|(viewport, interface)| sidebar_limits(viewport, interface)),
+            [(least, 460.), (least, 800.), (least, least), (260., 800.)]
+        );
+        assert_eq!([(780., 728.), (360., 308.), (1000., 948.), (240., 188.)].map(|(viewport, area)| bottom_limits(viewport, area)), [(180., 568.), (148., 148.), (180., 750.), (28., 28.)]);
         assert_eq!([(1100., 843.), (1440., 1183.), (1600., 1600.), (990., 602.)].map(|(viewport, row)| panel_limit(viewport, row)), [483., 823., 1120., 360.]);
     }
 

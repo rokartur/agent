@@ -13,7 +13,7 @@ use gpui_kit::{
 use super::layout::{Dock, Group, Id, Node, Region, Zone, tab_key};
 use super::selection::{self, Close};
 use crate::i18n::tr;
-use crate::look::{fade, grown, look, page, page_px, page_width, radius, shadow, text, title_height};
+use crate::look::{fade, grown, look, page, page_height, page_px, page_width, radius, shadow, text, title_height};
 use crate::prefs;
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
@@ -45,10 +45,11 @@ pub enum Drag {
         extent: f32,
         last: Pixels,
     },
-    /// The handle of the left or bottom dock.
+    /// The handle of the left or bottom dock, `size` large at the press.
     Dock {
         region: Region,
-        last: Pixels,
+        from: Pixels,
+        size: f32,
     },
     Tab {
         key: String,
@@ -210,6 +211,11 @@ impl Workspace {
         cx.notify();
     }
 
+    fn bottom_limits(&self, window: &Window, cx: &App) -> (f32, f32) {
+        let viewport = page_height(window, cx);
+        navigation::bottom_limits(viewport, viewport - f32::from(title_height()) * grown(cx))
+    }
+
     /// The left dock, the center and the bottom dock.
     pub fn panes_view(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(panes) = self.panes.clone() else { return Empty.into_any_element() };
@@ -231,6 +237,7 @@ impl Workspace {
                 .child(div().flex().flex_1().min_w_0().min_h_0().child(self.node(&dock.node, Region::Left, window, cx)))
                 .child(self.dock_handle(Region::Left, cx))
         });
+        let (least, most) = self.bottom_limits(window, cx);
         let bottom = panes.bottom.as_ref().filter(|dock| dock.open).map(|dock| {
             div()
                 .flex()
@@ -238,8 +245,7 @@ impl Workspace {
                 .flex_none()
                 .min_h_0()
                 .min_w_0()
-                .h(page_px(dock.size as f32, cx))
-                .max_h(relative(0.65))
+                .h(page_px((dock.size as f32).clamp(least, most), cx))
                 .data("dock", "bottom")
                 .child(self.dock_handle(Region::Bottom, cx))
                 .child(div().flex().flex_1().min_w_0().min_h_0().child(self.node(&dock.node, Region::Bottom, window, cx)))
@@ -361,9 +367,11 @@ impl Workspace {
         let row = region != Region::Bottom;
         self.handle(if row { "left-handle" } else { "bottom-handle" }, row, cx).on_mouse_down(
             MouseButton::Left,
-            cx.listener(move |workspace, event: &MouseDownEvent, _, cx| {
+            cx.listener(move |workspace, event: &MouseDownEvent, window, cx| {
                 cx.stop_propagation();
-                workspace.drag = Some(Drag::Dock { region, last: if row { event.position.x } else { event.position.y } });
+                let size = workspace.panes.as_ref().and_then(|panes| panes.dock(region)).map_or(0., |dock| dock.size as f32);
+                let (least, most) = workspace.bottom_limits(window, cx);
+                workspace.drag = Some(if row { Drag::Dock { region, from: event.position.x, size } } else { Drag::Dock { region, from: event.position.y, size: size.clamp(least, most) } });
                 cx.notify();
             }),
         )
@@ -756,10 +764,11 @@ impl Workspace {
         let Some(mut drag) = self.drag.take() else { return };
         // The pointer moves in the interface's pixels, the widths are in the page's.
         let grown = grown(cx);
+        let (collapses, heights) = (navigation::sidebar_collapses(Self::sidebar_limits(window, cx)), self.bottom_limits(window, cx));
         match &mut drag {
             Drag::Rail { from, width, open, shown } => {
                 let next = if *open { *width } else { 0. } + f32::from(at.x - *from) * grown;
-                *shown = next >= if *open { navigation::COLLAPSE_WIDTH } else { 48. };
+                *shown = next >= if *open { collapses } else { 48. };
                 let next = if *shown { next } else { *width };
                 self.set_sidebar_width_in(next, window, false, cx);
             }
@@ -773,11 +782,9 @@ impl Workspace {
                     self.edit(|panes| panes.resize(*id, &sizes), cx);
                 }
             }
-            Drag::Dock { region, last } => {
-                let (to, sign) = if *region == Region::Bottom { (at.y, -1.) } else { (at.x, 1.) };
-                let size = self.panes.as_ref().and_then(|panes| panes.dock(*region)).map_or(0., |dock| dock.size as f32);
-                let size = (size + sign * f32::from(to - *last) * grown).round().max(160.);
-                *last = to;
+            Drag::Dock { region, from, size } => {
+                let size = if *region == Region::Bottom { (*size + f32::from(*from - at.y) * grown).clamp(heights.0, heights.1) } else { (*size + f32::from(at.x - *from) * grown).max(160.) };
+                let size = size.round();
                 self.edit(|panes| panes.size_dock(*region, size as u32), cx);
             }
             Drag::Tab { from, moved, drop, .. } => {
@@ -797,10 +804,10 @@ impl Workspace {
     fn dropped(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         match self.drag.take() {
             Some(Drag::Rail { from, width, open, .. }) => {
-                let moved = f32::from(at.x - from);
+                let moved = f32::from(at.x - from) * grown(cx);
                 let next = if open { width } else { 0. } + moved;
                 let click = !open && moved.abs() < 4.;
-                let show = click || next >= if open { navigation::COLLAPSE_WIDTH } else { 48. };
+                let show = click || next >= if open { navigation::sidebar_collapses(Self::sidebar_limits(window, cx)) } else { 48. };
                 self.set_sidebar_width_in(if show && !click { next } else { width }, window, true, cx);
                 if show != open {
                     self.toggle_sidebar(window, cx);

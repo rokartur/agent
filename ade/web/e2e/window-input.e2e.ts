@@ -44,6 +44,36 @@ test("WIN-103: dragging outside the window, resetting, restarting and switching 
   await other.quit();
 });
 
+test("the sidebar and the bottom dock keep T3 Code's least and most", async ({ launch }) => {
+  const app = await launch(desktopHome(), FAST);
+  const { page } = app;
+  await front(page, "a");
+  const rail = page.getByRole("button", { name: "Resize Sidebar", exact: true });
+  const drag = async (delta: number) => {
+    const box = (await rail.boundingBox())!;
+    const x = box.x + box.width / 2;
+    await page.mouse.move(x, 200);
+    await page.mouse.down();
+    await page.mouse.move(x + delta, 200, { steps: 6 });
+    await page.mouse.up();
+  };
+  await page.setViewportSize({ width: 1100, height: 780 });
+  // The buttons of its head stay whole beside the window's lights.
+  await drag(-100);
+  await expect.poll(() => width(page)).toBe("222px");
+  // The chat keeps 640 px.
+  await drag(500);
+  await expect.poll(() => width(page)).toBe("460px");
+  // A window too narrow for it does not change what it was given.
+  await page.setViewportSize({ width: 940, height: 780 });
+  await expect.poll(() => width(page)).toBe("300px");
+  await page.setViewportSize({ width: 1100, height: 780 });
+  await expect.poll(() => width(page)).toBe("460px");
+  await rail.dblclick();
+  await expect.poll(() => width(page)).toBe("256px");
+  await app.quit();
+});
+
 test("WIN-108: pasting /usr/bin/test submits the exact path as a prompt", async ({ launch }) => {
   const app = await launch(desktopHome(), FAST);
   const { page } = app;

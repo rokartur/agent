@@ -364,6 +364,11 @@ pub fn page_width(window: &Window, cx: &App) -> f32 {
     f32::from(window.viewport_size().width) * window.interface_scale() / look(cx).zoom
 }
 
+/// The window's height as [`page_width`] counts.
+pub fn page_height(window: &Window, cx: &App) -> f32 {
+    f32::from(window.viewport_size().height) * window.interface_scale() / look(cx).zoom
+}
+
 /// The page's own `px`, for what it measured in them: like [`page_px`], where no app is at hand. `use look::page::{icon, px,
 /// text}` in place of the usual ones keeps a whole file at its size under a larger interface.
 pub mod page {
