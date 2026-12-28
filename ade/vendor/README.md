@@ -62,6 +62,8 @@ Copies of `gpui-fast` and `gpui-fast-apple` 0.1.24 from crates.io (Apache-2.0, t
   picture, as `opacity`, `filter` and `transform` do in a page, and so does `.opacity(…)` (`gpui-fast/src/fast/backdrop.rs`,
   `src/fast/element_scale.rs`, `gpui-fast-apple/src/fast/backdrop.rs`). Without the Metal renderer each thing in it
   fades by itself and nothing blurs;
+- dashed borders have Chromium's pattern, 3 and 2 widths under 3 pixels of width and 2 and 1 over it, along the middle of the
+  border (`gpui-fast-apple/src/shaders.metal`);
 - what moves so stands between the pixels of the screen, and its edges are smoothed there (`src/shaders.metal`);
 - a transition mixes its colors in oklab, moves shadows too, and does so by other rules where they are asked for:
   `.transition_eased(…)` along CSS's `ease`, `.transition_opacity_alone(…)`, `.transition_no_shadow()` and

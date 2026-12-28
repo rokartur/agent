@@ -682,15 +682,16 @@ impl Transcript {
             && let Some(prompt) = self.position(anchor.id).and_then(|ix| self.list.bounds_for_item(ix))
         {
             // The turn is longer than the view once its end is not measured with its prompt at the top.
-            let room = end.map_or(px(0.), |end| (view.size.height - list_start() - list_end() - (end.top() - prompt.top())).max(px(0.)));
-            if (room - self.room).abs() > px(0.5) {
+            let room = end.map_or(px(0.), |end| (view.size.height - list_start() - list_end() - (end.top() - prompt.top())).max(px(0.))).ceil();
+            // Whole, and never too little: the prompt would stand a part of a pixel under its place.
+            if self.room < room || self.room > room + px(1.) {
                 self.room = room;
                 self.remeasure_end();
                 changed = true;
             }
             // A view grown taller, as over a composer that lost a line, had no room for the prompt at its place.
             if anchor.held
-                && (prompt.top() - view.top() - list_start()).abs() > px(1.)
+                && (prompt.top() - view.top() - list_start()).abs() > px(0.5)
                 && let Some(at) = self.position(anchor.id)
             {
                 self.list.scroll_to(ListOffset { item_ix: at, offset_in_item: px(0.) });

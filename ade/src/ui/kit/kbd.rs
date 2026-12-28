@@ -48,6 +48,11 @@ const SIGNS: &str = "Lucida Grande";
 #[derive(IntoElement)]
 struct Glyph(SharedString);
 
+/// A sign of a key in the weight 500, without a cap.
+pub fn glyph(text: SharedString) -> AnyElement {
+    words(text)
+}
+
 fn words(text: SharedString) -> AnyElement {
     Glyph(text).into_any_element()
 }

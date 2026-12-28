@@ -14,7 +14,7 @@ use crate::look::{fade, look, mix, page, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::tooltip::Tooltip;
-use crate::ui::kit::{focus_ring, focus_visible, tabular};
+use crate::ui::kit::{focus_ring, focus_visible, kbd, tabular};
 
 /// The keys of a shortcut as the prompt's kit writes them: signs without caps.
 pub fn keys(keys: &str, color: Hsla) -> AnyElement {
@@ -38,7 +38,7 @@ pub fn keys(keys: &str, color: Hsla) -> AnyElement {
         .gap(px(1.))
         .text_color(color)
         .font_features(tabular())
-        .children(keys.split('+').map(|key| div().flex().justify_center().min_w(px(12.6)).child(sign(key))))
+        .children(keys.split('+').map(|key| div().flex().justify_center().min_w(px(12.6)).child(kbd::glyph(sign(key)))))
         .into_any_element()
 }
 

@@ -250,10 +250,13 @@ fragment float4 quad_fragment(QuadFragmentInput input [[stage_in]],
       // used by browsers, but also avoids dashes from different segments
       // overlapping when dash size is smaller than the border width.
       //
-      // Dash pattern: (2 * border width) dash, (1 * border width) gap
-      const float dash_length_per_width = 2.0;
-      const float dash_gap_per_width = 1.0;
-      const float dash_period_per_width = dash_length_per_width + dash_gap_per_width;
+      // Agent's change: the pattern is Chromium's (`StyledStrokeData`), 3 widths of
+      // dash and 2 of gap for a border under 3 pixels, 2 and 1 for a wider one.
+      float widest = max(max(quad.border_widths.top, quad.border_widths.bottom),
+                         max(quad.border_widths.left, quad.border_widths.right));
+      float dash_length_per_width = widest >= 3.0 ? 2.0 : 3.0;
+      float dash_gap_per_width = widest >= 3.0 ? 1.0 : 2.0;
+      float dash_period_per_width = dash_length_per_width + dash_gap_per_width;
 
       // Since the dash size is determined by border width, the density of
       // dashes varies. Multiplying a pixel distance by this returns a
@@ -262,7 +265,7 @@ fragment float4 quad_fragment(QuadFragmentInput input [[stage_in]],
       float dash_velocity = 0.0;
 
       // Dividing this by the border width gives the dash velocity
-      const float dv_numerator = 1.0 / dash_period_per_width;
+      float dv_numerator = 1.0 / dash_period_per_width;
 
       if (unrounded) {
         // When corners aren't rounded, the dashes are separately laid
@@ -314,11 +317,11 @@ fragment float4 quad_fragment(QuadFragmentInput input [[stage_in]],
         float corner_dash_velocity_bl = corner_dash_velocity(dv_b, dv_l);
         float corner_dash_velocity_tl = corner_dash_velocity(dv_t, dv_l);
 
-        // Corner lengths in dash space
-        float c_tr = r_tr * (M_PI_F / 2.0) * corner_dash_velocity_tr;
-        float c_br = r_br * (M_PI_F / 2.0) * corner_dash_velocity_br;
-        float c_bl = r_bl * (M_PI_F / 2.0) * corner_dash_velocity_bl;
-        float c_tl = r_tl * (M_PI_F / 2.0) * corner_dash_velocity_tl;
+        // Corner lengths in dash space, along the middle of the border (Agent's change)
+        float c_tr = max(r_tr - widest / 2.0, 0.0) * (M_PI_F / 2.0) * corner_dash_velocity_tr;
+        float c_br = max(r_br - widest / 2.0, 0.0) * (M_PI_F / 2.0) * corner_dash_velocity_br;
+        float c_bl = max(r_bl - widest / 2.0, 0.0) * (M_PI_F / 2.0) * corner_dash_velocity_bl;
+        float c_tl = max(r_tl - widest / 2.0, 0.0) * (M_PI_F / 2.0) * corner_dash_velocity_tl;
 
         // Cumulative dash space upto each segment
         float upto_tr = s_t;
@@ -332,7 +335,7 @@ fragment float4 quad_fragment(QuadFragmentInput input [[stage_in]],
 
         if (is_near_rounded_corner) {
           float radians = atan2(corner_center_to_point.y, corner_center_to_point.x);
-          float corner_t = radians * corner_radius;
+          float corner_t = radians * max(corner_radius - widest / 2.0, 0.0);
 
           if (center_to_point.x >= 0.0) {
             if (center_to_point.y < 0.0) {
@@ -393,7 +396,12 @@ fragment float4 quad_fragment(QuadFragmentInput input [[stage_in]],
       max_t -= unrounded ? dash_length : 0.0;
       if (max_t >= 1.0) {
         // Adjust dash gap to evenly divide max_t
+        // Agent's change: by the count whose gap comes nearest, as Chromium's `SelectBestDashGap`.
         float dash_count = floor(max_t);
+        float more = max_t / (dash_count + 1.0);
+        if (more > dash_length && abs(more - 1.0) <= abs(max_t / dash_count - 1.0)) {
+          dash_count += 1.0;
+        }
         float dash_period = max_t / dash_count;
         border_color.a *= dash_alpha(t, dash_period, dash_length, dash_velocity,
                                      antialias_threshold);
