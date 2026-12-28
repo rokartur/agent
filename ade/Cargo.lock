@@ -314,7 +314,6 @@ dependencies = [
  "objc2-speech",
  "oo7",
  "open",
- "png",
  "portable-pty",
  "ring",
  "rusqlite",
