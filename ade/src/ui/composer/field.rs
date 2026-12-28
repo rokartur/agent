@@ -47,7 +47,9 @@ pub const HIGHLIGHT_LIMIT: usize = 20_000;
 /// A chord's second key comes within this time, as in `cli/src/tui/keybindings.rs`.
 const CHORD: Duration = Duration::from_millis(1000);
 /// The room around the text.
-pub(super) const PAD: Pixels = gpui_kit::px(4.);
+pub(super) fn pad() -> Pixels {
+    px(4.)
+}
 /// The field scrolls past this.
 const MOST: Pixels = gpui_kit::px(208.);
 const PLACEHOLDER: &str = "Ask Agent…  @ files, / commands, $ skills";
@@ -790,7 +792,7 @@ impl Render for Field {
                 font.features = even();
             }
             let style = label::styled(window, font, 400, text_size.into(), look.foreground);
-            let hint = hint_in(&self.hint, self.width - PAD * 2., &style, window);
+            let hint = hint_in(&self.hint, self.width - pad() * 2., &style, window);
             self.hint_lines = hint.lines().count();
             self.state.update(cx, |state, cx| state.set_placeholder(hint, window, cx));
             self.broken = Some(wanted);
@@ -878,8 +880,8 @@ impl Render for Field {
             // The kit's padding of this size stands beside the text, and none over it.
             .xsmall()
             .px(px(0.))
-            .py(PAD)
-            .map(|area| if value.is_empty() && self.hint_lines > 1 { area.h(line_height * self.hint_lines as f32 + PAD * 2.) } else { area.h_auto() })
+            .py(pad())
+            .map(|area| if value.is_empty() && self.hint_lines > 1 { area.h(line_height * self.hint_lines as f32 + pad() * 2.) } else { area.h_auto() })
             .on_paste(move |item, window, cx| field.upgrade().is_some_and(|field| Field::pasted(&field, item, window, cx)));
         let suggestion = ghost.clone().map(|ghost| {
             let words: Vec<SharedString> = ghost.split_inclusive(' ').map(|word| word.to_string().into()).collect();
@@ -911,7 +913,7 @@ impl Render for Field {
                 .child(key);
             // The field shows the words as its placeholder: here they only push the key to their end.
             let words = words.into_iter().map(|word| div().opacity(0.).child(word));
-            div().absolute().inset_0().overflow_hidden().p(PAD).flex().flex_wrap().content_start().children(words).child(take)
+            div().absolute().inset_0().overflow_hidden().p(pad()).flex().flex_wrap().content_start().children(words).child(take)
         });
         let empty = value.is_empty();
         let context = {

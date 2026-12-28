@@ -42,7 +42,16 @@ fn mark_of(provider: &str, size: f32, sized: impl FnOnce(Div) -> Div, cx: &App) 
     }
     let look = look(cx);
     let letter: String = model::provider_label(provider).chars().take(1).flat_map(char::to_uppercase).collect();
-    sized(text(div(), 500, 9., 12.857)).flex().flex_none().items_center().justify_center().rounded(radius::SM).bg(look.surface_muted).text_color(look.text_secondary).child(letter).into_any_element()
+    sized(crate::look::page::text(div(), 500, 9., 12.857))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .rounded(radius::SM)
+        .bg(look.surface_muted)
+        .text_color(look.text_secondary)
+        .child(letter)
+        .into_any_element()
 }
 
 /// `--usage-c1` to `--usage-c8`: one color per provider, from the design's tones.

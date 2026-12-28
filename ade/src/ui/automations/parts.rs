@@ -110,7 +110,7 @@ pub fn section(id: impl Into<ElementId>, name: impl Into<SharedString>) -> State
 pub fn head(title: Option<&str>, about: impl Into<SharedString>, buttons: Vec<Button>, cx: &App) -> Div {
     let secondary = look(cx).text_secondary;
     let title = title.map(|title| heading(2, title.to_string(), text(div(), 600, 16., 24.)));
-    let words = div().flex_1().min_w_0().children(title).child(text(div(), 400, 12., 16.).max_w(px(704.)).text_color(secondary).child(about.into()));
+    let words = div().flex_1().min_w_0().children(title).child(text(div(), 400, 12., 16.).max_w(gpui_kit::px(704.)).text_color(secondary).child(about.into()));
     div().flex().flex_wrap().items_start().gap_x(px(16.)).gap_y(px(8.)).child(words).children(buttons)
 }
 

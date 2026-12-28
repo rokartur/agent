@@ -212,7 +212,7 @@ impl Deliveries {
 /// `.automations-pre`: what was received or written, wrapped, in a box that scrolls.
 pub fn code_block(id: impl Into<gpui_kit::ElementId>, content: &str, cx: &App) -> ScrollArea {
     let content = mono(text(div(), 400, 12., 16.), cx).px(px(10.)).py(px(8.)).whitespace_normal().text_color(look(cx).foreground).child(content.to_string());
-    ScrollArea::plain(id, ScrollbarAxis::Vertical).max_h(px(224.)).rounded(radius::LG).bg(look(cx).surface_muted).child(content)
+    ScrollArea::plain(id, ScrollbarAxis::Vertical).max_h(gpui_kit::px(224.)).rounded(radius::LG).bg(look(cx).surface_muted).child(content)
 }
 
 impl Render for Deliveries {

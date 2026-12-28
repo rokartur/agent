@@ -16,7 +16,7 @@ use super::webhooks;
 use crate::host;
 use crate::i18n::{tr, tr_with};
 use crate::look::look;
-use crate::look::page::{px, text};
+use crate::look::page::px;
 use crate::query::{self, Held};
 use crate::ui::environments::parts::panel_text;
 use crate::ui::kit::alert::{Alert, Tone as AlertTone};
@@ -237,7 +237,7 @@ impl ScheduledTasks {
         let runs = self.upcoming.as_ref().and_then(|(_, held, _)| held.data(cx)).filter(|runs| !runs.is_empty())?;
         let title = |id: &str| view.tasks.iter().find(|task| task.task.id == id).map(|task| task.task.title.clone()).unwrap_or_default();
         let lines = runs.iter().take(SHOWN).enumerate().map(|(at, run)| {
-            text(div(), 400, 16., 24.)
+            crate::look::text(div(), 400, 16., 24.)
                 .id(("coming", at))
                 .role(Role::ListItem)
                 .flex()
@@ -248,7 +248,7 @@ impl ScheduledTasks {
         let list = div().id("coming").role(Role::List).aria_label(tr("Upcoming runs", cx)).children(lines);
         // No count: the host lists only the first runs of a task that starts every few minutes.
         let more = (runs.len() > SHOWN).then(|| quiet(tr("More runs follow in the next 7 days.", cx), cx));
-        Some(group([row().child(heading(3, tr("Upcoming runs", cx), text(div(), 400, 16., 24.))).child(list).children(more).into_any_element()], cx))
+        Some(group([row().child(heading(3, tr("Upcoming runs", cx), crate::look::text(div(), 400, 16., 24.))).child(list).children(more).into_any_element()], cx))
     }
 
     fn receiving(&self, view: &View, cx: &mut Context<ScheduledTasks>) -> Div {
@@ -538,7 +538,7 @@ impl Render for SessionSchedules {
 
 /// The text of a legend or a label over a group of fields.
 pub fn field_label(label: impl Into<SharedString>) -> Div {
-    text(div(), 500, 14., 20.).child(label.into())
+    crate::look::text(div(), 500, 14., 20.).child(label.into())
 }
 
 #[cfg(test)]

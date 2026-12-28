@@ -306,7 +306,7 @@ impl Render for PermissionCard {
         // One text, so that a long title wraps under the name.
         let bold = who.map(|who| (0..who.len() + " ·".len(), gpui_kit::HighlightStyle { font_weight: Some(FontWeight::BOLD), ..Default::default() }));
         let title = text(div(), 400, if command { 12. } else { 13. }, 20.).when(command, |title| title.font_family(mono)).child(gpui_kit::StyledText::new(named.clone()).with_highlights(bold));
-        let words = text(div(), 400, 13., 20.)
+        let words = crate::look::page::text(div(), 400, 13., 20.)
             .id("permission-text")
             .data("permission-text", "")
             .mb(px(8.))

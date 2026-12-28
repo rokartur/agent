@@ -261,7 +261,7 @@ impl Render for SecretCard {
                     .label(tr(if self.busy { "Saving…" } else { "Save securely" }, cx))
                     .on_click(cx.listener(|this, _, window, cx| this.send(true, window, cx))),
             );
-        let body = text(div(), 400, 13., 20.)
+        let body = crate::look::page::text(div(), 400, 13., 20.)
             .flex()
             .flex_col()
             .min_w_0()

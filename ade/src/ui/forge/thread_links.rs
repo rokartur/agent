@@ -84,7 +84,7 @@ fn more_row(id: &'static str, hidden: usize, press: impl Fn(&ClickEvent, &mut Wi
     let (muted, over) = (look(cx).text_muted, hover(look(cx)));
     let label = if hidden > 0 { format!("Show {hidden} more") } else { "Show less".into() };
     let (row, _) = pressable(id, label.clone(), (radius::LG, -2.), false, press, window, cx);
-    text(row, 500, 13., 18.)
+    crate::look::page::text(row, 500, 13., 18.)
         .aria_expanded(hidden == 0)
         .flex()
         .h(px(32.))
@@ -114,7 +114,7 @@ fn title_row(id: impl Into<SharedString>, name: String, press: impl Fn(&ClickEve
     let (color, over) = (fade(look(cx).foreground, 0.8), hover(look(cx)));
     let middle = press.clone();
     let (row, focus) = pressable(id.into(), name, (radius::LG, -2.), false, press, window, cx);
-    let row = text(row, 500, 13., 18.)
+    let row = crate::look::page::text(row, 500, 13., 18.)
         .flex()
         .min_h(px(32.))
         .w_full()
@@ -402,7 +402,15 @@ impl ThreadLinks {
             for (at, login) in link.assignees.iter().take(3).enumerate() {
                 let letter: String = login.chars().take(1).flat_map(char::to_uppercase).collect();
                 // The ring is of the card's color, over the face before it.
-                let face = text(div(), 500, 9., 13.5).flex().size(px(16.)).items_center().justify_center().rounded_full().bg(look.surface_muted).text_color(look.text_secondary).child(letter);
+                let face = crate::look::page::text(div(), 500, 9., 13.5)
+                    .flex()
+                    .size(px(16.))
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .bg(look.surface_muted)
+                    .text_color(look.text_secondary)
+                    .child(letter);
                 row = row.child(div().relative().when(at > 0, |face| face.ml(px(-4.))).child(div().absolute().inset(px(-1.)).rounded_full().bg(look.details_surface)).child(face.relative()));
             }
             let rest = link.assignees.len().saturating_sub(3);

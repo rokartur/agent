@@ -48,7 +48,7 @@ pub fn row(id: impl Into<ElementId>, name: impl Into<SharedString>, cx: &App) ->
 
 /// `SMALL_TEXT`, 11 px.
 pub fn small<E: Styled>(element: E, cx: &App) -> E {
-    text(element, 500, 11., 18.).text_color(look(cx).text_muted)
+    crate::look::page::text(element, 500, 11., 18.).text_color(look(cx).text_muted)
 }
 
 /// `PILL`: a small filled button.

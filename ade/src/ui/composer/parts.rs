@@ -238,7 +238,17 @@ pub fn todos(entries: &[PlanEntry], open: bool, toggle: Act, window: &Window, cx
         });
         div().id("todo-list").role(Role::List).max_h(share_of_window(0.2, 144., window)).overflow_y_scroll().px(px(8.)).children(rows)
     });
-    Some(text(div(), 400, 13., 20.).id("tasks").data("slot", "composer-todos").mx(px(12.)).mb(px(4.)).text_color(look.text_secondary).child(summary).children(list).into_any_element())
+    Some(
+        crate::look::page::text(div(), 400, 13., 20.)
+            .id("tasks")
+            .data("slot", "composer-todos")
+            .mx(px(12.))
+            .mb(px(4.))
+            .text_color(look.text_secondary)
+            .child(summary)
+            .children(list)
+            .into_any_element(),
+    )
 }
 
 /// The composer at rest in a narrow view: one row that shows the draft and opens the composer (`CollapsedComposer`).

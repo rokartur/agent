@@ -603,7 +603,7 @@ impl Render for Details {
             window.defer(cx, move |_, cx| drop(me.update(cx, |this, cx| this.measured(density, height, room, empty, cx))));
         });
         let menu = self.items.clone();
-        let card = text(div(), 500, 13., 18.)
+        let card = crate::look::page::text(div(), 500, 13., 18.)
             .id("thread-details")
             .data("inline", inline)
             .data("density", density.key())

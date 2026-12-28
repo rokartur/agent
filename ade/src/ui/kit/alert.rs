@@ -152,7 +152,7 @@ impl RenderOnce for Alert {
             .shadow(resting());
         alert.style().refine(&self.style);
         let alert = alert
-            .child(div().flex_none().mt(px(1.)).size(px(18.)).text_color(color).child(icon(sign, 18.)))
+            .child(div().flex_none().mt(px(1.)).size(px(18.)).text_color(color).child(icon(sign, crate::look::page::length(18.))))
             .child(
                 div()
                     .flex_1()

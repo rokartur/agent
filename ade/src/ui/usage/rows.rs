@@ -304,7 +304,7 @@ pub fn usage_rows(id: &'static str, rows: Vec<UsageRow>, window: &mut Window, cx
             let share = relative((row.percent as f32 / 100.).min(1.));
             track.child(div().absolute().top_0().bottom_0().left_0().min_w(px(6.)).w(share).rounded_full().bg(tone_color(tone, look.text_muted, cx)))
         });
-        let element = text(div(), 500, 13., 19.5)
+        let element = crate::look::page::text(div(), 500, 13., 19.5)
             .id((id, at))
             .track_focus(&focus.clone().tab_stop(true))
             .role(Role::Meter)

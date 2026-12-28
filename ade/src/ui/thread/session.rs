@@ -1698,7 +1698,7 @@ impl Render for Thread {
             }));
         }
         let backdrop = blank.then(|| backdrop::behind(column, inset, window, cx)).flatten();
-        let ends = (tall - px(340.)).clamp(px(0.), px(100.));
+        let ends = (tall - page::px(340.)).clamp(px(0.), page::px(100.));
         let body = div()
             .data("class", "chat-body")
             .data("empty", blank)

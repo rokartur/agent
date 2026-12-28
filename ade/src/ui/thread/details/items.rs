@@ -260,7 +260,7 @@ pub struct Dragged(pub Item);
 impl Render for Dragged {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Dragged>) -> impl IntoElement {
         let look = look(cx);
-        text(div(), 500, 13., 18.)
+        crate::look::page::text(div(), 500, 13., 18.)
             .px(px(10.))
             .py(px(6.))
             .rounded(radius::LG)

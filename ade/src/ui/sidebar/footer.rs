@@ -165,7 +165,7 @@ impl Sidebar {
                 cx.notify();
             }))
             .children(buttons);
-        Some(if stays { strip } else { strip.relative().h(px(STRIP)).mt(px(-STRIP)).bg(look(cx).surface).occlude() })
+        Some(if stays { strip } else { strip.relative().h(gpui_kit::px(STRIP)).mt(gpui_kit::px(-STRIP)).bg(look(cx).surface).occlude() })
     }
 
     pub fn foot(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {

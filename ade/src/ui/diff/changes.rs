@@ -14,7 +14,7 @@ use gpui_kit::{App, Context, Hsla, Role, SharedString, Subscription, Task, Windo
 
 use super::kind::{Kind, Lines, summarize};
 use crate::i18n::tr;
-use crate::look::{fade, look, mono_family, radius, text};
+use crate::look::{fade, look, mono_family, radius};
 use crate::query::{self, Held};
 use crate::ui::icons::icon;
 use crate::ui::kit::tooltip::Tooltip;
@@ -141,7 +141,7 @@ impl Render for ThreadChanges {
             .child(div().flex_none().child(tr("Changes", cx)))
             .when(counts.base.is_some(), |words| words.child(div().min_w_0().truncate().font_weight(gpui_kit::FontWeight::NORMAL).text_color(look.text_muted).child(base.clone())))
             .child(numbers);
-        let row = text(div(), 500, 13., 18.)
+        let row = crate::look::page::text(div(), 500, 13., 18.)
             .id("changes")
             .role(Role::Button)
             .aria_label(name)

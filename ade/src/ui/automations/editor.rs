@@ -260,7 +260,7 @@ impl Editor {
                     .relative()
                     .flex()
                     .justify_center()
-                    .min_w(px(44.))
+                    .min_w(gpui_kit::px(44.))
                     .px(px(8.))
                     .py(px(4.))
                     .border_1()

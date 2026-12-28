@@ -27,7 +27,7 @@ use super::attachments::{Arrived, Attachment, inbox};
 use super::background::Background;
 use super::chips::{QuoteActs, citations_row, mentions_row, terminal_row};
 use super::citations::{self, known_quotes};
-use super::field::{Around, Field, FieldEvent, HIGHLIGHT_LIMIT, PAD, Suggested, letters};
+use super::field::{Around, Field, FieldEvent, HIGHLIGHT_LIMIT, Suggested, letters, pad};
 use super::files::{Files, FilesEvent};
 use super::goals::{self, Adapter};
 use super::layout::{COMPACT_WIDTH, NARROW_VIEW, Rest, collapses};
@@ -1510,7 +1510,7 @@ impl Composer {
             // A draft too long for one line gets the whole row in the frame it is written.
             let (size, _) = letters(cx);
             let style = label::styled(window, window.text_style().font(), 400, size.into(), look(cx).foreground);
-            let room = self.place.map(|place| place.size.width - PAD * 2.);
+            let room = self.place.map(|place| place.size.width - pad() * 2.);
             self.expanded = room.is_some_and(|room| label::width(value.clone(), 0., &style, window) > room);
         }
         let wide = self.expanded || recording || strip.is_some();
@@ -1532,7 +1532,7 @@ impl Composer {
             let field = div().id("message").when(!recording, body).relative().w_full().min_w_0().child(self.field.clone()).on_prepaint(move |bounds, window, cx| {
                 let _ = measured.update(cx, |this, cx| {
                     // Other things stand in the field too, such as the mode of its vim keys, so its height alone does not tell.
-                    let tall = bounds.size.height > letters(cx).1 * ONE_LINE + PAD * 2. && this.field.read(cx).wraps(cx).unwrap_or(true);
+                    let tall = bounds.size.height > letters(cx).1 * ONE_LINE + pad() * 2. && this.field.read(cx).wraps(cx).unwrap_or(true);
                     this.place = Some(bounds);
                     if this.tall != tall {
                         this.tall = tall;

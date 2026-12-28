@@ -290,7 +290,7 @@ impl Transcript {
         let look = look(cx);
         let (secondary, danger, warning, success, foreground, border) = (look.text_secondary, look.danger, look.warning, look.success, look.foreground, look.border);
         let on_link = self.on_link.clone();
-        let words_at = |words: Div| text(words, 400, 13., 19.5);
+        let words_at = |words: Div| crate::look::page::text(words, 400, 13., 19.5);
         if let Some(sender) = follow_up_sender(row) {
             let open = self.is_open(row, None, cx);
             let whole = match &row.body {
@@ -386,7 +386,7 @@ impl Transcript {
                         _ => ("square", secondary, false),
                     };
                     let words = plain(entry.content.clone()).styled(if done { vec![(0..entry.content.len(), struck())] } else { Vec::new() });
-                    text(div(), 400, 13., 19.5)
+                    crate::look::page::text(div(), 400, 13., 19.5)
                         .flex()
                         .items_center()
                         .gap(px(8.))
@@ -605,7 +605,7 @@ impl Transcript {
         card(cx)
             .child(card_head("bot", secondary, title))
             .child(text(div(), 400, 12., 16.).text_color(if status == "failed" { danger } else { secondary }).child(plain(format!("Subagent, {count}, {status}")).pretty()))
-            .children(report.map(|report| text(div(), 400, 13., 19.5).text_color(secondary).child(plain(report.to_string()).pretty())))
+            .children(report.map(|report| crate::look::page::text(div(), 400, 13., 19.5).text_color(secondary).child(plain(report.to_string()).pretty())))
             .into_any_element()
     }
 

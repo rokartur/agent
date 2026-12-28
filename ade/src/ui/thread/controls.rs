@@ -99,7 +99,7 @@ pub fn find_bar(
         .border_color(look.border)
         .bg(look.surface)
         .text_color(look.foreground)
-        .child(text(div(), 400, 13., 19.5).relative().w(px(200.)).px(px(8.)).child(input).children(ring))
+        .child(crate::look::page::text(div(), 400, 13., 19.5).relative().w(px(200.)).px(px(8.)).child(input).children(ring))
         .child(text(div(), 400, 12., 16.).id("find-count").role(Role::Status).aria_label(count.clone()).w(px(72.)).text_color(look.text_secondary).child(count))
         // Each glyph stands on the baseline of a line of 24 px, over the middle.
         .child(icon_button("find-previous", "Previous match", "chevron-up", cx, previous).h(px(36.)).pb(px(4.)))
@@ -167,7 +167,7 @@ pub fn card(cx: &App) -> Div {
 
 /// `CardHead`: an icon, and the title in one line.
 pub fn card_head(glyph: &str, color: Hsla, title: impl IntoElement) -> Div {
-    text(div(), 400, 13., 19.5)
+    crate::look::page::text(div(), 400, 13., 19.5)
         .flex()
         .items_center()
         .gap(px(8.))

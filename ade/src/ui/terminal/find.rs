@@ -73,7 +73,7 @@ impl FindBar {
         let empty = self.input.read(cx).value().is_empty();
         let count = if empty { SharedString::default() } else { self.count.clone() };
         // The browser's own color of a placeholder: half of the text's.
-        let hint = empty.then(|| text(div(), 400, 13., 19.5).absolute().left_2().top_0().text_color(fade(look.foreground, 0.5)).child(label.clone()));
+        let hint = empty.then(|| crate::look::page::text(div(), 400, 13., 19.5).absolute().left_2().top_0().text_color(fade(look.foreground, 0.5)).child(label.clone()));
         let ring = self.input.focus_handle(cx).is_focused(window).then(|| focus_ring(radius::MD, 0., 1., cx));
         let field = kit::Input::new(&self.input).appearance(false).bordered(false).focus_bordered(false).aria_label(label).p_0().px_2().h(px(19.5)).text_size(px(13.)).line_height(px(19.5));
         div()

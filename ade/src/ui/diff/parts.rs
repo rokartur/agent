@@ -8,7 +8,7 @@ use crate::ui::kit::select::{Choice, Select};
 
 /// Text of 11 px.
 pub fn tiny<E: Styled>(element: E) -> E {
-    text(element, 400, 11., 16.5)
+    crate::look::page::text(element, 400, 11., 16.5)
 }
 
 /// What a field of the review says while it is empty. A page's own field gives it half the text's color and wraps it,

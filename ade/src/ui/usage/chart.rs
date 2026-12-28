@@ -70,12 +70,17 @@ impl RenderOnce for Chart {
             .child(div().min_w_0().truncate().child(active.map_or("Whole period".to_string(), |at| span.bucket(at, &tag))))
             .child(div().flex_none().font_weight(gpui_kit::FontWeight::MEDIUM).font_features(tabular()).text_color(look.foreground).child(show(active.map_or(total, |at| value(&periods[at])))));
 
-        let scale =
-            text(div(), 400, 11., 16.5).flex().flex_col().flex_none().justify_between().w(px(48.)).pb(px(20.)).text_right().font_features(tabular()).text_color(look.text_secondary).children([
-                figure(top),
-                figure(top / 2.),
-                "0".into(),
-            ]);
+        let scale = crate::look::page::text(div(), 400, 11., 16.5)
+            .flex()
+            .flex_col()
+            .flex_none()
+            .justify_between()
+            .w(px(48.))
+            .pb(px(20.))
+            .text_right()
+            .font_features(tabular())
+            .text_color(look.text_secondary)
+            .children([figure(top), figure(top / 2.), "0".into()]);
 
         let bars = periods.iter().enumerate().map(|(at, period)| {
             let amount = value(period);
@@ -161,7 +166,7 @@ impl RenderOnce for Chart {
             let middle = (at as f32 + 0.5) / count as f32;
             div().absolute().top_0().left(relative(middle)).ml(px(-TICK)).w(px(TICK * 2.)).text_center().whitespace_nowrap().child(span.tick(at, &tag))
         });
-        let below = text(div(), 400, 11., 16.5).relative().h(px(16.)).font_features(tabular()).text_color(look.text_secondary).children(ticks);
+        let below = crate::look::page::text(div(), 400, 11., 16.5).relative().h(px(16.)).font_features(tabular()).text_color(look.text_secondary).children(ticks);
         let legend = providers.iter().map(|provider| {
             div()
                 .id(SharedString::from(provider.clone()))

@@ -358,7 +358,7 @@ impl Render for Toolbar {
                     .gap(px(2.))
                     .overflow_x_scroll()
                     .pl(px(6.))
-                    .when(self.width >= 560., |bar| bar.child(text(div(), 500, 11., 16.5).flex_none().mr(px(2.)).text_color(muted).child(tr("Dimensions", cx))))
+                    .when(self.width >= 560., |bar| bar.child(crate::look::page::text(div(), 500, 11., 16.5).flex_none().mr(px(2.)).text_color(muted).child(tr("Dimensions", cx))))
                     .child(self.preset_list(cx))
                     .child(sizes)
                     .child(lock)

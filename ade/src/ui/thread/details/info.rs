@@ -323,7 +323,8 @@ pub fn pace(conversation: &Entity<Conversation>, cx: &mut App) -> Option<AnyElem
     }
     let (muted, over) = (look(cx).text_muted, hover(cx));
     let line = |label: &'static str, value: String, title: &'static str, cx: &App| {
-        let line = text(div(), 500, 13., 18.).id(label).flex().h(px(32.)).items_center().justify_between().gap(px(12.)).rounded(radius::LG).px(px(10.)).hover(move |line| line.bg(over));
+        let line =
+            crate::look::page::text(div(), 500, 13., 18.).id(label).flex().h(px(32.)).items_center().justify_between().gap(px(12.)).rounded(radius::LG).px(px(10.)).hover(move |line| line.bg(over));
         tip(title, cx).on(line.child(div().font_weight(FontWeight::NORMAL).text_color(muted).child(label)).child(div().font_features(tabular()).child(value)))
     };
     let speed = speed.map(|speed| line("Average speed", speed, "Last turn: output tokens over the whole turn, with the time its tools took", cx));

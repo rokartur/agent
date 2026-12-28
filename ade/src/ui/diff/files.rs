@@ -12,7 +12,7 @@ use gpui_kit::{AnyElement, ClickEvent, ClipboardItem, Context, Div, Empty, FontW
 use super::Diff;
 use super::model::{Node, tree};
 use super::parts::tiny;
-use crate::look::{fade, look, mono_family, text};
+use crate::look::{fade, look, mono_family};
 use crate::ui::forge::parts::{pressable, xs};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
@@ -156,7 +156,7 @@ impl Diff {
             .child(select)
             .child(tiny(div()).w(px(12.)).flex_none().flex().justify_center().font_family(mono_family(cx)).text_color(color).child(mark))
             .child(open)
-            .when(!sums.is_empty(), |line| line.child(text(div(), 400, 10., 15.).flex_none().font_family(mono_family(cx)).text_color(look.text_secondary).child(sums)))
+            .when(!sums.is_empty(), |line| line.child(crate::look::page::text(div(), 400, 10., 15.).flex_none().font_family(mono_family(cx)).text_color(look.text_secondary).child(sums)))
             .children(discard);
         let question = asking.then(|| {
             let (of, untracked) = (file.path.clone(), file.untracked);
@@ -346,7 +346,7 @@ impl Diff {
             .bg(look.background)
             .px(px(4.))
             .py(px(2.))
-            .child(text(div(), 400, 10., 15.).px(px(4.)).font_family(mono_family(cx)).text_color(look.text_secondary).child(format!("H{number} (L{new_start})")))
+            .child(crate::look::page::text(div(), 400, 10., 15.).px(px(4.)).font_family(mono_family(cx)).text_color(look.text_secondary).child(format!("H{number} (L{new_start})")))
             .child(look_of(pressable(("stage", at), format!("{word} hunk {number} in {path}"), (px(0.), 0.), busy, stage, window, cx), look.foreground, look.surface_muted, busy).child(word));
         if unstaged && self.doubt == Some(doubt) {
             let confirm = pressable(("confirm", at), format!("Confirm discard hunk {number} in {path}"), (px(0.), 0.), busy, discard, window, cx);
