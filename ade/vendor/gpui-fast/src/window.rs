@@ -2869,7 +2869,8 @@ impl Window {
             #[cfg(feature = "profiler")]
             window_profiler: profiler::WindowProfiler::with_clock(handle.window_id(), clock)?,
             last_input_modality: InputModality::Mouse,
-            last_press_was_keyboard: false,
+            // As in Chromium: until the pointer is pressed, what gets the focus shows it.
+            last_press_was_keyboard: true,
             touch_gestures: TouchGestureRecognizer::new(
                 cx.platform
                     .gestures()

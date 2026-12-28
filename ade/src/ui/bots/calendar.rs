@@ -24,8 +24,8 @@ use super::model::{day_in, time_in, week, zone};
 use super::parts::*;
 use super::prefs;
 use super::state::Acts;
-use crate::look::page::{px, text};
 use crate::i18n::{tr, tr_with};
+use crate::look::page::{px, text};
 use crate::look::{look, radius};
 use crate::query::{self, Held};
 use crate::ui::automations::model::{TaskForm, TriggerKind, Unit, WEEK, describe_trigger, local_input, parse_local, relative_time, status_badge};
@@ -619,17 +619,22 @@ impl Render for Postpone {
         let known = parse_local(&self.at.read(cx).value()).is_some();
         let failed = Some(self.acts.read(cx).error.clone()).filter(|error| !error.is_empty());
         let error = if known { failed } else { Some(tr("Pick the day and time.", cx)) };
-        div().flex().flex_col().gap(px(12.)).child(DateField::new(&self.at, tr_with("New time, on this computer ({zone})", &[("zone", &here())], cx)).muted(look(cx).text_secondary).labelled().error(error)).child(
-            div()
-                .flex()
-                .justify_end()
-                .gap(px(8.))
-                .child(Button::new("postpone-cancel").variant(Variant::Ghost).label(tr("Cancel", cx)).on_click(cx.listener(|form, _, window, cx| {
-                    if let Some(dialog) = &form.dialog {
-                        dialog.close(window, cx);
-                    }
-                })))
-                .child(Button::new("postpone-save").variant(Variant::Primary).label(tr("Postpone", cx)).disabled(!known).on_click(cx.listener(|form, _, window, cx| form.save(window, cx)))),
-        )
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(DateField::new(&self.at, tr_with("New time, on this computer ({zone})", &[("zone", &here())], cx)).muted(look(cx).text_secondary).labelled().error(error))
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(px(8.))
+                    .child(Button::new("postpone-cancel").variant(Variant::Ghost).label(tr("Cancel", cx)).on_click(cx.listener(|form, _, window, cx| {
+                        if let Some(dialog) = &form.dialog {
+                            dialog.close(window, cx);
+                        }
+                    })))
+                    .child(Button::new("postpone-save").variant(Variant::Primary).label(tr("Postpone", cx)).disabled(!known).on_click(cx.listener(|form, _, window, cx| form.save(window, cx)))),
+            )
     }
 }
