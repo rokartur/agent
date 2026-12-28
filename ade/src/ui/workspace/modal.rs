@@ -2,7 +2,7 @@
 //! back to what opened them.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, FocusHandle, SharedString, StyleRefinement, Window};
+use gpui_kit::{AnyElement, Context, FocusHandle, StyleRefinement, Window};
 
 use super::{Modal, OpenPage, Workspace};
 use crate::i18n::tr;
@@ -54,7 +54,7 @@ impl Workspace {
         let page = shown.page.view.clone().cached(StyleRefinement::default().size_full());
         let ground = shown.ground.clone();
         let close = move |window: &mut Window, cx: &mut gpui_kit::App| drop(this.update(cx, |workspace, cx| workspace.close_modal(window, cx)));
-        let view = modal(("modal", turn), SharedString::from(name), open, &ground, page, close, window, cx);
+        let view = modal(("modal", turn), name, open, &ground, page, close, window, cx);
         if view.is_none() {
             // After this frame, so that its fields still hear that the keyboard left them.
             let this = cx.weak_entity();

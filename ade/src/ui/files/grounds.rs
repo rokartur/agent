@@ -132,7 +132,7 @@ impl Grounds {
         for (at, (bounds, color)) in quads.into_iter().enumerate() {
             let place = |x: Pixels| snapped(x, window);
             let bounds = Bounds::from_corners(point(place(bounds.left()), place(bounds.top())), point(place(bounds.right()), place(bounds.bottom())));
-            window.with_content_mask((at >= lines).then(|| view.clone()), |window| window.paint_quad(fill(bounds, color)));
+            window.with_content_mask((at >= lines).then_some(view), |window| window.paint_quad(fill(bounds, color)));
         }
     }
 

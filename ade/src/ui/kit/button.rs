@@ -306,7 +306,7 @@ fn turning(id: &ElementId, spinning: bool, color: Hsla, window: &mut Window, cx:
 #[derive(Clone)]
 enum Part {
     Words(SharedString),
-    Icon(Icon),
+    Icon(Box<Icon>),
     Drawn(Drawn),
 }
 
@@ -364,7 +364,7 @@ impl Content {
             let parts: Vec<Part> = parts.into_iter().flatten().collect();
             if state.key.as_ref() != key {
                 let old = std::mem::replace(&mut state.parts, parts);
-                state.was = Some((old, now)).filter(|_| !reduced);
+                state.was = (!reduced).then_some((old, now));
                 state.key = key.into();
             } else {
                 state.parts = parts;
@@ -414,7 +414,7 @@ impl Content {
         let old = gone.map(|gone| {
             let parts = was.into_iter().map(|part| match part {
                 Part::Words(words) => words.into_any_element(),
-                Part::Icon(icon) => icon.into_any_element(),
+                Part::Icon(icon) => (*icon).into_any_element(),
                 Part::Drawn(drawn) => drawn.into_any_element(),
             });
             pose(row().absolute().top_0().left(px(ROOM)).h_full().children(parts), 1. - gone, 1. - 0.4 * gone, -3. * gone)
@@ -437,7 +437,7 @@ fn part_of(child: &mut AnyElement) -> Option<Part> {
     if let Some(drawn) = child.downcast_mut::<ViewElement<Drawn>>().and_then(|drawn| drawn.view().cloned()) {
         return Some(Part::Drawn(drawn));
     }
-    child.downcast_mut::<ViewElement<Icon>>().and_then(|icon| icon.view().cloned()).map(Part::Icon)
+    child.downcast_mut::<ViewElement<Icon>>().and_then(|icon| icon.view().cloned()).map(|icon| Part::Icon(Box::new(icon)))
 }
 
 /// `useBusyIndicator`: the spinner waits 100 ms before it shows, and then stays for 280 ms at least.
