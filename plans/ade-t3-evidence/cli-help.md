@@ -1,8 +1,8 @@
 # Dowód: nieinteraktywne CLI na testowym HOME
 
 - Data: 2026-12-28 00:04 UTC
-- Program: `/Volumes/Kingston/offload.noindex/developer/agent/.agents/worktrees/ade-gpui-clean/cli/target/debug/agent` (sha256 `545470249245d692…`)
-- Rewizja niedostępna w kopii bez metadanych Git.
+- Program: kompilacja deweloperska `agent` 0.1.163 na Studio (sha256 `545470249245d692…`)
+- Rewizja: `7ba96d174` (tag `v0.1.163`)
 - HOME testowy: `/var/folders/mn/xzbdlcgd5y98plnlr81z4hy40000gn/T/parity-capture-mfh3w1uk/home-cli` (pusty na starcie, bez kont i poświadczeń); PATH=/usr/bin:/bin:/usr/sbin:/sbin
 - Przechwycone przez `python3 ade/scripts/parity.py --capture`; kontrola porównuje sekcję `agent --help` z USAGE w `cli/src/main.rs`.
 
