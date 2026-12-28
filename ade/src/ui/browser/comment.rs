@@ -202,7 +202,7 @@ impl Comment {
         let (cancelled, saved) = (handle.clone(), handle.clone());
         let selector = self.pick.as_ref().map(|pick| text(div(), 400, 12., 16.).truncate().font_family(mono).child(pick.element.selector.clone()));
         let size = self.area.map(|area| format!("{} × {} px", area.width, area.height)).unwrap_or_default();
-        let field = Textarea::new(&self.text, tr("Comment", cx)).min_w(px(256.)).h(px(58.)).rounded(radius::MD).border_color(border).bg(background).p(px(8.));
+        let field = Textarea::new(&self.text, tr("Comment", cx)).plain(px(8.)).min_w(px(256.)).h(px(58.)).rounded(radius::MD).border_color(border).bg(background);
         let buttons = div()
             .flex()
             .items_center()

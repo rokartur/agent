@@ -86,7 +86,17 @@ impl Recovery {
             .p(px(12.))
             .child(text(div(), 500, 14., 20.).child(label.clone()))
             .children(field.map(|field| {
-                Textarea::new(field, label).read_only(true).h(px(144.)).w_full().rounded(radius::SM).bg(look.background).p(px(8.)).font_family(mono_family(cx)).text_size(px(12.)).line_height(px(16.))
+                Textarea::new(field, label)
+                    .read_only(true)
+                    .h(px(144.))
+                    .w_full()
+                    .rounded(radius::SM)
+                    .border_color(look.border)
+                    .bg(look.background)
+                    .plain(px(8.))
+                    .font_family(mono_family(cx))
+                    .text_size(px(12.))
+                    .line_height(px(16.))
             }))
             .child(row)
     }

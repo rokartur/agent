@@ -8,7 +8,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, ElementId, Entity, Focusable as _, KeyDownEvent, Role, SharedString, Subscription, Window, div, px};
 
 use crate::i18n::tr;
-use crate::look::{fade, look, radius, text};
+use crate::look::{fade, look, page, radius, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::{focus_ring, focus_visible, tooltip};
 
@@ -73,9 +73,10 @@ impl FindBar {
         let empty = self.input.read(cx).value().is_empty();
         let count = if empty { SharedString::default() } else { self.count.clone() };
         // The browser's own color of a placeholder: half of the text's.
-        let hint = empty.then(|| crate::look::page::text(div(), 400, 13., 19.5).absolute().left_2().top_0().text_color(fade(look.foreground, 0.5)).child(label.clone()));
+        let hint = empty.then(|| page::text(div(), 400, 13., 19.5).absolute().left_2().top_0().text_color(fade(look.foreground, 0.5)).child(label.clone()));
         let ring = self.input.focus_handle(cx).is_focused(window).then(|| focus_ring(radius::MD, 0., 1., cx));
-        let field = kit::Input::new(&self.input).appearance(false).bordered(false).focus_bordered(false).aria_label(label).p_0().px_2().h(px(19.5)).text_size(px(13.)).line_height(px(19.5));
+        let field =
+            kit::Input::new(&self.input).appearance(false).bordered(false).focus_bordered(false).aria_label(label).p_0().px_2().h(page::px(19.5)).text_size(page::px(13.)).line_height(page::px(19.5));
         div()
             .id("find-bar")
             .role(Role::Search)
@@ -98,7 +99,7 @@ impl FindBar {
                     pressed(Find::Close, window, cx);
                 }
             })
-            .child(div().relative().w(px(200.)).h(px(19.5)).flex().flex_none().items_center().children(hint).child(field).children(ring))
+            .child(div().relative().w(page::px(200.)).h(page::px(19.5)).flex().flex_none().items_center().children(hint).child(field).children(ring))
             .child(text(div(), 400, 12., 16.).id("count").role(Role::Status).flex_none().w(px(72.)).text_color(secondary).child(count))
             .child(self.step("Previous match", "chevron-up", Find::Previous, window, cx))
             .child(self.step("Next match", "chevron-down", Find::Next, window, cx))

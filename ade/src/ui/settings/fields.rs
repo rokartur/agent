@@ -508,7 +508,7 @@ impl RenderOnce for Scripts {
                     .rounded(radius::MD)
                     .border_color(border)
                     .bg(gpui_kit::transparent_black())
-                    .p(px(0.))
+                    .plain(px(8.))
                     .font(mono),
                 400,
                 12.,

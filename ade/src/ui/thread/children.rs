@@ -20,7 +20,7 @@ use super::rows::{Body, Row};
 use crate::host;
 use crate::i18n::{tr, tr_with};
 use crate::live;
-use crate::look::{look, radius, text};
+use crate::look::{fade, look, radius, text};
 use crate::query::{self, Held};
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::native_check::NativeCheck;
@@ -124,9 +124,9 @@ pub struct ChildSessions {
 impl ChildSessions {
     pub fn new(conversation: Entity<Conversation>, window: &mut Window, cx: &mut Context<ChildSessions>) -> ChildSessions {
         let children = children(&conversation.read(cx).id.clone(), cx);
-        let (task, default) = (tr("Subagent task", cx), tr("Provider default", cx));
+        let task = tr("Subagent task", cx);
         let prompt = cx.new(|cx| TextareaState::new(window, cx).rows(4).placeholder(task));
-        let model_field = cx.new(|cx| InputState::new(window, cx).placeholder(default));
+        let model_field = cx.new(|cx| InputState::new(window, cx));
         let heard = [
             cx.observe(&children, |_, _, cx| cx.notify()),
             cx.observe(&conversation, |this, _, cx| {
@@ -258,7 +258,9 @@ impl ChildSessions {
             bare(select).into_any_element()
         } else {
             let field = field::Input::new(&self.model_field).appearance(false).bordered(false).focus_bordered(false).aria_label(tr("Subagent model", cx));
-            field.p_0().h(px(20.)).bg(surface).text_size(px(14.)).line_height(px(20.)).into_any_element()
+            let hint = self.model_field.read(cx).value().is_empty().then(|| div().absolute().inset_0().text_color(fade(look(cx).foreground, 0.5)).child(tr("Provider default", cx)));
+            let field = field.p_0().h(px(20.)).min_h(px(20.)).text_size(px(14.)).line_height(px(20.));
+            div().relative().flex().items_center().w_full().h(px(20.)).bg(surface).children(hint).child(field).into_any_element()
         };
         let toggle = cx.processor(|this: &mut ChildSessions, on: bool, _, cx| {
             this.worktree = on;
@@ -297,7 +299,7 @@ impl ChildSessions {
             .children(self.worktree.then(|| div().child(tr("The new worktree skips setup scripts and shared files.", cx))))
             .child(named("Permissions", bare(mode).into_any_element(), cx))
             .children(parent.is_none().then(|| div().child(tr("Confirm permissions in the parent conversation first.", cx))))
-            .child(Textarea::new(&self.prompt, tr("Subagent task", cx)).min_h(px(96.)).p(px(8.)).rounded(radius::MD).border_color(look(cx).border).bg(gpui_kit::transparent_black()))
+            .child(Textarea::new(&self.prompt, tr("Subagent task", cx)).plain(px(8.)).min_h(px(96.)).rounded(radius::MD).border_color(look(cx).border).bg(gpui_kit::transparent_black()))
             .child(start)
             .child(review)
             .into_any_element()
@@ -421,7 +423,8 @@ impl Render for Feedback {
             .label(tr("Decline with feedback", cx))
             .disabled(pending || empty)
             .on_click(cx.listener(|this, _, _, cx| this.decline(cx)));
-        let field = Textarea::new(&self.text, name).disabled(pending).min_h(px(38.)).min_w(px(160.)).flex_1();
+        let field =
+            Textarea::new(&self.text, name).plain(px(8.)).disabled(pending).min_h(px(38.)).min_w(px(160.)).flex_1().rounded(radius::SM).border_color(look(cx).border).bg(gpui_kit::transparent_black());
         let error = self.given.error().map(|error| text(div(), 400, 14., 20.).text_color(look(cx).danger).child(alert("feedback-error", error)));
         div().flex().flex_col().gap(px(4.)).child(div().flex().flex_wrap().items_center().gap(px(8.)).child(field).child(send)).children(error)
     }

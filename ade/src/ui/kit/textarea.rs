@@ -20,13 +20,14 @@ pub struct Textarea {
     field: Field,
     fixed: bool,
     over: Pixels,
+    plain: Option<Pixels>,
 }
 
 field_methods!(Textarea);
 
 impl Textarea {
     pub fn new(state: &Entity<TextareaState>, label: impl Into<SharedString>) -> Textarea {
-        Textarea { state: state.clone(), field: Field { label: label.into(), ..Field::default() }, fixed: false, over: OVER }
+        Textarea { state: state.clone(), field: Field { label: label.into(), ..Field::default() }, fixed: false, over: OVER, plain: None }
     }
 
     /// Without the corner that drags it: `resize-none`.
@@ -41,6 +42,12 @@ impl Textarea {
         self
     }
 
+    /// A page's own `<textarea>`: `pad` around the text on all sides, and a placeholder of half the text's color.
+    pub fn plain(mut self, pad: Pixels) -> Textarea {
+        (self.over, self.plain) = (pad, Some(pad));
+        self
+    }
+
     pub fn read_only(mut self, read_only: bool) -> Textarea {
         self.field.read_only = read_only;
         self
@@ -49,6 +56,9 @@ impl Textarea {
 
 /// What the engine keeps over the text.
 const OVER: Pixels = px(8.);
+
+/// What it keeps beside the text.
+const BESIDE: Pixels = px(10.);
 
 /// The border over and under the text's box.
 const BORDERS: Pixels = px(2.);
@@ -112,9 +122,17 @@ impl RenderOnce for Textarea {
             self.field.over = Some(grip(&self.state, &dragged, self.field.disabled, cx));
         }
         // The engine keeps 10 px beside the text and 8 over it, so that a drag from its edge still selects.
-        let edges = Edges { left: px(2.), right: px(2.), ..Edges::default() };
+        let beside = if self.plain.is_some() { px(0.) } else { px(2.) };
+        let edges = Edges { left: beside, right: beside, ..Edges::default() };
         let mut inside = kit::Textarea::new(&self.state).appearance(false).bordered(false).disabled(self.field.disabled).readonly(self.field.read_only).aria_label(self.field.label.clone());
         let style = inner_style(&self.field, edges, cx).mt(self.over - OVER);
+        let style = match self.plain {
+            Some(pad) => {
+                self.field.muted = Some(fade(look(cx).foreground, 0.5));
+                style.mx(pad - BESIDE)
+            }
+            None => style,
+        };
         gpui_kit::Styled::style(&mut inside).refine(&style);
         let inside = tinted(inside, &self.state, self.field.muted);
         // Tab goes on to the next control, as it does from the web's: a field that took it would hold the keyboard for good.

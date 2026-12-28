@@ -339,6 +339,7 @@ fn native(of: Native, options: &[Choice], placeholder: Option<&SharedString>, ow
 /// The arrow of a `<select>`, over the room `native` keeps for it.
 fn arrow(cx: &App) -> impl IntoElement + use<> {
     let color = look(cx).foreground;
+    let px = |side: f32| px(length(side));
     let draw = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
         let mut path = PathBuilder::stroke(px(1.));
         let middle = bounds.center();
