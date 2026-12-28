@@ -191,7 +191,29 @@ impl Visual {
             let document = inert::framed(&inert::document(&self.html, Some(dark), images));
             // Only the page itself and the frame in it load; a link has nowhere to go. No script runs: see `framed`.
             let loads = |url: String| url.starts_with("about:") || url.starts_with("data:text/html");
-            self.page = Some(page(self.name().into(), wry::WebViewBuilder::new().with_html(document).with_navigation_handler(loads), window, cx));
+            let (rolled, rolls) = async_channel::unbounded::<String>();
+            let builder = wry::WebViewBuilder::new()
+                .with_html(document)
+                .with_navigation_handler(loads)
+                .with_initialization_script(inert::ROLLS)
+                .with_ipc_handler(move |request| drop(rolled.try_send(request.into_body())));
+            self.page = Some(page(self.name().into(), builder, window, cx));
+            // It ends with the page, which holds the other side.
+            cx.spawn(async move |this, cx| {
+                while let Ok(by) = rolls.recv().await {
+                    let Ok(by) = by.parse::<f32>() else { continue };
+                    let told = this.update(cx, |this: &mut Visual, cx| {
+                        // The small one and the dialog do not stand in the thread.
+                        if this.back.is_none() && this.expanded.is_none() {
+                            let _ = this.transcript.update(cx, |transcript, cx| transcript.roll(px(by), cx));
+                        }
+                    });
+                    if told.is_err() {
+                        return;
+                    }
+                }
+            })
+            .detach();
         }
         self.page.clone()
     }

@@ -16,7 +16,7 @@ use crate::look::{duration, look};
 use crate::ui::kit::motion::{self, Glide};
 
 /// `--duration-spring`.
-const CONTENT: Duration = Duration::from_millis(180);
+pub(super) const CONTENT: Duration = Duration::from_millis(180);
 
 /// A height on its way from nothing to that of its content, or back.
 pub struct Sway {
@@ -24,6 +24,7 @@ pub struct Sway {
     opens: bool,
     /// The content of a fold also comes down a little, in a time of its own.
     folds: bool,
+    lasts: Duration,
     /// How much of it showed when it began.
     from: f32,
     height: Rc<Cell<Pixels>>,
@@ -32,7 +33,11 @@ pub struct Sway {
 impl Sway {
     /// `about` is the content's height until it was laid out.
     pub fn new(opens: bool, folds: bool, about: Pixels, now: Instant) -> Sway {
-        Sway { since: now, opens, folds, from: if opens { 0. } else { 1. }, height: Rc::new(Cell::new(about)) }
+        Sway { since: now, opens, folds, lasts: if opens { duration::LAYOUT } else { duration::STANDARD }, from: if opens { 0. } else { 1. }, height: Rc::new(Cell::new(about)) }
+    }
+
+    pub fn lasting(self, lasts: Duration) -> Sway {
+        Sway { lasts, ..self }
     }
 
     fn over(&self, lasts: Duration, now: Instant) -> f32 {
@@ -42,11 +47,15 @@ impl Sway {
 
     /// How much of the height shows.
     fn share(&self, now: Instant) -> f32 {
-        self.over(if self.opens { duration::LAYOUT } else { duration::STANDARD }, now)
+        self.over(self.lasts, now)
+    }
+
+    pub fn opens(&self) -> bool {
+        self.opens
     }
 
     pub fn runs(&self, now: Instant) -> bool {
-        now.saturating_duration_since(self.since) < if self.opens { duration::LAYOUT } else { duration::STANDARD }
+        now.saturating_duration_since(self.since) < self.lasts
     }
 
     /// `rows` as far as they show now; `whole` when they are all of the content, whose height is then theirs.
@@ -181,14 +190,15 @@ impl DiffReview {
         }
         let count = self.turns.len();
         self.turns.retain(|turn| turn.sway.runs(now));
-        let thread = self.folding.is_some();
+        let rows = self.deleted.iter().any(|deleted| deleted.sway.as_ref().is_some_and(|sway| sway.runs(now)));
+        let thread = self.folding.is_some() || rows;
         for (at, item) in self.items.iter().enumerate() {
             if matches!(item, Item::Turn(_)) || thread && matches!(item, Item::Thread(..)) {
                 self.list.remeasure_items(at..at + 1);
             }
         }
         self.folding.take_if(|(_, sway)| !sway.runs(now));
-        if self.glide.is_some() || self.folding.is_some() || !self.turns.is_empty() {
+        if self.glide.is_some() || thread || !self.turns.is_empty() {
             window.request_animation_frame();
         }
         self.turns.len() < count

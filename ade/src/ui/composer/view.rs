@@ -16,7 +16,10 @@ use ade_host::thread::DraftFresh;
 use ade_host::window::SessionInfo;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, Global, KeyUpEvent, Keystroke, ModifiersChangedEvent, MouseDownEvent, Pixels, Role, SharedString, Stateful, Subscription, Task, WeakEntity, Window, WindowId, div};
+use gpui_kit::{
+    AnyElement, App, Bounds, Context, Div, DragMoveEvent, Entity, EventEmitter, ExternalPaths, FocusHandle, Focusable, Global, KeyUpEvent, Keystroke, ModifiersChangedEvent, MouseDownEvent, Pixels,
+    Role, SharedString, Stateful, Subscription, Task, WeakEntity, Window, WindowId, div,
+};
 use serde_json::Value;
 
 use super::actions::{Action, Press, mid_turn, primary_action};
@@ -46,9 +49,9 @@ use super::side_question::SideQuestion;
 use super::stash_drawer::{StashDrawer, StashEvent};
 use super::trigger_menu::{MenuEvent, Offer, TriggerMenu};
 use super::workspace_paths::{WorkspacePaths, prefix};
-use crate::look::page::{px, text};
 use crate::i18n::{tr, tr_with};
 use crate::look::elements::{self, Asks, Hook};
+use crate::look::page::{px, text};
 use crate::look::{fade, look, page_width};
 use crate::prefs::{self, FollowUp, SendShortcut};
 use crate::query::{self, Held};
@@ -278,6 +281,8 @@ pub struct Composer {
     expanded: bool,
     /// It takes more than one line now.
     tall: bool,
+    /// Files of the system are over the window.
+    dropping: bool,
     /// The one-line row was pressed: the field is drawn, so that it can take the focus.
     unfolded: bool,
     width: Pixels,
@@ -575,6 +580,7 @@ impl Composer {
             background: None,
             expanded: false,
             tall: false,
+            dropping: false,
             unfolded: false,
             width: px(0.),
             place: None,
@@ -1592,6 +1598,7 @@ impl Composer {
         // A glow around the box: a shadow would show through its glass.
         let ring = within.then(|| div().absolute().inset(px(-3.)).rounded(px(19.)).border(px(3.)).border_color(fade(look.foreground, 0.45 * 0.18)));
         let places = (self.menu.clone(), self.paths.clone(), self.drawer.clone());
+        let hint = (self.dropping && !self.locked(cx)).then(|| parts::drop_hint(window, cx));
         let form = div()
             .id("composer-form")
             .role(Role::Form)
@@ -1611,7 +1618,8 @@ impl Composer {
             .max_h(px(480.).min(window.viewport_size().height * 0.56))
             .overflow_y_scroll()
             .on_prepaint(move |bounds, _, cx| anchor(&places, bounds.dilate(px(1.)), cx))
-            .children(inside);
+            .children(inside)
+            .children(hint);
         div().relative().flex().flex_none().flex_col().children(ring).child(elements::hook(form, Hook::ComposerBox, cx)).into_any_element()
     }
 
@@ -1710,8 +1718,7 @@ fn branch_menu(mut commands: Vec<Command>, served: bool) -> Vec<Command> {
         ("fork", "Fork this thread from its last reply", "", true),
     ];
     let own = own.into_iter().filter(|(name, ..)| !served || *name != "btw");
-    let own: Vec<Command> =
-        own.map(|(name, description, hint, waits)| Command { name: name.into(), description: description.into(), hint: hint.into(), wait_for_turn: Some(waits) }).collect();
+    let own: Vec<Command> = own.map(|(name, description, hint, waits)| Command { name: name.into(), description: description.into(), hint: hint.into(), wait_for_turn: Some(waits) }).collect();
     commands.retain(|command| !own.iter().any(|own| own.name == command.name));
     commands.extend(own);
     commands
@@ -1720,6 +1727,8 @@ fn branch_menu(mut commands: Vec<Command>, served: bool) -> Vec<Command> {
 impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync(window, cx);
+        // Files that left the window end without a word.
+        self.dropping &= cx.has_active_drag();
         if self.hidden() {
             return div().into_any_element();
         }
@@ -1759,6 +1768,11 @@ impl Render for Composer {
             .gap(px(8.))
             .when(asks, |wrap| wrap.overflow_y_scroll())
             .when(answering && !self.facts.state.blank, |wrap| wrap.mb(px(-4.)))
+            .on_drag_move(cx.listener(|this, _: &DragMoveEvent<ExternalPaths>, _, cx| {
+                if !std::mem::replace(&mut this.dropping, true) {
+                    cx.notify();
+                }
+            }))
             .on_drop(cx.listener(|this, dropped: &FileDrag, window, cx| this.drop_files(dropped, window, cx)))
             .on_drop(cx.listener(|this, dropped: &Carried, window, cx| this.drop_session(dropped, window, cx)))
             .capture_any_mouse_down(cx.listener(|this, press: &MouseDownEvent, _, cx| {

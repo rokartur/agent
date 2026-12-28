@@ -34,6 +34,8 @@ pub struct Cleanup {
     problem: SharedString,
     prompt: Entity<InputState>,
     word: Entity<InputState>,
+    /// The choices were written since the last frame, perhaps by another window: the fields take them over.
+    written: bool,
     _heard: [Subscription; 4],
 }
 
@@ -53,7 +55,10 @@ impl Cleanup {
         );
         let heard = [
             query::watch(&generator, cx),
-            storage::observe(prefs::KEY, cx, |_, _, cx| cx.notify()),
+            storage::observe(prefs::KEY, cx, |this, _, cx| {
+                this.written = true;
+                cx.notify();
+            }),
             cx.subscribe(&prompt, |_, field, event, cx| {
                 if let InputEvent::Change = event {
                     let text = field.read(cx).value().to_string();
@@ -67,7 +72,7 @@ impl Cleanup {
                 }
             }),
         ];
-        Cleanup { apple: false, silence: None, generator, models: None, installing: false, problem: SharedString::default(), prompt, word, _heard: heard }
+        Cleanup { apple: false, silence: None, generator, models: None, installing: false, problem: SharedString::default(), prompt, word, written: false, _heard: heard }
     }
 
     fn find(&mut self, cx: &mut Context<Cleanup>) {
@@ -112,6 +117,14 @@ impl Render for Cleanup {
             self.silence = Some((held, watch));
         }
         let prefs = prefs::get(cx);
+        if std::mem::take(&mut self.written) {
+            // What is typed here is saved at once: then both are the same already.
+            for (field, saved) in [(&self.prompt, prefs.cleanup_prompt.as_deref().unwrap_or(DEFAULT_CLEANUP)), (&self.word, prefs.correction_word.as_deref().unwrap_or_default())] {
+                if field.read(cx).value() != saved {
+                    field.update(cx, |field, cx| field.set_value(saved.to_string(), window, cx));
+                }
+            }
+        }
         let silence = self.silence.as_ref().map(|(held, _)| held.clone());
         let here = !apple && silence.as_ref().is_some_and(|held| held.data(cx).is_some_and(|here| **here));
         let asking = silence.as_ref().is_some_and(|held| held.read(cx).loading);

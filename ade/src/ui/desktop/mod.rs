@@ -37,13 +37,14 @@ use self::prompt_link::LinkContext;
 use self::updates::everything_dialog;
 use super::kit::toast_stack::{Stays, Toast, show};
 use super::nav::{self, Go, Page};
+use super::settings::memory;
 use super::{data, drafts, keys::Command};
-use crate::query::Held;
 use crate::host;
+use crate::query::Held;
 
+pub use application_menu::{hears_paste, listens};
 #[cfg(feature = "driver")]
 pub use arrivals::{Question, open_question};
-pub use application_menu::{hears_paste, listens};
 
 /// The commands that are items of the application menu too: the app does them on the same way as a click there.
 const MENU: [(&str, Action); 7] = [
@@ -206,9 +207,11 @@ impl Desktop {
         const FAILED: &str = "Agent did not reload";
         let (app, caller) = (host::app(cx), host::caller(window, cx));
         let held = desktop_menu_action(app.clone(), caller.clone(), Action::ReloadHeld);
-        let saved = drafts::flush(cx);
-        cx.spawn_in(window, async move |_, cx| {
-            let toast = match (held, saved.await) {
+        let window = window.window_handle();
+        cx.spawn(async move |_, cx| {
+            // Not before this window is free: the document it edits asks about its edits in it.
+            let saved = if cx.update(memory::can_leave) { cx.update(drafts::flush).await } else { Err(memory::RESTART_CANCELLED.into()) };
+            let toast = match (held, saved) {
                 (Err(error), _) => Toast::error(FAILED).description(error),
                 (_, Err(error)) => {
                     let words = format!("Saving failed: {error} Nothing was lost: the window is as it was. Reload again once that is fixed.");
@@ -219,7 +222,7 @@ impl Desktop {
                     Err(error) => Toast::error(FAILED).description(error),
                 },
             };
-            let _ = cx.update(|window, cx| show(toast, window, cx));
+            let _ = window.update(cx, |_, window, cx| show(toast, window, cx));
         })
         .detach();
     }
