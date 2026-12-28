@@ -723,19 +723,28 @@ pub struct WindowTextSystem {
     pub(crate) line_layout_cache: LineLayoutCache,
     font_runs_buffer: Cell<Vec<FontRun>>,
     font_cache: RefCell<WindowFontCache>,
+    /// Agent's addition: whether a line is as wide as without the spaces it ends with.
+    spaces_hang: bool,
     #[deref]
     text_system: Arc<TextSystem>,
 }
 
 impl WindowTextSystem {
-    /// Create a new WindowTextSystem with the given TextSystem.
+    /// Agent's change: one to wrap text with, as the kit's fields do. A line that ends with spaces is as wide as without
+    /// them, as in a browser, where they hang past the edge of the row; one of spaces alone keeps its width.
     pub fn new(text_system: Arc<TextSystem>) -> Self {
+        Self { spaces_hang: true, ..Self::of_window(text_system) }
+    }
+
+    /// Create a new WindowTextSystem with the given TextSystem.
+    pub(crate) fn of_window(text_system: Arc<TextSystem>) -> Self {
         let font_generation = text_system.font_generation.load(Ordering::Acquire);
         Self {
             line_layout_cache: LineLayoutCache::new(
                 text_system.platform_text_system.clone(),
                 text_system.font_generation.clone(),
             ),
+            spaces_hang: false,
             font_runs_buffer: Cell::default(),
             font_cache: RefCell::new(WindowFontCache {
                 font_generation,
@@ -1039,10 +1048,23 @@ impl WindowTextSystem {
         SharedString: From<Text>,
     {
         let font_runs = self.font_runs(runs);
+        let words = text.as_ref().trim_end_matches(' ').len();
+        let hangs = self.spaces_hang && words > 0 && words < text.as_ref().len();
         let layout = self
             .line_layout_cache
             .layout_line(text, font_size, &font_runs, force_width);
         self.font_runs_buffer.set(font_runs);
+        if hangs {
+            let width = layout.x_for_index(words);
+            return Arc::new(LineLayout {
+                font_size: layout.font_size,
+                width,
+                ascent: layout.ascent,
+                descent: layout.descent,
+                runs: layout.runs.clone(),
+                len: layout.len,
+            });
+        }
         layout
     }
 

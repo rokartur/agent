@@ -9,7 +9,7 @@ use gpui_kit::{AnyElement, App, ElementId, FocusHandle, Hsla, KeyDownEvent, Role
 use super::overlay::arrive;
 use super::strip::{PADDING, Strip, key_target, pill};
 use super::{focus_ring, focus_ring_from, focus_visible, motion, part};
-use crate::look::{duration, look, radius, text};
+use crate::look::{duration, look, mix, radius, text};
 use crate::ui::icons::icon;
 
 /// The width of a button at the end of a row that is too wide.
@@ -78,7 +78,11 @@ impl RenderOnce for Tabs {
         let mut rings = Vec::with_capacity(count);
         for (index, handle) in handles.iter().enumerate() {
             let id = ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), format!("focus {index}").into());
-            rings.push(focus_ring_from(id, resting, duration::FAST, focus_visible(handle, window), radius::CONTROL, 0., -2., window, cx));
+            // The text goes to its own color at the same time.
+            let ink = ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), format!("ink {index}").into());
+            let ink = transition(ink, if index == chosen { 1. } else { 0. }, Transition::new(duration::FAST).easing(motion::easing(motion::STANDARD)), window, cx);
+            let from = mix(look(cx).foreground, ink, resting);
+            rings.push(focus_ring_from(id, from, duration::FAST, focus_visible(handle, window), radius::CONTROL, 0., -2., window, cx));
         }
         // The content of a tab to the right comes from the right, and the other way around.
         let turned = window.use_keyed_state(part(&self.id, "content"), cx, |_, _| (chosen, 0_usize, 0.));

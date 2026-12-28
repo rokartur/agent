@@ -105,6 +105,8 @@ async fn a_task_is_written_in_its_form_and_paused_in_its_row(cx: &mut TestAppCon
     // What was typed reaches the form once the window is done with the keys.
     act(window, cx, |window, cx| window.click("save", cx));
     until(window, cx, |window, cx| !any_open(window, cx) && window.try_find(("enabled", 0_usize)).is_some());
+    // The form that leaves still lies over the list.
+    until(window, cx, |window, _| window.try_find("save").is_none());
     let read = |app: &AppHandle| ade_host::shell::task::block_on(automations_view(app.clone())).unwrap().tasks;
     let tasks = read(&app);
     assert_eq!((tasks.len(), tasks[0].task.title.as_str(), tasks[0].task.prompt.as_str(), tasks[0].task.project.as_str()), (1, "Morning check", "Check CI", &*site));

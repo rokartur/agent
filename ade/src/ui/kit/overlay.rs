@@ -623,14 +623,20 @@ impl Element for Deferred {
             Side::Left => point(shift, px(0.)),
             Side::Right => point(-shift, px(0.)),
         };
-        // The web's `--transform-origin`: the middle of the trigger, on the edge the panel stands at.
-        let within = |at: Pixels, low: Pixels, size: Pixels| at.max(low).min(low + size);
-        let origin = match side {
-            Side::Top => point(within(anchor.center().x, at.x, taken.width), anchor.top()),
-            Side::Bottom => point(within(anchor.center().x, at.x, taken.width), anchor.bottom()),
-            Side::Left => point(anchor.left(), within(anchor.center().y, at.y, taken.height)),
-            Side::Right => point(anchor.right(), within(anchor.center().y, at.y, taken.height)),
+        // The web's `--transform-origin`: where the panel is aligned to the trigger, on the edge the panel stands at, a
+        // whole number of pixels from the panel's corner.
+        let along = |low: Pixels, high: Pixels| match place.align {
+            Align::Start => low,
+            Align::Center => (low + high) / 2.,
+            Align::End => high,
         };
+        let origin = match side {
+            Side::Top => point(along(anchor.left(), anchor.right()), anchor.top()),
+            Side::Bottom => point(along(anchor.left(), anchor.right()), anchor.bottom()),
+            Side::Left => point(anchor.left(), along(anchor.top(), anchor.bottom())),
+            Side::Right => point(anchor.right(), along(anchor.top(), anchor.bottom())),
+        };
+        let origin = at + point((origin.x - at.x).round(), (origin.y - at.y).round());
         window.with_element_pose(grown, shift, Some(origin), |window| panel.prepaint_at(at, window, cx));
         PRIORITY.set(before);
         Some((panel, origin, shift))

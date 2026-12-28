@@ -8,15 +8,16 @@
 //! ```
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClickEvent, Context, Div, EventEmitter, FocusHandle, Focusable, KeyDownEvent, Role, ScrollStrategy, SharedString, Stateful, UniformListScrollHandle, Window, div, uniform_list};
 
 use super::file_glyph::file_glyph;
 use super::scroll_area::{Kind, Scrollbars};
-use super::{focus_ring, focus_visible};
+use super::{focus_ring, focus_visible, motion};
 use crate::look::page::{px, text};
 use crate::look::{duration, fade, look, radius};
 use crate::ui::icons::icon;
@@ -120,6 +121,63 @@ fn flatten(nodes: &[Node], open: &HashSet<SharedString>, depth: usize, parent: O
     }
 }
 
+const ROW: f32 = 24.;
+/// A spring that seems over after 200 ms, for the rows that make room and for those that come.
+const SMOOTH: Duration = Duration::from_millis(200);
+/// How long until nothing of that spring is seen any more.
+const STILL: Duration = Duration::from_millis(500);
+/// A row that went is empty after 75 ms and keeps its room this long, until the page's spring for its height ends.
+const ROOM: Duration = Duration::from_millis(340);
+/// How long each row that comes waits for the one before it, and how many do.
+const STAGGER: (Duration, usize) = (Duration::from_millis(18), 7);
+
+/// A row on the pane: one of the tree's, or one that leaves.
+#[derive(Clone)]
+struct Drawn {
+    row: Shown,
+    /// Its place in `rows`; none for one that leaves.
+    index: Option<usize>,
+    /// When it came, once it had waited.
+    came: Option<Instant>,
+    went: Option<Instant>,
+    /// How far from its place it was, and when.
+    from: Option<(f32, Instant)>,
+}
+
+impl Drawn {
+    /// How far from its place it is.
+    fn off(&self, now: Instant) -> f32 {
+        self.from.map_or(0., |(off, since)| off * (1. - motion::sprung(now.saturating_duration_since(since), SMOOTH)))
+    }
+}
+
+/// The rows of `now` where `was` shows others: those that are gone keep the place they had, as in the page's presence.
+fn merged(was: &[Drawn], rows: &[Shown], opened: Option<&SharedString>, now: Instant) -> Vec<Drawn> {
+    let old: HashMap<&SharedString, usize> = was.iter().enumerate().map(|(at, drawn)| (&drawn.row.node.id, at)).collect();
+    let stay: HashSet<&SharedString> = rows.iter().map(|row| &row.node.id).collect();
+    let opened = opened.and_then(|id| rows.iter().position(|row| row.node.id == *id));
+    let mut next = rows.iter().enumerate().map(|(index, row)| {
+        let known = old.get(&row.node.id).map(|at| &was[*at]).filter(|known| known.went.is_none());
+        let place = opened.filter(|opened| index > *opened).map_or(0, |opened| (index - opened - 1).min(STAGGER.1));
+        Drawn { row: row.clone(), index: Some(index), came: known.map_or_else(|| Some(now + STAGGER.0 * place as u32), |known| known.came), went: None, from: known.and_then(|known| known.from) }
+    });
+    let mut drawn: Vec<Drawn> = Vec::with_capacity(rows.len());
+    for left in was {
+        if stay.contains(&left.row.node.id) {
+            drawn.extend(next.next());
+        } else if left.went.is_none_or(|went| now.saturating_duration_since(went) < ROOM) {
+            drawn.push(Drawn { index: None, went: left.went.or(Some(now)), ..left.clone() });
+        }
+    }
+    drawn.extend(next);
+    for (at, row) in drawn.iter_mut().enumerate() {
+        if let Some(before) = old.get(&row.row.node.id).filter(|before| **before != at) {
+            row.from = Some(((*before as f32 - at as f32) * ROW + was[*before].off(now), now));
+        }
+    }
+    drawn
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     /// A file was chosen, by a click or by Enter.
@@ -137,6 +195,11 @@ pub struct TreeView {
     nodes: Rc<[Node]>,
     open: HashSet<SharedString>,
     rows: Rc<Vec<Shown>>,
+    drawn: Vec<Drawn>,
+    /// The folder that was opened last: what it holds comes one after another.
+    opened: Option<SharedString>,
+    /// Until when something moves.
+    moves: Option<Instant>,
     picked: HashSet<SharedString>,
     /// Where a range chosen with Shift begins.
     anchor: Option<SharedString>,
@@ -161,6 +224,9 @@ impl TreeView {
             nodes: Rc::new([]),
             open: HashSet::new(),
             rows: Rc::default(),
+            drawn: Vec::new(),
+            opened: None,
+            moves: None,
             picked: HashSet::new(),
             anchor: None,
             at: None,
@@ -200,7 +266,37 @@ impl TreeView {
         let mut rows = Vec::new();
         flatten(&self.nodes, &self.open, 1, None, &mut rows);
         self.rows = Rc::new(rows);
+        self.place(cx);
         cx.notify();
+    }
+
+    /// Puts the rows on the pane, beside those that leave it.
+    fn place(&mut self, cx: &mut Context<TreeView>) {
+        let now = cx.background_executor().now();
+        let still = self.drawn.is_empty() || look(cx).reduced_motion;
+        if still {
+            self.drawn = self.rows.iter().enumerate().map(|(index, row)| Drawn { row: row.clone(), index: Some(index), came: None, went: None, from: None }).collect();
+            self.moves = None;
+            return;
+        }
+        let same = |drawn: &[Drawn], rows: &[Shown]| drawn.len() == rows.len() && drawn.iter().zip(rows).all(|(drawn, row)| drawn.index.is_some() && drawn.row.node.id == row.node.id);
+        if !same(&self.drawn, &self.rows) {
+            self.moves = Some(now + STAGGER.0 * STAGGER.1 as u32 + STILL);
+        }
+        self.drawn = merged(&self.drawn, &self.rows, self.opened.as_ref(), now);
+    }
+
+    /// Ends what is over, and keeps the window drawing while something moves.
+    fn move_on(&mut self, window: &mut Window, cx: &mut Context<TreeView>) {
+        let Some(until) = self.moves else { return };
+        let now = cx.background_executor().now();
+        if self.drawn.iter().any(|drawn| drawn.went.is_some_and(|went| now.saturating_duration_since(went) >= ROOM)) {
+            self.place(cx);
+        } else if now >= until && self.drawn.iter().all(|drawn| drawn.went.is_none()) {
+            self.moves = None;
+            return;
+        }
+        window.request_animation_frame();
     }
 
     /// The row the keyboard is at.
@@ -210,7 +306,8 @@ impl TreeView {
 
     fn go(&mut self, row: usize, cx: &mut Context<TreeView>) {
         self.at = Some(self.rows[row].node.id.clone());
-        self.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
+        let place = self.drawn.iter().position(|drawn| drawn.index == Some(row)).unwrap_or(row);
+        self.scroll.scroll_to_item(place, ScrollStrategy::Nearest);
         cx.notify();
     }
 
@@ -220,6 +317,7 @@ impl TreeView {
         }
         if !self.open.remove(&node.id) {
             self.open.insert(node.id.clone());
+            self.opened = Some(node.id.clone());
         }
         cx.emit(Event::Expanded(self.open.clone()));
         self.lay(cx);
@@ -315,8 +413,29 @@ impl TreeView {
         cx.notify();
     }
 
-    fn draw(&self, index: usize, window: &mut Window, cx: &mut Context<TreeView>) -> Stateful<Div> {
-        let Shown { node, depth, place, .. } = self.rows[index].clone();
+    /// The row at `at` of the pane, where its movement has it now.
+    fn draw(&self, at: usize, window: &mut Window, cx: &mut Context<TreeView>) -> Div {
+        let drawn = &self.drawn[at];
+        let now = cx.background_executor().now();
+        let Shown { node, depth, place, .. } = drawn.row.clone();
+        // How visible it is, and how far to the side.
+        let (seen, aside) = if let Some(went) = drawn.went {
+            let gone = motion::along(now.saturating_duration_since(went), duration::INSTANT, motion::STANDARD);
+            (1. - gone, -4. * gone)
+        } else if let Some(came) = drawn.came.filter(|came| now.saturating_duration_since(*came) < STILL) {
+            let since = now.saturating_duration_since(came);
+            (motion::along(since, duration::FAST, motion::ENTER), -6. * (1. - motion::sprung(since, SMOOTH)))
+        } else {
+            (1., 0.)
+        };
+        let off = drawn.off(now);
+        let Some(index) = drawn.index else {
+            // Nothing is there to be pressed any more.
+            let words = div().flex().min_w_0().items_center().gap(px(6.));
+            let glyph = if node.children.is_some() { icon("chevron-right", 14.).flex_none().text_color(look(cx).text_secondary).into_any_element() } else { file_glyph(&node.label, cx) };
+            let row = text(div(), 400, 12., 12.).flex().h(px(ROW)).w_full().min_w_0().items_center().pl(px(15. + (depth - 1) as f32 * 14.)).pr(px(6.));
+            return row.translate(px(aside), px(off)).fade(seen).child(words.child(glyph).child(div().min_w_0().truncate().child(node.label)));
+        };
         let folder = node.children.is_some();
         let open = folder && self.open.contains(&node.id);
         let picked = self.picked.contains(&node.id);
@@ -337,7 +456,7 @@ impl TreeView {
             .when(folder, |row| row.aria_expanded(open))
             .relative()
             .flex()
-            .h(px(24.))
+            .h(px(ROW))
             .w_full()
             .min_w_0()
             .items_center()
@@ -350,13 +469,36 @@ impl TreeView {
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| this.click(index, event, window, cx)))
             .child(div().flex().min_w_0().items_center().gap(px(6.)).child(glyph).child(div().min_w_0().truncate().child(node.label.clone())));
         // After the caller's own, or it would be under them.
-        (self.dress.clone())(row, &node, window, cx).children(ring)
+        let row = (self.dress.clone())(row, &node, window, cx).children(ring);
+        let place = div().h(px(ROW)).w_full().min_w_0();
+        if seen == 1. && aside == 0. && off == 0. { place.child(row) } else { place.translate(px(aside), px(off)).fade(seen).child(row) }
+    }
+}
+
+impl TreeView {
+    /// The rows still in sight on their way out of it: the list draws only those whose places are in sight.
+    fn strays(&self, window: &mut Window, cx: &mut Context<TreeView>) -> Option<Div> {
+        self.moves?;
+        let now = cx.background_executor().now();
+        let grown = f32::from(px(1.));
+        let (high, scrolled) = {
+            let state = self.scroll.0.borrow();
+            (f32::from(state.base_handle.bounds().size.height) / grown, -f32::from(state.base_handle.offset().y) / grown)
+        };
+        let sight = |y: f32| y + ROW > scrolled && y < scrolled + high;
+        let away: Vec<_> = (0..self.drawn.len()).filter(|at| self.drawn[*at].from.is_some() && !sight(*at as f32 * ROW) && sight(*at as f32 * ROW + self.drawn[*at].off(now))).collect();
+        (!away.is_empty()).then(|| {
+            let rows: Vec<_> = away.into_iter().map(|at| div().absolute().left_0().w_full().top(px(at as f32 * ROW - scrolled)).child(self.draw(at, window, cx))).collect();
+            div().absolute().inset_0().overflow_hidden().children(rows)
+        })
     }
 }
 
 impl Render for TreeView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<TreeView>) -> impl IntoElement {
-        let rows = uniform_list("rows", self.rows.len(), cx.processor(|this, range: std::ops::Range<usize>, window, cx| range.map(|index| this.draw(index, window, cx)).collect::<Vec<_>>()));
+    fn render(&mut self, window: &mut Window, cx: &mut Context<TreeView>) -> impl IntoElement {
+        self.move_on(window, cx);
+        let strays = self.strays(window, cx);
+        let rows = uniform_list("rows", self.drawn.len(), cx.processor(|this, range: std::ops::Range<usize>, window, cx| range.map(|index| this.draw(index, window, cx)).collect::<Vec<_>>()));
         div()
             .id("tree")
             .role(Role::Tree)
@@ -367,6 +509,7 @@ impl Render for TreeView {
             .text_color(look(cx).foreground)
             .on_key_down(cx.listener(TreeView::key))
             .child(rows.track_scroll(&self.scroll).size_full())
+            .children(strays)
             .child(Scrollbars::new("bars", &self.scroll, gpui_kit::base::ScrollbarAxis::Vertical, Kind::System))
     }
 }

@@ -2092,7 +2092,7 @@ impl Window {
         let content_size = platform_window.content_size();
         let scale_factor = platform_window.scale_factor();
         let appearance = platform_window.appearance();
-        let text_system = Rc::new(WindowTextSystem::new(cx.text_system().clone()));
+        let text_system = Rc::new(WindowTextSystem::of_window(cx.text_system().clone()));
         #[cfg(feature = "profiler")]
         let clock = cx.background_executor().clock();
         let invalidator = WindowInvalidator::new(handle.window_id());

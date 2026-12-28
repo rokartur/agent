@@ -8,10 +8,10 @@ type Picture = { width: number; height: number; data: Buffer };
 type Area = [left: number, top: number, right: number, bottom: number];
 
 /** The largest step between two colors of a pixel that nobody sees. */
-const SAME = 12;
+export const SAME = 12;
 
 /** Whether a pixel of `a` has a color that none around its place in `b` has, half a point away at most. */
-function strange(a: Picture, b: Picture, x: number, y: number) {
+export function strange(a: Picture, b: Picture, x: number, y: number) {
   const i = (y * a.width + x) * 4;
   for (let c = 0; c < 3; c++) {
     let [least, most] = [255, 0];

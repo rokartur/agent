@@ -165,7 +165,9 @@ impl LineWrapper {
                 };
 
                 width += item_width;
-                if width > wrap_width && grapheme_index > last_wrap_ix {
+                // Agent's change: a space at the end of a row hangs past its edge, as in a browser.
+                let hangs = matches!(candidate, WrapBoundaryCandidate::Char { character: ' ' });
+                if !hangs && width > wrap_width && grapheme_index > last_wrap_ix {
                     let wrap_at_candidate = last_candidate_ix > last_wrap_ix
                         && width - last_candidate_width <= wrap_width;
 
