@@ -15,6 +15,7 @@ use super::block::{Block, gutter};
 use super::model::{Node, tree};
 use super::moves::CONTENT;
 use super::*;
+use crate::look::page::length;
 use crate::look::{fade, floating, look, mix, radius, text};
 use crate::ui::composer::limits::grouped;
 use crate::ui::icons::icon;
@@ -43,7 +44,7 @@ pub const OVERDRAW: Pixels = px(400.);
 const ROW: Pixels = px(9.84);
 
 fn glyph(id: impl Into<gpui_kit::ElementId>, name: impl Into<SharedString>, icon: &str) -> Button {
-    Button::new(id).variant(Variant::Ghost).size_of(Size::Sm).w(px(28.)).px_0().name(name).icon(icon, 16.)
+    Button::new(id).variant(Variant::Ghost).size_of(Size::Sm).w(px(28.)).px_0().name(name).icon(icon, length(16.))
 }
 
 /// A chevron that turns by `to` of a circle while what it stands for is open.
@@ -258,7 +259,7 @@ impl DiffReview {
             Status::Renamed => ("file-symlink", look.accent),
             Status::Modified => ("diff", look.text_muted),
         };
-        icon(name, 16.).flex_none().text_color(color)
+        icon(name, length(16.)).flex_none().text_color(color)
     }
 
     /// The sign of how far `of`, a file or a change, is decided. It grows in when that has just changed.
@@ -274,7 +275,7 @@ impl DiffReview {
         let still = look(cx).reduced_motion || self.decided.is_none_or(|decided| now.saturating_duration_since(decided) > CONTENT);
         let elapsed = motion::entering(ElementId::from((ElementId::from(of.clone()), name)), false, CONTENT, window, cx);
         let come = if still { 1. } else { motion::along(elapsed, CONTENT, motion::ENTER) };
-        let glyph = div().scale(0.5 + 0.5 * come).fade(come).child(icon(name, 14.).flex_none().text_color(color));
+        let glyph = div().scale(0.5 + 0.5 * come).fade(come).child(icon(name, length(14.)).flex_none().text_color(color));
         Some(div().flex().flex_none().size(px(14.)).items_center().justify_center().child(glyph))
     }
 
@@ -331,7 +332,7 @@ impl DiffReview {
             Self::click(cx, move |this, _, cx| this.decide_file(&file, decision, cx))
         };
         if decided {
-            return Button::new("undo").variant(Variant::Ghost).size_of(Size::Sm).icon("undo-2", 16.).label("Undo").on_click(act(None)).into_any_element();
+            return Button::new("undo").variant(Variant::Ghost).size_of(Size::Sm).icon("undo-2", length(16.)).label("Undo").on_click(act(None)).into_any_element();
         }
         let labels = labels(file);
         let reject = if labels.reject == "Reject" { "Reject file" } else { labels.reject };
@@ -359,7 +360,7 @@ impl DiffReview {
             .border_color(look.border)
             .px(px(12.))
             .py(px(8.))
-            .child(icon("triangle-alert", 14.).mt(px(1.)).flex_none().text_color(look.warning))
+            .child(icon("triangle-alert", length(14.)).mt(px(1.)).flex_none().text_color(look.warning))
             .child("Changed on disk after this edit. Accepting is off until the diff is refreshed.")
             .into_any_element()
     }
@@ -485,12 +486,12 @@ impl DiffReview {
             let sign = chevron((ElementId::from(hunk.id.clone()), "fold"), "chevron-down", 16., shown, 0.5, window, cx);
             return actions
                 .child(Button::new("show").variant(Variant::Ghost).size_of(Size::Sm).label(word).name(format!("{word} {}", hunk.range().to_lowercase())).child(sign).on_click(show))
-                .child(Button::new("undo").variant(Variant::Ghost).size_of(Size::Sm).icon("undo-2", 16.).label("Undo").on_click(act(None, cx)))
+                .child(Button::new("undo").variant(Variant::Ghost).size_of(Size::Sm).icon("undo-2", length(16.)).label("Undo").on_click(act(None, cx)))
                 .into_any_element();
         }
         let labels = labels(file);
         let accept = if file.stale { "Changed on disk, review it first" } else { labels.accept };
-        let button = |id: &'static str, variant, glyph, label: &'static str| Button::new(id).variant(variant).size_of(Size::Sm).icon(glyph, 16.).label(label);
+        let button = |id: &'static str, variant, glyph, label: &'static str| Button::new(id).variant(variant).size_of(Size::Sm).icon(glyph, length(16.)).label(label);
         actions
             .child(keyed("reject", labels.reject, Some("x"), button("reject-hunk", Variant::Ghost, "close", labels.reject).disabled(file.streaming).on_click(act(Some(Decision::Rejected), cx))))
             .child(keyed(
@@ -817,7 +818,7 @@ impl DiffReview {
                     let sign = chevron((ElementId::from(SharedString::from(path.clone())), "fold"), "chevron-down", 14., !open, -0.25, window, cx);
                     let row = row(format!("folder:{path}").into(), name.clone().into(), 6., None)
                         .child(sign.flex_none().text_color(muted))
-                        .child(icon(if open { "folder-open" } else { "folder" }, 16.).flex_none().text_color(muted))
+                        .child(icon(if open { "folder-open" } else { "folder" }, length(16.)).flex_none().text_color(muted))
                         .child(mono(cx).whitespace_nowrap().child(name.clone()))
                         .on_click(toggle);
                     rows.push(row.into_any_element());
@@ -858,7 +859,7 @@ impl DiffReview {
     fn files_button(&self, cx: &mut Context<DiffReview>) -> impl IntoElement + use<> {
         let (none, label, this) = (self.files.is_empty(), plural(self.files.len(), "file"), cx.weak_entity());
         let button = move |trigger: crate::ui::kit::popover::Trigger| {
-            Button::new("file-list").variant(Variant::Ghost).size_of(Size::Sm).ml(px(-6.)).disabled(none).track_focus(&trigger.focus).icon("list-tree", 16.).label(label)
+            Button::new("file-list").variant(Variant::Ghost).size_of(Size::Sm).ml(px(-6.)).disabled(none).track_focus(&trigger.focus).icon("list-tree", length(16.)).label(label)
         };
         Popover::new("files-popover").trigger(button).w(px(288.)).p(px(4.)).name("Changed files").content(move |_, window, cx| {
             let tree = this.update(cx, |this, cx| this.tree(window, cx)).ok();
@@ -895,7 +896,7 @@ impl DiffReview {
                 .text_color(if on { over } else { resting })
                 .when(!enabled, |item| item.opacity(0.45))
                 .when(enabled, |item| item.cursor_pointer().hover(move |item| if on { item } else { item.bg(back).text_color(over) }))
-                .child(icon(glyph, 14.))
+                .child(icon(glyph, length(14.)))
                 .children(ring)
                 .on_click(Self::click(cx, move |this, _, cx| this.choose_view(view, cx)));
             tip(item, if enabled { name.into() } else { "Split needs more room".into() })
@@ -930,7 +931,7 @@ impl DiffReview {
         let over = look(cx).foreground;
         // Its rows have their mark in a column of its own, as those of the dropdown menu.
         let row = |name: &'static str, on: bool, cx: &App| {
-            let mark = div().size(px(16.)).when(on, |mark| mark.child(icon("check", 16.).text_color(look(cx).text_secondary)));
+            let mark = div().size(px(16.)).when(on, |mark| mark.child(icon("check", length(16.)).text_color(look(cx).text_secondary)));
             menu::Item::new(name).checked(on).leading(mark).stays_open().gap(px(10.)).rounded(ROW)
         };
         dropdown_menu("view-options")
@@ -999,7 +1000,8 @@ impl DiffReview {
                 let mut inside = gpui_kit::component::input::Textarea::new(&state).appearance(false).bordered(false).aria_label(field.label.clone());
                 gpui_kit::Styled::style(&mut inside).refine(&inner_style(&field, edges, cx));
                 let look = look(cx);
-                let button = Button::new("send").size_of(Size::Sm).w(px(28.)).px_0().name(if edits { "Save comment" } else { "Send comment" }).disabled(empty).icon("arrow-up", 16.).on_click(send);
+                let button =
+                    Button::new("send").size_of(Size::Sm).w(px(28.)).px_0().name(if edits { "Save comment" } else { "Send comment" }).disabled(empty).icon("arrow-up", length(16.)).on_click(send);
                 div()
                     .id("inside")
                     .data("slot", "diff-review-composer")
@@ -1062,7 +1064,7 @@ impl Render for DiffReview {
             let (title, description) = self.options.empty.clone();
             // Words of the caller's own stand without the picture.
             let own = self.options.empty != Options::default().empty;
-            let mark = div().flex().size(px(40.)).items_center().justify_center().rounded(radius::PANEL).bg(look.surface_muted).text_color(look.text_muted).child(icon("diff", 16.));
+            let mark = div().flex().size(px(40.)).items_center().justify_center().rounded(radius::PANEL).bg(look.surface_muted).text_color(look.text_muted).child(icon("diff", length(16.)));
             let empty = div().flex().flex_col().size_full().items_center().justify_center().gap(px(8.)).p(px(24.)).text_center();
             empty
                 .children((!own).then_some(mark))

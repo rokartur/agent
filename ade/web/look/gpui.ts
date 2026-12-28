@@ -25,7 +25,7 @@ for (const [name, scene] of chosen(process.env.LOOK_SCENES)) {
   }
   const [width, height] = scene.size ?? [1100, 780];
   const shot = (theme: string) => join(out, `${name}-${theme}.gpui.png`);
-  const lines = ["wait 1500", "appearance light", ...(scene.gpui ?? []), "move 1 400", "wait 1000", `screenshot ${shot("light")}`, "appearance dark", "wait 1000", `screenshot ${shot("dark")}`];
+  const lines = ["wait 1500", "appearance light", ...(scene.gpui ?? []), `move 1 ${Math.ceil(((height - 1) * 16) / Number(name.split("@")[1] ?? 16)) - 1}`, "wait 1000", `screenshot ${shot("light")}`, "appearance dark", "wait 1000", `screenshot ${shot("dark")}`];
   const env = { ...sandboxEnv(home, environment(scene, home)), GPUI_KIT_DRIVER: "stdin", GPUI_KIT_DRIVER_SIZE: `${width}x${height}`, ADE_REDUCED_MOTION: "1", ...BEHIND };
   // LOOK_BOXES writes where every text stands, for `boxes.py` beside the page's own.
   if (process.env.LOOK_BOXES || process.env.LOOK_TABS || (!scene.gpui && scene.web)) {

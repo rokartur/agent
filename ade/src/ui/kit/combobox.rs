@@ -23,6 +23,7 @@ use super::overlay::{Align, Anchored, Floating, Initial, Kind, Motion, Opens, Pl
 use super::scroll_area::{Kind as Bars, Scrollbars};
 pub use super::select::Choice;
 use crate::i18n::tr;
+use crate::look::page::length;
 use crate::look::{duration, look, radius, raised, text};
 use crate::ui::icons::icon;
 
@@ -284,7 +285,7 @@ impl RenderOnce for Combobox {
             .transition_colors(duration::FAST)
             .when(self.disabled, |control| control.opacity(0.45))
             .when(!self.disabled, |control| control.hover(move |style| style.border_color(strong).bg(back)))
-            .child(div().flex_none().text_color(muted).child(icon("search", 16.)))
+            .child(div().flex_none().text_color(muted).child(icon("search", length(16.))))
             .child(
                 div()
                     .flex_1()
@@ -361,7 +362,7 @@ fn list(state: &Entity<State>, options: Vec<Choice>, value: SharedString, label:
             })
             .map(|option| match choice.row {
                 Some(row) => option.child(row),
-                None => option.child(div().min_w_0().truncate().child(choice.label)).when(chosen, |option| option.child(div().flex_none().child(icon("check", 16.)))),
+                None => option.child(div().min_w_0().truncate().child(choice.label)).when(chosen, |option| option.child(div().flex_none().child(icon("check", length(16.))))),
             })
     });
     let empty = empty.map(|shown| {

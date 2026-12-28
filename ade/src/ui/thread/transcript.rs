@@ -38,8 +38,12 @@ use ade_host::window::SessionInfo;
 const FOLLOW_SLACK: Pixels = px(32.);
 /// The space over the first row and under the last, as T3 Code's list header and footer leave. The first is also how far
 /// below the top a prompt just sent stays: T3 Code's CHAT_TIMELINE_ANCHOR_OFFSET.
-const LIST_START: Pixels = px(24.);
-const LIST_END: Pixels = px(16.);
+fn list_start() -> Pixels {
+    crate::look::page::px(24.)
+}
+fn list_end() -> Pixels {
+    crate::look::page::px(16.)
+}
 /// The chat column, `--chat-content-max-width` in T3 Code.
 pub const LANE: Pixels = px(736.);
 /// Rows are drawn this far out of view, so that a fast scroll shows no gap.
@@ -540,13 +544,13 @@ impl Transcript {
 
     /// The row itself stands at the top, without the room the list has over its first one.
     fn to_top(&self, ix: usize) {
-        self.list.scroll_to(ListOffset { item_ix: ix, offset_in_item: LIST_START });
+        self.list.scroll_to(ListOffset { item_ix: ix, offset_in_item: list_start() });
     }
 
     /// The first row in view, one that shows in the room over the list too.
     pub(super) fn top_row(&self) -> usize {
         let top = self.list.logical_scroll_top();
-        if top.offset_in_item < LIST_START { top.item_ix.saturating_sub(1) } else { top.item_ix }
+        if top.offset_in_item < list_start() { top.item_ix.saturating_sub(1) } else { top.item_ix }
     }
 
     /// Shows it in the middle of the view.
@@ -662,8 +666,8 @@ impl Transcript {
         if let Some(row) = self.centers.take()
             && let Some(at) = self.position(row).and_then(|ix| self.list.bounds_for_item(ix))
         {
-            let above = ((view.size.height - at.size.height) / 2. - LIST_START).max(px(0.));
-            return self.scroll(at.top() - view.top() - LIST_START - above, cx);
+            let above = ((view.size.height - at.size.height) / 2. - list_start()).max(px(0.));
+            return self.scroll(at.top() - view.top() - list_start() - above, cx);
         }
         let top = self.list.logical_scroll_top();
         if self.rest < px(0.) && top.item_ix == 0 && top.offset_in_item <= px(0.) {
@@ -678,7 +682,7 @@ impl Transcript {
             && let Some(prompt) = self.position(anchor.id).and_then(|ix| self.list.bounds_for_item(ix))
         {
             // The turn is longer than the view once its end is not measured with its prompt at the top.
-            let room = end.map_or(px(0.), |end| (view.size.height - LIST_START - LIST_END - (end.top() - prompt.top())).max(px(0.)));
+            let room = end.map_or(px(0.), |end| (view.size.height - list_start() - list_end() - (end.top() - prompt.top())).max(px(0.)));
             if (room - self.room).abs() > px(0.5) {
                 self.room = room;
                 self.remeasure_end();
@@ -686,7 +690,7 @@ impl Transcript {
             }
         }
         let held = self.anchor.is_some_and(|anchor| anchor.held);
-        let at_end = end.is_some_and(|end| end.top() + LIST_END - view.bottom() < FOLLOW_SLACK);
+        let at_end = end.is_some_and(|end| end.top() + list_end() - view.bottom() < FOLLOW_SLACK);
         if std::mem::take(&mut self.moved) && at_end && !held && !up && !self.list.is_following_tail() {
             self.go_to_end(cx);
         }
@@ -1260,7 +1264,7 @@ impl Render for Transcript {
                     let _ = beside.update(cx, |this, _| this.tell_beside(window));
                     let (offset, mut most) = (scrolled.scroll_px_offset_for_scrollbar(), scrolled.max_offset_for_scrollbar());
                     // The list leaves out the room over its first row and under its last.
-                    most.y = if most.y > px(0.) { most.y + LIST_START + LIST_END } else { -offset.y };
+                    most.y = if most.y > px(0.) { most.y + list_start() + list_end() } else { -offset.y };
                     window.inspects_scroll(offset, most);
                 }
             },
@@ -1320,7 +1324,7 @@ impl Render for Transcript {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::pick))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::pick))
             .on_scroll(cx.listener(Self::wheel))
-            .child(Widths { list: list(self.list.clone(), cx.processor(Self::item)).size_full().pt(LIST_START).pb(LIST_END).into_any_element(), width: self.width.clone() })
+            .child(Widths { list: list(self.list.clone(), cx.processor(Self::item)).size_full().pt(list_start()).pb(list_end()).into_any_element(), width: self.width.clone() })
             .child(settle.absolute().size_0())
             .child(Scrollbars::new("thread-bars", &self.list, gpui_kit::base::ScrollbarAxis::Vertical, Kind::System))
             .children(mini)

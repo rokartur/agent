@@ -7,6 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Pixels, Role, SharedString, StyleRefinement, Window, div, px};
 
 use super::{focus_ring, focus_visible, motion, part};
+use crate::look::page::length;
 use crate::look::{duration, look, radius, resting, text};
 use crate::ui::icons::icon;
 
@@ -126,7 +127,7 @@ impl RenderOnce for Alert {
                         cx.notify();
                     });
                 })
-                .child(icon("close", 16.))
+                .child(icon("close", length(16.)))
                 .children(ring)
         });
 
@@ -152,7 +153,7 @@ impl RenderOnce for Alert {
             .shadow(resting());
         alert.style().refine(&self.style);
         let alert = alert
-            .child(div().flex_none().mt(px(1.)).size(px(18.)).text_color(color).child(icon(sign, crate::look::page::length(18.))))
+            .child(div().flex_none().mt(px(1.)).size(px(18.)).text_color(color).child(icon(sign, length(18.))))
             .child(
                 div()
                     .flex_1()

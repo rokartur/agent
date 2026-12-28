@@ -9,6 +9,7 @@ use gpui_kit::{AnyElement, App, ElementId, FocusHandle, Hsla, KeyDownEvent, Role
 use super::overlay::arrive;
 use super::strip::{PADDING, Strip, key_target, pill};
 use super::{focus_ring, focus_ring_from, focus_visible, motion, part};
+use crate::look::page::length;
 use crate::look::{duration, look, mix, radius, text};
 use crate::ui::icons::icon;
 
@@ -115,7 +116,7 @@ impl RenderOnce for Tabs {
                     .when(!more, |edge| edge.opacity(0.))
                     .when(more, |edge| edge.cursor_pointer())
                     .on_click(move |_, window, cx| Strip::page(&row, end, window, cx))
-                    .child(icon(if end { "chevron-right" } else { "chevron-left" }, 16.))
+                    .child(icon(if end { "chevron-right" } else { "chevron-left" }, length(16.)))
                     .children(ring);
                 if end { edge.right_0().rounded_r(radius::CONTROL) } else { edge.left_0().rounded_l(radius::CONTROL) }
             })

@@ -30,6 +30,7 @@ use super::code_viewer::{CodeViewer, transcript_mono};
 use super::selectable::{self, selectable};
 use super::typeset::{Even, above_and_below, baseline, snapped};
 use crate::look::elements::{self, Hook};
+use crate::look::page::length;
 use crate::look::{duration, fade, look, radius, resting, text};
 use crate::ui::avif::{self, Avif};
 use crate::ui::icons::icon;
@@ -576,7 +577,7 @@ impl Draw {
                     .border_0()
                     .text_color(muted)
                     .hovered(|button| button.bg(gpui_kit::transparent_black()))
-                    .icon("link", 16.)
+                    .icon("link", length(16.))
                     .on_click(move |event, window, cx| {
                         if let Some(on_link) = &on_link {
                             on_link(&target, event, window, cx);
@@ -669,7 +670,7 @@ impl Draw {
             .bg(look.surface)
             .p(px(12.))
             .shadow(resting())
-            .child(icon(glyph, 18.).mt(px(1.)).text_color(tone));
+            .child(icon(glyph, length(18.)).mt(px(1.)).text_color(tone));
         let mut body = div().flex().flex_col().min_w_0();
         for (index, child) in children.iter().enumerate() {
             let under = matches!(child, Node::Paragraph(_)) && index + 1 < children.len();

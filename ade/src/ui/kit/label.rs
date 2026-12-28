@@ -17,7 +17,7 @@ pub struct Label {
     text: SharedString,
     /// In em.
     tracking: f32,
-    balance: bool,
+    even: Even,
     anywhere: bool,
     truncate: bool,
     /// The color from this byte on, of a `<span>` that ends the text.
@@ -29,7 +29,7 @@ pub struct Label {
 
 impl Label {
     pub fn new(text: impl Into<SharedString>) -> Label {
-        Label { text: text.into(), tracking: 0., balance: false, anywhere: false, truncate: false, rest: None, code: None, lines: Rc::default() }
+        Label { text: text.into(), tracking: 0., even: Even::Auto, anywhere: false, truncate: false, rest: None, code: None, lines: Rc::default() }
     }
 
     pub fn tracking(mut self, em: f32) -> Label {
@@ -63,7 +63,13 @@ impl Label {
     }
 
     pub fn balance(mut self) -> Label {
-        self.balance = true;
+        self.even = Even::Balance;
+        self
+    }
+
+    /// `text-wrap: pretty`: no word stands alone in the last line.
+    pub fn pretty(mut self) -> Label {
+        self.even = Even::Pretty;
         self
     }
 }
@@ -143,12 +149,12 @@ fn wrap(breaks: &[(usize, usize)], line: &LineLayout, room: Pixels) -> Vec<Range
     lines
 }
 
-/// The lines in `room`; with `balance` as even as Blink makes them.
-fn lines(text: &str, line: &LineLayout, room: Pixels, balance: bool, anywhere: &Range<usize>) -> Vec<Range<usize>> {
+/// The lines in `room`; as even as Blink makes them.
+fn lines(text: &str, line: &LineLayout, room: Pixels, wanted: Even, anywhere: &Range<usize>) -> Vec<Range<usize>> {
     let breaks = breaks(text, anywhere);
     // Widths add up in floats: the text's own width must fit it.
     let mut lines = wrap(&breaks, line, room + px(0.02));
-    if !balance || lines.len() < 2 {
+    if wanted == Even::Auto || lines.len() < 2 {
         return lines;
     }
     let shown = |range: &Range<usize>| range.start..range.start + text[range.clone()].trim_end().len();
@@ -161,7 +167,7 @@ fn lines(text: &str, line: &LineLayout, room: Pixels, balance: bool, anywhere: &
         lines[at - 1].end = lines[at].start;
     }
     let places: Vec<usize> = breaks.iter().map(|(_, next)| *next).collect();
-    even(&mut lines, &places, f32::from(room), f32::from(line.font_size), Even::Balance, width);
+    even(&mut lines, &places, f32::from(room), f32::from(line.font_size), wanted, width);
     lines.iter().map(shown).collect()
 }
 
@@ -191,7 +197,7 @@ impl Element for Label {
 
     fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, _: &mut App) -> (LayoutId, TextStyle) {
         let style = window.text_style();
-        let (text, tracking, balance, state, of) = (self.text.clone(), self.tracking, self.balance, self.lines.clone(), style.clone());
+        let (text, tracking, wanted, state, of) = (self.text.clone(), self.tracking, self.even, self.lines.clone(), style.clone());
         let (code, truncate) = (self.code.clone(), self.truncate);
         let anywhere = if self.anywhere { 0..text.len() } else { code.as_ref().map_or(0..0, |(range, _)| range.clone()) };
         let layout = window.request_measured_layout(Style::default(), move |known, available, window, _| {
@@ -202,7 +208,7 @@ impl Element for Label {
                 (_, Some(width), _) | (_, None, AvailableSpace::Definite(width)) => width,
                 (_, None, AvailableSpace::MinContent) => px(0.),
             };
-            let lines = lines(&text, &whole, room, balance, &anywhere);
+            let lines = lines(&text, &whole, room, wanted, &anywhere);
             let width = lines.iter().map(|range| whole.x_for_index(range.end) - whole.x_for_index(range.start)).max().unwrap_or_default();
             let height = line_height(&of, window) * lines.len() as f32;
             *state.borrow_mut() = lines;

@@ -28,6 +28,7 @@ use super::motion::{self, along, entering, sprung};
 use super::scroll_area::{Kind, Scrollbars};
 use super::{focus_ring, focus_visible};
 use crate::i18n::tr;
+use crate::look::page::length;
 use crate::look::{duration, look, radius, text};
 use crate::ui::icons::icon;
 
@@ -579,10 +580,10 @@ impl CommandPalette {
             .py(px(8.))
             .when(focused, |header| header.bg(look.surface_muted))
             .transition_colors(duration::FAST)
-            .child(div().flex().flex_none().size(px(22.)).items_center().justify_center().text_color(muted).child(icon("search", 18.)))
+            .child(div().flex().flex_none().size(px(22.)).items_center().justify_center().text_color(muted).child(icon("search", length(18.))))
             .child(div().relative().flex_1().min_w_0().text_color(foreground).child(inside).children(field_ring).children(gone.map(|gone| {
                 let place = div().absolute().right_0().top(px(-2.)).flex().size(px(24.)).items_center().justify_center().text_color(muted);
-                place.scale(1. - 0.4 * gone).fade_blurred(1. - gone, px(motion::SUBTLE * gone)).child(icon("x", 15.))
+                place.scale(1. - 0.4 * gone).fade_blurred(1. - gone, px(motion::SUBTLE * gone)).child(icon("x", length(15.)))
             })))
             .children(filled.then(|| {
                 button("clear", &self.clear)
@@ -591,7 +592,7 @@ impl CommandPalette {
                     .fade_blurred(seen, px(motion::SUBTLE * (1. - grown)))
                     .accessibility_label(tr("Clear search", cx))
                     .on_click(cx.listener(|this, _, window, cx| this.empty(window, cx)))
-                    .child(icon("x", 15.))
+                    .child(icon("x", length(15.)))
                     .children(clear_ring)
             }))
             .child(
@@ -727,7 +728,7 @@ impl CommandPalette {
                 let empty = div()
                     .translate(px(0.), px(off))
                     .fade_blurred(seen, px(blur))
-                    .child(div().flex().size(px(32.)).mb(px(5.)).items_center().justify_center().text_color(muted).child(icon("search", 20.)))
+                    .child(div().flex().size(px(32.)).mb(px(5.)).items_center().justify_center().text_color(muted).child(icon("search", length(20.))))
                     .child(
                         div()
                             .flex()

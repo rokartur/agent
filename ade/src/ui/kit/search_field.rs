@@ -12,6 +12,7 @@ use gpui_kit::{App, Entity, Focusable as _, SharedString, Window, div, px, trans
 use super::input::InputState;
 use super::{focus_ring, focus_ring_from, focus_visible, motion};
 use crate::i18n::tr;
+use crate::look::page::length;
 use crate::look::{duration, look, radius, text};
 use crate::ui::icons::icon;
 
@@ -83,7 +84,7 @@ impl RenderOnce for SearchField {
                 .hover(move |style| style.bg(back).text_color(foreground))
                 .active(|style| style.scale(0.96))
                 .on_click(move |_, window, cx| clear(&state, window, cx))
-                .child(icon("x", 16.))
+                .child(icon("x", length(16.)))
                 .children(ring)
                 .map(|button| div().scale(scale).fade_blurred(seen, px(blur)).child(button))
         });
@@ -111,7 +112,7 @@ impl RenderOnce for SearchField {
                     }
                     cx.propagate();
                 })
-                .child(div().id("sign").flex_none().text_color(if focused || filled { foreground } else { muted }).transition_colors(duration::FAST).child(icon("search", 16.)))
+                .child(div().id("sign").flex_none().text_color(if focused || filled { foreground } else { muted }).transition_colors(duration::FAST).child(icon("search", length(16.))))
                 .child(div().flex_1().min_w_0().child(inside))
                 // The button's place is kept, so that the text does not move when it appears.
                 .child(div().flex_none().size(px(24.)).children(button))

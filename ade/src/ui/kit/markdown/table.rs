@@ -11,6 +11,7 @@ use gpui_kit::{AnyElement, App, AvailableSpace, Bounds, ClipboardItem, Element, 
 use super::flow::{Content, Side, Type, lay, tabular};
 use super::parse::Align;
 use super::{Draw, Part, Table};
+use crate::look::page::length;
 use crate::look::{duration, fade, look, page, radius};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
@@ -74,7 +75,7 @@ pub fn table(draw: &mut Draw, table: &Rc<Table>, face: &Type, window: &mut Windo
 fn copy(table: Rc<Table>, group: &'static str, window: &mut Window, cx: &mut App) -> impl IntoElement {
     let copied = window.use_keyed_state("copied", cx, |_, _| None::<gpui_kit::Task<()>>);
     let done = copied.read(cx).is_some();
-    let glyph = icon(if done { "check" } else { "copy" }, 16.).when(done, |icon| icon.text_color(look(cx).success));
+    let glyph = icon(if done { "check" } else { "copy" }, length(16.)).when(done, |icon| icon.text_color(look(cx).success));
     let write = move |text: fn(&[Vec<String>]) -> String| {
         let (table, copied) = (table.clone(), copied.clone());
         move |_: &mut Window, cx: &mut App| {

@@ -84,7 +84,7 @@ impl Thread {
     fn below(&self, cx: &mut VisualTestContext) -> f32 {
         self.transcript.read_with(cx, |this, _| {
             let last = this.list.bounds_for_item(this.shown.rows.len()).map_or(px(9999.), |end| end.top());
-            f32::from(last + LIST_END - this.list.viewport_bounds().bottom())
+            f32::from(last + list_end() - this.list.viewport_bounds().bottom())
         })
     }
 
@@ -142,7 +142,7 @@ fn a_sent_prompt_stands_at_the_top_until_its_turn_works(cx: &mut TestAppContext)
     let (thread, cx) = open(&turns(20), cx);
     thread.come(&[user("What now?"), start()], cx);
     let top = thread.top_of("What now?", cx).expect("the prompt is not drawn");
-    assert!((top - f32::from(LIST_START)).abs() < 1., "the prompt stands at {top}");
+    assert!((top - f32::from(list_start())).abs() < 1., "the prompt stands at {top}");
     thread.come(&[text("Let me look.")], cx);
     let still = thread.top_of("What now?", cx).expect("the prompt is not drawn");
     assert!((still - top).abs() < 1., "the prompt moved to {still}");

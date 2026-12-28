@@ -18,6 +18,7 @@ use gpui_kit::{App, ClickEvent, Context, Div, EventEmitter, FocusHandle, Focusab
 use super::file_glyph::file_glyph;
 use super::scroll_area::{Kind, Scrollbars};
 use super::{focus_ring, focus_visible, motion};
+use crate::look::page::length;
 use crate::look::page::{px, text};
 use crate::look::{duration, fade, look, radius};
 use crate::ui::icons::icon;
@@ -432,7 +433,7 @@ impl TreeView {
         let Some(index) = drawn.index else {
             // Nothing is there to be pressed any more.
             let words = div().flex().min_w_0().items_center().gap(px(6.));
-            let glyph = if node.children.is_some() { icon("chevron-right", 14.).flex_none().text_color(look(cx).text_secondary).into_any_element() } else { file_glyph(&node.label, cx) };
+            let glyph = if node.children.is_some() { icon("chevron-right", length(14.)).flex_none().text_color(look(cx).text_secondary).into_any_element() } else { file_glyph(&node.label, cx) };
             let row = text(div(), 400, 12., 12.).flex().h(px(ROW)).w_full().min_w_0().items_center().pl(px(15. + (depth - 1) as f32 * 14.)).pr(px(6.));
             return row.translate(px(aside), px(off)).fade(seen).child(words.child(glyph).child(div().min_w_0().truncate().child(node.label)));
         };
@@ -441,7 +442,8 @@ impl TreeView {
         let picked = self.picked.contains(&node.id);
         let ring = (focus_visible(&self.focus, window) && self.row() == index).then(|| focus_ring(radius::MD, 0., -2., cx));
         let look = look(cx);
-        let glyph = if folder { icon(if open { "chevron-down" } else { "chevron-right" }, 14.).flex_none().text_color(look.text_secondary).into_any_element() } else { file_glyph(&node.label, cx) };
+        let glyph =
+            if folder { icon(if open { "chevron-down" } else { "chevron-right" }, length(14.)).flex_none().text_color(look.text_secondary).into_any_element() } else { file_glyph(&node.label, cx) };
         let (over, chosen) = (look.surface_muted, fade(look.foreground, 0.08));
         let row = text(div(), 400, 12., 12.)
             .id(node.id.clone())

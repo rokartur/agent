@@ -19,6 +19,7 @@ use super::sideways;
 use super::typeset::spaced;
 use crate::highlight::{self, Highlighted};
 use crate::look::elements::{self, Hook};
+use crate::look::page::length;
 use crate::look::{fade, look, page, radius, text};
 use crate::ui::icons::icon;
 
@@ -442,13 +443,15 @@ impl RenderOnce for CodeViewer {
         let expand = (collapsible && !self.growing).then(|| {
             let label = if expanded { "Show less".to_string() } else { format!("Show all {count} lines") };
             div().border_t_1().border_color(look.border_subtle).bg(look.surface_raised).p(px(4.)).child(
-                Button::new("expand").variant(Variant::Ghost).size_of(Size::Sm).w_full().label(label).icon(if expanded { "chevron-up" } else { "chevron-down" }, 16.).on_click(move |_, _, cx| {
-                    toggle.update(cx, |state, cx| {
-                        state.expanded = !state.expanded;
-                        state.scroll.set_offset(Default::default());
-                        cx.notify();
-                    });
-                }),
+                Button::new("expand").variant(Variant::Ghost).size_of(Size::Sm).w_full().label(label).icon(if expanded { "chevron-up" } else { "chevron-down" }, length(16.)).on_click(
+                    move |_, _, cx| {
+                        toggle.update(cx, |state, cx| {
+                            state.expanded = !state.expanded;
+                            state.scroll.set_offset(Default::default());
+                            cx.notify();
+                        });
+                    },
+                ),
             )
         });
         let border = if self.transcript { if dark { transparent_black() } else { rgb(0xebebed).into() } } else { look.border };

@@ -24,6 +24,7 @@ use super::menu::Typing;
 use super::overlay::{Align, Anchored, Floating, Initial, Kind, Motion, Opens, Place, Popup, Pose, Side, Start, dragged, ease_enter};
 use super::scroll_area::{Kind as Bars, Scrollbars};
 use super::{focus_ring, focus_visible, motion};
+use crate::look::page::length;
 use crate::look::{duration, look, radius, raised, text};
 use crate::ui::icons::icon;
 use crate::ui::popup;
@@ -576,7 +577,7 @@ fn list(state: &Entity<State>, menu: &Entity<Popup>, options: Vec<Choice>, style
     let marks = |index: usize, window: &mut Window, cx: &mut App| {
         let elapsed = motion::entering(("chosen", index), false, WAITS + duration::STANDARD, window, cx);
         let come = motion::along(elapsed.saturating_sub(WAITS), duration::STANDARD, motion::ENTER);
-        let mark = div().scale(0.6 + 0.4 * come).fade_blurred(come, px(motion::SUBTLE * (1. - come))).child(icon("check", 16.));
+        let mark = div().scale(0.6 + 0.4 * come).fade_blurred(come, px(motion::SUBTLE * (1. - come))).child(icon("check", length(16.)));
         div().absolute().right(px(10.)).top_0().bottom_0().flex().items_center().child(mark)
     };
     let rows = options.into_iter().enumerate().map(|(index, mut choice)| {
@@ -670,7 +671,7 @@ fn list(state: &Entity<State>, menu: &Entity<Popup>, options: Vec<Choice>, style
             .items_center()
             .justify_center()
             .text_color(muted)
-            .child(icon(if up { "chevron-up" } else { "chevron-down" }, 16.))
+            .child(icon(if up { "chevron-up" } else { "chevron-down" }, length(16.)))
             .on_hover(move |inside, window, cx| {
                 let scroll = scroll.clone();
                 let _ = state.update(cx, |state, cx| {

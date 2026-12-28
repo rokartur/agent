@@ -9,7 +9,7 @@ use super::Diff;
 use super::model::{counts, default_scope, eval_builder, reach};
 use super::parts::{hint, small_pick};
 use super::recorded;
-use crate::look::{fade, look, mono_family, page_width, radius};
+use crate::look::{fade, look, mono_family, page_width, radius, text};
 use crate::prefs;
 use crate::ui::files::comments;
 use crate::ui::forge::parts::{pressable, sm, xs};
@@ -189,7 +189,7 @@ impl Diff {
             .child(icon("git-branch", 24.).mb(px(4.)).text_color(look.text_muted))
             .child(div().font_weight(FontWeight::MEDIUM).child("No repository"))
             .children(self.recorded(cx))
-            .child(div().max_w(px(208.)).child(crate::ui::kit::markdown::prose("Open a Git project to review changes here.", 12., 20., look.text_secondary).pretty()))
+            .child(text(div(), 400, 12., 20.).max_w(px(208.)).text_color(look.text_secondary).child(crate::ui::kit::label::Label::new("Open a Git project to review changes here.").pretty()))
             .into_any_element()
     }
 

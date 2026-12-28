@@ -28,6 +28,7 @@ pub use super::overlay::{Align, Side, Trigger};
 use super::overlay::{Anchored, Change, Floating, GROW, Initial, Kind, Motion, Opens, Place, Popup, Pose, Start, dragged};
 use super::scroll_area::{Kind as Bars, Scrollbars};
 use super::{focus_ring, focus_visible, motion};
+use crate::look::page::length;
 use crate::look::{duration, fade, floating, look, mix, radius, raised, text};
 use crate::ui::icons::icon;
 use crate::ui::popup;
@@ -763,7 +764,7 @@ fn draw(tree: &Entity<Tree>, depth: usize, index: usize, item: Item, submenu: Op
     let (muted, foreground, pressed) = (look.text_muted, look.foreground, fade(look.foreground, 0.05));
     let leading = match item.icon {
         Some(icon) => Some(icon),
-        None if dress == Dress::Context => Some(icon(if item.checked == Some(true) { "check" } else { "ellipsis" }, 16.).into_any_element()),
+        None if dress == Dress::Context => Some(icon(if item.checked == Some(true) { "check" } else { "ellipsis" }, length(16.)).into_any_element()),
         None => None,
     };
     let leading = leading.map(|icon| div().flex().flex_none().items_center().when(!menu, |slot| slot.w(px(16.)).justify_center()).text_color(tint).child(icon));
@@ -849,7 +850,7 @@ fn draw(tree: &Entity<Tree>, depth: usize, index: usize, item: Item, submenu: Op
         .map(|row| if item.children.is_empty() { row.children(leading).child(item.name) } else { row.children(item.children) })
         .when_some(item.shortcut, |row, keys| row.child(shortcut(keys, menu).text_color(muted)))
         .when(submenu.is_some(), |row| row.child(div().ml_auto().text_color(muted).child(icon("chevron-right", 14.))))
-        .when(mark, |row| row.child(div().absolute().right(px(8.)).top_0().bottom_0().flex().items_center().text_color(foreground).child(icon("check", 16.))));
+        .when(mark, |row| row.child(div().absolute().right(px(8.)).top_0().bottom_0().flex().items_center().text_color(foreground).child(icon("check", length(16.)))));
     let Some((content, popup)) = submenu.zip(tree.read(cx).popup.upgrade()) else { return row.into_any_element() };
     let at: Rc<Cell<Bounds<Pixels>>> = Rc::default();
     let id = ElementId::NamedInteger("submenu".into(), (depth << 16 | index) as u64);

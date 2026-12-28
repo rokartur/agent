@@ -368,7 +368,7 @@ export const SCENES: Record<string, Scene> = {
       await page.getByRole("checkbox", { name: "Create a worktree" }).click();
       await page.waitForTimeout(800);
     },
-    gpui: ["key cmd-t", "wait 500", 'click role:menuitem label:"Subagents"', "wait 1500", 'click label:"New subagent"', "wait 500", 'click role:checkbox label:"Create a worktree"', "wait 800"],
+    gpui: ["key cmd-t", "wait 500", "click 760 325", "wait 1500", "click 859 82", "wait 500", "click 650 218", "wait 800"],
   },
   // The window's own parts: what the areas draw in it is in their scenes.
   panel_menu: at("click 858 26"),

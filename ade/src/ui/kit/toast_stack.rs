@@ -22,6 +22,7 @@ use gpui_kit::{
 use super::overlay::{Kind as LayerKind, Layer, ease_standard};
 use super::{focus_ring, focus_visible, label, motion, spinner};
 use crate::i18n::tr;
+use crate::look::page::length;
 use crate::look::{duration, floating, look, radius, raised, text};
 use crate::ui::icons::icon;
 use crate::ui::popup;
@@ -690,11 +691,11 @@ fn surface(toast: &Toast, live: Option<(&Entity<Toasts>, usize, bool)>, front: b
     let turning = move |cx: &App| spinner::ring(15., 1.75, Duration::from_millis(800), tint, cx);
     // One that changes in place does so in motion; the two passes of a frame share it.
     let part = live.as_ref().map(|(_, key, _)| *key).map(|key| move |name: &'static str| ElementId::NamedInteger(name.into(), key as u64));
-    let still = |glyph: &str, cx: &App| if glyph.is_empty() { turning(cx) } else { icon(glyph, 18.).into_any_element() };
+    let still = |glyph: &str, cx: &App| if glyph.is_empty() { turning(cx) } else { icon(glyph, length(18.)).into_any_element() };
     let mark = match part {
         Some(part) => {
             let ring = std::cell::Cell::new(Some(turning(cx)));
-            let draw = |glyph: &SharedString| if glyph.is_empty() { ring.take().unwrap_or_else(|| div().into_any_element()) } else { icon(glyph, 18.).into_any_element() };
+            let draw = |glyph: &SharedString| if glyph.is_empty() { ring.take().unwrap_or_else(|| div().into_any_element()) } else { icon(glyph, length(18.)).into_any_element() };
             motion::swap_icon(part("mark"), &glyph.into(), motion::STANDARD, draw, window, cx).into_any_element()
         }
         None => still(glyph, cx),
@@ -775,7 +776,7 @@ fn surface(toast: &Toast, live: Option<(&Entity<Toasts>, usize, bool)>, front: b
                 .press_pace(PRESSED)
                 .hover(move |style| style.bg(hover).text_color(foreground))
                 .active(|style| style.scale(0.96))
-                .child(icon("x", 16.))
+                .child(icon("x", length(16.)))
                 .children(ring)
         });
     // It is part of the window, unlike a menu, and has its font.

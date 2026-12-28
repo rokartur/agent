@@ -26,6 +26,7 @@ pub use super::overlay::Initial;
 use super::overlay::{CONTEXT, Close, GROW, Kind, Layer, Motion, Pose, Reason, give_back, listen, returning};
 use super::{focus_ring, focus_visible};
 use crate::look::elements::Asks;
+use crate::look::page::length;
 use crate::look::{duration, fade, floating, look, radius, text};
 use crate::ui::icons::icon;
 use crate::ui::popup;
@@ -515,7 +516,7 @@ impl RenderOnce for Dismiss {
             .press_pace(PressPace::Eased { down: Duration::from_millis(85), colors: None })
             .active(|style| style.scale(0.96))
             .on_click(move |_, window, cx| self.0.ask(Reason::Asked, window, cx))
-            .child(icon("x", 16.))
+            .child(icon("x", length(16.)))
             .children(ring)
     }
 }
