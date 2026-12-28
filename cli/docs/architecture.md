@@ -22,7 +22,7 @@ One binary, no async runtime: threads and `mpsc` channels. HTTP is `ureq` with r
 | `image.rs` | Pasted and dropped images: a file for an image that has none. `fit_history` turns an image over 500 KB or the provider's side limit into a JPEG before it is saved to the session, with the `image` crate on the worker thread, so no external program is needed. |
 | `settings.rs` | `~/.agents/settings.json`, validated against the embedded `settings.schema.json`. |
 | `process.rs` | Child process helpers, `installed(binary)`. |
-| `update.rs` | Self-update from GitHub releases, or to a named version or channel (`agent update`); only CI builds update themselves. `STORE_FORMAT` is what decides whether an older release may replace this one: raise it with any change to the session files that an older release cannot read. |
+| `update.rs` | Self-update from the GitHub releases that agent.rokartur.com caches (`../../site/nginx.conf`), or to a named version or channel (`agent update`); only CI builds update themselves. `STORE_FORMAT` is what decides whether an older release may replace this one: raise it with any change to the session files that an older release cannot read. |
 | `worktree.rs` | `git worktree` wrappers for `/worktree`, `EnterWorktree`, `ExitWorktree`. |
 
 `src/tui/mod.rs` holds the `App` struct and the event loop. The key handler is in `input.rs`, rendering in `view.rs`, `footer.rs`, `screens.rs` and `transcript.rs`, and each family of panels in its own `*_panels.rs`.

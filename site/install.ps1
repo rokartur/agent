@@ -34,7 +34,7 @@
     Install-PackageIfMissing yt-dlp yt-dlp.yt-dlp yt-dlp
   }
 
-  $release = 'https://github.com/rokartur/agent/releases/latest/download'
+  $release = 'https://agent.rokartur.com/releases/latest/download'
   $asset = 'agent-windows-x86_64.exe'
   $dir = if ($env:AGENT_INSTALL_DIR) { $env:AGENT_INSTALL_DIR } else { "$env:LOCALAPPDATA\Programs\agent" }
   New-Item -ItemType Directory -Force -Path $dir | Out-Null

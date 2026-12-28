@@ -203,8 +203,8 @@ main() {
   scratch="$(mktemp -d "$dir/.agent-install.XXXXXX")"
   trap 'rm -rf "$scratch"' EXIT
   staged="$scratch/agent"
-  curl -fsSL "https://github.com/rokartur/agent/releases/latest/download/agent-$os-$arch" -o "$staged"
-  want="$(curl -fsSL "https://github.com/rokartur/agent/releases/latest/download/SHA256SUMS" | awk -v name="agent-$os-$arch" '$2 == name { print $1 }')"
+  curl -fsSL "https://agent.rokartur.com/releases/latest/download/agent-$os-$arch" -o "$staged"
+  want="$(curl -fsSL "https://agent.rokartur.com/releases/latest/download/SHA256SUMS" | awk -v name="agent-$os-$arch" '$2 == name { print $1 }')"
   got="$(checksum "$staged")"
   if [ -z "$want" ] || [ "$want" != "$got" ]; then
     echo "agent: the download does not match its published SHA-256." >&2

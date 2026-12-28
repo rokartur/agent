@@ -1,7 +1,7 @@
 // T3-159: Agent's own updates on the packaged app. Every test here runs a private copy of the installation ADE_APP
 // comes from, made once for this file in a run folder of its own, so what an update writes beside an installation (a
 // download, the version it replaced, a version that failed) lands there and the package under test stays as it was.
-// The feed is a folder of the test's own (ADE_UPDATE_FEED_DIR) and each home is new: nothing here reaches GitHub,
+// The feed is a folder of the test's own (ADE_UPDATE_FEED_DIR) and each home is new: nothing here reaches the site,
 // lets through a download Agent did not sign, or touches the user's ~/.agents.
 //
 // A Windows or Linux package without a signed manifest updates itself in its copy all the same: the copy gets the two
@@ -727,7 +727,7 @@ test.describe("with other computers", () => {
     await about.getByRole("button", { name: "Update everything…" }).click();
     await answerUntil("Update 2 computers?");
     expect((await dialog.locator("details li").allTextContents()).join("\n")).toMatch(
-      /^beta: Cannot check for updates: GitHub answered 403\.$/,
+      /^beta: Cannot check for updates: agent\.rokartur\.com answered 403\.$/,
     );
     await expect(dialog.getByRole("list", { name: "What this does" })).not.toContainText("npm");
     await dialog.getByRole("button", { name: "Cancel" }).click();

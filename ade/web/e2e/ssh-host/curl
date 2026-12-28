@@ -12,8 +12,8 @@ while [ $# -gt 0 ]; do
 done
 case "$url" in
   https://agent.rokartur.com/install.sh) from=/release/install.sh ;;
-  https://github.com/rokartur/agent/releases/latest/download/agent-linux-*) from=/release/agent ;;
-  https://github.com/rokartur/agent/releases/latest/download/SHA256SUMS)
+  https://agent.rokartur.com/releases/latest/download/agent-linux-*) from=/release/agent ;;
+  https://agent.rokartur.com/releases/latest/download/SHA256SUMS)
     sum=$(sha256sum /release/agent | cut -d' ' -f1)
     for arch in aarch64 x86_64; do echo "$sum  agent-linux-$arch"; done
     exit 0 ;;

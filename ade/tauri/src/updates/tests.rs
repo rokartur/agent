@@ -1,5 +1,5 @@
 //! The updater end to end on a local feed and a throwaway installation: check, download, the signature check, the
-//! swap, cancel, refusals and errors. Nothing here reaches GitHub, the installed Agent or the user's `~/.agents`.
+//! swap, cancel, refusals and errors. Nothing here reaches the site, the installed Agent or the user's `~/.agents`.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;

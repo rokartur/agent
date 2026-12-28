@@ -1,11 +1,12 @@
 use std::path::Path;
 use std::time::Duration;
 
-use ureq::ResponseExt;
-
 use crate::process;
 
+/// Where people read about a release. Nothing is fetched from here: GitHub limits what one address may ask.
 pub const RELEASES: &str = "https://github.com/rokartur/agent/releases";
+/// GitHub's releases under the same paths, from the cache of `site/nginx.conf`.
+const DOWNLOADS: &str = "https://agent.rokartur.com/releases";
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
 /// `latest` follows stable releases only, `pre-release` also takes pre-releases, `off` never checks.
 pub const CHANNELS: [&str; 3] = ["latest", "pre-release", "off"];
@@ -87,13 +88,13 @@ pub fn enabled() -> bool {
     option_env!("AGENT_RELEASE").is_some() || test_releases().is_some()
 }
 
-/// A debug build takes its releases from the server a test names. A release build knows only GitHub.
+/// A debug build takes its releases from the server a test names. A release build knows only the site.
 fn test_releases() -> Option<String> {
     if cfg!(debug_assertions) { std::env::var("AGENT_TEST_RELEASES").ok().filter(|url| !url.is_empty()) } else { None }
 }
 
 fn releases() -> String {
-    test_releases().unwrap_or_else(|| RELEASES.into())
+    test_releases().unwrap_or_else(|| DOWNLOADS.into())
 }
 
 /// Whether a start looks for a newer release on `channel`.
@@ -128,7 +129,7 @@ pub fn resolve(request: &Request, channel: &str, report: &dyn Fn(Progress)) -> R
     report(Progress::Checking);
     let version = match &request.version {
         Some(version) => version.clone(),
-        None => latest_version(&releases(), request.channel.as_deref().unwrap_or(channel) == "pre-release")?.ok_or("Cannot reach GitHub to check for updates.")?,
+        None => latest_version(&releases(), request.channel.as_deref().unwrap_or(channel) == "pre-release")?.ok_or("Cannot reach agent.rokartur.com to check for updates.")?,
     };
     if is_newer(&version, CURRENT) || (request.allow_downgrade && is_newer(CURRENT, &version)) {
         return Ok(Some(version));
@@ -261,16 +262,17 @@ fn replace(staged: &Path, exe: &Path) -> std::io::Result<()> {
     })
 }
 
-/// Reads GitHub's release pages, not its API, which allows 60 calls an hour per IP. None is a network failure; a
-/// channel without a newer release answers the running version.
+/// None is a network failure; a channel without a newer release answers the running version.
 fn latest_version(releases: &str, include_prereleases: bool) -> Result<Option<String>, String> {
-    let http: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(10))).build().into();
+    let http: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(10))).max_redirects(0).build().into();
     if !include_prereleases {
-        // Redirects to the page of the newest stable release, `<releases>/tag/v<version>`.
-        return match http.head(format!("{releases}/latest")).call() {
-            Ok(response) => Ok(Some(response.get_uri().path().rsplit_once("/tag/v").map_or(CURRENT, |(_, version)| version).to_owned())),
-            Err(error) => failed_check(error),
+        // Redirects to GitHub's page of the newest stable release, `<releases>/tag/v<version>`: read, not followed.
+        let response = match http.head(format!("{releases}/latest")).call() {
+            Ok(response) => response,
+            Err(error) => return failed_check(error),
         };
+        let page = response.headers().get("location").and_then(|page| page.to_str().ok()).ok_or(format!("Cannot check for updates: {releases}/latest names no release."))?;
+        return Ok(Some(page.rsplit_once("/tag/v").map_or(CURRENT, |(_, version)| version).to_owned()));
     }
     let feed = match http.get(format!("{releases}.atom")).call().and_then(|mut response| response.body_mut().read_to_string()) {
         Ok(feed) => feed,
@@ -289,7 +291,7 @@ fn latest_version(releases: &str, include_prereleases: bool) -> Result<Option<St
 
 fn failed_check(error: ureq::Error) -> Result<Option<String>, String> {
     match error {
-        ureq::Error::StatusCode(status) => Err(format!("Cannot check for updates: GitHub answered {status}.")),
+        ureq::Error::StatusCode(status) => Err(format!("Cannot check for updates: agent.rokartur.com answered {status}.")),
         _ => Ok(None),
     }
 }
@@ -419,13 +421,15 @@ mod tests {
     }
 
     #[test]
-    fn the_latest_channel_follows_the_redirect_to_the_newest_stable_release() {
-        let releases = serve(&[("/releases/latest", 302, "/releases/tag/v9.0.0"), ("/releases/tag/v9.0.0", 200, "")]);
+    fn the_latest_channel_reads_the_newest_stable_release_from_the_redirect() {
+        let releases = serve(&[("/releases/latest", 302, "/releases/tag/v9.0.0")]);
         assert_eq!(latest_version(&releases, false), Ok(Some("9.0.0".into())));
-        let without_releases = serve(&[("/releases/latest", 302, "/releases"), ("/releases", 200, "")]);
+        let without_releases = serve(&[("/releases/latest", 302, "/releases")]);
         assert_eq!(latest_version(&without_releases, false), Ok(Some(CURRENT.into())));
         let limited = serve(&[("/releases/latest", 429, "")]);
-        assert_eq!(latest_version(&limited, false), Err("Cannot check for updates: GitHub answered 429.".into()));
+        assert_eq!(latest_version(&limited, false), Err("Cannot check for updates: agent.rokartur.com answered 429.".into()));
+        let a_page = serve(&[("/releases/latest", 200, "<!doctype html>")]);
+        assert_eq!(latest_version(&a_page, false), Err(format!("Cannot check for updates: {a_page}/latest names no release.")));
     }
 
     #[test]
