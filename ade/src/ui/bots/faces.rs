@@ -7,16 +7,19 @@ use std::time::{Duration, Instant};
 
 use ade_core::bots::{Bot, BotState};
 use ade_host::bots::View;
-use gpui_kit::base::{Align, ElementExt as _, Placement, Positioner, TOP_PRIORITY};
+use gpui_kit::base::{Align, ElementExt as _, Placement, Positioner, TOP_PRIORITY, Transition, transition};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, BoxShadow, Canvas, Context, Div, ElementId, Entity, FocusHandle, Global, Hsla, PathBuilder, Pixels, Role, SharedString, Stateful, Subscription, Task, WeakEntity, Window, canvas, deferred, div, point, rgb, white};
+use gpui_kit::{
+    AnyElement, App, Bounds, BoxShadow, Canvas, Context, Div, ElementId, Entity, FocusHandle, Global, Hsla, PathBuilder, Pixels, Role, SharedString, Stateful, Subscription, Task, WeakEntity, Window,
+    canvas, deferred, div, point, rgb, white,
+};
 
 use super::figure::Figure;
 use super::figures::tint;
 use super::model::{BotStatus, LineTone, age, belongings, last_active, line_of, status_of, talk_status, talks_of};
 use super::parts::{now, open_session, pressable};
-use crate::look::page::{px, text};
 use crate::look::color::parse;
+use crate::look::page::{px, text};
 use crate::look::{duration, fade, floating, look, radius};
 use crate::ui::icons::icon;
 use crate::ui::kit::{motion, overlay, part, tabular};
@@ -176,7 +179,7 @@ fn lift(at: f32) -> f32 {
     if at < 0. {
         return 0.;
     }
-    let ease = |share: f32| motion::easing([0.25, 0.1, 0.25, 1.]).sample(share);
+    let ease = |share: f32| motion::easing(motion::EASE).sample(share);
     match (at / 1.2).fract() {
         way if way < 0.3 => ease(way / 0.3),
         way if way < 0.6 => 1. - ease((way - 0.3) / 0.3),
@@ -188,15 +191,17 @@ fn lift(at: f32) -> f32 {
 pub fn marked(id: impl Into<ElementId>, bot: &Bot, size: f32, status: BotStatus, beside: Beside, grown: bool, window: &mut Window, cx: &mut App) -> Div {
     let id = id.into();
     let to = if grown { 1.14 } else { 1. };
-    let scale = gpui_kit::base::spring(part(&id, "grown"), to, motion::MORPH, window, cx);
+    let grows = Transition::new(Duration::from_millis(180)).easing(motion::easing([0.3, 1.6, 0.6, 1.]));
+    let scale = transition(part(&id, "grown"), to, grows, window, cx);
     let figure = Figure::new(bot.avatar, size * scale).lives(part(&id, "figure"), bot.id.clone(), status, bot.state == BotState::Paused);
     let over = px(size * (1. - scale) / 2.);
     div().relative().flex_none().size(px(size)).child(div().absolute().left(over).top(over).child(figure)).children(mark(part(&id, "mark"), status, beside, false, window, cx))
 }
 
-/// A bot at work glows in its color.
-pub fn glow(color: Hsla) -> impl IntoElement {
-    radial(color.opacity(0.42 * 0.8)).absolute().top(px(-6.)).bottom(px(8.)).left_0().right_0()
+/// A bot at work glows in its color, which comes and goes with its work.
+pub fn glow(id: impl Into<ElementId>, color: Hsla, on: bool, window: &mut Window, cx: &mut App) -> Option<impl IntoElement> {
+    let shown = transition(id.into(), if on { 0.8 } else { 0. }, Transition::new(Duration::from_millis(400)).easing(motion::easing(motion::EASE)), window, cx);
+    (shown > 0.).then(|| radial(color.opacity(0.42 * shown)).absolute().top(px(-6.)).bottom(px(8.)).left_0().right_0())
 }
 
 /// `radial-gradient(closest-side, color, transparent)`.

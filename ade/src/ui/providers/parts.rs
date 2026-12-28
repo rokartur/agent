@@ -1,17 +1,15 @@
 //! What the parts of a provider's page are laid out with, and what its forms keep: a titled part, a card of rows, the
 //! quiet lines, and a form that says whether it was saved until it is touched again.
 
-use std::rc::Rc;
-
 use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, ElementId, Entity, FocusHandle, FontWeight, Keystroke, Role, ScrollHandle, SharedString, Stateful, Subscription, Task, Window, div, px};
+use gpui_kit::{AnyElement, App, Div, ElementId, Entity, FontWeight, Role, ScrollHandle, SharedString, Stateful, Subscription, Task, Window, div, px};
 use serde::de::DeserializeOwned;
 
 use crate::look::{fade, look, mono_family, radius, text};
 use crate::ui::environments::parts::{FOLD, triangle};
-use crate::ui::keys::composing;
+pub use crate::ui::keys::inside as keys;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::input::Input;
 use crate::ui::kit::scroll_area::ScrollArea;
@@ -325,31 +323,6 @@ pub fn names(text: &str) -> Vec<String> {
 pub fn reference(text: &str) -> bool {
     let rest = text.strip_prefix("keychain:").or_else(|| text.strip_prefix("op://"));
     rest.is_some_and(|rest| rest.starts_with(|first: char| !first.is_whitespace())) && !text.contains(['\r', '\n'])
-}
-
-type Pressed = Rc<dyn Fn(&Keystroke, &mut Window, &mut App) -> bool>;
-
-struct Keys {
-    pressed: Pressed,
-    _heard: Subscription,
-}
-
-/// Hands the keys pressed inside `root` to `pressed` before a field there takes them; it answers whether the key was
-/// its own.
-pub fn keys(root: &FocusHandle, pressed: impl Fn(&Keystroke, &mut Window, &mut App) -> bool + 'static, window: &mut Window, cx: &mut App) {
-    let pressed: Pressed = Rc::new(pressed);
-    let (root, first) = (root.clone(), pressed.clone());
-    let keys = window.use_keyed_state("keys", cx, |_, cx| {
-        let this = cx.weak_entity();
-        let heard = cx.intercept_keystrokes(move |event, window, cx| {
-            let Some(pressed) = this.read_with(cx, |keys: &Keys, _| keys.pressed.clone()).ok() else { return };
-            if !composing(&event.keystroke) && root.contains_focused(window, cx) && pressed(&event.keystroke, window, cx) {
-                cx.stop_propagation();
-            }
-        });
-        Keys { pressed: first, _heard: heard }
-    });
-    keys.update(cx, |keys, _| keys.pressed = pressed);
 }
 
 /// A field without the look of a form's (`rounded-md border p-2`).

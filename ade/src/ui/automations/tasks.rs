@@ -14,11 +14,12 @@ use super::editor;
 use super::model::{TaskForm, describe_offset, describe_trigger, folder_name, format_when, iso, local_input, parse_local, relative_time, thread_mode_label};
 use super::parts::{self, Fails, KEY, act, clock, confirm, empty_note, failure_alert, group, head, now, quiet, row, row_main, row_title, run_list, section, told};
 use super::webhooks;
-use crate::look::page::{px, text};
 use crate::host;
 use crate::i18n::{tr, tr_with};
 use crate::look::look;
+use crate::look::page::{px, text};
 use crate::query::{self, Held};
+use crate::ui::environments::parts::panel_text;
 use crate::ui::kit::alert::{Alert, Tone as AlertTone};
 use crate::ui::kit::badge::{Badge, Tone};
 use crate::ui::kit::button::{Button, Variant};
@@ -295,7 +296,7 @@ pub fn next_run_text(view: &TaskView, now: u64) -> String {
 
 fn listener(view: &View, hooks: bool, cx: &App) -> AnyElement {
     if let Some(denial) = &view.webhook_denial {
-        return told(denial.clone(), None, cx).into_any_element();
+        return told(panel_text("denial", denial.clone(), cx), None, cx).into_any_element();
     }
     if let Some(error) = &view.listener.error {
         return told(format!("Not listening. {error}"), Some(|look| look.danger), cx).id("listener").role(Role::Alert).into_any_element();

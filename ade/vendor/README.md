@@ -17,7 +17,7 @@ Copies of `gpui-fast` and `gpui-fast-apple` 0.1.24 from crates.io (Apache-2.0, t
 - weight 500 of a macOS font is its medium face, not the regular one and 500 and 600 of the
   system font weigh exactly that (`gpui-fast-apple/src/fast/font_traits.rs`);
 - `.transition_colors(duration)` on an element with an id moves its background, border, text color and opacity to a new
-  value, as a CSS `transition` does (`gpui-fast/src/fast/transitions.rs`, `src/elements/div.rs`);
+  value, as a CSS `transition` does, and its `scale` as the web's buttons do (`gpui-fast/src/fast/transitions.rs`, `src/elements/div.rs`);
 - text cut with an ellipsis keeps at least its first character and all others that fit, blanks and signs too, as
   `text-overflow` does, by the width they have together
   (`gpui-fast/src/text_system/line_wrapper.rs`, `src/fast/truncation.rs`);
@@ -46,7 +46,13 @@ Copies of `gpui-fast` and `gpui-fast-apple` 0.1.24 from crates.io (Apache-2.0, t
 - `Window::inspect` records what a frame drew, and `.data(name, value)` names an element there, for the end to end tests (`gpui-fast/src/window/inspected.rs`,
   `src/element.rs`, `src/elements/div.rs`, `src/fast/text.rs`);
 - a focus the keyboard showed stays shown until the pointer is pressed, not until it moves, as `:focus-visible`
-  (`Window::focus_is_visible` in `gpui-fast/src/window.rs`, `src/elements/div.rs`);
+  (`Window::focus_is_visible` in `gpui-fast/src/window.rs`, `src/elements/div.rs`), and what the program focuses from a
+  field of text shows it too (`Window::takes_focus_from_field`);
+- `.scale(…)` paints an element and what is in it smaller or larger, as CSS does; its layout and where the pointer
+  meets it stay (`gpui-fast/src/fast/element_scale.rs`, `src/scene.rs`, `src/style.rs`, `src/elements/div.rs`), and what
+  is drawn so is not kept for the next frame (`src/fast/retained.rs`, `splice.rs`, `layers`);
+- `Window::with_glyph_transformation` is public, for text on a tilted ground (`gpui-fast/src/fast/glyph_transform.rs`);
+- `.aria_current()` marks the element that stands for what is shown (`gpui-fast/src/elements/div.rs`);
 - it builds without its feature `test-support` too (`gpui-fast/src/elements/div.rs`, `src/window/inspected.rs`,
   `src/fast/misc/idle_frame_power.rs`).
 

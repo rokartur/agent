@@ -130,6 +130,16 @@ impl Page {
     }
 }
 
+/// What a player's page plays: `url` gives the address of a file, and `done` is true once it may be asked for, after which
+/// `play` is called if `on` says that someone waits. The player of WebKitGTK opens no address of a scheme the app made,
+/// so on Linux the page reads the files itself first.
+const ADDRESSES: &str = if cfg!(target_os = "linux") {
+    r#"const got=[],url=f=>got[f];let done=false;
+const read=n=>Promise.all([...Array(n).keys()].map(f=>fetch("/"+f).then(r=>r.blob()).then(b=>{got[f]=URL.createObjectURL(b)}))).then(()=>{done=true});"#
+} else {
+    r#"const url=f=>"/"+f,done=true;"#
+};
+
 /// Answers the player's page and its files, a part of one when it asks for a part.
 fn serve(html: &str, media: &[(&'static str, Arc<Vec<u8>>)], request: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
     let path = request.uri().path().trim_start_matches('/');
@@ -244,8 +254,9 @@ impl Player {
     fn build(label: &str, mime: &'static str, bytes: Arc<Vec<u8>>, video: bool, style: &str, script: &str, cx: &mut Context<Player>) -> Player {
         let kind = if video { "video" } else { "audio" };
         let scheme = if look(cx).dark { "dark" } else { "light" };
+        let (source, read) = if cfg!(target_os = "linux") { ("", r#"read(1).then(()=>{m.src=url(0)}).catch(()=>say("failed"));"#) } else { (r#" src="/0""#, "") };
         let html = format!(
-            r#"<!doctype html><meta charset="utf-8"><style>:root{{color-scheme:{scheme}}}html,body{{height:100%;margin:0;background:transparent;overflow:hidden}}body{{display:grid;place-items:center}}audio{{width:100%}}video{{max-width:100%;max-height:100%}}{style}</style><{kind} controls preload="metadata" src="/0" aria-label="{}"></{kind}><script>const m=document.querySelector("{kind}"),say=t=>window.ipc.postMessage(t);m.onerror=()=>say("failed");m.onplay=()=>say("play");m.onpause=()=>say("pause");m.onloadedmetadata=()=>say("size "+(m.videoWidth||0)+" "+(m.videoHeight||0));{script}</script>"#,
+            r#"<!doctype html><meta charset="utf-8"><style>:root{{color-scheme:{scheme}}}html,body{{height:100%;margin:0;background:transparent;overflow:hidden}}body{{display:grid;place-items:center}}audio{{width:100%}}video{{max-width:100%;max-height:100%}}{style}</style><{kind} controls preload="metadata"{source} aria-label="{}"></{kind}><script>{ADDRESSES}const m=document.querySelector("{kind}"),say=t=>window.ipc.postMessage(t);m.onerror=()=>say("failed");m.onplay=()=>say("play");m.onpause=()=>say("pause");m.onloadedmetadata=()=>say("size "+(m.videoWidth||0)+" "+(m.videoHeight||0));{script}{read}</script>"#,
             escape(label)
         );
         let page = cx.new(|cx| Page::player(label, html, vec![(mime, bytes)], cx));
@@ -298,16 +309,17 @@ pub struct Narration {
 impl Narration {
     /// `cues` are the place of the recording among `media`, and the times a piece begins and ends.
     pub fn new(media: Vec<(&'static str, Arc<Vec<u8>>)>, cues: &[(usize, f64, Option<f64>)], cx: &mut Context<Narration>) -> Narration {
+        let read = if cfg!(target_os = "linux") { format!(r#"read({}).then(()=>{{if(on)play()}}).catch(()=>stop("failed"));"#, media.len()) } else { String::new() };
         let html = format!(
-            r#"<!doctype html><meta charset="utf-8"><audio preload="none"></audio><script>
+            r#"<!doctype html><meta charset="utf-8"><audio preload="none"></audio><script>{ADDRESSES}
 const cues={},m=document.querySelector("audio"),say=t=>window.ipc.postMessage(t);let at=0,from=-1,timer=0,on=false;
 function stop(why){{on=false;clearInterval(timer);m.pause();at=0;from=-1;say(why)}}
 function next(){{if(!on)return;if(at+1===cues.length)return stop("end");at++;play()}}
-function play(){{const [file,start,end]=cues[at];on=true;clearInterval(timer);
-if(m.getAttribute("src")!=="/"+file)m.src="/"+file;if(from!==at)m.currentTime=start;from=at;say("cue "+at);
+function play(){{const [file,start,end]=cues[at];on=true;clearInterval(timer);if(!done)return;
+if(m.getAttribute("src")!==url(file))m.src=url(file);if(from!==at)m.currentTime=start;from=at;say("cue "+at);
 m.play().catch(()=>on&&stop("failed"));timer=setInterval(()=>{{if(end!==null&&m.currentTime>=end)next()}},50)}}
 function pause(){{on=false;clearInterval(timer);m.pause()}}
-m.onended=next;m.onerror=()=>stop("failed");say("ready");
+m.onended=next;m.onerror=()=>stop("failed");say("ready");{read}
 </script>"#,
             serde_json::json!(cues)
         );

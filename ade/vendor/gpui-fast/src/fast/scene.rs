@@ -701,6 +701,10 @@ pub(crate) fn set_draw_order(primitive: &mut crate::scene::Primitive, order: Dra
 /// Starts collecting the pieces upstream's `Window::insert_quad` splits a
 /// quad into, to insert them together at [`end_quad_pieces`].
 pub(crate) fn begin_quad_pieces(scene: &mut Scene) {
+    // Agent's change: scaled pieces go in one by one, each scaled there.
+    if scene.fast_element_scale.is_some() {
+        return;
+    }
     scene.fast_quad_pieces = Some(smallvec::SmallVec::new());
 }
 

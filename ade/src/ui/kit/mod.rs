@@ -13,6 +13,7 @@ pub mod code_viewer;
 pub mod combobox;
 pub mod command_palette;
 pub mod context_menu;
+pub mod datalist;
 pub mod date_field;
 pub mod dialog;
 pub mod diff_review;

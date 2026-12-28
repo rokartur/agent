@@ -533,8 +533,9 @@ pub(super) struct Floating {
     pub popup: Entity<Popup>,
     /// A menu's submenu is one deeper than what it opens from.
     pub depth: usize,
-    /// How far it still is from its place, towards the trigger.
+    /// How far it still is from its place, towards the trigger, and how large out of it.
     pub shift: f32,
+    pub scale: f32,
     /// Builds the panel for an anchor of these bounds.
     pub build: Option<Panel>,
 }
@@ -568,7 +569,7 @@ struct Deferred {
 
 impl Element for Deferred {
     type RequestLayoutState = ();
-    type PrepaintState = Option<AnyElement>;
+    type PrepaintState = Option<(AnyElement, Point<Pixels>)>;
 
     fn id(&self) -> Option<ElementId> {
         None
@@ -582,14 +583,17 @@ impl Element for Deferred {
         (window.request_layout(Style::default(), None, cx), ())
     }
 
-    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) -> Self::PrepaintState {
         let floating = &mut self.floating;
         let before = PRIORITY.replace(self.priority);
         let (place, anchor, viewport) = (floating.place, floating.at.get(), window.viewport_size());
         let panel = floating.build.take()?(anchor, window, cx);
         // As large as it wants to be, then no larger than the room on the side it ended up on.
         let mut panel = div().flex().flex_col().max_w_full().max_h_full().child(panel).into_any_element();
-        let fit = |panel: &mut AnyElement, room: Size<Pixels>, window: &mut Window, cx: &mut App| panel.layout_as_root(room.map(AvailableSpace::Definite), window, cx);
+        let grown = floating.scale;
+        let fit = |panel: &mut AnyElement, room: Size<Pixels>, window: &mut Window, cx: &mut App| {
+            window.with_element_scale(grown, None, |window| panel.layout_as_root(room.map(AvailableSpace::Definite), window, cx))
+        };
         let whole = Place { corner: true, ..place }.room(anchor, viewport, place.side);
         let mut taken = fit(&mut panel, whole, window, cx);
         let (mut at, side) = place.find(anchor, taken, viewport);
@@ -619,18 +623,26 @@ impl Element for Deferred {
             Side::Left => point(shift, px(0.)),
             Side::Right => point(-shift, px(0.)),
         };
-        panel.prepaint_at(at + shift, window, cx);
+        // The web's `--transform-origin`: the middle of the trigger, on the edge the panel stands at.
+        let within = |at: Pixels, low: Pixels, size: Pixels| at.max(low).min(low + size);
+        let origin = match side {
+            Side::Top => point(within(anchor.center().x, at.x, taken.width), anchor.top()),
+            Side::Bottom => point(within(anchor.center().x, at.x, taken.width), anchor.bottom()),
+            Side::Left => point(anchor.left(), within(anchor.center().y, at.y, taken.height)),
+            Side::Right => point(anchor.right(), within(anchor.center().y, at.y, taken.height)),
+        } + shift;
+        window.with_element_scale(grown, Some(origin), |window| panel.prepaint_at(at + shift, window, cx));
         PRIORITY.set(before);
-        Some(panel)
+        Some((panel, origin))
     }
 
-    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut (), panel: &mut Option<AnyElement>, window: &mut Window, cx: &mut App) {
+    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut (), panel: &mut Self::PrepaintState, window: &mut Window, cx: &mut App) {
         let popup = &self.floating.popup;
         if popup.read(cx).open {
             listen(window);
         }
-        if let Some(panel) = panel {
-            panel.paint(window, cx);
+        if let Some((panel, origin)) = panel {
+            window.with_element_scale(self.floating.scale, Some(*origin), |window| panel.paint(window, cx));
         }
         let (initial, session) = popup.update(cx, |popup, _| (popup.initial.take(), popup.session));
         if let Some(initial) = initial {
@@ -837,7 +849,10 @@ pub fn arrive(id: ElementId, still: bool, motion: Transition, window: &mut Windo
     transition(id, if before { 1. } else { 0. }, motion, window, cx)
 }
 
-/// How a panel comes and goes: it fades, and slides from and towards its trigger.
+/// `--duration-spring`.
+pub(super) const GROW: Duration = Duration::from_millis(180);
+
+/// How a panel comes and goes: it fades, slides from and towards its trigger, and grows out of it and back.
 #[derive(Clone, Copy)]
 pub(super) struct Motion {
     pub enter: Duration,
@@ -846,22 +861,37 @@ pub(super) struct Motion {
     /// How far off it starts and ends.
     pub from: f32,
     pub to: f32,
+    /// How long it grows, and its scale as it starts and ends.
+    pub grow: Duration,
+    pub small: f32,
+    pub shrunk: f32,
+}
+
+/// Where a panel is on its way in or out.
+#[derive(Clone, Copy)]
+pub(super) struct Pose {
+    pub opacity: f32,
+    /// How far off its place it is.
+    pub shift: f32,
+    pub scale: f32,
 }
 
 impl Motion {
-    pub const POPOVER: Motion = Motion { enter: duration::FAST, exit: duration::FAST, slide: duration::CONSIDERED, from: 5., to: 2.5 };
+    pub const POPOVER: Motion = Motion { enter: duration::FAST, exit: duration::FAST, slide: duration::CONSIDERED, from: 5., to: 2.5, grow: GROW, small: 0.97, shrunk: 0.98 };
 
-    /// Its opacity and how far off it is, or none when nothing is left to draw.
-    pub fn sample(self, id: &ElementId, open: bool, window: &mut Window, cx: &mut App) -> Option<(f32, f32)> {
+    /// How it stands now, or none when nothing is left to draw.
+    pub fn sample(self, id: &ElementId, open: bool, window: &mut Window, cx: &mut App) -> Option<Pose> {
         let part = |name: &str| ElementId::NamedChild(std::sync::Arc::new(id.clone()), name.to_string().into());
-        let (fade, slide) = if open {
-            (Transition::new(self.enter).easing(ease_enter()), Transition::new(self.slide).easing(ease_spring()))
-        } else {
-            (Transition::new(self.exit).easing(ease_standard()), Transition::new(self.exit).easing(ease_standard()))
-        };
+        let spring = |lasts: Duration| if open { Transition::new(lasts).easing(ease_spring()) } else { Transition::new(self.exit).easing(ease_standard()) };
+        let (fade, slide, grow) = (if open { Transition::new(self.enter).easing(ease_enter()) } else { spring(self.exit) }, spring(self.slide), spring(self.grow));
         let fade = Presence::new(part("fade"), open).transition(fade).sample(window, cx);
         let slide = Presence::new(part("slide"), open).transition(slide).sample(window, cx);
-        fade.should_render().then(|| (fade.progress.clamp(0., 1.), (1. - slide.progress) * if open { self.from } else { self.to }))
+        let grow = Presence::new(part("grow"), open).transition(grow).sample(window, cx);
+        fade.should_render().then(|| Pose {
+            opacity: fade.progress.clamp(0., 1.),
+            shift: (1. - slide.progress) * if open { self.from } else { self.to },
+            scale: 1. - (1. - grow.progress) * (1. - if open { self.small } else { self.shrunk }),
+        })
     }
 }
 

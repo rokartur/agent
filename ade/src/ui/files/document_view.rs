@@ -244,6 +244,7 @@ impl DocumentView {
             Some(titles) => {
                 let view = cx.weak_entity();
                 let select = Select::new("page", tr(name, cx), index.to_string())
+                    .native()
                     .options(titles.into_iter().enumerate().map(|(index, title)| Choice::new(index.to_string(), title)))
                     .on_change(move |value, _, cx| {
                         if let Ok(to) = value.parse() {

@@ -3,12 +3,12 @@
 use std::ops::Range;
 use std::time::Duration;
 
-use gpui_kit::base::SelectableText;
+use gpui_kit::base::{GlobalState, SelectableText, TextSelectionHandle, TextSelectionRegistration};
 use gpui_kit::component::Icon;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, App, Bounds, Div, ElementId, FocusHandle, HighlightStyle, Hsla, InteractiveText, PathBuilder, Pixels, Role, SharedString, Stateful, StyledText, TextRun,
-    Transformation, UnderlineStyle, Window, canvas, div, percentage, point, px,
+    Animation, AnimationExt as _, AnyElement, App, Bounds, Div, ElementId, FocusHandle, HighlightStyle, HitboxBehavior, Hsla, InteractiveText, MouseButton, PathBuilder, Pixels, Role, SharedString,
+    Stateful, StyledText, TextRun, Transformation, UnderlineStyle, Window, canvas, div, fill, percentage, point, px,
 };
 
 pub use super::paragraph::{paragraph, span};
@@ -17,6 +17,7 @@ use crate::look::{look, mono_family, radius, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::dialog::Dialog;
+use crate::ui::kit::label::Label;
 use crate::ui::kit::select::Select;
 use crate::ui::kit::toast_stack::{self, Toast};
 use crate::ui::kit::{focus_ring, focus_visible};
@@ -49,6 +50,35 @@ pub fn beside(note: Div) -> Div {
 /// Text to select and copy.
 pub fn words(id: impl Into<ElementId>, words: impl Into<SharedString>, cx: &App) -> SelectableText {
     SelectableText::new(id, words).selection_color(look(cx).selection)
+}
+
+/// A code to type on another device, `text-lg tracking-widest select-all`: a press takes the whole of it.
+pub fn one_time_code(code: impl Into<SharedString>, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+    let code = code.into();
+    let kept = window.use_keyed_state(code.clone(), cx, |window, cx| {
+        let handle = TextSelectionHandle::new(code.to_string(), cx);
+        let redrawn = handle.refresh_window_on_change(window, cx);
+        (handle, redrawn)
+    });
+    let handle = kept.read(cx).0.clone();
+    let (color, taken) = (look(cx).selection, handle.clone());
+    let ground = canvas(
+        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+        move |bounds, hitbox, window, cx| {
+            let place = TextSelectionRegistration::new(hitbox, bounds).with_rendered_element(&handle, window, cx).in_paint_order();
+            handle.register(place, window, cx);
+            if handle.has_local_selection(cx) || handle.snapshot(cx).is_some() {
+                window.paint_quad(fill(bounds, color));
+            }
+        },
+    );
+    let letters = div().id("letters").relative().cursor_text().child(ground.absolute().inset_0()).child(Label::new(code).tracking(0.1)).on_mouse_down(MouseButton::Left, move |_, window, cx| {
+        // Not the start of a drag from one letter to another.
+        GlobalState::suppress_text_selection(cx);
+        taken.set_local_selection(true, cx);
+        window.refresh();
+    });
+    text(div(), 400, 18., 28.).id("code").data("class", "pairing-code").flex().font_family(mono_family(cx)).child(letters)
 }
 
 /// What went wrong, read out at once.
