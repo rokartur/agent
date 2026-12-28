@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use gpui_kit::base::input::{Rope, RopeExt as _};
 use gpui_kit::base::{self, CheckboxState};
-use gpui_kit::component::input::{self as kit, EditorState, InputState, RangeDecoration, RangeDecorationCollection, RangeDecorationStyle};
+use gpui_kit::component::input::{self as kit, EditorState, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, Div, Entity, FocusHandle, Focusable as _, Hsla, Keystroke, Role, SharedString, Subscription, Window, div, linear_color_stop, linear_gradient, px, rgb, rgba,
@@ -13,6 +13,7 @@ use gpui_kit::{
 };
 use regress::{Flags, Regex};
 
+use super::grounds::Mark;
 use super::{editor, editor_keys};
 use crate::look::{fade, look, text};
 use crate::ui::kit::line_icon::drawing;
@@ -193,7 +194,7 @@ pub struct Finder {
     shown: bool,
     asking: bool,
     matches: Vec<Match>,
-    marks: RangeDecorationCollection,
+    marks: Vec<Mark>,
     seen: Option<Seen>,
     /// The place just gone to, for a screen reader.
     said: SharedString,
@@ -215,7 +216,6 @@ impl Finder {
             }
         };
         let hears = [cx.subscribe(&search, typed), cx.subscribe(&replace, typed), cx.observe(editor, |finder, _, cx| finder.mark(cx))];
-        let marks = editor.update(cx, |editor, cx| editor.create_range_decorations_collection(Vec::new(), cx));
         Finder {
             editor: editor.clone(),
             search,
@@ -225,13 +225,18 @@ impl Finder {
             shown: false,
             asking: false,
             matches: Vec::new(),
-            marks,
+            marks: Vec::new(),
             seen: None,
             said: SharedString::default(),
             panel: cx.focus_handle(),
             toggles: std::array::from_fn(|_| cx.focus_handle()),
             _hears: hears,
         }
+    }
+
+    /// The places to mark under the text, the later over the earlier.
+    pub fn marks(&self) -> &[Mark] {
+        &self.marks
     }
 
     pub fn is_open(&self) -> bool {
@@ -259,7 +264,7 @@ impl Finder {
         }
         let same = self.seen.as_ref().is_some_and(|last| last.shown && last.query == seen.query && last.text == seen.text);
         let mut marks = Vec::new();
-        let mut mark = |range: Range<usize>, color: u32| marks.push(RangeDecoration::new(range).with_style(RangeDecorationStyle::Fill).with_color(rgba(color).into()));
+        let mut mark = |range: Range<usize>, color: u32| marks.push((range, rgba(color).into()));
         let value = editor.value();
         if self.shown && !same {
             self.matches = self.query.matches(&value);
@@ -295,7 +300,11 @@ impl Finder {
             }
         }
         self.seen = Some(seen);
-        self.marks.set(marks, cx);
+        if self.marks != marks {
+            self.marks = marks;
+            // The editor's view paints them, and hears the editor alone.
+            self.editor.update(cx, |_, cx| cx.notify());
+        }
         cx.notify();
     }
 

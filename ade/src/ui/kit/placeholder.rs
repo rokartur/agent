@@ -5,15 +5,17 @@ use std::rc::Rc;
 
 use gpui_kit::base::input::{InputBaseState, InputEditorStyle, InputModeKind};
 use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::{AnyElement, App, Bounds, Element, ElementId, Empty, Entity, GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, Pixels, Window};
+use gpui_kit::{AnyElement, App, Bounds, Element, ElementId, Empty, Entity, GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, Pixels, Window, transparent_black};
 
 use crate::look::{fade, look};
 
 type Tint = Box<dyn Fn(&mut App)>;
+type Under = Box<dyn FnOnce(Bounds<Pixels>, &mut Window, &mut App)>;
 
 pub struct Tinted {
     inside: AnyElement,
     tint: Option<Tint>,
+    under: Option<Under>,
     exact: bool,
 }
 
@@ -30,16 +32,16 @@ pub fn tinted<M: InputModeKind>(inside: impl IntoElement, state: &Entity<InputBa
     restyled(inside, state, color.map(|color| move |style: &mut InputEditorStyle| style.muted_foreground = color))
 }
 
-/// `inside`, the text of `state`, without the kit's own fold marks and, as an editor without the keyboard has it, with
-/// `no_active_line` without a ground under the line of the caret.
-pub fn unmarked<M: InputModeKind>(inside: impl IntoElement, state: &Entity<InputBaseState<M>>, no_active_line: bool) -> Tinted {
+/// `inside`, the text of `state`, without the kit's own fold marks and without anything under its letters: no selection,
+/// no line of the caret, no color of its numbers. `under` paints these, once the lines are laid out.
+pub fn unmarked<M: InputModeKind>(inside: impl IntoElement, state: &Entity<InputBaseState<M>>, under: impl FnOnce(Bounds<Pixels>, &mut Window, &mut App) + 'static) -> Tinted {
     let change = move |style: &mut InputEditorStyle| {
         style.fold_icon_renderer = Some(Rc::new(|_, _| Empty.into_any_element()));
-        if no_active_line {
-            style.editor_active_line = None;
-        }
+        style.editor_active_line = None;
+        style.editor_gutter_background = Some(transparent_black());
+        style.selection = transparent_black();
     };
-    restyled(inside, state, Some(change))
+    Tinted { under: Some(Box::new(under)), ..restyled(inside, state, Some(change)) }
 }
 
 fn restyled<M: InputModeKind>(inside: impl IntoElement, state: &Entity<InputBaseState<M>>, change: Option<impl Fn(&mut InputEditorStyle) + 'static>) -> Tinted {
@@ -63,7 +65,7 @@ fn restyled<M: InputModeKind>(inside: impl IntoElement, state: &Entity<InputBase
             state.update(cx, |state, _| state.set_editor_style(style));
         }) as Tint
     });
-    Tinted { inside: inside.into_any_element(), tint, exact: false }
+    Tinted { inside: inside.into_any_element(), tint, under: None, exact: false }
 }
 
 /// The color a browser gives a placeholder that has none of its own: half of the text's.
@@ -100,7 +102,10 @@ impl Element for Tinted {
         }
     }
 
-    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, (): &mut (), (): &mut (), window: &mut Window, cx: &mut App) {
+    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, (): &mut (), (): &mut (), window: &mut Window, cx: &mut App) {
+        if let Some(under) = self.under.take() {
+            under(bounds, window, cx);
+        }
         self.inside.paint(window, cx);
     }
 }

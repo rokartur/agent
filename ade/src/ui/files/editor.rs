@@ -18,6 +18,7 @@ use gpui_kit::{
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use super::drafts::Draft;
+use super::grounds::Grounds;
 use super::search::Finder;
 use super::{columns, comments, editor_keys, review};
 use crate::host;
@@ -912,15 +913,27 @@ impl Render for FileEditor {
                 .appearance(false)
                 .bordered(false)
                 .h_full()
-                .bg(look.background)
                 .text_color(look.foreground)
-                .font_family(mono)
+                .font_family(mono.clone())
                 .text_size(px(size))
                 .line_height(px(size + 7.))
                 .gutter_style(gutter)
                 .role(Role::MultilineTextInput)
                 .aria_label(self.file.path.clone());
-            let editor = unmarked(editor, &open.editor, !open.editor.focus_handle(cx).is_focused(window));
+            // The numbers' column of the web, and the one of the marks: a letter and 1 px on both of its sides.
+            let numbers = (digit * digits + 8.).max(27.);
+            let grounds = Grounds {
+                editor: open.editor.clone(),
+                marks: open.finder.read(cx).marks().to_vec(),
+                selection: look.selection,
+                caret: open.editor.focus_handle(cx).is_focused(window).then_some(look.surface_muted),
+                font: gpui_kit::font(mono),
+                size: px(size),
+                line: px(size + 7.),
+                left: px(left + numbers + digit + 4.),
+                right: px(RIGHT + if self.wrap { 2. } else { 0. }),
+            };
+            let editor = unmarked(editor, &open.editor, move |bounds, window, cx| grounds.paint(bounds, window, cx));
             // Its ground ends with its text: under it is the panel's.
             let rows = open.editor.read(cx).display_map().display_row_count();
             let (state, line) = (open.editor.clone(), size + 7.);
@@ -939,8 +952,6 @@ impl Render for FileEditor {
                 |_, (), _, _| {},
             );
             let state = open.editor.clone();
-            // The numbers' column of the web, and the one of the marks: a letter and 1 px on both of its sides.
-            let numbers = (digit * digits + 8.).max(27.);
             let folds = canvas(
                 move |bounds, window, cx| fold_marks(&state, bounds.left() + px(left + numbers), digit + 2., size, window, cx),
                 |_, marks, window, cx| marks.into_iter().for_each(|mut mark| mark.paint(window, cx)),
@@ -948,7 +959,7 @@ impl Render for FileEditor {
             let folds = folds.absolute().inset_0();
             let state = open.editor.clone();
             let lines = canvas(move |bounds, window, cx| told(state.read(cx), bounds, window), |_, (), _, _| {}).absolute().inset_0();
-            let editor = div().data("class", "cm-editor cm-content").relative().h_full().ml(px(-left)).mr(px(-RIGHT)).child(editor).child(folds).child(lines);
+            let editor = div().data("class", "cm-editor cm-content").relative().h_full().bg(look.background).ml(px(-left)).mr(px(-RIGHT)).child(editor).child(folds).child(lines);
             let text = div().data("class", "overflow-auto").relative().size_full().overflow_hidden().child(editor).child(rest.absolute().inset_0());
             // The panels stand right under the text, or at the end of the view when it is longer.
             let panels = open.finder.read(cx).is_open().then(|| div().flex_none().w_full().child(open.finder.clone()));

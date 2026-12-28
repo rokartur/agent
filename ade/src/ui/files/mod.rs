@@ -25,6 +25,7 @@ pub mod explorer;
 pub mod explorer_view;
 mod find;
 mod font;
+mod grounds;
 mod hex;
 pub mod image;
 mod inert;
