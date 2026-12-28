@@ -22,9 +22,16 @@
     NSEventMask pointer = NSEventMaskMouseMoved | NSEventMaskMouseEntered | NSEventMaskMouseExited;
     if (!(NSEventMaskFromType(event.type) & pointer)) sent(app, @selector(sendEvent:), event);
   }));
-  // For pictures: a window behind the others looks as the one in front does.
-  if (getenv("ADE_TEST_FRONT"))
+  // For pictures: a window behind the others looks as the one in front does, and the screen is as large as any scene.
+  if (getenv("ADE_TEST_FRONT")) {
     method_setImplementation(class_getInstanceMethod(NSWindow.class, @selector(isKeyWindow)), imp_implementationWithBlock(^BOOL(id window) { return YES; }));
+    Method visible = class_getInstanceMethod(NSScreen.class, @selector(visibleFrame));
+    NSRect (*seen)(id, SEL) = (NSRect (*)(id, SEL))method_getImplementation(visible);
+    method_setImplementation(visible, imp_implementationWithBlock(^NSRect(id screen) {
+      NSRect frame = seen(screen, @selector(visibleFrame));
+      return NSMakeRect(frame.origin.x, frame.origin.y - 3000, frame.size.width + 3000, frame.size.height + 3000);
+    }));
+  }
   // A window is as large as the test asks, whatever screen this Mac has now.
   method_setImplementation(class_getInstanceMethod(NSWindow.class, @selector(constrainFrameRect:toScreen:)), imp_implementationWithBlock(^NSRect(id window, NSRect frame, NSScreen *screen) { return frame; }));
   NSPasteboard *own = [NSPasteboard pasteboardWithUniqueName];
