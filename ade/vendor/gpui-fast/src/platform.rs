@@ -3585,10 +3585,13 @@ pub(crate) fn decode_static_image_from_decoder(
     let orientation = decoder
         .orientation()
         .context("reading decoder's orientation")?;
+    // Agent's change: a picture is shown in the colors its profile gives it.
+    let profile = decoder.icc_profile().ok().flatten();
     let mut image = DynamicImage::from_decoder(decoder).context("decoding image")?;
     image.apply_orientation(orientation);
 
     let mut data = image.into_rgba8();
+    crate::to_srgb(&mut data, profile.as_deref());
     for pixel in data.chunks_exact_mut(4) {
         pixel.swap(0, 2);
     }
@@ -3597,16 +3600,18 @@ pub(crate) fn decode_static_image_from_decoder(
 }
 
 fn decode_animated_frames<'a>(
-    decoder: impl image::AnimationDecoder<'a> + image::ImageDecoder,
+    mut decoder: impl image::AnimationDecoder<'a> + image::ImageDecoder,
     format_name: &str,
     max_frame_bytes: u64,
 ) -> Result<SmallVec<[Frame; 1]>> {
     check_decoded_size(&decoder, max_frame_bytes)?;
+    let profile = decoder.icc_profile().ok().flatten();
     let mut frames = SmallVec::new();
 
     for frame in decoder.into_frames() {
         match frame {
             Ok(mut frame) => {
+                crate::to_srgb(frame.buffer_mut(), profile.as_deref());
                 // Convert from RGBA to BGRA.
                 for pixel in frame.buffer_mut().chunks_exact_mut(4) {
                     pixel.swap(0, 2);

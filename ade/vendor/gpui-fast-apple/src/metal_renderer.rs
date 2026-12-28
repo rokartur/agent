@@ -12,7 +12,7 @@ use gpui::{
 use image::RgbaImage;
 use objc2::{Message, rc::Retained, runtime::ProtocolObject};
 use objc2_core_foundation::{CFRetained, CGSize};
-use objc2_core_graphics::{CGColorSpace, kCGColorSpaceDisplayP3};
+use objc2_core_graphics::{CGColorSpace, kCGColorSpaceDisplayP3, kCGColorSpaceSRGB};
 use objc2_core_video::{
     CVMetalTexture, CVMetalTextureCache, CVMetalTextureGetTexture, CVPixelBufferGetHeight,
     CVPixelBufferGetHeightOfPlane, CVPixelBufferGetPixelFormatType, CVPixelBufferGetWidth,
@@ -205,6 +205,12 @@ impl MetalRenderer {
             } else {
                 log::error!("unable to create the Display P3 color space");
             }
+        } else {
+            // Agent's change: the colors are sRGB's. Without saying so the numbers go to the screen as its own, and on a
+            // Mac's wide one every color comes out stronger than a browser shows it.
+            // SAFETY: The constant is extern, from Core Graphics
+            let srgb = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }));
+            layer.setColorspace(srgb.as_deref());
         }
         // Support direct-to-display rendering if the window is not transparent
         // https://developer.apple.com/documentation/metal/managing-your-game-window-for-metal-in-macos

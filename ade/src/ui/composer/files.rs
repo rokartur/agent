@@ -418,7 +418,9 @@ fn shrink(bytes: &[u8], format: image::ImageFormat) -> Option<Vec<u8>> {
     let mut decoder = ImageReader::with_format(std::io::Cursor::new(bytes), format).into_decoder().ok()?;
     // The copy carries no EXIF, so a photo is turned the way it says first.
     let turned = decoder.orientation().ok();
-    let mut picture = DynamicImage::from_decoder(decoder).ok()?;
+    // Nor a color profile.
+    let profile = decoder.icc_profile().ok().flatten();
+    let mut picture = gpui_kit::in_srgb(DynamicImage::from_decoder(decoder).ok()?, profile.as_deref());
     if let Some(turned) = turned {
         picture.apply_orientation(turned);
     }

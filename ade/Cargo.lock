@@ -3442,6 +3442,7 @@ dependencies = [
  "libc",
  "log",
  "lyon_path",
+ "moxcms",
  "num_cpus",
  "objc2-core-foundation",
  "objc2-core-video",

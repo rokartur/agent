@@ -84,8 +84,7 @@ pub fn comment(shot: &Shot, pick: Option<&Picked>, text: &str, area: Option<Area
 
 /// The part `area` of a PNG as a PNG of its own.
 pub fn crop(png: &[u8], area: Area) -> Result<Vec<u8>, String> {
-    let read = || image::load_from_memory_with_format(png, image::ImageFormat::Png);
-    let part = read().map_err(|_| "Cannot create the selected image.")?.crop_imm(area.x, area.y, area.width, area.height);
+    let part = gpui_kit::load_in_srgb(png).map_err(|_| "Cannot create the selected image.")?.crop_imm(area.x, area.y, area.width, area.height);
     let mut bytes = std::io::Cursor::new(Vec::new());
     part.write_to(&mut bytes, image::ImageFormat::Png).map_err(|_| "Cannot save the selected image.")?;
     Ok(bytes.into_inner())

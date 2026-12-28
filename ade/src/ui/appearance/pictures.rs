@@ -98,7 +98,8 @@ fn read(bytes: &[u8]) -> Result<(Arc<RenderImage>, u32), String> {
         return Err(format!("{width} by {height} pixels are too many"));
     }
     let turned = decoder.orientation().map_err(error)?;
-    let mut picture = DynamicImage::from_decoder(decoder).map_err(error)?;
+    let profile = decoder.icc_profile().ok().flatten();
+    let mut picture = gpui_kit::in_srgb(DynamicImage::from_decoder(decoder).map_err(error)?, profile.as_deref());
     picture.apply_orientation(turned);
     let width = picture.width();
     if width.max(picture.height()) > LONGEST {

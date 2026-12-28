@@ -70,6 +70,8 @@ Copies of `gpui-fast` and `gpui-fast-apple` 0.1.24 from crates.io (Apache-2.0, t
 - `Window::with_glyph_transformation` is public, for text on a tilted ground (`gpui-fast/src/fast/glyph_transform.rs`);
 - a tab group stands among its siblings of the same tab index where it was painted, as in a page, not after all of them
   (`gpui-fast/src/fast/tab_stop.rs`);
+- a window on macOS is in sRGB, so a wide screen shows its colors as a browser does, and a picture with a color profile
+  is taken from it to sRGB (`gpui-fast-apple/src/metal_renderer.rs`, `gpui-fast/src/image_color.rs`);
 - `.aria_current()` marks the element that stands for what is shown (`gpui-fast/src/elements/div.rs`);
 - every control the keyboard reaches shows a ring the app gives by its role with `set_focus_ring`, unless it
   `draws_own_focus_ring()` (`gpui-fast/src/fast/focus_ring.rs`, `src/elements/div.rs`, `src/window.rs`);

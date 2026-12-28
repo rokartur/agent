@@ -28,7 +28,7 @@ pub fn copy(text: impl Into<String>, cx: &App) -> bool {
 
 pub fn copy_image(image: &Image, cx: &mut App) {
     #[cfg(target_os = "linux")]
-    if let Ok(picture) = image::load_from_memory(image.bytes()) {
+    if let Ok(picture) = gpui_kit::load_in_srgb(image.bytes()) {
         let picture = picture.into_rgba8();
         let (width, height) = (picture.width() as usize, picture.height() as usize);
         match with(|own| own.set_image(arboard::ImageData { width, height, bytes: picture.into_raw().into() })) {

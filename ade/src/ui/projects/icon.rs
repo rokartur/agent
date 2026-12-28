@@ -85,7 +85,7 @@ fn thumbnail(path: &std::path::Path) -> Result<String, String> {
     if !["png", "jpg", "jpeg", "webp", "ico", "gif"].contains(&kind.as_str()) {
         return Err("Choose a PNG, JPEG, WebP, ICO or GIF image.".into());
     }
-    let picture = image::load_from_memory(&std::fs::read(path).map_err(|error| error.to_string())?).map_err(unread)?;
+    let picture = gpui_kit::load_in_srgb(&std::fs::read(path).map_err(|error| error.to_string())?).map_err(unread)?;
     let picture = picture.resize(64, 64, image::imageops::FilterType::CatmullRom).into_rgba8();
     let mut canvas = image::RgbaImage::new(64, 64);
     image::imageops::overlay(&mut canvas, &picture, i64::from(64 - picture.width()) / 2, i64::from(64 - picture.height()) / 2);

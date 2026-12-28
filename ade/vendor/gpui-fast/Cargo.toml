@@ -219,6 +219,9 @@ default-features = false
 [dependencies.lyon_path]
 version = "1.0.19"
 
+[dependencies.moxcms]
+version = "0.8"
+
 [dependencies.num_cpus]
 version = "1.13"
 
