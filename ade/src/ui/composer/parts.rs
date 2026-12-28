@@ -47,6 +47,7 @@ pub fn add_menu(pictures: &[Attachment], mentions: Vec<(SharedString, String)>, 
     // The message field has rows of its own, unlike those of the kit's other menus.
     let (corner, clip, line) = (gpui_kit::Pixels::from(radius::PANEL) - px(6.), look.text_secondary, look.border);
     Menu::new("add")
+        .slides()
         .side(Side::Top)
         .align(Align::Start)
         .offset(8.)

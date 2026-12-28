@@ -9,7 +9,7 @@ import { FRAME, FRAMES, WebClock } from "./web-clock";
 const out = process.env.LOOK_OUT!;
 mkdirSync(out, { recursive: true });
 
-for (const [name, { scene, ready, steps }] of chosenFilms(process.env.LOOK_SCENES))
+for (const [name, { scene, ready, steps, still }] of chosenFilms(process.env.LOOK_SCENES))
   test(name, async ({ launch }) => {
     test.setTimeout(900_000);
     const home = homeOf(name);
@@ -40,12 +40,13 @@ for (const [name, { scene, ready, steps }] of chosenFilms(process.env.LOOK_SCENE
       // The host answers in its own time.
       await rest(80);
       await clock.frame();
-      for (let frame = 0; frame < FRAMES; frame++) {
+      if (still) await clock.by(480);
+      for (let frame = 0; frame < (still ? 1 : FRAMES); frame++) {
         if (frame) await clock.by(FRAME);
         if (process.env.LOOK_ASK) console.log(`ASK ${step} ${frame} ${JSON.stringify(await page.evaluate(readFileSync("/tmp/ade-gpui-ask.js", "utf8")))}`);
         await clock.picture(join(out, `motion-${name}-${step}-${frame}.web.png`));
       }
-      await clock.by(1200);
+      await clock.by(still ? 100 : 1200);
     }
     await quit();
   });

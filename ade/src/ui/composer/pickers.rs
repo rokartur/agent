@@ -29,6 +29,7 @@ use crate::ui::icons::{brand, icon};
 use crate::ui::keys;
 use crate::ui::kit::menu::{Item, Items, Menu};
 use crate::ui::kit::overlay::{self, Align, Initial, Side, Trigger};
+use crate::ui::kit::placeholder::{faint, tinted};
 use crate::ui::kit::popover::Popover;
 use crate::ui::kit::toast_stack::{self, Toast};
 use crate::ui::kit::tooltip::{Tooltip, tip};
@@ -69,6 +70,8 @@ pub struct Pickers {
     starring: bool,
     error: SharedString,
     panel: Option<Panel>,
+    /// The menu that closed, shown as it was while it fades.
+    leaving: Option<Panel>,
     /// The effort's own menu, opened by its command.
     effort: bool,
     _heard: [Subscription; 2],
@@ -150,7 +153,7 @@ impl Pickers {
     pub fn new(parallel: Entity<Parallel>, cx: &mut Context<Pickers>) -> Pickers {
         let favorites = query::blocking(FAVORITES, |app| starred(&app), cx);
         let heard = [query::watch(&favorites, cx), cx.observe(&parallel, |_, _, cx| cx.notify())];
-        Pickers { session: Session::default(), parallel, wanted: None, favorites, starring: false, error: SharedString::default(), panel: None, effort: false, _heard: heard }
+        Pickers { session: Session::default(), parallel, wanted: None, favorites, starring: false, error: SharedString::default(), panel: None, leaving: None, effort: false, _heard: heard }
     }
 
     pub fn session(&mut self, session: Session, cx: &mut Context<Self>) {
@@ -360,7 +363,11 @@ impl Pickers {
         }
         keys::values(window, [("modelPickerOpen", open)], cx);
         if !open {
-            self.panel = None;
+            self.leaving = self.panel.take();
+            if let Some(panel) = &mut self.leaving {
+                panel._heard.clear();
+                (panel.at, panel.over, panel.managing, panel.rests) = (None, None, None, None);
+            }
             cx.emit(PickerEvent::Back);
             cx.notify();
             return;
@@ -382,6 +389,7 @@ impl Pickers {
         let provider = self.first_provider(&rows);
         self.error = SharedString::default();
         let rail = (0..=names(&rows).len()).map(|_| cx.focus_handle()).collect();
+        self.leaving = None;
         self.panel = Some(Panel {
             search,
             provider,
@@ -804,6 +812,8 @@ impl Pickers {
         let follows = this.read(cx).panel.as_ref().filter(|panel| chosen && panel.follows).map(|panel| panel.scroll.clone());
         let followed = this.clone();
         let (focus, managed) = this.read(cx).panel.as_ref().map(|panel| (panel.focus.get(at).cloned(), panel.managed.clone())).unwrap_or_default();
+        // The mark of a row with a description stands at its first line.
+        let first = matches!(&act, Act::Pick(at, value) if this.read(cx).session.config[*at].choices.iter().any(|choice| choice.value == *value && !choice.description.is_empty()));
         let look = look(cx);
         let (over, picked, rests) = (this.clone(), this.clone(), act.clone());
         let side = match &act {
@@ -831,6 +841,7 @@ impl Pickers {
             .pl(px(10.))
             .pr(px(if checked.is_some() { 32. } else { 12. }))
             .text_color(look.foreground)
+            .transition_colors(duration::FAST)
             .when(chosen, |row| row.bg(look.surface_muted))
             .when_some(follows, |row, scroll| {
                 row.on_prepaint(move |bounds, window, cx| {
@@ -849,7 +860,19 @@ impl Pickers {
             .on_mouse_move(move |_, window, cx| over.update(cx, |this, cx| this.point(at, &rests, window, cx)))
             .when(!disabled, |row| row.on_click(move |event, window, cx| picked.update(cx, |this, cx| this.act(act.clone(), event.modifiers().shift, window, cx))))
             .child(content)
-            .when(checked == Some(true), |row| row.child(div().absolute().right(px(8.)).top_0().bottom_0().flex().items_center().text_color(look.foreground).child(icon("check", 16.))))
+            .when(checked == Some(true), |row| {
+                row.child(
+                    div()
+                        .absolute()
+                        .right(px(8.))
+                        .top(px(if first { 6. } else { 0. }))
+                        .bottom_0()
+                        .flex()
+                        .when(!first, |mark| mark.items_center())
+                        .text_color(look.foreground)
+                        .child(icon("check", 16.)),
+                )
+            })
     }
 
     fn model_rows(this: &Entity<Self>, option: &ConfigOption, next: &mut usize, cx: &mut App) -> Vec<AnyElement> {
@@ -886,7 +909,7 @@ impl Pickers {
             let levels = effort.as_ref().filter(|_| current || over.as_ref() == Some(&value)).map(|effort| levels(this, effort, &value, &name, current, cx));
             let star = {
                 let label = tr_with(if favorite { "Unfavorite {model}" } else { "Favorite {model}" }, &[("model", &name)], cx);
-                let glyph = div().flex().text_color(look(cx).text_muted).child(icon(if favorite { "star-fill" } else { "star" }, 16.));
+                let glyph = div().flex().child(icon(if favorite { "star-fill" } else { "star" }, 16.));
                 tip(Self::row(this, at + 1, Act::Star(value.clone()), label, None, glyph, starring, cx), tr(if favorite { "Remove favorite" } else { "Add favorite" }, cx))
             };
             let manage = Self::manage(
@@ -931,7 +954,7 @@ impl Pickers {
     /// "Manage": the model's place in the list and whether the list shows it.
     fn manage(this: &Entity<Self>, at: usize, value: &str, name: &SharedString, open: bool, moves: (bool, bool), hidden: bool, cx: &App) -> AnyElement {
         let label = tr_with("Manage {model}", &[("model", name)], cx);
-        let glyph = div().flex().items_center().gap(px(8.)).text_color(look(cx).text_muted).child(icon("ellipsis", 16.)).child(icon("chevron-right", 14.));
+        let glyph = div().flex().items_center().gap(px(8.)).child(icon("ellipsis", 16.)).child(div().flex().text_color(look(cx).text_muted).child(icon("chevron-right", 14.)));
         let row = Self::row(this, at, Act::Manage(value.into()), label, None, glyph, false, cx).aria_expanded(open).when(open, |row| row.bg(look(cx).surface_muted));
         if !open {
             return row.into_any_element();
@@ -956,8 +979,18 @@ impl Pickers {
         side_menu(("manage", at), at, row, content, changed, cx)
     }
 
-    /// What the open panel holds.
+    /// What the panel holds, open or on its way out.
     fn draw(this: &Entity<Self>, window: &mut Window, cx: &mut App) -> AnyElement {
+        if this.read(cx).panel.is_some() {
+            return Self::draw_open(this, window, cx);
+        }
+        this.update(cx, |this, _| this.panel = this.leaving.take());
+        let drawn = Self::draw_open(this, window, cx);
+        this.update(cx, |this, _| this.leaving = this.panel.take());
+        drawn
+    }
+
+    fn draw_open(this: &Entity<Self>, window: &mut Window, cx: &mut App) -> AnyElement {
         this.update(cx, |this, cx| this.learn(cx));
         let pickers = this.read(cx);
         let Some(panel) = &pickers.panel else { return div().into_any_element() };
@@ -1045,6 +1078,7 @@ impl Pickers {
             .flex_col()
             .max_h_full()
             .min_w_0()
+            .p(px(4.))
             .overflow_y_scroll()
             .track_scroll(&scroll)
             .children(drawn)
@@ -1080,19 +1114,26 @@ impl Pickers {
                 .rounded(radius::MD)
                 .px(px(8.))
                 .cursor_pointer()
+                .transition_colors(duration::FAST)
                 .when(pressed, |tab| tab.bg(back))
                 .hover(move |style| style.bg(back))
                 .on_click(move |_, window, cx| this.update(cx, |this, cx| this.show_provider(shown.clone(), window, cx)))
-                .child(if name.is_empty() { icon("star", 16.).into_any_element() } else { div().min_w_0().truncate().child(SharedString::from(name)).into_any_element() })
+                .child(if name.is_empty() {
+                    // It stands on a line of text, whose descent is under it.
+                    div().flex().mb(px(4.)).child(icon("star", 16.)).into_any_element()
+                } else {
+                    div().min_w_0().truncate().child(SharedString::from(name)).into_any_element()
+                })
                 .children(ring);
             tip(button, label).into_any_element()
         });
         let rail: Vec<_> = rail.collect();
         let focused = search.focus_handle(cx).is_focused(window);
-        let ring = focused.then(|| focus_ring(radius::MD, 1., 0., cx));
+        let ring = focused.then(|| focus_ring(radius::MD, 1., 1., cx));
         let look = look(cx);
         let mut field = input::Input::new(&search).appearance(false).bordered(false).focus_bordered(false).aria_label(tr("Search models", cx));
         field.style().refine(&text(gpui_kit::StyleRefinement::default(), 400, 14., 20.).h_auto().px(px(8.)).py(px(4.)));
+        let field = tinted(field, &search, Some(faint(cx)));
         let field = div().relative().flex_none().rounded(radius::MD).border_1().border_color(look.border).child(field).children(ring);
         let none = rows.is_empty().then(|| {
             let words = if searching { "No matching models." } else { "No recent or favorite models." };
@@ -1189,7 +1230,7 @@ impl Pickers {
             items.label(title.clone()).items(rows).min_w(px(192.)).max_w(px(320.))
         };
         let changed = cx.entity().downgrade();
-        let menu = Menu::new(("picker", at)).trigger(button).content(content).side(Side::Top).align(Align::Start).offset(8.).disabled(self.session.disabled).on_change(move |open, _, cx| {
+        let menu = Menu::new(("picker", at)).slides().trigger(button).content(content).side(Side::Top).align(Align::Start).offset(8.).disabled(self.session.disabled).on_change(move |open, _, cx| {
             let _ = changed.update(cx, |this, cx| {
                 if effort {
                     this.effort = open;
@@ -1210,6 +1251,7 @@ impl Pickers {
         let (title, disabled, this) = (tr("Agent", cx), self.session.disabled, cx.entity());
         let heading = title.clone();
         Menu::new("agent")
+            .slides()
             .trigger(move |trigger| PickerButton { id: "trigger".into(), trigger, name: format!("{title}: {shown}").into(), icon: None, label: shown, tip: title, keys: None, disabled })
             .content(move |items, _, _| {
                 let rows = agents.iter().map(|agent| {
@@ -1232,6 +1274,7 @@ impl Pickers {
             Initial::This(if panel.searches { panel.search.focus_handle(cx) } else { row.clone() })
         });
         Popover::new("models")
+            .springs()
             .open(self.panel.is_some())
             .on_change(move |open, window, cx| {
                 let _ = turned.update(cx, |this, cx| {
@@ -1250,7 +1293,6 @@ impl Pickers {
             .min_w(px(256.))
             .max_w(px(480.).min(window.viewport_size().width * 0.9))
             .max_h_full()
-            .p(px(4.))
             .shadow(raised())
             .into_any_element()
     }
@@ -1313,7 +1355,7 @@ fn levels(this: &Entity<Pickers>, effort: &ConfigOption, model: &str, name: &Sha
                 div()
                     .w_full()
                     .h(relative(((index as f32 + 1.) * 100. / count).round() / 100.))
-                    .rounded(px(2.))
+                    .rounded(px(4.))
                     .bg(color)
                     .opacity(if on { 0.8 } else { 0.25 })
                     .group_hover(group, |bar| bar.opacity(1.)),

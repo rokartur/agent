@@ -338,7 +338,7 @@ impl Render for ScheduledTasks {
             .children(tasks)
             .children(coming)
             .children(receiving);
-        div().flex().flex_col().gap(px(20.)).child(page).children(self.schedules.clone())
+        div().flex().flex_col().gap(px(16.)).child(page).children(self.schedules.clone())
     }
 }
 

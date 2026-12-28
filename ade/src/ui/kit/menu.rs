@@ -918,7 +918,7 @@ pub struct Menu {
     open: Option<bool>,
     change: Option<Change>,
     returns: Option<FocusHandle>,
-    springs: bool,
+    springs: Option<bool>,
 }
 
 impl Menu {
@@ -934,13 +934,19 @@ impl Menu {
             open: None,
             change: None,
             returns: None,
-            springs: false,
+            springs: None,
         }
     }
 
     /// Comes and goes as the page's `popup` does, whatever its dress.
     pub fn springs(mut self) -> Menu {
-        self.springs = true;
+        self.springs = Some(true);
+        self
+    }
+
+    /// Comes and goes as a dropdown menu does, whatever its dress.
+    pub fn slides(mut self) -> Menu {
+        self.springs = Some(false);
         self
     }
 
@@ -1022,7 +1028,7 @@ impl RenderOnce for Menu {
         Tree::follow(&tree, &state, cx);
         let popup = state.read(cx);
         let (open, focus, at) = (popup.is_open(), popup.trigger.clone(), popup.at.clone());
-        let motion = if dress == Dress::Dropdown && !self.springs { DROPDOWN.sample(&self.id, open, window, cx) } else { Motion::POPUP.sample_popup(&self.id, open, window, cx) };
+        let motion = if !self.springs.unwrap_or(dress != Dress::Dropdown) { DROPDOWN.sample(&self.id, open, window, cx) } else { Motion::POPUP.sample_popup(&self.id, open, window, cx) };
         let opens = if self.trigger.is_some() && !self.disabled { Opens::Press } else { Opens::Never };
         let child = match self.trigger {
             Some(trigger) => trigger(Trigger { open, focus }),

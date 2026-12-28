@@ -30,6 +30,8 @@ pub(crate) mod dispatch;
 pub(crate) mod dynamic_textures;
 pub(crate) mod element_scale;
 pub(crate) mod em_metrics;
+// Agent's addition.
+pub(crate) mod focus_ring;
 pub(crate) mod global_id;
 pub(crate) mod glyph_transform;
 pub(crate) mod glyphs;

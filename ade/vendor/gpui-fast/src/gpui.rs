@@ -141,6 +141,7 @@ pub use fast::dynamic_textures::{
 #[cfg(debug_assertions)]
 pub use fast::held_clock::{advance_clock, hold_clock};
 pub use fast::transitions::{PressPace, set_default_transition};
+pub use fast::focus_ring::{draws_own_focus_ring, set_focus_ring};
 pub use fast::layers::scene::{
     LAYER_TILE_TEXTURE_BASE, LayerContent, LayerFrame, LayerKey, SceneLayers, TileCoord,
     decode_layer_tile, layer_tile_id, layer_tile_texture_id, painted_path_key,

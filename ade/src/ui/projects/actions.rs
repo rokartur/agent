@@ -248,7 +248,7 @@ fn menu(session: &SessionInfo, window: &mut Window, cx: &mut App) -> Option<AnyE
 /// How a row of the card of thread details looks: `.thread-action`.
 fn detail(button: base::Button, cx: &App) -> base::Button {
     let hover = if look(cx).dark { gpui_kit::hsla(0., 0., 1., 0.08) } else { gpui_kit::hsla(0., 0., 0., 0.035) };
-    button.items_center().gap(px(10.)).h(px(32.)).px(px(10.)).py_0().rounded(px(8.)).hover(move |style| style.bg(hover))
+    text(button, 500, 13., 18.).items_center().justify_start().gap(px(10.)).h(px(32.)).px(px(10.)).py_0().rounded(px(8.)).hover(move |style| style.bg(hover))
 }
 
 /// Where the session works and on which computer, as a row of the card of thread details (`workspaceRow`).

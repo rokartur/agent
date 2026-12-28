@@ -3163,6 +3163,8 @@ impl Window {
 
         self.end_composition_before_focusing_native_view(handle.id, cx);
         self.focus = Some(handle.id);
+        // Agent's addition.
+        crate::fast::focus_ring::focus_is(self.focus);
         self.sync_native_view_focus();
         self.focus_generation = self.focus_generation.wrapping_add(1);
         self.clear_pending_keystrokes(cx);
@@ -4363,6 +4365,8 @@ impl Window {
         // Set up the per-App arena for element allocation during this draw.
         // This ensures that multiple test Apps have isolated arenas.
         let arena_scope = ElementArenaScope::enter(&cx.element_arena);
+        // Agent's addition.
+        crate::fast::focus_ring::focus_is(self.focus);
 
         if self.platform_window.prepare_frame() {
             self.refresh();

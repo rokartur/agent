@@ -3789,6 +3789,11 @@ impl Interactivity {
             {
                 style.refine(focus_visible_style);
             }
+
+            // Agent's addition.
+            if self.focus_visible_style.is_none() && focus_handle.is_focused(window) && window.focus_is_visible() {
+                crate::fast::focus_ring::show(&mut style, self.override_role, focus_handle.id, cx);
+            }
         }
 
         if !cx.has_active_drag() {

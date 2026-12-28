@@ -17,7 +17,7 @@ mkdirSync(out, { recursive: true });
 const pause = (time: number) => new Promise((resolve) => setTimeout(resolve, time));
 const BEHIND = process.env.ADE_TEST_BEHIND ? { DYLD_INSERT_LIBRARIES: process.env.ADE_TEST_BEHIND } : {};
 
-async function shoot(name: string, { scene, ready, steps }: Film, port: number) {
+async function shoot(name: string, { scene, ready, steps, still }: Film, port: number) {
   const home = homeOf(name);
   await scene.seed(home);
   if (scene.storage) {
@@ -45,17 +45,18 @@ async function shoot(name: string, { scene, ready, steps }: Film, port: number) 
       await act(web).catch((error: unknown) => console.log(`${name} ${step}: ${String(error).slice(0, 300)}`));
       await pause(80);
       await page.request("clock", { frame: true });
-      for (let frame = 0; frame < FRAMES; frame++) {
+      if (still) await by(page, 480);
+      for (let frame = 0; frame < (still ? 1 : FRAMES); frame++) {
         if (frame) await by(page, FRAME);
         await page.screenshot({ path: join(out, `motion-${name}-${step}-${frame}.gpui.png`) });
       }
-      await by(page, 1200);
+      await by(page, still ? 100 : 1200);
     }
   } finally {
     app.kill();
     await ended;
   }
-  for (const step of Object.keys(steps)) compareFrames(`motion-${name}-${step}`, FRAMES);
+  for (const step of Object.keys(steps)) compareFrames(`motion-${name}-${step}`, still ? 1 : FRAMES);
 }
 
 // One at a time: only one window has the keyboard.

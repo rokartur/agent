@@ -291,7 +291,14 @@ impl Details {
         }
         if self.open_in.as_ref().is_none_or(|(as_, _)| *as_ != toolbar) {
             let (session, mode) = (self.session.clone(), if toolbar { Mode::Toolbar } else { Mode::Panel });
-            self.open_in = Some((toolbar, cx.new(|cx| OpenIn::new(session, remote, mode, cx))));
+            self.open_in = Some((
+                toolbar,
+                cx.new(|cx| {
+                    let mut open_in = OpenIn::new(session, remote, mode, cx);
+                    open_in.bare = toolbar;
+                    open_in
+                }),
+            ));
         }
         self.open_in.as_ref().map(|(_, view)| view.clone().into_any_element())
     }

@@ -410,7 +410,7 @@ impl Transcript {
         if !self.opened && !rows.is_empty() {
             self.opened = true;
             if at_last_prompt && let Some(at) = shown::opening_row(rows) {
-                self.list.scroll_to(ListOffset { item_ix: at, offset_in_item: px(0.) });
+                self.to_top(at);
             }
         }
         if released && let Some(anchor) = self.anchor.take() {
@@ -534,8 +534,19 @@ impl Transcript {
     /// Shows the row at shown index `ix` at the top.
     pub(super) fn show_row(&mut self, ix: usize, cx: &mut Context<Transcript>) {
         self.release();
-        self.list.scroll_to(ListOffset { item_ix: ix, offset_in_item: px(0.) });
+        self.to_top(ix);
         cx.notify();
+    }
+
+    /// The row itself stands at the top, without the room the list has over its first one.
+    fn to_top(&self, ix: usize) {
+        self.list.scroll_to(ListOffset { item_ix: ix, offset_in_item: LIST_START });
+    }
+
+    /// The first row in view, one that shows in the room over the list too.
+    pub(super) fn top_row(&self) -> usize {
+        let top = self.list.logical_scroll_top();
+        if top.offset_in_item < LIST_START { top.item_ix.saturating_sub(1) } else { top.item_ix }
     }
 
     /// Shows it in the middle of the view.
@@ -572,7 +583,7 @@ impl Transcript {
     /// The step to the turn before or after the one at the top.
     pub fn step_turn(&mut self, forward: bool, cx: &mut Context<Transcript>) {
         let starts = shown::turn_starts(&self.shown.rows);
-        if let Some(ix) = shown::step_turn(&starts, self.list.logical_scroll_top().item_ix, forward) {
+        if let Some(ix) = shown::step_turn(&starts, self.top_row(), forward) {
             self.show_row(ix, cx);
         }
     }
@@ -693,7 +704,7 @@ impl Transcript {
     pub(super) fn scroll_to_row(&mut self, ix: usize, cx: &mut Context<Transcript>) {
         self.let_go();
         self.list.pause_following_tail();
-        self.list.scroll_to(ListOffset { item_ix: ix, offset_in_item: px(0.) });
+        self.to_top(ix);
         cx.notify();
     }
 
@@ -890,7 +901,7 @@ impl Transcript {
     fn tell_beside(&self, window: &mut Window) {
         const OVERSCAN: usize = 6;
         let (view, count) = (self.list.viewport_bounds(), self.shown.rows.len());
-        let first = self.list.logical_scroll_top().item_ix.min(count);
+        let first = self.top_row().min(count);
         let shown = |ix: &usize| self.list.bounds_for_item(*ix).is_some_and(|bounds| bounds.top() < view.bottom());
         let end = (first..count).take_while(shown).last().map_or(first, |last| last + 1);
         let above = (first.saturating_sub(OVERSCAN)..first).map(|ix| (ix, view.top() - px(40.) * (first - ix) as f32));
@@ -915,7 +926,7 @@ impl Transcript {
         if !self.list.viewport_bounds().contains(&at) {
             return None;
         }
-        let from = self.list.logical_scroll_top().item_ix;
+        let from = self.top_row();
         (from..self.shown.rows.len()).map_while(|ix| Some((ix, self.list.bounds_for_item(ix)?))).find(|(_, bounds)| bounds.contains(&at)).map(|(ix, _)| ix)
     }
 
@@ -1216,7 +1227,7 @@ impl Transcript {
 
     /// The visual answer that scrolled out over the top, small in the corner.
     fn draw_mini(&mut self, window: &mut Window, cx: &mut Context<Transcript>) -> Option<AnyElement> {
-        let top = self.list.logical_scroll_top().item_ix;
+        let top = self.top_row();
         let at = self.shown.rows.iter().rposition(|row| matches!(row.body, Body::Html { app: None, .. })).filter(|at| *at < top)?;
         let row = self.shown.rows[at].clone();
         let Body::Html { html, .. } = &row.body else { return None };

@@ -28,6 +28,7 @@ pub mod line_icon;
 pub mod markdown;
 pub mod menu;
 pub mod motion;
+pub mod neutral;
 pub mod overlay;
 pub mod placeholder;
 pub mod popover;
@@ -58,14 +59,15 @@ pub mod typeset;
 use std::time::Duration;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Div, ElementId, FocusHandle, FontFeatureTag, FontFeatures, Hsla, InspectedPart, Pixels, SharedString, Window, canvas, div, px};
+use gpui_kit::{App, Div, ElementId, ElementOutline, FocusHandle, FontFeatureTag, FontFeatures, Hsla, InspectedPart, Pixels, Role, SharedString, Window, canvas, div, px};
 
-use crate::look::{Look, duration, look, mix, mix_srgb};
+use crate::look::{Look, duration, look, mix, mix_srgb, radius};
 
 /// What the controls that open over a window need before the first window opens.
 pub fn install(cx: &mut App) {
     // The stylesheet has it for every control that names no transition of its own.
     gpui_kit::set_default_transition(duration::FAST);
+    gpui_kit::set_focus_ring(ring_of);
     overlay::install(cx);
     dialog::install(cx);
     context_menu::install(cx);
@@ -74,13 +76,24 @@ pub fn install(cx: &mut App) {
     toast_stack::install(cx);
 }
 
+/// The ring of a control that draws none itself. What sits in rows and scrollers that end at its edge has it inside.
+fn ring_of(role: Option<Role>, cx: &App) -> Option<(ElementOutline, Pixels)> {
+    let offset = match role? {
+        Role::Button | Role::DefaultButton | Role::DisclosureTriangle | Role::Link | Role::CheckBox | Role::RadioButton => 1.,
+        Role::Tab | Role::ListBoxOption | Role::TreeItem | Role::Row | Role::GridCell => -2.,
+        _ => return None,
+    };
+    let (width, offset) = if look(cx).choice.high_contrast { (3., 2.) } else { (2., offset) };
+    Some((ElementOutline { width: px(width), offset: px(offset), color: neutral::outline(cx), ..ElementOutline::default() }, radius::MD.into()))
+}
+
 /// The ring of the control with the keyboard's focus, a CSS `outline` of 2 px `offset` px off its edge: a child of the
 /// control, which has corners of `radius` and a border of `border`. The control must be `relative` and not clip.
 pub fn focus_ring(radius: impl Into<Pixels>, border: f32, offset: f32, cx: &App) -> Div {
-    let look = look(cx);
-    let width = if look.choice.high_contrast { 3. } else { 2. };
+    gpui_kit::draws_own_focus_ring();
+    let (width, offset) = if look(cx).choice.high_contrast { (3., 2.) } else { (2., offset) };
     let out = offset + width;
-    div().absolute().inset(px(-out - border)).rounded(radius.into() + px(out)).border(px(width)).border_color(look.focus_outline)
+    div().absolute().inset(px(-out - border)).rounded(radius.into() + px(out)).border(px(width)).border_color(neutral::outline(cx))
 }
 
 /// The ring of a control the web gives `transition-colors`, which brings the outline's color along from that of the
@@ -99,7 +112,7 @@ pub fn focus_ring_from(id: impl Into<ElementId>, from: Hsla, lasts: Duration, se
     }
     let id = ElementId::NamedInteger(format!("{id:?} ring").into(), turn.read(cx).1 as u64);
     let come = motion::along(motion::entering(id, false, lasts, window, cx), lasts, motion::STANDARD);
-    let to = look(cx).focus_outline;
+    let to = neutral::outline(cx);
     Some(focus_ring(radius, border, offset, cx).border_color(mix(to, come, from)))
 }
 

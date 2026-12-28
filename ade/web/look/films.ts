@@ -7,7 +7,8 @@ import { botsHere } from "./films-bots";
 import { prompt, records, SCENES, session, turn, type Scene } from "./scenes";
 
 type Act = (page: Page) => Promise<unknown>;
-export type Film = { scene: Scene; ready?: Act; steps: Record<string, Act> };
+/** `still`: only the rest after each step, for what does not move. */
+export type Film = { scene: Scene; ready?: Act; steps: Record<string, Act>; still?: boolean };
 
 const button =
   (name: string | RegExp, nth = 0): Act =>
@@ -48,7 +49,20 @@ const bound = (scene: string, ids: string[], steps: Film["steps"], ready?: Act):
   return film;
 };
 
+/** The ring of the focus on `times` controls, one after another. */
+const walk = (scene: string, times: number, ready?: Act): Film => ({
+  ...on(scene, Object.fromEntries(Array.from({ length: times }, (_, nth) => [`t${nth}`, key("Tab")])), ready),
+  still: true,
+});
+
 export const FILMS: Record<string, Film> = {
+  walk_thread: walk("thread", 40),
+  walk_bar: walk("bar", 30),
+  walk_settings: walk("thread", 45, key("Meta+Comma")),
+  walk_composer: walk("composer_idle", 14, field),
+  walk_details: { ...bound("thread", ["ade::ThreadDetails"], walk("thread", 24).steps, run(0)), still: true },
+  walk_usage: walk("usage_cost", 24, key("Meta+u")),
+  walk_review: walk("thread", 24, button("Right panel")),
   app_jump: bound("bar", ["ade::JumpPalette"], { open: run(0), typed: typed("page"), none: typed("zz"), cleared: key("Escape"), down: key("ArrowDown"), close: key("Escape") }),
   app_quick: bound("thread", ["ade::QuickOpen"], { open: run(0), typed: typed("main"), close: key("Escape") }),
   app_lines: bound("thread", ["ade::SearchFiles"], { open: run(0), typed: typed("return"), close: key("Escape") }),

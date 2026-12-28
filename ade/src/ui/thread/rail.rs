@@ -50,7 +50,7 @@ pub fn rail(this: &Transcript, window: &mut Window, cx: &mut Context<Transcript>
     let reach = width >= px(14.);
     let frame = window.viewport_size().height;
     let tall = height(starts.len(), frame);
-    let top = this.list.logical_scroll_top().item_ix;
+    let top = this.top_row();
     let bottom = (top..count).take_while(|ix| this.list.bounds_for_item(*ix).is_some_and(|bounds| bounds.top() < view.bottom())).last().unwrap_or(top);
     let look = look(cx);
     let (foreground, muted, pressed) = (look.foreground, look.text_muted, look.surface_muted);

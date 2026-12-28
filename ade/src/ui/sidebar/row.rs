@@ -484,6 +484,8 @@ impl Sidebar {
         let recede = recedes(row.status, thread.unread(), woken, current || picked);
         let pointed = self.pointed(key, &id, drawing, window, cx);
         let awake = pointed || current;
+        // The keyboard lights the title of a row only where it shows its ring.
+        let lit = self.list.hovered.as_deref() == Some(key) || focus_visible(&self.list.focus(key, cx), window);
         let now = self.now.timestamp().as_millisecond();
         let time = match item.shelf {
             Shelf::Snoozed => snooze::wake_label(kept.and_then(|kept| kept.snoozed_until.as_deref()), &self.now, &snooze::written(cx)),
@@ -505,7 +507,7 @@ impl Sidebar {
         let label = drawing.tones.label;
         let title_color = match recede {
             _ if quiet => label,
-            Some(_) if !pointed => fade(foreground, 0.75),
+            Some(_) if !lit => fade(foreground, 0.75),
             _ => foreground,
         };
 

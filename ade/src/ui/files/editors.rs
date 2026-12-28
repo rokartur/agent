@@ -190,6 +190,8 @@ pub struct OpenIn {
     pub on_remote: bool,
     /// The file would run when its own app opened it.
     pub executable: bool,
+    /// Without its outline, as in the row of the machine in a thread's details.
+    pub bare: bool,
     mode: Mode,
     problem: Option<SharedString>,
     choosing: bool,
@@ -199,7 +201,7 @@ pub struct OpenIn {
 impl OpenIn {
     pub fn new(session: String, on_remote: bool, mode: Mode, cx: &mut Context<OpenIn>) -> OpenIn {
         let editors = installed(cx);
-        OpenIn { session, file: OpenFile::default(), on_remote, executable: false, mode, problem: None, choosing: false, _editors: query::watch(&editors, cx) }
+        OpenIn { session, file: OpenFile::default(), on_remote, executable: false, bare: false, mode, problem: None, choosing: false, _editors: query::watch(&editors, cx) }
     }
 
     fn open(&mut self, editor: &'static str, cx: &mut Context<OpenIn>) {
@@ -305,7 +307,7 @@ impl Render for OpenIn {
             .items_center()
             .rounded(radius::LG)
             .when(panel, |group| group.w_full().hover(move |style| style.bg(over)))
-            .when(!panel, |group| group.h(px(24.)).w(px(50.)).border_1().border_color(look.border))
+            .when(!panel, |group| group.h(px(24.)).w(px(50.)).border_1().border_color(if self.bare { gpui_kit::transparent_black() } else { look.border }))
             .when(choosing, |group| group.bg(over))
             .child(main)
             .child(div().flex_none().w(px(1.)).h(px(16.)).when(choosing, |divider| divider.bg(line)).group_hover("open-in", move |divider| divider.bg(line)))

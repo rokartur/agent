@@ -46,6 +46,7 @@ use crate::ui::environments::{Handoff, MoveProposal};
 use crate::ui::files::link::{Target as FileTarget, file_link};
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::dialog::{self, Dialog, Handle, Header};
+use crate::ui::kit::neutral::neutral;
 use crate::ui::kit::toast_stack::{self, Toast};
 use crate::ui::nav::{self, Go, OpenFile, Page, Shown};
 use crate::ui::navigation::is_scratch;
@@ -1685,14 +1686,14 @@ impl Render for Thread {
         });
         under.extend(bots::answers(&self.id, take, window, cx).map(|part| slot(part).into_any_element()));
         if moves.is_none() && self.left.is_none() && read {
-            under.push(slot(self.now.clone().into_any_element()).into_any_element());
+            under.push(slot(neutral(self.now.clone()).into_any_element()).into_any_element());
             if open && !offline {
                 under.extend(self.idle.iter().map(|idle| slot(idle.clone().into_any_element()).into_any_element()));
             }
             under.extend(self.composer.iter().map(|composer| {
                 let most = if composer.read(cx).asks() { 0.85 } else { 0.65 };
                 let field = div().mx_auto().flex().flex_none().flex_col().w(column).max_h(relative(most)).when(!blank, |field| field.pt(page::px(8.)).pb(page::px(24.)));
-                field.child(composer.clone()).into_any_element()
+                field.child(neutral(composer.clone())).into_any_element()
             }));
         }
         let backdrop = blank.then(|| backdrop::behind(column, inset, window, cx)).flatten();
