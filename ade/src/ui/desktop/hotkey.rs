@@ -196,9 +196,8 @@ pub fn flight(window: &Window, cx: &App) -> Option<AnyElement> {
         Animation::new(FLIGHT).with_easing(move |t| curve.sample(t)),
         move |picture, done| {
             let (way, scale, clear) = frame(done);
-            let now = size(whole.width * scale, whole.height * scale);
-            let at = point(middle.x + (end.x - middle.x) * way - now.width / 2., middle.y + (end.y - middle.y) * way - now.height / 2.);
-            picture.left(at.x).top(at.y).w(now.width).h(now.height).opacity(clear)
+            let picture = picture.left(middle.x - whole.width / 2.).top(middle.y - whole.height / 2.).w(whole.width).h(whole.height);
+            picture.scale(scale).translate((end.x - middle.x) * way, (end.y - middle.y) * way).fade(clear)
         },
     );
     Some(moved.into_any_element())

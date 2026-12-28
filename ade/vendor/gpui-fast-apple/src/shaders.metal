@@ -57,6 +57,7 @@ float4 background_color(PreparedBackground prepared, Background background,
 bool has_rounded_corners(Corners_ScaledPixels corner_radii);
 bool has_border(Edges_ScaledPixels border_widths);
 bool is_shaped(Quad quad);
+bool lies_between_pixels(Bounds_ScaledPixels bounds);
 
 struct QuadFragmentInput {
   uint quad_id [[flat]];
@@ -75,7 +76,17 @@ float quad_depth(uint quad_id, float depth_scale) {
 bool is_opaque_rectangle(Quad quad) {
   return quad.background.tag == 0u && quad.background.solid.a >= 1.0 &&
          !has_rounded_corners(quad.corner_radii) &&
-         !has_border(quad.border_widths);
+         !has_border(quad.border_widths) &&
+         !lies_between_pixels(quad.bounds);
+}
+
+// Agent's addition: whether an edge falls inside a pixel, as one does that is on its way under a `scale` or `translate`.
+// Everything at rest stands on whole pixels.
+bool lies_between_pixels(Bounds_ScaledPixels bounds) {
+  float2 origin = float2(bounds.origin.x, bounds.origin.y);
+  float2 corner = origin + float2(bounds.size.width, bounds.size.height);
+  float2 off = max(abs(origin - round(origin)), abs(corner - round(corner)));
+  return max(off.x, off.y) > 0.015;
 }
 
 vertex QuadFragmentInput quad_vertex(
@@ -93,8 +104,16 @@ vertex QuadFragmentInput quad_vertex(
   }
 
   float2 unit_vertex = float2(float(vertex_id & 1u), 0.5 * float(vertex_id & 2u));
+  // Agent's change: the pixels an edge falls in are drawn too, as far as they are covered.
+  Bounds_ScaledPixels covered = quad.bounds;
+  if (lies_between_pixels(quad.bounds)) {
+    covered.origin.x -= 0.5;
+    covered.origin.y -= 0.5;
+    covered.size.width += 1.0;
+    covered.size.height += 1.0;
+  }
   ClippedVertex clipped =
-      clip_to_mask(unit_vertex, quad.bounds, quad.content_mask.bounds);
+      clip_to_mask(unit_vertex, covered, quad.content_mask.bounds);
   float4 device_position =
       to_device_position_impl(clipped.position, viewport_size);
   device_position.z = quad_depth(quad_id, *depth_scale);
@@ -177,7 +196,9 @@ fragment float4 quad_fragment(QuadFragmentInput input [[stage_in]],
     straight_border_inner_corner_to_point.y < -antialias_threshold;
 
   // Fast path for points that must be part of the background
-  if (is_within_inner_straight_border && !is_near_rounded_corner) {
+  bool between = lies_between_pixels(quad.bounds);
+  if (is_within_inner_straight_border && !is_near_rounded_corner &&
+      (!between || max(corner_to_point.x, corner_to_point.y) < -antialias_threshold)) {
     return background;
   }
 
@@ -212,7 +233,7 @@ fragment float4 quad_fragment(QuadFragmentInput input [[stage_in]],
   float border_sdf = max(inner_sdf, outer_sdf);
 
   float4 color = background;
-  if (border_sdf < antialias_threshold) {
+  if (border_sdf < antialias_threshold && (!between || max(border.x, border.y) > 0.0)) {
     float4 border_color = input.border_color;
 
     // Dashed border logic when border_style == 1
@@ -1381,7 +1402,8 @@ bool has_border(Edges_ScaledPixels border_widths) {
 }
 
 bool is_shaped(Quad quad) {
-  return has_rounded_corners(quad.corner_radii) || has_border(quad.border_widths);
+  return has_rounded_corners(quad.corner_radii) || has_border(quad.border_widths) ||
+         lies_between_pixels(quad.bounds);
 }
 
 // Agent's addition: what lies under an element, blurred. See `src/fast/backdrop.rs`.

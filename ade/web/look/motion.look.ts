@@ -25,6 +25,8 @@ for (const name of PIECES)
     await page.mouse.move(size[0] - 1, size[1] - 1);
     await page.waitForTimeout(500);
     await clock.hold();
+    // A step that waits lets the page's own time pass.
+    page.waitForTimeout = (time) => clock.by(time);
     const film = async (step: string) => {
       for (let frame = 0; frame < FRAMES; frame++) {
         if (frame) await clock.by(FRAME);

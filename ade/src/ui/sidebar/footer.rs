@@ -26,7 +26,7 @@ use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::overlay::Popup;
 use crate::ui::kit::popover::Popover;
-use crate::ui::kit::{focus_ring, focus_visible, tooltip};
+use crate::ui::kit::{focus_ring, focus_visible, motion, tooltip};
 use crate::ui::nav::{self, Forge, Go, Page};
 use crate::ui::workspace::controls::Tool;
 use crate::ui::{data, diagnostics};
@@ -129,7 +129,7 @@ impl Sidebar {
         let stays = chips || archived || hidden || !by_project;
         let shown = self.footer_shown(window, cx);
         // The strip fades in over the list; gone, it leaves at once, as `visibility` does.
-        let seen = transition("switches", if stays || shown { 1f32 } else { 0. }, Transition::new(Duration::from_millis(120)), window, cx);
+        let seen = transition("switches", if stays || shown { 1f32 } else { 0. }, Transition::new(Duration::from_millis(120)).easing(motion::easing(motion::EASE)), window, cx);
         if !stays && !shown {
             self.footer.over_switches = false;
             return None;
@@ -216,7 +216,7 @@ impl Sidebar {
         let held = self.footer.awake.data(cx).is_some_and(|state| state.awake.held);
         let open = self.footer.bell || self.footer.pill.open;
         let seen = self.footer_shown(window, cx) || held || open || !news.is_empty();
-        let seen = transition("actions", if seen { 1f32 } else { 0. }, Transition::new(Duration::from_millis(120)), window, cx);
+        let seen = transition("actions", if seen { 1f32 } else { 0. }, Transition::new(Duration::from_millis(120)).easing(motion::easing(motion::EASE)), window, cx);
         let awake = self.keep_awake(window, cx);
         let this = cx.weak_entity();
         let stop: diagnostics::Stop = std::rc::Rc::new(move |id, turn, window, cx| {

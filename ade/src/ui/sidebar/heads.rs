@@ -46,7 +46,7 @@ impl Sidebar {
         let (muted, target) = (look(cx).text_muted, self.target.as_deref() == Some(item));
         let focus = self.list.focus(item, cx);
         let label = tr(shelf.label(), cx);
-        let fold = chevron(SharedString::from(format!("fold:{item}")), expanded, 12., window, cx);
+        let fold = chevron(SharedString::from(format!("fold:{item}")), expanded, 12.);
         let button = text(head(item, &focus, window, cx), 500, 12., 16.)
             .accessibility_label(format!("{label} {rows}"))
             .aria_expanded(expanded)
@@ -130,7 +130,7 @@ impl Sidebar {
             div().id(id).role(gpui_kit::Role::Image).aria_label(tr(name, cx)).flex().flex_none().text_color(muted).child(icon(glyph, 12.))
         };
         let figures = if folder.collapsed && self.bots.is_some() { bots::miniatures(&folder.project, &self.bots_listed(cx), window, cx) } else { None };
-        let fold = chevron(SharedString::from(format!("fold:{item}")), !folder.collapsed, 14., window, cx);
+        let fold = chevron(SharedString::from(format!("fold:{item}")), !folder.collapsed, 14.);
         let mut name = tr_with("{name} project", &[("name", &folder.label)], cx).to_string();
         for (says, on) in [("Pinned", folder.pinned), ("Hidden", folder.hidden)] {
             if on {
@@ -196,7 +196,7 @@ impl Sidebar {
         let tint = of.color.as_deref().filter(|_| self.facts.prefs.group_tint).and_then(group_color).map(|color| fade(color, 0.09));
         let over = mix_srgb(tint.unwrap_or(gpui_kit::transparent_black()), 0.955, foreground);
         let status = group.urgency.filter(|_| of.collapsed);
-        let fold = chevron(SharedString::from(format!("fold:{item}")), !of.collapsed, 14., window, cx);
+        let fold = chevron(SharedString::from(format!("fold:{item}")), !of.collapsed, 14.);
         let glyph = match &of.icon {
             Some(own) => div().text_size(px(13.)).child(own.clone()),
             None => div().child(icon("layers", 14.)),

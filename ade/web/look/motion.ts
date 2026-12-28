@@ -48,8 +48,10 @@ async function shoot(name: string, port: number) {
     await film("rest");
     for (const [step, { gpui }] of Object.entries(then)) {
       for (const line of gpui) {
+        const key = /^(press|lift) (\w+)$/.exec(line);
         const wait = /^wait (\d+)$/.exec(line);
         if (wait) await by(page, Number(wait[1]));
+        else if (key) await page.keyboard[key[1] === "press" ? "down" : "up"](key[2]!);
         else await page.input(line).catch((error: unknown) => console.log(`${name} ${step}: ${String(error)}`));
       }
       await pause(20);

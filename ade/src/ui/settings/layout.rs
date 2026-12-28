@@ -15,8 +15,8 @@ use gpui_kit::base::{self, ElementExt as _, Placement};
 use gpui_kit::component::input::{InputEvent, MoveDown, MoveUp};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Div, Element, ElementId, Entity, FocusHandle, Global, GlobalElementId, InspectorElementId, LayoutId, Pixels, Role, ScrollHandle, SharedString, Stateful, Subscription,
-    Task, Transformation, Window, WindowId, div, percentage, px,
+    AnyElement, App, Bounds, BoxShadow, Div, Element, ElementId, Entity, FocusHandle, Global, GlobalElementId, InspectorElementId, LayoutId, Pixels, Role, ScrollHandle, SharedString, Stateful,
+    Subscription, Task, Transformation, Window, WindowId, div, percentage, px,
 };
 
 use super::policy;
@@ -249,7 +249,8 @@ fn pulsing(id: &SharedString, focus: &FocusHandle, window: &mut Window, cx: &mut
     window.request_animation_frame();
     let turn = (elapsed.as_secs_f32() / PULSE.as_secs_f32()).fract();
     let half = motion::easing([0.42, 0., 0.58, 1.]).sample(if turn < 0.5 { turn * 2. } else { 2. - turn * 2. });
-    Some(div().absolute().inset_0().rounded(radius::XL).border(px(2. * half)).border_color(fade(look(cx).window_primary, 0.7 * half)))
+    let ring = BoxShadow { color: fade(look(cx).window_primary, 0.7 * half), offset: Default::default(), blur_radius: px(0.), spread_radius: px(2. * half), inset: true };
+    Some(div().absolute().inset_0().rounded(radius::XL).shadow(vec![ring]))
 }
 
 /// `element` as the place a link names `id`: it can hold the focus, is scrolled to, and lights up when it is shown.

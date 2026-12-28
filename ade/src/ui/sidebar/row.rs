@@ -639,7 +639,11 @@ impl Sidebar {
             }
             surface = surface.children(own_review);
         }
-        let surface = surface.transition_colors(Duration::from_millis(150)).opacity(if recede == Some(Recedes::Working) && !pointed { 0.7 } else { 1. });
+        let surface = match recede {
+            // Its dimming alone moves, the ground of the others does.
+            Some(Recedes::Working) => surface.transition_eased(Duration::from_millis(150)).transition_opacity_alone().opacity(if pointed { 1. } else { 0.7 }),
+            _ => surface,
+        };
 
         let children = self.child_words(&thread, cx).map(|words| {
             let (secondary, of) = (look(cx).text_secondary, id.clone());

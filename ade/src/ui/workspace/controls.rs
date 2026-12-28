@@ -85,7 +85,7 @@ impl RenderOnce for Tool {
             .justify_center()
             .size(px(self.side))
             .rounded(self.corners)
-            .transition_colors(Duration::from_millis(120))
+            .transition_eased(Duration::from_millis(120))
             .when_some(self.pressed, |tool, pressed| tool.aria_toggled(if pressed { gpui_kit::Toggled::True } else { gpui_kit::Toggled::False }))
             .when(self.pressed == Some(true), |tool| tool.bg(over).text_color(color))
             .when(self.click.is_none(), |tool| tool.opacity(0.5))

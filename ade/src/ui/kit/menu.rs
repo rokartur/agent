@@ -25,7 +25,7 @@ use gpui_kit::{
 
 pub use super::overlay::{Align, Side, Trigger};
 use super::overlay::{Anchored, Change, Floating, GROW, Initial, Kind, Motion, Opens, Place, Popup, Pose, Start, dragged};
-use super::{focus_ring, focus_visible};
+use super::{focus_ring, focus_visible, motion};
 use crate::look::{duration, fade, floating, look, mix, radius, raised, text};
 use crate::ui::icons::icon;
 use crate::ui::popup;
@@ -780,6 +780,15 @@ fn draw(tree: &Entity<Tree>, depth: usize, index: usize, item: Item, submenu: Op
         .transition_colors(if menu { duration::FAST } else { duration::INSTANT })
         .when(dress == Dress::Context && !disabled, |row| row.active(move |style| style.bg(pressed)));
     row.style().refine(&item.style);
+    if dress == Dress::Dropdown {
+        // The rows come in one after the other, the first five of them.
+        let waits = Duration::from_millis(18) * index.min(4) as u32;
+        let elapsed = motion::entering(("row comes", index), true, waits + duration::STANDARD, window, cx);
+        let come = motion::along(elapsed.saturating_sub(waits), duration::STANDARD, motion::ENTER);
+        if come < 1. {
+            row = row.fade(come).translate(px(0.), px(-2. * (1. - come)));
+        }
+    }
     let row = row
         .on_mouse_move(move |event: &MouseMoveEvent, window, cx| {
             if menu && disabled {

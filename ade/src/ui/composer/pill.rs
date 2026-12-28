@@ -11,7 +11,7 @@ use gpui_kit::{Animation, AnimationExt as _, AnyElement, App, Div, ElementId, Hs
 use crate::look::page::{px, text};
 use crate::look::{fade, look, mix_srgb, radius, shadow};
 use crate::ui::icons::icon;
-use crate::ui::kit::{focus_ring, focus_visible, tabular};
+use crate::ui::kit::{focus_ring, focus_visible, motion, tabular};
 
 type Toggle = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -32,8 +32,13 @@ fn enters(pill: Stateful<Div>, id: &'static str, cx: &App) -> AnyElement {
     if look(cx).reduced_motion {
         return pill.into_any_element();
     }
-    let ease = |at: f32| 1. - (1. - at).powi(3);
-    pill.relative().with_animation(id, Animation::new(Duration::from_millis(260)).with_easing(ease), |pill, at| pill.opacity((at * 1.7).min(1.)).top(px(3. * (1. - at)))).into_any_element()
+    const LASTS: Duration = Duration::from_millis(260);
+    let come = motion::easing([0.2, 0.8, 0.2, 1.]);
+    let moved = move |pill: Stateful<Div>, at: f32| {
+        let (seen, come) = (motion::along(LASTS.mul_f32(at), Duration::from_millis(150), motion::EASE), come.sample(at));
+        pill.fade(seen).scale(0.96 + 0.04 * come).translate(px(0.), px(3. * (1. - come)))
+    };
+    pill.with_animation(id, Animation::new(LASTS), moved).into_any_element()
 }
 
 /// A sentence about the last action, as wide as its words (`.activity-note`).

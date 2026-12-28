@@ -21,6 +21,7 @@ use crate::look::{fade, look, radius, text};
 use crate::query::{self, Held};
 use crate::ui::data;
 use crate::ui::icons::{brand, icon};
+use crate::ui::kit::motion::Turning;
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::tabular;
 use crate::ui::kit::toast_stack::{self, Toast};
@@ -334,7 +335,8 @@ impl Lineage {
             let shown = self.unfolded.get(&agent.call).copied().unwrap_or(agent.status == Status::Running);
             let words: SharedString = format!("{} agents", done_of(&agent.members)).into();
             let call = agent.call.clone();
-            let fold = row("members", words.clone(), cx).h(px(28.)).aria_expanded(shown).child(icon(if shown { "chevron-down" } else { "chevron-right" }, 14.)).child(words);
+            let turning = Turning::new(SharedString::from(format!("turn {}", agent.call)), icon("chevron-down", 14.), if shown { 0. } else { -0.25 });
+            let fold = row("members", words.clone(), cx).h(px(28.)).aria_expanded(shown).child(turning).child(words);
             let fold = small(fold, cx).font_features(tabular()).on_click(cx.listener(move |this, _, _, cx| {
                 this.unfolded.insert(call.clone(), !shown);
                 cx.notify();
@@ -450,7 +452,7 @@ impl Render for Lineage {
                 .child(div().min_w_0().flex_1().truncate().child("Previous agents"))
                 .children(failed)
                 .child(small(div(), cx).flex_none().font_features(tabular()).child(previous.to_string()))
-                .child(icon(if self.previous { "chevron-down" } else { "chevron-right" }, 14.).text_color(muted))
+                .child(Turning::new("previous turn", icon("chevron-down", 14.).text_color(muted), if self.previous { 0. } else { -0.25 }))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.previous = !this.previous;
                     cx.notify();

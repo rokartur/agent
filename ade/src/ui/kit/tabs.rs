@@ -6,6 +6,7 @@ use gpui_kit::base::{self, Transition, transition};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, FocusHandle, Hsla, KeyDownEvent, Role, SharedString, Window, div, px};
 
+use super::overlay::arrive;
 use super::strip::{PADDING, Strip, key_target, pill};
 use super::{focus_ring, focus_visible, motion, part};
 use crate::look::{duration, look, radius, text};
@@ -74,6 +75,16 @@ impl RenderOnce for Tabs {
         let x = transition(part(&self.id, "x"), f32::from(x), slide(), window, cx);
         let width = transition(part(&self.id, "width"), f32::from(width), slide(), window, cx);
         let rings: Vec<_> = handles.iter().map(|handle| focus_visible(handle, window).then(|| focus_ring(radius::CONTROL, 0., -2., cx))).collect();
+        // The content of a tab to the right comes from the right, and the other way around.
+        let turned = window.use_keyed_state(part(&self.id, "content"), cx, |_, _| (chosen, 0_usize, 0.));
+        let (was, turn, side) = *turned.read(cx);
+        let (turn, side) = if was == chosen { (turn, side) } else { (turn + 1, if was > chosen { -8. } else { 8. }) };
+        if was != chosen {
+            turned.update(cx, |turned, _| *turned = (chosen, turn, side));
+        }
+        let mut come = |name: &str, motion: Transition| arrive(ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), format!("content {name} {turn}").into()), turn == 0, motion, window, cx);
+        let seen = come("seen", Transition::new(duration::STANDARD).easing(motion::easing(motion::ENTER)));
+        let away = side * (1. - come("place", slide()));
         let overflow = strip.before || strip.after;
         let edges = overflow.then(|| {
             [(false, "Scroll tabs left", strip.before), (true, "Scroll tabs right", strip.after)].map(|(end, name, more)| {
@@ -171,10 +182,8 @@ impl RenderOnce for Tabs {
             .when(strip.before, |row| row.child(Strip::fade(ground, EDGE + 2., false).rounded_l(radius::PANEL)))
             .when(strip.after, |row| row.child(Strip::fade(ground, EDGE + 2., true).rounded_r(radius::PANEL)))
             .children(edges.into_iter().flatten());
-        div()
-            .relative()
-            .w_full()
-            .when(count > 0, |tabs| tabs.child(div().flex().child(row)))
-            .children(self.content.map(|content| text(div(), 400, 14., 20.).id(part(&self.id, "panel")).role(Role::TabPanel).mt(px(12.)).text_color(look.text_secondary).child(content)))
+        div().relative().w_full().when(count > 0, |tabs| tabs.child(div().flex().child(row))).children(self.content.map(|content| {
+            text(div(), 400, 14., 20.).id(part(&self.id, "panel")).role(Role::TabPanel).translate(px(away), px(0.)).fade(seen).mt(px(12.)).text_color(look.text_secondary).child(content)
+        }))
     }
 }

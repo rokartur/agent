@@ -5,8 +5,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::base::{Easing, LinearStop, Spring, Transition, spring, transition};
+use gpui_kit::component::Icon;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Div, ElementId, Pixels, SharedString, Window, canvas, div, px};
+use gpui_kit::{App, Div, ElementId, Pixels, SharedString, Transformation, Window, canvas, div, percentage, px};
 
 use super::{part, tabular};
 use crate::look::{duration, look};
@@ -47,9 +48,59 @@ pub fn spring_curve() -> Easing {
     Easing::linear_stops(STOPS.map(LinearStop::new)).expect("the stops are numbers")
 }
 
+/// An icon that turns with what it stands for, such as the chevron of something that folds.
+#[derive(IntoElement)]
+pub struct Turning {
+    id: ElementId,
+    icon: Icon,
+    /// In parts of a whole turn.
+    to: f32,
+    lasts: Duration,
+    curve: [f32; 4],
+}
+
+impl Turning {
+    /// Turned by `to` parts of a whole turn, `transition-transform`.
+    pub fn new(id: impl Into<ElementId>, icon: Icon, to: f32) -> Turning {
+        Turning { id: id.into(), icon, to, lasts: duration::FAST, curve: STANDARD }
+    }
+
+    pub fn lasts(mut self, lasts: Duration, curve: [f32; 4]) -> Turning {
+        (self.lasts, self.curve) = (lasts, curve);
+        self
+    }
+}
+
+impl RenderOnce for Turning {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let at = transition(self.id, self.to, Transition::new(self.lasts).easing(easing(self.curve)), window, cx);
+        self.icon.transform(Transformation::rotate(percentage(at.rem_euclid(1.))))
+    }
+}
+
 /// Where a change that began `elapsed` ago and takes `lasts` stands, 0 to 1.
 pub fn along(elapsed: Duration, lasts: Duration, curve: [f32; 4]) -> f32 {
     easing(curve).sample((elapsed.as_secs_f32() / lasts.as_secs_f32()).min(1.))
+}
+
+/// How long ago something was drawn for the first time, for what it does as it comes. With `later` its start is there for
+/// a frame, as `data-starting-style` of the web's panels is. Keeps the window drawing until `lasts` is over.
+pub fn entering(id: impl Into<ElementId>, later: bool, lasts: Duration, window: &mut Window, cx: &mut App) -> Duration {
+    let now = cx.background_executor().now();
+    let state = window.use_keyed_state(id.into(), cx, |_, _| (now, (!later).then_some(now)));
+    if look(cx).reduced_motion {
+        return lasts;
+    }
+    let (first, mut since) = *state.read(cx);
+    if since.is_none() && now > first {
+        since = Some(now);
+        state.update(cx, |state, _| state.1 = since);
+    }
+    let elapsed = since.map_or(Duration::ZERO, |since| now.saturating_duration_since(since));
+    if elapsed < lasts {
+        window.request_animation_frame();
+    }
+    elapsed
 }
 
 /// Content that has just changed to `now`: what it was, and how long ago. None at rest, on the first showing, and with
@@ -146,7 +197,7 @@ pub fn swap_icon<E: IntoElement>(id: impl Into<ElementId>, key: &SharedString, c
 
 /// How a digit's wheel comes to its new place.
 #[derive(Clone, Copy)]
-pub enum Turning {
+pub enum Wheels {
     /// As in `RollingNumber`.
     Sprung,
     /// As in `AnimatedCounter`.
@@ -156,7 +207,7 @@ pub enum Turning {
 /// A number whose digits turn to their new values like wheels, the way the whole number went; a digit is gone when it is
 /// `1 / fades` of the font's `size` from its place.
 #[allow(clippy::too_many_arguments)]
-pub fn wheels(id: ElementId, value: f64, written: &str, size: f32, line: f32, fades: f32, turning: Turning, window: &mut Window, cx: &mut App) -> Div {
+pub fn wheels(id: ElementId, value: f64, written: &str, size: f32, line: f32, fades: f32, turning: Wheels, window: &mut Window, cx: &mut App) -> Div {
     struct Wheel {
         digit: u32,
         target: f32,
@@ -199,8 +250,8 @@ pub fn wheels(id: ElementId, value: f64, written: &str, size: f32, line: f32, fa
                 }
                 let target = wheel.read(cx).target;
                 let at = match turning {
-                    Turning::Sprung => spring(part(&id, "turn"), target, SMOOTH.with_epsilon(0.002), window, cx),
-                    Turning::Eased => transition(part(&id, "turn"), target, Transition::new(ROLL).easing(easing(STANDARD)), window, cx),
+                    Wheels::Sprung => spring(part(&id, "turn"), target, SMOOTH.with_epsilon(0.002), window, cx),
+                    Wheels::Eased => transition(part(&id, "turn"), target, Transition::new(ROLL).easing(easing(STANDARD)), window, cx),
                 };
                 if at == target {
                     SharedString::from(char.to_string()).into_any_element()

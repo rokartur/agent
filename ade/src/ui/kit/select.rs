@@ -12,8 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::TestSupportExt as _;
-use gpui_kit::base::ElementExt as _;
-use gpui_kit::base::motion::Transition;
+use gpui_kit::base::{ElementExt as _, ScrollbarAxis};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, ElementId, Entity, InspectedPart, Keystroke, MouseMoveEvent, PathBuilder, Pixels, Role, ScrollHandle, SharedString, StyleRefinement, Task, TextRun, Window, canvas, div,
@@ -22,8 +21,9 @@ use gpui_kit::{
 
 use super::dropdown_menu::chevron;
 use super::menu::Typing;
-use super::overlay::{Align, Anchored, Floating, Initial, Kind, Motion, Opens, Place, Popup, Pose, Side, Start, arrive, dragged, ease_enter};
-use super::{focus_ring, focus_visible};
+use super::overlay::{Align, Anchored, Floating, Initial, Kind, Motion, Opens, Place, Popup, Pose, Side, Start, dragged, ease_enter};
+use super::scroll_area::{Kind as Bars, Scrollbars};
+use super::{focus_ring, focus_visible, motion};
 use crate::look::{duration, look, radius, raised, text};
 use crate::ui::icons::icon;
 use crate::ui::popup;
@@ -199,7 +199,11 @@ struct State {
     /// The row to bring into view once the list is laid out.
     reveal: bool,
     /// The way the shown value rolls: down the list or up.
-    from: (SharedString, f32),
+    direction: f32,
+    /// The words of the value that is shown and of the one before, and whether they stand for no value.
+    words: [(SharedString, bool); 2],
+    /// Whether the last frame had the arrows, up and down.
+    arrows: (bool, bool),
     rolling: Option<Task<()>>,
 }
 
@@ -361,7 +365,9 @@ impl RenderOnce for Select {
             typing: Typing::default(),
             scroll: ScrollHandle::new(),
             reveal: false,
-            from: (self.value.clone(), 0.),
+            direction: 1.,
+            words: Default::default(),
+            arrows: (false, false),
             rolling: None,
         });
         Popup::sync(&popup, None, None, Initial::Panel, window, cx);
@@ -373,7 +379,8 @@ impl RenderOnce for Select {
             if state.value != self.value {
                 let before = state.chosen();
                 state.value = self.value.clone();
-                state.from = (self.value.clone(), if state.chosen() > before { 1. } else { -1. });
+                state.direction = if state.chosen() > before { 1. } else { -1. };
+                state.words.swap(0, 1);
             }
             if state.session != session {
                 (state.session, state.reveal, state.typing) = (session, true, Typing::default());
@@ -406,7 +413,7 @@ impl RenderOnce for Select {
             window,
             cx,
         );
-        let floating = MOTION.sample(&self.id, open, window, cx).map(|Pose { opacity, shift, scale }| {
+        let floating = MOTION.sample_along(ease_enter(), ease_enter(), &self.id, open, window, cx).map(|Pose { opacity, shift, scale }| {
             let (state, popup, options, style) = (state.clone(), popup.clone(), self.options, self.list);
             Floating {
                 at: at.clone(),
@@ -451,10 +458,8 @@ fn control(
 ) -> AnyElement {
     let turned = chevron(id, 16., open, window, cx);
     let placeholder = placeholder.unwrap_or_else(|| crate::i18n::tr("Select an option", cx));
-    let (from, direction) = state.read(cx).from.clone();
-    // A new value rolls in from the side of the list it is on.
-    let rolled = ElementId::NamedChild(Arc::new(id.clone()), format!("value-{from}").into());
-    let roll = arrive(rolled, direction == 0., Transition::new(duration::STANDARD).easing(ease_enter()), window, cx);
+    // A new value rolls in from the side of the list it is on, and the old one out to the other.
+    let rolls = motion::swapped(ElementId::NamedChild(Arc::new(id.clone()), "value".into()), value, duration::STANDARD, window, cx);
     let ring = focus_visible(focus, window);
     let look = look(cx);
     let (strong, muted, back, pressed) = (look.border_strong, look.text_muted, look.surface_muted, look.surface_pressed);
@@ -467,6 +472,11 @@ fn control(
     // A page's own `select` shows the choice that has no value.
     let empty = value.is_empty() && !(native && chosen.is_some());
     let line = if empty { placeholder } else { chosen.unwrap_or_default() };
+    let (direction, before) = state.update(cx, |state, _| {
+        state.words[0] = (line.clone(), empty);
+        (state.direction, state.words[1].clone())
+    });
+    let look = crate::look::look(cx);
     let keys = state.clone();
     let mut control = text(div().id(id.clone()), 400, 14., 20.)
         .role(Role::ComboBox)
@@ -505,7 +515,14 @@ fn control(
         })
         .child(match shown {
             Some(shown) => div().flex_1().min_w_0().child(shown),
-            None => div().flex_1().min_w_0().truncate().translate(px(0.), px((1. - roll) * direction * 0.35 * 14.)).fade(roll).when(empty, |line| line.text_color(muted)).child(line),
+            None => {
+                let words = |(line, empty): (SharedString, bool)| div().w_full().truncate().when(empty, |line| line.text_color(muted)).child(line);
+                let come = rolls.as_ref().map_or(1., |(_, elapsed)| motion::along(*elapsed, duration::STANDARD, motion::ENTER));
+                let gone = rolls.filter(|(_, elapsed)| *elapsed < duration::FAST).map(|(_, elapsed)| motion::along(elapsed, duration::FAST, motion::STANDARD));
+                let old = gone.map(|gone| words(before).absolute().top_0().left_0().translate(px(0.), px(-direction * 0.3 * 14. * gone)).fade_blurred(1. - gone, px(motion::SUBTLE * gone)));
+                let new = words((line, empty)).translate(px(0.), px(direction * 0.35 * 14. * (1. - come))).fade_blurred(come, px(motion::SOFT * (1. - come)));
+                div().relative().flex_1().min_w_0().child(new).children(old)
+            }
         })
         .map(|control| if native { control.child(arrow(cx)) } else { control.child(div().flex_none().text_color(muted).child(turned)) })
         .when(ring, |control| control.child(focus_ring(corners, 1., 1., cx)))
@@ -543,7 +560,7 @@ fn closed_key(state: &Entity<State>, stroke: &Keystroke, window: &mut Window, cx
 }
 
 #[allow(clippy::too_many_arguments)]
-fn list(state: &Entity<State>, menu: &Entity<Popup>, options: Vec<Choice>, style: StyleRefinement, anchor: Bounds<Pixels>, opacity: f32, _: &mut Window, cx: &mut App) -> AnyElement {
+fn list(state: &Entity<State>, menu: &Entity<Popup>, options: Vec<Choice>, style: StyleRefinement, anchor: Bounds<Pixels>, opacity: f32, window: &mut Window, cx: &mut App) -> AnyElement {
     let colors = look(cx);
     let (border, foreground, muted, lit) = (colors.border, colors.foreground, colors.text_muted, colors.surface_muted);
     let this = state.read(cx);
@@ -554,6 +571,13 @@ fn list(state: &Entity<State>, menu: &Entity<Popup>, options: Vec<Choice>, style
         }
         state.update(cx, |state, _| state.reveal = false);
     }
+    // The mark of the chosen row comes after its list.
+    let marks = |index: usize, window: &mut Window, cx: &mut App| {
+        let elapsed = motion::entering(("chosen", index), false, WAITS + duration::STANDARD, window, cx);
+        let come = motion::along(elapsed.saturating_sub(WAITS), duration::STANDARD, motion::ENTER);
+        let mark = div().scale(0.6 + 0.4 * come).fade_blurred(come, px(motion::SUBTLE * (1. - come))).child(icon("check", 16.));
+        div().absolute().right(px(10.)).top_0().bottom_0().flex().items_center().child(mark)
+    };
     let rows = options.into_iter().enumerate().map(|(index, mut choice)| {
         let heading = choice.group.take();
         let (moved, released, clicked) = (state.downgrade(), (state.clone(), menu.clone()), (state.clone(), menu.clone()));
@@ -599,7 +623,7 @@ fn list(state: &Entity<State>, menu: &Entity<Popup>, options: Vec<Choice>, style
                 Some(row) => option.child(row),
                 None => option.child(div().min_w_0().truncate().child(choice.label)),
             })
-            .when(chosen, |option| option.child(div().absolute().right(px(10.)).top_0().bottom_0().flex().items_center().child(icon("check", 16.))))
+            .children(chosen.then(|| marks(index, window, cx)))
             .map(|option| match heading {
                 // Both are one child of the list, so that a row keeps its place among them.
                 Some(heading) => div()
@@ -612,6 +636,7 @@ fn list(state: &Entity<State>, menu: &Entity<Popup>, options: Vec<Choice>, style
                 None => option.test_support().into_any_element(),
             })
     });
+    let rows: Vec<AnyElement> = rows.collect();
     let mut panel = text(popup(cx), 400, 14., 20.)
         .id("options")
         .role(Role::ListBox)
@@ -637,8 +662,9 @@ fn list(state: &Entity<State>, menu: &Entity<Popup>, options: Vec<Choice>, style
         let (state, scroll) = (state.downgrade(), scroll.clone());
         div()
             .id(if up { "up" } else { "down" })
+            // 24 px in the page's style, of which a full list leaves the icon's.
             .flex_none()
-            .h(px(24.))
+            .h(px(ARROW))
             .flex()
             .items_center()
             .justify_center()
@@ -669,9 +695,16 @@ fn list(state: &Entity<State>, menu: &Entity<Popup>, options: Vec<Choice>, style
     };
     // Which way there is more is known from the last frame; the first one asks for another.
     let (offset, most) = (scroll.offset().y, scroll.max_offset().y);
+    // An arrow that comes now takes its room from the list, which then has more below than was measured.
+    let up = offset < px(0.);
+    let had = state.read(cx).arrows;
+    let down = offset > -most - if up && !had.0 && had.1 { px(ARROW) } else { px(0.) };
+    state.update(cx, |state, _| state.arrows = (up, down));
+    let edge = |arrow: bool| px(if arrow { 4. + ARROW } else { 4. });
+    let bars = div().absolute().left(px(4.)).right(px(4.)).top(edge(up)).bottom(edge(down)).child(Scrollbars::new("bars", &scroll, ScrollbarAxis::Vertical, Bars::System));
     let measured = (state.downgrade(), scroll.clone());
     panel
-        .when(offset < px(0.), |panel| panel.child(arrow(true)))
+        .when(up, |panel| panel.child(arrow(true)))
         .child(div().id("rows").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().track_scroll(&scroll).children(rows).on_prepaint(move |_, _, cx| {
             if measured.1.max_offset().y != most {
                 let state = measured.0.clone();
@@ -680,9 +713,14 @@ fn list(state: &Entity<State>, menu: &Entity<Popup>, options: Vec<Choice>, style
                 });
             }
         }))
-        .when(offset > -most, |panel| panel.child(arrow(false)))
+        .when(down, |panel| panel.child(arrow(false)))
+        .child(bars)
         .into_any_element()
 }
+
+/// How long the mark of the chosen row waits.
+const WAITS: Duration = Duration::from_millis(40);
+const ARROW: f32 = 16.;
 
 /// How often a list scrolls under the pointer resting on its arrow, 8 px at a time.
 const FRAME: Duration = Duration::from_millis(16);

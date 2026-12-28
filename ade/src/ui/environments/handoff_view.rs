@@ -423,7 +423,7 @@ impl Handoff {
                 .flex()
                 .items_start()
                 .gap(px(10.))
-                .child(radio_dot(chosen, &focus, window, cx))
+                .child(radio_dot(("machine-dot", index), chosen, &focus, window, cx))
                 .child(
                     text(div(), 500, 14., 20.)
                         .flex()

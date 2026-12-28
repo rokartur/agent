@@ -412,7 +412,7 @@ impl RenderOnce for Trigger {
             .justify_center()
             .size(px(28.))
             .rounded(radius::LG)
-            .transition_colors(std::time::Duration::from_millis(120))
+            .transition_eased(std::time::Duration::from_millis(120))
             .hover(move |button| button.bg(over).text_color(foreground))
             .active(move |button| button.bg(held))
             .child(self.marks)

@@ -5,17 +5,14 @@ use std::f32::consts::TAU;
 use std::time::Duration;
 
 use ade_core::sidebar::Status;
-use gpui_kit::base::{Transition, transition};
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, App, Div, ElementId, FontWeight, Hsla, PathBuilder, Role, SharedString, Stateful, Transformation, Window, canvas, div, img, percentage, point, px,
-    relative,
-};
+use gpui_kit::{Animation, AnimationExt as _, AnyElement, App, Div, ElementId, FontWeight, Hsla, PathBuilder, Role, SharedString, Stateful, canvas, div, img, point, px, relative};
 
 use super::identity;
 use crate::i18n::tr;
 use crate::look::{color, fade, look, mono_family, radius};
 use crate::ui::icons::{brand, has_brand, icon};
+use crate::ui::kit::motion::{self, Turning};
 use crate::ui::kit::tooltip;
 
 fn css(text: &str) -> Hsla {
@@ -131,10 +128,8 @@ fn turning(cx: &App) -> AnyElement {
 }
 
 /// The chevron of what folds: down while it is open, turned to the right while it is folded.
-pub fn chevron<I: Into<ElementId>>(id: I, open: bool, size: f32, window: &mut Window, cx: &mut App) -> impl IntoElement + use<I> {
-    let turned = transition(id.into(), if open { 0. } else { 0.25 }, Transition::new(Duration::from_millis(150)), window, cx);
-    // A turn to the left, written as three to the right.
-    icon("chevron-down", size).transform(Transformation::rotate(percentage((1. - turned) % 1.)))
+pub fn chevron(id: impl Into<ElementId>, open: bool, size: f32) -> Turning {
+    Turning::new(id, icon("chevron-down", size), if open { 0. } else { -0.25 }).lasts(Duration::from_millis(150), motion::EASE)
 }
 
 /// Light and dark, 600 and 400 of Tailwind's colors, in the order of `identity::COLORS`.

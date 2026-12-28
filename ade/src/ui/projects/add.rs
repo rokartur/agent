@@ -25,7 +25,7 @@ use super::sources::{
 use super::toasts;
 use crate::host;
 use crate::look::elements::Asks;
-use crate::look::{duration, fade, look, page_width, shadow, text};
+use crate::look::{fade, look, page_width, shadow, text};
 use crate::query::{self, Held};
 use crate::ui::data;
 use crate::ui::icons::icon;
@@ -1027,7 +1027,7 @@ impl Palette {
             .h(px(row.height()))
             .rounded(px(8.))
             .when(highlighted, |line| line.bg(over))
-            .transition_colors(duration::INSTANT)
+            .transition_colors(Duration::from_millis(85))
             // The field keeps the focus, and with it the keyboard.
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .when(row.is_off(), |line| line.opacity(0.64))

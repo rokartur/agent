@@ -28,7 +28,7 @@ use crate::query::{self, Held};
 use crate::ui::icons::icon;
 use crate::ui::kit::spinner::spinner;
 use crate::ui::kit::tooltip::tip;
-use crate::ui::kit::{focus_ring, focus_visible, tabular, unseen};
+use crate::ui::kit::{focus_ring, focus_visible, motion, tabular, unseen};
 
 const MAC: bool = cfg!(target_os = "macos");
 pub const AVAILABLE: &str = "dictation-available";
@@ -705,10 +705,13 @@ impl Dictation {
                 if still {
                     return word_box.into_any_element();
                 }
-                // It waits for its dots, then fades in.
-                let arrives = |at: f32| ((at * 780. - 420.) / 360.).clamp(0., 1.);
+                // It waits for its dots, then fades in out of a blur.
+                let curve = motion::easing(motion::EASE_OUT);
+                let arrives = move |at: f32| curve.sample(((at * 780. - 420.) / 360.).clamp(0., 1.));
                 word_box
-                    .with_animation(SharedString::from(format!("{at}{word}")), Animation::new(Duration::from_millis(780)).with_easing(arrives), |word, at| word.opacity(1. - (1. - at).powi(2)))
+                    .with_animation(SharedString::from(format!("{at}{word}")), Animation::new(Duration::from_millis(780)).with_easing(arrives), |word, at| {
+                        word.fade_blurred(at, page::px(4. * (1. - at)))
+                    })
                     .into_any_element()
             });
             // A long dictation keeps its last lines: the first ones leave over the top.
@@ -741,7 +744,8 @@ impl Dictation {
         if still {
             return Some(field.min_h(page::px(120.)).into_any_element());
         }
-        let ease = |at: f32| 1. - (1. - at).powi(2);
+        let curve = motion::easing(motion::EASE_OUT);
+        let ease = move |at: f32| curve.sample(at);
         Some(field.with_animation("voice-field", Animation::new(Duration::from_millis(220)).with_easing(ease), |field, at| field.min_h(page::px(32. + 88. * at))).into_any_element())
     }
 }

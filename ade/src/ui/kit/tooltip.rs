@@ -239,7 +239,7 @@ impl RenderOnce for Tooltip {
             });
         }
         let motion = if state.read(cx).instant { THERE } else { COMES };
-        let pose = motion.sample_along(motion::spring_curve(), &"tooltip pose".into(), state.read(cx).open, window, cx);
+        let pose = motion.sample_along(motion::spring_curve(), motion::spring_curve(), &"tooltip pose".into(), state.read(cx).open, window, cx);
         let (bounds, off) = (state.read(cx).bounds, state.read(cx).off);
         let (side, anywhere, through) = (self.side, self.anywhere, self.through);
         let title = if let Content::Text(words) = &self.content { Some(words.clone()) } else { None };

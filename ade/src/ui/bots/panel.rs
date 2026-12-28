@@ -1104,7 +1104,7 @@ impl Panel {
             .pt(px(11.))
             .px(px(4.))
             .rounded(px(12.))
-            .transition_colors(Duration::from_millis(120));
+            .transition_eased(Duration::from_millis(120));
         if current || unfolded {
             tile = tile.bg(fade(tint, 0.15)).hover(move |tile| tile.bg(fade(tint, 0.15)));
         } else {

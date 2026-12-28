@@ -3,7 +3,7 @@
 use std::ops::Range;
 use std::time::Duration;
 
-use gpui_kit::base::{GlobalState, SelectableText, TextSelectionHandle, TextSelectionRegistration};
+use gpui_kit::base::{GlobalState, SelectableText, TextSelectionHandle, TextSelectionRegistration, Transition, transition};
 use gpui_kit::component::Icon;
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -13,14 +13,14 @@ use gpui_kit::{
 
 pub use super::paragraph::{paragraph, span};
 use crate::host;
-use crate::look::{look, mono_family, radius, text};
+use crate::look::{duration, look, mix, mono_family, radius, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::dialog::Dialog;
 use crate::ui::kit::label::Label;
 use crate::ui::kit::select::Select;
 use crate::ui::kit::toast_stack::{self, Toast};
-use crate::ui::kit::{focus_ring, focus_visible};
+use crate::ui::kit::{focus_ring, focus_visible, motion};
 
 /// `text-sm`.
 pub fn sm() -> Div {
@@ -192,12 +192,15 @@ pub fn plain(select: Select, cx: &App) -> Select {
     select.native().h(high).min_h(high).rounded(radius::MD).border_color(look.border).bg(look.background)
 }
 
-/// The mark of a radio, `size-4 rounded-full border`, five pixels thick once it is chosen.
-pub fn radio_dot(chosen: bool, focus: &FocusHandle, window: &Window, cx: &App) -> Div {
+/// The mark of a radio, `size-4 rounded-full border`, five pixels thick once it is chosen, which it gets in motion.
+pub fn radio_dot(id: impl Into<ElementId>, chosen: bool, focus: &FocusHandle, window: &mut Window, cx: &mut App) -> Div {
+    let gets = Transition::new(duration::FAST).easing(motion::easing(motion::STANDARD));
+    let at = transition(id.into(), if chosen { 1. } else { 0. }, gets, window, cx);
     let look = look(cx);
-    let ring = focus_visible(focus, window).then(|| focus_ring(px(8.), if chosen { 5. } else { 1. }, 1., cx));
+    let line = 1. + 4. * at;
+    let ring = focus_visible(focus, window).then(|| focus_ring(px(8.), line, 1., cx));
     let dot = div().relative().mt(px(2.)).size(px(16.)).flex_none().rounded_full().children(ring);
-    if chosen { dot.border(px(5.)).border_color(look.control_on).bg(look.control_glyph) } else { dot.border_1().border_color(look.border_strong).bg(look.background) }
+    dot.border(px(line)).border_color(mix(look.control_on, at, look.border_strong)).bg(if chosen { look.control_glyph } else { look.background })
 }
 
 /// A focus handle a stateless element keeps between frames.

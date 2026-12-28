@@ -2,7 +2,7 @@
 //! what its state asks for (hover, press, focus, or a change of the style itself) instead of jumping there. Its `scale`
 //! goes with it at a pace of its own: down with a press, and back on a spring.
 
-use crate::{App, Fill, Hsla, Rgba, Role, Style, Window};
+use crate::{App, BoxShadow, Fill, Hsla, Pixels, Rgba, Role, Style, Window};
 use std::{
     sync::atomic::{AtomicU32, Ordering},
     time::{Duration, Instant},
@@ -18,7 +18,7 @@ pub fn set_default_transition(lasts: Duration) {
 }
 
 /// What [`set_default_transition`] said, for an element with this role.
-pub(crate) fn of_role(role: Option<Role>) -> Option<Duration> {
+pub(crate) fn of_role(role: Option<Role>) -> Option<Transition> {
     let control = matches!(
         role?,
         Role::Link
@@ -43,12 +43,7 @@ pub(crate) fn of_role(role: Option<Role>) -> Option<Duration> {
             | Role::Row
     );
     let lasts = DEFAULT.load(Ordering::Relaxed);
-    (control && lasts > 0).then(|| Duration::from_millis(lasts.into()))
-}
-
-/// `--ease-standard`, `cubic-bezier(0.2, 0, 0, 1)`, that every color transition of the web interface uses.
-fn ease(progress: f32) -> f32 {
-    bezier([0.2, 0., 0., 1.], progress)
+    (control && lasts > 0).then(|| Transition::new(Duration::from_millis(lasts.into())))
 }
 
 fn bezier([x1, y1, x2, y2]: [f32; 4], progress: f32) -> f32 {
@@ -64,6 +59,26 @@ fn bezier([x1, y1, x2, y2]: [f32; 4], progress: f32) -> f32 {
     curve(y1, y2, (low + high) / 2.)
 }
 
+/// `ease`, what a CSS `transition` that names no timing goes by.
+pub const EASE: [f32; 4] = [0.25, 0.1, 0.25, 1.];
+/// `--ease-standard`, that of the web interface's own controls.
+pub const STANDARD: [f32; 4] = [0.2, 0., 0., 1.];
+
+/// What of an element moves to a new value, for how long and along which curve.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Transition {
+    pub lasts: Duration,
+    pub curve: [f32; 4],
+    /// Only its opacity, not its colors.
+    pub opacity: bool,
+}
+
+impl Transition {
+    pub(crate) fn new(lasts: Duration) -> Transition {
+        Transition { lasts, curve: STANDARD, opacity: false }
+    }
+}
+
 /// How a pressed element gets its [`Styled::scale`](crate::Styled::scale) and leaves it again.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum PressPace {
@@ -77,7 +92,7 @@ pub enum PressPace {
         /// How long colors take while it is down, when not as long as else.
         colors: Option<Duration>,
     },
-    /// The same `--ease-standard` both ways.
+    /// The same curve as its colors, both ways.
     Even(Duration),
 }
 
@@ -112,7 +127,6 @@ struct Paint {
     background: Option<Hsla>,
     border: Option<Hsla>,
     text: Option<Hsla>,
-    opacity: f32,
 }
 
 impl Paint {
@@ -125,7 +139,6 @@ impl Paint {
             },
             border: style.border_color,
             text: style.text.color,
-            opacity: style.opacity.unwrap_or(1.),
         }
     }
 
@@ -138,7 +151,6 @@ impl Paint {
             background: color(self.background, to.background),
             border: color(self.border, to.border),
             text: color(self.text, to.text),
-            opacity: self.opacity + (to.opacity - self.opacity) * at,
         }
     }
 
@@ -148,8 +160,26 @@ impl Paint {
         }
         style.border_color = self.border;
         style.text.color = self.text;
-        style.opacity = (self.opacity < 1.).then_some(self.opacity);
     }
+}
+
+/// Between two lists of shadows: those one of them has too many come out of nothing, as in CSS.
+fn between_shadows(from: &Vec<BoxShadow>, to: &Vec<BoxShadow>, at: f32) -> Vec<BoxShadow> {
+    let none = |like: &BoxShadow| BoxShadow { color: Hsla { a: 0., ..like.color }, offset: Default::default(), blur_radius: Pixels::ZERO, spread_radius: Pixels::ZERO, inset: like.inset };
+    let length = |a: Pixels, b: Pixels| a + (b - a) * at;
+    let pairs = (0..from.len().max(to.len())).map(|index| {
+        let (a, b) = (from.get(index), to.get(index));
+        (a.cloned().unwrap_or_else(|| none(&to[index])), b.cloned().unwrap_or_else(|| none(&from[index])))
+    });
+    pairs
+        .map(|(a, b)| BoxShadow {
+            color: mix(a.color, b.color, at),
+            offset: crate::point(length(a.offset.x, b.offset.x), length(a.offset.y, b.offset.y)),
+            blur_radius: length(a.blur_radius, b.blur_radius),
+            spread_radius: length(a.spread_radius, b.spread_radius),
+            inset: b.inset,
+        })
+        .collect()
 }
 
 /// Between two colors as CSS has it for those of the web interface, which are written in `oklch`: in Oklab, each weighed
@@ -190,7 +220,9 @@ fn from_oklab([lightness, a, b]: [f32; 3]) -> Rgba {
 /// One element's transition, kept in its state.
 pub(crate) struct Moving {
     paint: Way<Paint>,
+    opacity: Way<f32>,
     scale: Way<f32>,
+    shadows: Way<Vec<BoxShadow>>,
 }
 
 /// What moves, from where, since when and for how long.
@@ -205,40 +237,42 @@ struct Way<T> {
     share: f32,
 }
 
-impl<T: Copy + PartialEq> Way<T> {
+impl<T: Clone + PartialEq> Way<T> {
     fn new(at: T, now: Instant) -> Way<T> {
-        Way { from: at, to: at, since: now, lasts: Duration::ZERO, back: at, share: 1. }
+        Way { from: at.clone(), to: at.clone(), since: now, lasts: Duration::ZERO, back: at, share: 1. }
     }
 
     /// Where it is on its way to `to`, or none once it is there. One that begins now takes `lasts`, and `turns` says
     /// whether it is shorter when it is turned back. `ease` is for the way to what it is given.
-    fn towards(&mut self, to: T, now: Instant, lasts: Duration, turns: bool, ease: impl Fn(T, f32) -> f32, between: impl Fn(T, T, f32) -> T) -> Option<T> {
+    fn towards(&mut self, to: T, now: Instant, lasts: Duration, turns: bool, ease: impl Fn(&T, f32) -> f32, between: impl Fn(&T, &T, f32) -> T) -> Option<T> {
         let passed = |way: &Way<T>| now.saturating_duration_since(way.since).as_secs_f32() / (way.lasts.as_secs_f32() * way.share).max(f32::MIN_POSITIVE);
         if self.to != to {
             let at = passed(self);
-            let (mut from, mut back, mut share) = (self.to, self.to, 1.);
+            let (mut from, mut back, mut share) = (self.to.clone(), self.to.clone(), 1.);
             if at < 1. {
-                let done = ease(self.to, at);
-                from = between(self.from, self.to, done);
+                let done = ease(&self.to, at);
+                from = between(&self.from, &self.to, done);
                 if turns && self.back == to {
                     share = (done * self.share + 1. - self.share).abs().clamp(0., 1.);
                 } else {
-                    back = from;
+                    back = from.clone();
                 }
             }
             *self = Way { from, to, since: now, lasts, back, share };
         }
         let at = passed(self);
-        (!self.lasts.is_zero() && at < 1. && self.from != to).then(|| between(self.from, to, ease(to, at)))
+        (!self.lasts.is_zero() && at < 1. && self.from != self.to).then(|| between(&self.from, &self.to, ease(&self.to, at)))
     }
 }
 
 /// Puts on `style` what is painted now on the way to it.
-pub(crate) fn apply(moving: &mut Option<Moving>, lasts: Duration, pace: PressPace, style: &mut Style, window: &mut Window, cx: &App) {
+pub(crate) fn apply(moving: &mut Option<Moving>, transition: Transition, pace: PressPace, style: &mut Style, window: &mut Window, cx: &App) {
     let now = cx.background_executor().now();
-    let (paint, (scale, origin)) = (Paint::of(style), style.scale.unwrap_or((1., crate::point(0.5, 0.5))));
-    let moving = moving.get_or_insert_with(|| Moving { paint: Way::new(paint, now), scale: Way::new(scale, now) });
+    let (scale, origin) = style.scale.unwrap_or((1., crate::point(0.5, 0.5)));
+    let (paint, opacity) = (Paint::of(style), style.opacity.unwrap_or(1.));
+    let moving = moving.get_or_insert_with(|| Moving { paint: Way::new(paint, now), opacity: Way::new(opacity, now), scale: Way::new(scale, now), shadows: Way::new(style.box_shadow.clone(), now) });
     let down = scale < 1.;
+    let Transition { lasts, curve, opacity: only_opacity } = transition;
     let (mut lasts, mut scales) = match pace {
         PressPace::Tap => (lasts, if down { PRESS } else { BACK }),
         PressPace::Eased { colors: Some(colors), down: scales } if down => (colors, scales),
@@ -249,20 +283,35 @@ pub(crate) fn apply(moving: &mut Option<Moving>, lasts: Duration, pace: PressPac
         style.scale = None;
         (lasts, scales) = (Duration::ZERO, Duration::ZERO);
     }
-    let curve = |to: f32, at: f32| match pace {
+    let ease = |at: f32| bezier(curve, at);
+    let sized = |to: f32, at: f32| match pace {
         PressPace::Tap => press(at, to >= 1.),
         PressPace::Eased { .. } if to >= 1. => spring(at),
-        _ => ease(at),
+        PressPace::Eased { .. } => bezier(STANDARD, at),
+        PressPace::Even(_) => ease(at),
     };
-    let scaled = moving.scale.towards(scale, now, scales, pace != PressPace::Tap, curve, |from, to, at| from + (to - from) * at);
-    if let Some(scale) = scaled {
+    let number = |from: &f32, to: &f32, at: f32| from + (to - from) * at;
+    let mut moves = false;
+    if let Some(scale) = moving.scale.towards(scale, now, scales, pace != PressPace::Tap, |to, at| sized(*to, at), number) {
         style.scale = Some((scale, origin));
+        moves = true;
     }
-    let painted = moving.paint.towards(paint, now, lasts, true, |_, at| ease(at), Paint::between);
-    if let Some(paint) = painted {
+    if let Some(opacity) = moving.opacity.towards(opacity, now, lasts, true, |_, at| ease(at), number) {
+        style.opacity = Some(opacity);
+        moves = true;
+    }
+    let lasts = if only_opacity { Duration::ZERO } else { lasts };
+    if let Some(paint) = moving.paint.towards(paint, now, lasts, true, |_, at| ease(at), |from, to, at| from.between(*to, at)) {
         paint.write(style);
+        moves = true;
     }
-    if scaled.is_some() || painted.is_some() {
+    if !(style.box_shadow.is_empty() && moving.shadows.to.is_empty() && moving.shadows.lasts.is_zero())
+        && let Some(shadows) = moving.shadows.towards(style.box_shadow.clone(), now, lasts, true, |_, at| ease(at), between_shadows)
+    {
+        style.box_shadow = shadows;
+        moves = true;
+    }
+    if moves {
         window.request_animation_frame();
     }
 }
@@ -275,7 +324,8 @@ mod tests {
     #[test]
     fn the_curve_is_the_webs() {
         for (at, value) in [(0., 0.), (0.25, 0.6), (0.5, 0.876), (1., 1.)] {
-            assert!((ease(at) - value).abs() < 0.02, "{at}: {}", ease(at));
+            let eased = bezier(STANDARD, at);
+            assert!((eased - value).abs() < 0.02, "{at}: {eased}");
         }
     }
 
@@ -284,7 +334,7 @@ mod tests {
         let start = Instant::now();
         let mut way = Way::new(1., start);
         let mut at = |to: f32, ms: u64| {
-            way.towards(to, start + Duration::from_millis(ms), if to < 1. { PRESS } else { BACK }, false, |to, at| press(at, to >= 1.), |from, to, at| from + (to - from) * at)
+            way.towards(to, start + Duration::from_millis(ms), if to < 1. { PRESS } else { BACK }, false, |to, at| press(at, *to >= 1.), |from, to, at| from + (to - from) * at)
         };
         assert_eq!(at(1., 0), None);
         assert!(at(0.9, 10).unwrap() > 0.999);

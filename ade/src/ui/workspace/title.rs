@@ -158,7 +158,7 @@ impl Workspace {
                     .top_0()
                     .bottom_0()
                     .map(|line| if shown { line.left(px(7.)).w(px(2.)) } else { line.left_0().w(px(3.)) })
-                    .transition_colors(std::time::Duration::from_millis(150))
+                    .transition_eased(std::time::Duration::from_millis(150))
                     .when(lit, |line| line.bg(accent))
                     .group_hover("sidebar-rail", move |line| line.bg(accent)),
             )
@@ -324,7 +324,7 @@ impl Workspace {
                     .flex_none()
                     .text_color(muted)
                     .opacity(if lit { 1. } else { 0. })
-                    .transition_colors(std::time::Duration::from_millis(150))
+                    .transition_eased(std::time::Duration::from_millis(150))
                     .group_hover("thread-title", |chevron| chevron.opacity(1.))
                     .child(icon("chevron-down", 14.)),
             )

@@ -866,7 +866,21 @@ pub trait InteractiveElement: Sized {
     /// Agent's addition: its background, border, text color and opacity move to a new value for `lasts`, as with a CSS
     /// `transition` of the standard easing. The element needs an id.
     fn transition_colors(mut self, lasts: Duration) -> Self {
-        self.interactivity().transition = Some(lasts);
+        self.interactivity().transition = Some(crate::fast::transitions::Transition::new(lasts));
+        self
+    }
+
+    /// Agent's addition: [`Self::transition_colors`] along CSS's own `ease`, of a `transition` that names no timing.
+    fn transition_eased(mut self, lasts: Duration) -> Self {
+        self.interactivity().transition = Some(crate::fast::transitions::Transition { curve: crate::fast::transitions::EASE, ..crate::fast::transitions::Transition::new(lasts) });
+        self
+    }
+
+    /// Agent's addition: only the opacity moves, not the colors: called after the one that says how.
+    fn transition_opacity_alone(mut self) -> Self {
+        if let Some(transition) = &mut self.interactivity().transition {
+            transition.opacity = true;
+        }
         self
     }
 
@@ -2350,7 +2364,7 @@ pub struct Interactivity {
     /// Agent's addition: what wins over every other style of the element, `!important`.
     pub(crate) last_style: Option<Box<StyleRefinement>>,
     /// Agent's addition: how long its colors take to change.
-    pub(crate) transition: Option<Duration>,
+    pub(crate) transition: Option<crate::fast::transitions::Transition>,
     /// Agent's addition: how it gets to the size of a press and back.
     pub(crate) press_pace: crate::PressPace,
     pub(crate) group_hover_style: crate::fast::interactivity::Rare<GroupStyle>,

@@ -903,11 +903,11 @@ impl Motion {
 
     /// How it stands now, or none when nothing is left to draw.
     pub fn sample(self, id: &ElementId, open: bool, window: &mut Window, cx: &mut App) -> Option<Pose> {
-        self.sample_along(ease_enter(), id, open, window, cx)
+        self.sample_along(ease_enter(), ease_spring(), id, open, window, cx)
     }
 
-    /// [`Motion::sample`] of what comes into view along `enter`.
-    pub fn sample_along(self, enter: Easing, id: &ElementId, open: bool, window: &mut Window, cx: &mut App) -> Option<Pose> {
+    /// [`Motion::sample`] of what comes into view along `enter`, and into its place along `moves`.
+    pub fn sample_along(self, enter: Easing, moves: Easing, id: &ElementId, open: bool, window: &mut Window, cx: &mut App) -> Option<Pose> {
         let part = |name: &str| ElementId::NamedChild(std::sync::Arc::new(id.clone()), name.to_string().into());
         // Where it starts from is written anew each time it opens: a panel that opens again on its way out goes on from
         // where it is.
@@ -917,8 +917,7 @@ impl Motion {
         }
         let first = *gone.read(cx);
         let begun = begun(part("begun"), open, false, window, cx);
-        let ways =
-            [(part("fade"), 0., 1., 0., self.enter, enter), (part("slide"), self.from, 0., self.to, self.slide, ease_spring()), (part("grow"), self.small, 1., self.shrunk, self.grow, ease_spring())];
+        let ways = [(part("fade"), 0., 1., 0., self.enter, enter), (part("slide"), self.from, 0., self.to, self.slide, moves.clone()), (part("grow"), self.small, 1., self.shrunk, self.grow, moves)];
         let mut moving = false;
         let [opacity, shift, scale] = ways.map(|(id, start, there, end, lasts, curve)| {
             let motion = match (open, begun) {
@@ -939,7 +938,8 @@ impl Motion {
             moving |= matches!(at.status, MotionStatus::Running | MotionStatus::Delayed);
             at.value
         });
-        let left = !open && !moving;
+        // One that closes before anything of it was seen has nothing to leave with.
+        let left = !open && (!moving || opacity <= 0.);
         if *gone.read(cx) != left {
             gone.update(cx, |gone, _| *gone = left);
         }

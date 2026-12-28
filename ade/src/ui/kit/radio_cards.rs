@@ -91,7 +91,7 @@ impl RenderOnce for RadioCards {
             let mut to = |name, target: Pixels| px(spring(part(&self.id, name), f32::from(target), motion::GLIDE, window, cx));
             let (x, y) = (to("x", place.origin.x - list.origin.x), to("y", place.origin.y - list.origin.y));
             let (width, height) = (to("width", place.size.width), to("height", place.size.height));
-            div().absolute().left(x).top(y).w(width).h(height).rounded(radius::SURFACE).border(px(1.5)).border_color(look(cx).control_on)
+            div().absolute().left_0().top_0().translate(x, y).w(width).h(height).rounded(radius::SURFACE).border(px(1.5)).border_color(look(cx).control_on)
         });
         let off: Vec<_> = self.cards.iter().map(|card| card.disabled).collect();
         let stop = chosen.filter(|chosen| !off[*chosen]).or_else(|| off.iter().position(|off| !off));

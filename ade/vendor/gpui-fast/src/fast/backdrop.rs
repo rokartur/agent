@@ -12,6 +12,8 @@ use crate::{
     AtlasTextureId, AtlasTextureKind, AtlasTile, Bounds, ContentMask, Corners, DevicePixels, Pixels, PolychromeSprite,
     ScaledPixels, Shadow, TileId, Window, point, size,
 };
+use std::sync::atomic::{AtomicI32, Ordering};
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -37,11 +39,16 @@ pub enum Undertone {
         blur: f32,
     },
     /// A fading element begins here.
-    Keep,
+    Keep {
+        /// The same number as its end has.
+        of: i32,
+    },
     /// It ends here, and shows as much as the sprite's opacity says, blurred.
     Fade {
         /// The blur's standard deviation.
         blur: f32,
+        /// The same number as its beginning has. Elements beside each other are not drawn one after the other.
+        of: i32,
     },
 }
 
@@ -49,8 +56,8 @@ pub enum Undertone {
 pub fn undertone_of(sprite: &PolychromeSprite) -> Option<Undertone> {
     let blur = sprite.tile.bounds.origin.x.0 as f32 / STEPS;
     (sprite.tile.texture_id == TEXTURE).then_some(match sprite.tile.tile_id.0 {
-        1 => Undertone::Keep,
-        2 => Undertone::Fade { blur },
+        1 => Undertone::Keep { of: sprite.tile.bounds.size.width.0 },
+        2 => Undertone::Fade { blur, of: sprite.tile.bounds.size.width.0 },
         _ => Undertone::Backdrop { blur },
     })
 }
@@ -130,10 +137,13 @@ impl Window {
         if !blurs_backdrops() || opacity <= 0. {
             return self.with_element_opacity(Some(opacity), f);
         }
+        static FADES: AtomicI32 = AtomicI32::new(0);
+        let of = DevicePixels(FADES.fetch_add(1, Ordering::Relaxed));
         let bounds = self.cover_bounds(bounds);
         let sprite = |kind: u32, window: &Self| {
             let mut sprite = backdrop_sprite(Backdrop { blur, saturate: 1. }, window.scale_factor(), opacity, bounds, window.snapped_content_mask(), Corners::default());
             sprite.tile.tile_id = TileId(kind);
+            sprite.tile.bounds.size.width = of;
             sprite
         };
         let (keep, fade) = (sprite(1, self), sprite(2, self));

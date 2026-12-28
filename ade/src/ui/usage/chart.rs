@@ -11,7 +11,7 @@ use gpui_kit::{App, ElementId, FocusHandle, KeyDownEvent, Role, SharedString, Wi
 use super::format;
 use super::model::{Period, Span, nice_max, provider_label};
 use super::parts::color;
-use crate::look::{duration, fade, look, text};
+use crate::look::{fade, look, text};
 use crate::ui::kit::{focus_ring, focus_visible, part, tabular};
 
 const HEIGHT: f32 = 160.;
@@ -138,7 +138,7 @@ impl RenderOnce for Chart {
                         .inset_0()
                         .rounded_t(px(3.))
                         .bg(if active == Some(at) { fade(look.foreground, 0.07) } else { gpui_kit::transparent_black() })
-                        .transition_colors(duration::FAST),
+                        .transition_eased(std::time::Duration::from_millis(120)),
                 )
                 .child(div().relative().flex().flex_col_reverse().w_full().h(relative((amount / top) as f32)).children(stack))
                 .children(ring)

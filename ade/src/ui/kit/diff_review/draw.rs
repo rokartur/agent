@@ -24,7 +24,7 @@ use crate::ui::kit::dropdown_menu::dropdown_menu;
 use crate::ui::kit::input::{Field, inner_style};
 use crate::ui::kit::markdown::image_source;
 use crate::ui::kit::menu;
-use crate::ui::kit::motion::Turning;
+use crate::ui::kit::motion::Wheels;
 use crate::ui::kit::overlay::arrive;
 use crate::ui::kit::popover::{Initial, Popover};
 use crate::ui::kit::scroll_area::{Kind, ScrollArea, Scrollbars};
@@ -224,7 +224,7 @@ impl DiffReview {
     fn counts(&self, rolls: Option<SharedString>, added: usize, removed: usize, faint: f32, window: &mut Window, cx: &mut App) -> Stateful<Div> {
         let [more, less] = self.change_colors(cx);
         let mut count = |sign: &'static str, value: usize| match &rolls {
-            Some(id) => div().flex().child(sign).child(motion::wheels(ElementId::from((ElementId::from(id.clone()), sign)), value as f64, &grouped(value), 12., 16., 1., Turning::Eased, window, cx)),
+            Some(id) => div().flex().child(sign).child(motion::wheels(ElementId::from((ElementId::from(id.clone()), sign)), value as f64, &grouped(value), 12., 16., 1., Wheels::Eased, window, cx)),
             None => div().child(format!("{sign}{value}")),
         };
         let (added, removed) = (count("+", added), count("−", removed));

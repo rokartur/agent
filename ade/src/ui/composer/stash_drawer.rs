@@ -140,7 +140,7 @@ impl StashDrawer {
                 .cursor_pointer()
                 .rounded(radius::XL)
                 .text_color(if self.open { look.foreground } else { look.text_muted })
-                .transition_colors(duration::STANDARD)
+                .transition_colors(duration::LAYOUT)
                 .hover(move |style| style.bg(over).text_color(bright))
                 .child(div().flex_1().min_w_0().child(tr("Stash", cx)))
                 .child(count_of(count, look.text_muted))

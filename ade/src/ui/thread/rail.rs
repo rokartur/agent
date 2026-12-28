@@ -7,14 +7,16 @@
 
 use std::time::Duration;
 
+use gpui_kit::base::{Transition, transition};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Role, SharedString, Window, div, px, relative};
+use gpui_kit::{AnyElement, Context, ElementId, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Role, SharedString, Window, div, px, relative};
 
 use super::controls::plain_button;
 use super::shown::{step_turn, turn_starts};
 use super::transcript::{LANE, Transcript};
 use crate::look::{fade, look, radius};
 use crate::ui::icons::icon;
+use crate::ui::kit::motion::{STANDARD, easing};
 use crate::ui::kit::tooltip::tip;
 
 const FADE: Duration = Duration::from_millis(150);
@@ -54,6 +56,11 @@ pub fn rail(this: &Transcript, window: &mut Window, cx: &mut Context<Transcript>
     let (foreground, muted, pressed) = (look.foreground, look.text_muted, look.surface_muted);
     let rail_top = frame / 2. - tall / 2. - view.top();
     let row_under = move |y: Pixels| (((y - view.top() - rail_top) / tall).clamp(0., 1.) * count as f32) as usize;
+    // The one under the pointer, which gets longer.
+    let over = window.use_keyed_state("tick over", cx, |_, _| None::<usize>);
+    let pointed = *over.read(cx);
+    let longs: Vec<f32> =
+        (0..starts.len()).map(|nth| transition(ElementId::from(("tick long", nth)), if pointed == Some(nth) { 24. } else { 8. }, Transition::new(FADE).easing(easing(STANDARD)), window, cx)).collect();
     let ticks = starts.iter().enumerate().map(|(nth, ix)| {
         let words: SharedString = rows[*ix].prompt().and_then(|text| text.split('\n').next()).unwrap_or_default().chars().take(80).collect::<String>().into();
         let end = starts.get(nth + 1).copied().unwrap_or(count);
@@ -61,14 +68,9 @@ pub fn rail(this: &Transcript, window: &mut Window, cx: &mut Context<Transcript>
         // Each reaches halfway to its neighbours, so a crowded rail keeps every one in reach.
         let own = (tall / last as f32).max(px(2.));
         let ix = *ix;
-        let mark = div()
-            .h(px(2.))
-            .w(px(8.))
-            .rounded_full()
-            .bg(if lit { fade(foreground, 0.55) } else { fade(muted, 0.25) })
-            .group_hover("tick", move |mark| if lit { mark.w(px(24.)) } else { mark.w(px(24.)).bg(fade(muted, 0.6)) });
+        let mark = div().h(px(2.)).w(px(longs[nth])).rounded_full().bg(if lit { fade(foreground, 0.55) } else { fade(muted, if pointed == Some(nth) { 0.6 } else { 0.25 }) });
+        let over = over.clone();
         let button = plain_button(("tick", nth), words.clone())
-            .group("tick")
             .absolute()
             .left_0()
             .top(relative(nth as f32 / last as f32))
@@ -78,6 +80,16 @@ pub fn rail(this: &Transcript, window: &mut Window, cx: &mut Context<Transcript>
             .flex()
             .items_center()
             .child(mark)
+            .on_hover(move |is, _, cx| {
+                over.update(cx, |over, cx| {
+                    if *is {
+                        *over = Some(nth);
+                    } else if *over == Some(nth) {
+                        *over = None;
+                    }
+                    cx.notify();
+                })
+            })
             .on_click(cx.listener(move |this, _, _, cx| this.show_row(ix, cx)));
         tip(button, words)
     });
@@ -96,6 +108,7 @@ pub fn rail(this: &Transcript, window: &mut Window, cx: &mut Context<Transcript>
             .text_color(if target.is_some() { fade(foreground, 0.9) } else { muted })
             .opacity(0.)
             .transition_colors(FADE)
+            .transition_opacity_alone()
             .hover(move |button| button.opacity(1.).bg(pressed))
             .disabled(target.is_none())
             .child(icon(glyph, 16.))

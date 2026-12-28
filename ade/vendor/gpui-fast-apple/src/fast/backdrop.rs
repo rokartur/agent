@@ -51,14 +51,15 @@ struct Pipelines {
 
 /// What was under an element that fades, and where.
 struct Kept {
+    of: i32,
     texture: Texture,
     region: [f32; 4],
 }
 
 #[derive(Default)]
 pub(crate) struct Backdrops {
-    /// Of the elements that are drawn now, the innermost last.
-    kept: Vec<Option<Kept>>,
+    /// Of the elements that are drawn now.
+    kept: Vec<Kept>,
     /// Textures for them that no element needs any more.
     free: Vec<((usize, usize), Texture)>,
     pipelines: Option<Pipelines>,
@@ -118,8 +119,8 @@ impl Backdrops {
     ) -> Result<()> {
         match undertone_of(sprite) {
             Some(Undertone::Backdrop { blur }) if pass.whole => self.draw_backdrop(device, library, sprite, blur, viewport, pass, bind),
-            Some(Undertone::Keep) => self.keep(device, sprite, viewport, pass, bind),
-            Some(Undertone::Fade { blur }) => self.fade(device, library, sprite, blur, viewport, pass, bind),
+            Some(Undertone::Keep { of }) => self.keep(device, sprite, of, viewport, pass, bind),
+            Some(Undertone::Fade { blur, of }) => self.fade(device, library, sprite, (of, blur), viewport, pass, bind),
             _ => Ok(()),
         }
     }
@@ -128,6 +129,7 @@ impl Backdrops {
         &mut self,
         device: &ProtocolObject<dyn MTLDevice>,
         sprite: &PolychromeSprite,
+        of: i32,
         viewport: Size<DevicePixels>,
         pass: &mut Pass,
         bind: impl FnOnce(&ProtocolObject<dyn MTLRenderCommandEncoder>) -> Result<()>,
@@ -137,7 +139,6 @@ impl Backdrops {
         let width = shown.right().0.min(viewport.width.0 as f32).ceil() - left;
         let height = shown.bottom().0.min(viewport.height.0 as f32).ceil() - top;
         if width < 1. || height < 1. || pass.texture.isFramebufferOnly() {
-            self.kept.push(None);
             return Ok(());
         }
         let size = (width as usize, height as usize);
@@ -166,7 +167,7 @@ impl Backdrops {
         }
         pass.encoder = resume(pass)?;
         copy?;
-        self.kept.push(Some(Kept { texture, region: [left, top, width, height] }));
+        self.kept.push(Kept { of, texture, region: [left, top, width, height] });
         bind(&pass.encoder)
     }
 
@@ -176,14 +177,15 @@ impl Backdrops {
         device: &ProtocolObject<dyn MTLDevice>,
         library: impl FnOnce() -> Result<Retained<ProtocolObject<dyn MTLLibrary>>>,
         sprite: &PolychromeSprite,
-        blur: f32,
+        (of, blur): (i32, f32),
         viewport: Size<DevicePixels>,
         pass: &mut Pass,
         bind: impl FnOnce(&ProtocolObject<dyn MTLRenderCommandEncoder>) -> Result<()>,
     ) -> Result<()> {
-        let Some(Some(Kept { texture: kept, region })) = self.kept.pop() else {
+        let Some(index) = self.kept.iter().position(|kept| kept.of == of) else {
             return Ok(());
         };
+        let Kept { texture: kept, region, .. } = self.kept.swap_remove(index);
         self.pipelines(device, library)?;
         let size = (region[2] as usize, region[3] as usize);
         let mut difference = None;
@@ -502,6 +504,49 @@ mod tests {
         // The quad over it is as it was: gpui's green is CSS's, half as bright as the channel goes.
         assert_eq!(at(60, 32), [0, 128, 0, 255]);
         assert!(at(59, 32)[1] < 4, "{:?}", at(59, 32));
+    }
+
+    #[test]
+    fn elements_that_fade_beside_each_other_keep_their_own_ground() {
+        let mut scene = Scene::default();
+        quad(&mut scene, 0., 64., gpui::red());
+        quad(&mut scene, 64., 64., gpui::blue());
+        // Beside each other they are drawn together: both begin before either ends.
+        for (of, left, width) in [(1, 0., 40.), (2, 70., 50.)] {
+            let bounds = Bounds { origin: point(ScaledPixels(left), ScaledPixels(0.)), size: size(ScaledPixels(width), ScaledPixels(64.)) };
+            let part = |kind: u32| {
+                let mut sprite = gpui::backdrop_sprite(gpui::Backdrop { blur: Pixels::from(0.), saturate: 1. }, 1., 0.5, bounds, ContentMask { bounds }, Default::default());
+                (sprite.tile.tile_id, sprite.tile.bounds.size.width) = (gpui::TileId(kind), DevicePixels(of));
+                sprite
+            };
+            scene.insert_primitive(part(1));
+            quad(&mut scene, left, width, gpui::white());
+            scene.insert_primitive(part(2));
+        }
+        scene.finish();
+        let mut renderer = MetalRenderer::new_headless(Default::default()).expect("a renderer");
+        let picture = renderer.render_scene_to_image(&scene, size(DevicePixels(128), DevicePixels(64))).expect("a picture");
+        let near = |x: u32, color: [u8; 3]| {
+            let at = picture.get_pixel(x, 32).0;
+            assert!(color.iter().zip(at).all(|(color, at)| color.abs_diff(at) < 3), "{x}: {at:?} for {color:?}");
+        };
+        near(20, [255, 128, 128]);
+        near(50, [255, 0, 0]);
+        near(90, [128, 128, 255]);
+        near(125, [0, 0, 255]);
+    }
+
+    #[test]
+    fn an_edge_within_a_pixel_covers_a_part_of_it() {
+        let mut scene = Scene::default();
+        quad(&mut scene, 0., 128., gpui::white());
+        quad(&mut scene, 10.25, 20.5, gpui::black());
+        scene.finish();
+        let mut renderer = MetalRenderer::new_headless(Default::default()).expect("a renderer");
+        let picture = renderer.render_scene_to_image(&scene, size(DevicePixels(128), DevicePixels(64))).expect("a picture");
+        let at = |x| picture.get_pixel(x, 32).0[0];
+        assert_eq!((at(9), at(11), at(29), at(31)), (255, 0, 0, 255));
+        assert!(at(10).abs_diff(64) < 4 && at(30).abs_diff(64) < 4, "{} {}", at(10), at(30));
     }
 
     #[test]

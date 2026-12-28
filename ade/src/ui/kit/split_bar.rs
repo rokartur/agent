@@ -187,7 +187,7 @@ fn shake(elapsed: Duration) -> f32 {
 
 /// `RollingNumber`: each digit turns to its new value like a wheel.
 fn rolling(id: ElementId, value: f64, written: String, size: f32, line: f32, window: &mut Window, cx: &mut App) -> Div {
-    motion::wheels(id, value, &written, size, line, 1.2, motion::Turning::Sprung, window, cx)
+    motion::wheels(id, value, &written, size, line, 1.2, motion::Wheels::Sprung, window, cx)
 }
 
 impl RenderOnce for SplitBar {

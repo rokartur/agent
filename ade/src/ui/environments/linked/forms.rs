@@ -59,7 +59,7 @@ fn access_picker(id: &'static str, legend: impl Into<SharedString>, value: Acces
             .hover(move |style| style.bg(muted))
             .px(px(12.))
             .py(px(6.))
-            .child(radio_dot(chosen, &focus, window, cx))
+            .child(radio_dot(("access-dot", index), chosen, &focus, window, cx))
             .child(div().flex().flex_col().min_w_0().child(text(div(), 500, 14., 20.).child(access.title())).child(xs().text_color(secondary).child(span(access.description()))))
     });
     let options: Vec<_> = options.collect();
