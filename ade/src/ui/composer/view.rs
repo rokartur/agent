@@ -1261,7 +1261,7 @@ impl Composer {
         Action { kind, working: busy, blocked, hint, shortcut: Some(shortcut.into()) }
     }
 
-    fn primary(&self, value: &str, files: usize, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn primary(&self, value: &str, files: usize, grouped: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let this = cx.weak_entity();
         let press = Rc::new(move |press: Press, window: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |this, cx| match press {
@@ -1275,7 +1275,7 @@ impl Composer {
                 Press::Retry => this.ground.update(cx, |_, cx| cx.emit(Said::Retry)),
             });
         });
-        primary_action(self.action(value, files, cx), press, cx)
+        primary_action(self.action(value, files, cx), grouped, press, cx)
     }
 
     /// The pickers and dictation in the footer of a question that is answered in writing.
@@ -1501,7 +1501,7 @@ impl Composer {
     fn form_box(&mut self, collapsed: bool, value: &SharedString, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let recording = self.dictation.read(cx).recording(cx);
         let count = self.files.read(cx).list.len();
-        let primary = self.primary(value, count, cx);
+        let primary = self.primary(value, count, !collapsed, cx);
         let this = cx.weak_entity();
         let opener = this.clone();
         let strip = self.files.update(cx, |files, cx| files.strip(move |id, window, cx| drop(opener.update(cx, |this, cx| this.open_file(id, window, cx))), cx));

@@ -220,7 +220,8 @@ pub fn prompt_text(prompt: &str, known: &Known, open: Option<Act<Chip>>) -> Vec<
                 None => text,
             },
         };
-        found.push(div().min_w_0().child(SharedString::from(written)).into_any_element());
+        // The line ends where it has no more room: the last text gives way first.
+        found.push(div().min_w_0().flex_shrink(1000_f32.powi(at.min(9) as i32)).truncate().child(SharedString::from(written)).into_any_element());
     }
     found
 }

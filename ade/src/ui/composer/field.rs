@@ -139,7 +139,7 @@ pub struct Field {
     /// The field has had the focus: a draft that was only loaded has no caret to name a code block's language by.
     visited: bool,
     /// The text the decorations were made for, and whether they were.
-    drawn: Option<(SharedString, Around)>,
+    drawn: Option<(SharedString, Around, [Hsla; 3])>,
     /// What is painted under and over the text.
     marks: Rc<Marks>,
     /// The mouse went down in the field and has not come up in it.
@@ -651,19 +651,19 @@ impl Field {
 
     // --- Drawing ---------------------------------------------------------------------------------------------------
 
-    /// Colours the text, once for each text.
+    /// Colours the text, once for each text and theme.
     fn draw(&mut self, cx: &mut Context<Field>) {
         let value = self.value(cx);
+        let inks = [look(cx).foreground, look(cx).text_muted, look(cx).system_accent];
         let known = |around: &Around, before: &Around| around.rich == before.rich && Rc::ptr_eq(&around.known, &before.known);
-        if self.drawn.as_ref().is_some_and(|(text, before)| *text == value && known(&self.around, before)) {
+        if self.drawn.as_ref().is_some_and(|(text, before, colors)| *text == value && known(&self.around, before) && *colors == inks) {
             return;
         }
-        self.drawn = Some((value.clone(), self.around.clone()));
+        self.drawn = Some((value.clone(), self.around.clone(), inks));
         let mut marks = Marks::default();
         let mut decorations = Vec::new();
         if self.around.rich && limits::units(&value) <= HIGHLIGHT_LIMIT {
-            let look = look(cx);
-            let (muted, accent) = (look.text_muted, look.system_accent);
+            let [foreground, muted, accent] = inks;
             let colored = |color: Hsla| HighlightStyle { color: Some(color), ..HighlightStyle::default() };
             for token in tokenize(&value) {
                 let style = match token.kind {
@@ -683,7 +683,7 @@ impl Field {
                         continue;
                     }
                     // Slanted only where the font's italic is as wide as its upright, which the window's fonts are not.
-                    TokenKind::Em => colored(mix_srgb(look.foreground, 0.82, accent)),
+                    TokenKind::Em => colored(mix_srgb(foreground, 0.82, accent)),
                     TokenKind::Strike => HighlightStyle { strikethrough: Some(StrikethroughStyle { thickness: px(1.), color: None }), ..colored(muted) },
                     TokenKind::Fence | TokenKind::Quote | TokenKind::Rule | TokenKind::Task => colored(muted),
                     TokenKind::Marker | TokenKind::TaskDone => colored(accent),

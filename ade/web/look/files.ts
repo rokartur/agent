@@ -115,6 +115,7 @@ export const FILES: Record<string, Scene> = {
   files_search: files("src", "main.ts", ...CARET, "keys:ControlOrMeta+f", "type:answer", "keys:Enter", "keys:Enter"),
   files_line: files("src", "main.ts", ...CARET, "keys:ControlOrMeta+Alt+g"),
   files_same: files("src", "main.ts", "word:1030,111"),
+  files_selected: files("src", "main.ts", "at:1000,111", ...Array(3).fill("keys:Shift+ArrowDown"), "keys:Shift+ArrowRight"),
   files_searches: files(
     "src",
     "main.ts",

@@ -54,7 +54,7 @@ pub fn tool(id: impl Into<ElementId>, name: impl Into<SharedString>, tip: impl I
 
 type Click = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
-/// A round button of 32 px with a tooltip of a text and its keys.
+/// A button of 32 px with a tooltip of a text and its keys: round, with the corners of their group beside another.
 #[derive(IntoElement)]
 struct Round {
     id: ElementId,
@@ -63,6 +63,7 @@ struct Round {
     keys: Option<SharedString>,
     glyph: (&'static str, f32),
     look: Face,
+    grouped: bool,
     click: Option<Click>,
 }
 
@@ -81,7 +82,8 @@ impl RenderOnce for Round {
         let focus = window.use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle()).read(cx).clone();
         let look = look(cx);
         let hint = mix(look.background, 0.58, look.foreground);
-        let ring = focus_visible(&focus, window).then(|| focus_ring(page::px(12.), 1., 1., cx));
+        let corner = page::px(if self.grouped { 12. } else { 16. });
+        let ring = focus_visible(&focus, window).then(|| focus_ring(corner, 1., 1., cx));
         let off = self.click.is_none() && self.look == Face::Night;
         let round = div()
             .id(self.id)
@@ -95,7 +97,7 @@ impl RenderOnce for Round {
             .size(page::px(32.))
             .items_center()
             .justify_center()
-            .rounded(page::px(12.))
+            .rounded(corner)
             .border_1()
             .border_color(transparent_black());
         let round = match self.look {
@@ -143,15 +145,16 @@ pub enum Press {
     Retry,
 }
 
-/// The round button, and Stop beside it while a message would follow up on a running turn.
-pub fn primary_action(action: Action, press: Rc<dyn Fn(Press, &mut Window, &mut App)>, cx: &App) -> Vec<AnyElement> {
+/// The round button, and Stop beside it while a message would follow up on a running turn. In the footer they are
+/// `grouped`.
+pub fn primary_action(action: Action, grouped: bool, press: Rc<dyn Fn(Press, &mut Window, &mut App)>, cx: &App) -> Vec<AnyElement> {
     let Action { kind, working, blocked, hint, shortcut } = action;
     let label = tr(kind.label(), cx);
     let on = |what: Press| -> Click {
         let press = press.clone();
         Rc::new(move |_, window, cx| press(what, window, cx))
     };
-    let stop = || Round { id: "composer-stop".into(), name: tr("Stop", cx), tip: tr("Stop", cx), keys: None, glyph: ("square", 14.), look: Face::Stop, click: Some(on(Press::Stop)) };
+    let stop = || Round { id: "composer-stop".into(), name: tr("Stop", cx), tip: tr("Stop", cx), keys: None, glyph: ("square", 14.), look: Face::Stop, grouped, click: Some(on(Press::Stop)) };
     let mut row = Vec::new();
     if working && !matches!(kind, Primary::Stop | Primary::Unavailable | Primary::Retry) {
         row.push(stop().into_any_element());
@@ -163,6 +166,7 @@ pub fn primary_action(action: Action, press: Rc<dyn Fn(Press, &mut Window, &mut 
         keys,
         glyph,
         look,
+        grouped,
         click,
     };
     let said = hint.unwrap_or_else(|| label.clone());
