@@ -306,6 +306,12 @@ fn draw_node(node: &Node, window: &mut Window, cx: &mut App) -> AnyElement {
             div().flex().items_center().gap(px(8.)).child(plain(node.label.clone())).child(bar).child(plain(share)).into_any_element()
         }
         Part::Spark { bars, last, all } => {
+            // Chromium takes the bars from a font of its own, with other sizes than the code font has: here they are drawn,
+            // and the letters only make them text to copy.
+            const WIDE: f32 = 0.607 * SIZE;
+            let bar = |bar: char| div().w(px(WIDE)).h(px((bar as u32 - '▁' as u32 + 1) as f32 * SIZE / 8.)).bg(sky);
+            let drawn = div().absolute().bottom(px(3.)).left_0().flex().items_end().children(bars.chars().map(bar));
+            let count = bars.chars().count() as f32;
             // What does not fit is cut at its start, as the newest values matter most.
             let bars = div()
                 .id("spark")
@@ -317,8 +323,8 @@ fn draw_node(node: &Node, window: &mut Window, cx: &mut App) -> AnyElement {
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .font_family(mono_family(cx))
-                .text_color(sky)
-                .child(div().flex_none().child(plain(bars.clone())));
+                .text_color(gpui_kit::transparent_black())
+                .child(div().relative().flex_none().w(px(count * WIDE)).child(plain(bars.clone())).child(drawn));
             div().flex().items_center().gap(px(8.)).child(plain(node.label.clone())).child(bars).child(plain(last.clone())).into_any_element()
         }
         Part::Timeline(phases) => draw_timeline(phases, window, cx),
