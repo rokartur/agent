@@ -296,7 +296,7 @@ mod tests {
             // As the path has them, with three digits.
             let path = path(&eyes);
             let numbers: Vec<f64> = path.split(|letter: char| "MLZ ".contains(letter)).filter(|word| !word.is_empty()).map(|word| word.parse().unwrap()).collect();
-            let points: Vec<&[f64]> = numbers.chunks_exact(2).collect();
+            let points = numbers.as_chunks::<2>().0;
             let sum = |axis: usize| points.iter().map(|point| point[axis]).sum::<f64>();
             assert_eq!((&stands, points.len()), (&place, count), "{name}");
             assert!((sum(0) - x).abs() < 0.01 && (sum(1) - y).abs() < 0.01, "{name}: {} {}, not {x} {y}", sum(0), sum(1));

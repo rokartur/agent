@@ -202,7 +202,7 @@ pub fn picture(icon: Icon, side: u32, svg: &SvgRenderer) -> Result<RgbaImage, St
     let side = DevicePixels(side as i32);
     let eyes = svg.render_parsed(&eyes, SvgSize::ExactSize(size(side, side))).map_err(|error| error.to_string())?;
     // The renderer's pictures have blue first.
-    for (under, eyes) in picture.pixels_mut().zip(eyes.as_bytes(0).unwrap_or_default().chunks_exact(4)) {
+    for (under, eyes) in picture.pixels_mut().zip(eyes.as_bytes(0).unwrap_or_default().as_chunks::<4>().0) {
         lay(under, [eyes[2], eyes[1], eyes[0], eyes[3]]);
     }
     Ok(picture)
