@@ -3,23 +3,20 @@ use std::io::{self, Read};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub(super) const THRESHOLD: usize = 64 * 1024;
-const CHUNK: usize = 8 * 1024;
 
 pub(super) struct Upload<'a> {
     remaining: &'a [u8],
     abort: &'a AtomicBool,
-    next: Instant,
-    bytes_per_second: usize,
     slot: Option<File>,
 }
 
 impl<'a> Upload<'a> {
     pub(super) fn new(home: &Path, url: &str, body: &'a [u8], abort: &'a AtomicBool) -> io::Result<Self> {
         // Separate processes share the uplink. Wait before connecting so the server's body deadline
-        // does not run while another session is uploading. A read-only cache still gets paced writes.
+        // does not run while another session is uploading. With a read-only cache the upload does not wait.
         let cache = home.join(".agents/cache");
         let hash = crate::process::hash(url.trim_end_matches('/'));
         let path = cache.join(format!("pool-upload-{}.lock", hash.trim_start_matches("sha256:")));
@@ -40,25 +37,16 @@ impl<'a> Upload<'a> {
                 }
             }
         }
-        // Aim for 2 Mbit/s. Larger histories need headroom inside the pool's 60 s body deadline.
-        let bytes_per_second = 250_000.max(body.len().div_ceil(40));
-        Ok(Self { remaining: body, abort, next: Instant::now(), bytes_per_second, slot })
+        Ok(Self { remaining: body, abort, slot })
     }
 }
 
 impl Read for Upload<'_> {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
-        if self.remaining.is_empty() || out.is_empty() {
-            return Ok(0);
-        }
-        thread::sleep(self.next.saturating_duration_since(Instant::now()));
         if self.abort.load(Ordering::Relaxed) {
             return Err(io::Error::other("aborted"));
         }
-        let limit = CHUNK.min(out.len());
-        let n = self.remaining.read(&mut out[..limit])?;
-        // Never accumulate credit during a stalled socket write.
-        self.next = (self.next + Duration::from_secs_f64(n as f64 / self.bytes_per_second as f64)).max(Instant::now());
+        let n = self.remaining.read(out)?;
         if self.remaining.is_empty() {
             self.slot.take();
         }
@@ -87,7 +75,7 @@ mod tests {
             cancel.store(true, Ordering::Relaxed);
             assert!(result.recv_timeout(Duration::from_secs(5)).unwrap());
         });
-        let mut chunk = [0; CHUNK];
+        let mut chunk = [0; 8];
         assert_eq!(first.read(&mut chunk).unwrap(), 5);
         let second = Upload::new(&home, "http://pool", b"second", &running).unwrap();
         assert!(second.slot.is_some());

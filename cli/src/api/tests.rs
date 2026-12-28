@@ -684,7 +684,7 @@ fn a_usagefleet_pool_gets_plain_messages_at_its_own_server_and_reports_stacked_w
     client.reload(vec![Account { provider: accounts::POOL.into(), name: "fleet".into(), secret: Secret::Pool { url, token: "uf_1".into() } }]);
     *client.catalog.write().unwrap() = vec![Model { provider: accounts::POOL.into(), id: "usagefleet/claude/claude".into(), ..Model::default() }].into();
 
-    let history = "x".repeat(300 * 1024);
+    let history = "x".repeat(4 << 20);
     let mut request = turn(&[user(&history)]);
     request["model"] = json!("usagefleet/claude/claude");
     client.send_in_thread(&request, &mut MessageThread::default(), &AtomicBool::new(false), true, &mut |_| {}).unwrap();
@@ -692,7 +692,8 @@ fn a_usagefleet_pool_gets_plain_messages_at_its_own_server_and_reports_stacked_w
 
     let (head, body, elapsed) = requests.recv().unwrap();
     assert!(body.contains(&history));
-    assert!(elapsed >= Duration::from_millis(850), "large upload arrived in {elapsed:?}");
+    // Held to 2 Mbit/s, as uploads once were, this body took 16 s on every request.
+    assert!(elapsed < Duration::from_secs(8), "large upload arrived in {elapsed:?}");
     assert!(head.starts_with("post /api/v1/pool/v1/messages "), "{head}");
     assert!(head.contains("x-api-key: uf_1\r\n") && head.contains(&format!("x-session-id: {}\r\n", client.cache_key)) && !head.contains("content-encoding"), "{head}");
     let body: Value = serde_json::from_str(&body).unwrap();
