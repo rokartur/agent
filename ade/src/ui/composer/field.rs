@@ -783,6 +783,7 @@ impl Render for Field {
         let (value, selection) = self.text(cx);
         let ghost = self.ghost(cx);
         let rich = self.around.rich && limits::units(&value) <= HIGHLIGHT_LIMIT;
+        if std::env::var_os("ADE_DBG").is_some() { eprintln!("DBG field renders at {:?} {:?}", self.width, self.broken.as_ref().map(|broken| broken.1)); }
         let wanted = (self.hint.clone(), self.width, text_size);
         if self.width > px(0.) && self.broken.as_ref() != Some(&wanted) {
             let mut font = font.clone();
@@ -980,6 +981,7 @@ impl Render for Field {
             // The engine breaks its lines 10 px before the end of its room.
             .child(div().w_full().max_h(MOST).overflow_hidden().child(div().mr(px(-10.)).child(tinted(area, &self.state, None).exact())).on_prepaint(move |bounds, window, cx| {
                 let _ = measured.update(cx, |field, cx| {
+                    if std::env::var_os("ADE_DBG").is_some() { eprintln!("DBG field {:?} -> {:?}", field.width, bounds.size.width); }
                     if field.width != bounds.size.width {
                         field.width = bounds.size.width;
                         window.draw_again();
