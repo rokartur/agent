@@ -544,9 +544,9 @@ impl Workspace {
     }
 
     fn give_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // A sheet takes the keyboard as it opens and gives it back to the chat.
+        // A sheet takes the keyboard as it opens and gives it back to the chat. Under a page it opens unseen.
         let sheet = self.sheet(window, cx);
-        if std::mem::replace(&mut self.was_sheet, sheet) != sheet && sheet && self.keyboard.is_none() {
+        if std::mem::replace(&mut self.was_sheet, sheet) != sheet && sheet && self.keyboard.is_none() && self.page.is_none() {
             let front = self.panes.as_ref().and_then(|panes| panes.right.as_ref()?.node.groups().first()?.shown().map(tab_key));
             if let Some(key) = front {
                 let chip = self.chip(&key, cx);
