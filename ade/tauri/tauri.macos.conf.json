@@ -23,7 +23,10 @@
     ],
     "icon": ["icons/icon.png", "icons/macos/AppIcon.icns"],
     "macOS": {
-      "files": { "Resources/Assets.car": "icons/macos/Assets.car" },
+      "files": {
+        "Resources/Assets.car": "icons/macos/Assets.car",
+        "PlugIns/AgentDockTile.docktileplugin": "icons/macos/AgentDockTile.docktileplugin"
+      },
       "infoPlist": "icons/macos/icon-info.plist"
     }
   }

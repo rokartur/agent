@@ -162,6 +162,7 @@ macro_rules! all {
             os::take_opened,
             os::notify,
             os::set_badge,
+            app_icon::set_app_icon,
             window::layout,
             window::save_layout,
             window::keybindings,

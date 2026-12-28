@@ -260,7 +260,7 @@ export function SettingsPage({
       [...sectionSearchItems(sections), ...generatedSearchItems(anyView, sections)]
         // The chat project's scripts are listed only while the chat has a project.
         .filter((item) => chat || item.id !== "project-scripts")
-        .filter((item) => item.id !== "thread-popout-windows" || platformContext().isDesktop),
+        .filter((item) => !["thread-popout-windows", "app-icon"].includes(item.id) || platformContext().isDesktop),
     [sections, anyView, chat],
   );
   const groups = useMemo(() => settingsNavGroups(sections), [sections]);

@@ -135,6 +135,7 @@ export const NEVER = [
   "save_layout",
   "set_keybinding",
   "set_badge",
+  "set_app_icon",
   "notify",
   "take_opened",
   "snapshot_windows",

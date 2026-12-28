@@ -1,4 +1,5 @@
 // T3-143, T3-144: the appearance settings as data. Expectations: plans/ade-t3-evidence/appearance.md §1.1, §1.2.
+import { readdirSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import {
   DEFAULT_SETTINGS,
@@ -21,6 +22,8 @@ import {
   type Env,
   type Rgba,
 } from "./appearance-model";
+import { drawEyes } from "./app-icon-drawing";
+import { APP_ICONS, ICON_BODIES, MOODS, partsOf } from "./app-icons";
 import { SCENE_IDS } from "./backdrops";
 
 const env = (patch: Partial<Env> = {}): Env => ({
@@ -90,10 +93,33 @@ describe("A-11 composer context", () => {
   });
 });
 
+describe("the app icon", () => {
+  test("a save from before the setting, or one that names no icon there is, has Agent's mark in white", () => {
+    for (const bad of [undefined, "", "agent", "cat-red-far", "cat-gold-far-sad", "sad-far-red-cat", 1, null, []])
+      expect(normalizeSettings({ appIcon: bad }).appIcon).toBe("agent-white-medium-calm");
+  });
+
+  test("a chosen icon is written and read back", () => {
+    const appIcon = "cat-blue-far-happy";
+    const text = writeStored({ settings: { ...DEFAULT_SETTINGS, appIcon }, themes: [] }, {});
+    expect(readStored(text).settings).toEqual({ ...DEFAULT_SETTINGS, appIcon });
+  });
+
+  test("every icon has a rendered body, and eyes of its mood", () => {
+    const pictures = readdirSync(new URL("../public/app-icons", import.meta.url));
+    expect(pictures.toSorted()).toEqual(ICON_BODIES.map((body) => `${body}.webp`).toSorted());
+    const white = APP_ICONS.map(partsOf).filter(({ tone }) => tone === "white");
+    const eyes = white.map((parts) => drawEyes(parts).path);
+    for (const path of eyes) expect(path).toMatch(/^(M(-?\d+\.\d+ -?\d+\.\d+L?)+Z){2,4}$/);
+    expect(new Set(eyes.slice(0, MOODS.length)).size).toBe(MOODS.length);
+  });
+});
+
 describe("the rows a link or a settings search result asks for", () => {
   test("they carry the ids T3 Code's settings search names the same settings with, and our own for the background", () => {
     expect(Object.values(ROWS).toSorted()).toEqual(
       [
+        "app-icon",
         "chat-width",
         "html-preview-width",
         "code-font",

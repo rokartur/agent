@@ -21,6 +21,7 @@ import { createDocumentApplier, mediaQueries, readEnv } from "./appearance-apply
 import { STORAGE_KEY, resolveEffective, terminalChoices, terminalFontOf, type Env } from "./appearance-model";
 import { createAppearanceStore, knownThemes, type AppearanceStore, type State } from "./appearance-store";
 import { startPublishedThemes } from "./appearance-published";
+import { startAppIcon } from "./app-icon";
 import { useSyncExternalStore } from "react";
 
 let singleton: AppearanceStore | null = null;
@@ -88,9 +89,11 @@ export function installAppearance(options: InstallOptions = {}): () => void {
     { capture: true, signal },
   );
   const stopPublished = startPublishedThemes(store);
+  const stopAppIcon = startAppIcon(store);
   installed = () => {
     abort.abort();
     stopPublished();
+    stopAppIcon();
     installed = null;
   };
   return installed;

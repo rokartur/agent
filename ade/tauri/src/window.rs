@@ -234,6 +234,8 @@ pub fn pop_out(app: AppHandle, tab: Tab, title: String, session: Option<String>)
         .devtools(crate::desktop::DEVTOOLS)
         .build()
         .map_err(|error| error.to_string())?;
+    #[cfg(not(target_os = "macos"))]
+    crate::app_icon::restore(&app);
     let main = app.clone();
     let opened = label.clone();
     window.on_window_event(move |event| {

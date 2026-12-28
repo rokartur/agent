@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod app_icon;
 mod automations;
 mod background;
 mod bots;
@@ -392,6 +393,7 @@ fn main() {
             app.manage(updates::init(&handle, &root, bench.is_none() && debugging_port.is_none()));
             app.manage(diagnostics::init(&handle, &root, bench.is_none()));
             notice::start(&handle)?;
+            app_icon::restore(&handle);
             if bench.is_none() {
                 pasted_keys::start(root.clone());
                 browser::sweep_profiles(&handle);

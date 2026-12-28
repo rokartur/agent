@@ -273,6 +273,10 @@ Use the clock on a conversation to move it to **Snoozed**. Choose **Wake** to br
 
 An empty session has a dotted picture behind it until its first message. In **Settings → Appearance → New session background**, pick one of the 15 pictures, such as Horizon, Eclipse or Dunes, or **None** for a plain page. The picture takes the text color of your theme and is dimmed behind the prompt. With high contrast on, the page stays plain.
 
+## Choose the app icon
+
+In **Settings → Appearance → App icon**, pick Agent's mark or one of the 12 bot figures, then the color: white on black, black on white, or one of ten colors on black. The eyes come in 12 moods, such as Happy, Loving, Sleepy or Angry. **Distance** sets how near the figure stands: **Close**, **Medium** or **Far**. On macOS the Dock shows your choice while Agent is open and after you quit it. Finder and Launchpad keep the icon Agent comes with. On Windows and Linux the icon changes on Agent's windows, and a shortcut keeps the icon Agent comes with.
+
 ## Publish a theme for this computer
 
 A theme file is JSON. A canvas and an accent are enough, `colors` sets single colors over them, and `variants.light` or `variants.dark` holds the colors of the other mode:

@@ -745,6 +745,20 @@ describe("the settings page", () => {
     }
   });
 
+  test("the search has the app icon only on desktop", () => {
+    const platform = vi.spyOn(keysContext, "platformContext");
+    try {
+      for (const isDesktop of [false, true]) {
+        platform.mockReturnValue({ isMac: false, isDesktop, isWeb: !isDesktop });
+        // A link to no page goes where its row is, if the search has that row.
+        const page = isDesktop ? "/settings/appearance" : "/settings/general";
+        expect(current(render({ initialPage: "/settings/nowhere#app-icon" }))).toEqual([page]);
+      }
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
   test("old and unknown links land where T3 Code sends them", () => {
     expect(current(render({ initialPage: "/settings/storage" }))).toEqual(["/settings/diagnostics"]);
     expect(current(render({ initialPage: "/settings/nowhere" }))).toEqual(["/settings/general"]);

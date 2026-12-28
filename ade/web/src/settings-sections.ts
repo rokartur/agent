@@ -221,6 +221,11 @@ const BUILT_IN: readonly SettingsSectionDefinition[] = [
         searchTerms: [msg("backdrop wallpaper picture empty chat thread dither horizon space")],
       },
       {
+        id: "app-icon",
+        title: msg("App icon"),
+        searchTerms: [msg("dock taskbar logo figure shape color eyes emotion mood face distance size")],
+      },
+      {
         id: "interface-font",
         title: msg("Interface font"),
         searchTerms: [msg("typography family size system sans")],
