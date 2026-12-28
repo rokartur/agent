@@ -670,6 +670,7 @@ struct App {
     git_sidebar_shown: usize,
     plugins: crate::plugins::Plugins,
     instructions: Arc<Mutex<crate::agent::prompt::Instructions>>,
+    memory_indexes: Arc<Mutex<Option<Vec<crate::agent::memory::Index>>>>,
     mcp: crate::mcp::Mcp,
     /// The window whose own MCP servers the session has now; they leave with it.
     tools_client: Option<u64>,
@@ -1159,6 +1160,7 @@ impl App {
             git_sidebar_shown: 0,
             plugins: agent.plugins.clone(),
             instructions: agent.instructions.clone(),
+            memory_indexes: agent.memory_indexes.clone(),
             mcp: agent.mcp.clone(),
             tools_client: None,
             cwd: agent.cwd.clone(),
@@ -1675,7 +1677,9 @@ fn peer_source(from: &str, cwd: &str) -> String {
 // shortcut: notices carry no severity, so the wording decides; give Event::Notice a tone if this misfires.
 fn notice_tone(text: &str) -> Tone {
     let text = text.to_lowercase();
-    if text.contains("error") || text.contains("fail") {
+    if text.contains("is over the load limit") {
+        Tone::Warn
+    } else if text.contains("error") || text.contains("fail") {
         Tone::Error
     } else if text.contains("restart agent to use it") {
         Tone::Updated

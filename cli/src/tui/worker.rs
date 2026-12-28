@@ -133,6 +133,9 @@ pub(super) fn spawn_worker(mut agent: Agent, mut settings: Settings, model_lists
         let during_turn = inbox.clone();
         agent.between_requests = Some(Box::new(move |agent| during_turn.lock().unwrap().run_waiting(agent)));
         loop {
+            agent.check_memory(&mut |event| {
+                let _ = events.send(Msg::Agent(event));
+            });
             if let Some(title) = agent.finished_title() {
                 agent.describe_to_peers(false);
                 let _ = events.send(Msg::Agent(Event::Titled(title)));

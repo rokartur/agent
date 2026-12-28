@@ -1,21 +1,67 @@
 use super::{Agent, Event, permissions, prompt};
 use crate::settings::ContextSource;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use wyhash_final4::{WyHash64, generics::WyHashVariant};
 
-const INDEX_BYTES: usize = 25 * 1024;
+/// Claude Code's load limit, so both load the same part of a shared index. It counts UTF-16 units, not bytes,
+/// after leaving out frontmatter and comments, and shows the 25,000 units as 24.4KB.
+const INDEX_UNITS: usize = 25_000;
 const INDEX_LINES: usize = 200;
 
-impl Agent {
-    /// Refresh the request-only copy so a new session, a project switch or an edit uses the current indexes.
-    pub(super) fn refresh_memory(&mut self, emit: &mut dyn FnMut(Event)) {
-        self.memory_notes.clear();
-        if !self.memory_mode {
-            return;
+/// How much of one `MEMORY.md` the model gets.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Index {
+    /// Below the home folder as `~/…`.
+    pub path: String,
+    pub lines: usize,
+    /// UTF-16 units, the characters of most text.
+    pub units: usize,
+    /// Whole lines the model gets; 0 when the first line alone is over the limit and only its start fits.
+    pub loaded: usize,
+}
+
+impl Index {
+    pub fn truncated(&self) -> bool {
+        self.loaded < self.lines
+    }
+
+    /// `155 of 158 lines loaded, 25438 characters (limit: 200 lines, 25000 characters)`, or the size alone when all of it fits.
+    pub fn summary(&self) -> String {
+        let Self { lines, units, loaded, .. } = self;
+        let plural = if *lines == 1 { "" } else { "s" };
+        if !self.truncated() {
+            return format!("{lines} line{plural}, {units} characters");
         }
+        let part = if *loaded == 0 { "only the start of line 1".into() } else { format!("{loaded} of {lines} lines") };
+        format!("{part} loaded, {units} characters (limit: {INDEX_LINES} lines, {INDEX_UNITS} characters)")
+    }
+}
+
+impl Agent {
+    /// Loads the indexes when a new session, another project or other settings left them unread, so a too large one is reported before the first message.
+    pub fn check_memory(&mut self, emit: &mut dyn FnMut(Event)) {
+        if self.memory_indexes.lock().unwrap().is_none() {
+            self.refresh_memory(emit);
+        }
+    }
+
+    pub(super) fn forget_memory(&mut self) {
+        self.memory_notes.clear();
+        *self.memory_indexes.lock().unwrap() = None;
+    }
+
+    /// Refresh the request-only copy so a new session, a project switch or an edit uses the current indexes.
+    /// Reports an index when it goes over the load limit, not again while it stays there.
+    pub(super) fn refresh_memory(&mut self, emit: &mut dyn FnMut(Event)) {
+        if !self.memory_mode {
+            return self.forget_memory();
+        }
+        self.memory_notes.clear();
+        let before = self.memory_indexes.lock().unwrap().clone().unwrap_or_default();
         let dirs = Directories::new(&self.home, &self.cwd);
         let mut loaded = Vec::new();
+        let mut indexes = Vec::new();
+        let mut warnings = Vec::new();
         for (_, dir) in dirs.active(self.context_source) {
             let Ok(path) = crate::process::canonicalize(dir.join("MEMORY.md")) else { continue };
             if !path.starts_with(dir) || !path.is_file() || loaded.contains(&path) {
@@ -25,31 +71,60 @@ impl Agent {
             if self.check_permission(None, "Read", &input, &[], emit).is_some() {
                 continue;
             }
-            if let Some(notes) = read_index(&path) {
+            if let Some((notes, index)) = read_index(&path, &self.home) {
                 self.memory_notes.push_str(&format!("\n\nFrom {}:\n{notes}", path.display()));
+                if index.truncated() && !before.iter().any(|old| old.path == index.path && old.truncated()) {
+                    warnings.push(Event::Notice(format!("[memory] {} is over the load limit: {}. Shorten its entries or move detail into topic files.", index.path, index.summary())));
+                }
                 loaded.push(path);
+                indexes.push(index);
             }
         }
+        // Before the warnings: the terminal can draw /status as soon as it gets one.
+        *self.memory_indexes.lock().unwrap() = Some(indexes);
+        warnings.into_iter().for_each(emit);
     }
 }
 
-fn read_index(path: &Path) -> Option<String> {
-    let mut bytes = Vec::new();
-    std::fs::File::open(path).ok()?.take(INDEX_BYTES as u64 + 1).read_to_end(&mut bytes).ok()?;
-    let truncated = bytes.len() > INDEX_BYTES;
-    bytes.truncate(INDEX_BYTES);
-    let text = match std::str::from_utf8(&bytes) {
-        Ok(text) => text,
-        Err(error) if truncated && error.error_len().is_none() => std::str::from_utf8(&bytes[..error.valid_up_to()]).ok()?,
-        Err(_) => return None,
+/// The start of the index up to the load limit, cut after a whole line.
+fn read_index(path: &Path, home: &Path) -> Option<(String, Index)> {
+    let bytes = std::fs::read(path).ok()?;
+    let text = prompt::clean(&String::from_utf8_lossy(&bytes));
+    if text.is_empty() {
+        return None;
+    }
+    // Not `lines()`: the `\r` of a CRLF ending counts toward the size.
+    let lines: Vec<&str> = text.split('\n').collect();
+    let mut used = 0;
+    let fits = |line: &&&str| {
+        used += line.encode_utf16().count();
+        let fits = used <= INDEX_UNITS;
+        used += 1;
+        fits
     };
-    let text = prompt::clean(text);
-    let mut lines = text.lines();
-    let mut notes = lines.by_ref().take(INDEX_LINES).collect::<Vec<_>>().join("\n");
-    if truncated || lines.next().is_some() {
+    let loaded = lines.iter().take(INDEX_LINES).take_while(fits).count();
+    let mut notes = lines[..loaded].iter().map(|line| line.trim_end_matches('\r')).collect::<Vec<_>>().join("\n");
+    if loaded == 0 {
+        let mut used = 0;
+        notes.extend(lines[0].chars().take_while(|c| {
+            used += c.len_utf16();
+            used <= INDEX_UNITS
+        }));
+    }
+    let index = Index { path: below_home(path, home), lines: lines.len(), units: text.encode_utf16().count(), loaded };
+    if index.truncated() {
         notes.push_str("\n[Memory index truncated. Use Read for the rest.]");
     }
-    (!notes.trim().is_empty()).then_some(notes)
+    Some((notes, index))
+}
+
+/// `path` with the home folder as `~`, also when `path` is resolved and `home` goes through a link.
+pub(crate) fn below_home(path: &Path, home: &Path) -> String {
+    let real = crate::process::canonicalize(home).unwrap_or_else(|_| home.to_owned());
+    match path.strip_prefix(home).or_else(|_| path.strip_prefix(real)) {
+        Ok(local) => Path::new(if cfg!(windows) { "%USERPROFILE%" } else { "~" }).join(local).display().to_string(),
+        Err(_) => path.display().to_string(),
+    }
 }
 
 pub(crate) struct Directories {
@@ -233,18 +308,85 @@ mod tests {
         std::fs::remove_dir_all(home).unwrap();
     }
 
+    /// The cuts follow Claude Code 2.1.358, measured on files like these.
     #[test]
-    fn index_preview_limits_lines_and_bytes_at_a_utf8_boundary() {
-        let file = std::env::temp_dir().join(format!("agent-memory-index-limits-{}", std::process::id()));
-        std::fs::write(&file, format!("{}omitted line", "line\n".repeat(INDEX_LINES))).unwrap();
-        let preview = read_index(&file).unwrap();
-        assert_eq!(preview.matches("line\n").count(), INDEX_LINES);
-        assert!(!preview.contains("omitted line"));
-        let prefix = "x".repeat(INDEX_BYTES - 1);
-        std::fs::write(&file, format!("{prefix}ą omitted tail")).unwrap();
-        let preview = read_index(&file).unwrap();
-        assert!(preview.starts_with(&prefix) && preview.contains("truncated") && !preview.contains("omitted tail"));
-        std::fs::remove_file(file).unwrap();
+    fn an_index_loads_the_same_lines_as_in_claude_code() {
+        let home = crate::process::canonicalize(std::env::temp_dir()).unwrap().join(format!("agent-memory-index-limits-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let file = home.join("MEMORY.md");
+        let entries = |count: usize, width: usize, fill: &str, end: &str| -> String {
+            (1..=count).map(|n| format!("{}{end}", format!("- L{n:03} {}", fill.repeat(width)).chars().take(width).collect::<String>())).collect()
+        };
+        let frontmatter = format!("---\n{}---\n", "key: value\n".repeat(8));
+        let comment = format!("<!-- {} -->\n", "c".repeat(1000));
+        for (name, text, lines, units, loaded) in [
+            ("Polish", entries(155, 160, "ż", "\n"), 155, 24_954, 155),
+            ("ASCII", entries(158, 160, "a", "\n"), 158, 25_437, 155),
+            ("CRLF", entries(154, 161, "a", "\r\n"), 154, 25_100, 153),
+            ("emoji", entries(100, 160, "🦀", "\n"), 100, 31_399, 79),
+            ("200 short CRLF lines", entries(200, 40, "a", "\r\n"), 200, 8_398, 200),
+            ("201 short lines", entries(201, 40, "a", "\n"), 201, 8_240, 200),
+            ("frontmatter", frontmatter + &entries(195, 20, "a", "\n"), 195, 4_094, 195),
+            ("comment", comment + &entries(150, 163, "a", "\n"), 150, 24_599, 150),
+            ("long second line", format!("- L001 first\n- L002 {}\n- L003 tail\n", "a b ".repeat(7500)), 3, 30_032, 1),
+            ("long first line", format!("- L001 {}\n- L002 tail\n", "🦀".repeat(15_000)), 2, 30_019, 0),
+        ] {
+            std::fs::write(&file, text).unwrap();
+            let (notes, index) = read_index(&file, &home).unwrap();
+            assert_eq!((index.lines, index.units, index.loaded), (lines, units, loaded), "{name}");
+            assert_eq!(notes.contains("[Memory index truncated"), loaded < lines, "{name}");
+            let last = loaded.max(1);
+            assert!(notes.contains(&format!("- L{last:03}")) && !notes.contains(&format!("- L{:03}", last + 1)) && !notes.contains('\r'), "{name}");
+        }
+        let (notes, index) = read_index(&file, &home).unwrap();
+        assert_eq!(notes.matches('🦀').count(), (INDEX_UNITS - 7) / 2);
+        assert_eq!(index.summary(), "only the start of line 1 loaded, 30019 characters (limit: 200 lines, 25000 characters)");
+        std::fs::write(&file, "\n").unwrap();
+        assert!(read_index(&file, &home).is_none());
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn an_index_over_the_limit_is_reported_once_until_it_fits_again() {
+        let home = std::env::temp_dir().join(format!("agent-memory-warning-{}", std::process::id()));
+        let cwd = home.join("project");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let file = home.join(".agents/memory/MEMORY.md");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let settings = crate::settings::load(&home).unwrap();
+        let session = Session::start(&home.join("sessions"), true, &cwd, "m").unwrap();
+        let mut agent = Agent::new(Client::new(&home).unwrap(), &settings, home.clone(), cwd, session, home.join("sessions"), None);
+        let notices = |agent: &mut Agent, lines: usize, check: bool| {
+            std::fs::write(&file, "- note\n".repeat(lines)).unwrap();
+            let mut notices = Vec::new();
+            let mut emit = |event| {
+                if let Event::Notice(text) = event {
+                    notices.push(text);
+                }
+            };
+            if check {
+                agent.check_memory(&mut emit)
+            } else {
+                agent.refresh_memory(&mut emit)
+            }
+            notices
+        };
+        let path = if cfg!(windows) { r"%USERPROFILE%\.agents\memory\MEMORY.md" } else { "~/.agents/memory/MEMORY.md" };
+        let warning = |lines: usize| {
+            let size = format!("200 of {lines} lines loaded, {} characters (limit: 200 lines, 25000 characters)", lines * 7 - 1);
+            vec![format!("[memory] {path} is over the load limit: {size}. Shorten its entries or move detail into topic files.")]
+        };
+        assert_eq!(notices(&mut agent, 201, true), warning(201));
+        assert!(notices(&mut agent, 202, true).is_empty() && notices(&mut agent, 202, false).is_empty());
+        assert!(notices(&mut agent, 200, false).is_empty());
+        assert_eq!(agent.memory_indexes.lock().unwrap().as_deref(), Some(&[Index { path: path.into(), lines: 200, units: 1399, loaded: 200 }][..]));
+        assert_eq!(notices(&mut agent, 203, false), warning(203));
+        agent.new_session().unwrap();
+        assert_eq!(notices(&mut agent, 203, true), warning(203));
+        agent.memory_mode = false;
+        assert!(notices(&mut agent, 203, false).is_empty());
+        assert!(agent.memory_indexes.lock().unwrap().is_none());
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[cfg(unix)]
