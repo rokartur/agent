@@ -6,7 +6,7 @@ use std::time::Duration;
 use gpui_kit::base::{ScrollbarAxis, ScrollbarHandle, Transition, transition};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Axis, Bounds, Context, Div, ElementId, Entity, FocusHandle, Hsla, KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, ScrollHandle, SharedString,
+    AnyElement, App, Axis, Bounds, Context, Div, ElementId, Entity, FocusHandle, Global, Hsla, KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, ScrollHandle, SharedString,
     Stateful, StyleRefinement, Window, black, canvas, div, linear_color_stop, linear_gradient, point, px, white,
 };
 
@@ -427,6 +427,27 @@ fn key_scroll(event: &KeyDownEvent, vertical: bool, at: f32, view: f32, most: f3
 /// The places in an area that write with the keys or move a cursor of their own.
 const OWN_KEYS: [&str; 11] = ["Input", "Editor", "Terminal", "Browser", "DeviceScreen", "Menu", "Select", "Combobox", "List", "Tree", "Slider"];
 
+type Scroll = Box<dyn FnOnce(&mut Window, &mut App)>;
+
+/// What the key that is pressed now scrolls once nothing in the window took it, as a browser does last of all.
+#[derive(Default)]
+struct Last(Option<Scroll>);
+
+impl Global for Last {}
+
+pub fn install(cx: &mut App) {
+    cx.intercept_keystrokes(|_, _, cx| cx.default_global::<Last>().0 = None).detach();
+    cx.observe_keystrokes(|event, window, cx| {
+        let scroll = cx.default_global::<Last>().0.take();
+        if let Some(scroll) = scroll.filter(|_| event.action.is_none()) {
+            scroll(window, cx);
+            cx.stop_propagation();
+            window.prevent_default();
+        }
+    })
+    .detach();
+}
+
 /// `area` scrolls by the keys that what has the focus in it does not take, as in a page. With no way to go it leaves them
 /// to the area around it. `state` is that of its scrollbars, which move it smoothly.
 pub fn by_keys(area: Stateful<Div>, focus: &FocusHandle, handle: &ScrollHandle, state: Option<Entity<State>>) -> Stateful<Div> {
@@ -434,7 +455,8 @@ pub fn by_keys(area: Stateful<Div>, focus: &FocusHandle, handle: &ScrollHandle, 
     area.on_key_down(move |event, window, cx| {
         // A button inside is pressed with the space bar.
         let own = || event.keystroke.key == "space" || window.context_stack().iter().any(|context| OWN_KEYS.iter().any(|own| context.contains(own)));
-        if !focus.is_focused(window) && own() {
+        // The nearest area goes first.
+        if cx.default_global::<Last>().0.is_some() || (!focus.is_focused(window) && own()) {
             return;
         }
         let (offset, most, view) = (handle.offset(), handle.max_offset(), handle.bounds().size);
@@ -448,9 +470,8 @@ pub fn by_keys(area: Stateful<Div>, focus: &FocusHandle, handle: &ScrollHandle, 
             ((to - from).abs() > 0.5 || (from - at).abs() > 0.5).then_some((of, at, to))
         });
         let Some((of, at, to)) = to else { return };
-        cx.stop_propagation();
-        window.prevent_default();
-        match &state {
+        let (state, handle) = (state.clone(), handle.clone());
+        cx.default_global::<Last>().0 = Some(Box::new(move |window, cx| match state {
             Some(state) if !look(cx).reduced_motion => {
                 let now = cx.background_executor().now();
                 state.update(cx, |state, cx| {
@@ -462,7 +483,7 @@ pub fn by_keys(area: Stateful<Div>, focus: &FocusHandle, handle: &ScrollHandle, 
                 handle.set_offset(moved(&handle, of, px(-to)));
                 window.refresh();
             }
-        }
+        }));
     })
 }
 

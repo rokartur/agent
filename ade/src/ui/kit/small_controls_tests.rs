@@ -43,6 +43,7 @@ fn set(stage: Entity<Stage>) -> impl Fn(usize, &mut Window, &mut App) {
 
 fn open(cx: &mut TestAppContext, draw: fn(usize, Entity<Stage>, &App) -> AnyElement) -> (AnyWindowHandle, Entity<Stage>) {
     cx.update(gpui_kit::init);
+    cx.update(crate::ui::kit::scroll_area::install);
     let mut stage = None;
     let window = cx.open_window(size(px(400.), px(400.)), |window, cx| {
         look::install(Choice { reduced_motion: true, ..Choice::default() }, window, cx);
@@ -242,7 +243,13 @@ fn an_area_scrolls_by_the_keys_of_what_is_in_it(cx: &mut TestAppContext) {
     let (window, _) = open(cx, |_, _, _| {
         let inner = ScrollArea::plain("inner", ScrollbarAxis::Vertical).h(px(100.)).child(Button::new("in").label("In")).child(div().id("inner rows").test_support().h(px(160.)));
         let written = div().id("own").key_context("Input").focusable().tab_stop(true).h(px(20.));
-        ScrollArea::plain("area", ScrollbarAxis::Vertical).h(px(300.)).child(written).child(inner).child(div().id("rows").test_support().h(px(500.))).into_any_element()
+        let area = ScrollArea::plain("area", ScrollbarAxis::Vertical).h(px(300.)).child(written).child(inner).child(div().id("rows").test_support().h(px(500.)));
+        let taken = |event: &gpui_kit::KeyDownEvent, _: &mut Window, cx: &mut App| {
+            if event.keystroke.key == "pagedown" {
+                cx.stop_propagation();
+            }
+        };
+        div().on_key_down(taken).child(area).into_any_element()
     });
     let mut press = |key: &str| {
         cx.update_window(window, |_, window, cx| {
@@ -260,6 +267,7 @@ fn an_area_scrolls_by_the_keys_of_what_is_in_it(cx: &mut TestAppContext) {
     assert_eq!(press("space"), start, "a button is pressed with it");
     let inside = press("end");
     assert!(inside.0 == start.0 && inside.1 < start.1, "the nearest area scrolls first");
+    assert_eq!(press("pagedown"), inside, "what stands around the area may take a key too");
     assert_eq!(press("down"), (start.0 - 40., inside.1), "at its end the next one does");
 }
 
