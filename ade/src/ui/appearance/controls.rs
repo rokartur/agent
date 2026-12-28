@@ -116,7 +116,8 @@ pub(super) fn fold(open: bool, toggle: impl Fn(&mut Window, &mut App) + 'static,
     let summary = press("advanced", "Advanced", radius::SM, 1., window, cx).data("tag", "summary");
     let summary = text(summary, 500, 14., 20.).w_full().justify_start().gap(px(2.5)).aria_expanded(open).on_click(move |_, window, cx| toggle(window, cx)).child(marker).child("Advanced");
     let rows = open.then(|| rows(window, cx).stack(12., cx).mt(px(12.)));
-    plain_row(true).gap_0().child(summary).children(rows).into_any_element()
+    // The line over it is a part of the web's 56 px.
+    plain_row(true).min_h(px(55.)).gap_0().child(summary).children(rows).into_any_element()
 }
 
 /// One of a few values, by their labels.
