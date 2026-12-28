@@ -17,17 +17,20 @@ use serde_json::{Value, json};
 
 use super::data;
 use super::model::is_web;
-use super::parts::{alert, beside, boxed, labelled_check, pick, plain, sm, xs};
+use super::parts::{alert, beside, boxed, pick, plain, sm, xs};
 use crate::host;
 use crate::i18n::tr;
 use crate::look::{look, mono_family, text};
 use crate::query::{self, Held};
 use crate::ui::data as shared;
+use crate::ui::environments::parts::paragraph;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::input::{Input, InputState};
+use crate::ui::kit::native_check::NativeCheck;
 use crate::ui::kit::select::{Choice, Select};
 use crate::ui::kit::textarea::Textarea;
 use crate::ui::kit::toast_stack::{self, Toast};
+use crate::ui::settings::policy::ending;
 
 const REFERENCE: &str = "keychain:<service> or op://vault/item/field";
 const APP: &str = "forge-github-app";
@@ -374,7 +377,6 @@ impl SourceControl {
         label: &'static str,
         on: bool,
         change: impl Fn(&mut SourceControl, bool, &mut Window, &mut Context<SourceControl>) + 'static,
-        window: &mut Window,
         cx: &mut Context<SourceControl>,
     ) -> AnyElement {
         let page = cx.weak_entity();
@@ -382,7 +384,7 @@ impl SourceControl {
         let pressed = move |on: bool, window: &mut Window, cx: &mut App| {
             let _ = page.update(cx, |page, cx| change(page, on, window, cx));
         };
-        sm(labelled_check(id.into(), label, on, false, label, pressed, window, cx)).gap(px(8.)).into_any_element()
+        sm(NativeCheck::new(id.into(), label, on, pressed)).label(label).into_any_element()
     }
 
     /// A choice whose change is written at once.
@@ -434,7 +436,7 @@ impl SourceControl {
             .child(div().font_weight(FontWeight::MEDIUM).child(name))
             .child(div().text_color(look.text_secondary).child(host.to_string()))
             .child(xs(div()).min_w_0().flex_1().truncate().text_color(look.text_secondary).child(summary))
-            .child(self.check(id("use"), "Use", !setting.disabled, move |page, on, _, cx| page.change(|draft| used(draft, &|setting| setting.disabled = !on), cx), window, cx));
+            .child(self.check(id("use"), "Use", !setting.disabled, move |page, on, _, cx| page.change(|draft| used(draft, &|setting| setting.disabled = !on), cx), cx));
         if known {
             let label = if matches!(provider, Provider::Github | Provider::Gitlab) { "Offer in Clone and Publish" } else { "Offer in Clone" };
             let offer = move |page: &mut SourceControl, on: bool, _: &mut Window, cx: &mut Context<SourceControl>| {
@@ -448,7 +450,7 @@ impl SourceControl {
                     cx,
                 )
             };
-            head = head.child(self.check(id("offer"), label, draft.offered.contains(&provider), offer, window, cx));
+            head = head.child(self.check(id("offer"), label, draft.offered.contains(&provider), offer, cx));
         } else {
             let gone = host.to_string();
             let remove = cx.listener(move |page, _: &ClickEvent, _, cx| page.change(|draft| draft.hosts.retain(|each| each.host != gone), cx));
@@ -492,7 +494,7 @@ impl SourceControl {
             let (state, token) = self.line(id("api-token"), "Atlassian API token reference", REFERENCE, true, show, apply, window, cx);
             fields = fields.child(beside(email)).child(beside(token)).children(self.secret(&state, window, cx));
             if let Some(status) = status.as_ref().filter(|status| is_web(&status.link)) {
-                fields = fields.child(self.link(id("create-token"), "Create an API token with the required scopes", &status.link, window, cx));
+                fields = fields.child(text(div(), 400, 16., 24.).child(self.link(id("create-token"), "Create an API token with the required scopes", &status.link, window, cx)));
             }
         }
 
@@ -502,15 +504,19 @@ impl SourceControl {
         }
         if let Some(status) = &status {
             if !status.hint.is_empty() {
-                let page = (provider != Provider::Bitbucket && is_web(&status.link)).then(|| self.link(id("hint"), "Open the page", &status.link, window, cx));
-                row = row.child(xs(div()).flex().flex_wrap().gap(px(4.)).text_color(look.warning).child(status.hint.clone()).children(page));
+                let hint = if provider != Provider::Bitbucket && is_web(&status.link) {
+                    ending(id("hint"), &status.hint, "Open the page", status.link.clone(), look.warning)
+                } else {
+                    paragraph(status.hint.clone()).into_any_element()
+                };
+                row = row.child(xs(div()).text_color(look.warning).child(hint));
             }
             if status.can.is_empty() {
-                row = row.child(xs(div()).text_color(look.text_secondary).child("Agent recognises this host's remotes; listing and acting on its pull requests is not available yet."));
+                row = row.child(xs(div()).text_color(look.text_secondary).child(paragraph("Agent recognises this host's remotes; listing and acting on its pull requests is not available yet.")));
             }
         }
         logins.retain(|account| !account.error.is_empty());
-        row.children(logins.into_iter().map(|account| xs(div()).text_color(look.warning).child(format!("{}: {}", account.login, account.error)))).child(fields)
+        row.children(logins.into_iter().map(|account| xs(div()).text_color(look.warning).child(paragraph(format!("{}: {}", account.login, account.error))))).child(fields)
     }
 
     fn hosts(&mut self, window: &mut Window, cx: &mut Context<SourceControl>) -> Vec<AnyElement> {
@@ -602,15 +608,15 @@ impl SourceControl {
         type Flag = fn(&mut ForgeSettings) -> &mut bool;
         let flag = |of: Flag| move |page: &mut SourceControl, on: bool, _: &mut Window, cx: &mut Context<SourceControl>| page.change(|draft| *of(draft) = on, cx);
         let templates: Flag = |draft| &mut draft.follow_templates;
-        shown.push(self.check("templates", "Follow the repository's pull request template", draft.follow_templates, flag(templates), window, cx));
+        shown.push(self.check("templates", "Follow the repository's pull request template", draft.follow_templates, flag(templates), cx));
         let credits: Flag = |draft| &mut draft.remove_agent_credits;
-        shown.push(self.check("credits", "Remove agent co-author credits from squash merges", draft.remove_agent_credits, flag(credits), window, cx));
+        shown.push(self.check("credits", "Remove agent co-author credits from squash merges", draft.remove_agent_credits, flag(credits), cx));
         let git = self.views.data(cx).map_or(draft.git_actions_shown, |views| git_actions_shown(&views.prefs, &draft));
-        shown.push(self.check("git-actions", "Show Git actions in the session", git, |page, on, window, cx| page.toggle_git_actions(on, window, cx), window, cx));
+        shown.push(self.check("git-actions", "Show Git actions in the session", git, |page, on, window, cx| page.toggle_git_actions(on, window, cx), cx));
         let links: Flag = |draft| &mut draft.pr_links_open_in_app;
-        shown.push(self.check("links", "Open pull request links in the app", draft.pr_links_open_in_app, flag(links), window, cx));
+        shown.push(self.check("links", "Open pull request links in the app", draft.pr_links_open_in_app, flag(links), cx));
         let pull: Flag = |draft| &mut draft.auto_pull;
-        shown.push(self.check("pull", "Pull automatically (fast-forward only, clean checkouts)", draft.auto_pull, flag(pull), window, cx));
+        shown.push(self.check("pull", "Pull automatically (fast-forward only, clean checkouts)", draft.auto_pull, flag(pull), cx));
         if !self.project.is_empty() {
             let (project, on) = (self.project.clone(), draft.auto_pull_projects.get(&self.project).copied().unwrap_or(draft.auto_pull));
             let own = move |page: &mut SourceControl, on: bool, _: &mut Window, cx: &mut Context<SourceControl>| {
@@ -621,7 +627,7 @@ impl SourceControl {
                     cx,
                 )
             };
-            shown.push(self.check("pull-project", "Pull automatically in this project", on, own, window, cx));
+            shown.push(self.check("pull-project", "Pull automatically in this project", on, own, cx));
         }
         let methods = [("", "The one last used in the repository"), ("squash", "Squash and merge"), ("merge", "Create a merge commit"), ("rebase", "Rebase and merge")];
         shown.push(self.choose("merge-method", "Default merge method", draft.merge_method, choices(&methods), |draft, method| draft.merge_method = method, cx).w_full().into_any_element());
@@ -632,7 +638,7 @@ impl SourceControl {
         let Some(draft) = self.draft.clone() else { return Vec::new() };
         let mut shown = vec![
             heading("Review guides (beta)").into_any_element(),
-            self.check("guides", "Offer a guide tab on pull requests", draft.review_guides, |page, on, _, cx| page.change(|draft| draft.review_guides = on, cx), window, cx),
+            self.check("guides", "Offer a guide tab on pull requests", draft.review_guides, |page, on, _, cx| page.change(|draft| draft.review_guides = on, cx), cx),
         ];
         if !draft.review_guides {
             return shown;

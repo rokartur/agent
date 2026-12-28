@@ -11,13 +11,14 @@ use gpui_kit::{AnyElement, App, Context, FontWeight, Role, SharedString, Window,
 
 use super::data::{list, text};
 use super::detail::{Detail, View, can, is_closed};
-use super::parts::{alert, labelled_check, plain, sm, xs};
+use super::parts::{alert, plain, sm, xs};
 use crate::host;
 use crate::i18n::tr;
 use crate::look::look;
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::diff_review::{Author, DiffComment, DiffReview, Event, Lines, Options, Side, Slots, Target, parse_patch};
+use crate::ui::kit::native_check::NativeCheck;
 use crate::ui::kit::scroll_area::ScrollArea;
 
 const GUIDE: &str = "guide-";
@@ -188,7 +189,7 @@ impl Detail {
                 (path.clone(), shown.viewed.contains(path), label, mark)
             };
             let rows: Vec<_> = paths.iter().map(row).collect();
-            rows.into_iter().map(|(path, viewed, label, mark)| labelled_check(SharedString::from(path.clone()), path, viewed, false, label, mark, window, cx).gap(px(8.)).into_any_element()).collect()
+            rows.into_iter().map(|(path, viewed, label, mark)| NativeCheck::new(SharedString::from(path.clone()), path, viewed, mark).label(label).into_any_element()).collect()
         } else {
             Vec::new()
         };

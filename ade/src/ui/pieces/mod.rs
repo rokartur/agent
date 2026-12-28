@@ -16,6 +16,7 @@ mod hover_card;
 mod input;
 mod kbd;
 mod menu;
+mod native_check;
 mod popover;
 mod radio_cards;
 mod scroll_area;
@@ -54,6 +55,7 @@ const PAGES: &[(&str, Page)] = &[
     ("input", input::page),
     ("kbd", kbd::page),
     ("menu", menu::page),
+    ("native_check", native_check::page),
     ("popover", popover::page),
     ("radio_cards", radio_cards::page),
     ("scroll_area", scroll_area::page),

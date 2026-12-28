@@ -5,11 +5,12 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, SharedString, Subscription, Window, div, px};
 use serde::{Deserialize, Serialize};
 
-use super::raw::{Details, Text, check, paragraph, select, small, small_button, status};
+use super::raw::{Details, Text, paragraph, select, small, small_button, status};
 use crate::host;
 use crate::query::{self, Held};
 use crate::ui::kit::button::Variant;
 use crate::ui::kit::input::Input;
+use crate::ui::kit::native_check::NativeCheck;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -251,7 +252,7 @@ impl CleanupRules {
             };
             let toggle = |id: &'static str, label: &'static str, on: bool, set: fn(&mut Triggers, bool)| {
                 let this = this.clone();
-                check(id, label, on, off, label, move |on, _, cx| this.update(cx, |this, cx| this.edit(|editor, _| set(&mut editor.rules, on), cx)))
+                NativeCheck::new(id, label, on, move |on, _, cx| this.update(cx, |this, cx| this.edit(|editor, _| set(&mut editor.rules, on), cx))).disabled(off).items_start().label(label)
             };
             let keep = vec![("any-local-files".into(), "Any local files".into()), ("uncommitted-changes".into(), "Uncommitted changes".into()), ("tracked-changes".into(), "Tracked changes".into())];
             let keep = select("keep", "Keep when", &editor.rules.worktree_keep_when, keep, off, {

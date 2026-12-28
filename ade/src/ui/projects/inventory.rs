@@ -16,7 +16,7 @@ use gpui_kit::{AnyElement, App, Context, Entity, SharedString, Subscription, Win
 
 use super::cleanup::CleanupRules;
 use super::picker;
-use super::raw::{Details, alert, check, footer, list, mono, note, pre, small, small_button, status};
+use super::raw::{Details, alert, footer, list, mono, note, pre, small, small_button, status};
 use super::script_form::visible_script;
 use super::worktrees::{EntryAction, actions_for, kind_label, pruned_message, relative_time, removal_message, short_hash, sort_entries, tail};
 use crate::host;
@@ -24,6 +24,7 @@ use crate::look::{look, radius, text};
 use crate::query::{self, Held};
 use crate::ui::kit::button::Variant;
 use crate::ui::kit::dialog::{Dialog, Handle, Header, body};
+use crate::ui::kit::native_check::NativeCheck;
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::tooltip::tip;
 
@@ -417,7 +418,7 @@ impl Render for Review {
                             }
                             cx.notify();
                         });
-                        check(("sweep", at), row.path.clone(), self.selected.contains(token), false, path, change).into_any_element()
+                        NativeCheck::new(("sweep", at), row.path.clone(), self.selected.contains(token), change).inline().label(path).into_any_element()
                     }
                     _ => path.into_any_element(),
                 };

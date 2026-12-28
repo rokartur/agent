@@ -12,13 +12,14 @@ use gpui_kit::{AnyElement, App, Context, Entity, Role, SharedString, Subscriptio
 
 use super::data;
 use super::model::{Offer, git_offers, git_summary, is_web};
-use super::parts::{Confirmed, area, beside, boxed, confirm_bar, input, labelled_check, pick, plain, sm, xs};
+use super::parts::{Confirmed, area, beside, boxed, confirm_bar, input, pick, plain, sm, xs};
 use crate::host;
 use crate::i18n::tr;
 use crate::look::look;
 use crate::query::{self, Held};
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::input::{Input, InputState};
+use crate::ui::kit::native_check::NativeCheck;
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::select::Choice;
 use crate::ui::kit::textarea::Textarea;
@@ -307,9 +308,8 @@ impl GitActions {
         off: bool,
         label: impl IntoElement,
         change: impl Fn(&mut GitActions, bool, &mut Context<GitActions>) + Clone + 'static,
-        window: &mut Window,
         cx: &mut Context<GitActions>,
-    ) -> gpui_kit::Stateful<gpui_kit::Div> {
+    ) -> NativeCheck {
         let this = cx.weak_entity();
         let change = move |on: bool, _: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |this, cx| {
@@ -317,10 +317,10 @@ impl GitActions {
                 cx.notify();
             });
         };
-        labelled_check(id, name.to_string(), on, off, label, change, window, cx)
+        NativeCheck::new(id, name.to_string(), on, change).disabled(off).label(label)
     }
 
-    fn commit_form(&self, form: Offer, now: &ForgeGitStatus, locked: bool, window: &mut Window, cx: &mut Context<GitActions>) -> AnyElement {
+    fn commit_form(&self, form: Offer, now: &ForgeGitStatus, locked: bool, cx: &mut Context<GitActions>) -> AnyElement {
         let chosen = self.chosen(cx);
         let secondary = look(cx).text_secondary;
         let mut files = Vec::new();
@@ -341,7 +341,7 @@ impl GitActions {
                 .gap(px(8.))
                 .child(xs(div()).w(px(24.)).flex_none().text_color(secondary).child(file.status.clone()))
                 .child(div().min_w_0().truncate().child(file.path.clone()));
-            files.push(self.tick(SharedString::from(file.path.clone()), &file.path, chosen.contains(&file.path), locked, label, change, window, cx).gap(px(8.)));
+            files.push(self.tick(SharedString::from(file.path.clone()), &file.path, chosen.contains(&file.path), locked, label, change, cx));
         }
         let branched = form == Offer::CommitBranch;
         let nameless = branched && self.branch.read(cx).value().trim().is_empty();
@@ -394,7 +394,7 @@ impl GitActions {
             .into_any_element()
     }
 
-    fn publish_form(&self, window: &mut Window, cx: &mut Context<GitActions>) -> AnyElement {
+    fn publish_form(&self, cx: &mut Context<GitActions>) -> AnyElement {
         let hosts = publish_hosts(self.settings.data(cx).map(|settings| &**settings));
         let provider = self.provider.filter(|provider| hosts.contains(provider)).or(hosts.first().copied());
         let name = self.name.read(cx).value().to_string();
@@ -413,7 +413,7 @@ impl GitActions {
                 this.run(ForgeGitAction::Publish { provider, name: name.clone(), private: this.private }, Self::done, window, cx);
             }
         });
-        let private = self.tick("private", "Private", self.private, false, tr("Private", cx), |this, on, _| this.private = on, window, cx).gap(px(4.));
+        let private = self.tick("private", "Private", self.private, false, tr("Private", cx), |this, on, _| this.private = on, cx).gap(px(4.));
         div()
             .id("publish")
             .role(Role::Group)
@@ -433,13 +433,13 @@ impl GitActions {
             .into_any_element()
     }
 
-    fn pull_form(&self, now: &ForgeGitStatus, locked: bool, window: &mut Window, cx: &mut Context<GitActions>) -> AnyElement {
+    fn pull_form(&self, now: &ForgeGitStatus, locked: bool, cx: &mut Context<GitActions>) -> AnyElement {
         let word = match (&self.writing, now.template) {
             (Some(_), _) => "Writing...",
             (None, true) => "Write from template",
             (None, false) => "Write description",
         };
-        let draft = self.tick("draft", "Draft", self.draft, locked, tr("Draft", cx), |this, on, _| this.draft = on, window, cx).gap(px(4.));
+        let draft = self.tick("draft", "Draft", self.draft, locked, tr("Draft", cx), |this, on, _| this.draft = on, cx).gap(px(4.));
         boxed(cx)
             .id("create-pull")
             .role(Role::Group)
@@ -492,9 +492,9 @@ impl Render for GitActions {
         let warning = if offers.blocked.is_empty() { now.warning.clone() } else { offers.blocked.to_string() };
         let form = self.form.map(|form| match form {
             Offer::CreateBranch => self.branch_form(locked, cx),
-            Offer::Publish => self.publish_form(window, cx),
-            Offer::CreatePr => self.pull_form(&now, locked, window, cx),
-            form => self.commit_form(form, &now, locked, window, cx),
+            Offer::Publish => self.publish_form(cx),
+            Offer::CreatePr => self.pull_form(&now, locked, cx),
+            form => self.commit_form(form, &now, locked, cx),
         });
         let link = (!self.url.is_empty()).then(|| {
             let (session, url) = (self.session.clone(), self.url.clone());

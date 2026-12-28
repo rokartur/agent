@@ -11,13 +11,14 @@ use gpui_kit::{AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, Fo
 
 use super::icon::IconPicker;
 use super::inventory::Inventory;
-use super::raw::{Details, Text, alert, check, heading, mono, note, row, small, small_button, status};
+use super::raw::{Details, Text, alert, heading, mono, note, row, small, small_button, status};
 use crate::host;
 use crate::look::{look, text};
 use crate::query::{self, Held};
 use crate::ui::data;
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::input::Input;
+use crate::ui::kit::native_check::NativeCheck;
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::nav::{Go, go, shown};
 
@@ -400,7 +401,7 @@ impl ProjectFolders {
                         }
                         cx.notify();
                     });
-                    check(("proposed", at), path.clone(), self.selected.contains(path), false, div().child(path.clone()), change)
+                    NativeCheck::new(("proposed", at), path.clone(), self.selected.contains(path), change).items_start().label(path.clone())
                 })
                 .collect();
             let skipped = (!preview.skipped.is_empty()).then(|| status("skipped", format!("Skipped {} missing or unsupported folders.", preview.skipped.len())));

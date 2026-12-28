@@ -13,10 +13,11 @@ use super::Diff;
 use super::model::{Node, tree};
 use super::parts::tiny;
 use crate::look::{fade, look, mono_family, text};
-use crate::ui::forge::parts::{check, pressable, xs};
+use crate::ui::forge::parts::{pressable, xs};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::diff_review::{File, Status, is_test_file};
+use crate::ui::kit::native_check::NativeCheck;
 use crate::ui::kit::tooltip::tip;
 
 /// What was asked about and is not answered yet.
@@ -120,11 +121,7 @@ impl Diff {
         };
         let word = if staged { "Unstage" } else { "Stage" };
         let locked = busy || file.conflicted;
-        let mut select = check(id("stage"), format!("{word} {}", file.path), staged, locked, stage, window, cx).size(px(14.));
-        if staged {
-            // Its fill is the text's color.
-            select = select.bg(fade(look.foreground, if locked { 0.3 } else { 1. })).border_color(fade(look.foreground, if locked { 0.3 } else { 1. }));
-        }
+        let select = NativeCheck::new(id("stage"), format!("{word} {}", file.path), staged, stage).side(14.).accent(look.foreground).disabled(locked);
         let of = file.path.clone();
         let show = cx.listener(move |diff, _: &ClickEvent, _, cx| diff.show_file(&of, cx));
         let name = file.path.rsplit('/').next().unwrap_or_default().to_string();

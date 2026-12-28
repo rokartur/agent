@@ -18,7 +18,7 @@ use crate::query::{self, Held};
 use crate::ui::data;
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Variant};
-use crate::ui::kit::checkbox::Checkbox;
+use crate::ui::kit::native_check::NativeCheck;
 use crate::ui::kit::popover::{Align, Popover};
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::toast_stack::{self, Toast};
@@ -304,7 +304,7 @@ fn list(items: &Entity<Items>, window: &mut Window, cx: &mut App) -> impl IntoEl
         .enumerate()
         .map(|(index, &item)| {
             let toggled = items.clone();
-            let check = Checkbox::new(item.key(), chosen.visible(item)).label(item.label()).on_change(move |_, window, cx| toggled.update(cx, |items, cx| items.toggle(item, window, cx)));
+            let check = NativeCheck::new(item.key(), item.label(), chosen.visible(item), move |_, window, cx| toggled.update(cx, |items, cx| items.toggle(item, window, cx)));
             let moves = [(-1i32, "up", "chevron-up"), (1, "down", "chevron-down")].map(|(offset, way, glyph)| {
                 let to = index.checked_add_signed(offset as isize).filter(|to| *to <= last);
                 let (items, order) = (items.clone(), order.clone());
@@ -342,7 +342,7 @@ fn list(items: &Entity<Items>, window: &mut Window, cx: &mut App) -> impl IntoEl
                         dropped.update(cx, |items, cx| items.reorder(&next, window, cx));
                     }
                 })
-                .child(div().flex_1().flex().items_center().min_h(px(32.)).child(check))
+                .child(check.flex_1().min_h(px(32.)).label(item.label()))
                 .children(moves)
         })
         .collect();

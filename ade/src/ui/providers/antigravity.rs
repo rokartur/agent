@@ -16,9 +16,9 @@ use crate::host;
 use crate::look::{fade, look, text};
 use crate::query;
 use crate::ui::kit::button::{Button, Variant};
-use crate::ui::kit::checkbox::Checkbox;
 use crate::ui::kit::dialog::{self, Dialog, Header};
 use crate::ui::kit::input::Input;
+use crate::ui::kit::native_check::NativeCheck;
 use crate::ui::kit::select::{Choice, Select};
 use crate::ui::settings::layout::{Work, follow};
 use crate::ui::usage::format::date_time;
@@ -183,16 +183,12 @@ pub fn connection(of: Connection, window: &mut Window, cx: &mut App) -> Option<A
         fields.push(muted(words, cx).into_any_element());
     }
     let flip = changed.clone();
-    fields.push(
-        Checkbox::new("global-mcp", form.global_mcp)
-            .label("Use global Gemini MCP servers in trusted projects")
-            .disabled(off)
-            .on_change(move |on, _, cx| {
-                let changed = Changed { global_mcp: Some(on), ..flip.read(cx).clone() };
-                put(&flip, changed, cx);
-            })
-            .into_any_element(),
-    );
+    let servers = "Use global Gemini MCP servers in trusted projects";
+    let global = NativeCheck::new("global-mcp", servers, form.global_mcp, move |on, _, cx| {
+        let changed = Changed { global_mcp: Some(on), ..flip.read(cx).clone() };
+        put(&flip, changed, cx);
+    });
+    fields.push(text(global.disabled(off), 400, 14., 20.).items_start().label(servers).into_any_element());
     fields.push(muted("Enabled servers from ~/.gemini/config/mcp_config.json may run local commands. Private sessions and model checks skip them.", cx).into_any_element());
     let save = {
         let (told, form, account, saved) = (told.clone(), form.clone(), of.account.clone(), of.saved.clone());

@@ -12,8 +12,8 @@ use crate::look::{look, text};
 use crate::query::{self, Held};
 use crate::ui::data;
 use crate::ui::kit::button::{Button, Size, Variant};
-use crate::ui::kit::checkbox::Checkbox;
 use crate::ui::kit::dialog::{Dialog, Header, body};
+use crate::ui::kit::native_check::NativeCheck;
 use crate::ui::kit::select::{Choice, Select};
 
 const LABELS: [&str; 4] = ["Top", "Middle", "Bottom", "Hidden"];
@@ -136,11 +136,12 @@ impl LayoutEditor {
         });
         let keeps = layout.keeps(1) || layout.keeps(2);
         let (editor, kept) = (cx.weak_entity(), layout.clone());
-        let keep = Checkbox::new("keep-empty-lines", keeps).label(tr("Keep empty lines", cx)).disabled(self.busy).on_change(move |keep, _, cx| {
+        let keep = NativeCheck::new("keep-empty-lines", tr("Keep empty lines", cx), keeps, move |keep, _, cx| {
             let mut next = kept.clone();
             next.extra.insert("keep".into(), if keep { serde_json::json!(["middle", "bottom"]) } else { serde_json::json!([]) });
             let _ = editor.update(cx, |editor, cx| editor.save(next.stored(), cx));
         });
+        let keep = keep.disabled(self.busy).inline().label(tr("Keep empty lines", cx));
         let add = self.button("add-spacer", layout.with_spacer(), cx).label(tr("Add spacer", cx));
         let reset = Button::new("reset-row-layout")
             .size_of(Size::Sm)

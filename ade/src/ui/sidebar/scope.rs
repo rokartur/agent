@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, ElementId, Entity, Focusable as _, KeyDownEvent, Role, ScrollHandle, SharedString, Stateful, Subscription, Window, base, div, px, relative};
+use gpui_kit::{AnyElement, App, Context, Div, Entity, Focusable as _, KeyDownEvent, Role, ScrollHandle, SharedString, Stateful, Subscription, Window, base, div, px, relative};
 
 use super::Sidebar;
 use super::actions::toggled;
@@ -18,7 +18,7 @@ use super::prefs::{self, active_space, key, save_space};
 use crate::i18n::{tr, tr_with};
 use crate::look::{look, radius, text};
 use crate::ui::icons::icon;
-use crate::ui::kit::checkbox::Checkbox;
+use crate::ui::kit::native_check::NativeCheck;
 use crate::ui::kit::overlay::Initial;
 use crate::ui::kit::popover::Popover;
 use crate::ui::kit::{context_menu, focus_ring, focus_visible, tooltip};
@@ -358,27 +358,28 @@ impl Sidebar {
             .child(div().flex_1().min_w_0().truncate().child(says))
             .child(icon(if open { "chevron-up" } else { "chevron-down" }, 14.))
             .children(ring);
-        let line = |id: ElementId| text(div(), 400, 13., 20.).id(id).flex().items_center().gap(px(8.)).h(px(28.)).px(px(8.)).rounded(radius::MD).hover(move |line| line.bg(over));
+        let line = move |check: NativeCheck| text(check, 400, 13., 20.).h(px(28.)).px(px(8.)).rounded(radius::MD).hover(move |line| line.bg(over));
         let lines = open.then(|| {
             let every = computers.clone();
             let this = cx.weak_entity();
-            let check = Checkbox::new("all", all).indeterminate(!all && shown > 0).name(tr("All environments", cx)).on_change(move |on, _, cx| {
+            let check = NativeCheck::new("all", tr("All environments", cx), all, move |on, _, cx| {
                 let hidden = if on { Vec::new() } else { every.clone() };
                 let _ = this.update(cx, |sidebar, cx| sidebar.hide_computers(hidden, cx));
             });
-            let first = line("environment-all".into()).child(check).child(tr("All environments", cx));
+            let first = line(check.indeterminate(!all && shown > 0)).label(tr("All environments", cx));
             let rest = computers.iter().enumerate().map(|(index, computer)| {
                 let (this, of, now) = (cx.weak_entity(), computer.clone(), hidden.clone());
                 let name = SharedString::from(computer_name(computer).to_string());
-                let check = Checkbox::new(("environment", index), !hidden.contains(computer)).name(name.clone()).on_change(move |on, _, cx| {
+                let check = NativeCheck::new(("environment", index), name.clone(), !hidden.contains(computer), move |on, _, cx| {
                     let mut hidden: Vec<String> = now.iter().filter(|each| **each != of).cloned().collect();
                     if !on {
                         hidden.push(of.clone());
                     }
                     let _ = this.update(cx, |sidebar, cx| sidebar.hide_computers(hidden, cx));
                 });
-                let tag = (computer == LOCAL).then(|| text(div(), 400, 11., 16.).flex_none().text_color(muted).child(tr("This machine", cx)));
-                line(("environment-line", index).into()).child(check).child(icon("hard-drive", 14.)).child(div().flex_1().min_w_0().truncate().child(name)).children(tag)
+                let name = div().flex().items_center().gap(px(8.)).child(icon("hard-drive", 14.)).child(div().min_w_0().truncate().child(name));
+                let line = line(check).label(name);
+                if computer == LOCAL { line.label(text(div(), 400, 11., 16.).text_color(muted).child(tr("This machine", cx))) } else { line }
             });
             div().id("environment-lines").role(Role::Group).aria_label(tr("Filter environments", cx)).flex().flex_col().child(first).children(rest.collect::<Vec<_>>())
         });

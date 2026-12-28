@@ -6,7 +6,7 @@ use gpui_kit::{Context, FocusHandle, KeyDownEvent, Render, Role, SharedString, W
 use super::parts::{Desk, GROUPS, NextGroup, PreviousGroup, bind_groups, plain_key, small};
 use crate::look::look;
 use crate::ui::kit::button::Variant;
-use crate::ui::kit::checkbox::Checkbox;
+use crate::ui::kit::native_check::NativeCheck;
 
 pub struct Effort {
     desk: Desk,
@@ -108,17 +108,18 @@ impl Render for Effort {
             .children(levels);
         let save = (self.levels[self.level] != "max").then(|| small("save", Variant::Primary, "Save (Enter)", pending, cx.listener(|this, _, window, cx| this.apply(false, window, cx))));
         let session = small("session", Variant::Secondary, "This session only (S)", pending, cx.listener(|this, _, window, cx| this.apply(true, window, cx)));
+        let told = "Ultracode · Request a workflow on every task in this session";
+        let toggle = cx.processor(|this: &mut Effort, on: bool, _, cx| {
+            this.ultracode = on;
+            cx.notify();
+        });
+        let ultracode = NativeCheck::new("ultracode", told, self.ultracode, toggle).disabled(pending).label(told);
         div()
             .flex()
             .flex_col()
             .gap(px(12.))
             .child(group)
-            .child(Checkbox::new("ultracode", self.ultracode).label("Ultracode · Request a workflow on every task in this session").disabled(pending).on_change(cx.processor(
-                |this: &mut Effort, on: bool, _, cx| {
-                    this.ultracode = on;
-                    cx.notify();
-                },
-            )))
+            .child(ultracode)
             .child(div().text_color(secondary).child("Use arrows or a number to choose a level. Tab toggles Ultracode. Esc cancels."))
             .child(div().flex().gap(px(8.)).children(save).child(session))
     }

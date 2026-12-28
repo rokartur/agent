@@ -31,7 +31,7 @@ rsync -a --delete ade/web/e2e/gpui/ "studio:$page/ade/web/e2e/gpui/" 2> /dev/nul
 rsync -a --delete --exclude look/.out ade/web/look "studio:$page/ade/web/" 2> /dev/null
 ssh studio bash -s > $out/run.log 2>&1 << REMOTE
 ulimit -n 10240; export PATH=\$HOME/.cargo/bin:\$HOME/.bun/bin:/opt/homebrew/bin:\$PATH
-export LOOK=$kind LOOK_OUT=/tmp/ade-gpui-look-$tree LOOK_PORT=$n ADE_E2E_PORT=$((n + 1)) LOOK_BOXES=${LOOK_BOXES:-} LOOK_TABS=${LOOK_TABS:-} LOOK_ASK=${LOOK_ASK:-} LOOK_PAGE=~/$page/ade/web
+export LOOK=$kind LOOK_OUT=/tmp/ade-gpui-look-$tree LOOK_PORT=$n ADE_E2E_PORT=$((n + 1)) LOOK_BOXES=${LOOK_BOXES:-} LOOK_TABS=${LOOK_TABS:-} LOOK_MODAL=${LOOK_MODAL:-} LOOK_ASK=${LOOK_ASK:-} LOOK_PAGE=~/$page/ade/web
 cd ~/$runs/ade && web/look/run.sh ${2:-both} $1
 REMOTE
 code=$?

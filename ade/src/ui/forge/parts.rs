@@ -12,8 +12,7 @@ use super::data;
 use super::model::is_web;
 use crate::i18n::tr;
 use crate::look::elements::Asks;
-use crate::look::{duration, fade, look, radius, text};
-use crate::ui::icons::icon;
+use crate::look::{look, radius, text};
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::input::{Input, InputState};
 use crate::ui::kit::markdown::Markdown;
@@ -268,9 +267,10 @@ pub fn field(
         .into_any_element()
 }
 
-/// A field in a row of others with its label over it: as wide as a page's own `<input>`, for it does not grow.
+/// A field in a row of others with its label over it: as wide as a page's own `<input>`, or as its label where that is
+/// wider.
 pub fn beside(input: Input) -> Div {
-    div().flex_none().w(px(182.)).child(input.labelled())
+    div().flex_none().min_w(px(182.)).child(input.labelled())
 }
 
 /// A pull request's or issue's text, which anyone can write on a public repository: only its web links open.
@@ -361,78 +361,4 @@ pub fn pick(
 /// Choices whose value is their label.
 pub fn named<S: AsRef<str>>(names: impl IntoIterator<Item = S>) -> impl Iterator<Item = Choice> {
     names.into_iter().map(|name| Choice::new(name.as_ref().to_string(), name.as_ref().to_string()))
-}
-
-/// The system's checkbox in the page, 13 px wide.
-pub fn check(
-    id: impl Into<ElementId>,
-    name: impl Into<SharedString>,
-    checked: bool,
-    disabled: bool,
-    change: impl Fn(bool, &mut Window, &mut App) + 'static,
-    window: &mut Window,
-    cx: &mut App,
-) -> gpui_kit::Stateful<Div> {
-    let id: ElementId = id.into();
-    let focus = window.use_keyed_state(part(&id, "focus"), cx, |_, cx| cx.focus_handle()).read(cx).clone();
-    let ring = focus_visible(&focus, window);
-    let look = look(cx);
-    let hex = |hex: u32| gpui_kit::Hsla::from(gpui_kit::rgb(hex));
-    let (fill, edge, mark) = match (checked, look.dark) {
-        (true, false) => (hex(0x0075ff), hex(0x0075ff), hex(0xffffff)),
-        (true, true) => (hex(0x99c8ff), hex(0x99c8ff), hex(0x3b3b3b)),
-        (false, false) => (hex(0xffffff), hex(0x767676), hex(0xffffff)),
-        (false, true) => (hex(0x3b3b3b), hex(0x858585), hex(0x3b3b3b)),
-    };
-    let faded = |color| if disabled { fade(color, 0.3) } else { color };
-    div()
-        .id(id)
-        .role(Role::CheckBox)
-        .aria_label(name)
-        .aria_toggled(if checked { gpui_kit::Toggled::True } else { gpui_kit::Toggled::False })
-        .aria_disabled(disabled)
-        .track_focus(&focus.tab_stop(!disabled))
-        .relative()
-        .flex_none()
-        .size(px(13.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(2.5))
-        .border_1()
-        .border_color(faded(edge))
-        .bg(faded(fill))
-        .transition_colors(duration::INSTANT)
-        .when(!disabled, |check| {
-            check.on_click(move |_, window, cx| {
-                // The label around it takes a press too.
-                cx.stop_propagation();
-                change(!checked, window, cx)
-            })
-        })
-        .when(ring, |check| check.child(focus_ring(px(2.5), 1., 1., cx)))
-        .when(checked, |check| check.child(icon("check", 11.).text_color(mark)))
-}
-
-/// A checkbox with its text beside it, both of which take the press.
-#[allow(clippy::too_many_arguments)]
-pub fn labelled_check(
-    id: impl Into<ElementId>,
-    name: impl Into<SharedString>,
-    checked: bool,
-    disabled: bool,
-    label: impl IntoElement,
-    change: impl Fn(bool, &mut Window, &mut App) + Clone + 'static,
-    window: &mut Window,
-    cx: &mut App,
-) -> gpui_kit::Stateful<Div> {
-    let id: ElementId = id.into();
-    let pressed = change.clone();
-    div()
-        .id(part(&id, "label"))
-        .flex()
-        .items_center()
-        .child(check(id, name, checked, disabled, change, window, cx))
-        .when(!disabled, |row| row.on_click(move |_, window, cx| pressed(!checked, window, cx)))
-        .child(label)
 }

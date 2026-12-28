@@ -20,10 +20,10 @@ use super::views::row;
 use crate::i18n::tr;
 use crate::look::look;
 use crate::ui::kit::button::{Button, Size, Variant};
+use crate::ui::kit::native_check::NativeCheck;
 use crate::ui::kit::select::{Choice, Select};
 use crate::ui::kit::tabular;
 use crate::ui::kit::tooltip::tip;
-use crate::ui::projects::raw::close_check;
 
 const PAGE: &str = include_str!("recorder.html");
 /// A recording ends when its video has this many bytes; the host takes 64 MiB.
@@ -462,7 +462,8 @@ pub fn controls(cx: &mut App) -> AnyElement {
         .text_size(px(12.))
         .line_height(px(16.));
     let choice = |id: &'static str, label: &'static str, on: bool, set: fn(&mut prefs::Preferences, bool), cx: &App| {
-        close_check(id, tr(label, cx), on, move |on, _, cx| prefs::change(cx, |preferences| set(preferences, on)))
+        let label = tr(label, cx);
+        NativeCheck::new(id, label.clone(), on, move |on, _, cx| prefs::change(cx, |preferences| set(preferences, on))).gap(px(4.)).label(label)
     };
     crate::look::text(div(), 400, 12., 16.)
         .flex()

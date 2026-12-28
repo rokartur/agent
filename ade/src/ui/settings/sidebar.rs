@@ -4,16 +4,17 @@
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, Window, div, px};
+use gpui_kit::{AnyElement, App, Div, Entity, Subscription, Window, div, px};
 use jiff::Zoned;
 
-use super::layout::{Row, Save, described, glyph_button, native_select, number_field, ruled, text_button, text_field};
-use crate::look::look;
-use crate::ui::icons::icon;
+use super::layout::{Row, Save, described, glyph_button, native_select, number_field, ruled, text_button};
+use crate::look::{look, radius};
+use crate::ui::kit::date_field::{DateEvent, DateState, Kind};
 use crate::ui::kit::markdown::prose;
 use crate::ui::kit::select::Choice;
 use crate::ui::kit::switch::Switch;
 use crate::ui::kit::tooltip::Tooltip;
+use crate::ui::sidebar::dialogs::date_field;
 use crate::ui::sidebar::prefs::{self, Prefs, key};
 use crate::ui::sidebar::snooze::{self, Day, Preset};
 
@@ -149,13 +150,6 @@ fn next(presets: &[Preset]) -> Preset {
     Preset::After { minutes }
 }
 
-/// `9:05` and `09:05` as the settings keep a time of day.
-fn time_of(typed: &str) -> Option<String> {
-    let (hour, minute) = typed.trim().split_once(':')?;
-    let part = |text: &str, under: u8| (matches!(text.len(), 1 | 2)).then(|| text.parse::<u8>().ok()).flatten().filter(|value| *value < under);
-    Some(format!("{:02}:{:02}", part(hour, 24)?, part(minute, 60).filter(|_| minute.len() == 2)?))
-}
-
 fn presets(presets: &[Preset], window: &mut Window, cx: &mut App) -> AnyElement {
     let now = Zoned::now();
     let (previews, summary) = {
@@ -257,26 +251,38 @@ fn fields(preset: &Preset, change: Save<Preset>, window: &mut Window, cx: &mut A
         }
         Preset::At { day, time } => {
             let day = *day;
-            let field = text_field(
-                "time",
-                "Time".into(),
-                time.clone().into(),
-                89.,
-                move |typed, _, cx| match time_of(typed) {
-                    Some(time) => {
-                        change(Preset::At { day, time }, cx);
-                        true
-                    }
-                    None => false,
-                },
-                window,
-                cx,
-            );
-            // The clock a page's field for a time has at its end.
-            let clock = div().absolute().right(px(12.5)).top(px(9.)).text_color(look(cx).foreground).child(icon("clock", 14.));
-            row.child(described("at", cx)).child(div().relative().child(field).child(clock)).into_any_element()
+            let field = time_field(time, move |time, cx| change(Preset::At { day, time }, cx), window, cx);
+            row.child(described("at", cx)).child(field).into_any_element()
         }
     }
+}
+
+/// `<input type="time">`, whose every whole time is taken at once.
+fn time_field(time: &str, take: impl Fn(String, &mut App) + 'static, window: &mut Window, cx: &mut App) -> AnyElement {
+    struct Typed {
+        state: Entity<DateState>,
+        value: String,
+        take: Rc<dyn Fn(String, &mut App)>,
+        _heard: Subscription,
+    }
+    let take: Rc<dyn Fn(String, &mut App)> = Rc::new(take);
+    let kept = window.use_keyed_state("time", cx, |_, cx| {
+        let state = cx.new(|cx| DateState::new(Kind::Time, time, cx));
+        let heard = cx.subscribe(&state, |this: &mut Typed, state, event: &DateEvent, cx| {
+            let typed = state.read(cx).value();
+            if matches!(event, DateEvent::Change) && !typed.is_empty() && typed != this.value {
+                this.value = typed.clone();
+                (this.take.clone())(typed, cx);
+            }
+        });
+        Typed { state, value: time.to_string(), take: take.clone(), _heard: heard }
+    });
+    let state = kept.read(cx).state.clone();
+    if kept.read(cx).value != time {
+        state.update(cx, |state, cx| state.set_value(time, cx));
+    }
+    kept.update(cx, |kept, _| (kept.value, kept.take) = (time.to_string(), take));
+    date_field(&state, "Time", 14., window, cx).flex_none().rounded(radius::LG).into_any_element()
 }
 
 #[cfg(test)]
@@ -292,11 +298,6 @@ mod tests {
     fn a_new_option_is_the_first_wait_not_used_yet() {
         assert_eq!(next(&snooze::defaults()), Preset::After { minutes: 30 });
         assert_eq!(next(&[30, 60, 120].map(|minutes| Preset::After { minutes })), Preset::After { minutes: 180 });
-    }
-
-    #[test]
-    fn a_time_is_kept_with_two_digits_each() {
-        assert_eq!(["9:05", "18:30", "24:00", "9:5", "soon"].map(time_of), [Some("09:05".into()), Some("18:30".into()), None, None, None]);
     }
 
     #[test]

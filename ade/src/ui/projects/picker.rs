@@ -12,7 +12,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, KeyDownEvent, SharedString, Subscription, Window, div, px, relative};
 
 use super::Intent;
-use super::raw::{Text, alert, check, footer, listbox, mono, note, option, paragraph, pre, row, small, small_button, status};
+use super::raw::{Text, alert, footer, listbox, mono, note, option, paragraph, pre, row, small, small_button, status};
 use super::script_form::visible_script;
 use super::worktrees::{
     Choice, Remembered, available_modes, cycle_mode, filter_refs, initial_choice, locked_reason, missing, mode_label, relative_time, remember, remembered, reuse_previous, script_to_approve,
@@ -27,6 +27,7 @@ use crate::ui::kit::context_menu::context_menu;
 use crate::ui::kit::dialog::{Dialog, Handle, Header, body};
 use crate::ui::kit::input::Input;
 use crate::ui::kit::menu::Item;
+use crate::ui::kit::native_check::NativeCheck;
 use crate::ui::kit::overlay::Initial;
 use crate::ui::kit::popover::Popover;
 use crate::ui::kit::scroll_area::ScrollArea;
@@ -361,7 +362,7 @@ impl Picker {
                         cx,
                     )
                 });
-                check(("repository", at), repository.name.clone(), choice.repositories.contains(&repository.path), inert || repository.unborn, label, change)
+                NativeCheck::new(("repository", at), repository.name.clone(), choice.repositories.contains(&repository.path), change).disabled(inert || repository.unborn).label(label)
             })
             .collect();
         let legend = small(div()).text_color(look(cx).text_secondary).child("Repositories");

@@ -16,10 +16,11 @@ use super::parts::{hint as ghost, small_pick, tiny};
 use crate::host;
 use crate::i18n::tr;
 use crate::look::{fade, look, mono_family, page_width};
-use crate::ui::forge::parts::{labelled_check, plain, xs};
+use crate::ui::forge::parts::{plain, xs};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::dialog::{Dialog, Header, body};
+use crate::ui::kit::native_check::NativeCheck;
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::select::Choice;
 use crate::ui::kit::textarea::Textarea;
@@ -318,7 +319,7 @@ impl CommitBar {
             .into_any_element()
     }
 
-    fn files(&self, snapshot: &ReviewSnapshot, window: &mut Window, cx: &mut Context<CommitBar>) -> AnyElement {
+    fn files(&self, snapshot: &ReviewSnapshot, cx: &mut Context<CommitBar>) -> AnyElement {
         let mut paths: Vec<&String> = Vec::new();
         for file in &snapshot.files {
             if !paths.contains(&&file.path) {
@@ -340,7 +341,7 @@ impl CommitBar {
                 });
             };
             let label = div().min_w_0().truncate().child(path.clone());
-            rows.push(labelled_check(SharedString::from(path.clone()), path.clone(), self.picked.contains(path), disabled, label, pick, window, cx).gap(px(8.)));
+            rows.push(NativeCheck::new(SharedString::from(path.clone()), path.clone(), self.picked.contains(path), pick).disabled(disabled).label(label));
         }
         let list = div().id("files").role(Role::Group).aria_label("Files to commit").flex().flex_col().child("Files to commit").children(rows);
         ScrollArea::plain("files-to-commit", ScrollbarAxis::Vertical).max_h(px(128.)).child(list).into_any_element()
@@ -393,7 +394,7 @@ impl Render for CommitBar {
         let hint = if counts.conflicted > 0 { "Resolve merge conflicts before committing…" } else { "Commit message (subject, blank line, optional body)…" };
         let error = self.error.clone().map(|error| self.refused(error, window, cx));
         let outcome = self.outcome.clone().map(|outcome| self.made(&outcome, window, cx));
-        let files = matches!(mode, CommitMode::Paths { .. }).then(|| self.files(&snapshot, window, cx));
+        let files = matches!(mode, CommitMode::Paths { .. }).then(|| self.files(&snapshot, cx));
         let this = cx.weak_entity();
         let choices = [
             Choice::new("staged", format!("Staged ({})", counts.staged)).disabled(counts.staged == 0),

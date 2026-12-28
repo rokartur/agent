@@ -161,6 +161,9 @@ const PHONES = { env: { AGENT_FEATURE_FLAGS: "phones" } };
 
 type Step = { web: (page: Page) => Promise<void>; gpui: string[] };
 
+/** The pages under the fold of the dialog's list. */
+const LOW = ["Environments", "Sharing & access", "Environment", "Devices", "Secrets", "Diagnostics", "Background activity", "Labs", "About"];
+
 /** A page of the settings, tall enough to show most of it, and what is done on it. */
 const settingsPage = (section: string, size: Scene["size"] = [1100, 1400], ...steps: Step[]): Scene => ({
   seed: work,
@@ -177,7 +180,11 @@ const settingsPage = (section: string, size: Scene["size"] = [1100, 1400], ...st
       await page.waitForTimeout(500);
     }
   },
-  gpui: ["key cmd-,", "wait 800", `click role:button label:"${section}" nth=0`, "wait 800", ...steps.flatMap((step) => [...step.gpui, "wait 500"])],
+  gpui: [
+    "key cmd-,",
+    "wait 800",
+    ...(LOW.includes(section) ? ["scroll 141 700 0 -3000", "wait 500"] : []),
+    `click role:button label:"${section}" nth=0`, "wait 800", ...steps.flatMap((step) => [...step.gpui, "wait 500"])],
 });
 
 /** Presses the button `name`. */
@@ -352,6 +359,17 @@ const tailnet = (id: string): Scene => {
 export const SCENES: Record<string, Scene> = {
   empty: { seed: () => {} },
   thread: { seed: work },
+  child_form: {
+    seed: work,
+    web: async (page) => {
+      await page.keyboard.press("Meta+t");
+      await page.getByRole("menuitem", { name: "Subagents", exact: true }).click();
+      await page.getByRole("button", { name: "New subagent" }).click();
+      await page.getByRole("checkbox", { name: "Create a worktree" }).click();
+      await page.waitForTimeout(800);
+    },
+    gpui: ["key cmd-t", "wait 500", 'click role:menuitem label:"Subagents"', "wait 1500", 'click label:"New subagent"', "wait 500", 'click role:checkbox label:"Create a worktree"', "wait 800"],
+  },
   // The window's own parts: what the areas draw in it is in their scenes.
   panel_menu: at("click 858 26"),
   tab_menu: at("click 716 26 right"),

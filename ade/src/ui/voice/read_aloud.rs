@@ -941,7 +941,7 @@ pub fn button(reader: &Entity<Reader>, id: &str, text: SharedString, cx: &App) -
 
 /// The bar of the reply being read, for the space over the composer; None while nothing is read.
 pub fn bar(window: &Window, cx: &mut App) -> Option<gpui_kit::AnyElement> {
-    use crate::ui::kit::checkbox::Checkbox;
+    use crate::ui::kit::native_check::NativeCheck;
     let reader = reader(window, cx);
     let state = reader.read(cx);
     if state.status == Status::Idle {
@@ -1003,7 +1003,7 @@ pub fn bar(window: &Window, cx: &mut App) -> Option<gpui_kit::AnyElement> {
                 .line_height(px(16.))
                 .text_color(foreground)
         };
-        let skip = Checkbox::new("skip-code", skips).label("Skip code").on_change(|skip, _, cx| prefs::change(|prefs| prefs.skip_code_blocks = skip, cx));
+        let skip = NativeCheck::new("skip-code", "Skip code", skips, |skip, _, cx| prefs::change(|prefs| prefs.skip_code_blocks = skip, cx)).flex_none().gap(px(4.)).label("Skip code");
         div().flex().flex_none().items_center().gap(px(8.)).children(back).child(skip).child(speeds)
     });
     let close = icon_button("stop", if failed { "Dismiss" } else { "Stop reading" }, Some("close"), false, cx).on_click(act(|reader, cx| reader.stop(None, cx)));

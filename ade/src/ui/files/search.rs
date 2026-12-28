@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use gpui_kit::base::input::{Rope, RopeExt as _};
-use gpui_kit::base::{self, CheckboxState};
+use gpui_kit::base::{self};
 use gpui_kit::component::input::{self as kit, EditorState, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -16,9 +16,9 @@ use regress::{Flags, Regex};
 use super::grounds::Mark;
 use super::{editor, editor_keys};
 use crate::look::{fade, look, text};
-use crate::ui::kit::line_icon::drawing;
+use crate::ui::kit::focus_ring;
+use crate::ui::kit::native_check::NativeCheck;
 use crate::ui::kit::placeholder::tinted;
-use crate::ui::kit::{focus_ring, focus_visible};
 
 /// CodeMirror takes no longer selection for what to look for.
 const TAKEN: usize = 100;
@@ -572,37 +572,22 @@ fn close(size: f32) -> base::Button {
 }
 
 impl Finder {
-    fn tick(&self, at: usize, name: &'static str, on: bool, dark: bool, window: &Window, cx: &mut Context<Finder>) -> AnyElement {
-        let of = |color: u32| Hsla::from(rgb(color));
-        let (edge, ground, mark) = match (on, dark) {
-            (false, false) => (of(0x767676), of(0xffffff), None),
-            (false, true) => (of(0x858585), of(0x3b3b3b), None),
-            (true, false) => (of(0x0075ff), of(0x0075ff), Some(of(0xffffff))),
-            (true, true) => (of(0x99c8ff), of(0x99c8ff), Some(of(0x3b3b3b))),
-        };
-        let (focus, finder) = (&self.toggles[at], cx.weak_entity());
-        let ring = focus_visible(focus, window).then(|| focus_ring(px(6.), 1., 1., cx));
-        let square = base::Checkbox::new(name)
-            .state(if on { CheckboxState::Checked } else { CheckboxState::Unchecked })
-            .accessibility_label(name)
-            .track_focus(focus)
-            .relative()
+    fn tick(&self, at: usize, name: &'static str, on: bool, cx: &mut Context<Finder>) -> AnyElement {
+        let finder = cx.weak_entity();
+        let words = text(div(), 400, LABEL, 15.6).mt(px(3.28 - LABEL * 0.2)).child(name);
+        NativeCheck::new(name, name, on, move |_, _, cx| drop(finder.update(cx, |this, cx| this.toggle(at, cx))))
+            .focus(&self.toggles[at])
             .flex_none()
-            .mt(px(LABEL * 0.2))
-            .mr(px(LABEL * 0.2))
-            .size(px(13.))
-            .rounded(px(2.5))
-            .border_1()
-            .border_color(edge)
-            .bg(ground)
-            .on_change(move |_, _, _, cx| drop(finder.update(cx, |this, cx| this.toggle(at, cx))))
-            .children(mark.map(|mark| div().absolute().inset(px(-1.)).text_color(mark).child(drawing("M3 6.7L5.4 9.2L10 3.7", 13., 13., 2.))))
-            .children(ring);
-        let words = text(div(), 400, LABEL, 15.6).id(gpui_kit::ElementId::named_usize("label", at)).mt(px(3.28)).child(name).on_click(cx.listener(move |this, _, _, cx| this.toggle(at, cx)));
-        div().flex().flex_none().items_start().h(px(20.07)).mr(px(LABEL * 0.6)).child(square).child(words).into_any_element()
+            .items_start()
+            .gap(px(LABEL * 0.2))
+            .h(px(20.07))
+            .pt(px(LABEL * 0.2))
+            .mr(px(LABEL * 0.6))
+            .label(words)
+            .into_any_element()
     }
 
-    fn searching(&self, ink: &Ink, dark: bool, window: &Window, cx: &mut Context<Finder>) -> AnyElement {
+    fn searching(&self, ink: &Ink, window: &Window, cx: &mut Context<Finder>) -> AnyElement {
         let part = |element: AnyElement| div().flex_none().mt(px(LETTER * 0.2)).mb(px(LETTER * 0.2)).mr(px(LETTER * 0.6)).child(element);
         let change = self.editor.read(cx).is_editable().then(|| {
             [
@@ -627,9 +612,9 @@ impl Finder {
             .child(part(button("next", "next", ink).on_click(cx.listener(|this, _, window, cx| this.go(true, window, cx))).into_any_element()))
             .child(part(button("previous", "previous", ink).on_click(cx.listener(|this, _, window, cx| this.go(false, window, cx))).into_any_element()))
             .child(part(button("all", "all", ink).on_click(cx.listener(|this, _, window, cx| this.select_all(window, cx))).into_any_element()))
-            .child(self.tick(0, "match case", self.query.case, dark, window, cx))
-            .child(self.tick(1, "regexp", self.query.regexp, dark, window, cx))
-            .child(self.tick(2, "by word", self.query.word, dark, window, cx))
+            .child(self.tick(0, "match case", self.query.case, cx))
+            .child(self.tick(1, "regexp", self.query.regexp, cx))
+            .child(self.tick(2, "by word", self.query.word, cx))
             .children(change.into_iter().flatten())
             .child(close(13.).top_0().on_click(cx.listener(|this, _, window, cx| this.close(window, cx))))
             .into_any_element()
@@ -658,7 +643,7 @@ impl Render for Finder {
         let ink = ink(dark);
         let said = (!self.said.is_empty()).then(|| div().id("said").role(Role::Status).aria_label(self.said.clone()).absolute().size_0());
         let asking = self.asking.then(|| self.asking(&ink, window, cx));
-        let searching = self.shown.then(|| self.searching(&ink, dark, window, cx));
+        let searching = self.shown.then(|| self.searching(&ink, window, cx));
         div()
             .relative()
             .w_full()

@@ -8,8 +8,8 @@ use std::ops::Range;
 use ade_host::settings::{ManagedPolicy, managed_policy};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, HighlightStyle, InspectorElementId, LayoutId, Pixels, Role, SharedString, StyledText, UnderlineStyle, Window, div,
-    point, px,
+    AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, HighlightStyle, Hsla, InspectorElementId, LayoutId, Pixels, Role, SharedString, StyledText, UnderlineStyle, Window,
+    div, point, px,
 };
 
 use crate::i18n::{tr, tr_with};
@@ -92,7 +92,18 @@ pub fn linked(id: &'static str, text: impl Into<SharedString>, cx: &App) -> AnyE
     let style = HighlightStyle { color: Some(color), underline: Some(UnderlineStyle { thickness: px(1.), color: Some(color), wavy: false }), ..Default::default() };
     let links = ranges.iter().map(|range| (range.clone(), text[range.clone()].to_string().into())).collect();
     let words = StyledText::new(text).with_highlights(ranges.into_iter().map(|range| (range, style)));
-    Linked { id: id.into(), words, links }.into_any_element()
+    Linked { id: id.into(), words, links, name: None }.into_any_element()
+}
+
+/// A sentence with an underlined button at its end, which opens `url`: `{text} <button>{name}</button>` in a `<p>`.
+pub fn ending(id: impl Into<ElementId>, text: impl std::fmt::Display, name: impl Into<SharedString>, url: impl Into<SharedString>, color: Hsla) -> AnyElement {
+    let name = name.into();
+    // A button's words stay on one line.
+    let text = format!("{text} {}", name.replace(' ', "\u{a0}"));
+    let range = text.len() - name.replace(' ', "\u{a0}").len()..text.len();
+    let style = HighlightStyle { underline: Some(UnderlineStyle { thickness: px(1.), color: Some(color), wavy: false }), ..Default::default() };
+    let words = StyledText::new(text).with_highlights([(range.clone(), style)]);
+    Linked { id: id.into(), words, links: vec![(range, url.into())], name: Some(name) }.into_any_element()
 }
 
 /// Text with an element over each of its addresses, which takes its clicks and its focus: the engine's own
@@ -101,6 +112,8 @@ struct Linked {
     id: ElementId,
     words: StyledText,
     links: Vec<(Range<usize>, SharedString)>,
+    /// What a button says, whose address is not shown.
+    name: Option<SharedString>,
 }
 
 impl Linked {
@@ -119,8 +132,8 @@ impl Linked {
             .w(place.size.width)
             .h(place.size.height)
             .track_focus(&focus)
-            .role(Role::Link)
-            .aria_label(url.clone())
+            .role(if self.name.is_some() { Role::Button } else { Role::Link })
+            .aria_label(self.name.clone().unwrap_or_else(|| url.clone()))
             .data("href", &url)
             .cursor_pointer()
             .on_click(move |event, window, cx| {

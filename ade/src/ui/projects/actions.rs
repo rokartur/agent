@@ -14,7 +14,7 @@ use url::Url;
 
 use super::Intent;
 use super::picker::branch_menu;
-use super::raw::{alert, check, footer, list, mono, pre, row, small, small_button, status};
+use super::raw::{alert, footer, list, mono, pre, row, small, small_button, status};
 use super::script_form::visible_script;
 use super::worktrees::{by_hand, primary_action};
 use crate::host;
@@ -25,6 +25,7 @@ use crate::ui::browser::ServersStatus;
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::dialog::{Dialog, Handle, Header, body};
+use crate::ui::kit::native_check::NativeCheck;
 use crate::ui::kit::overlay::Popup;
 use crate::ui::kit::popover::Popover;
 use crate::ui::kit::tooltip::tip;
@@ -126,7 +127,7 @@ impl Render for Question {
                 question.preview = on;
                 cx.notify();
             });
-            check("preview", label.clone(), self.preview, false, div().child(label), change)
+            NativeCheck::new("preview", label.clone(), self.preview, change).label(label)
         });
         let cancel = small_button("cancel", "Cancel", Variant::Ghost).disabled(self.busy).on_click(cx.listener(|question, _, window, cx| {
             if let Some(handle) = question.handle.clone() {

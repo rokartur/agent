@@ -134,8 +134,6 @@ pub(super) type Press = Rc<dyn Fn(&mut Window, &mut App)>;
 pub(super) type Then<T> = Rc<dyn Fn(T, &mut Window, &mut App)>;
 /// Keeps a value.
 pub(super) type Save<T> = Rc<dyn Fn(T, &mut App)>;
-/// Takes a typed text, or says that it cannot be used.
-type Take = Rc<dyn Fn(&str, &mut Window, &mut App) -> bool>;
 
 /// What a page has on screen that a link can name.
 #[derive(Default)]
@@ -885,49 +883,6 @@ pub fn advanced(targets: &[SharedString], rows: impl FnOnce(&mut Window, &mut Ap
     let line = hairline(cx);
     let rows = if shown { rows(window, cx) } else { Vec::new() };
     div().child(button).when(shown, |fold| fold.child(div().border_t_1().border_color(line).child(ruled(rows, cx)))).into_any_element()
-}
-
-/// A text field that keeps what `take` accepts, when it is left or Enter is pressed; anything else goes back.
-pub fn text_field(
-    id: &'static str,
-    name: SharedString,
-    value: SharedString,
-    width: f32,
-    take: impl Fn(&str, &mut Window, &mut App) -> bool + 'static,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    struct Typed {
-        input: Entity<InputState>,
-        value: SharedString,
-        take: Take,
-        _typed: Subscription,
-    }
-    let take: Take = Rc::new(take);
-    let kept = window.use_keyed_state(id, cx, |window, cx| {
-        let input = cx.new(|cx| InputState::new(window, cx).default_value(value.clone()));
-        let typed = cx.subscribe_in(&input, window, |this: &mut Typed, input, event: &InputEvent, window, cx| {
-            if !matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
-                return;
-            }
-            let (typed, value, take, input) = (input.read(cx).value(), this.value.clone(), this.take.clone(), input.clone());
-            if typed != value {
-                window.defer(cx, move |window, cx| {
-                    if !take(&typed, window, cx) {
-                        input.update(cx, |input, cx| input.set_value(value, window, cx));
-                    }
-                });
-            }
-        });
-        Typed { input, value: value.clone(), take: take.clone(), _typed: typed }
-    });
-    let input = kept.read(cx).input.clone();
-    if kept.read(cx).value != value {
-        input.update(cx, |input, cx| input.set_value(value.clone(), window, cx));
-    }
-    kept.update(cx, |kept, _| (kept.value, kept.take) = (value, take));
-    let border = look(cx).border;
-    div().w(px(width)).flex_none().child(Input::new(&input, name).w_full().px(px(8.)).rounded(radius::LG).border_color(border).bg(gpui_kit::transparent_black())).into_any_element()
 }
 
 /// A section another area draws whole.

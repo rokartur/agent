@@ -3,11 +3,11 @@
 
 use std::rc::Rc;
 
-use gpui_kit::base::{self, CheckboxState};
+use gpui_kit::base::{self};
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::scroll::ScrollbarAxis;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, HighlightStyle, Hsla, SharedString, Stateful, StyledText, Subscription, Window, canvas, div, point, px, rgb};
+use gpui_kit::{AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, HighlightStyle, SharedString, Stateful, StyledText, Subscription, Window, canvas, div, point, px};
 
 use crate::look::{look, radius, text};
 use crate::ui::icons::icon;
@@ -19,75 +19,6 @@ use crate::ui::kit::menu::{Item, Menu};
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::textarea::TextareaState;
 use crate::ui::kit::{focus_ring, focus_visible, part};
-
-/// `<label><input type="checkbox"> …</label>`: a press on the label toggles it too.
-pub fn check(id: impl Into<ElementId>, name: impl Into<SharedString>, on: bool, disabled: bool, label: impl IntoElement, change: impl Fn(bool, &mut Window, &mut App) + 'static) -> impl IntoElement {
-    Check { id: id.into(), name: name.into(), on, disabled, label: label.into_any_element(), change: Rc::new(change), gap: 8. }
-}
-
-/// `check` with its name for a label, 4 px beside the box.
-pub fn close_check(id: impl Into<ElementId>, name: SharedString, on: bool, change: impl Fn(bool, &mut Window, &mut App) + 'static) -> impl IntoElement {
-    Check { id: id.into(), name: name.clone(), on, disabled: false, label: name.into_any_element(), change: Rc::new(change), gap: 4. }
-}
-
-#[derive(IntoElement)]
-struct Check {
-    id: ElementId,
-    name: SharedString,
-    on: bool,
-    disabled: bool,
-    label: AnyElement,
-    change: Rc<dyn Fn(bool, &mut Window, &mut App)>,
-    gap: f32,
-}
-
-impl RenderOnce for Check {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let focus = focus_of(&self.id, window, cx);
-        let ring = focus_visible(&focus, window).then(|| focus_ring(px(3.), 0., 1., cx));
-        let dark = look(cx).dark;
-        let (border, ground): (Hsla, Hsla) = match (self.on, dark) {
-            (true, false) => (rgb(0x0075ff).into(), rgb(0x0075ff).into()),
-            (true, true) => (rgb(0x99c8ff).into(), rgb(0x99c8ff).into()),
-            (false, false) => (rgb(0x767676).into(), rgb(0xffffff).into()),
-            (false, true) => (rgb(0x858585).into(), rgb(0x3b3b3b).into()),
-        };
-        let glyph: Hsla = if dark { rgb(0x3b3b3b).into() } else { rgb(0xffffff).into() };
-        let (on, pressed, changed) = (self.on, self.change.clone(), self.change);
-        let square = base::Checkbox::new(self.id.clone())
-            .state(if on { CheckboxState::Checked } else { CheckboxState::Unchecked })
-            .disabled(self.disabled)
-            .track_focus(&focus)
-            .accessibility_label(self.name)
-            .relative()
-            .flex_none()
-            .size(px(13.))
-            .rounded(px(2.5))
-            .border_1()
-            .border_color(border)
-            .bg(ground)
-            .when(self.disabled, |square| square.opacity(0.5))
-            .on_change(move |_, _, window, cx| changed(!on, window, cx))
-            .when(on, |square| square.child(tick(glyph)))
-            .children(ring);
-        let label = div().id(part(&self.id, "label")).min_w_0().child(self.label).when(!self.disabled, |label| label.on_click(move |_, window, cx| pressed(!on, window, cx)));
-        div().flex().items_center().gap(px(self.gap)).child(square).child(label)
-    }
-}
-
-fn tick(color: Hsla) -> impl IntoElement {
-    let draw = move |bounds: gpui_kit::Bounds<gpui_kit::Pixels>, (), window: &mut Window, _: &mut App| {
-        let mut path = gpui_kit::PathBuilder::stroke(px(1.8));
-        let at = |x: f32, y: f32| bounds.origin + point(px(x), px(y));
-        path.move_to(at(2.2, 5.7));
-        path.line_to(at(4.6, 8.2));
-        path.line_to(at(8.8, 2.8));
-        if let Ok(path) = path.build() {
-            window.paint_path(path, color);
-        }
-    };
-    canvas(|_, _, _| (), draw).absolute().inset_0()
-}
 
 fn focus_of(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {
     window.use_keyed_state(id.clone(), cx, |_, cx| cx.focus_handle()).read(cx).clone()
