@@ -1,6 +1,7 @@
 //! What several views of the usage page draw: a provider's mark and color, a bar that fills, a list of notes, and tables
 //! whose columns share the width as an HTML table's do.
 
+use gpui_kit::base::ScrollbarAxis::{Both, Horizontal};
 use gpui_kit::base::{Transition, transition};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, ElementId, Hsla, Pixels, Role, SharedString, Window, div, px, relative};
@@ -104,15 +105,22 @@ pub fn ghost(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button
 pub struct Column {
     pub title: SharedString,
     pub right: bool,
+    /// Its figures are all of one width, `tabular-nums`.
+    pub even: bool,
 }
 
 pub fn column(title: impl Into<SharedString>) -> Column {
-    Column { title: title.into(), right: true }
+    Column { title: title.into(), right: true, even: true }
 }
 
 impl Column {
     pub fn left(mut self) -> Column {
         self.right = false;
+        self.uneven()
+    }
+
+    pub fn uneven(mut self) -> Column {
+        self.even = false;
         self
     }
 }
@@ -138,6 +146,8 @@ impl Cell {
 const EDGE: f32 = 8.;
 const BETWEEN: f32 = 16.;
 const MARK: f32 = 24.;
+/// How high the head of a table is, with the line under it.
+pub const HEAD: f32 = 33.;
 
 /// The widths of an HTML table's columns in `room`: each has what its widest text takes, and shares in the rest by that.
 fn widths(natural: &[f32], room: f32) -> Vec<f32> {
@@ -171,17 +181,22 @@ impl RenderOnce for Table {
             }
         };
         let code = look(cx).mono.clone();
-        let font = |mono: bool, window: &Window| gpui_kit::Font { features: tabular(), ..if mono { code.clone() } else { window.text_style().font() } };
+        let font = |mono: bool, even: bool, window: &Window| {
+            let font = if mono { code.clone() } else { window.text_style().font() };
+            if even { gpui_kit::Font { features: tabular(), ..font } } else { font }
+        };
         let color = look(cx).foreground;
-        let measure =
-            |text: &SharedString, size: f32, mono: bool, window: &Window| f32::from(label::width(text.clone(), 0., &label::styled(window, font(mono, window), 400, size, color), window)).ceil();
+        // The browser lays out in 64ths of a pixel.
+        let measure = |text: &SharedString, size: f32, font: gpui_kit::Font, window: &Window| {
+            (f32::from(label::width(text.clone(), 0., &label::styled(window, font, 400, size, color), window)) * 64.).ceil() / 64.
+        };
         let natural: Vec<f32> = self
             .columns
             .iter()
             .enumerate()
             .map(|(at, column)| {
-                let head = measure(&column.title, 12., false, window);
-                let widest = self.rows.iter().map(|row| measure(&row[at].text, 14., row[at].mono, window) + if row[at].mark.is_some() { MARK } else { 0. });
+                let head = measure(&column.title, 12., font(false, false, window), window);
+                let widest = self.rows.iter().map(|row| measure(&row[at].text, 14., font(row[at].mono, column.even, window), window) + if row[at].mark.is_some() { MARK } else { 0. });
                 widest.fold(head, f32::max) + around(at)
             })
             .collect();
@@ -216,24 +231,22 @@ impl RenderOnce for Table {
                 .children(cells.into_iter().enumerate().map(|(at, of)| {
                     let mark = of.mark.map(|provider| mark(&provider, 16., cx));
                     cell(at, self.columns[at].right)
-                        .font_features(tabular())
+                        .when(self.columns[at].even, |cell| cell.font_features(tabular()))
                         .text_color(if of.strong { look.foreground } else { look.text_secondary })
                         .when(of.mono, |cell| cell.font_family(look.mono.family.clone()))
                         .children(mark)
                         .child(of.text)
                 }))
         });
-        let sideways = gpui_kit::base::ScrollbarAxis::Horizontal;
-        let down = gpui_kit::base::ScrollbarAxis::Vertical;
         let body = div().flex().flex_col().children(rows);
         let table = div().id("table").role(Role::Table).aria_label(self.name.clone()).flex().flex_col();
         match self.highest {
+            // The head stays while the rows go down under it.
             Some(highest) => {
-                // Two areas, so that the head stays while the rows go down under it.
-                let rows = ScrollArea::plain((self.id, 1usize), down).name(self.name.clone()).focusable().max_h(px(highest - 33.)).w(px(whole)).child(body);
-                ScrollArea::plain(self.id, sideways).child(table.w(px(whole)).child(head).child(rows)).into_any_element()
+                let head = head.bg(look.background);
+                table.child(ScrollArea::plain(self.id, Both).name(self.name).focusable().max_h(px(highest)).wide().head(head).child(body.w(px(whole)).pt(px(HEAD)))).into_any_element()
             }
-            None => ScrollArea::plain(self.id, sideways).name(self.name).focusable().child(table.child(head).child(body)).into_any_element(),
+            None => ScrollArea::plain(self.id, Horizontal).name(self.name).focusable().child(table.child(head).child(body)).into_any_element(),
         }
     }
 }

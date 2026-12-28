@@ -1,9 +1,11 @@
 //! The color of a field's placeholder where a page has a muted color of its own, as `--text-muted` on the usage and the
 //! bots' pages. The kit's fields take the theme's at every render, so this writes over it before they paint.
 
+use std::rc::Rc;
+
 use gpui_kit::base::input::{InputBaseState, InputEditorStyle, InputModeKind};
 use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::{AnyElement, App, Bounds, Element, ElementId, Entity, GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, Pixels, Window};
+use gpui_kit::{AnyElement, App, Bounds, Element, ElementId, Empty, Entity, GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, Pixels, Window};
 
 use crate::look::{fade, look};
 
@@ -28,9 +30,16 @@ pub fn tinted<M: InputModeKind>(inside: impl IntoElement, state: &Entity<InputBa
     restyled(inside, state, color.map(|color| move |style: &mut InputEditorStyle| style.muted_foreground = color))
 }
 
-/// `inside`, the text of `state`, without a ground under the line of the caret, as an editor without the keyboard has it.
-pub fn no_active_line<M: InputModeKind>(inside: impl IntoElement, state: &Entity<InputBaseState<M>>, none: bool) -> Tinted {
-    restyled(inside, state, none.then_some(|style: &mut InputEditorStyle| style.editor_active_line = None))
+/// `inside`, the text of `state`, without the kit's own fold marks and, as an editor without the keyboard has it, with
+/// `no_active_line` without a ground under the line of the caret.
+pub fn unmarked<M: InputModeKind>(inside: impl IntoElement, state: &Entity<InputBaseState<M>>, no_active_line: bool) -> Tinted {
+    let change = move |style: &mut InputEditorStyle| {
+        style.fold_icon_renderer = Some(Rc::new(|_, _| Empty.into_any_element()));
+        if no_active_line {
+            style.editor_active_line = None;
+        }
+    };
+    restyled(inside, state, Some(change))
 }
 
 fn restyled<M: InputModeKind>(inside: impl IntoElement, state: &Entity<InputBaseState<M>>, change: Option<impl Fn(&mut InputEditorStyle) + 'static>) -> Tinted {
@@ -47,6 +56,7 @@ fn restyled<M: InputModeKind>(inside: impl IntoElement, state: &Entity<InputBase
                 caret: theme.caret,
                 highlight_styles: theme.highlight_theme.clone(),
                 editor_active_line: theme.highlight_theme.style.editor_active_line,
+                editor_gutter_background: theme.highlight_theme.style.editor_gutter_background,
                 ..InputEditorStyle::default()
             };
             change(&mut style);

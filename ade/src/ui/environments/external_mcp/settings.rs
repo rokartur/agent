@@ -11,12 +11,13 @@ use ade_host::external_mcp::{self as host_side, ExternalMcpView};
 use ade_host::shell::AppHandle;
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClipboardItem, Context, Div, Entity, Role, SharedString, Stateful, Subscription, Task, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Div, Entity, Role, SharedString, Stateful, Subscription, Task, Window, div, px};
 
 use super::approval::review;
 use super::model::{Gate, gate, notice_line, paired_apps, reaches, subscription_line, subscription_owner, tool_groups, tool_note, webhook_note};
 use super::views::{copy_row, heading, pending_list, stack};
 use super::wizard;
+use crate::clipboard;
 use crate::host;
 use crate::look::{look, mono_family, radius};
 use crate::query::{self, Held};
@@ -153,8 +154,8 @@ impl ExternalMcpSettings {
             Gate::Open => own.map(|own| {
                 let url = own.url.clone();
                 let copy = cx.listener(move |this, _, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
-                    this.copied = true;
+                    this.copied = clipboard::copy(&url, cx);
+                    this.error = if this.copied { "" } else { "Could not copy. Select the text and copy it yourself." }.into();
                     cx.notify();
                 });
                 let under = "For an app on this computer. Under an address listed in “Reachable at”, the URL is that address followed by /mcp.";

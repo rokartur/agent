@@ -42,6 +42,8 @@ pub struct Query<T> {
     fresh: Duration,
     /// Whether a window that comes back asks again.
     returns: bool,
+    /// Dropped with the answer, which tells who waits for it.
+    waits: Vec<async_channel::Sender<()>>,
 }
 
 /// A view's hold on an answer.
@@ -81,6 +83,18 @@ impl<T: 'static> Held<T> {
         self
     }
 
+    /// Ends once the answer on its way has come, at once when none is.
+    pub fn settled(&self, cx: &mut App) -> impl Future<Output = ()> + use<T> {
+        let (come, waits) = async_channel::bounded::<()>(1);
+        self.query.update(cx, |query, _| {
+            if query.loading {
+                query.waits.push(come);
+            }
+        });
+        async move {
+            let _ = waits.recv().await;
+        }
+    }
 }
 
 struct Entry {
@@ -123,7 +137,7 @@ pub fn query<T: Send + 'static, F: Future<Output = Result<T, String>> + Send + '
         return held;
     }
     let fetch: Fetch<T> = Rc::new(move |app| Box::pin(fetch(app)));
-    let query = cx.new(|_| Query { data: None, error: None, loading: false, fetch, asked: 0, answered: None, fresh: Duration::ZERO, returns: true });
+    let query = cx.new(|_| Query { data: None, error: None, loading: false, fetch, asked: 0, answered: None, fresh: Duration::ZERO, returns: true, waits: Vec::new() });
     let users = Rc::new(());
     let refetch = {
         let query = query.downgrade();
@@ -232,6 +246,7 @@ pub fn set<T: 'static>(key: &str, data: T, cx: &mut App) {
             query.asked += 1;
             (query.data, query.error, query.loading) = (Some(Rc::new(data)), None, false);
             query.answered = Some(Instant::now());
+            query.waits.clear();
             cx.notify();
         });
     }
@@ -279,6 +294,7 @@ impl<T: Send + 'static> Query<T> {
                     Ok(data) => (query.data, query.error) = (Some(Rc::new(data)), None),
                     Err(error) => query.error = Some(error.into()),
                 }
+                query.waits.clear();
                 cx.notify();
             });
         })
@@ -323,6 +339,14 @@ mod tests {
         let second = cx.update(|cx| ask(cx));
         assert_eq!(cx.update(|cx| second.data(cx).map(|count| **count)), Some(0), "what was there is shown meanwhile");
         until(cx, |cx| second.data(cx).is_some_and(|count| **count == 1)).await;
+        // Who waits for the next answer hears once it is there.
+        let settled = cx.update(|cx| {
+            invalidate("opened/", cx);
+            second.settled(cx)
+        });
+        settled.await;
+        assert_eq!(cx.update(|cx| second.data(cx).map(|count| **count)), Some(2));
+        cx.update(|cx| second.settled(cx)).await;
     }
 
     #[gpui_kit::test]

@@ -325,7 +325,10 @@ fn native(of: Native, options: &[Choice], placeholder: Option<&SharedString>, ow
         .bg(transparent_black());
     let mut style = style;
     style.refine(own);
-    style
+    // Its line is as high as its font asks, whatever the page says.
+    let (system, font) = (window.text_system(), window.text_system().resolve_font(&run.font));
+    let line = f32::from(system.ascent(font, size)).round() + f32::from(system.descent(font, size)).abs().round();
+    style.line_height(px(line))
 }
 
 /// The arrow of a `<select>`, over the room `native` keeps for it.

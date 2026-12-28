@@ -16,6 +16,7 @@ use crate::i18n::{tr, tr_with};
 use crate::look::{look, radius, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
+use crate::ui::kit::selectable::{selectable, words};
 use crate::ui::kit::toast_stack::{self, Toast};
 use crate::ui::kit::{focus_ring, focus_visible};
 
@@ -267,7 +268,7 @@ impl Render for SecretCard {
             .gap(px(8.))
             .px(px(4.))
             .child(div().font_weight(gpui_kit::FontWeight::MEDIUM).child(SharedString::from(self.request.label.clone())))
-            .child(div().text_color(secondary).child(crate::ui::kit::selectable::selectable("reason", self.reason.clone())))
+            .child(div().text_color(secondary).child(selectable("reason", words(self.reason.clone(), ""))))
             .children(link)
             .children(fields)
             .child(text(div(), 400, 12., 16.).text_color(secondary).child(tr(PRIVACY, cx)))

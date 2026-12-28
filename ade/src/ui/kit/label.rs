@@ -7,8 +7,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::{
-    App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, Hsla, InspectedPart, InspectorElementId, LayoutId, LineLayout, Pixels, ShapedLine, SharedString, Style, TextAlign, TextStyle,
-    WhiteSpace, Window, line_breaks, point, px, size,
+    App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, Hsla, InspectedPart, InspectorElementId, LayoutId, LineLayout, Pixels, ShapedLine, SharedString, Style, TextAlign, TextRun,
+    TextStyle, WhiteSpace, Window, line_breaks, point, px, size,
 };
 
 use super::typeset::{Even, even};
@@ -22,12 +22,14 @@ pub struct Label {
     truncate: bool,
     /// The color from this byte on, of a `<span>` that ends the text.
     rest: Option<(usize, Hsla)>,
+    /// A stretch in a font of its own, a path, where a line may end between any two characters.
+    code: Option<(Range<usize>, SharedString)>,
     lines: Rc<RefCell<Vec<Range<usize>>>>,
 }
 
 impl Label {
     pub fn new(text: impl Into<SharedString>) -> Label {
-        Label { text: text.into(), tracking: 0., balance: false, anywhere: false, truncate: false, rest: None, lines: Rc::default() }
+        Label { text: text.into(), tracking: 0., balance: false, anywhere: false, truncate: false, rest: None, code: None, lines: Rc::default() }
     }
 
     pub fn tracking(mut self, em: f32) -> Label {
@@ -54,6 +56,12 @@ impl Label {
         self
     }
 
+    /// Sets `range` in `family` and lets a line end anywhere in it, a `<span class="font-mono break-all">`.
+    pub fn code(mut self, range: Range<usize>, family: SharedString) -> Label {
+        self.code = Some((range, family));
+        self
+    }
+
     pub fn balance(mut self) -> Label {
         self.balance = true;
         self
@@ -64,7 +72,11 @@ impl Label {
 pub fn shape(text: SharedString, tracking: f32, style: &TextStyle, window: &Window) -> ShapedLine {
     let size = style.font_size.to_pixels(window.rem_size());
     let run = style.to_run(text.len());
-    let mut line = window.text_system().shape_line(text, size, &[run], None);
+    shape_runs(text, tracking, size, &[run], window)
+}
+
+fn shape_runs(text: SharedString, tracking: f32, size: Pixels, runs: &[TextRun], window: &Window) -> ShapedLine {
+    let mut line = window.text_system().shape_line(text, size, runs, None);
     if tracking != 0. {
         let step = size * tracking;
         let mut runs = line.runs.clone();
@@ -82,6 +94,15 @@ pub fn shape(text: SharedString, tracking: f32, style: &TextStyle, window: &Wind
     line
 }
 
+/// The runs of `range` of a text in `style` with `code` in it.
+fn runs(range: &Range<usize>, code: &Option<(Range<usize>, SharedString)>, style: &TextStyle) -> Vec<TextRun> {
+    let Some((of, family)) = code else { return vec![style.to_run(range.len())] };
+    let within = |at: usize| at.clamp(range.start, range.end);
+    let mono = TextStyle { font_family: family.clone(), ..style.clone() };
+    let parts = [(range.start..within(of.start), style), (within(of.start)..within(of.end), &mono), (within(of.end)..range.end, style)];
+    parts.into_iter().filter(|(part, _)| !part.is_empty()).map(|(part, style)| style.to_run(part.len())).collect()
+}
+
 /// The height of a line, in Blink's 1/64 px: the engine's own is in whole px.
 fn line_height(style: &TextStyle, window: &Window) -> Pixels {
     px((f32::from(style.line_height.to_pixels(style.font_size, window.rem_size())) * 64.).floor() / 64.)
@@ -93,8 +114,14 @@ pub fn width(text: impl Into<SharedString>, tracking: f32, style: &TextStyle, wi
 }
 
 /// Where a line may end, and where the next then begins: after the spaces between them.
-fn breaks(text: &str, anywhere: bool) -> Vec<(usize, usize)> {
-    let mut places = if anywhere { text.char_indices().map(|(at, _)| at).skip(1).filter(|at| !text[*at..].starts_with(' ')).chain([text.len()]).collect() } else { line_breaks(text) };
+fn breaks(text: &str, anywhere: &Range<usize>) -> Vec<(usize, usize)> {
+    let mut places = line_breaks(text);
+    if !anywhere.is_empty() {
+        let within = |at: &usize| anywhere.start < *at && *at < anywhere.end;
+        places.retain(|at| !within(at));
+        places.extend(text.char_indices().map(|(at, _)| at).filter(|at| within(at) && !text[*at..].starts_with(' ')));
+        places.sort_unstable();
+    }
     places.pop();
     places.into_iter().map(|at| (text[..at].trim_end_matches(' ').len(), at)).chain([(text.len(), text.len())]).collect()
 }
@@ -117,7 +144,7 @@ fn wrap(breaks: &[(usize, usize)], line: &LineLayout, room: Pixels) -> Vec<Range
 }
 
 /// The lines in `room`; with `balance` as even as Blink makes them.
-fn lines(text: &str, line: &LineLayout, room: Pixels, balance: bool, anywhere: bool) -> Vec<Range<usize>> {
+fn lines(text: &str, line: &LineLayout, room: Pixels, balance: bool, anywhere: &Range<usize>) -> Vec<Range<usize>> {
     let breaks = breaks(text, anywhere);
     // Widths add up in floats: the text's own width must fit it.
     let mut lines = wrap(&breaks, line, room + px(0.02));
@@ -165,16 +192,17 @@ impl Element for Label {
     fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, _: &mut App) -> (LayoutId, TextStyle) {
         let style = window.text_style();
         let (text, tracking, balance, state, of) = (self.text.clone(), self.tracking, self.balance, self.lines.clone(), style.clone());
-        let (anywhere, truncate) = (self.anywhere, self.truncate);
+        let (code, truncate) = (self.code.clone(), self.truncate);
+        let anywhere = if self.anywhere { 0..text.len() } else { code.as_ref().map_or(0..0, |(range, _)| range.clone()) };
         let layout = window.request_measured_layout(Style::default(), move |known, available, window, _| {
-            let whole = shape(text.clone(), tracking, &of, window);
+            let whole = shape_runs(text.clone(), tracking, of.font_size.to_pixels(window.rem_size()), &runs(&(0..text.len()), &code, &of), window);
             let room = match (of.white_space, known.width, available.width) {
                 _ if truncate => px(f32::MAX),
                 (WhiteSpace::Nowrap, ..) | (_, None, AvailableSpace::MaxContent) => px(f32::MAX),
                 (_, Some(width), _) | (_, None, AvailableSpace::Definite(width)) => width,
                 (_, None, AvailableSpace::MinContent) => px(0.),
             };
-            let lines = lines(&text, &whole, room, balance, anywhere);
+            let lines = lines(&text, &whole, room, balance, &anywhere);
             let width = lines.iter().map(|range| whole.x_for_index(range.end) - whole.x_for_index(range.start)).max().unwrap_or_default();
             let height = line_height(&of, window) * lines.len() as f32;
             *state.borrow_mut() = lines;
@@ -205,8 +233,17 @@ impl Element for Label {
             let _ = line.paint(bounds.origin, height, style.text_align, Some(bounds.size.width), window, cx);
             return;
         }
+        let size = style.font_size.to_pixels(window.rem_size());
+        // Every line of a text with code in it stands as one with both fonts does.
+        let both = self.code.as_ref().map(|_| shape_runs(self.text.clone(), 0., size, &runs(&(0..self.text.len()), &self.code, style), window));
         for (index, range) in self.lines.borrow().iter().enumerate() {
             let mut origin = bounds.origin + point(px(0.), height * index as f32);
+            if let Some(both) = &both {
+                let mut line = shape_runs(SharedString::from(self.text[range.clone()].to_owned()), self.tracking, size, &runs(range, &self.code, style), window);
+                *line = Arc::new(LineLayout { font_size: line.font_size, width: line.width, ascent: both.ascent, descent: both.descent, runs: line.runs.clone(), len: line.len });
+                let _ = line.paint(origin, height, style.text_align, Some(bounds.size.width), window, cx);
+                continue;
+            }
             let shape = |range: Range<usize>, style: &TextStyle, window: &Window| shape(SharedString::from(self.text[range].to_owned()), self.tracking, style, window);
             let Some((from, color)) = self.rest.filter(|(from, _)| *from < range.end) else {
                 let _ = shape(range.clone(), style, window).paint(origin, height, style.text_align, Some(bounds.size.width), window, cx);
@@ -248,7 +285,7 @@ mod tests {
 
     fn words(text: &str) -> Vec<&str> {
         let mut start = 0;
-        breaks(text, false)
+        breaks(text, &(0..0))
             .into_iter()
             .map(|(end, next)| {
                 let word = &text[start..end];
@@ -275,7 +312,8 @@ mod tests {
     #[test]
     fn breaks_between_words() {
         assert_eq!(words("No activity  yet"), ["No", "activity", "yet"]);
-        assert_eq!(breaks("a/b", true), [(1, 1), (2, 2), (3, 3)]);
+        assert_eq!(breaks("a/b", &(0..3)), [(1, 1), (2, 2), (3, 3)]);
+        assert_eq!(breaks("in ab cd", &(3..5)), [(2, 3), (4, 4), (5, 6), (8, 8)], "anywhere only in the code");
         assert_eq!(words("a well-known 1-2"), ["a", "well-", "known", "1-", "2"]);
         assert_eq!(words("没有活动。好"), ["没", "有", "活", "动。", "好"]);
     }

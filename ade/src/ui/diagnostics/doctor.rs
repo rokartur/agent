@@ -21,6 +21,7 @@ use crate::query::{self, Held};
 use crate::ui::kit::badge::Tone;
 use crate::ui::kit::button::Variant;
 use crate::ui::kit::select::{Choice, Select};
+use crate::ui::kit::selectable::{selectable, words};
 use crate::ui::tools::layout::{Confirm, Row, about, code, controls, group, note, section, small, state_badge};
 
 const REPORT: &str = "doctor/report";
@@ -109,7 +110,7 @@ impl Doctor {
 
     fn store(&self, window: &mut Window, cx: &mut Context<Doctor>) -> AnyElement {
         let error = self.report.error(cx).cloned();
-        let mut rows: Vec<AnyElement> = error.clone().map(|error| note(error, true, window, cx).into_any_element()).into_iter().collect();
+        let mut rows: Vec<AnyElement> = error.clone().map(|error| note(words(error, "\n"), true, window, cx).into_any_element()).into_iter().collect();
         match self.report.data(cx).cloned() {
             Some(report) if !report.exists => rows.push(note(tr_with("No Agent store in {root} yet. Nothing to check.", &[("root", &report.root)], cx), false, window, cx).into_any_element()),
             Some(report) => {
@@ -119,7 +120,7 @@ impl Doctor {
                 if !report.findings.is_empty() {
                     let lines = sorted_findings(&report.findings).into_iter().enumerate().map(|(at, finding)| {
                         let (label, tone) = severity(finding.severity);
-                        line(at, tr(label, cx), tone).child(div().min_w_0().flex_1().child(finding.message.clone())).into_any_element()
+                        line(at, tr(label, cx), tone).child(div().min_w_0().flex_1().child(words(finding.message.clone(), "\n"))).into_any_element()
                     });
                     let title = tr("Findings", cx);
                     let list = list("findings-list", title.clone(), lines.collect());
@@ -131,26 +132,26 @@ impl Doctor {
         }
         let words = tr("Agent's store: the index of projects and sessions, each session's transcript, and the copies kept next to them. The check only reads it.", cx);
         let again = small("check-again", tr("Check again", cx), Variant::Ghost).loading(self.report.read(cx).loading).on_click(cx.listener(|doctor, _, _, cx| doctor.check(cx)));
-        section("doctor-database", "Database", cx).description(about(words, cx)).action(again).child(group(rows, cx)).into_any_element()
+        section("doctor-database", tr("Database", cx)).description(about(words, cx)).action(again).child(group(rows, cx)).into_any_element()
     }
 
     fn repairs(&self, report: &Report, window: &mut Window, cx: &mut Context<Doctor>) -> AnyElement {
         let mut rows: Vec<AnyElement> = Vec::new();
         if !self.repair_error.is_empty() {
-            rows.push(note(self.repair_error.clone(), true, window, cx).into_any_element());
+            rows.push(note(words(self.repair_error.clone(), "\n"), true, window, cx).into_any_element());
         }
         if let Some(outcome) = &self.outcome {
             // What the last repair did, line by line as `Agent doctor` prints it, and why it stopped if it did.
-            let lines = div().flex().flex_col().gap(px(4.)).children(outcome.lines.iter().map(|line| div().child(line.clone())));
+            let lines = div().flex().flex_col().gap(px(4.)).children(outcome.lines.iter().map(|line| div().child(words(line.clone(), "\n"))));
             let lines = (!outcome.lines.is_empty()).then(|| note(lines, false, window, cx));
-            let error = outcome.error.clone().map(|error| note(error, true, window, cx));
+            let error = outcome.error.clone().map(|error| note(words(error, "\n"), true, window, cx));
             rows.push(div().id("last-repair").role(Role::Status).aria_label(tr("Last repair", cx)).children(lines).children(error).into_any_element());
         }
         if report.repairs.is_empty() {
             rows.push(note(tr("Nothing to repair.", cx), false, window, cx).into_any_element());
         }
         let row = |at: usize, repair: &Repair, cx: &App| {
-            let lines = description_lines(&repair.description).into_iter().map(|line| div().child(line.to_string()));
+            let lines = description_lines(&repair.description).into_iter().map(|line| div().child(words(line.to_string(), "\n")));
             let recommended = repair.recommended.then(|| state_badge(("recommended", at), tr("Recommended", cx), Tone::Info));
             Row::new(("repair", at), repair.title.clone()).badge(recommended).described(div().children(lines))
         };
@@ -174,7 +175,7 @@ impl Doctor {
             rows.push(row(at, repair, cx).badge(Some(state_badge(("closed", at), tr("Needs Agent closed", cx), Tone::Neutral))).status(Some(status)).control(button).into_any_element());
         }
         let words = tr("Each repair copies what it changes first. Repairs of index.log run only while Agent is closed, from a terminal.", cx);
-        section("doctor-repairs", "Repairs", cx).description(about(words, cx)).child(group(rows, cx)).into_any_element()
+        section("doctor-repairs", tr("Repairs", cx)).description(about(words, cx)).child(group(rows, cx)).into_any_element()
     }
 
     fn accounts(&self, providers: &[String], cx: &mut Context<Doctor>) -> AnyElement {
@@ -196,11 +197,14 @@ impl Doctor {
         });
         let check = small("check-accounts", tr("Check accounts", cx), Variant::Secondary).loading(self.accounts_running).on_click(cx.listener(|doctor, _, _, cx| doctor.check_accounts(cx)));
         let secondary = look(cx).text_secondary;
-        let error = (!self.accounts_error.is_empty()).then(|| text(div(), 400, 12., 16.).mt(px(12.)).text_color(secondary).child(self.accounts_error.clone()));
+        let error = (!self.accounts_error.is_empty()).then(|| text(div(), 400, 12., 16.).mt(px(12.)).text_color(secondary).child(words(self.accounts_error.clone(), "\n")));
         let lines = result.filter(|result| !result.lines.is_empty()).map(|result| {
             let lines = result.lines.iter().enumerate().map(|(at, answer)| {
                 let (label, tone) = if answer.state == AccountState::Ok { ("OK", Tone::Success) } else { ("FAIL", Tone::Danger) };
-                line(at, label.into(), tone).child(code(answer.account.clone(), cx).flex_none().max_w(px(320.))).child(div().min_w_0().flex_1().child(answer.detail.clone())).into_any_element()
+                line(at, label.into(), tone)
+                    .child(code(answer.account.clone(), cx).flex_none().max_w(px(320.)))
+                    .child(div().min_w_0().flex_1().child(words(answer.detail.clone(), "\t")))
+                    .into_any_element()
             });
             list("account-results", tr("Account results", cx), lines.collect())
         });
@@ -211,7 +215,7 @@ impl Doctor {
             .children(error)
             .children(lines);
         let words = tr("Runs agent doctor from the Agent CLI: each saved account is checked and answers in one line. It runs only when you ask.", cx);
-        section("doctor-accounts", "Accounts", cx).description(about(words, cx)).child(group(vec![row.into_any_element()], cx)).into_any_element()
+        section("doctor-accounts", tr("Accounts", cx)).description(about(words, cx)).child(group(vec![row.into_any_element()], cx)).into_any_element()
     }
 }
 
@@ -229,6 +233,6 @@ impl Render for Doctor {
         let report = self.report.data(cx).cloned();
         let repairs = report.as_ref().filter(|report| report.exists).map(|report| self.repairs(report, window, cx));
         let providers = report.map(|report| report.providers.clone()).unwrap_or_default();
-        div().flex().flex_col().gap(px(32.)).child(self.store(window, cx)).children(repairs).child(self.accounts(&providers, cx))
+        selectable("doctor", div().flex().flex_col().gap(px(32.)).child(self.store(window, cx)).children(repairs).child(self.accounts(&providers, cx)))
     }
 }

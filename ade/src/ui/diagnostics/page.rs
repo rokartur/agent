@@ -4,6 +4,7 @@
 //! ResourceTelemetryDiagnostics.tsx at 3f4e5a218213c8885d9fe10f2c4478829385e5fc. Copyright (c) 2026 T3 Tools Inc. MIT
 //! license in ade/web/public/licenses/t3-code-MIT.txt.
 
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::Duration;
@@ -25,6 +26,7 @@ use crate::query::{self, Held};
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::dialog::{self, Dialog, Header};
 use crate::ui::kit::scroll_area::ScrollArea;
+use crate::ui::kit::selectable::selectable;
 use crate::ui::kit::toast_stack::{self, Toast};
 use crate::ui::settings::layout;
 
@@ -36,6 +38,9 @@ const WATCH_BEAT: Duration = Duration::from_secs(15);
 fn read<T: 'static>(held: &Held<T>, cx: &App) -> Read<T> {
     Read { data: held.data(cx).cloned(), error: held.error(cx).cloned(), pending: held.read(cx).loading }
 }
+
+/// Whether anything of the window can be seen: a page in a hidden one asks for nothing by itself.
+type Seen = Rc<Cell<bool>>;
 
 /// What the app's processes did over a window, read again at the pace of its buckets.
 struct Period {
@@ -49,16 +54,19 @@ struct Period {
 }
 
 impl Period {
-    fn new(windows: &'static [(u32, u32)], at: usize, shown: Option<Rc<ResourceHistory>>, cx: &mut Context<DiagnosticsPage>) -> Period {
+    fn new(windows: &'static [(u32, u32)], at: usize, shown: Option<Rc<ResourceHistory>>, seen: &Seen, cx: &mut Context<DiagnosticsPage>) -> Period {
         let (window, bucket) = windows[at];
         let ask = move |app: AppHandle| async move { host_diagnostics::diagnostics_resource_history(app.state(), window, bucket).await };
         let held = query::query(format!("{HISTORY}{window}/{bucket}"), ask, cx);
         query::reopened(&held, cx);
         let again = held.downgrade();
-        let pace = Duration::from_millis(bucket.min(30_000).into());
+        let (pace, seen) = (Duration::from_millis(bucket.min(30_000).into()), seen.clone());
         let _again = cx.spawn(async move |_, cx| {
             loop {
                 cx.background_executor().timer(pace).await;
+                if !seen.get() {
+                    continue;
+                }
                 if again.update(cx, |query, cx| query.refetch(cx)).is_err() {
                     return;
                 }
@@ -74,13 +82,14 @@ impl Period {
         Read { data: self.shown.clone(), ..read(&self.held, cx) }
     }
 
-    fn choose(&mut self, at: usize, cx: &mut Context<DiagnosticsPage>) {
-        *self = Period::new(self.windows, at, self.shown.take(), cx);
+    fn choose(&mut self, at: usize, seen: &Seen, cx: &mut Context<DiagnosticsPage>) {
+        *self = Period::new(self.windows, at, self.shown.take(), seen, cx);
         cx.notify();
     }
 }
 
 pub struct DiagnosticsPage {
+    seen: Seen,
     snapshot: Held<ResourceSnapshot>,
     timeline: Period,
     history: Period,
@@ -134,8 +143,11 @@ impl DiagnosticsPage {
         // While the page shows them it says so, the app samples every two seconds and sends each sample as an event.
         let (caller, app) = (host::caller(window, cx), host::app(cx));
         // Said before the first read, which then tells the pace of a page in view.
-        watch(&caller, &app, true);
-        let last = (caller.clone(), app.clone());
+        let seen: Seen = Rc::new(Cell::new(window.is_visible()));
+        if seen.get() {
+            watch(&caller, &app, true);
+        }
+        let (last, back) = ((caller.clone(), app.clone()), (caller.clone(), app.clone()));
         let snapshot = query::query(RESOURCES, |app: AppHandle| async move { host_diagnostics::diagnostics_resources(app.state()).await }, cx).fresh_for(query::ALWAYS, cx);
         let traces = query::query("diagnostics/traces", |app: AppHandle| async move { host_diagnostics::diagnostics_traces(app.state()).await }, cx).fresh_for(query::ALWAYS, cx);
         let _watched = vec![
@@ -143,17 +155,30 @@ impl DiagnosticsPage {
             query::watch(&traces, cx),
             host::on(host_diagnostics::RESOURCES_EVENT, cx, |_: &mut DiagnosticsPage, sample: ResourceSnapshot, cx| query::set(RESOURCES, sample, cx)),
             cx.on_release(move |_, _| watch(&last.0, &last.1, false)),
+            // A hidden window stops saying that it shows them, and the app falls back to its slow pace.
+            cx.observe_window_visibility(window, move |page: &mut DiagnosticsPage, visibility, _, cx| {
+                if !page.seen.replace(visibility.is_visible()) && visibility.is_visible() {
+                    watch(&back.0, &back.1, true);
+                    for period in [&page.timeline, &page.history] {
+                        query::reopened(&period.held, cx);
+                    }
+                }
+            }),
         ];
+        let shown = seen.clone();
         let _beat = cx.spawn(async move |_, cx| {
             loop {
                 cx.background_executor().timer(WATCH_BEAT).await;
-                watch(&caller, &app, true);
+                if shown.get() {
+                    watch(&caller, &app, true);
+                }
             }
         });
         DiagnosticsPage {
+            seen: seen.clone(),
             snapshot,
-            timeline: Period::new(&TIMELINE_WINDOWS, DEFAULT_WINDOW, None, cx),
-            history: Period::new(&HISTORY_WINDOWS, DEFAULT_WINDOW, None, cx),
+            timeline: Period::new(&TIMELINE_WINDOWS, DEFAULT_WINDOW, None, &seen, cx),
+            history: Period::new(&HISTORY_WINDOWS, DEFAULT_WINDOW, None, &seen, cx),
             traces,
             signaling: HashSet::new(),
             folded: Default::default(),
@@ -179,7 +204,7 @@ impl DiagnosticsPage {
         let title = tr_with("Send SIGKILL to process {pid}?", &[("pid", &process.pid)], cx);
         let page = cx.weak_entity();
         // The buttons and a press beside the dialog all close it: what was decided is known by then.
-        let kill = Rc::new(std::cell::Cell::new(false));
+        let kill = Rc::new(Cell::new(false));
         let (name, decided) = (title.clone(), kill.clone());
         let content = move |dialog: &dialog::Handle, _: &mut Window, cx: &mut App| {
             let (cancel, sent, kill) = (dialog.clone(), dialog.clone(), kill.clone());
@@ -314,8 +339,8 @@ impl Render for DiagnosticsPage {
             Rc::new(move |_, cx| drop(page.update(cx, |page, cx| OpenLogs::open(page, |page| &mut page.logs, cx))))
         };
         let of_timeline = page.clone();
-        let choose_timeline = move |at: usize, cx: &mut App| drop(of_timeline.update(cx, |page, cx| page.timeline.choose(at, cx)));
-        let choose_history = move |at: usize, cx: &mut App| drop(page.update(cx, |page, cx| page.history.choose(at, cx)));
+        let choose_timeline = move |at: usize, cx: &mut App| drop(of_timeline.update(cx, |page, cx| page.timeline.choose(at, &page.seen, cx)));
+        let choose_history = move |at: usize, cx: &mut App| drop(page.update(cx, |page, cx| page.history.choose(at, &page.seen, cx)));
 
         let mut sections: Vec<AnyElement> = vec![
             resources::monitor(&snapshot, refetch(&self.snapshot), window, cx),
@@ -329,6 +354,6 @@ impl Render for DiagnosticsPage {
         sections.extend(traces::traces(&traced, self.logs.opening, self.logs.error.clone(), open, refetch(&self.traces), window, cx));
         sections.extend(self.export.clone().map(IntoElement::into_any_element));
         let column = div().flex().flex_col().gap(px(40.)).w_full().max_w(px(COLUMN)).mx_auto().px(px(room.gutter)).pt(px(24.)).pb(px(48.)).children(sections);
-        ScrollArea::plain("diagnostics", ScrollbarAxis::Vertical).track_scroll(&self.scroll).flex_1().min_h_0().child(column)
+        ScrollArea::plain("diagnostics", ScrollbarAxis::Vertical).track_scroll(&self.scroll).flex_1().min_h_0().child(selectable("diagnostics-text", column))
     }
 }

@@ -12,6 +12,7 @@ use super::prompt_link::{KNOWN_HOSTS, LinkContext, MAX_PROMPT, Repository, build
 pub const PROMPT_COPY_FAILED: &str = "Could not copy the prompt link";
 /// How long a copied reference is shown.
 pub const SHOWN: Duration = Duration::from_millis(2500);
+pub const NOT_TAKEN: &str = "The system refused the clipboard. Nothing was copied.";
 pub const NO_DRAFT: &str = "Open a session and write a prompt in its composer first. Nothing was copied.";
 pub const NO_SESSION: &str = "Open a session first. Nothing was copied.";
 /// Said beside a link that could not name the repository.

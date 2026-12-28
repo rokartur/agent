@@ -10,7 +10,7 @@ use crate::i18n::tr;
 use crate::look::{look, radius, text};
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::dialog::{Dialog, Handle, Header, body};
-use crate::ui::kit::selectable::selectable;
+use crate::ui::kit::selectable::{selectable, words};
 
 const CHANGED: &str = "The session changed. Review the command again.";
 const CANCELLED: &str = "Command cancelled. Edit or remove it, or resume to review it again.";
@@ -81,7 +81,7 @@ fn review(preview: &Preview, dialog: &Handle, answer: &async_channel::Sender<boo
         .border_color(line)
         .p(px(12.))
         .font(mono)
-        .child(selectable("command-text", preview.command.clone()));
+        .child(selectable("command-text", words(preview.command.clone(), "")));
     let actions =
         div().flex().justify_end().gap(px(8.)).child(Button::new("cancel").variant(Variant::Secondary).label(tr("Cancel", cx)).on_click(move |_, window, cx| cancel.close(window, cx))).child(
             Button::new("run").label(tr("Run command", cx)).on_click(move |_, window, cx| {

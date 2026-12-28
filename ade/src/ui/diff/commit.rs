@@ -9,10 +9,7 @@ use ade_host::review::commands::{ReviewCommitResponse, review_commit};
 use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, App, Bounds, ClickEvent, Context, CursorStyle, Entity, EventEmitter, Focusable as _, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Role,
-    SharedString, Subscription, Task, WeakEntity, Window, black, canvas, div, point, px, white,
-};
+use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, EventEmitter, Focusable as _, FontWeight, Role, SharedString, Subscription, Task, WeakEntity, Window, div, px};
 
 use super::model::{Counts, Question, Reason, commit_question, counts};
 use super::parts::{hint as ghost, small_pick, tiny};
@@ -55,9 +52,6 @@ pub struct CommitBar {
     error: Option<CommitError>,
     detail: bool,
     outcome: Option<CommitOutcome>,
-    /// How high the message's field was dragged, and how far under its top and the pointer its end is while it is.
-    tall: f32,
-    held: Option<f32>,
     _typed: Subscription,
 }
 
@@ -121,8 +115,6 @@ impl CommitBar {
             error: None,
             detail: false,
             outcome: None,
-            tall: 0.,
-            held: None,
             _typed: typed,
         }
     }
@@ -326,46 +318,6 @@ impl CommitBar {
             .into_any_element()
     }
 
-    /// The corner that drags the message's field higher, as a page's `resize-y` gives it.
-    fn grip(&self, cx: &mut Context<CommitBar>) -> impl IntoElement + use<> {
-        let bar = cx.weak_entity();
-        let color = fade(if look(cx).dark { white() } else { black() }, 0.6);
-        let follow = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
-            let (held, moved, let_go) = (bar.clone(), bar.clone(), bar);
-            window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
-                let from = bounds.bottom_right() - event.position;
-                if phase.capture() && event.button == MouseButton::Left && [from.x, from.y].iter().all(|off| (px(0.)..px(16.)).contains(off)) {
-                    let _ = held.update(cx, |bar, _| bar.held = Some(from.y.into()));
-                    cx.stop_propagation();
-                }
-            });
-            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-                if phase.bubble() {
-                    let _ = moved.update(cx, |bar, cx| {
-                        let Some(under) = bar.held else { return };
-                        bar.tall = (f32::from(event.position.y - bounds.top()) + under).max(48.);
-                        cx.notify();
-                    });
-                }
-            });
-            window.on_mouse_event(move |_: &MouseUpEvent, _, _, cx| {
-                let _ = let_go.update(cx, |bar, _| bar.held = None);
-            });
-            // Two strokes across the corner, inside the border.
-            let at = |x: f32, y: f32| bounds.bottom_right() - point(px(1. + x), px(1. + y));
-            for (from, to) in [((8.8, 2.), (1.8, 9.)), ((5.3, 2.), (1.8, 5.5))] {
-                let mut path = PathBuilder::stroke(px(0.7));
-                path.move_to(at(from.0, from.1));
-                path.line_to(at(to.0, to.1));
-                if let Ok(path) = path.build() {
-                    window.paint_path(path, color);
-                }
-            }
-        };
-        let corner = div().absolute().right(px(1.)).bottom(px(1.)).size(px(15.)).occlude().cursor(CursorStyle::ResizeUpDown);
-        div().absolute().inset_0().child(canvas(|_, _, _| (), follow).size_full()).child(corner)
-    }
-
     fn files(&self, snapshot: &ReviewSnapshot, window: &mut Window, cx: &mut Context<CommitBar>) -> AnyElement {
         let mut paths: Vec<&String> = Vec::new();
         for file in &snapshot.files {
@@ -468,10 +420,10 @@ impl Render for CommitBar {
             .disabled(self.busy || submitting || !can_commit(&mode, counts))
             .on_click(cx.listener(|bar, _, window, cx| bar.press(window, cx)));
         let edge = if self.message.focus_handle(cx).is_focused(window) { fade(look.foreground, 0.4) } else { look.border };
-        let field = xs(Textarea::new(&self.message, "Commit message")).w_full().h(px(self.tall.max(48.))).min_h(px(48.)).rounded(px(0.)).border_color(edge).bg(look.background).px(px(0.)).py(px(0.));
+        let field = xs(Textarea::new(&self.message, "Commit message")).w_full().min_h(px(48.)).rounded(px(0.)).border_color(edge).bg(look.background).px(px(0.)).py(px(0.));
         let empty = self.message.read(cx).value().is_empty();
         // The engine counts the blank a line ends with, so the words get as much more room as it takes.
-        let message = div().relative().overflow_hidden().child(field).when(empty, |field| field.child(ghost(hint, cx).left(px(11.)).right(px(7.5)).top(px(7.)))).child(self.grip(cx));
+        let message = div().relative().overflow_hidden().child(field).when(empty, |field| field.child(ghost(hint, cx).left(px(11.)).right(px(7.5)).top(px(7.))));
         let wide = page_width(window, cx) >= 640.;
         let row = div()
             .flex()

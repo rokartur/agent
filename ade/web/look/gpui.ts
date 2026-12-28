@@ -4,11 +4,11 @@ import { spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import { newHome, sandboxEnv } from "../e2e/app";
+import { sandboxEnv } from "../e2e/app";
 import { App as NativeApp } from "../e2e/gpui/app";
 import { Page as NativePage } from "../e2e/gpui/page";
 import { compare } from "./compare";
-import { chosen, environment, type Scene } from "./scenes";
+import { chosen, environment, homeOf, type Scene } from "./scenes";
 
 const out = process.env.LOOK_OUT!;
 mkdirSync(out, { recursive: true });
@@ -16,7 +16,7 @@ mkdirSync(out, { recursive: true });
 const BEHIND = process.env.ADE_TEST_BEHIND ? { DYLD_INSERT_LIBRARIES: process.env.ADE_TEST_BEHIND } : {};
 
 for (const [name, scene] of chosen(process.env.LOOK_SCENES)) {
-  const home = newHome();
+  const home = homeOf(name);
   await scene.seed(home);
   if (scene.storage) {
     mkdirSync(join(home, ".agents", "app"), { recursive: true });

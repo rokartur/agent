@@ -1,5 +1,6 @@
 //! The daily or hourly bars: one column per bucket, stacked by provider. A column is a button in one roving tab stop, so
-//! the keyboard reads each bucket as the pointer does.
+//! the keyboard reads each bucket as the pointer does, and rows that take no room carry the same figures, each provider's
+//! too, for screen readers.
 
 use std::rc::Rc;
 
@@ -80,16 +81,18 @@ impl RenderOnce for Chart {
             let amount = value(period);
             let (pointed, gone, pressed) = (state.clone(), columns.clone(), state.clone());
             let parts: Vec<_> = providers.iter().filter_map(|provider| Some((provider, period.by_provider.get(provider)?.of(tokens)))).filter(|(_, share)| *share > 0.).collect();
-            let highest = parts.len().saturating_sub(1);
+            // Shares that make less than one leave the rest of the bar empty, as `flex-grow` does; only a full bar meets its corners.
+            let highest = (parts.iter().map(|(_, share)| share).sum::<f64>() >= 1.).then(|| parts.len() - 1);
             let stack = parts.into_iter().enumerate().map(|(place, (provider, share))| {
                 div()
                     .flex_grow(share as f32)
                     .min_h(px(1.))
-                    .when(place == highest, |part| part.rounded_t(px(3.)).overflow_hidden())
+                    .relative()
+                    .when(highest == Some(place), |part| part.rounded_t(px(3.)).overflow_hidden())
                     .bg(color(provider, &providers, cx))
                     .when(active.is_some_and(|active| active != at), |part| part.opacity(0.55))
                     // Each keeps an edge of its own, so two neighbours in one column read as two.
-                    .child(div().h(px(1.)).bg(fade(look.background, 0.45)))
+                    .child(div().absolute().top_0().left_0().right_0().h(px(1.)).bg(fade(look.background, 0.45)))
             });
             let ring = focus_visible(&columns[at], window).then(|| focus_ring(px(3.), 0., 1., cx));
             base::Button::new((id.clone(), SharedString::from(at.to_string())))
@@ -169,10 +172,17 @@ impl RenderOnce for Chart {
                 .child(div().size(px(8.)).rounded_full().bg(color(provider, &providers, cx)))
                 .child(provider_label(provider))
         });
+        let figures = periods.iter().enumerate().map(|(at, period)| {
+            let each = providers.iter().map(|provider| format!("{} {}", provider_label(provider), show(period.by_provider.get(provider).map_or(0., |amount| amount.of(tokens)))));
+            let line = each.chain([format!("Total {}", show(value(period)))]).collect::<Vec<_>>().join(", ");
+            div().id(at).role(Role::Row).aria_label(format!("{}: {line}", span.bucket(at, &tag))).absolute().size_full()
+        });
+        let figures = div().id(part(&id, "figures")).role(Role::Table).aria_label(title.clone()).absolute().size(px(1.)).overflow_hidden().children(figures);
         div()
             .id(id.clone())
             .role(Role::Figure)
             .aria_label(title)
+            .relative()
             .flex()
             .flex_col()
             .min_w_0()
@@ -191,5 +201,6 @@ impl RenderOnce for Chart {
                     .text_color(look.text_secondary)
                     .children(legend),
             )
+            .child(figures)
     }
 }

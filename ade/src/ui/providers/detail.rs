@@ -17,7 +17,7 @@ use super::model::{
     source_label,
 };
 use super::page::Providers;
-use super::parts::{Part, card, code, long_list, put, quiet, small, titled};
+use super::parts::{Part, card, code, long_list, put, quiet, quiet_code, small, titled};
 use super::secrets;
 use crate::look::{Look, fade, look, mono_family, page_width, radius, text};
 use crate::ui::diagnostics::parts::Copied;
@@ -208,7 +208,7 @@ impl Providers {
             part = part.child(quiet("For API key sign-in, add an OPENAI_API_KEY reference to Keychain or 1Password in Variables.", cx));
         }
         if entry.id == "claudeAgent" && auth.is_some_and(|auth| auth.state == AuthState::SignedOut) {
-            part = part.child(quiet("Choose Claude.ai or the Anthropic Console to try again, or run claude auth login in a terminal and refresh the status.", cx));
+            part = part.child(quiet_code("Choose Claude.ai or the Anthropic Console to try again, or run `claude auth login` in a terminal and refresh the status.", cx));
         }
         if entry.can_login && !entry.can_logout {
             part = part.child(quiet("The CLI has no sign-out command: it signs out on its own screen.", cx));
@@ -333,7 +333,7 @@ impl Providers {
         }
         if entry.id == "fx" {
             let steps = status.into_iter().flat_map(|status| &status.steps).filter(|step| step.detail.starts_with("fx login") || step.detail.ends_with("configuration in fx."));
-            part = part.children(steps.map(|step| quiet(format!("{} · ", step.name), cx).flex().flex_wrap().child(code(step.detail.clone(), cx))).collect::<Vec<_>>());
+            part = part.children(steps.map(|step| quiet_code(format!("{} · `{}`", step.name, step.detail), cx)).collect::<Vec<_>>());
         }
         let none = models.is_empty() && matches!(entry.models, ModelSource::Codex | ModelSource::Fx | ModelSource::Kiro);
         let empty = status.filter(|_| none).map(|status| if status.auth.state == AuthState::SignedOut { "Sign in to list the models." } else { "The agent listed no models." });

@@ -26,7 +26,7 @@ test("CMD-14: open the active effort menu and step in either direction without c
     await field.press("Control+Shift+" + key);
     await expect(effort).toHaveAccessibleName("Effort: " + level);
     // One notice, which the next press changes in place.
-    await expect(page.locator(".add-project-toasts").getByText(/^Effort: /)).toHaveText(["Effort: " + level]);
+    await expect(page.locator("#toasts").getByText(/^Effort: /)).toHaveText(["Effort: " + level]);
     await expect(page.getByRole("menu")).toHaveCount(0);
     await expect(field).toHaveValue(draft);
     await expect(field).toBeFocused();

@@ -9,11 +9,11 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Context, ScrollHandle, SharedString, Task, Window, div, px};
 
 use super::binary::{format_bytes, hex_row};
-use super::rows::{View, rows, words};
+use super::rows::{View, rows};
 use super::view::{Preview, Source, failure, strip};
 use crate::look::{mono_family, text};
 use crate::ui::kit::scroll_area::ScrollArea;
-use crate::ui::kit::selectable::selectable;
+use crate::ui::kit::selectable::{selectable, words};
 
 const PAGE: u64 = 64 << 10;
 const ROW: f32 = 18.;

@@ -45,8 +45,8 @@ impl Tools {
         self.held.data(cx).cloned()
     }
 
-    /// Runs one change, says what went wrong, and reads the files again either way. Answers whether it worked; `done`
-    /// gets what the change came to.
+    /// Runs one change, says what went wrong, and reads the files again either way. Answers whether it worked once they
+    /// are read, so a dialog closes over the new state; `done` gets what the change came to.
     pub fn act<T: Send + 'static, F: Future<Output = Result<T, String>> + Send + 'static>(
         &self,
         what: impl Into<String>,
@@ -58,7 +58,7 @@ impl Tools {
         let (answer, tools, what) = (host::call(change, cx), self.clone(), what.into());
         cx.spawn(async move |cx| {
             let answer = answer.await;
-            cx.update(|cx| {
+            let (worked, read) = cx.update(|cx| {
                 let worked = match answer {
                     Ok(answer) => {
                         done(answer, cx);
@@ -70,8 +70,10 @@ impl Tools {
                     }
                 };
                 [KEY, "settings"].iter().for_each(|key| query::invalidate(key, cx));
-                worked
-            })
+                (worked, tools.held.settled(cx))
+            });
+            read.await;
+            worked
         })
     }
 
@@ -218,7 +220,7 @@ fn trust(tools: &Tools, project: &str, info: &ProjectInfo, cli: bool, cx: &App) 
     let rows = std::iter::once(row.into_any_element()).chain(external_imports(tools, project, &info.external_imports, error, cx));
     let words = format!("Trust covers `{}`, the folder the Agent CLI records in `trusted_projects`.", info.trust_root);
     let rows = group(rows.collect(), cx);
-    section("tools-trust", "This project", cx).description(about(words, cx)).child(rows).into_any_element()
+    section("tools-trust", "This project").description(about(words, cx)).child(rows).into_any_element()
 }
 
 /// What the CLI asks at start, once per project: may its AGENTS.md or CLAUDE.md import files from outside it.

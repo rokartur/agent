@@ -316,7 +316,7 @@ fn draw(shown: &Shown, index: usize, top: bool, Pose { opacity, shift, scale }: 
     let viewport = window.viewport_size();
     let (escape, beside) = (handle.clone(), handle.clone());
     let name = shown.dialog.names.as_ref().map(|names| names(cx)).or_else(|| shown.name.clone().or(shown.title.clone()));
-    let mut panel = text(popup(cx), 400, 14., 20.)
+    let panel = text(popup(cx), 400, 14., 20.)
         .id("dialog")
         .when(shown.dialog.alert, |panel| panel.role(Role::AlertDialog).when_some(name.clone(), |panel, name| panel.aria_label(name)))
         .key_context(CONTEXT)
@@ -337,6 +337,7 @@ fn draw(shown: &Shown, index: usize, top: bool, Pose { opacity, shift, scale }: 
         .shadow(floating())
         .opacity(opacity)
         .scale(scale);
+    let mut panel = super::scroll_area::by_keys(panel, &shown.panel, &shown.scroll, None);
     let ground = fade(look.background, 0.46);
     panel.style().refine(&shown.dialog.style);
     if let Some(widths) = &shown.dialog.widths {

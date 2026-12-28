@@ -2,16 +2,16 @@
 // of every element that shows in <scene>-<theme>.web.txt.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, newHome, test } from "../e2e/app";
+import { expect, test } from "../e2e/app";
 import { boxes } from "./boxes";
-import { chosen, environment } from "./scenes";
+import { chosen, environment, homeOf } from "./scenes";
 
 const out = process.env.LOOK_OUT!;
 mkdirSync(out, { recursive: true });
 
 for (const [name, scene] of chosen(process.env.LOOK_SCENES)) {
   test(name, async ({ launch }) => {
-    const home = newHome();
+    const home = homeOf(name);
     await scene.seed(home);
     const app = await launch(home, environment(scene, home));
     const [width, height] = scene.size ?? [1100, 780];

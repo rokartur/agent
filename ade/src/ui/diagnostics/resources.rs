@@ -23,6 +23,7 @@ use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::label::Label;
 use crate::ui::kit::markdown::prose;
 use crate::ui::kit::segmented_control::SegmentedControl;
+use crate::ui::kit::selectable::words;
 use crate::ui::kit::tooltip::Tooltip;
 use crate::ui::settings::layout::{Group, Section, glyph_button};
 
@@ -399,7 +400,7 @@ pub fn figure(value: impl Into<SharedString>, cx: &App) -> AnyElement {
 }
 
 pub fn figure_in(value: impl Into<SharedString>, color: Hsla, cx: &App) -> AnyElement {
-    mono(div(), cx).whitespace_nowrap().text_color(color).child(value.into()).into_any_element()
+    mono(div(), cx).whitespace_nowrap().text_color(color).child(words(value, "")).into_any_element()
 }
 
 /// The chosen period in buckets, and what each process did in it.

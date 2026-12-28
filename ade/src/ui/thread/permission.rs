@@ -284,7 +284,7 @@ impl PermissionCard {
                     this.submit(window, cx);
                 }
             }))
-            .child(div().flex_1().min_w(px(192.)).child(Textarea::new(&self.note, label).labelled().disabled(self.busy).max_h(px(128.))))
+            .child(div().flex_1().min_w(px(192.)).child(Textarea::new(&self.note, label).fixed().labelled().disabled(self.busy).max_h(px(128.))))
             .child(button("back", "Back", Variant::Secondary).on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.back(window, cx))))
             .child(button("send", "Send", Variant::Primary).on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.submit(window, cx))))
             .into_any_element()

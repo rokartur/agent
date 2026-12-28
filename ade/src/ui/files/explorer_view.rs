@@ -13,8 +13,8 @@ use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::input as kit;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnimationExt as _, AnyElement, App, Bounds, ClipboardItem, Context, CursorStyle, Div, DragMoveEvent, Entity, EventEmitter, ExternalPaths, FocusHandle, Focusable, KeyDownEvent, MouseButton,
-    MouseDownEvent, Pixels, Render, Role, SharedString, Stateful, Subscription, Task, WeakEntity, Window, base, div, point, px, size,
+    AnimationExt as _, AnyElement, App, Bounds, Context, CursorStyle, Div, DragMoveEvent, Entity, EventEmitter, ExternalPaths, FocusHandle, Focusable, KeyDownEvent, MouseButton, MouseDownEvent,
+    Pixels, Render, Role, SharedString, Stateful, Subscription, Task, WeakEntity, Window, base, div, point, px, size,
 };
 
 use super::download::Download;
@@ -22,6 +22,7 @@ use super::editors::{self, Action};
 use super::explorer::{dragged, filter, folder_statuses, mention, status_label};
 use super::kind::{Kind, kind};
 use super::view::Tool;
+use crate::clipboard;
 use crate::host;
 use crate::i18n::{tr, tr_with};
 use crate::look::{Look, fade, look, mix, mono_family, page, page_width, radius, text};
@@ -562,7 +563,16 @@ fn offer(view: &Entity<Explorer>, items: Items, cx: &mut App) -> Items {
             download.update(cx, |download, cx| download.save(path, cx));
         })
     });
-    let copy = |label: &str, value: String, cx: &App| row(Item::new(tr(label, cx))).on_select(move |_, cx| cx.write_to_clipboard(ClipboardItem::new_string(value.clone())));
+    let copy = |label: &str, value: String, cx: &App| {
+        let view = view.clone();
+        row(Item::new(tr(label, cx))).on_select(move |_, cx| {
+            let failure = (!clipboard::copy(&value, cx)).then(|| tr("Could not copy to the clipboard. Try again.", cx));
+            view.update(cx, |view, cx| {
+                view.failure = failure;
+                cx.notify();
+            })
+        })
+    };
     let (copy_path, copy_mention) = (copy("Copy path", whole, cx), copy("Copy mention", mention(&path).unwrap_or_default(), cx));
     let chat = row(Item::new(tr("Add to chat", cx))).on_select(move |window, cx| go(Go::Insert { session: session.clone(), insert: Insert::File(path.clone()) }, window, cx));
     items.items(download.into_iter().chain([copy_path, copy_mention, chat]))

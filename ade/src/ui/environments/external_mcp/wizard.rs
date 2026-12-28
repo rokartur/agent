@@ -7,11 +7,12 @@ use ade_host::client_access::{self as access_side, ClientAccessView, PairingTick
 use ade_host::external_mcp::{self as host_side, ExternalMcpView, LevelView};
 use ade_host::linked_hosts::Access;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ClipboardItem, Context, Div, FocusHandle, Role, SharedString, Stateful, Subscription, Task, Window, base, div, px};
+use gpui_kit::{App, Context, Div, FocusHandle, Role, SharedString, Stateful, Subscription, Task, Window, base, div, px};
 
 use super::model::{APPS, Gate, McpApp, OTHER_STEPS, Reach, clock, gate, handoff_action, reach_problem, reaches, starting_reach, tool_count, tools};
 use super::settings::{WIZARD_TITLE, view};
 use super::views::{Card, Levels, card, copy_line, copy_row, emphasized, heading, levels, numbered, pending_list, problem_line, stack};
+use crate::clipboard;
 use crate::host;
 use crate::look::{look, mono_family, page_width, radius, text};
 use crate::query::Held;
@@ -133,8 +134,9 @@ impl Wizard {
     }
 
     fn copy(&mut self, what: String, words: String, cx: &mut Context<Wizard>) {
-        cx.write_to_clipboard(ClipboardItem::new_string(words));
-        self.copied = what;
+        let done = clipboard::copy(words, cx);
+        self.copied = if done { what } else { String::new() };
+        self.error = if done { "" } else { "Could not copy. Select the text and copy it yourself." }.into();
         cx.notify();
     }
 
@@ -367,7 +369,13 @@ impl Wizard {
         if let Some(words) = action.copy {
             let what = if app.message(url).is_some() { "message" } else { "url" };
             self.copy(what.into(), words, cx);
+            // The app opens only once the copy landed, so it never gets an older clipboard.
+            if self.copied.is_empty() {
+                self.error = "Could not copy. Use Set up another way.".into();
+                return;
+            }
         }
+        self.error = SharedString::default();
         open_link(action.link, "Could not open the link.", window, cx);
         cx.notify();
     }

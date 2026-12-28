@@ -14,8 +14,8 @@ use super::model::Settings;
 use super::page::AppearancePage;
 use super::themes::{Mode, Palette, TOKENS, Theme, is_color};
 use super::{Appearance, appearance, change, dressed, page_of, written_over};
-use crate::look::page::{px, text};
 use crate::i18n::tr;
+use crate::look::page::{px, text};
 use crate::look::{color, elements, look, radius};
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::input::{Input, InputState};
@@ -25,6 +25,8 @@ use crate::ui::settings::layout::{Frame, NAVIGATION, RAIL, problem};
 pub(super) struct Editor {
     pub theme: String,
     page: WeakEntity<AppearancePage>,
+    /// How the interface looked when it opened.
+    pub opened: Mode,
     mode: Mode,
     saved: Palette,
     draft: Palette,
@@ -87,6 +89,7 @@ impl Editor {
         let editor = Editor {
             theme,
             page,
+            opened: now,
             mode,
             draft: saved.clone(),
             saved,
@@ -195,11 +198,9 @@ impl Editor {
         let row = plain_row(true);
         let look = look(cx);
         let bullets = |name: &'static str, items: Vec<String>| {
-            let items = items
-                .into_iter()
-                .take(12)
-                .enumerate()
-                .map(|(at, words)| div().id(at).role(Role::ListItem).aria_label(words.clone()).flex().gap(gpui_kit::px(8.)).pl(gpui_kit::px(8.)).child("•").child(div().min_w_0().flex_1().child(words)));
+            let items = items.into_iter().take(12).enumerate().map(|(at, words)| {
+                div().id(at).role(Role::ListItem).aria_label(words.clone()).flex().gap(gpui_kit::px(8.)).pl(gpui_kit::px(8.)).child("•").child(div().min_w_0().flex_1().child(words))
+            });
             crate::look::text(div(), 400, 12., 16.).text_color(look.text_secondary).id(name).role(Role::List).aria_label(name).children(items)
         };
         let Read { cleaned, note, skipped } = &self.read;
@@ -211,7 +212,8 @@ impl Editor {
             );
             div().flex().flex_col().gap(gpui_kit::px(4.)).child(aside(about, cx).id("css not applied").role(Role::Note)).child(bullets("Not applied from the CSS", skipped.clone()))
         });
-        let note = (does_not.is_some() || note.is_some()).then(|| div().flex().flex_col().gap(gpui_kit::px(8.)).children(does_not).children(note.map(|note| aside(note, cx).id("css note").role(Role::Note))));
+        let note =
+            (does_not.is_some() || note.is_some()).then(|| div().flex().flex_col().gap(gpui_kit::px(8.)).children(does_not).children(note.map(|note| aside(note, cx).id("css note").role(Role::Note))));
         if !theme.own() {
             let words = if theme.published {
                 tr("The CSS of a published theme is in its file. Save a copy of the colors, then edit the copy.", cx)

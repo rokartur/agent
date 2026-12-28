@@ -4,6 +4,7 @@
 
 use ade_host::devices::model::{DeviceButton, DeviceConfigure, DeviceDetail, DeviceInput, DeviceSession, DeviceState, DeviceSummary, HostStatus, HostSummary};
 use ade_host::devices::{device_close, device_configure, device_input, device_open, device_refresh, device_screenshot, device_shutdown};
+use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, KeyDownEvent, Role, ScrollHandle, SharedString, Subscription, Task, Window, div, px};
 
@@ -18,6 +19,7 @@ use crate::ui::kit::alert::{self, Alert};
 use crate::ui::kit::badge::{self, Badge};
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::label::Label;
+use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::select::{Choice, Select};
 use crate::ui::kit::switch::Switch;
 use crate::ui::kit::tooltip::tip;
@@ -379,7 +381,8 @@ impl Device {
                 Some(div().id(SharedString::from(format!("host {}", host.id))).role(Role::Region).aria_label(host.label.clone()).flex().flex_col().gap(px(8.)).child(head).children(groups))
             })
             .collect();
-        let body = div().id("devices").flex().flex_1().min_h_0().flex_col().gap(px(16.)).overflow_y_scroll().track_scroll(&self.scroll).p(px(12.)).children(finding).children(hosts).children(none);
+        let body = div().flex().flex_col().gap(px(16.)).p(px(12.)).children(finding).children(hosts).children(none);
+        let body = ScrollArea::plain("devices", ScrollbarAxis::Vertical).track_scroll(&self.scroll).flex_1().child(body);
         div().flex().flex_col().flex_1().min_h_0().child(header).child(body).into_any_element()
     }
 

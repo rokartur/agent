@@ -31,7 +31,7 @@ use super::tabs::{self, Ask, Status, TabContent, TabView};
 use super::{bots, browser, data, desktop, device, drafts, forge, keys, onboarding, projects, providers, settings, sidebar, terminal, thread, usage};
 use crate::look::page_width;
 use crate::query::{self, Held};
-use crate::{host, prefs};
+use crate::{host, i18n, prefs};
 
 /// An open tab that was in front once; until then it has no view and its program does not run.
 pub struct Open {
@@ -248,6 +248,7 @@ impl Workspace {
                 }
                 if window.is_window_active() {
                     query::returned(cx);
+                    i18n::returned(cx);
                 } else {
                     workspace.cancel_drag(cx);
                     workspace.threads.cancel();

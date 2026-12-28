@@ -110,7 +110,7 @@ fn form(tools: &Tools, view: &HooksView, window: &mut Window, cx: &mut App) -> A
     }
     let words = "Commands the Agent CLI runs, kept in `~/.agents/settings.json`. A before_tool hook that fails, crashes or times out refuses the call.";
     let rows = group(parts, cx);
-    titled("tools-hooks", "Hooks", cx).description(about(words, cx)).action(save).child(rows).into_any_element()
+    titled("tools-hooks", "Hooks").description(about(words, cx)).action(save).child(rows).into_any_element()
 }
 
 fn problem(words: String, danger: gpui_kit::Hsla) -> AnyElement {
