@@ -24,8 +24,9 @@ pub fn set_app_icon(app: AppHandle, png: Option<String>) -> Result<(), String> {
     let png = png.map(|text| base64::engine::general_purpose::STANDARD.decode(text)).transpose().map_err(|error| error.to_string())?;
     let file = file(&app);
     let kept = std::fs::read(&file).ok();
-    // The page sends its icon at every start, and mostly that is the one shown already.
-    if png == kept {
+    // The page sends its icon at every start, and mostly that is the one shown already. A file that cannot be read is
+    // still one to remove.
+    if png == kept && (png.is_some() || !file.exists()) {
         return Ok(());
     }
     show(&app, png.as_deref())?;

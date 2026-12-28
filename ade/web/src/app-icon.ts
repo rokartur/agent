@@ -42,18 +42,18 @@ export function startAppIcon(store: AppearanceStore): () => void {
   const show = async () => {
     const icon = store.getState().settings.appIcon;
     if (icon === shown) return;
-    shown = icon;
     try {
-      const png = icon === OWN_ICON ? null : await pngOf(icon, readEnv().mac);
-      // Another one may be chosen by now.
-      if (shown === icon) await invoke("set_app_icon", { png });
+      await invoke("set_app_icon", { png: icon === OWN_ICON ? null : await pngOf(icon, readEnv().mac) });
+      shown = icon;
     } catch (error) {
       // The next change of any setting tries again, and so does the next start.
-      if (shown === icon) shown = null;
       console.warn("The app icon is not changed:", error);
     }
   };
+  // One after the other, so the icon chosen last is the one that stays.
+  let turn = Promise.resolve();
+  const next = () => void (turn = turn.then(show));
   // The kept picture is not of this icon if Agent quit too soon, and an update may have drawn the icon anew.
-  requestIdleCallback(() => void show());
-  return store.subscribe(() => void show());
+  requestIdleCallback(next);
+  return store.subscribe(next);
 }
