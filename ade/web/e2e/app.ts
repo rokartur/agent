@@ -498,7 +498,7 @@ export async function withPopup(port: number, id: string, run: (page: Page) => P
 }
 
 /** Closes a window the way its close button does. */
-export function closeTarget(port: number, id: string) {
+export async function closeTarget(port: number, id: string) {
   return windowsOn(port).window(id).press();
 }
 

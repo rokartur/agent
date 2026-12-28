@@ -16,15 +16,15 @@ test("a busy port never receives a request and the worker drives only its own wi
     const address = other.address();
     if (!address || typeof address === "string") throw new Error("Missing test listener port");
     const port = address.port;
-    await expect(pageTargets(port)).rejects.toThrow("not owned");
-    await expect(closeTarget(port, "unknown")).rejects.toThrow("not owned");
+    await expect(pageTargets(port)).rejects.toThrow("No app of this worker");
+    await expect(closeTarget(port, "unknown")).rejects.toThrow("No app of this worker");
     const app = await launch(newHome(), {}, { preferredPort: port });
     expect(app.port).not.toBe(port);
     const listens = execFileSync("lsof", ["-nP", `-iTCP:${app.port}`, "-sTCP:LISTEN", "-t"], { encoding: "utf8" });
     expect(Number(listens)).toBe(app.process.pid);
     expect(await pageTargets(app.port)).toHaveLength(1);
     expect(await app.quit()).toBe(0);
-    await expect(pageTargets(app.port)).rejects.toThrow("not owned");
+    await expect(pageTargets(app.port)).rejects.toThrow("No app of this worker");
     expect(hits).toBe(0);
   } finally {
     other.closeAllConnections();

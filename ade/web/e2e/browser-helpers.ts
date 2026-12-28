@@ -132,8 +132,13 @@ export async function nativePages(browser: Awaited<ReturnType<Launch>>["browser"
     inspectors: async () => (await open()).filter((page) => page.inspected).map((page) => page.url),
     find,
     send,
-    title: async (prefix: string) =>
-      (await find(prefix)) ? ((await evaluate(prefix, "document.title")) as string) : undefined,
+    title: async (prefix: string) => {
+      if (!(await find(prefix))) return undefined;
+      // One asked as the page turns into the next one is asked again.
+      return evaluate(prefix, "document.title").catch((error: Error) => {
+        if (!error.message.includes("The page changed meanwhile")) throw error;
+      }) as Promise<string | undefined>;
+    },
     evaluate,
     ...pointer(send),
     thumb: async (prefix: string, button: "back" | "forward", x = 20, y = 20) => {

@@ -196,8 +196,16 @@ struct Pending {
     reply: Reply,
 }
 
+/// Who waits for a script's result.
+type Waiting = Cell<Option<Box<dyn FnOnce(Result<Value, Failed>)>>>;
+
+/// How long a script of the document before may still answer once the next one is there.
+const LATE: Duration = Duration::from_millis(300);
+
 #[derive(Default)]
 struct State {
+    /// The scripts that run. WebKit does not always say that one went with its document.
+    running: Vec<Weak<Waiting>>,
     /// Counts the documents of the main frame: what a number stood for in the last one is gone.
     generation: u64,
     /// The worlds the host knows by number, each in one document.
@@ -277,7 +285,21 @@ impl Webkit {
     /// The main frame has another document now.
     pub fn committed(&self, url: &str) {
         self.let_go();
-        self.state.borrow_mut().generation += 1;
+        let left = {
+            let mut state = self.state.borrow_mut();
+            state.generation += 1;
+            std::mem::take(&mut state.running)
+        };
+        if left.iter().any(|one| one.strong_count() > 0) {
+            self.cx
+                .spawn(async move |cx| {
+                    cx.background_executor().timer(LATE).await;
+                    for answer in left.iter().filter_map(|one| one.upgrade()?.take()) {
+                        answer(Err(Failed::Other("The page changed meanwhile.".into())));
+                    }
+                })
+                .detach();
+        }
         self.protocol("Page.frameNavigated", json!({ "frame": { "id": "main", "url": url } }));
     }
 
@@ -395,7 +417,14 @@ impl Webkit {
 
     /// Runs a body that returns what `world.js` writes, and gives its result with the numbers made into object ids.
     fn answered(&self, context: i64, world: &str, body: String, answer: impl FnOnce(Result<Value, Failed>) + 'static) {
+        let waiting: Rc<Waiting> = Rc::new(Cell::new(Some(Box::new(answer))));
+        {
+            let mut state = self.state.borrow_mut();
+            state.running.retain(|one| one.strong_count() > 0);
+            state.running.push(Rc::downgrade(&waiting));
+        }
         let read = move |result: Result<String, Failed>| {
+            let Some(answer) = waiting.take() else { return };
             answer(result.and_then(|text| parsed(&text).map_err(Failed::Other)).map(|mut value| {
                 if let Some(result) = value.get_mut("result").and_then(Value::as_object_mut)
                     && let Some(number) = result.remove("number")
