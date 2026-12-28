@@ -1,13 +1,13 @@
 #!/bin/bash
 # On the MacBook: look/piece.sh <name[,name]> [both|web|gpui]. Runs pieces on the Studio with the app of bench.sh, prints what
 # differs and fetches their pictures into look/.out. SCENES=1 runs scenes of scenes.ts instead of pieces,
-# MOTION=1 films what moves in the pieces.
+# MOTION=1 films what moves in the pieces, FILMS=1 in the whole app (films.ts).
 cd "$(dirname "$0")/../../.."
 tree=$(basename "$PWD") out=ade/web/look/.out
 # Two worktrees may run at once: each has its own folder and ports there.
 n=$(( $(printf %s "$PWD" | cksum | cut -d' ' -f1) % 300 * 10 + 30000 ))
 mkdir -p $out
-kind=pieces; [[ -z "${SCENES:-}" ]] || kind=scenes; [[ -z "${MOTION:-}" ]] || kind=motion
+kind=pieces; [[ -z "${SCENES:-}" ]] || kind=scenes; [[ -z "${MOTION:-}" ]] || kind=motion; [[ -z "${FILMS:-}" ]] || kind=films
 area=$(git branch --show-current)
 # ADE_RUNS names another folder of the Studio with an app in it, for ADE_KEEP=1.
 runs=${ADE_RUNS:-offload.noindex/ade-gpui-runs/${area#t3/ade-gpui-}}
@@ -31,7 +31,7 @@ rsync -a --delete ade/web/e2e/gpui/ "studio:$page/ade/web/e2e/gpui/" 2> /dev/nul
 rsync -a --delete --exclude look/.out ade/web/look "studio:$page/ade/web/" 2> /dev/null
 ssh studio bash -s > $out/run.log 2>&1 << REMOTE
 ulimit -n 10240; export PATH=\$HOME/.cargo/bin:\$HOME/.bun/bin:/opt/homebrew/bin:\$PATH
-export LOOK=$kind LOOK_OUT=/tmp/ade-gpui-look-$tree LOOK_PORT=$n ADE_E2E_PORT=$((n + 1)) LOOK_BOXES=${LOOK_BOXES:-} LOOK_PAGE=~/$page/ade/web
+export LOOK=$kind LOOK_OUT=/tmp/ade-gpui-look-$tree LOOK_PORT=$n ADE_E2E_PORT=$((n + 1)) LOOK_BOXES=${LOOK_BOXES:-} LOOK_ASK=${LOOK_ASK:-} LOOK_PAGE=~/$page/ade/web
 cd ~/$runs/ade && web/look/run.sh ${2:-both} $1
 REMOTE
 code=$?

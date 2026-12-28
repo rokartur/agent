@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { newHome, sandboxEnv } from "../e2e/app";
 import { App as NativeApp } from "../e2e/gpui/app";
 import { Page as NativePage } from "../e2e/gpui/page";
+import { by } from "./by";
 import { compareFrames } from "./frames";
 import { PIECES, steps } from "./steps";
 import { FRAME, FRAMES } from "./web-clock";
@@ -13,14 +14,6 @@ import { FRAME, FRAMES } from "./web-clock";
 const out = process.env.LOOK_OUT!;
 mkdirSync(out, { recursive: true });
 const pause = (time: number) => new Promise((resolve) => setTimeout(resolve, time));
-
-/** Lets whole frames of the app pass, which draws them only when it is told to. */
-export async function by(page: NativePage, time: number) {
-  for (let gone = 0; gone < time; gone += FRAME) {
-    for (let left = FRAME; left > 0; await pause(2)) left = await page.request<number>("clock", { by: left });
-    await page.request("clock", { frame: true });
-  }
-}
 
 /** Films one piece in an app of its own, which listens on `port`. */
 async function shoot(name: string, port: number) {
@@ -33,6 +26,8 @@ async function shoot(name: string, port: number) {
   const ended = new Promise((resolve) => app.once("exit", resolve));
   try {
     const page = new NativePage(await NativeApp.connect(port, () => app.exitCode === null));
+    await pause(300);
+    if (app.exitCode !== null) throw new Error("the app ended: another one holds its port");
     await page.setViewportSize({ width: size[0], height: size[1] });
     await page.emulateMedia({ colorScheme: "light", reducedMotion: "no-preference" });
     await page.input(`move ${size[0] - 1} ${size[1] - 1}`);

@@ -220,7 +220,7 @@ pub(super) fn frame(id: EntityId, field: Field, focus: &FocusHandle, height: f32
         .border_color(border)
         .bg(if field.disabled { fade(look.control_surface, 0.45) } else { look.control_surface })
         .text_color(look.foreground)
-        .transition_colors(duration::STANDARD)
+        .transition_colors(duration::FAST)
         .when(!invalid && !field.disabled, |outside| outside.hover(move |style| style.border_color(strong)));
     outside.style().refine(&StyleRefinement { padding: Default::default(), text: Default::default(), ..field.style });
     let outside = outside.child(inside).children(field.over).when(focused, |outside| outside.child(focus_ring(corners, 1., 1., cx)));

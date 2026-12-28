@@ -37,7 +37,7 @@ export class WebClock {
     const cdp = (this.cdp = await this.page.context().newCDPSession(this.page));
     await cdp.send("Animation.enable");
     await cdp.send("Animation.setPlaybackRate", { playbackRate: 0 });
-    await this.page.clock.pauseAt((await this.page.evaluate(() => Date.now())) + 50);
+    await this.page.clock.pauseAt((await this.page.evaluate(() => Date.now())) + 400);
     // From here on a frame of the page falls on every sixteenth millisecond.
     await this.page.evaluate(async () => {
       (globalThis as { held?: boolean }).held = true;
