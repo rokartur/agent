@@ -11,4 +11,4 @@ mod windows;
 #[cfg(not(windows))]
 pub(super) use crossterm::event::{poll, read};
 #[cfg(windows)]
-pub(super) use windows::{keep, poll, read, start, stop, without_key_records};
+pub(super) use windows::{background_answer, keep, poll, read, start, stop};

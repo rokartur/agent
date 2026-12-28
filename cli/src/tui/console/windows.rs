@@ -40,8 +40,8 @@ const MAPVK_VK_TO_CHAR: u32 = 2;
 const KEY_RECORDS_ON: &str = "\x1b[?9001h";
 const KEY_RECORDS_OFF: &str = "\x1b[?9001l";
 /// Asks whether the terminal sends key records, then for its device attributes, which every terminal answers.
-const QUESTION: &str = "\x1b[?9001$p\x1b[c";
-/// As long as the query for the background color waits: an answer after that would show as typed text.
+const KEY_RECORDS_QUESTION: &str = "\x1b[?9001$p\x1b[c";
+/// An answer after that would show as typed text.
 const ANSWER_WAIT: Duration = Duration::from_secs(1);
 /// How long after an ESC the rest of its sequence may come.
 const SEQUENCE_WAIT: Duration = Duration::from_millis(20);
@@ -71,7 +71,11 @@ struct Reader {
 /// Switches the console to raw input if the terminal sends key records. Asked once: it stays the same terminal.
 pub(in crate::tui) fn start() {
     static KEY_RECORDS: OnceLock<bool> = OnceLock::new();
-    if *KEY_RECORDS.get_or_init(|| reader().ask().unwrap_or(false)) {
+    let ask = || {
+        let mut reader = reader();
+        reader.ask(KEY_RECORDS_QUESTION).is_ok() && reader.decoder.key_records
+    };
+    if *KEY_RECORDS.get_or_init(ask) {
         reader().decoder.reset();
         if send(KEY_RECORDS_ON).and_then(|()| raw_input(true)).is_ok() {
             RAW.store(true, Ordering::Release);
@@ -96,17 +100,22 @@ pub(in crate::tui) fn keep() {
     }
 }
 
-/// Runs `query`, which reads the terminal's answer itself and would take a key report for it.
-pub(in crate::tui) fn without_key_records<T>(query: impl FnOnce() -> T) -> T {
+/// What the terminal answers to `question`, which asks for its background color and then its device attributes. The
+/// input around the answer stays for `read`.
+pub(in crate::tui) fn background_answer(question: &str) -> Option<String> {
     let raw = RAW.load(Ordering::Acquire);
-    if raw {
-        let _ = send(KEY_RECORDS_OFF);
+    // A console without raw input may give no answer: https://github.com/microsoft/terminal/pull/17729
+    if !raw {
+        raw_input(true).ok()?;
     }
-    let answer = query();
-    if raw {
-        let _ = send(KEY_RECORDS_ON);
+    let mut reader = reader();
+    reader.decoder.background = None;
+    let asked = reader.ask(question);
+    if !raw {
+        let _ = raw_input(false);
     }
-    answer
+    asked.ok()?;
+    reader.decoder.background.take()
 }
 
 pub(in crate::tui) fn poll(timeout: Duration) -> Result<bool> {
@@ -186,11 +195,13 @@ impl Reader {
         Ok(())
     }
 
-    fn ask(&mut self) -> Result<bool> {
+    /// Sends `question`, which ends by asking for the device attributes, and reads until the terminal told them.
+    fn ask(&mut self, question: &str) -> Result<()> {
         if !std::io::stdout().is_terminal() || !crossterm::ansi_support::supports_ansi() {
-            return Ok(false);
+            return Ok(());
         }
-        send(QUESTION)?;
+        self.decoder.answered = false;
+        send(question)?;
         let deadline = Instant::now() + ANSWER_WAIT;
         while !self.decoder.answered
             && let Some(left) = deadline.checked_duration_since(Instant::now())
@@ -199,7 +210,7 @@ impl Reader {
                 self.take()?;
             }
         }
-        Ok(self.decoder.key_records)
+        Ok(())
     }
 }
 
