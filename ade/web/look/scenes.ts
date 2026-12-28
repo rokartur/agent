@@ -8,6 +8,7 @@ import type { Page } from "@playwright/test";
 import { newHome, seedIndex, seedSession } from "../e2e/app";
 import { tools, usage } from "./reports-home";
 import { REVIEW } from "./review-scenes";
+import { botsHere } from "./films-bots";
 import { FILES } from "./files";
 import { seedPrefs } from "../e2e/sidebar-helpers";
 import { composerScenes } from "./scenes-composer";
@@ -396,6 +397,17 @@ export const SCENES: Record<string, Scene> = {
   bar_search: { ...at("click 166 26", "wait 400", "type page", "wait 800"), seed: bar(), area: BAR },
   bar_nothing: { ...at("click 166 26", "wait 400", "type nothing like it", "wait 800"), seed: bar(), area: BAR },
   bar_filters: { ...clicked(bar(), ["Filters"]), area: BAR },
+  // The two modules import each other.
+  get bots() {
+    return botsHere;
+  },
+  get bots_page(): Scene {
+    const web = async (page: Page) => {
+      await page.getByRole("button", { name: /^otto/ }).first().click();
+      await page.waitForTimeout(1_500);
+    };
+    return { ...botsHere, web };
+  },
   bar_archived: { ...clicked(bar(), ["Show archived"]), area: BAR },
   bar_narrow: { ...at("click 104 26", "wait 500"), seed: bar(), size: [640, 700] },
   bar_cli: command("ade::OpenCliSession"),

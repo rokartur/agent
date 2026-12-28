@@ -1230,7 +1230,7 @@ impl Render for QuestionForm {
             let focused = self.focus.contains_focused(window, cx);
             let border = if focused { fade(look.foreground, 0.25) } else { look.composer_outline };
             let surface = crate::look::glass(div(), cx).relative().rounded(radius::XL2).border_1().border_color(border).px(px(4.)).pt(px(4.)).pb(px(8.));
-            entry = Some(surface.when(focused && look.choice.high_contrast, |surface| surface.child(focus_ring(radius::XL2, 1., 0., cx))).children(answer));
+            entry = Some(surface.when(focused && look.choice.high_contrast, |surface| surface.child(focus_ring(radius::XL2, 1., 0., cx).border_color(look.system_accent))).children(answer));
         } else {
             card = card.children(answer);
         }

@@ -83,7 +83,7 @@ fn ring_of(role: Option<Role>, cx: &App) -> Option<(ElementOutline, Pixels)> {
         Role::Tab | Role::ListBoxOption | Role::TreeItem | Role::Row | Role::GridCell => -2.,
         _ => return None,
     };
-    let (width, offset) = if look(cx).choice.high_contrast { (3., 2.) } else { (2., offset) };
+    let width = if look(cx).choice.high_contrast { 3. } else { 2. };
     Some((ElementOutline { width: px(width), offset: px(offset), color: neutral::outline(cx), ..ElementOutline::default() }, radius::MD.into()))
 }
 
@@ -91,7 +91,8 @@ fn ring_of(role: Option<Role>, cx: &App) -> Option<(ElementOutline, Pixels)> {
 /// control, which has corners of `radius` and a border of `border`. The control must be `relative` and not clip.
 pub fn focus_ring(radius: impl Into<Pixels>, border: f32, offset: f32, cx: &App) -> Div {
     gpui_kit::draws_own_focus_ring();
-    let (width, offset) = if look(cx).choice.high_contrast { (3., 2.) } else { (2., offset) };
+    // High contrast widens the ring of a control, not that of the frame of a field (0) and of a switch's track (2).
+    let width = if look(cx).choice.high_contrast && offset != 0. && offset != 2. { 3. } else { 2. };
     let out = offset + width;
     div().absolute().inset(px(-out - border)).rounded(radius.into() + px(out)).border(px(width)).border_color(neutral::outline(cx))
 }
