@@ -68,12 +68,8 @@ fn open(purpose: Purpose, asked: PairReview, ticket: Option<PairingTicket>, clos
         div().child(header).child(body().child(inside.clone()))
     };
     let dialog = wide(Dialog::new(content), 32., window).names(move |cx| purpose.title(named.read(cx).ticket.is_some()).into()).on_ask(move |_, _, cx| !busy.read(cx).busy).on_close(closed);
-    let (first, form) = (pairing.read(cx).label.clone(), pairing.read(cx).ticket.is_none());
     let dialog = dialog.open(window, cx);
     pairing.update(cx, |pairing, _| pairing.dialog = Some(dialog));
-    if form {
-        first.update(cx, |label, cx| label.focus(window, cx));
-    }
 }
 
 impl Purpose {

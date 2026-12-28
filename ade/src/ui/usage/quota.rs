@@ -484,8 +484,6 @@ impl UsageProviders {
             })
         };
         let _fields = [listen(&address), listen(&secret)];
-        let first = if fixed { &secret } else { &address };
-        first.update(cx, |field, cx| field.focus(window, cx));
         SourceForm { url: address, secret, fixed, _fields }
     }
 

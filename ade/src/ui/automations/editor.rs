@@ -19,7 +19,6 @@ use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::date_field::{DateEvent, DateField, DateState, Kind};
 use crate::ui::kit::dialog::{Dialog, Handle, Header, body};
 use crate::ui::kit::input::Input;
-use crate::ui::kit::overlay::Initial;
 use crate::ui::kit::select::{Choice, Select};
 use crate::ui::kit::switch::Switch;
 use crate::ui::kit::textarea::Textarea;
@@ -32,22 +31,17 @@ const KINDS: [TriggerKind; 5] = [TriggerKind::FixedTime, TriggerKind::Interval, 
 
 pub fn open(form: TaskForm, session: Option<OpenSession>, has_workflows: bool, page: Entity<ScheduledTasks>, window: &mut Window, cx: &mut App) {
     let title: SharedString = if form.id.is_some() { format!("Edit {}", form.title).into() } else { "New task".into() };
-    let is_new = form.id.is_none();
     let editor = cx.new(|cx| Editor::new(form, session, has_workflows, page, window, cx));
-    let first = is_new.then(|| gpui_kit::Focusable::focus_handle(editor.read(cx).texts[&Part::Title].state.read(cx), cx));
     let (content, asked, name) = (editor.clone(), editor.clone(), title.clone());
-    let mut dialog = Dialog::new(move |handle, _, _| {
+    let handle = Dialog::new(move |handle, _, _| {
         let header = Header::new(handle).title(title.clone()).description("The session it runs in uses your settings and permission mode, as one you start yourself.");
         div().child(header).child(body().child(content.clone()))
     })
     .name(name)
     .w(px(640.))
     .max_w(relative(0.96))
-    .on_ask(move |_, _, cx| !asked.read(cx).saving);
-    if let Some(first) = first {
-        dialog = dialog.initial_focus(Initial::This(first));
-    }
-    let handle = dialog.open(window, cx);
+    .on_ask(move |_, _, cx| !asked.read(cx).saving)
+    .open(window, cx);
     editor.update(cx, |editor, _| editor.handle = Some(handle));
 }
 
