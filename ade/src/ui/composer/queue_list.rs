@@ -100,7 +100,7 @@ impl Render for QueueList {
                         .child(
                             small(("send", id))
                                 .child(tr("Send now", cx))
-                                .children(self.shortcut.as_ref().filter(|_| at == 0).map(|shortcut| keys(shortcut, look.text_muted)))
+                                .children(self.shortcut.as_ref().filter(|_| at == 0).map(|shortcut| div().relative().top(px(-0.5)).ml(px(2.)).child(keys(shortcut, look.text_muted))))
                                 .name(tr("Send now", cx))
                                 .tooltip(self.send_now.clone())
                                 .on_click(cx.listener(move |_, _, _, cx| cx.emit(QueueEvent::SendNow(id)))),
