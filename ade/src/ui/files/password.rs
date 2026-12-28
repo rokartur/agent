@@ -34,7 +34,7 @@ impl Unlock {
         });
         let focus = field.focus_handle(cx);
         window.on_next_frame(move |window, cx| {
-            if incorrect || window.focused(cx).is_none() {
+            if incorrect || !window.has_focus() {
                 focus.focus(window, cx);
             }
         });

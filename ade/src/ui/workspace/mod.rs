@@ -1209,8 +1209,8 @@ impl Workspace {
     }
 
     fn close_page(&mut self, cx: &mut Context<Self>) {
+        // The settings give the keyboard back to what had it.
         if self.page.take().is_some() {
-            self.keyboard = Some("chat".into());
             cx.notify();
         }
     }

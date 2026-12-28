@@ -1050,6 +1050,7 @@ impl Render for DiffReview {
             None if pane >= px(900.) => View::Split,
             _ => View::Unified,
         };
+        self.mount(window, cx);
         self.follow(layout, pane, window, cx);
         // The rows say anew where the composer's line is; one that went out of view closes it.
         let anchor = self.spot.take();
@@ -1117,8 +1118,8 @@ impl Render for DiffReview {
                 .child(selectable("code", entries.size_full()))
                 .child(over.absolute().top_0().left_0().size_full())
                 .child(Scrollbars::new("list-bars", &room, ScrollbarAxis::Vertical, Kind::System));
-            // Another layout comes in from a third of its strength.
-            if self.switched > 0 && !look(cx).reduced_motion {
+            // The page brings what it has just made, and another layout, in from a third of its strength.
+            if !self.options.bare && !look(cx).reduced_motion {
                 let fade = Animation::new(Duration::from_millis(150)).with_easing(|at| motion::along(Duration::from_secs_f32(at), Duration::from_secs(1), motion::ENTER));
                 inside.with_animation(("switched", self.switched), fade, |inside, at| inside.opacity(0.35 + 0.65 * at)).into_any_element()
             } else {

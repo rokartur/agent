@@ -1146,7 +1146,7 @@ impl Composer {
             return false;
         }
         let Some(scope) = self.ground.read(cx).scope.clone() else { return false };
-        if window.focused(cx).is_some() {
+        if window.has_focus() {
             return scope.contains_focused(window, cx);
         }
         let id = window.window_handle().window_id();
@@ -1538,6 +1538,7 @@ impl Composer {
                         this.tall = tall;
                         // A field that is alone in its row again keeps it until it is emptied.
                         this.expanded |= tall;
+                        window.draw_again();
                         cx.defer_in(window, |_, _, cx| cx.notify());
                     }
                 });
@@ -1811,6 +1812,7 @@ impl Render for Composer {
                     let turned = folds(this.width) != folds(bounds.size.width) || this.width == px(0.);
                     this.width = bounds.size.width;
                     if turned {
+                        window.draw_again();
                         cx.defer_in(window, |this, window, cx| this.changed(window, cx));
                     }
                 });

@@ -448,7 +448,7 @@ impl QuestionForm {
         let on_field = self.field.as_ref().is_some_and(|(_, field, _)| field.is_focused(window, cx));
         self.next = if on_option { Some(Next::Options) } else { on_field.then_some(Next::Field) };
         // The review takes Enter wherever the last answer was given from, short of a field outside the form.
-        if to == self.asked.questions.len() && (window.focused(cx).is_none() || self.focus.contains_focused(window, cx)) {
+        if to == self.asked.questions.len() && (!window.has_focus() || self.focus.contains_focused(window, cx)) {
             self.next = Some(Next::Options);
         }
         self.go(to, window, cx);
@@ -548,7 +548,7 @@ impl QuestionForm {
         }
         let here = window.window_handle().window_id();
         let first = cx.global::<Shown>().0.iter().find(|(window, form)| *window == here && form.upgrade().is_some()).is_some_and(|(_, form)| form.entity_id() == cx.entity_id());
-        let nowhere = window.focused(cx).is_none();
+        let nowhere = !window.has_focus();
         let ours = if nowhere { first } else { self.scope.contains_focused(window, cx) || self.focus.contains_focused(window, cx) };
         if !ours {
             return false;

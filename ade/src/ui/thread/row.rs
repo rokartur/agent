@@ -209,7 +209,7 @@ impl Transcript {
     /// the time it was sent, a reply's under its start.
     fn draw_actions(&mut self, row: &Rc<Row>, at: usize, cx: &mut Context<Transcript>) -> Option<AnyElement> {
         let current = row.is_current();
-        let bar = text(div(), 400, 12., 16.).flex().items_center().font_features(tabular()).opacity(0.).transition_colors(FADE).group_hover("row", |bar| bar.opacity(1.));
+        let bar = text(div(), 400, 12., 16.).id("actions").flex().items_center().font_features(tabular()).opacity(0.).transition_colors(FADE).group_hover("row", |bar| bar.opacity(1.));
         match &row.body {
             Body::User { text, at: sent, .. } => {
                 let link = prompt_link::prompt_link_for(text);
@@ -699,6 +699,7 @@ impl Transcript {
         extras.extend(ended.cost.filter(|cost| *cost >= 0.0005).map(|cost| div().child(format!("${cost:.3}")).into_any_element()));
         extras.extend(footer.compacted.then(|| div().child("compacted").into_any_element()));
         let extras = text(div(), 400, 12., 16.)
+            .id("extras")
             .ml_auto()
             .flex()
             .flex_wrap()

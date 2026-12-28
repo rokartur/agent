@@ -171,7 +171,7 @@ pub fn follows(id: impl Into<ElementId>, to: f32, window: &mut Window, cx: &mut 
 }
 
 /// `useSizeMorph`: a box that gets as high as its content over `lasts` when that changed, which `key` says, and is cut at
-/// its foot meanwhile. A content that is higher for another reason, such as a narrower window, is so at once.
+/// its foot meanwhile. One that is lower than the box stands in its middle. A content that is higher for another reason, such as a narrower window, is so at once.
 pub fn morph(id: impl Into<ElementId>, key: SharedString, lasts: Duration, content: impl IntoElement, window: &mut Window, cx: &mut App) -> Div {
     struct Sized {
         key: SharedString,
@@ -198,7 +198,7 @@ pub fn morph(id: impl Into<ElementId>, key: SharedString, lasts: Duration, conte
     if shown.is_some() {
         window.request_animation_frame();
     }
-    let inside = div().flex_none().w_full().child(content).on_prepaint(move |bounds, window, cx| {
+    let inside = div().flex_none().w_full().my_auto().child(content).on_prepaint(move |bounds, window, cx| {
         let high = window.exact_bounds(bounds).size.height.into();
         state.update(cx, |state, _| {
             state.high = high;

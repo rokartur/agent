@@ -982,6 +982,7 @@ impl Render for Field {
                 let _ = measured.update(cx, |field, cx| {
                     if field.width != bounds.size.width {
                         field.width = bounds.size.width;
+                        window.draw_again();
                         cx.defer_in(window, |_, _, cx| cx.notify());
                     }
                 });

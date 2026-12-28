@@ -189,7 +189,7 @@ impl SettingsPage {
                 });
             }),
             cx.on_release_in(window, |page, window, cx| {
-                if let Some(before) = page.before.take().filter(|_| window.focused(cx).is_none()) {
+                if let Some(before) = page.before.take().filter(|_| !window.has_focus() || page.focus.contains_focused(window, cx)) {
                     before.focus(window, cx);
                 }
             }),

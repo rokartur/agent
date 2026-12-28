@@ -70,7 +70,7 @@ impl RenderOnce for SegmentedControl {
         let look = look(cx);
         let (ground, over) = (look.surface_muted, look.foreground);
         let idle = self.idle.unwrap_or(look.text_muted);
-        let choose = self.choose;
+        let (choose, tint) = (self.choose, self.tint);
         let on_key = {
             let (choose, handles) = (choose.clone(), handles.clone());
             move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
@@ -101,19 +101,13 @@ impl RenderOnce for SegmentedControl {
                 .whitespace_nowrap()
                 .cursor_pointer()
                 .text_color(if index == chosen { over } else { idle })
+                .when_some(tint.filter(|_| index == chosen), |option, tint| option.bg(tint))
                 .hover(move |style| style.text_color(over))
                 .when_some(choose, |option, choose| option.on_click(move |_, window, cx| choose(index, window, cx)))
                 .child(label)
                 .children(ring)
         });
-        let list = div()
-            .relative()
-            .flex()
-            .flex_none()
-            .p(px(PADDING))
-            .child(pill(px(x), px(width), cx))
-            .children(self.tint.map(|color| pill(px(x), px(width), cx).border_0().shadow_none().bg(color)))
-            .children(options);
+        let list = div().relative().flex().flex_none().p(px(PADDING)).child(pill(px(x), px(width), cx)).children(options);
         div()
             .id(self.id.clone())
             .role(Role::Group)

@@ -67,6 +67,21 @@ export function compareFrames(name: string, count: number) {
       .map((path) => PNG.sync.read(readFileSync(path)) as Picture);
   const [web, gpui] = [read("web"), read("gpui")];
   if (web.length < count || gpui.length < count) return console.log(`${name}: a frame is missing`);
+  // What the rest looks like, wherever it is: what never moves too.
+  const [last, own] = [web[count - 1]!, gpui[count - 1]!];
+  const box: Area = [last.width, last.height, 0, 0];
+  let seen = 0;
+  for (let y = 0; y < Math.min(last.height, own.height); y++)
+    for (let x = 0; x < Math.min(last.width, own.width); x++) {
+      const i = (y * last.width + x) * 4;
+      const j = (y * own.width + x) * 4;
+      if ([0, 1, 2].every((c) => Math.abs(last.data[i + c]! - own.data[j + c]!) <= SAME)) continue;
+      if (!strange(last, own, x, y) && !strange(own, last, x, y)) continue;
+      seen++;
+      [box[0], box[1], box[2], box[3]] = [Math.min(box[0], x), Math.min(box[1], y), Math.max(box[2], x + 1), Math.max(box[3], y + 1)];
+    }
+  if (seen > 40) console.log(`REST ${name}: ${seen} pixels within ${(box[2] - box[0]) / 2}×${(box[3] - box[1]) / 2} at ${box[0] / 2},${box[1] / 2}`);
+  if (count === 1) return;
   const areas = [moved(web), moved(gpui)].filter((area) => area !== null);
   if (!areas.length) return console.log(`${name}: nothing moves`);
   const area = [0, 1, 2, 3].map((side) => (side < 2 ? Math.min : Math.max)(...areas.map((area) => area[side]!))) as Area;

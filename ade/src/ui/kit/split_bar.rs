@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::base::{ElementExt as _, Transition, transition};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Div, ElementId, Entity, FocusHandle, Hsla, KeyDownEvent, MouseButton, PathBuilder, Pixels, Point, Role, SharedString, Window, canvas, div, point, px};
+use gpui_kit::{App, Context, Div, ElementId, Entity, FocusHandle, Hsla, KeyDownEvent, MouseButton, PathBuilder, Pixels, Point, Role, SharedString, Window, canvas, div, point, px, relative};
 
 use super::button::{Button, Drawn, Size, Variant};
 use super::{focus_ring, focus_visible, label, motion, part, tabular};
@@ -285,7 +285,7 @@ impl RenderOnce for SplitBar {
             .iter()
             .zip(&slots)
             .enumerate()
-            .filter(|_| width > 0.)
+            // Before the bar is measured no name fits, so they come in once it is.
             .map(|(index, (segment, slot))| {
                 let id = ElementId::NamedChild(std::sync::Arc::new(id.clone()), segment.id.clone());
                 let spring_of = |name, target, window: &mut Window, cx: &mut App| motion::spring(part(&id, name), target, motion::SMOOTH.with_epsilon(0.0002), window, cx);
@@ -308,8 +308,7 @@ impl RenderOnce for SplitBar {
                     .absolute()
                     .top_0()
                     .bottom_0()
-                    .left(px(left))
-                    .w(px((right - left).max(0.)))
+                    .map(|bar| if width > 0. { bar.left(px(left)).w(px((right - left).max(0.))) } else { bar.left(relative(start)).w(relative(end - start)) })
                     .rounded(px(4.))
                     .overflow_hidden()
                     .bg(mix(segment.color, strength, look.surface))

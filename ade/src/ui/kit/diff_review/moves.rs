@@ -24,6 +24,8 @@ pub struct Sway {
     opens: bool,
     /// The content of a fold also comes down a little, in a time of its own.
     folds: bool,
+    /// What does not show yet is cut off. A new file is there whole, over what is below it.
+    pub(super) clips: bool,
     lasts: Duration,
     /// How much of it showed when it began.
     from: f32,
@@ -33,7 +35,7 @@ pub struct Sway {
 impl Sway {
     /// `about` is the content's height until it was laid out.
     pub fn new(opens: bool, folds: bool, about: Pixels, now: Instant) -> Sway {
-        Sway { since: now, opens, folds, lasts: if opens { duration::LAYOUT } else { duration::STANDARD }, from: if opens { 0. } else { 1. }, height: Rc::new(Cell::new(about)) }
+        Sway { since: now, opens, folds, clips: true, lasts: if opens { duration::LAYOUT } else { duration::STANDARD }, from: if opens { 0. } else { 1. }, height: Rc::new(Cell::new(about)) }
     }
 
     pub fn lasting(self, lasts: Duration) -> Sway {
@@ -66,7 +68,7 @@ impl Sway {
         let measure = canvas(move |bounds, _, _| height.set(bounds.size.height), |_, (), _, _| {}).absolute().top_0().left_0().size_full();
         let content =
             div().relative().flex().flex_col().w_full().opacity(shown).when(self.folds, |content| content.top(px(4. * (shown - 1.)))).children(rows).when(whole, |content| content.child(measure));
-        div().w_full().h(self.height.get() * share).overflow_hidden().child(content)
+        div().w_full().h(self.height.get() * share).when(self.clips, |frame| frame.overflow_hidden()).child(content)
     }
 }
 
@@ -108,6 +110,18 @@ impl DiffReview {
         }
     }
 
+    /// Lets all files come in once the review shows after it did not: the page made it anew then.
+    pub(super) fn mount(&mut self, window: &mut Window, cx: &mut App) {
+        let mut made = false;
+        window.use_keyed_state("shows", cx, |_, _| made = true);
+        // One that is scrolled stays where it is.
+        let top = self.list.logical_scroll_top();
+        if made && top.item_ix == 0 && top.offset_in_item == px(0.) {
+            (self.keys, self.settled) = Default::default();
+            (self.changed, self.moves) = (true, true);
+        }
+    }
+
     /// Lets the entries that are new come, and those that are gone go. `keys` are those of `items`.
     pub(super) fn turn(&mut self, items: &[Item], keys: &[SharedString], cx: &App) {
         let now = cx.background_executor().now();
@@ -117,14 +131,19 @@ impl DiffReview {
         if self.goal.is_none() {
             let file = |at: usize| items[at].place().map(|(file, _)| file);
             for run in runs(items.len(), |at| !old.contains(&keys[at]), |at| file(at) != file(at - 1)) {
-                let own = items[run].to_vec();
+                // Its strip is there at once, outside of what comes in.
+                let strips = items[run.clone()].iter().take_while(|item| matches!(item, Item::Strip(..))).count();
+                let own = items[run.start + strips..run.end].to_vec();
+                if own.is_empty() {
+                    continue;
+                }
                 // Of what the caller brings only a whole file comes in; the changes of one that is being written are there.
-                if self.settled.is_empty() && !matches!(own[0], Item::Header(_) | Item::Strip(..)) {
+                if self.settled.is_empty() && !matches!(own[0], Item::Header(_)) {
                     continue;
                 }
                 let folds = match &own[0] {
                     Item::End => continue,
-                    Item::Header(_) | Item::Strip(..) | Item::Thread(..) => false,
+                    Item::Header(_) | Item::Thread(..) => false,
                     Item::Lines(block, _) => block.hunk.is_some(),
                     _ => true,
                 };
@@ -144,6 +163,7 @@ impl DiffReview {
         for (own, opens, folds, after) in turns {
             let about = own.iter().fold(px(0.), |sum, item| sum + self.about(item, cx));
             let mut sway = Sway::new(opens, folds, about, now);
+            sway.clips = !opens || !matches!(own[0], Item::Header(_));
             // One that turns back begins where it is.
             if let Some(at) = self.turns.iter().position(|turn| turn.items[0] == own[0]) {
                 sway.from = self.turns.remove(at).sway.share(now);

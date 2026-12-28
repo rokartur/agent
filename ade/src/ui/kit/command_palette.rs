@@ -567,6 +567,7 @@ impl CommandPalette {
                 .hover(move |style| style.bg(surface).text_color(foreground))
         };
         div()
+            .id("header")
             .relative()
             .flex()
             .min_h(px(54.))

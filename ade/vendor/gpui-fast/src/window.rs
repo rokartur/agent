@@ -1654,6 +1654,8 @@ pub struct Window {
     last_input_modality: InputModality,
     /// Agent's addition: see [`Window::focus_is_visible`].
     last_press_was_keyboard: bool,
+    /// Agent's addition: see [`Window::draw_again`].
+    draws_again: bool,
     touch_gestures: TouchGestureRecognizer,
     touch_prediction_enabled: bool,
     long_press_timer: Option<Task<()>>,
@@ -2441,7 +2443,7 @@ impl Window {
                                     // atlas tile references after a GPU device recovery.
                                     window.refresh();
                                 }
-                                let arena_clear_needed = window.draw(cx);
+                                let arena_clear_needed = window.draw_settled(cx);
                                 window.advance_scene_animations(cx);
                                 window.present();
                                 arena_clear_needed.clear(cx);
@@ -2874,6 +2876,7 @@ impl Window {
             last_input_modality: InputModality::Mouse,
             // As in Chromium: until the pointer is pressed, what gets the focus shows it.
             last_press_was_keyboard: true,
+            draws_again: false,
             touch_gestures: TouchGestureRecognizer::new(
                 cx.platform
                     .gestures()
@@ -3142,6 +3145,13 @@ impl Window {
     pub fn focused(&self, cx: &App) -> Option<FocusHandle> {
         self.focus
             .and_then(|id| FocusHandle::for_id(id, &cx.focus_handles))
+    }
+
+    /// Agent's addition: whether something on screen has the keyboard. What had it and is no longer drawn doesn't count,
+    /// as in a page, where the focus falls back to the body.
+    pub fn has_focus(&self) -> bool {
+        self.focus
+            .is_some_and(|id| self.rendered_frame.dispatch_tree.focusable_node_id(id).is_some())
     }
 
     /// While focus-lost listeners are being dispatched, returns the closest ancestor of the
@@ -3495,8 +3505,29 @@ impl Window {
             callback(self, cx);
         }
         self.refresh();
-        self.draw(cx).clear(cx);
+        self.draw_settled(cx).clear(cx);
         self.present();
+    }
+
+    /// Agent's addition: what this frame measured changes what it should show, so it is drawn anew before anybody sees
+    /// it, as a page lays out until its sizes agree. Only for sizes that seldom change: it costs a whole frame.
+    pub fn draw_again(&mut self) {
+        self.draws_again = true;
+    }
+
+    /// Agent's addition: a frame, drawn until nobody asks for [`Window::draw_again`], three times at the most.
+    fn draw_settled(&mut self, cx: &mut App) -> ArenaClearNeeded {
+        self.draws_again = false;
+        let mut drawn = self.draw(cx);
+        for _ in 0..2 {
+            if !mem::take(&mut self.draws_again) {
+                break;
+            }
+            drawn.clear(cx);
+            self.refresh();
+            drawn = self.draw(cx);
+        }
+        drawn
     }
 
     pub(crate) fn advance_scene_animations(&mut self, cx: &App) {

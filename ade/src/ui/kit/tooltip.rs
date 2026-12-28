@@ -335,7 +335,12 @@ impl RenderOnce for Tooltip {
             .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                 down.update(cx, |state, cx| {
                     state.pressed = true;
+                    let open = state.open;
                     state.hide(cx);
+                    // The system's own over a `title` waits anew for what a press put under the pointer.
+                    if through && open {
+                        *cx.default_global::<Warm>() = Warm::default();
+                    }
                 })
             })
             .on_mouse_up(MouseButton::Left, move |_, _, cx| up.update(cx, |state, _| state.pressed = false))

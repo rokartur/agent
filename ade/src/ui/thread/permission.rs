@@ -356,7 +356,7 @@ pub fn card(asks: &Permission, within: &FocusHandle, send: Send, window: &mut Wi
     window
         .use_keyed_state(id, cx, move |window, cx| {
             let card = PermissionCard::new(asks, send, window, cx);
-            let free = window.focused(cx).is_none() || within.contains_focused(window, cx);
+            let free = !window.has_focus() || within.contains_focused(window, cx);
             if free && !crate::ui::kit::dialog::any_open(window, cx) {
                 let root = card.root.clone();
                 window.defer(cx, move |window, cx| root.focus(window, cx));
