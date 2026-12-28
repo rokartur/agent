@@ -230,7 +230,7 @@ impl Wizard {
             let step = if off {
                 step.opacity(0.5)
             } else {
-                step.track_focus(&focus).tab_index(0).cursor_pointer().hover(move |style| style.bg(muted)).on_click(cx.listener(move |this, _, _, cx| {
+                step.track_focus(&focus.clone().tab_stop(true)).cursor_pointer().hover(move |style| style.bg(muted)).on_click(cx.listener(move |this, _, _, cx| {
                     this.step = at;
                     cx.notify();
                 }))
@@ -254,8 +254,7 @@ impl Wizard {
             .role(Role::Button)
             .aria_label(name)
             .aria_toggled(chosen.into())
-            .track_focus(&focus)
-            .tab_index(0)
+            .track_focus(&focus.clone().tab_stop(true))
             .relative()
             .rounded(radius::LG)
             .border_1()

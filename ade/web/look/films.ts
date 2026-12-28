@@ -71,13 +71,13 @@ const walk = (scene: string, times: number, ready?: Act): Film => ({
 });
 
 export const FILMS: Record<string, Film> = {
-  walk_thread: walk("thread", 40),
-  walk_bar: walk("bar", 30),
-  walk_settings: walk("thread", 45, key("Meta+Comma")),
-  walk_composer: walk("composer_idle", 14, field),
-  walk_details: { ...bound("thread", ["ade::ThreadDetails"], walk("thread", 24).steps, run(0)), still: true },
-  walk_usage: walk("usage_cost", 24, key("Meta+u")),
-  walk_review: walk("thread", 24, button("Right panel")),
+  walk_thread: walk("thread", 70),
+  walk_bar: walk("bar", 60),
+  walk_settings: walk("thread", 70, key("Meta+Comma")),
+  walk_composer: walk("composer_idle", 30, field),
+  walk_details: { ...bound("thread", ["ade::ThreadDetails"], walk("thread", 60).steps, run(0)), still: true },
+  walk_usage: walk("usage_cost", 40, key("Meta+u")),
+  walk_review: walk("thread", 60, button("Right panel")),
   app_jump: bound("bar", ["ade::JumpPalette"], { open: run(0), typed: typed("page"), none: typed("zz"), cleared: key("Escape"), down: key("ArrowDown"), close: key("Escape") }),
   app_quick: bound("thread", ["ade::QuickOpen"], { open: run(0), typed: typed("main"), close: key("Escape") }),
   app_lines: bound("thread", ["ade::SearchFiles"], { open: run(0), typed: typed("return"), close: key("Escape") }),

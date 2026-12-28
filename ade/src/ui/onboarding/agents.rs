@@ -128,7 +128,7 @@ pub fn inline_button(
         if disabled {
             return button.opacity(0.5);
         }
-        button.track_focus(&focus).tab_index(0).cursor_pointer().hover(move |style| style.text_color(foreground).underline()).on_click(click)
+        button.track_focus(&focus.clone().tab_stop(true)).cursor_pointer().hover(move |style| style.text_color(foreground).underline()).on_click(click)
     })
 }
 
@@ -710,8 +710,7 @@ impl Agents {
             .aria_label(label)
             .aria_expanded(shown)
             .group("more")
-            .track_focus(&focus)
-            .tab_index(0)
+            .track_focus(&focus.clone().tab_stop(true))
             .relative()
             .flex()
             .w_full()

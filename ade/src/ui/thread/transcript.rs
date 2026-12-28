@@ -272,7 +272,7 @@ impl Transcript {
             folder: None,
             can: Can::default(),
             tool_calls: ToolCalls::default(),
-            focus: cx.focus_handle(),
+            focus: cx.focus_handle().tab_stop(true),
             list,
             shown: Shown::default(),
             copies: Copies::default(),

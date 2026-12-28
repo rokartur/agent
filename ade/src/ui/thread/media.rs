@@ -489,8 +489,7 @@ impl Attachment {
             .id("position")
             // Home and End are its own, not the thread's.
             .key_context("Slider")
-            .track_focus(&self.slider)
-            .tab_index(0)
+            .track_focus(&self.slider.clone().tab_stop(true))
             .role(Role::Slider)
             .aria_label(format!("Position in {}", self.name))
             .aria_numeric_value(player.position.round())
@@ -779,8 +778,7 @@ impl Render for Lightbox {
         let frame = shown.map(|shown| {
             div()
                 .id("picture")
-                .track_focus(&self.focus)
-                .tab_index(0)
+                .track_focus(&self.focus.clone().tab_stop(true))
                 .role(Role::Region)
                 .aria_label(format!("{}, zoomable image", self.name))
                 .track_scroll(&self.scroll)

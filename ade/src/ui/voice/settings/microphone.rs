@@ -329,8 +329,7 @@ impl Render for Recording {
         let (measured, track) = (self.track.clone(), self.track.clone());
         let slider = div()
             .id("position")
-            .track_focus(&self.focus)
-            .tab_index(0)
+            .track_focus(&self.focus.clone().tab_stop(true))
             .role(Role::Slider)
             .aria_label(format!("Position in {name}"))
             .aria_numeric_value(at.round())

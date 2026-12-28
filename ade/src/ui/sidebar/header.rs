@@ -35,7 +35,9 @@ impl Sidebar {
         let field = self.search_field(focused, window, cx);
         let (before, over) = if focused { (None, Some(field.absolute().inset_0().occlude())) } else { (Some(field), None) };
         let row = drags_window(div().id("search-row")).relative().flex().flex_1().min_w_0().items_center().justify_end().gap(px(4.)).text_color(look(cx).text_secondary);
-        let row = row.children(before).children(scope).child(new).children(over);
+        // Tab goes from the field to the buttons after it, also while it is drawn over them.
+        let after = div().tab_group().tab_index(1).flex().flex_none().items_center().gap(px(4.)).children(scope).child(new);
+        let row = row.tab_group().tab_index(0).children(before).child(after).children(over);
         drags_window(div().id("sidebar-header"))
             .data("class", "sidebar-header")
             .relative()

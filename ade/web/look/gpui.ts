@@ -8,6 +8,7 @@ import { sandboxEnv } from "../e2e/app";
 import { App as NativeApp } from "../e2e/gpui/app";
 import { Page as NativePage } from "../e2e/gpui/page";
 import { compare } from "./compare";
+import { walk } from "./tabs";
 import { chosen, environment, homeOf, type Scene } from "./scenes";
 
 const out = process.env.LOOK_OUT!;
@@ -27,7 +28,7 @@ for (const [name, scene] of chosen(process.env.LOOK_SCENES)) {
   const lines = ["wait 1500", "appearance light", ...(scene.gpui ?? []), `move 1 ${height - 1}`, "wait 1000", `screenshot ${shot("light")}`, "appearance dark", "wait 1000", `screenshot ${shot("dark")}`];
   const env = { ...sandboxEnv(home, environment(scene, home)), GPUI_KIT_DRIVER: "stdin", GPUI_KIT_DRIVER_SIZE: `${width}x${height}`, ADE_REDUCED_MOTION: "1", ...BEHIND };
   // LOOK_BOXES writes where every text stands, for `boxes.py` beside the page's own.
-  if (process.env.LOOK_BOXES || (!scene.gpui && scene.web)) {
+  if (process.env.LOOK_BOXES || process.env.LOOK_TABS || (!scene.gpui && scene.web)) {
     await press(name, scene, home, [width, height], shot);
     for (const theme of ["light", "dark"]) compare(`${name}-${theme}`, scene.area);
     continue;
@@ -46,6 +47,14 @@ async function texts(page: NativePage) {
     .filter((node) => node.text?.trim())
     .map((node) => `${node.box.map((side) => Math.round(side * 100) / 100).join(" ")} ${JSON.stringify(node.text)}`)
     .join("\n");
+}
+
+/** The box, role and name of what has the focus. */
+async function focused(page: NativePage) {
+  const at = [...(await page.tree()).within()].findLast((node) => node.raw.focused);
+  if (!at) return "0 0 0 0 body";
+  const says = at.name || at.texts.join(" ");
+  return `${at.raw.box.map((side) => Math.round(side)).join(" ")} ${at.role ?? "?"} ${says.replace(/\s+/g, " ").trim().slice(0, 60)}`;
 }
 
 /** The steps of the web page, done in the app through the stand-ins of the end to end tests. */
@@ -74,6 +83,7 @@ async function press(
       await page.screenshot({ path: shot(theme) });
       if (process.env.LOOK_BOXES) writeFileSync(join(out, `${name}-${theme}.gpui.txt`), await texts(page));
     }
+    if (process.env.LOOK_TABS) writeFileSync(join(out, `${name}.gpui.tabs`), await walk(() => page.keyboard.press("Tab"), () => focused(page)));
   } finally {
     app.kill();
     await ended;

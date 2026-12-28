@@ -4,6 +4,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "./reference-app";
 import { boxes } from "./boxes";
+import { focusedInPage, walk } from "./tabs";
 import { chosen, environment, homeOf } from "./scenes";
 
 const out = process.env.LOOK_OUT!;
@@ -32,6 +33,8 @@ for (const [name, scene] of chosen(process.env.LOOK_SCENES)) {
       await app.page.screenshot({ path: join(out, `${name}-${colorScheme}.web.png`), scale: "device" });
       writeFileSync(join(out, `${name}-${colorScheme}.web.txt`), await app.page.evaluate(boxes));
     }
+    if (process.env.LOOK_TABS)
+      writeFileSync(join(out, `${name}.web.tabs`), await walk(() => app.page.keyboard.press("Tab"), () => app.page.evaluate(focusedInPage)));
     await app.quit();
   });
 }

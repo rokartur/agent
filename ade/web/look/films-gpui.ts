@@ -48,6 +48,11 @@ async function shoot(name: string, { scene, ready, steps, still }: Film, port: n
       if (still) await by(page, 480);
       for (let frame = 0; frame < (still ? 1 : FRAMES); frame++) {
         if (frame) await by(page, FRAME);
+        if (still) {
+          const at = [...(await page.tree()).within()].findLast((node) => node.raw.focused);
+          const box = at?.raw.box?.map(Math.round);
+          console.log(`FOCUS gpui ${name} ${step} ${box ? `${box[0]},${box[1]} ${box[2]}x${box[3]}` : ""} ${at?.role ?? "nothing"} "${(at?.raw.label ?? at?.raw.text ?? "").slice(0, 40)}"`);
+        }
         await page.screenshot({ path: join(out, `motion-${name}-${step}-${frame}.gpui.png`) });
       }
       await by(page, still ? 100 : 1200);

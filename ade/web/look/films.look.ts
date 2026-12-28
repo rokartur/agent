@@ -44,6 +44,17 @@ for (const [name, { scene, ready, steps, still }] of chosenFilms(process.env.LOO
       for (let frame = 0; frame < (still ? 1 : FRAMES); frame++) {
         if (frame) await clock.by(FRAME);
         if (process.env.LOOK_ASK) console.log(`ASK ${step} ${frame} ${JSON.stringify(await page.evaluate(readFileSync("/tmp/ade-gpui-ask.js", "utf8")))}`);
+        if (still)
+          console.log(
+            `FOCUS web ${name} ${step} ${await page.evaluate(() => {
+              let at = document.activeElement as HTMLElement | null;
+              while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement as HTMLElement;
+              if (!at) return "nothing";
+              const box = at.getBoundingClientRect();
+              const says = at.getAttribute("aria-label") ?? at.getAttribute("title") ?? at.textContent ?? "";
+              return `${Math.round(box.x)},${Math.round(box.y)} ${Math.round(box.width)}x${Math.round(box.height)} ${at.getAttribute("role") ?? at.tagName.toLowerCase()} "${says.slice(0, 40)}"`;
+            })}`,
+          );
         await clock.picture(join(out, `motion-${name}-${step}-${frame}.web.png`));
       }
       await clock.by(still ? 100 : 1200);
