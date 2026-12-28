@@ -15,12 +15,13 @@ use std::rc::Rc;
 use gpui_kit::base::{self, Root, RootPlugin};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, BorderStyle, Context, Div, ElementId, Entity, FocusHandle, Pixels, Role, ScrollHandle, SharedString, StyleRefinement, Subscription, WeakEntity, Window, canvas, div, px, quad, transparent_black,
+    AnyElement, App, BorderStyle, Context, Div, ElementId, Entity, FocusHandle, Pixels, Role, ScrollHandle, SharedString, StyleRefinement, Subscription, WeakEntity, Window, canvas, div, px, quad,
+    transparent_black,
 };
 
 pub use super::markdown::prose;
 pub use super::overlay::Initial;
-use super::overlay::{CONTEXT, Close, Kind, Layer, Motion, Reason, give_back, listen, returning};
+use super::overlay::{CONTEXT, Close, GROW, Kind, Layer, Motion, Pose, Reason, give_back, listen, returning};
 use super::{focus_ring, focus_visible};
 use crate::look::elements::Asks;
 use crate::look::{duration, fade, floating, look, radius, text};
@@ -281,8 +282,8 @@ impl RootPlugin for Dialogs {
     }
 }
 
-const PANEL: Motion = Motion { enter: duration::FAST, exit: duration::FAST, slide: duration::CONSIDERED, from: 8., to: 4. };
-const BACKDROP: Motion = Motion { enter: duration::STANDARD, exit: duration::FAST, slide: std::time::Duration::ZERO, from: 0., to: 0. };
+const PANEL: Motion = Motion { enter: duration::FAST, exit: duration::FAST, slide: duration::CONSIDERED, from: 8., to: 4., grow: GROW, small: 0.96, shrunk: 0.98 };
+const BACKDROP: Motion = Motion { enter: duration::STANDARD, exit: duration::FAST, slide: std::time::Duration::ZERO, from: 0., to: 0., grow: std::time::Duration::ZERO, small: 1., shrunk: 1. };
 
 impl Render for Dialogs {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Dialogs>) -> impl IntoElement {
@@ -294,11 +295,11 @@ impl Render for Dialogs {
             let open = shown.layer.is_some();
             let panel = PANEL.sample(&ElementId::from(("dialog", shown.id)), open, window, cx);
             let backdrop = BACKDROP.sample(&ElementId::from(("backdrop", shown.id)), open, window, cx);
-            let Some((opacity, off)) = panel else {
+            let Some(pose) = panel else {
                 gone.push(shown.id);
                 continue;
             };
-            drawn.push(draw(shown, index, top == Some(index), (opacity, off), backdrop.map_or(0., |(opacity, _)| opacity), &host, window, cx));
+            drawn.push(draw(shown, index, top == Some(index), pose, backdrop.map_or(0., |pose| pose.opacity), &host, window, cx));
         }
         if !gone.is_empty() {
             cx.defer(move |cx| host.update(cx, |host, _| host.stack.retain(|shown| !gone.contains(&shown.id))));
@@ -308,7 +309,7 @@ impl Render for Dialogs {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw(shown: &Shown, index: usize, top: bool, (opacity, off): (f32, f32), dim: f32, host: &Entity<Dialogs>, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
+fn draw(shown: &Shown, index: usize, top: bool, Pose { opacity, shift, scale }: Pose, dim: f32, host: &Entity<Dialogs>, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
     let handle = Handle { id: shown.id, host: host.downgrade() };
     let look = look(cx);
     let viewport = window.viewport_size();
@@ -322,7 +323,7 @@ fn draw(shown: &Shown, index: usize, top: bool, (opacity, off): (f32, f32), dim:
         .on_action(move |_: &Close, window, cx| escape.ask(Reason::Escape, window, cx))
         .occlude()
         .relative()
-        .top(px(off))
+        .top(px(shift))
         .w(px(440.))
         .max_w(viewport.width - px(32.))
         .max_h(viewport.height - px(32.))
@@ -333,7 +334,8 @@ fn draw(shown: &Shown, index: usize, top: bool, (opacity, off): (f32, f32), dim:
         .border_color(look.border)
         .map(|panel| crate::look::glass(panel, cx))
         .shadow(floating())
-        .opacity(opacity);
+        .opacity(opacity)
+        .scale(scale);
     let ground = fade(look.background, 0.46);
     panel.style().refine(&shown.dialog.style);
     if let Some(widths) = &shown.dialog.widths {
@@ -493,6 +495,7 @@ impl RenderOnce for Dismiss {
             .cursor_pointer()
             .transition_colors(duration::FAST)
             .hover(move |style| style.bg(hover).text_color(foreground))
+            .active(|style| style.scale(0.96))
             .on_click(move |_, window, cx| self.0.ask(Reason::Asked, window, cx))
             .child(icon("x", 16.))
             .children(ring)

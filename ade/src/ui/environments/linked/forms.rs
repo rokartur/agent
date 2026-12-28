@@ -14,15 +14,14 @@ use super::data;
 use super::model::{ACCESS_NOTE, Said, address_problem, ended, linked_notice, looks_like_code, outcome, request_outcome, request_title, until};
 use crate::host;
 use crate::i18n::tr;
-use crate::look::{look, mono_family, radius, text};
+use crate::look::{look, radius, text};
 use crate::query::{self, Held};
-use crate::ui::environments::parts::{code, footer, kept_focus, note, plain, problem, radio_dot, sm, small, span, status, wide, xs};
+use crate::ui::environments::parts::{code, footer, kept_focus, note, one_time_code, plain, problem, radio_dot, sm, small, span, status, wide, xs};
 use crate::ui::kit::badge::{Badge, Tone};
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::checkbox::Checkbox;
 use crate::ui::kit::dialog::{Dialog, Handle, Header, Initial, body};
 use crate::ui::kit::input::{Input, InputState};
-use crate::ui::kit::label::Label;
 use crate::ui::kit::select::{Choice, Select};
 use crate::ui::kit::textarea::{Textarea, TextareaState};
 
@@ -459,7 +458,7 @@ impl Invite {
     }
 
     /// The invitation's code: shown here once, for the owner to type on the other computer.
-    fn code(&self, ticket: &InvitationTicket, view: &LinkedHostsView, cx: &mut Context<Invite>) -> gpui_kit::Div {
+    fn code(&self, ticket: &InvitationTicket, view: &LinkedHostsView, window: &mut Window, cx: &mut Context<Invite>) -> gpui_kit::Div {
         let done = footer().child(Button::new("done").label("Done").on_click(cx.listener(|this, _, window, cx| this.close(window, cx))));
         let expired = view.now >= ticket.expires;
         if expired || (self.listed && self.waiting(cx).is_none()) {
@@ -472,8 +471,7 @@ impl Invite {
             "On the other computer, open Settings → Environments → Linked environments → Link, and enter this computer's address and the code. It links one computer, once, and expires {}. Anyone who has it within that time can link: share it only with your own computer.",
             until(ticket.expires, view.now)
         );
-        // `text-lg tracking-widest`: letters set apart cannot be selected here, so the button is what copies them.
-        let code_line = text(div(), 400, 18., 28.).data("class", "pairing-code").font_family(mono_family(cx)).child(Label::new(ticket.code.clone()).tracking(0.1));
+        let code_line = one_time_code(ticket.code.clone(), window, cx);
         let pairing = div().flex().flex_col().gap(px(4.)).child(heading("Pairing code")).child(code_line).child(div().flex().child(self.copies(
             "copy-code",
             Variant::Secondary,
@@ -530,7 +528,7 @@ impl Render for Invite {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Invite>) -> impl IntoElement {
         let Some(view) = self.hosts.data(cx).cloned() else { return form() };
         if let Some(ticket) = &self.ticket {
-            return self.code(ticket, &view, cx);
+            return self.code(ticket, &view, window, cx);
         }
         let this = cx.weak_entity();
         let pick = move |access, cx: &mut App| {

@@ -22,7 +22,7 @@ use gpui_kit::{
 
 use super::dropdown_menu::chevron;
 use super::menu::Typing;
-use super::overlay::{Align, Anchored, Floating, Initial, Kind, Motion, Opens, Place, Popup, Side, Start, arrive, dragged, ease_enter};
+use super::overlay::{Align, Anchored, Floating, Initial, Kind, Motion, Opens, Place, Popup, Pose, Side, Start, arrive, dragged, ease_enter};
 use super::{focus_ring, focus_visible};
 use crate::look::{duration, look, radius, raised, text};
 use crate::ui::icons::icon;
@@ -172,7 +172,6 @@ impl Select {
         self.native = Some(Native { padding, border: 0. });
         self
     }
-
 }
 
 impl Styled for Select {
@@ -299,7 +298,7 @@ fn letter(stroke: &Keystroke) -> Option<String> {
     letter.filter(|letter| letter.chars().count() == 1 && !letter.chars().all(char::is_control))
 }
 
-const MOTION: Motion = Motion { enter: duration::STANDARD, exit: duration::INSTANT, slide: duration::STANDARD, from: 6., to: 3. };
+const MOTION: Motion = Motion { enter: duration::STANDARD, exit: duration::INSTANT, slide: duration::STANDARD, from: 6., to: 3., grow: duration::STANDARD, small: 0.97, shrunk: 0.98 };
 
 /// What Blink itself keeps before and after the words of a `<select>`, the arrow's room among it.
 const NATIVE: (f32, f32) = (4., 12.);
@@ -404,7 +403,7 @@ impl RenderOnce for Select {
             window,
             cx,
         );
-        let floating = MOTION.sample(&self.id, open, window, cx).map(|(opacity, shift)| {
+        let floating = MOTION.sample(&self.id, open, window, cx).map(|Pose { opacity, shift, scale }| {
             let (state, popup, options, style) = (state.clone(), popup.clone(), self.options, self.list);
             Floating {
                 at: at.clone(),
@@ -412,6 +411,7 @@ impl RenderOnce for Select {
                 popup: popup.clone(),
                 depth: 0,
                 shift,
+                scale,
                 build: Some(Box::new(move |anchor, window, cx| list(&state, &popup, options, style, anchor, opacity, window, cx))),
             }
         });

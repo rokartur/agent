@@ -931,5 +931,6 @@ pub fn native_select(
     choices: Vec<Choice>,
     change: impl Fn(&SharedString, &mut Window, &mut App) + 'static,
 ) -> Select {
-    Select::new(id, name, value).options(choices).on_change(change).native()
+    // Its words stand half a pixel lower there than in the middle.
+    Select::new(id, name, value).options(choices).on_change(change).native().pt(px(1.))
 }

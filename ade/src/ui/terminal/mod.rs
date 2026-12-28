@@ -454,6 +454,7 @@ impl Terminal {
                 .item(Item::new(tr("Select all", cx)).on_select(on(|this, _, cx| this.select_all(cx))))
                 .item(Item::new(tr("Scroll to bottom", cx)).on_select(on(|this, _, cx| this.scroll_to(ScrollViewport::Bottom, cx))))
         };
+        window.takes_focus_from_field();
         context_menu::open(at, content, window, cx);
     }
 

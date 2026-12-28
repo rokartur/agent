@@ -73,6 +73,7 @@ pub struct Scene {
     pub(crate) fast_purpose: crate::fast::scene::ScenePurpose,
     pub(crate) fast_rounded_clip: crate::fast::rounded_clip::SceneClips,
     pub(crate) fast_quad_pieces: Option<smallvec::SmallVec<[Quad; 5]>>,
+    pub(crate) fast_element_scale: Option<crate::fast::element_scale::ElementScale>,
     pub layers: crate::fast::layers::scene::SceneLayers,
     pub(crate) fast_popups: crate::fast::beyond_window::bands::ScenePopups,
 }
@@ -228,7 +229,12 @@ impl Scene {
     }
 
     pub fn insert_primitive(&mut self, primitive: impl Into<Primitive>) {
-        let Some(primitive) = crate::fast::scene::quad_piece(self, primitive.into()) else {
+        let mut primitive = primitive.into();
+        // Agent's change: CSS `scale`.
+        if let Some(scale) = self.fast_element_scale {
+            scale.apply(&mut primitive);
+        }
+        let Some(primitive) = crate::fast::scene::quad_piece(self, primitive) else {
             return;
         };
         self.try_insert_primitive(primitive);
@@ -1342,6 +1348,14 @@ impl PaintedPath {
         self.paint.bounds = move_bounds(self.paint.bounds);
         self.paint.content_mask.bounds = move_bounds(self.paint.content_mask.bounds);
         self.tiles = Rc::new(self.tiles.translated(point(delta.x.0, delta.y.0)));
+    }
+
+    /// Agent's change: the path scaled about a point, which `shift` keeps in place, in device pixels.
+    pub(crate) fn scale(&mut self, scale: f32, shift: Point<f32>, mask: ContentMask<ScaledPixels>) {
+        self.tiles = Rc::new(self.tiles.scaled(scale, shift));
+        self.bounds = self.tiles.painted_bounds();
+        self.paint.bounds = self.tiles.bounds();
+        self.paint.content_mask = mask;
     }
 
     pub fn tile_count(&self) -> usize {

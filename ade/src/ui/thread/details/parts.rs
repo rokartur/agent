@@ -5,6 +5,7 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui_kit::base::{Button, Placement};
 use gpui_kit::prelude::*;
@@ -20,9 +21,18 @@ pub fn hover(cx: &App) -> Hsla {
     if look(cx).dark { fade(white(), 0.08) } else { fade(black(), 0.035) }
 }
 
-/// `.thread-action`: a button of the card, 32 px high.
+/// `.thread-action`: a button of the card, 32 px high. Its colors change at once, only a press moves.
 pub fn action(id: impl Into<ElementId>, name: impl Into<SharedString>, hover: Hsla) -> Button {
-    text(plain_button(id, name), 500, 13., 18.).flex().items_center().gap(px(10.)).h(px(32.)).px(px(10.)).rounded(radius::LG).hover(move |button| button.bg(hover))
+    text(plain_button(id, name), 500, 13., 18.)
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .h(px(32.))
+        .px(px(10.))
+        .rounded(radius::LG)
+        .hover(move |button| button.bg(hover))
+        .transition_colors(Duration::ZERO)
+        .active(|button| button.scale(0.97))
 }
 
 /// `ROW`: a line that is a button, over the whole width.

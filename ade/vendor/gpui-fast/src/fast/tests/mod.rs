@@ -8,6 +8,7 @@ mod cached_layout;
 mod dependencies;
 mod dispatch;
 mod dynamic_textures;
+mod element_scale;
 mod em_metrics;
 mod font_resolution;
 mod global_id;
