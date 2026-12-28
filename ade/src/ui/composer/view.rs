@@ -1812,7 +1812,6 @@ impl Render for Composer {
                 let _ = this.update(cx, |this, cx| {
                     let folds = |width: Pixels| (width < px(COMPACT_WIDTH), width < px(SMALL));
                     let turned = folds(this.width) != folds(bounds.size.width) || this.width == px(0.);
-                    if std::env::var_os("ADE_DBG").is_some() { eprintln!("DBG composer {:?} -> {:?} {turned}", this.width, bounds.size.width); }
                     this.width = bounds.size.width;
                     if turned {
                         window.draw_again();

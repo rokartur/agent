@@ -29,7 +29,8 @@
     NSRect (*seen)(id, SEL) = (NSRect (*)(id, SEL))method_getImplementation(visible);
     method_setImplementation(visible, imp_implementationWithBlock(^NSRect(id screen) {
       NSRect frame = seen(screen, @selector(visibleFrame));
-      return NSMakeRect(frame.origin.x, frame.origin.y - 3000, frame.size.width + 3000, frame.size.height + 3000);
+      // Larger to every side: a new window opens in the middle, and one that is off the screen gets no frames.
+      return NSInsetRect(frame, -1500, -1500);
     }));
   }
   // A window is as large as the test asks, whatever screen this Mac has now.
