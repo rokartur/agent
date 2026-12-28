@@ -744,7 +744,7 @@ pub(super) fn panel(tree: &Entity<Tree>, depth: usize, content: &Build, anchor: 
         .children(rows);
     // Its rows are cut at its edge, so the scrollbar and the ring stand around it.
     let bars = Scrollbars::new(("menu bars", depth), &scroll, ScrollbarAxis::Vertical, Bars::System);
-    div().relative().flex().flex_col().max_w_full().max_h_full().child(surface).child(bars).children(ring).into_any_element()
+    div().relative().flex().flex_col().max_w_full().min_h_0().max_h_full().child(surface).child(bars).children(ring).into_any_element()
 }
 
 fn draw(tree: &Entity<Tree>, depth: usize, index: usize, item: Item, submenu: Option<Build>, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -870,7 +870,7 @@ fn draw(tree: &Entity<Tree>, depth: usize, index: usize, item: Item, submenu: Op
             scale,
             leaves: !stays,
             build: Some(Box::new(move |anchor, window, cx| {
-                let place = div().id(name).relative().flex().flex_col().max_w_full().max_h_full();
+                let place = div().id(name).relative().flex().flex_col().max_w_full().min_h_0().max_h_full();
                 if open {
                     return place.child(panel(&tree, depth + 1, &content, anchor, opacity, window, cx)).into_any_element();
                 }
