@@ -38,6 +38,7 @@ import {
 import {
   added,
   askApp,
+  cards,
   chat,
   composer,
   controlAddress,
@@ -870,7 +871,7 @@ test("WEB-08: a page that comes while another session starts waits for it", asyn
     await native.request("start", { held: false });
     await shows(app, `http://127.0.0.1:${site.port}/meanwhile`);
     expect(await sessions(page), "the thread the user started and the page's own").toHaveLength(3);
-    await expect(toasts(page).locator("li")).toHaveCount(0);
+    await expect(cards(page)).toHaveCount(0);
   } finally {
     await app.quit();
     await site.close();

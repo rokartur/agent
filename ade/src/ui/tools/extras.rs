@@ -40,8 +40,8 @@ pub fn sections(tools: &Tools, view: &Rc<ToolSettingsView>, window: &mut Window,
         plugins(tools, &view.plugins, window, cx),
         hooks::section(tools, &view.hooks, window, cx),
         languages(tools, &view.lsp, cx),
-        section("tools-web-search", "Web search", cx).child(group(vec![search], cx)).into_any_element(),
-        section("tools-code-mode", "Code mode", cx).child(group(vec![mode], cx)).into_any_element(),
+        section("tools-web-search", "Web search").child(group(vec![search], cx)).into_any_element(),
+        section("tools-code-mode", "Code mode").child(group(vec![mode], cx)).into_any_element(),
     ]
 }
 
@@ -91,7 +91,7 @@ fn plugins(tools: &Tools, view: &PluginsView, window: &mut Window, cx: &mut App)
     rows.extend(view.plugins.iter().map(|row| plugin(tools, &command, &running, view.cli, row, cx)));
     let words = format!("Installed in `{}`. Installing, updating and removing run the Agent CLI's own `agent plugin`; sessions load the change when they next start.", view.dir);
     let rows = group(rows, cx);
-    section("tools-plugins", "Plugins", cx).description(about(words, cx)).child(rows).into_any_element()
+    section("tools-plugins", "Plugins").description(about(words, cx)).child(rows).into_any_element()
 }
 
 type Running = Option<(&'static str, String)>;
@@ -302,7 +302,7 @@ fn languages(tools: &Tools, rows: &[LspRow], cx: &App) -> AnyElement {
         if row.off { line.description("Turned off.") } else { line.described(code(row.command.clone(), cx).line_height(px(18.5))) }.into_any_element()
     });
     let words = "After each edit the Agent asks the language's server for errors in the file. An empty command turns a language off.";
-    section("tools-lsp", "Language servers", cx).description(about(words, cx)).action(add).child(group(list.collect(), cx)).into_any_element()
+    section("tools-lsp", "Language servers").description(about(words, cx)).action(add).child(group(list.collect(), cx)).into_any_element()
 }
 
 /// The form of a language's server; without `row` it adds one.

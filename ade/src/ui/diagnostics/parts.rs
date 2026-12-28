@@ -10,18 +10,17 @@ use std::time::Duration;
 use ade_host::diagnostics::ProcessSignal;
 use gpui_kit::base::{self, Placement, ScrollbarAxis};
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, App, ClipboardItem, Context, Div, ElementId, Hsla, Role, ScrollHandle, SharedString, Stateful, Task, Transformation, Window, div, percentage, px,
-    relative,
-};
+use gpui_kit::{Animation, AnimationExt as _, AnyElement, App, Context, Div, ElementId, Hsla, Role, ScrollHandle, SharedString, Stateful, Task, Transformation, Window, div, percentage, px, relative};
 
 use super::model::{self, RelativeTime, Tone, around_value, next_relative_change, relative_time};
+use crate::clipboard;
 use crate::i18n::{tr, tr_with};
 use crate::look::{fade, look, mix_srgb, page_width, radius, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::label::Label;
 use crate::ui::kit::part;
 use crate::ui::kit::scroll_area::ScrollArea;
+use crate::ui::kit::selectable::{self, parted};
 use crate::ui::kit::tooltip::Tooltip;
 use crate::ui::settings::layout::press;
 
@@ -105,7 +104,7 @@ pub fn code_tip(label: impl Into<SharedString>, window: &Window, cx: &App) -> To
 
 /// One line cut at its end, with the whole in a tooltip.
 pub fn cut(id: impl Into<ElementId>, words: impl Into<SharedString>, whole: impl Into<SharedString>, window: &Window, cx: &App) -> Stateful<Div> {
-    code_tip(whole, window, cx).on(div().id(id).min_w_0().truncate().child(words.into()))
+    code_tip(whole, window, cx).on(div().id(id).min_w_0().truncate().child(selectable::words(words, "")))
 }
 
 /// A button that is only an icon, 20 px or 24 px high, named for assistive tech and in its tooltip.
@@ -240,7 +239,7 @@ pub fn problems(lines: Vec<AnyElement>, room: Room, cx: &App) -> Option<Div> {
 pub fn problem(id: &'static str, words: impl Into<SharedString>, tone: Tone, cx: &App) -> AnyElement {
     let words = words.into();
     let row = div().id(id).role(Role::Alert).aria_label(words.clone()).flex().items_start().gap(px(8.)).text_color(tone_color(tone, cx));
-    row.child(div().mt(px(1.)).child(icon("triangle-alert", 14.))).child(div().min_w_0().child(words)).into_any_element()
+    row.child(div().mt(px(1.)).child(icon("triangle-alert", 14.))).child(div().min_w_0().child(selectable::words(words, "\n"))).into_any_element()
 }
 
 /// A problem on a red ground, over or under what a read fills.
@@ -368,7 +367,7 @@ impl RenderOnce for Table {
         let (over, hovers) = (self.hover.map(|share| fade(look.surface_muted, share)), self.hover.is_some());
         let mut rows = Vec::with_capacity(count);
         for (at, row) in self.rows.into_iter().enumerate() {
-            let cells = row.cells.into_iter().enumerate().map(|(at, of)| cell(at, if open { 12. } else { 8. }).child(of));
+            let cells = row.cells.into_iter().enumerate().map(|(at, of)| cell(at, if open { 12. } else { 8. }).child(parted(if at == 0 { "\n" } else { "\t" })).child(of));
             let row = text(div(), 400, 12., 16.).id(("row", at)).role(Role::Row).aria_label(row.name).flex().w_full().children(cells);
             let row = if open { row.items_start() } else { row.items_center() };
             let row = row.when(at + 1 < count, |row| row.border_b_1().border_color(line)).when(hovers, |row| row.hover(move |style| style.bg(over.unwrap_or_default())));
@@ -398,21 +397,23 @@ impl RenderOnce for Table {
     }
 }
 
-/// Copies a text and says for a moment that it did.
+/// Copies a text and says for a moment that it did, or that it could not.
 #[derive(Default)]
 pub struct Copied {
     pub now: bool,
+    /// The system refused the clipboard.
+    pub failed: bool,
     settle: Option<Task<()>>,
 }
 
 impl Copied {
     pub fn copy(&mut self, text: String, lasts: Duration, cx: &mut Context<Copied>) {
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
-        self.now = true;
+        self.now = clipboard::copy(text, cx);
+        self.failed = !self.now;
         self.settle = Some(cx.spawn(async move |copied, cx| {
             cx.background_executor().timer(lasts).await;
             let _ = copied.update(cx, |copied, cx| {
-                copied.now = false;
+                (copied.now, copied.failed) = (false, false);
                 cx.notify();
             });
         }));
@@ -423,8 +424,11 @@ impl Copied {
 pub fn trace_id_cell(id: impl Into<ElementId>, trace: String, window: &mut Window, cx: &mut App) -> AnyElement {
     let id = id.into();
     let copied = window.use_keyed_state(part(&id, "copied"), cx, |_, _| Copied::default());
-    let now = copied.read(cx).now;
-    let (label, tip) = if now { ("Copied trace ID", "Copied") } else { ("Copy trace ID", "Copy full trace ID") };
+    let (now, failed) = (copied.read(cx).now, copied.read(cx).failed);
+    let (label, tip) = match now {
+        true => ("Copied trace ID", "Copied"),
+        false => ("Copy trace ID", if failed { "Failed to copy trace ID to the clipboard." } else { "Copy full trace ID" }),
+    };
     let button = MicroButton { tip: tr(tip, cx), large: false, ..MicroButton::new(part(&id, "copy"), if now { "check" } else { "copy" }, tr(label, cx)) };
     let words = mono(small(400), cx).flex_1().min_w_0().child(cut(part(&id, "whole"), model::shorten_trace_id(&trace), trace.clone(), window, cx));
     let button = button.build(window, cx).on_click(move |_, _, cx| copied.update(cx, |copied, cx| copied.copy(trace.clone(), Duration::from_millis(1200), cx)));
@@ -446,7 +450,7 @@ pub fn expandable(id: impl Into<ElementId>, words: SharedString, lines: usize, e
             })
         })
     });
-    let words = div().w_full().when(folds && !shown, |words| words.line_clamp(lines)).child(words);
+    let words = div().w_full().when(folds && !shown, |words| words.line_clamp(lines)).child(selectable::words(words, ""));
     div().flex().flex_col().items_start().min_w_0().w_full().text_color(look(cx).text_muted).child(words).children(button).into_any_element()
 }
 

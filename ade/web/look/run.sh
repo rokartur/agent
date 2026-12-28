@@ -10,5 +10,7 @@ export ADE_APP=${ADE_APP:-/Volumes/Kingston/ade-gpui-reference/Agent.app/Content
 if [[ ${LOOK:-scenes} = pieces ]]; then config=look/pieces.config.ts gpui=look/pieces.ts; else config=look/look.config.ts gpui=look/gpui.ts; fi
 if [[ "$1" != gpui ]]; then bunx playwright test --config $config; fi
 if [[ "$1" != web ]]; then
+  export ADE_TEST_BEHIND=$PWD/../target/.e2e-behind.dylib
+  [[ $ADE_TEST_BEHIND -nt ../scripts/e2e-behind.m ]] || clang -dynamiclib -fobjc-arc -framework AppKit ../scripts/e2e-behind.m -o "$ADE_TEST_BEHIND"
   ADE_GPUI=${ADE_GPUI:-$PWD/../target/debug/ade} bun $gpui
 fi

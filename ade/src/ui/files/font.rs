@@ -12,9 +12,8 @@ use gpui_kit::{Context, Role, SharedString, Task, Window, div, px};
 
 use super::view::{Load, Preview, Source, load};
 use crate::look::{fade, look, mono_family};
-use crate::ui::files::rows::words;
 use crate::ui::kit::scroll_area::ScrollArea;
-use crate::ui::kit::selectable::selectable;
+use crate::ui::kit::selectable::{selectable, words};
 
 const MAX: u64 = 10 << 20;
 const SAMPLE: &str = "The quick brown fox jumps over the lazy dog.";

@@ -16,11 +16,11 @@ use super::kind::{FULL_MAX, extension, mask_frontmatter};
 use super::link::{self, Target, file_link};
 use super::notebook::{self, CellKind, Notebook, Output};
 use super::view::{Find, Found, Load, Preview, Source, frame, load, mark, read};
-use super::{image, outside, review, rows};
+use super::{image, outside, review};
 use crate::look::{look, mono_family, radius, text};
 use crate::ui::kit::markdown::{DrawPicture, Markdown, Places};
 use crate::ui::kit::scroll_area::ScrollArea;
-use crate::ui::kit::selectable::selectable;
+use crate::ui::kit::selectable::{selectable, words};
 
 enum Content {
     Markdown {
@@ -212,7 +212,7 @@ impl DocumentView {
                     return self.markdown(("cell", index), cell.source.clone().into(), cx).pictures(named).into_any_element();
                 }
                 let count = if cell.kind == CellKind::Code { format!("[{}]", cell.count.map_or(" ".to_string(), |count| count.to_string())) } else { String::new() };
-                let code = |line: String| text(div(), 400, 12., 16.).font_family(mono.clone()).child(rows::words(line, "\n\n").said());
+                let code = |line: String| text(div(), 400, 12., 16.).font_family(mono.clone()).child(words(line, "\n\n").said());
                 let source = ScrollArea::plain("source", ScrollbarAxis::Horizontal)
                     .wide()
                     .flex_1()

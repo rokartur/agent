@@ -31,6 +31,7 @@ use std::rc::Rc;
 
 use ade_host::providers::ProviderChange;
 use ade_host::providers::provider_change;
+use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, SharedString, Window, div, px};
 
@@ -43,6 +44,7 @@ pub use recovery::settings as limit_recovery;
 use crate::host;
 use crate::query;
 use crate::ui::kit::dialog::{Dialog, Header, body};
+use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::settings::Place;
 use crate::ui::settings::layout::Frame;
 use page::{PROVIDERS, Providers};
@@ -74,7 +76,7 @@ pub fn show_page(closed: impl Fn(&mut Window, &mut App) + 'static, window: &mut 
     let (wide, high) = ((view.width * 0.94).min(px(1024.)), (view.height * 0.88).min(px(736.)));
     let page = cx.new(|cx| Providers::new(None, None, f32::from(wide) - 48., cx));
     Dialog::new(move |dialog, _, _| {
-        let page = div().id("providers").min_h_0().flex_1().overflow_y_scroll().child(page.clone());
+        let page = ScrollArea::plain("providers", ScrollbarAxis::Vertical).flex_1().child(page.clone());
         div()
             .flex()
             .flex_col()

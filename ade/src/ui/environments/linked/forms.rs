@@ -8,10 +8,11 @@ use std::rc::Rc;
 use ade_host::linked_hosts::{self as host_side, Access, Answer, BatchReport, InvitationTicket, LinkedHostsView, Pr, RequestView};
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClipboardItem, Context, Entity, Role, SharedString, Subscription, Window, base, div, px};
+use gpui_kit::{AnyElement, App, Context, Entity, Role, SharedString, Subscription, Window, base, div, px};
 
 use super::data;
 use super::model::{ACCESS_NOTE, Said, address_problem, ended, linked_notice, looks_like_code, outcome, request_outcome, request_title, until};
+use crate::clipboard;
 use crate::host;
 use crate::i18n::tr;
 use crate::look::{look, radius, text};
@@ -447,8 +448,11 @@ impl Invite {
     fn copies(&self, id: &'static str, variant: Variant, label: SharedString, words: String, cx: &mut Context<Invite>) -> Button {
         let label = if self.copied == words { "Copied".into() } else { label };
         small(id, variant, label).on_click(cx.listener(move |this, _, _, cx| {
-            cx.write_to_clipboard(ClipboardItem::new_string(words.clone()));
-            this.copied = words.clone();
+            if clipboard::copy(&words, cx) {
+                (this.copied, this.error) = (words.clone(), SharedString::default());
+            } else {
+                this.error = "Could not copy. Select the code and copy it yourself.".into();
+            }
             cx.notify();
         }))
     }

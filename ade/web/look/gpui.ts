@@ -4,17 +4,19 @@ import { spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import { newHome, sandboxEnv } from "../e2e/app";
+import { sandboxEnv } from "../e2e/app";
 import { App as NativeApp } from "../e2e/gpui/app";
 import { Page as NativePage } from "../e2e/gpui/page";
 import { compare } from "./compare";
-import { chosen, environment, type Scene } from "./scenes";
+import { chosen, environment, homeOf, type Scene } from "./scenes";
 
 const out = process.env.LOOK_OUT!;
 mkdirSync(out, { recursive: true });
+// Keeps the Studio's own pointer out of the windows: it took the hover from what a picture shows.
+const BEHIND = process.env.ADE_TEST_BEHIND ? { DYLD_INSERT_LIBRARIES: process.env.ADE_TEST_BEHIND } : {};
 
 for (const [name, scene] of chosen(process.env.LOOK_SCENES)) {
-  const home = newHome();
+  const home = homeOf(name);
   await scene.seed(home);
   if (scene.storage) {
     mkdirSync(join(home, ".agents", "app"), { recursive: true });
@@ -23,7 +25,7 @@ for (const [name, scene] of chosen(process.env.LOOK_SCENES)) {
   const [width, height] = scene.size ?? [1100, 780];
   const shot = (theme: string) => join(out, `${name}-${theme}.gpui.png`);
   const lines = ["wait 1500", "appearance light", ...(scene.gpui ?? []), `move 1 ${height - 1}`, "wait 1000", `screenshot ${shot("light")}`, "appearance dark", "wait 1000", `screenshot ${shot("dark")}`];
-  const env = { ...sandboxEnv(home, environment(scene, home)), GPUI_KIT_DRIVER: "stdin", GPUI_KIT_DRIVER_SIZE: `${width}x${height}`, ADE_REDUCED_MOTION: "1" };
+  const env = { ...sandboxEnv(home, environment(scene, home)), GPUI_KIT_DRIVER: "stdin", GPUI_KIT_DRIVER_SIZE: `${width}x${height}`, ADE_REDUCED_MOTION: "1", ...BEHIND };
   // LOOK_BOXES writes where every text stands, for `boxes.py` beside the page's own.
   if (process.env.LOOK_BOXES || (!scene.gpui && scene.web)) {
     await press(name, scene, home, [width, height], shot);
@@ -55,7 +57,7 @@ async function press(
   shot: (theme: string) => string,
 ) {
   const port = process.env.ADE_E2E_PORT!;
-  const env = { ...sandboxEnv(home, environment(scene, home)), ADE_E2E_LISTEN: port, ADE_REDUCED_MOTION: "1" };
+  const env = { ...sandboxEnv(home, environment(scene, home)), ADE_E2E_LISTEN: port, ADE_REDUCED_MOTION: "1", ...BEHIND };
   const app = spawn(process.env.ADE_GPUI!, ["--harness"], { env, stdio: ["ignore", "inherit", "inherit"] });
   const ended = new Promise((resolve) => app.once("exit", resolve));
   try {

@@ -18,6 +18,14 @@ fn with<T>(act: impl FnOnce(&mut arboard::Clipboard) -> Result<T, arboard::Error
     act(own.as_mut().expect("it was just made"))
 }
 
+/// Copies `text` and says whether the system took it. Only macOS can be asked: Wayland tells what is on the clipboard
+/// later, and on Windows another program may be reading it.
+pub fn copy(text: impl Into<String>, cx: &App) -> bool {
+    let text = text.into();
+    cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+    !cfg!(target_os = "macos") || text.is_empty() || cx.read_from_clipboard().and_then(|item| item.text()).is_some_and(|now| now == text)
+}
+
 pub fn copy_image(image: &Image, cx: &mut App) {
     #[cfg(target_os = "linux")]
     if let Ok(picture) = image::load_from_memory(image.bytes()) {

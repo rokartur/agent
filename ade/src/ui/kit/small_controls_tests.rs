@@ -16,6 +16,7 @@ use super::scroll_area::ScrollArea;
 use super::segmented_control::SegmentedControl;
 use super::switch::Switch;
 use super::tabs::Tabs;
+use super::textarea::{Textarea, TextareaState};
 use super::tooltip::tip;
 use crate::look::{self, Choice, look};
 
@@ -42,6 +43,7 @@ fn set(stage: Entity<Stage>) -> impl Fn(usize, &mut Window, &mut App) {
 
 fn open(cx: &mut TestAppContext, draw: fn(usize, Entity<Stage>, &App) -> AnyElement) -> (AnyWindowHandle, Entity<Stage>) {
     cx.update(gpui_kit::init);
+    cx.update(crate::ui::kit::scroll_area::install);
     let mut stage = None;
     let window = cx.open_window(size(px(400.), px(400.)), |window, cx| {
         look::install(Choice { reduced_motion: true, ..Choice::default() }, window, cx);
@@ -233,5 +235,74 @@ fn an_area_scrolls_by_the_wheel_and_by_keys(cx: &mut TestAppContext) {
     for (key, to) in [("tab", -30.), ("down", -70.), ("end", -200.), ("home", 0.)] {
         cx.update_window(window, |_, window, cx| window.press(key, cx)).unwrap();
         assert_eq!(top(cx), to, "after {key}");
+    }
+}
+
+#[gpui_kit::test]
+fn an_area_scrolls_by_the_keys_of_what_is_in_it(cx: &mut TestAppContext) {
+    let (window, _) = open(cx, |_, _, _| {
+        let inner = ScrollArea::plain("inner", ScrollbarAxis::Vertical).h(px(100.)).child(Button::new("in").label("In")).child(div().id("inner rows").test_support().h(px(160.)));
+        let written = div().id("own").key_context("Input").focusable().tab_stop(true).h(px(20.));
+        let area = ScrollArea::plain("area", ScrollbarAxis::Vertical).h(px(300.)).child(written).child(inner).child(div().id("rows").test_support().h(px(500.)));
+        let taken = |event: &gpui_kit::KeyDownEvent, _: &mut Window, cx: &mut App| {
+            if event.keystroke.key == "pagedown" {
+                cx.stop_propagation();
+            }
+        };
+        div().on_key_down(taken).child(area).into_any_element()
+    });
+    let mut press = |key: &str| {
+        cx.update_window(window, |_, window, cx| {
+            window.press(key, cx);
+            window.render_frame(cx);
+            let (outer, inner) = (f32::from(window.find("rows").bounds().origin.y), f32::from(window.find("inner rows").bounds().origin.y));
+            (outer - 120., inner - outer)
+        })
+        .unwrap()
+    };
+    let start = press("tab");
+    assert_eq!(press("down"), start, "a field keeps its keys");
+    let in_button = press("tab");
+    assert_eq!(in_button, start);
+    assert_eq!(press("space"), start, "a button is pressed with it");
+    let inside = press("end");
+    assert!(inside.0 == start.0 && inside.1 < start.1, "the nearest area scrolls first");
+    assert_eq!(press("pagedown"), inside, "what stands around the area may take a key too");
+    assert_eq!(press("down"), (start.0 - 40., inside.1), "at its end the next one does");
+}
+
+/// A text area of ten rows in a window.
+struct Written(Entity<TextareaState>, bool);
+
+impl Render for Written {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let field = Textarea::new(&self.0, "Script");
+        div().child(div().id("around").test_support().w(px(300.)).child(if self.1 { field.fixed() } else { field }))
+    }
+}
+
+#[gpui_kit::test]
+fn the_corner_of_a_text_area_drags_it_down_to_its_least_height(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    for fixed in [false, true] {
+        let window = cx.open_window(size(px(400.), px(600.)), |window, cx| {
+            look::install(Choice { reduced_motion: true, ..Choice::default() }, window, cx);
+            let state = cx.new(|cx| TextareaState::new(window, cx).rows(10));
+            let view = cx.new(|_| Written(state, fixed));
+            Root::new(view, window, cx)
+        });
+        let mut drag = |by: f32| {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                let corner = window.find("around").bounds().bottom_right() - point(px(5.), px(5.));
+                window.drag(corner, corner + point(px(0.), px(by)), cx);
+                window.render_frame(cx);
+                f32::from(window.find("around").bounds().size.height)
+            })
+            .unwrap()
+        };
+        let tall = drag(0.);
+        assert!(tall > 200.);
+        assert_eq!([drag(60.), drag(-100.), drag(-300.)], if fixed { [tall; 3] } else { [tall + 60., tall - 40., 80.] });
     }
 }

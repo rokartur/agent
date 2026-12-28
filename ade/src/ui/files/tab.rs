@@ -9,7 +9,7 @@ use ade_host::file_preview::{PreviewStat, RemoteWorkspace, preview_stat, remote_
 use ade_host::files::{FileListing, session_listing};
 use ade_host::window::SessionInfo;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClipboardItem, Context, Entity, FocusHandle, Focusable, Role, SharedString, Subscription, Task, Window, base, canvas, div, px};
+use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, Focusable, Role, SharedString, Subscription, Task, Window, base, canvas, div, px};
 
 use super::download::Download;
 use super::editor::{self, FileEditor};
@@ -22,6 +22,7 @@ use super::text::TextView;
 use super::view::{self, Handle, Source, Tool, failure, waiting};
 use super::watch::Watch;
 use super::{archive, database_view, document_view, font, hex, image, markdown, mermaid, page, pdf_view};
+use crate::clipboard;
 use crate::host;
 use crate::i18n::{tr, tr_with};
 use crate::look::{look, text};
@@ -291,7 +292,8 @@ impl Files {
                         async move { remote_workspace(app, id).await }
                     },
                     cx,
-                ).fresh_for(Duration::from_secs(30), cx);
+                )
+                .fresh_for(Duration::from_secs(30), cx);
                 let heard = cx.observe_in(&*held, window, |view, _, window, cx| view.listed(window, cx));
                 if held.data(cx).is_some() || held.error(cx).is_some() {
                     held.update(cx, |query, cx| query.refetch(cx));
@@ -646,12 +648,12 @@ impl Files {
                 }
             };
             let copied = this.update(cx, |view, cx| {
-                if let Ok(bytes) = &read {
+                let copied = read.as_ref().is_ok_and(|bytes| {
                     let text = String::from_utf8_lossy(bytes);
-                    cx.write_to_clipboard(ClipboardItem::new_string(text.strip_prefix('\u{feff}').unwrap_or(&text).to_string()));
-                }
-                set(view, read.is_ok(), read.is_err(), cx);
-                read.is_ok()
+                    clipboard::copy(text.strip_prefix('\u{feff}').unwrap_or(&text), cx)
+                });
+                set(view, copied, !copied, cx);
+                copied
             });
             if matches!(copied, Ok(true)) {
                 cx.background_executor().timer(COPIED).await;

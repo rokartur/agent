@@ -13,7 +13,6 @@ use serde_json::{Value, json};
 
 use super::parts::summary;
 use crate::host;
-use crate::i18n::tr;
 use crate::look::{look, radius, text};
 use crate::query::{self, Held};
 use crate::ui::kit::button::{Button, Size, Variant};
@@ -205,12 +204,12 @@ fn update(kept: &Entity<Maintenance>, cx: &mut App) -> Task<Result<(), String>> 
 const INTERVALS: [(u64, &str); 5] = [(0, "Use background profile"), (60, "1 minute"), (300, "5 minutes"), (900, "15 minutes"), (3600, "1 hour")];
 
 /// `label` beside `control`.
-fn line(label: SharedString, control: impl IntoElement) -> Div {
+fn line(label: &'static str, control: impl IntoElement) -> Div {
     div().flex().flex_wrap().items_center().justify_between().gap(px(8.)).child(label).child(control)
 }
 
-fn hint(words: &str, cx: &App) -> Div {
-    text(div(), 400, 12., 16.).text_color(look(cx).text_secondary).child(tr(words, cx))
+fn hint(words: &'static str, cx: &App) -> Div {
+    text(div(), 400, 12., 16.).text_color(look(cx).text_secondary).child(words)
 }
 
 /// Drawn again whenever anything of it changes.
@@ -230,10 +229,10 @@ pub(super) fn wanted(window: &mut Window, cx: &mut App) -> (Option<bool>, u64) {
 /// The switch of the checks with what it does, and what went wrong.
 fn controls(kept: &Entity<Maintenance>, options: Options, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     let busy = kept.read(cx).saving || kept.read(cx).running;
-    let label = tr("Provider update checks", cx);
+    let label = "Provider update checks";
     let flip = kept.clone();
     let switch = Switch::new("provider-checks", options.checks)
-        .name(label.clone())
+        .name(label)
         .disabled(options.locked || busy)
         .on_change(move |on, _, cx| flip.update(cx, |kept, cx| kept.save(|request| request["checks"] = json!(on), cx)));
     let problem = kept.read(cx).problem.clone();
@@ -280,7 +279,7 @@ pub fn fold(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
         Ok(options) => options?,
         Err(problem) => return Some(problem),
     };
-    let (head, shown) = summary("maintenance", tr("Provider maintenance", cx), window, cx);
+    let (head, shown) = summary("maintenance", "Provider maintenance", window, cx);
     let inset = Frame::of(window, cx).inset;
     let lines = if shown { opened(&kept, options, window, cx) } else { Vec::new() };
     // The web's list has its gap to the summary also when it is empty.
@@ -293,19 +292,19 @@ fn opened(kept: &Entity<Maintenance>, options: Options, window: &mut Window, cx:
     let (rows, asked, running, busy) = (state.rows.clone(), state.asked.clone(), state.running, state.saving || state.running);
     let disabled = options.locked || busy;
 
-    let every = tr("Health refresh interval", cx);
-    let choices = INTERVALS.map(|(seconds, label)| Choice::new(seconds.to_string(), tr(label, cx)));
+    let every = "Health refresh interval";
+    let choices = INTERVALS.map(|(seconds, label)| Choice::new(seconds.to_string(), label));
     let choose = kept.clone();
-    let select = Select::new("health-interval", every.clone(), options.seconds.to_string()).options(choices).disabled(disabled).w_auto().px(px(8.)).on_change(move |value, _, cx| {
+    let select = Select::new("health-interval", every, options.seconds.to_string()).options(choices).disabled(disabled).w_auto().px(px(8.)).on_change(move |value, _, cx| {
         let seconds: u64 = value.parse().unwrap_or(0);
         choose.update(cx, |kept, cx| kept.save(|request| request["seconds"] = json!(seconds), cx));
     });
     lines.push(line(every, select).into_any_element());
     lines.push(hint("The background profile can pause checks or require a longer interval.", cx).into_any_element());
 
-    let name = tr("Automatically update provider CLIs", cx);
+    let name = "Automatically update provider CLIs";
     let flip = kept.clone();
-    let switch = Switch::new("automatic-updates", options.automatic).name(name.clone()).disabled(disabled || !options.checks).on_change(move |on, _, cx| {
+    let switch = Switch::new("automatic-updates", options.automatic).name(name).disabled(disabled || !options.checks).on_change(move |on, _, cx| {
         flip.update(cx, |kept, cx| {
             if on {
                 kept.asked = Some(Asked::Automatic);
@@ -335,28 +334,28 @@ fn opened(kept: &Entity<Maintenance>, options: Options, window: &mut Window, cx:
     let check = Button::new("check-updates")
         .variant(Variant::Secondary)
         .size_of(Size::Sm)
-        .label(tr("Check for CLI updates", cx))
+        .label("Check for CLI updates")
         .disabled(disabled || asked.is_some())
         .on_click(move |_, _, cx| check.update(cx, |kept, cx| kept.run(None, cx)));
-    let all = (!available.is_empty()).then(|| Button::new("update-all").size_of(Size::Sm).label(tr("Update all", cx)).disabled(disabled || asked.is_some()).on_click(asks(kept, available)));
+    let all = (!available.is_empty()).then(|| Button::new("update-all").size_of(Size::Sm).label("Update all").disabled(disabled || asked.is_some()).on_click(asks(kept, available)));
     lines.push(div().flex().flex_wrap().gap(px(8.)).child(check).children(all).into_any_element());
-    let status = |id: &'static str, words: &str, cx: &App| div().id(id).role(Role::Status).child(tr(words, cx)).into_any_element();
+    let status = |id: &'static str, words: &'static str| div().id(id).role(Role::Status).child(words).into_any_element();
     if running {
-        lines.push(status("checking", "Checking provider installations…", cx));
+        lines.push(status("checking", "Checking provider installations…"));
     }
     if rows.as_ref().is_some_and(Vec::is_empty) {
-        lines.push(status("no-updates", "No eligible updates found.", cx));
+        lines.push(status("no-updates", "No eligible updates found."));
     }
     for (at, row) in rows.into_iter().flatten().enumerate() {
         let latest = row.latest.as_ref().map(|latest| format!(" → {latest}")).unwrap_or_default();
         let words = div().child(format!("{} {}{latest}", row.package, row.current));
         let state = match &row.error {
             Some(error) => div().id(("release-error", at)).role(Role::Alert).child(error.clone()).into_any_element(),
-            None if row.updated => div().id(("updated", at)).role(Role::Status).child(tr("Updated", cx)).into_any_element(),
+            None if row.updated => div().id(("updated", at)).role(Role::Status).child("Updated").into_any_element(),
             None => Button::new(("update", at))
                 .size_of(Size::Sm)
                 .variant(Variant::Secondary)
-                .label(tr("Update now", cx))
+                .label("Update now")
                 .disabled(disabled || asked.is_some())
                 .on_click(asks(kept, vec![row.clone()]))
                 .into_any_element(),
@@ -369,30 +368,30 @@ fn opened(kept: &Entity<Maintenance>, options: Options, window: &mut Window, cx:
 
 fn confirm(kept: &Entity<Maintenance>, asked: Asked, disabled: bool, busy: bool, cx: &App) -> AnyElement {
     let question: SharedString = match &asked {
-        Asked::Automatic => tr("Install global npm updates automatically after 24 hours, only while agents are idle? Failed updates retry once a day later.", cx),
+        Asked::Automatic => "Install global npm updates automatically after 24 hours, only while agents are idle? Failed updates retry once a day later.".into(),
         Asked::These(rows) => {
             let packages: Vec<String> = rows.iter().map(|row| format!("{}@{}", row.package, row.latest.as_deref().unwrap_or_default())).collect();
-            format!("{} {}", tr("Install these global npm updates?", cx), packages.join(", ")).into()
+            format!("Install these global npm updates? {}", packages.join(", ")).into()
         }
     };
     let (go, back) = (kept.clone(), kept.clone());
-    let yes = Button::new("confirm-updates").size_of(Size::Sm).label(tr("Confirm updates", cx)).disabled(disabled).on_click(move |_, _, cx| {
+    let yes = Button::new("confirm-updates").size_of(Size::Sm).label("Confirm updates").disabled(disabled).on_click(move |_, _, cx| {
         go.update(cx, |kept, cx| match asked.clone() {
             Asked::Automatic => kept.save(|request| (request["automatic"], request["confirmed"]) = (json!(true), json!(true)), cx),
             Asked::These(rows) => kept.run(Some(rows), cx),
         })
     });
-    let no = Button::new("cancel-updates").size_of(Size::Sm).variant(Variant::Ghost).label(tr("Cancel", cx)).disabled(busy).on_click(move |_, _, cx| {
+    let no = Button::new("cancel-updates").size_of(Size::Sm).variant(Variant::Ghost).label("Cancel").disabled(busy).on_click(move |_, _, cx| {
         back.update(cx, |kept, cx| {
             kept.asked = None;
             cx.notify();
         })
     });
-    let warning = tr("Packages may run installation scripts with your account’s permissions.", cx);
+    let warning = "Packages may run installation scripts with your account’s permissions.";
     div()
         .id("confirm-provider-updates")
         .role(Role::Group)
-        .aria_label(tr("Confirm provider updates", cx))
+        .aria_label("Confirm provider updates")
         .flex()
         .flex_col()
         .gap(px(8.))

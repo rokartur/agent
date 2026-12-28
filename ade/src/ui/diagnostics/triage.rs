@@ -12,9 +12,10 @@ use ade_host::diagnostics::{DiagnosticsAbout, diagnostics_about, triage_prepare}
 use ade_host::shell::AppHandle;
 use gpui_kit::base::Placement;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClipboardItem, FontWeight, Global, Role, Task, Window, div, px};
+use gpui_kit::{AnyElement, App, FontWeight, Global, Role, Task, Window, div, px};
 
 use super::parts::{Copied, mono};
+use crate::clipboard;
 use crate::host;
 use crate::i18n::{tr, tr_with};
 use crate::look::{look, radius, text};
@@ -94,7 +95,11 @@ pub fn start(opens: impl FnOnce(&mut Window, &mut App) + 'static, window: &mut W
                     let words = tr_with("{description} Run {command} in a terminal on this machine instead.", &[("description", &error), ("command", &command)], cx);
                     let toast = Toast::error(tr("Could not start triage", cx)).id(id).description(words).stays(Stays::UntilClosed);
                     // With no session to show, the notice is the only place to point at the terminal.
-                    let toast = toast.action(tr("Copy command", cx), move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(command.clone())));
+                    let toast = toast.action(tr("Copy command", cx), move |_, window, cx| {
+                        if !clipboard::copy(command.clone(), cx) {
+                            toast_stack::show(Toast::error(tr_with("Could not copy. Type {command} instead.", &[("command", &command)], cx)), window, cx);
+                        }
+                    });
                     toast_stack::show(toast, window, cx);
                 }
             }
@@ -120,6 +125,8 @@ pub fn hero(window: &mut Window, cx: &mut App) -> AnyElement {
         let code = |words: &str| mono(text(div(), 400, 12., 16.), cx).whitespace_nowrap().child(words.to_string());
         let words = if copied.read(cx).now {
             div().child(tr("Copied", cx))
+        } else if copied.read(cx).failed {
+            div().min_w_0().truncate().child(tr_with("Could not copy. Type {command} instead.", &[("command", &command)], cx))
         } else {
             div()
                 .flex()

@@ -6,9 +6,10 @@ use std::rc::Rc;
 use ade_core::layout::Tab;
 use gpui_kit::component::input as kit;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClipboardItem, Context, Div, Entity, FocusHandle, Focusable as _, KeyDownEvent, SharedString, Stateful, Subscription, WeakEntity, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Div, Entity, FocusHandle, Focusable as _, KeyDownEvent, SharedString, Stateful, Subscription, WeakEntity, Window, div, px};
 
 use super::{Workspace, browser_tab, lane};
+use crate::clipboard;
 use crate::i18n::{tr, tr_with};
 use crate::look::{fade, look, radius, text};
 use crate::ui::dock::layout::{Group, Region, Zone, tab_key};
@@ -63,9 +64,11 @@ impl Workspace {
         };
         match tab {
             Tab::Lane { .. } if place.is_some() => {
-                row("Copy session ID", false, |_, tab, _, cx| {
-                    if let Tab::Lane { session } = tab {
-                        cx.write_to_clipboard(ClipboardItem::new_string(session.clone()));
+                row("Copy session ID", false, |workspace, tab, _, cx| {
+                    if let Tab::Lane { session } = tab
+                        && !clipboard::copy(session, cx)
+                    {
+                        workspace.problem("Could not copy the session ID. Check clipboard access and try again.", cx);
                     }
                 });
                 row("Open in main view", false, |workspace, tab, window, cx| {
@@ -74,9 +77,11 @@ impl Workspace {
                     }
                 });
             }
-            Tab::Terminal { .. } => row("Copy terminal ID", false, |_, tab, _, cx| {
-                if let Tab::Terminal { terminal } = tab {
-                    cx.write_to_clipboard(ClipboardItem::new_string(terminal.clone()));
+            Tab::Terminal { .. } => row("Copy terminal ID", false, |workspace, tab, _, cx| {
+                if let Tab::Terminal { terminal } = tab
+                    && !clipboard::copy(terminal, cx)
+                {
+                    workspace.problem("Could not copy the terminal ID. Check clipboard access and try again.", cx);
                 }
             }),
             Tab::Files if self.previewed(tab).is_some() => row("Keep open", false, |workspace, _, _, cx| workspace.keep_file(cx)),
@@ -87,7 +92,9 @@ impl Workspace {
             row("Copy path", false, |workspace, tab, _, cx| {
                 if let (Some(path), Some(owner)) = (workspace.previewed(tab), workspace.place(tab)) {
                     let root = owner.remote_cwd.as_deref().unwrap_or(&owner.cwd);
-                    cx.write_to_clipboard(ClipboardItem::new_string(selection::file_path(root, &path)));
+                    if !clipboard::copy(selection::file_path(root, &path), cx) {
+                        workspace.problem("Could not copy the path. Check clipboard access and try again.", cx);
+                    }
                 }
             });
         }

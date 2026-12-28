@@ -963,7 +963,7 @@ impl QuestionForm {
                 let size = 14.;
                 // With the engine's own 10 px beside the text and 8 over it, the web's 12 on every side. It breaks its lines
                 // 10 px before the end of its room.
-                let area = text(Textarea::new(state, label).border_0().bg(clear).rounded(px(0.)), 400, size, 22.75).px(px(2.)).py(px(0.));
+                let area = text(Textarea::new(state, label).fixed().border_0().bg(clear).rounded(px(0.)), 400, size, 22.75).px(px(2.)).py(px(0.));
                 let area = area.min_h(px(62.)).max_h(px(168.)).disabled(self.busy()).error(error);
                 let this = cx.entity().downgrade();
                 let pastes = cx.listener(|this, _: &input::Paste, _, cx| {

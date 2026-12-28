@@ -7,7 +7,7 @@ use gpui_kit::{App, Pixels, Role, Window, div, px, relative};
 
 use super::format;
 use super::model::{Pace, Runs, STALE, ago, display, limit_notes, pooled, provider_label, resets_in, window_state, window_title};
-use super::parts::{Cell, Table, column, ghost, heading, heat, meter, notes, quiet, small};
+use super::parts::{Cell, Column, Table, column, ghost, heading, heat, meter, notes, quiet, small};
 use super::plan::shared_usage;
 use crate::look::{fade, look, page_width, radius, text};
 use crate::prefs;
@@ -157,7 +157,9 @@ fn section(id: &'static str, title: &'static str, about: &'static str, cx: &App)
     div().id((id, 0usize)).role(Role::Region).aria_label(title).flex().flex_col().gap(px(12.)).child(heading(id, title)).child(quiet(about, cx))
 }
 
-const WINDOWS: [&str; 5] = ["Requests 5 h", "Requests 7 d", "Tokens 5 h", "Tokens 7 d", "Last used"];
+fn windows() -> impl Iterator<Item = Column> {
+    ["Requests 5 h", "Requests 7 d", "Tokens 5 h", "Tokens 7 d"].map(column).into_iter().chain([column("Last used").uneven()])
+}
 
 fn figures(requests: [u32; 2], tokens: [u64; 2], last: u64, now: i64, tag: &str) -> impl Iterator<Item = Cell> + use<> {
     let counts = requests.map(|count| Cell::strong(format::count(count.into(), tag)));
@@ -171,7 +173,7 @@ fn local(limits: &UsageLimits, now: i64, room: Pixels, cx: &App) -> impl IntoEle
         let agent = Cell { mark: Some(row.provider.clone()), ..Cell::strong(provider_label(&row.provider)) };
         std::iter::once(agent).chain(figures([row.requests_5h, row.requests_7d], [row.tokens_5h, row.tokens_7d], row.last_at, now, &tag)).collect()
     });
-    let columns = std::iter::once(column("Agent").left()).chain(WINDOWS.map(column)).collect();
+    let columns = std::iter::once(column("Agent").left()).chain(windows()).collect();
     let about = "What agents run on their own spent here in the last 5 hours and 7 days, from their own history. This is spending, not what is left of a plan.";
     section("usage-local", "Used on this computer", about, cx).child(Table { id: "local", name: "Spending by agent run on its own".into(), columns, rows: rows.collect(), room, highest: None })
 }
@@ -188,6 +190,6 @@ fn accounts(limits: &UsageLimits, now: i64, room: Pixels, cx: &App) -> impl Into
         let names = [Cell::strong(provider_label(&row.provider)), Cell { mono: true, ..Cell::quiet(row.account.clone()) }];
         names.into_iter().chain(figures([row.requests_5h, row.requests_7d], [row.tokens_5h, row.tokens_7d], row.last_at, now, &tag)).collect()
     });
-    let columns = [column("Provider").left(), column("Account").left()].into_iter().chain(WINDOWS.map(column)).collect();
+    let columns = [column("Provider").left(), column("Account").left()].into_iter().chain(windows()).collect();
     section.child(Table { id: "accounts", name: "Account activity by time window".into(), columns, rows: rows.collect(), room, highest: None })
 }

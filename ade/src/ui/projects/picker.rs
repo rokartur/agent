@@ -9,7 +9,7 @@ use gpui_kit::TestSupportExt as _;
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::scroll::ScrollbarAxis;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClipboardItem, Context, Div, KeyDownEvent, SharedString, Subscription, Window, div, px, relative};
+use gpui_kit::{AnyElement, App, Context, Div, KeyDownEvent, SharedString, Subscription, Window, div, px, relative};
 
 use super::Intent;
 use super::raw::{Text, alert, check, footer, listbox, mono, note, option, paragraph, pre, row, small, small_button, status};
@@ -18,6 +18,7 @@ use super::worktrees::{
     Choice, Remembered, available_modes, cycle_mode, filter_refs, initial_choice, locked_reason, missing, mode_label, relative_time, remember, remembered, reuse_previous, script_to_approve,
     short_hash, sort_refs, tail, to_pick,
 };
+use crate::clipboard;
 use crate::host;
 use crate::look::look;
 use crate::query::{self, Held};
@@ -29,6 +30,7 @@ use crate::ui::kit::menu::Item;
 use crate::ui::kit::overlay::Initial;
 use crate::ui::kit::popover::Popover;
 use crate::ui::kit::scroll_area::ScrollArea;
+use crate::ui::kit::toast_stack::{self, Toast};
 use crate::ui::nav::{Go, go, shown};
 use crate::ui::{data, drafts};
 
@@ -570,7 +572,11 @@ pub fn branch_menu(branch: SharedString, child: impl IntoElement) -> AnyElement 
     let target = div().flex().min_w_0().child(child);
     context_menu(target, move |items, _, _| {
         let branch = branch.clone();
-        items.item(Item::new("Copy branch name").on_select(move |_, cx| cx.write_to_clipboard(ClipboardItem::new_string(branch.to_string()))))
+        items.item(Item::new("Copy branch name").on_select(move |window, cx| {
+            if !clipboard::copy(branch.to_string(), cx) {
+                toast_stack::show(Toast::error("Could not copy the branch name. Check clipboard access and try again."), window, cx);
+            }
+        }))
     })
     .into_any_element()
 }

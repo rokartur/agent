@@ -44,7 +44,9 @@ export function launchWith(launch: Launch, home: string, args: string[], env: Re
 
 export const chat = (page: Page) => page.getByTestId("chat");
 export const composer = (page: Page) => chat(page).getByRole("textbox", { name: "Message", exact: true });
-export const toasts = (page: Page) => page.locator(".add-project-toasts");
+export const toasts = (page: Page) => page.locator("#toasts");
+/** The toasts that are there; a leaving one has no role any more. The front one is the last. */
+export const cards = (page: Page) => toasts(page).locator('[role="alert"], [role="status"]');
 
 /**
  * Waits for a notice that says each of `texts`, then closes every notice on screen. The stack keeps the last few, so
@@ -52,11 +54,10 @@ export const toasts = (page: Page) => page.locator(".add-project-toasts");
  */
 export async function notice(page: Page, ...texts: string[]) {
   for (const text of texts) await expect(toasts(page).getByText(text).first()).toBeVisible({ timeout: 15_000 });
-  await page.evaluate(() => {
-    const close = '.add-project-toasts button[aria-label="Dismiss notification"]';
-    for (const button of document.querySelectorAll<HTMLButtonElement>(close)) button.click();
-  });
-  await expect(toasts(page).getByRole("listitem")).toHaveCount(0);
+  // Under the pointer the stack opens and its toasts stay.
+  await cards(page).last().hover();
+  while ((await cards(page).count()) > 0)
+    await cards(page).last().getByRole("button", { name: "Dismiss notification" }).click();
 }
 
 /** Waits for the workspace with session `id` in front. */

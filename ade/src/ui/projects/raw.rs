@@ -13,6 +13,7 @@ use crate::look::{look, radius, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::input::InputState;
+use crate::ui::kit::label::Label;
 use crate::ui::kit::markdown::prose;
 use crate::ui::kit::menu::{Item, Menu};
 use crate::ui::kit::scroll_area::ScrollArea;
@@ -384,10 +385,16 @@ impl Area {
     }
 }
 
-/// A sentence with a path in it, in the monospaced font, that wraps as one text.
-pub fn sentence(before: &str, path: &str, after: &str, cx: &App) -> StyledText {
-    let at = before.len()..before.len() + path.len();
-    // A font of its own reaches only a whole run, so the path is made one first.
+/// A sentence with a name in the monospaced font in it, that wraps as one text.
+pub fn sentence(before: &str, name: &str, after: &str, cx: &App) -> StyledText {
+    let at = before.len()..before.len() + name.len();
+    // A font of its own reaches only a whole run, so the name is made one first.
     let run = (at.clone(), HighlightStyle::default());
-    StyledText::new(format!("{before}{path}{after}")).with_highlights([run]).with_font_family_overrides([(at, look(cx).mono.family.clone())])
+    StyledText::new(format!("{before}{name}{after}")).with_highlights([run]).with_font_family_overrides([(at, look(cx).mono.family.clone())])
+}
+
+/// The same with a path, which a line may end anywhere in.
+pub fn with_path(before: &str, path: &str, after: &str, cx: &App) -> Label {
+    let at = before.len()..before.len() + path.len();
+    Label::new(format!("{before}{path}{after}")).code(at, look(cx).mono.family.clone())
 }

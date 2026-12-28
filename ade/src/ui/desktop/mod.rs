@@ -28,10 +28,10 @@ use ade_host::desktop::{desktop_menu_action, desktop_state};
 use ade_host::forge::{self, ForgeScope};
 use ade_host::window::SessionInfo;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ClipboardItem, Context, Entity, Role, SharedString, Subscription, Window, div, px};
+use gpui_kit::{App, Context, Entity, Role, SharedString, Subscription, Window, div, px};
 use serde_json::Value;
 
-use self::copy::{NO_DRAFT, NO_REPOSITORY, NO_SESSION, PROMPT_COPY_FAILED, Reference};
+use self::copy::{NO_DRAFT, NO_REPOSITORY, NO_SESSION, NOT_TAKEN, PROMPT_COPY_FAILED, Reference};
 use self::notifications::Waiting;
 use self::prompt_link::LinkContext;
 use self::updates::everything_dialog;
@@ -39,6 +39,7 @@ use super::kit::toast_stack::{Stays, Toast, show};
 use super::nav::{self, Go, Page};
 use super::settings::memory;
 use super::{data, drafts, keys::Command};
+use crate::clipboard;
 use crate::host;
 use crate::query::Held;
 
@@ -261,7 +262,8 @@ impl Desktop {
         };
         if !with_context {
             match copy::prompt_link(&draft.text, &LinkContext::default()) {
-                Ok(link) => cx.write_to_clipboard(ClipboardItem::new_string(link)),
+                Ok(link) if clipboard::copy(&link, cx) => {}
+                Ok(_) => drop(show(failed(NOT_TAKEN.into()), window, cx)),
                 Err(error) => drop(show(failed(error), window, cx)),
             }
             return;
@@ -272,7 +274,10 @@ impl Desktop {
             let context = copy::context(&draft, remote.as_ref());
             let _ = cx.update(|window, cx| match copy::prompt_link(&draft.text, &context) {
                 Ok(link) => {
-                    cx.write_to_clipboard(ClipboardItem::new_string(link));
+                    if !clipboard::copy(link, cx) {
+                        show(failed(NOT_TAKEN.into()), window, cx);
+                        return;
+                    }
                     if context.repository.is_none() {
                         show(Toast::info("Prompt link copied").description(NO_REPOSITORY), window, cx);
                     }
@@ -292,13 +297,13 @@ impl Desktop {
         let links = host::call(move |app| async move { forge::forge_links(app.state(), id).await }, cx);
         cx.spawn_in(window, async move |_, cx| {
             let links = links.await.unwrap_or_default();
-            let (title, value) = match copy::reference(&session, links.iter().map(|link| (link.kind.as_str(), link.url.as_str()))) {
-                Reference::PullRequest(url) => ("PR link copied", url),
-                Reference::Session(link) => ("Session copied", link),
+            let (title, wrong, value) = match copy::reference(&session, links.iter().map(|link| (link.kind.as_str(), link.url.as_str()))) {
+                Reference::PullRequest(url) => ("PR link copied", "Failed to copy PR link", url),
+                Reference::Session(link) => ("Session copied", "Failed to copy session", link),
             };
             let _ = cx.update(|window, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(value.clone()));
-                show(Toast::success(title).description(value).stays(Stays::For(copy::SHOWN)), window, cx)
+                let toast = if clipboard::copy(&value, cx) { Toast::success(title).description(value).stays(Stays::For(copy::SHOWN)) } else { Toast::error(wrong).description(NOT_TAKEN) };
+                show(toast, window, cx)
             });
         })
         .detach();

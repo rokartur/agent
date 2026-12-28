@@ -306,7 +306,11 @@ fn stopped_prompt(session: &str, Stopped { resend, failed }: Stopped, state: &En
             state.update(cx, |_, cx| cx.notify());
         })
     });
-    let said = if copied.read(cx).now { "Copied" } else { "Copy prompt" };
+    let said = match copied.read(cx) {
+        copied if copied.now => "Copied",
+        copied if copied.failed => "Could not copy",
+        _ => "Copy prompt",
+    };
     let prompt = resend.text.clone();
     let copy = small("copy", said, Variant::Secondary).on_click(move |_, _, cx| copied.update(cx, |copied, cx| copied.copy(prompt.clone(), std::time::Duration::from_secs(86_400), cx)));
     let shut = state.clone();

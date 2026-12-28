@@ -145,11 +145,16 @@ export function removeHome(home: string) {
 }
 
 /** A home for one app: its store lands in `.agents/app` there. */
-export function newHome(prefix: "ade-t3-e2e-" | "ade-t3-serve-" = "ade-t3-e2e-") {
+export function newHome(prefix: "ade-t3-e2e-" | "ade-t3-serve-" = "ade-t3-e2e-", name?: string) {
   const root = process.platform !== "win32" && Buffer.byteLength(tmpdir()) > 52 ? "/tmp" : tmpdir();
   // macOS aliases /tmp to /private/tmp. The app, the CLI and the cleanup registry need one identity.
   // Windows gives the 8.3 name of the temporary folder, which only the native call spells out.
-  const home = realpathSync.native(mkdtempSync(join(root, prefix)));
+  const named = name && join(root, prefix + name);
+  if (named) {
+    rmSync(named, { recursive: true, force: true });
+    mkdirSync(named);
+  }
+  const home = realpathSync.native(named || mkdtempSync(join(root, prefix)));
   if (!homes.size) process.once("exit", removeHomes);
   homes.add(home);
   return home;

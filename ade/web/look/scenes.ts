@@ -1,10 +1,11 @@
 // The states both interfaces are shown in. `web` drives the web interface to it over CDP; `gpui` is lines for the kit's
 // driver (docs/driver.md in rokartur/gpui-kit). Both start on the same home, at 1100×780 and 2x.
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import type { Page } from "@playwright/test";
-import { seedIndex, seedSession } from "../e2e/app";
+import { newHome, seedIndex, seedSession } from "../e2e/app";
 import { tools, usage } from "./reports-home";
 import { REVIEW } from "./review-scenes";
 import { FILES } from "./files";
@@ -68,8 +69,12 @@ function add(a: number, b: number) {
 | test | 12 |
 `;
 
-/** Two projects under git, the first with a change on a branch, and threads with a rich reply. */
-export function work(home: string) {
+/** The home of the scene `name`: the same in both interfaces, which show its path, and as long as any other, for the sockets in it. */
+export const homeOf = (name: string) =>
+  newHome("ade-t3-e2e-", createHash("sha256").update(`${process.env.LOOK_PORT} ${name}`).digest("hex").slice(0, 6));
+
+/** Two projects under git, the first with a change on a branch, and threads with a rich reply. `added` lists them as projects too. */
+export function work(home: string, added = false) {
   const [app, site] = [join(home, "work", "app"), join(home, "work", "site")];
   for (const dir of [app, site]) {
     mkdirSync(join(dir, "src"), { recursive: true });
@@ -90,6 +95,7 @@ export function work(home: string) {
     session(app, "t2", "Add a second page to the settings, with a very long title that does not fit", 60),
     session(site, "t3", "Site colors", 60 * 26),
     session(site, "t4", "Deploy", 60 * 24 * 9),
+    ...(added ? [app, site] : []).map((path) => ({ kind: "project", path })),
   ]);
   seedSession(home, "t1", records([prompt("The answer is wrong. Fix it."), ...turn({ type: "agent_text", text: RICH })]));
   for (const id of ["t2", "t3", "t4"])
@@ -431,7 +437,7 @@ export const SCENES: Record<string, Scene> = {
   settings_devices: { ...settingsPage("Devices"), ...PHONES },
   ...REVIEW,
   settings_appearance_editor: settingsPage("Appearance", [1100, 1400], scrolls(500), presses("Customize…")),
-  settings_projects: settingsPage("Projects"),
+  settings_projects: { ...settingsPage("Projects"), seed: (home) => work(home, true) },
   usage_access: usagePage(""),
   usage_cost: usagePage("1"),
   usage_tokens: usagePage("2"),
