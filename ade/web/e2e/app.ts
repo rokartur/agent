@@ -380,6 +380,10 @@ export function compose(page: Page, text: string, commit = false) {
 }
 
 /** Calls an app command, by the name and with the arguments the paired phone's page has for it. */
+/** The dialogs over the page: the settings and the usage page are dialogs of their own. */
+export const dialogOver = (page: Page) =>
+  page.getByRole("dialog").filter({ hasNot: page.getByRole("region", { name: /^(Settings|Usage)$/ }) });
+
 export function invoke(app: Page, command: string, args: Record<string, unknown> = {}) {
   return native(app).invoke(command, args);
 }

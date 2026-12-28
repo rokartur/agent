@@ -1,7 +1,7 @@
 import AxeBuilder from "./gpui/axe";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, newHome, seedIndex, test } from "./app";
+import { dialogOver, expect, newHome, seedIndex, test } from "./app";
 
 const SECRET = "sk-live-0123456789abcdefABCDEF";
 
@@ -54,7 +54,7 @@ test("the Tools page shows the files, hides secrets and writes what is switched"
   await expect(region.getByRole("group", { name: "MCP server local" }).getByText("Off", { exact: true })).toBeVisible();
 
   await region.getByRole("group", { name: "MCP server docs" }).getByRole("button", { name: "Edit" }).click();
-  const dialog = page.getByRole("dialog");
+  const dialog = dialogOver(page);
   await expect(dialog).toBeVisible();
   expect(await dialog.innerHTML()).not.toContain(SECRET);
   await dialog.getByRole("button", { name: "Save" }).click();
@@ -136,7 +136,7 @@ test("CMD-77 lifecycle hooks of the CLI's files are listed, a project's as skipp
   await expect(own).toContainText("Stop · *");
   await expect(own).toContainText("Skipped until you trust the project");
   await page.getByRole("button", { name: "Trust project…" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Trust project", exact: true }).click();
+  await dialogOver(page).getByRole("button", { name: "Trust project", exact: true }).click();
   await expect(own).not.toContainText("Skipped until you trust the project");
   await app.quit();
 });

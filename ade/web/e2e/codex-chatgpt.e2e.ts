@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { seedSettings } from "./sidebar-helpers";
-import { expect, invoke, newHome, readSession, seedIndex, test } from "./app";
+import { dialogOver, expect, invoke, newHome, readSession, seedIndex, test } from "./app";
 test.skip(process.platform === "win32", "The temporary Codex executable uses a POSIX launcher.");
 /** A Codex whose CLI login and ChatGPT profile keep their conversations apart, as two `CODEX_HOME`s do. */
 function fakeCodex(home: string) {
@@ -90,12 +90,12 @@ test("AGT-04: verify a separate ChatGPT profile, hide paid tiers and switch back
     await expect(action("activate")).rejects.toThrow(/did not confirm/);
     const connect = button("Connect a ChatGPT account instead");
     await connect.click();
-    await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).last().click();
+    await dialogOver(page).getByRole("button", { name: "Close", exact: true }).last().click();
     await expect(page.getByTestId("provider-auth-terminal")).toHaveCount(0);
     expect(await action("read")).toMatchObject({ active: false });
     writeFileSync(join(home, "allow"), "");
     await connect.click();
-    await page.getByRole("dialog").getByRole("button", { name: "Done", exact: true }).click();
+    await dialogOver(page).getByRole("button", { name: "Done", exact: true }).click();
     await expect(button("Manage usage")).toBeVisible();
     expect(await action("read")).toMatchObject({ active: true });
     await expect(button("Sign in with API key")).toHaveCount(0);
@@ -201,7 +201,7 @@ test("AGT-04: speed options and limit bars give way to Manage usage, and a threa
 
   await openCodex(page);
   await page.getByRole("button", { name: "Connect a ChatGPT account instead" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Done", exact: true }).click();
+  await dialogOver(page).getByRole("button", { name: "Done", exact: true }).click();
   const manage = page.getByRole("region", { name: "ChatGPT connection" }).getByRole("button", { name: "Manage usage" });
   await manage.click();
   await expect.poll(links).toEqual(["https://chatgpt.com/#settings/Usage"]);

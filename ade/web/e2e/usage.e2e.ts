@@ -9,7 +9,7 @@ import AxeBuilder from "./gpui/axe";
 import type { Locator, Page } from "@playwright/test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, invoke, newHome, removeHome, seedIndex, seedSession, test as base, type Launch } from "./app";
+import { dialogOver, expect, invoke, type Launch, newHome, removeHome, seedIndex, seedSession, test as base } from "./app";
 import { POWERSHELL } from "./native-chooser";
 
 const H = 3_600_000;
@@ -289,7 +289,7 @@ test("a price set for an unpriced model counts that model only, and persists", a
   const page = await open(app.page);
   await choose(page, "Cost");
   await page.getByRole("button", { name: "Set a price" }).click();
-  const dialog = app.page.getByRole("dialog");
+  const dialog = dialogOver(app.page);
   await expect(dialog).toContainText("mystery-model");
 
   // Nothing is saved from a field that is not a price.
@@ -424,7 +424,7 @@ test("a model's dialog shows its own figures", async ({ launch, usageHome: home 
     .getByRole("row", { name: /claude-opus-5-5/ })
     .getByRole("button")
     .click();
-  const dialog = app.page.getByRole("dialog");
+  const dialog = dialogOver(app.page);
   await expect(dialog).toContainText("claude-opus-5-5");
   await expect(dialog).toContainText("$2.88");
   await expect(dialog).toContainText("Cache hit rate");
@@ -938,7 +938,7 @@ test("USE-04 Map to uses the target price, survives a restart and can be removed
   let page = await open(app.page);
   await choose(page, "Cost");
   await page.getByRole("button", { name: "Set a price" }).click();
-  let dialog = app.page.getByRole("dialog");
+  let dialog = dialogOver(app.page);
   await dialog.getByLabel("Map to").fill("mystery-model");
   await dialog.getByRole("button", { name: "Save mapping" }).click();
   await expect(dialog.getByRole("alert")).toContainText("cannot lead back to itself");
@@ -951,7 +951,7 @@ test("USE-04 Map to uses the target price, survives a restart and can be removed
   page = await open(app.page);
   await expect(page.getByLabel("Cost $3.41", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Model prices" }).click();
-  dialog = app.page.getByRole("dialog");
+  dialog = dialogOver(app.page);
   await expect(dialog.getByLabel("Map to")).toHaveValue("claude-opus-5-5");
   await dialog.getByRole("button", { name: "Remove mapping" }).click();
   await expect(page.getByLabel("Cost ≥ $3.38")).toBeVisible();
@@ -996,7 +996,7 @@ test("USE-05 filter original model IDs and providers before mapping and skip mal
   await choose(page, "Cost");
   await expect(page.getByText(/1 session · 1 request/)).toBeVisible();
   await page.getByRole("button", { name: "Set a price" }).click();
-  const dialog = app.page.getByRole("dialog");
+  const dialog = dialogOver(app.page);
   await dialog.getByLabel("Map to").fill("claude-opus-5-5");
   await dialog.getByRole("button", { name: "Save mapping" }).click();
   await expect(page.getByLabel("Cost $0.03", { exact: true })).toBeVisible();

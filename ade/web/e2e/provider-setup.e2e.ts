@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, invoke, newHome, seedIndex, test, type Launch } from "./app";
+import { dialogOver, expect, invoke, type Launch, newHome, seedIndex, test } from "./app";
 
 test.skip(process.platform === "win32", "The temporary npm and provider launchers are POSIX scripts.");
 
@@ -79,7 +79,7 @@ esac`,
   async function terminal(button: string) {
     await page.getByRole("button", { name: button, exact: true }).click();
     await page.getByTestId("provider-auth-terminal").waitFor();
-    await page.getByRole("dialog").getByRole("button", { name: "Done", exact: true }).click();
+    await dialogOver(page).getByRole("button", { name: "Done", exact: true }).click();
     await page.getByTestId("provider-auth-terminal").waitFor({ state: "detached" });
   }
   try {

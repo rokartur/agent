@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
-import { invoke, newHome } from "./app";
+import { dialogOver, invoke, newHome } from "./app";
 import { PERMISSION, answers, cancels, holds, release } from "./appearance-agent";
 import { appearance, expect, rootVar, saved, settled, test, type Session } from "./appearance-host";
 import { borderOf, contrastOf, groundOf, read } from "./drawn";
@@ -60,7 +60,7 @@ async function movesOf(page: Page, what: () => Promise<void>) {
 /** Opens the import dialog and brings in `text`. */
 async function importTheme(page: Page, text: string) {
   await appearance(page).getByRole("button", { name: "Import theme…" }).click();
-  const dialog = page.getByRole("dialog");
+  const dialog = dialogOver(page);
   await dialog.getByLabel("Theme text").fill(text);
   await dialog.getByRole("button", { name: "Import", exact: true }).click();
   return dialog;
@@ -146,7 +146,7 @@ test.describe("color scheme and themes", () => {
     // From here on the keyboard does everything: the pointer stays where it is, over Ocean.
     await bordered(page).focus();
     await page.keyboard.press("Enter");
-    const dialog = page.getByRole("dialog");
+    const dialog = dialogOver(page);
     await dialog.getByLabel("Theme text").fill(night());
     await dialog.getByRole("button", { name: "Import", exact: true }).press("Enter");
     await expect(dialog).toHaveCount(0);
@@ -686,7 +686,7 @@ test.describe("layout", () => {
     const glass = slider(page, "Glass");
     const select = page.getByRole("combobox", { name: /^Dark theme/ });
     const list = page.getByRole("listbox").filter({ visible: true });
-    const dialog = page.getByRole("dialog");
+    const dialog = dialogOver(page);
     const menu = page.getByRole("menu");
     const composer = page.locator(COMPOSER);
     /** The padding just inside the left edge of what floats, where nothing of its own is drawn but its ground. */
@@ -876,7 +876,7 @@ test.describe("import and export", () => {
     let { page } = session;
     await choose(page, "Color scheme", "Light");
     await importTheme(page, night());
-    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(dialogOver(page)).toHaveCount(0);
     const mine = card(page, "night");
     await expect(mine).toBeVisible();
     await expect(mine).toHaveAttribute("aria-checked", "true");
@@ -893,7 +893,7 @@ test.describe("import and export", () => {
     await appearance(page).getByRole("button", { name: "Duplicate" }).click();
     await expect(card(page, "night-copy")).toBeVisible();
     await appearance(page).getByRole("button", { name: "Rename…" }).click();
-    const rename = page.getByRole("dialog");
+    const rename = dialogOver(page);
     await rename.getByLabel("Name").fill("Dawn");
     await rename.getByRole("button", { name: "Rename" }).click();
     await expect(page.getByRole("radio", { name: /Dawn/ })).toBeVisible();
@@ -922,10 +922,9 @@ test.describe("import and export", () => {
     await choose(page, "Color scheme", "Light");
     await importTheme(page, night("Round Trip"));
     await appearance(page).getByRole("button", { name: "Export…" }).click();
-    const exported = await page.getByRole("dialog").getByLabel("Theme JSON").inputValue();
+    const exported = await dialogOver(page).getByLabel("Theme JSON").inputValue();
     expect(JSON.parse(exported)).toMatchObject({ name: "Round Trip", colors: { background: "#ffeedd" } });
-    await page
-      .getByRole("dialog")
+    await dialogOver(page)
       .getByRole("button", { name: /Close|Done/ })
       .first()
       .click();
@@ -953,7 +952,7 @@ test.describe("import and export", () => {
     });
     const first = await importTheme(page, t3);
     if (await first.isVisible().catch(() => false)) await first.getByRole("button", { name: "Done" }).click();
-    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(dialogOver(page)).toHaveCount(0);
     await choose(page, "Color scheme", "Dark");
     await expect(card(page, "dusk")).toBeVisible();
     await choose(page, "Color scheme", "Light");
@@ -1005,7 +1004,7 @@ test.describe("import and export", () => {
       "selection-foreground = #000000",
     ].join("\n");
     await appearance(page).getByRole("button", { name: "Import theme…" }).click();
-    const dialog = page.getByRole("dialog");
+    const dialog = dialogOver(page);
     await dialog.getByRole("button", { name: "Choose a file…" }).setInputFiles({
       name: "Paper",
       mimeType: "application/octet-stream",
@@ -1262,7 +1261,7 @@ test.describe("custom CSS", () => {
     await expect(paused).toBeHidden();
 
     await bordered(page).click();
-    const dialog = page.getByRole("dialog");
+    const dialog = dialogOver(page);
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole("button", { name: "Cancel" })).toBeVisible();
     await expect(dialog.getByLabel("Theme text")).toBeVisible();
@@ -1271,7 +1270,7 @@ test.describe("custom CSS", () => {
     await expect(paused).toBeVisible();
 
     await dialog.getByRole("button", { name: "Cancel" }).click();
-    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(dialogOver(page)).toHaveCount(0);
     await expect.poll(() => cssState(page)).toBe("on");
     await expect.poll(() => outlined(save)).toBe(true);
     await expect(paused).toBeHidden();
@@ -1751,13 +1750,13 @@ test.describe("keyboard and accessibility", () => {
     const open = appearance(page).getByRole("button", { name: "Import theme…" });
     await open.focus();
     await page.keyboard.press("Enter");
-    await expect(page.getByRole("dialog")).toBeVisible();
+    await expect(dialogOver(page)).toBeVisible();
     for (let i = 0; i < 12; i++) {
       await page.keyboard.press("Tab");
       expect(await page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]'))).toBe(true);
     }
     await page.keyboard.press("Escape");
-    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(dialogOver(page)).toHaveCount(0);
     await expect(open).toBeFocused();
   });
 });
@@ -1778,7 +1777,7 @@ test("CFG-16 install a color collection from Open VSX and reopen it", async ({ s
   test.skip(process.env.ADE_E2E_OPEN_VSX !== "1", "Explicit public registry test");
   const page = session.page;
   await bordered(page).click();
-  const dialog = page.getByRole("dialog");
+  const dialog = dialogOver(page);
   await dialog.getByLabel("Search Open VSX").fill("catppuccin");
   await dialog.getByLabel("Search Open VSX").press("Enter");
   await dialog.getByRole("button", { name: "Install Catppuccin for VSCode", exact: true }).click({ timeout: 30000 });

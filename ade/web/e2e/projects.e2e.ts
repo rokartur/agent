@@ -62,7 +62,7 @@ test("an unset field shows what it inherits and from where, and a blur on it wri
   await app.quit();
 });
 
-test("one page shows at a time: settings replaces projects", async ({ launch }) => {
+test("settings open over the projects page and leave it as it was", async ({ launch }) => {
   const home = newHome();
   seedIndex(home, [{ id: "a", title: "A", cwd: home, updated: 1, command: [] }]);
   const app = await launch(home);
@@ -70,7 +70,9 @@ test("one page shows at a time: settings replaces projects", async ({ launch }) 
   await expect(app.page.getByRole("region", { name: "Projects" })).toBeVisible();
   await app.page.keyboard.press("ControlOrMeta+Comma");
   await expect(app.page.getByRole("region", { name: "Settings" })).toBeVisible();
-  await expect(app.page.getByRole("region", { name: "Projects" })).toHaveCount(0);
+  await app.page.keyboard.press("Escape");
+  await expect(app.page.getByRole("region", { name: "Settings" })).toHaveCount(0);
+  await expect(app.page.getByRole("region", { name: "Projects" })).toBeVisible();
   await app.quit();
 });
 

@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, invoke, newHome, seedIndex, test } from "./app";
+import { dialogOver, expect, invoke, newHome, seedIndex, test } from "./app";
 test.skip(
   process.platform === "win32" || !process.env.ADE_AGENT_CLI,
   "Needs POSIX stubs and Agent CLI with MCP OAuth stdio.",
@@ -112,7 +112,7 @@ for (const vault of [false, true])
             .getByRole("button", { name: "Tools", exact: true })
             .click();
           const row = page.getByRole("group", { name: "MCP server calendar" });
-          const dialog = page.getByRole("dialog");
+          const dialog = dialogOver(page);
           await row.getByRole("button", { name: "Sign in", exact: true }).click();
           await dialog.getByRole("button", { name: "Dismiss sign-in" }).click();
           await row.getByRole("button", { name: "OAuth settings" }).click();
@@ -202,7 +202,7 @@ require("node:readline").createInterface({input:process.stdin}).on("line",line=>
       .getByRole("group", { name: "MCP server maps" })
       .getByRole("button", { name: "Sign in", exact: true })
       .click();
-    const dialog = page.getByRole("dialog");
+    const dialog = dialogOver(page);
     await dialog.getByText("OAuth client", { exact: true }).click();
     await dialog.getByRole("button", { name: "Share with Claude and Codex" }).click();
     await expect(dialog.getByRole("button", { name: "Stop sharing with Claude and Codex" })).toBeVisible();
@@ -251,7 +251,7 @@ test("INT-05: local trusted chat offers a configured login and honors dismissal 
     expect(await requests()).toEqual([{ name: "maps", url }]);
     await expect(panel).toContainText("maps");
     await panel.getByRole("button", { name: "Sign in", exact: true }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "Dismiss sign-in" }).click();
+    await dialogOver(page).getByRole("button", { name: "Dismiss sign-in" }).click();
     await expect(panel).toHaveCount(0);
     expect(await requests()).toEqual([]);
     await page.reload();

@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, invoke, newHome, seedIndex, test } from "./app";
+import { dialogOver, expect, invoke, newHome, seedIndex, test } from "./app";
 test("INT-04 import and disable without rewriting agent files, recover from an invalid source", async ({ launch }) => {
   const home = newHome(),
     config = join(home, ".codex"),
@@ -35,7 +35,7 @@ test("INT-04 import and disable without rewriting agent files, recover from an i
     expect(readFileSync(other, "utf8")).toBe("{");
     writeFileSync(other, "{}");
     await row.getByRole("button", { name: "Add…" }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "Add server", exact: true }).click();
+    await dialogOver(page).getByRole("button", { name: "Add server", exact: true }).click();
     await expect(row.getByText("Added", { exact: true })).toBeVisible();
     expect(JSON.parse(readFileSync(join(home, ".agents", "mcp.json"), "utf8")).mcpServers.maps).toMatchObject({
       url: "https://maps.invalid/mcp",
