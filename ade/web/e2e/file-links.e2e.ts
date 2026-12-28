@@ -46,7 +46,7 @@ test("a reply opens the referenced source line and asks before reading an outsid
   await expect(source).toBeFocused();
   await page.keyboard.press("ControlOrMeta+z");
   await expect.poll(readSource).toBe(original);
-  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await dialog.getByRole("button", { name: "Close dialog" }).click();
   await expect(dialog).toHaveCount(0);
   await expect(chat).toBeVisible();
   await chat.getByRole("link", { name: "HTML", exact: true }).click();
@@ -99,7 +99,7 @@ test("a file link opens in a dialog, goes on to the side panel, and opens there 
   const { page, quit } = await launch(home);
   const chat = page.getByTestId("chat");
   const dialog = page.getByTestId("file-dialog");
-  const panel = page.getByTestId("file");
+  const panel = page.locator(EDITOR);
   // Markdown is shown as it reads, whatever the panel does with it.
   await chat.getByRole("link", { name: "Guide", exact: true }).click();
   await expect(dialog.getByRole("heading", { name: "Guide" })).toBeVisible();

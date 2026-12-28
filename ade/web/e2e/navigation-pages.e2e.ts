@@ -34,6 +34,9 @@ async function select(page: Page, command: string) {
   await page.keyboard.type(command);
   await page.keyboard.press("Enter");
 }
+const modals = (page: Page) => page.locator(".page-modal");
+const floating = (page: Page) =>
+  page.locator('section[aria-label="Projects"],section[aria-label="Activity"],section[aria-label="Pull requests and issues"]');
 const overlays = (page: Page) =>
   page.locator(
     '.settings-close, section[aria-label="Projects"],section[aria-label="Activity"],section[aria-label="Pull requests and issues"],[role="region"][aria-label="Usage"]',
@@ -66,10 +69,12 @@ test("NAV-19: footer links and palette replace one page at a time without remoun
     await expect(overlays(page)).toHaveCount(0);
   }
   await field.focus();
-  for (const [, command, selector] of pages) {
+  for (const [at, [, command, selector]] of pages.entries()) {
     await select(page, command);
     await expect(page.locator(selector)).toBeVisible();
-    await expect(overlays(page)).toHaveCount(1);
+    // The settings and the usage lie in a modal, over the page that was open.
+    await expect(modals(page)).toHaveCount(at > 0 && at < 5 ? 0 : 1);
+    await expect(floating(page)).toHaveCount(at ? 1 : 0);
   }
   await page.locator(".settings-close").click();
   await expect(field).toHaveValue("unsent");
@@ -128,7 +133,7 @@ test("the settings and the usage lie over the session in a modal and give the ke
   await expect(modal).toBeVisible();
   await expect(page.getByRole("dialog", { name: "Settings", exact: true })).toBeVisible();
   // It stops short of the window's edges and is no larger than its size.
-  const { width, height } = page.viewportSize()!;
+  const [width, height] = await page.evaluate(() => [innerWidth, innerHeight]);
   await expect
     .poll(async () => {
       const box = (await modal.boundingBox())!;

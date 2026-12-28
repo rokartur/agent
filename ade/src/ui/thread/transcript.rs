@@ -901,9 +901,9 @@ impl Transcript {
     fn tell_beside(&self, window: &mut Window) {
         const OVERSCAN: usize = 6;
         let (view, count) = (self.list.viewport_bounds(), self.shown.rows.len());
-        let first = self.top_row().min(count);
+        let (first, laid) = (self.top_row().min(count), self.list.logical_scroll_top().item_ix.min(count));
         let shown = |ix: &usize| self.list.bounds_for_item(*ix).is_some_and(|bounds| bounds.top() < view.bottom());
-        let end = (first..count).take_while(shown).last().map_or(first, |last| last + 1);
+        let end = (laid..count).take_while(shown).last().map_or(laid, |last| last + 1);
         let above = (first.saturating_sub(OVERSCAN)..first).map(|ix| (ix, view.top() - px(40.) * (first - ix) as f32));
         let below = (end..(end + OVERSCAN).min(count)).map(|ix| (ix, view.bottom() + px(40.) * (ix - end) as f32));
         for (ix, y) in above.chain(below) {
@@ -926,8 +926,13 @@ impl Transcript {
         if !self.list.viewport_bounds().contains(&at) {
             return None;
         }
-        let from = self.top_row();
-        (from..self.shown.rows.len()).map_while(|ix| Some((ix, self.list.bounds_for_item(ix)?))).find(|(_, bounds)| bounds.contains(&at)).map(|(ix, _)| ix)
+        // The list places its rows from this one on; one before it shows in the room over them.
+        let from = self.list.logical_scroll_top().item_ix;
+        let mut placed = (from..self.shown.rows.len()).map_while(|ix| Some((ix, self.list.bounds_for_item(ix)?))).peekable();
+        if placed.peek().is_some_and(|(_, first)| at.y < first.top()) {
+            return from.checked_sub(1);
+        }
+        placed.find(|(_, bounds)| bounds.contains(&at)).map(|(ix, _)| ix)
     }
 
     fn press(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Transcript>) {
