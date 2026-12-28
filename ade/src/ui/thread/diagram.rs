@@ -4,11 +4,11 @@
 use std::sync::Arc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Image, ImageFormat, ObjectFit, RenderImage, Rgba, Role, SMOOTH_SVG_SCALE_FACTOR, SharedString, Subscription, SvgRenderer, Task, Window, canvas, div, img, px, rgb};
+use gpui_kit::{Context, Rgba, SharedString, Subscription, SvgRenderer, Task, Window, canvas, div, px, rgb};
 
 use super::prose::plain;
 use crate::look::{Look, fade, look, mono_family, radius, text};
-use crate::ui::mermaid::{self, Colors};
+use crate::ui::mermaid::{self, Colors, Picture};
 
 const UNKNOWN: &str = "This is not a diagram type the renderer knows.";
 const FAILED: &str = "The diagram could not be rendered.";
@@ -24,9 +24,9 @@ fn colors(look: &Look) -> Colors {
     Colors { ground, ink, fill, inner, border, accent, muted }
 }
 
-fn picture(source: &str, colors: &Colors, width: Option<f32>, svg: SvgRenderer) -> Result<Arc<RenderImage>, String> {
+fn picture(source: &str, colors: &Colors, width: Option<f32>, svg: SvgRenderer) -> Result<Arc<Picture>, String> {
     let drawing = mermaid::draw(source.trim(), colors, width, &svg).map_err(|error| if error == mermaid::UNKNOWN { UNKNOWN.into() } else { error })?;
-    Image::from_bytes(ImageFormat::Svg, drawing.into_bytes()).to_image_data(svg).map_err(|_| FAILED.to_string())
+    Picture::new(&drawing, &svg).map(Arc::new).ok_or_else(|| FAILED.into())
 }
 
 pub struct Diagram {
@@ -36,7 +36,7 @@ pub struct Diagram {
     room: Option<f32>,
     natural: f32,
     width: Option<f32>,
-    drawn: Option<Result<Arc<RenderImage>, SharedString>>,
+    drawn: Option<Result<Arc<Picture>, SharedString>>,
     _drawing: Task<()>,
     _look: Subscription,
 }
@@ -68,7 +68,7 @@ impl Diagram {
 
     fn forget(&mut self, cx: &mut gpui_kit::App) {
         if let Some(Ok(image)) = self.drawn.take() {
-            cx.drop_image(image, None);
+            image.forget(cx);
         }
     }
 
@@ -87,7 +87,7 @@ impl Diagram {
         self._drawing = cx.spawn(async move |this, cx| {
             let drawn = drawn.await;
             let _ = this.update(cx, |this, cx| {
-                let own = drawn.as_ref().map_or(0., |image| image.size(0).width.0 as f32 / SMOOTH_SVG_SCALE_FACTOR);
+                let own = drawn.as_ref().map_or(0., |image| image.size().width.as_f32());
                 if this.width.is_none() {
                     this.natural = own;
                 } else if own >= this.natural {
@@ -104,7 +104,7 @@ impl Diagram {
 }
 
 impl Render for Diagram {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Diagram>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Diagram>) -> impl IntoElement {
         let this = cx.weak_entity();
         let room = canvas(
             move |bounds, _, cx| {
@@ -119,17 +119,8 @@ impl Render for Diagram {
         let ground = div().id("mermaid").data("mermaid", "").relative().min_w_0().child(room.absolute().inset_0());
         let look = look(cx);
         let (says, color) = match &self.drawn {
-            Some(Ok(image)) => {
-                let size = image.size(0);
-                let own = |side: i32| px(side as f32 / SMOOTH_SVG_SCALE_FACTOR);
-                let picture = img(image.clone()).id("diagram").data("tag", "svg").role(Role::Image).aria_label("Mermaid diagram").w(own(size.width.0)).max_w_full().object_fit(ObjectFit::Contain);
-                // A diagram wider than the reply shrinks to it, its height with it.
-                let picture = picture.map(|mut picture| {
-                    picture.style().aspect_ratio = Some(size.width.0 as f32 / size.height.0.max(1) as f32);
-                    picture
-                });
-                return ground.child(div().flex().w_full().justify_center().child(picture));
-            }
+            // A diagram wider than the reply shrinks to it, its height with it.
+            Some(Ok(image)) => return ground.child(div().flex().w_full().justify_center().child(mermaid::shown(image, window, cx).aria_label("Mermaid diagram").max_w_full())),
             Some(Err(problem)) => (SharedString::from(format!("Unable to render diagram: {problem}")), look.danger),
             None => ("Drawing the diagram…".into(), look.text_secondary),
         };
@@ -148,7 +139,7 @@ mod tests {
     fn a_diagram_becomes_a_picture_and_another_text_says_why_not(cx: &mut gpui_kit::TestAppContext) {
         let (svg, colors) = (cx.update(|cx| cx.svg_renderer()), mermaid::greys());
         for source in ["graph TD; A-->B", "\nsequenceDiagram\n Alice->>Bob: hi\n", "pie\n \"a\" : 3\n \"b\" : 4"] {
-            assert!(picture(source, &colors, None, svg.clone()).unwrap().size(0).width.0 > 40, "{source}");
+            assert!(picture(source, &colors, None, svg.clone()).unwrap().size().width > px(20.), "{source}");
         }
         assert_eq!(picture("not a diagram at all", &colors, None, svg).err().as_deref(), Some(UNKNOWN));
     }

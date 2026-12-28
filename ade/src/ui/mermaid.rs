@@ -2,9 +2,14 @@
 //! nothing but the text and the widths of its words. What the web leaves to CSS is written out for the SVG renderer.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::{Rgba, SvgRenderer, SvgTextFont};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    App, Bounds, Context as Cx, Corners, DevicePixels, Div, ParsedSvg, Pixels, RenderImage, Rgba, Role, SMOOTH_SVG_SCALE_FACTOR, Size, Stateful, SvgRenderer, SvgSize, SvgTextFont, Task, Window,
+    canvas, div, px,
+};
 use rquickjs::{CatchResultExt, Context, Function, Runtime};
 
 /// What pele says of a text that is no diagram.
@@ -194,6 +199,91 @@ fn round(tag: &str) -> String {
         }
     }
     tag
+}
+
+/// A drawing as a picture. Where it has less room than it needs, it is drawn anew in that size, as a page does with an SVG.
+pub struct Picture {
+    svg: ParsedSvg,
+    image: Arc<RenderImage>,
+}
+
+impl Picture {
+    pub fn new(drawing: &str, svg: &SvgRenderer) -> Option<Picture> {
+        let parsed = svg.parse_svg(drawing.as_bytes()).ok()?;
+        let image = svg.render_parsed(&parsed, 1.).ok()?;
+        Some(Picture { svg: parsed, image })
+    }
+
+    pub fn size(&self) -> Size<Pixels> {
+        self.image.size(0).map(|side| px(side.0 as f32 / SMOOTH_SVG_SCALE_FACTOR))
+    }
+
+    pub fn forget(&self, cx: &mut App) {
+        cx.drop_image(self.image.clone(), None);
+    }
+}
+
+/// `picture` at its own size, or as wide as what it is in.
+pub fn shown(picture: &Arc<Picture>, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+    let fitted = window.use_keyed_state("fitted", cx, |_, cx| {
+        cx.on_release(|fitted: &mut Fitted, cx| fitted.forget(cx)).detach();
+        Fitted { of: picture.clone(), size: Size::default(), image: None, _drawing: Task::ready(()) }
+    });
+    let own = picture.size();
+    let of = picture.clone();
+    let paint = canvas(
+        move |bounds, window, cx| fitted.update(cx, |fitted, cx| fitted.fit(of, bounds, window, cx)),
+        |bounds, image, window, _| {
+            let _ = window.paint_image(bounds, bounds, Corners::default(), image, 0, false);
+        },
+    );
+    let mut shown = div().id("diagram").data("tag", "svg").role(Role::Image).w(own.width).child(paint.size_full());
+    shown.style().aspect_ratio = Some(own.width / own.height.max(px(1.)));
+    shown
+}
+
+/// The picture in the size it has on the screen, when that is not its own.
+struct Fitted {
+    of: Arc<Picture>,
+    size: Size<DevicePixels>,
+    image: Option<Arc<RenderImage>>,
+    _drawing: Task<()>,
+}
+
+impl Fitted {
+    fn forget(&mut self, cx: &mut App) {
+        if let Some(image) = self.image.take() {
+            cx.drop_image(image, None);
+        }
+    }
+
+    /// What to show in `bounds`; until it is drawn for them, what there is.
+    fn fit(&mut self, of: Arc<Picture>, bounds: Bounds<Pixels>, window: &Window, cx: &mut Cx<Fitted>) -> Arc<RenderImage> {
+        let scale = window.scale_factor();
+        let wanted = bounds.size.map(|side| DevicePixels((side.as_f32() * scale).round() as i32));
+        if !Arc::ptr_eq(&self.of, &of) {
+            self.forget(cx);
+            (self.of, self.size) = (of.clone(), Size::default());
+        }
+        if wanted == of.image.size(0) || wanted.width.0 <= 0 || wanted.height.0 <= 0 {
+            return of.image.clone();
+        }
+        if self.size != wanted {
+            self.size = wanted;
+            let svg = cx.svg_renderer();
+            let picture = of.clone();
+            let drawing = cx.background_spawn(async move { svg.render_parsed(&picture.svg, SvgSize::ExactSize(wanted)).ok() });
+            self._drawing = cx.spawn(async move |this, cx| {
+                let drawn = drawing.await;
+                let _ = this.update(cx, |this, cx| {
+                    this.forget(cx);
+                    this.image = drawn;
+                    cx.notify();
+                });
+            });
+        }
+        self.image.clone().unwrap_or_else(|| of.image.clone())
+    }
 }
 
 /// Colors for a test.

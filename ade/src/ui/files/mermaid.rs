@@ -7,16 +7,15 @@ use std::time::Duration;
 use ade_host::file_preview::PreviewStat;
 use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, RenderImage, Rgba, Role, SharedString, Subscription, SvgRenderer, Task, Window, base, div, img, px, relative, rgb};
+use gpui_kit::{App, Context, Rgba, Role, SharedString, Subscription, SvgRenderer, Task, Window, base, div, px, relative, rgb};
 use onig::Regex;
 
-use super::image::{decode, density};
 use super::view::{Load, Preview, Source, limited, load};
 use crate::i18n::tr;
 use crate::look::{Look, look, text};
 use crate::ui::kit::dialog::{Dialog, Header, body};
 use crate::ui::kit::scroll_area::ScrollArea;
-use crate::ui::mermaid::{self, Colors};
+use crate::ui::mermaid::{self, Colors, Picture};
 
 /// The longest source a diagram is made of.
 const MAX: u64 = 65_536;
@@ -40,16 +39,16 @@ fn colors(look: &Look) -> Colors {
     Colors { inner: if look.dark { fill } else { rgb(0xe6e6e6) }, ground, ink, fill, border, accent, muted }
 }
 
-fn picture(source: &str, colors: &Colors, svg: SvgRenderer) -> Result<Arc<RenderImage>, &'static str> {
+fn picture(source: &str, colors: &Colors, svg: SvgRenderer) -> Result<Arc<Picture>, &'static str> {
     let drawing = mermaid::draw(source, colors, None, &svg).inspect_err(|error| eprintln!("a Mermaid diagram was not drawn: {error}")).map_err(|_| FAILED)?;
-    decode("diagram.svg", drawing.into_bytes(), svg).map_err(|_| BROKEN)
+    Picture::new(&drawing, &svg).map(Arc::new).ok_or(BROKEN)
 }
 
 pub struct MermaidView {
     file: Source,
     source: Load<Arc<str>>,
     /// The diagram with the colors it has, or why there is none.
-    diagram: Option<Result<Arc<RenderImage>, SharedString>>,
+    diagram: Option<Result<Arc<Picture>, SharedString>>,
     colors: Colors,
     _loading: Task<()>,
     _drawing: Task<()>,
@@ -73,7 +72,7 @@ impl MermaidView {
 
     fn forget(&mut self, cx: &mut App) {
         if let Some(Ok(image)) = self.diagram.take() {
-            cx.drop_image(image, None);
+            image.forget(cx);
         }
     }
 
@@ -96,7 +95,7 @@ impl MermaidView {
             return cx.notify();
         }
         let (source, colors, svg) = (source.clone(), self.colors.clone(), cx.svg_renderer());
-        let place = |view: &mut MermaidView, drawn: Option<Result<Arc<RenderImage>, &'static str>>, cx: &mut Context<MermaidView>| {
+        let place = |view: &mut MermaidView, drawn: Option<Result<Arc<Picture>, &'static str>>, cx: &mut Context<MermaidView>| {
             view.forget(cx);
             view.diagram = Some(drawn.unwrap_or(Err(FAILED)).map_err(|error| tr(error, cx)));
         };
@@ -104,24 +103,13 @@ impl MermaidView {
     }
 }
 
-/// The diagram at its own size.
-fn diagram(image: &Arc<RenderImage>, cx: &App) -> gpui_kit::Stateful<gpui_kit::Div> {
-    let size = image.size(0);
-    let scale = density("diagram.svg");
-    div()
-        .id("diagram")
-        .role(Role::Image)
-        .aria_label(tr("Mermaid diagram", cx))
-        .w(px(size.width.0 as f32 / scale))
-        .h(px(size.height.0 as f32 / scale))
-        .child(img(image.clone()).size_full().object_fit(gpui_kit::ObjectFit::Contain))
-}
-
-fn expand(image: Arc<RenderImage>, window: &mut Window, cx: &mut App) {
+fn expand(image: Arc<Picture>, window: &mut Window, cx: &mut App) {
     let title = tr("Mermaid diagram", cx);
     let name = title.clone();
+    let says = title.clone();
     Dialog::new(move |dialog, window, cx| {
-        let shown = ScrollArea::plain("expanded", ScrollbarAxis::Both).focusable().max_h(window.viewport_size().height * 0.78).child(diagram(&image, cx).flex_none());
+        let shown =
+            ScrollArea::plain("expanded", ScrollbarAxis::Both).focusable().max_h(window.viewport_size().height * 0.78).child(mermaid::shown(&image, window, cx).aria_label(says.clone()).flex_none());
         div().child(Header::new(dialog).title(title.clone())).child(body().child(shown))
     })
     .name(name)
@@ -139,7 +127,7 @@ impl Preview for MermaidView {
 }
 
 impl Render for MermaidView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<MermaidView>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<MermaidView>) -> impl IntoElement {
         let frame = div().id("mermaid").key_context("Preview").track_focus(&self.file.focus).flex().flex_col().size_full();
         let note = |line: SharedString, role: Role, cx: &App| text(div(), 400, 12., 16.).id("note").role(role).aria_label(line.clone()).p(px(24.)).text_color(look(cx).text_secondary).child(line);
         if let Err(waits) = self.source.show(cx) {
@@ -155,7 +143,7 @@ impl Render for MermaidView {
                     .max_w_full()
                     .cursor(gpui_kit::CursorStyle::PointingHand)
                     .on_click(move |_, window, cx| expand(shown.clone(), window, cx))
-                    .child(diagram(image, cx).max_w_full());
+                    .child(mermaid::shown(image, window, cx).aria_label(tr("Mermaid diagram", cx)).max_w_full());
                 frame.child(ScrollArea::plain("scroll", ScrollbarAxis::Both).flex_1().child(div().flex().items_start().p(px(24.)).child(button)))
             }
         }
@@ -188,7 +176,7 @@ mod tests {
             "sequenceDiagram\n Alice->>Bob: hi",
             "pie\n \"a\" : 3\n \"b\" : 4",
         ] {
-            assert!(picture(source, &colors, svg.clone()).unwrap().size(0).width.0 > 40, "{source}");
+            assert!(picture(source, &colors, svg.clone()).unwrap().size().width > px(20.), "{source}");
         }
         assert_eq!(picture("not a diagram", &colors, svg).err(), Some(FAILED));
     }
