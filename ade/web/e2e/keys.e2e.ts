@@ -111,8 +111,9 @@ test("NAV-01 NAV-02: focus cycles through visible areas and restores the last co
   await page.keyboard.press("F6");
   await expect(search).toBeFocused();
   await page.keyboard.press("ControlOrMeta+k");
-  await expect(dialog).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(2);
   await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(1);
   await expect(search).toBeFocused();
   await app.quit();
 });

@@ -547,7 +547,6 @@ pub(super) fn sample(kind: Sample, cx: &App) -> AnyElement {
         Sample::Code => (&look.mono, choice.code_size, &["const answer = 42; // diff and editor text", "function add(a, b) { return a + b }"]),
         Sample::Terminal => (&look.terminal, choice.terminal_size, &["$ agent --resume", "ready"]),
     };
-    let size = choice.fixed(size);
     let own_width = matches!(kind, Sample::Code | Sample::Terminal);
     let terminal = kind == Sample::Terminal;
     let name = match kind {
