@@ -149,6 +149,12 @@ const sized = (size: number, scene: Scene): Scene => ({
   storage: { ...scene.storage, "agent.appearance.v1": JSON.stringify({ version: 1, settings: { fontSizeInterface: size }, themes: [] }) },
 });
 
+/** The scene with other settings of the appearance. */
+const dressed = (settings: object, scene: Scene): Scene => ({
+  ...scene,
+  storage: { ...scene.storage, "agent.appearance.v1": JSON.stringify({ version: 1, settings, themes: [] }) },
+});
+
 const press = (role: "button" | "menuitem", name: string) => ({
   web: async (page: Page) => {
     await page.getByRole(role, { name, exact: true }).first().click();
@@ -434,6 +440,11 @@ export const SCENES: Record<string, Scene> = {
   settings_general: settingsPage("General"),
   settings_appearance: settingsPage("Appearance"),
   settings_appearance_more: settingsPage("Appearance", [1100, 1400], scrolls(1100)),
+  settings_appearance_icons: dressed({ accent: "violet", appIcon: "cat-teal-medium-happy" }, settingsPage("Appearance", [1100, 1400], scrolls(1100))),
+  settings_appearance_own: dressed({ accent: "yellow" }, settingsPage("Appearance", [1100, 1400], scrolls(1500))),
+  settings_appearance_accent: dressed({ accent: "green" }, settingsPage("Appearance")),
+  home_accent: dressed({ accent: "yellow" }, { seed: () => {} }),
+  thread_accent: dressed({ accent: "yellow" }, { seed: work }),
   settings_appearance_end: settingsPage("Appearance", [1100, 1400], scrolls(9000)),
   settings_appearance_import: settingsPage("Appearance", [1100, 900], scrolls(500), presses("Import theme…")),
   settings_appearance_narrow: settingsPage("Appearance", [640, 1400]),
