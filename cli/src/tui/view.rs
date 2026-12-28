@@ -43,6 +43,8 @@ pub(super) struct Dialog {
 
 #[derive(Clone, Copy)]
 pub(super) struct PanelScroll {
+    /// First body row, counted from the dialog's first row.
+    pub top: usize,
     pub offset: usize,
     pub max: usize,
     /// Body rows on screen.
@@ -52,15 +54,43 @@ pub(super) struct PanelScroll {
 
 impl PanelScroll {
     /// `asked` is where the user scrolled to; without it the view moves just enough to show `focus`.
-    fn new(total: usize, page: usize, focus: Range<usize>, asked: Option<usize>, last: usize) -> PanelScroll {
-        let max = total - page;
+    fn new(body: &Range<usize>, page: usize, focus: Range<usize>, asked: Option<usize>, last: usize) -> PanelScroll {
+        let max = body.len() - page;
         let follow = if focus.is_empty() { last } else { last.max(focus.end.saturating_sub(page)).min(focus.start) };
         let offset = asked.unwrap_or(follow).min(max);
-        PanelScroll { offset, max, page, focus_hidden: !focus.is_empty() && !(offset..offset + page).contains(&focus.start) }
+        PanelScroll { top: body.start, offset, max, page, focus_hidden: !focus.is_empty() && !(offset..offset + page).contains(&focus.start) }
     }
 }
 
+/// A scrollbar on screen; `scroll` counts lines up from the end.
+pub(super) struct Scrollbar {
+    pub top: usize,
+    pub total: usize,
+    pub visible: usize,
+    pub scroll: usize,
+}
+
 impl Layout {
+    /// The open dialog's scrollbar or the transcript's; None when everything fits or the thumb has no room to move.
+    pub fn scrollbar(&self, panel: bool, transcript_scroll: usize) -> Option<Scrollbar> {
+        let bar = if panel {
+            let body = self.panel_scroll?;
+            Scrollbar { top: self.panel_top + body.top, total: body.max + body.page, visible: body.page, scroll: body.max - body.offset }
+        } else {
+            Scrollbar { top: 0, total: self.transcript_total, visible: self.transcript_rows, scroll: transcript_scroll }
+        };
+        (bar.visible > 1 && bar.total > bar.visible).then_some(bar)
+    }
+
+    /// The scrollbar at this cell and whether it is the dialog's. The gap column beside a bar counts as the bar.
+    pub fn scrollbar_at(&self, transcript_scroll: usize, row: usize, column: usize) -> Option<(bool, Scrollbar)> {
+        if !(self.content_width..self.width).contains(&column) {
+            return None;
+        }
+        let mut bars = [true, false].into_iter().filter_map(|panel| Some((panel, self.scrollbar(panel, transcript_scroll)?)));
+        bars.find(|(_, bar)| (bar.top..bar.top + bar.visible).contains(&row))
+    }
+
     pub fn on_scrolling_panel(&self, row: usize) -> bool {
         self.panel_scroll.is_some() && self.panel_line(row).is_some()
     }
@@ -273,7 +303,7 @@ impl App {
             if page < body.len() {
                 let focus = dialog.focus.start.saturating_sub(body.start)..dialog.focus.end.saturating_sub(body.start);
                 let last = self.layout.panel_scroll.map_or(0, |scroll| scroll.offset);
-                let scroll = PanelScroll::new(body.len(), page, focus, self.panel_scroll, last);
+                let scroll = PanelScroll::new(&body, page, focus, self.panel_scroll, last);
                 let hidden = scroll.max;
                 bottom[body.end] = truncate(&vec![span(scroll_note(scroll), MUTED)], width);
                 bottom.drain(body.start + scroll.offset + page..body.end);
@@ -416,6 +446,11 @@ impl App {
                 });
             }
         }
+        if let Some(bar) = self.active_scrollbar() {
+            for row in rows.iter_mut().skip(bar.top).take(bar.visible) {
+                thicken_scrollbar(row);
+            }
+        }
         self.pointer_hover = false;
         if let Some((hrow, hcol)) = self.hover
             && hrow < rows.len()
@@ -440,6 +475,15 @@ impl App {
         }
         let rows = rows.iter().map(|row| truncate(row, width)).collect();
         (rows, cursor)
+    }
+
+    /// The scrollbar the mouse holds, or else the one under it.
+    fn active_scrollbar(&self) -> Option<Scrollbar> {
+        if let Some(grab) = self.scrollbar_grab {
+            return self.layout.scrollbar(grab.panel, self.scroll);
+        }
+        let (row, column) = self.hover?;
+        self.layout.scrollbar_at(self.scroll, row, column).map(|(_, bar)| bar)
     }
 
     /// Whether an attached terminal opted out of the codes for hidden characters. One frame goes to every terminal, so one is enough.
@@ -667,18 +711,45 @@ pub(super) fn scrollbar(total: usize, visible: usize, scroll: usize) -> Vec<&'st
     if visible == 0 || total <= visible {
         return Vec::new();
     }
-    let thumb = (visible * visible).div_ceil(total).clamp(1, visible);
-    let max_scroll = total - visible;
-    let top = (max_scroll - scroll.min(max_scroll)) * (visible - thumb) / max_scroll;
+    let thumb = scrollbar_thumb(total, visible, scroll);
     (0..visible)
         .map(|row| match row {
-            _ if row < top || row >= top + thumb => " ",
-            _ if thumb == 1 => "•",
-            _ if row == top => "╷",
-            _ if row + 1 == top + thumb => "╵",
+            _ if !thumb.contains(&row) => " ",
+            _ if thumb.len() == 1 => "•",
+            _ if row == thumb.start => "╷",
+            _ if row + 1 == thumb.end => "╵",
             _ => "│",
         })
         .collect()
+}
+
+/// Swaps the thumb glyph `scrollbar` left at the end of `row` for a half block.
+/// The heavy line ┃ is one point wider than │ in JetBrains Mono at 13 pt, which reads as a brighter color.
+fn thicken_scrollbar(row: &mut Line) {
+    let Some(bar) = row.last_mut() else { return };
+    let thick = match bar.text.chars().last() {
+        Some('╷') => '▗',
+        Some('│' | '•') => '▐',
+        Some('╵') => '▝',
+        _ => return,
+    };
+    bar.text.pop();
+    bar.text.push(thick);
+}
+
+/// Rows of the bar its thumb covers. It always leaves a row free to move into.
+pub(super) fn scrollbar_thumb(total: usize, visible: usize, scroll: usize) -> Range<usize> {
+    let size = (visible * visible).div_ceil(total).clamp(1, (visible - 1).max(1));
+    let max_scroll = total - visible;
+    let top = (max_scroll - scroll.min(max_scroll)) * (visible - size) / max_scroll;
+    top..top + size
+}
+
+/// The scroll that draws the thumb at row `top` of the bar, or at its last row when `top` is past it.
+pub(super) fn scroll_at_thumb(total: usize, visible: usize, top: usize) -> usize {
+    let room = visible - scrollbar_thumb(total, visible, 0).len();
+    let max_scroll = total - visible;
+    max_scroll - (top.min(room) * max_scroll).div_ceil(room)
 }
 
 /// A project server's entry wrapped to `width` and cut to 6 rows; true when cut.

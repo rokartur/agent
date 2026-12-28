@@ -430,6 +430,25 @@ fn scrollbar_thumb_tracks_the_position_and_hides_when_everything_fits() {
 }
 
 #[test]
+fn ascii_glyphs_draw_a_thicker_scrollbar_too() {
+    assert_eq!((render::to_ascii_glyphs("╷│╵"), render::to_ascii_glyphs("▗▐▝")), ("|||".into(), "###".into()));
+}
+
+#[test]
+fn a_scrollbar_thumb_dragged_to_a_row_is_drawn_there() {
+    for visible in 2..30 {
+        for total in visible + 1..300 {
+            let room = visible - scrollbar_thumb(total, visible, 0).len();
+            for top in 0..=room {
+                let scroll = scroll_at_thumb(total, visible, top);
+                assert_eq!(scrollbar_thumb(total, visible, scroll).start, top, "{visible} of {total}");
+            }
+            assert_eq!((scroll_at_thumb(total, visible, 0), scroll_at_thumb(total, visible, usize::MAX)), (total - visible, 0));
+        }
+    }
+}
+
+#[test]
 fn pinned_prompt_keeps_three_rows_and_marks_the_cut() {
     let text = |rows: &[Line]| rows.iter().map(|row| row.iter().map(|s| s.text.as_str()).collect::<String>()).collect::<Vec<_>>();
     let mut rows = vec![vec![span("x", PLAIN)]; 5];

@@ -1348,6 +1348,29 @@ fn a_long_permission_scrolls_and_keeps_its_options_on_screen() {
 }
 
 #[test]
+fn the_scrollbar_of_a_long_permission_follows_the_mouse() {
+    with_app("permission-scrollbar", |app| {
+        let command: Vec<String> = (1..=60).map(|n| format!("echo step-{n}.")).collect();
+        let request = crate::agent::permissions::request_for("Bash", &json!({"command": command.join("\n")}), &[]).unwrap();
+        let (reply, decision) = mpsc::channel();
+        app.handle(Msg::Agent(Event::Permission { call: None, request, reply }));
+        let rows = screen(app, 80, 24);
+        let has = |rows: &[String], needle: &str| rows.iter().any(|row| row.contains(needle));
+        let thumb = rows.iter().rposition(|row| row.ends_with('╷')).unwrap() as u16;
+        let mouse = |kind, row| MouseEvent { kind, row, column: 79, modifiers: KeyModifiers::NONE };
+        app.mouse(mouse(MouseEventKind::Moved, thumb));
+        assert!(screen(app, 80, 24)[thumb as usize].ends_with('▗'));
+        app.mouse(mouse(MouseEventKind::Down(MouseButton::Left), thumb));
+        app.mouse(mouse(MouseEventKind::Drag(MouseButton::Left), 23));
+        assert!(has(&screen(app, 80, 24), "step-60."));
+        app.mouse(mouse(MouseEventKind::Drag(MouseButton::Left), 0));
+        assert!(has(&screen(app, 80, 24), "step-1."));
+        app.mouse(mouse(MouseEventKind::Up(MouseButton::Left), 0));
+        assert!(app.scroll == 0 && decision.try_recv().is_err());
+    });
+}
+
+#[test]
 fn a_long_question_scrolls_and_enter_shows_an_unseen_option_before_picking_it() {
     with_app("question-scroll", |app| {
         let long = |name: &str| (1..=60).map(|n| format!("{name}{n}.")).collect::<Vec<_>>().join(" ");

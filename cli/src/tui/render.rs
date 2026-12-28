@@ -90,7 +90,7 @@ pub fn to_ascii_glyphs(text: &str) -> String {
             '·' => out.push('.'),
             '’' => out.push('\''),
             '\u{a0}' => out.push(' '),
-            '▁'..='▇' | '░' | '▒' | '▓' | '█' => out.push('#'),
+            '▁'..='▇' | '░' | '▒' | '▓' | '█' | '▐' | '▗' | '▝' => out.push('#'),
             '\u{2800}'..='\u{28FF}' => out.push('*'),
             _ => out.push(ch),
         }

@@ -40,11 +40,17 @@ impl App {
                 }
                 self.invalidate_screens();
             }
+            // A held scrollbar keeps the mouse past the frame's edge, also over the git sidebar.
+            Input::Mouse(mouse) if self.scrollbar_grab.is_some() && matches!(mouse.kind, MouseEventKind::Drag(MouseButton::Left) | MouseEventKind::Up(MouseButton::Left)) => self.mouse(mouse),
             // A terminal larger than the shared frame reports clicks outside it.
             Input::Mouse(mouse) if usize::from(mouse.column) < self.size.0 && usize::from(mouse.row) < self.size.1 => self.mouse(mouse),
-            // The git sidebar sits right of the frame, past its separator.
-            Input::Mouse(mouse) if (self.size.0 + 1..self.size.0 + self.git_sidebar_shown).contains(&usize::from(mouse.column)) && usize::from(mouse.row) < self.size.1 => {
-                self.git_sidebar_mouse(mouse)
+            Input::Mouse(mouse) => {
+                self.hover = None;
+                self.scrollbar_grab = None;
+                // The git sidebar sits right of the frame, past its separator.
+                if (self.size.0 + 1..self.size.0 + self.git_sidebar_shown).contains(&usize::from(mouse.column)) && usize::from(mouse.row) < self.size.1 {
+                    self.git_sidebar_mouse(mouse);
+                }
             }
             Input::FocusGained => self.set_focus(id, true),
             Input::FocusLost => self.set_focus(id, false),

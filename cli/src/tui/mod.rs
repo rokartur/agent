@@ -592,6 +592,17 @@ struct TranscriptNav {
     anchor: Option<(usize, usize, bool)>,
 }
 
+/// The mouse holding a scrollbar's thumb.
+#[derive(Clone, Copy)]
+struct ScrollbarGrab {
+    /// The open dialog's scrollbar rather than the transcript's.
+    panel: bool,
+    /// Rows from the thumb's top down to the mouse.
+    below_top: usize,
+    /// Screen row the mouse was last on.
+    row: usize,
+}
+
 struct App {
     entries: Vec<Entry>,
     editor: Editor,
@@ -751,6 +762,8 @@ struct App {
     selection: Selection,
     /// A selection drag held on the transcript's top row or below it, replayed on a timer so the view keeps scrolling without mouse motion.
     edge_drag: Option<(MouseEvent, Instant)>,
+    /// Set from a left press on a scrollbar until its release.
+    scrollbar_grab: Option<ScrollbarGrab>,
     layout: Layout,
     input_selection: Selection,
     /// The last left press landed on the editor, so drags and the release belong to `input_selection`.
@@ -1205,6 +1218,7 @@ impl App {
             panel: None,
             selection: Selection::default(),
             edge_drag: None,
+            scrollbar_grab: None,
             layout: Layout::default(),
             input_selection: Selection::default(),
             selecting_input: false,
