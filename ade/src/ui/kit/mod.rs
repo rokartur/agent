@@ -42,6 +42,7 @@ pub mod sideways;
 pub mod skeleton;
 #[cfg(test)]
 mod small_controls_tests;
+pub mod spinner;
 pub mod split_bar;
 pub mod streaming;
 mod strip;
@@ -57,10 +58,12 @@ pub mod typeset;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Div, ElementId, FocusHandle, FontFeatureTag, FontFeatures, Hsla, InspectedPart, Pixels, SharedString, Window, canvas, div, px};
 
-use crate::look::{Look, look, mix_srgb};
+use crate::look::{Look, duration, look, mix_srgb};
 
 /// What the controls that open over a window need before the first window opens.
 pub fn install(cx: &mut App) {
+    // The stylesheet has it for every control that names no transition of its own.
+    gpui_kit::set_default_transition(duration::FAST);
     overlay::install(cx);
     dialog::install(cx);
     context_menu::install(cx);

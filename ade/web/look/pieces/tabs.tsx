@@ -8,7 +8,8 @@ const Row = ({ tabs, first = 0, off = -1, className }: { tabs: string[]; first?:
       <TabsList aria-label={tabs[0]}>
         {tabs.map((tab, index) => <TabsTrigger key={tab} value={tab} disabled={index === off} className={className}>{tab}</TabsTrigger>)}
       </TabsList>
-      {tabs.map((tab) => <TabsContent key={tab} value={tab}>What {tab} shows</TabsContent>)}
+      {/* One panel that stays, as in session-tasks.tsx. */}
+      <TabsContent value={value}>What {value} shows</TabsContent>
     </Tabs>
   );
 };

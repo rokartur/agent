@@ -10,7 +10,8 @@ use super::rows::Call;
 use super::transcript::{Act, Transcript};
 use crate::look::{look, mono_family, radius, text};
 use crate::ui::icons::icon;
-use crate::ui::kit::button::{Button, Size, Variant, spinner};
+use crate::ui::kit::button::{Button, Size, Variant};
+use crate::ui::kit::spinner::spinner;
 use crate::ui::kit::tooltip::tip;
 
 /// `rounded-lg border px-3 py-2`, 8 px from what is over and under it.

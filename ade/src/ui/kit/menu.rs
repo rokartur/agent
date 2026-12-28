@@ -671,7 +671,7 @@ pub(super) fn panel(tree: &Entity<Tree>, depth: usize, content: &Build, anchor: 
         .map(|surface| crate::look::glass(surface, cx))
         .p(px(padding))
         .shadow(shadow)
-        .opacity(opacity)
+        .fade(opacity)
         .overflow_y_scroll()
         .track_scroll(&scroll);
     let line = if dress == Dress::Menu { fade(colors.border, 0.5) } else { colors.border_subtle };
@@ -777,7 +777,7 @@ fn draw(tree: &Entity<Tree>, depth: usize, index: usize, item: Item, submenu: Op
         .when(chosen || open, |row| row.bg(back))
         .when(disabled, |row| row.aria_disabled(true).opacity(if menu { 0.5 } else { 0.45 }))
         .when(!disabled, |row| row.cursor_pointer())
-        .when(!menu, |row| row.transition_colors(duration::INSTANT))
+        .transition_colors(if menu { duration::FAST } else { duration::INSTANT })
         .when(dress == Dress::Context && !disabled, |row| row.active(move |style| style.bg(pressed)));
     row.style().refine(&item.style);
     let row = row

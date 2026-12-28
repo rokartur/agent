@@ -67,8 +67,8 @@ impl RenderOnce for EmptyState {
         }
         let enter = Transition::new(duration::CONSIDERED).easing(motion::easing(motion::ENTER));
         let opacity = transition(part(&self.id, "icon"), if come || look(cx).reduced_motion { 1. } else { 0. }, enter, window, cx);
-        let title = motion::crossfade(part(&self.id, "title"), &self.title, 16., |text| Label::new(text).tracking(-0.03).balance(), window, cx);
-        let description = self.description.map(|description| motion::crossfade(part(&self.id, "description"), &description, 14., |text| Label::new(text).balance(), window, cx));
+        let title = motion::crossfade(part(&self.id, "title"), &self.title, 16., motion::LEAVES, |text| Label::new(text).tracking(-0.03).balance(), window, cx);
+        let description = self.description.map(|description| motion::crossfade(part(&self.id, "description"), &description, 14., motion::LEAVES, |text| Label::new(text).balance(), window, cx));
         let look = look(cx);
         // clamp(24px, 8vw, 40px)
         let padding = (window.viewport_size().width * 0.08).clamp(px(24.), px(40.));
@@ -86,7 +86,7 @@ impl RenderOnce for EmptyState {
                 .border_color(look.border)
                 .bg(look.surface_muted)
                 .text_color(look.text_secondary)
-                .opacity(opacity)
+                .fade(opacity)
                 .child(icon)
         }))
         .child(

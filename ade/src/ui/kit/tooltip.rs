@@ -13,6 +13,7 @@ use gpui_kit::{
 
 use super::label::{self, Label};
 use super::motion;
+use super::overlay::{Motion, Pose};
 use crate::look::{duration, look, mix, radius, raised, text};
 
 const REST: Duration = Duration::from_millis(340);
@@ -144,7 +145,6 @@ struct State {
     by_focus: bool,
     /// Another one was there, so this one is there without coming.
     instant: bool,
-    turned: Option<Instant>,
     waiting: Option<Task<()>>,
     escape: Option<Subscription>,
 }
@@ -174,7 +174,6 @@ impl State {
 
     fn turn(&mut self, open: bool, cx: &mut Context<State>) {
         self.open = open;
-        self.turned = Some(cx.background_executor().now());
         cx.notify();
     }
 
@@ -215,20 +214,9 @@ impl State {
     }
 }
 
-/// How visible the popup is, how far from its place, how large, and whether it still moves.
-fn pose(state: &State, reduced: bool, now: Instant) -> (f32, f32, f32, bool) {
-    let Some(turned) = state.turned else { return (0., 0., 1., false) };
-    let still = reduced || state.instant && state.open;
-    let lasts = if state.open { duration::EXIT } else { duration::INSTANT };
-    let at = if still { 1. } else { (now.saturating_duration_since(turned).as_secs_f32() / lasts.as_secs_f32()).min(1.) };
-    if state.open {
-        let come = motion::spring_curve().sample(at);
-        (come, 3. * (1. - come), 0.98 + 0.02 * come, at < 1.)
-    } else {
-        let left = 1. - motion::easing(motion::STANDARD).sample(at);
-        (left, 0., if reduced { 1. } else { 0.98 + 0.02 * left }, at < 1.)
-    }
-}
+const COMES: Motion = Motion { enter: duration::EXIT, exit: duration::INSTANT, slide: duration::EXIT, from: 3., to: 0., grow: duration::EXIT, small: 0.98, shrunk: 0.98 };
+/// Another one was there before it.
+const THERE: Motion = Motion { enter: Duration::ZERO, slide: Duration::ZERO, from: 0., grow: Duration::ZERO, small: 1., ..COMES };
 
 impl RenderOnce for Tooltip {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
@@ -250,15 +238,12 @@ impl RenderOnce for Tooltip {
                 }
             });
         }
-        let now = cx.background_executor().now();
-        let (opacity, away, scale, moving) = pose(state.read(cx), look(cx).reduced_motion, now);
-        if moving {
-            window.request_animation_frame();
-        }
+        let motion = if state.read(cx).instant { THERE } else { COMES };
+        let pose = motion.sample_along(motion::spring_curve(), &"tooltip pose".into(), state.read(cx).open, window, cx);
         let (bounds, off) = (state.read(cx).bounds, state.read(cx).off);
         let (side, anywhere, through) = (self.side, self.anywhere, self.through);
         let title = if let Content::Text(words) = &self.content { Some(words.clone()) } else { None };
-        let popup = (opacity > 0.).then(|| {
+        let popup = pose.map(|Pose { opacity, shift, scale }| {
             let words = if let Content::Text(words) = &self.content { Some(words.clone()) } else { None };
             let content = match self.content {
                 Content::Text(words) => {
@@ -273,7 +258,9 @@ impl RenderOnce for Tooltip {
                     let style = label::styled(window, font, 400, 12., look(cx).background);
                     let width = f32::from(label::width(words.clone(), 0., &style, window)).ceil().min(most - AROUND);
                     let width = spring("tooltip width", width, motion::MORPH, window, cx);
-                    motion::crossfade("tooltip text", &words, 12., |words| Label::new(words).anywhere(anywhere), window, cx).w(px(width)).into_any_element()
+                    motion::crossfade("tooltip text", &words, 12., motion::Leaves { lasts: duration::INSTANT, ..motion::LEAVES }, |words| Label::new(words).anywhere(anywhere), window, cx)
+                        .w(px(width))
+                        .into_any_element()
                 }
                 Content::Rich(content) => content(window, cx),
             };
@@ -295,7 +282,7 @@ impl RenderOnce for Tooltip {
             popup.style().refine(&self.style);
             let (over, placed, seen) = (state.clone(), Rc::new(Cell::new(Point::default())), state.clone());
             let place = placed.clone();
-            let down = if side == Placement::Bottom { -away } else { away };
+            let down = if side == Placement::Bottom { -shift } else { shift };
             let popup = popup
                 .when(!through, |popup| {
                     popup.occlude().on_hover(move |is, _, cx| {
@@ -305,17 +292,18 @@ impl RenderOnce for Tooltip {
                         })
                     })
                 })
-                .opacity(opacity)
+                .fade(opacity)
                 .scale(scale)
                 .relative()
                 // The kit rounds a place to whole px, and the web to those of the screen.
                 .left(off.x)
-                .top(off.y + px(down))
+                .top(off.y)
+                .translate(px(0.), px(down))
                 .on_prepaint(move |bounds, window, cx| {
                     let scale = window.scale_factor();
                     let near = |at: Pixels| px((f32::from(at) * scale).round() / scale);
                     seen.update(cx, |state, _| {
-                        let at = bounds.origin - point(px(1.), px(1. + down)) - off;
+                        let at = bounds.origin - point(px(1.), px(1.)) - off;
                         let off = point(near(placed.get().x), near(placed.get().y)) - at;
                         if state.off != off {
                             state.off = off;

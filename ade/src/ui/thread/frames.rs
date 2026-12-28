@@ -29,8 +29,9 @@ use super::transcript::{Act, LANE, Transcript};
 use crate::host;
 use crate::look::{ChatWidth, look, radius, shadow, text};
 use crate::ui::icons::icon;
-use crate::ui::kit::button::{Button, Size as ButtonSize, Variant, spinner};
+use crate::ui::kit::button::{Button, Size as ButtonSize, Variant};
 use crate::ui::kit::dialog::{self, Dialog, Handle, Header};
+use crate::ui::kit::spinner::spinner;
 use crate::ui::kit::tooltip::tip;
 use crate::ui::nav::{self, Go, Insert};
 

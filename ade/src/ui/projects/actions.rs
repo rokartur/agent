@@ -263,6 +263,7 @@ pub fn details_row(session: &SessionInfo, window: &mut Window, cx: &mut App) -> 
     // Its colors change at once, only a press moves.
     let choose = detail(choose, cx)
         .transition_colors(Duration::ZERO)
+        .press_pace(gpui_kit::PressPace::Even(duration::FAST))
         .active(|style| style.scale(0.97))
         .flex_1()
         .min_w_0()

@@ -219,7 +219,7 @@ impl RenderOnce for Popover {
                         .map(|surface| crate::look::glass(surface, cx))
                         .p(px(14.))
                         .shadow(raised())
-                        .opacity(opacity);
+                        .fade(opacity);
                     surface.style().refine(&style);
                     let surface = surface.child(content);
                     if flows { surface.track_focus(&panel).into_any_element() } else { surface.focus_trap("popover", &panel).into_any_element() }

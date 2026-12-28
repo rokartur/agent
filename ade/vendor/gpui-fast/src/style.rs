@@ -311,6 +311,12 @@ pub struct Style {
     /// The opacity of this element
     pub opacity: Option<f32>,
 
+    /// Agent's addition: the opacity of the element with everything in it as one picture, and the blur of that picture.
+    pub fade: Option<(f32, Pixels)>,
+
+    /// Agent's addition: how far from its place the element is painted, to a part of a pixel.
+    pub translate: Option<Point<Pixels>>,
+
     /// Agent's addition: how large the element and its children are painted, and the point of its bounds that stays in
     /// place, from 0 to 1 each way.
     pub scale: Option<(f32, Point<f32>)>,
@@ -707,6 +713,14 @@ impl Style {
         }
     }
 
+    /// Agent's addition: the bounds of all an element paints of itself, its shadows too.
+    pub(crate) fn reach(&self, bounds: Bounds<Pixels>, blur: Pixels) -> Bounds<Pixels> {
+        let around = self.box_shadow.iter().filter(|shadow| !shadow.inset).fold(bounds.dilate(px(4.) + blur * 3.), |around, shadow| {
+            around.union(&(bounds + shadow.offset).dilate(shadow.spread_radius + shadow.blur_radius * 3.))
+        });
+        around
+    }
+
     /// Paints the background of an element styled with this style.
     pub fn paint(
         &self,
@@ -847,6 +861,8 @@ impl Default for Style {
             mouse_cursor: None,
             opacity: None,
             scale: None,
+            fade: None,
+            translate: None,
             grid_rows: None,
             grid_cols: None,
             grid_location: None,

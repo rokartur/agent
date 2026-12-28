@@ -690,9 +690,6 @@ impl Interactivity {
     /// passed to the callback is true when the hover starts and false when it ends.
     /// Transitions caused by layout changes under a stationary mouse also invoke the callback.
     ///
-    /// By default, keyboard input suppresses hover until the next mouse move, mouse down, or touch. Set
-    /// [`HoverListenerMode::InputModalityIndependent`] with [`Self::hover_listener_mode`] to
-    /// continue hit-testing hover after keyboard input.
     /// The imperative API equivalent to [`StatefulInteractiveElement::on_hover`].
     ///
     /// See [`Context::listener`](crate::Context::listener) to get access to a view's state from this callback.
@@ -870,6 +867,12 @@ pub trait InteractiveElement: Sized {
     /// `transition` of the standard easing. The element needs an id.
     fn transition_colors(mut self, lasts: Duration) -> Self {
         self.interactivity().transition = Some(lasts);
+        self
+    }
+
+    /// Agent's addition: how it gets smaller when its style while pressed has a `scale`, for one with colors that move.
+    fn press_pace(mut self, pace: crate::PressPace) -> Self {
+        self.interactivity().press_pace = pace;
         self
     }
 
@@ -1752,9 +1755,6 @@ pub trait StatefulInteractiveElement: InteractiveElement {
     /// passed to the callback is true when the hover starts and false when it ends.
     /// Transitions caused by layout changes under a stationary mouse also invoke the callback.
     ///
-    /// By default, keyboard input suppresses hover until the next mouse move, mouse down, or touch. Set
-    /// [`HoverListenerMode::InputModalityIndependent`] with [`Self::hover_listener_mode`] to
-    /// continue hit-testing hover after keyboard input.
     /// The fluent API equivalent to [`Interactivity::on_hover`].
     ///
     /// See [`Context::listener`](crate::Context::listener) to get access to a view's state from this callback.
@@ -2109,7 +2109,7 @@ impl Element for Div {
                 cx,
                 |style, window, cx| {
                     window.with_text_style(style.text_style().cloned(), |window| {
-                        child_layout_ids = window.with_style_scale(style.scale, None, |window| {
+                        child_layout_ids = window.with_style_scale(&style, None, |window| {
                             self.children
                                 .iter_mut()
                                 .map(|child| child.request_layout(window, cx))
@@ -2351,6 +2351,8 @@ pub struct Interactivity {
     pub(crate) last_style: Option<Box<StyleRefinement>>,
     /// Agent's addition: how long its colors take to change.
     pub(crate) transition: Option<Duration>,
+    /// Agent's addition: how it gets to the size of a press and back.
+    pub(crate) press_pace: crate::PressPace,
     pub(crate) group_hover_style: crate::fast::interactivity::Rare<GroupStyle>,
     pub(crate) active_style: Option<Box<StyleRefinement>>,
     pub(crate) group_active_style: crate::fast::interactivity::Rare<GroupStyle>,
@@ -2628,7 +2630,7 @@ impl Interactivity {
                                 self.clamp_scroll_position(bounds, &style, window, cx);
                             let result = window.with_element_opacity(style.opacity, |window| {
                                 // Agent's change: `scale`, here and in the other two phases.
-                                window.with_style_scale(style.scale, Some(bounds), |window| {
+                                window.with_style_scale(&style, Some(bounds), |window| {
                                     f(&style, scroll_offset, hitbox, window, cx)
                                 })
                             });
@@ -2780,7 +2782,9 @@ impl Interactivity {
                     tab_group = self.tab_index;
                 }
 
-                window.with_style_scale(style.scale, Some(bounds), |window| window.with_element_opacity(style.opacity, |window| {
+                let (fade, blur) = style.fade.unwrap_or((1., Pixels::ZERO));
+                let reach = if style.fade.is_some() { style.reach(bounds, blur) } else { bounds };
+                window.with_style_scale(&style, Some(bounds), |window| window.with_fade(fade, blur, reach, |window| window.with_element_opacity(style.opacity, |window| {
                     style.paint(bounds, window, cx, |window: &mut Window, cx: &mut App| {
                         window.with_text_style(style.text_style().cloned(), |window| {
                             window.with_content_mask(
@@ -2870,7 +2874,7 @@ impl Interactivity {
                             );
                         });
                     });
-                }));
+                })));
 
                 ((), element_state)
             },
@@ -3858,8 +3862,8 @@ impl Interactivity {
                 style.refine(last);
             }
             // Agent's addition.
-            if let Some(lasts) = self.transition {
-                crate::fast::transitions::apply(&mut element_state.moving, lasts, &mut style, window, cx);
+            if let Some(lasts) = self.transition.or_else(|| crate::fast::transitions::of_role(self.override_role)) {
+                crate::fast::transitions::apply(&mut element_state.moving, lasts, self.press_pace, &mut style, window, cx);
             }
         } else if let Some(last) = self.last_style.as_ref() {
             style.refine(last);

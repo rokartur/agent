@@ -26,7 +26,7 @@ use crate::i18n::tr;
 use crate::look::{fade, look, page, text};
 use crate::query::{self, Held};
 use crate::ui::icons::icon;
-use crate::ui::kit::button::spinner;
+use crate::ui::kit::spinner::spinner;
 use crate::ui::kit::tooltip::tip;
 use crate::ui::kit::{focus_ring, focus_visible, tabular, unseen};
 

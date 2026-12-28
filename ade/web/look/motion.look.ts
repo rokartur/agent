@@ -34,7 +34,9 @@ for (const name of PIECES)
     };
     await film("rest");
     for (const [step, { web }] of Object.entries(then)) {
+      await clock.before();
       await web(page).catch((error: unknown) => console.log(`${name} ${step}: ${String(error).slice(0, 300)}`));
+      await clock.frame();
       await film(step);
     }
     await page.close();

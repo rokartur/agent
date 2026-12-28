@@ -505,7 +505,7 @@ fn control(
         })
         .child(match shown {
             Some(shown) => div().flex_1().min_w_0().child(shown),
-            None => div().flex_1().min_w_0().truncate().relative().top(px((1. - roll) * direction * 0.35 * 14.)).opacity(roll).when(empty, |line| line.text_color(muted)).child(line),
+            None => div().flex_1().min_w_0().truncate().translate(px(0.), px((1. - roll) * direction * 0.35 * 14.)).fade(roll).when(empty, |line| line.text_color(muted)).child(line),
         })
         .map(|control| if native { control.child(arrow(cx)) } else { control.child(div().flex_none().text_color(muted).child(turned)) })
         .when(ring, |control| control.child(focus_ring(corners, 1., 1., cx)))
@@ -631,7 +631,7 @@ fn list(state: &Entity<State>, menu: &Entity<Popup>, options: Vec<Choice>, style
         .p(px(4.))
         .text_color(foreground)
         .shadow(raised())
-        .opacity(opacity);
+        .fade(opacity);
     panel.style().refine(&style);
     let arrow = |up: bool| {
         let (state, scroll) = (state.downgrade(), scroll.clone());

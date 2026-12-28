@@ -18,7 +18,7 @@ use super::*;
 use crate::look::{fade, floating, look, mix, radius, text};
 use crate::ui::composer::limits::grouped;
 use crate::ui::icons::icon;
-use crate::ui::kit::button::{Button, Size, Variant, spinner};
+use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::code_lines::{Metrics, code_lines, width};
 use crate::ui::kit::dropdown_menu::dropdown_menu;
 use crate::ui::kit::input::{Field, inner_style};
@@ -29,6 +29,7 @@ use crate::ui::kit::overlay::arrive;
 use crate::ui::kit::popover::{Initial, Popover};
 use crate::ui::kit::scroll_area::{Kind, ScrollArea, Scrollbars};
 use crate::ui::kit::selectable::selectable;
+use crate::ui::kit::spinner::ticks;
 use crate::ui::kit::text_shimmer::TextShimmer;
 use crate::ui::kit::tooltip::{Tooltip, tip};
 use crate::ui::kit::{focus_ring, focus_visible, motion, sideways, tabular};
@@ -832,7 +833,7 @@ impl DiffReview {
                     let id = file.id.clone();
                     let name = file.path.rsplit('/').next().unwrap_or(&file.path).to_owned();
                     let state =
-                        if file.streaming { Some(spinner(px(14.), look.foreground).into_any_element()) } else { self.progress_icon(&file.id, progress, window, cx).map(IntoElement::into_any_element) };
+                        if file.streaming { Some(ticks(px(14.), look.foreground).into_any_element()) } else { self.progress_icon(&file.id, progress, window, cx).map(IntoElement::into_any_element) };
                     let counts = self.file_counts(file, window, cx);
                     let title = mono(cx)
                         .id("name")

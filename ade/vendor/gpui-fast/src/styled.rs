@@ -761,6 +761,25 @@ pub trait Styled: Sized {
         self
     }
 
+    /// Agent's addition: the opacity of this element with everything in it as one picture, as CSS has it. What
+    /// [`Styled::opacity`] lets through one layer of an element shows the layer under it.
+    fn fade(self, opacity: f32) -> Self {
+        self.fade_blurred(opacity, crate::Pixels::ZERO)
+    }
+
+    /// Agent's addition: [`Styled::fade`] of a blurred picture, `filter: blur()`.
+    fn fade_blurred(mut self, opacity: f32, blur: crate::Pixels) -> Self {
+        self.style().fade = Some((opacity, blur));
+        self
+    }
+
+    /// Agent's addition: paints this element and its children beside their place, which may be by a part of a pixel. The
+    /// layout and what the pointer meets stay.
+    fn translate(mut self, x: crate::Pixels, y: crate::Pixels) -> Self {
+        self.style().translate = Some(crate::point(x, y));
+        self
+    }
+
     /// Agent's addition: paints this element and its children larger or smaller, around its middle. The layout and what
     /// the pointer meets stay.
     fn scale(self, scale: f32) -> Self {

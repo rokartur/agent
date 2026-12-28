@@ -28,7 +28,10 @@ const ROLL: Duration = Duration::from_millis(320);
 /// CSS's own `ease`, of a transition that names none.
 pub const EASE: [f32; 4] = [0.25, 0.1, 0.25, 1.];
 pub const ENTER: [f32; 4] = [0.23, 1., 0.32, 1.];
+/// What `motion` takes for a duration alone.
+pub const EASE_OUT: [f32; 4] = [0., 0., 0.58, 1.];
 pub const STANDARD: [f32; 4] = [0.2, 0., 0., 1.];
+pub const EXIT: [f32; 4] = [0.4, 0., 0.2, 1.];
 pub const IN_OUT: [f32; 4] = [0.65, 0., 0.25, 1.];
 
 pub fn easing([x1, y1, x2, y2]: [f32; 4]) -> Easing {
@@ -96,17 +99,49 @@ impl Glide {
     }
 }
 
+/// `motionTokens.blur`, in px.
+pub const SUBTLE: f32 = 2.;
+pub const SOFT: f32 = 4.;
+
+/// How the old wording of a text leaves, in what time and how far up in em, and along what the new one comes.
+#[derive(Clone, Copy)]
+pub struct Leaves {
+    pub lasts: Duration,
+    pub away: f32,
+    pub comes: [f32; 4],
+}
+
+pub const LEAVES: Leaves = Leaves { lasts: duration::FAST, away: 0.3, comes: ENTER };
+
 /// A text whose new wording comes up in place of the old one, which leaves upwards. `size` is its font's.
-pub fn crossfade<E: IntoElement>(id: impl Into<ElementId>, text: &SharedString, size: f32, draw: impl Fn(SharedString) -> E, window: &mut Window, cx: &mut App) -> Div {
-    let (come, was) = match swapped(id, text, duration::STANDARD, window, cx) {
-        Some((was, elapsed)) => (along(elapsed, duration::STANDARD, ENTER), Some((was, along(elapsed, duration::FAST, STANDARD)))),
-        None => (1., None),
-    };
-    let away = 0.3 * size;
+pub fn crossfade<E: IntoElement>(id: impl Into<ElementId>, text: &SharedString, size: f32, leaves: Leaves, draw: impl Fn(SharedString) -> E, window: &mut Window, cx: &mut App) -> Div {
+    let swap = swapped(id, text, duration::STANDARD, window, cx);
+    let come = swap.as_ref().map_or(1., |(_, elapsed)| along(*elapsed, duration::STANDARD, leaves.comes));
+    let was = swap.filter(|(_, elapsed)| *elapsed < leaves.lasts).map(|(was, elapsed)| (was, along(elapsed, leaves.lasts, STANDARD)));
     div()
         .relative()
-        .children(was.map(|(was, gone)| div().absolute().left_0().w_full().top(px(-away * gone)).opacity(1. - gone).child(draw(was))))
-        .child(div().relative().top(px(away * (1. - come))).opacity(come).child(draw(text.clone())))
+        .children(was.map(|(was, gone)| div().absolute().top_0().left_0().w_full().translate(px(0.), px(-leaves.away * size * gone)).fade_blurred(1. - gone, px(SUBTLE * gone)).child(draw(was))))
+        .child(div().relative().translate(px(0.), px(0.3 * size * (1. - come))).fade_blurred(come, px(SOFT * (1. - come))).child(draw(text.clone())))
+}
+
+/// How long an icon takes to change into another.
+const SWAP: Duration = Duration::from_millis(250);
+
+/// How far a spring that settles in `visual` to the eye has come after `elapsed`.
+pub fn sprung(elapsed: Duration, visual: Duration) -> f32 {
+    let turned = std::f32::consts::TAU / 1.2 * elapsed.as_secs_f32() / visual.as_secs_f32();
+    1. - (1. + turned) * (-turned).exp()
+}
+
+/// An icon that grows out of a blur while the one before it shrinks into one, over the same place. `key` says which one
+/// it is, and `comes` along what it gets visible.
+pub fn swap_icon<E: IntoElement>(id: impl Into<ElementId>, key: &SharedString, comes: [f32; 4], draw: impl Fn(&SharedString) -> E, window: &mut Window, cx: &mut App) -> Div {
+    let place = || div().flex().items_center().justify_center();
+    let Some((was, elapsed)) = swapped(id, key, SWAP, window, cx) else { return place().child(draw(key)) };
+    let (come, grown) = (along(elapsed, duration::FAST, comes), sprung(elapsed, Duration::from_millis(160)));
+    let gone = (elapsed < duration::FAST).then(|| along(elapsed, duration::FAST, STANDARD));
+    let old = gone.map(|gone| place().absolute().inset_0().scale(1. - 0.4 * gone).fade_blurred(1. - gone, px(SUBTLE * gone)).child(draw(&was)));
+    div().relative().children(old).child(place().scale(0.6 + 0.4 * grown).fade_blurred(come, px(SUBTLE * (1. - come))).child(draw(key)))
 }
 
 /// How a digit's wheel comes to its new place.

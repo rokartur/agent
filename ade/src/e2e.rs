@@ -171,18 +171,17 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
         Some("windows") => reply(Ok(json!(host::labels(cx)))),
         Some("pid") => reply(Ok(json!(std::process::id()))),
         Some("close") => reply(in_window(&label.clone(), cx, |window, cx| host::press_close(&label, window, cx)).map(|()| Value::Null)),
-        // Holds the clock, moves the held one on by `by` milliseconds, or lets it run. One that is moved stops where a timer
-        // ends and answers how far it still has to go.
+        // Holds the clock, moves the held one on by `by` milliseconds, draws one frame, or lets the clock run. One that is
+        // moved stops where a timer ends and answers how far it still has to go.
         Some("clock") => {
-            let left = match request["by"].as_f64() {
-                Some(by) => gpui_kit::advance_clock(std::time::Duration::from_secs_f64(by / 1000.)),
-                None => {
-                    gpui_kit::hold_clock((request["held"] == true).then(|| cx.background_executor().now()));
-                    None
-                }
-            };
-            let drawn = in_window(&label, cx, |window, cx| window.render_frame(cx));
-            reply(drawn.map(|()| json!(left.map_or(0., |left| left.as_secs_f64() * 1000.))));
+            if let Some(by) = request["by"].as_f64() {
+                let left = gpui_kit::advance_clock(std::time::Duration::from_secs_f64(by / 1000.));
+                return reply(Ok(json!(left.map_or(0., |left| left.as_secs_f64() * 1000.))));
+            }
+            if let Some(held) = request["held"].as_bool() {
+                gpui_kit::hold_clock(held.then(|| cx.background_executor().now()));
+            }
+            reply(in_window(&label, cx, |window, cx| window.draw_held_frame(cx)).map(|()| Value::Null));
         }
         Some("covered") => reply(in_window(&label, cx, |window, cx| {
             window.inspect(true);

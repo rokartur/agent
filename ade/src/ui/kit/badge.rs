@@ -66,7 +66,7 @@ impl RenderOnce for Badge {
         };
         let style = label::styled(window, sans, 500, 12., color);
         let width = spring(part(&self.id, "width"), label::width(self.text.clone(), TRACKING, &style, window), motion::MORPH, window, cx);
-        let words = motion::crossfade(part(&self.id, "text"), &self.text, 12., |text| Label::new(text).tracking(TRACKING), window, cx);
+        let words = motion::crossfade(part(&self.id, "text"), &self.text, 12., motion::LEAVES, |text| Label::new(text).tracking(TRACKING), window, cx);
         let mut badge = text(div(), 500, 12., 12.)
             .id(self.id)
             .flex()

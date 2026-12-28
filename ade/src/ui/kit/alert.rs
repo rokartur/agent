@@ -165,7 +165,7 @@ impl RenderOnce for Alert {
         let measured = shell.clone();
         div()
             .min_w_0()
-            .opacity(opacity)
+            .fade(opacity)
             .when(leaving, |outer| outer.overflow_hidden().h(full * height))
             .child(alert)
             .when(!leaving, |outer| outer.on_prepaint(move |bounds, _, cx| measured.update(cx, |shell, _| shell.height = bounds.size.height)))

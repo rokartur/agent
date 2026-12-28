@@ -288,9 +288,8 @@ impl RenderOnce for Combobox {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .relative()
-                    .top(px(rise))
-                    .opacity(settled)
+                    .translate(px(0.), px(rise))
+                    .fade(settled)
                     .capture_any_mouse_down(move |_, window, cx| {
                         let state = pressed.clone();
                         window.defer(cx, move |window, cx| self::open(&state, window, cx));
@@ -363,7 +362,7 @@ fn list(state: &Entity<State>, options: Vec<Choice>, value: SharedString, label:
                 None => option.child(div().min_w_0().truncate().child(choice.label)).when(chosen, |option| option.child(div().flex_none().child(icon("check", 16.)))),
             })
     });
-    let empty = empty.map(|shown| text(div(), 400, 14., 20.).id("empty").role(Role::Status).p(px(10.)).relative().top(px((1. - shown) * 4.)).opacity(shown).text_color(muted).child(nothing));
+    let empty = empty.map(|shown| text(div(), 400, 14., 20.).id("empty").role(Role::Status).p(px(10.)).translate(px(0.), px((1. - shown) * 4.)).fade(shown).text_color(muted).child(nothing));
     // It belongs to the page, so its words have the page's font.
     text(div(), 400, 16., 24.)
         .id("popup")
@@ -377,7 +376,7 @@ fn list(state: &Entity<State>, options: Vec<Choice>, value: SharedString, label:
         .p(px(4.))
         .text_color(look.foreground)
         .shadow(raised())
-        .opacity(opacity)
+        .fade(opacity)
         .child(
             div()
                 .h(px(height))

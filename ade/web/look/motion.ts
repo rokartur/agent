@@ -14,12 +14,12 @@ const out = process.env.LOOK_OUT!;
 mkdirSync(out, { recursive: true });
 const pause = (time: number) => new Promise((resolve) => setTimeout(resolve, time));
 
-/** Moves the app's held clock on, in the steps of the page's. */
+/** Lets whole frames of the app pass, which draws them only when it is told to. */
 export async function by(page: NativePage, time: number) {
-  for (let gone = 0; gone < time; gone += 4)
-    for (let left = 4; left > 0; ) left = await page.request<number>("clock", { by: left });
-  await pause(5);
-  await page.request("clock", { by: 0 });
+  for (let gone = 0; gone < time; gone += FRAME) {
+    for (let left = FRAME; left > 0; await pause(2)) left = await page.request<number>("clock", { by: left });
+    await page.request("clock", { frame: true });
+  }
 }
 
 /** Films one piece in an app of its own, which listens on `port`. */
@@ -53,7 +53,7 @@ async function shoot(name: string, port: number) {
         else await page.input(line).catch((error: unknown) => console.log(`${name} ${step}: ${String(error)}`));
       }
       await pause(20);
-      await page.request("clock", { by: 0 });
+      await page.request("clock", { frame: true });
       await film(step);
     }
   } finally {

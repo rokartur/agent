@@ -390,7 +390,7 @@ impl CommandPalette {
             .children(shown.map(|shown| {
                 button("clear", &self.clear)
                     .w(px(24.))
-                    .opacity(shown)
+                    .fade(shown)
                     .accessibility_label(tr("Clear search", cx))
                     .on_click(cx.listener(|this, _, window, cx| this.empty(window, cx)))
                     .child(icon("x", 15.))
@@ -442,7 +442,7 @@ impl CommandPalette {
             .aria_selected(selected)
             .when_some(item.reason.clone(), |row, reason| row.data("title", &reason).aria_description(reason))
             .relative()
-            .top(px(off))
+            .translate(px(0.), px(off))
             .flex()
             .flex_none()
             .min_h(px(ROW))
@@ -451,7 +451,7 @@ impl CommandPalette {
             .rounded(px(8.))
             .px(px(8.))
             // The web's own fade hides that a row with a reason was meant to be paler.
-            .opacity(shown)
+            .fade(shown)
             .transition_colors(duration::INSTANT)
             .when(selected, |row| row.bg(lit))
             .when(disabled, |row| row.aria_disabled(true).cursor_not_allowed())
@@ -513,9 +513,8 @@ impl CommandPalette {
         if self.found.is_empty() {
             let shown = arrive("empty".into(), still, Transition::new(duration::STANDARD).easing(ease_enter()), window, cx);
             let empty = div()
-                .relative()
-                .top(px((1. - shown) * GAP))
-                .opacity(shown)
+                .translate(px(0.), px((1. - shown) * GAP))
+                .fade(shown)
                 .child(div().flex().size(px(32.)).mb(px(5.)).items_center().justify_center().text_color(muted).child(icon("search", 20.)))
                 .child(
                     div()
@@ -657,8 +656,8 @@ impl Render for CommandPalette {
         let (foreground, secondary) = (look.foreground, look.text_secondary);
         div()
             .relative()
-            .top(px((1. - rise) * 6.))
-            .opacity(opacity)
+            .translate(px(0.), px((1. - rise) * 6.))
+            .fade(opacity)
             .scale_around(0.98 + 0.02 * rise, gpui_kit::point(0.5, 0.))
             .w_full()
             .overflow_hidden()

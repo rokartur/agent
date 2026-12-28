@@ -38,7 +38,7 @@ impl RenderOnce for TextShimmer {
         let now = cx.background_executor().now();
         let since = *window.use_keyed_state(part(&self.id, "since"), cx, |_, _| now).read(cx);
         let size = f32::from(window.text_style().font_size.to_pixels(window.rem_size()));
-        motion::crossfade(part(&self.id, "text"), &self.text, size, |text| Shimmer { text, since }, window, cx).min_w_0()
+        motion::crossfade(part(&self.id, "text"), &self.text, size, motion::Leaves { away: 0.24, ..motion::LEAVES }, |text| Shimmer { text, since }, window, cx).min_w_0()
     }
 }
 

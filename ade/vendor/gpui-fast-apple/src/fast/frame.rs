@@ -68,6 +68,9 @@ impl MetalRenderer {
         surface_textures: &mut Vec<CFRetained<CVMetalTexture>>,
         backdrops: bool,
     ) -> Result<()> {
+        // Agent's change: a layer's tile has no backdrops, but what fades in it.
+        let ordered = backdrops || crate::fast::backdrop::has_backdrop(scene);
+        self.fast_backdrops.begin();
         let depth_texture = self.depth_texture_matching(texture)?;
         let encoder = new_command_encoder_for_texture(
             command_buffer,
@@ -94,7 +97,7 @@ impl MetalRenderer {
             &mut pass,
             &mut Vec::new(),
             surface_textures,
-            backdrops.then_some(1.),
+            ordered.then_some(1.),
         );
         pass.encoder.endEncoding();
         result
@@ -130,30 +133,28 @@ impl MetalRenderer {
         let mut quad_cursor: u32 = 0;
         let mut path_tile_cursor = 0;
         for batch in scene.batches() {
-            if pass.whole {
-                let backdrops = crate::fast::backdrop::in_batch(scene, &batch);
-                for sprite in backdrops {
-                    let mut state = mem::take(&mut self.fast_backdrops);
-                    let drawn = state.draw(
-                        &self.device,
-                        || super::shader_library(&self.device),
-                        sprite,
-                        viewport_size,
-                        pass,
-                        |encoder| {
-                            encoder.setDepthStencilState(Some(&self.depth_test_state));
-                            crate::fast::rounded_clip::bind(encoder, clips, &self.device)
-                        },
-                    );
-                    self.fast_backdrops = state;
-                    encoder = pass.encoder.clone();
-                    drawn?;
-                    bind_frame(&encoder, viewport_size, depth_scale);
-                    encoder.setDepthStencilState(Some(&self.depth_test_state));
-                }
-                if !backdrops.is_empty() {
-                    continue;
-                }
+            let backdrops = crate::fast::backdrop::in_batch(scene, &batch);
+            for sprite in backdrops {
+                let mut state = mem::take(&mut self.fast_backdrops);
+                let drawn = state.draw(
+                    &self.device,
+                    || super::shader_library(&self.device),
+                    sprite,
+                    viewport_size,
+                    pass,
+                    |encoder| {
+                        encoder.setDepthStencilState(Some(&self.depth_test_state));
+                        crate::fast::rounded_clip::bind(encoder, clips, &self.device)
+                    },
+                );
+                self.fast_backdrops = state;
+                encoder = pass.encoder.clone();
+                drawn?;
+                bind_frame(&encoder, viewport_size, depth_scale);
+                encoder.setDepthStencilState(Some(&self.depth_test_state));
+            }
+            if !backdrops.is_empty() {
+                continue;
             }
             let command_encoder = &*encoder;
             // Quad shaders assign each quad its own depth.

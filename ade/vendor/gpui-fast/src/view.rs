@@ -302,6 +302,11 @@ impl<V: View> ViewElement<V> {
         }
     }
 
+    /// Agent's addition: the view it draws, until it has.
+    pub fn view(&self) -> Option<&V> {
+        self.view.as_ref()
+    }
+
     /// Enable caching of this view's rendered subtree, laid out at `style`.
     /// The composer supplies the layout style because caching skips rendering
     /// the contents to measure them.

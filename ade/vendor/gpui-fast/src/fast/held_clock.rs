@@ -40,6 +40,11 @@ pub fn advance_clock(by: Duration) -> Option<Duration> {
     Some(until - now)
 }
 
+/// Whether the clock is held, and with it the frames a window draws by itself.
+pub(crate) fn holds() -> bool {
+    now().is_some()
+}
+
 pub(crate) fn now() -> Option<Instant> {
     Some(
         HELD.lock()

@@ -16,12 +16,11 @@ use gpui_kit::base::{self, TOP_PRIORITY};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, AvailableSpace, Bounds, Context, DispatchPhase, ElementId, Entity, FocusHandle, Global, Hitbox, HitboxBehavior, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    Point, Role, SharedString, Task, Window, WindowId, canvas, div, point, px, size, transparent_black,
+    Point, PressPace, Role, SharedString, Task, Window, WindowId, canvas, div, point, px, size, transparent_black,
 };
 
-use super::button::spinner;
 use super::overlay::{Kind as LayerKind, Layer, ease_standard};
-use super::{focus_ring, focus_visible};
+use super::{focus_ring, focus_visible, label, motion, spinner};
 use crate::i18n::tr;
 use crate::look::{duration, floating, look, radius, raised, text};
 use crate::ui::icons::icon;
@@ -150,6 +149,12 @@ const GAP: f32 = 10.;
 const STEP: f32 = 0.05;
 /// A swipe this far has faded most of the way out.
 const SWIPED: f32 = 280.;
+
+/// Its buttons, `[transition:scale…]` and `active:duration-instant`.
+const PRESSED: PressPace = PressPace::Eased { down: duration::INSTANT, colors: Some(duration::INSTANT) };
+
+/// How long the button takes to come or go.
+const FOLD: Duration = Duration::from_millis(350);
 
 const STACK: Spring = Spring::new(Duration::from_millis(312)).with_epsilon(0.1);
 const SNAPPY: Spring = Spring::new(Duration::from_millis(192)).with_epsilon(0.1);
@@ -612,7 +617,11 @@ impl Cards {
         let reduced = look(cx).reduced_motion;
         let now = cx.background_executor().now();
         let gone = |leaving: &Leaving| {
-            let time = if reduced { duration::FAST } else { duration::STANDARD };
+            let time = match leaving.swiped > 0. {
+                _ if reduced => duration::FAST,
+                true => duration::EXIT,
+                false => duration::STANDARD,
+            };
             ((now - leaving.at).as_secs_f32() / time.as_secs_f32()).min(1.)
         };
         let leaving = self.stack.update(cx, |stack, _| {
@@ -625,12 +634,12 @@ impl Cards {
         window.request_animation_frame();
         for leaving in &leaving {
             let past = gone(leaving);
-            let sunk = if leaving.sinks && !reduced { past * past } else { 0. };
+            let sunk = if leaving.sinks && !reduced { motion::easing(motion::EXIT).sample(past) } else { 0. };
             let to = if leaving.swiped > 0. && !reduced { wide + 40. } else { leaving.swiped };
             let aside = spring(ElementId::NamedInteger("aside".into(), leaving.shown.key as u64), to, THROWN, window, cx);
             let target = Target {
                 up: leaving.from.up - leaving.from.height * 0.6 * sunk,
-                scale: leaving.from.scale - 0.03 * sunk,
+                scale: leaving.from.scale + (0.97 - leaving.from.scale) * sunk,
                 opacity: leaving.from.opacity * (1. - ease_standard().sample(past)),
                 ..leaving.from
             };
@@ -643,12 +652,13 @@ impl Cards {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn place(mut card: AnyElement, now: Target, aside: f32, left: f32, wide: f32, bottom: f32, window: &mut Window, cx: &mut App) -> AnyElement {
-    // The web scales a tucked toast about the middle of its top edge.
-    let (width, height) = (wide * now.scale, now.height * now.scale);
-    card.layout_as_root(size(AvailableSpace::Definite(px(width)), AvailableSpace::Definite(px(height))), window, cx);
-    let at = point(px(left + aside * now.scale + (wide - width) / 2.), px(bottom - now.up - now.height));
-    card.prepaint_at(at, window, cx);
+fn place(card: AnyElement, now: Target, aside: f32, left: f32, wide: f32, bottom: f32, window: &mut Window, cx: &mut App) -> AnyElement {
+    let at = point(left + aside * now.scale, bottom - now.up - now.height);
+    let whole = at.map(f32::floor);
+    // A tucked toast is smaller around the middle of its top edge.
+    let mut card = div().w(px(wide)).h(px(now.height)).scale_around(now.scale, point(0.5, 0.)).translate(px(at.x - whole.x), px(at.y - whole.y)).child(card).into_any_element();
+    card.layout_as_root(size(AvailableSpace::Definite(px(wide)), AvailableSpace::Definite(px(now.height))), window, cx);
+    card.prepaint_at(whole.map(px), window, cx);
     card
 }
 
@@ -670,13 +680,36 @@ fn surface(toast: &Toast, live: Option<(&Entity<Toasts>, usize, bool)>, front: b
         Kind::Error => colors.danger,
         Kind::Loading => colors.text_muted,
     };
-    let mark = match toast.kind {
-        Kind::Success => icon("circle-check", 18.).into_any_element(),
-        Kind::Info => icon("info", 18.).into_any_element(),
-        Kind::Warning => icon("triangle-alert", 18.).into_any_element(),
-        Kind::Error => icon("circle-x", 18.).into_any_element(),
-        Kind::Loading => spinner(px(15.), tint).into_any_element(),
+    let glyph = match toast.kind {
+        Kind::Success => "circle-check",
+        Kind::Info => "info",
+        Kind::Warning => "triangle-alert",
+        Kind::Error => "circle-x",
+        Kind::Loading => "",
     };
+    let turning = move |cx: &App| spinner::ring(15., 1.75, Duration::from_millis(800), tint, cx);
+    // One that changes in place does so in motion; the two passes of a frame share it.
+    let part = live.as_ref().map(|(_, key, _)| *key).map(|key| move |name: &'static str| ElementId::NamedInteger(name.into(), key as u64));
+    let still = |glyph: &str, cx: &App| if glyph.is_empty() { turning(cx) } else { icon(glyph, 18.).into_any_element() };
+    let mark = match part {
+        Some(part) => {
+            let ring = std::cell::Cell::new(Some(turning(cx)));
+            let draw = |glyph: &SharedString| if glyph.is_empty() { ring.take().unwrap_or_else(|| div().into_any_element()) } else { icon(glyph, 18.).into_any_element() };
+            motion::swap_icon(part("mark"), &glyph.into(), motion::STANDARD, draw, window, cx).into_any_element()
+        }
+        None => still(glyph, cx),
+    };
+    let say = |name: &'static str, words: SharedString, window: &mut Window, cx: &mut App| match part {
+        Some(part) => motion::crossfade(part(name), &words, 14., motion::Leaves { comes: motion::STANDARD, ..motion::LEAVES }, |words| div().child(words), window, cx),
+        None => div().child(words),
+    };
+    let title = say("title", toast.title.clone(), window, cx);
+    let about = say("about", toast.description.clone().unwrap_or_default(), window, cx);
+    // The button folds its width away when the toast has nothing to press any more.
+    let label = toast.action.as_ref().map(|(label, _)| label.clone());
+    let folds = part.and_then(|part| motion::swapped(part("action"), &label.clone().unwrap_or_default(), FOLD, window, cx));
+    let folds = folds.filter(|(was, _)| was.is_empty() != label.is_none());
+    let label = label.or_else(|| folds.as_ref().map(|(was, _)| was.clone()));
     let live = live.filter(|(_, _, seen)| *seen);
     let shown =
         live.and_then(|(stack, key, _)| stack.read(cx).toasts.iter().find(|shown| shown.key == key).map(|shown| (stack.clone(), key, shown.card.clone(), shown.act.clone(), shown.close.clone())));
@@ -687,25 +720,32 @@ fn surface(toast: &Toast, live: Option<(&Entity<Toasts>, usize, bool)>, front: b
         .py(px(10.))
         .pr(px(10.))
         .pl(px(12.))
-        .opacity(now.content)
+        .fade(now.content)
         .child(div().flex().flex_none().w(px(18.)).h(px(20.)).items_center().justify_center().text_color(tint).child(mark))
         .child(
             text(div(), 400, 14., 20.)
                 .flex_1()
                 .min_w_0()
-                .child(text(div(), 500, 14., 20.).child(toast.title.clone()))
-                .children(toast.description.clone().map(|line| div().mt(px(2.)).text_color(secondary).child(line))),
+                .child(text(div(), 500, 14., 20.).child(title))
+                .child(div().when(toast.description.is_some(), |about| about.mt(px(2.))).text_color(secondary).child(about)),
         )
-        .children(toast.action.clone().map(|(label, _)| {
+        .children(label.map(|label| {
+            let whole = f32::from(label::width(label.clone(), 0., &label::styled(window, look(cx).sans.clone(), 500, 14., secondary), window)) + 22.;
             let act = shown.as_ref().map(|(stack, key, _, act, _)| (stack.clone(), *key, act.clone()));
-            button("act", label.clone(), true, act.as_ref().map(|act| &act.2), window, cx)
+            let button = button("act", label.clone(), true, act.as_ref().map(|act| &act.2), window, cx)
                 .when_some(act, |button, (stack, key, _)| button.on_click(move |_, window, cx| Toasts::act(&stack, key, window, cx)))
-                .child(label)
+                .child(label);
+            div().flex().flex_none().justify_end().mt(px(-4.)).child(button).when_some(folds, |place, (was, elapsed)| {
+                let (wide, seen) = (motion::sprung(elapsed, Duration::from_millis(200)), motion::along(elapsed, duration::FAST, motion::STANDARD));
+                let (wide, seen) = if was.is_empty() { (wide, seen) } else { (1. - wide, 1. - seen) };
+                place.overflow_hidden().w(px(whole * wide)).fade(seen)
+            })
         }))
         .children(toast.dismiss.clone().map(|label| {
             let close = shown.as_ref().map(|(stack, key, ..)| (stack.clone(), *key));
             button("dismiss", label.clone(), false, None, window, cx)
                 .when_some(close, |button, (stack, key)| button.on_click(move |_, window, cx| stack.update(cx, |stack, cx| stack.close(key, window, cx))))
+                .mt(px(-4.))
                 .child(label)
         }))
         .child({
@@ -729,7 +769,9 @@ fn surface(toast: &Toast, live: Option<(&Entity<Toasts>, usize, bool)>, front: b
                 .text_color(muted)
                 .cursor_pointer()
                 .transition_colors(duration::FAST)
+                .press_pace(PRESSED)
                 .hover(move |style| style.bg(hover).text_color(foreground))
+                .active(|style| style.scale(0.96))
                 .child(icon("x", 16.))
                 .children(ring)
         });
@@ -741,12 +783,12 @@ fn surface(toast: &Toast, live: Option<(&Entity<Toasts>, usize, bool)>, front: b
         .w_full()
         .h_full()
         .overflow_hidden()
-        .rounded(radius::PANEL * now.scale)
+        .rounded(radius::PANEL)
         .border_1()
         .border_color(border)
         .bg(back)
         .shadow(if front { floating() } else { raised() })
-        .opacity(now.opacity * fade)
+        .fade(now.opacity * fade)
         .child(content);
     let Some((stack, key, focus, ..)) = shown else { return card.into_any_element() };
     let (escape, name) = (stack.clone(), toast.title.clone());
@@ -784,13 +826,14 @@ fn button(id: &'static str, name: SharedString, bordered: bool, focus: Option<&F
         .flex()
         .flex_none()
         .h(px(28.))
-        .mt(px(-4.))
         .items_center()
         .rounded_full()
         .whitespace_nowrap()
         .px(px(10.))
         .cursor_pointer()
         .transition_colors(duration::FAST)
+        .press_pace(PRESSED)
+        .active(|style| style.scale(0.96))
         .map(|button| {
             if bordered {
                 button.border_1().border_color(look.border).bg(look.surface).text_color(foreground).hover(move |style| style.border_color(strong).bg(hover))

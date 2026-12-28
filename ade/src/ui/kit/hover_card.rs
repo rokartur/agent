@@ -247,7 +247,7 @@ impl RenderOnce for HoverCard {
                         .p(px(12.))
                         .text_color(look.foreground)
                         .shadow(shadow())
-                        .opacity(opacity)
+                        .fade(opacity)
                         .on_hover(move |inside, window, cx| {
                             state.update(cx, |state, _| state.on_card = *inside);
                             if *inside { state.update(cx, |state, _| state.closing = None) } else { plan_to_close(&state, window, cx) }

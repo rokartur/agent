@@ -3,6 +3,10 @@
 //!
 //! The scene carries it as a polychrome sprite whose texture no atlas has: its place in the drawing order says what is
 //! under it. `gpui-fast-apple` draws it (`src/fast/backdrop.rs` there); where no renderer does, nothing is inserted.
+//!
+//! Two more such sprites make a whole of an element that fades, with everything in it, as CSS `opacity` and
+//! `filter: blur()` do: the first keeps what is under the element, and the last brings some of it back over what the
+//! element has painted.
 
 use crate::{
     AtlasTextureId, AtlasTextureKind, AtlasTile, Bounds, ContentMask, Corners, DevicePixels, Pixels, PolychromeSprite,
@@ -24,10 +28,31 @@ pub struct Backdrop {
 const TEXTURE: AtlasTextureId = AtlasTextureId { index: 0xEFFF_FFFF, kind: AtlasTextureKind::Polychrome };
 const STEPS: f32 = 1024.;
 
-/// The blur in device pixels and the saturation, when `sprite` is a backdrop.
-pub fn backdrop_of(sprite: &PolychromeSprite) -> Option<(f32, f32)> {
-    let kept = sprite.tile.bounds.origin;
-    (sprite.tile.texture_id == TEXTURE).then(|| (kept.x.0 as f32 / STEPS, kept.y.0 as f32 / STEPS))
+/// Which of the sprites without a texture one is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Undertone {
+    /// What is under an element changes, by a blur in device pixels.
+    Backdrop {
+        /// The blur's standard deviation.
+        blur: f32,
+    },
+    /// A fading element begins here.
+    Keep,
+    /// It ends here, and shows as much as the sprite's opacity says, blurred.
+    Fade {
+        /// The blur's standard deviation.
+        blur: f32,
+    },
+}
+
+/// What `sprite` is, when it is not a picture.
+pub fn undertone_of(sprite: &PolychromeSprite) -> Option<Undertone> {
+    let blur = sprite.tile.bounds.origin.x.0 as f32 / STEPS;
+    (sprite.tile.texture_id == TEXTURE).then_some(match sprite.tile.tile_id.0 {
+        1 => Undertone::Keep,
+        2 => Undertone::Fade { blur },
+        _ => Undertone::Backdrop { blur },
+    })
 }
 
 /// Whether what is under an element can be blurred here.
@@ -95,5 +120,26 @@ impl Window {
             self.snap_corner_radii(corner_radii, bounds.size, snapped.size),
         );
         self.next_frame.scene.insert_primitive(sprite);
+    }
+
+    /// Paints what `f` paints within `bounds` as one picture with this opacity and, in it, a blur.
+    pub(crate) fn with_fade<R>(&mut self, opacity: f32, blur: Pixels, bounds: Bounds<Pixels>, f: impl FnOnce(&mut Self) -> R) -> R {
+        if opacity >= 1. && blur <= Pixels::ZERO {
+            return f(self);
+        }
+        if !blurs_backdrops() || opacity <= 0. {
+            return self.with_element_opacity(Some(opacity), f);
+        }
+        let bounds = self.cover_bounds(bounds);
+        let sprite = |kind: u32, window: &Self| {
+            let mut sprite = backdrop_sprite(Backdrop { blur, saturate: 1. }, window.scale_factor(), opacity, bounds, window.snapped_content_mask(), Corners::default());
+            sprite.tile.tile_id = TileId(kind);
+            sprite
+        };
+        let (keep, fade) = (sprite(1, self), sprite(2, self));
+        self.next_frame.scene.insert_primitive(keep);
+        let result = f(self);
+        self.next_frame.scene.insert_primitive(fade);
+        result
     }
 }

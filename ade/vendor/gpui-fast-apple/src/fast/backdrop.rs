@@ -3,15 +3,18 @@
 //! A backdrop reads what the frame has drawn so far, which no pass may do with its own target. So the pass ends, the
 //! element's part of the target is made smaller and blurred in two passes, and a new pass goes on over the old
 //! pixels. A frame with a backdrop draws every quad in order, without the depth buffer: see `fast_frame`.
+//!
+//! An element that fades as one picture is drawn as it is, over a copy of what was under it, which then comes back over
+//! it by as much as it is let through. For its blur, the difference between the two is blurred.
 
 use std::ptr::NonNull;
 
 use anyhow::{Context as _, Result};
-use gpui::{DevicePixels, PolychromeSprite, PrimitiveBatch, Scene, Size, backdrop_of};
+use gpui::{DevicePixels, PolychromeSprite, PrimitiveBatch, Scene, Size, Undertone, undertone_of};
 use objc2::{rc::Retained, runtime::ProtocolObject};
 use objc2_foundation::NSString;
 use objc2_metal::{
-    MTLBlendFactor, MTLBlendOperation, MTLClearColor, MTLCommandBuffer, MTLCommandEncoder,
+    MTLBlendFactor, MTLBlitCommandEncoder, MTLOrigin, MTLSize, MTLBlendOperation, MTLClearColor, MTLCommandBuffer, MTLCommandEncoder,
     MTLDevice, MTLLibrary, MTLLoadAction, MTLPixelFormat, MTLPrimitiveType,
     MTLRenderCommandEncoder, MTLRenderPassDescriptor, MTLRenderPipelineDescriptor,
     MTLRenderPipelineState, MTLStorageMode, MTLStoreAction, MTLTexture, MTLTextureDescriptor,
@@ -41,10 +44,23 @@ struct Pipelines {
     shrink: Pipeline,
     blur: Pipeline,
     draw: Pipeline,
+    difference: Pipeline,
+    fade: Pipeline,
+    soft: Pipeline,
+}
+
+/// What was under an element that fades, and where.
+struct Kept {
+    texture: Texture,
+    region: [f32; 4],
 }
 
 #[derive(Default)]
 pub(crate) struct Backdrops {
+    /// Of the elements that are drawn now, the innermost last.
+    kept: Vec<Option<Kept>>,
+    /// Textures for them that no element needs any more.
+    free: Vec<((usize, usize), Texture)>,
     pipelines: Option<Pipelines>,
     /// Two textures of each size, the one used last at the end.
     textures: Vec<((usize, usize), [Texture; 2])>,
@@ -55,7 +71,7 @@ pub(crate) fn has_backdrop(scene: &Scene) -> bool {
     scene
         .polychrome_sprites
         .iter()
-        .any(|sprite| backdrop_of(sprite).is_some())
+        .any(|sprite| undertone_of(sprite).is_some())
         || scene
             .layers
             .frames
@@ -66,7 +82,31 @@ pub(crate) fn has_backdrop(scene: &Scene) -> bool {
 }
 
 impl Backdrops {
-    /// Draws one backdrop. The encoder of `pass` is another one afterwards, with nothing bound.
+    /// Before a scene of its own.
+    pub(crate) fn begin(&mut self) {
+        self.kept.clear();
+        if self.free.len() > KEPT {
+            self.free.drain(..self.free.len() - KEPT);
+        }
+    }
+
+    fn pipelines(&mut self, device: &ProtocolObject<dyn MTLDevice>, library: impl FnOnce() -> Result<Retained<ProtocolObject<dyn MTLLibrary>>>) -> Result<()> {
+        if self.pipelines.is_none() {
+            let library = library()?;
+            self.pipelines = Some(Pipelines {
+                shrink: pipeline(device, &library, "backdrop_pass_vertex", "backdrop_shrink_fragment", None)?,
+                blur: pipeline(device, &library, "backdrop_pass_vertex", "backdrop_blur_fragment", None)?,
+                draw: pipeline(device, &library, "backdrop_vertex", "backdrop_fragment", Some(Blend::Over))?,
+                difference: pipeline(device, &library, "backdrop_pass_vertex", "fade_difference_fragment", None)?,
+                fade: pipeline(device, &library, "backdrop_vertex", "fade_fragment", Some(Blend::Share))?,
+                soft: pipeline(device, &library, "backdrop_vertex", "fade_soft_fragment", Some(Blend::Instead))?,
+            });
+        }
+        Ok(())
+    }
+
+    /// Draws one backdrop, or the beginning or the end of an element that fades. The encoder of `pass` may be another
+    /// one afterwards, with nothing bound.
     pub(crate) fn draw(
         &mut self,
         device: &ProtocolObject<dyn MTLDevice>,
@@ -76,9 +116,122 @@ impl Backdrops {
         pass: &mut Pass,
         bind: impl FnOnce(&ProtocolObject<dyn MTLRenderCommandEncoder>) -> Result<()>,
     ) -> Result<()> {
-        let Some((blur, _)) = backdrop_of(sprite) else {
+        match undertone_of(sprite) {
+            Some(Undertone::Backdrop { blur }) if pass.whole => self.draw_backdrop(device, library, sprite, blur, viewport, pass, bind),
+            Some(Undertone::Keep) => self.keep(device, sprite, viewport, pass, bind),
+            Some(Undertone::Fade { blur }) => self.fade(device, library, sprite, blur, viewport, pass, bind),
+            _ => Ok(()),
+        }
+    }
+
+    fn keep(
+        &mut self,
+        device: &ProtocolObject<dyn MTLDevice>,
+        sprite: &PolychromeSprite,
+        viewport: Size<DevicePixels>,
+        pass: &mut Pass,
+        bind: impl FnOnce(&ProtocolObject<dyn MTLRenderCommandEncoder>) -> Result<()>,
+    ) -> Result<()> {
+        let shown = sprite.bounds.intersect(&sprite.content_mask.bounds);
+        let (left, top) = (shown.left().0.max(0.).floor(), shown.top().0.max(0.).floor());
+        let width = shown.right().0.min(viewport.width.0 as f32).ceil() - left;
+        let height = shown.bottom().0.min(viewport.height.0 as f32).ceil() - top;
+        if width < 1. || height < 1. || pass.texture.isFramebufferOnly() {
+            self.kept.push(None);
+            return Ok(());
+        }
+        let size = (width as usize, height as usize);
+        let texture = match self.free.iter().position(|(free, _)| *free == size) {
+            Some(index) => self.free.remove(index).1,
+            None => texture(device, size, pass.texture.pixelFormat())?,
+        };
+        pass.encoder.endEncoding();
+        let copy = pass.command_buffer.blitCommandEncoder().context("creating the encoder that keeps what is under an element");
+        if let Ok(copy) = &copy {
+            // SAFETY: The part lies within the frame's texture and fills the other one, which has the same format.
+            unsafe {
+                copy.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(
+                    pass.texture,
+                    0,
+                    0,
+                    MTLOrigin { x: left as usize, y: top as usize, z: 0 },
+                    MTLSize { width: size.0, height: size.1, depth: 1 },
+                    &texture,
+                    0,
+                    0,
+                    MTLOrigin { x: 0, y: 0, z: 0 },
+                );
+            }
+            copy.endEncoding();
+        }
+        pass.encoder = resume(pass)?;
+        copy?;
+        self.kept.push(Some(Kept { texture, region: [left, top, width, height] }));
+        bind(&pass.encoder)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn fade(
+        &mut self,
+        device: &ProtocolObject<dyn MTLDevice>,
+        library: impl FnOnce() -> Result<Retained<ProtocolObject<dyn MTLLibrary>>>,
+        sprite: &PolychromeSprite,
+        blur: f32,
+        viewport: Size<DevicePixels>,
+        pass: &mut Pass,
+        bind: impl FnOnce(&ProtocolObject<dyn MTLRenderCommandEncoder>) -> Result<()>,
+    ) -> Result<()> {
+        let Some(Some(Kept { texture: kept, region })) = self.kept.pop() else {
             return Ok(());
         };
+        self.pipelines(device, library)?;
+        let size = (region[2] as usize, region[3] as usize);
+        let mut difference = None;
+        if blur > 0. {
+            let [first, second] = self.textures(device, size)?;
+            let pipelines = self.pipelines.as_ref().context("backdrop pipelines")?;
+            pass.encoder.endEncoding();
+            let step = [1. / size.0 as f32, 1. / size.1 as f32];
+            let drawn = draw_whole(pass.command_buffer, &pipelines.difference, &[pass.texture, &*kept], &first, region, [0.; 4])
+                .and_then(|()| draw_whole(pass.command_buffer, &pipelines.blur, &[&*first], &second, region, [step[0], 0., blur, 0.]))
+                .and_then(|()| draw_whole(pass.command_buffer, &pipelines.blur, &[&*second], &first, region, [0., step[1], blur, 0.]));
+            pass.encoder = resume(pass)?;
+            drawn?;
+            difference = Some(first);
+        }
+        let pipelines = self.pipelines.as_ref().context("backdrop pipelines")?;
+        let encoder = &pass.encoder;
+        encoder.setViewport(whole(viewport.width.0 as f64, viewport.height.0 as f64));
+        bind(encoder)?;
+        encoder.setRenderPipelineState(if difference.is_some() { &pipelines.soft } else { &pipelines.fade });
+        encoder.setBlendColorRed_green_blue_alpha(0., 0., 0., 1. - sprite.opacity);
+        // SAFETY: Metal copies the live values, whose layouts are the shader's, and retains the textures.
+        unsafe {
+            let bytes = NonNull::from(sprite).cast();
+            let length = size_of::<PolychromeSprite>();
+            encoder.setVertexBytes_length_atIndex(bytes, length, 0);
+            encoder.setVertexBytes_length_atIndex(NonNull::from(&viewport).cast(), size_of_val(&viewport), 1);
+            encoder.setFragmentBytes_length_atIndex(bytes, length, 0);
+            encoder.setFragmentBytes_length_atIndex(NonNull::from(&region).cast(), size_of_val(&region), 1);
+            encoder.setFragmentTexture_atIndex(Some(&kept), 0);
+            encoder.setFragmentTexture_atIndex(difference.as_deref(), 1);
+            encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::TriangleStrip, 0, 4);
+        }
+        self.free.push((size, kept));
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_backdrop(
+        &mut self,
+        device: &ProtocolObject<dyn MTLDevice>,
+        library: impl FnOnce() -> Result<Retained<ProtocolObject<dyn MTLLibrary>>>,
+        sprite: &PolychromeSprite,
+        blur: f32,
+        viewport: Size<DevicePixels>,
+        pass: &mut Pass,
+        bind: impl FnOnce(&ProtocolObject<dyn MTLRenderCommandEncoder>) -> Result<()>,
+    ) -> Result<()> {
         let bounds = sprite.bounds;
         let left = bounds.left().0.max(0.);
         let top = bounds.top().0.max(0.);
@@ -87,14 +240,7 @@ impl Backdrops {
         if width < 1. || height < 1. || pass.texture.isFramebufferOnly() {
             return Ok(());
         }
-        if self.pipelines.is_none() {
-            let library = library()?;
-            self.pipelines = Some(Pipelines {
-                shrink: pipeline(device, &library, "backdrop_pass_vertex", "backdrop_shrink_fragment", false)?,
-                blur: pipeline(device, &library, "backdrop_pass_vertex", "backdrop_blur_fragment", false)?,
-                draw: pipeline(device, &library, "backdrop_vertex", "backdrop_fragment", true)?,
-            });
-        }
+        self.pipelines(device, library)?;
         // A wide blur needs no more pixels than this.
         let factor = match blur {
             blur if blur >= 8. => 4.,
@@ -112,11 +258,11 @@ impl Backdrops {
         pass.encoder.endEncoding();
         let drawn = (|| {
             let spread = if factor > 1. { factor / 4. } else { 0. };
-            draw_whole(pass.command_buffer, &pipelines.shrink, pass.texture, &first, region, [spread, 0., 0., 0.])?;
+            draw_whole(pass.command_buffer, &pipelines.shrink, &[pass.texture], &first, region, [spread, 0., 0., 0.])?;
             let sigma = (blur / factor).max(0.001);
             let step = [1. / size.0 as f32, 1. / size.1 as f32];
-            draw_whole(pass.command_buffer, &pipelines.blur, &first, &second, region, [step[0], 0., sigma, 0.])?;
-            draw_whole(pass.command_buffer, &pipelines.blur, &second, &first, region, [0., step[1], sigma, 0.])
+            draw_whole(pass.command_buffer, &pipelines.blur, &[&*first], &second, region, [step[0], 0., sigma, 0.])?;
+            draw_whole(pass.command_buffer, &pipelines.blur, &[&*second], &first, region, [0., step[1], sigma, 0.])
         })();
         // The old pass has ended, so a new one begins whatever happened between them.
         pass.encoder = resume(pass)?;
@@ -148,7 +294,7 @@ impl Backdrops {
         let kept = self.textures.iter().position(|(kept, _)| *kept == size);
         let entry = match kept {
             Some(index) => self.textures.remove(index),
-            None => (size, [texture(device, size)?, texture(device, size)?]),
+            None => (size, [texture(device, size, FORMAT)?, texture(device, size, FORMAT)?]),
         };
         let textures = entry.1.clone();
         self.textures.push(entry);
@@ -159,14 +305,14 @@ impl Backdrops {
     }
 }
 
-fn texture(device: &ProtocolObject<dyn MTLDevice>, (width, height): (usize, usize)) -> Result<Texture> {
+fn texture(device: &ProtocolObject<dyn MTLDevice>, (width, height): (usize, usize), format: MTLPixelFormat) -> Result<Texture> {
     let descriptor = MTLTextureDescriptor::new();
     // SAFETY: Both sizes are positive and no bigger than the frame's.
     unsafe {
         descriptor.setWidth(width);
         descriptor.setHeight(height);
     }
-    descriptor.setPixelFormat(FORMAT);
+    descriptor.setPixelFormat(format);
     descriptor.setUsage(MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead);
     descriptor.setStorageMode(MTLStorageMode::Private);
     device
@@ -174,12 +320,21 @@ fn texture(device: &ProtocolObject<dyn MTLDevice>, (width, height): (usize, usiz
         .context("allocating a backdrop texture")
 }
 
+/// How what is drawn in the frame meets what is there.
+#[derive(Clone, Copy)]
+enum Blend {
+    Over,
+    /// As much of it as the blend color's alpha says, and the rest of the other.
+    Share,
+    Instead,
+}
+
 fn pipeline(
     device: &ProtocolObject<dyn MTLDevice>,
     library: &ProtocolObject<dyn MTLLibrary>,
     vertex: &str,
     fragment: &str,
-    in_frame: bool,
+    in_frame: Option<Blend>,
 ) -> Result<Pipeline> {
     let function = |name: &str| {
         library
@@ -192,15 +347,19 @@ fn pipeline(
     descriptor.setFragmentFunction(Some(function(fragment)?.as_ref()));
     // SAFETY: Index zero is within the pipeline's color attachment array.
     let color = unsafe { descriptor.colorAttachments().objectAtIndexedSubscript(0) };
-    if in_frame {
+    if let Some(blend) = in_frame {
+        let [source, source_alpha, rest] = match blend {
+            Blend::Share => [MTLBlendFactor::BlendAlpha, MTLBlendFactor::BlendAlpha, MTLBlendFactor::OneMinusBlendAlpha],
+            _ => [MTLBlendFactor::SourceAlpha, MTLBlendFactor::One, MTLBlendFactor::OneMinusSourceAlpha],
+        };
         color.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
-        color.setBlendingEnabled(true);
+        color.setBlendingEnabled(!matches!(blend, Blend::Instead));
         color.setRgbBlendOperation(MTLBlendOperation::Add);
         color.setAlphaBlendOperation(MTLBlendOperation::Add);
-        color.setSourceRGBBlendFactor(MTLBlendFactor::SourceAlpha);
-        color.setSourceAlphaBlendFactor(MTLBlendFactor::One);
-        color.setDestinationRGBBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
-        color.setDestinationAlphaBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
+        color.setSourceRGBBlendFactor(source);
+        color.setSourceAlphaBlendFactor(source_alpha);
+        color.setDestinationRGBBlendFactor(rest);
+        color.setDestinationAlphaBlendFactor(rest);
         descriptor.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
     } else {
         color.setPixelFormat(FORMAT);
@@ -221,11 +380,11 @@ fn whole(width: f64, height: f64) -> MTLViewport {
     }
 }
 
-/// Fills `target` from `source`.
+/// Fills `target` from `sources`.
 fn draw_whole(
     command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
     pipeline: &ProtocolObject<dyn MTLRenderPipelineState>,
-    source: &ProtocolObject<dyn MTLTexture>,
+    sources: &[&ProtocolObject<dyn MTLTexture>],
     target: &ProtocolObject<dyn MTLTexture>,
     region: [f32; 4],
     values: [f32; 4],
@@ -244,7 +403,9 @@ fn draw_whole(
     unsafe {
         encoder.setFragmentBytes_length_atIndex(NonNull::from(&region).cast(), size_of_val(&region), 0);
         encoder.setFragmentBytes_length_atIndex(NonNull::from(&values).cast(), size_of_val(&values), 1);
-        encoder.setFragmentTexture_atIndex(Some(source), 0);
+        for (index, source) in sources.iter().enumerate() {
+            encoder.setFragmentTexture_atIndex(Some(source), index);
+        }
         encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::TriangleStrip, 0, 4);
     }
     encoder.endEncoding();
@@ -274,7 +435,7 @@ fn resume(pass: &Pass) -> Result<Encoder> {
 pub(crate) fn in_batch<'a>(scene: &'a Scene, batch: &PrimitiveBatch) -> &'a [PolychromeSprite] {
     match batch {
         PrimitiveBatch::PolychromeSprites { range, .. }
-            if scene.polychrome_sprites.get(range.start).is_some_and(|first| backdrop_of(first).is_some()) =>
+            if scene.polychrome_sprites.get(range.start).is_some_and(|first| undertone_of(first).is_some()) =>
         {
             &scene.polychrome_sprites[range.clone()]
         }

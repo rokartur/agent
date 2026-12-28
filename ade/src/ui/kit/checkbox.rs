@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui_kit::base::{self, CheckboxState, Transition, spring, transition};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Hsla, SharedString, Window, div, px, transparent_black};
+use gpui_kit::{AnyElement, App, ElementId, Hsla, PressPace, SharedString, Window, div, px, transparent_black};
 
 use super::line_icon::drawing;
 use super::{OFF, focus_ring, focus_visible, motion, off, part};
@@ -105,9 +105,8 @@ impl RenderOnce for Checkbox {
         let opacity = transition(part(&self.id, "opacity"), target, fading, window, cx);
         let grown = spring(part(&self.id, "grown"), target, motion::SNAPPY, window, cx);
         let dash = spring(part(&self.id, "dash"), if self.state == CheckboxState::Indeterminate { 1. } else { 0. }, motion::MORPH, window, cx);
-        // Each drawing is a picture the window keeps: a few steps on the way are enough.
-        let step = |value: f32| (value * 12.).round() / 12.;
-        let fill = 16. * (0.6 + 0.4 * grown);
+        // Each drawing is a picture the window keeps, so it takes no more steps than there are frames on the way.
+        let step = |value: f32| (value * 60.).round() / 60.;
 
         let ring = (focus_visible(&focus, window) && !self.disabled).then(|| focus_ring(radius::CONTROL, 0., 1., cx));
         let look = look(cx);
@@ -123,11 +122,13 @@ impl RenderOnce for Checkbox {
             .size(px(16.))
             .rounded(px(5.))
             .border_1()
-            .border_color(transparent_black())
+            .border_color(if on { filled } else { transparent_black() })
             .bg(empty)
             .transition_colors(duration::FAST)
+            .press_pace(PressPace::Eased { down: duration::INSTANT, colors: Some(duration::INSTANT) })
+            .when(!self.disabled, |square| square.group_active(group.clone(), |style| style.scale(0.95)))
             .when(!on && !self.disabled, |square| square.group_hover(group.clone(), move |style| style.border_color(hover)))
-            .child(div().absolute().top(px(7. - fill / 2.)).left(px(7. - fill / 2.)).size(px(fill)).rounded(px(5. * fill / 16.)).bg(filled).opacity(opacity))
+            .child(div().absolute().inset(px(-1.)).rounded(px(5.)).bg(filled).opacity(opacity).scale(0.6 + 0.4 * grown))
             .child(div().absolute().inset(px(-1.)).text_color(glyph).opacity(opacity).child(drawing(&mark(step(dash), step(grown)), 18., 16., 1.75)));
         let next = self.state != CheckboxState::Checked;
         let change = self.change.filter(|_| !self.disabled);

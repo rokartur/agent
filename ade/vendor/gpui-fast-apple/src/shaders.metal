@@ -1461,3 +1461,28 @@ fragment float4 backdrop_fragment(BackdropFragmentInput input [[stage_in]],
              saturate(0.5 - quad_sdf(input.position.xy, sprite.bounds, sprite.corner_radii));
   return color;
 }
+
+// What an element has changed of what was under it.
+fragment float4 fade_difference_fragment(BackdropPassInput input [[stage_in]],
+                                         constant float4 &region [[buffer(0)]],
+                                         texture2d<float> frame [[texture(0)]],
+                                         texture2d<float> kept [[texture(1)]]) {
+  uint2 position = uint2(input.unit * region.zw);
+  return frame.read(position + uint2(region.xy)) - kept.read(position);
+}
+
+fragment float4 fade_fragment(BackdropFragmentInput input [[stage_in]],
+                              constant float4 &region [[buffer(1)]],
+                              texture2d<float> kept [[texture(0)]]) {
+  return kept.read(uint2(max(input.position.xy - region.xy, float2(0.))));
+}
+
+// What was there, and as much of the blurred change as shows.
+fragment float4 fade_soft_fragment(BackdropFragmentInput input [[stage_in]],
+                                   constant PolychromeSprite &sprite [[buffer(0)]],
+                                   constant float4 &region [[buffer(1)]],
+                                   texture2d<float> kept [[texture(0)]],
+                                   texture2d<float> difference [[texture(1)]]) {
+  uint2 position = uint2(max(input.position.xy - region.xy, float2(0.)));
+  return saturate(kept.read(position) + difference.read(position) * sprite.opacity);
+}

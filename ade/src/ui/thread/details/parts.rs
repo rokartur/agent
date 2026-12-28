@@ -11,7 +11,7 @@ use gpui_kit::base::{Button, Placement};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Hsla, Role, SharedString, Stateful, Window, black, canvas, div, px, white};
 
-use crate::look::{fade, look, radius, text};
+use crate::look::{duration, fade, look, radius, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::tooltip::Tooltip;
 use crate::ui::thread::controls::plain_button;
@@ -32,6 +32,7 @@ pub fn action(id: impl Into<ElementId>, name: impl Into<SharedString>, hover: Hs
         .rounded(radius::LG)
         .hover(move |button| button.bg(hover))
         .transition_colors(Duration::ZERO)
+        .press_pace(gpui_kit::PressPace::Even(duration::FAST))
         .active(|button| button.scale(0.97))
 }
 

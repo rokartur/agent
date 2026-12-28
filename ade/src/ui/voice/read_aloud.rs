@@ -18,8 +18,8 @@ use crate::host;
 use crate::i18n::tr;
 use crate::look::{look, radius, text};
 use crate::ui::icons::icon;
-use crate::ui::kit::button::spinner;
 use crate::ui::kit::select::{self, Select};
+use crate::ui::kit::spinner::spinner;
 use crate::ui::kit::tooltip::tip;
 use crate::ui::nav::{self, Go, Page};
 

@@ -6,7 +6,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
-use gpui_kit::base::motion::{Easing, LinearStop, Presence, Transition, transition};
+use gpui_kit::base::motion::{Easing, LinearStop, MotionStatus, Transition, transition, transition_with_status};
 use gpui_kit::base::{POPUP_PRIORITY, TOP_PRIORITY, layer_priority};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -15,7 +15,7 @@ use gpui_kit::{
     Window, WindowId, actions, canvas, div, point, px, size,
 };
 
-use crate::look::duration;
+use crate::look::{duration, look};
 
 actions!(overlay, [Close]);
 
@@ -569,7 +569,7 @@ struct Deferred {
 
 impl Element for Deferred {
     type RequestLayoutState = ();
-    type PrepaintState = Option<(AnyElement, Point<Pixels>)>;
+    type PrepaintState = Option<(AnyElement, Point<Pixels>, Point<Pixels>)>;
 
     fn id(&self) -> Option<ElementId> {
         None
@@ -630,10 +630,10 @@ impl Element for Deferred {
             Side::Bottom => point(within(anchor.center().x, at.x, taken.width), anchor.bottom()),
             Side::Left => point(anchor.left(), within(anchor.center().y, at.y, taken.height)),
             Side::Right => point(anchor.right(), within(anchor.center().y, at.y, taken.height)),
-        } + shift;
-        window.with_element_scale(grown, Some(origin), |window| panel.prepaint_at(at + shift, window, cx));
+        };
+        window.with_element_pose(grown, shift, Some(origin), |window| panel.prepaint_at(at, window, cx));
         PRIORITY.set(before);
-        Some((panel, origin))
+        Some((panel, origin, shift))
     }
 
     fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut (), panel: &mut Self::PrepaintState, window: &mut Window, cx: &mut App) {
@@ -641,8 +641,8 @@ impl Element for Deferred {
         if popup.read(cx).open {
             listen(window);
         }
-        if let Some((panel, origin)) = panel {
-            window.with_element_scale(self.floating.scale, Some(*origin), |window| panel.paint(window, cx));
+        if let Some((panel, origin, shift)) = panel {
+            window.with_element_pose(self.floating.scale, *shift, Some(*origin), |window| panel.paint(window, cx));
         }
         let (initial, session) = popup.update(cx, |popup, _| (popup.initial.take(), popup.session));
         if let Some(initial) = initial {
@@ -836,17 +836,39 @@ pub fn ease_standard() -> Easing {
     Easing::cubic_bezier(0.2, 0., 0., 1.).expect("the curve is one")
 }
 
+/// Whether something shown for the first time is on its way in. The page draws the start of such a movement for one frame
+/// and lets it begin with the next: it takes `data-starting-style` away only once a frame has shown it.
+fn begun(id: ElementId, shown: bool, still: bool, window: &mut Window, cx: &mut App) -> bool {
+    /// When its first frame was drawn, then whether another was.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Shown {
+        Not,
+        Since(Instant),
+        Begun,
+    }
+    let now = cx.background_executor().now();
+    let state = window.use_keyed_state(id, cx, |_, _| if still { Shown::Begun } else { Shown::Not });
+    let was = *state.read(cx);
+    let next = match was {
+        _ if !shown => Shown::Not,
+        Shown::Not if look(cx).reduced_motion => Shown::Begun,
+        Shown::Not => Shown::Since(now),
+        Shown::Since(first) if now > first => Shown::Begun,
+        was => was,
+    };
+    if next != was {
+        state.update(cx, |state, _| *state = next);
+    }
+    if matches!(next, Shown::Since(_)) {
+        window.request_animation_frame();
+    }
+    next == Shown::Begun
+}
+
 /// How far something shown for the first time has come in, from 0 to 1. What is `still` is there at once.
 pub fn arrive(id: ElementId, still: bool, motion: Transition, window: &mut Window, cx: &mut App) -> f32 {
-    let there = window.use_keyed_state(id.clone(), cx, |_, _| still);
-    let before = *there.read(cx);
-    if !before {
-        there.update(cx, |there, cx| {
-            *there = true;
-            cx.notify();
-        });
-    }
-    transition(id, if before { 1. } else { 0. }, motion, window, cx)
+    let begun = begun(ElementId::NamedChild(std::sync::Arc::new(id.clone()), "begun".into()), true, still, window, cx);
+    transition(id, if begun { 1. } else { 0. }, motion, window, cx)
 }
 
 /// `--duration-spring`.
@@ -881,17 +903,47 @@ impl Motion {
 
     /// How it stands now, or none when nothing is left to draw.
     pub fn sample(self, id: &ElementId, open: bool, window: &mut Window, cx: &mut App) -> Option<Pose> {
+        self.sample_along(ease_enter(), id, open, window, cx)
+    }
+
+    /// [`Motion::sample`] of what comes into view along `enter`.
+    pub fn sample_along(self, enter: Easing, id: &ElementId, open: bool, window: &mut Window, cx: &mut App) -> Option<Pose> {
         let part = |name: &str| ElementId::NamedChild(std::sync::Arc::new(id.clone()), name.to_string().into());
-        let spring = |lasts: Duration| if open { Transition::new(lasts).easing(ease_spring()) } else { Transition::new(self.exit).easing(ease_standard()) };
-        let (fade, slide, grow) = (if open { Transition::new(self.enter).easing(ease_enter()) } else { spring(self.exit) }, spring(self.slide), spring(self.grow));
-        let fade = Presence::new(part("fade"), open).transition(fade).sample(window, cx);
-        let slide = Presence::new(part("slide"), open).transition(slide).sample(window, cx);
-        let grow = Presence::new(part("grow"), open).transition(grow).sample(window, cx);
-        fade.should_render().then(|| Pose {
-            opacity: fade.progress.clamp(0., 1.),
-            shift: (1. - slide.progress) * if open { self.from } else { self.to },
-            scale: 1. - (1. - grow.progress) * (1. - if open { self.small } else { self.shrunk }),
-        })
+        // Where it starts from is written anew each time it opens: a panel that opens again on its way out goes on from
+        // where it is.
+        let gone = window.use_keyed_state(part("gone"), cx, |_, _| true);
+        if *gone.read(cx) && !open {
+            return None;
+        }
+        let first = *gone.read(cx);
+        let begun = begun(part("begun"), open, false, window, cx);
+        let ways =
+            [(part("fade"), 0., 1., 0., self.enter, enter), (part("slide"), self.from, 0., self.to, self.slide, ease_spring()), (part("grow"), self.small, 1., self.shrunk, self.grow, ease_spring())];
+        let mut moving = false;
+        let [opacity, shift, scale] = ways.map(|(id, start, there, end, lasts, curve)| {
+            let motion = match (open, begun) {
+                (true, true) => Transition::new(lasts).easing(curve),
+                // The start is there at once, whatever was drawn before.
+                (true, false) if first => Transition::new(Duration::ZERO),
+                (true, false) => Transition::new(lasts).easing(curve),
+                (false, _) => Transition::new(self.exit).easing(ease_standard()),
+            };
+            let to = if !open {
+                end
+            } else if begun {
+                there
+            } else {
+                start
+            };
+            let at = transition_with_status(id, to, motion, window, cx);
+            moving |= matches!(at.status, MotionStatus::Running | MotionStatus::Delayed);
+            at.value
+        });
+        let left = !open && !moving;
+        if *gone.read(cx) != left {
+            gone.update(cx, |gone, _| *gone = left);
+        }
+        (!left).then_some(Pose { opacity: opacity.clamp(0., 1.), shift, scale })
     }
 }
 

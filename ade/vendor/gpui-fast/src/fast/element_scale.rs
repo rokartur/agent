@@ -100,14 +100,19 @@ impl Window {
     /// Draws what `f` draws at `scale`, around the point `about`. An element calls it in each of its phases, for its
     /// layout without a point.
     pub fn with_element_scale<R>(&mut self, scale: f32, about: Option<Point<Pixels>>, f: impl FnOnce(&mut Self) -> R) -> R {
-        if scale == 1. {
+        self.with_element_pose(scale, Point::default(), about, f)
+    }
+
+    /// [`Window::with_element_scale`], and `by` that much beside its place.
+    pub fn with_element_pose<R>(&mut self, scale: f32, by: Point<Pixels>, about: Option<Point<Pixels>>, f: impl FnOnce(&mut Self) -> R) -> R {
+        if scale == 1. && by == Point::default() {
             return f(self);
         }
         let outer = self.next_frame.scene.fast_element_scale;
         let own = match about {
             Some(about) => {
-                let about = about.scale(self.scale_factor());
-                let shift = point(about.x.0 * (1. - scale), about.y.0 * (1. - scale));
+                let (about, by) = (about.scale(self.scale_factor()), by.scale(self.scale_factor()));
+                let shift = point(about.x.0 * (1. - scale) + by.x.0, about.y.0 * (1. - scale) + by.y.0);
                 match outer {
                     Some(outer) => ElementScale {
                         scale: outer.scale * scale,
@@ -125,10 +130,14 @@ impl Window {
         result
     }
 
-    /// [`Window::with_element_scale`] for the `scale` of a style, with the element's bounds once it has them.
-    pub(crate) fn with_style_scale<R>(&mut self, scale: Option<(f32, Point<f32>)>, bounds: Option<Bounds<Pixels>>, f: impl FnOnce(&mut Self) -> R) -> R {
-        let Some((scale, origin)) = scale else { return f(self) };
+    /// [`Window::with_element_pose`] for the `scale` and `translate` of a style, with the element's bounds once it has
+    /// them.
+    pub(crate) fn with_style_scale<R>(&mut self, style: &crate::Style, bounds: Option<Bounds<Pixels>>, f: impl FnOnce(&mut Self) -> R) -> R {
+        if style.scale.is_none() && style.translate.is_none() {
+            return f(self);
+        }
+        let (scale, origin) = style.scale.unwrap_or((1., point(0.5, 0.5)));
         let about = bounds.map(|bounds| point(bounds.left() + bounds.size.width * origin.x, bounds.top() + bounds.size.height * origin.y));
-        self.with_element_scale(scale, about, f)
+        self.with_element_pose(scale, style.translate.unwrap_or_default(), about, f)
     }
 }

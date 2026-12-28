@@ -11,12 +11,13 @@
 //! The content is built in every frame; what it remembers lives in an entity it shows.
 
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui_kit::base::{self, Root, RootPlugin};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, BorderStyle, Context, Div, ElementId, Entity, FocusHandle, Pixels, Role, ScrollHandle, SharedString, StyleRefinement, Subscription, WeakEntity, Window, canvas, div, px, quad,
-    transparent_black,
+    AnyElement, App, BorderStyle, Context, Div, ElementId, Entity, FocusHandle, Pixels, PressPace, Role, ScrollHandle, SharedString, StyleRefinement, Subscription, WeakEntity, Window, canvas, div,
+    px, quad, transparent_black,
 };
 
 use super::label::Label;
@@ -284,7 +285,7 @@ impl RootPlugin for Dialogs {
 }
 
 const PANEL: Motion = Motion { enter: duration::FAST, exit: duration::FAST, slide: duration::CONSIDERED, from: 8., to: 4., grow: GROW, small: 0.96, shrunk: 0.98 };
-const BACKDROP: Motion = Motion { enter: duration::STANDARD, exit: duration::FAST, slide: std::time::Duration::ZERO, from: 0., to: 0., grow: std::time::Duration::ZERO, small: 1., shrunk: 1. };
+const BACKDROP: Motion = Motion { enter: duration::STANDARD, exit: duration::FAST, slide: Duration::ZERO, from: 0., to: 0., grow: Duration::ZERO, small: 1., shrunk: 1. };
 
 impl Render for Dialogs {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Dialogs>) -> impl IntoElement {
@@ -324,7 +325,7 @@ fn draw(shown: &Shown, index: usize, top: bool, Pose { opacity, shift, scale }: 
         .on_action(move |_: &Close, window, cx| escape.ask(Reason::Escape, window, cx))
         .occlude()
         .relative()
-        .top(px(shift))
+        .translate(px(0.), px(shift))
         .w(px(440.))
         .max_w(viewport.width - px(32.))
         .max_h(viewport.height - px(32.))
@@ -335,7 +336,7 @@ fn draw(shown: &Shown, index: usize, top: bool, Pose { opacity, shift, scale }: 
         .border_color(look.border)
         .map(|panel| crate::look::glass(panel, cx))
         .shadow(floating())
-        .opacity(opacity)
+        .fade(opacity)
         .scale(scale);
     let mut panel = super::scroll_area::by_keys(panel, &shown.panel, &shown.scroll, None);
     let ground = fade(look.background, 0.46);
@@ -497,6 +498,7 @@ impl RenderOnce for Dismiss {
             .cursor_pointer()
             .transition_colors(duration::FAST)
             .hover(move |style| style.bg(hover).text_color(foreground))
+            .press_pace(PressPace::Eased { down: Duration::from_millis(85), colors: None })
             .active(|style| style.scale(0.96))
             .on_click(move |_, window, cx| self.0.ask(Reason::Asked, window, cx))
             .child(icon("x", 16.))
