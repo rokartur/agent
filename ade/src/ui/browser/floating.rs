@@ -128,8 +128,6 @@ impl Render for Floating {
             .border_1()
             .border_color(border)
             .bg(background)
-            // `shadow-xl`.
-            .shadow(vec![crate::look::shadow(0.1, 20., 25., -5.), crate::look::shadow(0.1, 8., 10., -6.)])
             .child(bar)
             .child(div().flex_1().min_h_0().child(self.page.clone()))
             .into_any_element()

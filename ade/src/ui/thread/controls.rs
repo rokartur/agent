@@ -99,12 +99,12 @@ pub fn find_bar(
         .border_color(look.border)
         .bg(look.surface)
         .text_color(look.foreground)
-        .shadow(vec![crate::look::shadow(0.1, 4., 6., -1.), crate::look::shadow(0.1, 2., 4., -2.)])
         .child(text(div(), 400, 13., 19.5).relative().w(px(200.)).px(px(8.)).child(input).children(ring))
         .child(text(div(), 400, 12., 16.).id("find-count").role(Role::Status).aria_label(count.clone()).w(px(72.)).text_color(look.text_secondary).child(count))
-        .child(icon_button("find-previous", "Previous match", "chevron-up", cx, previous).h(px(36.)))
-        .child(icon_button("find-next", "Next match", "chevron-down", cx, next).h(px(36.)))
-        .child(icon_button("find-close", "Close find", "close", cx, close).h(px(36.)))
+        // Each glyph stands on the baseline of a line of 24 px, over the middle.
+        .child(icon_button("find-previous", "Previous match", "chevron-up", cx, previous).h(px(36.)).pb(px(4.)))
+        .child(icon_button("find-next", "Next match", "chevron-down", cx, next).h(px(36.)).pb(px(4.)))
+        .child(icon_button("find-close", "Close find", "close", cx, close).h(px(36.)).pb(px(4.)))
 }
 
 /// A line that opens what is under it (`Disclosure`).

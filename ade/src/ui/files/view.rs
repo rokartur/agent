@@ -399,8 +399,8 @@ pub fn mark(find: &Entity<Find>, texts: &Texts, scroll: &gpui_kit::ScrollHandle,
             scroll.set_offset(offset);
             window.refresh();
         }
-        for bounds in boxes.into_iter().filter(|bounds| bounds.intersects(&view)) {
-            window.paint_quad(gpui_kit::fill(bounds, if active == Some(nth) { current } else { found }));
+        if boxes.iter().any(|bounds| bounds.intersects(&view)) {
+            texts.mark(place.clone(), if active == Some(nth) { current } else { found });
         }
     }
     let (find, count) = (find.clone(), places.len());

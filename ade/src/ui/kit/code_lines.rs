@@ -15,7 +15,7 @@ use gpui_kit::{
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use crate::look::look;
-use crate::ui::kit::selectable::{self, Ends, Instead, Place, TAB, untabbed};
+use crate::ui::kit::selectable::{self, Ends, Instead, Place, TAB, paint_marks, untabbed};
 use crate::ui::kit::typeset::{above_and_below, baseline, snapped};
 
 /// How one side of a row looks.
@@ -576,6 +576,7 @@ impl Element for CodeLines {
                     for (bounds, color, radius) in &part.marks {
                         window.paint_quad(fill(*bounds, *color).corner_radii(*radius));
                     }
+                    paint_marks(part.place.as_ref(), part.text.layout(), window);
                     if let Some(range) = part.place.as_ref().and_then(Place::selected) {
                         let layout = part.text.layout();
                         let x = |index| layout.position_for_index(index).map_or(part.bounds.left(), |at| at.x);

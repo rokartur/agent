@@ -1,6 +1,6 @@
 //! The words of the transcript: Markdown with this app's own fences, and plain text as it was written
 //! (`transcript-markdown.tsx`, `panel-text.tsx`). A row is one document to select in; what finding or a voice marks in
-//! it is drawn over its texts (`transcript-selection.tsx`, `read-aloud-tracking.ts`).
+//! it is drawn under their letters (`transcript-selection.tsx`, `read-aloud-tracking.ts`).
 
 use std::cell::RefCell;
 use std::ops::Range;
@@ -66,7 +66,7 @@ pub fn readable(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Sele
     selectable(id, plain(text))
 }
 
-/// One row to select in, with what is marked over its texts.
+/// One row to select in, with what is marked in its texts.
 pub fn document(id: impl Into<ElementId>, child: impl IntoElement, marks: Option<Marks>, spoken: Option<Spoken>, cx: &App) -> Selectable {
     let look = look(cx);
     let (found, current, word) = (fade(look.warning, 0.25), fade(look.warning, 0.6), fade(look.warning, 0.45));
@@ -74,26 +74,21 @@ pub fn document(id: impl Into<ElementId>, child: impl IntoElement, marks: Option
     if marks.is_none() && spoken.is_none() {
         return document;
     }
-    document.over(move |texts, window, cx| {
+    document.looked(move |texts, window, cx| {
         let whole = texts.whole();
         for (nth, range) in
             marks.iter().flat_map(|marks| places(&whole, &marks.query).into_iter().map(|range| (marks.current, range))).enumerate().map(|(nth, (current, range))| (current == Some(nth), range))
         {
-            let boxes = texts.boxes(range.clone());
-            told(if nth { "find-current" } else { "find" }, &whole[range], &boxes, window);
-            for bounds in boxes {
-                window.paint_quad(fill(bounds, if nth { current } else { found }));
-            }
+            texts.mark(range.clone(), if nth { current } else { found });
+            told(if nth { "find-current" } else { "find" }, &whole[range.clone()], &texts.boxes(range), window);
         }
         if let Some(spoken) = spoken {
             *spoken.seen.borrow_mut() = Some(texts.clone());
             let place = drawn_word(&whole, &spoken.text, spoken.range.clone());
             if let Some(first) = place.and_then(|range| {
                 let boxes = texts.boxes(range.clone());
+                texts.mark(range.clone(), word);
                 told("read-aloud", &whole[range], &boxes, window);
-                for bounds in &boxes {
-                    window.paint_quad(fill(*bounds, word));
-                }
                 boxes.first().copied()
             }) {
                 (spoken.shown)(first, window, cx);
@@ -375,6 +370,7 @@ impl Element for Words {
 
     fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), place: &mut Option<Place>, window: &mut Window, cx: &mut App) {
         let Some((element, layout)) = &mut self.drawn else { return };
+        selectable::paint_marks(place.as_ref(), layout, window);
         if let Some(range) = place.as_ref().and_then(Place::selected) {
             let color = look(cx).selection;
             for line in selectable::lines(layout, bounds, range) {

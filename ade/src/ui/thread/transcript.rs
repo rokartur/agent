@@ -1158,7 +1158,6 @@ impl Transcript {
             .border_color(look.border)
             .bg(look.surface_raised)
             .text_color(look.foreground)
-            .shadow(crate::look::raised())
             .when(self.can.cite && current, |bar| {
                 let (label, name) = if long { ("Shorten selection", "Selection is too long to cite") } else { ("Cite", "Cite selection in composer") };
                 bar.child(controls::bar_button(
@@ -1285,7 +1284,6 @@ impl Render for Transcript {
                     .border_color(look.border)
                     .bg(look.surface)
                     .text_color(look.foreground)
-                    .shadow(crate::look::resting())
                     .child(icon("arrow-down", 16.))
                     .child("Scroll to bottom")
                     .on_click(cx.listener(|this, _, _, cx| this.go_to_end(cx))),

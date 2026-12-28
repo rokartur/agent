@@ -19,6 +19,7 @@ use crate::i18n::tr;
 use crate::look::{fade, look, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size};
+use crate::ui::kit::markdown::prose;
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::select::{Choice, Select};
 use crate::ui::kit::selectable::selectable;
@@ -268,9 +269,10 @@ impl Render for DatabaseView {
         let columns = page.rows.columns.len();
         let status = format!("{} · {columns} {} · {}", rows(self.tables[page.rows.table].1), if columns == 1 { "column" } else { "columns" }, preview_size(self.file.stat.size));
         let look = look(cx);
-        let line = |line: String| div().flex_none().border_b_1().border_color(look.border_subtle).px(px(12.)).py(px(8.)).text_color(look.text_secondary).child(line);
-        let status = line(status.clone()).font_features(tabular()).id("status").role(Role::Status).aria_label(status);
-        let note = line(tr("Read-only. Up to 50 columns and 1,024 characters per cell. Blob contents are omitted.", cx).to_string());
+        let line = || div().flex_none().border_b_1().border_color(look.border_subtle).px(px(12.)).py(px(8.)).text_color(look.text_secondary);
+        let status = line().child(status.clone()).font_features(tabular()).id("status").role(Role::Status).aria_label(status);
+        let note = tr("Read-only. Up to 50 columns and 1,024 characters per cell. Blob contents are omitted.", cx);
+        let note = line().child(prose(note, 12., 16., look.text_secondary).pretty());
         frame.child(self.head(page, cx)).child(status).child(note).child(self.table(page, window, cx)).into_any_element()
     }
 }

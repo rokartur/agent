@@ -18,7 +18,7 @@ use super::math::Formula;
 use super::parse::Inline;
 use crate::look::{fade, look};
 use crate::ui::kit::focus_ring;
-use crate::ui::kit::selectable::{self, Instead, Place};
+use crate::ui::kit::selectable::{self, Instead, Place, paint_marks};
 use crate::ui::kit::typeset::{Even, above_and_below, baseline, cut, even, snapped, spaced};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -698,6 +698,10 @@ impl Element for Flow {
                 let (left, right) = (round(piece.pads.0 > px(0.)), round(piece.pads.1 > px(0.)));
                 let corners = Corners { top_left: left, bottom_left: left, top_right: right, bottom_right: right };
                 window.paint_quad(quad(back, corners, chip.back, px(0.), transparent_black(), Default::default()));
+            }
+            match &piece.text {
+                Some((text, _)) => paint_marks(piece.place.as_ref(), text.layout(), window),
+                None => piece.place.iter().flat_map(Place::marked).for_each(|(_, color)| window.paint_quad(fill(piece.bounds, color))),
             }
             if let Some(range) = piece.place.as_ref().and_then(Place::selected) {
                 let ends = piece.text.as_ref().and_then(|(text, _)| Some((text.layout().position_for_index(range.start)?.x, text.layout().position_for_index(range.end)?.x)));

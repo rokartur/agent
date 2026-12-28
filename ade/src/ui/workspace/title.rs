@@ -12,7 +12,7 @@ use super::controls::{Tool, drags_window};
 use super::{Issue, Workspace, project_of};
 use crate::i18n::tr;
 use crate::look::page::{px, text};
-use crate::look::{color, fade, look, page_px, page_width, radius, raised, shadow, title_height};
+use crate::look::{color, fade, look, page_px, page_width, radius, shadow, title_height};
 use crate::prefs;
 use crate::ui::appearance::backdrop;
 use crate::ui::dock::layout::Region;
@@ -533,7 +533,6 @@ impl Workspace {
             .border_color(look_.border)
             .bg(look_.surface_raised)
             .p(px(12.))
-            .shadow(raised())
             .child(div().flex_1().min_w_0().child(said.clone()));
         let quits = matches!(issue, Issue::Quit(_));
         let retry = Button::new("retry").size_of(Size::Sm).variant(Variant::Secondary).child(tr("Retry", cx)).on_click(cx.listener(move |workspace, _, window, cx| match &issue {

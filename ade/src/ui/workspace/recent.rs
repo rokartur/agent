@@ -5,7 +5,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Context, Modifiers, MouseButton, Role, ScrollHandle, Window, div, px};
 
 use super::Workspace;
-use crate::look::{look, radius, raised};
+use crate::look::{look, radius};
 
 #[derive(Default)]
 pub struct Recent {
@@ -131,7 +131,6 @@ impl Workspace {
             .border_color(border)
             .bg(back)
             .text_color(color)
-            .shadow(raised())
             .children(rows);
         Some(
             div()

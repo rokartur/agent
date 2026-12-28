@@ -314,7 +314,7 @@ impl Render for DocumentView {
             Ok(Content::Notebook(notebook, images)) => ("notebook", self.notebook(notebook, images, cx), None),
         };
         let (find, scroll, reveal) = (self.find.clone(), self.scroll.clone(), self.reveal.clone());
-        let marked = selectable("texts", content).over(move |texts, window, cx| mark(&find, texts, &scroll, &reveal, window, cx));
+        let marked = selectable("texts", content).looked(move |texts, window, cx| mark(&find, texts, &scroll, &reveal, window, cx));
         let area = ScrollArea::plain("body", ScrollbarAxis::Vertical)
             .name(self.file.path().to_string())
             .focusable()

@@ -63,15 +63,7 @@ impl Render for Unlock {
         let bright: Hsla = Rgba { r: (bright.r * 1.1).min(1.), g: (bright.g * 1.1).min(1.), b: (bright.b * 1.1).min(1.), a: bright.a }.into();
         let edge = if self.field.focus_handle(cx).contains_focused(window, cx) { look.ring } else { look.border_strong };
         let field = Input::new(&self.field, tr("File password", cx)).content(InputContentType::Password).min_h(px(30.)).rounded(radius::LG).border_0().bg(transparent_black()).px(px(11.));
-        let field = div()
-            .flex_1()
-            .min_w_0()
-            .rounded(radius::LG)
-            .border_1()
-            .border_color(edge)
-            .bg(if look.dark { white().opacity(0.04) } else { look.background })
-            .shadow(vec![shadow(0.05, 1., 2., 0.)])
-            .child(field);
+        let field = div().flex_1().min_w_0().rounded(radius::LG).border_1().border_color(edge).bg(if look.dark { white().opacity(0.04) } else { look.background }).child(field);
         div()
             .flex()
             .flex_1()

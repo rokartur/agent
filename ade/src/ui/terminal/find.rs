@@ -8,7 +8,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, ElementId, Entity, Focusable as _, KeyDownEvent, Role, SharedString, Subscription, Window, div, px};
 
 use crate::i18n::tr;
-use crate::look::{fade, look, radius, shadow, text};
+use crate::look::{fade, look, radius, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::{focus_ring, focus_visible, tooltip};
 
@@ -90,7 +90,6 @@ impl FindBar {
             .border_color(border)
             .bg(surface)
             .p_1()
-            .shadow(vec![shadow(0.1, 4., 6., -1.), shadow(0.1, 2., 4., -2.)])
             .occlude()
             .on_action(move |_: &Escape, window, cx| escape(Find::Close, window, cx))
             .on_key_down(move |event: &KeyDownEvent, window, cx| {

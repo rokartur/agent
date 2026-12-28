@@ -7,7 +7,7 @@ use gpui_kit::{Animation, AnimationExt as _, Context, Empty, EventEmitter, Subsc
 
 use crate::i18n::tr_with;
 use crate::look::elements::Asks;
-use crate::look::{look, radius, raised, text};
+use crate::look::{look, radius, text};
 use crate::prefs::{self, ConfirmQuit};
 use crate::{host, ui::keys};
 
@@ -206,7 +206,6 @@ impl Render for Quit {
             .border_color(look.border)
             .bg(look.surface)
             .p(px(16.))
-            .shadow(raised())
             .child(said)
             .child(div().h(px(4.)).w_full().overflow_hidden().rounded_full().bg(look.surface_muted).child(bar));
         div().absolute().inset_0().flex().items_center().justify_center().child(text(card, 400, 14., 20.)).into_any_element()

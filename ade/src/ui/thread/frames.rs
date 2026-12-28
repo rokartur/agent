@@ -27,7 +27,7 @@ use super::mcp_app::{self, McpApp};
 use super::mcp_app_host::{Ask, Bridge, Contents, DECLINED, Download, Out, Refusal};
 use super::transcript::{Act, LANE, Transcript};
 use crate::host;
-use crate::look::{ChatWidth, look, radius, shadow, text};
+use crate::look::{ChatWidth, look, radius, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size as ButtonSize, Variant};
 use crate::ui::kit::dialog::{self, Dialog, Handle, Header};
@@ -288,16 +288,7 @@ impl Render for Visual {
                 cx.notify();
             });
         });
-        let face = face
-            .data("visual-reply", "mini")
-            .absolute()
-            .right(px(16.))
-            .bottom(px(16.))
-            .h(px(192.))
-            .w(px(320.))
-            .max_w(gpui_kit::relative(0.9))
-            .bg(look.background)
-            .shadow(vec![shadow(0.1, 10., 15., -3.), shadow(0.1, 4., 6., -4.)]);
+        let face = face.data("visual-reply", "mini").absolute().right(px(16.)).bottom(px(16.)).h(px(192.)).w(px(320.)).max_w(gpui_kit::relative(0.9)).bg(look.background);
         face.occlude().child(bar.child(back).child(expand).child(close)).children(body).into_any_element()
     }
 }

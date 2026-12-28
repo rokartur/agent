@@ -13,6 +13,7 @@ use gpui_kit::{
     Subscription, TextLayout, Window, fill, point,
 };
 
+use super::typeset::{baseline, snapped};
 use crate::look::look;
 
 /// What a copy takes for the selected part of a text.
@@ -34,7 +35,7 @@ pub type Ends = (Option<Point<Pixels>>, Option<Point<Pixels>>);
 type Unseen = Rc<dyn Fn(Ends) -> String>;
 
 enum Entry {
-    Text { run: TextSelectionRun, instead: Instead, range: Option<Range<usize>> },
+    Text { run: TextSelectionRun, instead: Instead, range: Option<Range<usize>>, marks: Vec<(Range<usize>, Hsla)> },
     Unseen { text: Unseen, ends: Option<Ends> },
 }
 
@@ -50,7 +51,7 @@ pub struct Document {
 thread_local! {
     static OPEN: RefCell<Option<Rc<Entries>>> = const { RefCell::new(None) };
     static BEFORE: Cell<&'static str> = const { Cell::new("") };
-    /// A document with something drawn over its texts is on its way: it needs all of them.
+    /// A document that is looked through is on its way: it needs all of its texts.
     static ALL: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -70,6 +71,67 @@ impl Place {
             Entry::Unseen { .. } => None,
         }
     }
+
+    /// What a search or a voice marks in it.
+    pub fn marked(&self) -> Vec<(Range<usize>, Hsla)> {
+        match self.0.0.borrow().get(self.1) {
+            Some((_, Entry::Text { marks, .. })) => marks.clone(),
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// Paints what was marked in the text at `place` under its letters, as high as they are.
+pub fn paint_marks(place: Option<&Place>, layout: &TextLayout, window: &mut Window) {
+    let marks = place.map(Place::marked).unwrap_or_default();
+    for (range, color) in marks {
+        for bounds in letters(layout, range, window) {
+            window.paint_quad(fill(bounds, color));
+        }
+    }
+}
+
+/// The boxes of the letters of a part of a text, one a line, as a page has them behind a highlight.
+fn letters(layout: &TextLayout, range: Range<usize>, window: &Window) -> Vec<Bounds<Pixels>> {
+    let (height, mut start, mut boxes) = (layout.line_height(), 0, Vec::<Bounds<Pixels>>::new());
+    let whole = |length: Pixels| snapped(length, window);
+    for line in layout.line_layouts() {
+        let line = &line.unwrapped_layout;
+        let own = start..start + line.len;
+        start = own.end + 1;
+        let (from, to) = (range.start.max(own.start), range.end.min(own.end));
+        if from >= to {
+            continue;
+        }
+        let (up, down) = (whole(line.ascent), whole(line.descent.abs()));
+        let inset = baseline((up, down), height, window) - up;
+        let (Some(first), Some(last)) = (layout.position_for_index(from), layout.position_for_index(to)) else { continue };
+        let part = |left: Pixels, right: Pixels, top: Pixels| Bounds::from_corners(point(whole(left), whole(top + inset)), point(whole(right), whole(top + inset) + up + down));
+        if first.y == last.y {
+            boxes.push(part(first.x, last.x, first.y));
+            continue;
+        }
+        // Each of its rows from its first letter there to the end of its last one.
+        let mut row: Option<(Pixels, Pixels, Pixels)> = None;
+        let places = line.runs.iter().flat_map(|run| run.glyphs.iter()).map(|glyph| glyph.index).filter(|index| (from..to).contains(&(own.start + index)));
+        let mut places: Vec<_> = places.chain([from - own.start]).collect();
+        places.sort_unstable();
+        places.dedup();
+        for (nth, index) in places.iter().enumerate() {
+            let next = places.get(nth + 1).copied().unwrap_or(to - own.start);
+            let Some(at) = layout.position_for_index(own.start + index) else { continue };
+            let end = at.x + line.x_for_index(next) - line.x_for_index(*index);
+            match &mut row {
+                Some((_, right, top)) if *top == at.y => *right = end,
+                _ => {
+                    boxes.extend(row.map(|(left, right, top)| part(left, right, top)));
+                    row = Some((at.x, end, at.y));
+                }
+            }
+        }
+        boxes.extend(row.map(|(left, right, top)| part(left, right, top)));
+    }
+    boxes
 }
 
 /// The next text starts a block, a line or a cell: what stands before it in a copy. The widest of several counts.
@@ -87,7 +149,7 @@ fn enter(entry: Entry) -> Option<Place> {
 
 /// Adds a text at its place, in prepaint. None when it stands in no document.
 pub fn add(text: SharedString, layout: TextLayout, bounds: Bounds<Pixels>, instead: Instead) -> Option<Place> {
-    enter(Entry::Text { run: TextSelectionRun::new(text, layout, bounds), instead, range: None })
+    enter(Entry::Text { run: TextSelectionRun::new(text, layout, bounds), instead, range: None, marks: Vec::new() })
 }
 
 /// Adds lines that are out of view, whose text is asked for when it is copied.
@@ -197,6 +259,7 @@ impl Element for Words {
                 window.paint_quad(fill(part, *color));
             }
         }
+        paint_marks(place.as_ref(), &layout, window);
         if let Some(range) = place.as_ref().and_then(Place::selected) {
             for part in lines(&layout, bounds, range) {
                 window.paint_quad(fill(part, look(cx).selection));
@@ -213,21 +276,22 @@ pub fn parted(with: &'static str) -> impl IntoElement {
 
 /// Makes the texts inside `child` one document; inside another one they join it.
 pub fn selectable(id: impl Into<ElementId>, child: impl IntoElement) -> Selectable {
-    Selectable { id: id.into(), child: child.into_any_element(), over: None }
+    Selectable { id: id.into(), child: child.into_any_element(), look: None }
 }
 
 pub struct Selectable {
     id: ElementId,
     child: AnyElement,
-    over: Option<Over>,
+    look: Option<Look>,
 }
 
-type Over = Box<dyn FnOnce(&Texts, &mut Window, &mut App)>;
+type Look = Box<dyn FnOnce(&Texts, &mut Window, &mut App)>;
 
 impl Selectable {
-    /// Draws over the texts once they stand: what a search found, or the word a voice reads.
-    pub fn over(mut self, draw: impl FnOnce(&Texts, &mut Window, &mut App) + 'static) -> Selectable {
-        self.over = Some(Box::new(draw));
+    /// Looks through the texts once they stand, before they are drawn, and marks in them what a search found, or the word
+    /// a voice reads.
+    pub fn looked(mut self, look: impl FnOnce(&Texts, &mut Window, &mut App) + 'static) -> Selectable {
+        self.look = Some(Box::new(look));
         self
     }
 }
@@ -250,6 +314,20 @@ impl Texts {
             visit(&mut whole, run.text(), run.layout(), run.bounds());
         }
         whole
+    }
+
+    /// Puts a color under a part of the whole text.
+    pub fn mark(&self, range: Range<usize>, color: Hsla) {
+        let mut at = 0;
+        for (before, entry) in self.0.0.borrow_mut().iter_mut() {
+            let Entry::Text { run, marks, .. } = entry else { continue };
+            at += before.len();
+            let own = at..at + run.text().len();
+            at = own.end;
+            if range.start < own.end && range.end > own.start {
+                marks.push((range.start.max(own.start) - own.start..range.end.min(own.end) - own.start, color));
+            }
+        }
     }
 
     /// Where a part of the whole text stands, one box a line.
@@ -311,7 +389,7 @@ impl Element for Selectable {
     }
 
     fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, ()) {
-        let before = ALL.replace(ALL.get() || self.over.is_some());
+        let before = ALL.replace(ALL.get() || self.look.is_some());
         let layout = self.child.request_layout(window, cx);
         ALL.set(before);
         (layout, ())
@@ -347,10 +425,10 @@ impl Element for Selectable {
         if let Some((document, hitbox)) = state {
             document.select(hitbox, bounds, window, cx);
         }
-        self.child.paint(window, cx);
-        if let (Some((document, _)), Some(over)) = (state, self.over.take()) {
-            over(&Texts(document.entries.clone()), window, cx);
+        if let (Some((document, _)), Some(look)) = (state, self.look.take()) {
+            look(&Texts(document.entries.clone()), window, cx);
         }
+        self.child.paint(window, cx);
     }
 }
 
@@ -402,7 +480,7 @@ impl Entries {
         let parts = entries.iter().filter_map(|(before, entry)| {
             let text = match entry {
                 Entry::Text { instead: Instead::Whole(text), range: Some(_), .. } => text.to_string(),
-                Entry::Text { run, instead: Instead::Tabs(line), range: Some(range) } => {
+                Entry::Text { run, instead: Instead::Tabs(line), range: Some(range), .. } => {
                     let at = |shown: usize| tab_index(line, run.text(), shown);
                     line[at(range.start)..at(range.end)].to_owned()
                 }
