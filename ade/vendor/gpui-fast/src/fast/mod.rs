@@ -57,6 +57,7 @@ pub(crate) mod path_cache;
 pub(crate) mod pointer;
 pub(crate) mod press;
 pub(crate) mod retained;
+pub(crate) mod reveal;
 pub(crate) mod rounded_clip;
 pub(crate) mod rounded_clip_scene;
 // Agent's addition.

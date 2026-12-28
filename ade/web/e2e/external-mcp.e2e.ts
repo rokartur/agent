@@ -1607,8 +1607,8 @@ test("BAR-65: agent default, device edit and reload keep distinct layouts", asyn
       .getByRole("navigation", { name: "Settings pages" })
       .getByRole("button", { name: "Appearance", exact: true })
       .click();
-    const editor = page.getByTestId("sidebar-row-layout");
-    await editor.locator("summary").click();
+    await page.getByRole("button", { name: "Customize", exact: true }).click();
+    const editor = page.getByRole("dialog", { name: "Sidebar thread rows" });
     await editor.getByLabel("Title · Line").selectOption("bottom");
     await expect(editor.locator("fieldset")).toBeEnabled();
     await expect
@@ -1618,6 +1618,8 @@ test("BAR-65: agent default, device edit and reload keep distinct layouts", asyn
             .sidebarRowLayout.bottom,
       )
       .toContain("title:wrap");
+    await page.keyboard.press("Escape");
+    await expect(editor).toHaveCount(0);
     await page.keyboard.press("Escape");
     await page.reload();
     await expect(row.locator('[data-row-line="bottom"] .sb-title')).toHaveText("Work");

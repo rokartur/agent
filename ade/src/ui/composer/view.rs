@@ -1597,7 +1597,9 @@ impl Composer {
                 }
                 strip.into_iter().chain([field.into_any_element()]).chain(over).chain([row.into_any_element()]).collect()
             } else {
-                let row = div().flex().w_full().items_end().child(add).child(div().flex_1().min_w_0().self_center().child(field)).child(actions);
+                // Tab comes to the message before the buttons on both of its sides.
+                let field = div().tab_group().tab_index(-1).flex_1().min_w_0().self_center().child(field);
+                let row = div().tab_group().flex().w_full().items_end().child(add).child(field).child(actions);
                 std::iter::once(row.into_any_element()).chain(over).collect()
             }
         };

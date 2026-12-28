@@ -2571,6 +2571,8 @@ impl Interactivity {
 
         if let Some(focus_handle) = self.tracked_focus_handle.as_ref() {
             window.set_focus_handle(focus_handle, cx);
+            // Agent's addition: what Tab moves to is scrolled into view, by what scrolls around it below.
+            crate::fast::reveal::drawn(focus_handle.id, bounds);
             if window.inspection.on && global_id.is_some() {
                 let focused = focus_handle.is_focused(window);
                 window.inspects_focus(focus_handle, focused);
@@ -2659,12 +2661,16 @@ impl Interactivity {
                             let scroll_offset =
                                 self.clamp_scroll_position(bounds, &style, window, cx);
                             let opacity = style.opacity.filter(|_| self.fades_whole(&style).is_none());
+                            let asked = crate::fast::reveal::is_asked();
                             let result = window.with_element_opacity(opacity, |window| {
                                 // Agent's change: `scale`, here and in the other two phases.
                                 window.with_style_scale(&style, Some(bounds), |window| {
                                     f(&style, scroll_offset, hitbox, window, cx)
                                 })
                             });
+                            if !asked && let Some(offset) = self.scroll_offset.as_ref() {
+                                crate::fast::reveal::scroll(bounds, offset, self.scroll_max, window);
+                            }
                             (result, element_state)
                         },
                     )

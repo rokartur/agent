@@ -1501,11 +1501,14 @@ impl StateInner {
                         item.index,
                         &mut item_origin,
                     );
+                    let asked = crate::fast::reveal::is_asked();
                     window.with_content_mask(Some(ContentMask { bounds }), |window| {
                         item.element.prepaint_at(item_origin, window, cx);
                     });
 
-                    if let Some(autoscroll_bounds) = window.take_autoscroll()
+                    // Agent's change: a row Tab moved to asks too.
+                    let sought = (!asked).then(|| crate::fast::reveal::asks_list(bounds)).flatten();
+                    if let Some(autoscroll_bounds) = window.take_autoscroll().or(sought)
                         && autoscroll
                     {
                         if autoscroll_bounds.top() < bounds.top() {

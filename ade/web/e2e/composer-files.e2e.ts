@@ -107,3 +107,21 @@ test("CHAT-30: dropping HEIC on another session stores a JPEG and preserves the 
   expect(readFileSync(path).subarray(0, 3)).toEqual(Buffer.from([255, 216, 255]));
   await app.quit();
 });
+
+test("a file added to the message is read in a dialog before it is sent", async ({ launch }) => {
+  const app = await launch(fixture());
+  const chat = app.page.getByTestId("chat");
+  await chat.locator('input[type="file"]').setInputFiles([
+    { name: "plan.txt", mimeType: "text/plain", buffer: Buffer.from("first step\nsecond step\n") },
+    { name: "data.bin", mimeType: "application/octet-stream", buffer: Buffer.from([0, 1, 2, 3]) },
+  ]);
+  await expect(chat.locator('[data-slot="attachment"][data-state="done"]')).toHaveCount(2);
+  await chat.getByRole("button", { name: "Preview plan.txt" }).click();
+  const text = app.page.getByRole("dialog", { name: "plan.txt" });
+  await expect(text).toContainText("second step");
+  await app.page.keyboard.press("Escape");
+  await expect(text).toHaveCount(0);
+  await chat.getByRole("button", { name: "Preview data.bin" }).click();
+  await expect(app.page.getByRole("dialog", { name: "data.bin" })).toContainText("There is no preview of this file.");
+  await app.quit();
+});

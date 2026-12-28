@@ -168,7 +168,7 @@ pub fn diff_preview(id: impl Into<ElementId>, path: Option<&str>, lines: &[DiffL
             .on_click(more)
     });
     // The lines are as wide as the widest, so that a colour goes on past the edge as the view moves over.
-    let body = Sideways(div().id("lines").flex().overflow_x_scroll().child(div().flex().flex_col().min_w_full().flex_none().children(rows)));
+    let body = Sideways::new(div().id("lines").flex().overflow_x_scroll().child(div().flex().flex_col().min_w_full().flex_none().children(rows)));
     text(div(), 400, 12., 16.)
         .id(id)
         .flex()

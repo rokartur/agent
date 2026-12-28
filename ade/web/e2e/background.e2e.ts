@@ -80,7 +80,20 @@ async function chooseProfile(page: Page, name: string) {
   await page.getByRole("option", { name, exact: true }).click();
   // The focus comes back to the list a moment after it closes: a key pressed before that would open it again.
   await expect(page.getByRole("option")).toHaveCount(0);
-  await expect(profile).toBeFocused();
+  // Custom's values are set in a dialog, which opens with it.
+  if (name === "Custom") await expect(custom(page)).toBeVisible();
+  else await expect(profile).toBeFocused();
+}
+
+const custom = (page: Page) => page.getByRole("dialog", { name: "Background activity", exact: true });
+async function configure(page: Page) {
+  await page.getByRole("button", { name: "Configure background activity" }).click();
+  await expect(custom(page)).toBeVisible();
+  return custom(page);
+}
+async function done(page: Page) {
+  await custom(page).getByRole("button", { name: "Done", exact: true }).click();
+  await expect(custom(page)).toHaveCount(0);
 }
 
 test("Background activity: a profile is saved at once, and Custom keeps its values across another profile and a restart (OPS-03)", async ({
@@ -90,21 +103,22 @@ test("Background activity: a profile is saved at once, and Custom keeps its valu
   let app = await launch(home, FAST);
   let settings = await openBackground(app.page);
   const profile = () => settings.getByRole("combobox", { name: "Background activity profile" });
-  const git = () => settings.getByRole("spinbutton", { name: "Git fetch interval" });
+  const git = () => custom(app.page).getByRole("spinbutton", { name: "Git fetch interval" });
+  const configured = () => settings.getByRole("button", { name: "Configure background activity" });
   await expect(profile()).toContainText("Balanced");
   await expect(settings.getByText("Automatic pull fetches again every 30 seconds.", { exact: false })).toBeVisible();
   // The line follows the machine the suite runs on: its screen may be locked.
   await expect(settings.getByTestId("background-pause")).toHaveText(/^(Running now\.|Paused now: .+)$/);
   // The default writes nothing, and its values are not offered for editing.
   expect(saved(home).background_activity).toBeUndefined();
-  await expect(git()).toHaveCount(0);
+  await expect(configured()).toHaveCount(0);
 
   // Custom starts from the values in effect and saves each change.
   await chooseProfile(app.page, "Custom");
   await expect(git()).toHaveValue("30");
   await git().fill("45");
   await git().press("Enter");
-  await settings.getByRole("switch", { name: "Pause on battery" }).click();
+  await custom(app.page).getByRole("switch", { name: "Pause on battery" }).click();
   const own = {
     git_fetch_seconds: 45,
     health_check_seconds: 300,
@@ -115,17 +129,19 @@ test("Background activity: a profile is saved at once, and Custom keeps its valu
   };
   await expect.poll(() => saved(home).background_activity).toEqual({ profile: "custom", custom: own });
 
-  // A value out of bounds is not saved and says so; Escape puts the saved one back and the page stays.
+  // A value out of bounds is not saved and says so; Escape puts the saved one back and the dialog stays.
   await git().fill("3");
   await git().press("Enter");
-  const refused = settings.locator("#background-git-fetch-seconds").getByRole("alert");
+  const refused = custom(app.page).locator("#background-git-fetch-seconds").getByRole("alert");
   await expect(refused).toHaveText("Not saved. Enter 0 or a whole number from 5 to 86400.");
   await expect(git()).toHaveAttribute("aria-invalid", "true");
   expect(saved(home).background_activity).toEqual({ profile: "custom", custom: own });
   await git().press("Escape");
   await expect(git()).toHaveValue("45");
   await expect(refused).toHaveCount(0);
+  await done(app.page);
   await expect(profile()).toBeVisible();
+  await expect(configured()).toBeVisible();
 
   // Another profile takes effect and leaves Custom's values in the file.
   await chooseProfile(app.page, "Performance");
@@ -133,21 +149,23 @@ test("Background activity: a profile is saved at once, and Custom keeps its valu
   await expect.poll(() => saved(home).background_activity).toEqual({ profile: "performance", custom: own });
   await chooseProfile(app.page, "Battery saver");
   await expect(profile()).toContainText("Battery saver");
-  await expect(git()).toHaveCount(0);
+  await expect(configured()).toHaveCount(0);
   await expect(settings.getByText("Automatic pull fetches once and not again.", { exact: false })).toBeVisible();
   await expect.poll(() => saved(home).background_activity).toEqual({ profile: "battery-saver", custom: own });
 
   // Back on Custom the values are the user's own again.
   await chooseProfile(app.page, "Custom");
   await expect(git()).toHaveValue("45");
-  await expect(settings.getByRole("switch", { name: "Pause on battery" })).toBeChecked();
+  await expect(custom(app.page).getByRole("switch", { name: "Pause on battery" })).toBeChecked();
   await expect.poll(() => saved(home).background_activity).toEqual({ profile: "custom", custom: own });
   await app.quit();
 
   app = await launch(home, FAST);
   settings = await openBackground(app.page);
   await expect(profile()).toContainText("Custom");
+  await configure(app.page);
   await expect(git()).toHaveValue("45");
+  await done(app.page);
   // The reset goes back to Balanced and takes the key out of the file.
   await settings.getByRole("button", { name: "Reset background activity to default" }).click();
   await expect(profile()).toContainText("Balanced");
@@ -535,7 +553,9 @@ test("OPS-03 the Providers page checks installed agents again at the custom inte
   });
   const { page } = await launch(home, { ...FAST, PATH: [bin, "/usr/bin", "/bin"].join(":") });
   const settings = await openBackground(page);
-  await expect(settings.getByRole("spinbutton", { name: "Provider health interval" })).toHaveValue("30");
+  const values = await configure(page);
+  await expect(values.getByRole("spinbutton", { name: "Provider health interval" })).toHaveValue("30");
+  await done(page);
   await settings
     .getByRole("navigation", { name: "Settings pages" })
     .getByRole("button", { name: "Providers", exact: true })

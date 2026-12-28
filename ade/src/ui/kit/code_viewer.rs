@@ -324,6 +324,7 @@ impl RenderOnce for CodeViewer {
         state.update(cx, |state, cx| state.follow(source, cx));
         let State { text: code, wrap, expanded, scroll, .. } = state.read(cx);
         let (code, wrap, expanded, scroll) = (code.clone().expect("it follows a source"), *wrap, *expanded, scroll.clone());
+        let area = sideways::reached(sideways::keeps(div().id("code"), &scroll), &scroll, window, cx);
         let look = look(cx);
         let count = code.count();
         let collapsible = count > COLLAPSE_AFTER;
@@ -355,8 +356,7 @@ impl RenderOnce for CodeViewer {
         let region = div()
             .relative()
             .child(
-                sideways::keeps(div().id("code"), &scroll)
-                    .data("tag", "pre")
+                area.data("tag", "pre")
                     .role(gpui_kit::Role::Region)
                     .aria_label(format!("{label} code"))
                     // As a row's own item the text is as wide as its longest line, which is what there is to scroll.

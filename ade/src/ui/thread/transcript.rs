@@ -1106,7 +1106,7 @@ impl Transcript {
                 .child(line)
                 .on_click(cx.listener(|this, _, _, cx| this.toggle(i64::MIN, None, cx)));
             let output = open.then(|| {
-                Sideways(
+                Sideways::new(
                     div()
                         .id("output")
                         .data("tag", "pre")

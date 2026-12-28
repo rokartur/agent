@@ -75,6 +75,8 @@ Copies of `gpui-fast` and `gpui-fast-apple` 0.1.24 from crates.io (Apache-2.0, t
 - `.aria_current()` marks the element that stands for what is shown (`gpui-fast/src/elements/div.rs`);
 - every control the keyboard reaches shows a ring the app gives by its role with `set_focus_ring`, unless it
   `draws_own_focus_ring()` (`gpui-fast/src/fast/focus_ring.rs`, `src/elements/div.rs`, `src/window.rs`);
+- what Tab moves to is scrolled into view, by boxes and lists alike (`gpui-fast/src/fast/reveal.rs`, `src/elements/div.rs`,
+  `src/elements/list.rs`, `src/window.rs`);
 - `Window::draw_again` draws a frame anew before it is seen, for one whose measured sizes change what it shows, and
   `Window::has_focus` says whether something on screen has the keyboard (`gpui-fast/src/window.rs`);
 - it builds without its feature `test-support` too (`gpui-fast/src/elements/div.rs`, `src/window/inspected.rs`,

@@ -1213,7 +1213,7 @@ impl DiffReview {
         let tools = div().flex().items_center().gap(px(4.)).ml_auto().children(tools).child(toggle).child(options);
         let filters = filters.map(|filters| div().flex().flex_wrap().items_center().gap(px(4.)).child(filters));
         let bar = bar.min_h(px(44.)).flex_wrap().gap(px(4.)).py(px(6.)).child(title).child(counts).child(div().flex_1());
-        // Below 672 px the filters have a row of their own.
-        if self.room.get() < px(672.) { bar.child(tools).children(filters.map(|filters| filters.w_full())) } else { bar.children(filters).child(tools) }
+        // Below 672 px the filters have a row of their own, and Tab comes to them before the tools all the same.
+        if self.room.get() < px(672.) { bar.tab_group().child(tools.tab_group().tab_index(1)).children(filters.map(|filters| filters.w_full())) } else { bar.children(filters).child(tools) }
     }
 }

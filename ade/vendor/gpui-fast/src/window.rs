@@ -3216,6 +3216,8 @@ impl Window {
         }
 
         if let Some(handle) = self.rendered_frame.tab_stops.next(self.focus.as_ref()) {
+            // Agent's addition, here and in `focus_prev`.
+            crate::fast::reveal::seek(handle.id);
             self.focus(&handle, cx)
         }
     }
@@ -3227,6 +3229,7 @@ impl Window {
         }
 
         if let Some(handle) = self.rendered_frame.tab_stops.prev(self.focus.as_ref()) {
+            crate::fast::reveal::seek(handle.id);
             self.focus(&handle, cx)
         }
     }
@@ -4417,6 +4420,7 @@ impl Window {
             || self.window_profiler.now(),
         );
         self.requested_autoscroll = None;
+        crate::fast::reveal::begin();
 
         // Restore the previously-used input handler.
         // Place it back into a None slot (left by a previous .take()) so that

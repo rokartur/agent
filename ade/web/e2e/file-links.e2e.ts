@@ -31,8 +31,12 @@ test("a reply opens the referenced source line and asks before reading an outsid
   const { page } = app;
   const chat = page.getByTestId("chat");
   await chat.getByRole("link", { name: "Source", exact: true }).click();
-  const source = page.locator(EDITOR);
+  // The file lies in a dialog over the chat, and the side panel stays as it was.
+  const dialog = page.getByRole("dialog", { name: "src/index.ts" });
+  await expect(dialog).toBeVisible();
+  const source = dialog.locator(EDITOR);
   await onLine(page, "const selected = 2;");
+  await source.focus();
   await expect(source).toBeFocused();
   const readSource = () => readFileSync(join(cwd, "src", "index.ts"), "utf8");
   const original = readSource();
@@ -42,10 +46,13 @@ test("a reply opens the referenced source line and asks before reading an outsid
   await expect(source).toBeFocused();
   await page.keyboard.press("ControlOrMeta+z");
   await expect.poll(readSource).toBe(original);
-  // The inline thread title opens its actions menu. The reply remains beside the file.
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
   await expect(chat).toBeVisible();
   await chat.getByRole("link", { name: "HTML", exact: true }).click();
   await onLine(page, "<p>Line two</p>");
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("file-dialog")).toHaveCount(0);
   await chat.getByRole("link", { name: "Reference", exact: true }).click();
   const modal = page.getByRole("dialog", { name: /reference\.txt/ });
   await expect(modal).toContainText("Read-only");
@@ -68,4 +75,57 @@ test("a reply opens the referenced source line and asks before reading an outsid
   const state = JSON.stringify([readSession(home, "thread"), readIndex(home)]);
   expect(state).not.toContain(marker);
   expect(state).not.toContain(outside);
+});
+
+test("a file link opens in a dialog, goes on to the side panel, and opens there at once when the user says so", async ({
+  launch,
+}) => {
+  const home = newHome();
+  const cwd = join(home, "repo");
+  mkdirSync(join(cwd, "docs"), { recursive: true });
+  writeFileSync(join(cwd, "docs", "guide.md"), "# Guide\n\nSee [the notes](notes.txt).\n");
+  writeFileSync(join(cwd, "docs", "notes.txt"), "first\nsecond\n");
+  seedIndex(home, [{ id: "thread", title: "Test links", cwd, project: cwd, updated: 1, command: [] }]);
+  seedSession(
+    home,
+    "thread",
+    [
+      { type: "user", text: "Where is it?", attachments: [] },
+      { type: "turn_start" },
+      { type: "agent_text", text: "[Guide](docs/guide.md), [Notes](docs/notes.txt#L2) and [Folder](docs/)" },
+      { type: "turn_end", stop_reason: "end_turn", tokens: null },
+    ].map((event, seq) => ({ seq, at: seq * 1000, event })),
+  );
+  const { page, quit } = await launch(home);
+  const chat = page.getByTestId("chat");
+  const dialog = page.getByTestId("file-dialog");
+  const panel = page.getByTestId("file");
+  // Markdown is shown as it reads, whatever the panel does with it.
+  await chat.getByRole("link", { name: "Guide", exact: true }).click();
+  await expect(dialog.getByRole("heading", { name: "Guide" })).toBeVisible();
+  // A link in the file opens in its place, and a press beside the dialog closes it.
+  await dialog.getByRole("link", { name: "the notes" }).click();
+  await expect(page.getByRole("dialog", { name: "docs/notes.txt" })).toBeVisible();
+  await expect(page.getByTestId("file-dialog")).toHaveCount(1);
+  await page.mouse.click(4, 300);
+  await expect(dialog).toHaveCount(0);
+  await expect(panel).toHaveCount(0);
+
+  await chat.getByRole("link", { name: "Notes", exact: true }).click();
+  await dialog.getByRole("button", { name: "Open in panel" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(panel).toBeVisible();
+  await onLine(page, "second");
+
+  await page.keyboard.press("ControlOrMeta+Comma");
+  const settings = page.getByRole("region", { name: "Settings" });
+  await settings.getByRole("button", { name: "Chat", exact: true }).click();
+  await settings.getByRole("combobox", { name: "Open file links in" }).click();
+  await page.getByRole("option", { name: "Side panel", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await expect(settings).toHaveCount(0);
+  await chat.getByRole("link", { name: "Guide", exact: true }).click();
+  await expect(page.getByRole("tab", { name: /guide\.md/ })).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+  await quit();
 });

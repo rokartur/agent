@@ -244,7 +244,7 @@ pub fn display(id: impl Into<gpui_kit::ElementId>, formula: &Formula, text: Pixe
     let line = selectable::whole(formula.copied(), "\n\n", selection, line);
     // The web sets it as a paragraph with KaTeX's margin of one em over and under it.
     let frame = frame.id(id).data("tex", &formula.tex).data("display", "").overflow_x_scroll().py(px(8.) + text * 0.9).flex().child(line).role(gpui_kit::Role::Math).aria_label(formula.tex.clone());
-    crate::ui::kit::sideways::Sideways(frame).into_any_element()
+    crate::ui::kit::sideways::Sideways::new(frame).into_any_element()
 }
 
 /// KaTeX's faces all claim to be regular and upright, so each is a family of its own here. CoreText takes "Bold" and

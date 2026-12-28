@@ -56,7 +56,7 @@ pub fn table(draw: &mut Draw, table: &Rc<Table>, face: &Type, window: &mut Windo
         .min_w_0()
         .child(
             // Only what hides its overflow clips it to round corners.
-            div().overflow_hidden().rounded(radius::PANEL).border_1().border_color(border).child(Sideways(
+            div().overflow_hidden().rounded(radius::PANEL).border_1().border_color(border).child(Sideways::reached(
                 div()
                     .id("scroll")
                     .overflow_x_scroll()

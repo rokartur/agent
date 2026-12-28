@@ -897,7 +897,7 @@ test("CMD-68 CMD-82 CMD-83: /pwd, /release-notes and /stats answer during a turn
   await expect(usage.getByLabel(/^Tokens \d+$/)).toHaveText(/^[1-9]\d*$/);
   await expect(usage.getByRole("figure", { name: /^Tokens per (hour|day)$/ })).toBeVisible();
   await capture(page, "stats");
-  await usage.getByRole("button", { name: "Back to the session" }).click();
+  await usage.getByRole("button", { name: "Done", exact: true }).click();
   await expect(replies(page).last()).toContainText("Still counting.");
   expect(model.requests).toHaveLength(2);
 });

@@ -62,10 +62,7 @@ test("NAV-19: footer links and palette replace one page at a time without remoun
     await page.getByRole("button", { name: label, exact: true }).click({ timeout: 3000 });
     await expect(page.locator(selector)).toBeVisible();
     await expect(overlays(page)).toHaveCount(1);
-    await page
-      .getByRole("button", { name: label === "Usage" ? "Back to the session" : "Done", exact: true })
-      .first()
-      .click({ timeout: 3000 });
+    await page.getByRole("button", { name: "Done", exact: true }).first().click({ timeout: 3000 });
     await expect(overlays(page)).toHaveCount(0);
   }
   await field.focus();
@@ -117,4 +114,43 @@ test("NAV-22: hiding footer links persists without removing their palette comman
   await page.locator(".settings-close").click();
   for (const name of ["Pull requests", "Issues", "Usage"])
     await expect(page.locator(".sidebar-tools").getByRole("button", { name, exact: true })).toBeVisible();
+});
+
+test("the settings and the usage lie over the session in a modal and give the keyboard back", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [{ id: "work", title: "Work", cwd: home, updated: 1, command: [] }]);
+  const { page, quit } = await launch(home);
+  const field = page.getByRole("textbox", { name: "Message" });
+  await field.fill("unsent");
+  await expect(field).toBeFocused();
+  const modal = page.locator(".page-modal");
+  await page.keyboard.press("ControlOrMeta+Comma");
+  await expect(modal).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Settings", exact: true })).toBeVisible();
+  // It stops short of the window's edges and is no larger than its size.
+  const { width, height } = page.viewportSize()!;
+  await expect
+    .poll(async () => {
+      const box = (await modal.boundingBox())!;
+      return [box.width, Math.round(box.x + box.width / 2)];
+    })
+    .toEqual([Math.min(1280, width - 2 * (width < 1024 ? 24 : 40)), Math.round(width / 2)]);
+  expect((await modal.boundingBox())!.height).toBeLessThanOrEqual(Math.min(960, height - 48));
+  // The keyboard stays in it.
+  for (let at = 0; at < 60; at += 1) await page.keyboard.press("Tab");
+  await expect(field).not.toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(modal).toHaveCount(0);
+  await expect(field).toBeFocused();
+  // One takes the place of the other, and a press beside it closes it.
+  await page.keyboard.press("ControlOrMeta+Comma");
+  await expect(modal).toBeVisible();
+  await select(page, "Usage");
+  await expect(page.getByRole("dialog", { name: "Usage", exact: true })).toBeVisible();
+  await expect(modal).toHaveCount(1);
+  await page.mouse.click(8, height - 8);
+  await expect(modal).toHaveCount(0);
+  await expect(field).toHaveValue("unsent");
+  await expect(field).toBeFocused();
+  await quit();
 });
