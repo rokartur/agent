@@ -15,7 +15,7 @@ use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::nav::{self, Go, Shown};
 use crate::ui::tabs::{self, Ask, TabView};
-use crate::ui::{data, desktop, drafts, keys, thread};
+use crate::ui::{data, desktop, drafts, files, keys, thread};
 use crate::{host, query};
 
 impl Workspace {
@@ -264,6 +264,9 @@ impl PopOut {
 
     /// The window has a few places of its own; for the others the main window comes to the front.
     fn go(&mut self, to: Go, window: &mut Window, cx: &mut Context<PopOut>) {
+        if files::dialog::gives_way(&to) {
+            files::dialog::close(window, cx);
+        }
         match to {
             Go::ThreadWindow(_) => self.give_back(window, cx),
             Go::Details if self.conversation() => self.toggle_details(window, cx),

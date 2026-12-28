@@ -138,7 +138,7 @@ fn left(kind: Kind, reason: Reason, window: &mut Window, cx: &mut App) -> bool {
     if reason == Reason::Escape && matches!(kind, Kind::Commands | Kind::Sessions) {
         let shown = nav::shown(window, cx);
         let shown = shown.read(cx);
-        if shown.page.is_none() && shown.front.iter().any(|key| key == "chat") {
+        if shown.page.is_none() && shown.modal.is_none() && shown.front.iter().any(|key| key == "chat") {
             go(Go::Tab(Tab::Chat), window, cx);
         }
     }

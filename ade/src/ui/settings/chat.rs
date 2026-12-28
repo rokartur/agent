@@ -12,7 +12,7 @@ use super::device::{Toggle, combo, select, toggle};
 use super::layout::{Group, Row, Section};
 use super::{Place, generators, limits, others};
 use crate::i18n::{tr, tr_with};
-use crate::prefs::{self, FollowUp, SendShortcut};
+use crate::prefs::{self, FileLinks, FollowUp, SendShortcut};
 use crate::storage;
 
 /// Where a subagent, a side chat or a thread of another computer opens, kept on this device.
@@ -67,6 +67,7 @@ pub(super) fn rows(place: &Place, window: &mut Window, cx: &mut App) -> Vec<AnyE
     ];
     body.extend(generators::thread(project.as_deref(), window, cx));
     body.push(Section::new(tr("Subagents and side chats", cx)).id("side-threads").child(Group::new().child(open_target_row(cx))).into_any_element());
+    body.push(Section::new(tr("File links", cx)).id("file-links").child(Group::new().child(file_links_row(cx))).into_any_element());
     body.extend(limits::section(limits::Group::Subagents, false, window, cx));
     body.push(others::agent_defaults("chat", false, place, window, cx));
     let last = Toggle {
@@ -156,6 +157,16 @@ fn open_target_row(cx: &mut App) -> AnyElement {
     let choice = select(title.into(), now, options, false, set_open_target);
     let row = Row::new(title).id("side-thread-open-target").beside().description(words).control(choice);
     if now == OpenTarget::default() { row } else { row.reset("Reset where subagents and side chats open to default", |_, cx| set_open_target(OpenTarget::default(), cx)) }.into_any_element()
+}
+
+fn file_links_row(cx: &mut App) -> AnyElement {
+    let title = tr("Open file links in", cx);
+    let now = prefs::get(cx).file_link_open_target;
+    let set = |target, cx: &mut App| prefs::change(cx, |prefs| prefs.file_link_open_target = target);
+    let choice = select(title.clone(), now, vec![(FileLinks::Dialog, tr("Dialog", cx)), (FileLinks::Panel, tr("Side panel", cx))], false, set);
+    let words = tr("Where a click on a file in the chat opens it. The dialog leaves the side panel as it is.", cx);
+    let row = Row::new(title).id("file-link-open-target").beside().description(words).control(choice);
+    if now == FileLinks::default() { row } else { row.reset(tr("Reset where file links open to default", cx), move |_, cx| set(FileLinks::default(), cx)) }.into_any_element()
 }
 
 #[cfg(test)]

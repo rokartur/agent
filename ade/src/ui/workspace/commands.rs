@@ -298,21 +298,21 @@ impl Workspace {
         }
     }
 
-    /// F6: the sidebar, the conversation, its composer, then the other panes, or the two parts of the settings beside the
-    /// sidebar. An area gives the keyboard back to what had it there last.
+    /// F6: the sidebar, the conversation, its composer, then the other panes, or the two parts of the settings in
+    /// their modal. An area gives the keyboard back to what had it there last.
     fn step_area(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
         if dialog::any_open(window, cx) {
             return;
         }
         self.remember_focus(window, cx);
         // The sidebar, when it shows, is the first stop.
-        let list = usize::from(self.sidebar_shown(window, cx));
+        let list = usize::from(self.sidebar_shown(window, cx) && self.open_modal().is_none());
         let mut stops: Vec<Area> = Vec::new();
         if list == 1 {
             stops.push(Area { within: self.sidebar.read(cx).focus_handle(cx), first: None });
         }
         let mut titled = None;
-        if let Some(page) = &self.page {
+        if let Some(page) = self.open_modal().map(|modal| &modal.page).or(self.page.as_ref()) {
             match page.view.clone().downcast::<settings::SettingsPage>() {
                 Ok(settings) => stops.extend(settings.read(cx).areas(cx)),
                 Err(_) => stops.push(Area { within: page.focus.clone(), first: Some(page.focus.clone()) }),

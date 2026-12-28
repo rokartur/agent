@@ -11,6 +11,7 @@ mod crypto;
 mod csv;
 mod database;
 mod database_view;
+pub mod dialog;
 mod disk;
 mod document_view;
 mod documents;

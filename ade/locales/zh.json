@@ -693,5 +693,12 @@
   "Import files": "导入文件",
   "Pasted text": "粘贴的文本",
   "… {count} more lines": "… 还有 {count} 行",
-  "Paste again or double-click the tag to expand": "再次粘贴或双击标签即可展开"
+  "Paste again or double-click the tag to expand": "再次粘贴或双击标签即可展开",
+  "File links": "文件链接",
+  "Open file links in": "文件链接的打开位置",
+  "Where a click on a file in the chat opens it. The dialog leaves the side panel as it is.": "在聊天中点击文件时的打开位置。对话框不会改变侧边面板。",
+  "Dialog": "对话框",
+  "Side panel": "侧边面板",
+  "Reset where file links open to default": "将文件链接的打开位置重置为默认值",
+  "Open in panel": "在面板中打开"
 }

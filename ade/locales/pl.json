@@ -1508,5 +1508,12 @@
   "Import files": "Importuj pliki",
   "Pasted text": "Wklejony tekst",
   "… {count} more lines": "… jeszcze {count} wierszy",
-  "Paste again or double-click the tag to expand": "Wklej ponownie lub kliknij dwukrotnie znacznik, aby rozwinąć"
+  "Paste again or double-click the tag to expand": "Wklej ponownie lub kliknij dwukrotnie znacznik, aby rozwinąć",
+  "File links": "Linki do plików",
+  "Open file links in": "Otwieraj linki do plików w",
+  "Where a click on a file in the chat opens it. The dialog leaves the side panel as it is.": "Gdzie otwiera się plik kliknięty w czacie. Okno dialogowe nie zmienia panelu bocznego.",
+  "Dialog": "Okno dialogowe",
+  "Side panel": "Panel boczny",
+  "Reset where file links open to default": "Przywróć domyślne miejsce otwierania linków do plików",
+  "Open in panel": "Otwórz w panelu"
 }

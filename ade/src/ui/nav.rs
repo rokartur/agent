@@ -10,7 +10,7 @@ use ade_core::layout::Tab;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, Global, SharedString, Window, WindowId};
 
-/// The pages that take the place of the panes.
+/// The pages that take the place of the panes; the settings and the usage open in a modal over them.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Page {
     /// The settings; None where they were left, else a page of theirs (`Appearance`, `Scheduled tasks`) or a row
@@ -121,7 +121,7 @@ pub enum Go {
     /// The same without the question for a running program.
     RemoveTab(Tab),
     Page(Page),
-    /// Leaves the page for the panes.
+    /// Leaves the modal, or without one the page for the panes.
     Panes,
     Back,
     Forward,
@@ -226,6 +226,8 @@ pub struct Shown {
     /// The session in the chat.
     pub session: Option<String>,
     pub page: Option<Page>,
+    /// The page in the modal over the window: the settings or the usage.
+    pub modal: Option<Page>,
     pub can_go_back: bool,
     pub can_go_forward: bool,
     /// The keys of the tabs at the front of their groups, in open docks and the center.
@@ -234,10 +236,9 @@ pub struct Shown {
     pub inset: f32,
     /// A page or the sidebar lies over the panes, where a native view would show through.
     pub covered: bool,
-    /// The sidebar: whether it shows, lies over the panes, and its width.
+    /// The sidebar: whether it shows, and lies over the panes.
     pub sidebar: bool,
     pub compact: bool,
-    pub sidebar_width: f32,
     /// The sessions in windows of their own, with the windows' labels.
     pub popped_out: BTreeMap<String, String>,
     /// How many terminals of each session are open.

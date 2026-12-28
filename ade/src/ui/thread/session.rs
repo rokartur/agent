@@ -48,7 +48,7 @@ use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::dialog::{self, Dialog, Handle, Header};
 use crate::ui::kit::neutral::neutral;
 use crate::ui::kit::toast_stack::{self, Toast};
-use crate::ui::nav::{self, Go, OpenFile, Page, Shown};
+use crate::ui::nav::{self, Go, Page, Shown};
 use crate::ui::navigation::is_scratch;
 use crate::ui::projects::{job, toasts};
 use crate::ui::tabs::{self, Ask, Status, TabContent};
@@ -1005,7 +1005,7 @@ impl Thread {
                 cx.notify();
             }
             Some(FileTarget::Outside(file)) => files::outside::open(file, window, cx),
-            Some(FileTarget::Inside(file)) => nav::go(Go::FileTab { owner: self.id.clone(), file: OpenFile { ..file }, document: false }, window, cx),
+            Some(FileTarget::Inside(file)) => files::dialog::open_link(self.id.clone(), file, window, cx),
         }
     }
 

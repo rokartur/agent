@@ -67,7 +67,7 @@ fn open(sessions: impl IntoIterator<Item = SessionMeta>, prefs: Value, cx: &mut 
     let mut made = None;
     let window = cx.open_window(size(px(257.), px(700.)), |window, cx| {
         look::install(Choice { reduced_motion: true, ..Choice::default() }, window, cx);
-        let shown = cx.new(|_| Shown { session: Some("a".into()), sidebar: true, sidebar_width: 256., ..Shown::default() });
+        let shown = cx.new(|_| Shown { session: Some("a".into()), sidebar: true, ..Shown::default() });
         let follows = shown.clone();
         nav::serve(window, shown.clone(), cx, move |go, _, cx| {
             if let Go::Session(id) = &go {

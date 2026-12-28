@@ -693,5 +693,12 @@
   "Import files": "ファイルをインポート",
   "Pasted text": "貼り付けたテキスト",
   "… {count} more lines": "… 残り {count} 行",
-  "Paste again or double-click the tag to expand": "もう一度貼り付けるか、タグをダブルクリックすると展開します"
+  "Paste again or double-click the tag to expand": "もう一度貼り付けるか、タグをダブルクリックすると展開します",
+  "File links": "ファイルリンク",
+  "Open file links in": "ファイルリンクを開く場所",
+  "Where a click on a file in the chat opens it. The dialog leaves the side panel as it is.": "チャット内のファイルをクリックしたときに開く場所です。ダイアログではサイドパネルはそのまま残ります。",
+  "Dialog": "ダイアログ",
+  "Side panel": "サイドパネル",
+  "Reset where file links open to default": "ファイルリンクを開く場所を既定値に戻す",
+  "Open in panel": "パネルで開く"
 }

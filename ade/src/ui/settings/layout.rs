@@ -21,20 +21,19 @@ use gpui_kit::{
 
 use super::policy;
 use crate::i18n::tr;
-use crate::look::{duration, fade, grown, look, mix_srgb, page, page_width, radius, shadow, text};
+use crate::look::{duration, fade, look, mix_srgb, page, page_width, radius, shadow, text};
 use crate::query::{self, Held};
 use crate::ui::icons::icon;
 use crate::ui::kit::input::{Input, InputState};
 use crate::ui::kit::markdown::prose;
 use crate::ui::kit::select::{Choice, Select};
 use crate::ui::kit::tooltip::Tooltip;
-use crate::ui::kit::{focus_ring, focus_visible, motion, part};
-use crate::ui::nav;
+use crate::ui::kit::{focus_ring, focus_visible, modal, motion, part};
 
 /// The measures that depend on how wide the page is.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Frame {
-    /// The page, beside the sidebar.
+    /// The page in its modal.
     pub page: f32,
     /// The navigation is a rail of icons.
     pub narrow: bool,
@@ -55,12 +54,8 @@ pub const COLUMN: f32 = 896.;
 
 impl Frame {
     pub fn of(window: &Window, cx: &mut App) -> Frame {
-        let whole = f32::from(window.viewport_size().width);
-        let (seen, grown) = (page_width(window, cx), grown(cx));
-        let shown = nav::shown(window, cx).read(cx);
-        let sidebar = if shown.sidebar && !shown.compact { (shown.sidebar_width + 1.) / grown } else { 0. };
-        let less = LESS.get();
-        Frame::new(seen, whole - sidebar, less)
+        let page = modal::Place::of(window, cx).inner();
+        Frame::new(page_width(window, cx), page.into(), LESS.get())
     }
 
     /// `less` is how much narrower than the column the rows are.

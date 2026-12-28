@@ -66,6 +66,15 @@ pub enum FollowUp {
     Queue,
 }
 
+/// Where a click on a file in the chat opens it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FileLinks {
+    #[default]
+    Dialog,
+    Panel,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ConfirmQuit {
@@ -106,6 +115,7 @@ pub struct Preferences {
     pub follow_up_behavior: FollowUp,
     /// Without an explicit device preference Enter follows the CLI session's `mid_turn`.
     pub follow_up_override: bool,
+    pub file_link_open_target: FileLinks,
     /// "system", a locale code, or None while this device has not chosen and `Settings.language` decides.
     pub language: Option<String>,
     /// Whether the thread details card shows beside a chat, or None while this device has not chosen.
@@ -149,6 +159,7 @@ impl Default for Preferences {
             resize_image_attachments: true,
             follow_up_behavior: Default::default(),
             follow_up_override: false,
+            file_link_open_target: Default::default(),
             language: None,
             thread_details: None,
             timestamp_format: Default::default(),
@@ -276,6 +287,7 @@ const RESTORED: &[Restored] = restored! {
     send_shortcut: "Send shortcut",
     // A behavior the user chose is a change even when it is the default's.
     follow_up_override: "Follow-up behavior",
+    file_link_open_target: "Open file links in",
     open_at_last_prompt: "Open threads at your last message",
     response_streaming_mode: "Response streaming",
 };

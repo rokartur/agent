@@ -3,6 +3,7 @@
 mod commands;
 pub mod controls;
 mod menus;
+mod modal;
 mod popout;
 mod recent;
 mod swipe;
@@ -28,7 +29,7 @@ use super::nav::{self, After, DiffRequest, Go, OpenFile, Page, Shown};
 use super::navigation::{self, COMPACT, Details, SHEET, Visits, is_scratch};
 use super::quit::Quit;
 use super::tabs::{self, Ask, Status, TabContent, TabView};
-use super::{bots, browser, data, desktop, device, drafts, forge, keys, onboarding, projects, providers, settings, sidebar, terminal, thread, usage};
+use super::{bots, browser, data, desktop, device, drafts, files, forge, keys, onboarding, projects, providers, settings, sidebar, terminal, thread, usage};
 use crate::look::page_width;
 use crate::query::{self, Held};
 use crate::{host, i18n, prefs};
@@ -74,6 +75,19 @@ struct OpenPage {
     page: Page,
     view: AnyView,
     focus: FocusHandle,
+}
+
+/// The settings or the usage in a modal over the window.
+struct Modal {
+    page: OpenPage,
+    /// Holds the keyboard inside it.
+    ground: FocusHandle,
+    /// What had the keyboard before.
+    before: Option<FocusHandle>,
+    /// On its way out it is drawn only.
+    open: bool,
+    /// Of this one, for its motion.
+    turn: usize,
 }
 
 pub struct Workspace {
@@ -123,6 +137,8 @@ pub struct Workspace {
     before_drawer: Option<FocusHandle>,
     pub drag: Option<Drag>,
     page: Option<OpenPage>,
+    modal: Option<Modal>,
+    modals: usize,
     /// The right panel covers the panes.
     pub maximized: bool,
     /// The web pages of links that wait for the session that starts for them.
@@ -297,6 +313,8 @@ impl Workspace {
             before_drawer: None,
             drag: None,
             page: None,
+            modal: None,
+            modals: 0,
             maximized: false,
             pages: None,
             details: None,
@@ -547,7 +565,7 @@ impl Workspace {
     fn give_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // A sheet takes the keyboard as it opens and gives it back to the chat. Under a page it opens unseen.
         let sheet = self.sheet(window, cx);
-        if std::mem::replace(&mut self.was_sheet, sheet) != sheet && sheet && self.keyboard.is_none() && self.page.is_none() {
+        if std::mem::replace(&mut self.was_sheet, sheet) != sheet && sheet && self.keyboard.is_none() && !self.is_covered() {
             let front = self.panes.as_ref().and_then(|panes| panes.right.as_ref()?.node.groups().first()?.shown().map(tab_key));
             if let Some(key) = front {
                 let chip = self.chip(&key, cx);
@@ -560,7 +578,7 @@ impl Workspace {
         self.awaited = None;
         let Some(key) = self.keyboard.take() else { return };
         // Whoever covers the panes keeps it.
-        if self.page.is_some() || self.panes.is_none() {
+        if self.is_covered() || self.panes.is_none() {
             return;
         }
         let view = self.tabs.get(&key).filter(|open| open.shown).map(|open| open.view.clone());
@@ -647,7 +665,7 @@ impl Workspace {
 
     /// Says to the keymap what only the window knows, and which commands it has no use for now.
     fn tell_keys(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let page = self.page.as_ref().map(|open| &open.page);
+        let page = self.open_modal().map(|modal| &modal.page.page);
         let (settings, usage) = (matches!(page, Some(Page::Settings(_))), matches!(page, Some(Page::Usage)));
         let terminal = self.panes.as_ref().is_some_and(|panes| panes.shown_groups().iter().any(|group| matches!(group.shown(), Some(Tab::Terminal { .. }))));
         let values = [
@@ -682,14 +700,14 @@ impl Workspace {
         let next = Shown {
             session: self.chat_id(),
             page: self.page.as_ref().map(|open| open.page.clone()),
+            modal: self.open_modal().map(|modal| modal.page.page.clone()),
             can_go_back: self.visits.can_step(-1, &self.list),
             can_go_forward: self.visits.can_step(1, &self.list),
             front,
             inset: self.canvas.inset,
-            covered: self.page.is_some() || self.desktop.read(cx).over(cx).is_some() || compact && sidebar || self.canvas.open && !self.canvas.inline,
+            covered: self.page.is_some() || cfg!(windows) && self.modal.is_some() || self.desktop.read(cx).over(cx).is_some() || compact && sidebar || self.canvas.open && !self.canvas.inline,
             sidebar,
             compact,
-            sidebar_width: self.width,
             popped_out: self.away.iter().filter_map(|away| Some((away.owner.clone()?, away.label.clone()))).collect(),
             terminals,
             file: self.file.clone(),
@@ -723,7 +741,7 @@ impl Workspace {
         if Self::compact(window, cx) && std::mem::take(&mut self.drawer) {
             self.keyboard = Some("chat".into());
         }
-        self.page = None;
+        self.leave_pages();
         cx.notify();
     }
 
@@ -768,7 +786,7 @@ impl Workspace {
 
     fn show_related(&mut self, id: String, panel: bool, window: &mut Window, cx: &mut Context<Self>) {
         if panel && !Self::compact(window, cx) && self.chat_id().as_ref() != Some(&id) {
-            self.page = None;
+            self.leave_pages();
             return self.edit(|panes| panes.show_in_panel(&id), cx);
         }
         self.visit(id.clone(), window, cx);
@@ -975,9 +993,9 @@ impl Workspace {
         if matches!(page, Page::Bots(_)) && !prefs::get(cx).show_bots {
             return;
         }
-        if let (Page::Settings(at), Some(OpenPage { page: Page::Settings(_), view, .. })) = (&page, &self.page)
-            && let (Some(at), Ok(view)) = (at, view.clone().downcast::<settings::SettingsPage>())
-        {
+        if let (Page::Settings(at), Some(Page::Settings(_))) = (&page, self.open_modal().map(|modal| &modal.page.page)) {
+            let view = self.modal.as_ref().and_then(|modal| modal.page.view.clone().downcast::<settings::SettingsPage>().ok());
+            let (Some(at), Some(view)) = (at, view) else { return };
             return view.update(cx, |settings, cx| settings.reveal(at, window, cx));
         }
         if let (Page::Bots(place), Some(open)) = (&page, &mut self.page)
@@ -986,6 +1004,7 @@ impl Workspace {
             let place = place.clone();
             open.page = page;
             view.update(cx, |bots, cx| bots.reveal(place, window, cx));
+            self.modal = None;
             return cx.notify();
         }
         macro_rules! view {
@@ -994,6 +1013,7 @@ impl Workspace {
                 (AnyView::from(view.clone()), view.focus_handle(cx))
             }};
         }
+        let before = window.focused(cx);
         let project = Some(project_of(self.chat())).filter(|project| !project.is_empty());
         let (view, focus) = match &page {
             Page::Settings(at) => view!(|cx| settings::SettingsPage::new(at.clone(), window, cx)),
@@ -1012,7 +1032,14 @@ impl Workspace {
         };
         window.takes_focus_from_field();
         focus.focus(window, cx);
-        self.page = Some(OpenPage { page, view, focus });
+        let modal = matches!(page, Page::Settings(_) | Page::Usage);
+        let open = OpenPage { page, view, focus };
+        if modal {
+            self.show_modal(open, before, cx);
+        } else {
+            self.leave_pages();
+            self.page = Some(open);
+        }
         cx.notify();
     }
 
@@ -1088,6 +1115,9 @@ impl Workspace {
 
     /// Goes where a view asked to (`nav::go`).
     pub fn go(&mut self, to: Go, window: &mut Window, cx: &mut Context<Self>) {
+        if files::dialog::gives_way(&to) {
+            files::dialog::close(window, cx);
+        }
         match to {
             Go::Session(id) => self.visit(id, window, cx),
             Go::Reveal(id) => self.reveal(id, window, cx),
@@ -1116,7 +1146,7 @@ impl Workspace {
             Go::CloseTab(tab) => self.request_close(vec![tab], window, cx),
             Go::RemoveTab(tab) => self.edit(|panes| panes.remove(&tab_key(&tab)), cx),
             Go::Page(page) => self.open_page(page, window, cx),
-            Go::Panes => self.close_page(cx),
+            Go::Panes => self.close_page(window, cx),
             Go::Back => self.step_history(-1, window, cx),
             Go::Forward => self.step_history(1, window, cx),
             Go::New { project, command } => {
@@ -1208,9 +1238,11 @@ impl Workspace {
         }
     }
 
-    fn close_page(&mut self, cx: &mut Context<Self>) {
-        // The settings give the keyboard back to what had it.
-        if self.page.take().is_some() {
+    fn close_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.open_modal().is_some() {
+            self.close_modal(window, cx);
+            // A key pressed twice does not go on to the page below while the modal goes.
+        } else if self.modal.is_none() && self.page.take().is_some() {
             cx.notify();
         }
     }
@@ -1226,7 +1258,7 @@ impl Workspace {
 
     fn web_page(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
         let beside =
-            self.chat().is_some() && self.page.is_none() && self.panes.as_ref().is_some_and(|panes| panes.shown_groups().iter().any(|group| matches!(group.shown(), Some(Tab::Browser { .. }))));
+            self.chat().is_some() && !self.is_covered() && self.panes.as_ref().is_some_and(|panes| panes.shown_groups().iter().any(|group| matches!(group.shown(), Some(Tab::Browser { .. }))));
         if beside {
             return self.browser_tab(Some(url), None, window, cx);
         }

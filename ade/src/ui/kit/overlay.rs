@@ -925,6 +925,12 @@ impl Motion {
         self.sample_from(true, enter, moves, ease_standard(), id, open, window, cx)
     }
 
+    /// Of a page over its window: in and out along `ease-out`.
+    pub fn sample_out(self, id: &ElementId, open: bool, window: &mut Window, cx: &mut App) -> Option<Pose> {
+        let curve = || super::motion::easing(super::motion::EASE_OUT);
+        self.sample_from(true, curve(), curve(), curve(), id, open, window, cx)
+    }
+
     /// Of what `motion` moves in the page: on `spring.snappy`, and from the frame it comes in.
     pub fn sample_sprung(self, id: &ElementId, open: bool, window: &mut Window, cx: &mut App) -> Option<Pose> {
         self.sample_from(false, ease_enter(), super::motion::snappy_curve(), ease_standard(), id, open, window, cx)

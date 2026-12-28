@@ -23,7 +23,7 @@ use crate::ui::kit::kbd::Kbd;
 use crate::ui::kit::placeholder::tinted;
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::tooltip::Tooltip;
-use crate::ui::kit::{focus_ring, focus_visible};
+use crate::ui::kit::{focus_ring, focus_visible, modal};
 
 pub(super) struct Navigation {
     pub(super) query: Entity<InputState>,
@@ -159,7 +159,7 @@ impl SettingsPage {
         let body = if searching { self.found(shape, window, cx).into_any_element() } else { self.groups(shape, current, whole, frame.narrow, window, cx).into_any_element() };
         let active = searching.then(|| self.results(shape, cx)).and_then(|results| results.get(self.nav.active.min(results.len().saturating_sub(1))).map(result_id));
         let search = whole.then(|| self.search_field(searching, active, window, cx));
-        let (border, back) = (look(cx).border, look(cx).surface);
+        let (border, back, corners) = (look(cx).border, look(cx).surface, modal::Place::of(window, cx).corners());
         let keys = shape.clone();
         div()
             .id("settings navigation")
@@ -174,6 +174,7 @@ impl SettingsPage {
             .border_r_1()
             .border_color(border)
             .bg(back)
+            .rounded_l(corners)
             .map(|nav| match (frame.narrow, self.nav.unfolded) {
                 (true, true) => nav.absolute().inset_0().occlude(),
                 (true, false) => nav.w(px(RAIL)),

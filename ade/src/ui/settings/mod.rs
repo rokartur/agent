@@ -557,7 +557,6 @@ impl Render for SettingsPage {
             .size_full()
             .min_w_0()
             .min_h_0()
-            .bg(look(cx).background)
             .text_color(look(cx).foreground)
             .on_key_down(cx.listener(move |page, event, window, cx| page.pressed(event, owns_escape, window, cx)))
             // The overlay of a narrow page's navigation lies over the rest, in the place of its rail.

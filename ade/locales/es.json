@@ -693,5 +693,12 @@
   "Import files": "Importar archivos",
   "Pasted text": "Texto pegado",
   "… {count} more lines": "… {count} líneas más",
-  "Paste again or double-click the tag to expand": "Pega de nuevo o haz doble clic en la etiqueta para desplegarlo"
+  "Paste again or double-click the tag to expand": "Pega de nuevo o haz doble clic en la etiqueta para desplegarlo",
+  "File links": "Enlaces a archivos",
+  "Open file links in": "Abrir enlaces a archivos en",
+  "Where a click on a file in the chat opens it. The dialog leaves the side panel as it is.": "Dónde se abre un archivo al hacer clic en él en el chat. El diálogo deja el panel lateral como está.",
+  "Dialog": "Diálogo",
+  "Side panel": "Panel lateral",
+  "Reset where file links open to default": "Restablecer dónde se abren los enlaces a archivos",
+  "Open in panel": "Abrir en el panel"
 }

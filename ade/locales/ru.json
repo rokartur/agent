@@ -693,5 +693,12 @@
   "Import files": "Импортировать файлы",
   "Pasted text": "Вставленный текст",
   "… {count} more lines": "… ещё строк: {count}",
-  "Paste again or double-click the tag to expand": "Вставьте ещё раз или дважды щёлкните метку, чтобы развернуть"
+  "Paste again or double-click the tag to expand": "Вставьте ещё раз или дважды щёлкните метку, чтобы развернуть",
+  "File links": "Ссылки на файлы",
+  "Open file links in": "Открывать ссылки на файлы в",
+  "Where a click on a file in the chat opens it. The dialog leaves the side panel as it is.": "Где открывается файл по щелчку в чате. Диалоговое окно не меняет боковую панель.",
+  "Dialog": "Диалоговое окно",
+  "Side panel": "Боковая панель",
+  "Reset where file links open to default": "Сбросить место открытия ссылок на файлы",
+  "Open in panel": "Открыть в панели"
 }

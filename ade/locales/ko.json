@@ -693,5 +693,12 @@
   "Import files": "파일 가져오기",
   "Pasted text": "붙여넣은 텍스트",
   "… {count} more lines": "… {count}줄 더 있음",
-  "Paste again or double-click the tag to expand": "다시 붙여넣거나 태그를 두 번 클릭하면 펼쳐집니다"
+  "Paste again or double-click the tag to expand": "다시 붙여넣거나 태그를 두 번 클릭하면 펼쳐집니다",
+  "File links": "파일 링크",
+  "Open file links in": "파일 링크를 여는 위치",
+  "Where a click on a file in the chat opens it. The dialog leaves the side panel as it is.": "채팅에서 파일을 클릭하면 열리는 위치입니다. 대화 상자는 사이드 패널을 그대로 둡니다.",
+  "Dialog": "대화 상자",
+  "Side panel": "사이드 패널",
+  "Reset where file links open to default": "파일 링크를 여는 위치를 기본값으로 재설정",
+  "Open in panel": "패널에서 열기"
 }

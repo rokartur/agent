@@ -139,6 +139,7 @@ pub const BUILT_IN: &[Fixed] = &[
         row("send-shortcut", "Send shortcut", &["enter multiline prompt new line composer"]),
         row("follow-up-behavior", "Follow-up behavior", &["steer queue alternate message running turn"]),
         row("side-thread-open-target", "Open subagents and side chats in", &["subagent side chat linked thread click right panel side panel main view command ctrl middle click"]),
+        row("file-link-open-target", "Open file links in", &["click file path chip preview dialog popup modal right panel side panel"]),
         row("open-threads-at-last-user-message", "Open threads at your last message", &["scroll position anchor jump bottom end last message reply start reading"]),
     ]),
     section("notifications", "Notifications", Preferences, "bell").generated("Notifications"),

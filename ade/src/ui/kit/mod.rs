@@ -27,6 +27,7 @@ pub mod label;
 pub mod line_icon;
 pub mod markdown;
 pub mod menu;
+pub mod modal;
 pub mod motion;
 pub mod neutral;
 pub mod overlay;

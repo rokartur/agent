@@ -85,7 +85,7 @@ impl Workspace {
         let content =
             div().tab_group().data("class", "window-content").data("panel-mode", mode).relative().flex().flex_1().h_full().min_w_0().children(column).children(if sheet { None } else { dock.take() });
         let page = self.page.as_ref().map(|open| {
-            let left = if matches!(open.page, Page::Settings(_) | Page::Bots(_)) { self.beside(window, cx) } else { 0. };
+            let left = if matches!(open.page, Page::Bots(_)) { self.beside(window, cx) } else { 0. };
             div().absolute().top(title_height()).right_0().bottom_0().left(page_px(left, cx)).occlude().flex().bg(back).child(open.view.clone().cached(StyleRefinement::default().size_full()))
         });
         let drawer = (compact && shown).then(|| {
@@ -116,6 +116,7 @@ impl Workspace {
             .children(dock)
             .children(drawer)
             .children(self.floating_page.as_ref().map(|(_, page)| page.clone()))
+            .children(self.modal_view(window, cx))
             .children(self.issue_bar(cx))
             .children(self.threads_overlay(window, cx))
             .children(self.swipe_view(window, cx))

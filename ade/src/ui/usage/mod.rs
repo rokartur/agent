@@ -50,8 +50,8 @@ use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::segmented_control::SegmentedControl;
 use crate::ui::kit::select::{Choice, Select};
 use crate::ui::kit::skeleton::Skeleton;
+use crate::ui::kit::tabular;
 use crate::ui::kit::tooltip::Tooltip;
-use crate::ui::kit::{focus_ring, focus_visible, tabular};
 use crate::ui::nav::{Go, go};
 
 /// The clock's step; what is shown is read again every second one.
@@ -398,30 +398,25 @@ impl UsagePage {
             .icon("refresh-cw", 16.)
             .when(widest, |button| button.child("Refresh"))
             .on_click(cx.listener(|page, _, _, cx| page.refresh(cx)));
+        let done = Button::new("done").variant(Variant::Ghost).size_of(Size::Sm).name("Done").tooltip("Done (Esc)").icon("x", 16.).on_click(|_, window, cx| go(Go::Panes, window, cx));
+        let title = div()
+            .flex_1()
+            .min_w(px(120.))
+            .child(text(div(), 500, 14., 20.).id("title").role(Role::Heading).aria_level(1).aria_label("Usage").truncate().child("Usage"))
+            .child(small(under, cx).truncate());
+        let controls = div().flex().flex_wrap().items_center().gap(px(8.)).children(filter).children(period).child(show).children(prices).children(access).child(refresh);
         div()
             .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_x(px(12.))
-            .gap_y(px(8.))
-            .child(
-                Button::new("back")
-                    .variant(Variant::Ghost)
-                    .size_of(Size::Sm)
-                    .name("Back to the session")
-                    .tooltip("Back (Esc)")
-                    .icon("arrow-left", 16.)
-                    .child("Back")
-                    .on_click(|_, window, cx| go(Go::Panes, window, cx)),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(text(div(), 500, 16., 24.).id("title").role(Role::Heading).aria_level(1).aria_label("Usage").truncate().child("Usage"))
-                    .child(small(under, cx).truncate()),
-            )
-            .child(div().flex().flex_wrap().items_center().gap(px(8.)).children(filter).children(period).child(show).children(prices).children(access).child(refresh))
+            .flex_none()
+            .min_h(px(48.))
+            .gap(px(8.))
+            .border_b_1()
+            .border_color(look(cx).border)
+            .py(px(5.))
+            .pl(px(20.))
+            .pr(px(8.))
+            .child(div().flex().flex_1().min_w_0().flex_wrap().items_center().gap_x(px(12.)).gap_y(px(8.)).child(title).child(controls))
+            .child(div().flex().flex_none().h(px(37.)).items_center().child(done))
     }
 
     fn filter(&self, shown: &Shown, wide: bool, cx: &mut Context<UsagePage>) -> impl IntoElement + use<> {
@@ -763,9 +758,8 @@ impl Render for UsagePage {
         let room = px(width.min(1024.) - 2. * padding);
         let header = self.header(width, cx);
         let content = self.content(width, room, window, cx);
-        let ring = focus_visible(&self.focus, window).then(|| focus_ring(radius::MD, 0., 1., cx));
         let page = cx.entity();
-        let column = div().flex().flex_col().gap(px(24.)).w_full().max_w(px(1024.)).mx_auto().px(px(padding)).py(px(20.)).child(header).children(content);
+        let column = div().flex().flex_col().gap(px(24.)).w_full().max_w(px(1024.)).mx_auto().px(px(padding)).py(px(20.)).children(content);
         div()
             .id("usage")
             .role(Role::Region)
@@ -775,7 +769,6 @@ impl Render for UsagePage {
             .size_full()
             .flex()
             .flex_col()
-            .bg(look(cx).background)
             .on_prepaint(move |bounds, window, cx| {
                 page.update(cx, |page, cx| {
                     if page.width != Some(bounds.size.width) {
@@ -785,7 +778,7 @@ impl Render for UsagePage {
                     }
                 })
             })
+            .child(header)
             .child(ScrollArea::plain("usage-scroll", ScrollbarAxis::Vertical).flex_1().child(column))
-            .children(ring)
     }
 }

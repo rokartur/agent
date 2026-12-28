@@ -36,6 +36,8 @@ use crate::ui::tabs::{Ask, Status, TabContent};
 
 /// Past this a text opens in the large text viewer instead of the editor.
 const EDITOR_LIMIT: u64 = 4 << 20;
+/// In the dialog of a link Markdown is there to be read; the tabs remember their own way.
+const RENDER_MARKDOWN_IN_DIALOG: &str = "ade.files.renderMarkdownInDialog";
 const EXPLORER_OPEN: &str = "ade.files.explorerOpen";
 const WRAP: &str = "ade.files.wordWrap";
 const COPIED: Duration = Duration::from_millis(1500);
@@ -138,6 +140,8 @@ struct Place {
 pub struct Files {
     session: String,
     tab: Tab,
+    /// In the dialog of a link: it shows files alone, and folders open in the side panel.
+    dialog: bool,
     info: Option<SessionInfo>,
     place: Option<Place>,
     /// Before the session is known the wish waits here.
@@ -176,9 +180,13 @@ fn enabled(key: &str, cx: &App) -> bool {
 }
 
 /// Whether files like this one show rendered: Markdown opens as source at first, everything else rendered.
-fn prefers_rendered(path: &str, cx: &App) -> bool {
-    let Some(key) = kind(path).rendered() else { return false };
-    storage::get(key, cx).map_or(kind(path) != Kind::Markdown, |saved| saved == "true")
+fn prefers_rendered(path: &str, dialog: bool, cx: &App) -> bool {
+    let Some(key) = rendered_key(path, dialog) else { return false };
+    storage::get(key, cx).map_or(dialog || kind(path) != Kind::Markdown, |saved| saved == "true")
+}
+
+fn rendered_key(path: &str, dialog: bool) -> Option<&'static str> {
+    if dialog && kind(path) == Kind::Markdown { Some(RENDER_MARKDOWN_IN_DIALOG) } else { kind(path).rendered() }
 }
 
 fn is_missing(error: &str) -> bool {
@@ -204,6 +212,7 @@ impl Files {
         let mut view = Files {
             session,
             tab: pinned.unwrap_or(Tab::Files),
+            dialog: false,
             info: None,
             place: None,
             wanted,
@@ -221,6 +230,36 @@ impl Files {
         };
         view.settle(window, cx);
         view
+    }
+
+    pub(super) fn in_dialog(session: String, tab: Tab, window: &mut Window, cx: &mut Context<Files>) -> Files {
+        let mut view = Files::new(session, Some(tab), window, cx);
+        (view.dialog, view.explorer_open) = (true, false);
+        view
+    }
+
+    /// The file for a tab of the side panel, as it is seen here.
+    pub(super) fn for_panel(&self, cx: &App) -> (String, Option<OpenFile>) {
+        let file = self.shown_file().or(self.wanted.as_ref()).map(|file| {
+            let shown = self.opened.as_ref().filter(|_| file.line.is_none() && kind(&file.path).rendered().is_some()).map(|_| self.rendered(cx));
+            OpenFile { preview: shown.or(file.preview), ..file.clone() }
+        });
+        (self.session.clone(), file)
+    }
+
+    pub(super) fn name(&self) -> Option<SharedString> {
+        self.shown_file().or(self.wanted.as_ref()).map(|file| file.path.clone().into())
+    }
+
+    /// The file takes the keyboard for a search in it, unless it has it already.
+    pub(super) fn take_find(&self, window: &mut Window, cx: &mut Context<Files>) -> bool {
+        let Some(opened) = &self.opened else { return false };
+        let content = opened.focus_handle(cx);
+        if content.contains_focused(window, cx) || opened.focus.contains_focused(window, cx) {
+            return false;
+        }
+        content.focus(window, cx);
+        true
     }
 
     /// Takes the session as the list has it now.
@@ -370,6 +409,8 @@ impl Files {
         let had_keyboard = free || self.focus_handle(cx).contains_focused(window, cx) || self.opened.as_ref().is_some_and(|opened| opened.focus.contains_focused(window, cx));
         let same = file.as_ref().is_some_and(|file| self.shown_file().is_some_and(|shown| shown.path == file.path));
         match file {
+            // The dialog has no tree to go back to.
+            None if self.dialog => return window.defer(cx, super::dialog::close),
             None => self.clear(cx),
             Some(file) if same => self.point(file, window, cx),
             Some(file) => {
@@ -526,7 +567,7 @@ impl Files {
     fn rendered(&self, cx: &App) -> bool {
         let Some(opened) = &self.opened else { return false };
         let file = &opened.file;
-        let wish = opened.render.unwrap_or_else(|| file.preview == Some(true) || file.line.is_none() && prefers_rendered(&file.path, cx));
+        let wish = opened.render.unwrap_or_else(|| file.preview == Some(true) || file.line.is_none() && prefers_rendered(&file.path, self.dialog, cx));
         wish && opened.stat.as_ref().is_some_and(|stat| renderable(&file.path, stat.size))
     }
 
@@ -599,6 +640,10 @@ impl Files {
 
     /// Back to the tree, with this folder and all it is in open.
     fn open_folder(&mut self, folder: &str, window: &mut Window, cx: &mut Context<Files>) {
+        if self.dialog {
+            let path = if folder.is_empty() { "." } else { folder };
+            return go(Go::File { owner: self.session.clone(), file: OpenFile { path: path.into(), ..OpenFile::default() } }, window, cx);
+        }
         if let Some(place) = &self.place {
             place.explorer.update(cx, |explorer, cx| explorer.reveal(folder, cx));
         }
@@ -609,7 +654,7 @@ impl Files {
         let next = !self.rendered(cx);
         let Some(opened) = &mut self.opened else { return };
         opened.render = Some(next);
-        if let Some(key) = kind(&opened.file.path).rendered() {
+        if let Some(key) = rendered_key(&opened.file.path, self.dialog) {
             storage::set(key, next.to_string(), cx);
         }
         self.show_route(window, cx);
@@ -628,7 +673,9 @@ impl Files {
 
     fn toggle_explorer(&mut self, cx: &mut Context<Files>) {
         self.explorer_open = !self.explorer_open;
-        storage::set(EXPLORER_OPEN, self.explorer_open.to_string(), cx);
+        if !self.dialog {
+            storage::set(EXPLORER_OPEN, self.explorer_open.to_string(), cx);
+        }
         cx.notify();
     }
 
@@ -737,7 +784,7 @@ impl Files {
         }
         let (glyph, label) = if self.explorer_open { ("panel-right-close", "Hide file explorer") } else { ("panel-right-open", "Show file explorer") };
         let explorer = Tool::new("explorer", glyph, label, cx).small().pressed(self.explorer_open).on_click(cx.listener(|view, _, _, cx| view.toggle_explorer(cx)));
-        let back = Tool::new("back", "chevron-left", "Back to the files", cx).small().on_click(cx.listener(|view, _, window, cx| view.navigate(None, window, cx)));
+        let back = (!self.dialog).then(|| Tool::new("back", "chevron-left", "Back to the files", cx).small().on_click(cx.listener(|view, _, window, cx| view.navigate(None, window, cx))));
         div()
             .flex()
             .flex_none()
@@ -748,7 +795,7 @@ impl Files {
             .border_b_1()
             .border_color(look(cx).border_subtle)
             .px(px(8.))
-            .child(back)
+            .children(back)
             .child(self.crumbs(&path, window, cx))
             .child(div().flex_none().child(opened.open_in.clone()))
             .children(tools)
@@ -846,7 +893,8 @@ impl Files {
             Some((file, ..)) => (SharedString::from(format!("{host} / {}", file.path)), SharedString::from(file.path.clone())),
             None => (host.clone(), host),
         };
-        let back = self.remote.is_some().then(|| Tool::new("back", "chevron-left", "Back to the files", cx).on_click(cx.listener(|view, _, window, cx| view.navigate(None, window, cx))));
+        let back =
+            (self.remote.is_some() && !self.dialog).then(|| Tool::new("back", "chevron-left", "Back to the files", cx).on_click(cx.listener(|view, _, window, cx| view.navigate(None, window, cx))));
         let open_in = self.remote.as_ref().map(|(_, _, open_in, _)| open_in.clone());
         let header = text(div(), 400, 12., 16.)
             .flex()
