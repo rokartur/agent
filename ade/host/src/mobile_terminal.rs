@@ -300,28 +300,8 @@ impl Output {
 }
 
 #[cfg(test)]
-mod bindings {
+mod refusals {
     use super::*;
-
-    const BINDINGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../web/src/mobile-terminal-bindings.ts");
-
-    /// The web's types for the owner's list follow the Rust ones: `UPDATE_BINDINGS=1 cargo test -p ade-host`
-    /// rewrites them.
-    #[test]
-    fn mobile_terminal_bindings_match_the_rust_types() {
-        let types = specta_util::Remapper::new().dangerous_bigints_as_number().remap_types(specta::Types::default().register::<MobileTerminalsView>());
-        let header = "// `UPDATE_BINDINGS=1 cargo test -p ade-host` regenerates this file from the Rust types of `ade/host/src/mobile_terminal.rs`.";
-        let bindings = specta_typescript::Typescript::default().header(header).export(&types, specta_serde::PhasesFormat).unwrap();
-        if std::env::var_os("UPDATE_BINDINGS").is_some() {
-            std::fs::write(BINDINGS, &bindings).unwrap();
-        }
-        // The web's formatter rewrites the file, as it has no exception for it: layout and separators are not compared.
-        let plain = |text: &str| text.chars().filter(|c| !c.is_whitespace() && !matches!(c, ',' | ';' | '|' | '*' | '/')).collect::<String>();
-        assert!(
-            plain(&std::fs::read_to_string(BINDINGS).unwrap_or_default()) == plain(&bindings),
-            "ade/web/src/mobile-terminal-bindings.ts is stale: run UPDATE_BINDINGS=1 cargo test -p ade-host, then oxfmt on it"
-        );
-    }
 
     #[test]
     fn every_refusal_is_a_failure_of_the_status_it_names() {

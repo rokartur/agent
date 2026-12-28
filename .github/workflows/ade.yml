@@ -139,11 +139,8 @@ jobs:
   package:
     if: ${{ !inputs.e2e }}
     timeout-minutes: 60
-    # Fat LTO takes minutes of each build, so only the package that ships pays for it.
     env:
       ICONS_DEPLOY_KEY: ${{ secrets.ICONS_DEPLOY_KEY }}
-      CARGO_PROFILE_RELEASE_LTO: ${{ inputs.release && 'fat' || 'off' }}
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ inputs.release && '1' || '16' }}
     strategy:
       fail-fast: false
       matrix:

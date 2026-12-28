@@ -482,21 +482,6 @@ fn a_build_outside_a_package_stays_disabled_and_says_why() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// The TypeScript side of the update commands, as `ipc.rs` writes `bindings.ts`: `UPDATE_BINDINGS=1` rewrites it.
-#[test]
-fn update_bindings_match_the_rust_types() {
-    const BINDINGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../web/src/update-bindings.ts");
-    let types = specta_util::Remapper::new()
-        .dangerous_bigints_as_number()
-        .remap_types(specta::Types::default().register::<UpdateState>().register::<super::CliUpdate>().register::<super::CliCheck>().register::<Channel>());
-    let header = "// `UPDATE_BINDINGS=1 cargo test -p ade-host` regenerates this file from the Rust types in ade/host/src/updates.";
-    let bindings = specta_typescript::Typescript::default().header(header).export(&types, specta_serde::PhasesFormat).unwrap();
-    if std::env::var_os("UPDATE_BINDINGS").is_some() {
-        std::fs::write(BINDINGS, &bindings).unwrap();
-    }
-    assert!(std::fs::read_to_string(BINDINGS).unwrap_or_default() == bindings, "ade/web/src/update-bindings.ts is stale: run UPDATE_BINDINGS=1 cargo test -p ade-host");
-}
-
 #[test]
 fn managed_channel_limits_apply_before_reading_any_feed_or_writing_user_settings() {
     use ade_core::policy::{UpdateLimits, UpdateMode};

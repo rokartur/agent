@@ -11,6 +11,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, AsyncWindowContext, Entity, Window, canvas, div, px};
 use serde_json::{Value, json};
 
+use crate::ui::tabs::TabContent as _;
 use crate::ui::terminal::{self, Terminal};
 use crate::ui::thread::{self, Transcript};
 use crate::{host, ui};
@@ -233,6 +234,7 @@ fn open(board: &Entity<Board>, name: &str, script: &str, shown: bool, cx: &mut A
         terminal::prepare_own(id.clone(), command, cx);
         let terminal = cx.new(|cx| Terminal::new(id, None, window, cx));
         if shown {
+            terminal.update(cx, |terminal, cx| terminal.show(true, window, cx));
             board.update(cx, |board, cx| {
                 board.terminal = Some(terminal.clone());
                 cx.notify();

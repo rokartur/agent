@@ -161,6 +161,8 @@ fn start(host: &shell::AppHandle, root: &std::path::Path, store: Store, args: &[
 
 pub fn window_options(cx: &App) -> WindowOptions {
     WindowOptions {
+        // A window beside the one in use streams as smoothly as that one, as the page did; one that is covered draws nothing.
+        inactive_frame_interval: None,
         window_bounds: Some(WindowBounds::centered(None, size(px(1100.), px(780.)), cx)),
         #[cfg(target_os = "linux")]
         icon: icon(),

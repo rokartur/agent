@@ -4,7 +4,7 @@
 # Needs a logged-in GUI session with the screen unlocked: scripts/bench.sh main HEAD
 # For uncommitted builds: scripts/bench.sh --packages /absolute/A.app /absolute/B.app
 # A ref from before ADR 0011 builds with its own scripts: package it there and use --packages.
-# B is checked against the budgets of ADR 0008: exit 1 when a median is over its limit.
+# B is checked against the budgets of ADR 0008, which ADR 0011 keeps: exit 1 when a median is over its limit.
 # ADE_BENCH_ENV_A and ADE_BENCH_ENV_B set variables for one side. ADE_BENCH_ENV_B=ADE_BENCH_SLOW_FRAME_MS=25 slows B's
 # frames to see a budget fail; a burn shorter than one frame (16.7 ms at 60 Hz) hides inside it.
 set -euo pipefail

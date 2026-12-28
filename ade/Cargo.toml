@@ -162,8 +162,10 @@ gpui-fast-apple = { path = "vendor/gpui-fast-apple" }
 
 [profile.release]
 opt-level = "s"
-lto = "fat"
-codegen-units = 1
+# With fat LTO rustc needs 16 GB, more than the runners have, for a download 15 % smaller and no faster an app; 64 units
+# need 9 GB.
+lto = "off"
+codegen-units = 64
 # A view that fails to draw ends alone: ui/failure.rs.
 panic = "unwind"
 strip = true
