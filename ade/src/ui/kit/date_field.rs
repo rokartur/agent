@@ -454,6 +454,7 @@ pub fn inside(state: &Entity<DateState>, disabled: bool, size: f32, window: &mut
             let (width, glyph, pad) = if time { (size * 1.05, size * 1.05, 3.) } else { (size, size * 15. / 16., 2.) };
             div()
                 .id("indicator")
+                .debug_selector(|| "date-indicator".into())
                 .role(Role::Button)
                 .aria_label(name)
                 .track_focus(&trigger.focus.tab_stop(true))

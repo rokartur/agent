@@ -541,6 +541,7 @@ fn times(state: &Entity<DateState>, window: &Window, cx: &App) -> Div {
             let (over, over_ink, _) = paint.over;
             text(div(), 400, 14., 32.)
                 .id(ElementId::Name(format!("{column}-{label}").into()))
+                .debug_selector(|| format!("time-{column}-{label}"))
                 .role(Role::ListBoxOption)
                 .aria_label(SharedString::from(label.clone()))
                 .aria_selected(on)

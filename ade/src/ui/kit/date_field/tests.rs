@@ -1,5 +1,4 @@
 use gpui_kit::base::Root;
-use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Modifiers, Point, TestAppContext, VisualTestContext, size};
 
 use super::*;
@@ -41,10 +40,7 @@ fn value(state: &Entity<DateState>, cx: &mut VisualTestContext) -> String {
 }
 
 fn center(id: &'static str, cx: &mut VisualTestContext) -> Point<Pixels> {
-    cx.update(|window, cx| {
-        window.render_frame(cx);
-        window.find(id).bounds().center()
-    })
+    cx.debug_bounds(id).expect("it is drawn").center()
 }
 
 #[test]
@@ -116,10 +112,10 @@ fn the_calendar_moves_with_the_arrows_and_escape_takes_it_back(cx: &mut TestAppC
 #[gpui_kit::test]
 fn a_press_on_the_icon_opens_the_times_and_a_row_of_them_is_taken(cx: &mut TestAppContext) {
     let (state, cx) = open(Kind::Time, "09:05", cx);
-    let icon = center("indicator", cx);
+    let icon = center("date-indicator", cx);
     cx.simulate_click(icon, Modifiers::none());
     cx.run_until_parked();
-    let row = center("0-11", cx);
+    let row = center("time-0-11", cx);
     cx.simulate_click(row, Modifiers::none());
     assert_eq!(value(&state, cx), "11:05");
     cx.simulate_keystrokes("right down right down enter");
