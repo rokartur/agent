@@ -4,6 +4,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, Role, SharedString, StyleRefinement, Window, black, div, px};
 
 use super::tabular;
+use crate::look::page::length;
 use crate::look::{fade, look, mix, shadow, text};
 
 const MAC: bool = cfg!(target_os = "macos");
@@ -61,7 +62,7 @@ impl RenderOnce for Glyph {
 impl RenderOnce for Kbd {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let look = look(cx);
-        let mut row = text(div(), 500, 11., 11.).flex().flex_none().items_center().gap(px(2.)).pb(px(1.)).whitespace_nowrap().font_family(look.popup.family.clone());
+        let mut row = text(div(), 500, length(11.), length(11.)).flex().flex_none().items_center().gap(px(2.)).pb(px(1.)).whitespace_nowrap().font_family(look.popup.family.clone());
         row.style().refine(&self.style);
         let row = row.children(self.caps.into_iter().map(|child| cap(cx).child(child)));
         match self.name {

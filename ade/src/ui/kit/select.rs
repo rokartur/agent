@@ -310,20 +310,21 @@ const NATIVE: (f32, f32) = (4., 12.);
 
 /// The style of a page's own `<select>`, under what its caller writes over it.
 fn native(of: Native, options: &[Choice], placeholder: Option<&SharedString>, own: &StyleRefinement, window: &mut Window, cx: &mut App) -> StyleRefinement {
+    let (before, after) = (length(NATIVE.0), length(NATIVE.1));
     let font = gpui_kit::Font { weight: Default::default(), ..window.text_style().font() };
     let run = TextRun { len: 0, font, color: Default::default(), background_color: None, underline: None, strikethrough: None };
     let labels = options.iter().map(|choice| &choice.label).chain(placeholder);
     let size = own.text.font_size.map_or(px(14.), |size| size.to_pixels(window.rem_size()));
     let widest = labels.map(|label| f32::from(window.text_system().shape_line(label.clone(), size, &[TextRun { len: label.len(), ..run.clone() }], None).width)).fold(0., f32::max);
     // Blink gives it whole device pixels.
-    let width = (widest * 2.).ceil() / 2. + NATIVE.0 + NATIVE.1 + 2. * (of.padding + of.border);
+    let width = (widest * 2.).ceil() / 2. + before + after + 2. * (of.padding + of.border);
     let style = StyleRefinement::default()
         .w(px(width))
         .flex_none()
         .h(px(32.))
         .min_h(px(32.))
-        .pl(px(of.padding + NATIVE.0))
-        .pr(px(of.padding + NATIVE.1))
+        .pl(px(of.padding + before))
+        .pr(px(of.padding + after))
         .border(px(of.border))
         .border_color(look(cx).border)
         .rounded(radius::LG)

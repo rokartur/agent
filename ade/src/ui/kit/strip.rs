@@ -7,10 +7,13 @@ use gpui_kit::{App, Div, ElementId, Font, Hsla, Pixels, ScrollHandle, SharedStri
 
 use super::motion::Glide;
 use super::{label, part};
+use crate::look::page::length;
 use crate::look::{look, radius, resting};
 
 /// The room around the options.
-pub const PADDING: f32 = 3.;
+pub fn padding() -> Pixels {
+    px(length(3.))
+}
 const HEIGHT: f32 = 28.;
 
 pub struct Strip {
@@ -36,7 +39,7 @@ impl Strip {
     /// Of the options named `labels`, the one at `chosen` stays `room` px clear of the edges.
     pub fn new(id: &ElementId, labels: &[SharedString], font: Font, chosen: Option<usize>, room: f32, window: &mut Window, cx: &mut App) -> Strip {
         let style = label::styled(window, font, 500, 14., transparent_black());
-        let mut x = px(PADDING);
+        let mut x = padding();
         let places: Vec<_> = labels
             .iter()
             .map(|label| {
@@ -47,7 +50,7 @@ impl Strip {
                 place
             })
             .collect();
-        let whole = x + px(PADDING);
+        let whole = x + padding();
 
         let state = window.use_keyed_state(part(id, "strip"), cx, |_, _| State::default());
         let now = cx.background_executor().now();
@@ -136,7 +139,7 @@ pub fn pill(x: Pixels, width: Pixels, cx: &App) -> Div {
     let look = look(cx);
     div()
         .absolute()
-        .top(px(PADDING))
+        .top(padding())
         .left_0()
         .translate(x, px(0.))
         .w(width)

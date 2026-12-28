@@ -125,7 +125,7 @@ impl ChildSessions {
     pub fn new(conversation: Entity<Conversation>, window: &mut Window, cx: &mut Context<ChildSessions>) -> ChildSessions {
         let children = children(&conversation.read(cx).id.clone(), cx);
         let task = tr("Subagent task", cx);
-        let prompt = cx.new(|cx| TextareaState::new(window, cx).rows(4).placeholder(task));
+        let prompt = cx.new(|cx| TextareaState::new(window, cx).rows(2).placeholder(task));
         let model_field = cx.new(|cx| InputState::new(window, cx));
         let heard = [
             cx.observe(&children, |_, _, cx| cx.notify()),
@@ -240,7 +240,7 @@ impl ChildSessions {
         let surface = look(cx).surface;
         // A page's own field: its name, and under it the control without a frame.
         let named = |name: &'static str, control: AnyElement, cx: &App| div().flex().flex_col().child(tr(name, cx)).child(control);
-        let bare = |select: Select| select.bare().w_full().h(px(20.)).min_h(px(20.)).rounded(px(0.)).bg(surface).text_size(px(14.)).line_height(px(20.));
+        let bare = |select: Select| select.bare().w_full().h(px(19.)).min_h(px(19.)).rounded(px(0.)).bg(surface).text_size(px(14.)).line_height(px(20.));
         let provider = Select::new("child-provider", tr("Provider", cx), self.provider.clone())
             .options(std::iter::once(Choice::new("", tr("Same provider", cx))).chain(offers.into_iter().map(|(id, name)| Choice::new(id, name))))
             .on_change(cx.listener(|this, value: &SharedString, window, cx| {

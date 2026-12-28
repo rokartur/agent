@@ -6,7 +6,7 @@ use gpui_kit::base::{self};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ElementId, FocusHandle, Hsla, KeyDownEvent, Role, SharedString, Toggled, Window, div, px};
 
-use super::strip::{PADDING, Strip, key_target, pill};
+use super::strip::{Strip, key_target, padding, pill};
 use super::{focus_ring, focus_visible, motion, part};
 use crate::look::{look, radius, text};
 
@@ -107,7 +107,7 @@ impl RenderOnce for SegmentedControl {
                 .child(label)
                 .children(ring)
         });
-        let list = div().relative().flex().flex_none().p(px(PADDING)).child(pill(px(x), px(width), cx)).children(options);
+        let list = div().relative().flex().flex_none().p(padding()).child(pill(px(x), px(width), cx)).children(options);
         div()
             .id(self.id.clone())
             .role(Role::Group)

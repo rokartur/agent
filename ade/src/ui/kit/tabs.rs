@@ -7,7 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, FocusHandle, Hsla, KeyDownEvent, Role, SharedString, Window, div, px};
 
 use super::overlay::arrive;
-use super::strip::{PADDING, Strip, key_target, pill};
+use super::strip::{Strip, key_target, padding, pill};
 use super::{focus_ring, focus_ring_from, focus_visible, motion, part};
 use crate::look::page::length;
 use crate::look::{duration, look, mix, radius, text};
@@ -170,17 +170,8 @@ impl RenderOnce for Tabs {
                 .child(label)
                 .children(ring)
         });
-        let list = div()
-            .id(part(&self.id, "list"))
-            .role(Role::TabList)
-            .aria_label(self.name)
-            .relative()
-            .flex()
-            .flex_none()
-            .p(px(PADDING))
-            .on_key_down(on_key)
-            .child(pill(px(x), px(width), cx))
-            .children(tabs);
+        let list =
+            div().id(part(&self.id, "list")).role(Role::TabList).aria_label(self.name).relative().flex().flex_none().p(padding()).on_key_down(on_key).child(pill(px(x), px(width), cx)).children(tabs);
         let row = div()
             .relative()
             .flex()

@@ -8,6 +8,7 @@ use gpui_kit::{App, Bounds, ElementId, FocusHandle, KeyDownEvent, Pixels, Role, 
 
 use super::strip::key_target;
 use super::{focus_ring, focus_visible, motion, part};
+use crate::look::page::length;
 use crate::look::{duration, look, mix, radius, text};
 
 #[derive(Clone, Debug, Default)]
@@ -151,7 +152,7 @@ impl RenderOnce for RadioCards {
                     .w_full()
                     .justify_start()
                     .gap(px(12.))
-                    .py(px(13.))
+                    .py(px(length(13.)))
                     .pr(px(28.)) // The page leaves the gap before a column of further words, though there are none.
                     .pl(px(14.))
                     .rounded(radius::SURFACE)
@@ -169,7 +170,7 @@ impl RenderOnce for RadioCards {
                             .flex_none()
                             .items_center()
                             .justify_center()
-                            .size(px(18.))
+                            .size(px(length(18.)))
                             .rounded_full()
                             .border(px(1.5))
                             .border_color(edge)

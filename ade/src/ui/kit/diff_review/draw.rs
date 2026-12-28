@@ -896,7 +896,7 @@ impl DiffReview {
                 .text_color(if on { over } else { resting })
                 .when(!enabled, |item| item.opacity(0.45))
                 .when(enabled, |item| item.cursor_pointer().hover(move |item| if on { item } else { item.bg(back).text_color(over) }))
-                .child(icon(glyph, length(14.)))
+                .child(icon(glyph, 14.))
                 .children(ring)
                 .on_click(Self::click(cx, move |this, _, cx| this.choose_view(view, cx)));
             tip(item, if enabled { name.into() } else { "Split needs more room".into() })
@@ -911,7 +911,7 @@ impl DiffReview {
             .flex_none()
             .items_center()
             .gap(px(2.))
-            .p(px(3.))
+            .p(px(length(3.)))
             .rounded(radius::PANEL)
             .bg(look.surface_muted)
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
@@ -921,7 +921,7 @@ impl DiffReview {
                     if split { window.focus_prev(cx) } else { window.focus_next(cx) }
                 }
             }))
-            .child(div().absolute().top(px(3.)).left(px(3. + x)).w(px(30.)).h(px(28.)).rounded(px(7.)).bg(look.surface_thumb))
+            .child(div().absolute().top(px(length(3.))).left(px(length(3.) + x)).w(px(30.)).h(px(28.)).rounded(px(7.)).bg(look.surface_thumb))
             .children(items)
     }
 

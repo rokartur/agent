@@ -571,7 +571,7 @@ impl CommandPalette {
             .id("header")
             .relative()
             .flex()
-            .min_h(px(54.))
+            .min_h(px(length(54.)))
             .items_center()
             .gap(px(10.))
             .border_b_1()
@@ -580,7 +580,7 @@ impl CommandPalette {
             .py(px(8.))
             .when(focused, |header| header.bg(look.surface_muted))
             .transition_colors(duration::FAST)
-            .child(div().flex().flex_none().size(px(22.)).items_center().justify_center().text_color(muted).child(icon("search", length(18.))))
+            .child(div().flex().flex_none().size(px(length(22.))).items_center().justify_center().text_color(muted).child(icon("search", length(18.))))
             .child(div().relative().flex_1().min_w_0().text_color(foreground).child(inside).children(field_ring).children(gone.map(|gone| {
                 let place = div().absolute().right_0().top(px(-2.)).flex().size(px(24.)).items_center().justify_center().text_color(muted);
                 place.scale(1. - 0.4 * gone).fade_blurred(1. - gone, px(motion::SUBTLE * gone)).child(icon("x", length(15.)))
@@ -597,7 +597,7 @@ impl CommandPalette {
             }))
             .child(
                 text(button("close", &self.close), 500, 12., 12.)
-                    .min_w(px(27.))
+                    .min_w(px(length(27.)))
                     .border_1()
                     .border_color(look.border_subtle)
                     .px(px(6.))
@@ -611,7 +611,7 @@ impl CommandPalette {
                     .flex()
                     .flex_none()
                     .h(px(24.))
-                    .min_w(px(38.))
+                    .min_w(px(length(38.)))
                     .items_center()
                     .justify_center()
                     .rounded(px(7.))
@@ -687,11 +687,11 @@ impl CommandPalette {
                     .children(description.map(|line| text(div(), 400, 12., 16.).min_w_0().pt(px(BASELINE)).truncate().text_color(muted).child(line.clone()))),
             )
             .children(shortcut.map(|keys| {
-                text(div(), 500, 11., 11.)
+                text(div(), 500, length(11.), length(11.))
                     .flex()
                     .flex_none()
-                    .h(px(18.))
-                    .min_w(px(18.))
+                    .h(px(length(18.)))
+                    .min_w(px(length(18.)))
                     .items_center()
                     .justify_center()
                     .rounded(px(5.))
@@ -728,7 +728,7 @@ impl CommandPalette {
                 let empty = div()
                     .translate(px(0.), px(off))
                     .fade_blurred(seen, px(blur))
-                    .child(div().flex().size(px(32.)).mb(px(5.)).items_center().justify_center().text_color(muted).child(icon("search", length(20.))))
+                    .child(div().flex().size(px(32.)).mb(px(length(5.))).items_center().justify_center().text_color(muted).child(icon("search", length(20.))))
                     .child(
                         div()
                             .flex()
@@ -741,7 +741,7 @@ impl CommandPalette {
             Stage::RowsLeave(_) => 0.,
         };
         let query = self.query(cx).trim().to_lowercase();
-        let heading = |name: SharedString| text(div(), 500, 12., 16.).flex_none().px(px(8.)).pt(px(6.)).pb(px(3.)).text_color(muted).child(name);
+        let heading = |name: SharedString| text(div(), 500, 12., 16.).flex_none().px(px(8.)).pt(px(6.)).pb(px(length(3.))).text_color(muted).child(name);
         let mut rows = Vec::new();
         for gone in &drawn.gone {
             let left = 1. - along(past(gone.since), duration::INSTANT, motion::STANDARD);
