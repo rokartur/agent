@@ -13,6 +13,15 @@ const hover = (name: string) => ({
 });
 
 export default {
+  moves: {
+    comes: {
+      web: (page) => page.getByRole("button", { name: "Short" }).hover().then(() => page.waitForTimeout(336)),
+      gpui: ["move label:Short", "wait 336"],
+    },
+    next: { web: (page) => page.getByRole("button", { name: "Long" }).hover(), gpui: ["move label:Long"] },
+    leaves: { web: (page) => page.mouse.move(1, 1), gpui: ["move 1 1"] },
+    focus: { web: (page) => page.keyboard.press("Tab"), gpui: ["key tab"] },
+  },
   then: {
     short: hover("Short"),
     long: hover("Long"),

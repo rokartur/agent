@@ -10,6 +10,8 @@ export type Steps = {
   seed?: (home: string) => void;
   /** Pictures after the resting one, by a short name: what is done in each interface before it, one after the other. */
   then?: Record<string, { web: (page: Page) => Promise<unknown>; gpui: string[] }>;
+  /** What is filmed in place of `then`: each step ends where its movement is about to begin. */
+  moves?: Steps["then"];
 };
 
 const folder = join(import.meta.dirname, "pieces");

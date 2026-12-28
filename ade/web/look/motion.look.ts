@@ -12,7 +12,8 @@ mkdirSync(out, { recursive: true });
 for (const name of PIECES)
   test(name, async ({ browser, baseURL }) => {
     test.setTimeout(600_000);
-    const { size = [640, 480], then = {} } = await steps(name);
+    const { size = [640, 480], ...rest } = await steps(name);
+    const then = rest.moves ?? rest.then ?? {};
     const page = await browser.newPage({ viewport: null, colorScheme: "light", reducedMotion: "no-preference" });
     const cdp = await page.context().newCDPSession(page);
     const { windowId } = await cdp.send("Browser.getWindowForTarget");

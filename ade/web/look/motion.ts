@@ -24,7 +24,8 @@ export async function by(page: NativePage, time: number) {
 
 /** Films one piece in an app of its own, which listens on `port`. */
 async function shoot(name: string, port: number) {
-  const { size = [640, 480], then = {}, seed } = await steps(name);
+  const { size = [640, 480], seed, ...rest } = await steps(name);
+  const then = rest.moves ?? rest.then ?? {};
   const home = newHome();
   seed?.(home);
   const env = { ...sandboxEnv(home, {}), ADE_E2E_LISTEN: String(port), ADE_PIECE: name };
