@@ -1240,10 +1240,18 @@ impl Workspace {
                 let start = this.update(cx, |_, cx| data::start(data::Start::In { project: String::new(), command: Some(Vec::new()) }, cx));
                 let Ok(start) = start else { return };
                 match start.await {
-                    Ok(None) => cx.background_executor().timer(std::time::Duration::from_millis(50)).await,
+                    Ok(None) => cx.background_executor().timer(Duration::from_millis(50)).await,
                     started => break started,
                 }
             };
+            // A launch hands its pages over before the sessions are read, and without them there are no panes to add a tab to.
+            let laid_out = |workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>| {
+                workspace.sync(window, cx);
+                workspace.panes.is_some()
+            };
+            while this.update_in(cx, laid_out).is_ok_and(|ready| !ready) {
+                cx.background_executor().timer(Duration::from_millis(20)).await;
+            }
             let _ = this.update_in(cx, |workspace, window, cx| {
                 match started {
                     Ok(Some(id)) => workspace.visit(id, window, cx),
