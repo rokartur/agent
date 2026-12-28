@@ -6941,7 +6941,7 @@ impl Window {
             }
             _ => {}
         }
-        if self.last_input_modality != old_modality || self.last_press_was_keyboard != shown {
+        if self.last_input_modality != old_modality || (self.last_press_was_keyboard != shown && self.focus.is_some()) {
             self.refresh();
         }
 
