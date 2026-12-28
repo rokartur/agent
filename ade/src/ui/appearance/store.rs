@@ -117,7 +117,12 @@ impl Store {
 
     /// The settings as shown: the committed ones under the preview.
     pub fn shown(&self) -> Settings {
-        self.fitted(self.preview.as_ref().unwrap_or(&self.committed.settings), &self.committed.themes)
+        let mut shown = self.fitted(self.preview.as_ref().unwrap_or(&self.committed.settings), &self.committed.themes);
+        if self.edit.is_some() {
+            // A theme being edited shows its own accent, or typing one would change nothing on screen.
+            shown.accent = None;
+        }
+        shown
     }
 
     /// The user's own themes.

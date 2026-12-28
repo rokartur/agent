@@ -707,5 +707,9 @@
   "Reset sidebar thread rows to default": "Återställ trådrader i sidofältet till standard",
   "Configure background activity": "Konfigurera bakgrundsaktivitet",
   "Set how often the background checks run and when they pause.": "Ange hur ofta bakgrundskontrollerna körs och när de pausas.",
-  "There is no preview of this file.": "Det finns ingen förhandsvisning av filen."
+  "There is no preview of this file.": "Det finns ingen förhandsvisning av filen.",
+  "Accent color": "Accentfärg",
+  "App icon": "Appikon",
+  "highlight tint buttons links selection red orange yellow green teal blue violet purple magenta pink": "markering nyans knappar länkar markerad text röd orange gul grön turkos blå violett lila magenta rosa",
+  "dock taskbar logo figure shape color eyes emotion mood face distance size": "dock aktivitetsfält logotyp figur form färg ögon känsla humör ansikte avstånd storlek"
 }

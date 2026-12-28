@@ -82,7 +82,7 @@ impl Render for Unlock {
                         .px(px(11.))
                         .border_color(primary)
                         .bg(primary)
-                        .text_color(white())
+                        .text_color(look.window_primary_foreground)
                         .shadow(vec![gpui_kit::BoxShadow { color: white().opacity(light), inset: true, ..shadow(0., 1., 0., 0.) }, drop])
                         .hovered(move |style| style.bg(bright).border_color(bright))
                         .label(tr("Unlock", cx))

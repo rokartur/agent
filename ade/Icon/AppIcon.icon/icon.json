@@ -1,80 +1,14 @@
 {
   "fill": {
-    "solid": "srgb:1.00000,1.00000,1.00000,1.00000"
+    "solid": "srgb:0.00000,0.00000,0.00000,1"
   },
   "groups": [
     {
       "layers": [
         {
-          "glass": true,
-          "name": "head",
-          "image-name-specializations": [
-            {
-              "value": "head.svg"
-            },
-            {
-              "appearance": "dark",
-              "value": "head-dark.svg"
-            },
-            {
-              "appearance": "tinted",
-              "value": "head-dark.svg"
-            }
-          ]
-        },
-        {
-          "glass": true,
-          "name": "bar3",
-          "opacity": 0.75,
-          "image-name-specializations": [
-            {
-              "value": "bar3.svg"
-            },
-            {
-              "appearance": "dark",
-              "value": "bar3-dark.svg"
-            },
-            {
-              "appearance": "tinted",
-              "value": "bar3-dark.svg"
-            }
-          ]
-        },
-        {
-          "glass": true,
-          "name": "bar2",
-          "opacity": 0.5,
-          "image-name-specializations": [
-            {
-              "value": "bar2.svg"
-            },
-            {
-              "appearance": "dark",
-              "value": "bar2-dark.svg"
-            },
-            {
-              "appearance": "tinted",
-              "value": "bar2-dark.svg"
-            }
-          ]
-        },
-        {
-          "glass": true,
-          "name": "bar1",
-          "opacity": 0.25,
-          "image-name-specializations": [
-            {
-              "value": "bar1.svg"
-            },
-            {
-              "appearance": "dark",
-              "value": "bar1-dark.svg"
-            },
-            {
-              "appearance": "tinted",
-              "value": "bar1-dark.svg"
-            }
-          ]
+          "name": "eyes",
+          "image-name": "eyes.svg",
+          "glass": true
         }
       ],
       "shadow": {
@@ -82,20 +16,85 @@
         "opacity": 0.5
       },
       "translucency": {
-        "enabled": true,
-        "value": 0.4
+        "enabled": false,
+        "value": 0
+      }
+    },
+    {
+      "layers": [
+        {
+          "name": "body",
+          "image-name": "body.svg",
+          "glass": true,
+          "fill": {
+            "linear-gradient": [
+              "srgb:1.00000,1.00000,1.00000,1",
+              "srgb:0.90196,0.90196,0.92157,1"
+            ]
+          }
+        }
+      ],
+      "specular": true,
+      "shadow": {
+        "kind": "layer-color",
+        "opacity": 0.7
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      }
+    },
+    {
+      "layers": [
+        {
+          "name": "bar1",
+          "image-name": "bar1.svg",
+          "glass": true,
+          "fill": {
+            "linear-gradient": [
+              "srgb:1.00000,1.00000,1.00000,1",
+              "srgb:0.90196,0.90196,0.92157,1"
+            ]
+          },
+          "opacity": 0.75
+        },
+        {
+          "name": "bar2",
+          "image-name": "bar2.svg",
+          "glass": true,
+          "fill": {
+            "linear-gradient": [
+              "srgb:1.00000,1.00000,1.00000,1",
+              "srgb:0.90196,0.90196,0.92157,1"
+            ]
+          },
+          "opacity": 0.5
+        },
+        {
+          "name": "bar3",
+          "image-name": "bar3.svg",
+          "glass": true,
+          "fill": {
+            "linear-gradient": [
+              "srgb:1.00000,1.00000,1.00000,1",
+              "srgb:0.90196,0.90196,0.92157,1"
+            ]
+          },
+          "opacity": 0.25
+        }
+      ],
+      "specular": true,
+      "shadow": {
+        "kind": "none",
+        "opacity": 0
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0
       }
     }
   ],
   "supported-platforms": {
     "squares": "shared"
-  },
-  "fill-specializations": [
-    {
-      "appearance": "dark",
-      "value": {
-        "solid": "srgb:0.00000,0.00000,0.00000,1.00000"
-      }
-    }
-  ]
+  }
 }

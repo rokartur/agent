@@ -1,4 +1,5 @@
 fn main() {
+    app_icons();
     // The Iconly icons come from a private submodule; a checkout without it builds with the kit's Lucide icons.
     println!("cargo:rustc-check-cfg=cfg(iconly)");
     println!("cargo:rerun-if-changed=assets/iconly");
@@ -20,6 +21,19 @@ fn main() {
         std::fs::write(&script, format!("1 ICON \"{icon}\"\n")).expect("the resource script is written");
         embed_resource::compile(&script, embed_resource::NONE).manifest_optional().expect("the icon compiles");
     }
+}
+
+/// The rendered app icons without eyes, each by its name, for `ui::appearance::icons`.
+fn app_icons() {
+    println!("cargo:rerun-if-changed=assets/app-icons");
+    let folder = std::path::absolute("assets/app-icons").expect("the icons' path");
+    let mut files: Vec<_> = std::fs::read_dir(&folder).expect("the icons are there").map(|file| file.expect("an icon").path()).collect();
+    files.retain(|file| file.extension().is_some_and(|extension| extension == "webp"));
+    // By the name alone: a file's path sorts otherwise where one name starts another.
+    files.sort_by_key(|file| file.file_stem().map(|name| name.to_owned()));
+    let entry = |file: &std::path::PathBuf| format!("    ({:?}, include_bytes!({:?})),\n", file.file_stem().expect("a name").to_string_lossy(), file.to_string_lossy());
+    let table = format!("static BODIES: &[(&str, &[u8])] = &[\n{}];\n", files.iter().map(entry).collect::<String>());
+    std::fs::write(format!("{}/app_icons.rs", std::env::var("OUT_DIR").expect("cargo sets OUT_DIR")), table).expect("the table is written");
 }
 
 /// The bare binary's Dock icon: the AppIcon.icns package.sh puts in Agent.app. Skipped where only the Command Line

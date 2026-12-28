@@ -707,5 +707,9 @@
   "Reset sidebar thread rows to default": "Thread-Zeilen in der Seitenleiste auf Standard zurücksetzen",
   "Configure background activity": "Hintergrundaktivität konfigurieren",
   "Set how often the background checks run and when they pause.": "Lege fest, wie oft die Prüfungen im Hintergrund laufen und wann sie pausieren.",
-  "There is no preview of this file.": "Für diese Datei gibt es keine Vorschau."
+  "There is no preview of this file.": "Für diese Datei gibt es keine Vorschau.",
+  "Accent color": "Akzentfarbe",
+  "App icon": "App-Symbol",
+  "highlight tint buttons links selection red orange yellow green teal blue violet purple magenta pink": "hervorhebung farbton schaltflächen links auswahl rot orange gelb grün türkis blau violett lila magenta rosa",
+  "dock taskbar logo figure shape color eyes emotion mood face distance size": "dock taskleiste logo figur form farbe augen gefühl stimmung gesicht abstand größe"
 }

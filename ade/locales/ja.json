@@ -707,5 +707,9 @@
   "Reset sidebar thread rows to default": "サイドバーのスレッド行を既定値に戻す",
   "Configure background activity": "バックグラウンドアクティビティを設定",
   "Set how often the background checks run and when they pause.": "バックグラウンドの確認を行う間隔と、一時停止する条件を設定します。",
-  "There is no preview of this file.": "このファイルのプレビューはありません。"
+  "There is no preview of this file.": "このファイルのプレビューはありません。",
+  "Accent color": "アクセントカラー",
+  "App icon": "アプリアイコン",
+  "highlight tint buttons links selection red orange yellow green teal blue violet purple magenta pink": "強調 色合い ボタン リンク 選択 赤 オレンジ 黄 緑 ティール 青 すみれ 紫 マゼンタ ピンク",
+  "dock taskbar logo figure shape color eyes emotion mood face distance size": "dock タスクバー ロゴ キャラクター 形 色 目 感情 気分 顔 距離 大きさ"
 }

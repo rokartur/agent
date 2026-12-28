@@ -5,7 +5,8 @@
    LabsSettingsPanel.tsx) and apps/web/src/index.css at 3f4e5a218213c8885d9fe10f2c4478829385e5fc.
    Copyright (c) 2026 T3 Tools Inc. MIT license in public/licenses/t3-code-MIT.txt. Colors are the design system's. */
 .settings-page {
-  --settings-primary: var(--window-primary, var(--system-accent));
+  /* Between these two lightnesses a color reads on a light and on a dark page. */
+  --settings-primary: oklch(from var(--window-primary) clamp(0.488, l, 0.6) c h);
   --settings-hairline: color-mix(in srgb, var(--border) 50%, transparent);
   container: settings / inline-size;
   position: relative;

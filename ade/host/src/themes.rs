@@ -329,7 +329,7 @@ pub fn read(root: &Path) -> Result<Themes, String> {
 }
 
 /// Puts `text` in place in one step, so no reader ever sees half a file.
-fn replace(destination: &Path, text: &[u8]) -> Result<(), String> {
+pub(crate) fn replace(destination: &Path, text: &[u8]) -> Result<(), String> {
     let staging = destination.with_extension(format!("json.staging-{}", std::process::id()));
     let put = || {
         let _ = fs::remove_file(&staging);

@@ -12,6 +12,9 @@ mod controls;
 mod css;
 mod dialogs;
 mod editor;
+pub mod icon_drawing;
+mod icon_picker;
+pub mod icons;
 mod legible;
 mod model;
 mod open_vsx;
@@ -30,6 +33,7 @@ use std::time::Duration;
 use ade_core::store::Store as Host;
 use gpui_kit::{App, AppContext as _, Entity, Global, KeyBinding, SharedString, actions};
 
+use self::icons::Tone;
 pub use self::model::{ChatWidth, Effective, Env, PreviewWidth, Scheme, Settings, TerminalChoices};
 pub use self::page::settings_page;
 use self::store::{Outcome, Store};
@@ -64,6 +68,11 @@ pub fn appearance(cx: &App) -> &Appearance {
 }
 
 impl Appearance {
+    /// The app icon the user chose; a preview is not it.
+    pub fn app_icon(&self) -> icons::Icon {
+        self.store.settings().app_icon
+    }
+
     /// Which of the terminal's font, size and colors the user chose here, over those of their Ghostty config.
     pub fn terminal_choices(&self) -> TerminalChoices {
         model::terminal_choices(&self.shown, &self.effective)
@@ -160,7 +169,35 @@ fn corrected(cx: &App) -> BTreeMap<String, String> {
     let Appearance { store, shown, effective, .. } = appearance(cx);
     let theme = store.find(&effective.theme).cloned().unwrap_or_default();
     let css = css_of(store, shown, effective, effective.mode).variables;
-    corrections(&palette_of(&theme, effective.mode, &look::accent_text(cx)), &css, theme.builtin, effective.mode, &look::accent_text(cx))
+    let accent = Accent::of(shown, cx);
+    corrections(&theme, &palette_of(&theme, effective.mode, &accent), &accent.over(&css), effective.mode, &accent)
+}
+
+/// The accent there is to paint with: what `ACCENT` and `--system-accent` say, and the color the user chose for it.
+struct Accent {
+    text: String,
+    chosen: Option<Tone>,
+}
+
+impl Accent {
+    fn of(shown: &Settings, cx: &App) -> Accent {
+        Accent { text: shown.accent.map_or_else(|| look::system_accent_text(cx), |tone| tone.colors()[1].into()), chosen: shown.accent }
+    }
+
+    /// The color, and black or white for what is written on it.
+    fn colors(&self) -> Option<[String; 2]> {
+        let color = self.chosen?.colors()[1];
+        Some([color.into(), legible::label_on(color::parse(color, &|_| None)?)])
+    }
+
+    /// The variables of a theme's CSS that stay: a chosen accent wins over the theme's.
+    fn over(&self, css: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+        let mut css = css.clone();
+        if self.chosen.is_some() {
+            css.retain(|name, _| !matches!(name.as_str(), "--accent" | "--accent-foreground"));
+        }
+        css
+    }
 }
 
 /// The attributes the web page had on its root, by which a theme's CSS can tell how it is drawn.
@@ -264,20 +301,21 @@ pub fn told(cx: &App) -> (BTreeMap<&'static str, String>, BTreeMap<String, Strin
 /// What the windows are painted with. Its colors stand on the system's accent, which `refresh` hears of later.
 pub fn choice(cx: &App) -> Choice {
     let Appearance { store, shown, effective, .. } = appearance(cx);
-    let accent = look::accent_text(cx);
+    let accent = Accent::of(shown, cx);
     let code = |mode| store.visible(shown.theme(mode)).and_then(|theme| theme.syntax(mode).cloned()).unwrap_or_default();
     let own = |list: &str| if shown.separate_fonts { drawn(list, cx) } else { Vec::new() };
     let css = css_of(store, shown, effective, effective.mode);
     let family = css.font_family.as_deref().map(|list| letters(list, cx));
     let (least, most) = model::SIZE_INTERFACE;
     let [light, darks] = [Mode::Light, Mode::Dark].map(|mode| written_over(store, shown, effective, mode, &accent));
-    let elements = dressed(&css, if effective.mode == Mode::Dark { &darks } else { &light }, effective.mode, &accent, cx).elements;
+    let elements = dressed(&css, if effective.mode == Mode::Dark { &darks } else { &light }, effective.mode, &accent.text, cx).elements;
     Choice {
         dark: match shown.scheme {
             Scheme::System => None,
             Scheme::Light => Some(false),
             Scheme::Dark => Some(true),
         },
+        accent: accent.chosen.is_some().then_some(accent.text),
         light,
         darks,
         code_light: code(Mode::Light),
@@ -315,41 +353,50 @@ fn show_pictures(cx: &mut App) {
     let Appearance { store, shown, effective, .. } = appearance(cx);
     let theme = store.find(&effective.theme).and_then(|theme| Some((theme.id.clone(), theme.background.clone()?)));
     let css = css_of(store, shown, effective, effective.mode);
-    let accent = look::accent_text(cx);
-    let carried = if css.elements.is_empty() { BTreeMap::new() } else { dressed(&css, &written_over(store, shown, effective, effective.mode, &accent), effective.mode, &accent, cx).pictures };
+    let accent = Accent::of(shown, cx);
+    let carried = if css.elements.is_empty() { BTreeMap::new() } else { dressed(&css, &written_over(store, shown, effective, effective.mode, &accent), effective.mode, &accent.text, cx).pictures };
     pictures::of_theme(theme, cx);
     pictures::of_css(carried, cx);
 }
 
 /// The variables the theme for `mode`, its CSS and the contrast write over the sheet's.
-fn written_over(store: &Store, shown: &Settings, effective: &Effective, mode: Mode, accent: &str) -> BTreeMap<String, String> {
+fn written_over(store: &Store, shown: &Settings, effective: &Effective, mode: Mode, accent: &Accent) -> BTreeMap<String, String> {
     let theme = store.visible(shown.theme(mode)).unwrap_or_else(|| themes::builtins()[0].clone());
     let mut over = colors_of(&theme, mode, &css_of(store, shown, effective, mode).variables, accent);
-    let sheet = |over: &BTreeMap<String, String>, name: &str| look::variable(mode == Mode::Dark, over, accent, name);
+    let sheet = |over: &BTreeMap<String, String>, name: &str| look::variable(mode == Mode::Dark, over, &accent.text, name);
     let moved = model::contrast_overrides(effective.contrast, |name| sheet(&over, name));
     over.extend(moved.into_iter().map(|(name, value)| (name.to_string(), value)));
+    if let Some(colors) = accent.colors() {
+        over.extend(["--window-primary", "--window-primary-foreground"].map(String::from).into_iter().zip(colors));
+    }
     over
 }
 
 /// The variables `theme` sets for `mode`, with those of its CSS, `css`, over its palette. A palette that is not the
 /// app's own is measured, and what would leave text that cannot be read on what it is written on is changed until it
 /// can: no theme blanks an approval.
-fn colors_of(theme: &Theme, mode: Mode, css: &BTreeMap<String, String>, accent: &str) -> BTreeMap<String, String> {
-    let mut over = palette_of(theme, mode, accent);
-    let corrected = corrections(&over, css, theme.builtin, mode, accent);
-    over.extend(css_colors(&over, css, mode, accent));
+fn colors_of(theme: &Theme, mode: Mode, css: &BTreeMap<String, String>, accent: &Accent) -> BTreeMap<String, String> {
+    let (mut over, css) = (palette_of(theme, mode, accent), accent.over(css));
+    let corrected = corrections(theme, &over, &css, mode, accent);
+    over.extend(css_colors(&over, &css, mode, &accent.text));
     over.extend(corrected);
     over
 }
 
-fn palette_of(theme: &Theme, mode: Mode, accent: &str) -> BTreeMap<String, String> {
-    let empty = themes::Palette::new();
-    let palette = theme.palette(mode).unwrap_or(&empty);
+fn palette_of(theme: &Theme, mode: Mode, accent: &Accent) -> BTreeMap<String, String> {
+    let mut palette = theme.palette(mode).cloned().unwrap_or_default();
+    if let Some([color, label]) = accent.colors() {
+        palette.insert("primary.background".into(), color);
+        palette.insert("primary.foreground".into(), label);
+        // Without the theme's own, the app makes these two from the accent.
+        palette.remove("ring");
+        palette.remove("selection.background");
+    }
     themes::TOKENS
         .iter()
         .filter_map(|(token, variable, _)| Some((variable.to_string(), palette.get(*token)?.clone())))
         // One that no engine reads is as if it were not there.
-        .filter(|(_, value)| color::parse(&value.replace("ACCENT", accent), &|_| None).is_some())
+        .filter(|(_, value)| color::parse(&value.replace("ACCENT", &accent.text), &|_| None).is_some())
         .collect()
 }
 
@@ -359,17 +406,18 @@ fn css_colors(palette: &BTreeMap<String, String>, css: &BTreeMap<String, String>
 }
 
 /// What is written over the palette and the CSS of a theme that is not the app's own.
-fn corrections(palette: &BTreeMap<String, String>, css: &BTreeMap<String, String>, builtin: bool, mode: Mode, accent: &str) -> BTreeMap<String, String> {
-    if builtin {
+fn corrections(theme: &Theme, palette: &BTreeMap<String, String>, css: &BTreeMap<String, String>, mode: Mode, accent: &Accent) -> BTreeMap<String, String> {
+    if theme.builtin {
         return BTreeMap::new();
     }
     let mut over = palette.clone();
-    over.extend(css_colors(palette, css, mode, accent));
+    let text = &accent.text;
+    over.extend(css_colors(palette, css, mode, text));
     // A theme names its accent with a color of its own: `ACCENT` is the system's.
-    let own_accent = over.get("--accent").is_some_and(|color| !color.contains("ACCENT"));
+    let named = if accent.chosen.is_some() { theme.palette(mode).and_then(|palette| palette.get("primary.background")) } else { over.get("--accent") };
+    let own_accent = named.is_some_and(|color| !color.contains("ACCENT"));
     let read = |over: &BTreeMap<String, String>, name: &str| {
-        let text = look::variable(mode == Mode::Dark, over, accent, name)?;
-        let color = color::parse(&text, &|name| look::variable(mode == Mode::Dark, over, accent, name))?;
+        let color = color::parse(&look::variable(mode == Mode::Dark, over, text, name)?, &|name| look::variable(mode == Mode::Dark, over, text, name))?;
         // As a screen shows it: eight bits a channel.
         Some(color.map(|channel| (f64::from(channel) * 255.).round() / 255.))
     };
@@ -493,18 +541,44 @@ fn read_published(cx: &mut App) {
 mod tests {
     use super::*;
 
+    fn blue() -> Accent {
+        Accent { text: "#3584e4".into(), chosen: None }
+    }
+
+    #[test]
+    fn a_chosen_accent_goes_over_the_theme_s_and_the_system_s() {
+        let theme = themes::parse_import(r##"{"name":"Own","mode":"light","colors":{"background":"#fff","primary":"#123456","ring":"#abcdef"}}"##, &[], None).unwrap().theme;
+        let css = BTreeMap::from([("--accent".to_string(), "#777".to_string()), ("--surface".to_string(), "#eee".to_string())]);
+        for (tone, label) in [(Tone::Yellow, "#000000"), (Tone::Violet, "#ffffff")] {
+            let accent = Accent { text: tone.colors()[1].into(), chosen: Some(tone) };
+            for theme in [&theme, &themes::builtins()[0]] {
+                let over = colors_of(theme, Mode::Light, &css, &accent);
+                assert_eq!((&*over["--accent"], &*over["--accent-foreground"], over.get("--focus-outline")), (tone.colors()[1], label, None));
+                let read = |name: &str| color::hex(color::parse(&format!("var({name})"), &|name| look::variable(false, &over, &accent.text, name)).unwrap());
+                assert_eq!(read("--control-on"), format!("{}ff", tone.colors()[1]));
+                assert_eq!(&read("--selection")[..7], tone.colors()[1]);
+                assert_eq!(read("--surface"), "#eeeeeeff");
+            }
+        }
+        let mut store = Store::new(|_| None);
+        store.update(|settings| settings.accent = Some(Tone::Pink)).unwrap();
+        let (shown, accent) = (store.shown(), Accent { text: Tone::Pink.colors()[1].into(), chosen: Some(Tone::Pink) });
+        let over = written_over(&store, &shown, &model::resolve(&shown, Env::default()), Mode::Light, &accent);
+        assert_eq!((&*over["--window-primary"], &*over["--window-primary-foreground"]), ("#ff2484", "#000000"));
+    }
+
     #[test]
     fn a_stranger_s_palette_is_measured_and_the_app_s_own_is_not() {
         let blank = themes::parse_import(r##"{"name":"Blank","mode":"dark","colors":{"background":"#000","foreground":"#000","ring":"rgb(foo)"}}"##, &[], None).unwrap().theme;
-        let over = colors_of(&blank, Mode::Dark, &BTreeMap::new(), "#3584e4");
+        let over = colors_of(&blank, Mode::Dark, &BTreeMap::new(), &blue());
         assert_eq!(over["--background"], "#000");
         assert_ne!(over["--foreground"], "#000");
         assert!(!over.contains_key("--focus-outline"));
         for theme in themes::builtins() {
             for mode in Mode::ALL {
-                assert_eq!(colors_of(theme, mode, &BTreeMap::new(), "#3584e4").len(), theme.palette(mode).unwrap().len());
+                assert_eq!(colors_of(theme, mode, &BTreeMap::new(), &blue()).len(), theme.palette(mode).unwrap().len());
                 // And would pass if it were.
-                let measured = colors_of(&Theme { builtin: false, ..theme.clone() }, mode, &BTreeMap::new(), "#3584e4");
+                let measured = colors_of(&Theme { builtin: false, ..theme.clone() }, mode, &BTreeMap::new(), &blue());
                 let changed: Vec<_> =
                     measured.iter().filter(|(name, value)| themes::TOKENS.iter().any(|(token, variable, _)| variable == name && theme.palette(mode).unwrap().get(*token) != Some(value))).collect();
                 assert!(changed.iter().all(|(name, _)| *name == "--accent-foreground"), "{} {mode:?}: {changed:?}", theme.id);
@@ -517,7 +591,7 @@ mod tests {
         let mut store = Store::new(|_| None);
         store.update(|settings| (settings.contrast, settings.dark_theme) = (150, "ocean".into())).unwrap();
         let shown = store.shown();
-        let over = written_over(&store, &shown, &model::resolve(&shown, Env::default()), Mode::Dark, "#3584e4");
+        let over = written_over(&store, &shown, &model::resolve(&shown, Env::default()), Mode::Dark, &blue());
         assert_eq!(over["--text-muted"], "color-mix(in oklab, oklch(0.74 0.02 235) 50%, var(--foreground))");
         assert_eq!(over["--border"], "color-mix(in oklab, oklch(0.32 0.03 235) 87.5%, var(--foreground))");
     }
@@ -526,7 +600,7 @@ mod tests {
     fn the_variables_of_a_theme_s_css_go_over_its_palette_and_stay_readable() {
         let theme = themes::parse_import(r##"{"name":"Styled","mode":"dark","colors":{"background":"#101018","foreground":"#e8e8f0"}}"##, &[], None).unwrap().theme;
         let page = css::Page { dark: true, attributes: [("data-theme", "dark".to_string())].into(), ..css::Page::default() };
-        let colors = |text: &str| colors_of(&theme, Mode::Dark, &css::applied(text, &page).variables, "#3584e4");
+        let colors = |text: &str| colors_of(&theme, Mode::Dark, &css::applied(text, &page).variables, &blue());
         let over = colors(":root{--mine:#203040;--surface:var(--mine);--border:color-mix(in srgb, var(--foreground) 50%, transparent);--gap:2px}");
         assert_eq!((over["--surface"].as_str(), over["--border"].as_str(), over["--background"].as_str()), ("#203040ff", "#e8e8f080", "#101018"));
         assert!(!over.contains_key("--gap"));

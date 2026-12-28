@@ -51,7 +51,7 @@ objc2-avf-audio = { version = "0.3", default-features = false, features = ["std"
 security-framework = "3"
 # Which router a local network has, for client access on it; already in the tree through hyper-util.
 system-configuration = "0.8"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSError", "NSString", "NSURL", "NSUserDefaults"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSData", "NSDictionary", "NSDistributedNotificationCenter", "NSError", "NSNotification", "NSString", "NSURL", "NSUserDefaults"] }
 objc2-speech = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-avf-audio", "SFSpeechRecognitionMetadata", "SFSpeechRecognitionRequest", "SFSpeechRecognitionResult", "SFSpeechRecognitionTask", "SFSpeechRecognizer", "SFTranscription"] }
 
 [target.'cfg(unix)'.dependencies]

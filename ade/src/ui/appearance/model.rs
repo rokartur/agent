@@ -5,6 +5,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{Map, Value, json};
 
+use super::icons::{Icon, Tone};
 use super::scenes::Scene;
 use super::themes::{DEFAULT_THEME, LIMIT_THEMES, Mode, Theme, clean_stored_theme, is_id};
 
@@ -61,6 +62,9 @@ pub enum Forced {
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
     pub scheme: Scheme,
+    /// None leaves it to the theme and the system.
+    #[serde(serialize_with = "accent_name")]
+    pub accent: Option<Tone>,
     /// Theme ids for the light and the dark scheme; each must have a palette for its mode.
     pub light_theme: String,
     pub dark_theme: String,
@@ -71,6 +75,7 @@ pub struct Settings {
     /// The picture behind an empty session, or none.
     #[serde(serialize_with = "backdrop_name")]
     pub backdrop: Option<Scene>,
+    pub app_icon: Icon,
     pub chat_width: ChatWidth,
     pub html_preview_width: PreviewWidth,
     pub shared_panel_width: bool,
@@ -96,6 +101,10 @@ pub struct Settings {
     pub font_smoothing: bool,
 }
 
+fn accent_name<S: Serializer>(accent: &Option<Tone>, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(accent.map_or("auto", Tone::name))
+}
+
 fn backdrop_name<S: Serializer>(backdrop: &Option<Scene>, serializer: S) -> Result<S::Ok, S::Error> {
     serializer.serialize_str(backdrop.map_or("none", Scene::id))
 }
@@ -104,11 +113,13 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             scheme: Scheme::System,
+            accent: None,
             light_theme: DEFAULT_THEME.into(),
             dark_theme: DEFAULT_THEME.into(),
             contrast: 100,
             glass: 80,
             backdrop: Some(Scene::Horizon),
+            app_icon: Icon::OWN,
             chat_width: ChatWidth::Comfortable,
             html_preview_width: PreviewWidth::Chat,
             shared_panel_width: false,
@@ -199,6 +210,7 @@ pub fn normalize(raw: &Value) -> Settings {
     let d = Settings::default();
     Settings {
         scheme: read(raw, "scheme", d.scheme),
+        accent: raw.get("accent").and_then(Value::as_str).and_then(Tone::named).filter(|tone| Tone::accents().contains(tone)),
         light_theme: theme("lightTheme"),
         dark_theme: theme("darkTheme"),
         contrast: number("contrast", CONTRAST, d.contrast),
@@ -207,6 +219,7 @@ pub fn normalize(raw: &Value) -> Settings {
             Some("none") => None,
             name => name.and_then(Scene::from_id).or(d.backdrop),
         },
+        app_icon: raw.get("appIcon").and_then(Value::as_str).and_then(|name| name.parse().ok()).unwrap_or(d.app_icon),
         chat_width: read(raw, "chatWidth", d.chat_width),
         html_preview_width: read(raw, "htmlPreviewWidth", d.html_preview_width),
         shared_panel_width: read(raw, "sharedPanelWidth", d.shared_panel_width),
@@ -390,10 +403,12 @@ pub fn terminal_choices(settings: &Settings, effective: &Effective) -> TerminalC
 /// The rows of the appearance page by the ids a link or a result of the settings' search names them with.
 pub mod rows {
     pub const SCHEME: &str = "color-scheme";
+    pub const ACCENT: &str = "accent-color";
     pub const THEMES: &str = "theme";
     pub const CONTRAST: &str = "setting-appearance-contrast";
     pub const GLASS: &str = "setting-glass-opacity";
     pub const BACKDROP: &str = "new-session-background";
+    pub const APP_ICON: &str = "app-icon";
     pub const CHAT_WIDTH: &str = "chat-width";
     pub const PREVIEW_WIDTH: &str = "html-preview-width";
     pub const SHARED_PANEL: &str = "shared-panel-width";
@@ -442,7 +457,7 @@ mod tests {
         assert_eq!(
             json!(plain()),
             json!({
-                "scheme": "system", "lightTheme": "agent", "darkTheme": "agent", "contrast": 100, "glass": 80, "backdrop": "horizon", "chatWidth": "comfortable",
+                "scheme": "system", "accent": "auto", "lightTheme": "agent", "darkTheme": "agent", "contrast": 100, "glass": 80, "backdrop": "horizon", "appIcon": "agent-white-medium-calm", "chatWidth": "comfortable",
                 "htmlPreviewWidth": "chat", "sharedPanelWidth": false, "persistComposerContextStrip": true, "panelAnimationMs": 0, "environmentIdentification": "artwork",
                 "reducedMotion": "system", "highContrast": "system", "allowCustomCss": false, "fontSizeInterface": 16, "fontSizePrompt": 14, "fontSizeCode": 13,
                 "fontSizeTerminal": 12, "fontFamilySans": "", "fontFamilyComposer": "", "fontFamilyCode": "", "fontFamilyTerminal": "", "separateFonts": false, "fontSmoothing": true,
@@ -457,6 +472,18 @@ mod tests {
         }
         for backdrop in std::iter::once(None).chain(Scene::ALL.map(Some)) {
             let settings = Settings { backdrop, ..plain() };
+            assert_eq!(read_stored(Some(&write_stored(&settings, &[], &Map::new()))).settings, settings);
+        }
+    }
+
+    #[test]
+    fn a_save_that_names_no_accent_or_icon_there_is_has_the_usual_ones() {
+        for bad in [json!(""), json!("Red"), json!("white"), json!("black"), json!("auto"), json!("agent-red-near-calm"), json!(1), json!(null), json!({})] {
+            let settings = normalize(&json!({ "accent": bad, "appIcon": bad }));
+            assert_eq!((settings.accent, settings.app_icon), (None, Icon::OWN));
+        }
+        for tone in Tone::accents() {
+            let settings = Settings { accent: Some(*tone), app_icon: Icon { tone: *tone, ..Icon::OWN }, ..plain() };
             assert_eq!(read_stored(Some(&write_stored(&settings, &[], &Map::new()))).settings, settings);
         }
     }
@@ -575,7 +602,7 @@ mod tests {
         for row in [rows::PROMPT_FONT, rows::TERMINAL_FONT] {
             assert_eq!(reveal_of(row), (Some(Fold::Typography), true));
         }
-        for row in [rows::CHAT_WIDTH, rows::SCHEME, rows::CODE_FONT, rows::BACKDROP, "", "settings-page-appearance"] {
+        for row in [rows::CHAT_WIDTH, rows::SCHEME, rows::CODE_FONT, rows::BACKDROP, rows::ACCENT, rows::APP_ICON, "", "settings-page-appearance"] {
             assert_eq!(reveal_of(row), (None, false));
         }
     }

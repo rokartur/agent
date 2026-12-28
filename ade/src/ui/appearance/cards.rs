@@ -45,7 +45,7 @@ fn swatch(theme: &Theme, mode: Mode, cx: &App) -> AnyElement {
 }
 
 /// The way an arrow goes along the cards.
-fn step_of(key: &str) -> Option<isize> {
+pub(super) fn step_of(key: &str) -> Option<isize> {
     match key {
         "right" | "down" => Some(1),
         "left" | "up" => Some(-1),

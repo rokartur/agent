@@ -1,8 +1,8 @@
-/* One focus ring for every control: round, in the system's accent or the theme's own ring color, and only for the
+/* One focus ring for every control: round, in the accent or the theme's own ring color, and only for the
    keyboard. The kit draws it as an `!important` outline of these variables, so a rule or class of a control changes a
    variable (`--focus-outline-offset: -2px` where a scroller would cut the ring off) and never the outline itself. */
 :root {
-  --focus-outline: color-mix(in oklab, var(--system-accent) 80%, var(--foreground));
+  --focus-outline: color-mix(in oklab, var(--accent-ink) 80%, var(--foreground));
   --focus-outline-offset: 1px;
 }
 :root[data-high-contrast="true"] {

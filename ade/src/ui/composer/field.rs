@@ -656,7 +656,7 @@ impl Field {
     /// Colours the text, once for each text and theme.
     fn draw(&mut self, cx: &mut Context<Field>) {
         let value = self.value(cx);
-        let inks = [look(cx).foreground, look(cx).text_muted, look(cx).system_accent];
+        let inks = [look(cx).foreground, look(cx).text_muted, look(cx).accent_ink];
         let known = |around: &Around, before: &Around| around.rich == before.rich && Rc::ptr_eq(&around.known, &before.known);
         if self.drawn.as_ref().is_some_and(|(text, before, colors)| *text == value && known(&self.around, before) && *colors == inks) {
             return;
@@ -780,7 +780,7 @@ pub(super) fn hint_in(hint: &str, width: Pixels, style: &gpui_kit::TextStyle, wi
 
 impl Render for Field {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (accent, mono, font, look) = (look(cx).system_accent, look(cx).mono.clone(), look(cx).composer.clone(), look(cx).tokens.clone());
+        let (accent, mono, font, look) = (look(cx).accent_ink, look(cx).mono.clone(), look(cx).composer.clone(), look(cx).tokens.clone());
         let (text_size, line_height) = letters(cx);
         let (value, selection) = self.text(cx);
         let ghost = self.ghost(cx);

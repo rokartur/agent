@@ -126,6 +126,11 @@ fn pole_for(on: &[Ground]) -> Rgb {
     best
 }
 
+/// Black or white, whichever reads better on `color`.
+pub fn label_on([r, g, b, _]: crate::look::color::Color) -> String {
+    hex(pole_for(&[Ground::new([[r, g, b].map(f64::from)])]))
+}
+
 /// The color to write with in place of `ink`, or None when `ink` has `floor` on all of `on`. A color that does not
 /// keeps what it can of itself: it moves towards black, white or grey only until body text would read, so the muted
 /// grey of a quiet theme stays a muted grey, and white on white ends as grey on white.

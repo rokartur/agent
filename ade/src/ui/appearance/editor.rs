@@ -13,7 +13,7 @@ use super::css::{self, Cleaned};
 use super::model::Settings;
 use super::page::AppearancePage;
 use super::themes::{Mode, Palette, TOKENS, Theme, is_color};
-use super::{Appearance, appearance, change, dressed, page_of, written_over};
+use super::{Accent, Appearance, appearance, change, dressed, page_of, written_over};
 use crate::i18n::tr;
 use crate::look::page::{px, text};
 use crate::look::{color, elements, look, radius};
@@ -422,9 +422,9 @@ struct Read {
 
 fn read_css(text: &str, cx: &App) -> Read {
     let Appearance { store, shown, effective, .. } = appearance(cx);
-    let (cleaned, mode, accent) = (css::sanitize(text), effective.mode, crate::look::accent_text(cx));
+    let (cleaned, mode, accent) = (css::sanitize(text), effective.mode, Accent::of(shown, cx));
     let applied = css::applied(&cleaned.css, &page_of(shown, effective, mode));
-    let skipped = applied.skipped(&dressed(&applied, &written_over(store, shown, effective, mode, &accent), mode, &accent, cx));
+    let skipped = applied.skipped(&dressed(&applied, &written_over(store, shown, effective, mode, &accent), mode, &accent.text, cx));
     Read { cleaned, note: applied.note(), skipped }
 }
 

@@ -534,7 +534,7 @@
 }
 .home-actions .home-primary {
   background: var(--window-primary);
-  color: white;
+  color: var(--window-primary-foreground, white);
   border-color: var(--window-primary);
   box-shadow: var(--window-shadow);
 }

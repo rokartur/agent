@@ -478,16 +478,16 @@ impl Workspace {
         if !self.list.is_empty() {
             return page.child(thread::none_active(cx)).into_any_element();
         }
-        let (dark, accent) = (look_.dark, look_.window_primary);
+        let (dark, accent, label) = (look_.dark, look_.window_primary, look_.window_primary_foreground);
         let shadows = if dark { vec![inset(0.12), shadow(0.24, 1., 2., 0.)] } else { vec![inset(0.16), gpui_kit::BoxShadow { color: fade(accent, 0.24), ..shadow(1., 1., 2., 0.) }] };
         let own = |button: Button| button.h(px(28.)).min_h(px(28.)).px(px(9.)).rounded(radius::LG).gap(px(6.));
         let glyph = |name: &str| icon(name, crate::look::page::length(16.)).ml(px(-4.));
         let add = own(Button::new("add-project"))
             .bg(accent)
-            .text_color(gpui_kit::white())
+            .text_color(label)
             .border_color(accent)
             .shadow(shadows)
-            .hovered(move |button| button.bg(color::mix_srgb(accent, 0.93, gpui_kit::black())).text_color(gpui_kit::white()))
+            .hovered(move |button| button.bg(color::mix_srgb(accent, 0.93, gpui_kit::black())).text_color(label))
             .child(glyph("plus"))
             .child(tr("Add project", cx))
             .on_click(|_, window, cx| crate::ui::projects::add(window, cx));

@@ -91,6 +91,10 @@ tokens! {
     details_surface: "--details-surface",
     window_heading: "--window-heading",
     window_primary: "--window-primary",
+    window_primary_foreground: "--window-primary-foreground",
+    settings_primary: "--settings-primary",
+    chip_ink: "--chip-ink",
+    accent_ink: "--accent-ink",
     window_secondary: "--window-secondary",
     focus_outline: "--focus-outline",
     selection: "--selection",
@@ -113,6 +117,8 @@ const FONTS: [&[u8]; 3] =
 pub struct Choice {
     /// None follows the system.
     pub dark: Option<bool>,
+    /// The accent as CSS says it; None is the system's.
+    pub accent: Option<String>,
     /// Variables a theme or the contrast setting writes over the sheet's, per mode: `--name` and a CSS color.
     pub light: BTreeMap<String, String>,
     pub darks: BTreeMap<String, String>,
@@ -165,6 +171,7 @@ impl Default for Choice {
     fn default() -> Self {
         Choice {
             dark: None,
+            accent: None,
             light: BTreeMap::new(),
             darks: BTreeMap::new(),
             code_light: BTreeMap::new(),
@@ -195,7 +202,7 @@ pub struct Look {
     pub tokens: Tokens,
     pub dark: bool,
     pub choice: Choice,
-    /// The system's accent.
+    /// The chosen accent, or the system's.
     pub system_accent: Hsla,
     /// The system asks for less motion, or the setting does.
     pub reduced_motion: bool,
@@ -205,12 +212,20 @@ pub struct Look {
     pub mono: Font,
     pub composer: Font,
     pub terminal: Font,
+    /// The system's own.
     accent_text: String,
     /// The View menu's size of the whole interface, 1 is the actual one.
     pub zoom: f32,
 }
 
 impl Global for Look {}
+
+impl Look {
+    /// The chosen accent as CSS says it, or the system's.
+    fn accent_text(&self) -> &str {
+        self.choice.accent.as_deref().unwrap_or(&self.accent_text)
+    }
+}
 
 impl std::ops::Deref for Look {
     type Target = Tokens;
@@ -315,7 +330,7 @@ pub fn painted(cx: &App) -> BTreeMap<String, String> {
     let look = look(cx);
     let (sheet, over) = if look.dark { (DARK, &look.choice.darks) } else { (LIGHT, &look.choice.light) };
     let names = sheet.lines().filter_map(|line| Some(line.split_once(": ")?.0)).chain(over.keys().map(String::as_str)).chain(["--system-accent"]);
-    names.filter_map(|name| Some((name.to_string(), variable(look.dark, over, &look.accent_text, name)?))).collect()
+    names.filter_map(|name| Some((name.to_string(), variable(look.dark, over, look.accent_text(), name)?))).collect()
 }
 
 /// Whether a window has been painted: the settings are read before the first.
@@ -323,8 +338,13 @@ pub fn is_installed(cx: &App) -> bool {
     cx.has_global::<Look>()
 }
 
-/// The system's accent as CSS says it.
+/// The accent the windows are painted with, as CSS says it.
 pub fn accent_text(cx: &App) -> String {
+    cx.try_global::<Look>().map_or_else(|| FALLBACK_ACCENT.into(), |look| look.accent_text().into())
+}
+
+/// The system's accent as CSS says it, whatever the user chose.
+pub fn system_accent_text(cx: &App) -> String {
     cx.try_global::<Look>().map_or_else(|| FALLBACK_ACCENT.into(), |look| look.accent_text.clone())
 }
 
@@ -427,13 +447,14 @@ fn paint(choice: Choice, system_dark: bool, accent: String, cx: &mut App) {
     let dark = choice.dark.unwrap_or(system_dark);
     radius::set(choice.radii);
     let (sheet, over) = if dark { (DARK, &choice.darks) } else { (LIGHT, &choice.light) };
-    let mut tokens = Tokens::read(&variables(sheet, over, &accent));
+    let shown = choice.accent.as_deref().unwrap_or(&accent);
+    let mut tokens = Tokens::read(&variables(sheet, over, shown));
     if choice.high_contrast {
         tokens.focus_outline = tokens.foreground;
     }
     let look = Look {
         dark,
-        system_accent: color::hsla(color::parse(&accent, &|_| None).unwrap_or_default()),
+        system_accent: color::hsla(color::parse(shown, &|_| None).unwrap_or_default()),
         reduced_motion: choice.reduced_motion || cx.reduce_motion(),
         sans: font(&choice.sans, SANS),
         popup: font(&choice.sans, &["Inter", "Segoe UI"]),
@@ -478,7 +499,7 @@ fn font(chosen: &[String], fallback: &[&str]) -> Font {
 fn code_colors(look: &Look) -> serde_json::Value {
     let own = if look.dark { &look.choice.code_dark } else { &look.choice.code_light };
     let of = |class: &str, light: &str, dark: &str| -> String {
-        let text = own.get(class).map(|text| text.replace("ACCENT", &look.accent_text));
+        let text = own.get(class).map(|text| text.replace("ACCENT", look.accent_text()));
         let color = text.and_then(|text| color::parse(&text, &|_| None)).or_else(|| color::parse(if look.dark { dark } else { light }, &|_| None));
         color::hex(color.unwrap_or_default())
     };

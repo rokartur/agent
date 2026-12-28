@@ -707,5 +707,9 @@
   "Reset sidebar thread rows to default": "将侧边栏线程行重置为默认值",
   "Configure background activity": "配置后台活动",
   "Set how often the background checks run and when they pause.": "设置后台检查的运行频率和暂停条件。",
-  "There is no preview of this file.": "此文件没有预览。"
+  "There is no preview of this file.": "此文件没有预览。",
+  "Accent color": "强调色",
+  "App icon": "应用图标",
+  "highlight tint buttons links selection red orange yellow green teal blue violet purple magenta pink": "高亮 色调 按钮 链接 选中 红 橙 黄 绿 青 蓝 紫罗兰 紫 洋红 粉",
+  "dock taskbar logo figure shape color eyes emotion mood face distance size": "dock 任务栏 标志 形象 形状 颜色 眼睛 情绪 心情 表情 距离 大小"
 }

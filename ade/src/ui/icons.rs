@@ -6,6 +6,8 @@
 
 use std::borrow::Cow;
 
+use super::appearance::icon_drawing;
+use super::appearance::icons::Mood;
 pub use gpui_kit::component::Icon;
 use gpui_kit::{AssetSource, Result, SharedString, Styled as _, px};
 
@@ -259,6 +261,10 @@ impl AssetSource for Icons {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         if let Some((_, svg)) = BRANDS.iter().chain(CHROMIUM).find(|(known, _)| *known == path) {
             return Ok(Some(Cow::Borrowed(*svg)));
+        }
+        // The eyes of a mood of the app icon.
+        if let Some(mood) = path.strip_prefix("faces/").and_then(|path| path.strip_suffix(".svg")).and_then(Mood::named) {
+            return Ok(Some(Cow::Owned(icon_drawing::face(mood).into_bytes())));
         }
         let Some((_, svg, transform)) = ICONLY.iter().find(|(icon, ..)| *icon == path) else {
             return lucide(path);

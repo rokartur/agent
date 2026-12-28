@@ -707,5 +707,9 @@
   "Reset sidebar thread rows to default": "사이드바 스레드 행을 기본값으로 재설정",
   "Configure background activity": "백그라운드 활동 구성",
   "Set how often the background checks run and when they pause.": "백그라운드 확인을 실행하는 간격과 일시 중지하는 조건을 설정합니다.",
-  "There is no preview of this file.": "이 파일은 미리 볼 수 없습니다."
+  "There is no preview of this file.": "이 파일은 미리 볼 수 없습니다.",
+  "Accent color": "강조 색상",
+  "App icon": "앱 아이콘",
+  "highlight tint buttons links selection red orange yellow green teal blue violet purple magenta pink": "하이라이트 색조 버튼 링크 선택 빨강 주황 노랑 초록 청록 파랑 바이올렛 보라 마젠타 분홍",
+  "dock taskbar logo figure shape color eyes emotion mood face distance size": "dock 작업 표시줄 로고 캐릭터 모양 색상 눈 감정 기분 얼굴 거리 크기"
 }

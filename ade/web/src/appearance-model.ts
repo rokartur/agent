@@ -1,6 +1,7 @@
 // The appearance settings (T3-143, T3-144) as plain data: what they may hold, how they are stored, and what they
 // become on the document. Nothing here touches the DOM, so it is tested without one; appearance-apply.ts writes it.
 import { DEFAULT_THEME_ID, cleanStoredTheme, THEME_LIMITS, type Theme } from "./appearance-themes";
+import { APP_ICONS, ICON_TONES, OWN_ICON, TONE_NAMES, type AppIcon } from "./app-icons";
 import { SCENE_IDS, type SceneId } from "./backdrops";
 
 export const STORAGE_KEY = "agent.appearance.v1";
@@ -13,8 +14,16 @@ export type Forced = "system" | "on";
 /** The picture behind an empty session, or none. */
 export type Backdrop = SceneId | "none";
 
+/**
+ * The colors of the figures on the app icon, and "auto" for the accent of the theme or the system. White and black are
+ * left out: one cannot be seen on a light window, the other on a dark one.
+ */
+export const ACCENTS = ["auto", ...TONE_NAMES.filter((tone) => tone !== "white" && tone !== "black")] as const;
+export type Accent = (typeof ACCENTS)[number];
+
 export type Settings = {
   scheme: ColorScheme;
+  accent: Accent;
   /** Theme ids for the light and the dark scheme; each must have a palette for its mode. */
   lightTheme: string;
   darkTheme: string;
@@ -23,6 +32,7 @@ export type Settings = {
   /** 40-100: how much of a menu or panel surface is paint rather than see-through. */
   glass: number;
   backdrop: Backdrop;
+  appIcon: AppIcon;
   chatWidth: ChatWidth;
   htmlPreviewWidth: "chat" | "wide" | "full";
   sharedPanelWidth: boolean;
@@ -50,11 +60,13 @@ export type Settings = {
 
 export const DEFAULT_SETTINGS: Settings = {
   scheme: "system",
+  accent: "auto",
   lightTheme: DEFAULT_THEME_ID,
   darkTheme: DEFAULT_THEME_ID,
   contrast: 100,
   glass: 80,
   backdrop: "horizon",
+  appIcon: OWN_ICON,
   chatWidth: "comfortable",
   htmlPreviewWidth: "chat",
   sharedPanelWidth: false,
@@ -140,11 +152,13 @@ export function normalizeSettings(raw: unknown): Settings {
   const d = DEFAULT_SETTINGS;
   const settings: Settings = {
     scheme: oneOf(own.scheme, ["system", "light", "dark"], d.scheme),
+    accent: oneOf(own.accent, ACCENTS, d.accent),
     lightTheme: themeId(own.lightTheme, d.lightTheme),
     darkTheme: themeId(own.darkTheme, d.darkTheme),
     contrast: d.contrast,
     glass: d.glass,
     backdrop: oneOf(own.backdrop, ["none", ...SCENE_IDS], d.backdrop),
+    appIcon: oneOf(own.appIcon, APP_ICONS, d.appIcon),
     htmlPreviewWidth: oneOf(own.htmlPreviewWidth, ["chat", "wide", "full"], d.htmlPreviewWidth),
     chatWidth: oneOf(own.chatWidth, ["comfortable", "wide", "full"], d.chatWidth),
     sharedPanelWidth: bool(own.sharedPanelWidth, d.sharedPanelWidth),
@@ -520,6 +534,14 @@ export function legibilityOverrides(read: (token: string) => Rgba | null, ownAcc
   return out;
 }
 
+/** The chosen accent, and black or white for what is written on it. Null leaves both to the theme and the system. */
+export function accentColors(accent: Accent): { color: string; label: string } | null {
+  if (accent === "auto") return null;
+  const color = ICON_TONES[accent][1];
+  const channel = (at: number) => parseInt(color.slice(at, at + 2), 16) / 255;
+  return { color, label: hexOf(poleFor([groundOf([channel(1), channel(3), channel(5)])])) };
+}
+
 export type RootStyle = {
   /** Custom properties and properties to set on the root element. */
   properties: Record<string, string>;
@@ -562,6 +584,10 @@ export function rootStyle(settings: Settings, effective: Effective, env: Env): R
     "--appearance-font-size-terminal",
     settings.separateFonts ? `${settings.fontSizeTerminal}px` : "var(--appearance-font-size-code)",
   );
+
+  const accent = accentColors(settings.accent);
+  set("--window-primary", accent && accent.color);
+  set("--window-primary-foreground", accent && accent.label);
 
   set("-webkit-font-smoothing", env.mac && settings.fontSmoothing ? "antialiased" : null);
   set("--appearance-panel-duration", `${effective.panelAnimationMs}ms`);
@@ -612,10 +638,12 @@ export function terminalChoices(settings: Settings, effective: Effective) {
  */
 export const ROWS = {
   scheme: "color-scheme",
+  accent: "accent-color",
   themes: "theme",
   contrast: "setting-appearance-contrast",
   glass: "setting-glass-opacity",
   backdrop: "new-session-background",
+  appIcon: "app-icon",
   chatWidth: "chat-width",
   htmlPreviewWidth: "html-preview-width",
   sharedPanelWidth: "shared-panel-width",

@@ -113,10 +113,12 @@ pub const BUILT_IN: &[Fixed] = &[
     ]),
     section("appearance", "Appearance", Preferences, "palette").device().generated("Appearance").fill().owns_escape().rows(&[
         row("color-scheme", "Color scheme", &["appearance light dark system mode"]).at("settings-page-appearance"),
+        row("accent-color", "Accent color", &["highlight tint buttons links selection red orange yellow green teal blue violet purple magenta pink"]),
         row("theme", "Themes", &["appearance colors palette custom import"]).at("settings-page-appearance"),
         row("setting-appearance-contrast", "Contrast", &["colors borders interface"]).at("settings-page-appearance"),
         row("setting-glass-opacity", "Glass opacity", &["transparent transparency solid menus dialogs composer"]).at("settings-page-appearance"),
         row("new-session-background", "New session background", &["backdrop wallpaper picture empty chat thread dither horizon space"]),
+        row("app-icon", "App icon", &["dock taskbar logo figure shape color eyes emotion mood face distance size"]),
         row("interface-font", "Interface font", &["typography family size system sans"]),
         row("code-font", "Code font", &["typography family size monospace code blocks diffs file previews"]),
         row("prompt-font", "Composer font", &["prompt font family size"]),

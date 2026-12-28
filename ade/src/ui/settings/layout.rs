@@ -242,7 +242,7 @@ fn pulsing(id: &SharedString, focus: &FocusHandle, window: &mut Window, cx: &mut
     window.request_animation_frame();
     let turn = (elapsed.as_secs_f32() / PULSE.as_secs_f32()).fract();
     let half = motion::easing([0.42, 0., 0.58, 1.]).sample(if turn < 0.5 { turn * 2. } else { 2. - turn * 2. });
-    let ring = BoxShadow { color: fade(look(cx).window_primary, 0.7 * half), offset: Default::default(), blur_radius: px(0.), spread_radius: px(2. * half), inset: true };
+    let ring = BoxShadow { color: fade(look(cx).settings_primary, 0.7 * half), offset: Default::default(), blur_radius: px(0.), spread_radius: px(2. * half), inset: true };
     Some(div().absolute().inset_0().rounded(radius::XL).shadow(vec![ring]))
 }
 

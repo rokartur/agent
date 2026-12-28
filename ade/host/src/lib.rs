@@ -2,6 +2,7 @@
 //! clients other apps use, updates. Nothing here draws. The window's side calls these functions, hears what changed
 //! (`shell::Event`) and does what only a window can (`shell::Request`).
 
+pub mod app_icon;
 pub mod automations;
 pub mod background;
 pub mod bots;

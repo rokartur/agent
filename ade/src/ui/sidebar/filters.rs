@@ -87,7 +87,7 @@ impl Sidebar {
             .px(px(8.))
             .rounded_full()
             .bg(look.surface_muted)
-            .text_color(if on { look.accent } else { look.foreground })
+            .text_color(if on { look.chip_ink } else { look.foreground })
             .when(on, |chip| chip.shadow(super::row::edge(look.border_strong)))
             .on_click(move |_, _, cx| prefs::set(key::PROJECT_SCOPE, projects.clone(), cx))
             .child(div().min_w_0().truncate().child(name.clone()))
@@ -135,7 +135,7 @@ impl Sidebar {
             .min_h(px(24.))
             .rounded(px(12.))
             .bg(look.surface_muted)
-            .text_color(if on { look.accent } else { look.foreground })
+            .text_color(if on { look.chip_ink } else { look.foreground })
             .when(on, |chip| chip.shadow(super::row::edge(look.border_strong)))
     }
 

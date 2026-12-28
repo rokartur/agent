@@ -57,6 +57,8 @@ info_plist() {
 	<key>CFBundleVersion</key><string>$version</string>
 	<key>CFBundleIconFile</key><string>AppIcon</string>
 	<key>CFBundleIconName</key><string>AppIcon</string>
+	<!-- The Dock shows the icon chosen in Settings through this plug-in while Agent is closed. -->
+	<key>NSDockTilePlugIn</key><string>AgentDockTile.docktileplugin</string>
 	<key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
 	<key>LSMinimumSystemVersion</key><string>13.0</string>
 	<key>NSHighResolutionCapable</key><true/>
@@ -113,6 +115,10 @@ case "$platform" in
             --errors --warnings --output-format human-readable-text > /dev/null
         rm "$partial"
         [[ -f $contents/Resources/Assets.car && -f $contents/Resources/AppIcon.icns ]] || { echo "actool wrote no icon" >&2; exit 1; }
+        plugin=$contents/PlugIns/AgentDockTile.docktileplugin/Contents
+        mkdir -p "$plugin/MacOS"
+        cp dock-tile/Info.plist "$plugin/Info.plist"
+        clang -bundle -fobjc-arc -Os -arch arm64 -mmacosx-version-min=11.0 -framework AppKit dock-tile/DockTile.m -o "$plugin/MacOS/AgentDockTile"
         info_plist "$installed"
         scripts/sign.sh "$installed"
         archive=$out/ADE-macos-arm64.zip

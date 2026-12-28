@@ -1,12 +1,15 @@
 // T3-143, T3-144: the appearance settings as data. Expectations: plans/ade-t3-evidence/appearance.md §1.1, §1.2.
+import { readdirSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import {
+  ACCENTS,
   DEFAULT_SETTINGS,
   LEGIBILITY_TOKENS,
   LEGIBLE_CONTRAST,
   LIMITS,
   TEXT_CONTRAST,
   STORAGE_VERSION,
+  accentColors,
   contrastOverrides,
   fontStack,
   legibilityOverrides,
@@ -21,6 +24,8 @@ import {
   type Env,
   type Rgba,
 } from "./appearance-model";
+import { drawEyes } from "./app-icon-drawing";
+import { APP_ICONS, DISTANCES, ICON_BODIES, ICON_TONES, iconOf, MOODS, partsOf, SHAPE_NAMES } from "./app-icons";
 import { SCENE_IDS } from "./backdrops";
 
 const env = (patch: Partial<Env> = {}): Env => ({
@@ -90,10 +95,90 @@ describe("A-11 composer context", () => {
   });
 });
 
+describe("the accent", () => {
+  const paint = (accent: (typeof ACCENTS)[number]) => {
+    const settings = { ...DEFAULT_SETTINGS, accent };
+    return rootStyle(settings, resolveEffective(settings, env()), env());
+  };
+
+  test("a save from before the setting, or one that names no accent there is, leaves it to the theme", () => {
+    for (const bad of [undefined, "", "white", "black", "gold", "#ff0000", 1, null, []])
+      expect(normalizeSettings({ accent: bad }).accent).toBe("auto");
+    expect(accentColors("auto")).toBeNull();
+    expect(paint("auto").remove).toEqual(expect.arrayContaining(["--window-primary", "--window-primary-foreground"]));
+  });
+
+  test("it has every color of the app icon's figures but white and black, and is kept", () => {
+    expect(["white", "black", ...ACCENTS.slice(1)]).toEqual(Object.keys(ICON_TONES));
+    for (const accent of ACCENTS) {
+      const text = writeStored({ settings: { ...DEFAULT_SETTINGS, accent }, themes: [] }, {});
+      expect(readStored(text).settings.accent).toBe(accent);
+      if (accent !== "auto") expect(paint(accent).properties["--window-primary"]).toBe(ICON_TONES[accent][1]);
+    }
+  });
+
+  test("what is written on it can be read", () => {
+    const luminance = (hex: string) => {
+      const [r, g, b] = [1, 3, 5].map((at) => {
+        const channel = parseInt(hex.slice(at, at + 2), 16) / 255;
+        return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+    };
+    for (const accent of ACCENTS.slice(1)) {
+      const { color, label } = accentColors(accent)!;
+      const [dark, light] = [luminance(color), luminance(label)].toSorted((a, b) => a - b);
+      expect((light! + 0.05) / (dark! + 0.05), accent).toBeGreaterThanOrEqual(TEXT_CONTRAST);
+    }
+  });
+});
+
+describe("the app icon", () => {
+  test("a save from before the setting, or one that names no icon there is, has Agent's mark in white", () => {
+    for (const bad of [undefined, "", "agent", "cat-red-far", "cat-gold-far-sad", "sad-far-red-cat", 1, null, []])
+      expect(normalizeSettings({ appIcon: bad }).appIcon).toBe("agent-white-medium-calm");
+  });
+
+  test("a chosen icon is written and read back", () => {
+    const appIcon = "cat-blue-far-happy";
+    const text = writeStored({ settings: { ...DEFAULT_SETTINGS, appIcon }, themes: [] }, {});
+    expect(readStored(text).settings).toEqual({ ...DEFAULT_SETTINGS, appIcon });
+  });
+
+  test("every icon has a rendered body, and eyes of its mood", () => {
+    const pictures = readdirSync(new URL("../../assets/app-icons", import.meta.url));
+    expect(pictures.toSorted()).toEqual(ICON_BODIES.map((body) => `${body}.webp`).toSorted());
+    const white = APP_ICONS.map(partsOf).filter(({ tone }) => tone === "white");
+    const eyes = white.map((parts) => drawEyes(parts).path);
+    for (const path of eyes) expect(path).toMatch(/^(M(-?\d+\.\d+ -?\d+\.\d+L?)+Z){2,4}$/);
+    expect(new Set(eyes.slice(0, MOODS.length)).size).toBe(MOODS.length);
+  });
+
+  test("the app draws the eyes where the script that renders the bodies has them", async () => {
+    const shapes = SHAPE_NAMES.flatMap((shape, row) =>
+      DISTANCES.map((distance, column) => ({ shape, distance, mood: MOODS[(row * 3 + column) % MOODS.length]! })),
+    );
+    const moods = (["agent", "pebble", "cat"] as const).flatMap((shape) =>
+      MOODS.map((mood) => ({ shape, distance: "medium" as const, mood })),
+    );
+    const drawn = [...shapes, ...moods].map((parts) => {
+      const { path, place } = drawEyes({ ...parts, tone: "white" });
+      const points = path.split(/[MLZ]+/).filter(Boolean).map((point) => point.split(" ").map(Number) as [number, number]);
+      const sum = (axis: 0 | 1) => +points.reduce((total, point) => total + point[axis], 0).toFixed(3);
+      return [iconOf({ ...parts, tone: "white" }), [place, points.length, sum(0), sum(1)]] as const;
+    });
+    // `icon_drawing.rs` reads the same file.
+    const lines = [...new Map(drawn)].map(([icon, sums]) => `  ${JSON.stringify(icon)}: ${JSON.stringify(sums)}`);
+    await expect(`{\n${lines.join(",\n")}\n}\n`).toMatchFileSnapshot("../../tests/app-icons.json");
+  });
+});
+
 describe("the rows a link or a settings search result asks for", () => {
   test("they carry the ids T3 Code's settings search names the same settings with, and our own for the background", () => {
     expect(Object.values(ROWS).toSorted()).toEqual(
       [
+        "accent-color",
+        "app-icon",
         "chat-width",
         "html-preview-width",
         "code-font",

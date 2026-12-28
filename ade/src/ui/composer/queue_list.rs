@@ -47,7 +47,7 @@ impl Render for QueueList {
         if total == 0 {
             return div().into_any_element();
         }
-        let (accent, look) = (look(cx).system_accent, look(cx).tokens.clone());
+        let (accent, look) = (look(cx).accent_ink, look(cx).tokens.clone());
         let editing = queue.editing.as_ref().map(|(id, _)| *id);
         // The message open in the composer is always in view: opening one of the folded ones unfolds the list.
         let hidden = editing.is_some_and(|id| !queue.shown(false).iter().any(|entry| entry.id == id));

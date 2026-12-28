@@ -144,7 +144,9 @@ export function createAppearanceStore(options: StoreOptions) {
 
   const compute = (): State => {
     const visible = visibleThemes();
-    const shown = fitSlots(normalizeSettings({ ...committed.settings, ...preview }), visible);
+    // A theme being edited shows its own accent, or typing one would change nothing on screen.
+    const edited = editPreview && { accent: "auto" };
+    const shown = fitSlots(normalizeSettings({ ...committed.settings, ...preview, ...edited }), visible);
     const effective = resolveEffective(shown, options.env());
     const active = allThemes([...published, ...visible]).findLast((theme) => theme.id === effective.themeId);
     return {

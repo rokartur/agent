@@ -138,6 +138,13 @@ fn parse_at(text: &str, variable: &dyn Fn(&str) -> Option<String>, depth: usize)
             let (values, alpha) = channels(arguments)?;
             Some(from_lab(rectangular([number(values[0], 100.)?, number(values[1], 150.)?, angle(values[2])?, alpha])))
         }
+        "oklch" if arguments.trim_start().starts_with("from ") => {
+            let words = words(arguments);
+            let [_, origin, lightness, chroma, hue] = words.as_slice() else { return None };
+            let [l, c, h, alpha] = polar(to_oklab(parse_at(origin, variable, depth + 1)?));
+            let of = |word: &str| relative(word, &[("l", l), ("c", c), ("h", h)]);
+            Some(from_oklab(rectangular([of(lightness)?, of(chroma)?, of(hue)?, alpha])))
+        }
         "oklch" => {
             let (values, alpha) = channels(arguments)?;
             Some(from_oklab(rectangular([number(values[0], 1.)?, number(values[1], 0.4)?, angle(values[2])?, alpha])))
@@ -166,6 +173,35 @@ pub fn split(text: &str) -> Vec<&str> {
     }
     parts.push(&text[from..]);
     parts
+}
+
+/// The arguments of a function that has them apart with spaces, those of its inner functions whole.
+fn words(text: &str) -> Vec<&str> {
+    let mut depth = 0usize;
+    let apart = |letter: char| {
+        match letter {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        depth == 0 && letter.is_whitespace()
+    };
+    text.split(apart).filter(|word| !word.is_empty()).collect()
+}
+
+/// A channel of a color made `from` another: one of that color's, a number, or the least or the most of a few.
+fn relative(word: &str, origin: &[(&str, f32)]) -> Option<f32> {
+    if let Some((_, value)) = origin.iter().find(|(name, _)| *name == word.trim()) {
+        return Some(*value);
+    }
+    let Some((function, arguments)) = word.trim().strip_suffix(')').and_then(|word| word.split_once('(')) else { return word.trim().parse().ok() };
+    let values = split(arguments).into_iter().map(|word| relative(word, origin)).collect::<Option<Vec<f32>>>()?;
+    match (function, values.as_slice()) {
+        ("min", values) => values.iter().copied().reduce(f32::min),
+        ("max", values) => values.iter().copied().reduce(f32::max),
+        ("clamp", [least, value, most]) => Some(value.min(*most).max(*least)),
+        _ => None,
+    }
 }
 
 /// A color of `color-mix` and its percentage, written before or after it.

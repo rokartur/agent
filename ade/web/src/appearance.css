@@ -290,6 +290,35 @@
   forced-color-adjust: none;
 }
 
+.appearance-icons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.appearance-icons button {
+  padding: 5px;
+  border-radius: 20px;
+  cursor: pointer;
+}
+.appearance-icons button:hover {
+  background: var(--surface-muted);
+}
+.appearance-icons button[aria-checked="true"] {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.appearance-icons button:focus-visible {
+  outline: 2px solid var(--focus-outline, var(--accent));
+  outline-offset: 2px;
+}
+.appearance-icon-tone {
+  display: block;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  forced-color-adjust: none;
+}
+
 /* The theme editor */
 .appearance-tokens {
   display: grid;
@@ -450,7 +479,7 @@
     background: Highlight;
     border-color: ButtonText;
   }
-  :is(.appearance-theme, .appearance-backdrop)[aria-checked="true"] {
+  :is(.appearance-theme, .appearance-backdrop, .appearance-icons button)[aria-checked="true"] {
     outline: 2px solid Highlight;
   }
 }

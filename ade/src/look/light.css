@@ -53,7 +53,11 @@
 --details-surface: var(--surface-raised);
 --window-heading: rgb(38 38 38);
 --window-primary: oklch(0.488 0.217 264);
+--window-primary-foreground: white;
+--settings-primary: oklch(from var(--window-primary) clamp(0.488, l, 0.6) c h);
 --window-secondary: color-mix(in oklab, var(--surface-muted) 50%, transparent);
---focus-outline: color-mix(in oklab, var(--system-accent) 80%, var(--foreground));
+--chip-ink: oklch(from var(--accent) min(l, 0.6) c h);
+--accent-ink: oklch(from var(--system-accent) min(l, 0.6) c h);
+--focus-outline: color-mix(in oklab, var(--accent-ink) 80%, var(--foreground));
 --selection: color-mix(in srgb, var(--system-accent) 36%, transparent);
 --composer-stop: #d64545;

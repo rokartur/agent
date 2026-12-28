@@ -292,6 +292,16 @@ describe("M-04 editing", () => {
     expect(store.getState().editPreview).toBeNull();
   });
 
+  test("a theme being edited shows its own accent, and the chosen one is back after", () => {
+    const { store } = make();
+    store.update({ accent: "red" });
+    store.previewEdit("ocean", "light", { "primary.background": "#123456" });
+    expect(store.getState().shown.accent).toBe("auto");
+    expect(store.getState().settings.accent).toBe("red");
+    store.previewEdit(null);
+    expect(store.getState().shown.accent).toBe("red");
+  });
+
   test("saving an edit of a custom theme replaces its palette in one undoable step", () => {
     const { store } = make();
     store.addThemes([night()]);

@@ -4,6 +4,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod a11y;
+mod app_icon;
 mod badge;
 mod bench;
 mod broadcast;
@@ -85,7 +86,7 @@ fn main() {
     app.run(move |cx| {
         gpui_kit::init(cx);
         #[cfg(target_os = "macos")]
-        dock_icon();
+        app_icon::start(cx);
         // Linux and Windows post notifications under this identity; macOS takes the bundle's.
         cx.set_app_identity(shell::IDENTIFIER, PRODUCT);
         ui::failure::install(cx);
@@ -121,18 +122,6 @@ fn main() {
     drop(bench_home);
 }
 
-/// A bare `target/*/ade` has no bundle to take its Dock icon from; build.rs compiles Agent.app's when actool is installed.
-#[cfg(target_os = "macos")]
-fn dock_icon() {
-    use objc2::AnyThread as _;
-    use objc2_foundation::{MainThreadMarker, NSString};
-    let bundled = std::env::current_exe().is_ok_and(|exe| exe.to_string_lossy().contains(".app/Contents/MacOS/"));
-    let (Some(file), Some(main), false) = (option_env!("ADE_DOCK_ICON"), MainThreadMarker::new(), bundled) else { return };
-    let icon = objc2_app_kit::NSImage::initWithContentsOfFile(objc2_app_kit::NSImage::alloc(), &NSString::from_str(file));
-    // SAFETY: the image is a plain one of AppKit's.
-    unsafe { objc2_app_kit::NSApplication::sharedApplication(main).setApplicationIconImage(icon.as_deref()) };
-}
-
 fn start(host: &shell::AppHandle, root: &std::path::Path, store: Store, args: &[String], bench: Option<bench::Bench>, cx: &mut App) -> Result<(), String> {
     let language = store.settings(None).language;
     ade_host::start(host, root, store, args, bench.is_some())?;
@@ -141,6 +130,7 @@ fn start(host: &shell::AppHandle, root: &std::path::Path, store: Store, args: &[
     live::install(cx);
     ui::settings::install(cx);
     ui::appearance::follow(cx);
+    app_icon::follow(cx);
     ui::settings::memory::bind(cx);
     #[cfg(feature = "driver")]
     e2e::listen(cx);

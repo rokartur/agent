@@ -88,10 +88,15 @@
   }
 }
 
-/* The OS accent tints the text selection, at 0x5c alpha; theme.ts sets
+/* The chosen accent, or the OS's, tints the text selection, at 0x5c alpha; theme.ts sets
    --system-accent. */
 :root {
   --selection: color-mix(in srgb, var(--system-accent) 36%, transparent);
+  --accent-ink: var(--system-accent);
+}
+/* Yellow, green and teal have under 3:1 on a light window, so text and the focus ring take a darker shade. */
+:root[data-theme="light"] {
+  --accent-ink: oklch(from var(--system-accent) min(l, 0.6) c h);
 }
 
 ::selection {

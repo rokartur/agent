@@ -132,6 +132,7 @@ pub fn opened(label: &str, window: &mut Window, cx: &mut App) {
         shell.app.clone()
     });
     app.opened(label, state_of(window));
+    crate::app_icon::opened(window, cx);
     // Kept by the callback below, which lives as long as the window.
     let watcher = cx.new(|cx| Watcher {
         _changes: {

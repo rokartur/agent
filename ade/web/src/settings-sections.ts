@@ -198,6 +198,13 @@ const BUILT_IN: readonly SettingsSectionDefinition[] = [
         searchTerms: [msg("appearance light dark system mode")],
       },
       {
+        id: "accent-color",
+        title: msg("Accent color"),
+        searchTerms: [
+          msg("highlight tint buttons links selection red orange yellow green teal blue violet purple magenta pink"),
+        ],
+      },
+      {
         id: "theme",
         targetId: "settings-page-appearance",
         title: msg("Themes"),
@@ -219,6 +226,11 @@ const BUILT_IN: readonly SettingsSectionDefinition[] = [
         id: "new-session-background",
         title: msg("New session background"),
         searchTerms: [msg("backdrop wallpaper picture empty chat thread dither horizon space")],
+      },
+      {
+        id: "app-icon",
+        title: msg("App icon"),
+        searchTerms: [msg("dock taskbar logo figure shape color eyes emotion mood face distance size")],
       },
       {
         id: "interface-font",

@@ -707,5 +707,9 @@
   "Reset sidebar thread rows to default": "Rétablir les lignes des fils de la barre latérale par défaut",
   "Configure background activity": "Configurer l’activité en arrière-plan",
   "Set how often the background checks run and when they pause.": "Définissez la fréquence des vérifications en arrière-plan et quand elles s’interrompent.",
-  "There is no preview of this file.": "Ce fichier n’a pas d’aperçu."
+  "There is no preview of this file.": "Ce fichier n’a pas d’aperçu.",
+  "Accent color": "Couleur d’accentuation",
+  "App icon": "Icône de l’app",
+  "highlight tint buttons links selection red orange yellow green teal blue violet purple magenta pink": "surbrillance teinte boutons liens sélection rouge orange jaune vert turquoise bleu violet pourpre magenta rose",
+  "dock taskbar logo figure shape color eyes emotion mood face distance size": "dock barre des tâches logo figure forme couleur yeux émotion humeur visage distance taille"
 }

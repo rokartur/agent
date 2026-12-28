@@ -13,6 +13,7 @@ use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, KeyDownEvent, Role
 use super::cards::Cards;
 use super::controls::{FontField, Lines, Range, Sample, aside, choice, fold, milliseconds, panel_demo, percent, pixels, plain_row, row, sample, section, toggle, words};
 use super::editor::Editor;
+use super::icon_picker::Picker;
 use super::model::{self, ChatWidth, Fold, Forced, Identification, Limits, PreviewWidth, Scheme, Settings, Status, reveal_of, rows};
 use super::themes::Mode;
 use super::{Appearance, appearance, change, dialogs, set};
@@ -43,6 +44,7 @@ pub(super) struct AppearancePage {
     scroll: ScrollHandle,
     message: SharedString,
     pub(super) cards: Cards,
+    pub(super) icons: Picker,
     pub(super) editor: Option<Entity<Editor>>,
     /// What had the focus when the editor opened: it has it back.
     opener: Option<FocusHandle>,
@@ -85,6 +87,7 @@ impl AppearancePage {
             scroll: ScrollHandle::new(),
             message: SharedString::default(),
             cards: Cards::new(window, cx),
+            icons: Picker::new(cx),
             editor: None,
             opener: None,
             fonts,
@@ -215,13 +218,17 @@ impl AppearancePage {
             "Reset color settings",
             "Color settings reset.",
             |settings, d| {
+                settings.accent = d.accent;
                 (settings.scheme, settings.light_theme, settings.dark_theme, settings.contrast, settings.high_contrast, settings.glass) =
                     (d.scheme, d.light_theme, d.dark_theme, d.contrast, d.high_contrast, d.glass)
             },
             cx,
         );
+        let accents = self.accents(window, cx);
+        let about = "Buttons, switches, links, the text selection and the focus ring. Auto takes the theme's color or your computer's.";
         let lines = Lines::default()
             .row(row(Some(rows::SCHEME), "Color scheme", "System follows the light or dark setting of your computer.", scheme, window, cx))
+            .row(row(Some(rows::ACCENT), "Accent color", about, accents, window, cx))
             .row(light)
             .row(dark)
             .row(row(Some(rows::CONTRAST), "Contrast", "Text and borders, 50–200%. 100% is the theme as designed.", contrast, window, cx))
@@ -484,6 +491,7 @@ impl Render for AppearancePage {
             .child(self.theme_section(room, window, cx))
             .children(self.editor.clone())
             .child(self.background(room, window, cx))
+            .child(self.app_icon(window, cx))
             .child(self.layout(window, cx))
             .child(self.typography(window, cx));
         div()

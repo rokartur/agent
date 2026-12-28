@@ -6,6 +6,7 @@ mod computer;
 mod faces;
 mod figure;
 mod figures;
+pub use figures::{Drawing, MIDDLE};
 mod form;
 mod import;
 mod inbox;

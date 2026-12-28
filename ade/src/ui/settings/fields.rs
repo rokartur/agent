@@ -223,7 +223,7 @@ impl RenderOnce for Layers {
         let accent = chain.state == State::Overridden || !chain.overridden_by.is_empty();
         let name = tr_with("{overrideSummary}. Show where this value comes from", &[("overrideSummary", &summary)], cx);
         let look = look(cx);
-        let (color, over, strong) = (if accent { look.window_primary } else { look.text_muted }, look.surface_muted, look.foreground);
+        let (color, over, strong) = (if accent { look.settings_primary } else { look.text_muted }, look.surface_muted, look.foreground);
         let tip = summary.clone();
         Popover::new("layers")
             .align(Align::Start)
@@ -264,7 +264,7 @@ fn chain_list(chain: &Inheritance, cx: &mut App) -> impl IntoElement + use<> {
         let over = effective.is_none_or(|effective| index < effective);
         let value: SharedString = layer.value.clone().map(Into::into).unwrap_or_else(|| if over { tr("Inherits", cx) } else { SharedString::default() });
         let look = look(cx);
-        let mark = div().size(px(14.)).flex_none().text_color(look.window_primary).children(layer.effective.then(|| icon("check", 14.)));
+        let mark = div().size(px(14.)).flex_none().text_color(look.settings_primary).children(layer.effective.then(|| icon("check", 14.)));
         let name = div().min_w_0().flex_1().truncate().child(label).when(layer.effective, |name| name.font_weight(gpui_kit::FontWeight::MEDIUM).text_color(look.foreground));
         let value = div().flex().flex_none().items_center().gap(px(6.)).font_features(tabular()).child(div().max_w(px(128.)).truncate().child(value)).child(mark);
         let row = div().id(index).when(layer.effective, |row| row.data("effective", "").bg(fade(look.foreground, 0.06)));

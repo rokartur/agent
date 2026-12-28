@@ -1521,5 +1521,9 @@
   "Reset sidebar thread rows to default": "Przywróć domyślne wiersze wątków w pasku bocznym",
   "Configure background activity": "Skonfiguruj aktywność w tle",
   "Set how often the background checks run and when they pause.": "Ustaw, jak często działają sprawdzenia w tle i kiedy się wstrzymują.",
-  "There is no preview of this file.": "Nie ma podglądu tego pliku."
+  "There is no preview of this file.": "Nie ma podglądu tego pliku.",
+  "Accent color": "Kolor akcentu",
+  "App icon": "Ikona aplikacji",
+  "highlight tint buttons links selection red orange yellow green teal blue violet purple magenta pink": "wyróżnienie odcień przyciski linki zaznaczenie czerwony pomarańczowy żółty zielony morski niebieski fioletowy purpurowy magenta różowy",
+  "dock taskbar logo figure shape color eyes emotion mood face distance size": "dock pasek zadań logo postać kształt kolor oczy emocja nastrój mina twarz odległość rozmiar"
 }
