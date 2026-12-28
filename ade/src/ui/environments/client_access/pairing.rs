@@ -15,13 +15,12 @@ use super::settings::{reread, view};
 use crate::host;
 use crate::look::{look, mono_family, radius, text};
 use crate::query::Held;
-use crate::ui::environments::parts::{footer, kept_focus, paragraph, problem, sm, small, status, wide, words, xs};
+use crate::ui::environments::parts::{footer, kept_focus, one_time_code, paragraph, problem, sm, small, status, wide, words, xs};
 use crate::ui::kit::badge::Badge;
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::checkbox::Checkbox;
 use crate::ui::kit::dialog::{Dialog, Handle, Header, body};
 use crate::ui::kit::input::{Input, InputState};
-use crate::ui::kit::label::Label;
 use crate::ui::kit::{focus_ring, focus_visible};
 
 /// A pairing a command of this computer asked for, `review-client-pairing`: the owner reviews it and only then is a
@@ -306,7 +305,7 @@ impl Pairing {
     }
 
     /// A pairing's secret for the owner to hand to one device.
-    fn code(&self, ticket: &PairingTicket, view: &ClientAccessView, cx: &mut Context<Pairing>) -> Div {
+    fn code(&self, ticket: &PairingTicket, view: &ClientAccessView, window: &mut Window, cx: &mut Context<Pairing>) -> Div {
         let done = footer().child(Button::new("done").label("Done").on_click(cx.listener(|this, _, window, cx| this.close(window, cx))));
         let over = match ticket_state(ticket, view) {
             TicketState::Used if self.listed => Some("A device used this link and is paired. The code no longer works."),
@@ -327,8 +326,7 @@ impl Pairing {
             None => sm().text_color(look.text_secondary).child("This link is too long for a QR code. Copy it or type the code.").into_any_element(),
         };
         let link = xs().font_family(mono_family(cx)).rounded(radius::MD).border_1().border_color(look.border).px(px(8.)).py(px(4.)).child(words("link", ticket.link.clone(), cx));
-        // Letters set apart cannot be selected here, so the button is what copies them.
-        let code = text(div(), 400, 18., 28.).font_family(mono_family(cx)).child(Label::new(ticket.code.clone()).tracking(0.1));
+        let code = one_time_code(ticket.code.clone(), window, cx);
         let part = || div().flex().flex_col().gap(px(4.));
         let scopes: Vec<_> = ticket.scopes.iter().map(|scope| scope.name().to_string()).collect();
         form()
@@ -388,7 +386,7 @@ impl Render for Pairing {
             return div().child(said).child(Button::new("cancel").label("Cancel").on_click(cx.listener(|this, _, window, cx| this.close(window, cx))));
         };
         if let Some(ticket) = self.ticket.clone() {
-            return self.code(&ticket, &view, cx);
+            return self.code(&ticket, &view, window, cx);
         }
         let permissions = if self.purpose == Purpose::Terminal {
             let label = "Allow this device to read sessions and run shell commands as your user";

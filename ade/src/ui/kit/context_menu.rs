@@ -12,7 +12,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Bounds, Context, ElementId, Entity, KeyDownEvent, MouseButton, Pixels, Point, SharedString, Window, div, point, px, size};
 
 use super::menu::{self, Build, Dress, Items, Tree, panel};
-use super::overlay::{Align, Floating, Initial, Kind, Motion, Place, Popup, Side, Start};
+use super::overlay::{Align, Floating, Initial, Kind, Motion, Place, Popup, Pose, Side, Start};
 use crate::look::duration;
 
 /// The context menu of a window; one is open at a time.
@@ -118,7 +118,7 @@ pub fn named_context_menu<E: InteractiveElement + ParentElement>(element: E, nam
         })
 }
 
-const MOTION: Motion = Motion { enter: duration::FAST, exit: duration::INSTANT, slide: std::time::Duration::ZERO, from: 0., to: 0. };
+const MOTION: Motion = Motion { enter: duration::FAST, exit: duration::INSTANT, slide: std::time::Duration::ZERO, from: 0., to: 0., grow: duration::CONSIDERED, small: 0.96, shrunk: 0.98 };
 
 impl RootPlugin for ContextMenus {
     fn has_open_layers(&self, cx: &App) -> bool {
@@ -132,7 +132,7 @@ impl Render for ContextMenus {
         Tree::follow(&self.tree, &self.popup, cx);
         let motion = if self.tree.read(cx).dress == Dress::Menu { menu::MOTION } else { MOTION };
         let shown = motion.sample(&ElementId::from("context-menu"), self.popup.read(cx).is_open(), window, cx);
-        let floating = shown.zip(self.content.clone()).map(|((opacity, _), content)| {
+        let floating = shown.zip(self.content.clone()).map(|(Pose { opacity, scale, .. }, content)| {
             let tree = self.tree.clone();
             Floating {
                 at: self.at.clone(),
@@ -140,6 +140,7 @@ impl Render for ContextMenus {
                 popup: self.popup.clone(),
                 depth: 0,
                 shift: 0.,
+                scale,
                 build: Some(Box::new(move |anchor, window, cx| panel(&tree, 0, &content, anchor, opacity, window, cx))),
             }
         });

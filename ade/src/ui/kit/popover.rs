@@ -16,7 +16,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Bounds, ClickEvent, ElementId, Entity, FocusHandle, Pixels, Point, Role, SharedString, StyleRefinement, Window, div, px};
 
 pub use super::overlay::{Align, Initial, Side, Trigger};
-use super::overlay::{Anchored, CONTEXT, Change, Close, Floating, Kind, Motion, Opens, Over, Place, Pointer, Popup};
+use super::overlay::{Anchored, CONTEXT, Change, Close, Floating, Kind, Motion, Opens, Over, Place, Pointer, Popup, Pose};
 use crate::look::elements::Asks;
 use crate::look::{look, radius, raised, text};
 use crate::ui::popup;
@@ -192,7 +192,7 @@ impl RenderOnce for Popover {
             Some(trigger) => trigger(Trigger { open, focus }),
             None => div().absolute().size_0().into_any_element(),
         };
-        let floating = motion.zip(self.content).map(|((opacity, shift), content)| {
+        let floating = motion.zip(self.content).map(|(Pose { opacity, shift, scale }, content)| {
             let (state, flows, name, style) = (popup_state.clone(), self.flows, self.name, self.style);
             Floating {
                 at: self.anchor.map_or_else(|| at.clone(), |bounds| Rc::new(std::cell::Cell::new(bounds))),
@@ -200,6 +200,7 @@ impl RenderOnce for Popover {
                 popup: popup_state.clone(),
                 depth: 0,
                 shift,
+                scale,
                 build: Some(Box::new(move |_, window, cx| {
                     let content = content(&state, window, cx);
                     let look = look(cx);

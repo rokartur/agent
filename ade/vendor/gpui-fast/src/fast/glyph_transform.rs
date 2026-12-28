@@ -62,7 +62,8 @@ impl Window {
     ///
     /// Transformed glyphs are rendered without subpixel antialiasing and are
     /// still clipped to the content mask.
-    pub(crate) fn with_glyph_transformation<R>(
+    // Agent's change: public, for a tilted chip.
+    pub fn with_glyph_transformation<R>(
         &mut self,
         transformation: TransformationMatrix,
         f: impl FnOnce(&mut Self) -> R,
@@ -90,7 +91,7 @@ pub(crate) fn current(window: &Window) -> TransformationMatrix {
 
 /// Whether glyphs painted now are transformed.
 pub(crate) fn is_transformed(window: &Window) -> bool {
-    window.fast_glyph_transformation.0.is_some()
+    window.fast_glyph_transformation.0.is_some() || crate::fast::element_scale::active(window)
 }
 
 /// Whether a glyph in `font_id` at `font_size` painted now is rendered with

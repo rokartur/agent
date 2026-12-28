@@ -1009,6 +1009,7 @@ impl Workspace {
                 }
             }
         };
+        window.takes_focus_from_field();
         focus.focus(window, cx);
         self.page = Some(OpenPage { page, view, focus });
         cx.notify();

@@ -16,7 +16,7 @@ use super::editor::Editor;
 use super::model::{self, ChatWidth, Fold, Forced, Identification, Limits, PreviewWidth, Scheme, Settings, Status, reveal_of, rows};
 use super::themes::Mode;
 use super::{Appearance, appearance, change, dialogs, set};
-use crate::look::page::{px, text};
+use crate::look::page::px;
 use crate::look::look;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::scroll_area::ScrollArea;
@@ -194,7 +194,7 @@ impl AppearancePage {
                     let id = id.clone();
                     let _ = set(cx, move |settings| settings.set_theme(mode, &id));
                 })
-                .w(px(192.));
+                .w(gpui_kit::px(192.));
             row(None, label, description, select, window, cx)
         };
         let light = theme(Mode::Light, "Light theme", "Used when the interface is light.", window, cx);
@@ -236,7 +236,7 @@ impl AppearancePage {
         let import = Button::new("import").variant(Variant::Secondary).size_of(Size::Sm).label("Import theme…").on_click(cx.listener(|_, _, window, cx| dialogs::import(cx.weak_entity(), window, cx)));
         let label = if self.editor.is_some() { "Close the editor" } else { "Theme editor" };
         let editor = Button::new("theme editor").variant(Variant::Secondary).size_of(Size::Sm).label(label).on_click(cx.listener(|page, _, window, cx| page.toggle_editor(window, cx)));
-        let line = text(div(), 400, 14., 20.).min_w_0().text_color(look(cx).text_secondary).child(format!("Pick a theme for {} mode. Hover or focus one to preview it.", mode.name()));
+        let line = crate::look::text(div(), 400, 14., 20.).min_w_0().text_color(look(cx).text_secondary).child(format!("Pick a theme for {} mode. Hover or focus one to preview it.", mode.name()));
         let head = plain_row(true).child(div().flex().flex_wrap().items_center().gap(px(8.)).child(line).child(div().flex().flex_wrap().gap(px(8.)).ml_auto().child(import).child(editor)));
         let lines = self.themes(room, Lines::default().row(head), window, cx);
         section("Themes", Some(rows::THEMES), lines, window, cx)
@@ -245,7 +245,7 @@ impl AppearancePage {
     fn background(&mut self, room: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let plain = appearance(cx).effective.high_contrast;
         let words = if plain { "High contrast is on, so an empty session stays plain whatever is chosen here." } else { "What an empty session shows until its first message." };
-        let line = plain_row(true).child(text(div(), 400, 14., 20.).min_w_0().text_color(look(cx).text_secondary).child(words));
+        let line = plain_row(true).child(crate::look::text(div(), 400, 14., 20.).min_w_0().text_color(look(cx).text_secondary).child(words));
         let cards = self.backdrops(room, window, cx);
         section("New session background", Some(rows::BACKDROP), Lines::default().row(line).other(cards), window, cx)
     }
@@ -453,16 +453,16 @@ impl Render for AppearancePage {
             .flex()
             .flex_wrap()
             .items_center()
-            .gap(px(8.))
-            .child(text(div(), 500, 18., 28.).id("title").track_focus(&self.heading).role(Role::Heading).aria_level(1).aria_label("Appearance").child("Appearance"))
+            .gap(gpui_kit::px(8.))
+            .child(crate::look::text(div(), 500, 18., 28.).id("title").track_focus(&self.heading).role(Role::Heading).aria_level(1).aria_label("Appearance").child("Appearance"))
             .child(div().flex_1())
             .child(quiet("undo", "Undo").name(if can_undo { "Undo" } else { "Nothing to undo" }).disabled(!can_undo).on_click(cx.listener(|page, _, _, cx| page.undo(false, cx))))
             .child(quiet("redo", "Redo").disabled(!can_redo).on_click(cx.listener(|page, _, _, cx| page.undo(true, cx))))
             .child(quiet("done", "Done").on_click(move |_, window, cx| place.close(window, cx)));
         let secondary = look(cx).text_secondary;
-        let message = text(div(), 400, 14., 20.).id("message").role(Role::Status).aria_label(self.message.clone()).min_h(px(20.)).text_color(secondary).child(self.message.clone());
+        let message = crate::look::text(div(), 400, 14., 20.).id("message").role(Role::Status).aria_label(self.message.clone()).min_h(gpui_kit::px(20.)).text_color(secondary).child(self.message.clone());
         let damaged = damaged.then(|| {
-            text(div(), 400, 14., 20.).id("damaged").role(Role::Status).text_color(secondary).child("The saved appearance could not be read, so the defaults are shown. The next change replaces it.")
+            crate::look::text(div(), 400, 14., 20.).id("damaged").role(Role::Status).text_color(secondary).child("The saved appearance could not be read, so the defaults are shown. The next change replaces it.")
         });
         let body = div()
             .flex()
@@ -487,8 +487,8 @@ impl Render for AppearancePage {
             .min_h_0()
             .min_w_0()
             .flex_col()
-            .gap(px(12.))
-            .p(px(16.))
+            .gap(gpui_kit::px(12.))
+            .p(gpui_kit::px(16.))
             .text_color(look(cx).foreground)
             .child(header)
             .child(message)

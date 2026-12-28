@@ -5,13 +5,14 @@ use std::rc::Rc;
 
 use ade_host::tool_settings::RoutingEdit;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Focusable as _, Pixels, SharedString, Task, Window, deferred, div, px};
+use gpui_kit::{AnyElement, App, Pixels, SharedString, Task, Window, div, px};
 use serde_json::Value;
 
-use super::parts::{failed, keys};
+use super::parts::failed;
 use crate::i18n::{tr, tr_with};
-use crate::look::{look, radius, text};
+use crate::look::{look, text};
 use crate::ui::kit::button::{Button, Size, Variant};
+use crate::ui::kit::datalist::{Offer, datalist};
 use crate::ui::kit::input::Input;
 use crate::ui::kit::select::{Choice, Select};
 use crate::ui::kit::switch::Switch;
@@ -81,14 +82,14 @@ impl Page<'_> {
         let pinned = if field == "model" { word(self.data, "default_model") } else { "" };
         let stored = if pinned.is_empty() { word(self.data, field) } else { pinned }.to_string();
         let disabled = self.disabled || !pinned.is_empty();
-        let known = if field == "image_model" { Vec::new() } else { ids(&words(&self.data["models"])) };
+        let known = if field == "image_model" { Vec::new() } else { ids(&words(&self.data["models"])).into_iter().map(|id| Offer { value: id.into(), about: SharedString::default() }).collect() };
         let control = window.with_id(field, |window| {
             let draft = Draft::of("model", &stored, "Automatic", window, cx);
             let typed = Draft::text(&draft, cx).trim().to_string();
             let able = !disabled && typed != stored && !(field == "model" && typed.is_empty());
             let submit = move |value: &str, cx: &mut App| set(field, value.trim(), cx);
             Draft::on_submit(&draft, able.then(|| Rc::new(move |typed: String, _: &mut Window, cx: &mut App| submit(&typed, cx)) as Submit), cx);
-            let offers = offers(&draft, &typed, &known, window, cx);
+            let offers = datalist("Models", &draft.read(cx).input.clone(), &known, 36., window, cx);
             let input = Input::new(&draft.read(cx).input.clone(), title).disabled(disabled).w_full();
             div()
                 .flex()
@@ -269,96 +270,6 @@ fn ids(models: &[String]) -> Vec<String> {
     ids
 }
 
-const OFFERED: usize = 8;
-
-/// The known ids that have what is typed in them; one that stands there whole needs no offer.
-fn matching<'a>(known: &'a [String], typed: &str) -> Vec<&'a String> {
-    let typed = typed.to_lowercase();
-    if typed.is_empty() || known.iter().any(|id| id.to_lowercase() == typed) {
-        return Vec::new();
-    }
-    known.iter().filter(|id| id.to_lowercase().contains(&typed)).take(OFFERED).collect()
-}
-
-/// Takes the offer at this place of the list.
-type Take = Rc<dyn Fn(usize, &mut Window, &mut App)>;
-
-/// What the system's `<datalist>` was: ids to pick with the arrows and Enter, or the pointer, while the field is typed in.
-fn offers(draft: &gpui_kit::Entity<Draft>, typed: &str, known: &[String], window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-    let input = draft.read(cx).input.clone();
-    let focus = input.focus_handle(cx);
-    let marked = window.use_keyed_state("marked", cx, |_, _| None::<usize>);
-    let left = window.use_keyed_state("dismissed", cx, |_, _| None::<String>);
-    let dirty = draft.read(cx).input.read(cx).value().as_ref() != "" && focus.is_focused(window) && left.read(cx).as_deref() != Some(typed);
-    let found: Vec<SharedString> = if dirty { matching(known, typed).into_iter().cloned().map(Into::into).collect() } else { Vec::new() };
-    let found = Rc::new(found);
-    let at = marked.read(cx).filter(|at| *at < found.len());
-    let take: Take = {
-        let (found, input, marked) = (found.clone(), input, marked.clone());
-        Rc::new(move |at, window, cx| {
-            input.update(cx, |input, cx| input.set_value(found[at].clone(), window, cx));
-            super::parts::put(&marked, None, cx);
-        })
-    };
-    let (count, picks, now) = (found.len(), take.clone(), typed.to_string());
-    let pressed = move |key: &gpui_kit::Keystroke, window: &mut Window, cx: &mut App| {
-        if count == 0 || key.modifiers.modified() {
-            return false;
-        }
-        match (key.key.as_str(), at) {
-            ("down", _) => super::parts::put(&marked, Some(at.map_or(0, |at| (at + 1) % count)), cx),
-            ("up", _) => super::parts::put(&marked, Some(at.map_or(count - 1, |at| (at + count - 1) % count)), cx),
-            ("escape", _) => super::parts::put(&left, Some(now.clone()), cx),
-            ("enter", Some(at)) => picks(at, window, cx),
-            _ => return false,
-        }
-        true
-    };
-    keys(&focus, pressed, window, cx);
-    if found.is_empty() {
-        return None;
-    }
-    let (border, ground, over) = (look(cx).border, look(cx).surface_raised, look(cx).surface_muted);
-    let rows = found.iter().enumerate().map(|(row, id)| {
-        let take = take.clone();
-        text(div(), 400, 14., 20.)
-            .id(row)
-            .role(gpui_kit::Role::ListBoxOption)
-            .aria_label(id.clone())
-            .aria_selected(at == Some(row))
-            .rounded(radius::MD)
-            .px(px(8.))
-            .py(px(4.))
-            .cursor_pointer()
-            .hover(move |style| style.bg(over))
-            .when(at == Some(row), |line| line.bg(over))
-            // Before the press takes the focus from the field.
-            .on_mouse_down(gpui_kit::MouseButton::Left, move |_, window, cx| {
-                window.prevent_default();
-                cx.stop_propagation();
-                take(row, window, cx);
-            })
-            .child(id.clone())
-    });
-    let list = div()
-        .id("models")
-        .role(gpui_kit::Role::ListBox)
-        .aria_label("Models")
-        .absolute()
-        .top(px(36.))
-        .left_0()
-        .right_0()
-        .occlude()
-        .rounded(radius::LG)
-        .border_1()
-        .border_color(border)
-        .bg(ground)
-        .p(px(4.))
-        .shadow(vec![crate::look::shadow(0.12, 4., 16., 0.)])
-        .children(rows.collect::<Vec<_>>());
-    Some(deferred(list).with_priority(1).into_any_element())
-}
-
 /// The sections of `area` (appearance, providers, tools, chat, general, labs).
 pub fn agent_defaults(area: &'static str, locked: bool, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     let held = routing(cx);
@@ -412,10 +323,8 @@ mod tests {
     }
 
     #[test]
-    fn a_model_is_offered_once_and_not_when_it_stands_there_whole() {
+    fn a_model_is_offered_once() {
         let known = ids(&list(&["openai/gpt-5", "openai-codex/gpt-5", "openrouter/meta/llama", "local"]));
         assert_eq!(known, ["gpt-5", "meta/llama", "local"]);
-        assert_eq!(matching(&known, "GPT"), ["gpt-5"]);
-        assert!(matching(&known, "gpt-5").is_empty() && matching(&known, "").is_empty());
     }
 }

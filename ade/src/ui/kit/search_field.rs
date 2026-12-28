@@ -62,6 +62,7 @@ impl RenderOnce for SearchField {
                 .opacity(shown)
                 .transition_colors(duration::FAST)
                 .hover(move |style| style.bg(back).text_color(foreground))
+                .active(|style| style.scale(0.96))
                 .on_click(move |_, window, cx| clear(&state, window, cx))
                 .child(icon("x", 16.))
                 .children(ring)

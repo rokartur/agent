@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use gpui_kit::base;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, ElementId, FocusHandle, Pixels, SharedString, StyleRefinement, Window, div, px, transparent_black};
+use gpui_kit::{AnyElement, App, ClickEvent, DefiniteLength, ElementId, FocusHandle, Length, Pixels, SharedString, StyleRefinement, Window, div, px, transparent_black};
 
 use super::{focus_ring, focus_visible};
 use crate::look::elements::{self, Hook};
@@ -236,13 +236,21 @@ impl RenderOnce for Button {
         button.style().refine(&self.style);
         let button = elements::hook(button, Hook::Button, cx);
         let over = self.hover;
+        // What a popup stands at keeps its size.
+        let down = match self.style.size.width {
+            _ if self.loading || self.expanded.is_some() => 1.,
+            Some(Length::Definite(DefiniteLength::Fraction(_))) => 0.98,
+            Some(Length::Definite(DefiniteLength::Absolute(width))) if width.to_pixels(window.rem_size()) > px(240.) => 0.98,
+            Some(Length::Definite(DefiniteLength::Absolute(width))) if width.to_pixels(window.rem_size()) <= px(48.) => 0.92,
+            _ => 0.97,
+        };
         button
             .hover(move |style| {
                 let mut style = style.bg(hover.0).text_color(hover.1);
                 style.refine(&over);
                 style
             })
-            .active(move |style| style.bg(pressed).text_color(hover.1))
+            .active(move |style| style.bg(pressed).text_color(hover.1).scale(down))
             .when_some(self.name.or(self.label), |button, name| button.accessibility_label(name))
             .when_some(self.pressed, |button, pressed| button.aria_toggled(if pressed { gpui_kit::Toggled::True } else { gpui_kit::Toggled::False }))
             .when_some(self.expanded, |button, expanded| button.aria_expanded(expanded))

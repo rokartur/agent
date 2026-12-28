@@ -50,7 +50,7 @@ use std::rc::{Rc, Weak};
 use ade_host::keybindings::KeyFile;
 use gpui_kit::base::{Root, TextSelection};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyWindowHandle, App, Entity, Global, Keystroke, KeystrokeEvent, SharedString, Subscription, Window, WindowId};
+use gpui_kit::{AnyWindowHandle, App, Entity, FocusHandle, Global, Keystroke, KeystrokeEvent, SharedString, Subscription, Window, WindowId};
 
 use self::dispatch::{Decision, Focus, Keyboard, Undo, backs_out};
 pub use self::press::Press;
@@ -262,6 +262,31 @@ pub fn take(cx: &mut App) {
 /// without one and are whole.
 pub fn composing(stroke: &Keystroke) -> bool {
     !matches!(stroke.key.as_str(), "enter" | "tab") && stroke.is_ime_in_progress()
+}
+
+type Pressed = Rc<dyn Fn(&Keystroke, &mut Window, &mut App) -> bool>;
+
+struct Inside {
+    pressed: Pressed,
+    _heard: Subscription,
+}
+
+/// Hands the keys pressed inside `root` to `pressed` before a field there takes them; it answers whether the key was
+/// its own.
+pub fn inside(root: &FocusHandle, pressed: impl Fn(&Keystroke, &mut Window, &mut App) -> bool + 'static, window: &mut Window, cx: &mut App) {
+    let pressed: Pressed = Rc::new(pressed);
+    let (root, first) = (root.clone(), pressed.clone());
+    let keys = window.use_keyed_state("keys", cx, |_, cx| {
+        let this = cx.weak_entity();
+        let heard = cx.intercept_keystrokes(move |event, window, cx| {
+            let Some(pressed) = this.read_with(cx, |keys: &Inside, _| keys.pressed.clone()).ok() else { return };
+            if !composing(&event.keystroke) && root.contains_focused(window, cx) && pressed(&event.keystroke, window, cx) {
+                cx.stop_propagation();
+            }
+        });
+        Inside { pressed: first, _heard: heard }
+    });
+    keys.update(cx, |keys, _| keys.pressed = pressed);
 }
 
 /// Whether the key press being dispatched is a command's or another view's already.
