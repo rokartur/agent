@@ -6,7 +6,9 @@
 // font rows turn "Separate fonts" on, since they are only there with it.
 import { Button } from "@rokartur/ui/button";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { isTauri } from "@tauri-apps/api/core";
 import { BackdropCards } from "./appearance-backdrops";
+import { AppIconPicker } from "./appearance-icons";
 import { Choice, Fold, FontField, Range, Row, Section, Select, Toggle } from "./appearance-controls";
 import { appearanceStore, useAppearance } from "./appearance";
 import { readEnv } from "./appearance-apply";
@@ -377,6 +379,18 @@ export function AppearancePage({
               }}
             />
           </Section>
+
+          {isTauri() && (
+            <Section title="App icon" id={ROWS.appIcon}>
+              <AppIconPicker
+                current={state.settings.appIcon}
+                choose={(appIcon, name) => {
+                  set({ appIcon });
+                  say(`${name} is the app icon.`);
+                }}
+              />
+            </Section>
+          )}
 
           <Section title="Layout and motion">
             <Row id={ROWS.chatWidth} title="Chat width" description="How wide the conversation and the composer are.">

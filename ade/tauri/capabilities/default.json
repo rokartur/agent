@@ -165,6 +165,7 @@
     "allow-take-opened",
     "allow-notify",
     "allow-set-badge",
+    "allow-set-app-icon",
     "allow-layout",
     "allow-save-layout",
     "allow-keybindings",

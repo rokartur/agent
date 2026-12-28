@@ -1,6 +1,7 @@
 // The appearance settings (T3-143, T3-144) as plain data: what they may hold, how they are stored, and what they
 // become on the document. Nothing here touches the DOM, so it is tested without one; appearance-apply.ts writes it.
 import { DEFAULT_THEME_ID, cleanStoredTheme, THEME_LIMITS, type Theme } from "./appearance-themes";
+import { APP_ICONS, OWN_ICON, type AppIcon } from "./app-icons";
 import { SCENE_IDS, type SceneId } from "./backdrops";
 
 export const STORAGE_KEY = "agent.appearance.v1";
@@ -23,6 +24,7 @@ export type Settings = {
   /** 40-100: how much of a menu or panel surface is paint rather than see-through. */
   glass: number;
   backdrop: Backdrop;
+  appIcon: AppIcon;
   chatWidth: ChatWidth;
   htmlPreviewWidth: "chat" | "wide" | "full";
   sharedPanelWidth: boolean;
@@ -55,6 +57,7 @@ export const DEFAULT_SETTINGS: Settings = {
   contrast: 100,
   glass: 80,
   backdrop: "horizon",
+  appIcon: OWN_ICON,
   chatWidth: "comfortable",
   htmlPreviewWidth: "chat",
   sharedPanelWidth: false,
@@ -145,6 +148,7 @@ export function normalizeSettings(raw: unknown): Settings {
     contrast: d.contrast,
     glass: d.glass,
     backdrop: oneOf(own.backdrop, ["none", ...SCENE_IDS], d.backdrop),
+    appIcon: oneOf(own.appIcon, APP_ICONS, d.appIcon),
     htmlPreviewWidth: oneOf(own.htmlPreviewWidth, ["chat", "wide", "full"], d.htmlPreviewWidth),
     chatWidth: oneOf(own.chatWidth, ["comfortable", "wide", "full"], d.chatWidth),
     sharedPanelWidth: bool(own.sharedPanelWidth, d.sharedPanelWidth),
@@ -616,6 +620,7 @@ export const ROWS = {
   contrast: "setting-appearance-contrast",
   glass: "setting-glass-opacity",
   backdrop: "new-session-background",
+  appIcon: "app-icon",
   chatWidth: "chat-width",
   htmlPreviewWidth: "html-preview-width",
   sharedPanelWidth: "shared-panel-width",

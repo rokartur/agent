@@ -63,6 +63,7 @@ dependencies = [
  "objc2-speech",
  "oo7",
  "open",
+ "png",
  "portable-pty",
  "raw-window-handle",
  "ring",

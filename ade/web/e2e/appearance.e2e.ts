@@ -563,6 +563,41 @@ test.describe("layout", () => {
     expect(await attr(page, "data-shared-panel-width")).toBe("true");
   });
 
+  test("app icon: a shape in a color, with eyes, near or far, is kept for the Dock and the next start, and Agent's own icon takes it away", async ({
+    session,
+  }) => {
+    const kept = join(session.home, ".agents/app/app-icon.png");
+    const option = (group: string, name: string) =>
+      appearance(session.page)
+        .getByRole("radiogroup", { name: group, exact: true })
+        .getByRole("radio", { name, exact: true });
+    await expect(option("App icon", "Agent")).toHaveAttribute("aria-checked", "true");
+    await expect(option("App icon color", "White on black")).toHaveAttribute("aria-checked", "true");
+    expect(existsSync(kept)).toBe(false);
+    await option("App icon", "Cat").click();
+    await expect.poll(() => existsSync(kept)).toBe(true);
+    const white = readFileSync(kept);
+    expect(white.subarray(1, 4).toString()).toBe("PNG");
+    await option("App icon color", "Blue").click();
+    await expect.poll(() => readFileSync(kept).equals(white)).toBe(false);
+    const calm = readFileSync(kept);
+    await option("App icon eyes", "Happy").click();
+    await expect.poll(() => readFileSync(kept).equals(calm)).toBe(false);
+    const medium = readFileSync(kept);
+    await choose(session.page, "App icon distance", "Far");
+    await expect.poll(() => readFileSync(kept).equals(medium)).toBe(false);
+    await session.restart();
+    await expect(option("App icon color", "Blue")).toHaveAttribute("aria-checked", "true");
+    await expect(option("App icon eyes", "Happy")).toHaveAttribute("aria-checked", "true");
+    const distance = appearance(session.page).getByRole("group", { name: "App icon distance", exact: true });
+    await expect(distance.getByRole("button", { name: "Far", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await option("App icon", "Agent").click();
+    await option("App icon color", "White on black").click();
+    await option("App icon eyes", "Calm").click();
+    await choose(session.page, "App icon distance", "Medium");
+    await expect.poll(() => existsSync(kept)).toBe(false);
+  });
+
   test("session background: a picture behind an empty session, chosen by pointer and by keyboard, painted in the theme's text color, kept, and gone when none is chosen", async ({
     session,
   }) => {

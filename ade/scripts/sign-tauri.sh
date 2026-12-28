@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Signs the Tauri app bundle inside out: CEF's libraries and framework, each helper app and the voice engine, then the
-# app. The hardened runtime blocks V8's JIT unless the helpers carry tauri/entitlements.plist too.
+# Signs the Tauri app bundle inside out: CEF's libraries and framework, each helper app, the voice engine and the Dock
+# plug-in, then the app. The hardened runtime blocks V8's JIT unless the helpers carry tauri/entitlements.plist too.
 # Signs with ADE_SIGN_IDENTITY ("Developer ID Application: ..."); ad hoc without it.
 # Usage: sign-tauri.sh <Agent.app>
 set -euo pipefail
@@ -18,6 +18,7 @@ for library in "$framework"/Libraries/*.dylib; do sign "$library"; done
 sign "$framework"
 for helper in "$app"/Contents/Frameworks/*Helper*.app; do sign --entitlements "$entitlements" "$helper"; done
 sign --identifier com.rokartur.agent.voice --entitlements "$(dirname "$entitlements")/voice-entitlements.plist" "$app/Contents/MacOS/ade-voice"
+sign "$app/Contents/PlugIns/AgentDockTile.docktileplugin"
 sign --entitlements "$entitlements" "$app"
 # An installed Agent checks this identifier when it accepts the signed replacement.
 requirement='identifier "com.rokartur.agent"'
