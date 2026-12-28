@@ -19,6 +19,11 @@ pub fn outline(cx: &App) -> Hsla {
 
 pub struct Neutral(AnyElement);
 
+/// `inside` with the rings of the part it is built from: a popup is drawn after that part.
+pub(super) fn inherit(inside: AnyElement) -> AnyElement {
+    if NEUTRAL.get() { neutral(inside).into_any_element() } else { inside }
+}
+
 pub fn neutral(inside: impl IntoElement) -> Neutral {
     Neutral(inside.into_any_element())
 }

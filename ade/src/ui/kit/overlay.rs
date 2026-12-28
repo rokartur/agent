@@ -558,7 +558,7 @@ impl Floating {
     }
 
     fn draw_at(self, priority: usize, window: &mut Window, cx: &mut App) {
-        let mut element = Deferred { floating: self, priority }.into_any_element();
+        let mut element = super::neutral::inherit(Deferred { floating: self, priority }.into_any_element());
         element.layout_as_root(size(AvailableSpace::MinContent, AvailableSpace::MinContent), window, cx);
         window.defer_draw(element, Point::default(), priority, None);
     }

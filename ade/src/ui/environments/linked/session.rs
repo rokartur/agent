@@ -14,7 +14,7 @@ use super::call::{LinkedCall, link_named};
 use super::data;
 use super::model::{Kind, Line, Lines, RemoteSession, read_updates};
 use crate::host;
-use crate::look::{look, text};
+use crate::look::{look, radius, text};
 use crate::query::{self, Held};
 use crate::ui::diagnostics::pressure;
 use crate::ui::environments::parts::{kept_focus, note, problem, rows, short_note, sm, small, status, truncated, wide, xs};

@@ -27,7 +27,7 @@ use super::kit::search_field::SearchField;
 use super::kit::select::{Choice, Select};
 use super::nav::{self, Go};
 use crate::host;
-use crate::look::{fade, look, page_width, text};
+use crate::look::{fade, look, page_width, radius, text};
 use crate::query::{self, Held};
 
 /// Below this width the list and the reply show one at a time, Tailwind's `md`.

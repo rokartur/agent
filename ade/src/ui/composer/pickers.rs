@@ -1293,6 +1293,7 @@ impl Pickers {
             .min_w(px(256.))
             .max_w(px(480.).min(window.viewport_size().width * 0.9))
             .max_h_full()
+            .p_0()
             .shadow(raised())
             .into_any_element()
     }
