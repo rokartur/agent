@@ -776,9 +776,10 @@ impl Render for UsagePage {
             .flex()
             .flex_col()
             .bg(look(cx).background)
-            .on_prepaint(move |bounds, _, cx| {
+            .on_prepaint(move |bounds, window, cx| {
                 page.update(cx, |page, cx| {
                     if page.width != Some(bounds.size.width) {
+                        window.draw_again();
                         page.width = Some(bounds.size.width);
                         cx.notify();
                     }

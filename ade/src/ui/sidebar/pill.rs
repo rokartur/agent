@@ -14,12 +14,12 @@ use serde_json::Value;
 use super::Sidebar;
 use crate::host;
 use crate::i18n::{tr, tr_with};
-use crate::look::{look, radius, text};
+use crate::look::{duration, look, radius, text};
 use crate::query::{self, Held};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::popover::Popover;
-use crate::ui::kit::tooltip;
+use crate::ui::kit::{motion, tooltip};
 use crate::ui::{desktop, drafts, providers};
 
 /// Seconds before a restart the user asked for, to think again.
@@ -323,6 +323,8 @@ impl Sidebar {
         let (secondary, danger, track, bar) = (look.text_secondary, look.danger, look.surface_muted, look.foreground);
         let line = |says: SharedString| text(div(), 400, 12., 16.).text_color(secondary).child(says);
         let progress = view.percent.map(|percent| {
+            let grows = base::Transition::new(duration::FAST).easing(motion::easing(motion::STANDARD));
+            let share = base::transition("progress share", percent as f32 / 100., grows, window, cx);
             div()
                 .id("progress")
                 .role(Role::ProgressIndicator)
@@ -332,7 +334,7 @@ impl Sidebar {
                 .overflow_hidden()
                 .rounded_full()
                 .bg(track)
-                .child(div().h_full().w(relative(percent as f32 / 100.)).bg(bar))
+                .child(div().h_full().w(relative(share)).bg(bar))
         });
         let small =
             |id: &'static str, quiet: bool, label: SharedString| Button::new(id).size_of(Size::Sm).variant(if quiet { Variant::Ghost } else { Variant::Primary }).disabled(pill.pending).label(label);

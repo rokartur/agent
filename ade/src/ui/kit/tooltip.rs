@@ -307,7 +307,7 @@ impl RenderOnce for Tooltip {
                         let off = point(near(placed.get().x), near(placed.get().y)) - at;
                         if state.off != off {
                             state.off = off;
-                            window.request_animation_frame();
+                            window.draw_again();
                         }
                     });
                 })

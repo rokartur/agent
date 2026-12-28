@@ -16,7 +16,7 @@ use gpui_kit::{AnyElement, App, Div, Hsla, Role, SharedString, Window, div, line
 use super::model::{self, Format, Key, PENDING, Tone};
 use super::parts::{Column, Kind, Room, Row, Table, banner, caps, column, cut, last_sample, mono, number, refresh_button, signal_actions, small, tiny, tone_color};
 use crate::i18n::{tr, tr_with};
-use crate::look::{fade, look, radius, text};
+use crate::look::{duration, fade, look, radius, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::badge::{Badge, Tone as BadgeTone};
 use crate::ui::kit::button::{Button, Size, Variant};
@@ -77,7 +77,14 @@ fn icon_stat(stat: IconStat, room: Room, cx: &App) -> Div {
     let label = tr(label, cx);
     // Its own state colors the icon alone, so the group carries the pointer over the whole block.
     let group: SharedString = format!("stat {label}").into();
-    let mark = div().flex().flex_none().text_color(fade(muted, 0.55)).group_hover(group.clone(), move |style| style.text_color(over)).child(icon(glyph, 14.));
+    let mark = div()
+        .id(group.clone())
+        .flex()
+        .flex_none()
+        .text_color(fade(muted, 0.55))
+        .transition_colors(duration::FAST)
+        .group_hover(group.clone(), move |style| style.text_color(over))
+        .child(icon(glyph, 14.));
     let number = mono(text(div(), 400, 24., 32.), cx).mt(px(10.)).overflow_hidden().whitespace_nowrap().text_color(tone_color(tone, cx));
     div()
         .group(group)

@@ -52,3 +52,29 @@ fn a_scaled_element_is_painted_around_its_middle() {
     assert_eq!(find(&quads, at(240., 240., 20.)).1, 8.);
     assert_eq!(letters, 1.);
 }
+
+struct Moved;
+
+impl Render for Moved {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let pill = div().absolute().left(px(-300.)).top(px(5.)).w(px(60.)).h(px(28.)).rounded(px(14.)).bg(red()).translate(px(320.), px(0.));
+        div().size_full().child(div().absolute().left(px(10.)).top(px(10.)).w(px(60.)).h(px(100.)).overflow_hidden().child(pill))
+    }
+}
+
+#[test]
+fn what_a_move_brings_into_sight_keeps_its_corners_and_is_cut_at_the_edge() {
+    let mut cx = TestAppContext::with_text_system(Arc::new(GlyphBoxTextSystem(NoopTextSystem)));
+    let window = cx.add_window(|_, _| Moved);
+    let quads = cx
+        .update_window(window.into(), |_, window, cx| {
+            window.draw(cx).clear(cx);
+            window.rendered_frame.scene.quads.iter().map(|quad| (quad.corner_radii.top_left.0, quad.content_mask.bounds)).collect::<Vec<_>>()
+        })
+        .unwrap();
+    // It stands from 30 to 90 and is seen up to 70, in device pixels from 60 to 140.
+    let inner: Vec<_> = quads.iter().filter(|quad| quad.0 == 0.).collect();
+    assert_eq!(inner.len(), 1, "{quads:?}");
+    assert!(inner[0].1.left().0 > 70. && inner[0].1.right().0 == 140., "{quads:?}");
+    assert!(quads.iter().all(|quad| quad.1.left().0 >= 60. && quad.1.right().0 <= 140.), "{quads:?}");
+}

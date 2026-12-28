@@ -976,6 +976,7 @@ impl QuestionForm {
                     let _ = this.update(cx, |this, cx| {
                         if this.width != bounds.size.width {
                             this.width = bounds.size.width;
+                            window.draw_again();
                             cx.defer_in(window, |_, _, cx| cx.notify());
                         }
                     });

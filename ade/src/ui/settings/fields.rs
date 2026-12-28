@@ -198,7 +198,7 @@ impl RenderOnce for FieldRow {
         let row = match chain {
             Some(chain) => {
                 let quiet = !matches!(chain.state, State::Overridden | State::Locked) && chain.overridden_by.is_empty();
-                row.inheritance(layers(chain, field, act), quiet)
+                row.inheritance(move |open| Layers { chain, field, act, open }, quiet)
             }
             None => row,
         };
@@ -208,20 +208,17 @@ impl RenderOnce for FieldRow {
 }
 
 /// The layers button of a row: the chain its value comes down, and at device scope the projects that override it.
-fn layers(chain: Inheritance, field: SettingField, act: Act) -> impl IntoElement {
-    Layers { chain, field, act }
-}
-
 #[derive(IntoElement)]
 struct Layers {
     chain: Inheritance,
     field: SettingField,
     act: Act,
+    open: super::layout::OnOpen,
 }
 
 impl RenderOnce for Layers {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Layers { chain, field, act } = self;
+        let Layers { chain, field, act, open } = self;
         let summary = chain.summary.text(cx);
         let accent = chain.state == State::Overridden || !chain.overridden_by.is_empty();
         let name = tr_with("{overrideSummary}. Show where this value comes from", &[("overrideSummary", &summary)], cx);
@@ -232,6 +229,7 @@ impl RenderOnce for Layers {
             .align(Align::Start)
             .w(px(320.))
             .p_0()
+            .on_change(move |is, _, cx| open(is, cx))
             .trigger(move |trigger| {
                 let button = gpui_kit::base::Button::new("layers trigger").track_focus(&trigger.focus).accessibility_label(name).size(px(20.)).flex_none().rounded(radius::SM).cursor_pointer();
                 let button = button.text_color(color).hover(move |style| style.bg(over).text_color(strong)).when(trigger.open, |button| button.bg(over).text_color(strong)).child(icon("layers", 12.));

@@ -194,7 +194,7 @@ impl Workspace {
             .bg(ground)
             .text_color(color)
             .map(|sign| if back { sign.left(place(progress)).justify_end().pr(px(8.)) } else { sign.right(place(progress)).pl(px(8.)) })
-            .child(icon(if back { "arrow-left" } else { "arrow-right" }, 16.).when(progress < 1., |icon| icon.opacity(0.4)));
+            .child(icon(if back { "arrow-left" } else { "arrow-right" }, 16.).when(progress < 1. || leaving.is_some(), |icon| icon.opacity(0.4)));
         let sign = match leaving {
             None => sign.into_any_element(),
             Some(count) => sign

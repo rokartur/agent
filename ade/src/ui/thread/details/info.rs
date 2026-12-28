@@ -25,6 +25,7 @@ use crate::query::{self, Held, Query};
 use crate::ui::automations::model::{describe_trigger, relative_time};
 use crate::ui::diagnostics::pressure::{self, Local};
 use crate::ui::icons::icon;
+use crate::ui::kit::motion::Turning;
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::switch::Switch;
 use crate::ui::kit::toast_stack::{self, Toast};
@@ -245,7 +246,7 @@ impl Render for Tasks {
             .text_color(muted)
             .hover(move |button| button.bg(over))
             .child(count)
-            .child(icon(if expanded { "chevron-down" } else { "chevron-right" }, 12.))
+            .child(Turning::new("tasks turn", icon("chevron-down", 12.), if expanded { 0. } else { -0.25 }))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.expanded = !this.expanded;
                 cx.notify();

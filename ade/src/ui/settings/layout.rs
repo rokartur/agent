@@ -21,7 +21,7 @@ use gpui_kit::{
 
 use super::policy;
 use crate::i18n::tr;
-use crate::look::{fade, grown, look, mix_srgb, page, page_width, radius, shadow, text};
+use crate::look::{duration, fade, grown, look, mix_srgb, page, page_width, radius, shadow, text};
 use crate::query::{self, Held};
 use crate::ui::icons::icon;
 use crate::ui::kit::input::{Input, InputState};
@@ -464,6 +464,10 @@ pub fn hover_group(row: &str) -> SharedString {
 
 type Reset = (SharedString, Press);
 
+/// Told whether the panel of a button is open.
+pub type OnOpen = Rc<dyn Fn(bool, &mut App)>;
+type Inherited = Box<dyn FnOnce(OnOpen) -> AnyElement>;
+
 #[derive(IntoElement)]
 pub struct Row {
     id: SharedString,
@@ -475,7 +479,7 @@ pub struct Row {
     says: Option<SharedString>,
     managed: bool,
     reset: Option<Reset>,
-    inheritance: Option<AnyElement>,
+    inheritance: Option<Inherited>,
     quiet: bool,
     beside: bool,
     control: Option<AnyElement>,
@@ -542,8 +546,10 @@ impl Row {
     }
 
     /// The button that shows where the value comes from; a `quiet` one only while the row is hovered or has the focus.
-    pub fn inheritance(mut self, button: impl IntoElement, quiet: bool) -> Row {
-        (self.inheritance, self.quiet) = (Some(button.into_any_element()), quiet);
+    /// `button` gets what to call when its panel opens and closes: it stays meanwhile.
+    pub fn inheritance<E: IntoElement>(mut self, button: impl FnOnce(OnOpen) -> E + 'static, quiet: bool) -> Row {
+        self.inheritance = Some(Box::new(|open| button(open).into_any_element()));
+        self.quiet = quiet;
         self
     }
 
@@ -593,8 +599,18 @@ impl RenderOnce for Row {
                 reset(window, cx);
             }))
         });
-        let shown = !self.quiet || (window.focus_is_visible() && focus.contains_focused(window, cx) && !focus.is_focused(window));
-        let inheritance = self.inheritance.map(|button| slot().when(!shown, |slot| slot.opacity(0.).group_hover(hover.clone(), |style| style.opacity(1.))).child(button));
+        let open = window.use_keyed_state(ElementId::Name(format!("{} layers", self.id).into()), cx, |_, _| false);
+        let shown = !self.quiet || *open.read(cx) || (window.focus_is_visible() && focus.contains_focused(window, cx) && !focus.is_focused(window));
+        let inheritance = self.inheritance.map(|button| {
+            let quiet = |slot: Stateful<Div>| slot.transition_colors(duration::FAST).when(!shown, |slot| slot.opacity(0.).group_hover(hover.clone(), |style| style.opacity(1.)));
+            let change: OnOpen = Rc::new(move |is, cx| {
+                open.update(cx, |open, cx| {
+                    *open = is;
+                    cx.notify();
+                })
+            });
+            slot().id("inheritance").when(self.quiet, quiet).child(button(change))
+        });
         let managed = if self.managed { policy::managed_by(window, cx) } else { None };
         let status = (self.status.is_some() || managed.is_some()).then(|| text(div(), 400, 12., 16.).mt(px(4.)).pt(px(2.)).text_color(muted).children(self.status).children(managed));
         // The room of the control's column stays when there is none.

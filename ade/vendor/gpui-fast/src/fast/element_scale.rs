@@ -2,7 +2,7 @@
 //! renderer knows of it; letters and icons are drawn from the size they have at rest, as Chromium draws a layer it
 //! animates. Where the pointer meets the subtree does not change.
 
-use crate::{Bounds, ContentMask, Pixels, Point, ScaledPixels, TransformationMatrix, Window, point, scene::Primitive, size};
+use crate::{Bounds, ContentMask, Pixels, Point, ScaledPixels, TransformationMatrix, Window, point, px, scene::Primitive, size};
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ElementScale {
@@ -29,16 +29,9 @@ impl ElementScale {
         }
     }
 
+    /// A mask of the subtree, whose stack [`Window::with_element_pose`] has turned into the subtree's own measure.
     fn mask(&self, mask: ContentMask<ScaledPixels>) -> ContentMask<ScaledPixels> {
-        let (own, scaled, around) = (mask.bounds, self.bounds(mask.bounds), self.around);
-        let edge = |own: ScaledPixels, around: ScaledPixels, scaled: ScaledPixels| if own == around { own } else { scaled };
-        ContentMask {
-            bounds: Bounds::from_corners(
-                point(edge(own.left(), around.left(), scaled.left()), edge(own.top(), around.top(), scaled.top())),
-                point(edge(own.right(), around.right(), scaled.right()), edge(own.bottom(), around.bottom(), scaled.bottom())),
-            )
-            .intersect(&around),
-        }
+        ContentMask { bounds: self.bounds(mask.bounds).intersect(&self.around) }
     }
 
     fn matrix(&self) -> TransformationMatrix {
@@ -124,9 +117,22 @@ impl Window {
             }
             None => ElementScale { scale, shift: point(0., 0.), around: Bounds { origin: point(ScaledPixels(0.), ScaledPixels(0.)), size: size(ScaledPixels(0.), ScaledPixels(0.)) } },
         };
+        // What the mask around shows of the subtree, where the subtree is laid out: a part that only comes into sight by
+        // the move is not cut away before it. A device pixel more, for what is rounded; `around` cuts at the very edge.
+        let within = about.filter(|_| scale > 0.001 && self.invalidator.is_painting()).map(|about| {
+            let mask = self.content_mask().bounds;
+            let back = |at: Point<Pixels>| point(about.x + (at.x - by.x - about.x) / scale, about.y + (at.y - by.y - about.y) / scale);
+            let more = px(1. / (self.scale_factor() * scale));
+            ContentMask { bounds: Bounds::from_corners(back(mask.origin), back(mask.bottom_right())).dilate(more) }
+        });
+        let masked = within.is_some();
+        self.content_mask_stack.extend(within);
         self.next_frame.scene.fast_element_scale = Some(own);
         let result = f(self);
         self.next_frame.scene.fast_element_scale = outer;
+        if masked {
+            self.content_mask_stack.pop();
+        }
         result
     }
 

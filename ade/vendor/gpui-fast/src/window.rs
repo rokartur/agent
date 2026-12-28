@@ -290,6 +290,11 @@ impl WindowInvalidator {
         self.inner.borrow().draw_phase == DrawPhase::None
     }
 
+    /// Agent's addition.
+    pub(crate) fn is_painting(&self) -> bool {
+        self.inner.borrow().draw_phase == DrawPhase::Paint
+    }
+
     #[track_caller]
     pub(crate) fn debug_assert_paint(&self) {
         debug_assert!(

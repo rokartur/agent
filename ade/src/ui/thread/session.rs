@@ -1589,6 +1589,7 @@ impl Thread {
         canvas(
             move |bounds, window, cx| {
                 if size.replace(bounds.size) != bounds.size {
+                    window.draw_again();
                     let me = me.clone();
                     window.defer(cx, move |_, cx| drop(me.update(cx, |_, cx| cx.notify())));
                 }
