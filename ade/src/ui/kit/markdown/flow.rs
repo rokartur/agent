@@ -638,7 +638,10 @@ impl Element for Flow {
                 for (range, mark) in &own {
                     let Some(link) = mark.link else { continue };
                     let x = |index: usize| layout.position_for_index(index - piece.range.start).map_or(origin.x, |position| position.x);
-                    let part = Bounds::from_corners(point(x(range.start) - pad, top), point(x(range.end) + end, area.bottom()));
+                    // As high as its own letters, whatever the line's height and what else is in it.
+                    let (above, below) = if mark.note { (up, down) } else { above_and_below(&self.look.font, self.look.size, window) };
+                    let level = origin.y + up;
+                    let part = Bounds::from_corners(point(x(range.start) - pad, level - above), point(x(range.end) + end, level + below));
                     // The parts of one link on a line are one link: its focus ring and its cursor cover them together.
                     if let Some((last, wide, _)) = links.last_mut().filter(|(last, wide, _): &&mut (usize, Bounds<Pixels>, bool)| *last == link && wide.top() == part.top()) {
                         let _ = last;
