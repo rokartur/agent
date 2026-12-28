@@ -5,8 +5,8 @@
 use gpui_kit::component::input as kit;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, CursorStyle, Edges, Entity, Focusable as _, Hitbox, HitboxBehavior, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, SharedString, Window, black,
-    canvas, point, px, white,
+    AnyElement, App, Bounds, CursorStyle, Edges, Entity, Focusable as _, Hitbox, HitboxBehavior, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, SharedString, Window,
+    black, canvas, point, px, white,
 };
 pub use kit::TextareaState;
 

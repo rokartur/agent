@@ -9,10 +9,7 @@ use ade_host::review::commands::{ReviewCommitResponse, review_commit};
 use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Entity, EventEmitter, Focusable as _, FontWeight, Role,
-    SharedString, Subscription, Task, WeakEntity, Window, div, px,
-};
+use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, EventEmitter, Focusable as _, FontWeight, Role, SharedString, Subscription, Task, WeakEntity, Window, div, px};
 
 use super::model::{Counts, Question, Reason, commit_question, counts};
 use super::parts::{hint as ghost, small_pick, tiny};

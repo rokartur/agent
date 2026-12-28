@@ -201,7 +201,10 @@ impl Doctor {
         let lines = result.filter(|result| !result.lines.is_empty()).map(|result| {
             let lines = result.lines.iter().enumerate().map(|(at, answer)| {
                 let (label, tone) = if answer.state == AccountState::Ok { ("OK", Tone::Success) } else { ("FAIL", Tone::Danger) };
-                line(at, label.into(), tone).child(code(answer.account.clone(), cx).flex_none().max_w(px(320.))).child(div().min_w_0().flex_1().child(words(answer.detail.clone(), "\t"))).into_any_element()
+                line(at, label.into(), tone)
+                    .child(code(answer.account.clone(), cx).flex_none().max_w(px(320.)))
+                    .child(div().min_w_0().flex_1().child(words(answer.detail.clone(), "\t")))
+                    .into_any_element()
             });
             list("account-results", tr("Account results", cx), lines.collect())
         });

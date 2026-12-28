@@ -6,8 +6,8 @@ use std::time::Duration;
 use gpui_kit::base::{ScrollbarAxis, ScrollbarHandle, Transition, transition};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Axis, Bounds, Context, Div, ElementId, Entity, FocusHandle, Hsla, KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, ScrollHandle, SharedString, Stateful, StyleRefinement,
-    Window, black, canvas, div, linear_color_stop, linear_gradient, point, px, white,
+    AnyElement, App, Axis, Bounds, Context, Div, ElementId, Entity, FocusHandle, Hsla, KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, ScrollHandle, SharedString,
+    Stateful, StyleRefinement, Window, black, canvas, div, linear_color_stop, linear_gradient, point, px, white,
 };
 
 use super::motion::Glide;

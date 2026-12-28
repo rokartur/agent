@@ -10,10 +10,7 @@ use std::time::Duration;
 use ade_host::diagnostics::ProcessSignal;
 use gpui_kit::base::{self, Placement, ScrollbarAxis};
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, App, Context, Div, ElementId, Hsla, Role, ScrollHandle, SharedString, Stateful, Task, Transformation, Window, div, percentage, px,
-    relative,
-};
+use gpui_kit::{Animation, AnimationExt as _, AnyElement, App, Context, Div, ElementId, Hsla, Role, ScrollHandle, SharedString, Stateful, Task, Transformation, Window, div, percentage, px, relative};
 
 use super::model::{self, RelativeTime, Tone, around_value, next_relative_change, relative_time};
 use crate::clipboard;

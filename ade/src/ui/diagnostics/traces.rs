@@ -285,7 +285,14 @@ pub fn traces(traces: &Read<TraceDiagnostics>, opening: bool, open_error: Option
 
     let mut rows = Vec::new();
     for (at, event) in data.iter().flat_map(|data| &data.latest_logs).enumerate() {
-        let level = mono(small(500), cx).flex_none().rounded(px(4.)).bg(look.surface_muted).px(px(6.)).py(px(2.)).text_color(fade(look.foreground, 0.8)).child(selectable::words(event.level.to_uppercase(), ""));
+        let level = mono(small(500), cx)
+            .flex_none()
+            .rounded(px(4.))
+            .bg(look.surface_muted)
+            .px(px(6.))
+            .py(px(2.))
+            .text_color(fade(look.foreground, 0.8))
+            .child(selectable::words(event.level.to_uppercase(), ""));
         rows.push(Row {
             name: event.message.clone().into(),
             cells: vec![

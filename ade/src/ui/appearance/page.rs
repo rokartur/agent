@@ -16,8 +16,8 @@ use super::editor::Editor;
 use super::model::{self, ChatWidth, Fold, Forced, Identification, Limits, PreviewWidth, Scheme, Settings, Status, reveal_of, rows};
 use super::themes::Mode;
 use super::{Appearance, appearance, change, dialogs, set};
-use crate::look::page::px;
 use crate::look::look;
+use crate::look::page::px;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::select::{Choice, Select};
@@ -465,9 +465,14 @@ impl Render for AppearancePage {
             .child(quiet("redo", "Redo").disabled(!can_redo).on_click(cx.listener(|page, _, _, cx| page.undo(true, cx))))
             .child(quiet("done", "Done").on_click(move |_, window, cx| place.close(window, cx)));
         let secondary = look(cx).text_secondary;
-        let message = crate::look::text(div(), 400, 14., 20.).id("message").role(Role::Status).aria_label(self.message.clone()).min_h(gpui_kit::px(20.)).text_color(secondary).child(self.message.clone());
+        let message =
+            crate::look::text(div(), 400, 14., 20.).id("message").role(Role::Status).aria_label(self.message.clone()).min_h(gpui_kit::px(20.)).text_color(secondary).child(self.message.clone());
         let damaged = damaged.then(|| {
-            crate::look::text(div(), 400, 14., 20.).id("damaged").role(Role::Status).text_color(secondary).child("The saved appearance could not be read, so the defaults are shown. The next change replaces it.")
+            crate::look::text(div(), 400, 14., 20.)
+                .id("damaged")
+                .role(Role::Status)
+                .text_color(secondary)
+                .child("The saved appearance could not be read, so the defaults are shown. The next change replaces it.")
         });
         let body = div()
             .flex()

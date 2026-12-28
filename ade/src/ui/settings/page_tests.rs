@@ -100,8 +100,7 @@ fn the_order_of_projects_is_chosen(cx: &mut TestAppContext) {
     cx.update(|window, cx| window.click("project order", cx));
     settle(cx);
     cx.simulate_keystrokes("down enter");
-    settle(cx);
-    assert_eq!(cx.update(|_, cx| prefs(cx).project_sort), ProjectSort::CreatedAt);
+    stage::until(cx, "the order", |cx| cx.update(|_, cx| prefs(cx).project_sort) == ProjectSort::CreatedAt);
 }
 
 #[gpui_kit::test]

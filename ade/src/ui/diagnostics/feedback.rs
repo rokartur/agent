@@ -312,13 +312,10 @@ fn saved_actions(id: &ElementId, preview: &FeedbackPreview, window: &mut Window,
         "Copy report"
     };
     let preview = preview.clone();
-    let copy =
-        Button::new(part(id, "copy")).size_of(Size::Sm).variant(Variant::Ghost).icon(if now { "check" } else { "copy" }, 14.).label(tr(label, cx)).on_click(
-            move |_, _, cx| {
-                let report = feedback_report_text(&preview, cx);
-                copied.update(cx, |copied, cx| copied.copy(report, Duration::from_millis(1500), cx));
-            },
-        );
+    let copy = Button::new(part(id, "copy")).size_of(Size::Sm).variant(Variant::Ghost).icon(if now { "check" } else { "copy" }, 14.).label(tr(label, cx)).on_click(move |_, _, cx| {
+        let report = feedback_report_text(&preview, cx);
+        copied.update(cx, |copied, cx| copied.copy(report, Duration::from_millis(1500), cx));
+    });
     let tracker =
         Button::new(part(id, "tracker")).size_of(Size::Sm).variant(Variant::Ghost).label(tr("Open issue tracker", cx)).on_click(|_, window, cx| policy::open(FEEDBACK_TRACKER_URL.into(), window, cx));
     div().flex().flex_wrap().items_center().gap(px(4.)).child(copy).child(tracker).into_any_element()

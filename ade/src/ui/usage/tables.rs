@@ -79,15 +79,14 @@ fn rows(id: &'static str, name: &'static str, heads: Vec<Head>, names: Vec<Share
                 .children(draw(at, window, cx))
         })
         .collect();
-    div()
-        .id(part(&id, "table"))
-        .role(Role::Table)
-        .aria_label(name)
-        .aria_row_count(count + 1)
-        .flex()
-        .flex_col()
-        .rounded(radius::MD)
-        .child(ScrollArea::plain(id, ScrollbarAxis::Vertical).focusable().track_scroll(&scroll).max_h(px(HIGHEST)).head(head).child(div().relative().w_full().h(px(HEAD + count as f32 * ROW)).children(drawn)))
+    div().id(part(&id, "table")).role(Role::Table).aria_label(name).aria_row_count(count + 1).flex().flex_col().rounded(radius::MD).child(
+        ScrollArea::plain(id, ScrollbarAxis::Vertical)
+            .focusable()
+            .track_scroll(&scroll)
+            .max_h(px(HIGHEST))
+            .head(head)
+            .child(div().relative().w_full().h(px(HEAD + count as f32 * ROW)).children(drawn)),
+    )
 }
 
 /// The button of a row, which is as large as its text.

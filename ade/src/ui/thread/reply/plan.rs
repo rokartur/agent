@@ -247,12 +247,14 @@ impl Render for Plan {
                     .on_click(cx.listener(move |this, _, window, cx| this.desk.run(command.clone(), window, cx)))
             })
             .collect();
-        let copies = ready.then(|| Button::new("copy").variant(Variant::Secondary).label("Copy").on_click(cx.listener(|this, _, _, cx| {
+        let copies = ready.then(|| {
+            Button::new("copy").variant(Variant::Secondary).label("Copy").on_click(cx.listener(|this, _, _, cx| {
                 if !clipboard::copy(this.reply.text.clone(), cx) {
                     this.failure = "Could not copy the plan.".into();
                     cx.notify();
                 }
-            })));
+            }))
+        });
         let done = Button::new("done")
             .label(if ready { "Done" } else { "Back" })
             .disabled(busy)

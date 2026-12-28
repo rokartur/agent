@@ -13,8 +13,8 @@ use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::input as kit;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnimationExt as _, AnyElement, App, Bounds, Context, CursorStyle, Div, DragMoveEvent, Entity, EventEmitter, ExternalPaths, FocusHandle, Focusable, KeyDownEvent, MouseButton,
-    MouseDownEvent, Pixels, Render, Role, SharedString, Stateful, Subscription, Task, WeakEntity, Window, base, div, point, px, size,
+    AnimationExt as _, AnyElement, App, Bounds, Context, CursorStyle, Div, DragMoveEvent, Entity, EventEmitter, ExternalPaths, FocusHandle, Focusable, KeyDownEvent, MouseButton, MouseDownEvent,
+    Pixels, Render, Role, SharedString, Stateful, Subscription, Task, WeakEntity, Window, base, div, point, px, size,
 };
 
 use super::download::Download;

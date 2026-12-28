@@ -23,8 +23,8 @@ use std::time::{Duration, Instant};
 use gpui_kit::component::input as kit;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Bounds, Context, CursorStyle, ElementInputHandler, Entity, EntityInputHandler, FocusHandle, Focusable, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, Role, ScrollDelta, ScrollEvent, SharedString, Task, UTF16Selection, Window, canvas, div, point, px,
+    App, Bounds, Context, CursorStyle, ElementInputHandler, Entity, EntityInputHandler, FocusHandle, Focusable, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, Point, Role, ScrollDelta, ScrollEvent, SharedString, Task, UTF16Selection, Window, canvas, div, point, px,
 };
 use libghostty_vt::Terminal as Vt;
 use libghostty_vt::fmt::{Format, Formatter};
