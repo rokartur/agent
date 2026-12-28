@@ -25,6 +25,8 @@
   // For pictures: a window behind the others looks as the one in front does.
   if (getenv("ADE_TEST_FRONT"))
     method_setImplementation(class_getInstanceMethod(NSWindow.class, @selector(isKeyWindow)), imp_implementationWithBlock(^BOOL(id window) { return YES; }));
+  // A window is as large as the test asks, whatever screen this Mac has now.
+  method_setImplementation(class_getInstanceMethod(NSWindow.class, @selector(constrainFrameRect:toScreen:)), imp_implementationWithBlock(^NSRect(id window, NSRect frame, NSScreen *screen) { return frame; }));
   NSPasteboard *own = [NSPasteboard pasteboardWithUniqueName];
   method_setImplementation(class_getClassMethod(NSPasteboard.class, @selector(generalPasteboard)),
                            imp_implementationWithBlock(^(id type) { return own; }));
