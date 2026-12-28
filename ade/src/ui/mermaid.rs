@@ -1,114 +1,245 @@
-//! A Mermaid text as an SVG, for a reply and for a file. The web draws with pele, which has its own sizes: flowcharts get
-//! them here, and the other kinds of diagrams keep Mermaid's.
+//! A Mermaid text as an SVG, for a reply and for a file: drawn by pele, the renderer of the web, in an engine that has
+//! nothing but the text and the widths of its words. What the web leaves to CSS is written out for the SVG renderer.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
-use gpui_kit::{TextSystem, font, px};
+use gpui_kit::{Rgba, SvgRenderer, SvgTextFont};
+use rquickjs::{CatchResultExt, Context, Function, Runtime};
 
-/// What the renderer says of a text that is no diagram.
-pub const UNKNOWN: &str = "No Mermaid diagram type detected";
+/// What pele says of a text that is no diagram.
+pub const UNKNOWN: &str = "No diagram type detected";
 
-/// As hex.
+/// `assets/pele`: version 1.13.0, which `web/package.json` has too.
+const PELE: &str = include_str!("../../assets/pele/pele.js");
+
+/// As `mount` of pele does it for an element of `width`: what has another shape in less room takes it where its own is
+/// too wide.
+const DRAW: &str = r#"
+(source, width) => {
+    const known = new Map();
+    const measurer = {
+        width(text, size, style) {
+            const key = size + "/" + style + "/" + text;
+            let width = known.get(key);
+            if (width === undefined) known.set(key, (width = measure(text, style & 24 ? size / 1.2 : size, !!(style & 1), !!(style & 2), !!(style & 4))));
+            return width;
+        },
+    };
+    const options = { measurer, links: false, images: false, linkSchemes: [], imageSchemes: [], autoDirection: false, limit: 65536, outputLimit: 2 << 20, maxEdges: 2048 };
+    if (!pele.detectType(source)) throw new Error("No diagram type detected");
+    let drawing = pele.render(source, options);
+    if (width > 0 && width < drawing.width && pele.render(source, { ...options, maxWidth: 1 }).svg !== drawing.svg)
+        drawing = pele.render(source, { ...options, maxWidth: width });
+    if (drawing.width > 16384 || drawing.height > 16384 || drawing.width * drawing.height > 32 * 1024 * 1024) throw new Error("Diagram too large");
+    return drawing.svg;
+}
+"#;
+
+const LIMIT: Duration = Duration::from_secs(6);
+const STACK: usize = 8 << 20;
+
+/// What `sans-serif` and `monospace` are to Chromium, on macOS and elsewhere.
+const SANS: &str = "Helvetica, Arial, sans-serif";
+const MONO: &str = "Menlo, Consolas, monospace";
+
 #[derive(Clone, PartialEq)]
 pub struct Colors {
-    pub ground: String,
-    pub ink: String,
+    pub ground: Rgba,
+    pub ink: Rgba,
     /// Of a node, and of what holds nodes.
-    pub fill: String,
-    pub inner: String,
-    pub border: String,
-    pub muted: String,
+    pub fill: Rgba,
+    pub inner: Rgba,
+    pub border: Rgba,
+    pub accent: Rgba,
+    pub muted: Rgba,
 }
 
-/// The drawing of `source`, or why there is none.
-pub fn draw(source: &str, colors: &Colors, fonts: &Arc<TextSystem>) -> Result<String, String> {
-    let theme = serde_json::json!({
-        "theme": "base",
-        "securityLevel": "strict",
-        // What `sans-serif` is to Chromium, on macOS and elsewhere.
-        "fontFamily": "Helvetica, Arial, sans-serif",
-        "maxEdges": 2048,
-        "flowchart": { "minNodeWidth": 0, "padding": 12, "nodeSpacing": 48, "rankSpacing": 48, "diagramPadding": 8 },
-        "themeVariables": {
-            "useGradient": false, "radius": 4, "nodeBorder": colors.border,
-            "background": colors.ground, "primaryColor": colors.fill, "primaryBorderColor": colors.border, "primaryTextColor": colors.ink,
-            "secondaryColor": colors.inner, "tertiaryColor": colors.ground, "lineColor": colors.ink, "textColor": colors.ink, "titleColor": colors.ink,
-            "edgeLabelBackground": colors.ground, "clusterBkg": colors.inner, "clusterBorder": colors.border, "noteBkgColor": colors.fill,
-            "noteTextColor": colors.ink, "noteBorderColor": colors.border, "signalColor": colors.ink, "labelTextColor": colors.muted
-        }
-    });
-    let flowchart = source.trim_start().starts_with("graph") || source.trim_start().starts_with("flowchart");
-    let helvetica = fonts.resolve_font(&font("Helvetica"));
-    let fonts = fonts.clone();
-    // The renderer guesses widths without a font. It leaves 16 px at either side of a node's label; pele leaves 18, and
-    // makes no node narrower than 48.
-    let width = move |line: &str, style: &merman::svg::TextStyle| {
-        let width = line.chars().map(|char| fonts.advance(helvetica, px(style.font_size as f32), char).ok().map(|size| f64::from(size.width.as_f32()))).sum::<Option<f64>>()?;
-        Some(if flowchart { width.max(12.) + 4. } else { width })
+/// The drawing of `source`, or why there is none. `width` is the room it has, where it has to fit in one.
+pub fn draw(source: &str, colors: &Colors, width: Option<f32>, svg: &SvgRenderer) -> Result<String, String> {
+    // Neither the engine nor what it runs are made for the small stacks of the threads that draw.
+    let drawn = std::thread::scope(|scope| {
+        let drawing = std::thread::Builder::new().name("mermaid".into()).stack_size(2 * STACK).spawn_scoped(scope, || run(source, width.unwrap_or(0.), svg.clone()));
+        drawing.map_err(|error| error.to_string())?.join().map_err(|_| "The renderer stopped.".to_string())?
+    })?;
+    Ok(styled(&drawn, colors))
+}
+
+fn run(source: &str, width: f32, svg: SvgRenderer) -> Result<String, String> {
+    let js = |error: rquickjs::Error| error.to_string();
+    let runtime = Runtime::new().map_err(js)?;
+    runtime.set_memory_limit(512 << 20);
+    runtime.set_max_stack_size(STACK);
+    let until = Instant::now() + LIMIT;
+    runtime.set_interrupt_handler(Some(Box::new(move || Instant::now() > until)));
+    let context = Context::full(&runtime).map_err(js)?;
+    let measure = move |text: String, size: f32, bold: bool, italic: bool, mono: bool| -> f64 {
+        let font = SvgTextFont { family: if mono { MONO } else { SANS }, size, weight: if bold { "bold" } else { "normal" }, style: if italic { "italic" } else { "normal" } };
+        svg.measure_text_width(&text, &font).map_or(0., f64::from)
     };
-    let engine = merman::MermaidEngine::new().with_site_config(merman::SourcePresentationConfig::from_value(theme));
-    let mut request = merman::SvgRequest::default().with_prefer_shoal_layout(false).with_environment(merman::SvgEnvironment::default().with_line_width_measurer(width));
-    request.pipeline = Some(merman::svg::SvgPipeline::resvg_safe());
-    match merman::Renderer::new().with_presentation_engine(engine).render(merman::RenderRequest::svg(source, merman::OperationControl::new(), request)) {
-        Ok(merman::RenderOutput::Svg(Some(drawing))) if flowchart => Ok(with_lower_letters(&with_small_arrows(drawing.svg()))),
-        Ok(merman::RenderOutput::Svg(Some(drawing))) => Ok(drawing.svg().to_string()),
-        Ok(_) | Err(merman::RenderError::NoDiagram) => Err(UNKNOWN.into()),
-        Err(error) => Err(error.to_string()),
-    }
+    context.with(|ctx| {
+        ctx.globals().set("measure", Function::new(ctx.clone(), measure).map_err(js)?).map_err(js)?;
+        let said = |error: rquickjs::CaughtError| match &error {
+            rquickjs::CaughtError::Exception(exception) => exception.message().unwrap_or_else(|| error.to_string()),
+            _ => error.to_string(),
+        };
+        ctx.eval::<(), _>(PELE).catch(&ctx).map_err(said)?;
+        let draw: Function = ctx.eval(DRAW).catch(&ctx).map_err(said)?;
+        draw.call((source, width)).catch(&ctx).map_err(said)
+    })
 }
 
-/// `svg` with pele's arrow heads at the edges of a flowchart: smaller, and reaching the node, 4 px past the line's end.
-fn with_small_arrows(svg: &str) -> String {
-    let mut parts = svg.split("<marker ");
-    let mut drawn = parts.next().unwrap_or_default().to_string();
-    for part in parts {
-        drawn.push_str("<marker ");
-        let id = part.split('"').nth(1).unwrap_or_default();
-        let path = match id {
-            _ if id.ends_with("pointEnd-margin") => "M0,0L8,3.36L0,6.72z",
-            _ if id.ends_with("pointStart-margin") => "M8,0L0,3.36L8,6.72z",
-            _ => {
-                drawn.push_str(part);
-                continue;
+/// `svg` with its variables replaced by what they stand for in `colors`, and without the CSS an SVG renderer passes over.
+fn styled(svg: &str, colors: &Colors) -> String {
+    let css = |color: Rgba| {
+        let part = |part: f32| (part * 255.).round() as u8;
+        format!("rgba({},{},{},{})", part(color.r), part(color.g), part(color.b), color.a)
+    };
+    let mut values: HashMap<&str, String> = HashMap::from([
+        ("--pele-bg", css(colors.ground)),
+        ("--pele-fg", css(colors.ink)),
+        ("--pele-line", css(colors.ink)),
+        ("--pele-surface", css(colors.fill)),
+        ("--pele-surface-alt", css(colors.inner)),
+        ("--pele-border", css(colors.border)),
+        ("--pele-accent", css(colors.accent)),
+        ("--pele-muted", css(colors.muted)),
+        ("--pele-font", SANS.into()),
+        ("--pele-font-mono", MONO.into()),
+    ]);
+    let root = svg.split('>').next().unwrap_or_default();
+    let style = attribute(root, "style").unwrap_or_default();
+    let mut size = "16px";
+    for (name, value) in style.split(';').filter_map(|line| line.split_once(':')) {
+        match name {
+            "font" => size = value.split(' ').next().unwrap_or(size),
+            name if name.starts_with("--") => {
+                values.insert(name, value.into());
             }
-        };
-        let rest = part.split_once("</marker>").map_or("", |(_, rest)| rest);
-        drawn.push_str(&format!(
-            r#"id="{id}" class="marker" viewBox="0 0 8 6.72" refX="4" refY="3.36" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="6.72" orient="auto"><path d="{path}" style="stroke-width:0"/></marker>{rest}"#
-        ));
+            _ => {}
+        }
+    }
+    let ground = format!(r#"color="{}" font-size="{size}" font-family="{SANS}""#, css(colors.ink));
+    let whole = svg.replacen(&format!(r#"style="{style}""#), &ground, 1);
+    let mut drawn = String::with_capacity(whole.len());
+    for (at, tag) in whole.split('<').enumerate() {
+        if at > 0 {
+            drawn.push('<');
+        }
+        match tag.split_once('>') {
+            Some((tag, text)) if tag.contains("style=\"") || tag.contains("var(") => {
+                drawn.push_str(&round(&resolved(tag, &values)));
+                drawn.push('>');
+                drawn.push_str(text);
+            }
+            _ => drawn.push_str(tag),
+        }
     }
     drawn
 }
 
-/// `svg` with its letters as low as pele's, which stand 0.35 em under the middle of a line. A renderer that centers them
-/// by the font's height puts Helvetica's a pixel above that.
-fn with_lower_letters(svg: &str) -> String {
-    svg.replace(r#" dominant-baseline="central" alignment-baseline="central""#, r#" dy="0.35em""#).replace("dominant-baseline:central;alignment-baseline:central;", "")
+fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let start = tag.find(&format!(" {name}=\""))? + name.len() + 3;
+    Some(&tag[start..start + tag[start..].find('"')?])
+}
+
+/// `text` with the values of its functions: `var`, and the mixes and sums pele writes.
+fn resolved(text: &str, values: &HashMap<&str, String>) -> String {
+    let Some((at, name)) = ["var(", "color-mix(", "calc("].iter().filter_map(|name| Some((text.find(name)?, *name))).min() else { return text.into() };
+    let inside = &text[at + name.len()..];
+    let mut depth = 0;
+    let end = inside.find(|letter| {
+        depth += i32::from(letter == '(') - i32::from(letter == ')');
+        depth < 0
+    });
+    let Some(end) = end else { return text.into() };
+    let (inside, rest) = (&inside[..end], &inside[end + 1..]);
+    let value = match name {
+        "var(" => {
+            let (name, other) = inside.split_once(',').unwrap_or((inside, ""));
+            resolved(values.get(name.trim()).map_or(other, String::as_str), values)
+        }
+        "color-mix(" => mixed(&resolved(inside, values)).unwrap_or_else(|| "none".into()),
+        _ => {
+            let inside = resolved(inside, values);
+            inside.split('+').map(|part| part.trim().trim_end_matches("px").parse::<f32>().ok()).sum::<Option<f32>>().map_or(inside.clone(), |sum| sum.to_string())
+        }
+    };
+    format!("{}{value}{}", &text[..at], resolved(rest, values))
+}
+
+/// `in srgb,A 50%,B`, of colors as `styled` writes them.
+fn mixed(inside: &str) -> Option<String> {
+    let parts: Vec<f32> = inside.split(|letter: char| !letter.is_ascii_digit() && letter != '.').filter(|part| !part.is_empty()).filter_map(|part| part.parse().ok()).collect();
+    let [r, g, b, a, share, r2, g2, b2, a2] = parts[..] else { return None };
+    let share = share / 100.;
+    let alpha = a * share + a2 * (1. - share);
+    let part = |one: f32, other: f32| if alpha > 0. { (one * a * share + other * a2 * (1. - share)) / alpha } else { 0. };
+    Some(format!("rgba({},{},{},{alpha})", part(r, r2).round(), part(g, g2).round(), part(b, b2).round()))
+}
+
+/// `tag` with the round corners of its style as its attribute, the only place an SVG renderer looks for them.
+fn round(tag: &str) -> String {
+    let Some(style) = attribute(tag, "style") else { return tag.into() };
+    let corner = |name: &str| style.split(';').filter_map(|line| line.split_once(':')).filter(|(own, _)| own.trim() == name).map(|(_, value)| value.trim()).next_back();
+    let mut tag = tag.to_string();
+    for name in ["rx", "ry"] {
+        let Some(value) = corner(name).map(str::to_string) else { continue };
+        match attribute(&tag, name).map(str::to_string) {
+            Some(own) => tag = tag.replacen(&format!(r#" {name}="{own}""#), &format!(r#" {name}="{value}""#), 1),
+            None => {
+                let end = tag.find([' ', '/']).unwrap_or(tag.len());
+                tag.insert_str(end, &format!(r#" {name}="{value}""#));
+            }
+        }
+    }
+    tag
 }
 
 /// Colors for a test.
 #[cfg(test)]
 pub fn greys() -> Colors {
-    let [ground, ink, fill, inner, border, muted] = ["#ffffff", "#111111", "#eeeeee", "#dddddd", "#cccccc", "#666666"].map(String::from);
-    Colors { ground, ink, fill, inner, border, muted }
+    let [ground, ink, fill, inner, border, accent, muted] = [0xffffff, 0x111111, 0xeeeeee, 0xdddddd, 0xcccccc, 0x5b7bd5, 0x666666].map(gpui_kit::rgb);
+    Colors { ground, ink, fill, inner, border, accent, muted }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_functions_of_css_become_values() {
+        let values = HashMap::from([("--a", "rgba(255,0,0,1)".to_string()), ("--b", "var(--none,var(--a))".into()), ("--c", "rgba(255,255,255,1)".into())]);
+        assert_eq!(resolved(r#"x fill="var(--b)" stroke="var(--no,#fff)" y"#, &values), r##"x fill="rgba(255,0,0,1)" stroke="#fff" y"##);
+        assert_eq!(resolved("fill:color-mix(in srgb,var(--a) 50%,var(--c));", &values), "fill:rgba(255,128,128,1);");
+        assert_eq!(resolved("stroke-width:calc(2px + 1.5px);", &values), "stroke-width:3.5;");
+        assert_eq!(round(r#"rect x="1" style="rx:4px"/"#), r#"rect rx="4px" x="1" style="rx:4px"/"#);
+        assert_eq!(round(r#"rect rx="2" style="rx:4px;rx:6px""#), r#"rect rx="6px" style="rx:4px;rx:6px""#);
+    }
+
     #[gpui_kit::test]
-    fn a_flowchart_has_the_sizes_of_the_web(cx: &mut gpui_kit::TestAppContext) {
-        let fonts = cx.update(|cx| cx.text_system().clone());
-        let colors = greys();
-        let drawing = draw("graph TD; A-->B; B<-->C", &colors, &fonts).unwrap();
-        assert!(drawing.contains(r#"height="48" rx="4" ry="4""#), "{drawing}");
-        // Both heads are pele's, and each line still names one that is there.
-        for (end, path) in [("pointEnd-margin", "M0,0L8,3.36L0,6.72z"), ("pointStart-margin", "M8,0L0,3.36L8,6.72z")] {
-            let id = drawing.split(end).next().unwrap().rsplit('"').next().unwrap();
-            assert!(drawing.contains(&format!(r##"url(#{id}{end})"##)) && drawing.contains(path), "{drawing}");
+    fn every_kind_of_diagram_is_drawn_without_css(cx: &mut gpui_kit::TestAppContext) {
+        let (svg, colors) = (cx.update(|cx| cx.svg_renderer()), greys());
+        for source in [
+            "graph TD; A-->B; B<-->C",
+            "sequenceDiagram\n Alice->>Bob: hi",
+            "classDiagram\n Animal <|-- Duck\n Animal : +int age",
+            "stateDiagram-v2\n [*] --> Still\n Still --> [*]",
+            "erDiagram\n CUSTOMER ||--o{ ORDER : places",
+            "gantt\n title Plan\n dateFormat YYYY-MM-DD\n section A\n One :a1, 2026-01-01, 30d",
+            "pie\n \"a\" : 3\n \"b\" : 4",
+            "mindmap\n root((middle))\n  one\n  two",
+            "timeline\n title Years\n 2025 : One\n 2026 : Two",
+            "journey\n title Day\n section Go\n Make tea: 5: Me",
+            "gitGraph\n commit\n branch other\n commit",
+            "quadrantChart\n A: [0.3, 0.6]",
+            "xychart-beta\n bar [1, 2, 3]",
+            "graph TD\n subgraph one\n A-->B\n end\n style A fill:#f9f,stroke:#333,stroke-width:4px,rx:9px",
+        ] {
+            let drawing = draw(source, &colors, None, &svg).unwrap_or_else(|error| panic!("{source}: {error}"));
+            assert!(!["var(", "color-mix(", "calc("].iter().any(|css| drawing.contains(css)), "{drawing}");
+            assert!(gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Svg, drawing.clone().into_bytes()).to_image_data(svg.clone()).is_ok(), "{drawing}");
         }
-        assert!(drawing.contains(r#"dy="0.35em""#) && !drawing.contains("alignment-baseline"), "{drawing}");
-        assert_eq!(draw("not a diagram", &colors, &fonts).err().as_deref(), Some(UNKNOWN));
+        assert!(draw("not a diagram", &colors, None, &svg).unwrap_err().contains(UNKNOWN));
     }
 }

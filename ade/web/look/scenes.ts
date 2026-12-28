@@ -369,8 +369,8 @@ export const SCENES: Record<string, Scene> = {
   bar_attention: { ...clicked(bar(), ["Sort by attention"]), area: BAR },
   bar_scope: clicked(bar(), ["Project scope"]),
   bar_bell: clicked(bar(), ["Notifications, 1 waiting"]),
-  // High enough for the group to be in view: each side brings it there in its own way.
-  bar_group: { ...clicked(bar(), ["Sort by attention", "Group actions for Launch"]), size: [1100, 1000] },
+  // As high as the window of the web can be, for the group to be in view: each side brings it there in its own way.
+  bar_group: { ...clicked(bar(), ["Sort by attention", "Group actions for Launch"]), size: [1100, 860] },
   bar_boring: { ...at(), seed: bar({ boringSidebarEnabled: true, boringSidebarMultilineRows: true, sidebarThreadGroupTint: true }), area: BAR },
   bar_spaces: {
     ...at(),
@@ -385,7 +385,7 @@ export const SCENES: Record<string, Scene> = {
   bar_menu: { ...at("click 120 287 right", "wait 400"), seed: bar() },
   bar_snooze: { ...at("click 120 287 right", "wait 400", "key down down right", "wait 400"), seed: bar() },
   bar_custom: { ...at("click 120 287 right", "wait 400", "key down down right", "wait 400", "click 390 511", "wait 600"), seed: bar() },
-  bar_group_edit: { ...clicked(bar(), ["Sort by attention", "Group actions for Launch"], "click 290 888", "wait 600"), size: [1100, 1000] },
+  bar_group_edit: { ...clicked(bar(), ["Sort by attention", "Group actions for Launch"], "key up up enter", "wait 600"), size: [1100, 860] },
   bar_organize: { ...at("click 120 287 right", "wait 400", "key down down down down down down right", "wait 400"), seed: bar() },
   bar_organized: { ...at("click 120 287 right", "wait 400", "key down down down down down down right", "wait 400", "key enter", "wait 600"), seed: bar() },
   bar_move: { ...at("click 558 26", "wait 400", "click 567 266", "wait 600"), seed: bar() },

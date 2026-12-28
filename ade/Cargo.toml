@@ -59,8 +59,8 @@ quick-xml = "0.41"
 ring = "0.17"
 rusqlite = { version = "0.44", default-features = false, features = ["bundled", "hooks", "serialize"] }
 url = "2"
-# Mermaid diagrams, parsed and laid out here as Mermaid itself does; Zed draws its own with it. ELK stays out (EPL).
-merman = { version = "0.14", features = ["layout-cytoscape", "layout-dagre", "parity-svg"] }
+# Runs pele, which draws the Mermaid diagrams (assets/pele), as cli/ runs workflows with it.
+rquickjs = { version = "0.15", default-features = false, features = ["std"] }
 # Formulas set by KaTeX's rules, with its fonts (MIT, the fonts OFL).
 katex-native = "0.1.1"
 # Words to read aloud, in any language.

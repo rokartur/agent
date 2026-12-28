@@ -575,6 +575,7 @@ fn row(row: &Row, index: usize, button: &FocusHandle, view: gpui_kit::WeakEntity
         .role(Role::Row)
         .aria_row_index(index + 2)
         .flex()
+        .w_full()
         .h(px(ROW))
         .items_center()
         .border_b_1()

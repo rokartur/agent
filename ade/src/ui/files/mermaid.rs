@@ -7,7 +7,7 @@ use std::time::Duration;
 use ade_host::file_preview::PreviewStat;
 use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Hsla, RenderImage, Role, SharedString, Subscription, SvgRenderer, Task, TextSystem, Window, base, div, img, px, relative};
+use gpui_kit::{App, Context, RenderImage, Rgba, Role, SharedString, Subscription, SvgRenderer, Task, Window, base, div, img, px, relative, rgb};
 use onig::Regex;
 
 use super::image::{decode, density};
@@ -34,19 +34,14 @@ fn unsupported(source: &str) -> bool {
     UNSUPPORTED.find(source).is_some()
 }
 
-/// The colors of the theme a diagram is drawn in.
+/// The colors of the theme a diagram is drawn in. The web leaves what holds nodes as it is on a light ground.
 fn colors(look: &Look) -> Colors {
-    let hex = |color: Hsla| {
-        let color = gpui_kit::Rgba::from(look.surface.blend(color));
-        let part = |part: f32| (part * 255.).round() as u8;
-        format!("#{:02x}{:02x}{:02x}", part(color.r), part(color.g), part(color.b))
-    };
-    let [ground, ink, fill, border, muted] = [look.surface, look.foreground, look.surface_muted, look.border, look.text_secondary].map(hex);
-    Colors { inner: fill.clone(), ground, ink, fill, border, muted }
+    let [ground, ink, fill, border, accent, muted] = [look.surface, look.foreground, look.surface_muted, look.border, look.accent, look.text_secondary].map(Rgba::from);
+    Colors { inner: if look.dark { fill } else { rgb(0xe6e6e6) }, ground, ink, fill, border, accent, muted }
 }
 
-fn picture(source: &str, colors: &Colors, svg: SvgRenderer, fonts: &Arc<TextSystem>) -> Result<Arc<RenderImage>, &'static str> {
-    let drawing = mermaid::draw(source, colors, fonts).inspect_err(|error| eprintln!("a Mermaid diagram was not drawn: {error}")).map_err(|_| FAILED)?;
+fn picture(source: &str, colors: &Colors, svg: SvgRenderer) -> Result<Arc<RenderImage>, &'static str> {
+    let drawing = mermaid::draw(source, colors, None, &svg).inspect_err(|error| eprintln!("a Mermaid diagram was not drawn: {error}")).map_err(|_| FAILED)?;
     decode("diagram.svg", drawing.into_bytes(), svg).map_err(|_| BROKEN)
 }
 
@@ -100,12 +95,12 @@ impl MermaidView {
             self.diagram = Some(Err(tr(UNSAFE, cx)));
             return cx.notify();
         }
-        let (source, colors, svg, fonts) = (source.clone(), self.colors.clone(), cx.svg_renderer(), cx.text_system().clone());
+        let (source, colors, svg) = (source.clone(), self.colors.clone(), cx.svg_renderer());
         let place = |view: &mut MermaidView, drawn: Option<Result<Arc<RenderImage>, &'static str>>, cx: &mut Context<MermaidView>| {
             view.forget(cx);
             view.diagram = Some(drawn.unwrap_or(Err(FAILED)).map_err(|error| tr(error, cx)));
         };
-        self._drawing = limited(LIMIT, move || picture(&source, &colors, svg, &fonts), place, cx);
+        self._drawing = limited(LIMIT, move || picture(&source, &colors, svg), place, cx);
     }
 }
 
@@ -185,7 +180,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn a_diagram_becomes_a_picture_and_a_broken_one_says_so(cx: &mut gpui_kit::TestAppContext) {
-        let (svg, fonts, colors) = (cx.update(|cx| cx.svg_renderer()), cx.update(|cx| cx.text_system().clone()), mermaid::greys());
+        let (svg, colors) = (cx.update(|cx| cx.svg_renderer()), mermaid::greys());
         for source in [
             "graph TD\n A[one] --> B[two]",
             "flowchart LR\nA[Inbox] --> B[Archive]",
@@ -193,8 +188,8 @@ mod tests {
             "sequenceDiagram\n Alice->>Bob: hi",
             "pie\n \"a\" : 3\n \"b\" : 4",
         ] {
-            assert!(picture(source, &colors, svg.clone(), &fonts).unwrap().size(0).width.0 > 40, "{source}");
+            assert!(picture(source, &colors, svg.clone()).unwrap().size(0).width.0 > 40, "{source}");
         }
-        assert_eq!(picture("not a diagram", &colors, svg, &fonts).err(), Some(FAILED));
+        assert_eq!(picture("not a diagram", &colors, svg).err(), Some(FAILED));
     }
 }
