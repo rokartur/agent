@@ -1,0 +1,65 @@
+// The same movements in the gpui interface, then how each frame differs: motion-<name>-<step>-<frame>.gpui.png, and
+// motion-<name>-<step>.png with the frames of the page over the app's and over what differs, cut to what moves.
+import { spawn } from "node:child_process";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { newHome, sandboxEnv } from "../e2e/app";
+import { App as NativeApp } from "../e2e/gpui/app";
+import { Page as NativePage } from "../e2e/gpui/page";
+import { compareFrames } from "./frames";
+import { PIECES, steps } from "./steps";
+import { FRAME, FRAMES } from "./web-clock";
+
+const out = process.env.LOOK_OUT!;
+mkdirSync(out, { recursive: true });
+const port = process.env.ADE_E2E_PORT!;
+const pause = (time: number) => new Promise((resolve) => setTimeout(resolve, time));
+
+/** Moves the app's held clock on, in the steps of the page's. */
+export async function by(page: NativePage, time: number) {
+  for (let gone = 0; gone < time; gone += 4)
+    for (let left = 4; left > 0; ) left = await page.request<number>("clock", { by: left });
+  await pause(5);
+  await page.request("clock", { by: 0 });
+}
+
+for (const name of PIECES) {
+  const { size = [640, 480], then = {}, seed } = await steps(name);
+  const home = newHome();
+  seed?.(home);
+  const env = { ...sandboxEnv(home, {}), ADE_E2E_LISTEN: port, ADE_PIECE: name };
+  const app = spawn(process.env.ADE_GPUI!, ["--harness"], { env, stdio: ["ignore", "inherit", "inherit"] });
+  const ended = new Promise((resolve) => app.once("exit", resolve));
+  try {
+    const page = new NativePage(await NativeApp.connect(Number(port), () => app.exitCode === null));
+    await page.setViewportSize({ width: size[0], height: size[1] });
+    await page.emulateMedia({ colorScheme: "light", reducedMotion: "no-preference" });
+    await page.input(`move ${size[0] - 1} ${size[1] - 1}`);
+    await pause(500);
+    await page.request("clock", { held: true });
+    await by(page, 320);
+    const film = async (step: string) => {
+      for (let frame = 0; frame < FRAMES; frame++) {
+        if (frame) await by(page, FRAME);
+        await page.screenshot({ path: join(out, `motion-${name}-${step}-${frame}.gpui.png`) });
+      }
+      await by(page, 1200);
+    };
+    await film("rest");
+    for (const [step, { gpui }] of Object.entries(then)) {
+      for (const line of gpui) {
+        const wait = /^wait (\d+)$/.exec(line);
+        if (wait) await by(page, Number(wait[1]));
+        else await page.input(line).catch((error: unknown) => console.log(`${name} ${step}: ${String(error)}`));
+      }
+      await pause(20);
+      await page.request("clock", { by: 0 });
+      await film(step);
+    }
+  } finally {
+    app.kill();
+    await ended;
+  }
+  for (const step of ["rest", ...Object.keys(then)]) compareFrames(`motion-${name}-${step}`, FRAMES);
+}
+process.exit(0);

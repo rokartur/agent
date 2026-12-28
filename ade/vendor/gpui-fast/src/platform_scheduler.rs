@@ -120,6 +120,11 @@ impl Scheduler for PlatformScheduler {
 
     #[track_caller]
     fn timer(&self, duration: Duration) -> Timer {
+        // Agent's change: see `held_clock.rs`.
+        #[cfg(debug_assertions)]
+        if let Some(rx) = crate::fast::held_clock::timer(duration) {
+            return Timer::new(rx);
+        }
         let (tx, rx) = oneshot::channel();
         let dispatcher = self.dispatcher.clone();
 
@@ -193,6 +198,10 @@ impl Clock for PlatformClock {
     }
 
     fn now(&self) -> Instant {
+        #[cfg(debug_assertions)]
+        if let Some(now) = crate::fast::held_clock::now() {
+            return now;
+        }
         self.dispatcher.now()
     }
 }

@@ -187,6 +187,7 @@ fn open_main(show: bool, cx: &mut App) {
     if let Ok(name) = std::env::var("ADE_PIECE") {
         gpui_kit::open_window(window_options(cx), cx, |window, cx| {
             look::install(look::Choice::default(), window, cx);
+            host::opened("main", window, cx);
             cx.new(|_| ui::pieces::Piece::new(name))
         })
         .detach_and_log_err(cx);

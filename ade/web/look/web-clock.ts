@@ -1,0 +1,60 @@
+import type { Page } from "@playwright/test";
+
+/** How far apart the pictures of a movement are, a frame of a 60 Hz screen, and how many are taken of each. */
+export const FRAME = 16;
+export const FRAMES = 26;
+
+/** The page's time, held still and moved by hand: its timers and frames, and the animations the browser runs itself. */
+export class WebClock {
+  private constructor(private readonly page: Page) {}
+
+  /** Before the page is loaded, since a library keeps the functions it finds then. */
+  static async install(page: Page) {
+    await page.clock.install();
+    return new WebClock(page);
+  }
+
+  async hold() {
+    const cdp = await this.page.context().newCDPSession(this.page);
+    await cdp.send("Animation.enable");
+    await cdp.send("Animation.setPlaybackRate", { playbackRate: 0 });
+    await this.page.clock.pauseAt((await this.page.evaluate(() => Date.now())) + 50);
+    // From here on a frame of the page falls on every sixteenth millisecond.
+    await this.page.evaluate(async () => {
+      const { controller } = (globalThis as unknown as Held).__pwClock;
+      let drawn = false;
+      requestAnimationFrame(() => (drawn = true));
+      while (!drawn) await controller.runFor(1);
+    });
+    await this.by(320);
+  }
+
+  async by(time: number) {
+    await this.page.evaluate(
+      async ([time, step]) => {
+        const { controller } = (globalThis as unknown as Held).__pwClock;
+        const turn = () =>
+          new Promise<void>((resolve) => {
+            const channel = new MessageChannel();
+            channel.port1.onmessage = () => resolve();
+            channel.port2.postMessage(0);
+          });
+        for (let gone = 0; gone < time!; gone += step!) {
+          for (const animation of document.getAnimations()) {
+            if (animation.playState === "paused" || animation.playState === "finished") continue;
+            const next = Number(animation.currentTime ?? 0) + step! * animation.playbackRate;
+            const end = Number(animation.effect?.getComputedTiming().endTime ?? 0);
+            if (next >= end) animation.finish();
+            else animation.currentTime = next;
+          }
+          await turn();
+          await controller.runFor(step!);
+          await turn();
+        }
+      },
+      [time, 4],
+    );
+  }
+}
+
+type Held = { __pwClock: { controller: { runFor(time: number): Promise<void> } } };

@@ -33,6 +33,9 @@ pub(crate) mod em_metrics;
 pub(crate) mod global_id;
 pub(crate) mod glyph_transform;
 pub(crate) mod glyphs;
+// Agent's addition.
+#[cfg(debug_assertions)]
+pub(crate) mod held_clock;
 pub(crate) mod input_modality;
 pub(crate) mod interactive_text;
 pub(crate) mod interactivity;

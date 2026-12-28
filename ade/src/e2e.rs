@@ -32,6 +32,9 @@ use crate::{host, look};
 /// The port to listen on.
 const PORT: &str = "ADE_E2E_LISTEN";
 
+/// Starts the app with its clock held, for pictures of what moves from the first frame on.
+const HELD: &str = "ADE_E2E_HELD";
+
 /// The words that are keys to the engine.
 const KEY_NAMES: [&str; 14] = ["backspace", "delete", "down", "end", "enter", "escape", "home", "left", "pagedown", "pageup", "right", "space", "tab", "up"];
 
@@ -93,6 +96,9 @@ impl Global for Drivers {}
 
 pub fn listen(cx: &mut App) {
     let Some(port) = std::env::var(PORT).ok().and_then(|port| port.parse::<u16>().ok()) else { return };
+    if std::env::var_os(HELD).is_some() {
+        gpui_kit::hold_clock(Some(cx.background_executor().now()));
+    }
     let listener = TcpListener::bind(("127.0.0.1", port)).expect("the port of the end to end tests is free");
     cx.set_global(Drivers::default());
     let (requests, asked) = async_channel::unbounded::<(Value, Answer)>();
@@ -165,6 +171,19 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
         Some("windows") => reply(Ok(json!(host::labels(cx)))),
         Some("pid") => reply(Ok(json!(std::process::id()))),
         Some("close") => reply(in_window(&label.clone(), cx, |window, cx| host::press_close(&label, window, cx)).map(|()| Value::Null)),
+        // Holds the clock, moves the held one on by `by` milliseconds, or lets it run. One that is moved stops where a timer
+        // ends and answers how far it still has to go.
+        Some("clock") => {
+            let left = match request["by"].as_f64() {
+                Some(by) => gpui_kit::advance_clock(std::time::Duration::from_secs_f64(by / 1000.)),
+                None => {
+                    gpui_kit::hold_clock((request["held"] == true).then(|| cx.background_executor().now()));
+                    None
+                }
+            };
+            let drawn = in_window(&label, cx, |window, cx| window.render_frame(cx));
+            reply(drawn.map(|()| json!(left.map_or(0., |left| left.as_secs_f64() * 1000.))));
+        }
         Some("covered") => reply(in_window(&label, cx, |window, cx| {
             window.inspect(true);
             window.render_frame(cx);
