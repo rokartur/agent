@@ -1607,6 +1607,12 @@ pub trait PlatformDispatcher: Send + Sync {
 
 #[expect(missing_docs)]
 pub trait PlatformTextSystem: Send + Sync {
+    /// Agent's addition: how many times larger than its size text is seen, which a font that spaces and draws its
+    /// letters by their size (SF does) has to know: a browser's zoomed page sets 13 px letters as 16.25 px ones, not
+    /// as 13 px ones enlarged. Whether lines now measure otherwise.
+    fn set_text_scale(&self, _scale: f32) -> bool {
+        false
+    }
     fn add_fonts(&self, fonts: Vec<Cow<'static, [u8]>>) -> Result<()>;
     /// Installs a nonblocking sink for unresolved grapheme clusters.
     fn set_missing_glyph_sink(&self, _sink: Option<Arc<dyn MissingGlyphSink>>) {}

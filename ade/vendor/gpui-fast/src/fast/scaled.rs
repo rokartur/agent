@@ -15,6 +15,7 @@ impl Window {
     pub fn set_interface_scale(&mut self, scale: f32, cx: &mut App) {
         if self.interface_scale != scale && scale.is_finite() && scale > 0. {
             self.interface_scale = scale;
+            cx.text_system().set_text_scale(scale);
             self.bounds_changed(cx);
         }
     }

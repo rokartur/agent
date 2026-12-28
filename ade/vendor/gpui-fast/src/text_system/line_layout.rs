@@ -193,6 +193,21 @@ impl ShapedGlyphs {
     }
 }
 
+impl LineLayout {
+    /// Agent's addition: a line shaped `scale` times larger than its size, as one of its size.
+    pub fn scaled_down(mut self, scale: f32) -> Self {
+        for run in &mut self.runs {
+            for glyph in &mut run.glyphs.glyphs {
+                glyph.position = glyph.position.map(|side| side / scale);
+            }
+        }
+        for side in [&mut self.font_size, &mut self.width, &mut self.ascent, &mut self.descent] {
+            *side = *side / scale;
+        }
+        self
+    }
+}
+
 impl std::ops::Deref for ShapedGlyphs {
     type Target = [ShapedGlyph];
 

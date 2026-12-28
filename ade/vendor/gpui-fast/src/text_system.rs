@@ -380,6 +380,17 @@ impl TextSystem {
         Ok(())
     }
 
+    /// Agent's addition: how many times larger than its size text is seen, see [`PlatformTextSystem::set_text_scale`].
+    /// No line or width measured before is taken again if that changes any.
+    pub(crate) fn set_text_scale(&self, scale: f32) {
+        if !self.platform_text_system.set_text_scale(scale) {
+            return;
+        }
+        crate::fast::text::fonts_changed();
+        self.wrapper_pool.lock().clear();
+        self.font_generation.fetch_add(1, Ordering::Release);
+    }
+
     /// Takes the receiver for missing-glyph reports.
     ///
     /// Only one receiver is available for each text system. Returns `None` when

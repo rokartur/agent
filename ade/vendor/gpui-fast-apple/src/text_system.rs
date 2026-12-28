@@ -150,6 +150,8 @@ struct AppleTextSystemState {
     font_ids_by_postscript_name: FxHashMap<String, FontId>,
     font_ids_by_font_key: FxHashMap<FontKey, SmallVec<[FontId; 4]>>,
     face_info: Vec<FontFaceInfo>,
+    /// Agent's addition: see [`PlatformTextSystem::set_text_scale`].
+    text_scale: f32,
     tab_paragraph_styles: FxHashMap<(FontId, Pixels), TabParagraphStyle>,
     /// CoreText rebuilds its glyph advance cache for every new `CTFont`, so `layout_line`
     /// keeps the fonts it sets instead of making a fresh one for each run of each line.
@@ -176,6 +178,7 @@ impl AppleTextSystem {
             font_ids_by_postscript_name: FxHashMap::default(),
             font_ids_by_font_key: FxHashMap::default(),
             face_info: Vec::new(),
+            text_scale: 1.,
             tab_paragraph_styles: FxHashMap::default(),
             sized_fonts: FxHashMap::default(),
             italics: crate::fast::synthetic_italic::Italics::default(),
@@ -292,7 +295,8 @@ impl PlatformTextSystem for AppleTextSystem {
     }
 
     fn glyph_raster_bounds(&self, params: &RenderGlyphParams) -> Result<Bounds<DevicePixels>> {
-        self.0.read().raster_bounds(params)
+        let state = self.0.read();
+        state.raster_bounds(&state.seen(params))
     }
 
     fn rasterize_glyph(
@@ -300,15 +304,26 @@ impl PlatformTextSystem for AppleTextSystem {
         glyph_id: &RenderGlyphParams,
         raster_bounds: Bounds<DevicePixels>,
     ) -> Result<(Size<DevicePixels>, Vec<u8>)> {
-        self.0.read().rasterize_glyph(glyph_id, raster_bounds)
+        let state = self.0.read();
+        state.rasterize_glyph(&state.seen(glyph_id), raster_bounds)
     }
 
     fn set_missing_glyph_sink(&self, sink: Option<Arc<dyn MissingGlyphSink>>) {
         self.0.write().missing_glyph_sink = sink;
     }
 
+    fn set_text_scale(&self, scale: f32) -> bool {
+        std::mem::replace(&mut self.0.write().text_scale, scale) != scale
+    }
+
     fn layout_line(&self, text: &str, font_size: Pixels, font_runs: &[FontRun]) -> LineLayout {
-        self.0.write().layout_line(text, font_size, font_runs)
+        let mut state = self.0.write();
+        let scale = state.text_scale;
+        if scale == 1. {
+            return state.layout_line(text, font_size, font_runs);
+        }
+        let line = state.layout_line(text, font_size * scale, font_runs);
+        LineLayout { font_size, ..line.scaled_down(scale) }
     }
 
     fn recommended_rendering_mode(
@@ -512,6 +527,19 @@ impl AppleTextSystemState {
         self.face_info
             .get(font_id.0)
             .is_some_and(|face_info| face_info.is_color_glyph(glyph_id))
+    }
+
+    /// Agent's addition: the glyph at the size it is seen at in an enlarged interface, whose own scale is then the
+    /// screen's alone. The picture is as large as before, but drawn from the letters the font has for that size.
+    fn seen<'a>(&self, params: &'a RenderGlyphParams) -> Cow<'a, RenderGlyphParams> {
+        if self.text_scale == 1. {
+            return Cow::Borrowed(params);
+        }
+        Cow::Owned(RenderGlyphParams {
+            font_size: params.font_size * self.text_scale,
+            scale_factor: params.scale_factor / self.text_scale,
+            ..params.clone()
+        })
     }
 
     fn raster_bounds(&self, params: &RenderGlyphParams) -> Result<Bounds<DevicePixels>> {
@@ -1044,6 +1072,22 @@ mod tests {
     use crate::AppleTextSystem;
     use core_foundation::base::TCFType;
     use gpui::{FontRun, PlatformTextSystem, font, px};
+
+    #[test]
+    fn an_enlarged_interface_spaces_letters_for_the_size_they_are_seen_at() {
+        let fonts = AppleTextSystem::new();
+        let font_id = fonts.font_id(&font(".SystemUIFont")).unwrap();
+        let text = "Hamburgefonstiv 0123 Wafer";
+        let run = [FontRun { font_id, len: text.len() }];
+        let seen = fonts.layout_line(text, px(16.25), &run);
+        let plain = fonts.layout_line(text, px(13.), &run);
+        assert!(fonts.set_text_scale(1.25) && !fonts.set_text_scale(1.25));
+        let line = fonts.layout_line(text, px(13.), &run);
+        assert_eq!((line.font_size, line.width), (px(13.), seen.width / 1.25));
+        assert_ne!(line.width, plain.width);
+        let last = |line: &gpui::LineLayout| line.runs[0].glyphs.last().unwrap().position.x;
+        assert_eq!(last(&line), last(&seen) / 1.25);
+    }
 
     #[test]
     fn test_layout_line_sets_a_lone_run_at_its_exact_size() {
