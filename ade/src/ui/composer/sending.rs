@@ -1272,7 +1272,8 @@ impl Composer {
         cx.spawn_in(window, async move |this, cx| {
             let Some(words) = offered.await.filter(|words| words.trim().to_lowercase() != sent) else { return };
             let _ = this.update_in(cx, |this, window, cx| {
-                if this.turn == turn && !this.busy(cx) && this.field.read(cx).value(cx).is_empty() {
+                // The answer may outrun the news that the turn is over; the field shows the words once it rests.
+                if this.turn == turn && this.field.read(cx).value(cx).is_empty() {
                     this.offer(words, cx);
                     this.changed(window, cx);
                 }

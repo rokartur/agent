@@ -132,7 +132,12 @@ export async function provider() {
       return;
     }
     const chunks: Buffer[] = [];
-    for await (const chunk of req) chunks.push(chunk);
+    try {
+      for await (const chunk of req) chunks.push(chunk);
+    } catch {
+      // The CLI stopped the turn while its request was still on the way.
+      return;
+    }
     const body = Buffer.concat(chunks).toString();
     inputs.push(body);
     const request = JSON.parse(body) as ModelRequest;
@@ -574,6 +579,8 @@ export async function openExisting(page: Page, session: string, state: "Running"
   const { dialog, row } = await findExisting(page, session, state);
   await row.click();
   await expect(dialog).toHaveCount(0);
+  // The empty workspace may still stand there for a frame.
+  await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", /./);
 }
 
 export async function transcriptOf(page: Page, id: string) {
