@@ -201,6 +201,11 @@ export function pageCalled(page: Page, name: string) {
       );
       await (page as unknown as Native).request("frame_click", { name, at: [x, y] });
     },
+    /** Turns the wheel over the page by `by` px, down is positive, as a hand does. */
+    async wheel(by: number) {
+      const at = await frame<[number, number]>("[innerWidth / 2, innerHeight / 2]");
+      await (page as unknown as Native).request("frame_wheel", { name, at, by });
+    },
     /** Waits until the text at `selector` is, or is like, `wanted`. */
     says: (selector: string, wanted: string | RegExp, options: { timeout?: number } = {}) =>
       typeof wanted === "string"

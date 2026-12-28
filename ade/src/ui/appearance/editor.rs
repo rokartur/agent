@@ -202,8 +202,8 @@ impl Editor {
                 .into_iter()
                 .take(12)
                 .enumerate()
-                .map(|(at, words)| div().id(at).role(Role::ListItem).aria_label(words.clone()).flex().gap(px(8.)).pl(px(8.)).child("•").child(div().min_w_0().flex_1().child(words)));
-            text(div(), 400, 12., 16.).text_color(look.text_secondary).id(name).role(Role::List).aria_label(name).children(items)
+                .map(|(at, words)| div().id(at).role(Role::ListItem).aria_label(words.clone()).flex().gap(gpui_kit::px(8.)).pl(gpui_kit::px(8.)).child("•").child(div().min_w_0().flex_1().child(words)));
+            crate::look::text(div(), 400, 12., 16.).text_color(look.text_secondary).id(name).role(Role::List).aria_label(name).children(items)
         };
         let Read { cleaned, note, skipped } = &self.read;
         let does_not = (!skipped.is_empty()).then(|| {
@@ -212,16 +212,16 @@ impl Editor {
                 "{count} of this CSS {} here. Colors, backgrounds, borders, corners, outlines, opacity and fonts apply to the elements the theme guide names.",
                 if skipped.len() == 1 { "does not apply" } else { "do not apply" }
             );
-            div().flex().flex_col().gap(px(4.)).child(aside(about, cx).id("css not applied").role(Role::Note)).child(bullets("Not applied from the CSS", skipped.clone()))
+            div().flex().flex_col().gap(gpui_kit::px(4.)).child(aside(about, cx).id("css not applied").role(Role::Note)).child(bullets("Not applied from the CSS", skipped.clone()))
         });
-        let note = (does_not.is_some() || note.is_some()).then(|| div().flex().flex_col().gap(px(8.)).children(does_not).children(note.map(|note| aside(note, cx).id("css note").role(Role::Note))));
+        let note = (does_not.is_some() || note.is_some()).then(|| div().flex().flex_col().gap(gpui_kit::px(8.)).children(does_not).children(note.map(|note| aside(note, cx).id("css note").role(Role::Note))));
         if !theme.own() {
             let words = if theme.published {
                 tr("The CSS of a published theme is in its file. Save a copy of the colors, then edit the copy.", cx)
             } else {
                 "A built-in theme has no CSS of its own. Save a copy of the colors, then edit the copy to add CSS.".into()
             };
-            return row.child(text(div(), 400, 14., 20.).text_color(look.text_secondary).child(words)).children(note).into_any_element();
+            return row.child(crate::look::text(div(), 400, 14., 20.).text_color(look.text_secondary).child(words)).children(note).into_any_element();
         }
         let (removed, empty) = (&cleaned.removed, self.css.read(cx).value().is_empty());
         let about = match removed.len() {
@@ -345,10 +345,10 @@ impl Render for Editor {
             .flex()
             .flex_wrap()
             .items_center()
-            .gap(px(12.))
-            .child(text(div(), 500, 16., 24.).id("title").track_focus(&self.heading).role(Role::Heading).aria_level(3).aria_label(title.clone()).child(title.clone()))
+            .gap(gpui_kit::px(12.))
+            .child(crate::look::text(div(), 500, 16., 24.).id("title").track_focus(&self.heading).role(Role::Heading).aria_level(3).aria_label(title.clone()).child(title.clone()))
             .children(modes)
-            .child(div().flex().gap(px(8.)).ml_auto().child(pick));
+            .child(div().flex().gap(gpui_kit::px(8.)).ml_auto().child(pick));
         let mut about = String::new();
         if theme.builtin {
             about += "Saving makes a copy of your own; the built-in theme stays as it is. ";
@@ -359,12 +359,12 @@ impl Render for Editor {
         let picked = self.picked.as_ref().map(|(color, tokens)| {
             let names: Vec<&str> = TOKENS.iter().filter(|(token, ..)| tokens.contains(token)).map(|(.., label)| *label).collect();
             let said = if names.is_empty() { "painted by no token of the theme.".to_string() } else { names.join(", ") };
-            text(div(), 400, 14., 20.)
+            crate::look::text(div(), 400, 14., 20.)
                 .id("picked")
                 .role(Role::Status)
                 .aria_label(format!("{color}: {said}"))
                 .flex()
-                .child(text(div(), 700, 14., 20.).child(color.clone()))
+                .child(crate::look::text(div(), 700, 14., 20.).child(color.clone()))
                 .child(div().min_w_0().flex_1().child(format!(": {said}")))
         });
         let frame = Frame::of(window, cx);
@@ -406,7 +406,7 @@ impl Render for Editor {
         let lines = Lines::default()
             .row(plain_row(true).child(head).child(aside(about, cx)).children(picked))
             .other(palette)
-            .other(div().px(px(16.)).children((!self.error.is_empty()).then(|| problem(self.error.clone(), cx).pb(px(8.)))))
+            .other(div().px(gpui_kit::px(16.)).children((!self.error.is_empty()).then(|| problem(self.error.clone(), cx).pb(gpui_kit::px(8.)))))
             .other(buttons)
             .row(div().flex().flex_col().child(allow).children(paused.map(|paused| div().px(px(16.)).pb(px(12.)).child(paused))))
             .row(css);

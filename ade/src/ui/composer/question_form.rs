@@ -11,21 +11,25 @@ use std::time::Duration;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::input::{self, InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, ClipboardEntry, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, Keystroke, PathPromptOptions, Pixels, Point, Role, ScrollHandle, SharedString, Subscription, Task, Toggled, WeakEntity, Window, WindowId, div, relative};
+use gpui_kit::{
+    AnyElement, App, Bounds, ClipboardEntry, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, Keystroke, PathPromptOptions, Pixels, Point, Role, ScrollHandle, SharedString, Subscription,
+    Task, Toggled, WeakEntity, Window, WindowId, div, relative,
+};
 use serde_json::Value;
 
 use super::answers::{self, Answers};
 use super::attachments::{Sized, Source};
 use super::field::hint_in;
-use super::question::{Asked, Draft, Kind, Question, answer_failure, ask, cancel, decline, reply};
+use super::question::{Asked, Draft, Format, Kind, Question, answer_failure, ask, cancel, decline, reply};
 use super::question_files;
 use super::{file_card, pill};
-use crate::look::page::{px, text};
-use crate::ui::icons::icon;
 use crate::host;
+use crate::look::page::{px, text};
 use crate::look::{duration, fade, look, mix_srgb, radius};
+use crate::ui::icons::icon;
 use crate::ui::keys;
 use crate::ui::kit::button::{Button, Size, Variant};
+use crate::ui::kit::date_field::{self, DateEvent, DateField, DateState};
 use crate::ui::kit::input::Input;
 use crate::ui::kit::markdown::Markdown;
 use crate::ui::kit::scroll_area::ScrollArea;
@@ -71,6 +75,7 @@ enum Status {
 enum Field {
     Text(Entity<TextareaState>),
     Line(Entity<InputState>),
+    Date(Entity<DateState>),
 }
 
 impl Field {
@@ -78,13 +83,19 @@ impl Field {
         match self {
             Field::Text(state) => state.focus_handle(cx),
             Field::Line(state) => state.focus_handle(cx),
+            Field::Date(state) => state.focus_handle(cx),
         }
+    }
+
+    fn is_focused(&self, window: &Window, cx: &App) -> bool {
+        self.focus(cx).contains_focused(window, cx)
     }
 
     fn value(&self, cx: &App) -> String {
         match self {
             Field::Text(state) => state.read(cx).value().to_string(),
             Field::Line(state) => state.read(cx).value().to_string(),
+            Field::Date(state) => state.read(cx).value(),
         }
     }
 
@@ -92,6 +103,7 @@ impl Field {
         match self {
             Field::Text(state) => state.update(cx, |state, cx| state.set_value(value, window, cx)),
             Field::Line(state) => state.update(cx, |state, cx| state.set_value(value, window, cx)),
+            Field::Date(state) => state.update(cx, |state, cx| state.set_value(&value, cx)),
         }
     }
 
@@ -99,6 +111,7 @@ impl Field {
         match self {
             Field::Text(state) => state.read(cx).cursor(),
             Field::Line(state) => state.read(cx).cursor(),
+            Field::Date(_) => 0,
         }
     }
 
@@ -106,6 +119,7 @@ impl Field {
         match self {
             Field::Text(state) => state.read(cx).is_composing(),
             Field::Line(state) => state.read(cx).is_composing(),
+            Field::Date(_) => false,
         }
     }
 }
@@ -297,7 +311,21 @@ impl QuestionForm {
         }
         self.scroll = ScrollHandle::new();
         let line = question.secret || question.kind == Kind::Number || question.format.is_some();
-        let (field, heard) = if line {
+        let day = match question.format {
+            Some(Format::Date) => Some(date_field::Kind::Date),
+            Some(Format::DateTime) => Some(date_field::Kind::DateTime),
+            _ => None,
+        };
+        let (field, heard) = if let Some(kind) = day {
+            let state = cx.new(|cx| DateState::new(kind, &text, cx));
+            // Enter is the form's, which hears each key first.
+            let heard = cx.subscribe_in(&state, window, |this, state, event, _, cx| {
+                if let DateEvent::Change = event {
+                    this.typed(state.read(cx).value(), cx);
+                }
+            });
+            (Field::Date(state), heard)
+        } else if line {
             let secret = question.secret;
             let state = cx.new(|cx| InputState::new(window, cx).placeholder("Type your answer").default_value(text).masked(secret));
             let heard = cx.subscribe_in(&state, window, |this, state, event, _, cx| {
@@ -417,7 +445,7 @@ impl QuestionForm {
     fn show(&mut self, to: usize, window: &mut Window, cx: &mut Context<Self>) {
         (self.advancing, self.following) = (None, false);
         let on_option = self.options.iter().any(|option| option.is_focused(window));
-        let on_field = self.field.as_ref().is_some_and(|(_, field, _)| field.focus(cx).is_focused(window));
+        let on_field = self.field.as_ref().is_some_and(|(_, field, _)| field.is_focused(window, cx));
         self.next = if on_option { Some(Next::Options) } else { on_field.then_some(Next::Field) };
         // The review takes Enter wherever the last answer was given from, short of a field outside the form.
         if to == self.asked.questions.len() && (window.focused(cx).is_none() || self.focus.contains_focused(window, cx)) {
@@ -586,7 +614,7 @@ impl QuestionForm {
             return true;
         }
         let option = self.options.iter().position(|option| option.is_focused(window));
-        let field = self.field.as_ref().filter(|(_, field, _)| field.focus(cx).is_focused(window)).map(|(_, field, _)| (field.value(cx), field.cursor(cx), matches!(field, Field::Text(_))));
+        let field = self.field.as_ref().filter(|(_, field, _)| field.is_focused(window, cx)).map(|(_, field, _)| (field.value(cx), field.cursor(cx), matches!(field, Field::Text(_))));
         match (option, &field) {
             (Some(at), _) => self.option_key(at, stroke, window, cx),
             (None, Some((value, cursor, text))) => self.field_key(stroke, value, *cursor, *text, window, cx),
@@ -595,11 +623,13 @@ impl QuestionForm {
     }
 
     /// The questions reached with the arrows and Tab: none past either end.
-    fn jump(&mut self, from: isize, window: &mut Window, cx: &mut Context<Self>) {
+    fn jump(&mut self, from: isize, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let most = if self.asked.questions.len() > 1 { self.asked.questions.len() } else { 0 };
-        if let Some(to) = usize::try_from(from).ok().filter(|to| *to <= most) {
+        let to = usize::try_from(from).ok().filter(|to| *to <= most);
+        if let Some(to) = to {
             self.show(to, window, cx);
         }
+        to.is_some()
     }
 
     fn option_key(&mut self, at: usize, stroke: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -624,12 +654,17 @@ impl QuestionForm {
             }
             "down" => self.step(at, 1, window, cx),
             "up" => self.step(at, -1, window, cx),
-            "left" => self.jump(here - 1, window, cx),
-            "right" => self.jump(here + 1, window, cx),
+            "left" | "right" => {
+                self.jump(if stroke.key == "left" { here - 1 } else { here + 1 }, window, cx);
+            }
             // Tab goes through the questions from their options; the review leaves it to the window, so the buttons stay in
             // reach. Before the first question Shift+Tab leaves the form.
-            "tab" if modifiers.shift && index > 0 => self.jump(here - 1, window, cx),
-            "tab" if !modifiers.shift && index < self.asked.questions.len() && self.asked.questions.len() > 1 => self.jump(here + 1, window, cx),
+            "tab" if modifiers.shift && index > 0 => {
+                self.jump(here - 1, window, cx);
+            }
+            "tab" if !modifiers.shift && index < self.asked.questions.len() && self.asked.questions.len() > 1 => {
+                self.jump(here + 1, window, cx);
+            }
             _ => {
                 // A character typed on an option starts the answer of the user's own: the focus moves before it lands.
                 let digit = stroke.key.parse::<usize>().is_ok_and(|digit| (1..=self.digits(cx)).contains(&digit));
@@ -643,6 +678,7 @@ impl QuestionForm {
                             state.insert(letter, window, cx);
                         }),
                         Field::Line(state) => state.update(cx, |state, cx| state.insert(letter, window, cx)),
+                        Field::Date(state) => state.update(cx, |state, cx| state.start(&letter, window, cx)),
                     }
                     return true;
                 }
@@ -685,8 +721,9 @@ impl QuestionForm {
                     None => return false,
                 }
             }
-            "left" if value.is_empty() => self.jump(here - 1, window, cx),
-            "right" if value.is_empty() => self.jump(here + 1, window, cx),
+            // With no question that way the arrow is the field's, whose segments it goes through in a date.
+            "left" if value.is_empty() => return self.jump(here - 1, window, cx),
+            "right" if value.is_empty() => return self.jump(here + 1, window, cx),
             _ => return false,
         }
         true
@@ -945,6 +982,10 @@ impl QuestionForm {
             }
             Field::Line(state) if question.secret => div().pb(px(4.)).child(line(Input::new(state, label)).description("Hidden as you type and never saved in the conversation.")),
             Field::Line(state) => div().pb(px(4.)).child(line(Input::new(state, label))),
+            Field::Date(state) => {
+                let field = text(DateField::new(state, label).border_0().bg(clear).rounded(px(0.)), 400, 15., 22.).min_h(px(46.)).disabled(self.busy()).error(error);
+                div().pb(px(4.)).child(field)
+            }
         };
         Some(area.into_any_element())
     }

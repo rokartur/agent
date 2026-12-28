@@ -13,6 +13,7 @@ mod code_viewer;
 mod combobox;
 mod command_palette;
 mod context_menu;
+mod date_field;
 mod desktop_about;
 mod desktop_dialogs;
 mod dialog;
@@ -79,6 +80,7 @@ const PAGES: &[(&str, Page)] = &[
     ("combobox", combobox::page),
     ("command_palette", command_palette::page),
     ("context_menu", context_menu::page),
+    ("date_field", date_field::page),
     ("desktop_about", desktop_about::page),
     ("desktop_dialogs", desktop_dialogs::page),
     ("dialog", dialog::page),

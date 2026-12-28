@@ -4,7 +4,7 @@
 
 mod actions;
 pub mod card;
-mod dialogs;
+pub mod dialogs;
 mod facts;
 mod filters;
 mod footer;
@@ -48,9 +48,9 @@ use serde_json::Value;
 use self::facts::{Facts, Keep, core_view, has_filter};
 pub use self::layout_editor::LayoutEditor;
 use self::model::{Asked, Checkout, Dragged, Item, partition, threads};
-use self::prefs::Prefs;
 #[cfg(feature = "driver")]
 pub use self::pill::Shown as ShownUpdate;
+use self::prefs::Prefs;
 pub use self::settings::Navigation;
 pub use self::undo::{Revert, Undo, offer};
 use super::keys::Command;

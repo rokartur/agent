@@ -8,7 +8,7 @@ use ade_host::environments::{self as host_side, Distro, EnvironmentsView, HostKi
 use ade_host::shell::AppHandle;
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, Focusable as _, Role, SharedString, Subscription, Task, Window, div, px};
+use gpui_kit::{App, Context, Entity, Role, SharedString, Subscription, Task, Window, div, px};
 
 use super::data::{environments, show};
 use super::model::{name_problem, target_problem};
@@ -18,7 +18,8 @@ use crate::host;
 use crate::look::look;
 use crate::query::{self, Held};
 use crate::ui::kit::button::{Button, Variant};
-use crate::ui::kit::dialog::{Dialog, Handle, Header, Initial, body};
+use crate::ui::kit::datalist::{Offer, datalist};
+use crate::ui::kit::dialog::{Dialog, Handle, Header, body};
 use crate::ui::kit::input::{Input, InputState};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -31,10 +32,10 @@ enum Kind {
 /// `check` hears the id of a host just added by its route, which is to be checked next.
 pub fn add(check: impl Fn(String, &mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) {
     let view = cx.new(|cx| Add::new(Rc::new(check), window, cx));
-    let (inside, first) = (view.clone(), view.read(cx).name.focus_handle(cx));
+    let inside = view.clone();
     let asked = view.clone();
     let content = move |dialog: &Handle, _: &mut Window, _: &mut App| div().child(Header::new(dialog).title("Add environment")).child(body().child(inside.clone()));
-    let dialog = wide(Dialog::new(content), 34., window).name("Add environment").initial_focus(Initial::This(first)).on_ask(move |_, _, cx| !asked.read(cx).saving).open(window, cx);
+    let dialog = wide(Dialog::new(content), 34., window).name("Add environment").on_ask(move |_, _, cx| !asked.read(cx).saving).open(window, cx);
     view.update(cx, |view, _| view.dialog = Some(dialog));
 }
 
@@ -183,14 +184,19 @@ impl Add {
             .child(self.end("Add", !typed.trim().is_empty() && wrong.is_empty(), cx))
     }
 
-    fn ssh(&self, cx: &mut Context<Add>) -> impl IntoElement {
+    fn ssh(&self, window: &mut Window, cx: &mut Context<Add>) -> impl IntoElement {
         let typed = self.target.read(cx).value();
         let wrong = target_problem(&typed);
         let hosts = self.aliases.as_ref().and_then(|aliases| aliases.data(cx).cloned()).unwrap_or_default();
         let hint = "ssh is used to check the host and to install agent and its listener there. It forwards no port, and an unknown host key is shown for you to confirm. Sessions then reach the host over your tailnet.";
-        let aliases = hosts.iter().enumerate().map(|(index, host)| {
+        let reaches = |host: &SshHost| {
             let (user, port) = (if host.user.is_empty() { "" } else { "@" }, if host.port.is_empty() { "" } else { ":" });
-            let reaches = format!("{}{user}{}{port}{}", host.user, host.hostname, host.port);
+            format!("{}{user}{}{port}{}", host.user, host.hostname, host.port)
+        };
+        let offers: Vec<_> = hosts.iter().map(|host| Offer { value: host.alias.clone().into(), about: reaches(host).into() }).collect();
+        let offers = datalist("Hosts to pick", &self.target, &offers, 60., window, cx);
+        let aliases = hosts.iter().enumerate().map(|(index, host)| {
+            let reaches = reaches(host);
             let alias = host.alias.clone();
             let button = small(("alias", index), Variant::Ghost, host.alias.clone());
             let button = if reaches.is_empty() { button } else { button.tooltip(reaches) };
@@ -199,7 +205,7 @@ impl Add {
         let aliases: Vec<_> = aliases.collect();
         form()
             .child(note(hint, cx))
-            .child(Input::new(&self.target, "Host or SSH alias").labelled().error((!wrong.is_empty()).then_some(wrong)))
+            .child(div().relative().child(Input::new(&self.target, "Host or SSH alias").labelled().error((!wrong.is_empty()).then_some(wrong))).children(offers))
             .when(!aliases.is_empty(), |form| {
                 form.child(div().id("aliases").role(Role::List).aria_label("Hosts in ~/.ssh/config").flex().flex_wrap().gap(px(4.)).max_h(px(112.)).overflow_y_scroll().children(aliases))
             })
@@ -235,7 +241,7 @@ impl Add {
 }
 
 impl Render for Add {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Add>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Add>) -> impl IntoElement {
         let Some(view) = self.environments.data(cx).cloned() else { return form() };
         let wsl = (view.platform == "windows").then_some((Kind::Wsl, "wsl", "WSL"));
         let kinds = [(Kind::Tailscale, "tailscale", "Tailscale"), (Kind::Ssh, "ssh", "SSH")].into_iter().chain(wsl).map(|(kind, id, label)| {
@@ -246,7 +252,7 @@ impl Render for Add {
         let kinds = div().id("kinds").role(Role::TabList).aria_label("How to reach it").flex().gap(px(4.)).children(kinds.collect::<Vec<_>>());
         let fields = match self.kind {
             Kind::Tailscale => self.tailscale(&view, cx).into_any_element(),
-            Kind::Ssh => self.ssh(cx).into_any_element(),
+            Kind::Ssh => self.ssh(window, cx).into_any_element(),
             Kind::Wsl => self.wsl(cx).into_any_element(),
         };
         form().child(kinds).child(fields).children((!self.error.is_empty()).then(|| problem("problem", self.error.clone(), cx)))

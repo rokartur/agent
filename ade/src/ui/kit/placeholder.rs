@@ -1,36 +1,74 @@
 //! The color of a field's placeholder where a page has a muted color of its own, as `--text-muted` on the usage and the
 //! bots' pages. The kit's fields take the theme's at every render, so this writes over it before they paint.
 
+use std::rc::Rc;
+
 use gpui_kit::base::input::{InputBaseState, InputEditorStyle, InputModeKind};
 use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::{AnyElement, App, Bounds, Element, ElementId, Entity, GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, Pixels, Window};
+use gpui_kit::{AnyElement, App, Bounds, Element, ElementId, Empty, Entity, GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, Pixels, Window};
+
+use crate::look::{fade, look};
 
 type Tint = Box<dyn Fn(&mut App)>;
 
 pub struct Tinted {
     inside: AnyElement,
     tint: Option<Tint>,
+    exact: bool,
+}
+
+impl Tinted {
+    /// Its lines start where layout puts them, not on the next whole pixel: of several, each then falls on the browser's row.
+    pub fn exact(mut self) -> Tinted {
+        self.exact = true;
+        self
+    }
 }
 
 /// `inside`, the field of `state`, with its placeholder in `color`; without one in the theme's.
 pub fn tinted<M: InputModeKind>(inside: impl IntoElement, state: &Entity<InputBaseState<M>>, color: Option<Hsla>) -> Tinted {
+    restyled(inside, state, color.map(|color| move |style: &mut InputEditorStyle| style.muted_foreground = color))
+}
+
+/// `inside`, the text of `state`, without the kit's own fold marks and, as an editor without the keyboard has it, with
+/// `no_active_line` without a ground under the line of the caret.
+pub fn unmarked<M: InputModeKind>(inside: impl IntoElement, state: &Entity<InputBaseState<M>>, no_active_line: bool) -> Tinted {
+    let change = move |style: &mut InputEditorStyle| {
+        style.fold_icon_renderer = Some(Rc::new(|_, _| Empty.into_any_element()));
+        if no_active_line {
+            style.editor_active_line = None;
+        }
+    };
+    restyled(inside, state, Some(change))
+}
+
+fn restyled<M: InputModeKind>(inside: impl IntoElement, state: &Entity<InputBaseState<M>>, change: Option<impl Fn(&mut InputEditorStyle) + 'static>) -> Tinted {
     let state = state.clone();
-    let tint = color.map(|color| {
+    let tint = change.map(|change| {
         Box::new(move |cx: &mut App| {
             let theme = cx.theme();
-            let style = InputEditorStyle {
+            let mut style = InputEditorStyle {
                 foreground: theme.foreground,
-                muted_foreground: color,
+                muted_foreground: theme.muted_foreground,
+                background: theme.highlight_theme.style.editor_background.unwrap_or(theme.background),
                 border: theme.border,
                 selection: theme.selection,
                 caret: theme.caret,
                 highlight_styles: theme.highlight_theme.clone(),
+                editor_active_line: theme.highlight_theme.style.editor_active_line,
+                editor_gutter_background: theme.highlight_theme.style.editor_gutter_background,
                 ..InputEditorStyle::default()
             };
+            change(&mut style);
             state.update(cx, |state, _| state.set_editor_style(style));
         }) as Tint
     });
-    Tinted { inside: inside.into_any_element(), tint }
+    Tinted { inside: inside.into_any_element(), tint, exact: false }
+}
+
+/// The color a browser gives a placeholder that has none of its own: half of the text's.
+pub fn faint(cx: &App) -> Hsla {
+    fade(look(cx).foreground, 0.5)
 }
 
 impl Element for Tinted {
@@ -55,7 +93,11 @@ impl Element for Tinted {
     }
 
     fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, (): &mut (), window: &mut Window, cx: &mut App) {
-        self.inside.prepaint(window, cx);
+        if self.exact {
+            window.with_exact_bounds(|window| self.inside.prepaint(window, cx));
+        } else {
+            self.inside.prepaint(window, cx);
+        }
     }
 
     fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, (): &mut (), (): &mut (), window: &mut Window, cx: &mut App) {

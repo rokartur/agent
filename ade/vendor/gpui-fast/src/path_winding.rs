@@ -125,6 +125,39 @@ impl PathTiles {
         }
     }
 
+    /// Agent's change: these tiles scaled about a point, which `shift` keeps in place.
+    pub(crate) fn scaled(&self, scale: f32, shift: Point<f32>) -> Self {
+        let length = |p: Point<f32>| point(p.x * scale, p.y * scale);
+        let mv = |p: Point<f32>| length(p) + shift;
+        let device = |p: Point<ScaledPixels>| point(ScaledPixels(p.x.0 * scale + shift.x), ScaledPixels(p.y.0 * scale + shift.y));
+        Self {
+            bounds: Bounds::from_corners(device(self.bounds.origin), device(self.bounds.bottom_right())),
+            tiles: self
+                .tiles
+                .iter()
+                .map(|tile| PathTile {
+                    top_left: mv(tile.top_left),
+                    bottom_right: mv(tile.bottom_right),
+                    reference: mv(tile.reference),
+                    curves_top_left: mv(tile.curves_top_left),
+                    curves_bottom_right: mv(tile.curves_bottom_right),
+                    ..*tile
+                })
+                .collect(),
+            curves: self
+                .curves
+                .iter()
+                .map(|curve| PathCurve {
+                    p0: mv(curve.p0),
+                    p1: mv(curve.p1),
+                    a: length(curve.a),
+                    b: length(curve.b),
+                    ..*curve
+                })
+                .collect(),
+        }
+    }
+
     /// Drops the tiles that lie entirely outside `mask`.
     pub(crate) fn retain_visible(&mut self, mask: Bounds<ScaledPixels>) {
         self.tiles.retain(|tile| {

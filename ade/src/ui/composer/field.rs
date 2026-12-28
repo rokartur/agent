@@ -13,11 +13,14 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::base::ElementExt as _;
+use gpui_kit::base::{ElementExt as _, TextSelection};
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::input::{self, InputEvent, TextDecoration, TextareaState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, ClipboardItem, Context, DispatchPhase, Entity, EventEmitter, FocusHandle, Focusable, FontFeatures, HighlightStyle, Hsla, Keystroke, MouseButton, Pixels, Role, ScrollDelta, ScrollEvent, SharedString, StrikethroughStyle, Subscription, UnderlineStyle, Window, canvas, div, fill, point, size};
+use gpui_kit::{
+    AnyElement, App, Bounds, ClipboardItem, Context, DispatchPhase, Entity, EventEmitter, FocusHandle, Focusable, FontFeatures, HighlightStyle, Hsla, Keystroke, MouseButton, Pixels, Role,
+    ScrollDelta, ScrollEvent, SharedString, StrikethroughStyle, Subscription, UnderlineStyle, Window, canvas, div, fill, point, size,
+};
 
 use super::attachments::{Sized, Source};
 use super::history::{self, Direction};
@@ -30,13 +33,14 @@ use super::pastes::{self, Pastes};
 use super::send::{self, Enter, EnterState};
 use super::vim::{self, Vim};
 use super::workspace_paths::{FOLDER, FOLDERS};
-use crate::look::page::{px, text};
 use crate::i18n::{tr, tr_with};
 use crate::look::elements::{self, Hook};
+use crate::look::page::{px, text};
 use crate::look::{fade, look, mix_srgb, radius};
 use crate::prefs::SendShortcut;
 use crate::ui::keys;
 use crate::ui::kit::label;
+use crate::ui::kit::placeholder::tinted;
 
 /// A longer draft is shown without styles, so the field stays quick to type in.
 pub const HIGHLIGHT_LIMIT: usize = 20_000;
@@ -612,6 +616,12 @@ impl Field {
     fn copy(&mut self, cut: bool, window: &mut Window, cx: &mut Context<Field>) -> bool {
         let (value, selection) = self.text(cx);
         if selection.is_empty() {
+            // As in a page, where one selection stands for the whole window: the transcript's, when the field has none.
+            let elsewhere = if cut { String::new() } else { TextSelection::selected_text(window, cx) };
+            if !elsewhere.is_empty() {
+                cx.write_to_clipboard(ClipboardItem::new_string(elsewhere));
+                return true;
+            }
             return false;
         }
         let (range, full) = {
@@ -968,7 +978,7 @@ impl Render for Field {
             )
             .child(grounds.absolute().size_full())
             // The engine breaks its lines 10 px before the end of its room.
-            .child(div().w_full().max_h(MOST).overflow_hidden().child(div().mr(px(-10.)).child(area)).on_prepaint(move |bounds, window, cx| {
+            .child(div().w_full().max_h(MOST).overflow_hidden().child(div().mr(px(-10.)).child(tinted(area, &self.state, None).exact())).on_prepaint(move |bounds, window, cx| {
                 let _ = measured.update(cx, |field, cx| {
                     if field.width != bounds.size.width {
                         field.width = bounds.size.width;

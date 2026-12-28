@@ -11,11 +11,12 @@ use gpui_kit::{
     AnyElement, App, Context, Div, Entity, FocusHandle, Focusable as _, Hsla, Keystroke, Role, SharedString, Subscription, Window, div, linear_color_stop, linear_gradient, px, rgb, rgba,
     transparent_black,
 };
-use regex::{Regex, RegexBuilder};
+use regress::{Flags, Regex};
 
 use super::{editor, editor_keys};
-use crate::look::{look, text};
+use crate::look::{fade, look, text};
 use crate::ui::kit::line_icon::drawing;
+use crate::ui::kit::placeholder::tinted;
 use crate::ui::kit::{focus_ring, focus_visible};
 
 /// CodeMirror takes no longer selection for what to look for.
@@ -79,22 +80,22 @@ impl Query {
         if self.search.is_empty() {
             return None;
         }
-        let source = if self.regexp { self.search.clone() } else { regex::escape(&unquote(&self.search)) };
-        RegexBuilder::new(&source).case_insensitive(!self.case).multi_line(true).build().ok()
+        let source = if self.regexp { self.search.clone() } else { regress::escape(&unquote(&self.search)) };
+        Regex::with_flags(&source, Flags { icase: !self.case, multiline: true, unicode: true, ..Flags::default() }).ok()
     }
 
     pub fn matches(&self, text: &str) -> Vec<Match> {
         let Some(pattern) = self.pattern() else { return Vec::new() };
         let mut found = Vec::new();
         let mut from = 0;
-        while let Some(groups) = pattern.captures_at(text, from) {
-            let range = groups.get(0).map_or(from..from, |all| all.range());
+        while let Some(fits) = pattern.find_from(text, from).next() {
+            let range = fits.range();
             let next = |at: usize| at + text[at..].chars().next().map_or(1, char::len_utf8);
-            if range.is_empty() || self.word && !whole(text, &range) {
-                from = next(range.start);
-            } else {
-                let groups = if self.regexp { groups.iter().map(|group| group.map_or(String::new(), |group| group.as_str().into())).collect() } else { Vec::new() };
-                from = range.end;
+            let refused = self.word && !whole(text, &range);
+            // CodeMirror looks for an expression behind the place it refused, and for a text from its second letter.
+            from = if range.is_empty() || refused && !self.regexp { next(range.start) } else { range.end };
+            if !range.is_empty() && !refused {
+                let groups = if self.regexp { fits.groups().map(|group| group.map_or(String::new(), |group| text[group].into())).collect() } else { Vec::new() };
                 found.push(Match { range, groups });
             }
             if from > text.len() {
@@ -550,6 +551,7 @@ fn field(id: &'static str, state: &Entity<InputState>, label: &'static str, size
         .text_size(px(size))
         .line_height(px(size * 1.5))
         .text_color(ink.text);
+    let inside = tinted(inside, state, Some(fade(ink.text, 0.5)));
     // The app gives round corners to whatever shows the keyboard's ring.
     let corner = if focused { 6. } else { 0. };
     let frame = div().id(id).size_full().flex().items_center().border_1().border_color(ink.field_edge).rounded(px(corner)).bg(ink.field).child(inside);
@@ -692,6 +694,11 @@ mod tests {
         assert_eq!(places(&expression("x*"), "axxb"), [1..3]);
         assert!(places(&expression("(a"), "(a").is_empty());
         assert!(expression("(a").pattern().is_none());
+        // What JavaScript's expressions have: a look ahead and behind, and a group again.
+        assert_eq!(places(&expression("a(?=b)"), "ab ac"), [0..1]);
+        assert_eq!(places(&expression("(?<!ż)a(?!b)"), "ża ab ac"), [7..8]);
+        assert_eq!(places(&expression(r"(\w)\1"), "abba"), [1..3]);
+        assert_eq!(places(&Query { word: true, ..expression("a+b?") }, "aab a"), [0..3, 4..5]);
     }
 
     #[test]

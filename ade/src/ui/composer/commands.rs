@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use ade_core::event::ConfigOption;
 use ade_host::ipc::{self, SessionAction};
+use gpui_kit::base::TextSelection;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, AsyncWindowContext, ClipboardItem, Context, Entity, Focusable, Image, ImageFormat, Keystroke, Role, SharedString, Task, WeakEntity, Window, div, px};
 use onig::Regex;
@@ -346,7 +347,7 @@ impl Composer {
     fn leave_key(&mut self, copies: bool, empty: bool, unselected: bool, repeated: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let armed = self.exit_until.take().is_some_and(|until| Instant::now() < until);
         cx.notify();
-        if copies && !unselected {
+        if copies && (!unselected || TextSelection::has_selection(window, cx)) {
             return false;
         }
         if repeated {

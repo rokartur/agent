@@ -18,7 +18,7 @@ use gpui_kit::{AnyElement, App, Bounds, ElementId, Entity, Focusable as _, Pixel
 use super::dropdown_menu::chevron;
 use super::focus_ring;
 use super::input::InputState;
-use super::overlay::{Align, Anchored, Floating, Initial, Kind, Motion, Opens, Place, Popup, Side, arrive, ease_enter};
+use super::overlay::{Align, Anchored, Floating, Initial, Kind, Motion, Opens, Place, Popup, Pose, Side, arrive, ease_enter};
 pub use super::select::Choice;
 use crate::i18n::tr;
 use crate::look::{duration, look, radius, raised, text};
@@ -191,7 +191,7 @@ fn mark(state: &Entity<State>, row: usize, cx: &mut App) {
     });
 }
 
-const MOTION: Motion = Motion { enter: duration::FAST, exit: duration::INSTANT, slide: duration::CONSIDERED, from: 6., to: 4. };
+const MOTION: Motion = Motion { enter: duration::FAST, exit: duration::INSTANT, slide: duration::CONSIDERED, from: 6., to: 4., grow: duration::CONSIDERED, small: 0.97, shrunk: 0.98 };
 /// `spring.smooth`, whose `visualDuration` is five sixths of the time a spring here is given.
 const SMOOTH: Spring = Spring::new(duration::CONSIDERED).with_epsilon(0.1);
 const ROW: f32 = 32.;
@@ -300,7 +300,7 @@ impl RenderOnce for Combobox {
             .child(div().flex_none().text_color(muted).child(turned))
             .when(focused, |control| control.child(focus_ring(radius::CONTROL, 1., 0., cx)))
             .into_any_element();
-        let floating = MOTION.sample(&self.id, open, window, cx).map(|(opacity, shift)| {
+        let floating = MOTION.sample(&self.id, open, window, cx).map(|Pose { opacity, shift, scale }| {
             let (state, value) = (state.clone(), self.value);
             let label = crate::i18n::tr_with("{label} options", &[("label", &self.label)], cx);
             Floating {
@@ -309,6 +309,7 @@ impl RenderOnce for Combobox {
                 popup: popup.clone(),
                 depth: 0,
                 shift,
+                scale,
                 build: Some(Box::new(move |anchor, window, cx| list(&state, options, value, label, anchor, opacity, window, cx))),
             }
         });

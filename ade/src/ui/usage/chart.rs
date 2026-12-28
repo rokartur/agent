@@ -92,7 +92,7 @@ impl RenderOnce for Chart {
                     .bg(color(provider, &providers, cx))
                     .when(active.is_some_and(|active| active != at), |part| part.opacity(0.55))
                     // Each keeps an edge of its own, so two neighbours in one column read as two.
-                    .child(div().absolute().top_0().inset_x_0().h(px(1.)).bg(fade(look.background, 0.45)))
+                    .child(div().absolute().top_0().left_0().right_0().h(px(1.)).bg(fade(look.background, 0.45)))
             });
             let ring = focus_visible(&columns[at], window).then(|| focus_ring(px(3.), 0., 1., cx));
             base::Button::new((id.clone(), SharedString::from(at.to_string())))

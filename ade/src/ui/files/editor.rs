@@ -12,8 +12,8 @@ use gpui_kit::base::input::RopeExt as _;
 use gpui_kit::component::input::{Editor, EditorState, GutterStyle, InputEvent, TabSize};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, App, AsyncApp, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, InspectedPart, KeyDownEvent, Pixels, Role, SharedString, Subscription, Task, Window,
-    canvas, div, point, px,
+    AnyElement, AnyWindowHandle, App, AsyncApp, AvailableSpace, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, InspectedPart, KeyDownEvent, MouseButton, Pixels, Role, SharedString,
+    Subscription, Task, Window, canvas, div, point, px, rgb,
 };
 use unicode_segmentation::UnicodeSegmentation as _;
 
@@ -25,6 +25,7 @@ use crate::i18n::{tr, tr_with};
 use crate::look::{look, mono_family, text};
 use crate::ui::keys;
 use crate::ui::kit::button::{Button, Size, Variant};
+use crate::ui::kit::placeholder::unmarked;
 use crate::ui::kit::scroll_area::{Kind, Scrollbars};
 use crate::ui::nav::OpenFile;
 
@@ -277,6 +278,14 @@ impl FileEditor {
                 let bars = Scrollbars::new("bars", &context, context.axis(), Kind::System);
                 div().relative().size_full().child(div().absolute().top_0().bottom_0().left_0().right(px(RIGHT)).child(bars)).into_any_element()
             })));
+            // CodeMirror's `.cm-foldPlaceholder`, the same in the dark.
+            editor.set_fold_placeholder_renderer(
+                Some(Rc::new(|_| {
+                    let mark = div().mx(px(1.)).px(px(1.)).rounded(px(3.)).border_1().border_color(rgb(0xdddddd)).bg(rgb(0xeeeeee)).text_color(rgb(0x888888));
+                    mark.cursor_pointer().child("…").into_any_element()
+                })),
+                cx,
+            );
             editor.set_value(plain, window, cx);
             editor
         });
@@ -834,6 +843,37 @@ fn told(editor: &EditorState, bounds: Bounds<Pixels>, window: &mut Window) {
     });
 }
 
+/// CodeMirror's `foldGutter`: a mark beside every line that folds, `wide` from `at` on, in letters of `size`. The kit
+/// shows its own only under the pointer, so these stand in their place.
+fn fold_marks(state: &Entity<EditorState>, at: Pixels, wide: f32, size: f32, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+    let (editor, look) = (state.read(cx), look(cx));
+    let color = look.text_secondary;
+    let rows = editor.fold_candidates().iter().map(|fold| fold.start_line);
+    let rows: Vec<_> = rows.filter_map(|row| Some((row, editor.row_bounds(row)?, editor.display_map().is_folded_at(row)))).collect();
+    let mono = mono_family(cx);
+    let mark = |(row, line, folded): (usize, Bounds<Pixels>, bool)| {
+        let state = state.clone();
+        let mut mark = text(div(), 400, size, size + 7.)
+            .font_family(mono.clone())
+            .id(("fold-mark", row))
+            .occlude()
+            .cursor_pointer()
+            .w(px(wide))
+            .pl(px(1.))
+            .text_color(color)
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+                state.update(cx, |editor, cx| editor.set_folded(row, !folded, cx));
+            })
+            .child(if folded { "›" } else { "⌄" })
+            .into_any_element();
+        mark.prepaint_as_root(point(at, line.top()), AvailableSpace::min_size(), window, cx);
+        mark
+    };
+    rows.into_iter().map(mark).collect()
+}
+
 impl Render for FileEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<FileEditor>) -> impl IntoElement {
         self.go_to_line(window);
@@ -880,6 +920,7 @@ impl Render for FileEditor {
                 .gutter_style(gutter)
                 .role(Role::MultilineTextInput)
                 .aria_label(self.file.path.clone());
+            let editor = unmarked(editor, &open.editor, !open.editor.focus_handle(cx).is_focused(window));
             // Its ground ends with its text: under it is the panel's.
             let rows = open.editor.read(cx).display_map().display_row_count();
             let (state, line) = (open.editor.clone(), size + 7.);
@@ -898,8 +939,16 @@ impl Render for FileEditor {
                 |_, (), _, _| {},
             );
             let state = open.editor.clone();
+            // The numbers' column of the web, and the one of the marks: a letter and 1 px on both of its sides.
+            let numbers = (digit * digits + 8.).max(27.);
+            let folds = canvas(
+                move |bounds, window, cx| fold_marks(&state, bounds.left() + px(left + numbers), digit + 2., size, window, cx),
+                |_, marks, window, cx| marks.into_iter().for_each(|mut mark| mark.paint(window, cx)),
+            );
+            let folds = folds.absolute().inset_0();
+            let state = open.editor.clone();
             let lines = canvas(move |bounds, window, cx| told(state.read(cx), bounds, window), |_, (), _, _| {}).absolute().inset_0();
-            let editor = div().data("class", "cm-editor cm-content").relative().h_full().ml(px(-left)).mr(px(-RIGHT)).child(editor).child(lines);
+            let editor = div().data("class", "cm-editor cm-content").relative().h_full().ml(px(-left)).mr(px(-RIGHT)).child(editor).child(folds).child(lines);
             let text = div().data("class", "overflow-auto").relative().size_full().overflow_hidden().child(editor).child(rest.absolute().inset_0());
             // The panels stand right under the text, or at the end of the view when it is longer.
             let panels = open.finder.read(cx).is_open().then(|| div().flex_none().w_full().child(open.finder.clone()));

@@ -761,6 +761,18 @@ pub trait Styled: Sized {
         self
     }
 
+    /// Agent's addition: paints this element and its children larger or smaller, around its middle. The layout and what
+    /// the pointer meets stay.
+    fn scale(self, scale: f32) -> Self {
+        self.scale_around(scale, crate::point(0.5, 0.5))
+    }
+
+    /// Agent's addition: [`Styled::scale`] around another point of the element, from 0 to 1 each way.
+    fn scale_around(mut self, scale: f32, origin: crate::Point<f32>) -> Self {
+        self.style().scale = Some((scale, origin));
+        self
+    }
+
     /// Sets the grid columns of this element.
     fn grid_cols(mut self, cols: u16) -> Self {
         self.style().grid_cols = Some(GridTemplate {

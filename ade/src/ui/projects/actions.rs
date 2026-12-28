@@ -3,6 +3,7 @@
 //! `workspaceControls` of `workspace.tsx`).
 
 use std::collections::VecDeque;
+use std::time::Duration;
 
 use ade_core::workspace::plan::Action;
 use ade_host::window::SessionInfo;
@@ -259,7 +260,10 @@ pub fn details_row(session: &SessionInfo, window: &mut Window, cx: &mut App) -> 
     let (id, project) = (session.id.clone(), session.project.clone());
     let place = if session.cwd == session.project { "Local checkout" } else { "Worktree" };
     let choose = row("details-workspace", format!("Choose workspace, {}", session.branch.as_deref().unwrap_or("Local")), false, false, window, cx);
+    // Its colors change at once, only a press moves.
     let choose = detail(choose, cx)
+        .transition_colors(Duration::ZERO)
+        .active(|style| style.scale(0.97))
         .flex_1()
         .min_w_0()
         .child(icon("folder", 16.).flex_none().text_color(muted))

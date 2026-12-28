@@ -18,8 +18,8 @@ use crate::i18n::tr;
 use crate::look::{fade, look, mono_family, radius, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Variant};
+use crate::ui::kit::date_field::{self, DateEvent, DateState};
 use crate::ui::kit::dialog::{self, Dialog, Handle, Header};
-use crate::ui::kit::overlay::Initial;
 use crate::ui::kit::select::{Choice, Select};
 use crate::ui::kit::{focus_ring, focus_visible, tabular};
 use crate::ui::nav::{self, Go, Page};
@@ -110,12 +110,10 @@ fn error(says: Option<&'static str>, cx: &App) -> Option<Stateful<Div>> {
 
 /// An alert dialog: the question waits for an answer, and a press outside does not dismiss it.
 pub fn ask(question: Question, on_yes: impl Fn(&mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) {
-    let (yes, on_yes) = (cx.focus_handle(), Rc::new(on_yes));
-    // What it removes is read first: only a plain question is answered by Enter at once.
-    let initial = if question.trees.is_empty() { Initial::This(yes.clone()) } else { Initial::First };
+    let on_yes = Rc::new(on_yes);
     Dialog::new(move |dialog, window, cx| {
         let (closing, on_yes) = (dialog.clone(), on_yes.clone());
-        let answer = Button::new("answer").track_focus(&yes).variant(if question.danger { Variant::Danger } else { Variant::Primary }).label(tr(question.action, cx)).on_click(move |_, window, cx| {
+        let answer = Button::new("answer").variant(if question.danger { Variant::Danger } else { Variant::Primary }).label(tr(question.action, cx)).on_click(move |_, window, cx| {
             closing.close(window, cx);
             on_yes(window, cx);
         });
@@ -124,7 +122,6 @@ pub fn ask(question: Question, on_yes: impl Fn(&mut Window, &mut App) + 'static,
         div().child(Header::new(dialog).title(question.title.clone()).description(tr(question.says, cx))).child(body)
     })
     .alert()
-    .initial_focus(initial)
     .open(window, cx);
 }
 
@@ -179,9 +176,28 @@ pub fn ask_setup(file: String, script: String, on: impl Fn(bool, &mut Window, &m
 
 /// `.sb-input`: a field of 32 px in the sidebar's own dress.
 pub fn field(state: &Entity<InputState>, name: &'static str, window: &Window, cx: &App) -> Stateful<Div> {
-    let look = look(cx);
-    let focused = state.focus_handle(cx).is_focused(window);
     let inside = kit_input::Input::new(state).appearance(false).bordered(false).focus_bordered(false).aria_label(tr(name, cx)).p_0().h(px(20.)).text_size(px(13.)).line_height(px(20.));
+    dressed(name, state.focus_handle(cx).is_focused(window), inside, cx)
+}
+
+/// The same dress for a day or a time.
+fn date_field(state: &Entity<DateState>, name: &'static str, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+    let inside = date_field::inside(state, false, 13., window, cx).aria_label(tr(name, cx)).text_size(px(13.)).line_height(px(20.));
+    dressed(name, state.read(cx).is_focused(window, cx), inside, cx).data("field", "").data("value", state.read(cx).value())
+}
+
+/// The two fields a custom snooze has for a moment.
+pub fn day_and_time(date: &Entity<DateState>, time: &Entity<DateState>, window: &mut Window, cx: &mut App) -> Div {
+    let (date, time) = (date_field(date, "Date", window, cx), date_field(time, "Time", window, cx));
+    row().child(labelled("Date", date, cx)).child(labelled("Time", time, cx))
+}
+
+fn row() -> Div {
+    div().flex().items_end().gap(px(8.))
+}
+
+fn dressed(name: &'static str, focused: bool, inside: impl IntoElement, cx: &App) -> Stateful<Div> {
+    let look = look(cx);
     let line = BoxShadow { color: look.border_strong, offset: Default::default(), blur_radius: px(0.), spread_radius: px(1.), inset: false };
     div()
         .id(name)
@@ -210,7 +226,7 @@ fn body() -> Div {
     div().flex().flex_col().gap(px(12.))
 }
 
-/// Up and Down in a field, as a date or a number of the web steps with them.
+/// Up and Down in a field, as a number of the web steps with them.
 fn steps(event: &KeyDownEvent) -> Option<i64> {
     match event.keystroke.key.as_str() {
         _ if event.keystroke.modifiers.modified() => None,
@@ -224,8 +240,8 @@ fn steps(event: &KeyDownEvent) -> Option<i64> {
 struct SnoozeForm {
     dialog: Option<Handle>,
     timed: bool,
-    date: Entity<InputState>,
-    time: Entity<InputState>,
+    date: Entity<DateState>,
+    time: Entity<DateState>,
     amount: Entity<InputState>,
     unit: Unit,
     error: Option<&'static str>,
@@ -244,26 +260,36 @@ pub fn ask_snooze(on: impl Fn(String, &mut Window, &mut App) + 'static, window: 
 impl SnoozeForm {
     fn new(on: Rc<dyn Fn(String, &mut Window, &mut App)>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let tomorrow = Zoned::now().date().checked_add(Span::new().days(1)).unwrap_or(civil::Date::MAX);
-        let mut field = |value: String| cx.new(|cx| InputState::new(window, cx).default_value(value));
-        let (date, time, amount) = (field(tomorrow.to_string()), field("09:00".into()), field("2".into()));
-        let heard = [&date, &time, &amount]
-            .map(|field| {
-                cx.subscribe_in(field, window, |form, _, event: &InputEvent, window, cx| match event {
-                    InputEvent::PressEnter { .. } => form.submit(window, cx),
-                    InputEvent::Change => {
-                        form.error = None;
-                        cx.notify();
-                    }
-                    _ => cx.notify(),
-                })
-            })
-            .into();
+        let date = cx.new(|cx| DateState::new(date_field::Kind::Date, &tomorrow.to_string(), cx));
+        let time = cx.new(|cx| DateState::new(date_field::Kind::Time, "09:00", cx));
+        let amount = cx.new(|cx| InputState::new(window, cx).default_value("2"));
+        let mut heard = vec![cx.subscribe_in(&amount, window, |form, _, event: &InputEvent, window, cx| match event {
+            InputEvent::PressEnter { .. } => form.submit(window, cx),
+            InputEvent::Change => {
+                form.error = None;
+                cx.notify();
+            }
+            _ => cx.notify(),
+        })];
+        for field in [&date, &time] {
+            heard.push(cx.observe(field, |_, _, cx| cx.notify()));
+            heard.push(cx.subscribe_in(field, window, |form, _, event: &DateEvent, window, cx| match event {
+                DateEvent::Enter => form.submit(window, cx),
+                DateEvent::Change => {
+                    form.error = None;
+                    cx.notify();
+                }
+            }));
+        }
         SnoozeForm { dialog: None, timed: false, date, time, amount, unit: Unit::Hours, error: None, on, _heard: heard }
     }
 
     fn choice(&self, cx: &App) -> Custom {
-        let said = |field: &Entity<InputState>| field.read(cx).value().trim().to_string();
-        if self.timed { Custom::Duration { amount: said(&self.amount).parse().unwrap_or(f64::NAN), unit: self.unit } } else { Custom::Date { date: said(&self.date), time: said(&self.time) } }
+        if self.timed {
+            Custom::Duration { amount: self.amount.read(cx).value().trim().parse().unwrap_or(f64::NAN), unit: self.unit }
+        } else {
+            Custom::Date { date: self.date.read(cx).value(), time: self.time.read(cx).value() }
+        }
     }
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -282,31 +308,12 @@ impl SnoozeForm {
         cx.notify();
     }
 
-    /// A day later or earlier, a minute, or one more.
-    fn step(&mut self, field: &Entity<InputState>, by: i64, window: &mut Window, cx: &mut Context<Self>) {
-        let value = field.read(cx).value().trim().to_string();
-        let next = if *field == self.date {
-            value.parse::<civil::Date>().ok().and_then(|date| date.checked_add(Span::new().days(by)).ok()).map(|date| date.to_string())
-        } else if *field == self.time {
-            snooze::later(&value, by)
-        } else {
-            value.parse::<f64>().ok().map(|amount| (amount + by as f64).max(1.).to_string())
-        };
-        if let Some(next) = next {
-            field.update(cx, |field, cx| field.set_value(next, window, cx));
+    fn step(&mut self, by: i64, window: &mut Window, cx: &mut Context<Self>) {
+        if let Ok(amount) = self.amount.read(cx).value().trim().parse::<f64>() {
+            self.amount.update(cx, |field, cx| field.set_value((amount + by as f64).max(1.).to_string(), window, cx));
             self.error = None;
             cx.notify();
         }
-    }
-
-    fn stepped(&self, state: &Entity<InputState>, name: &'static str, window: &Window, cx: &Context<Self>) -> Stateful<Div> {
-        let of = state.clone();
-        field(state, name, window, cx).font_features(tabular()).capture_key_down(cx.listener(move |form, event, window, cx| {
-            if let Some(by) = steps(event) {
-                cx.stop_propagation();
-                form.step(&of, by, window, cx);
-            }
-        }))
     }
 
     /// One of the two ways to say when, `.sb-toggle`.
@@ -350,7 +357,6 @@ impl Render for SnoozeForm {
             .bg(look(cx).surface_muted)
             .child(self.toggle(false, "Date and time", window, cx))
             .child(self.toggle(true, "Duration", window, cx));
-        let row = div().flex().items_end().gap(px(8.));
         let row = if self.timed {
             let form = cx.weak_entity();
             let unit = self.unit.name();
@@ -363,9 +369,15 @@ impl Render for SnoozeForm {
                         cx.notify();
                     });
                 });
-            row.child(labelled("Snooze for", self.stepped(&self.amount, "Snooze for", window, cx).w(px(80.)), cx)).child(div().flex_1().min_w_0().child(units))
+            let amount = field(&self.amount, "Snooze for", window, cx).w(px(80.)).font_features(tabular()).capture_key_down(cx.listener(|form, event, window, cx| {
+                if let Some(by) = steps(event) {
+                    cx.stop_propagation();
+                    form.step(by, window, cx);
+                }
+            }));
+            row().child(labelled("Snooze for", amount, cx)).child(div().flex_1().min_w_0().child(units))
         } else {
-            row.child(labelled("Date", self.stepped(&self.date, "Date", window, cx), cx)).child(labelled("Time", self.stepped(&self.time, "Time", window, cx), cx))
+            day_and_time(&self.date, &self.time, window, cx)
         };
         let options = dialog.clone();
         let buttons = footer()

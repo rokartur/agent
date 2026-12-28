@@ -19,16 +19,22 @@ pub struct SearchField {
     state: Entity<InputState>,
     label: SharedString,
     label_shown: bool,
+    disabled: bool,
 }
 
 impl SearchField {
     pub fn new(state: &Entity<InputState>, label: impl Into<SharedString>) -> SearchField {
-        SearchField { state: state.clone(), label: label.into(), label_shown: false }
+        SearchField { state: state.clone(), label: label.into(), label_shown: false, disabled: false }
     }
 
     /// Shows its label over it; without this only a screen reader hears it.
     pub fn labelled(mut self) -> SearchField {
         self.label_shown = true;
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> SearchField {
+        self.disabled = disabled;
         self
     }
 }
@@ -42,7 +48,7 @@ fn clear(state: &Entity<InputState>, window: &mut Window, cx: &mut App) {
 impl RenderOnce for SearchField {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (id, focus) = (self.state.entity_id(), self.state.focus_handle(cx));
-        let (focused, filled) = (focus.is_focused(window), !self.state.read(cx).value().is_empty());
+        let (focused, filled) = (focus.is_focused(window) && !self.disabled, !self.state.read(cx).value().is_empty());
         let clearing = filled.then(|| {
             let shown = arrive(("clear-shown", id).into(), false, base::motion::Transition::new(duration::FAST).easing(ease_standard()), window, cx);
             let focus = window.use_keyed_state(("clear-focus", id), cx, |_, cx| cx.focus_handle()).read(cx).clone();
@@ -50,7 +56,7 @@ impl RenderOnce for SearchField {
         });
         let look = look(cx);
         let (strong, muted, back, foreground) = (look.border_strong, look.text_muted, look.surface_muted, look.foreground);
-        let mut inside = kit::Input::new(&self.state).appearance(false).bordered(false).focus_bordered(false).role(gpui_kit::Role::SearchInput).aria_label(self.label.clone());
+        let mut inside = kit::Input::new(&self.state).appearance(false).bordered(false).focus_bordered(false).disabled(self.disabled).role(gpui_kit::Role::SearchInput).aria_label(self.label.clone());
         inside.style().refine(&text(gpui_kit::StyleRefinement::default(), 400, 14., 20.).h_auto().p_0());
         let (state, escape) = (self.state.clone(), self.state.clone());
         let button = clearing.map(|(shown, focus)| {
@@ -69,6 +75,7 @@ impl RenderOnce for SearchField {
                 .opacity(shown)
                 .transition_colors(duration::FAST)
                 .hover(move |style| style.bg(back).text_color(foreground))
+                .active(|style| style.scale(0.96))
                 .on_click(move |_, window, cx| clear(&state, window, cx))
                 .child(icon("x", 16.))
                 .children(ring)

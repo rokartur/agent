@@ -751,7 +751,8 @@ impl Render for Sessions {
             .child(self.hosts(cx))
             .children(hosts_error)
             .children(none)
-            .child(SearchField::new(&self.search, "Search CLI sessions"))
+            // It keeps the focus while a session is renamed or deleted.
+            .child(SearchField::new(&self.search, "Search CLI sessions").disabled(matches!(self.busy, Some(Busy::Opening | Busy::Stopping))))
             .child(results);
         div().child(Header::new(&dialog).title("Agent CLI sessions")).child(dialog::body().child(content)).into_any_element()
     }

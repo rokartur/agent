@@ -21,6 +21,7 @@ mod state;
 mod templates;
 #[cfg(test)]
 mod tests;
+mod tilt;
 
 use ade_core::bots::{Access, Bot, Job, Kind, Memory};
 

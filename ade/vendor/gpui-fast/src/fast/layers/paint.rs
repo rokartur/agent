@@ -103,6 +103,12 @@ pub(crate) fn inside_layer(window: &Window) -> bool {
     window.fast_layers.painting.is_some()
 }
 
+/// Agent's change: nor is anything kept of what is drawn scaled.
+#[inline]
+pub(crate) fn keeps_nothing(window: &Window) -> bool {
+    inside_layer(window) || crate::fast::element_scale::active(window)
+}
+
 impl Window {
     /// The bounds a native or external GPU surface placed by the element
     /// being prepainted shows within, for the element to clip the surface
@@ -190,7 +196,7 @@ fn begin_scrolling_children(
     let Some(id) = id else {
         return bypass;
     };
-    if !scrolls(style) || inside_layer(window) || !active(window, cx) {
+    if !scrolls(style) || keeps_nothing(window) || !active(window, cx) {
         return bypass;
     }
     let viewport = window.content_mask().bounds;

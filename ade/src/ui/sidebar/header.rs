@@ -7,8 +7,8 @@ use gpui_kit::{App, Context, CursorStyle, Div, Focusable as _, KeyDownEvent, Mou
 
 use super::Sidebar;
 use super::facts::has_filter;
-use crate::look::page::{px, text};
 use crate::i18n::tr;
+use crate::look::page::{px, text};
 use crate::look::{look, radius, title_height};
 use crate::ui::icons::icon;
 use crate::ui::kit::{focus_ring, focus_visible, tooltip};
@@ -94,8 +94,11 @@ impl Sidebar {
             .child(div().absolute().left(px(6.)).top(px(6.)).child(icon("search", 16.)))
             // Beside the icon there is a pixel of the field also while it is closed: a field without a size is no field to a
             // screen reader.
-            .child(div().flex_1().min_w(px(29.)).text_color(look.foreground).child(inside))
+            // The browser's text stands half a pixel lower.
+            .child(div().relative().top(px(0.5)).flex_1().min_w(px(29.)).text_color(look.foreground).child(inside))
             .children(some.then(|| self.clear_button(window, cx)))
+            // Its room is there before it: the text would scroll to the caret first, and the button would then cover that.
+            .when(focused && !some, |label| label.child(div().flex_none().size(px(20.))))
             .children(focused.then(|| focus_ring(radius::LG, 0., 0., cx)))
     }
 

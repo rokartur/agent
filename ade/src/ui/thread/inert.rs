@@ -39,12 +39,30 @@ pub fn document(html: &str, dark: Option<bool>, images: &HashMap<String, String>
 
 /// The page around the document: a frame whose sandbox allows nothing. Its own policy keeps scripts out of the page and,
 /// inherited, out of the frame. The web view may not switch them off: WebKit then takes `srcdoc` away as it reads it.
+///
+/// The page is far higher than what it shows, with the frame fixed in the view: a turn of the wheel the document has no
+/// use for scrolls the page, unseen, as it would the transcript around a browser's frame. `ROLLS` tells of it.
 pub fn framed(document: &str) -> String {
     let source = document.replace('&', "&amp;").replace('"', "&quot;");
     format!(
-        "<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'none'; object-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'\"><meta name=\"color-scheme\" content=\"light dark\"><style>html,body{{margin:0;height:100%;overflow:hidden}}iframe{{display:block;width:100%;height:100%;border:0}}</style><iframe sandbox=\"\" referrerpolicy=\"no-referrer\" srcdoc=\"{source}\"></iframe>"
+        "<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"script-src 'none'; object-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'\"><meta name=\"color-scheme\" content=\"light dark\"><style>html{{overscroll-behavior:none}}::-webkit-scrollbar{{display:none}}body{{margin:0;height:200000px}}iframe{{position:fixed;inset:0;width:100%;height:100%;border:0}}</style><iframe sandbox=\"\" referrerpolicy=\"no-referrer\" srcdoc=\"{source}\"></iframe>"
     )
 }
+
+/// Posts how far `framed` was scrolled, in px, and brings it back to its middle once it rests.
+pub const ROLLS: &str = r#"addEventListener("load", () => {
+  let at, rest;
+  const home = () => { scrollTo(0, 100000); at = scrollY; };
+  home();
+  addEventListener("scroll", () => {
+    const by = scrollY - at;
+    if (!by) return;
+    at = scrollY;
+    ipc.postMessage(String(by));
+    clearTimeout(rest);
+    rest = setTimeout(home, 300);
+  });
+});"#;
 
 fn read<S: TokenSink>(html: &str, sink: S) -> S {
     let mut input = BufferQueue::default();

@@ -24,13 +24,14 @@ use super::model::{day_in, time_in, week, zone};
 use super::parts::*;
 use super::prefs;
 use super::state::Acts;
-use crate::look::page::{px, text};
 use crate::i18n::{tr, tr_with};
+use crate::look::page::{px, text};
 use crate::look::{look, radius};
 use crate::query::{self, Held};
 use crate::ui::automations::model::{TaskForm, TriggerKind, Unit, WEEK, describe_trigger, local_input, parse_local, relative_time, status_badge};
 use crate::ui::kit::badge::{Badge, Tone};
 use crate::ui::kit::button::{Button, Variant};
+use crate::ui::kit::date_field::{DateEvent, DateField, DateState, Kind};
 use crate::ui::kit::dialog::{Dialog, Handle, Header, body};
 use crate::ui::kit::input::Input;
 use crate::ui::kit::scroll_area::ScrollArea;
@@ -416,10 +417,10 @@ struct RoutineForm {
     acts: Entity<Acts>,
     title: Entity<InputState>,
     prompt: Entity<TextareaState>,
-    time: Entity<InputState>,
+    time: Entity<DateState>,
     every: Entity<InputState>,
     cron: Entity<InputState>,
-    run_at: Entity<InputState>,
+    run_at: Entity<DateState>,
     problem: SharedString,
     dialog: Option<Handle>,
     _changes: Vec<Subscription>,
@@ -429,9 +430,17 @@ impl RoutineForm {
     fn new(form: TaskForm, view: Rc<View>, task: Option<TaskView>, acts: Entity<Acts>, window: &mut Window, cx: &mut Context<RoutineForm>) -> RoutineForm {
         acts.update(cx, |acts, cx| acts.dismiss(cx));
         let title = field(form.title.clone(), window, cx);
-        let (time, every, cron, run_at) = (field(form.time.clone(), window, cx), field(form.every.clone(), window, cx), field(form.cron.clone(), window, cx), field(form.run_at.clone(), window, cx));
+        let (every, cron) = (field(form.every.clone(), window, cx), field(form.cron.clone(), window, cx));
+        let (time, run_at) = (cx.new(|cx| DateState::new(Kind::Time, &form.time, cx)), cx.new(|cx| DateState::new(Kind::DateTime, &form.run_at, cx)));
         let mut _changes = vec![cx.observe(&acts, |_, _, cx| cx.notify())];
-        for field in [&title, &time, &every, &cron, &run_at] {
+        for date in [&time, &run_at] {
+            _changes.push(cx.subscribe_in(date, window, |form, _, event, window, cx| {
+                if matches!(event, DateEvent::Enter) {
+                    form.save(window, cx);
+                }
+            }));
+        }
+        for field in [&title, &every, &cron] {
             _changes.push(cx.subscribe_in(field, window, |form, _, event, window, cx| {
                 if matches!(event, InputEvent::PressEnter { .. }) {
                     form.save(window, cx);
@@ -450,10 +459,10 @@ impl RoutineForm {
         let mut form = TaskForm {
             title: self.title.read(cx).value().to_string(),
             prompt: self.prompt.read(cx).value().to_string(),
-            time: self.time.read(cx).value().to_string(),
+            time: self.time.read(cx).value(),
             every: self.every.read(cx).value().to_string(),
             cron: self.cron.read(cx).value().to_string(),
-            run_at: self.run_at.read(cx).value().to_string(),
+            run_at: self.run_at.read(cx).value(),
             ..self.form.clone()
         };
         self.problem = if form.bot.is_empty() { "Choose a bot.".into() } else { form.problem(now()).map(|problem| problem.message).unwrap_or_default().into() };
@@ -501,7 +510,7 @@ impl RoutineForm {
         ];
         match self.form.kind {
             TriggerKind::FixedTime => {
-                fields.push(Input::new(&self.time, "Time").muted(look(cx).text_secondary).labelled().into_any_element());
+                fields.push(DateField::new(&self.time, "Time").muted(look(cx).text_secondary).labelled().into_any_element());
                 let days = WEEK.map(|(day, label)| {
                     let on = self.form.weekdays.contains(&day);
                     button(label, label, if on { Variant::Primary } else { Variant::Secondary }).on_click(cx.listener(move |form, _, _, cx| {
@@ -518,7 +527,7 @@ impl RoutineForm {
                 fields.push(div().flex().items_end().gap(px(8.)).child(Input::new(&self.every, "Every").muted(look(cx).text_secondary).labelled()).child(unit).into_any_element());
             }
             TriggerKind::Cron => fields.push(Input::new(&self.cron, "Cron").muted(look(cx).text_secondary).labelled().into_any_element()),
-            _ => fields.push(Input::new(&self.run_at, format!("Day and time, on this computer ({})", here())).muted(look(cx).text_secondary).labelled().into_any_element()),
+            _ => fields.push(DateField::new(&self.run_at, format!("Day and time, on this computer ({})", here())).muted(look(cx).text_secondary).labelled().into_any_element()),
         }
         if matches!(self.form.kind, TriggerKind::FixedTime | TriggerKind::Cron) {
             let zones = zone_options(("", format!("This computer's, wherever it is ({})", here())));
@@ -578,7 +587,7 @@ impl Render for RoutineForm {
 /// Moves the next run of a task once; its schedule stays (`PostponeDialog`).
 struct Postpone {
     task: String,
-    at: Entity<InputState>,
+    at: Entity<DateState>,
     acts: Entity<Acts>,
     dialog: Option<Handle>,
     _changes: [Subscription; 2],
@@ -587,11 +596,10 @@ struct Postpone {
 impl Postpone {
     fn new(task: String, from: u64, acts: Entity<Acts>, window: &mut Window, cx: &mut Context<Postpone>) -> Postpone {
         acts.update(cx, |acts, cx| acts.dismiss(cx));
-        let at = field(local_input(from), window, cx);
-        let enters = cx.subscribe_in(&at, window, |form, _, event, window, cx| {
-            if matches!(event, InputEvent::PressEnter { .. }) {
-                form.save(window, cx);
-            }
+        let at = cx.new(|cx| DateState::new(Kind::DateTime, &local_input(from), cx));
+        let enters = cx.subscribe_in(&at, window, |form, _, event, window, cx| match event {
+            DateEvent::Change => cx.notify(),
+            DateEvent::Enter => form.save(window, cx),
         });
         Postpone { task, at, _changes: [cx.observe(&acts, |_, _, cx| cx.notify()), enters], acts, dialog: None }
     }
@@ -611,17 +619,22 @@ impl Render for Postpone {
         let known = parse_local(&self.at.read(cx).value()).is_some();
         let failed = Some(self.acts.read(cx).error.clone()).filter(|error| !error.is_empty());
         let error = if known { failed } else { Some(tr("Pick the day and time.", cx)) };
-        div().flex().flex_col().gap(px(12.)).child(Input::new(&self.at, tr_with("New time, on this computer ({zone})", &[("zone", &here())], cx)).muted(look(cx).text_secondary).labelled().error(error)).child(
-            div()
-                .flex()
-                .justify_end()
-                .gap(px(8.))
-                .child(Button::new("postpone-cancel").variant(Variant::Ghost).label(tr("Cancel", cx)).on_click(cx.listener(|form, _, window, cx| {
-                    if let Some(dialog) = &form.dialog {
-                        dialog.close(window, cx);
-                    }
-                })))
-                .child(Button::new("postpone-save").variant(Variant::Primary).label(tr("Postpone", cx)).disabled(!known).on_click(cx.listener(|form, _, window, cx| form.save(window, cx)))),
-        )
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(DateField::new(&self.at, tr_with("New time, on this computer ({zone})", &[("zone", &here())], cx)).muted(look(cx).text_secondary).labelled().error(error))
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(px(8.))
+                    .child(Button::new("postpone-cancel").variant(Variant::Ghost).label(tr("Cancel", cx)).on_click(cx.listener(|form, _, window, cx| {
+                        if let Some(dialog) = &form.dialog {
+                            dialog.close(window, cx);
+                        }
+                    })))
+                    .child(Button::new("postpone-save").variant(Variant::Primary).label(tr("Postpone", cx)).disabled(!known).on_click(cx.listener(|form, _, window, cx| form.save(window, cx)))),
+            )
     }
 }

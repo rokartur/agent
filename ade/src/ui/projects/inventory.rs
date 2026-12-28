@@ -24,7 +24,6 @@ use crate::look::{look, radius, text};
 use crate::query::{self, Held};
 use crate::ui::kit::button::Variant;
 use crate::ui::kit::dialog::{Dialog, Handle, Header, body};
-use crate::ui::kit::overlay::Initial;
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::tooltip::tip;
 
@@ -283,14 +282,13 @@ pub fn approvals_view(project: &str, scripts: &[ScriptStatus], cx: &App) -> AnyE
 /// Asks before anything with unsaved work goes: it lists what would be lost, and keeping it is the default.
 fn confirm_removal(entry: &Entry, risk: Vec<String>, window: &mut Window, cx: &mut App, remove: impl Fn(&mut Window, &mut App) + 'static) {
     let of = SharedString::from(if entry.branch.is_empty() { tail(&entry.path).to_string() } else { entry.branch.clone() });
-    let (keep, remove) = (cx.focus_handle(), std::rc::Rc::new(remove));
-    let first = keep.clone();
+    let remove = std::rc::Rc::new(remove);
     Dialog::new(move |handle, _, cx| {
         let lost = risk.iter().map(|item| div().flex().gap(px(8.)).child("•").child(div().min_w_0().child(item.clone())));
         let list =
             ScrollArea::plain("lost", ScrollbarAxis::Vertical).name("What would be lost").max_h(px(240.)).child(mono(text(div(), 400, 12., 16.), cx).flex().flex_col().pl(px(8.)).children(lost));
         let (stay, go, remove) = (handle.clone(), handle.clone(), remove.clone());
-        let buttons = footer().child(small_button("keep", "Keep it", Variant::Primary).track_focus(&keep).on_click(move |_, window, cx| stay.close(window, cx))).child(
+        let buttons = footer().child(small_button("keep", "Keep it", Variant::Primary).on_click(move |_, window, cx| stay.close(window, cx))).child(
             small_button("lose", "Remove and lose these", Variant::Ghost).on_click(move |_, window, cx| {
                 go.close(window, cx);
                 remove(window, cx);
@@ -300,7 +298,6 @@ fn confirm_removal(entry: &Entry, risk: Vec<String>, window: &mut Window, cx: &m
         div().child(Header::new(handle).title("Remove this worktree?").description(of.clone())).child(body().child(content))
     })
     .name("Remove this worktree?")
-    .initial_focus(Initial::This(first))
     .w(px(512.))
     .open(window, cx);
 }

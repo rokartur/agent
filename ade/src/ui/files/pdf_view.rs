@@ -28,6 +28,7 @@ use crate::look::{fade, look, radius, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::input::InputState;
+use crate::ui::kit::placeholder::{faint, tinted};
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::tabular;
 
@@ -720,6 +721,7 @@ impl PdfView {
             .pl(px(15.))
             .pr(px(6.))
             .text_size(px(14.));
+        let input = tinted(input, &self.find, Some(faint(cx)));
         let field = text(div(), 400, 14., 20.)
             .id("find")
             .role(Role::Search)

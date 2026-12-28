@@ -5,13 +5,17 @@
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::time::Duration;
 
 use ade_core::bots::{Bot, BotState};
 use ade_host::bots::{BotChange, View};
-use gpui_kit::base::ElementExt as _;
+use gpui_kit::base::{ElementExt as _, Transition, transition};
 use gpui_kit::component::input::{self as kit, InputEvent, InputState, MoveDown, MoveUp};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, Context, Div, DragMoveEvent, ElementId, Entity, FocusHandle, Focusable as _, Global, KeyDownEvent, Pixels, Point, Role, SharedString, Stateful, Subscription, Window, div, white};
+use gpui_kit::{
+    AnyElement, App, Bounds, Context, Div, DragMoveEvent, ElementId, Entity, FocusHandle, Focusable as _, Global, KeyDownEvent, Pixels, Point, Role, SharedString, Stateful, Subscription, Window, div,
+    size, white,
+};
 
 use super::faces::{Beside, Ghost, Moved, aim, aimed, color_of, glow, inset, line_color, mark, marked, outset, target, time, tones, with_card};
 use super::figure::{Figure, react};
@@ -23,13 +27,15 @@ use super::motion::Move;
 use super::parts::{Choice, button, go, now, open_bot, open_session};
 use super::prefs::{self, BotPrefs, Layout};
 use super::state::{Acts, BOTS, bots, change, shown};
+use super::tilt::{Ground, Middle, Tilted, upright};
 use crate::look::page::{px, text};
-use crate::look::{fade, look, mix_srgb, radius};
+use crate::look::{fade, look, mix_srgb, radius, shadow};
 use crate::query::{self, Held};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::Variant;
 use crate::ui::kit::context_menu;
 use crate::ui::kit::menu::{Item, Items};
+use crate::ui::kit::motion::{EASE, easing};
 use crate::ui::kit::popover::Popover;
 use crate::ui::kit::{part, tabular, tooltip};
 use crate::ui::nav::{self, BotPlace, Page};
@@ -277,29 +283,26 @@ pub fn landing_project(cx: &App) -> Option<String> {
 
 /// The session on its way under the pointer, and the bot that would take it (`Carried`); None while no bots show.
 /// `grabbed` is where in its row the pointer took it.
-// shortcut: it hangs straight, where the web turns it by 1.5 degrees: the engine turns no element with text.
 pub fn carried(title: &str, grabbed: Point<Pixels>, cx: &mut App) -> Option<AnyElement> {
     let view = shown(cx)?;
     let to = aimed(cx).and_then(|id| view.bots.iter().find(|bot| bot.id == id));
     let look = look(cx);
+    let ground = Ground { color: look.surface_raised, border: to.map_or(look.border, color_of), radius: px(10.), shadow: vec![shadow(0.28, 10., 30., 0.)] };
+    let middle = Middle::default();
     let chip = text(crate::ui::popup(cx), 400, 13., 18.)
         .data("class", "bots-carried")
         .flex()
         .flex_col()
         .max_w(px(260.))
-        .px(px(12.))
-        .py(px(8.))
-        .border_1()
-        .border_color(to.map_or(look.border, color_of))
-        .rounded(px(10.))
-        .bg(look.surface_raised)
+        .px(px(13.))
+        .py(px(9.))
         .text_color(look.foreground)
         .child(div().truncate().font_weight(gpui_kit::FontWeight::MEDIUM).child(SharedString::from(title.to_string())))
         .children(to.map(|bot| {
             let words = SharedString::from(format!("Give to {}", bot.name));
-            div().flex().items_center().gap(px(5.)).text_size(px(12.)).text_color(look.text_secondary).child(Figure::new(bot.avatar, 14.)).child(words)
+            div().flex().items_center().gap(px(5.)).text_size(px(12.)).text_color(look.text_secondary).child(upright(Figure::new(bot.avatar, 14.), size(px(14.), px(14.)), middle.clone())).child(words)
         }));
-    Some(div().flex().pl(grabbed.x + px(12.)).pt(grabbed.y + px(12.)).child(chip).into_any_element())
+    Some(div().flex().pl(grabbed.x + px(12.)).pt(grabbed.y + px(12.)).child(Tilted { child: chip.into_any_element(), ground, middle }).into_any_element())
 }
 
 // ---- A bot's row and face -------------------------------------------------------------------------------------------
@@ -355,7 +358,7 @@ fn bot_row(id: SharedString, bot: &Bot, view: &Rc<View>, open: Option<&str>, foc
         .aria_label(bot.name.clone())
         .aria_selected(current)
         .data("bot", &bot.id)
-        .when(current, |row| row.data("aria-current", true))
+        .when(current, |row| row.aria_current().data("aria-current", true))
         .track_focus(focus)
         .flex()
         .items_center()
@@ -1090,7 +1093,7 @@ impl Panel {
             .aria_label(name)
             .aria_selected(current)
             .data("bot", &bot.id)
-            .when(current, |tile| tile.data("aria-current", true))
+            .when(current, |tile| tile.aria_current().data("aria-current", true))
             .track_focus(&focus)
             .relative()
             .flex()
@@ -1101,7 +1104,7 @@ impl Panel {
             .pt(px(11.))
             .px(px(4.))
             .rounded(px(12.))
-            .transition_colors(std::time::Duration::from_millis(120));
+            .transition_colors(Duration::from_millis(120));
         if current || unfolded {
             tile = tile.bg(fade(tint, 0.15)).hover(move |tile| tile.bg(fade(tint, 0.15)));
         } else {
@@ -1119,7 +1122,7 @@ impl Panel {
         let weight = if status == BotStatus::Unread { 650 } else { 500 };
         let foreground = look(cx).foreground;
         let tile = tile
-            .when(status == BotStatus::Working, |tile| tile.child(glow(tint)))
+            .children(glow(SharedString::from(format!("face-glow-{}", bot.id)), tint, status == BotStatus::Working, window, cx))
             .child(marked(SharedString::from(format!("face-figure-{}", bot.id)), bot, 38., status, Beside::Face, aimed, window, cx))
             .child(text(div(), weight, 12., 16.).max_w_full().px(px(2.)).truncate().text_color(foreground).child(SharedString::from(bot.name.clone())));
         let tile = stands_for(tile, bot, view);
@@ -1211,7 +1214,8 @@ fn line(color: gpui_kit::Hsla) -> Div {
 
 /// `.bots-chevron`, which turns down when what it stands for is open.
 fn chevron(id: impl Into<ElementId>, open: bool, size: f32, window: &mut Window, cx: &mut App) -> impl IntoElement {
-    let turn = gpui_kit::base::spring(id.into(), if open { 0.25 } else { 0. }, crate::ui::kit::motion::MORPH, window, cx);
+    let turn = Transition::new(Duration::from_millis(120)).easing(easing(EASE));
+    let turn = transition(id.into(), if open { 0.25 } else { 0. }, turn, window, cx);
     div().flex_none().child(icon("chevron-right", size).rotate(gpui_kit::percentage(turn)))
 }
 

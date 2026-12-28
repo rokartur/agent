@@ -39,7 +39,8 @@ pub(super) struct Field {
 
 /// The methods every text field has.
 macro_rules! field_methods {
-    ($field:ty) => {
+    ($(#[$attribute:meta])* $field:ty) => {
+        $(#[$attribute])*
         impl $field {
             /// Shows its label over it; without this only a screen reader hears it.
             pub fn labelled(mut self) -> Self {
@@ -173,8 +174,14 @@ impl RenderOnce for Input {
         let (up, down) = (keys(true), keys(false));
         // While a secret is typed no theme's CSS applies.
         let secret = matches!(self.content, Some(InputContentType::Password)).then_some(Asks);
-        let inside =
-            div().children(secret).flex().flex_1().min_w_0().capture_action(move |_: &kit::MoveUp, window, cx| up(window, cx)).capture_action(move |_: &kit::MoveDown, window, cx| down(window, cx)).child(tinted(inside, &self.state, self.field.muted));
+        let inside = div()
+            .children(secret)
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .capture_action(move |_: &kit::MoveUp, window, cx| up(window, cx))
+            .capture_action(move |_: &kit::MoveDown, window, cx| down(window, cx))
+            .child(tinted(inside, &self.state, self.field.muted));
         // A masked field tells nobody its text and one with a text none its placeholder, only an end to end test.
         frame(self.state.entity_id(), self.field, &focus, 32., inside, window, cx)
             .data("value", self.state.read(cx).value())
@@ -198,7 +205,7 @@ pub(super) fn inner_style(field: &Field, edges: Edges<gpui_kit::Pixels>, cx: &Ap
 pub(super) fn frame(id: EntityId, field: Field, focus: &FocusHandle, height: f32, inside: impl IntoElement, window: &mut Window, cx: &mut App) -> Stateful<Div> {
     let look = look(cx);
     let invalid = field.invalid || field.error.is_some();
-    let focused = focus.is_focused(window) && !field.disabled;
+    let focused = focus.contains_focused(window, cx) && !field.disabled;
     let corners = field.style.corner_radii.top_left.map_or(radius::CONTROL.into(), |corner| corner.to_pixels(window.rem_size()));
     let border = match (invalid, focused) {
         (true, _) => look.danger,

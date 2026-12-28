@@ -211,7 +211,7 @@ impl InputHighlighter for EditorHighlighter {
     fn update(&mut self, _: Option<InputEdit>, text: &Rope, folding: bool, _: &mut Window, _: &mut Context<EditorState>) {
         let text = if text.len() <= EDITOR_MAX { text.to_string() } else { String::new() };
         self.names = names(&mut self.engine.lock().expect("no panic while held"), &text);
-        self.folds = if folding { brace_folds(&text) } else { Vec::new() };
+        self.folds = if folding { folds(&self.language, &text) } else { Vec::new() };
     }
 
     fn styles(&self, range: &Range<usize>, resolver: &dyn HighlightStyleResolver) -> Vec<(Range<usize>, HighlightStyle)> {
@@ -243,8 +243,52 @@ impl InputHighlighter for EditorHighlighter {
     }
 }
 
-/// Folds from braces outside strings and line comments: without a syntax tree, the structure most languages share.
-fn brace_folds(text: &str) -> Vec<FoldRange> {
+/// What folds in a text of `language`, a file's extension. There is no syntax tree here, so it is told by the structure
+/// the languages share.
+fn folds(language: &str, text: &str) -> Vec<FoldRange> {
+    match language {
+        "py" | "pyi" | "yml" | "yaml" => indented_folds(text),
+        "md" | "markdown" | "mdx" => section_folds(text),
+        "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "mts" | "cts" | "json" | "jsonc" => bracket_folds(text, true),
+        _ => bracket_folds(text, false),
+    }
+}
+
+/// A line folds what is indented deeper right under it.
+fn indented_folds(text: &str) -> Vec<FoldRange> {
+    let deep = |line: &str| line.len() - line.trim_start().len();
+    let lines: Vec<_> = text.lines().enumerate().filter(|(_, line)| !line.trim().is_empty()).map(|(at, line)| (at, deep(line))).collect();
+    let fold = |(place, (start, own)): (usize, &(usize, usize))| {
+        let inside = lines[place + 1..].iter().take_while(|(_, deep)| deep > own).last()?;
+        // A fold leaves its last line, so it ends on the one after what it hides, which a text may not have.
+        Some(FoldRange::new(*start, inside.0 + 1)).filter(|fold| fold.end_line < text.split('\n').count())
+    };
+    lines.iter().enumerate().filter_map(fold).collect()
+}
+
+/// A heading folds all up to the next one that is no deeper.
+fn section_folds(text: &str) -> Vec<FoldRange> {
+    let (mut fenced, mut headings, mut last) = (false, Vec::new(), 0);
+    for (at, line) in text.lines().enumerate().filter(|(_, line)| !line.trim().is_empty()) {
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+        }
+        let depth = line.bytes().take_while(|letter| *letter == b'#').count();
+        if !fenced && (1..=6).contains(&depth) && line[depth..].starts_with(' ') {
+            headings.push((at, depth, last));
+        }
+        last = at;
+    }
+    let count = text.split('\n').count();
+    let fold = |(place, (start, depth, _)): (usize, &(usize, usize, usize))| {
+        let end = headings[place + 1..].iter().find(|(_, next, _)| next <= depth).map_or(last, |(_, _, before)| *before);
+        (end > *start && end + 1 < count).then(|| FoldRange::new(*start, end + 1))
+    };
+    headings.iter().enumerate().filter_map(fold).collect()
+}
+
+/// Folds from braces, and `lists` from square brackets, outside strings and line comments.
+fn bracket_folds(text: &str, lists: bool) -> Vec<FoldRange> {
     let mut open = Vec::new();
     let mut folds = Vec::new();
     for (line, content) in text.lines().enumerate() {
@@ -260,7 +304,9 @@ fn brace_folds(text: &str) -> Vec<FoldRange> {
                 (None, '/') if chars.peek() == Some(&'/') => break,
                 (None, '"' | '\'' | '`') => quote = Some(char),
                 (None, '{') => open.push(line),
-                (None, '}') => {
+                (None, '[') if lists => open.push(line),
+                (None, ']') if !lists => {}
+                (None, '}' | ']') => {
                     if let Some(start) = open.pop().filter(|start| line >= start + 2) {
                         folds.push(FoldRange::new(start, line));
                     }
@@ -376,8 +422,18 @@ mod tests {
 
     use gpui_kit::{AppContext as _, SharedString, TestAppContext};
 
-    use super::{Highlighted, line, names};
+    use super::{Highlighted, folds, line, names};
     use crate::textmate;
+
+    #[test]
+    fn what_folds_is_told_by_the_language() {
+        let folds = |language: &str, text: &str| folds(language, text).into_iter().map(|fold| (fold.start_line, fold.end_line)).collect::<Vec<_>>();
+        assert_eq!(folds("ts", "a({\n  b: [\n    1,\n  ],\n  c: '{',\n})\n"), [(0, 5), (1, 3)]);
+        assert_eq!(folds("rs", "let a = [\n    1,\n];\nfn b() {\n    c();\n}\n"), [(3, 5)]);
+        assert_eq!(folds("py", "def a():\n    if b:\n        c()\n\n    d()\ne()\n"), [(0, 5), (1, 3)]);
+        assert_eq!(folds("yaml", "a:\n  b: 1"), [], "no line is left to end on");
+        assert_eq!(folds("md", "# A\ntext\n\n## B\n```\n# no\n```\n\n# C\nend\n"), [(0, 7), (3, 7), (8, 10)]);
+    }
 
     fn named(language: &str, code: &str) -> Vec<(&'static str, String)> {
         let engine = textmate::find(language).expect("a grammar in the pack");

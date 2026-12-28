@@ -14,7 +14,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui_kit::base::motion::{Spring, Transition, spring};
-use gpui_kit::base::{self};
+use gpui_kit::base::{self, ScrollbarAxis};
 use gpui_kit::component::input as kit;
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -24,6 +24,7 @@ use gpui_kit::{
 
 use super::input::InputState;
 use super::overlay::{arrive, ease_enter, ease_spring, ease_standard};
+use super::scroll_area::{Kind, Scrollbars};
 use super::{focus_ring, focus_visible};
 use crate::i18n::tr;
 use crate::look::{duration, floating, look, radius, text};
@@ -641,6 +642,8 @@ impl Render for CommandPalette {
             .px(px(8.))
             .py(px(GAP))
             .children(rows);
+        let bars = Scrollbars::new("results bars", &self.scroll, ScrollbarAxis::Vertical, Kind::System);
+        let list = div().relative().flex().flex_col().child(list).child(bars);
         let list = if self.rows == Rows::Plain {
             let height = if self.found.is_empty() { 69. } else { self.places().1.min(most) };
             let height = spring("height", height, SMOOTH.with_travel(!look(cx).reduced_motion), window, cx);
@@ -656,6 +659,7 @@ impl Render for CommandPalette {
             .relative()
             .top(px((1. - rise) * 6.))
             .opacity(opacity)
+            .scale_around(0.98 + 0.02 * rise, gpui_kit::point(0.5, 0.))
             .w_full()
             .overflow_hidden()
             .rounded(radius::PANEL)

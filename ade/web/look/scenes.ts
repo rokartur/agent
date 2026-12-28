@@ -388,6 +388,7 @@ export const SCENES: Record<string, Scene> = {
   bar_card: { ...at("click 120 374", "wait 600", "key up", "wait 300", "key down", "wait 1200"), seed: bar() },
   bar_rename: { ...at("click 120 374", "wait 600", "key f2", "wait 400"), seed: bar(), area: BAR },
   bar_picked: { ...at("click 120 287 mods=cmd", "click 120 407 mods=shift", "wait 400"), seed: bar(), area: BAR },
+  bar_searching: { ...at("click 166 26", "wait 800"), seed: bar(), area: BAR },
   bar_search: { ...at("click 166 26", "wait 400", "type page", "wait 800"), seed: bar(), area: BAR },
   bar_nothing: { ...at("click 166 26", "wait 400", "type nothing like it", "wait 800"), seed: bar(), area: BAR },
   bar_filters: { ...clicked(bar(), ["Filters"]), area: BAR },

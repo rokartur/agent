@@ -28,11 +28,9 @@ use gpui_kit::{
 use super::code_lines::{Press, Spot};
 use super::motion::Glide;
 use crate::highlight::Highlighted;
-use crate::look::look;
+use crate::look::{duration, look};
 use block::Block;
-pub use model::{
-    Author, Column, DiffComment, DiffFile, File, Hunk, Lines, Match, Row, Side, Status, Target, View, find, is_test_file, parse_git_patch, parse_patch, plural, relocate,
-};
+pub use model::{Author, Column, DiffComment, DiffFile, File, Hunk, Lines, Match, Row, Side, Status, Target, View, find, is_test_file, parse_git_patch, parse_patch, plural, relocate};
 use model::{Edge, Gap, files, gaps, positions, target};
 use moves::{Sway, Turn};
 
@@ -182,6 +180,8 @@ struct Composer {
 struct Deleted {
     comment: DiffComment,
     at: usize,
+    /// How the row that offers to undo it comes and goes. None with reduced motion.
+    sway: Option<Sway>,
     _gone: Task<()>,
 }
 
@@ -245,6 +245,8 @@ pub struct DiffReview {
     given: Vec<DiffFile>,
     files: Vec<Rc<File>>,
     decisions: HashMap<SharedString, Decision>,
+    /// When the last of them was made or taken back.
+    decided: Option<std::time::Instant>,
     history: Vec<Undo>,
     comments: Vec<DiffComment>,
     deleted: Vec<Deleted>,
@@ -367,6 +369,7 @@ impl DiffReview {
             given: Vec::new(),
             files: Vec::new(),
             decisions: HashMap::new(),
+            decided: None,
             history: Vec::new(),
             comments: Vec::new(),
             deleted: Vec::new(),
@@ -944,6 +947,7 @@ impl DiffReview {
             };
             self.open.remove(id);
         }
+        self.decided = Some(cx.background_executor().now());
         self.moves = true;
         // A file whose last change was decided folds, and one that is open to review again unfolds.
         let decided: HashSet<_> = changes.iter().filter_map(|id| self.unit(id)).map(|(_, file)| file.id.clone()).collect();
@@ -979,6 +983,7 @@ impl DiffReview {
                 None => self.decisions.remove(&id),
             };
         }
+        self.decided = Some(cx.background_executor().now());
         self.moves = true;
         self.goal = self.current.clone().map(Goal::Hunk);
         self.redraw(cx);
@@ -1199,14 +1204,38 @@ impl DiffReview {
         let id = id.to_owned();
         let gone = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(UNDO).await;
+            // Between other comments its row folds; the last of a thread goes with that.
+            if this.update(cx, |this: &mut DiffReview, cx| this.leave(&id, cx)).unwrap_or(false) {
+                cx.background_executor().timer(duration::LAYOUT).await;
+            }
             let _ = this.update(cx, |this: &mut DiffReview, cx| {
                 this.deleted.retain(|deleted| deleted.comment.id != id);
                 this.moves = true;
                 this.redraw(cx);
             });
         });
-        self.deleted.push(Deleted { comment, at, _gone: gone });
+        let sway = self.deleted_sway(true, cx);
+        self.deleted.push(Deleted { comment, at, sway, _gone: gone });
         self.tell_comments(cx);
+    }
+
+    fn deleted_sway(&self, opens: bool, cx: &App) -> Option<Sway> {
+        (!look(cx).reduced_motion).then(|| Sway::new(opens, false, px(28.), cx.background_executor().now()).lasting(moves::CONTENT))
+    }
+
+    /// Starts to fold the row of a deleted comment. False when nothing else is in its thread, or with reduced motion.
+    fn leave(&mut self, id: &str, cx: &mut Context<DiffReview>) -> bool {
+        let sway = self.deleted_sway(false, cx);
+        let others = self.deleted.iter().map(|deleted| &deleted.comment).filter(|comment| comment.id != id);
+        let place = |comment: &DiffComment| (comment.target.path.clone(), comment.target.side, comment.target.lines.end);
+        let all: Vec<_> = self.comments.iter().chain(others).map(place).collect();
+        let Some(deleted) = self.deleted.iter_mut().find(|deleted| deleted.comment.id == id) else { return false };
+        if sway.is_none() || !all.contains(&place(&deleted.comment)) {
+            return false;
+        }
+        deleted.sway = sway;
+        cx.notify();
+        true
     }
 
     fn restore(&mut self, id: &str, cx: &mut Context<DiffReview>) {

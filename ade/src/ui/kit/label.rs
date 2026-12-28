@@ -11,6 +11,8 @@ use gpui_kit::{
     WhiteSpace, Window, line_breaks, point, px, size,
 };
 
+use super::typeset::{Even, even};
+
 pub struct Label {
     text: SharedString,
     /// In em.
@@ -141,23 +143,26 @@ fn wrap(breaks: &[(usize, usize)], line: &LineLayout, room: Pixels) -> Vec<Range
     lines
 }
 
-/// The lines in `room`; with `balance` in the narrowest room that takes no more of them, for up to six, as in Chromium.
+/// The lines in `room`; with `balance` as even as Blink makes them.
 fn lines(text: &str, line: &LineLayout, room: Pixels, balance: bool, anywhere: &Range<usize>) -> Vec<Range<usize>> {
     let breaks = breaks(text, anywhere);
     // Widths add up in floats: the text's own width must fit it.
-    let slack = px(0.02);
-    let lines = wrap(&breaks, line, room + slack);
-    if !balance || !(2..=6).contains(&lines.len()) {
+    let mut lines = wrap(&breaks, line, room + px(0.02));
+    if !balance || lines.len() < 2 {
         return lines;
     }
-    let (mut low, mut high) = (px(0.), room);
-    while high - low > px(1.) {
-        let middle = (low + high) / 2.;
-        let tried = wrap(&breaks, line, middle + slack);
-        let whole = tried.iter().all(|range| line.x_for_index(range.end) - line.x_for_index(range.start) <= middle + slack);
-        if whole && tried.len() <= lines.len() { high = middle } else { low = middle }
+    let shown = |range: &Range<usize>| range.start..range.start + text[range.clone()].trim_end().len();
+    let width = |range: Range<usize>, blanks: bool| {
+        let range = if blanks { range } else { shown(&range) };
+        f32::from(line.x_for_index(range.end) - line.x_for_index(range.start))
+    };
+    // There a line has the blanks it ends with.
+    for at in 1..lines.len() {
+        lines[at - 1].end = lines[at].start;
     }
-    wrap(&breaks, line, high + slack)
+    let places: Vec<usize> = breaks.iter().map(|(_, next)| *next).collect();
+    even(&mut lines, &places, f32::from(room), f32::from(line.font_size), Even::Balance, width);
+    lines.iter().map(shown).collect()
 }
 
 /// The start of `text` that an ellipsis fits after in `room`, or all of it.

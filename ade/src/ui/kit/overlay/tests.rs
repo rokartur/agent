@@ -209,6 +209,24 @@ fn a_menu_closed_in_its_first_frame_leaves_the_focus_where_it_is(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
+fn a_key_moves_a_context_menu_away_from_the_row_under_the_pointer(cx: &mut TestAppContext) {
+    let log = Log::default();
+    let said = log.clone();
+    let cx = show(cx, |_, _| div().into_any_element());
+    cx.update(|window, cx| {
+        let content =
+            move |items: kit::menu::Items, _: &mut Window, _: &mut App| items.item(Item::new("Rename").on_select(says(&said, "rename"))).item(Item::new("Delete").on_select(says(&said, "delete")));
+        kit::context_menu::open(point(px(20.), px(20.)), content, window, cx);
+    });
+    cx.run_until_parked();
+    cx.simulate_mouse_move(point(px(80.), px(40.)), None, Modifiers::default());
+    cx.simulate_keystrokes("end");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    assert_eq!(taken(&log), ["delete"]);
+}
+
+#[gpui_kit::test]
 fn an_entry_that_comes_late_leaves_the_chosen_row_chosen(cx: &mut TestAppContext) {
     let (log, late) = (Log::default(), Rc::new(Cell::new(false)));
     let (said, come) = (log.clone(), late.clone());
