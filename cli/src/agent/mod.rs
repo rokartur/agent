@@ -261,6 +261,8 @@ pub struct Agent {
     context_source: crate::settings::ContextSource,
     memory_mode: bool,
     memory_notes: String,
+    /// The indexes in `memory_notes`, shared with /status; None until they are read.
+    pub memory_indexes: Arc<Mutex<Option<Vec<memory::Index>>>>,
     /// A Code script is making the call in progress, so its Bash commands run as written.
     in_script: bool,
     /// The auto-mode reviewer allowed the Code script now running, so its calls skip the reviewer.
@@ -657,6 +659,7 @@ impl Agent {
             context_source: settings.context_source,
             memory_mode: settings.memory_mode,
             memory_notes: String::new(),
+            memory_indexes: Arc::default(),
             in_script: false,
             script_reviewed: false,
             waited_on_user: Duration::ZERO,
@@ -1299,12 +1302,16 @@ impl Agent {
     pub fn reload_instructions(&mut self, settings: &Settings) {
         let mut trace = self.instructions.lock().unwrap();
         let source_changed = self.context_source != settings.context_source || trace.external_imports != settings.imports_external(&self.cwd);
-        if trace.invalidate_nested(source_changed, settings) {
+        let changed = trace.invalidate_nested(source_changed, settings);
+        if changed {
             self.nested_instructions.clear();
-            self.memory_notes.clear();
         }
         self.context_source = settings.context_source;
         self.system = trace.build(&self.agent_dir, &self.cwd, settings);
+        drop(trace);
+        if changed {
+            self.forget_memory();
+        }
     }
 
     /// Applies `settings` except the permission mode, whose owner writes it: a late write here could undo a newer, stricter one.

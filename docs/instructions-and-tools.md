@@ -38,6 +38,8 @@ In a Git worktree inside its main checkout, only `CLAUDE.local.md` loads from th
 
 Frontmatter and block HTML comments are left out of what the model receives, also from `MEMORY.md`. `MEMORY.md` does not expand `@path`.
 
+Of each `MEMORY.md` the model receives the first 200 lines or 25,000 characters, whichever ends first, cut after a whole line. This is Claude Code's limit, which it shows as 24.4KB: it counts UTF-16 units, so `ż` counts as one and most emoji as two, and leaves out frontmatter and comments. An index over the limit gets a warning at start and is marked in `/status`.
+
 For example, start in `3D/tablet` with `3D/CLAUDE.md` containing this line.
 
 ```md
