@@ -103,6 +103,27 @@ impl GroupBox {
     }
 }
 
+/// Where Tab finds the parts of a dock, after the title bar and the strips of the other panes: the right dock's divider,
+/// its strip, then what the tabs show, the center's first.
+mod order {
+    use super::Region;
+
+    pub const DIVIDER: isize = 1;
+
+    pub fn strip(region: Region) -> isize {
+        if region == Region::Right { 2 } else { 0 }
+    }
+
+    pub fn content(region: Region) -> isize {
+        match region {
+            Region::Center => 3,
+            Region::Left => 4,
+            Region::Right => 5,
+            Region::Bottom => 6,
+        }
+    }
+}
+
 impl Drop {
     fn preview(&self) -> Bounds<Pixels> {
         let Bounds { origin, size: whole } = self.bounds;
@@ -272,7 +293,7 @@ impl Workspace {
         div()
             .id("panel-divider")
             .group("panel-divider")
-            .track_focus(&focus)
+            .track_focus(&focus.tab_index(order::DIVIDER))
             .role(Role::Splitter)
             .aria_label(tr("Resize workspace panel", cx))
             .aria_numeric_value(width.round().into())
@@ -433,8 +454,20 @@ impl Workspace {
                     group.strip = Bounds::default();
                 }
             })
-            .children(header)
-            .child(div().relative().flex().flex_col().flex_1().min_h_0().justify_center().bg(if alone { background } else { raised }).child(content))
+            .children(header.map(|header| div().flex_none().min_w_0().tab_group().tab_index(order::strip(region)).child(header)))
+            .child(
+                div()
+                    .tab_group()
+                    .tab_index(if shown.is_some() { order::content(region) } else { order::strip(region) })
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .justify_center()
+                    .bg(if alone { background } else { raised })
+                    .child(content),
+            )
             .into_any_element()
     }
 

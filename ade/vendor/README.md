@@ -68,6 +68,8 @@ Copies of `gpui-fast` and `gpui-fast-apple` 0.1.24 from crates.io (Apache-2.0, t
   `line_wrapper.rs`);
 - `ViewElement::view` gives the view a component was made of (`gpui-fast/src/view.rs`);
 - `Window::with_glyph_transformation` is public, for text on a tilted ground (`gpui-fast/src/fast/glyph_transform.rs`);
+- a tab group stands among its siblings of the same tab index where it was painted, as in a page, not after all of them
+  (`gpui-fast/src/fast/tab_stop.rs`);
 - `.aria_current()` marks the element that stands for what is shown (`gpui-fast/src/elements/div.rs`);
 - every control the keyboard reaches shows a ring the app gives by its role with `set_focus_ring`, unless it
   `draws_own_focus_ring()` (`gpui-fast/src/fast/focus_ring.rs`, `src/elements/div.rs`, `src/window.rs`);

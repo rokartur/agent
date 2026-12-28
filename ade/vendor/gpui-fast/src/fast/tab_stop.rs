@@ -57,13 +57,15 @@ impl TabStopOperation {
 type TabIndex = isize;
 
 #[derive(Debug, Default, PartialEq, Eq, Clone, Ord, PartialOrd)]
-struct TabStopPath(smallvec::SmallVec<[TabIndex; 6]>);
+struct TabStopPath(smallvec::SmallVec<[(TabIndex, usize); 6]>);
 
 #[derive(Clone, Debug, Default)]
 struct TabStopNode {
     /// Path to access the node in the tree
     /// The final node in the list is a leaf node corresponding to an actual focus handle,
-    /// all other nodes are group nodes
+    /// all other nodes are group nodes. Agent's change: each has its insertion index beside its tab index, so a group
+    /// stands among its siblings of the same tab index where it was painted, as in a page. Upstream put every group
+    /// after the handles beside it, and mixed the handles of two groups.
     path: TabStopPath,
     /// index into the backing array of nodes. Corresponds to insertion order
     node_insertion_index: usize,
@@ -109,7 +111,7 @@ impl TabStopIndex {
             match operation {
                 TabStopOperation::Insert(focus_handle) => {
                     let mut node_path = path.clone();
-                    node_path.0.push(focus_handle.tab_index);
+                    node_path.0.push((focus_handle.tab_index, node_insertion_index));
                     let node = TabStopNode {
                         path: node_path,
                         node_insertion_index,
@@ -118,7 +120,7 @@ impl TabStopIndex {
                     index.by_id.insert(focus_handle.id, node.clone());
                     index.order.push(node);
                 }
-                TabStopOperation::Group(tab_index) => path.0.push(*tab_index),
+                TabStopOperation::Group(tab_index) => path.0.push((*tab_index, node_insertion_index)),
                 TabStopOperation::GroupEnd => {
                     path.0.pop();
                 }
@@ -281,19 +283,19 @@ mod tests {
         painted.end_group();
         painted.insert(&c);
         painted.insert(&a);
-        // Tab order: c, a (its last insertion), then the group holding b.
+        // Tab order: the group holding b, c, then a (its last insertion).
 
         let mut replayed = TabStopMap::default();
         replayed.replay(&painted.insertion_history);
         for map in [&painted, &replayed] {
             assert_eq!(map.tab_stop_count(), 3);
-            assert_eq!(map.next(None), Some(c.clone()));
+            assert_eq!(map.next(None), Some(b.clone()));
+            assert_eq!(map.next(Some(&b.id)), Some(c.clone()));
             assert_eq!(map.next(Some(&c.id)), Some(a.clone()));
-            assert_eq!(map.next(Some(&a.id)), Some(b.clone()));
-            assert_eq!(map.next(Some(&b.id)), Some(c.clone()), "b is last");
-            assert_eq!(map.prev(Some(&b.id)), Some(a.clone()));
+            assert_eq!(map.next(Some(&a.id)), Some(b.clone()), "a is last");
             assert_eq!(map.prev(Some(&a.id)), Some(c.clone()));
             assert_eq!(map.prev(Some(&c.id)), Some(b.clone()));
+            assert_eq!(map.prev(Some(&b.id)), Some(a.clone()));
         }
     }
 
@@ -562,6 +564,17 @@ mod tests {
             .tab_group(6, |test| test.tab_stop(0, 6).tab_stop(1, 7))
             .tab_stop(7, 8)
             .tab_stop(8, 9)
+            .assert();
+    }
+
+    /// Agent's addition: a group stands where it is painted among what has its tab index.
+    #[test]
+    fn a_group_stands_among_its_siblings() {
+        TabStopMapTest::new()
+            .tab_stop(0, 0)
+            .tab_group(0, |test| test.tab_stop(1, 2).tab_stop(0, 1))
+            .tab_group(0, |test| test.tab_stop(0, 3).tab_stop(1, 4))
+            .tab_stop(0, 5)
             .assert();
     }
 

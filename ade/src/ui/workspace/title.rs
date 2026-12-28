@@ -82,7 +82,8 @@ impl Workspace {
         } else {
             "inline"
         };
-        let content = div().data("class", "window-content").data("panel-mode", mode).relative().flex().flex_1().h_full().min_w_0().children(column).children(if sheet { None } else { dock.take() });
+        let content =
+            div().tab_group().data("class", "window-content").data("panel-mode", mode).relative().flex().flex_1().h_full().min_w_0().children(column).children(if sheet { None } else { dock.take() });
         let page = self.page.as_ref().map(|open| {
             let left = if matches!(open.page, Page::Settings(_) | Page::Bots(_)) { self.beside(window, cx) } else { 0. };
             div().absolute().top(title_height()).right_0().bottom_0().left(page_px(left, cx)).occlude().flex().bg(back).child(open.view.clone().cached(StyleRefinement::default().size_full()))
@@ -106,7 +107,8 @@ impl Workspace {
                 }))
                 .child(sidebar(div().w(window.viewport_size().width - px(12.))).id("drawer-panel").occlude().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()))
         });
-        root.children((shown && !compact).then(|| sidebar(div().w(page_px(self.width + 1., cx)))))
+        // Tab goes through the sidebar and to its edge before the rest.
+        root.children((shown && !compact).then(|| sidebar(div().w(page_px(self.width + 1., cx))).tab_group().tab_index(-2)))
             .child(content)
             .children((!compact).then(|| self.rail(window, cx)))
             .children(sheet.then(|| div().id("sheet-backdrop").absolute().inset_0().occlude().on_mouse_down(MouseButton::Left, cx.listener(|workspace, _, _, cx| workspace.close_sheet(cx)))))
@@ -132,15 +134,33 @@ impl Workspace {
     }
 
     /// The edge of the sidebar: it drags its width, hides it, and brings it back.
-    fn rail(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn rail(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (shown, accent, width) = (self.sidebar_shown(window, cx), look(cx).system_accent, self.width);
-        let lit = matches!(self.drag, Some(Drag::Rail { .. }));
+        let focus = window.use_keyed_state("rail-focus", cx, |_, cx| cx.focus_handle().tab_stop(true).tab_index(-1)).read(cx).clone();
+        let lit = matches!(self.drag, Some(Drag::Rail { .. })) || focus_visible(&focus, window);
         let rail = div()
             .id("sidebar-rail")
             .data("class", "sidebar-rail")
             .group("sidebar-rail")
             .role(gpui_kit::Role::Button)
             .aria_label(tr(if shown { "Resize Sidebar" } else { "Restore sidebar" }, cx))
+            .track_focus(&focus)
+            .on_key_down(cx.listener(move |workspace, event: &gpui_kit::KeyDownEvent, window, cx| {
+                let step = if event.keystroke.modifiers.shift { 1. } else { 16. };
+                let next = match event.keystroke.key.as_str() {
+                    "enter" | "space" if !shown => {
+                        cx.stop_propagation();
+                        return workspace.toggle_sidebar(window, cx);
+                    }
+                    _ if !shown => return,
+                    "left" => width - step,
+                    "right" => width + step,
+                    "home" | "enter" => SIDEBAR_WIDTH,
+                    _ => return,
+                };
+                cx.stop_propagation();
+                workspace.set_sidebar_width_in(next, window, true, cx);
+            }))
             .absolute()
             .occlude()
             .bottom_0()
