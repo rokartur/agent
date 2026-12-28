@@ -139,7 +139,7 @@ const command = (id: string, after: Pick<Scene, "web" | "gpui" | "size"> = {}): 
 /** The scene with the interface's text at `size` px, which 16 is otherwise. */
 const sized = (size: number, scene: Scene): Scene => ({
   ...scene,
-  storage: { "agent.appearance.v1": JSON.stringify({ version: 1, settings: { fontSizeInterface: size }, themes: [] }) },
+  storage: { ...scene.storage, "agent.appearance.v1": JSON.stringify({ version: 1, settings: { fontSizeInterface: size }, themes: [] }) },
 });
 
 const press = (role: "button" | "menuitem", name: string) => ({
@@ -345,8 +345,6 @@ const tailnet = (id: string): Scene => {
 export const SCENES: Record<string, Scene> = {
   empty: { seed: () => {} },
   thread: { seed: work },
-  thread_large: sized(20, { seed: work }),
-  thread_small: sized(12, { seed: work }),
   // The window's own parts: what the areas draw in it is in their scenes.
   panel_menu: at("click 858 26"),
   tab_menu: at("click 716 26 right"),
@@ -394,7 +392,6 @@ export const SCENES: Record<string, Scene> = {
   ...FILES,
   settings_general: settingsPage("General"),
   settings_appearance: settingsPage("Appearance"),
-  settings_appearance_large: sized(20, settingsPage("Appearance")),
   settings_appearance_more: settingsPage("Appearance", [1100, 1400], scrolls(1100)),
   settings_appearance_end: settingsPage("Appearance", [1100, 1400], scrolls(9000)),
   settings_appearance_import: settingsPage("Appearance", [1100, 900], scrolls(500), presses("Import theme…")),
@@ -480,3 +477,14 @@ export const SCENES: Record<string, Scene> = {
   environment_picker: tailnet("ade::EnvironmentPicker"),
   handoff: tailnet("ade::Handoff"),
 };
+
+/** The scenes named, all by default. `name@20` is that scene with the interface's text at 20 px. */
+export function chosen(names?: string): [string, Scene][] {
+  if (!names) return Object.entries(SCENES);
+  return names.split(",").map((full) => {
+    const [name, size] = full.split("@");
+    const scene = SCENES[name];
+    if (!scene) throw new Error(`no scene ${name}`);
+    return [full, size ? sized(Number(size), scene) : scene];
+  });
+}

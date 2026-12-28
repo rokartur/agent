@@ -363,6 +363,35 @@ pub fn page_width(window: &Window, cx: &App) -> f32 {
     f32::from(window.viewport_size().width) * grown(cx)
 }
 
+/// The page's own `px`, for what it measured in them: like [`page_px`], where no app is at hand. `use look::page::{icon, px,
+/// text}` in place of the usual ones keeps a whole file at its size under a larger interface.
+pub mod page {
+    use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+
+    use gpui_kit::{Pixels, Styled};
+
+    static GROWN: AtomicU32 = AtomicU32::new(0);
+
+    pub(super) fn grow(by: f32) {
+        GROWN.store(by.to_bits(), Relaxed);
+    }
+
+    pub fn length(length: f32) -> f32 {
+        match f32::from_bits(GROWN.load(Relaxed)) {
+            0. => length,
+            grown => length / grown,
+        }
+    }
+
+    pub fn px(size: f32) -> Pixels {
+        gpui_kit::px(length(size))
+    }
+
+    pub fn text<E: Styled>(element: E, weight: u16, size: f32, line: f32) -> E {
+        super::text(element, weight, length(size), length(line))
+    }
+}
+
 /// A length in the page's `px`, which a larger interface left alone, in the interface's own pixels.
 pub fn page_px(length: f32, cx: &App) -> Pixels {
     px(length / grown(cx))
@@ -388,6 +417,7 @@ fn variables<'a>(sheet: &'a str, over: &'a BTreeMap<String, String>, accent: &'a
 }
 
 fn paint(choice: Choice, system_dark: bool, accent: String, cx: &mut App) {
+    page::grow(choice.interface_size / 16.);
     let dark = choice.dark.unwrap_or(system_dark);
     radius::set(choice.radii);
     let (sheet, over) = if dark { (DARK, &choice.darks) } else { (LIGHT, &choice.light) };
@@ -649,7 +679,9 @@ pub fn mono_family(cx: &App) -> SharedString {
 }
 
 /// The height of a pane's title bar, `--title-height`.
-pub const TITLE_HEIGHT: Pixels = px(52.);
+pub fn title_height() -> Pixels {
+    page::px(52.)
+}
 
 #[cfg(test)]
 mod tests {

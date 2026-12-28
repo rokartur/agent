@@ -21,7 +21,7 @@ use gpui_kit::{
 
 use super::policy;
 use crate::i18n::tr;
-use crate::look::{fade, grown, look, mix_srgb, page_width, radius, shadow, text};
+use crate::look::{fade, grown, look, mix_srgb, page, page_width, radius, shadow, text};
 use crate::query::{self, Held};
 use crate::ui::icons::icon;
 use crate::ui::kit::input::{Input, InputState};
@@ -303,6 +303,7 @@ pub struct Section {
     icon: Option<&'static str>,
     hidden: bool,
     region: bool,
+    fixed: bool,
     description: Option<AnyElement>,
     action: Option<AnyElement>,
     children: Vec<AnyElement>,
@@ -310,7 +311,7 @@ pub struct Section {
 
 impl Section {
     pub fn new(title: impl Into<SharedString>) -> Section {
-        Section { id: None, title: title.into(), icon: None, hidden: false, region: false, description: None, action: None, children: Vec::new() }
+        Section { id: None, title: title.into(), icon: None, hidden: false, region: false, fixed: false, description: None, action: None, children: Vec::new() }
     }
 
     pub fn id(mut self, id: impl Into<SharedString>) -> Section {
@@ -336,6 +337,12 @@ impl Section {
         self
     }
 
+    /// Its measures are the page's own px: they do not grow with the interface's text.
+    pub fn fixed(mut self) -> Section {
+        self.fixed = true;
+        self
+    }
+
     pub fn description(mut self, description: impl IntoElement) -> Section {
         self.description = Some(description.into_any_element());
         self
@@ -358,6 +365,9 @@ impl RenderOnce for Section {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let frame = Frame::of(window, cx);
         let muted = look(cx).text_muted;
+        let fixed = self.fixed;
+        let length = move |length: f32| if fixed { page::length(length) } else { length };
+        let px = move |size: f32| gpui_kit::px(length(size));
         // A hidden title with nothing beside it leaves no gap over the group.
         let bare = self.hidden && self.description.is_none() && self.action.is_none();
         let name = self.id.clone().unwrap_or_else(|| self.title.clone());
@@ -375,7 +385,7 @@ impl RenderOnce for Section {
                 .gap_y(px(4.))
                 .px(px(frame.inset))
                 .child(
-                    text(div(), 600, 16., 24.)
+                    text(div(), 600, length(16.), length(24.))
                         .id("title")
                         .role(Role::Heading)
                         .aria_level(2)
@@ -387,7 +397,7 @@ impl RenderOnce for Section {
                         .when(!self.hidden, |line| line.children(self.icon.map(|glyph| div().text_color(muted).child(icon(glyph, 16.)))).child(self.title.clone())),
                 )
                 .children(self.action.map(|action| div().flex().min_w(px(28.)).min_h(px(28.)).items_center().justify_end().child(action)))
-                .children(self.description.map(|line| text(div(), 400, 12., 16.).w_full().text_color(muted).child(line)))
+                .children(self.description.map(|line| text(div(), 400, length(12.), length(16.)).w_full().text_color(muted).child(line)))
                 .children(light)
         });
         let body = div().flex().flex_col().gap(px(10.)).children(head).children(self.children);
@@ -582,7 +592,7 @@ impl RenderOnce for Row {
                 reset(window, cx);
             }))
         });
-        let shown = !self.quiet || (window.last_input_was_keyboard() && focus.contains_focused(window, cx) && !focus.is_focused(window));
+        let shown = !self.quiet || (window.focus_is_visible() && focus.contains_focused(window, cx) && !focus.is_focused(window));
         let inheritance = self.inheritance.map(|button| slot().when(!shown, |slot| slot.opacity(0.).group_hover(hover.clone(), |style| style.opacity(1.))).child(button));
         let managed = if self.managed { policy::managed_by(window, cx) } else { None };
         let status = (self.status.is_some() || managed.is_some()).then(|| text(div(), 400, 12., 16.).mt(px(4.)).pt(px(2.)).text_color(muted).children(self.status).children(managed));

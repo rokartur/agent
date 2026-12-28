@@ -645,7 +645,6 @@ export class Locator extends Queries {
   async selectOption(wanted: string | { value?: string; label?: string; index?: number } | null, options: Timeout = {}) {
     const { value, label, index } = typeof wanted === "string" ? { value: wanted, label: wanted } : (wanted ?? {});
     const open = async () => (await this.ready(options, () => null)).raw.expanded;
-    if (!(await open())) await this.click(options);
     const choices = new Locator(
       this.owner,
       (root) => {
@@ -656,8 +655,20 @@ export class Locator extends Queries {
       },
       `${this.what} option ${JSON.stringify(wanted)}`,
     );
-    await choices.click(options);
     const until = Date.now() + (options.timeout ?? this.owner.patience);
+    for (;;) {
+      if (!(await open())) await this.click(options);
+      const left = until - Date.now();
+      try {
+        await choices.click({ ...options, timeout: Math.max(0, Math.min(left, 3000)) });
+        break;
+      } catch (error) {
+        // What came above the control meanwhile may have pushed it out of the window with its list, which a page's own
+        // `select` never needed open: it is opened again where it stands now.
+        if (left <= 0 || !/cannot be scrolled into view/.test(String(error))) throw error;
+        await this.owner.keyboard.press("Escape");
+      }
+    }
     while ((await this.one())?.raw.expanded) {
       if (Date.now() > until) throw new Error(`${this.what} stayed open\n\n${await this.owner.outline()}`);
       await pause(30);

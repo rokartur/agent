@@ -10,7 +10,7 @@ use gpui_kit::{AnyElement, App, Bounds, Context, CursorStyle, Div, Empty, KeyDow
 use super::layout::{Dock, Group, Id, Node, Region, Zone, tab_key};
 use super::selection::{self, Close};
 use crate::i18n::tr;
-use crate::look::{TITLE_HEIGHT, fade, grown, look, page_px, page_width, radius, shadow, text};
+use crate::look::{fade, grown, look, page, page_px, page_width, radius, shadow, text, title_height};
 use crate::prefs;
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
@@ -372,14 +372,14 @@ impl Workspace {
                     .flex()
                     .flex_none()
                     .items_center()
-                    .h(TITLE_HEIGHT)
+                    .h(title_height())
                     .min_w_0()
-                    .gap(px(2.))
-                    .pl(px(8.))
-                    .pr(px(13.))
+                    .gap(page::px(2.))
+                    .pl(page::px(8.))
+                    .pr(page::px(13.))
                     .child(strip)
                     .children(self.panel_menu(window, cx))
-                    .child(div().flex().flex_none().items_center().gap(px(4.)).ml_auto().text_color(fade(look(cx).foreground, 0.7)).children(self.panel_buttons(window, cx)))
+                    .child(div().flex().flex_none().items_center().gap(page::px(4.)).ml_auto().text_color(fade(look(cx).foreground, 0.7)).children(self.panel_buttons(window, cx)))
                     .into_any_element(),
             ),
             Some(strip) => Some(div().flex().flex_none().items_center().child(strip).children(self.lane_menu(shown.as_ref(), window, cx)).into_any_element()),
@@ -528,13 +528,13 @@ impl Workspace {
             .items_center()
             .max_w(px(192.))
             .rounded(radius::MD)
-            .map(|chip| if first { chip.h(px(24.)).px(px(8.)).gap(px(4.)) } else { chip.h(px(28.)).px(px(10.)).gap(px(6.)) });
+            .map(|chip| if first { chip.h(page::px(24.)).px(page::px(8.)).gap(page::px(4.)) } else { chip.h(px(28.)).px(px(10.)).gap(px(6.)) });
         let name = div().data("tag", "span").data("class", "truncate").min_w_0().truncate().child(label.clone()).into_any_element();
         let name = match place.filter(|_| matches!(tab, Tab::Chat | Tab::Lane { .. })) {
             Some(session) => crate::ui::thread::hover_card(name, session, window, cx),
             None => name,
         };
-        let chip = text(chip, if chosen && !first { 500 } else { 400 }, 13., 19.5)
+        let chip = page::text(chip, if chosen && !first { 500 } else { 400 }, 13., 19.5)
             .map(|chip| if chosen { chip.text_color(foreground).bg(fade(foreground, if first { 0.03 } else { 0.07 })) } else { chip.text_color(secondary).hover(move |chip| chip.text_color(foreground)) })
             .on_prepaint(move |bounds, _, _| {
                 if let Some(place) = boxes.borrow_mut().entry(id).or_default().tabs.get_mut(index) {

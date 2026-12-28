@@ -6,17 +6,18 @@ use std::rc::Rc;
 use ade_host::window::SessionInfo;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, ClickEvent, Context, CursorStyle, Div, MouseButton, MouseDownEvent, Pixels, SharedString, Stateful, StyleRefinement, Window, div, point, px, relative};
+use gpui_kit::{AnyElement, App, Bounds, ClickEvent, Context, CursorStyle, Div, MouseButton, MouseDownEvent, Pixels, SharedString, Stateful, StyleRefinement, Window, div, point, relative};
 
 use super::controls::{Tool, drags_window};
 use super::{Issue, Workspace, project_of};
+use crate::look::page::{px, text};
 use crate::i18n::tr;
-use crate::look::{TITLE_HEIGHT, color, fade, look, page_px, page_width, radius, raised, shadow, text};
+use crate::look::{color, fade, look, page_px, page_width, radius, raised, shadow, title_height};
 use crate::prefs;
+use crate::ui::icons::icon;
 use crate::ui::appearance::backdrop;
 use crate::ui::dock::layout::Region;
 use crate::ui::dock::view::Drag;
-use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::{context_menu, focus_ring, focus_visible, tooltip};
 use crate::ui::nav::Page;
@@ -84,7 +85,7 @@ impl Workspace {
         let content = div().data("class", "window-content").data("panel-mode", mode).relative().flex().flex_1().h_full().min_w_0().children(column).children(if sheet { None } else { dock.take() });
         let page = self.page.as_ref().map(|open| {
             let left = if matches!(open.page, Page::Settings(_) | Page::Bots(_)) { self.beside(window, cx) } else { 0. };
-            div().absolute().top(TITLE_HEIGHT).right_0().bottom_0().left(page_px(left, cx)).occlude().flex().bg(back).child(open.view.clone().cached(StyleRefinement::default().size_full()))
+            div().absolute().top(title_height()).right_0().bottom_0().left(page_px(left, cx)).occlude().flex().bg(back).child(open.view.clone().cached(StyleRefinement::default().size_full()))
         });
         let drawer = (compact && shown).then(|| {
             div()
@@ -143,7 +144,7 @@ impl Workspace {
             .absolute()
             .occlude()
             .bottom_0()
-            .map(|rail| if shown { rail.top_0().left(page_px(width, cx) - px(8.)).w(px(16.)).cursor(CursorStyle::ResizeLeftRight) } else { rail.top(TITLE_HEIGHT).left_0().w(px(8.)).cursor(CursorStyle::ResizeRight) })
+            .map(|rail| if shown { rail.top_0().left(page_px(width, cx) - px(8.)).w(px(16.)).cursor(CursorStyle::ResizeLeftRight) } else { rail.top(title_height()).left_0().w(px(8.)).cursor(CursorStyle::ResizeRight) })
             .child(
                 div()
                     .id("rail-line")
@@ -176,7 +177,7 @@ impl Workspace {
             .flex()
             .flex_none()
             .items_center()
-            .h(TITLE_HEIGHT)
+            .h(title_height())
             .min_w_0()
             .pl(px(if shown && !compact { 20. } else { INSET }))
             .pr(px(if small { 6. } else { 13. }))
@@ -430,7 +431,7 @@ impl Workspace {
         let (dark, accent) = (look_.dark, look_.window_primary);
         let shadows = if dark { vec![inset(0.12), shadow(0.24, 1., 2., 0.)] } else { vec![inset(0.16), gpui_kit::BoxShadow { color: fade(accent, 0.24), ..shadow(1., 1., 2., 0.) }] };
         let own = |button: Button| button.h(px(28.)).min_h(px(28.)).px(px(9.)).rounded(radius::LG).gap(px(6.));
-        let glyph = |name: &str| icon(name, 16.).ml(px(-4.));
+        let glyph = |name: &str| icon(name, crate::look::page::length(16.)).ml(px(-4.));
         let add = own(Button::new("add-project"))
             .bg(accent)
             .text_color(gpui_kit::white())

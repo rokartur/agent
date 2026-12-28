@@ -35,7 +35,7 @@ use super::transcript::{Act, Can, LANE, Transcript};
 use super::{clone, earlier};
 use crate::live::LiveEvent;
 use crate::look::elements::{self, Hook};
-use crate::look::{ChatWidth, look, radius, text};
+use crate::look::{ChatWidth, look, page, radius, text};
 use crate::query::{self, Held};
 use crate::ui::appearance::backdrop;
 use crate::ui::composer::Composer;
@@ -1258,7 +1258,7 @@ impl Thread {
             .max_w_full()
             .rounded(radius::SM)
             .hover(move |button| button.bg(over))
-            .child(text(div(), 500, 14., 20.).truncate().child(name))
+            .child(page::text(div(), 500, 14., 20.).truncate().child(name))
             .on_click(|_, window, cx| nav::go(Go::Page(Page::Projects), window, cx));
         let project = crate::ui::kit::tooltip::tip(project, info.folder.clone().into());
         div()
@@ -1267,12 +1267,12 @@ impl Thread {
             .flex()
             .flex_col()
             .items_center()
-            .gap(px(10.))
+            .gap(page::px(10.))
             .mx_auto()
-            .mb(px(18.))
+            .mb(page::px(18.))
             .w(width)
             .child(
-                text(div(), 400, 30., 36.)
+                page::text(div(), 400, 30., 36.)
                     .id("question")
                     .role(Role::Heading)
                     .aria_level(1)
@@ -1691,7 +1691,7 @@ impl Render for Thread {
             }
             under.extend(self.composer.iter().map(|composer| {
                 let most = if composer.read(cx).asks() { 0.85 } else { 0.65 };
-                let field = div().mx_auto().flex().flex_none().flex_col().w(column).max_h(relative(most)).when(!blank, |field| field.pt(px(8.)).pb(px(24.)));
+                let field = div().mx_auto().flex().flex_none().flex_col().w(column).max_h(relative(most)).when(!blank, |field| field.pt(page::px(8.)).pb(page::px(24.)));
                 field.child(composer.clone()).into_any_element()
             }));
         }

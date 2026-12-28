@@ -19,7 +19,7 @@ use super::sideways;
 use super::typeset::spaced;
 use crate::highlight::{self, Highlighted};
 use crate::look::elements::{self, Hook};
-use crate::look::{fade, look, radius, text};
+use crate::look::{fade, look, page, radius, text};
 use crate::ui::icons::icon;
 
 /// So many lines show before "Show all".
@@ -303,7 +303,7 @@ impl RenderOnce for CodeViewer {
         let font = if look(cx).choice.mono.is_empty() { mono.clone() } else { look(cx).mono.clone() };
         let chosen = look(cx).choice.code_size;
         let (muted, dark) = (look(cx).text_muted, look(cx).dark);
-        let (size, line, pad, edge) = if self.transcript { (px(13.), px(17.875), px(12.8), px(14.4)) } else { (px(14.), px(24.), px(12.), px(16.)) };
+        let (size, line, pad, edge) = if self.transcript { (page::px(13.), page::px(17.875), px(12.8), px(14.4)) } else { (px(14.), px(24.), px(12.), px(16.)) };
         let (size, line) = match () {
             () if chosen == 13. && look(cx).choice.mono.is_empty() => (size, line),
             () => {

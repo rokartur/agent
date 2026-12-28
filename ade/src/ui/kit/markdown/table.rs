@@ -11,15 +11,16 @@ use gpui_kit::{AnyElement, App, AvailableSpace, Bounds, ClipboardItem, Element, 
 use super::flow::{Content, Side, Type, lay, tabular};
 use super::parse::Align;
 use super::{Draw, Part, Table};
-use crate::look::{duration, fade, look, radius};
+use crate::look::{duration, fade, look, page, radius};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::menu::{self, Menu};
 use crate::ui::kit::sideways::Sideways;
 
-const PAD: (Pixels, Pixels) = (px(14.), px(9.));
+/// In the page's own px.
+const PAD: (f32, f32) = (14., 9.);
 /// Room for the copy button over the last head.
-const LAST: Pixels = px(40.);
+const LAST: f32 = 40.;
 
 pub fn table(draw: &mut Draw, table: &Rc<Table>, face: &Type, window: &mut Window, cx: &mut App) -> AnyElement {
     let (secondary, border) = (look(cx).text_secondary, look(cx).border);
@@ -41,9 +42,9 @@ pub fn table(draw: &mut Draw, table: &Rc<Table>, face: &Type, window: &mut Windo
             };
             let last = line == 0 && column + 1 == row.len();
             let before = if column == 0 { if line == 0 { "\n\n" } else { "\n" } } else { "\t" };
-            let drawn = draw.prose(parts, &own, before, side, window, cx).w_full().px(PAD.0).py(PAD.1).when(last, |cell| cell.pr(LAST)).into_any_element();
+            let drawn = draw.prose(parts, &own, before, side, window, cx).w_full().px(page::px(PAD.0)).py(page::px(PAD.1)).when(last, |cell| cell.pr(page::px(LAST))).into_any_element();
             let texts = parts.iter().map(|part| if let Part::Text(content) = part { Some(content.clone()) } else { None }).collect();
-            cells.push(Cell { drawn, texts, face: own, pad: if last { PAD.0 + LAST } else { PAD.0 * 2. }, free: px(0.) });
+            cells.push(Cell { drawn, texts, face: own, pad: page::px(if last { PAD.0 + LAST } else { PAD.0 * 2. }), free: px(0.) });
         }
         rows.push(cells);
     }
@@ -156,7 +157,7 @@ impl Cell {
 
     fn height(&self, width: Pixels, window: &mut Window) -> Pixels {
         let Some(texts) = &self.texts else { return self.free };
-        texts.iter().map(|content| lay(content, &self.face, AvailableSpace::Definite(width - self.pad), window).size.height).fold(PAD.1 * 2., |sum, height| sum + height)
+        texts.iter().map(|content| lay(content, &self.face, AvailableSpace::Definite(width - self.pad), window).size.height).fold(page::px(PAD.1 * 2.), |sum, height| sum + height)
     }
 }
 

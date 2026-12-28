@@ -8,12 +8,13 @@ use ade_host::automations::model::{Delivery, Task, WebhookAddress};
 use gpui_kit::base;
 use gpui_kit::component::scroll::ScrollbarAxis;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, Role, SharedString, Subscription, Window, div, px, relative};
+use gpui_kit::{AnyElement, App, Context, Div, Role, SharedString, Subscription, Window, div, relative};
 
 use super::model::{curl_example, delivery_badge, format_when, relative_time};
 use super::parts::{KEY, code_line, empty_note, now};
+use crate::look::page::{px, text};
 use crate::host;
-use crate::look::{look, radius, text};
+use crate::look::{look, radius};
 use crate::query::{self, Held};
 use crate::ui::kit::badge::Badge;
 use crate::ui::kit::button::{Button, Variant};

@@ -1652,6 +1652,8 @@ pub struct Window {
     #[cfg(feature = "profiler")]
     pub(crate) window_profiler: profiler::WindowProfiler,
     last_input_modality: InputModality,
+    /// Agent's addition: see [`Window::focus_is_visible`].
+    last_press_was_keyboard: bool,
     touch_gestures: TouchGestureRecognizer,
     touch_prediction_enabled: bool,
     long_press_timer: Option<Task<()>>,
@@ -2864,6 +2866,7 @@ impl Window {
             #[cfg(feature = "profiler")]
             window_profiler: profiler::WindowProfiler::with_clock(handle.window_id(), clock)?,
             last_input_modality: InputModality::Mouse,
+            last_press_was_keyboard: false,
             touch_gestures: TouchGestureRecognizer::new(
                 cx.platform
                     .gestures()
@@ -4299,6 +4302,12 @@ impl Window {
     /// This is used for focus-visible styling to show focus indicators only for keyboard navigation.
     pub fn last_input_was_keyboard(&self) -> bool {
         self.last_input_modality == InputModality::Keyboard
+    }
+
+    /// Agent's addition: whether what has the focus shows it, as `:focus-visible` in a page. A key shows it and a press of
+    /// the pointer hides it; the pointer only moving, which ends [`Window::last_input_was_keyboard`], leaves it.
+    pub fn focus_is_visible(&self) -> bool {
+        self.last_press_was_keyboard
     }
 
     /// Returns whether the last input event came from a touch screen.
@@ -6898,7 +6907,18 @@ impl Window {
                 self.last_input_modality
             }
         };
-        if self.last_input_modality != old_modality {
+        // Agent's addition.
+        let shown = self.last_press_was_keyboard;
+        match &event {
+            PlatformInput::KeyDown(_) if self.last_input_was_keyboard() => {
+                self.last_press_was_keyboard = true;
+            }
+            PlatformInput::MouseDown(_) | PlatformInput::Touch(_) => {
+                self.last_press_was_keyboard = false;
+            }
+            _ => {}
+        }
+        if self.last_input_modality != old_modality || self.last_press_was_keyboard != shown {
             self.refresh();
         }
 

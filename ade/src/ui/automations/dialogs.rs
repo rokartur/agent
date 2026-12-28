@@ -7,14 +7,14 @@ use ade_host::automations::model::{Definition, DefinitionText};
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::scroll::ScrollbarAxis;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, Focusable as _, Role, SharedString, Subscription, Task, Window, div, px, relative};
+use gpui_kit::{App, Context, Entity, Focusable as _, Role, SharedString, Subscription, Task, Window, div, relative};
 use serde_json::Value;
 
 use super::model::{workflow_file, workflow_template};
 use super::parts::{KEY, act};
 use super::workflows::WorkflowsPage;
+use crate::look::page::{px, text};
 use crate::host;
-use crate::look::text;
 use crate::query::{self, Held};
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::dialog::{Dialog, Handle, Header, Initial, body};

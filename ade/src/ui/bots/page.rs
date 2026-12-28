@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use ade_host::bots::View;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyView, App, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Role, SharedString, Subscription, Task, Window, div, px};
+use gpui_kit::{AnyView, App, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Role, SharedString, Subscription, Task, Window, div};
 
 use super::bot::BotPage;
 use super::calendar::CalendarPage;
@@ -15,7 +15,8 @@ use super::inbox::{InboxPage, WorkPage};
 use super::parts::{button, icon_button};
 use super::room::RoomPage;
 use super::state::bots;
-use crate::look::{look, text};
+use crate::look::page::{px, text};
+use crate::look::look;
 use crate::query::{self, Held};
 use crate::ui::kit::button::Variant;
 use crate::ui::kit::overlay;

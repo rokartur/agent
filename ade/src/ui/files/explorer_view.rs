@@ -24,7 +24,7 @@ use super::kind::{Kind, kind};
 use super::view::Tool;
 use crate::host;
 use crate::i18n::{tr, tr_with};
-use crate::look::{Look, fade, look, mix, mono_family, page_width, radius, text};
+use crate::look::{Look, fade, look, mix, mono_family, page, page_width, radius, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::context_menu::asked_by;
 use crate::ui::kit::input::InputState;
@@ -400,9 +400,9 @@ impl Explorer {
             .focus_bordered(false)
             .role(Role::SearchInput)
             .aria_label(tr_with("Search {project} files", &[("project", &project_name(&self.cwd))], cx))
-            .h(px(26.))
+            .h(page::px(26.))
             .py_0()
-            .px(px(9.))
+            .px(page::px(9.))
             .text_size(px(14.))
             .line_height(px(20.));
         div()
@@ -410,7 +410,7 @@ impl Explorer {
             .flex_none()
             .h(px(40.))
             .items_center()
-            .gap(px(5.))
+            .gap(page::px(5.))
             .border_b_1()
             .border_color(look.border_subtle)
             .px(px(8.))
@@ -507,8 +507,8 @@ fn absolute(cwd: &str, path: &str) -> String {
 
 /// The rows of the menu, 28 px high.
 fn offer(view: &Entity<Explorer>, items: Items, cx: &mut App) -> Items {
-    let row = |item: Item| item.min_h(px(28.)).h(px(28.)).px(px(8.)).py_0().gap(px(8.)).rounded(px(5.)).text_size(px(13.));
-    let small = |items: Items| items.min_w(px(152.)).rounded(px(8.));
+    let row = |item: Item| item.min_h(page::px(28.)).h(page::px(28.)).px(page::px(8.)).py_0().gap(page::px(8.)).rounded(page::px(5.)).text_size(page::px(13.));
+    let small = |items: Items| items.min_w(page::px(152.)).rounded(page::px(8.));
     let items = small(items);
     let info = editors::of(view.read(cx).remote, cx);
     let explorer = view.read(cx);

@@ -15,7 +15,7 @@ use ade_host::bots::{
 };
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClipboardItem, Context, Div, Entity, FontWeight, HighlightStyle, Role, SharedString, StyledText, Subscription, WeakEntity, Window, div, px};
+use gpui_kit::{AnyElement, App, ClipboardItem, Context, Div, Entity, FontWeight, HighlightStyle, Role, SharedString, StyledText, Subscription, WeakEntity, Window, div};
 
 use super::calendar::{tag, zone_options};
 use super::faces::inset;
@@ -25,7 +25,8 @@ use super::model::{day_in, read_in_pass, time_in, zone};
 use super::parts::*;
 use super::room::said;
 use super::state::{Acts, take};
-use crate::look::{fade, look, mono_family, text};
+use crate::look::page::{px, text};
+use crate::look::{fade, look, mono_family};
 use crate::query::{self, Held};
 use crate::ui::automations::model::format_when;
 use crate::ui::kit::badge::{Badge, Tone};

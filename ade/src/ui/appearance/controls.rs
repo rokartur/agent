@@ -6,14 +6,12 @@ use std::time::Duration;
 
 use gpui_kit::component::input::{Escape, InputEvent};
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, App, Bounds, Context, Div, ElementId, Entity, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Role, SharedString,
-    Subscription, Window, canvas, div, point, px, relative,
-};
+use gpui_kit::{AnyElement, App, Bounds, Context, Div, ElementId, Entity, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Role, SharedString, Subscription, Window, canvas, div, point, relative};
 
 use super::model::{self, Limits, Settings};
 use super::{has_font, preview, set};
-use crate::look::{color, look, radius, shadow, text};
+use crate::look::page::{px, text};
+use crate::look::{color, look, radius, shadow};
 use crate::ui::kit::dropdown_menu::dropdown_menu;
 use crate::ui::kit::input::{Input, InputState};
 use crate::ui::kit::menu::Item;
@@ -75,7 +73,7 @@ pub(super) fn plain_row(stacked: bool) -> Div {
 /// The title of a row over what it does: beside its control when there is room, above it when there is not.
 pub(super) fn words(title: impl Into<SharedString>, description: impl Into<SharedString>, cx: &App) -> Div {
     let line = text(div(), 400, 12., 16.).text_color(look(cx).text_secondary).child(description.into());
-    div().flex().flex_col().gap(px(2.)).min_w_0().flex_1().flex_basis(px(224.)).child(text(div(), 500, 14., 20.).child(title.into())).child(line)
+    div().flex().flex_col().gap(px(2.)).min_w_0().flex_1().flex_basis(gpui_kit::px(224.)).child(text(div(), 500, 14., 20.).child(title.into())).child(line)
 }
 
 fn control(control: impl IntoElement) -> Div {
@@ -576,7 +574,7 @@ pub(super) enum Sample {
 
 /// Small words in the second color, `text-xs text-secondary`.
 pub(super) fn aside(words: impl Into<SharedString>, cx: &App) -> Div {
-    text(div(), 400, 12., 16.).text_color(look(cx).text_secondary).child(words.into())
+    crate::look::text(div(), 400, 12., 16.).text_color(look(cx).text_secondary).child(words.into())
 }
 
 /// The ring of the card that is chosen: 2 px of the accent, one of them past its edge.

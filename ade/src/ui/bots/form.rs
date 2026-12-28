@@ -9,7 +9,7 @@ use ade_host::bots::{BotChange, View, bots_draft, bots_options, bots_shared};
 use ade_host::ipc::{AgentChoice, agents_on_path};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, Entity, Focusable as _, Role, SharedString, Stateful, Subscription, Task, Toggled, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, Div, Entity, Focusable as _, Role, SharedString, Stateful, Subscription, Task, Toggled, Window, div};
 
 use super::faces::{inset, radial};
 use super::figure::{Figure, react};
@@ -18,7 +18,8 @@ use super::model::{BotStatus, folder_name, group_names};
 use super::motion::Move;
 use super::parts::*;
 use super::templates::templates;
-use crate::look::{fade, look, mix_srgb, radius, text};
+use crate::look::page::{px, text};
+use crate::look::{fade, look, mix_srgb, radius};
 use crate::query::{self, Held};
 use crate::ui::data;
 use crate::ui::kit::button::{Button, Variant};

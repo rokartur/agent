@@ -17,10 +17,7 @@ use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::input::{self, InputEvent, TextDecoration, TextareaState};
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, App, Bounds, ClipboardItem, Context, DispatchPhase, Entity, EventEmitter, FocusHandle, Focusable, FontFeatures, HighlightStyle, Hsla, Keystroke, MouseButton, Pixels, Role,
-    ScrollDelta, ScrollEvent, SharedString, StrikethroughStyle, Subscription, UnderlineStyle, Window, canvas, div, fill, point, px, size,
-};
+use gpui_kit::{AnyElement, App, Bounds, ClipboardItem, Context, DispatchPhase, Entity, EventEmitter, FocusHandle, Focusable, FontFeatures, HighlightStyle, Hsla, Keystroke, MouseButton, Pixels, Role, ScrollDelta, ScrollEvent, SharedString, StrikethroughStyle, Subscription, UnderlineStyle, Window, canvas, div, fill, point, size};
 
 use super::attachments::{Sized, Source};
 use super::history::{self, Direction};
@@ -33,9 +30,10 @@ use super::pastes::{self, Pastes};
 use super::send::{self, Enter, EnterState};
 use super::vim::{self, Vim};
 use super::workspace_paths::{FOLDER, FOLDERS};
+use crate::look::page::{px, text};
 use crate::i18n::{tr, tr_with};
 use crate::look::elements::{self, Hook};
-use crate::look::{fade, look, mix_srgb, radius, text};
+use crate::look::{fade, look, mix_srgb, radius};
 use crate::prefs::SendShortcut;
 use crate::ui::keys;
 use crate::ui::kit::label;
@@ -45,17 +43,17 @@ pub const HIGHLIGHT_LIMIT: usize = 20_000;
 /// A chord's second key comes within this time, as in `cli/src/tui/keybindings.rs`.
 const CHORD: Duration = Duration::from_millis(1000);
 /// The room around the text.
-pub(super) const PAD: Pixels = px(4.);
+pub(super) const PAD: Pixels = gpui_kit::px(4.);
 /// The field scrolls past this.
-const MOST: Pixels = px(208.);
+const MOST: Pixels = gpui_kit::px(208.);
 const PLACEHOLDER: &str = "Ask Agent…  @ files, / commands, $ skills";
 
 /// How big the text is and how high its line, `leading-relaxed` of the size the settings give the prompt, unless a
 /// theme's CSS says it.
 pub(super) fn letters(cx: &App) -> (Pixels, Pixels) {
-    let (size, own) = (px(look(cx).choice.fixed(look(cx).choice.prompt_size)), elements::words(Hook::ComposerText, cx));
-    let size_now = own.font_size.map_or(size, |size| size.to_pixels(px(16.)));
-    (size_now, own.line_height.map_or(size * 1.625, |line| line.to_pixels(size_now.into(), px(16.))))
+    let (size, own) = (gpui_kit::px(look(cx).choice.fixed(look(cx).choice.prompt_size)), elements::words(Hook::ComposerText, cx));
+    let size_now = own.font_size.map_or(size, |size| size.to_pixels(gpui_kit::px(16.)));
+    (size_now, own.line_height.map_or(size * 1.625, |line| line.to_pixels(size_now.into(), gpui_kit::px(16.))))
 }
 
 /// What the composer knows and the field's keys depend on.

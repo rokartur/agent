@@ -4,14 +4,12 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, newHome, test } from "../e2e/app";
 import { boxes } from "./boxes";
-import { environment, SCENES } from "./scenes";
+import { chosen, environment } from "./scenes";
 
 const out = process.env.LOOK_OUT!;
 mkdirSync(out, { recursive: true });
-const only = process.env.LOOK_SCENES?.split(",");
 
-for (const [name, scene] of Object.entries(SCENES)) {
-  if (only && !only.includes(name)) continue;
+for (const [name, scene] of chosen(process.env.LOOK_SCENES)) {
   test(name, async ({ launch }) => {
     const home = newHome();
     await scene.seed(home);

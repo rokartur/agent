@@ -8,10 +8,11 @@ use ade_host::bots::{BotChange, bots_browser};
 use ade_host::browser::BrowserBounds;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{Bounds, Context, Entity, Pixels, Role, SharedString, Subscription, Task, Window, canvas, div, px, relative};
+use gpui_kit::{Bounds, Context, Entity, Pixels, Role, SharedString, Subscription, Task, Window, canvas, div, relative};
 
 use super::parts::{acts_on, button, empty, field};
 use super::state::{Acts, BOTS, bots};
+use crate::look::page::px;
 use crate::host;
 use crate::look::{look, radius};
 use crate::query::{self, Held};

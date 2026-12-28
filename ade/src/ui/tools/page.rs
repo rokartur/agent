@@ -15,7 +15,7 @@ use super::layout::{Confirm, Question, Row, about, controls, files, group, icone
 use super::{extras, mcp, skills};
 use crate::host;
 use crate::i18n::tr;
-use crate::look::{look, radius, text};
+use crate::look::{look, page, radius, text};
 use crate::query::{self, Held};
 use crate::ui::kit::alert::{self, Alert};
 use crate::ui::kit::badge::Tone;
@@ -125,7 +125,7 @@ pub fn settings_page(place: &Place, window: &mut Window, cx: &mut App) -> AnyEle
     }
 
     let gutter = px(Frame::of(window, cx).gutter);
-    let column = text(div(), 400, 14., 20.).flex().flex_col().gap(px(32.)).w_full().max_w(px(COLUMN)).mx_auto().pt(px(24.)).pb(px(48.)).px(gutter).children(parts);
+    let column = text(div(), 400, 14., 20.).flex().flex_col().gap(page::px(32.)).w_full().max_w(px(COLUMN)).mx_auto().pt(page::px(24.)).pb(page::px(48.)).px(gutter).children(parts);
     let page = ScrollArea::plain("scroll", ScrollbarAxis::Vertical).track_scroll(&scroll).flex_1().child(column);
     div().id("tools").role(Role::Region).aria_label("Tools").flex().flex_col().flex_1().min_h_0().min_w_0().child(page).into_any_element()
 }
@@ -156,7 +156,7 @@ fn loading() -> AnyElement {
         let body = Skeleton::new(("body", at)).h(px(112.)).w_full().rounded(radius::XL);
         div().flex().flex_col().gap(px(12.)).child(title).child(body)
     };
-    div().id("loading").role(Role::Status).aria_label("Reading the Agent's files").flex().flex_col().gap(px(32.)).children((0..3).map(part)).into_any_element()
+    div().id("loading").role(Role::Status).aria_label("Reading the Agent's files").flex().flex_col().gap(page::px(32.)).children((0..3).map(part)).into_any_element()
 }
 
 fn loaded(tools: &Tools, view: &Rc<ToolSettingsView>, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
