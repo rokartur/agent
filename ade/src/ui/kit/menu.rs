@@ -17,6 +17,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, Context, ElementId, Entity, FocusHandle, HoverListenerMode, Keystroke, MouseMoveEvent, Pixels, Point, Role, ScrollHandle, SharedString, StyleRefinement, Task, Toggled,
@@ -25,6 +26,7 @@ use gpui_kit::{
 
 pub use super::overlay::{Align, Side, Trigger};
 use super::overlay::{Anchored, Change, Floating, GROW, Initial, Kind, Motion, Opens, Place, Popup, Pose, Start, dragged};
+use super::scroll_area::{Kind as Bars, Scrollbars};
 use super::{focus_ring, focus_visible, motion};
 use crate::look::{duration, fade, floating, look, mix, radius, raised, text};
 use crate::ui::icons::icon;
@@ -336,6 +338,8 @@ pub(super) struct Tree {
     pub name: Option<SharedString>,
     session: usize,
     levels: Vec<Level>,
+    /// The submenus on their way out, by the depth and place of the row each opened from.
+    leaving: Vec<(usize, usize, Level)>,
     /// The depth that has the keyboard.
     active: usize,
     typing: Typing,
@@ -351,7 +355,19 @@ const REST: Duration = Duration::from_millis(100);
 
 impl Tree {
     pub fn new(popup: &Entity<Popup>, dress: Dress) -> Tree {
-        Tree { popup: popup.downgrade(), dress, name: None, session: 0, levels: Vec::new(), active: 0, typing: Typing::default(), waits: None, safe: None, pointer: Point::default() }
+        Tree {
+            popup: popup.downgrade(),
+            dress,
+            name: None,
+            session: 0,
+            levels: Vec::new(),
+            leaving: Vec::new(),
+            active: 0,
+            typing: Typing::default(),
+            waits: None,
+            safe: None,
+            pointer: Point::default(),
+        }
     }
 
     /// Starts over when the menu opened again since the last frame.
@@ -371,6 +387,16 @@ impl Tree {
         }
     }
 
+    /// Closes the submenu of the panel at `depth`, which then goes out of view.
+    fn shut(&mut self, depth: usize) {
+        let row = self.levels[depth].open.take();
+        let submenu = self.levels.drain(depth + 1..).next();
+        if let Some((row, mut submenu)) = row.zip(submenu) {
+            submenu.open = None;
+            self.leaving.push((depth, row, submenu));
+        }
+    }
+
     /// Moves to a row; `None` leaves the menu with no row chosen.
     fn highlight(&mut self, depth: usize, row: Option<usize>, reveal: bool, window: &mut Window, cx: &mut Context<Tree>) {
         // On its way out it leaves the keyboard to what the choice gave it to.
@@ -379,8 +405,7 @@ impl Tree {
         }
         let Some(level) = self.levels.get_mut(depth) else { return };
         if level.open.is_some() && level.open != row && row.is_some() {
-            level.open = None;
-            self.levels.truncate(depth + 1);
+            self.shut(depth);
         }
         let level = &mut self.levels[depth];
         level.row = row;
@@ -412,8 +437,9 @@ impl Tree {
                 submenu.start = start;
             }
         } else {
-            level.open = Some(row);
-            self.levels.truncate(depth + 1);
+            self.shut(depth);
+            self.leaving.retain(|(over, from, _)| (*over, *from) != (depth, row));
+            self.levels[depth].open = Some(row);
             self.levels.push(Level::new(start));
         }
         (self.waits, self.safe) = (None, None);
@@ -523,16 +549,15 @@ impl Tree {
                 if depth > 0 {
                     // One level closes, and the row that opened it is the chosen one again.
                     tree.update(cx, |tree, cx| {
-                        let row = tree.levels[depth - 1].open.take();
-                        tree.levels.truncate(depth);
+                        let row = tree.levels[depth - 1].open;
+                        tree.shut(depth - 1);
                         tree.highlight(depth - 1, row, true, window, cx);
                     });
                 } else if stroke.key == "escape" {
                     let open = level.open;
                     tree.update(cx, |tree, cx| {
                         if open.is_some() {
-                            tree.levels[0].open = None;
-                            tree.levels.truncate(1);
+                            tree.shut(0);
                             cx.notify();
                         } else {
                             tree.close(window, cx);
@@ -717,11 +742,9 @@ pub(super) fn panel(tree: &Entity<Tree>, depth: usize, content: &Build, anchor: 
             });
         })
         .children(rows);
-    if dress != Dress::Context {
-        return surface.into_any_element();
-    }
-    // Its rows are cut at its edge, so the ring stands around it.
-    div().relative().flex().flex_col().max_w_full().max_h_full().child(surface).children(ring).into_any_element()
+    // Its rows are cut at its edge, so the scrollbar and the ring stand around it.
+    let bars = Scrollbars::new(("menu bars", depth), &scroll, ScrollbarAxis::Vertical, Bars::System);
+    div().relative().flex().flex_col().max_w_full().max_h_full().child(surface).child(bars).children(ring).into_any_element()
 }
 
 fn draw(tree: &Entity<Tree>, depth: usize, index: usize, item: Item, submenu: Option<Build>, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -780,13 +803,14 @@ fn draw(tree: &Entity<Tree>, depth: usize, index: usize, item: Item, submenu: Op
         .transition_colors(if menu { duration::FAST } else { duration::INSTANT })
         .when(dress == Dress::Context && !disabled, |row| row.active(move |style| style.bg(pressed)));
     row.style().refine(&item.style);
-    if dress == Dress::Dropdown {
-        // The rows come in one after the other, the first five of them.
-        let waits = Duration::from_millis(18) * index.min(4) as u32;
-        let elapsed = motion::entering(("row comes", index), true, waits + duration::STANDARD, window, cx);
+    if !menu {
+        // The rows come in one after the other, the first five of them. In a context menu one that is off is there at once.
+        let (after, later, off) = if dress == Dress::Dropdown { (18, true, false) } else { (25, false, disabled) };
+        let waits = Duration::from_millis(after) * index.min(4) as u32;
+        let elapsed = motion::entering(("row comes", index), later, waits + duration::STANDARD, window, cx);
         let come = motion::along(elapsed.saturating_sub(waits), duration::STANDARD, motion::ENTER);
         if come < 1. {
-            row = row.fade(come).translate(px(0.), px(-2. * (1. - come)));
+            row = row.when(!off, |row| row.fade(come)).translate(px(0.), px(-2. * (1. - come)));
         }
     }
     let row = row
@@ -828,10 +852,15 @@ fn draw(tree: &Entity<Tree>, depth: usize, index: usize, item: Item, submenu: Op
         .when(mark, |row| row.child(div().absolute().right(px(8.)).top_0().bottom_0().flex().items_center().text_color(foreground).child(icon("check", 16.))));
     let Some((content, popup)) = submenu.zip(tree.read(cx).popup.upgrade()) else { return row.into_any_element() };
     let at: Rc<Cell<Bounds<Pixels>>> = Rc::default();
-    let floating = open.then(|| {
-        let tree = tree.clone();
-        let id = ElementId::NamedInteger("submenu".into(), (depth << 16 | index) as u64);
-        let Pose { opacity, scale, .. } = MOTION.sample(&id, true, window, cx).unwrap_or(Pose { opacity: 1., shift: 0., scale: 1. });
+    let id = ElementId::NamedInteger("submenu".into(), (depth << 16 | index) as u64);
+    let stays = open && popup.read(cx).is_open();
+    let pose = MOTION.sample(&id, stays, window, cx);
+    let gone = move |(over, from, _): &(usize, usize, Level)| (*over, *from) == (depth, index);
+    if pose.is_none() && tree.read(cx).leaving.iter().any(gone) {
+        tree.update(cx, |tree, _| tree.leaving.retain(|submenu| !gone(submenu)));
+    }
+    let floating = pose.filter(|_| open || tree.read(cx).leaving.iter().any(gone)).map(|Pose { opacity, scale, .. }| {
+        let (tree, name) = (tree.clone(), id.clone());
         Floating {
             at: at.clone(),
             place: Place { side: Side::Right, align: Align::Start, offset: 2., align_offset: -5., padding: 12., corner: false },
@@ -839,7 +868,30 @@ fn draw(tree: &Entity<Tree>, depth: usize, index: usize, item: Item, submenu: Op
             depth: depth + 1,
             shift: 0.,
             scale,
-            build: Some(Box::new(move |anchor, window, cx| panel(&tree, depth + 1, &content, anchor, opacity, window, cx))),
+            leaves: !stays,
+            build: Some(Box::new(move |anchor, window, cx| {
+                let place = div().id(name).relative().flex().flex_col().max_w_full().max_h_full();
+                if open {
+                    return place.child(panel(&tree, depth + 1, &content, anchor, opacity, window, cx)).into_any_element();
+                }
+                // The place of its level may be another's by now.
+                let others = tree.update(cx, |tree, _| {
+                    let at = tree.leaving.iter().position(gone)?;
+                    let submenu = tree.leaving.remove(at).2;
+                    let others = tree.levels.split_off(depth + 1);
+                    tree.levels.push(submenu);
+                    Some(others)
+                });
+                let Some(others) = others else { return div().into_any_element() };
+                let panel = panel(&tree, depth + 1, &content, anchor, opacity, window, cx);
+                tree.update(cx, |tree, _| {
+                    if let Some(submenu) = tree.levels.pop() {
+                        tree.leaving.push((depth, index, submenu));
+                    }
+                    tree.levels.extend(others);
+                });
+                place.child(panel).child(div().absolute().inset_0().occlude()).into_any_element()
+            })),
         }
     });
     Anchored { child: row.into_any_element(), popup, opens: Opens::Never, at, floating, over: None }.into_any_element()
@@ -978,6 +1030,7 @@ impl RenderOnce for Menu {
             depth: 0,
             shift,
             scale,
+            leaves: false,
             build: Some(Box::new(move |anchor, window, cx| panel(&tree, 0, &content, anchor, opacity, window, cx))),
         });
         Anchored { child, popup: state, opens, at, floating, over: None }

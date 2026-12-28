@@ -10,7 +10,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui_kit::base::motion::{Spring, Transition, spring};
+use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::component::input as kit;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Bounds, ElementId, Entity, Focusable as _, Pixels, Role, ScrollHandle, SharedString, StyleRefinement, Subscription, WeakEntity, Window, div, px, transparent_black};
@@ -18,7 +18,9 @@ use gpui_kit::{AnyElement, App, Bounds, ElementId, Entity, Focusable as _, Pixel
 use super::dropdown_menu::chevron;
 use super::focus_ring;
 use super::input::InputState;
-use super::overlay::{Align, Anchored, Floating, Initial, Kind, Motion, Opens, Place, Popup, Pose, Side, arrive, ease_enter};
+use super::motion::{self, SNAPPY_LASTS};
+use super::overlay::{Align, Anchored, Floating, Initial, Kind, Motion, Opens, Place, Popup, Pose, Side};
+use super::scroll_area::{Kind as Bars, Scrollbars};
 pub use super::select::Choice;
 use crate::i18n::tr;
 use crate::look::{duration, look, radius, raised, text};
@@ -191,9 +193,7 @@ fn mark(state: &Entity<State>, row: usize, cx: &mut App) {
     });
 }
 
-const MOTION: Motion = Motion { enter: duration::FAST, exit: duration::INSTANT, slide: duration::CONSIDERED, from: 6., to: 4., grow: duration::CONSIDERED, small: 0.97, shrunk: 0.98 };
-/// `spring.smooth`, whose `visualDuration` is five sixths of the time a spring here is given.
-const SMOOTH: Spring = Spring::new(duration::CONSIDERED).with_epsilon(0.1);
+const MOTION: Motion = Motion { enter: duration::FAST, exit: duration::INSTANT, slide: SNAPPY_LASTS, from: 6., to: 4., grow: SNAPPY_LASTS, small: 0.97, shrunk: 0.98 };
 const ROW: f32 = 32.;
 
 impl RenderOnce for Combobox {
@@ -241,7 +241,8 @@ impl RenderOnce for Combobox {
 
         // A chosen label rises into the field.
         let turn = state.read(cx).turn;
-        let settled = arrive(part(&format!("value-{turn}")), open || turn == 0, Transition::new(duration::STANDARD).easing(ease_enter()), window, cx);
+        let settles = if self.value.is_empty() { duration::FAST } else { duration::STANDARD };
+        let settled = if open || turn == 0 { 1. } else { motion::along(motion::entering(part(&format!("value-{turn}")), false, settles, window, cx), settles, motion::ENTER) };
         let rise = if self.value.is_empty() { 0. } else { (1. - settled) * 0.35 * 14. };
         let turned = chevron(&self.id, 16., open, window, cx);
         let focused = input.focus_handle(cx).is_focused(window) && !self.disabled;
@@ -289,7 +290,7 @@ impl RenderOnce for Combobox {
                     .flex_1()
                     .min_w_0()
                     .translate(px(0.), px(rise))
-                    .fade(settled)
+                    .fade_blurred(settled, px(if self.value.is_empty() { 0. } else { motion::SOFT * (1. - settled) }))
                     .capture_any_mouse_down(move |_, window, cx| {
                         let state = pressed.clone();
                         window.defer(cx, move |window, cx| self::open(&state, window, cx));
@@ -299,7 +300,7 @@ impl RenderOnce for Combobox {
             .child(div().flex_none().text_color(muted).child(turned))
             .when(focused, |control| control.child(focus_ring(radius::CONTROL, 1., 0., cx)))
             .into_any_element();
-        let floating = MOTION.sample(&self.id, open, window, cx).map(|Pose { opacity, shift, scale }| {
+        let floating = MOTION.sample_sprung(&self.id, open, window, cx).map(|Pose { opacity, shift, scale }| {
             let (state, value) = (state.clone(), self.value);
             let label = crate::i18n::tr_with("{label} options", &[("label", &self.label)], cx);
             Floating {
@@ -309,6 +310,7 @@ impl RenderOnce for Combobox {
                 depth: 0,
                 shift,
                 scale,
+                leaves: false,
                 build: Some(Box::new(move |anchor, window, cx| list(&state, options, value, label, anchor, opacity, window, cx))),
             }
         });
@@ -322,8 +324,8 @@ impl RenderOnce for Combobox {
 fn list(state: &Entity<State>, options: Vec<Choice>, value: SharedString, label: SharedString, anchor: Bounds<Pixels>, opacity: f32, window: &mut Window, cx: &mut App) -> AnyElement {
     let most = 300f32.min(f32::from(window.viewport_size().height) * 0.4);
     let height = if options.is_empty() { 40. } else { (options.len() as f32 * ROW).min(most) };
-    let height = spring("height", height, SMOOTH.with_travel(!look(cx).reduced_motion), window, cx);
-    let empty = options.is_empty().then(|| arrive("empty".into(), false, Transition::new(duration::STANDARD).easing(ease_enter()), window, cx));
+    let height = motion::follows("height", height, window, cx);
+    let empty = options.is_empty().then(|| motion::along(motion::entering("empty", false, duration::STANDARD, window, cx), duration::STANDARD, motion::ENTER));
     let nothing = tr("No matches found", cx);
     let look = look(cx);
     let (lit, muted) = (look.surface_muted, look.text_muted);
@@ -331,7 +333,7 @@ fn list(state: &Entity<State>, options: Vec<Choice>, value: SharedString, label:
     let rows = options.into_iter().enumerate().map(|(index, choice)| {
         let (moved, clicked) = (state.downgrade(), state.clone());
         let chosen = choice.value == value;
-        text(div().id(("option", index)), 400, 14., 20.)
+        text(div().id(ElementId::Name(format!("option {}", choice.value).into())), 400, 14., 20.)
             .role(Role::ListBoxOption)
             .aria_label(choice.label.clone())
             .aria_selected(chosen)
@@ -362,7 +364,16 @@ fn list(state: &Entity<State>, options: Vec<Choice>, value: SharedString, label:
                 None => option.child(div().min_w_0().truncate().child(choice.label)).when(chosen, |option| option.child(div().flex_none().child(icon("check", 16.)))),
             })
     });
-    let empty = empty.map(|shown| text(div(), 400, 14., 20.).id("empty").role(Role::Status).p(px(10.)).translate(px(0.), px((1. - shown) * 4.)).fade(shown).text_color(muted).child(nothing));
+    let empty = empty.map(|shown| {
+        text(div(), 400, 14., 20.)
+            .id("empty")
+            .role(Role::Status)
+            .p(px(10.))
+            .translate(px(0.), px((1. - shown) * 4.))
+            .fade_blurred(shown, px(motion::SOFT * (1. - shown)))
+            .text_color(muted)
+            .child(nothing)
+    });
     // It belongs to the page, so its words have the page's font.
     text(div(), 400, 16., 24.)
         .id("popup")
@@ -372,16 +383,18 @@ fn list(state: &Entity<State>, options: Vec<Choice>, value: SharedString, label:
         .rounded(radius::PANEL)
         .border_1()
         .border_color(look.border)
-        .map(|popup| crate::look::glass(popup, cx))
+        .bg(look.surface_raised)
         .p(px(4.))
         .text_color(look.foreground)
         .shadow(raised())
         .fade(opacity)
         .child(
             div()
+                .relative()
                 .h(px(height))
                 .overflow_hidden()
-                .child(div().id("rows").role(Role::ListBox).aria_label(label).flex().flex_col().max_h(px(most)).overflow_y_scroll().track_scroll(&scroll).children(rows).children(empty)),
+                .child(div().id("rows").role(Role::ListBox).aria_label(label).flex().flex_col().max_h(px(most)).overflow_y_scroll().track_scroll(&scroll).children(rows).children(empty))
+                .child(Scrollbars::new("bars", &scroll, ScrollbarAxis::Vertical, Bars::System)),
         )
         .into_any_element()
 }

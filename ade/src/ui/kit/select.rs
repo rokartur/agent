@@ -422,6 +422,7 @@ impl RenderOnce for Select {
                 depth: 0,
                 shift,
                 scale,
+                leaves: false,
                 build: Some(Box::new(move |anchor, window, cx| list(&state, &popup, options, style, anchor, opacity, window, cx))),
             }
         });

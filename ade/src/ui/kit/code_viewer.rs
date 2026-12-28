@@ -488,8 +488,8 @@ impl Buttons {
 
     fn wrap(&self, on: bool, cx: &App) -> Button {
         let (state, look) = (self.state.clone(), look(cx));
-        let button = self.button("wrap").name("Wrap lines").pressed(on).tooltip(if on { "Don’t wrap lines" } else { "Wrap lines" }).icon("wrap-text", self.glyph());
-        button.when(on, |button| button.bg(look.surface_pressed).text_color(look.foreground)).on_click(move |_, _, cx| {
+        let button = self.button("wrap").name("Wrap lines").lit(on).tooltip(if on { "Don’t wrap lines" } else { "Wrap lines" }).icon("wrap-text", self.glyph());
+        button.when(on, |button| button.text_color(look.foreground)).on_click(move |_, _, cx| {
             state.update(cx, |state, cx| {
                 state.wrap = !state.wrap;
                 cx.notify();

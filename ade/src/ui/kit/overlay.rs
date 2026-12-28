@@ -536,6 +536,8 @@ pub(super) struct Floating {
     /// How far it still is from its place, towards the trigger, and how large out of it.
     pub shift: f32,
     pub scale: f32,
+    /// A submenu on its way out no longer counts as part of its menu.
+    pub leaves: bool,
     /// Builds the panel for an anchor of these bounds.
     pub build: Option<Panel>,
 }
@@ -606,14 +608,11 @@ impl Element for Deferred {
         let snap = |value: Pixels| px((f32::from(value) * scale).round() / scale);
         let at = point(snap(at.x), snap(at.y));
         let popup = floating.popup.read(cx);
-        if let Some(layer) = popup.layer.clone() {
+        if let Some(layer) = popup.layer.clone().filter(|_| !floating.leaves) {
             let bounds = Bounds::new(at, taken);
             let mut panels = layer.bounds.borrow_mut();
             panels.truncate(floating.depth);
             panels.push(bounds);
-            if layer.kind == Kind::Menu && floating.depth == 0 {
-                window.insert_hitbox(Bounds::new(Point::default(), viewport), HitboxBehavior::BlockMouse);
-            }
             window.insert_hitbox(bounds, HitboxBehavior::BlockMouse);
         }
         let shift = px(floating.shift);
@@ -914,6 +913,17 @@ impl Motion {
 
     /// [`Motion::sample`] of what comes into view along `enter`, and into its place along `moves`.
     pub fn sample_along(self, enter: Easing, moves: Easing, id: &ElementId, open: bool, window: &mut Window, cx: &mut App) -> Option<Pose> {
+        self.sample_from(true, enter, moves, id, open, window, cx)
+    }
+
+    /// Of what `motion` moves in the page: on `spring.snappy`, and from the frame it comes in.
+    pub fn sample_sprung(self, id: &ElementId, open: bool, window: &mut Window, cx: &mut App) -> Option<Pose> {
+        self.sample_from(false, ease_enter(), super::motion::snappy_curve(), id, open, window, cx)
+    }
+
+    /// With `later` it begins a frame after the first.
+    #[allow(clippy::too_many_arguments)]
+    fn sample_from(self, later: bool, enter: Easing, moves: Easing, id: &ElementId, open: bool, window: &mut Window, cx: &mut App) -> Option<Pose> {
         let part = |name: &str| ElementId::NamedChild(std::sync::Arc::new(id.clone()), name.to_string().into());
         // Where it starts from is written anew each time it opens: a panel that opens again on its way out goes on from
         // where it is.
@@ -922,7 +932,7 @@ impl Motion {
             return None;
         }
         let first = *gone.read(cx);
-        let begun = begun(part("begun"), open, false, window, cx);
+        let begun = begun(part("begun"), open, false, window, cx) || open && !later;
         let ways = [(part("fade"), 0., 1., 0., self.enter, enter), (part("slide"), self.from, 0., self.to, self.slide, moves.clone()), (part("grow"), self.small, 1., self.shrunk, self.grow, moves)];
         let mut moving = false;
         let [opacity, shift, scale] = ways.map(|(id, start, there, end, lasts, curve)| {
@@ -933,6 +943,9 @@ impl Motion {
                 (true, false) => Transition::new(lasts).easing(curve),
                 (false, _) => Transition::new(self.exit).easing(ease_standard()),
             };
+            if first && !later {
+                transition_with_status(id.clone(), start, Transition::new(Duration::ZERO), window, cx);
+            }
             let to = if !open {
                 end
             } else if begun {

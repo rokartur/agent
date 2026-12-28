@@ -14,8 +14,8 @@ export default () => (
           <MenuItem><Icon name="pencil" size={16} />Rename<MenuShortcut>⇧⌘R</MenuShortcut></MenuItem>
           <MenuItem disabled><Icon name="copy" size={16} />Copy link</MenuItem>
         </MenuGroup>
-        <MenuCheckboxItem checked>Show details</MenuCheckboxItem>
-        <MenuCheckboxItem checked={false}>Show archived</MenuCheckboxItem>
+        <MenuCheckboxItem value="details" checked>Show details</MenuCheckboxItem>
+        <MenuCheckboxItem value="archived" checked={false}>Show archived</MenuCheckboxItem>
         <MenuSub>
           <MenuSubTrigger>Sort by</MenuSubTrigger>
           <MenuSubContent>

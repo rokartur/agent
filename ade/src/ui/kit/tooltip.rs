@@ -215,8 +215,8 @@ impl State {
 }
 
 const COMES: Motion = Motion { enter: duration::EXIT, exit: duration::INSTANT, slide: duration::EXIT, from: 3., to: 0., grow: duration::EXIT, small: 0.98, shrunk: 0.98 };
-/// Another one was there before it.
-const THERE: Motion = Motion { enter: Duration::ZERO, slide: Duration::ZERO, from: 0., grow: Duration::ZERO, small: 1., ..COMES };
+/// Another one was there before it. It leaves at once as well.
+const THERE: Motion = Motion { enter: Duration::ZERO, exit: Duration::ZERO, slide: Duration::ZERO, from: 0., grow: Duration::ZERO, small: 1., ..COMES };
 
 impl RenderOnce for Tooltip {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {

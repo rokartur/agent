@@ -1,7 +1,7 @@
 import { AlertContent, AlertDescription, AlertDismiss, AlertIcon, AlertRoot, AlertTitle } from "@rokartur/ui/alert";
 import { Button } from "@rokartur/ui/button";
 
-const tones = ["info", "success", "warning", "danger"] as const;
+const tones = ["info", "warning", "danger"] as const;
 
 export default () => (
   <div style={{ display: "flex", flexDirection: "column", gap: 12, padding: 24 }}>
@@ -13,7 +13,7 @@ export default () => (
           <AlertDescription>Changes that write it are refused until it is fixed, so nothing in it is lost.</AlertDescription>
         </AlertContent>
         {tone === "warning" && <Button variant="secondary" size="sm">Turn on</Button>}
-        {tone === "success" && <Button variant="ghost" size="sm">Dismiss</Button>}
+        {tone === "info" && <Button variant="ghost" size="sm">Dismiss</Button>}
       </AlertRoot>
     ))}
     <AlertRoot tone="warning" role="status">

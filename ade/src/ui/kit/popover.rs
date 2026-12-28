@@ -201,6 +201,7 @@ impl RenderOnce for Popover {
                 depth: 0,
                 shift,
                 scale,
+                leaves: false,
                 build: Some(Box::new(move |_, window, cx| {
                     let content = content(&state, window, cx);
                     let look = look(cx);

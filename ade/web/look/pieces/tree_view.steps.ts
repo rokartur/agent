@@ -5,7 +5,7 @@ export default {
   moves: {
     fold: { web: (page) => page.getByRole("treeitem", { name: "src" }).first().click(), gpui: ["click 60 36"] },
     unfold: { web: (page) => page.getByRole("treeitem", { name: "src" }).first().click(), gpui: ["click 60 36"] },
-    again: { web: (page) => page.getByRole("treeitem", { name: "web" }).first().click(), gpui: ["click 60 156"] },
+    again: { web: (page) => page.getByRole("treeitem", { name: "web" }).first().click(), gpui: ["click 60 108"] },
   },
   then: {
     hover: { web: (page) => page.getByRole("treeitem", { name: "main.rs" }).hover(), gpui: ["move 100 84"] },

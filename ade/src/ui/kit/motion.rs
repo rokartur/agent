@@ -103,6 +103,21 @@ pub fn entering(id: impl Into<ElementId>, later: bool, lasts: Duration, window: 
     elapsed
 }
 
+/// A height that follows `to` on `spring.smooth`. The page measures its content once that is laid out, and starts a frame
+/// later.
+pub fn follows(id: impl Into<ElementId>, to: f32, window: &mut Window, cx: &mut App) -> f32 {
+    let id = id.into();
+    if look(cx).reduced_motion {
+        return to;
+    }
+    let heard = window.use_keyed_state(part(&id, "heard"), cx, |_, _| to);
+    let goal = heard.update(cx, |heard, _| std::mem::replace(heard, to));
+    if goal != to {
+        window.request_animation_frame();
+    }
+    spring(id, goal, SMOOTH.with_epsilon(0.1), window, cx)
+}
+
 /// Content that has just changed to `now`: what it was, and how long ago. None at rest, on the first showing, and with
 /// reduced motion. Keeps the window drawing until `lasts` is over.
 pub fn swapped(id: impl Into<ElementId>, now: &SharedString, lasts: Duration, window: &mut Window, cx: &mut App) -> Option<(SharedString, Duration)> {
@@ -123,6 +138,72 @@ pub fn swapped(id: impl Into<ElementId>, now: &SharedString, lasts: Duration, wi
     }
     window.request_animation_frame();
     Some((was, elapsed))
+}
+
+/// One of the things that come and go in [`present`].
+pub struct Present<T> {
+    pub key: SharedString,
+    pub item: T,
+    pub there: bool,
+    /// How visible it is, 0 to 1, and how far from its place.
+    pub seen: f32,
+    pub away: f32,
+}
+
+/// `AnimatePresence`: what is there, and what was and is still on its way out. `pose` says how visible one is, and how far
+/// from its place, so long after it came or, with `false`, left, from where it was then; one that comes begins at `start`.
+/// The first ones are there at once.
+pub fn present<T: Clone + 'static>(
+    id: impl Into<ElementId>,
+    items: Vec<(SharedString, T)>,
+    start: f32,
+    pose: impl Fn(bool, Duration, (f32, f32)) -> (f32, f32),
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<Present<T>> {
+    struct One<T> {
+        key: SharedString,
+        item: T,
+        there: bool,
+        moves: Option<(std::time::Instant, (f32, f32))>,
+    }
+    let now = cx.background_executor().now();
+    let reduced = look(cx).reduced_motion;
+    let state = window.use_keyed_state(id.into(), cx, |_, _| None::<Vec<One<T>>>);
+    let at = |one: &One<T>| one.moves.map_or((1., 0.), |(since, from)| pose(one.there, now.saturating_duration_since(since), from));
+    let (all, moving) = state.update(cx, |state, _| {
+        let first = state.is_none();
+        let ones = state.get_or_insert_default();
+        for one in ones.iter_mut().filter(|one| one.there && !items.iter().any(|(key, _)| *key == one.key)) {
+            one.moves = Some((now, at(one)));
+            one.there = false;
+        }
+        for (key, item) in items {
+            match ones.iter_mut().find(|one| one.key == key) {
+                Some(one) => {
+                    one.item = item;
+                    if !one.there {
+                        one.moves = Some((now, at(one)));
+                        one.there = true;
+                    }
+                }
+                None => ones.push(One { key, item, there: true, moves: (!first).then_some((now, (0., start))) }),
+            }
+        }
+        ones.retain(|one| one.there || !reduced && at(one).0 > 0.);
+        for one in ones.iter_mut().filter(|one| one.there) {
+            let (seen, away) = at(one);
+            if reduced || seen >= 1. && away.abs() < 0.01 {
+                one.moves = None;
+            }
+        }
+        let all: Vec<_> = ones.iter().map(|one| (one.key.clone(), one.item.clone(), one.there, at(one))).collect();
+        (all, ones.iter().any(|one| one.moves.is_some()))
+    });
+    if moving {
+        window.request_animation_frame();
+    }
+    all.into_iter().map(|(key, item, there, (seen, away))| Present { key, item, there, seen, away }).collect()
 }
 
 /// A scroll on its way, as `behavior: "smooth"` in the web.
@@ -183,6 +264,14 @@ pub fn sprung(elapsed: Duration, visual: Duration) -> f32 {
     let turned = std::f32::consts::TAU / 1.2 * elapsed.as_secs_f32() / visual.as_secs_f32();
     1. - (1. + turned) * (-turned).exp()
 }
+
+/// `spring.snappy` as a curve over [`SNAPPY_LASTS`], for what a transition moves.
+pub fn snappy_curve() -> Easing {
+    let stop = |at: u64| LinearStop::new(if at == 100 { 1. } else { sprung(SNAPPY_LASTS * at as u32 / 100, Duration::from_millis(160)) });
+    Easing::linear_stops((0..=100).map(stop)).expect("the stops are numbers")
+}
+
+pub const SNAPPY_LASTS: Duration = Duration::from_millis(400);
 
 /// An icon that grows out of a blur while the one before it shrinks into one, over the same place. `key` says which one
 /// it is, and `comes` along what it gets visible.

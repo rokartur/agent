@@ -4,7 +4,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::base::{self, ElementExt as _};
+use gpui_kit::base::{self, ElementExt as _, Transition, transition};
 use gpui_kit::component::Icon;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Bounds, ClickEvent, ElementId, FocusHandle, Hsla, Pixels, SharedString, StyleRefinement, ViewElement, Window, div, px, transparent_black};
@@ -49,6 +49,7 @@ pub struct Button {
     tip: Option<SharedString>,
     title: bool,
     pressed: Option<bool>,
+    lit: Option<bool>,
     expanded: Option<bool>,
     data: Vec<(&'static str, String)>,
     click: Option<Click>,
@@ -74,6 +75,7 @@ impl Button {
             tip: None,
             title: false,
             pressed: None,
+            lit: None,
             expanded: None,
             data: Vec::new(),
             click: None,
@@ -149,6 +151,12 @@ impl Button {
         self
     }
 
+    /// One that is on has a ground of its own, which grows into view and out of it.
+    pub fn lit(mut self, on: bool) -> Button {
+        self.lit = Some(on);
+        self.pressed(on)
+    }
+
     /// Whether it is on, for one that turns something on and off, `aria-pressed`.
     pub fn pressed(mut self, pressed: bool) -> Button {
         self.pressed = Some(pressed);
@@ -191,8 +199,10 @@ impl RenderOnce for Button {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let focus = self.focus.unwrap_or_else(|| window.use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle()).read(cx).clone());
         let spinning = busy_indicator(&self.id, self.loading, window, cx);
+        let lit = self.lit.map(|on| transition(part(&self.id, "lit"), if on { 1f32 } else { 0. }, Transition::new(duration::STANDARD).easing(motion::easing(motion::ENTER)), window, cx));
         let look = look(cx);
         let clear = transparent_black();
+        let ground = look.surface_pressed;
         let (border, back, color, hover, pressed) = match self.variant {
             Variant::Primary => (clear, look.accent, look.accent_foreground, (fade(look.accent, 0.88), look.accent_foreground), fade(look.accent, 0.8)),
             Variant::Secondary => {
@@ -261,6 +271,7 @@ impl RenderOnce for Button {
             .when(!self.data.is_empty(), |button| button.child(super::known_by(self.data)))
             .when_some(self.tip, |button, tip| if self.title { super::tooltip::title(button, tip) } else { super::tooltip::Tooltip::text(tip).focus(&focus).on(button) })
             .when_some(self.click.filter(|_| !self.loading), |button, click| button.on_click(move |event, window, cx| click(event, window, cx)))
+            .children(lit.filter(|lit| *lit > 0.).map(|lit| div().absolute().inset(px(-1.)).rounded(corners).bg(ground).scale(0.88 + 0.12 * lit).opacity(lit)))
             .child(content)
             .children(turning)
             .children(ring)
@@ -296,6 +307,27 @@ fn turning(id: &ElementId, spinning: bool, color: Hsla, window: &mut Window, cx:
 enum Part {
     Words(SharedString),
     Icon(Icon),
+    Drawn(Drawn),
+}
+
+/// Something in a button that is more than words: another `key` says that it changed, and what it was is drawn once more
+/// while it leaves.
+#[derive(Clone, IntoElement)]
+pub struct Drawn {
+    key: SharedString,
+    draw: Rc<dyn Fn() -> AnyElement>,
+}
+
+impl Drawn {
+    pub fn new<E: IntoElement>(key: impl Into<SharedString>, draw: impl Fn() -> E + 'static) -> Drawn {
+        Drawn { key: key.into(), draw: Rc::new(move || draw().into_any_element()) }
+    }
+}
+
+impl RenderOnce for Drawn {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        (self.draw)()
+    }
 }
 
 /// What stands in a button. New words take the place of the old ones in motion, and the button gets as wide as they are.
@@ -318,7 +350,13 @@ impl Content {
         let row = || div().flex().items_center().justify_center().gap(px(6.));
         let shown = |slot: gpui_kit::Div| slot.id("content").opacity(if hidden { 0. } else { 1. }).transition_colors(duration::FAST);
         let parts: Vec<Option<Part>> = children.iter_mut().map(part_of).collect();
-        let key: String = parts.iter().map(|part| if let Some(Part::Words(words)) = part { words.as_ref() } else { "<>" }).collect();
+        let key: String = parts
+            .iter()
+            .map(|part| match part {
+                Some(Part::Words(words) | Part::Drawn(Drawn { key: words, .. })) => words.as_ref(),
+                _ => "<>",
+            })
+            .collect();
         let now = cx.background_executor().now();
         let state = window.use_keyed_state(part(id, "content"), cx, |_, _| Content { key: key.clone().into(), parts: Vec::new(), was: None, wide: 0., moving: None });
         let reduced = look(cx).reduced_motion;
@@ -345,11 +383,15 @@ impl Content {
         let measure = move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
             let next = f32::from(bounds.size.width);
             let begun = measured.update(cx, |state, _| {
+                // Its edges stand at whole pixels of the screen, so what moves is not always as wide.
+                if state.moving.is_some_and(|(_, to, _)| (to - next).abs() < 0.75) {
+                    return false;
+                }
                 let before = std::mem::replace(&mut state.wide, next);
                 if (before - next).abs() < 0.01 {
                     return false;
                 }
-                state.moving = state.was.as_ref().filter(|_| before > 0. && next > 0.).map(|_| (moving.unwrap_or(before), next, now));
+                state.moving = state.was.as_ref().filter(|_| before > 0. && next > 0. && (before - next).abs() >= 0.75).map(|_| (moving.unwrap_or(before), next, now));
                 state.moving.is_some()
             });
             if begun {
@@ -360,7 +402,7 @@ impl Content {
             return shown(row().min_w_0().children(children).on_prepaint(measure));
         };
         window.request_animation_frame();
-        let words = |parts: &[Part]| parts.iter().any(|part| matches!(part, Part::Words(words) if !words.trim().is_empty()));
+        let words = |parts: &[Part]| parts.iter().any(|part| matches!(part, Part::Words(words) | Part::Drawn(Drawn { key: words, .. }) if !words.trim().is_empty()));
         // Words come from below and leave upwards, a mere icon grows and shrinks.
         let icon = !words(&state.read(cx).parts);
         let pose = |row: gpui_kit::Div, seen: f32, moved: f32, away: f32| {
@@ -373,6 +415,7 @@ impl Content {
             let parts = was.into_iter().map(|part| match part {
                 Part::Words(words) => words.into_any_element(),
                 Part::Icon(icon) => icon.into_any_element(),
+                Part::Drawn(drawn) => drawn.into_any_element(),
             });
             pose(row().absolute().top_0().left(px(ROOM)).h_full().children(parts), 1. - gone, 1. - 0.4 * gone, -3. * gone)
         });
@@ -390,6 +433,9 @@ fn part_of(child: &mut AnyElement) -> Option<Part> {
     }
     if let Some(words) = child.downcast_mut::<&'static str>() {
         return Some(Part::Words((*words).into()));
+    }
+    if let Some(drawn) = child.downcast_mut::<ViewElement<Drawn>>().and_then(|drawn| drawn.view().cloned()) {
+        return Some(Part::Drawn(drawn));
     }
     child.downcast_mut::<ViewElement<Icon>>().and_then(|icon| icon.view().cloned()).map(Part::Icon)
 }

@@ -1045,7 +1045,7 @@ impl Palette {
             .child(content)
             .children((*row == Row::Existing).then(|| div().flex_none().text_color(muted).child(icon("chevron-right", 16.))))
             .children(setup)
-            .children(loading.then(|| div().flex_none().child(spinner(px(16.), muted))))
+            .children(loading.then(|| div().flex_none().child(spinner(px(16.), muted).lasts(Duration::from_millis(750)))))
             .test_support()
     }
 

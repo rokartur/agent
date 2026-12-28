@@ -15,7 +15,6 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::base::motion::spring;
 use gpui_kit::base::{self, ScrollbarAxis};
 use gpui_kit::component::input as kit;
 use gpui_kit::prelude::*;
@@ -862,14 +861,7 @@ impl Render for CommandPalette {
         let list = div().relative().flex().flex_col().child(list).child(bars);
         let list = if self.rows == Rows::Plain {
             let height = self.drawn.as_ref().map_or(EMPTY, |drawn| drawn.high).min(most);
-            // The page hears of a new height a frame later.
-            let heard = window.use_keyed_state("heard", cx, |_, _| height);
-            let goal = if look(cx).reduced_motion { height } else { *heard.read(cx) };
-            if goal != height || *heard.read(cx) != height {
-                heard.update(cx, |heard, _| *heard = height);
-                window.request_animation_frame();
-            }
-            let height = spring("height", goal, motion::SMOOTH.with_travel(!look(cx).reduced_motion), window, cx);
+            let height = motion::follows("height", height, window, cx);
             div().h(px(height)).overflow_hidden().child(list).into_any_element()
         } else {
             list.into_any_element()

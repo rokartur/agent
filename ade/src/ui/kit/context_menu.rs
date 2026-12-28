@@ -12,6 +12,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Bounds, Context, ElementId, Entity, KeyDownEvent, MouseButton, Pixels, Point, SharedString, Window, div, point, px, size};
 
 use super::menu::{self, Build, Dress, Items, Tree, panel};
+use super::motion::SNAPPY_LASTS;
 use super::overlay::{Align, Floating, Initial, Kind, Motion, Place, Popup, Pose, Side, Start};
 use crate::look::duration;
 
@@ -118,7 +119,7 @@ pub fn named_context_menu<E: InteractiveElement + ParentElement>(element: E, nam
         })
 }
 
-const MOTION: Motion = Motion { enter: duration::FAST, exit: duration::INSTANT, slide: std::time::Duration::ZERO, from: 0., to: 0., grow: duration::CONSIDERED, small: 0.96, shrunk: 0.98 };
+const MOTION: Motion = Motion { enter: duration::FAST, exit: duration::INSTANT, slide: std::time::Duration::ZERO, from: 0., to: 0., grow: SNAPPY_LASTS, small: 0.96, shrunk: 0.98 };
 
 impl RootPlugin for ContextMenus {
     fn has_open_layers(&self, cx: &App) -> bool {
@@ -130,8 +131,8 @@ impl Render for ContextMenus {
     fn render(&mut self, window: &mut Window, cx: &mut Context<ContextMenus>) -> impl IntoElement {
         Popup::sync(&self.popup, None, None, Initial::Panel, window, cx);
         Tree::follow(&self.tree, &self.popup, cx);
-        let motion = if self.tree.read(cx).dress == Dress::Menu { menu::MOTION } else { MOTION };
-        let shown = motion.sample(&ElementId::from("context-menu"), self.popup.read(cx).is_open(), window, cx);
+        let (id, open) = (ElementId::from("context-menu"), self.popup.read(cx).is_open());
+        let shown = if self.tree.read(cx).dress == Dress::Menu { menu::MOTION.sample(&id, open, window, cx) } else { MOTION.sample_sprung(&id, open, window, cx) };
         let floating = shown.zip(self.content.clone()).map(|(Pose { opacity, scale, .. }, content)| {
             let tree = self.tree.clone();
             Floating {
@@ -141,6 +142,7 @@ impl Render for ContextMenus {
                 depth: 0,
                 shift: 0.,
                 scale,
+                leaves: false,
                 build: Some(Box::new(move |anchor, window, cx| panel(&tree, 0, &content, anchor, opacity, window, cx))),
             }
         });

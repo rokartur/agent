@@ -262,8 +262,8 @@ pub fn details_row(session: &SessionInfo, window: &mut Window, cx: &mut App) -> 
     let choose = row("details-workspace", format!("Choose workspace, {}", session.branch.as_deref().unwrap_or("Local")), false, false, window, cx);
     // Its colors change at once, only a press moves.
     let choose = detail(choose, cx)
-        .transition_colors(Duration::ZERO)
-        .press_pace(gpui_kit::PressPace::Even(duration::FAST))
+        .transition_eased(Duration::ZERO)
+        .press_pace(gpui_kit::PressPace::Even(Duration::from_millis(150)))
         .active(|style| style.scale(0.97))
         .flex_1()
         .min_w_0()

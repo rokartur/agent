@@ -391,7 +391,7 @@ pub fn inside(state: &Entity<DateState>, disabled: bool, size: f32, window: &mut
     // `light-dark(WindowText, white)`, and the ring's.
     let ink = if look.dark { gpui_kit::white() } else { gpui_kit::black() };
     let outline = if look.dark { gpui_kit::white() } else { look.focus_outline };
-    let marked = if look.dark { color::hsla([0.6, 200. / 255., 1., 1.]) } else { look.selection };
+    let marked = if look.dark { color::hsla([0.6, 200. / 255., 1., 1.]) } else { color::hsla([128. / 255., 188. / 255., 254. / 255., 0.6]) };
     let pieces: Vec<_> = this
         .pieces
         .iter()
@@ -421,7 +421,8 @@ pub fn inside(state: &Entity<DateState>, disabled: bool, size: f32, window: &mut
                     .when(!disabled, |segment| segment.track_focus(&handle))
                     .px(px(1.))
                     .whitespace_nowrap()
-                    .when(on, |segment| segment.bg(marked).text_color(gpui_kit::black()))
+                    .relative()
+                    .when(on, |segment| segment.text_color(gpui_kit::black()).child(div().absolute().left_0().right_0().top(px(1.5)).h(px(16.5)).bg(marked)))
                     .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                         if !disabled {
                             pressed.update(cx, |state, _| state.typed.clear());

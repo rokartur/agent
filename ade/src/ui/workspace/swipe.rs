@@ -8,7 +8,7 @@ use gpui_kit::{Animation, AnimationExt as _, Context, DispatchPhase, Pixels, Pla
 use super::Workspace;
 use crate::look::{look, page_px};
 use crate::ui::icons::icon;
-use crate::ui::kit::dialog;
+use crate::ui::kit::{dialog, motion};
 
 /// How far the fingers go before letting go of them goes back.
 const THRESHOLD: f32 = 120.;
@@ -198,11 +198,15 @@ impl Workspace {
         let sign = match leaving {
             None => sign.into_any_element(),
             Some(count) => sign
-                .with_animation(("swipe-out", count as u64), Animation::new(Duration::from_millis(200)).with_easing(gpui_kit::ease_out_quint()), move |sign, gone| {
-                    let at = place(progress * (1. - gone));
-                    let sign = sign.opacity(1. - gone);
-                    if back { sign.left(at) } else { sign.right(at) }
-                })
+                .with_animation(
+                    ("swipe-out", count as u64),
+                    Animation::new(Duration::from_millis(200)).with_easing(|at| motion::along(Duration::from_secs_f32(at), Duration::from_secs(1), [0., 0., 0.2, 1.])),
+                    move |sign, gone| {
+                        let at = place(progress * (1. - gone));
+                        let sign = sign.opacity(1. - gone);
+                        if back { sign.left(at) } else { sign.right(at) }
+                    },
+                )
                 .into_any_element(),
         };
         Some(div().absolute().top_0().bottom_0().right_0().left(page_px(self.beside(window, cx), cx)).overflow_hidden().child(sign))

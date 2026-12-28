@@ -178,6 +178,9 @@ fn a_tooltip_waits_and_the_next_one_does_not(cx: &mut TestAppContext) {
     cx.executor().advance_clock(Duration::from_millis(350));
     assert_eq!(seen(cx), ["First"]);
     hover("b", cx);
+    // The first one fades beside the second.
+    assert_eq!(seen(cx), ["First", "Second"]);
+    cx.executor().advance_clock(Duration::from_millis(100));
     assert_eq!(seen(cx), ["Second"]);
 }
 

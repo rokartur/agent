@@ -85,7 +85,8 @@ impl RenderOnce for Switch {
         let on = self.on;
         let extra = if hold.read(cx).held && !self.disabled && !look(cx).reduced_motion { STRETCH } else { 0. };
         let x = spring(part(&self.id, "x"), if on { TRAVEL - extra } else { 0. }, motion::MORPH, window, cx);
-        let mut width = spring(part(&self.id, "width"), THUMB + extra, motion::SNAPPY, window, cx);
+        let held_wide = spring(part(&self.id, "width"), THUMB + extra, motion::SNAPPY, window, cx);
+        let mut width = held_wide;
         let turned = motion::swapped(part(&self.id, "turn"), &if on { "on" } else { "off" }.into(), TURN, window, cx);
         // Holding it has stretched it already: letting go adds no second stretch.
         let held = hold.read(cx).released.is_some_and(|at| cx.background_executor().now().saturating_duration_since(at) < Duration::from_millis(250));
@@ -94,7 +95,8 @@ impl RenderOnce for Switch {
             let grown = if at < 0.4 { motion::easing([0., 0., 0.58, 1.]).sample(at / 0.4) } else { 1. - motion::easing([0.42, 0., 0.58, 1.]).sample((at - 0.4) / 0.6) };
             width *= 1. + 0.16 * grown;
         }
-        let wider = width - THUMB - extra;
+        // The stretch goes both ways from the thumb's middle.
+        let wider = width - held_wide;
 
         let ring = (focus_visible(&focus, window) && !self.disabled).then(|| focus_ring(px(10.), 0., 2., cx));
         let look = look(cx);

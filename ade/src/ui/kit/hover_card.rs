@@ -232,6 +232,7 @@ impl RenderOnce for HoverCard {
                 depth: 0,
                 shift,
                 scale,
+                leaves: false,
                 build: Some(Box::new(move |_, window, cx| {
                     let content = content(window, cx);
                     let look = look(cx);

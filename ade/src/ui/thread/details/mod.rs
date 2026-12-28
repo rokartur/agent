@@ -30,7 +30,7 @@ use crate::ui::kit::tooltip::tip;
 use crate::ui::nav::{self, Go, Insert, Shown};
 use crate::ui::{data, navigation, projects};
 use items::{Chosen, Dragged, Item, Items, move_item};
-use parts::{Lists, action, hover, row};
+use parts::{Lists, action, hover, wide_action};
 
 mod info;
 pub mod items;
@@ -348,7 +348,7 @@ impl Details {
                 let branch = info.branch.clone().map(|branch| {
                     let requests = info.pull_requests.iter().flatten().map(ToString::to_string).collect::<Vec<_>>().join(", ");
                     let words: SharedString = if remote && !requests.is_empty() { format!("{branch} · {requests}").into() } else { branch.into() };
-                    row("branch", words.clone(), cx).child(icon("git-branch", 16.).text_color(muted)).child(div().min_w_0().truncate().child(words)).on_click(overview)
+                    wide_action("branch", words.clone(), cx).child(icon("git-branch", 16.).text_color(muted)).child(div().min_w_0().truncate().child(words)).on_click(overview)
                 });
                 let links = (!remote).then(|| self.part(item, move |_, _, cx| Some(links(id, cx)), window, cx)).flatten();
                 Some(div().flex().flex_col().children(branch).children(links).into_any_element())
@@ -405,7 +405,7 @@ impl Details {
             .filter(|action| !action.run_on_settle && !action.run_on_worktree_create)
             .map(|script| {
                 let (session, id) = (self.session.clone(), script.id.clone());
-                let button = row(SharedString::from(format!("action {}", script.id)), format!("Run project action {}", script.name), cx);
+                let button = wide_action(SharedString::from(format!("action {}", script.id)), format!("Run project action {}", script.name), cx);
                 button.child(icon(action_icon(&script.icon), 16.)).child(div().min_w_0().truncate().child(script.name.clone())).on_click(move |_, window, cx| {
                     if !inline {
                         nav::go(Go::Details, window, cx);
@@ -415,7 +415,7 @@ impl Details {
             })
             .collect();
         let session = self.session.clone();
-        let add = row("add-action", "Add action", cx).child(icon("plus", 16.).text_color(muted)).child("Add action").on_click(move |_, window, cx| {
+        let add = wide_action("add-action", "Add action", cx).child(icon("plus", 16.).text_color(muted)).child("Add action").on_click(move |_, window, cx| {
             if !inline {
                 nav::go(Go::Details, window, cx);
             }
@@ -580,7 +580,7 @@ impl Render for Details {
         let choose = (nothing && ready).then(|| {
             let (at, items): (Rc<Cell<Bounds<Pixels>>>, _) = (Rc::default(), self.items.clone());
             let measured = at.clone();
-            let button = row("choose", "Choose what to show", cx).child(icon("settings-2", 16.).text_color(muted)).child("Choose what to show").on_click(move |_, window, cx| {
+            let button = wide_action("choose", "Choose what to show", cx).child(icon("settings-2", 16.).text_color(muted)).child("Choose what to show").on_click(move |_, window, cx| {
                 let (bounds, items) = (at.get(), items.clone());
                 context_menu::open_named(point(bounds.left(), bounds.bottom()), Some("Show in thread details".into()), move |menu, _, cx| choices(&items, menu, cx), window, cx);
             });

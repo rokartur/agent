@@ -31,14 +31,19 @@ pub fn action(id: impl Into<ElementId>, name: impl Into<SharedString>, hover: Hs
         .px(px(10.))
         .rounded(radius::LG)
         .hover(move |button| button.bg(hover))
-        .transition_colors(Duration::ZERO)
-        .press_pace(gpui_kit::PressPace::Even(duration::FAST))
+        .transition_eased(Duration::ZERO)
+        .press_pace(gpui_kit::PressPace::Even(Duration::from_millis(150)))
         .active(|button| button.scale(0.97))
+}
+
+/// An [`action`] over the whole width.
+pub fn wide_action(id: impl Into<ElementId>, name: impl Into<SharedString>, cx: &App) -> Button {
+    action(id, name, hover(cx)).w_full().min_w_0().text_color(fade(look(cx).foreground, 0.8))
 }
 
 /// `ROW`: a line that is a button, over the whole width.
 pub fn row(id: impl Into<ElementId>, name: impl Into<SharedString>, cx: &App) -> Button {
-    action(id, name, hover(cx)).w_full().min_w_0().text_color(fade(look(cx).foreground, 0.8))
+    wide_action(id, name, cx).transition_colors(Duration::ZERO).press_pace(gpui_kit::PressPace::Even(duration::FAST))
 }
 
 /// `SMALL_TEXT`, 11 px.
@@ -120,7 +125,13 @@ pub fn section(name: impl Into<SharedString>, title: Option<SharedString>, actio
 /// `MoreRow`: "Show 4 more" and "Show less".
 pub fn more_row(hidden: usize, cx: &App, click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Button {
     let words: SharedString = if hidden > 0 { format!("Show {hidden} more").into() } else { "Show less".into() };
-    row("more", words.clone(), cx).aria_expanded(hidden == 0).text_color(look(cx).text_muted).child(icon(if hidden > 0 { "chevron-down" } else { "chevron-up" }, 16.)).child(words).on_click(click)
+    row("more", words.clone(), cx)
+        .active(|button| button.scale(1.))
+        .aria_expanded(hidden == 0)
+        .text_color(look(cx).text_muted)
+        .child(icon(if hidden > 0 { "chevron-down" } else { "chevron-up" }, 16.))
+        .child(words)
+        .on_click(click)
 }
 
 /// How high the lists of the card are together, in one drawing of it. They grow with the work and scroll: opening one

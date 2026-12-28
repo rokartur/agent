@@ -8,9 +8,9 @@ use gpui_kit::base::{ElementExt as _, Transition, spring, transition};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Div, ElementId, Entity, FocusHandle, Hsla, KeyDownEvent, MouseButton, PathBuilder, Pixels, Point, Role, SharedString, Window, canvas, div, point, px};
 
-use super::button::{Button, Size, Variant};
+use super::button::{Button, Drawn, Size, Variant};
 use super::{focus_ring, focus_visible, label, motion, part, tabular};
-use crate::look::{duration, look, mix, radius, text};
+use crate::look::{duration, fade, look, mix, radius, text};
 
 /// The lane under the bar for the shares too narrow to name inside of it.
 const LANE: f32 = 40.;
@@ -148,6 +148,8 @@ struct State {
     said: SharedString,
     refused: Option<(SharedString, Instant)>,
     focused: bool,
+    /// The bar itself said what is active, no button under it.
+    by_bar: bool,
 }
 
 impl State {
@@ -155,6 +157,13 @@ impl State {
         if self.active != id {
             self.active = id;
             cx.notify();
+        }
+    }
+
+    /// The pointer left the bar or a button. It may have come to the next one before that.
+    fn leave(&mut self, by_bar: bool, id: Option<&SharedString>, cx: &mut Context<State>) {
+        if self.by_bar == by_bar && id.is_none_or(|id| self.active.as_ref() == Some(id)) {
+            self.point_at(None, cx);
         }
     }
 
@@ -172,6 +181,15 @@ impl State {
         }
         cx.notify();
     }
+}
+
+/// What stands at the end of the title: the whole, or the share the pointer is on.
+#[derive(Clone)]
+struct Readout {
+    color: Option<Hsla>,
+    name: SharedString,
+    large: f64,
+    own: Option<f64>,
 }
 
 /// How far a refused label is from its place.
@@ -228,33 +246,40 @@ impl RenderOnce for SplitBar {
         // The readout's texts share the baseline of its large figure.
         let drop = label::baseline(&style(500, 18.), 21.6, window) - label::baseline(&style(400, 14.), 20., window);
 
-        let readout = {
-            let key: SharedString = active.map_or("total".into(), |active| segments[active].id.clone());
-            let (come, away) = motion::swapped(part(&id, "readout"), &key, duration::CONSIDERED, window, cx).map_or((1., 0.), |(_, elapsed)| {
-                let moved = motion::spring_curve().sample(elapsed.as_secs_f32() / duration::CONSIDERED.as_secs_f32());
-                (motion::along(elapsed, duration::FAST, motion::STANDARD), 6. * (1. - moved))
-            });
-            let (name, large) = match active {
-                Some(active) => (names[active].clone(), rolling(part(&id, "share"), shares[active], percent(shares[active]), 18., 21.6, window, cx)),
-                None => ("Total".into(), rolling(part(&id, "total"), total, value(total), 18., 21.6, window, cx)),
-            };
-            let own = active.map(|active| rolling(part(&id, "own"), segments[active].value, value(segments[active].value), 14., 20., window, cx));
+        let shown_now = match active {
+            Some(active) => {
+                let Segment { id, label, value: own, color } = segments[active].clone();
+                (id, Readout { color: Some(color), name: label, large: shares[active], own: Some(own) })
+            }
+            None => ("total".into(), Readout { color: None, name: "Total".into(), large: total, own: None }),
+        };
+        let pose = |there: bool, elapsed: Duration, (seen, away): (f32, f32)| {
+            let quick = motion::along(elapsed, duration::FAST, motion::EASE_OUT);
+            if there { (seen + (1. - seen) * quick, away * (1. - motion::sprung(elapsed, Duration::from_millis(160)))) } else { (seen * (1. - quick), away + (-6. - away) * quick) }
+        };
+        let readouts = motion::present(part(&id, "readout"), vec![shown_now], 6., pose, window, cx);
+        let readouts = readouts.into_iter().map(|one| {
+            let Readout { color, name, large, own } = one.item;
+            let id = ElementId::NamedChild(std::sync::Arc::new(id.clone()), format!("readout {}", one.key).into());
+            let written = if own.is_some() { percent(large) } else { value(large) };
+            let large = rolling(part(&id, "large"), large, written, 18., 21.6, window, cx);
+            let own = own.map(|own| rolling(part(&id, "own"), own, value(own), 14., 20., window, cx));
             let look = look(cx);
             text(div(), 400, 14., 20.)
-                .relative()
-                .top(px(away))
-                .opacity(come)
+                .when(!one.there, |readout| readout.absolute().top_0().right_0())
+                .translate(px(0.), px(one.away))
+                .fade_blurred(one.seen, px(motion::SUBTLE * (one.away.abs() / 6.).min(1.)))
                 .flex()
                 .min_w_0()
                 .items_start()
                 .gap(px(8.))
-                .ml_auto()
                 .whitespace_nowrap()
-                .children(active.map(|active| div().flex_none().self_center().size(px(8.)).rounded(px(2.)).bg(segments[active].color)))
+                .children(color.map(|color| div().flex_none().self_center().size(px(8.)).rounded(px(2.)).bg(color)))
                 .child(div().mt(px(drop)).truncate().text_color(look.text_secondary).child(name))
                 .child(text(large, 500, 18., 21.6))
                 .children(own.map(|own| own.mt(px(drop)).text_color(look.text_muted)))
-        };
+        });
+        let readout = div().relative().flex().min_w_0().ml_auto().children(readouts.collect::<Vec<_>>());
 
         let bars: Vec<_> = segments
             .iter()
@@ -267,10 +292,12 @@ impl RenderOnce for SplitBar {
                 let start = spring_of("start", slot.start, window, cx);
                 let end = spring_of("end", slot.end, window, cx);
                 let inside = matches!(slot.named, Named::Full | Named::Short);
-                let quick = Transition::new(duration::FAST).easing(motion::easing(motion::STANDARD));
+                let quick = Transition::new(duration::FAST).easing(motion::easing(motion::EASE_OUT));
                 let inside = transition(part(&id, "inside"), if inside { 1. } else { 0. }, quick, window, cx);
                 let full = slot.named == Named::Full;
                 let long = label::width(segment.label.clone(), 0., &label::styled(window, inherited.clone(), 400, 12., look(cx).foreground), window);
+                let dimmed = if active.is_some_and(|active| active != index) { 0.5 } else { 1. };
+                let dimmed = transition(part(&id, "dimmed"), dimmed, Transition::new(duration::STANDARD).easing(motion::easing(motion::STANDARD)), window, cx);
                 let named = spring(part(&id, "named"), if full { 1. } else { 0. }, motion::MORPH.with_epsilon(0.002), window, cx);
                 let figure = rolling(part(&id, "figure"), slot.share, percent(slot.share), 12., 16., window, cx);
                 let (left, right) = (start * width + (start * width).min(1.), end * width - ((1. - end) * width).min(1.));
@@ -286,7 +313,7 @@ impl RenderOnce for SplitBar {
                     .rounded(px(4.))
                     .overflow_hidden()
                     .bg(mix(segment.color, strength, look.surface))
-                    .opacity(if active.is_some_and(|active| active != index) { 0.5 } else { 1. })
+                    .opacity(dimmed)
                     .transition_colors(duration::FAST)
                     .child(div().absolute().top_0().bottom_0().right_0().w(px(3.)).bg(segment.color).opacity((((end - start) * width - 4.) / 6.).clamp(0., 1.)))
                     .when(inside > 0., |bar| {
@@ -315,15 +342,23 @@ impl RenderOnce for SplitBar {
             .collect();
 
         let lane = spring(part(&id, "lane"), if outside.is_empty() { 0. } else { LANE }, motion::SMOOTH, window, cx);
-        let under: Vec<_> = outside
-            .iter()
-            .map(|label| {
-                let segment = &segments[label.index];
+        let pose = |there: bool, elapsed: Duration, (seen, away): (f32, f32)| {
+            let quick = motion::along(elapsed, duration::FAST, motion::EASE_OUT);
+            let moved = motion::sprung(elapsed, Duration::from_millis(200));
+            if there { (seen + (1. - seen) * quick, away * (1. - moved)) } else { (seen * (1. - quick), away + (-4. - away) * moved) }
+        };
+        let outside = outside.into_iter().map(|label| (segments[label.index].id.clone(), (label.clone(), shares[label.index]))).collect();
+        let under: Vec<_> = motion::present(part(&id, "under"), outside, -4., pose, window, cx)
+            .into_iter()
+            .filter_map(|one| {
+                let (label, share) = one.item;
+                let segment = segments.get(label.index)?;
                 let id = ElementId::NamedChild(std::sync::Arc::new(id.clone()), format!("under {}", segment.id).into());
                 let x = spring(part(&id, "x"), label.x, motion::SMOOTH, window, cx);
                 let anchor = spring(part(&id, "anchor"), label.anchor, motion::SMOOTH, window, cx);
+                let (seen, away) = (one.seen, one.away);
                 let middle = x + label.width / 2.;
-                let color = look(cx).border_strong;
+                let color = fade(look(cx).border_strong, seen);
                 let line = canvas(
                     |_, _, _| (),
                     move |bounds, (), window, _| {
@@ -336,18 +371,20 @@ impl RenderOnce for SplitBar {
                         }
                     },
                 );
-                let figure = rolling(part(&id, "figure"), shares[label.index], percent(shares[label.index]), 12., 16., window, cx);
+                let figure = rolling(part(&id, "figure"), share, percent(share), 12., 16., window, cx);
                 // 16.8 px high on the web, which puts its texts where 16 do; the engine would round it to 17.
                 let words = text(div(), 500, 12., 16.)
                     .absolute()
                     .top(px(18.))
                     .left(px(x))
+                    .translate(px(0.), px(away))
+                    .fade(seen)
                     .flex()
                     .gap(px(4.))
                     .whitespace_nowrap()
                     .when(label.named, |words| words.child(div().font_weight(gpui_kit::FontWeight::NORMAL).text_color(look(cx).text_secondary).child(segment.label.clone())))
                     .child(figure);
-                (line.absolute().size_full(), words)
+                Some((line.absolute().size_full(), words))
             })
             .collect();
 
@@ -370,25 +407,27 @@ impl RenderOnce for SplitBar {
                     .size_of(Size::Sm)
                     .name(format!("{} {figure}", segment.label))
                     .on_click(move |_, _, cx| clicked.update(cx, |state, cx| state.toggle(&own, count, cx)))
-                    .child(
-                        div()
-                            .relative()
-                            .left(px(elapsed.map_or(0., shake)))
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .text_color(look.text_secondary)
-                            .child(div().size(px(12.)).rounded(radius::SM).border_1().border_color(look.border_strong).when(on, |swatch| swatch.bg(segment.color)))
-                            .child(div().when(!on, |name| name.line_through()).child(segment.label.clone())),
-                    )
-                    .child(div().font_features(tabular()).child(figure));
+                    .child(Drawn::new(format!("{} {figure}", segment.label), {
+                        let (color, border, ink, label) = (segment.color, look.border_strong, look.text_secondary, segment.label.clone());
+                        let away = elapsed.map_or(0., shake);
+                        move || {
+                            let swatch = div().size(px(12.)).rounded(radius::SM).border_1().border_color(border).when(on, |swatch| swatch.bg(color));
+                            let name = div().when(!on, |name| name.line_through()).child(label.clone());
+                            let named = div().relative().left(px(away)).flex().items_center().gap(px(8.)).text_color(ink).child(swatch).child(name);
+                            div().flex().items_center().gap(px(6.)).child(named).child(div().font_features(tabular()).child(SharedString::from(figure.clone())))
+                        }
+                    }));
                 div()
                     .id((id.clone(), format!("item {}", segment.id)))
                     .role(Role::ListItem)
                     .on_hover(move |is, _, cx| {
                         entered.update(cx, |state, cx| {
-                            let id = (*is && on).then(|| over.clone());
-                            state.point_at(id, cx);
+                            if !is {
+                                state.leave(false, Some(&over), cx);
+                            } else if on {
+                                state.by_bar = false;
+                                state.point_at(Some(over.clone()), cx);
+                            }
                         })
                     })
                     .child(button)
@@ -405,6 +444,7 @@ impl RenderOnce for SplitBar {
                     let x = f32::from(at - state.origin) / state.width;
                     if let Some((id, ..)) = places.iter().find(|(_, start, end)| end > start && x >= *start && x < *end) {
                         let id = Some(id.clone());
+                        state.by_bar = true;
                         state.point_at(id, cx);
                     }
                 })
@@ -436,6 +476,7 @@ impl RenderOnce for SplitBar {
             let segment = &shown[to];
             keys.update(cx, |state, cx| {
                 state.said = format!("{}, {}, {}.", segment.label, percent(segment.value / total), value(segment.value)).into();
+                state.by_bar = true;
                 state.point_at(Some(segment.id.clone()), cx);
             });
         };
@@ -463,7 +504,7 @@ impl RenderOnce for SplitBar {
                     .on_mouse_down(MouseButton::Left, move |event, _, cx| find_pressed(event.position.x, &pressed, cx))
                     .on_hover(move |is, _, cx| {
                         if !is {
-                            left.update(cx, |state, cx| state.point_at(None, cx))
+                            left.update(cx, |state, cx| state.leave(true, None, cx))
                         }
                     })
                     .relative()
@@ -480,8 +521,8 @@ impl RenderOnce for SplitBar {
                     })
                     .children(ring),
             )
-            // Without a share under the bar the empty lane keeps both of its gaps.
-            .child(div().relative().mt(px(-10. * lane / LANE)).h(px(lane)).overflow_hidden().children(under.into_iter().map(|(line, words)| div().absolute().inset_0().child(line).child(words))))
+            // Without a share under the bar the empty lane keeps both of its gaps: no row of a grid is less than nothing high.
+            .child(div().relative().mt(px(-lane.min(10.))).h(px(lane)).overflow_hidden().children(under.into_iter().map(|(line, words)| div().absolute().inset_0().child(line).child(words))))
             .child(div().id(part(&id, "legend")).role(Role::List).aria_label(format!("{title} segments")).ml(px(-8.)).flex().flex_wrap().gap_x(px(4.)).gap_y(px(2.)).children(legend))
             .child(div().id(part(&id, "said")).role(Role::Status).aria_label(said).absolute().size(px(1.)))
     }
