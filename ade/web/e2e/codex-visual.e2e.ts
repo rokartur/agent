@@ -80,6 +80,10 @@ send({id,result:{}});
     await expect.poll(() => decided("call-2")).toMatchObject({ success: true });
     await expect.poll(() => decided("call-external")).toMatchObject({ success: false });
     const frames = page.locator('iframe[title="Agent frame"]');
+    // The page asked is the one made last, so before the first one is made again.
+    const drawn = pageCalled(page, "Agent frame");
+    await expect.poll(() => drawn.attribute("sandbox").catch(() => null)).toBe("");
+    await expect.poll(async () => (await drawn.source("p")).map(({ text }) => text)).toEqual(["Visual 2"]);
     // One for each call that was allowed. The first may stand above the view, where nothing is drawn.
     const drawnFor = async () =>
       page.locator('[data-row="html"]').evaluateAll((rows) => rows.map((row) => row.getAttribute("data-reading-id")));
@@ -88,9 +92,6 @@ send({id,result:{}});
     await expect.poll(async () => (await drawnFor()).forEach((row) => both.add(row)) ?? both.size).toBe(2);
     await toEnd(page.getByTestId("chat"));
     await expect(frames.last()).toBeVisible();
-    const drawn = pageCalled(page, "Agent frame");
-    await expect.poll(() => drawn.attribute("sandbox").catch(() => null)).toBe("");
-    await expect.poll(async () => (await drawn.source("p")).map(({ text }) => text)).toEqual(["Visual 2"]);
     await page.keyboard.press("ControlOrMeta+Comma");
     await page
       .getByRole("navigation", { name: "Settings pages" })

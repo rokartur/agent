@@ -453,23 +453,13 @@ test.describe("layout", () => {
       appearance(page)
         .getByRole("radiogroup", { name: "Accent color", exact: true })
         .getByRole("radio", { name, exact: true });
-    const colors = () =>
-      page.evaluate(() => {
-        const root = getComputedStyle(document.documentElement);
-        const canvas = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
-        const probe = document.body.appendChild(document.createElement("span"));
-        const names = ["--accent", "--accent-foreground", "--system-accent", "--window-primary", "--accent-ink"];
-        const read = [...names, "--focus-outline"].map((name) => {
-          if (!root.getPropertyValue(name)) return [name, ""];
-          probe.style.color = `var(${name})`;
-          canvas.fillStyle = getComputedStyle(probe).color;
-          canvas.fillRect(0, 0, 1, 1);
-          const [r, g, b] = canvas.getImageData(0, 0, 1, 1).data;
-          return [name, `#${[r, g, b].map((channel) => channel!.toString(16).padStart(2, "0")).join("")}`];
-        });
-        probe.remove();
-        return Object.fromEntries(read) as Record<string, string>;
-      });
+    const names = ["--accent", "--accent-foreground", "--system-accent", "--window-primary", "--accent-ink"];
+    const colors = async () => {
+      const read = [...names, "--focus-outline", "--selection"].map(
+        async (name) => [name, (await rootVar(page, `computed ${name}`)).slice(0, 7)] as const,
+      );
+      return Object.fromEntries(await Promise.all(read)) as Record<string, string>;
+    };
     /** The contrast of `hex` on white, as WCAG counts it. */
     const onWhite = (hex: string) => {
       const [r, g, b] = [1, 3, 5].map((at) => {
@@ -490,9 +480,8 @@ test.describe("layout", () => {
       expect(onWhite((await colors())[name]!), name).toBeGreaterThanOrEqual(3);
     // It wins over a theme with an accent, a focus ring and a selection of its own.
     await card(page, "ocean").click();
-    await expect.poll(colors).toMatchObject(yellow);
-    expect(await rootVar(page, "--focus-outline")).toBe("");
-    expect(await rootVar(page, "--selection")).toBe("");
+    await expect.poll(colors).toMatchObject({ ...yellow, "--selection": "#ffb300" });
+    expect(await rootVar(page, "--focus-outline")).toContain("var(--accent-ink)");
 
     page = await session.restart();
     await expect(accent("Yellow")).toHaveAttribute("aria-checked", "true");

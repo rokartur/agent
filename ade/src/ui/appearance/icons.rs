@@ -183,14 +183,14 @@ fn resized(from: RgbaImage, side: u32) -> RgbaImage {
         return from;
     }
     let weighed = Rgba32FImage::from_fn(from.width(), from.height(), |x, y| {
-        let [r, g, b, a] = from.get_pixel(x, y).0.map(f32::from);
-        Rgba([r * a / 255., g * a / 255., b * a / 255., a])
+        let [r, g, b, a] = from.get_pixel(x, y).0.map(|channel| f32::from(channel) / 255.);
+        Rgba([r * a, g * a, b * a, a])
     });
     let small = imageops::resize(&weighed, side, side, imageops::FilterType::Triangle);
     RgbaImage::from_fn(side, side, |x, y| {
         let [r, g, b, a] = small.get_pixel(x, y).0;
         let whole = |channel: f32| if a > 0. { (channel * 255. / a).round() as u8 } else { 0 };
-        Rgba([whole(r), whole(g), whole(b), a.round() as u8])
+        Rgba([whole(r), whole(g), whole(b), (a * 255.).round() as u8])
     })
 }
 

@@ -105,9 +105,9 @@ test("NAV-01 NAV-02: focus cycles through visible areas and restores the last co
   await expect(page.locator(".settings-main :focus")).toHaveCount(1);
   await page.keyboard.press("ControlOrMeta+Shift+F6");
   await expect(search).toBeFocused();
-  // Settings stand beside the threads, so the list is a stop too.
+  // Settings lie over the window, so its other areas are no stops.
   await page.keyboard.press("Shift+F6");
-  await expect(row).toBeFocused();
+  await expect(page.locator(".settings-main :focus")).toHaveCount(1);
   await page.keyboard.press("F6");
   await expect(search).toBeFocused();
   await page.keyboard.press("ControlOrMeta+k");

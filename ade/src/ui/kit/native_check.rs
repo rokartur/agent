@@ -173,7 +173,11 @@ impl RenderOnce for NativeCheck {
             .flex_none()
             .mt(px(self.drop))
             .size(px(self.side))
-            .on_change(move |_, _, window, cx| change(next, window, cx))
+            .on_change(move |_, _, window, cx| {
+                // Or its label would take the same click for one of its own.
+                cx.stop_propagation();
+                change(next, window, cx)
+            })
             .child(face)
             .when(on, |square| square.child(mark(self.state, ink)))
             .children(ring);
@@ -181,5 +185,43 @@ impl RenderOnce for NativeCheck {
             return square.group(group).into_any_element();
         }
         self.row.group(group).child(square).children(self.label).when(!self.disabled, |row| row.on_click(move |_, window, cx| pressed(next, window, cx))).into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use gpui_kit::{Modifiers, TestAppContext, VisualTestContext, size};
+
+    use super::*;
+    use crate::look;
+
+    type Heard = Rc<RefCell<Vec<bool>>>;
+
+    struct Page(Heard);
+
+    impl Render for Page {
+        fn render(&mut self, _: &mut Window, _: &mut gpui_kit::Context<Self>) -> impl IntoElement {
+            let heard = self.0.clone();
+            div().size_full().flex().flex_col().child(NativeCheck::new("one", "One", false, move |on, _, _| heard.borrow_mut().push(on)).h(px(20.)).label("One of them"))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_press_changes_it_once_on_the_box_and_on_the_label(cx: &mut TestAppContext) {
+        let heard = Heard::default();
+        let own = heard.clone();
+        cx.update(gpui_kit::init);
+        let window = cx.open_window(size(px(200.), px(100.)), |window, cx| {
+            look::install(look::Choice { reduced_motion: true, ..look::Choice::default() }, window, cx);
+            Page(own)
+        });
+        let mut drawn = VisualTestContext::from_window(window.into(), cx);
+        for (x, times) in [(6., 1), (60., 2)] {
+            drawn.run_until_parked();
+            drawn.simulate_click(point(px(x), px(10.)), Modifiers::default());
+            assert_eq!(*heard.borrow(), vec![true; times], "at {x}");
+        }
     }
 }

@@ -201,7 +201,7 @@ test("Mermaid can switch between source and diagram, expand and recover after an
   await item("paths.mmd").click();
   const diagram = files.getByRole("button", { name: "Expand diagram" });
   await expect(diagram.getByRole("img", { name: "Mermaid diagram" })).toBeVisible();
-  await expect.poll(async () => (await diagram.locator("img").boundingBox())?.width).toBeGreaterThan(100);
+  await expect.poll(async () => (await diagram.getByRole("img").boundingBox())?.width).toBeGreaterThan(100);
   await diagram.click();
   const detail = app.page.getByRole("dialog", { name: "Mermaid diagram" });
   await expect(detail.getByRole("img")).toBeVisible();

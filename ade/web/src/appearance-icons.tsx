@@ -1,27 +1,11 @@
-// Agent's icon on the appearance page: its mark or a bot's figure, the color, the eyes, and how near it stands. And the
-// accent, which has the same colors.
+// The accent on the appearance page: it has the colors of the app icon's figures, which the desktop app chooses in
+// `ui/appearance/icon_picker.rs`.
 import { useRef, type ReactNode } from "react";
-import { eyeColor, eyesPicture, facePath } from "./app-icon-drawing";
-import {
-  bodyPicture,
-  DISTANCES,
-  ICON_TONES,
-  iconOf,
-  MOODS,
-  partsOf,
-  SHAPE_NAMES,
-  TONE_NAMES,
-  type AppIcon,
-  type IconParts,
-  type IconTone,
-} from "./app-icons";
-import { Choice, Row } from "./appearance-controls";
+import { ICON_TONES, type IconTone } from "./app-icons";
 import { ACCENTS, type Accent } from "./appearance-model";
 
 const STEPS: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
-const TONE_LABEL: Partial<Record<IconTone, string>> = { white: "White on black", black: "Black on white" };
 const capital = (name: string) => name[0]!.toUpperCase() + name.slice(1);
-const labelOf = (tone: IconTone) => TONE_LABEL[tone] ?? capital(tone);
 const paintOf = (tone: IconTone) => ({ background: `linear-gradient(${ICON_TONES[tone].join(", ")})` });
 
 function Radios<Id extends string>({

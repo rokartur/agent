@@ -273,6 +273,10 @@ pub fn told(cx: &App) -> (BTreeMap<&'static str, String>, BTreeMap<String, Strin
         marks.insert("data-appearance-legibility", corrected.into_keys().collect::<Vec<_>>().join(" "));
     }
     let mut variables = look::painted(cx);
+    // What the accent comes to: `computed --accent-ink`.
+    let accents = ["--accent", "--accent-foreground", "--accent-ink", "--focus-outline", "--selection", "--system-accent", "--window-primary"];
+    let computed = accents.map(|name| (format!("computed {name}"), color::hex(color::parse(&format!("var({name})"), &|name| variables.get(name).cloned()).unwrap_or_default())));
+    variables.extend(computed);
     let families = |font: &gpui_kit::Font| std::iter::once(font.family.to_string()).chain(font.fallbacks.iter().flat_map(|more| more.fallback_list().to_vec())).collect::<Vec<_>>().join(", ");
     variables.extend(
         [
