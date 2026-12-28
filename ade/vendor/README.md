@@ -56,6 +56,17 @@ Copies of `gpui-fast` and `gpui-fast-apple` 0.1.24 from crates.io (Apache-2.0, t
 - `.scale(…)` paints an element and what is in it smaller or larger, as CSS does; its layout and where the pointer
   meets it stay (`gpui-fast/src/fast/element_scale.rs`, `src/scene.rs`, `src/style.rs`, `src/elements/div.rs`), and what
   is drawn so is not kept for the next frame (`src/fast/retained.rs`, `splice.rs`, `layers`);
+- `.fade(…)`, `.fade_blurred(…)` and `.translate(…)` fade, blur and move an element with all that is in it as one
+  picture, as `opacity`, `filter` and `transform` do in a page (`gpui-fast/src/fast/backdrop.rs`,
+  `src/fast/element_scale.rs`, `gpui-fast-apple/src/fast/backdrop.rs`). Without the Metal renderer each thing in it
+  fades by itself and nothing blurs;
+- what moves so stands between the pixels of the screen, and its edges are smoothed there (`src/shaders.metal`);
+- a transition mixes its colors in oklab, moves shadows too, and does so by other rules where they are asked for:
+  `.transition_eased(…)` along CSS's `ease`, `.transition_opacity_alone(…)`, `.transition_no_shadow()` and
+  `.press_pace(…)` for how a button goes down and up (`gpui-fast/src/fast/transitions.rs`);
+- blanks at the end of a wrapped line hang past its edge (`gpui-fast/src/text_system/line_layout.rs`,
+  `line_wrapper.rs`);
+- `ViewElement::view` gives the view a component was made of (`gpui-fast/src/view.rs`);
 - `Window::with_glyph_transformation` is public, for text on a tilted ground (`gpui-fast/src/fast/glyph_transform.rs`);
 - `.aria_current()` marks the element that stands for what is shown (`gpui-fast/src/elements/div.rs`);
 - it builds without its feature `test-support` too (`gpui-fast/src/elements/div.rs`, `src/window/inspected.rs`,

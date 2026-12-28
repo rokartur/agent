@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use gpui_kit::base::{self, spring};
+use gpui_kit::base::{self};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ElementId, FocusHandle, Hsla, KeyDownEvent, Role, SharedString, Toggled, Window, div, px};
 
@@ -63,8 +63,8 @@ impl RenderOnce for SegmentedControl {
         let font = window.text_style().font();
         let strip = Strip::new(&self.id, &self.options, font, Some(chosen), FADE, window, cx);
         let (x, width) = strip.places.get(chosen).copied().unwrap_or_default();
-        let x = spring(part(&self.id, "x"), f32::from(x), motion::MORPH, window, cx);
-        let width = spring(part(&self.id, "width"), f32::from(width), motion::MORPH, window, cx);
+        let x = motion::spring(part(&self.id, "x"), f32::from(x), motion::MORPH, window, cx);
+        let width = motion::spring(part(&self.id, "width"), f32::from(width), motion::MORPH, window, cx);
         let rings: Vec<_> = handles.iter().map(|handle| focus_visible(handle, window).then(|| focus_ring(radius::CONTROL, 0., 1., cx))).collect();
 
         let look = look(cx);

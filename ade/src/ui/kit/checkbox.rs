@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use gpui_kit::base::{self, CheckboxState, Transition, spring, transition};
+use gpui_kit::base::{self, CheckboxState, Transition, transition};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Hsla, PressPace, SharedString, Window, div, px, transparent_black};
 
@@ -103,8 +103,8 @@ impl RenderOnce for Checkbox {
         let target = if on { 1. } else { 0. };
         let fading = Transition::new(if on { duration::INSTANT } else { duration::FAST }).easing(motion::easing(motion::STANDARD));
         let opacity = transition(part(&self.id, "opacity"), target, fading, window, cx);
-        let grown = spring(part(&self.id, "grown"), target, motion::SNAPPY, window, cx);
-        let dash = spring(part(&self.id, "dash"), if self.state == CheckboxState::Indeterminate { 1. } else { 0. }, motion::MORPH, window, cx);
+        let grown = motion::spring(part(&self.id, "grown"), target, motion::SNAPPY, window, cx);
+        let dash = motion::spring(part(&self.id, "dash"), if self.state == CheckboxState::Indeterminate { 1. } else { 0. }, motion::MORPH, window, cx);
         // Each drawing is a picture the window keeps, so it takes no more steps than there are frames on the way.
         let step = |value: f32| (value * 60.).round() / 60.;
 

@@ -4,13 +4,65 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui_kit::base::{Easing, LinearStop, Spring, Transition, spring, transition};
+use gpui_kit::base::{Easing, ElementExt as _, LinearStop, Transition, transition};
 use gpui_kit::component::Icon;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Div, ElementId, Pixels, SharedString, Transformation, Window, canvas, div, percentage, px};
+use gpui_kit::{App, Div, ElementId, Pixels, SharedString, SpringConfig, SpringState, Transformation, Window, canvas, div, percentage, px};
 
 use super::{part, tabular};
 use crate::look::{duration, look};
+
+/// How a spring moves, by the period it swings with.
+#[derive(Clone, Copy)]
+pub struct Spring {
+    response: Duration,
+    damping: f32,
+    epsilon: f32,
+    travel: bool,
+}
+
+impl Spring {
+    pub const fn new(response: Duration) -> Spring {
+        Spring { response, damping: 1., epsilon: 0.001, travel: true }
+    }
+
+    /// Below 1 it goes too far and comes back.
+    pub const fn with_damping(self, damping: f32) -> Spring {
+        Spring { damping, ..self }
+    }
+
+    /// How close to its target it stops, in the target's units.
+    pub const fn with_epsilon(self, epsilon: f32) -> Spring {
+        Spring { epsilon, ..self }
+    }
+
+    /// False has it stand at its target, as while the pointer drags it.
+    pub const fn with_travel(self, travel: bool) -> Spring {
+        Spring { travel, ..self }
+    }
+}
+
+/// The kit's own keeps the target of a change taken back before a frame passed,
+/// and jumps there on the next one after a rest.
+pub fn spring(id: impl Into<ElementId>, target: f32, policy: Spring, window: &mut Window, cx: &mut App) -> f32 {
+    let now = cx.background_executor().now();
+    let still = SpringState { position: target, velocity: 0. };
+    let kept = window.use_keyed_state(id, cx, |_, _| (still, target, now));
+    let (state, governed_by, at) = *kept.read(cx);
+    if state == still && governed_by == target {
+        return target;
+    }
+    let frequency = std::f32::consts::TAU / policy.response.as_secs_f32();
+    let config = SpringConfig::new(frequency * frequency, 2. * policy.damping * frequency, 1.);
+    let moved = config.step(state, governed_by, now.saturating_duration_since(at).as_secs_f32());
+    let stands = cx.reduce_motion() || !policy.travel || config.is_settled(moved, target, policy.epsilon);
+    let next = if stands { still } else { moved };
+    kept.update(cx, |kept, _| *kept = (next, target, now));
+    if !stands {
+        window.request_animation_frame();
+    }
+    next.position
+}
 
 /// The web gives a spring the time it seems to take, which is 1/1.2 of its period.
 const fn spring_of(visual_ms: u64) -> Spring {
@@ -116,6 +168,50 @@ pub fn follows(id: impl Into<ElementId>, to: f32, window: &mut Window, cx: &mut 
         window.request_animation_frame();
     }
     spring(id, goal, SMOOTH.with_epsilon(0.1), window, cx)
+}
+
+/// `useSizeMorph`: a box that gets as high as its content over `lasts` when that changed, which `key` says, and is cut at
+/// its foot meanwhile. A content that is higher for another reason, such as a narrower window, is so at once.
+pub fn morph(id: impl Into<ElementId>, key: SharedString, lasts: Duration, content: impl IntoElement, window: &mut Window, cx: &mut App) -> Div {
+    struct Sized {
+        key: SharedString,
+        high: f32,
+        /// Since when, from where, and to where once the new content is laid out.
+        moves: Option<(std::time::Instant, f32, Option<f32>)>,
+    }
+    const LEAVES: [f32; 4] = [0.16, 1., 0.3, 1.];
+    let now = cx.background_executor().now();
+    let still = look(cx).reduced_motion;
+    let state = window.use_keyed_state(id.into(), cx, |_, _| Sized { key: key.clone(), high: 0., moves: None });
+    let shown = state.update(cx, |state, _| {
+        let at = state.moves.map(|(since, from, to)| (now.saturating_duration_since(since), from, to));
+        let mut shown = at.filter(|(elapsed, ..)| *elapsed < lasts).map(|(elapsed, from, to)| to.map_or(from, |to| from + (to - from) * along(elapsed, lasts, LEAVES)));
+        if state.key != key {
+            state.key = key;
+            shown = Some(shown.unwrap_or(state.high)).filter(|high| *high > 0. && !still);
+            state.moves = shown.map(|from| (now, from, None));
+        } else if shown.is_none() {
+            state.moves = None;
+        }
+        shown
+    });
+    if shown.is_some() {
+        window.request_animation_frame();
+    }
+    let inside = div().flex_none().w_full().child(content).on_prepaint(move |bounds, window, cx| {
+        let high = window.exact_bounds(bounds).size.height.into();
+        state.update(cx, |state, _| {
+            state.high = high;
+            if let Some((_, from, to @ None)) = &mut state.moves {
+                if (*from - state.high).abs() < 0.5 {
+                    state.moves = None;
+                } else {
+                    *to = Some(state.high);
+                }
+            }
+        });
+    });
+    div().flex().flex_col().w_full().min_w_0().when_some(shown, |outside, high| outside.h(px(high)).overflow_hidden()).child(inside)
 }
 
 /// Content that has just changed to `now`: what it was, and how long ago. None at rest, on the first showing, and with

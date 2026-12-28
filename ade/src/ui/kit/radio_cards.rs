@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use gpui_kit::base::{self, ElementExt as _, Transition, spring, transition};
+use gpui_kit::base::{self, ElementExt as _, Transition, transition};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Bounds, ElementId, FocusHandle, KeyDownEvent, Pixels, Role, SharedString, StyleRefinement, Toggled, Window, div, px};
 
@@ -88,7 +88,7 @@ impl RenderOnce for RadioCards {
         let chosen = self.chosen.filter(|chosen| *chosen < count);
         // The ring goes to the chosen card with a spring once it has a place; the first one it only fades in at.
         let ring = chosen.map(|chosen| places[chosen]).filter(|place| place.size.width > px(0.)).map(|place| {
-            let mut to = |name, target: Pixels| px(spring(part(&self.id, name), f32::from(target), motion::GLIDE, window, cx));
+            let mut to = |name, target: Pixels| px(motion::spring(part(&self.id, name), f32::from(target), motion::GLIDE, window, cx));
             let (x, y) = (to("x", place.origin.x - list.origin.x), to("y", place.origin.y - list.origin.y));
             let (width, height) = (to("width", place.size.width), to("height", place.size.height));
             div().absolute().left_0().top_0().translate(x, y).w(width).h(height).rounded(radius::SURFACE).border(px(1.5)).border_color(look(cx).control_on)
@@ -119,7 +119,7 @@ impl RenderOnce for RadioCards {
                 let id = ElementId::from((self.id.clone(), index.to_string()));
                 let checked = chosen == Some(index);
                 let off = card.disabled;
-                let dot = spring(part(&id, "dot"), if checked { 1. } else { 0. }, motion::SNAPPY, window, cx);
+                let dot = motion::spring(part(&id, "dot"), if checked { 1. } else { 0. }, motion::SNAPPY, window, cx);
                 let seen = focus_visible(&handle, window);
                 let outline = seen.then(|| focus_ring(radius::SURFACE, 1., 1., cx));
                 let look = look(cx);

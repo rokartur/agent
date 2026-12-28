@@ -3,7 +3,7 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui_kit::base::{self, spring};
+use gpui_kit::base::{self};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ElementId, MouseButton, SharedString, StyleRefinement, Window, div, px};
 
@@ -84,8 +84,8 @@ impl RenderOnce for Switch {
         let hold = window.use_keyed_state(part(&self.id, "hold"), cx, |_, _| Hold::default());
         let on = self.on;
         let extra = if hold.read(cx).held && !self.disabled && !look(cx).reduced_motion { STRETCH } else { 0. };
-        let x = spring(part(&self.id, "x"), if on { TRAVEL - extra } else { 0. }, motion::MORPH, window, cx);
-        let held_wide = spring(part(&self.id, "width"), THUMB + extra, motion::SNAPPY, window, cx);
+        let x = motion::spring(part(&self.id, "x"), if on { TRAVEL - extra } else { 0. }, motion::MORPH, window, cx);
+        let held_wide = motion::spring(part(&self.id, "width"), THUMB + extra, motion::SNAPPY, window, cx);
         let mut width = held_wide;
         let turned = motion::swapped(part(&self.id, "turn"), &if on { "on" } else { "off" }.into(), TURN, window, cx);
         // Holding it has stretched it already: letting go adds no second stretch.

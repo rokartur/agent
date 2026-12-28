@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use gpui_kit::base::{self, ElementExt as _, Transition, spring, transition};
+use gpui_kit::base::{self, ElementExt as _, Transition, transition};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Pixels, Role, SharedString, StyleRefinement, Window, div, px};
 
@@ -92,7 +92,7 @@ impl RenderOnce for Alert {
         let shell = window.use_keyed_state(part(&self.id, "shell"), cx, |_, _| Shell::default());
         let (full, leaving) = (shell.read(cx).height, shell.read(cx).leaving);
         let open = if leaving { 0. } else { 1. };
-        let height = spring(part(&self.id, "height"), open, motion::SMOOTH.with_epsilon(0.002), window, cx);
+        let height = motion::spring(part(&self.id, "height"), open, motion::SMOOTH.with_epsilon(0.002), window, cx);
         let opacity = transition(part(&self.id, "opacity"), open, Transition::new(duration::FAST).easing(motion::easing(motion::STANDARD)), window, cx);
         if leaving && height == 0. {
             shell.update(cx, |shell, _| shell.leaving = false);

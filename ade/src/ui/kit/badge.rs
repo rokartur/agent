@@ -1,6 +1,5 @@
 //! `@rokartur/ui/badge`.
 
-use gpui_kit::base::spring;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ElementId, SharedString, StyleRefinement, Window, div, px};
 
@@ -65,7 +64,7 @@ impl RenderOnce for Badge {
             Tone::Danger => tinted(look.danger, 0.26, 0.10),
         };
         let style = label::styled(window, sans, 500, 12., color);
-        let width = spring(part(&self.id, "width"), label::width(self.text.clone(), TRACKING, &style, window), motion::MORPH, window, cx);
+        let width = px(motion::spring(part(&self.id, "width"), f32::from(label::width(self.text.clone(), TRACKING, &style, window)), motion::MORPH, window, cx));
         let words = motion::crossfade(part(&self.id, "text"), &self.text, 12., motion::LEAVES, |text| Label::new(text).tracking(TRACKING), window, cx);
         let mut badge = text(div(), 500, 12., 12.)
             .id(self.id)

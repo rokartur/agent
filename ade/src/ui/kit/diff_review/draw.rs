@@ -4,7 +4,7 @@
 use std::ops::Range;
 use std::rc::Rc;
 
-use gpui_kit::base::{self, ScrollbarAxis, Transition, spring, transition};
+use gpui_kit::base::{self, ScrollbarAxis, Transition, transition};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Animation, AnimationExt, AnyElement, App, AvailableSpace, Bounds, ContentMask, Context, Div, ElementId, Hsla, ImageSource, ImgResourceLoader, InspectedPart, KeyDownEvent, MouseButton,
@@ -25,7 +25,6 @@ use crate::ui::kit::input::{Field, inner_style};
 use crate::ui::kit::markdown::image_source;
 use crate::ui::kit::menu;
 use crate::ui::kit::motion::Wheels;
-use crate::ui::kit::overlay::arrive;
 use crate::ui::kit::popover::{Initial, Popover};
 use crate::ui::kit::scroll_area::{Kind, ScrollArea, Scrollbars};
 use crate::ui::kit::selectable::selectable;
@@ -273,9 +272,9 @@ impl DiffReview {
         };
         let now = cx.background_executor().now();
         let still = look(cx).reduced_motion || self.decided.is_none_or(|decided| now.saturating_duration_since(decided) > CONTENT);
-        let motion = Transition::new(CONTENT).easing(motion::easing(motion::ENTER));
-        let come = arrive(ElementId::from((ElementId::from(of.clone()), name)), still, motion, window, cx);
-        let glyph = icon(name, 14. * (0.5 + 0.5 * come)).flex_none().text_color(color).opacity(come);
+        let elapsed = motion::entering(ElementId::from((ElementId::from(of.clone()), name)), false, CONTENT, window, cx);
+        let come = if still { 1. } else { motion::along(elapsed, CONTENT, motion::ENTER) };
+        let glyph = div().scale(0.5 + 0.5 * come).fade(come).child(icon(name, 14.).flex_none().text_color(color));
         Some(div().flex().flex_none().size(px(14.)).items_center().justify_center().child(glyph))
     }
 
@@ -869,7 +868,7 @@ impl DiffReview {
 
     fn layout_toggle(&self, fits: bool, window: &mut Window, cx: &mut Context<DiffReview>) -> impl IntoElement + use<> {
         let split = self.layout == View::Split;
-        let x = spring("layout-fill", if split { 34. } else { 0. }, motion::MORPH, window, cx);
+        let x = motion::spring("layout-fill", if split { 34. } else { 0. }, motion::MORPH, window, cx);
         let options = [(View::Unified, "Unified", "rows-2", true), (View::Split, "Split", "columns-2", fits)];
         let items = options.map(|(view, name, glyph, enabled)| {
             let on = view == self.layout;

@@ -9,19 +9,26 @@ use std::rc::Rc;
 
 use gpui_kit::base::{ElementExt as _, Root, RootPlugin};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Bounds, Context, ElementId, Entity, KeyDownEvent, MouseButton, Pixels, Point, SharedString, Window, div, point, px, size};
+use gpui_kit::{App, Bounds, Context, ElementId, Entity, KeyDownEvent, MouseButton, MouseMoveEvent, Pixels, PlatformInput, Point, SharedString, Window, div, point, px, size};
 
 use super::menu::{self, Build, Dress, Items, Tree, panel};
 use super::motion::SNAPPY_LASTS;
 use super::overlay::{Align, Floating, Initial, Kind, Motion, Place, Popup, Pose, Side, Start};
 use crate::look::duration;
 
-/// The context menu of a window; one is open at a time.
+/// The context menus of a window: the open one, after those that still go out of view elsewhere.
+#[derive(Default)]
 pub struct ContextMenus {
+    menus: Vec<ContextMenu>,
+    opened: usize,
+}
+
+struct ContextMenu {
+    key: usize,
     popup: Entity<Popup>,
     tree: Entity<Tree>,
     at: Rc<Cell<Bounds<Pixels>>>,
-    content: Option<Build>,
+    content: Build,
     place: Place,
 }
 
@@ -29,14 +36,7 @@ pub struct ContextMenus {
 const AT: Place = Place { side: Side::Bottom, align: Align::Start, offset: 0., align_offset: 0., padding: 8., corner: true };
 
 pub fn install(cx: &mut App) {
-    Root::register_plugin(cx, |_, cx: &mut Context<ContextMenus>| {
-        let popup = cx.new(|cx| Popup::new(Kind::Context, cx));
-        popup.update(cx, |popup, _| popup.loose = true);
-        cx.observe(&popup, |_, _, cx| cx.notify()).detach();
-        let tree = cx.new(|_| Tree::new(&popup, Dress::Context));
-        cx.observe(&tree, |_, _, cx| cx.notify()).detach();
-        ContextMenus { popup, tree, at: Rc::default(), content: None, place: AT }
-    });
+    Root::register_plugin(cx, |_, _: &mut Context<ContextMenus>| ContextMenus::default());
 }
 
 /// Opens a menu with its corner at `at`, in place of one that is open.
@@ -57,23 +57,35 @@ pub fn open_menu(at: Point<Pixels>, padding: f32, content: impl Fn(Items, &mut W
 
 fn show(at: Point<Pixels>, name: Option<SharedString>, (dress, start, place): (Dress, Start, Place), content: Build, window: &mut Window, cx: &mut App) {
     let Some(menus) = Root::read(window, cx).plugin::<ContextMenus>() else { return };
-    let popup = menus.read(cx).popup.clone();
-    Popup::close(&popup, window, cx);
+    close(window, cx);
+    let popup = cx.new(|cx| Popup::new(Kind::Context, cx));
+    popup.update(cx, |popup, _| (popup.loose, popup.start) = (true, start));
+    let tree = cx.new(|_| Tree::new(&popup, dress));
+    tree.update(cx, |tree, _| tree.name = name);
     menus.update(cx, |menus, cx| {
-        menus.at.set(Bounds::new(at, size(px(0.), px(0.))));
-        menus.content = Some(content);
-        menus.place = place;
-        menus.popup.update(cx, |popup, _| popup.start = start);
-        menus.tree.update(cx, |tree, _| (tree.name, tree.dress) = (name, dress));
+        cx.observe(&popup, |_, _, cx| cx.notify()).detach();
+        cx.observe(&tree, |_, _, cx| cx.notify()).detach();
+        menus.opened += 1;
+        let at = Rc::new(Cell::new(Bounds::new(at, size(px(0.), px(0.)))));
+        menus.menus.push(ContextMenu { key: menus.opened, popup: popup.clone(), tree, at, content, place });
         cx.notify();
     });
     Popup::ask(&popup, true, window, cx);
+    // As the browser moves the pointer for the page once what is under it changed.
+    window.on_next_frame(|window, _| {
+        window.on_next_frame(|window, cx| {
+            let rests = MouseMoveEvent { position: window.mouse_position(), modifiers: window.modifiers(), ..MouseMoveEvent::default() };
+            window.dispatch_event(PlatformInput::MouseMove(rests), cx);
+        })
+    });
 }
 
 /// Closes the one that is open.
 pub fn close(window: &mut Window, cx: &mut App) {
-    if let Some(menus) = Root::read(window, cx).plugin::<ContextMenus>() {
-        let popup = menus.read(cx).popup.clone();
+    if let Some(menus) = Root::read(window, cx).plugin::<ContextMenus>()
+        && let Some(menu) = menus.read(cx).menus.last()
+    {
+        let popup = menu.popup.clone();
         Popup::close(&popup, window, cx);
     }
 }
@@ -123,30 +135,34 @@ const MOTION: Motion = Motion { enter: duration::FAST, exit: duration::INSTANT, 
 
 impl RootPlugin for ContextMenus {
     fn has_open_layers(&self, cx: &App) -> bool {
-        self.popup.read(cx).is_open()
+        self.menus.iter().any(|menu| menu.popup.read(cx).is_open())
     }
 }
 
 impl Render for ContextMenus {
     fn render(&mut self, window: &mut Window, cx: &mut Context<ContextMenus>) -> impl IntoElement {
-        Popup::sync(&self.popup, None, None, Initial::Panel, window, cx);
-        Tree::follow(&self.tree, &self.popup, cx);
-        let (id, open) = (ElementId::from("context-menu"), self.popup.read(cx).is_open());
-        let shown = if self.tree.read(cx).dress == Dress::Menu { menu::MOTION.sample(&id, open, window, cx) } else { MOTION.sample_sprung(&id, open, window, cx) };
-        let floating = shown.zip(self.content.clone()).map(|(Pose { opacity, scale, .. }, content)| {
-            let tree = self.tree.clone();
-            Floating {
-                at: self.at.clone(),
-                place: self.place,
-                popup: self.popup.clone(),
+        let mut floating = Vec::new();
+        self.menus.retain(|menu| {
+            Popup::sync(&menu.popup, None, None, Initial::Panel, window, cx);
+            Tree::follow(&menu.tree, &menu.popup, cx);
+            let (id, open) = (ElementId::from(("context-menu", menu.key)), menu.popup.read(cx).is_open());
+            let shown = if menu.tree.read(cx).dress == Dress::Menu { menu::MOTION.sample(&id, open, window, cx) } else { MOTION.sample_sprung(&id, open, window, cx) };
+            let Some(Pose { opacity, scale, .. }) = shown else { return open };
+            let (tree, content) = (menu.tree.clone(), menu.content.clone());
+            let panel = Floating {
+                at: menu.at.clone(),
+                place: menu.place,
+                popup: menu.popup.clone(),
                 depth: 0,
                 shift: 0.,
                 scale,
                 leaves: false,
                 build: Some(Box::new(move |anchor, window, cx| panel(&tree, 0, &content, anchor, opacity, window, cx))),
-            }
+            };
+            // Over the dialogs, one of which it may have been opened on.
+            floating.push(div().id(id).child(panel.over_dialogs()));
+            true
         });
-        // Over the dialogs, one of which it may have been opened on.
-        div().children(floating.map(|floating| floating.over_dialogs()))
+        div().children(floating)
     }
 }

@@ -305,7 +305,7 @@ impl RenderOnce for Combobox {
             let label = crate::i18n::tr_with("{label} options", &[("label", &self.label)], cx);
             Floating {
                 at: at.clone(),
-                place: Place { side: Side::Bottom, align: Align::Start, offset: 6., align_offset: 0., padding: 12., corner: false },
+                place: Place { side: Side::Bottom, align: Align::Center, offset: 6., align_offset: 0., padding: 12., corner: false },
                 popup: popup.clone(),
                 depth: 0,
                 shift,

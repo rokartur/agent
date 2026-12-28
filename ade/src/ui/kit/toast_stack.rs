@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::base::motion::{Spring, Transition, spring, transition};
+use gpui_kit::base::motion::{Transition, transition};
 use gpui_kit::base::{self, TOP_PRIORITY};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -156,9 +156,9 @@ const PRESSED: PressPace = PressPace::Eased { down: duration::INSTANT, colors: S
 /// How long the button takes to come or go.
 const FOLD: Duration = Duration::from_millis(350);
 
-const STACK: Spring = Spring::new(Duration::from_millis(312)).with_epsilon(0.1);
-const SNAPPY: Spring = Spring::new(Duration::from_millis(192)).with_epsilon(0.1);
-const THROWN: Spring = Spring::new(Duration::from_millis(269)).with_epsilon(0.1);
+const STACK: motion::Spring = motion::Spring::new(Duration::from_millis(312)).with_epsilon(0.1);
+const SNAPPY: motion::Spring = motion::Spring::new(Duration::from_millis(192)).with_epsilon(0.1);
+const THROWN: motion::Spring = motion::Spring::new(Duration::from_millis(269)).with_epsilon(0.1);
 
 /// One toast of the stack.
 struct Shown {
@@ -554,15 +554,15 @@ impl gpui_kit::Element for Cards {
             let stiff = STACK.with_travel(!reduced);
             let fades = |time| Transition::new(time).easing(ease_standard());
             let now = Target {
-                up: spring(part("up"), if start { target.up - target.height } else { target.up }, stiff, window, cx),
-                scale: spring(part("scale"), target.scale, stiff.with_epsilon(0.001), window, cx),
-                height: spring(part("height"), target.height, stiff, window, cx),
+                up: motion::spring(part("up"), if start { target.up - target.height } else { target.up }, stiff, window, cx),
+                scale: motion::spring(part("scale"), target.scale, stiff.with_epsilon(0.001), window, cx),
+                height: motion::spring(part("height"), target.height, stiff, window, cx),
                 opacity: transition(part("opacity"), if entering { 0. } else { target.opacity }, fades(duration::STANDARD), window, cx),
                 content: transition(part("content"), target.content, fades(duration::FAST), window, cx),
             };
             let dragging = stack.read(cx).drag.as_ref().is_some_and(|drag| drag.active && drag.key == key);
             let to = stack.read(cx).aside.get(&key).copied().unwrap_or(0.);
-            let aside = spring(part("aside"), to, SNAPPY.with_travel(!dragging && !reduced), window, cx);
+            let aside = motion::spring(part("aside"), to, SNAPPY.with_travel(!dragging && !reduced), window, cx);
             let fade = 1. - (aside / SWIPED).clamp(0., 1.) * 0.75;
             drawn.push(place(card(&stack, index, key, now, fade, window, cx), now, aside, left, wide, bottom, window, cx));
         }
@@ -636,7 +636,7 @@ impl Cards {
             let past = gone(leaving);
             let sunk = if leaving.sinks && !reduced { motion::easing(motion::EXIT).sample(past) } else { 0. };
             let to = if leaving.swiped > 0. && !reduced { wide + 40. } else { leaving.swiped };
-            let aside = spring(ElementId::NamedInteger("aside".into(), leaving.shown.key as u64), to, THROWN, window, cx);
+            let aside = motion::spring(ElementId::NamedInteger("aside".into(), leaving.shown.key as u64), to, THROWN, window, cx);
             let target = Target {
                 up: leaving.from.up - leaving.from.height * 0.6 * sunk,
                 scale: leaving.from.scale + (0.97 - leaving.from.scale) * sunk,

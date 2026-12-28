@@ -4,7 +4,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::base::{ElementExt as _, Placement, Positioner, TOP_PRIORITY, TestSupportExt as _, spring};
+use gpui_kit::base::{ElementExt as _, Placement, Positioner, TOP_PRIORITY, TestSupportExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, DefiniteLength, FocusHandle, Global, HoverListenerMode, Length, MouseButton, Pixels, Point, Role, SharedString, StyleRefinement, Subscription, Task, WeakEntity, Window,
@@ -257,7 +257,7 @@ impl RenderOnce for Tooltip {
                     };
                     let style = label::styled(window, font, 400, 12., look(cx).background);
                     let width = f32::from(label::width(words.clone(), 0., &style, window)).ceil().min(most - AROUND);
-                    let width = spring("tooltip width", width, motion::MORPH, window, cx);
+                    let width = motion::spring("tooltip width", width, motion::MORPH, window, cx);
                     motion::crossfade("tooltip text", &words, 12., motion::Leaves { lasts: duration::INSTANT, ..motion::LEAVES }, |words| Label::new(words).anywhere(anywhere), window, cx)
                         .w(px(width))
                         .into_any_element()

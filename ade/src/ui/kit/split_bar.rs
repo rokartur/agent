@@ -4,7 +4,7 @@
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::base::{ElementExt as _, Transition, spring, transition};
+use gpui_kit::base::{ElementExt as _, Transition, transition};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Div, ElementId, Entity, FocusHandle, Hsla, KeyDownEvent, MouseButton, PathBuilder, Pixels, Point, Role, SharedString, Window, canvas, div, point, px};
 
@@ -288,7 +288,7 @@ impl RenderOnce for SplitBar {
             .filter(|_| width > 0.)
             .map(|(index, (segment, slot))| {
                 let id = ElementId::NamedChild(std::sync::Arc::new(id.clone()), segment.id.clone());
-                let spring_of = |name, target, window: &mut Window, cx: &mut App| spring(part(&id, name), target, motion::SMOOTH.with_epsilon(0.0002), window, cx);
+                let spring_of = |name, target, window: &mut Window, cx: &mut App| motion::spring(part(&id, name), target, motion::SMOOTH.with_epsilon(0.0002), window, cx);
                 let start = spring_of("start", slot.start, window, cx);
                 let end = spring_of("end", slot.end, window, cx);
                 let inside = matches!(slot.named, Named::Full | Named::Short);
@@ -298,7 +298,7 @@ impl RenderOnce for SplitBar {
                 let long = label::width(segment.label.clone(), 0., &label::styled(window, inherited.clone(), 400, 12., look(cx).foreground), window);
                 let dimmed = if active.is_some_and(|active| active != index) { 0.5 } else { 1. };
                 let dimmed = transition(part(&id, "dimmed"), dimmed, Transition::new(duration::STANDARD).easing(motion::easing(motion::STANDARD)), window, cx);
-                let named = spring(part(&id, "named"), if full { 1. } else { 0. }, motion::MORPH.with_epsilon(0.002), window, cx);
+                let named = motion::spring(part(&id, "named"), if full { 1. } else { 0. }, motion::MORPH.with_epsilon(0.002), window, cx);
                 let figure = rolling(part(&id, "figure"), slot.share, percent(slot.share), 12., 16., window, cx);
                 let (left, right) = (start * width + (start * width).min(1.), end * width - ((1. - end) * width).min(1.));
                 let look = look(cx);
@@ -313,7 +313,7 @@ impl RenderOnce for SplitBar {
                     .rounded(px(4.))
                     .overflow_hidden()
                     .bg(mix(segment.color, strength, look.surface))
-                    .opacity(dimmed)
+                    .fade(dimmed)
                     .transition_colors(duration::FAST)
                     .child(div().absolute().top_0().bottom_0().right_0().w(px(3.)).bg(segment.color).opacity((((end - start) * width - 4.) / 6.).clamp(0., 1.)))
                     .when(inside > 0., |bar| {
@@ -341,7 +341,7 @@ impl RenderOnce for SplitBar {
             })
             .collect();
 
-        let lane = spring(part(&id, "lane"), if outside.is_empty() { 0. } else { LANE }, motion::SMOOTH, window, cx);
+        let lane = motion::spring(part(&id, "lane"), if outside.is_empty() { 0. } else { LANE }, motion::SMOOTH, window, cx);
         let pose = |there: bool, elapsed: Duration, (seen, away): (f32, f32)| {
             let quick = motion::along(elapsed, duration::FAST, motion::EASE_OUT);
             let moved = motion::sprung(elapsed, Duration::from_millis(200));
@@ -354,8 +354,8 @@ impl RenderOnce for SplitBar {
                 let (label, share) = one.item;
                 let segment = segments.get(label.index)?;
                 let id = ElementId::NamedChild(std::sync::Arc::new(id.clone()), format!("under {}", segment.id).into());
-                let x = spring(part(&id, "x"), label.x, motion::SMOOTH, window, cx);
-                let anchor = spring(part(&id, "anchor"), label.anchor, motion::SMOOTH, window, cx);
+                let x = motion::spring(part(&id, "x"), label.x, motion::SMOOTH, window, cx);
+                let anchor = motion::spring(part(&id, "anchor"), label.anchor, motion::SMOOTH, window, cx);
                 let (seen, away) = (one.seen, one.away);
                 let middle = x + label.width / 2.;
                 let color = fade(look(cx).border_strong, seen);

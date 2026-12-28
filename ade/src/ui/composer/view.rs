@@ -27,7 +27,7 @@ use super::attachments::{Arrived, Attachment, inbox};
 use super::background::Background;
 use super::chips::{QuoteActs, citations_row, mentions_row, terminal_row};
 use super::citations::{self, known_quotes};
-use super::field::{Around, Field, FieldEvent, PAD, Suggested, letters};
+use super::field::{Around, Field, FieldEvent, HIGHLIGHT_LIMIT, PAD, Suggested, letters};
 use super::files::{Files, FilesEvent};
 use super::goals::{self, Adapter};
 use super::layout::{COMPACT_WIDTH, NARROW_VIEW, Rest, collapses};
@@ -63,7 +63,7 @@ use crate::ui::files::explorer_view::FileDrag;
 use crate::ui::files::review::Chips;
 use crate::ui::keys;
 use crate::ui::kit::button::Variant;
-use crate::ui::kit::dialog;
+use crate::ui::kit::{dialog, label, motion};
 use crate::ui::nav::{self, Go, Page};
 use crate::ui::onboarding::fresh_start::{self, FreshStart};
 use crate::ui::sessions::queue::HostQueue;
@@ -1506,6 +1506,13 @@ impl Composer {
         let opener = this.clone();
         let strip = self.files.update(cx, |files, cx| files.strip(move |id, window, cx| drop(opener.update(cx, |this, cx| this.open_file(id, window, cx))), cx));
         let over = length_problem(&self.field.read(cx).full(cx));
+        if !self.expanded && !collapsed && !value.is_empty() {
+            // A draft too long for one line gets the whole row in the frame it is written.
+            let (size, _) = letters(cx);
+            let style = label::styled(window, window.text_style().font(), 400, size.into(), look(cx).foreground);
+            let room = self.place.map(|place| place.size.width - PAD * 2.);
+            self.expanded = room.is_some_and(|room| label::width(value.clone(), 0., &style, window) > room);
+        }
         let wide = self.expanded || recording || strip.is_some();
 
         let inside = if collapsed {
@@ -1536,6 +1543,9 @@ impl Composer {
                 });
             });
             let chips = self.chips(value, window, cx);
+            // In the page only a field that draws its Markdown changes the box as it is typed in.
+            let drawn = prefs::get(cx).composer_rich_text_enabled && value.len() <= HIGHLIGHT_LIMIT;
+            let key = format!("{} {}", chips.len(), if drawn { value.as_ref() } else { "" });
             let before = {
                 let (value, selection) = self.field.read(cx).text(cx);
                 value[..selection.start].to_string()
@@ -1547,6 +1557,7 @@ impl Composer {
                 Some(voice) => div().data("slot", "prompt-input-body").relative().w_full().child(div().absolute().inset_0().overflow_hidden().opacity(0.).child(field)).child(voice),
                 None => div().w_full().min_w_0().flex().flex_col().gap(px(4.)).when(wide, |body| body.pt(px(4.)).pb(px(6.))).px(px(4.)).children(chips).child(field),
             };
+            let field = motion::morph("message box", key.into(), Duration::from_millis(225), field, window, cx);
             let live = self.facts.working && self.facts.state.served;
             let mut actions = Vec::new();
             if live && send::is_text(value, count) {

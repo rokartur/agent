@@ -2,10 +2,8 @@
 //! plan of the running turn, the row of a composer at rest, and the notes over the field.
 
 use std::rc::Rc;
-use std::time::Duration;
 
 use ade_core::event::PlanEntry;
-use gpui_kit::base::motion::Transition;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Div, ElementId, FocusHandle, Role, SharedString, Window, deferred, div, px, relative};
 
@@ -14,14 +12,13 @@ use super::attachments::Attachment;
 use super::chips::prompt_text;
 use super::mentions::Known;
 use crate::i18n::{tr, tr_with};
-use crate::look::{fade, look, page, radius, text};
+use crate::look::{duration, fade, look, page, radius, text};
 use crate::ui::desktop::capture::{Mode, record_title};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::menu::{Align, Item, Menu, Side};
-use crate::ui::kit::overlay::{arrive, ease_standard};
 use crate::ui::kit::popover::{self, Popover};
-use crate::ui::kit::tabular;
+use crate::ui::kit::{motion, tabular};
 
 pub type Act = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -302,7 +299,7 @@ pub fn setting(id: &'static str, glyph: &str, label: SharedString, act: impl Fn(
 /// Lies over the message field while files of the system are over the window. It is higher than a field of one line, which
 /// cuts it off.
 pub fn drop_hint(window: &mut Window, cx: &mut App) -> AnyElement {
-    let shown = arrive("drop-shown".into(), false, Transition::new(Duration::from_millis(170)).easing(ease_standard()), window, cx);
+    let shown = motion::along(motion::entering("drop-shown", false, duration::STANDARD, window, cx), duration::STANDARD, motion::STANDARD);
     let look = look(cx);
     let card = text(div(), 400, 14., 20.)
         .flex()

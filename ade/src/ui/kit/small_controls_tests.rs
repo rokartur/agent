@@ -216,9 +216,9 @@ fn a_tooltip_stays_away_when_a_menu_gives_the_focus_back(cx: &mut TestAppContext
     assert_eq!(after("escape"), (vec![], Some("options")));
     assert_eq!(after("tab"), (tip("Next change"), Some("next")));
     assert_eq!(after("shift-tab"), (tip("View options"), Some("options")));
-    // A pointer that rests on the control gets it back with the end of the menu, and with it the tooltip.
+    // Nor with a pointer that rests on the control: it never left it.
     assert_eq!(after("click"), (vec![], None));
-    assert_eq!(after("escape"), (tip("View options"), Some("options")));
+    assert_eq!(after("escape"), (vec![], Some("options")));
 }
 
 #[gpui_kit::test]
@@ -308,4 +308,36 @@ fn the_corner_of_a_text_area_drags_it_down_to_its_least_height(cx: &mut TestAppC
         assert!(tall > 200.);
         assert_eq!([drag(60.), drag(-100.), drag(-300.)], if fixed { [tall; 3] } else { [tall + 60., tall - 40., 80.] });
     }
+}
+
+/// A spring in a window: where it goes and where it is.
+struct Sprung(f32, f32);
+
+impl Render for Sprung {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.1 = super::motion::spring("x", self.0, super::motion::MORPH, window, cx);
+        div()
+    }
+}
+
+#[gpui_kit::test]
+fn a_spring_whose_change_was_taken_back_moves_the_next_time(cx: &mut TestAppContext) {
+    let window = cx.open_window(size(px(100.), px(100.)), |_, _| Sprung(0., 0.));
+    let mut after = |rest: u64, to: f32| {
+        cx.executor().advance_clock(Duration::from_millis(rest));
+        cx.update_window(window.into(), |view, window, cx| {
+            let view = view.downcast::<Sprung>().unwrap();
+            view.update(cx, |view, cx| {
+                view.0 = to;
+                cx.notify();
+            });
+            window.render_frame(cx);
+            view.read(cx).1
+        })
+        .unwrap()
+    };
+    assert_eq!([after(0, 10.), after(0, 0.)], [0., 0.]);
+    assert_eq!(after(1000, 10.), 0.);
+    let moved = after(16, 10.);
+    assert!(moved > 0. && moved < 5., "{moved}");
 }
