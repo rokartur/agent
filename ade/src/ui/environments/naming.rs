@@ -103,7 +103,7 @@ impl Render for Form {
         let icons = names.into_iter().enumerate().map(|(index, name)| {
             let chosen = self.naming.icon == name;
             let focus = kept_focus(("icon-focus", index), window, cx);
-            let ring = focus_visible(&focus, window).then(|| focus_ring(radius::MD, 1., 0., cx));
+            let ring = focus_visible(&focus, window).then(|| focus_ring(radius::MD, 1., 1., cx));
             let this = cx.weak_entity();
             base::Radio::new(("icon", index))
                 .checked(chosen)

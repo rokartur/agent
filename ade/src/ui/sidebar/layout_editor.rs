@@ -175,7 +175,7 @@ impl Render for LayoutEditor {
         let raw = self.views.data(cx).map_or_else(Prefs::default, |views| Prefs::read(&views.prefs)).row_layout;
         let layout = layout::resolve(&raw);
         let focus = window.use_keyed_state("row-layout", cx, |_, cx| cx.focus_handle()).read(cx).clone();
-        let ring = focus_visible(&focus, window).then(|| focus_ring(radius::SM, 0., 0., cx));
+        let ring = focus_visible(&focus, window).then(|| focus_ring(radius::SM, 0., -2., cx));
         let summary = base::Button::new("row-layout")
             .data("tag", "summary")
             .track_focus(&focus)

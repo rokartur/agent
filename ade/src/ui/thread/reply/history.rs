@@ -201,7 +201,7 @@ impl History {
     fn draw(&self, at: usize, pending: bool, window: &Window, cx: &mut Context<History>) -> AnyElement {
         let (Some(choice), Some(focus)) = (self.shown.get(at), self.rows.handle(at)) else { return div().into_any_element() };
         let lit = look(cx).surface_muted;
-        let ring = focus_visible(&focus, window).then(|| focus_ring(radius::MD, 0., 2., cx));
+        let ring = focus_visible(&focus, window).then(|| focus_ring(radius::MD, 0., 1., cx));
         let (label, command) = (SharedString::from(choice.label.clone()), choice.command.clone());
         let row = plain_button(("prompt", at), label.clone())
             .track_focus(&focus)

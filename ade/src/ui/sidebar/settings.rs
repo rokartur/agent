@@ -19,7 +19,7 @@ fn reset(name: &'static str, on: impl Fn(&mut App) + 'static, window: &mut Windo
     let name = tr(name, cx);
     let id = ElementId::from(name.clone());
     let focus = window.use_keyed_state(id.clone(), cx, |_, cx| cx.focus_handle()).read(cx).clone();
-    let ring = focus_visible(&focus, window).then(|| focus_ring(px(4.), 0., 2., cx));
+    let ring = focus_visible(&focus, window).then(|| focus_ring(px(4.), 0., 1., cx));
     let look = look(cx);
     let (over, front) = (look.surface_muted, look.foreground);
     let button = base::Button::new(id)
@@ -91,7 +91,7 @@ struct Opener {
 
 impl RenderOnce for Opener {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let ring = focus_visible(&self.focus, window).then(|| focus_ring(px(8.), 1., 2., cx));
+        let ring = focus_visible(&self.focus, window).then(|| focus_ring(px(8.), 1., 1., cx));
         let look = look(cx);
         let over = look.surface_muted;
         text(base::Button::new("navigation-entries-trigger"), 400, 14., 20.)

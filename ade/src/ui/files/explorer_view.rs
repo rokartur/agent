@@ -775,7 +775,7 @@ impl Render for Column {
         let look = look(cx);
         let (over, strong) = (fade(look.border, 0.6), fade(look.accent, 0.4));
         let focused = focus_visible(&self.focus, window);
-        let ring = focused.then(|| focus_ring(px(0.), 0., 1., cx));
+        let ring = focused.then(|| focus_ring(radius::MD, 0., 1., cx));
         let edge = div()
             .id("edge")
             .role(Role::Splitter)

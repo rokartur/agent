@@ -137,7 +137,12 @@ impl Workspace {
     fn rail(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (shown, accent, width) = (self.sidebar_shown(window, cx), look(cx).system_accent, self.width);
         let focus = window.use_keyed_state("rail-focus", cx, |_, cx| cx.focus_handle().tab_stop(true).tab_index(-1)).read(cx).clone();
-        let lit = matches!(self.drag, Some(Drag::Rail { .. })) || focus_visible(&focus, window);
+        // With the keyboard its line is the ring.
+        let ring = focus_visible(&focus, window).then(|| {
+            gpui_kit::draws_own_focus_ring();
+            look(cx).focus_outline
+        });
+        let lit = matches!(self.drag, Some(Drag::Rail { .. }));
         let rail = div()
             .id("sidebar-rail")
             .data("class", "sidebar-rail")
@@ -180,7 +185,8 @@ impl Workspace {
                     .map(|line| if shown { line.left(px(7.)).w(px(2.)) } else { line.left_0().w(px(3.)) })
                     .transition_eased(std::time::Duration::from_millis(150))
                     .when(lit, |line| line.bg(accent))
-                    .group_hover("sidebar-rail", move |line| line.bg(accent)),
+                    .group_hover("sidebar-rail", move |line| line.bg(ring.unwrap_or(accent)))
+                    .when_some(ring, |line, ring| line.rounded_full().bg(ring)),
             )
             .on_mouse_down(
                 MouseButton::Left,

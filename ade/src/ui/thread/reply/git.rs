@@ -393,7 +393,7 @@ impl Render for Git {
         let (look, view) = (look(cx), window.viewport_size());
         let (border, secondary, background) = (look.border, look.text_secondary, look.background);
         let beside = view.width >= px(640.);
-        let ring = focus_visible(&self.tree, window).then(|| focus_ring(px(0.), 0., 2., cx));
+        let ring = focus_visible(&self.tree, window).then(|| focus_ring(radius::MD, 0., 1., cx));
         let list =
             uniform_list("git-rows", self.rows.len(), cx.processor(|this, range: Range<usize>, _, cx| range.map(|at| this.draw(at, cx)).collect::<Vec<_>>())).track_scroll(&self.scroll).size_full();
         let tree = div()

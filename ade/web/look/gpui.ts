@@ -83,7 +83,7 @@ async function press(
       await page.screenshot({ path: shot(theme) });
       if (process.env.LOOK_BOXES) writeFileSync(join(out, `${name}-${theme}.gpui.txt`), await texts(page));
     }
-    if (process.env.LOOK_TABS) writeFileSync(join(out, `${name}.gpui.tabs`), await walk(() => page.keyboard.press("Tab"), () => focused(page)));
+    if (process.env.LOOK_TABS) writeFileSync(join(out, `${name}.gpui.tabs`), await walk(() => page.keyboard.press("Tab"), () => focused(page), "gpui", (path) => page.screenshot({ path })));
   } finally {
     app.kill();
     await ended;

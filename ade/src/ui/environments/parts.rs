@@ -244,7 +244,7 @@ pub fn triangle(open: bool) -> impl IntoElement {
 pub fn details<E: IntoElement>(id: &'static str, summary: Div, inside: impl FnOnce(&mut Window, &mut App) -> E, window: &mut Window, cx: &mut App) -> Div {
     let state = window.use_keyed_state(id, cx, |_, cx| (false, cx.focus_handle()));
     let (open, focus) = state.read(cx).clone();
-    let ring = focus_visible(&focus, window).then(|| focus_ring(px(0.), 0., 0., cx));
+    let ring = focus_visible(&focus, window).then(|| focus_ring(radius::MD, 0., -2., cx));
     let summary =
         summary.id(id).role(Role::Button).aria_expanded(open).track_focus(&focus.clone().tab_stop(true)).relative().pl(px(FOLD)).cursor_pointer().child(triangle(open)).children(ring).on_click(
             move |_, _, cx| {

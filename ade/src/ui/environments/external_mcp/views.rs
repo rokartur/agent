@@ -36,7 +36,7 @@ pub struct Card {
 
 pub fn card(card: Card, choose: impl Fn(&mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) -> base::Radio {
     let focus = kept_focus(("card", card.at), window, cx);
-    let ring = focus_visible(&focus, window).then(|| focus_ring(radius::LG, 1., 0., cx));
+    let ring = focus_visible(&focus, window).then(|| focus_ring(radius::LG, 1., 1., cx));
     let look = look(cx);
     let (muted, border) = (look.surface_muted, if card.chosen { look.accent } else { look.border });
     base::Radio::new(("option", card.at))

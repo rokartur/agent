@@ -163,7 +163,7 @@ impl Deliveries {
         let secondary = look(cx).text_secondary;
         let (label, tone) = delivery_badge(delivery.outcome);
         let focus = window.use_keyed_state(("delivery-focus", at), cx, |_, cx| cx.focus_handle()).read(cx).clone();
-        let ring = focus_visible(&focus, window).then(|| focus_ring(radius::MD, 0., 0., cx));
+        let ring = focus_visible(&focus, window).then(|| focus_ring(radius::MD, 0., 1., cx));
         let detail = if delivery.detail.is_empty() { delivery.method.clone() } else { delivery.detail.clone() };
         let when = div().id(("when", at)).child(text(div(), 400, 12., 18.).flex_none().text_color(secondary).child(relative_time(delivery.at, now())));
         let is_open = self.open.contains(&delivery.id);

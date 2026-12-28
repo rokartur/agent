@@ -213,7 +213,7 @@ impl Wizard {
         let steps = ["App", "Access", "Connect"].into_iter().enumerate().map(|(at, label)| {
             let (current, off) = (at == self.step, at > self.step);
             let focus = kept_focus(("step-focus", at), window, cx);
-            let ring = (!off && focus_visible(&focus, window)).then(|| focus_ring(radius::MD, 0., 0., cx));
+            let ring = (!off && focus_visible(&focus, window)).then(|| focus_ring(radius::MD, 0., 1., cx));
             let muted = look.surface_muted;
             let name = format!("{}. {label}", at + 1);
             let step = text(div(), if current { 500 } else { 400 }, 14., 20.)
@@ -245,7 +245,7 @@ impl Wizard {
     /// A card of the first step, pressed while it is the choice.
     fn pressed(&self, id: SharedString, name: &'static str, choice: Choice, window: &mut Window, cx: &mut Context<Wizard>) -> Stateful<Div> {
         let focus: FocusHandle = kept_focus(id.clone(), window, cx);
-        let ring = focus_visible(&focus, window).then(|| focus_ring(radius::LG, 1., 0., cx));
+        let ring = focus_visible(&focus, window).then(|| focus_ring(radius::LG, 1., 1., cx));
         let chosen = self.choice == Some(choice);
         let look = look(cx).tokens.clone();
         let muted = look.surface_muted;

@@ -729,7 +729,7 @@ impl Flow {
         let target = self.content.links[link].clone();
         let (hovered, on_link, on_aux, other) = (hovered.clone(), self.on_link.clone(), self.on_aux.clone(), target.clone());
         let focus = window.use_keyed_state(("link", index), cx, |_, cx| cx.focus_handle().tab_stop(true)).read(cx).clone();
-        let ring = crate::ui::kit::focus_visible(&focus, window).then(|| focus_ring(px(2.), 0., 2., cx));
+        let ring = crate::ui::kit::focus_visible(&focus, window).then(|| focus_ring(px(2.), 0., 1., cx));
         let name: SharedString = self.content.marks.iter().filter(|(_, mark)| mark.link == Some(link)).map(|(range, _)| &self.content.text[range.clone()]).collect::<String>().into();
         let mut element = div()
             .id(("link", index))

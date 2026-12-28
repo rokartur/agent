@@ -260,7 +260,7 @@ impl Pairing {
         let rows = addresses.into_iter().enumerate().map(|(index, (origin, label))| {
             let chosen = self.address == origin;
             let focus = kept_focus(("address-focus", index), window, cx);
-            let ring = focus_visible(&focus, window).then(|| focus_ring(radius::MD, 1., 0., cx));
+            let ring = focus_visible(&focus, window).then(|| focus_ring(radius::MD, 1., 1., cx));
             let (this, muted) = (cx.weak_entity(), look.surface_muted);
             base::Radio::new(("address", index))
                 .checked(chosen)

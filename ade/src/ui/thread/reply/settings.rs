@@ -598,7 +598,7 @@ impl Settings {
             ),
             STATS => {
                 let period = ["All time", "Last 7 days", "Last 30 days"][self.period];
-                let ring = self.focused.then(|| focus_ring(radius::MD, 0., 2., cx));
+                let ring = self.focused.then(|| focus_ring(radius::MD, 0., 1., cx));
                 Some(
                     div()
                         .relative()

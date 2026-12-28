@@ -332,7 +332,7 @@ impl Picker {
 
     fn row(&mut self, index: usize, row: Row, window: &mut Window, cx: &mut Context<Picker>) -> impl IntoElement + use<> {
         let focus = self.focus_of(&row.id, cx);
-        let ring = focus_visible(&focus, window).then(|| focus_ring(radius::MD, 0., 0., cx));
+        let ring = focus_visible(&focus, window).then(|| focus_ring(radius::MD, 0., 1., cx));
         let hover = look(cx).surface_muted;
         let id = row.id.clone();
         let button = base::Button::new(("row", index))

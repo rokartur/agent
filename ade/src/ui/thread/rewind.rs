@@ -105,7 +105,7 @@ impl Prompts {
 
 impl Render for Prompts {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Prompts>) -> impl IntoElement {
-        let ring = focus_visible(&self.focus, window).then(|| focus_ring(radius::MD, 0., 2., cx));
+        let ring = focus_visible(&self.focus, window).then(|| focus_ring(radius::MD, 0., 1., cx));
         let rows = px(40.) * self.prompts.len() as f32;
         let tall = rows.min(window.viewport_size().height * 0.5);
         let list = uniform_list("prompts", self.prompts.len(), cx.processor(|this, range: std::ops::Range<usize>, _, cx| range.map(|ix| this.draw(ix, cx)).collect::<Vec<_>>()));

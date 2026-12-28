@@ -161,7 +161,7 @@ impl Render for ThreadChanges {
             .press_pace(gpui_kit::PressPace::Even(std::time::Duration::from_millis(150)))
             .active(|row| row.scale(0.97))
             .on_click(move |_, window, cx| open(window, cx))
-            .when(focus_visible(&self.focus, window), |row| row.child(focus_ring(radius::LG, 0., -2., cx)))
+            .when(focus_visible(&self.focus, window), |row| row.child(focus_ring(radius::LG, 0., 1., cx)))
             .child(icon("file-text", 16.).text_color(look.text_muted))
             .child(words);
         if kinds.is_empty() {

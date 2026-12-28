@@ -426,7 +426,7 @@ impl Projects {
             .on_change(cx.processor(move |this: &mut Projects, on: bool, _, cx| this.toggle(&keys, on, cx)));
         let fold_id = part(&id, "fold");
         let focus = kept_focus(fold_id.clone(), window, cx);
-        let ring = focus_visible(&focus, window).then(|| focus_ring(px(0.), 0., 1., cx));
+        let ring = focus_visible(&focus, window).then(|| focus_ring(px(4.), 0., 1., cx));
         let look = look(cx).tokens.clone();
         let button = div()
             .id(fold_id)

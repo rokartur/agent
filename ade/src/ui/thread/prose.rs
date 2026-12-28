@@ -278,7 +278,7 @@ impl Words {
         let mut tap = div().id(SharedString::from(format!("link {ix} {line}"))).relative().size_full().cursor_pointer();
         if line == 0 {
             let focus = window.use_keyed_state(("link", ix), cx, |_, cx| cx.focus_handle().tab_stop(true)).read(cx).clone();
-            let ring = focus_visible(&focus, window).then(|| focus_ring(px(2.), 0., 2., cx));
+            let ring = focus_visible(&focus, window).then(|| focus_ring(px(2.), 0., 1., cx));
             tap = tap.track_focus(&focus).role(Role::Link).data("href", url.clone()).aria_label(url.clone()).children(ring);
         }
         if let Some(on_aux) = self.aux.clone() {

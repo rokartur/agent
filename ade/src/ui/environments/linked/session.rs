@@ -95,7 +95,7 @@ impl Render for Sessions {
         let muted = look(cx).surface_muted;
         let listed = list.iter().enumerate().map(|(index, session)| {
             let focus = kept_focus(("session-focus", index), window, cx);
-            let ring = focus_visible(&focus, window).then(|| focus_ring(px(0.), 0., 0., cx));
+            let ring = focus_visible(&focus, window).then(|| focus_ring(radius::MD, 0., 1., cx));
             let picked = session.clone();
             let title = div()
                 .flex()

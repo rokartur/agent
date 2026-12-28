@@ -286,8 +286,10 @@ impl Workspace {
 
     fn panel_divider(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let focus = window.use_keyed_state("panel-divider", cx, |_, cx| cx.focus_handle().tab_stop(true)).read(cx).clone();
-        let accent = look(cx).accent;
-        let lit = matches!(self.drag, Some(Drag::Panel { .. })) || focus_visible(&focus, window);
+        // With the keyboard its line is the ring.
+        let ring = focus_visible(&focus, window).then(|| look(cx).focus_outline);
+        let accent = ring.unwrap_or(look(cx).accent);
+        let lit = matches!(self.drag, Some(Drag::Panel { .. })) || ring.is_some();
         let limit = navigation::panel_limit(page_width(window, cx), self.row_width(window, cx));
         let width = self.panel_width(window, cx);
         div()
@@ -306,7 +308,17 @@ impl Workspace {
             .w(px(9.))
             .occlude()
             .cursor(CursorStyle::ResizeLeftRight)
-            .child(div().absolute().top_0().bottom_0().left(px(3.)).right(px(3.)).when(lit, |line| line.bg(accent)).group_hover("panel-divider", move |line| line.bg(accent)))
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(px(3.))
+                    .right(px(3.))
+                    .when(ring.is_some(), |line| line.rounded_full())
+                    .when(lit, |line| line.bg(accent))
+                    .group_hover("panel-divider", move |line| line.bg(accent)),
+            )
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |workspace, event: &MouseDownEvent, _, cx| {

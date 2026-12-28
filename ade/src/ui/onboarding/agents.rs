@@ -122,7 +122,7 @@ pub fn inline_button(
 ) -> Stateful<Div> {
     let (id, label) = (id.into(), label.into());
     let focus = kept_focus(id.clone(), window, cx);
-    let ring = (focus_visible(&focus, window) && !disabled).then(|| focus_ring(px(0.), 0., 1., cx));
+    let ring = (focus_visible(&focus, window) && !disabled).then(|| focus_ring(px(4.), 0., 1., cx));
     let foreground = look(cx).foreground;
     sm().id(id).role(Role::Button).aria_label(label.clone()).aria_disabled(disabled).relative().flex_none().text_color(look(cx).text_secondary).children(ring).child(label).map(|button| {
         if disabled {

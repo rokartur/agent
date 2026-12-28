@@ -306,7 +306,7 @@ pub fn kind_tab(id: impl Into<ElementId>, label: impl Into<SharedString>, select
         .text_color(if selected { look.foreground } else { look.text_secondary })
         .when(selected, |tab| tab.bg(look.surface_muted))
         .on_click(move |_, window, cx| select(window, cx))
-        .when(focus_visible(&focus, window), |tab| tab.child(focus_ring(radius::MD, 0., 2., cx)))
+        .when(focus_visible(&focus, window), |tab| tab.child(focus_ring(radius::MD, 0., -2., cx)))
         .child(label)
         .into_any_element()
 }

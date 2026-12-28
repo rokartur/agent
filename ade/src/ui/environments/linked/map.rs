@@ -415,7 +415,7 @@ impl LinkedMap {
             look.border
         };
         let handle = &self.handles[&node.id];
-        let ring = focus_visible(handle, window).then(|| focus_ring(px(8.), 1., 0., cx));
+        let ring = focus_visible(handle, window).then(|| focus_ring(px(8.), 1., 1., cx));
         // `ring-2`: two pixels around the border.
         let marked = (ticked || target).then(|| div().absolute().inset(px(-3.)).rounded(px(10.)).border(px(2.)).border_color(look.accent));
         let (this, id, muted) = (cx.weak_entity(), node.id.clone(), look.surface_muted);
@@ -465,7 +465,7 @@ impl LinkedMap {
 
     fn plus(&self, (x, y): (f32, f32), window: &Window, cx: &Context<LinkedMap>) -> impl IntoElement + use<> {
         let look = look(cx);
-        let ring = focus_visible(&self.plus, window).then(|| focus_ring(px(12.), 1., 0., cx));
+        let ring = focus_visible(&self.plus, window).then(|| focus_ring(px(12.), 1., 1., cx));
         let muted = look.surface_muted;
         let button = base::Button::new("plus")
             .accessibility_label("Link a computer to this one")

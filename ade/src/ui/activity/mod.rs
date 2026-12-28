@@ -356,7 +356,7 @@ impl ActivityPage {
             transparent_black()
         };
         let focus = self.rows.get(&entry.id).cloned().unwrap_or_else(|| cx.focus_handle());
-        let ring = super::kit::focus_visible(&focus, window).then(|| super::kit::focus_ring(px(0.), 0., -2., cx));
+        let ring = super::kit::focus_visible(&focus, window).then(|| super::kit::focus_ring(radius::MD, 0., 1., cx));
         let id = entry.id.clone();
         div()
             .id(ElementId::Name(entry.id.clone().into()))

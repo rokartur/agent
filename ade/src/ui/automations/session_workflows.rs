@@ -464,7 +464,7 @@ impl SessionWorkflows {
         let element = element.test_support();
         let Some(focus) = self.places.get(&place) else { return element };
         let corners = if matches!(place, Place::Run(_)) { radius::LG } else { radius::MD };
-        let ring = focus_visible(focus, window).then(|| focus_ring(corners, 0., 0., cx));
+        let ring = focus_visible(focus, window).then(|| focus_ring(corners, 0., 1., cx));
         let brought = (self.arrived && self.at.as_ref() == Some(&place)).then(|| reveal(&self.scroll));
         element.relative().aria_label(name).track_focus(focus).children(brought).children(ring)
     }
@@ -566,7 +566,7 @@ impl Render for SessionWorkflows {
         let content = match &self.details {
             Some(details) => {
                 let words = mono(text(div(), 400, 12., 20.), cx).whitespace_normal().child(details.clone());
-                let ring = focus_visible(&self.reading, window).then(|| focus_ring(px(0.), 0., 0., cx));
+                let ring = focus_visible(&self.reading, window).then(|| focus_ring(radius::MD, 0., 1., cx));
                 let area = ScrollArea::plain("details", ScrollbarAxis::Vertical).name("Details").min_h_0().child(words);
                 div().id("reading").relative().flex().flex_col().min_h_0().track_focus(&self.reading).child(area).children(ring).into_any_element()
             }

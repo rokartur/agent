@@ -34,7 +34,7 @@ for (const [name, scene] of chosen(process.env.LOOK_SCENES)) {
       writeFileSync(join(out, `${name}-${colorScheme}.web.txt`), await app.page.evaluate(boxes));
     }
     if (process.env.LOOK_TABS)
-      writeFileSync(join(out, `${name}.web.tabs`), await walk(() => app.page.keyboard.press("Tab"), () => app.page.evaluate(focusedInPage)));
+      writeFileSync(join(out, `${name}.web.tabs`), await walk(() => app.page.keyboard.press("Tab"), () => app.page.evaluate(focusedInPage), "web", (path) => app.page.screenshot({ path, scale: "device" })));
     await app.quit();
   });
 }

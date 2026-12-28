@@ -294,7 +294,7 @@ pub fn footer() -> Div {
 pub fn row(id: impl Into<ElementId>, name: impl Into<SharedString>, chosen: bool, disabled: bool, window: &mut Window, cx: &mut App) -> base::Button {
     let id = id.into();
     let focus = focus_of(&id, window, cx);
-    let ring = focus_visible(&focus, window).then(|| focus_ring(radius::MD, 0., 0., cx));
+    let ring = focus_visible(&focus, window).then(|| focus_ring(radius::MD, 0., 1., cx));
     let muted = look(cx).surface_muted;
     text(base::Button::new(id), 400, 14., 20.)
         .track_focus(&focus)

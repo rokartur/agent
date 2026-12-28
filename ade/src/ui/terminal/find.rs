@@ -122,7 +122,7 @@ pub fn in_small(button: gpui_kit::base::Button, under: f32) -> gpui_kit::base::B
 pub fn tool(id: impl Into<ElementId>, label: SharedString, glyph: &str, window: &mut Window, cx: &mut App) -> gpui_kit::base::Button {
     let id = id.into();
     let focus = window.use_keyed_state(id.clone(), cx, |_, cx| cx.focus_handle()).read(cx).clone();
-    let ring = focus_visible(&focus, window).then(|| focus_ring(radius::MD, 0., 0., cx));
+    let ring = focus_visible(&focus, window).then(|| focus_ring(radius::MD, 0., 1., cx));
     let look = look(cx);
     let (muted, foreground) = (look.surface_muted, look.foreground);
     let button = gpui_kit::base::Button::new(id)

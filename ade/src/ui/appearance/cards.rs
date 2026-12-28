@@ -294,7 +294,7 @@ impl AppearancePage {
 /// A card that is one of several.
 #[allow(clippy::too_many_arguments)]
 fn card(id: impl Into<gpui_kit::ElementId>, focus: &FocusHandle, checked: bool, stop: bool, name: SharedString, corner: f32, window: &mut Window, cx: &mut App) -> gpui_kit::base::Button {
-    let ring = focus_visible(focus, window).then(|| focus_ring(px(corner), 1., 2., cx));
+    let ring = focus_visible(focus, window).then(|| focus_ring(px(corner), 1., 1., cx));
     let look = look(cx);
     let strong = look.border_strong;
     let edge = if checked { look.accent } else { look.border };
