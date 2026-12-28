@@ -1,6 +1,6 @@
 [package]
 name = "agent"
-version = "0.1.163"
+version = "0.1.165"
 edition = "2024"
 description = "A coding agent in one Rust binary"
 license = "GPL-3.0-or-later"
@@ -9,6 +9,7 @@ repository = "https://github.com/rokartur/agent"
 [dependencies]
 crossterm = { version = "0.29", default-features = false, features = ["events", "bracketed-paste"] }
 flate2 = "1"
+image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 libc = "0.2"
 oxc = { version = "=0.110.0", default-features = false, features = ["transformer", "semantic", "codegen"] }
 png = "0.18"

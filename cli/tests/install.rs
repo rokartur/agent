@@ -10,7 +10,7 @@ fn dependency_modes_and_failed_downloads() {
     assert!(output.status.success(), "{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
 }
 
-/// `install.ps1` as the README runs it, in both PowerShells, from a server of the test's own in place of GitHub, with
+/// `install.ps1` as the README runs it, in both PowerShells, from a server of the test's own in place of the site, with
 /// stubs for the package managers. The user's PATH in the registry is put back at the end.
 #[cfg(windows)]
 #[allow(clippy::disallowed_methods)] // As above.
@@ -24,7 +24,7 @@ mod windows {
 
     use super::programs;
 
-    const RELEASE: &str = "https://github.com/rokartur/agent/releases/latest/download";
+    const RELEASE: &str = "https://agent.rokartur.com/releases/latest/download";
     const CORE: [&str; 3] = ["Oven-sh.Bun", "BurntSushi.ripgrep.MSVC", "sharkdp.fd"];
     const MEDIA: [&str; 4] = ["ImageMagick.ImageMagick", "oschwartz10612.Poppler", "Gyan.FFmpeg", "yt-dlp.yt-dlp"];
 

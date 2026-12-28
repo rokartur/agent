@@ -1064,6 +1064,10 @@ impl Client {
         let Outgoing { call, body, parser, hint, gzip } = self.outgoing(account, request)?;
         let call = call.header("content-type", "application/json");
         let body = body.to_string();
+        // nginx refuses it from its Content-Length and may cut the connection mid-upload, which reads as a network error and is retried.
+        if account.is_pool() && body.len() > pool_upload::MAX_BODY {
+            return Err(ApiError::fatal(format!("{TOO_LARGE}: the request is {}; the pool takes up to 32 MB.", crate::tools::format_size(body.len()))));
+        }
         let sent = if let Secret::Pool { url, .. } = &account.secret
             && body.len() >= pool_upload::THRESHOLD
         {
@@ -1545,6 +1549,9 @@ enum Parser {
     OpenAiChat,
     Codex,
 }
+
+/// How the error of a request over the server's size limit starts.
+pub const TOO_LARGE: &str = "API error 413";
 
 /// One request ready to send: its call, its body and its reply parser.
 struct Outgoing {

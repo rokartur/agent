@@ -978,6 +978,90 @@ fn a_jump_to_the_bottom_follows_new_output_while_a_finished_selection_is_still_h
 }
 
 #[test]
+fn the_transcript_scrollbar_follows_the_mouse_that_holds_it() {
+    let home = std::env::temp_dir().join(format!("agent-tui-scrollbar-{}", std::process::id()));
+    let mut app = test_app(&home);
+    let _ = std::fs::remove_dir_all(&home);
+    for _ in 0..60 {
+        app.handle(Msg::ModesFetched(Err("offline".into())));
+    }
+    let thumb = |app: &mut App| -> Vec<usize> {
+        let rows = app.frame(40, 30).0;
+        (0..app.layout.transcript_rows).filter(|&row| text(&rows[row]).ends_with(['╷', '│', '╵', '•', '▗', '▐', '▝'])).collect()
+    };
+    (app.size, app.git_sidebar_shown) = ((40, 30), 33);
+    let left = |app: &mut App, kind: fn(MouseButton) -> MouseEventKind, row: usize, column| {
+        app.input(1, Input::Mouse(MouseEvent { kind: kind(MouseButton::Left), row: row as u16, column, modifiers: KeyModifiers::NONE }));
+    };
+    let bottom = thumb(&mut app);
+    let (first, last) = (bottom[0], *bottom.last().unwrap());
+    let max_scroll = app.layout.transcript_total - app.layout.transcript_rows;
+    assert!(first > 3 && bottom.len() > 1, "{bottom:?}");
+
+    left(&mut app, MouseEventKind::Down, last, 39);
+    left(&mut app, MouseEventKind::Drag, last, 20);
+    assert_eq!(app.scroll, 0, "holding the thumb still does not scroll");
+    left(&mut app, MouseEventKind::Drag, last - 3, 20);
+    assert_eq!(thumb(&mut app)[0], first - 3, "the thumb moves with the mouse, also off the bar");
+    left(&mut app, MouseEventKind::Drag, last - 2, 45);
+    assert_eq!(thumb(&mut app)[0], first - 2, "and over the git sidebar");
+    left(&mut app, MouseEventKind::Drag, 0, 39);
+    assert_eq!(app.scroll, max_scroll);
+    left(&mut app, MouseEventKind::Drag, 29, 39);
+    assert_eq!(app.scroll, 0);
+    left(&mut app, MouseEventKind::Up, 29, 39);
+    left(&mut app, MouseEventKind::Drag, 5, 39);
+    assert_eq!(app.scroll, 0, "a released scrollbar stays put");
+
+    left(&mut app, MouseEventKind::Down, 0, 39);
+    assert_eq!(app.scroll, max_scroll, "a press off the thumb brings it there");
+    left(&mut app, MouseEventKind::Down, 5, 45);
+    left(&mut app, MouseEventKind::Drag, 9, 45);
+    assert_eq!(app.scroll, max_scroll, "a press on the sidebar lets go of a scrollbar released outside the window");
+    assert!(app.selection.range().is_none());
+}
+
+#[test]
+fn a_scrollbar_is_thicker_under_the_mouse_and_while_it_is_held() {
+    let home = std::env::temp_dir().join(format!("agent-tui-thick-scrollbar-{}", std::process::id()));
+    let mut app = test_app(&home);
+    let _ = std::fs::remove_dir_all(&home);
+    for _ in 0..60 {
+        app.handle(Msg::ModesFetched(Err("offline".into())));
+    }
+    (app.size, app.git_sidebar_shown) = ((40, 30), 33);
+    let bar = |app: &mut App| -> String {
+        let rows = app.frame(40, 30).0;
+        rows[..app.layout.transcript_rows].iter().filter_map(|row| text(row).chars().last()).filter(|glyph| "╷│╵▗▐▝".contains(*glyph)).collect()
+    };
+    let mouse = |app: &mut App, kind, row, column| app.input(1, Input::Mouse(MouseEvent { kind, row, column, modifiers: KeyModifiers::NONE }));
+    let thin = bar(&mut app);
+    let thick = thin.replace('╷', "▗").replace('│', "▐").replace('╵', "▝");
+    assert!(thin.starts_with('╷') && thin.ends_with('╵'), "{thin}");
+
+    mouse(&mut app, MouseEventKind::Moved, 5, 39);
+    assert_eq!(bar(&mut app), thick);
+    mouse(&mut app, MouseEventKind::Moved, 5, 10);
+    assert_eq!(bar(&mut app), thin);
+    for past_the_frame in [40, 45] {
+        mouse(&mut app, MouseEventKind::Moved, 5, 39);
+        mouse(&mut app, MouseEventKind::Moved, 5, past_the_frame);
+        assert_eq!(bar(&mut app), thin, "column {past_the_frame}");
+    }
+
+    let left = MouseButton::Left;
+    mouse(&mut app, MouseEventKind::Down(left), 5, 39);
+    mouse(&mut app, MouseEventKind::Drag(left), 9, 45);
+    assert_eq!(bar(&mut app), thick, "held away from the bar");
+    mouse(&mut app, MouseEventKind::Up(left), 9, 45);
+    assert_eq!(bar(&mut app), thin);
+
+    mouse(&mut app, MouseEventKind::Down(left), 5, 39);
+    mouse(&mut app, MouseEventKind::Moved, 5, 10);
+    assert_eq!(bar(&mut app), thin, "a move without the button means the release was missed");
+}
+
+#[test]
 fn a_selection_stays_on_its_text_when_lines_below_it_fold_away() {
     let home = std::env::temp_dir().join(format!("agent-tui-fold-below-{}", std::process::id()));
     let mut app = test_app(&home);

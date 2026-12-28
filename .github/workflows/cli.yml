@@ -65,20 +65,19 @@ jobs:
       # C: is slow on Windows runners and D: holds the checkout, as uv's setup-dev-drive.ps1 found: cargo's registry and temp files go to D: too.
       - if: runner.os == 'Windows'
         run: printf '%s\n' 'CARGO_HOME=D:\.cargo' "TEMP=$RUNNER_TEMP" "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
-      # Tests run rg, fd and ImageMagick's convert; Ubuntu ships fd as fdfind.
+      # Tests run rg and fd; Ubuntu ships fd as fdfind.
       - if: runner.os == 'Linux'
         id: image
-        run: . /etc/os-release && echo "version=$ID-$VERSION_ID-$(dpkg --print-architecture)-$(dpkg-query -W 'libmagick*' | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
-      # The Azure apt mirror sometimes serves these 3.5 MB at 40 kB/s (105 s on a miss). imagemagick needs the image's libmagick at its exact version,
-      # so the key follows those packages alone: a hash of every package changed with each runner image and missed.
+        run: . /etc/os-release && echo "version=$ID-$VERSION_ID-$(dpkg --print-architecture)" >> "$GITHUB_OUTPUT"
+      # The Azure apt mirror sometimes serves these at 40 kB/s.
       - if: runner.os == 'Linux'
         id: debs
         uses: actions/cache@v6
         with:
           path: ~/debs
-          key: debs-${{ steps.image.outputs.version }}-ripgrep-fd-find-imagemagick
+          key: debs-${{ steps.image.outputs.version }}-ripgrep-fd-find
       - if: runner.os == 'Linux' && steps.debs.outputs.cache-hit != 'true'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends --download-only ripgrep fd-find imagemagick && mkdir -p ~/debs && cp /var/cache/apt/archives/*.deb ~/debs
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends --download-only ripgrep fd-find && mkdir -p ~/debs && cp /var/cache/apt/archives/*.deb ~/debs
       # Debs cached on another image can miss a dependency this one lacks; apt then fetches what is missing.
       - if: runner.os == 'Linux'
         run: |
@@ -101,7 +100,7 @@ jobs:
           tar xzf ripgrep-15.2.0-aarch64-apple-darwin.tar.gz -C bin --strip-components=1 ripgrep-15.2.0-aarch64-apple-darwin/rg
           tar xzf fd-v10.5.1-aarch64-apple-darwin.tar.gz -C bin --strip-components=1 fd-v10.5.1-aarch64-apple-darwin/fd
           echo "$PWD/bin" >> "$GITHUB_PATH"
-      # Release zips, as choco took 17 s, 5 of them only to start and find the image's ImageMagick already installed.
+      # Release zips, as choco took 17 s.
       - if: runner.os == 'Windows'
         working-directory: ${{ runner.temp }}
         run: |
@@ -115,7 +114,6 @@ jobs:
           7z e -y -obin ripgrep-15.2.0-x86_64-pc-windows-msvc.zip ripgrep-15.2.0-x86_64-pc-windows-msvc/rg.exe > /dev/null
           7z e -y -obin fd-v10.5.2-x86_64-pc-windows-msvc.zip fd-v10.5.2-x86_64-pc-windows-msvc/fd.exe > /dev/null
           cygpath -w "$PWD/bin" >> "$GITHUB_PATH"
-          cygpath -w "/c/Program Files"/ImageMagick-* >> "$GITHUB_PATH"
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable

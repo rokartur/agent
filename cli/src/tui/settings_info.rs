@@ -128,6 +128,20 @@ impl App {
         body
     }
 
+    /// One row for each `MEMORY.md` the model gets, in the warning color when part of it is left out.
+    fn memory_rows(&self) -> Vec<Line> {
+        let row = |key: &str, text: String, style| vec![span(format!("{key:<19}"), MUTED), span(text, style)];
+        let indexes = self.memory_indexes.lock().unwrap();
+        match indexes.as_deref() {
+            _ if !self.settings.memory_mode => vec![row("Memory:", "Off".into(), BRIGHT)],
+            None => vec![row("Memory:", "Not loaded yet".into(), BRIGHT)],
+            Some([]) => vec![row("Memory:", "No MEMORY.md".into(), BRIGHT)],
+            Some(indexes) => (indexes.iter().enumerate())
+                .map(|(i, index)| row(if i == 0 { "Memory:" } else { "" }, format!("{} · {}", index.path, index.summary()), if index.truncated() { WARN } else { BRIGHT }))
+                .collect(),
+        }
+    }
+
     pub(super) fn status_rows(&self) -> Vec<Line> {
         let mut rows = Vec::new();
         let mut field = |key: &str, value: String| rows.push(vec![span(format!("{key:<19}"), MUTED), span(value, BRIGHT)]);
@@ -165,6 +179,7 @@ impl App {
             }
         }
         field("Setting sources:", if sources.is_empty() { "Defaults".into() } else { sources.join(", ") });
+        rows.extend(self.memory_rows());
         let (servers, _) = self.mcp.list();
         let ready = servers.iter().filter(|s| matches!(s.status, crate::mcp::Status::Ready { .. })).count();
         let off = servers.iter().filter(|s| matches!(s.status, crate::mcp::Status::Off)).count();

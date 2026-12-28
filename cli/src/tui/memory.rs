@@ -1,5 +1,8 @@
 use super::*;
-use crate::agent::{memory::Directories, prompt};
+use crate::agent::{
+    memory::{Directories, below_home},
+    prompt,
+};
 use crate::settings::ContextSource;
 use std::{fs, io};
 
@@ -247,11 +250,7 @@ fn display_memory_path(path: &Path, home: &Path, project: &Path) -> String {
     if let Ok(local) = path.strip_prefix(project) {
         return Path::new(".").join(local).display().to_string();
     }
-    if let Ok(local) = path.strip_prefix(home) {
-        let prefix = if cfg!(windows) { "%USERPROFILE%" } else { "~" };
-        return Path::new(prefix).join(local).display().to_string();
-    }
-    path.display().to_string()
+    below_home(path, home)
 }
 
 fn format_bytes(bytes: u64) -> String {

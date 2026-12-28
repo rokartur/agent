@@ -592,6 +592,17 @@ struct TranscriptNav {
     anchor: Option<(usize, usize, bool)>,
 }
 
+/// The mouse holding a scrollbar's thumb.
+#[derive(Clone, Copy)]
+struct ScrollbarGrab {
+    /// The open dialog's scrollbar rather than the transcript's.
+    panel: bool,
+    /// Rows from the thumb's top down to the mouse.
+    below_top: usize,
+    /// Screen row the mouse was last on.
+    row: usize,
+}
+
 struct App {
     entries: Vec<Entry>,
     editor: Editor,
@@ -659,6 +670,7 @@ struct App {
     git_sidebar_shown: usize,
     plugins: crate::plugins::Plugins,
     instructions: Arc<Mutex<crate::agent::prompt::Instructions>>,
+    memory_indexes: Arc<Mutex<Option<Vec<crate::agent::memory::Index>>>>,
     mcp: crate::mcp::Mcp,
     /// The window whose own MCP servers the session has now; they leave with it.
     tools_client: Option<u64>,
@@ -751,6 +763,8 @@ struct App {
     selection: Selection,
     /// A selection drag held on the transcript's top row or below it, replayed on a timer so the view keeps scrolling without mouse motion.
     edge_drag: Option<(MouseEvent, Instant)>,
+    /// Set from a left press on a scrollbar until its release.
+    scrollbar_grab: Option<ScrollbarGrab>,
     layout: Layout,
     input_selection: Selection,
     /// The last left press landed on the editor, so drags and the release belong to `input_selection`.
@@ -1146,6 +1160,7 @@ impl App {
             git_sidebar_shown: 0,
             plugins: agent.plugins.clone(),
             instructions: agent.instructions.clone(),
+            memory_indexes: agent.memory_indexes.clone(),
             mcp: agent.mcp.clone(),
             tools_client: None,
             cwd: agent.cwd.clone(),
@@ -1205,6 +1220,7 @@ impl App {
             panel: None,
             selection: Selection::default(),
             edge_drag: None,
+            scrollbar_grab: None,
             layout: Layout::default(),
             input_selection: Selection::default(),
             selecting_input: false,
@@ -1661,7 +1677,9 @@ fn peer_source(from: &str, cwd: &str) -> String {
 // shortcut: notices carry no severity, so the wording decides; give Event::Notice a tone if this misfires.
 fn notice_tone(text: &str) -> Tone {
     let text = text.to_lowercase();
-    if text.contains("error") || text.contains("fail") {
+    if text.contains("is over the load limit") {
+        Tone::Warn
+    } else if text.contains("error") || text.contains("fail") {
         Tone::Error
     } else if text.contains("restart agent to use it") {
         Tone::Updated

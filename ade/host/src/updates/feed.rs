@@ -1,9 +1,10 @@
-//! Where updates come from: the GitHub releases of rokartur/agent, the same feed and channels as the Agent CLI. The
-//! feed only names a download; what makes it trusted is the signature `verify` checks after it lands, so a forged
-//! feed can point only at a build that check refuses.
+//! Where updates come from: the releases of rokartur/agent as agent.rokartur.com caches them (`site/nginx.conf`), the
+//! same releases and channels as the Agent CLI, without the limits GitHub sets per address. The feed only names a
+//! version; what makes its package trusted is the signature `verify` checks after it lands, so a forged feed can offer
+//! only a build that check refuses.
 //!
 //! `ADE_UPDATE_FEED_DIR`, an absolute folder with `releases.json` (the GitHub API's list) and the assets it names by
-//! bare file name, replaces GitHub for isolated tests. It changes where the bytes come from, never which key or which
+//! bare file name, replaces the site for isolated tests. It changes where the bytes come from, never which key or which
 //! Developer ID they must be signed by.
 //!
 //! curl is the system's (`tools.rs`), with Agent's environment: the user's proxy settings reach it. Its first argument,
@@ -18,9 +19,8 @@ use super::state::ReleaseNote;
 use super::tools;
 use super::version::{is_newer, is_valid};
 
-pub const RELEASES_API: &str = "https://api.github.com/repos/rokartur/agent/releases?per_page=30";
-/// Every download URL starts here: a feed that names another host is not followed.
-pub const DOWNLOADS: &str = "https://github.com/rokartur/agent/releases/download/";
+/// Laid out as a `Mirror`: `releases.json`, GitHub's list, beside a folder of packages per tag.
+const SITE: &str = "https://agent.rokartur.com/releases/download/";
 /// The notes shown for an update; older ones are counted, not shown.
 const NOTES_SHOWN: usize = 5;
 /// One release body in the pill, at most.
@@ -57,18 +57,22 @@ pub fn platform() -> Option<Platform> {
 pub enum Source {
     /// Administrator-selected HTTPS directory with releases.json and signed v<version>/ packages.
     Mirror(String),
-    Github,
+    Site,
     /// A folder standing in for the releases, for tests.
     Local(PathBuf),
 }
 
 impl Source {
-    /// GitHub, unless `ADE_UPDATE_FEED_DIR` names an absolute folder.
+    /// The site, unless `ADE_UPDATE_FEED_DIR` names an absolute folder.
     pub fn from_env() -> Source {
         match std::env::var_os(FEED_ENV).map(PathBuf::from) {
             Some(dir) if dir.is_absolute() => Source::Local(dir),
-            _ => Source::Github,
+            _ => Source::Site,
         }
+    }
+
+    fn base(&self) -> &str {
+        if let Source::Mirror(base) = self { base } else { SITE }
     }
 }
 
@@ -76,7 +80,7 @@ impl Source {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Offer {
     pub version: String,
-    /// An `https://github.com/rokartur/agent/releases/download/` URL, or a file in the local feed.
+    /// A URL under the site or the mirror, or a file in the local feed.
     pub location: String,
     /// The size the feed declares; the download must have exactly this many bytes.
     pub size: u64,
@@ -109,22 +113,18 @@ impl CheckError {
 pub fn fetch(source: &Source) -> Result<Value, CheckError> {
     let text = match source {
         Source::Local(dir) => std::fs::read_to_string(dir.join("releases.json")).map_err(|error| CheckError::Offline(format!("Cannot read the test feed in {}: {error}.", dir.display())))?,
-        Source::Github | Source::Mirror(_) => {
-            let endpoint = match source {
-                Source::Mirror(base) => format!("{base}releases.json"),
-                _ => RELEASES_API.to_string(),
-            };
+        Source::Site | Source::Mirror(_) => {
             let output = tools::tool("curl")
                 .map_err(CheckError::Offline)?
                 .command()
                 .args(["-q", "-sS", "-f", "-L", "--proto", "=https", "--proto-redir", "=https", "--max-time", "20", "--max-filesize", "5000000"])
-                .args(["-H", "Accept: application/vnd.github+json", "-H", concat!("User-Agent: Agent/", env!("CARGO_PKG_VERSION")), &endpoint])
+                .args(["-H", concat!("User-Agent: Agent/", env!("CARGO_PKG_VERSION")), &format!("{}releases.json", source.base())])
                 .output()
                 .map_err(|error| CheckError::Offline(format!("Cannot run curl to check for updates: {error}.")))?;
             if !output.status.success() {
                 return Err(curl_error(source, output.status.code(), &String::from_utf8_lossy(&output.stderr), "check for updates"));
             }
-            String::from_utf8(output.stdout).map_err(|_| CheckError::Malformed("GitHub answered the update check with text that is not UTF-8.".into()))?
+            String::from_utf8(output.stdout).map_err(|_| CheckError::Malformed("The release list is not UTF-8.".into()))?
         }
     };
     serde_json::from_str(&text).map_err(|error| CheckError::Malformed(format!("The release list is not JSON: {error}.")))
@@ -132,18 +132,14 @@ pub fn fetch(source: &Source) -> Result<Value, CheckError> {
 
 /// curl's exit code in words, for `doing` ("check for updates"): 6, 7 and 28 mean no connection, 22 an HTTP error.
 pub fn curl_error(source: &Source, code: Option<i32>, stderr: &str, doing: &str) -> CheckError {
-    let mirror = matches!(source, Source::Mirror(_));
     let line = stderr.lines().find(|line| !line.trim().is_empty()).unwrap_or("").trim().trim_start_matches("curl: ");
     // `(22) The requested URL returned error: 403` without curl's own number.
     let detail = line.strip_prefix('(').and_then(|rest| rest.split_once(") ")).filter(|(number, _)| number.chars().all(|c| c.is_ascii_digit())).map_or(line, |(_, text)| text);
     match code {
         Some(6 | 7 | 28 | 35 | 52 | 56) => CheckError::Offline(format!(
             "Cannot reach {} to {doing} ({detail}). Agent keeps running this version; try again when you are online.",
-            if mirror { "your organization's release feed" } else { "GitHub" }
+            if matches!(source, Source::Mirror(_)) { "your organization's release feed" } else { "agent.rokartur.com" }
         )),
-        Some(22) if !mirror && (detail.contains("403") || detail.contains("429")) => {
-            CheckError::Refused(format!("GitHub refused to let Agent {doing} ({detail}). It allows 60 requests an hour per address without a login; try again later."))
-        }
         _ => CheckError::Refused(format!("Could not {doing} ({detail}). Agent keeps running this version; try again later.")),
     }
 }
@@ -181,18 +177,19 @@ pub fn offer(releases: &Value, include_pre_releases: bool, current: &str, platfo
 fn package(release: &Value, platform: &Platform, source: &Source) -> Option<(String, u64)> {
     let asset = release["assets"].as_array()?.iter().find(|asset| asset["name"] == platform.asset)?;
     let size = asset["size"].as_u64().filter(|size| (1..=MAX_PACKAGE).contains(size))?;
-    let url = asset["browser_download_url"].as_str().unwrap_or_default();
     let location = match source {
-        // Pins the host and keeps a value curl would read as an option out of its arguments.
-        Source::Github => url.strip_prefix(DOWNLOADS).filter(|rest| !rest.contains("..") && !rest.contains('?') && !rest.contains('#')).map(|_| url.to_string())?,
-        Source::Mirror(base) => {
+        // Built from the tag, never from an address the feed names.
+        Source::Site | Source::Mirror(_) => {
             let tag = release["tag_name"].as_str()?;
             if !tag.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b'+')) {
                 return None;
             }
-            format!("{base}{tag}/{}", platform.asset)
+            format!("{}{tag}/{}", source.base(), platform.asset)
         }
-        Source::Local(dir) => (!url.is_empty() && !url.contains(['/', '\\', ':']) && url != "..").then(|| dir.join(url).to_string_lossy().into_owned())?,
+        Source::Local(dir) => {
+            let url = asset["browser_download_url"].as_str().unwrap_or_default();
+            (!url.is_empty() && !url.contains(['/', '\\', ':']) && url != "..").then(|| dir.join(url).to_string_lossy().into_owned())?
+        }
     };
     Some((location, size))
 }
@@ -212,7 +209,7 @@ pub fn download(source: &Source, offer: &Offer, to: &Path, progress: &dyn Fn(u64
         Source::Local(_) => {
             std::fs::copy(&offer.location, to).map_err(|error| format!("Cannot copy the update from the test feed: {error}."))?;
         }
-        Source::Github | Source::Mirror(_) => {
+        Source::Site | Source::Mirror(_) => {
             let mut child = tools::tool("curl")?
                 .command()
                 .args(["-q", "-sS", "-f", "-L", "--proto", "=https", "--proto-redir", "=https", "--max-time", "1800", "--speed-limit", "1024", "--speed-time", "60"])
@@ -294,29 +291,28 @@ mod tests {
             release("v0.1.149", false, &["ADE-macos-arm64.zip"]),
             {"tag_name": "v0.2.0", "draft": true, "prerelease": false, "assets": [{"name": "ADE-macos-arm64.zip", "size": 1, "browser_download_url": "https://github.com/rokartur/agent/releases/download/v0.2.0/ADE-macos-arm64.zip"}]},
         ]);
-        let stable = offer(&releases, false, "0.1.149", &MAC, &Source::Github).unwrap().unwrap();
+        let stable = offer(&releases, false, "0.1.149", &MAC, &Source::Site).unwrap().unwrap();
         assert_eq!(stable.version, "0.1.151");
-        assert_eq!(stable.location, "https://github.com/rokartur/agent/releases/download/v0.1.151/ADE-macos-arm64.zip");
+        assert_eq!(stable.location, "https://agent.rokartur.com/releases/download/v0.1.151/ADE-macos-arm64.zip");
         assert_eq!(stable.notes.iter().map(|note| note.version.as_str()).collect::<Vec<_>>(), ["0.1.151", "0.1.150"]);
         assert!(!stable.pre_release);
-        let pre = offer(&releases, true, "0.1.149", &MAC, &Source::Github).unwrap().unwrap();
+        let pre = offer(&releases, true, "0.1.149", &MAC, &Source::Site).unwrap().unwrap();
         assert_eq!((pre.version.as_str(), pre.pre_release), ("0.1.152-beta.1", true));
-        assert_eq!(offer(&releases, false, "0.1.151", &MAC, &Source::Github).unwrap(), None);
+        assert_eq!(offer(&releases, false, "0.1.151", &MAC, &Source::Site).unwrap(), None);
         // A pre-release user switching to stable is not offered an older stable build: no downgrade.
-        assert_eq!(offer(&releases, false, "0.1.152-beta.1", &MAC, &Source::Github).unwrap(), None);
+        assert_eq!(offer(&releases, false, "0.1.152-beta.1", &MAC, &Source::Site).unwrap(), None);
     }
 
     #[test]
-    fn a_package_elsewhere_or_of_a_wrong_size_is_not_offered() {
+    fn a_package_comes_from_no_address_the_feed_names_and_needs_a_real_size() {
         let mut elsewhere = release("v0.1.150", false, &["ADE-macos-arm64.zip"]);
         elsewhere["assets"][0]["browser_download_url"] = json!("https://example.com/ADE-macos-arm64.zip");
-        assert_eq!(offer(&json!([elsewhere]), false, "0.1.149", &MAC, &Source::Github).unwrap(), None);
-        let mut dashed = release("v0.1.150", false, &["ADE-macos-arm64.zip"]);
-        dashed["assets"][0]["browser_download_url"] = json!("-o/etc/passwd");
-        assert_eq!(offer(&json!([dashed]), false, "0.1.149", &MAC, &Source::Github).unwrap(), None);
+        assert_eq!(offer(&json!([elsewhere]), false, "0.1.149", &MAC, &Source::Site).unwrap().unwrap().location, "https://agent.rokartur.com/releases/download/v0.1.150/ADE-macos-arm64.zip");
+        let climbing = release("v0.1.150-../../x", false, &["ADE-macos-arm64.zip"]);
+        assert_eq!(offer(&json!([climbing]), true, "0.1.149", &MAC, &Source::Site).unwrap(), None);
         let mut empty = release("v0.1.150", false, &["ADE-macos-arm64.zip"]);
         empty["assets"][0]["size"] = json!(0);
-        assert_eq!(offer(&json!([empty]), false, "0.1.149", &MAC, &Source::Github).unwrap(), None);
+        assert_eq!(offer(&json!([empty]), false, "0.1.149", &MAC, &Source::Site).unwrap(), None);
         let local = Source::Local("/feed".into());
         let mut escaping = release("v0.1.150", false, &["ADE-macos-arm64.zip"]);
         escaping["assets"][0]["browser_download_url"] = json!("../secret.zip");
@@ -329,28 +325,25 @@ mod tests {
     #[test]
     fn long_histories_show_five_notes_and_count_the_rest() {
         let releases: Vec<_> = (150..160).map(|patch| release(&format!("v0.1.{patch}"), false, &["ADE-macos-arm64.zip"])).collect();
-        let offered = offer(&json!(releases), false, "0.1.149", &MAC, &Source::Github).unwrap().unwrap();
+        let offered = offer(&json!(releases), false, "0.1.149", &MAC, &Source::Site).unwrap().unwrap();
         assert_eq!(offered.version, "0.1.159");
         assert_eq!(offered.notes.len(), 5);
         assert_eq!(offered.omitted, 5);
-        assert!(matches!(offer(&json!({"message": "rate limited"}), false, "0.1.149", &MAC, &Source::Github), Err(CheckError::Malformed(_))));
+        assert!(matches!(offer(&json!({"message": "rate limited"}), false, "0.1.149", &MAC, &Source::Site), Err(CheckError::Malformed(_))));
     }
 
     #[test]
     fn curl_failures_say_whether_to_wait_or_retry() {
         assert!(
-            matches!(curl_error(&Source::Github, Some(6), "curl: (6) Could not resolve host: api.github.com", "check for updates"), CheckError::Offline(message) if message.contains("Could not resolve host"))
+            matches!(curl_error(&Source::Site, Some(6), "curl: (6) Could not resolve host: agent.rokartur.com", "check for updates"), CheckError::Offline(message) if message.contains("Could not resolve host"))
         );
-        assert!(
-            matches!(curl_error(&Source::Github, Some(22), "curl: (22) The requested URL returned error: 403", "check for updates"), CheckError::Refused(message) if message.contains("60 requests an hour"))
-        );
-        // Nothing the organization's own feed answers is put on GitHub.
+        // Nothing the organization's own feed answers is put on the site.
         let mirror = Source::Mirror("https://example.org/agent/".into());
         for (code, stderr) in [(7, "curl: (7) Failed to connect"), (22, "curl: (22) The requested URL returned error: 403")] {
-            assert!(!curl_error(&mirror, Some(code), stderr, "check for updates").message().contains("GitHub"));
+            assert!(!curl_error(&mirror, Some(code), stderr, "check for updates").message().contains("agent.rokartur.com"));
         }
         assert_eq!(
-            curl_error(&Source::Github, Some(22), "curl: (22) The requested URL returned error: 500\n", "download the update"),
+            curl_error(&Source::Site, Some(22), "curl: (22) The requested URL returned error: 500\n", "download the update"),
             CheckError::Refused("Could not download the update (The requested URL returned error: 500). Agent keeps running this version; try again later.".into())
         );
     }

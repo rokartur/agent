@@ -226,7 +226,7 @@ impl Agent {
         self.anchors = Anchors::new(&session.id);
         self.anchors.editor = editor;
         self.nested_instructions.clear();
-        self.memory_notes.clear();
+        self.forget_memory();
         self.history.apply(json!({"type": "checkpoints_reset"}))?;
         if self.snapshots.is_some() {
             self.snapshots = Snapshots::open(&self.home, &cwd);
@@ -300,7 +300,7 @@ impl Agent {
         self.spent = saved.spent;
         self.pending_title = None;
         self.nested_instructions.clear();
-        self.memory_notes.clear();
+        self.forget_memory();
         self.instructions.lock().unwrap().restore(saved.nested_sources);
         self.extra_dirs = saved.extra_dirs;
         self.message_thread = api::MessageThread::default();

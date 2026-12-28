@@ -1,6 +1,6 @@
 # Architecture
 
-One binary, no async runtime: threads and `mpsc` channels. HTTP is `ureq` with rustls; JSON is `serde_json::Value` throughout, no typed request or response structs. The dependency list in `Cargo.toml` is the whole third-party surface: `crossterm`, `pulldown-cmark`, `ring`, `rquickjs`, `ureq`, `unicode-width`, `libc`, `serde_json`.
+One binary, no async runtime: threads and `mpsc` channels. HTTP is `ureq` with rustls; JSON is `serde_json::Value` throughout, no typed request or response structs. The dependency list in `Cargo.toml` is the whole third-party surface: `crossterm`, `image`, `pulldown-cmark`, `ring`, `rquickjs`, `ureq`, `unicode-width`, `libc`, `serde_json`.
 
 ## Module map
 
@@ -19,10 +19,10 @@ One binary, no async runtime: threads and `mpsc` channels. HTTP is `ureq` with r
 | `plugins.rs` | JSON-RPC plugins under `~/.agents/plugins/<name>/`. Protocol in `../../plugins/README.md`. |
 | `acp.rs` | `agent acp`: Agent Client Protocol server for editors. |
 | `headroom.rs` | Installs and syncs the local `headroom proxy` service. |
-| `image.rs` | Pasted and dropped images: ImageMagick resize to the provider's side limit, a file for an image that has none. |
+| `image.rs` | Pasted and dropped images: a file for an image that has none. `fit_history` turns a PNG, GIF or WebP over 500 KB into a JPEG of the same width and height before it is saved to the session (only a side over the provider's limit is scaled down), with the `image` crate on the worker thread, so no external program is needed. |
 | `settings.rs` | `~/.agents/settings.json`, validated against the embedded `settings.schema.json`. |
 | `process.rs` | Child process helpers, `installed(binary)`. |
-| `update.rs` | Self-update from GitHub releases, or to a named version or channel (`agent update`); only CI builds update themselves. `STORE_FORMAT` is what decides whether an older release may replace this one: raise it with any change to the session files that an older release cannot read. |
+| `update.rs` | Self-update from the GitHub releases that agent.rokartur.com caches (`../../site/nginx.conf`), or to a named version or channel (`agent update`); only CI builds update themselves. `STORE_FORMAT` is what decides whether an older release may replace this one: raise it with any change to the session files that an older release cannot read. |
 | `worktree.rs` | `git worktree` wrappers for `/worktree`, `EnterWorktree`, `ExitWorktree`. |
 
 `src/tui/mod.rs` holds the `App` struct and the event loop. The key handler is in `input.rs`, rendering in `view.rs`, `footer.rs`, `screens.rs` and `transcript.rs`, and each family of panels in its own `*_panels.rs`.
@@ -42,7 +42,7 @@ The split rule: the worker thread mutates conversation state, the UI thread read
 
 1. `Agent::prompt` (`agent/mod.rs`) builds the user message: `!cmd` shell output captured earlier, pending todo notes, pasted images, then the text. It is appended to `messages` and to the session journal.
 2. `run_turns` loops:
-   - Auto-compact when `last_context_tokens` passed `context_window - reserve_tokens`. A reply that ends shortly before that starts the summary in the background (`start_precompute`, [sessions.md](sessions.md)).
+   - Auto-compact when `last_context_tokens` passed `context_window - reserve_tokens`. A reply that ends shortly before that starts the summary in the background (`start_precompute`, [sessions.md](sessions.md)). A 413 compacts too and sends the request again, once until the next reply.
    - `provider_view` is what the model sees: compaction summaries in place of the originals.
    - `advance_clearing` moves the cut of cleared tool results and adds its clearing edit to the request; `Client::send` applies it.
    - `api::request` builds the Anthropic-shaped request with cache breakpoints; `Client::send` picks an account, translates for the provider and streams deltas back as `Event::Text`, `Event::Thinking`, `Event::Notice`.

@@ -261,6 +261,8 @@ pub struct Agent {
     context_source: crate::settings::ContextSource,
     memory_mode: bool,
     memory_notes: String,
+    /// The indexes in `memory_notes`, shared with /status; None until they are read.
+    pub memory_indexes: Arc<Mutex<Option<Vec<memory::Index>>>>,
     /// A Code script is making the call in progress, so its Bash commands run as written.
     in_script: bool,
     /// The auto-mode reviewer allowed the Code script now running, so its calls skip the reviewer.
@@ -657,6 +659,7 @@ impl Agent {
             context_source: settings.context_source,
             memory_mode: settings.memory_mode,
             memory_notes: String::new(),
+            memory_indexes: Arc::default(),
             in_script: false,
             script_reviewed: false,
             waited_on_user: Duration::ZERO,
@@ -960,16 +963,14 @@ impl Agent {
     fn run_turns(&mut self, emit: &mut dyn FnMut(Event)) -> Result<String, String> {
         self.edited.clear();
         let mut fix_rounds = 0;
+        let mut compacted_for_size = false;
         loop {
             if let Some(mut work) = self.between_requests.take() {
                 work(self);
                 self.between_requests = Some(work);
             }
             if self.auto_compact && self.last_context_tokens > self.context_window.saturating_sub(self.reserve_tokens) {
-                emit(Event::Notice("Compacting context...".into()));
-                if let Some(summary) = self.compact(None)? {
-                    emit(Event::Compacted { summary });
-                }
+                self.compact_in_turn(emit)?;
             }
             self.refresh_memory(emit);
             let messages = self.provider_view();
@@ -996,6 +997,14 @@ impl Agent {
             });
             let mut reply = match sent {
                 Ok(reply) => reply,
+                // Images fill the size limit long before the token limit that auto-compact watches.
+                Err(error) if error.starts_with(api::TOO_LARGE) => {
+                    if self.auto_compact && !compacted_for_size && self.compact_in_turn(emit)? {
+                        compacted_for_size = true;
+                        continue;
+                    }
+                    return Err(format!("{error} The conversation is too large to send: /compact it, or /rewind to before the last images."));
+                }
                 Err(error) => {
                     // Each retry needs a strictly lower limit, so a provider repeating the same one ends the turn.
                     let Some(limit) = context::limit_in_error(&error).filter(|&limit| limit < self.provider_window) else { return Err(error) };
@@ -1005,6 +1014,7 @@ impl Agent {
                     continue;
                 }
             };
+            compacted_for_size = false;
             drop_reminders(&mut reply.message);
             self.turns += 1;
             self.record_usage(reply.usage);
@@ -1206,6 +1216,14 @@ impl Agent {
         }
     }
 
+    /// Returns whether there was anything old enough to summarize.
+    fn compact_in_turn(&mut self, emit: &mut dyn FnMut(Event)) -> Result<bool, String> {
+        emit(Event::Notice("Compacting context...".into()));
+        let Some(summary) = self.compact(None)? else { return Ok(false) };
+        emit(Event::Compacted { summary });
+        Ok(true)
+    }
+
     fn push_tool_results(&mut self, mut results: Vec<Value>, stopped: bool, emit: &mut dyn FnMut(Event)) -> Result<bool, String> {
         let count = results.len();
         let indices = if stopped { Vec::new() } else { self.append_queued(&mut results, emit) };
@@ -1235,7 +1253,10 @@ impl Agent {
     }
 
     /// Saves `entry` to the session file, then applies it to `history`, so memory matches what a resume rebuilds.
-    fn record(&mut self, entry: Value) -> Result<(), String> {
+    fn record(&mut self, mut entry: Value) -> Result<(), String> {
+        if let Some(message) = entry.get_mut("message") {
+            crate::image::fit_history(std::slice::from_mut(message));
+        }
         self.session.append(&entry)?;
         self.history.apply(entry)
     }
@@ -1281,12 +1302,16 @@ impl Agent {
     pub fn reload_instructions(&mut self, settings: &Settings) {
         let mut trace = self.instructions.lock().unwrap();
         let source_changed = self.context_source != settings.context_source || trace.external_imports != settings.imports_external(&self.cwd);
-        if trace.invalidate_nested(source_changed, settings) {
+        let changed = trace.invalidate_nested(source_changed, settings);
+        if changed {
             self.nested_instructions.clear();
-            self.memory_notes.clear();
         }
         self.context_source = settings.context_source;
         self.system = trace.build(&self.agent_dir, &self.cwd, settings);
+        drop(trace);
+        if changed {
+            self.forget_memory();
+        }
     }
 
     /// Applies `settings` except the permission mode, whose owner writes it: a late write here could undo a newer, stricter one.

@@ -6,7 +6,7 @@ Only the latest release gets security fixes. The agent updates itself, so most u
 
 ## Updates and downloads
 
-Releases are built by GitHub Actions when a `v*` tag is pushed. The updater and `install.sh` download the binary from the GitHub release over HTTPS and compare it with the `SHA256SUMS` file of the same release. This check finds a damaged or incomplete download. It does not protect against a release that was replaced on GitHub, because the checksum comes from the same place as the binary. Releases are not signed.
+Releases are built by GitHub Actions when a `v*` tag is pushed. The updaters and `install.sh` download the files over HTTPS from `agent.rokartur.com`, which fetches them from the GitHub release and keeps a copy. The CLI compares the binary with the `SHA256SUMS` file of the same release. This check finds a damaged or incomplete download. It does not protect against a release that was replaced on GitHub or on `agent.rokartur.com`, because the checksum comes from the same place as the binary. CLI releases are not signed. The desktop app installs an update only with a valid signature.
 
 ## Report a vulnerability
 

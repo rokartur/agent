@@ -543,6 +543,7 @@ fn start_worker(app: &mut App, messages: Vec<Value>) -> Receiver<Msg> {
     app.session_id = agent.session.id.clone();
     app.session_path = agent.session.display_path();
     app.plan = agent.plan.clone();
+    app.memory_indexes = agent.memory_indexes.clone();
     app.permission_mode = agent.permission_mode.clone();
     app.commands = commands;
     app.events = events.clone();
@@ -550,6 +551,35 @@ fn start_worker(app: &mut App, messages: Vec<Value>) -> Receiver<Msg> {
     worker::spawn_worker(agent, app.settings.clone(), std::thread::spawn(Vec::new), ResumeOptions::default(), work, events);
     app.handle(inbox.recv_timeout(Duration::from_secs(3)).unwrap());
     inbox
+}
+
+#[test]
+fn a_memory_index_over_the_limit_warns_at_start_and_in_status() {
+    with_app("memory-limit", |app| {
+        for (dir, lines) in [(app.home.join(".agents/memory"), 201), (app.cwd.join(".agents/memory"), 2)] {
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("MEMORY.md"), "- note\n".repeat(lines)).unwrap();
+        }
+        let memory = |app: &App| -> Vec<(String, Style)> {
+            let rows = app.status_rows();
+            let start = rows.iter().position(|row| text(row).starts_with("Memory:")).unwrap();
+            rows[start..].iter().take_while(|row| !text(row).starts_with("MCP")).map(|row| (row[1].text.replace('\\', "/").replace("%USERPROFILE%", "~"), row[1].style)).collect()
+        };
+        assert_eq!(memory(app), [("Not loaded yet".into(), BRIGHT)]);
+        let inbox = start_worker(app, vec![]);
+        app.handle(inbox.recv_timeout(Duration::from_secs(3)).unwrap());
+        let Some(Item::System { source, text, tone: Tone::Warn }) = app.entries.last().map(|entry| &entry.item) else { panic!("no warning") };
+        assert!(source == "memory" && text.contains("is over the load limit: 200 of 201 lines loaded"), "{source}: {text}");
+        assert_eq!(
+            memory(app),
+            [
+                ("~/.agents/memory/MEMORY.md · 200 of 201 lines loaded, 1406 characters (limit: 200 lines, 25000 characters)".into(), WARN),
+                ("~/project/.agents/memory/MEMORY.md · 2 lines, 13 characters".into(), BRIGHT),
+            ]
+        );
+        app.settings.memory_mode = false;
+        assert_eq!(memory(app), [("Off".into(), BRIGHT)]);
+    });
 }
 
 #[test]
@@ -1344,6 +1374,29 @@ fn a_long_permission_scrolls_and_keeps_its_options_on_screen() {
         assert!(has(&rows, "step-60.") && has(&rows, "→ 1. Yes") && has(&rows, &format!("↑ {} more rows", 60 - page)), "{rows:#?}");
         assert!(decision.try_recv().is_err());
         assert!(!has(&screen(app, 80, 100), "more rows"), "a tall terminal shows it whole");
+    });
+}
+
+#[test]
+fn the_scrollbar_of_a_long_permission_follows_the_mouse() {
+    with_app("permission-scrollbar", |app| {
+        let command: Vec<String> = (1..=60).map(|n| format!("echo step-{n}.")).collect();
+        let request = crate::agent::permissions::request_for("Bash", &json!({"command": command.join("\n")}), &[]).unwrap();
+        let (reply, decision) = mpsc::channel();
+        app.handle(Msg::Agent(Event::Permission { call: None, request, reply }));
+        let rows = screen(app, 80, 24);
+        let has = |rows: &[String], needle: &str| rows.iter().any(|row| row.contains(needle));
+        let thumb = rows.iter().rposition(|row| row.ends_with('╷')).unwrap() as u16;
+        let mouse = |kind, row| MouseEvent { kind, row, column: 79, modifiers: KeyModifiers::NONE };
+        app.mouse(mouse(MouseEventKind::Moved, thumb));
+        assert!(screen(app, 80, 24)[thumb as usize].ends_with('▗'));
+        app.mouse(mouse(MouseEventKind::Down(MouseButton::Left), thumb));
+        app.mouse(mouse(MouseEventKind::Drag(MouseButton::Left), 23));
+        assert!(has(&screen(app, 80, 24), "step-60."));
+        app.mouse(mouse(MouseEventKind::Drag(MouseButton::Left), 0));
+        assert!(has(&screen(app, 80, 24), "step-1."));
+        app.mouse(mouse(MouseEventKind::Up(MouseButton::Left), 0));
+        assert!(app.scroll == 0 && decision.try_recv().is_err());
     });
 }
 

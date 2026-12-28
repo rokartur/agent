@@ -11,10 +11,26 @@ impl App {
         let row = mouse.row as usize;
         self.edge_drag = None;
         if mouse.kind == MouseEventKind::Moved {
+            // No button is down: a release outside the window never arrived.
+            self.scrollbar_grab = None;
             self.hover = Some((row, mouse.column as usize));
             return;
         }
         self.hover = Some((row, mouse.column as usize));
+        if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
+            self.grab_scrollbar(row, mouse.column as usize);
+        }
+        if let Some(grab) = self.scrollbar_grab
+            && matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left) | MouseEventKind::Drag(MouseButton::Left) | MouseEventKind::Up(MouseButton::Left))
+        {
+            if mouse.kind == MouseEventKind::Up(MouseButton::Left) {
+                self.scrollbar_grab = None;
+            } else if row != grab.row {
+                // Only a new row scrolls: one row can stand for hundreds of lines, so a sideways move must not snap to its first.
+                self.drag_scrollbar(ScrollbarGrab { row, ..grab });
+            }
+            return;
+        }
         if mouse.kind == MouseEventKind::Down(MouseButton::Left) && self.layout.on_jump_pill(self.scroll, row, mouse.column as usize) {
             self.scroll = 0;
             return;
@@ -98,6 +114,30 @@ impl App {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Takes hold of the scrollbar at this cell. A press off the thumb first brings the thumb's middle there.
+    fn grab_scrollbar(&mut self, row: usize, column: usize) {
+        self.scrollbar_grab = None;
+        let Some((panel, bar)) = self.layout.scrollbar_at(self.scroll, row, column) else { return };
+        let thumb = scrollbar_thumb(bar.total, bar.visible, bar.scroll);
+        let at = row - bar.top;
+        if thumb.contains(&at) {
+            self.scrollbar_grab = Some(ScrollbarGrab { panel, below_top: at - thumb.start, row });
+        } else {
+            self.drag_scrollbar(ScrollbarGrab { panel, below_top: thumb.len() / 2, row });
+        }
+    }
+
+    fn drag_scrollbar(&mut self, grab: ScrollbarGrab) {
+        self.scrollbar_grab = Some(grab);
+        let Some(bar) = self.layout.scrollbar(grab.panel, self.scroll) else { return };
+        let scroll = scroll_at_thumb(bar.total, bar.visible, grab.row.saturating_sub(bar.top + grab.below_top));
+        if grab.panel {
+            self.panel_scroll = Some(bar.total - bar.visible - scroll);
+        } else {
+            self.scroll = scroll;
         }
     }
 
