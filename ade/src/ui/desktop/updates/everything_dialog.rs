@@ -190,6 +190,7 @@ impl UpdateEverything {
         self.dialog = Some(
             wide(Dialog::of(&shown, |view, dialog, window, cx| view.content(dialog, window, cx)), 40., window)
                 .name(name)
+                .fades()
                 // Once the restart began it is not stopped by closing the window, and a question has to be answered or
                 // declined.
                 .on_ask(move |_, _, cx| asked.read(cx).may_close())

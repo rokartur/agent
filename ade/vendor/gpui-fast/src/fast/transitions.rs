@@ -144,7 +144,8 @@ impl Paint {
         }
     }
 
-    fn between(self, to: Paint, at: f32) -> Paint {
+    /// An element without a color of its own has the `inherited` one.
+    fn between(self, to: Paint, at: f32, inherited: &impl Fn() -> Hsla) -> Paint {
         let color = |from: Option<Hsla>, to: Option<Hsla>| match (from, to) {
             (Some(from), Some(to)) => Some(mix(from, to, at)),
             _ => to,
@@ -152,7 +153,7 @@ impl Paint {
         Paint {
             background: color(self.background, to.background),
             border: color(self.border, to.border),
-            text: color(self.text, to.text),
+            text: (self.text.is_some() || to.text.is_some()).then(|| mix(self.text.unwrap_or_else(inherited), to.text.unwrap_or_else(inherited), at)),
         }
     }
 
@@ -303,7 +304,8 @@ pub(crate) fn apply(moving: &mut Option<Moving>, transition: Transition, pace: P
         moves = true;
     }
     let lasts = if only_opacity { Duration::ZERO } else { lasts };
-    if let Some(paint) = moving.paint.towards(paint, now, lasts, true, |_, at| ease(at), |from, to, at| from.between(*to, at)) {
+    let inherited = || window.text_style().color;
+    if let Some(paint) = moving.paint.towards(paint, now, lasts, true, |_, at| ease(at), |from, to, at| from.between(*to, at, &inherited)) {
         paint.write(style);
         moves = true;
     }

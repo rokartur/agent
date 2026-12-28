@@ -707,15 +707,24 @@ fn paint_line(
                             finished_strikethrough = current_strikethrough.take();
                         }
                         if let Some(run_strikethrough) = style_run.strikethrough.as_ref() {
+                            // Agent's change: where the browser has it, a third of the ascent over the
+                            // baseline, a tenth of the letters' size thick unless told otherwise.
+                            let thickness = if run_strikethrough.thickness == px(1.) {
+                                let scale = window.scale_factor();
+                                px((f32::from(layout.font_size) * scale / 10.).round().max(1.) / scale)
+                            } else {
+                                run_strikethrough.thickness
+                            };
                             current_strikethrough.get_or_insert((
                                 point(
                                     glyph_origin.x,
-                                    glyph_origin.y
-                                        + (((layout.ascent * 0.5) + baseline_offset.y) * 0.5),
+                                    glyph_origin.y + baseline_offset.y
+                                        - layout.ascent / 3.
+                                        - thickness * 0.5,
                                 ),
                                 StrikethroughStyle {
                                     color: Some(run_strikethrough.color.unwrap_or(style_run.color)),
-                                    thickness: run_strikethrough.thickness,
+                                    thickness,
                                 },
                             ));
                         }
@@ -927,6 +936,11 @@ pub(super) fn paint_line_background(
         align_width,
         wrap_boundaries,
     );
+    // Agent's change: the ground of a text is as high as its letters, as in the browser, not as its line.
+    let scale = window.scale_factor();
+    let snapped = |length: Pixels| px((f32::from(length) * scale).round() / scale);
+    let tall = snapped(layout.ascent) + snapped(layout.descent);
+    let over = (line_height - tall) * 0.5;
     window.paint_layer(line_bounds, |window| {
         let mut decoration_runs = decoration_runs.iter();
         let mut wraps = wrap_boundaries.iter().peekable();
@@ -967,8 +981,8 @@ pub(super) fn paint_line_background(
                         }
                         window.paint_quad(fill(
                             Bounds {
-                                origin: *background_origin,
-                                size: size(glyph_origin.x - background_origin.x, line_height),
+                                origin: *background_origin + point(px(0.), over),
+                                size: size(glyph_origin.x - background_origin.x, tall),
                             },
                             *background_color,
                         ));
@@ -1033,8 +1047,8 @@ pub(super) fn paint_line_background(
                     };
                     window.paint_quad(fill(
                         Bounds {
-                            origin: background_origin,
-                            size: size(width, line_height),
+                            origin: background_origin + point(px(0.), over),
+                            size: size(width, tall),
                         },
                         background_color,
                     ));
@@ -1055,8 +1069,8 @@ pub(super) fn paint_line_background(
             };
             window.paint_quad(fill(
                 Bounds {
-                    origin: background_origin,
-                    size: size(last_line_end_x - background_origin.x, line_height),
+                    origin: background_origin + point(px(0.), over),
+                    size: size(last_line_end_x - background_origin.x, tall),
                 },
                 background_color,
             ));

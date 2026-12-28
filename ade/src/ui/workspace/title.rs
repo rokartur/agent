@@ -372,7 +372,7 @@ impl Workspace {
         let mut tools = Vec::new();
         if open {
             let (label, icon) = if maximized { ("Restore panel size", "minimize-2") } else { ("Maximize panel", "maximize-2") };
-            tools.push(Tool::new(label, icon).pressed(maximized).on_click(cx.listener(|workspace, _, _, cx| workspace.maximize(cx))));
+            tools.push(Tool::new(label, icon).id("maximize").pressed(maximized).on_click(cx.listener(|workspace, _, _, cx| workspace.maximize(cx))));
         }
         if sheet {
             tools.push(self.details_tool().on_click(cx.listener(|workspace, _, _, cx| {

@@ -23,10 +23,10 @@ fn rename(window: &mut Window, cx: &mut App) {
             ),
         )
     });
-    dialog.name("Rename session").open(window, cx);
+    dialog.fades().name("Rename session").open(window, cx);
 }
 
 fn delete(window: &mut Window, cx: &mut App) {
     let dialog = Dialog::new(|dialog, _, _| div().child(Header::new(dialog).title("Delete session?")).child(body().child("This cannot be undone.")));
-    dialog.alert().name("Delete session?").w(px(384.)).open(window, cx);
+    dialog.alert().fades().name("Delete session?").w(px(384.)).open(window, cx);
 }

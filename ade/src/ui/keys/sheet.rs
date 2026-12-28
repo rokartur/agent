@@ -20,6 +20,7 @@ pub fn open(window: &mut Window, cx: &mut App) -> Handle {
         .name("Keyboard shortcuts")
         .w(px(640.))
         .max_w(relative(0.9))
+        .fades()
         .open(window, cx)
 }
 

@@ -50,6 +50,7 @@ pub fn record_audio(take: impl Fn(Sound, &mut Window, &mut App) + 'static, windo
     let closed = recorder.clone();
     let dialog = Dialog::of(&recorder, |recorder, dialog, _, cx| recorder.face(dialog, cx))
         .name(tr("Record audio", cx))
+        .fades()
         .on_close(move |_, cx| closed.update(cx, |recorder, cx| recorder.discard(cx)))
         .open(window, cx);
     window

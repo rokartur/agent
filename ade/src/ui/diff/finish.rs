@@ -84,7 +84,10 @@ fn ask(finish: &Entity<Finish>, window: &mut Window, cx: &mut App) {
     let (shown, held, closed) = (finish.clone(), finish.clone(), finish.clone());
     let merge = finish.read(cx).preview.as_ref().is_some_and(|(merge, _)| *merge);
     let dialog = Dialog::new(move |dialog, _, cx| {
-        let Some((merge, preview)) = shown.read(cx).preview.clone() else { return div() };
+        // The page forgets the preview as the dialog closes.
+        let Some((merge, preview)) = shown.read(cx).preview.clone() else {
+            return div().child(Header::new(dialog).title("Discard worktree?").description("This removes the checkout and archives this thread.")).child(body());
+        };
         let pending = shown.read(cx).pending.is_some();
         let look = look(cx).tokens.clone();
         let title = if merge { "Merge and remove worktree?" } else { "Discard worktree?" };
@@ -126,6 +129,7 @@ fn ask(finish: &Entity<Finish>, window: &mut Window, cx: &mut App) {
         div().child(Header::new(dialog).title(title).description(told)).child(body().child(details.child(buttons)))
     })
     .alert()
+    .fades()
     .name(if merge { "Merge and remove worktree?" } else { "Discard worktree?" })
     .w(px(512.))
     // What runs is not left while it runs.

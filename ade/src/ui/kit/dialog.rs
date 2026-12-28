@@ -47,6 +47,7 @@ pub struct Dialog {
     returns: Option<FocusHandle>,
     asked: Option<Asked>,
     closed: Option<Closed>,
+    fades: bool,
     style: StyleRefinement,
 }
 
@@ -63,6 +64,7 @@ impl Dialog {
             returns: None,
             asked: None,
             closed: None,
+            fades: false,
             style: StyleRefinement::default(),
         }
     }
@@ -80,6 +82,12 @@ impl Dialog {
     /// A decision to make: a press beside it does not close it, `AlertDialog`.
     pub fn alert(mut self) -> Dialog {
         self.alert = true;
+        self
+    }
+
+    /// It fades out once it closes. Most go at once: whatever asked for them takes them away with their question.
+    pub fn fades(mut self) -> Dialog {
+        self.fades = true;
         self
     }
 
@@ -170,10 +178,15 @@ impl Handle {
     pub fn close(&self, window: &mut Window, cx: &mut App) {
         let Some(host) = self.host.upgrade() else { return };
         let closing = host.update(cx, |host, cx| {
-            let shown = host.stack.iter_mut().find(|shown| shown.id == self.id)?;
+            let at = host.stack.iter().position(|shown| shown.id == self.id)?;
+            let shown = &mut host.stack[at];
             let layer = shown.layer.take()?;
+            let closing = (layer, shown.focus.clone(), shown.dialog.closed.clone());
+            if !shown.dialog.fades {
+                host.stack.remove(at);
+            }
             cx.notify();
-            Some((layer, shown.focus.clone(), shown.dialog.closed.clone()))
+            Some(closing)
         });
         if let Some((layer, focus, closed)) = closing {
             give_back(&focus, layer.returns.clone(), window, cx);
@@ -240,7 +253,7 @@ struct Shown {
     name: Option<SharedString>,
     title: Option<SharedString>,
     dialog: Rc<Dialog>,
-    /// Gone once it closes; it stays in the stack until it has faded.
+    /// Gone once it closes; one that fades stays in the stack until it has.
     layer: Option<Rc<Layer>>,
     focus: FocusHandle,
     panel: FocusHandle,

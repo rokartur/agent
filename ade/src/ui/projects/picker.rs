@@ -607,9 +607,10 @@ pub fn approve(script: ScriptPlan, window: &mut Window, cx: &mut App, answer: im
             .child(small_button("approve", "Approve and run", Variant::Primary).on_click(choose(Some(script.script.clone()))));
         let about = "This repository wants to run a script when the worktree is created. It runs on your machine with your permissions, so read it first. Approving covers exactly this text: if the file changes, you are asked again.";
         let content = div().flex().flex_col().gap(px(12.)).child(small(div()).child(about)).child(note(from, cx)).child(shown).child(buttons);
-        div().child(Header::new(handle).title("Run the setup script?").description("Approve the script before it runs.")).child(body().child(content))
+        div().child(Header::new(handle).title("Run the setup script?").description("Approve the script before it runs.")).child(body().when(handle.is_open(cx), |body| body.child(content)))
     })
     .name("Run the setup script?")
+    .fades()
     .w(px(576.))
     .open(window, cx);
 }

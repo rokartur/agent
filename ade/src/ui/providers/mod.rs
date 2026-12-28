@@ -75,8 +75,8 @@ pub fn show_page(closed: impl Fn(&mut Window, &mut App) + 'static, window: &mut 
     let view = window.viewport_size();
     let (wide, high) = ((view.width * 0.94).min(px(1024.)), (view.height * 0.88).min(px(736.)));
     let page = cx.new(|cx| Providers::new(None, None, f32::from(wide) - 48., cx));
-    Dialog::new(move |dialog, _, _| {
-        let page = ScrollArea::plain("providers", ScrollbarAxis::Vertical).flex_1().child(page.clone());
+    Dialog::new(move |dialog, _, cx| {
+        let page = ScrollArea::plain("providers", ScrollbarAxis::Vertical).flex_1().when(dialog.is_open(cx), |area| area.child(page.clone()));
         div()
             .flex()
             .flex_col()
@@ -85,6 +85,7 @@ pub fn show_page(closed: impl Fn(&mut Window, &mut App) + 'static, window: &mut 
             .child(body().flex().flex_col().min_h_0().flex_1().child(page))
     })
     .name("Providers")
+    .fades()
     .w(wide)
     .max_w(wide)
     .on_close(closed)
@@ -102,5 +103,5 @@ pub fn add_custom(window: &mut Window, cx: &mut App) {
         })
     };
     let added = |_: String, cx: &mut App| query::invalidate(PROVIDERS, cx);
-    add::open(Rc::new(add), Rc::new(added), window, cx);
+    add::open(Rc::new(add), Rc::new(added), false, window, cx);
 }

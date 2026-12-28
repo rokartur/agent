@@ -20,12 +20,12 @@ use crate::ui::settings::forms::{Act, Submit};
 type Added = Rc<dyn Fn(String, &mut App)>;
 type Add = Rc<dyn Fn(String, Vec<String>, &mut App) -> Task<Result<(), String>>>;
 
-/// `added` hears of the registry's agent by its id.
-pub fn open(add: Add, added: Added, window: &mut Window, cx: &mut App) -> Handle {
+/// `added` hears of the registry's agent by its id. It fades out where the page kept it for the next time.
+pub fn open(add: Add, added: Added, fades: bool, window: &mut Window, cx: &mut App) -> Handle {
     let most = window.viewport_size().width * 0.94;
-    Dialog::new(move |dialog, window, cx| {
+    let added = Dialog::new(move |dialog, window, cx| {
         let search = window.use_keyed_state("search", cx, |_, _| false);
-        let registry = *search.read(cx);
+        let registry = *search.read(cx) && dialog.is_open(cx);
         let switch = Button::new("kind").variant(Variant::Secondary).label(if registry { "Local ACP command" } else { "Search ACP Registry" }).on_click(move |_, _, cx| put(&search, !registry, cx));
         let content = if registry {
             let (added, close, handle) = (added.clone(), dialog.clone(), window.window_handle());
@@ -50,8 +50,9 @@ pub fn open(add: Add, added: Added, window: &mut Window, cx: &mut App) -> Handle
     })
     .name("Add provider")
     .w(px(512.))
-    .max_w(most)
-    .open(window, cx)
+    .max_w(most);
+    let added = if fades { added.fades() } else { added };
+    added.open(window, cx)
 }
 
 fn local(dialog: &Handle, add: &Add, window: &mut Window, cx: &mut App) -> gpui_kit::AnyElement {

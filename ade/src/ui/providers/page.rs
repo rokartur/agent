@@ -537,7 +537,7 @@ impl Providers {
         };
         let page = cx.weak_entity();
         window.defer(cx, move |window, cx| {
-            let handle = add::open(Rc::new(add), Rc::new(added), window, cx);
+            let handle = add::open(Rc::new(add), Rc::new(added), true, window, cx);
             let _ = page.update(cx, |page, _| page.adding = Some(handle));
         });
     }

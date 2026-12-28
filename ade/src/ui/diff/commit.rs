@@ -92,7 +92,7 @@ fn failed(kind: CommitErrorKind, snapshot: &ReviewSnapshot, [message, detail, pr
 
 impl CommitBar {
     pub fn new(session: String, window: &mut Window, cx: &mut Context<CommitBar>) -> CommitBar {
-        let message = cx.new(|cx| TextareaState::new(window, cx).rows(2));
+        let message = cx.new(|cx| TextareaState::new(window, cx).rows(1));
         let typed = cx.subscribe_in(&message, window, |bar, _, event: &InputEvent, window, cx| match event {
             InputEvent::Change => {
                 if bar.error.as_ref().is_some_and(|error| error.kind == CommitErrorKind::EmptyMessage) {
@@ -352,6 +352,8 @@ fn confirm(bar: WeakEntity<CommitBar>, question: Question, message: SharedString
     let title = question.title.clone();
     Dialog::new(move |dialog, _, cx| {
         let look = look(cx).tokens.clone();
+        // The page forgets the question as the dialog closes.
+        let open = dialog.is_open(cx);
         let (no, yes, bar, reason) = (dialog.clone(), dialog.clone(), bar.clone(), question.reason);
         let commit = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
             yes.close(window, cx);
@@ -363,11 +365,13 @@ fn confirm(bar: WeakEntity<CommitBar>, question: Question, message: SharedString
             .justify_end()
             .gap(px(8.))
             .child(Button::new("cancel").variant(Variant::Ghost).size_of(Size::Sm).label(tr("Cancel", cx)).on_click(move |_, window, cx| no.close(window, cx)))
-            .child(Button::new("confirm").size_of(Size::Sm).label(question.confirm.clone()).on_click(commit));
+            .child(Button::new("confirm").size_of(Size::Sm).label(if open { question.confirm.clone() } else { "Confirm commit".into() }).on_click(commit));
         let text = xs(div()).border_1().border_color(look.border).bg(look.surface).p(px(8.)).font_family(mono_family(cx)).child(message.clone());
-        div().child(Header::new(dialog).title(question.title.clone()).description(question.description.clone())).child(body().child(div().flex().flex_col().gap(px(12.)).child(text).child(buttons)))
+        let (title, description) = if open { (question.title.clone(), question.description.clone()) } else { ("Confirm commit".into(), "".into()) };
+        div().child(Header::new(dialog).title(title).description(description)).child(body().child(div().flex().flex_col().gap(px(12.)).child(text).child(buttons)))
     })
     .alert()
+    .fades()
     .name(title)
     .w(px(448.))
     .open(window, cx);
@@ -420,7 +424,7 @@ impl Render for CommitBar {
             .disabled(self.busy || submitting || !can_commit(&mode, counts))
             .on_click(cx.listener(|bar, _, window, cx| bar.press(window, cx)));
         let edge = if self.message.focus_handle(cx).is_focused(window) { fade(look.foreground, 0.4) } else { look.border };
-        let field = xs(Textarea::new(&self.message, "Commit message")).w_full().min_h(px(48.)).rounded(px(0.)).border_color(edge).bg(look.background).px(px(0.)).py(px(0.));
+        let field = xs(Textarea::new(&self.message, "Commit message")).over(px(6.)).w_full().h(px(48.)).min_h(px(48.)).rounded(px(0.)).border_color(edge).bg(look.background).px(px(0.)).py(px(0.));
         let empty = self.message.read(cx).value().is_empty();
         // The engine counts the blank a line ends with, so the words get as much more room as it takes.
         let message = div().relative().overflow_hidden().child(field).when(empty, |field| field.child(ghost(hint, cx).left(px(11.)).right(px(7.5)).top(px(7.))));

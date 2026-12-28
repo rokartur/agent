@@ -284,7 +284,9 @@ fn confirm_removal(entry: &Entry, risk: Vec<String>, window: &mut Window, cx: &m
     let of = SharedString::from(if entry.branch.is_empty() { tail(&entry.path).to_string() } else { entry.branch.clone() });
     let remove = std::rc::Rc::new(remove);
     Dialog::new(move |handle, _, cx| {
-        let lost = risk.iter().map(|item| div().flex().gap(px(8.)).child("•").child(div().min_w_0().child(item.clone())));
+        // The page forgets the worktree as the dialog closes.
+        let open = handle.is_open(cx);
+        let lost = risk.iter().filter(|_| open).map(|item| div().flex().gap(px(8.)).child("•").child(div().min_w_0().child(item.clone())));
         let list =
             ScrollArea::plain("lost", ScrollbarAxis::Vertical).name("What would be lost").max_h(px(240.)).child(mono(text(div(), 400, 12., 16.), cx).flex().flex_col().pl(px(8.)).children(lost));
         let (stay, go, remove) = (handle.clone(), handle.clone(), remove.clone());
@@ -295,9 +297,10 @@ fn confirm_removal(entry: &Entry, risk: Vec<String>, window: &mut Window, cx: &m
             }),
         );
         let content = div().flex().flex_col().gap(px(12.)).child(small(div()).child("Removing it also deletes the following. This cannot be undone.")).child(list).child(buttons);
-        div().child(Header::new(handle).title("Remove this worktree?").description(of.clone())).child(body().child(content))
+        div().child(Header::new(handle).title("Remove this worktree?").description(if open { of.clone() } else { "".into() })).child(body().child(content))
     })
     .name("Remove this worktree?")
+    .fades()
     .w(px(512.))
     .open(window, cx);
 }
@@ -338,6 +341,7 @@ fn review(project: String, window: &mut Window, cx: &mut App, swept: impl Fn(&mu
         div().child(Header::new(handle).title(title).description(about)).child(body().child(view.clone()))
     })
     .name(Stage::Review.title())
+    .fades()
     .on_ask(move |_, _, cx| !asked.read(cx).pending)
     .open(window, cx);
     review.update(cx, |review, _| review.handle = Some(handle));

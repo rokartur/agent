@@ -11,7 +11,7 @@ use gpui_kit::base::{ElementExt as _, Root, RootPlugin};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Bounds, Context, ElementId, Entity, KeyDownEvent, MouseButton, MouseMoveEvent, Pixels, PlatformInput, Point, SharedString, Window, div, point, px, size};
 
-use super::menu::{self, Build, Dress, Items, Tree, panel};
+use super::menu::{Build, Dress, Items, Tree, panel};
 use super::motion::SNAPPY_LASTS;
 use super::overlay::{Align, Floating, Initial, Kind, Motion, Place, Popup, Pose, Side, Start};
 use crate::look::duration;
@@ -146,7 +146,7 @@ impl Render for ContextMenus {
             Popup::sync(&menu.popup, None, None, Initial::Panel, window, cx);
             Tree::follow(&menu.tree, &menu.popup, cx);
             let (id, open) = (ElementId::from(("context-menu", menu.key)), menu.popup.read(cx).is_open());
-            let shown = if menu.tree.read(cx).dress == Dress::Menu { menu::MOTION.sample(&id, open, window, cx) } else { MOTION.sample_sprung(&id, open, window, cx) };
+            let shown = if menu.tree.read(cx).dress == Dress::Menu { Motion::POPUP.sample_popup(&id, open, window, cx) } else { MOTION.sample_sprung(&id, open, window, cx) };
             let Some(Pose { opacity, scale, .. }) = shown else { return open };
             let (tree, content) = (menu.tree.clone(), menu.content.clone());
             let panel = Floating {

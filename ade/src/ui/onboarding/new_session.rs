@@ -3,7 +3,7 @@
 
 use ade_host::projects::ProjectEntry;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Focusable as _, Window, px};
+use gpui_kit::{App, Focusable as _, Window, div, px};
 
 use super::model::{NewSessionEntry, new_session_entries};
 use crate::query::Held;
@@ -37,7 +37,8 @@ pub fn choose_project(window: &mut Window, cx: &mut App) {
     let palette = cx.new(|cx| CommandPalette::new(Rows::Plain, "Search projects", window, cx));
     palette.update(cx, |palette, cx| palette.set_items(items(&list, cx), cx));
     let shown = palette.clone();
-    let dialog = Dialog::new(move |_: &Handle, _: &mut Window, _: &mut App| shown.clone())
+    let dialog = Dialog::new(move |handle: &Handle, _: &mut Window, cx: &mut App| div().when(handle.is_open(cx), |dialog| dialog.child(shown.clone())))
+        .fades()
         .name("New session in…")
         .initial_focus(Initial::This(palette.focus_handle(cx)))
         .w(px(576.))

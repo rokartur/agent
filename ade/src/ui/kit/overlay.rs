@@ -906,24 +906,33 @@ pub(super) struct Pose {
 impl Motion {
     pub const POPOVER: Motion = Motion { enter: duration::FAST, exit: duration::FAST, slide: duration::CONSIDERED, from: 5., to: 2.5, grow: GROW, small: 0.97, shrunk: 0.98 };
 
+    /// The page's `popup` class, of its menus too.
+    pub const POPUP: Motion =
+        Motion { enter: Duration::from_millis(87), exit: Duration::from_micros(101_500), slide: Duration::ZERO, from: 0., to: 0., grow: duration::STANDARD, small: 0.96, shrunk: 0.96 };
+
     /// How it stands now, or none when nothing is left to draw.
     pub fn sample(self, id: &ElementId, open: bool, window: &mut Window, cx: &mut App) -> Option<Pose> {
         self.sample_along(ease_enter(), ease_spring(), id, open, window, cx)
     }
 
+    /// The page's `popup`: all of it along the spring, and out along `--ease-exit`.
+    pub fn sample_popup(self, id: &ElementId, open: bool, window: &mut Window, cx: &mut App) -> Option<Pose> {
+        self.sample_from(true, ease_spring(), ease_spring(), super::motion::easing(super::motion::EXIT), id, open, window, cx)
+    }
+
     /// [`Motion::sample`] of what comes into view along `enter`, and into its place along `moves`.
     pub fn sample_along(self, enter: Easing, moves: Easing, id: &ElementId, open: bool, window: &mut Window, cx: &mut App) -> Option<Pose> {
-        self.sample_from(true, enter, moves, id, open, window, cx)
+        self.sample_from(true, enter, moves, ease_standard(), id, open, window, cx)
     }
 
     /// Of what `motion` moves in the page: on `spring.snappy`, and from the frame it comes in.
     pub fn sample_sprung(self, id: &ElementId, open: bool, window: &mut Window, cx: &mut App) -> Option<Pose> {
-        self.sample_from(false, ease_enter(), super::motion::snappy_curve(), id, open, window, cx)
+        self.sample_from(false, ease_enter(), super::motion::snappy_curve(), ease_standard(), id, open, window, cx)
     }
 
     /// With `later` it begins a frame after the first.
     #[allow(clippy::too_many_arguments)]
-    fn sample_from(self, later: bool, enter: Easing, moves: Easing, id: &ElementId, open: bool, window: &mut Window, cx: &mut App) -> Option<Pose> {
+    fn sample_from(self, later: bool, enter: Easing, moves: Easing, leaves: Easing, id: &ElementId, open: bool, window: &mut Window, cx: &mut App) -> Option<Pose> {
         let part = |name: &str| ElementId::NamedChild(std::sync::Arc::new(id.clone()), name.to_string().into());
         // Where it starts from is written anew each time it opens: a panel that opens again on its way out goes on from
         // where it is.
@@ -941,7 +950,7 @@ impl Motion {
                 // The start is there at once, whatever was drawn before.
                 (true, false) if first => Transition::new(Duration::ZERO),
                 (true, false) => Transition::new(lasts).easing(curve),
-                (false, _) => Transition::new(self.exit).easing(ease_standard()),
+                (false, _) => Transition::new(self.exit).easing(leaves.clone()),
             };
             if first && !later {
                 transition_with_status(id.clone(), start, Transition::new(Duration::ZERO), window, cx);

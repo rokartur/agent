@@ -37,6 +37,7 @@ pub struct Popover {
     returns: Option<FocusHandle>,
     flows: bool,
     hovers: bool,
+    springs: bool,
     name: Option<SharedString>,
     style: StyleRefinement,
 }
@@ -55,6 +56,7 @@ impl Popover {
             returns: None,
             flows: false,
             hovers: false,
+            springs: false,
             name: None,
             style: StyleRefinement::default(),
         }
@@ -128,6 +130,12 @@ impl Popover {
         self
     }
 
+    /// Comes and goes as the page's `popup` does, which slides nowhere.
+    pub fn springs(mut self) -> Popover {
+        self.springs = true;
+        self
+    }
+
     /// Its name for a screen reader, `aria-label`.
     pub fn name(mut self, name: impl Into<SharedString>) -> Popover {
         self.name = Some(name.into());
@@ -186,7 +194,7 @@ impl RenderOnce for Popover {
         Popup::sync(&popup_state, self.open, self.change, self.initial, window, cx);
         let state = popup_state.read(cx);
         let (open, focus, panel, at) = (state.is_open(), state.trigger.clone(), state.panel.clone(), state.at.clone());
-        let motion = Motion::POPOVER.sample(&self.id, open, window, cx);
+        let motion = if self.springs { Motion::POPUP.sample_popup(&self.id, open, window, cx) } else { Motion::POPOVER.sample(&self.id, open, window, cx) };
         let opens = if self.trigger.is_some() { Opens::Click } else { Opens::Never };
         let child = match self.trigger {
             Some(trigger) => trigger(Trigger { open, focus }),

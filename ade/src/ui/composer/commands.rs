@@ -579,6 +579,7 @@ impl Composer {
             div().child(Header::new(dialog).title(tr("Annotate an image", cx)).description(tr("Choose the picture to draw on.", cx))).child(dialog::body().child(rows))
         })
         .name(tr("Annotate an image", cx))
+        .fades()
         .open(window, cx);
     }
 

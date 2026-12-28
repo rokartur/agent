@@ -854,7 +854,7 @@ fn draw(tree: &Entity<Tree>, depth: usize, index: usize, item: Item, submenu: Op
     let at: Rc<Cell<Bounds<Pixels>>> = Rc::default();
     let id = ElementId::NamedInteger("submenu".into(), (depth << 16 | index) as u64);
     let stays = open && popup.read(cx).is_open();
-    let pose = MOTION.sample(&id, stays, window, cx);
+    let pose = Motion::POPUP.sample_popup(&id, stays, window, cx);
     let gone = move |(over, from, _): &(usize, usize, Level)| (*over, *from) == (depth, index);
     if pose.is_none() && tree.read(cx).leaving.iter().any(gone) {
         tree.update(cx, |tree, _| tree.leaving.retain(|submenu| !gone(submenu)));
@@ -903,9 +903,6 @@ fn shortcut(keys: SharedString, wide: bool) -> gpui_kit::Div {
     text(div(), 400, 12., 16.).flex().ml_auto().children(keys)
 }
 
-/// `.popup`: 60 % of the time in for the fade, and 70 % of it out.
-pub(super) const MOTION: Motion =
-    Motion { enter: Duration::from_millis(87), exit: Duration::from_millis(61), slide: Duration::ZERO, from: 0., to: 0., grow: duration::STANDARD, small: 0.96, shrunk: 0.96 };
 const DROPDOWN: Motion = Motion { enter: duration::FAST, exit: duration::INSTANT, slide: duration::CONSIDERED, from: 5., to: 2.5, grow: GROW, small: 0.97, shrunk: 0.985 };
 
 /// A menu and the control that opens it.
@@ -921,6 +918,7 @@ pub struct Menu {
     open: Option<bool>,
     change: Option<Change>,
     returns: Option<FocusHandle>,
+    springs: bool,
 }
 
 impl Menu {
@@ -936,7 +934,14 @@ impl Menu {
             open: None,
             change: None,
             returns: None,
+            springs: false,
         }
+    }
+
+    /// Comes and goes as the page's `popup` does, whatever its dress.
+    pub fn springs(mut self) -> Menu {
+        self.springs = true;
+        self
     }
 
     pub(super) fn dress(mut self, dress: Dress) -> Menu {
@@ -1017,7 +1022,7 @@ impl RenderOnce for Menu {
         Tree::follow(&tree, &state, cx);
         let popup = state.read(cx);
         let (open, focus, at) = (popup.is_open(), popup.trigger.clone(), popup.at.clone());
-        let motion = if dress == Dress::Dropdown { DROPDOWN } else { MOTION }.sample(&self.id, open, window, cx);
+        let motion = if dress == Dress::Dropdown && !self.springs { DROPDOWN.sample(&self.id, open, window, cx) } else { Motion::POPUP.sample_popup(&self.id, open, window, cx) };
         let opens = if self.trigger.is_some() && !self.disabled { Opens::Press } else { Opens::Never };
         let child = match self.trigger {
             Some(trigger) => trigger(Trigger { open, focus }),

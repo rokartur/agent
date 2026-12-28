@@ -7,6 +7,8 @@ export ADE_CDP=1 LOOK_OUT=${LOOK_OUT:-/tmp/ade-gpui-look} LOOK_SCENES=${2:-} LOO
 [[ -n "$LOOK_SCENES" ]] || unset LOOK_SCENES
 [[ -d node_modules/@playwright ]] || bun install --frozen-lockfile
 export ADE_APP=${ADE_APP:-/Volumes/Kingston/ade-gpui-reference/Agent.app/Contents/MacOS/ade-tauri} ADE_E2E_PORT=${ADE_E2E_PORT:-29710}
+# The fake agent the films talk to: the same one behind both apps.
+export ADE_FAKE=${ADE_FAKE:-$PWD/../target/debug/ade}
 if [[ ${LOOK:-scenes} = motion ]]; then config=look/motion.config.ts gpui=look/motion.ts
 elif [[ ${LOOK:-scenes} = films ]]; then config=look/films.config.ts gpui=look/films-gpui.ts
 elif [[ ${LOOK:-scenes} = pieces ]]; then config=look/pieces.config.ts gpui=look/pieces.ts; else config=look/look.config.ts gpui=look/gpui.ts; fi

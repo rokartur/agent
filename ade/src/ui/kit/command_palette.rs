@@ -28,7 +28,7 @@ use super::motion::{self, along, entering, sprung};
 use super::scroll_area::{Kind, Scrollbars};
 use super::{focus_ring, focus_visible};
 use crate::i18n::tr;
-use crate::look::{duration, floating, look, radius, text};
+use crate::look::{duration, look, radius, text};
 use crate::ui::icons::icon;
 
 /// A row of a palette.
@@ -221,6 +221,8 @@ struct Drawn {
     lit: Option<usize>,
     /// How high its content is.
     high: f32,
+    /// What leaves has gone in the last frame: the next comes with this one, as React puts it there.
+    left: bool,
 }
 
 impl CommandPalette {
@@ -439,18 +441,20 @@ impl CommandPalette {
             gone: Vec::new(),
             lit: None,
             high: 0.,
+            left: false,
         });
         drawn.gone.retain(|gone| !over(gone.since));
         let before = drawn.stage;
+        let left = still || std::mem::replace(&mut drawn.left, matches!(before, Stage::RowsLeave(since) | Stage::EmptyLeaves(since) if over(since)));
         drawn.stage = match drawn.stage {
             Stage::Rows { .. } if empty && plain && !still => Stage::RowsLeave(now),
             Stage::Rows { .. } if empty => Stage::Empty(Some(now)),
             Stage::RowsLeave(since) if !empty => Stage::Rows { from: 1. - along(now.saturating_duration_since(since), duration::INSTANT, motion::STANDARD), since: now },
-            Stage::RowsLeave(since) if over(since) => Stage::Empty(Some(now)),
+            Stage::RowsLeave(_) if left => Stage::Empty(Some(now)),
             Stage::Empty(_) if !empty && plain && !still => Stage::EmptyLeaves(now),
             Stage::Empty(_) if !empty => Stage::Rows { from: 1., since: now },
             Stage::EmptyLeaves(_) if empty => Stage::Empty(None),
-            Stage::EmptyLeaves(since) if over(since) => Stage::Rows { from: 0., since: now },
+            Stage::EmptyLeaves(_) if left => Stage::Rows { from: 0., since: now },
             stage => stage,
         };
         let leaves = |drawn: &mut Drawn, stays: &dyn Fn(&SharedString) -> bool, group_stays: &dyn Fn(&SharedString) -> bool| {
@@ -881,7 +885,7 @@ impl Render for CommandPalette {
             .border_1()
             .border_color(look.border)
             .bg(look.surface)
-            .shadow(floating())
+            // The web's shadow is cut off by the dialog, whose corners are round there.
             .child(header)
             .children(under)
             .when(self.nested, |palette| {

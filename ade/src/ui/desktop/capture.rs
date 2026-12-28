@@ -125,6 +125,7 @@ fn open(mode: Option<Mode>, copy: Copy, files: Files, window: &mut Window, cx: &
     let (asked, closed) = (view.clone(), view.clone());
     let dialog = Dialog::of(&view, |capture, dialog, _, cx| capture.content(dialog, cx))
         .name(title)
+        .fades()
         .on_ask(move |_, _, cx| !matches!(asked.read(cx).doing, Doing::Starting(_) | Doing::Saving { .. }))
         .on_close(move |_, cx| closed.update(cx, |capture, cx| capture.discard(cx)))
         .open(window, cx);

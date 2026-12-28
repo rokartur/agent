@@ -17,6 +17,7 @@ type Click = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 /// `.window-tool`: a glyph of 16 px in a square of 28. Without a click it is disabled.
 #[derive(IntoElement)]
 pub struct Tool {
+    id: &'static str,
     label: &'static str,
     title: Option<&'static str>,
     icon: &'static str,
@@ -29,7 +30,13 @@ pub struct Tool {
 
 impl Tool {
     pub fn new(label: &'static str, icon: &'static str) -> Tool {
-        Tool { label, title: None, icon, glyph: 16., side: 28., corners: radius::MD.into(), pressed: None, click: None }
+        Tool { id: label, label, title: None, icon, glyph: 16., side: 28., corners: radius::MD.into(), pressed: None, click: None }
+    }
+
+    /// It stays the same button under another label.
+    pub fn id(mut self, id: &'static str) -> Tool {
+        self.id = id;
+        self
     }
 
     /// What the pointer reads, when it is not the label.
@@ -69,12 +76,12 @@ impl Tool {
 
 impl RenderOnce for Tool {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let focus = window.use_keyed_state(self.label, cx, |_, cx| cx.focus_handle()).read(cx).clone();
+        let focus = window.use_keyed_state(self.id, cx, |_, cx| cx.focus_handle()).read(cx).clone();
         let (label, title) = (crate::i18n::tr(self.label, cx), crate::i18n::tr(self.title.unwrap_or(self.label), cx));
         let ring = focus_visible(&focus, window).then(|| focus_ring(self.corners, 0., 1., cx));
         let look = look(cx);
         let (over, held, color) = (fade(look.foreground, 0.07), fade(look.foreground, 0.12), look.foreground);
-        let button = base::Button::new(self.label)
+        let button = base::Button::new(self.id)
             .track_focus(&focus)
             .accessibility_label(label)
             .disabled(self.click.is_none())

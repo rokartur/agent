@@ -238,9 +238,10 @@ impl Visual {
         let area = window.viewport_size();
         let handle = Dialog::new(move |handle, window, cx| {
             let _ = shown.read(cx);
-            let body = shown.update(cx, |this, cx| this.body(window, cx));
-            div().flex().flex_col().size_full().child(Header::new(handle).title("HTML preview")).child(body)
+            let body = handle.is_open(cx).then(|| shown.update(cx, |this, cx| this.body(window, cx)));
+            div().flex().flex_col().size_full().child(Header::new(handle).title("HTML preview")).children(body)
         })
+        .fades()
         .w(area.width * 0.94)
         .h(area.height * 0.9)
         .on_close(move |_, cx| {
@@ -738,6 +739,9 @@ impl AppFrame {
                     handle.close(window, cx);
                 }
             };
+            // The page forgets the question as the dialog closes.
+            let open = handle.is_open(cx);
+            let said = |text: &'static str| if open { text } else { "" };
             let look = look(cx);
             let words = text(div(), 400, 12., 16.)
                 .id("asked")
@@ -747,17 +751,18 @@ impl AppFrame {
                 .bg(look.surface_muted)
                 .p(px(8.))
                 .font_family(look.mono.family.clone())
-                .child(question.text.clone());
+                .when(open, |words| words.child(question.text.clone()));
             let buttons = div()
                 .flex()
                 .justify_end()
                 .gap(px(8.))
-                .child(Button::new("no").variant(Variant::Ghost).label(question.no).on_click(choose(false)))
-                .child(Button::new("yes").variant(Variant::Primary).label(question.yes).on_click(choose(true)));
+                .child(Button::new("no").variant(Variant::Ghost).label(said(question.no)).on_click(choose(false)))
+                .child(Button::new("yes").variant(Variant::Primary).label(said(question.yes)).on_click(choose(true)));
             div()
-                .child(Header::new(handle).title(question.title.clone()).description(question.description))
+                .child(Header::new(handle).title(if open { question.title.clone() } else { Default::default() }).description(said(question.description)))
                 .child(dialog::body().child(div().flex().flex_col().gap(px(12.)).child(words).child(buttons)))
         })
+        .fades()
         .on_close(move |_, cx| {
             let _ = no.try_send(false);
             let _ = me.update(cx, |this, _| this.asking = None);

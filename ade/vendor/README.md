@@ -70,7 +70,8 @@ Copies of `gpui-fast` and `gpui-fast-apple` 0.1.24 from crates.io (Apache-2.0, t
 - `Window::with_glyph_transformation` is public, for text on a tilted ground (`gpui-fast/src/fast/glyph_transform.rs`);
 - `.aria_current()` marks the element that stands for what is shown (`gpui-fast/src/elements/div.rs`);
 - it builds without its feature `test-support` too (`gpui-fast/src/elements/div.rs`, `src/window/inspected.rs`,
-  `src/fast/misc/idle_frame_power.rs`).
+  `src/fast/misc/idle_frame_power.rs`);
+- a text's strike and ground stand where the browser has them (`gpui-fast/src/text_system/line.rs`).
 
 For a new version: copy the crates again, carry these over, and run `LOOK=pieces ade/web/look/run.sh both type_scale`.
 

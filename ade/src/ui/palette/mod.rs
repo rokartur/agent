@@ -9,7 +9,9 @@ mod search;
 mod tests;
 mod triage;
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
+use std::rc::Rc;
 use std::time::Duration;
 
 use ade_core::files::Found;
@@ -90,33 +92,45 @@ impl Kind {
 
 /// The palette open in each window.
 #[derive(Default)]
-struct Open(HashMap<WindowId, (Entity<Palette>, Handle)>);
+struct Open(HashMap<WindowId, (Rc<RefCell<Entity<Palette>>>, Handle)>);
 
 impl Global for Open {}
 
 fn opened(window: &Window, cx: &App) -> Option<(Entity<Palette>, Handle)> {
     let (palette, handle) = cx.try_global::<Open>()?.0.get(&window.window_handle().window_id())?;
-    handle.is_open(cx).then(|| (palette.clone(), handle.clone()))
+    handle.is_open(cx).then(|| (palette.borrow().clone(), handle.clone()))
 }
 
 /// Opens it at `kind`; one that is open changes to it.
 pub fn open(kind: Kind, window: &mut Window, cx: &mut App) {
-    if let Some((palette, handle)) = opened(window, cx) {
-        if palette.read(cx).kind == kind {
-            return;
-        }
-        handle.close(window, cx);
+    let open = opened(window, cx);
+    if open.as_ref().is_some_and(|(palette, _)| palette.read(cx).kind == kind) {
+        return;
     }
     let palette = cx.new(|cx| Palette::new(kind, window, cx));
     let field = palette.read(cx).list.focus_handle(cx);
-    let shown = palette.clone();
-    let dialog = Dialog::new(move |_, _, _| shown.clone()).name(kind.title()).initial_focus(Initial::This(field)).w(px(576.)).max_w(relative(0.9));
-    let handle = dialog.on_ask(move |reason, window, cx| left(kind, reason, window, cx)).open(window, cx);
+    if let Some((_, handle)) = open {
+        palette.update(cx, |palette, _| palette.handle = Some(handle.clone()));
+        *cx.global::<Open>().0[&window.window_handle().window_id()].0.borrow_mut() = palette;
+        handle.rename(kind.title(), cx);
+        field.focus(window, cx);
+        return;
+    }
+    let shown = Rc::new(RefCell::new(palette.clone()));
+    let (drawn, asked) = (shown.clone(), shown.clone());
+    // On its way out it is empty, as the page's is.
+    let dialog = Dialog::new(move |handle, _, cx| div().when(handle.is_open(cx), |dialog| dialog.child(drawn.borrow().clone())));
+    let dialog = dialog.name(kind.title()).initial_focus(Initial::This(field)).w(px(576.)).max_w(relative(0.9));
+    let ask = move |reason, window: &mut Window, cx: &mut App| {
+        let kind = asked.borrow().read(cx).kind;
+        left(kind, reason, window, cx)
+    };
+    let handle = dialog.fades().on_ask(ask).open(window, cx);
     palette.update(cx, |palette, _| palette.handle = Some(handle.clone()));
     if !cx.has_global::<Open>() {
         cx.on_window_closed(|cx, closed| drop(cx.global_mut::<Open>().0.remove(&closed))).detach();
     }
-    cx.default_global::<Open>().0.insert(window.window_handle().window_id(), (palette, handle));
+    cx.default_global::<Open>().0.insert(window.window_handle().window_id(), (shown, handle));
 }
 
 /// Escape in a conversation gives the keyboard back to its composer, wherever it was before.

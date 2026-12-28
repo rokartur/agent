@@ -934,6 +934,7 @@ impl DiffReview {
             menu::Item::new(name).checked(on).leading(mark).stays_open().gap(px(10.)).rounded(ROW)
         };
         dropdown_menu("view-options")
+            .springs()
             .trigger(move |trigger| glyph("options", "View options", "settings-2").tooltip("View options").track_focus(&trigger.focus).when(trigger.open, |button| button.bg(muted).text_color(over)))
             .content(move |items, _, cx| {
                 let Some(review) = this.upgrade() else { return items };
@@ -977,6 +978,7 @@ impl DiffReview {
         let send = Self::click(cx, |this, window, cx| this.send(window, cx));
         let (this, microphone, owner) = (cx.weak_entity(), self.slots.microphone.clone(), cx.entity_id());
         let popover = Popover::new("composer")
+            .springs()
             .anchor(anchor)
             .open(true)
             .on_change(move |open, _, cx| {

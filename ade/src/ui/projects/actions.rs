@@ -320,6 +320,7 @@ pub fn other_repositories(session: String, project: String, window: &mut Window,
         div().child(header).child(body().child(view.clone()))
     })
     .name("Other repositories")
+    .fades()
     .on_ask(move |_, _, cx| !asked.read(cx).adding)
     .open(window, cx);
     others.update(cx, |others, _| others.handle = Some(handle));

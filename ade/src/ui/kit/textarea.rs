@@ -19,13 +19,14 @@ pub struct Textarea {
     state: Entity<TextareaState>,
     field: Field,
     fixed: bool,
+    over: Pixels,
 }
 
 field_methods!(Textarea);
 
 impl Textarea {
     pub fn new(state: &Entity<TextareaState>, label: impl Into<SharedString>) -> Textarea {
-        Textarea { state: state.clone(), field: Field { label: label.into(), ..Field::default() }, fixed: false }
+        Textarea { state: state.clone(), field: Field { label: label.into(), ..Field::default() }, fixed: false, over: OVER }
     }
 
     /// Without the corner that drags it: `resize-none`.
@@ -34,11 +35,20 @@ impl Textarea {
         self
     }
 
+    /// The room over the text, 8 px by default.
+    pub fn over(mut self, over: Pixels) -> Textarea {
+        self.over = over;
+        self
+    }
+
     pub fn read_only(mut self, read_only: bool) -> Textarea {
         self.field.read_only = read_only;
         self
     }
 }
+
+/// What the engine keeps over the text.
+const OVER: Pixels = px(8.);
 
 /// The border over and under the text's box.
 const BORDERS: Pixels = px(2.);
@@ -104,7 +114,7 @@ impl RenderOnce for Textarea {
         // The engine keeps 10 px beside the text and 8 over it, so that a drag from its edge still selects.
         let edges = Edges { left: px(2.), right: px(2.), ..Edges::default() };
         let mut inside = kit::Textarea::new(&self.state).appearance(false).bordered(false).disabled(self.field.disabled).readonly(self.field.read_only).aria_label(self.field.label.clone());
-        let style = inner_style(&self.field, edges, cx);
+        let style = inner_style(&self.field, edges, cx).mt(self.over - OVER);
         gpui_kit::Styled::style(&mut inside).refine(&style);
         let inside = tinted(inside, &self.state, self.field.muted);
         // Tab goes on to the next control, as it does from the web's: a field that took it would hold the keyboard for good.

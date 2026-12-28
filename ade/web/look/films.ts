@@ -2,7 +2,9 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 // What moves in the whole app, on the homes of scenes.ts: `films.look.ts` films the page, `films-gpui.ts` the app.
 import type { Page } from "@playwright/test";
-import { SCENES, type Scene } from "./scenes";
+import { seedIndex, seedSession } from "../e2e/app";
+import { botsHere } from "./films-bots";
+import { prompt, records, SCENES, session, turn, type Scene } from "./scenes";
 
 type Act = (page: Page) => Promise<unknown>;
 export type Film = { scene: Scene; ready?: Act; steps: Record<string, Act> };
@@ -86,6 +88,37 @@ export const FILMS: Record<string, Film> = {
     fold: (page) => log(page).getByRole("button", { expanded: true }).first().click(),
   }),
   app_find: on("thread_find", { open: key("Meta+f"), typed: typed("test"), close: key("Escape") }, (page) => log(page).click({ position: { x: 30, y: 8 } })),
+  // A prompt of this agent that says "hold" goes on until it is stopped.
+  app_sent: {
+    scene: {
+      size: [1100, 780],
+      seed: (home) => {
+        const command = [process.env.ADE_FAKE ?? process.env.ADE_APP!, "--fake-agent"];
+        seedIndex(home, [session(home, "t", "Pears", 1, { command })]);
+        seedSession(home, "t", records([prompt("Sort"), ...turn({ type: "agent_text", text: "Sorted." })]));
+      },
+      env: { ADE_FAKE_CHUNKS: "3", ADE_FAKE_RATE: "1000" },
+    },
+    ready: async (page) => {
+      await field(page);
+      await page.keyboard.type("Hello");
+    },
+    steps: { sends: key("Enter"), typed: typed("hold"), holds: key("Enter"), queued: typed("then this"), queues: key("Enter"), stops: button("Stop") },
+  },
+  app_files: on("composer_files", { hover: (page) => page.getByRole("button", { name: /^Remove/ }).first().hover(), removes: (page) => page.getByRole("button", { name: /^Remove/ }).first().click(), last: (page) => page.getByRole("button", { name: /^Remove/ }).last().click() }),
+  app_voice: { ...on("composer_idle", { starts: button("Start voice input"), ends: key("Escape") }), scene: { ...SCENES.composer_voice!, web: undefined, gpui: undefined } },
+  app_welcome: on("welcome_ready", { next: at(843, 542) }),
+  app_theme: on("thread", { dark: (page) => page.getByRole("radio", { name: "Dark" }).first().click(), light: (page) => page.getByRole("radio", { name: "Light" }).first().click() }, async (page) => {
+    await page.keyboard.press("Meta+Comma");
+    await page.waitForTimeout(800);
+    await page.getByRole("navigation", { name: "Settings pages" }).getByRole("button", { name: "Appearance", exact: true }).click();
+  }),
+  app_tree: bound("thread", ["ade::ShowFiles"], { unfolds: (page) => page.getByRole("treeitem", { name: "src" }).first().click(), opens: (page) => page.getByRole("treeitem", { name: "main.ts" }).first().click(), folds: (page) => page.getByRole("treeitem", { name: "src" }).first().click() }, run(0)),
+  app_review: bound("thread", ["ade::ReviewChanges"], { split: (page) => page.getByRole("button", { name: "Split" }).first().click(), fold: (page) => page.getByRole("button", { name: /^Collapse/ }).first().click(), accepts: button("Accept") }, run(0)),
+  app_narrow: on("narrow", { opens: key("Meta+b"), shuts: key("Escape") }),
+  app_card: on("bar", { shows: over(120, 407), rests: (page) => page.waitForTimeout(800), other: over(120, 287) }),
+  app_filters: on("bar", { opens: button("Filters"), chooses: key("ArrowDown"), shuts: key("Escape"), folds: (page) => page.getByRole("button", { name: /^Launch/ }).first().click(), archived: button("Show archived") }, over(24, 776)),
+  app_bots: { scene: botsHere, steps: { hover: (page) => page.getByRole("button", { name: /^otto/ }).first().hover(), opens: (page) => page.getByRole("button", { name: /^otto/ }).first().click(), folds: (page) => page.getByRole("button", { name: /^Discovery/ }).first().click(), adds: button("Add a bot or a conversation"), shuts: key("Escape") } },
 };
 
 /** The films named, all by default. */

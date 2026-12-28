@@ -86,7 +86,7 @@ impl About {
         let Some(state) = state.filter(|state| !self.app && state.channel != channel) else { return };
         let title = SharedString::from(format!("Switch to {}?", channel_label(channel)));
         let (name, notice, about) = (title.clone(), SharedString::from(switch_notice(&state, channel)), cx.weak_entity());
-        let content = move |dialog: &Handle, _: &mut Window, _: &mut App| {
+        let content = move |dialog: &Handle, _: &mut Window, cx: &mut App| {
             let (cancels, switches, about) = (dialog.clone(), dialog.clone(), about.clone());
             let cancel = Button::new("cancel").variant(Variant::Ghost).label("Cancel").on_click(move |_, window, cx| cancels.close(window, cx));
             let switch = Button::new("switch").label("Switch").on_click(move |_, window, cx| {
@@ -94,9 +94,9 @@ impl About {
                 let _ = about.update(cx, |about, cx| about.run(|cx| set_channel(channel, cx), cx));
             });
             let buttons = div().flex().justify_end().gap(px(8.)).child(cancel).child(switch);
-            div().child(Header::new(dialog).title(title.clone()).description(notice.clone())).child(body().child(buttons))
+            div().child(Header::new(dialog).title(title.clone()).description(if dialog.is_open(cx) { notice.clone() } else { "".into() })).child(body().child(buttons))
         };
-        Dialog::new(content).name(name).open(window, cx);
+        Dialog::new(content).name(name).fades().open(window, cx);
     }
 }
 
