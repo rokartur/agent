@@ -283,7 +283,9 @@ fn delete_asks_first_and_cancel_changes_nothing(cx: &mut TestAppContext) {
     };
     delete(cx);
     cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
+    bar.draw(cx);
+    cx.executor().advance_clock(Duration::from_millis(300));
+    bar.draw(cx);
     assert_eq!(bar.kept("b").id, "b");
     delete(cx);
     bar.press("answer", cx);

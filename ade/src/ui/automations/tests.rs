@@ -44,6 +44,8 @@ pub fn until(window: AnyWindowHandle, cx: &mut TestAppContext, what: impl Fn(&mu
     // Long enough for git on a machine that runs every other test at the same time.
     let started = std::time::Instant::now();
     while started.elapsed() < Duration::from_secs(15) {
+        // What closes is there until its movement is over.
+        cx.executor().advance_clock(Duration::from_millis(16));
         cx.run_until_parked();
         let there = cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
