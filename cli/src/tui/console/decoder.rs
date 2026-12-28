@@ -33,6 +33,8 @@ pub(super) struct Decoder {
     pub key_records: bool,
     /// The terminal told its device attributes, asked for after that, so no other answer comes.
     pub answered: bool,
+    /// The terminal's answer to a question for its background color.
+    pub background: Option<String>,
     /// The character a key types on the current keyboard layout, without modifiers.
     layout: fn(u16) -> Option<char>,
     /// The start of what may be a key report.
@@ -45,7 +47,7 @@ pub(super) struct Decoder {
 
 impl Decoder {
     pub const fn new(layout: fn(u16) -> Option<char>) -> Self {
-        Self { events: VecDeque::new(), key_records: false, answered: false, layout, report: Vec::new(), sequence: Vec::new(), paste: None, high_surrogate: None }
+        Self { events: VecDeque::new(), key_records: false, answered: false, background: None, layout, report: Vec::new(), sequence: Vec::new(), paste: None, high_surrogate: None }
     }
 
     /// Drops input that was cut off when another program took the terminal.
@@ -158,8 +160,13 @@ impl Decoder {
                 self.control("", end);
                 true
             }),
-            // The answer to a question asked earlier, such as the background color.
-            b']' | b'P' | b'^' | b'_' => body.ends_with('\x07') || body.ends_with("\x1b\\"),
+            b']' | b'P' | b'^' | b'_' => {
+                let ended = body.ends_with('\x07') || body.ends_with("\x1b\\");
+                if ended && body.starts_with("]11;") {
+                    self.background = Some(body.to_string());
+                }
+                ended
+            }
             0x1b => {
                 self.press(KeyCode::Esc, KeyModifiers::NONE);
                 self.sequence.pop();
@@ -445,6 +452,16 @@ mod tests {
         assert_eq!(decode("\x1b[A\x1b[1;5C\x1bOP\x1b[3~"), [key(KeyCode::Up, none), key(KeyCode::Right, KeyModifiers::CONTROL), key(KeyCode::F(1), none), key(KeyCode::Delete, none)]);
         assert_eq!(decode("\x1b\r\x03é"), [key(KeyCode::Enter, KeyModifiers::ALT), key(KeyCode::Char('c'), KeyModifiers::CONTROL), key(KeyCode::Char('é'), none)]);
         assert_eq!(decode("\x1b]11;rgb:0c0c/0c0c/0c0c\x1b\\\x1b[99;99zx"), [key(KeyCode::Char('x'), none)], "an unknown sequence types nothing");
+    }
+
+    #[test]
+    fn the_background_color_is_told_apart_from_the_input_around_it() {
+        let mut asked = decoder();
+        let input = "\x1b[13;28;13;0;32;1_\x1b[I\x1b]11;rgb:0c0c/0c0c/0c0c\x1b\\\x1b[?61;4;6c\x1b[<35;3;2M";
+        let released = Event::Key(KeyEvent::new_with_kind(KeyCode::Enter, KeyModifiers::NONE, KeyEventKind::Release));
+        let moved = Event::Mouse(MouseEvent { kind: MouseEventKind::Moved, column: 2, row: 1, modifiers: KeyModifiers::NONE });
+        assert_eq!(events(&mut asked, input), [released, Event::FocusGained, moved]);
+        assert_eq!((asked.background.as_deref(), asked.answered), (Some("]11;rgb:0c0c/0c0c/0c0c\x1b\\"), true));
     }
 
     #[test]

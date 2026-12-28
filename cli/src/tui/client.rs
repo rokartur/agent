@@ -420,30 +420,46 @@ fn ambiguous_probe(windows: bool) -> &'static [u8] {
 
 #[cfg(unix)]
 fn read_dsr_column(timeout: Duration) -> Option<u16> {
-    use std::os::fd::AsRawFd;
-    let fd = std::io::stdin().as_raw_fd();
+    parse_dsr_column(&read_answer(terminal_fd(), timeout, |input| parse_dsr_column(input).is_some()))
+}
+
+/// The terminal, also when stdin is a pipe.
+#[cfg(unix)]
+fn terminal_fd() -> std::os::fd::RawFd {
+    use std::io::IsTerminal;
+    if std::io::stdin().is_terminal() { libc::STDIN_FILENO } else { libc::STDOUT_FILENO }
+}
+
+/// Reads the terminal until `answered`. Reports sent before the answer, such as the mouse moving, come first in it; a
+/// byte at a time leaves the input after it whole for the key reader.
+#[cfg(unix)]
+fn read_answer(fd: std::os::fd::RawFd, timeout: Duration, answered: impl Fn(&[u8]) -> bool) -> Vec<u8> {
     let deadline = Instant::now() + timeout;
-    let mut buf = Vec::with_capacity(32);
+    let mut buf = Vec::new();
     let mut byte = [0u8; 1];
     while let Some(left) = deadline.checked_duration_since(Instant::now()) {
         let mut pfd = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
         let ms = left.as_millis().min(i32::MAX as u128) as i32;
         // SAFETY: `pfd` points to one valid pollfd struct.
         let ready = unsafe { libc::poll(&mut pfd, 1, ms) };
+        // A resize sends SIGWINCH.
+        if ready < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+            continue;
+        }
         if ready <= 0 {
             break;
         }
-        // SAFETY: `fd` is stdin and `byte` is a 1-byte buffer.
+        // SAFETY: `byte` is a 1-byte buffer.
         let n = unsafe { libc::read(fd, byte.as_mut_ptr().cast(), 1) };
         if n <= 0 {
             break;
         }
         buf.push(byte[0]);
-        if byte[0] == b'R' || buf.len() >= 32 {
+        if answered(&buf) {
             break;
         }
     }
-    parse_dsr_column(&buf)
+    buf
 }
 
 #[cfg(not(unix))]
@@ -465,13 +481,44 @@ fn parse_dsr_column(bytes: &[u8]) -> Option<u16> {
 /// Whether the terminal's background is light: its answer to OSC 11, else COLORFGBG; None when neither tells.
 /// Runs only between reads of the key reader, so the answer does not reach crossterm as keys.
 fn light_background() -> Option<bool> {
-    let query = || terminal_colorsaurus::theme_mode(terminal_colorsaurus::QueryOptions::default());
-    #[cfg(windows)]
-    let query = || console::without_key_records(query);
-    match query() {
-        Ok(mode) => Some(mode == terminal_colorsaurus::ThemeMode::Light),
-        Err(_) => colorfgbg_light(&std::env::var("COLORFGBG").ok()?),
+    let term = std::env::var("TERM").unwrap_or_else(|_| String::from(if cfg!(windows) { "" } else { "dumb" }));
+    // GNU Screen passes OSC 11 on and answers DA1 itself, so the color would come later, as typed text.
+    let silent = matches!(term.as_str(), "dumb" | "Eterm" | "screen") || term.starts_with("screen.");
+    let answer = if silent { None } else { background_answer(BACKGROUND_QUESTION) };
+    match answer.as_deref().and_then(osc11_light) {
+        Some(light) => Some(light),
+        None => colorfgbg_light(&std::env::var("COLORFGBG").ok()?),
     }
+}
+
+/// OSC 11, then DA1: every terminal answers that one, so one without OSC 11 costs no timeout.
+const BACKGROUND_QUESTION: &str = "\x1b]11;?\x07\x1b[c";
+
+#[cfg(windows)]
+use console::background_answer;
+
+#[cfg(unix)]
+fn background_answer(question: &str) -> Option<String> {
+    let mut out = std::io::stdout();
+    out.write_all(question.as_bytes()).and_then(|()| out.flush()).ok()?;
+    Some(String::from_utf8_lossy(&read_answer(terminal_fd(), Duration::from_secs(1), told_attributes)).into_owned())
+}
+
+/// Whether `input` ends with the answer to DA1, `ESC [ ? numbers c`.
+#[cfg(unix)]
+fn told_attributes(input: &[u8]) -> bool {
+    input.ends_with(b"c") && input.rsplit(|byte| *byte == 0x1b).next().is_some_and(|last| last.starts_with(b"[?"))
+}
+
+/// The color in `ESC ] 11 ; rgb:0c0c/0c0c/0c0c`, with one to four digits a channel, or `rgba:`.
+fn osc11_light(answer: &str) -> Option<bool> {
+    let (_, color) = answer.split_once("]11;rgb")?.1.split_once(':')?;
+    let mut channels = color.split(|ch: char| !ch.is_ascii_hexdigit()).map(|hex| {
+        let value = u16::from_str_radix(hex, 16).ok()?;
+        Some(f32::from(value) / (16f32.powi(hex.len() as i32) - 1.0))
+    });
+    let (red, green, blue) = (channels.next()??, channels.next()??, channels.next()??);
+    Some(0.299 * red + 0.587 * green + 0.114 * blue > 0.5)
 }
 
 /// rxvt's "fg;bg" or "fg;default;bg": background 7 and 9 to 15 are light.
@@ -713,6 +760,40 @@ fn open_in_browser(url: &str, over_ssh: bool) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn reports_around_the_terminals_answer_leave_none_of_it_for_the_key_reader() {
+        use std::os::fd::AsRawFd;
+        let after = "\x1b[<35;7;7Mx";
+        for before in ["", "\x1b[I", "\x1b[I\x1b[<35;100;30M", "c", "\x1b[13;28;13;0;32;1_", "\x1b[<35;100;30M".repeat(9).as_str()] {
+            for (question, answer) in [("color", "\x1b]11;rgb:f0f0/f0f0/f0f0\x1b\\\x1b[?61;4;6;42c"), ("column", "\x1b[12;3R")] {
+                let (mut terminal, mut input) = std::io::pipe().unwrap();
+                write!(input, "{before}{answer}{after}").unwrap();
+                drop(input);
+                let (fd, wait) = (terminal.as_raw_fd(), Duration::from_secs(5));
+                if question == "color" {
+                    let read = read_answer(fd, wait, told_attributes);
+                    assert_eq!(osc11_light(&String::from_utf8_lossy(&read)), Some(true), "{before:?}");
+                } else {
+                    let read = read_answer(fd, wait, |input| parse_dsr_column(input).is_some());
+                    assert_eq!(parse_dsr_column(&read), Some(3), "{before:?}");
+                }
+                let mut left = String::new();
+                terminal.read_to_string(&mut left).unwrap();
+                assert_eq!(left, after, "{question} {before:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn osc_11_names_a_light_or_dark_background() {
+        assert_eq!(osc11_light("\x1b]11;rgb:0c0c/0c0c/0c0c\x1b\\"), Some(false));
+        assert_eq!(osc11_light("\x1b]11;rgb:fd/f6/e3\x07"), Some(true));
+        assert_eq!(osc11_light("\x1b]11;rgba:ffff/ffff/ffff/8000\x07"), Some(true));
+        assert_eq!(osc11_light("\x1b[?61;4c"), None);
+        assert_eq!(osc11_light("\x1b]11;rgb:12/\x07"), None);
+    }
 
     #[test]
     fn colorfgbg_names_a_light_or_dark_background() {
