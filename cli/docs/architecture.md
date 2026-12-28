@@ -19,7 +19,7 @@ One binary, no async runtime: threads and `mpsc` channels. HTTP is `ureq` with r
 | `plugins.rs` | JSON-RPC plugins under `~/.agents/plugins/<name>/`. Protocol in `../../plugins/README.md`. |
 | `acp.rs` | `agent acp`: Agent Client Protocol server for editors. |
 | `headroom.rs` | Installs and syncs the local `headroom proxy` service. |
-| `image.rs` | Pasted and dropped images: a file for an image that has none. `fit_history` turns an image over 500 KB or the provider's side limit into a JPEG before it is saved to the session, with the `image` crate on the worker thread, so no external program is needed. |
+| `image.rs` | Pasted and dropped images: a file for an image that has none. `fit_history` turns a PNG, GIF or WebP over 500 KB into a JPEG of the same width and height before it is saved to the session (only a side over the provider's limit is scaled down), with the `image` crate on the worker thread, so no external program is needed. |
 | `settings.rs` | `~/.agents/settings.json`, validated against the embedded `settings.schema.json`. |
 | `process.rs` | Child process helpers, `installed(binary)`. |
 | `update.rs` | Self-update from the GitHub releases that agent.rokartur.com caches (`../../site/nginx.conf`), or to a named version or channel (`agent update`); only CI builds update themselves. `STORE_FORMAT` is what decides whether an older release may replace this one: raise it with any change to the session files that an older release cannot read. |

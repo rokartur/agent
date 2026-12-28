@@ -1,5 +1,6 @@
 use ::image::codecs::jpeg::JpegEncoder;
 use ::image::error::LimitErrorKind;
+use ::image::imageops::FilterType;
 use ::image::{DynamicImage, ImageDecoder, ImageError, ImageReader, ImageResult, Rgb, RgbImage};
 use serde_json::{Value, json};
 use std::io::{Cursor, Write};
@@ -60,7 +61,7 @@ fn unescape(text: &str) -> String {
 /// The Anthropic API refuses images whose base64 data is over 5 MB; base64 carries 3 bytes in 4 chars.
 const MAX_IMAGE_BYTES: u64 = (5 << 20) / 4 * 3;
 
-/// Claude Code's budget for one image. Each request uploads the whole history again, so an image's bytes are sent every turn.
+/// A PNG, GIF or WebP over this becomes a JPEG. Each request uploads the whole history again, so an image's bytes are sent every turn.
 const FIT_BYTES: usize = 500 << 10;
 
 /// Larger files are not read at all: shrinking one would hold it whole in memory.
@@ -93,10 +94,7 @@ fn bytes_block(mut bytes: Vec<u8>) -> Result<Value, String> {
     let mut media_type = sniffed_media_type(&bytes).ok_or("Not a PNG, JPEG, GIF or WebP image")?;
     let too_wide = dimensions(&bytes).is_some_and(|(width, height)| width.max(height) > MAX_IMAGE_SIDE);
     if too_wide || bytes.len() as u64 > MAX_IMAGE_BYTES {
-        (media_type, bytes) = ("image/jpeg", jpeg(&opaque(&bytes)?, 90)?);
-    }
-    if bytes.len() as u64 > MAX_IMAGE_BYTES {
-        return Err(format!("Still {} after shrinking; the API takes images up to {}", crate::tools::format_size(bytes.len()), crate::tools::format_size(MAX_IMAGE_BYTES as usize)));
+        (media_type, bytes) = ("image/jpeg", compressed(&bytes)?);
     }
     Ok(base64_block(media_type, &bytes))
 }
@@ -105,7 +103,8 @@ fn base64_block(media_type: &str, bytes: &[u8]) -> Value {
     json!({"type": "image", "source": {"type": "base64", "media_type": media_type, "data": base64(bytes)}})
 }
 
-/// Turns the images in `messages` over `FIT_BYTES` or `MAX_IMAGE_SIDE` into JPEGs within both, one thread per image.
+/// Compresses the images in `messages` that are over `FIT_BYTES`, and brings all within `MAX_IMAGE_SIDE`, one thread per image.
+/// A JPEG within the API's limits stays as it is: this runs again on a resume, and each new JPEG would lose more detail.
 /// An image that cannot be decoded stays as it was; the API's own refusal then names it.
 pub fn fit_history(messages: &mut [Value]) {
     let is_image = |block: &Value| block["type"] == "image";
@@ -131,30 +130,31 @@ fn fit_block(block: &mut Value) -> Result<(), String> {
     let Some(data) = block["source"]["data"].as_str() else { return Ok(()) };
     // 64 KiB of base64 reaches the frame header of any JPEG but one with a huge EXIF block.
     let head = unbase64(&data[..data.len().min(1 << 16)]);
-    let too_wide = head.and_then(|head| dimensions(&head)).is_some_and(|(width, height)| width.max(height) > MAX_IMAGE_SIDE);
-    if !too_wide && data.len() <= FIT_BYTES.div_ceil(3) * 4 {
+    let too_wide = head.as_deref().and_then(dimensions).is_some_and(|(width, height)| width.max(height) > MAX_IMAGE_SIDE);
+    let is_jpeg = head.as_deref().and_then(sniffed_media_type) == Some("image/jpeg");
+    let limit = if is_jpeg { MAX_IMAGE_BYTES as usize } else { FIT_BYTES };
+    if !too_wide && data.len() <= limit.div_ceil(3) * 4 {
         return Ok(());
     }
     let bytes = unbase64(data).ok_or("An image in the session is not valid base64")?;
-    *block = base64_block("image/jpeg", &fitted(&bytes)?);
+    let jpeg = compressed(&bytes)?;
+    if too_wide || jpeg.len() < bytes.len() {
+        *block = base64_block("image/jpeg", &jpeg);
+    }
     Ok(())
 }
 
-fn fitted(bytes: &[u8]) -> Result<Vec<u8>, String> {
-    let mut image = opaque(bytes)?;
-    for quality in [90, 75] {
+/// A JPEG with every pixel of an image within `MAX_IMAGE_SIDE`. Quality 90 keeps small print on a map readable;
+/// only an image over the API's byte limit goes below it.
+fn compressed(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let image = opaque(bytes)?;
+    for quality in (10..=90).rev().step_by(10) {
         let jpeg = jpeg(&image, quality)?;
-        if jpeg.len() <= FIT_BYTES {
+        if jpeg.len() as u64 <= MAX_IMAGE_BYTES {
             return Ok(jpeg);
         }
     }
-    loop {
-        let jpeg = jpeg(&image, 50)?;
-        if jpeg.len() <= FIT_BYTES {
-            return Ok(jpeg);
-        }
-        image = image.thumbnail(image.width() / 2, image.height() / 2);
-    }
+    Err(format!("The image does not fit in {}", crate::tools::format_size(MAX_IMAGE_BYTES as usize)))
 }
 
 /// Width and height from the image header, None when the header is not one this reads.
@@ -194,7 +194,7 @@ const MAX_DECODED_BYTES: u64 = 512 << 20;
 /// The image within `MAX_IMAGE_SIDE` and without transparency, which JPEG lacks. An animation keeps its first frame.
 fn opaque(bytes: &[u8]) -> Result<DynamicImage, String> {
     let image = decoded(bytes).map_err(|e| format!("Cannot decode the image: {e}"))?;
-    let image = if image.width().max(image.height()) > MAX_IMAGE_SIDE { image.thumbnail(MAX_IMAGE_SIDE, MAX_IMAGE_SIDE) } else { image };
+    let image = if image.width().max(image.height()) > MAX_IMAGE_SIDE { image.resize(MAX_IMAGE_SIDE, MAX_IMAGE_SIDE, FilterType::Lanczos3) } else { image };
     if !image.color().has_alpha() {
         return Ok(image.into_rgb8().into());
     }
@@ -465,15 +465,34 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn an_image_too_detailed_for_the_budget_gets_smaller() {
+    fn compression_keeps_every_pixel_and_runs_once() {
         let mut seed = 1_u32;
-        let noise = png(800, 800, || {
+        let mut random = || {
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            [(seed >> 8) as u8, (seed >> 16) as u8, (seed >> 24) as u8, 255]
+            (seed >> 24) as u8
+        };
+        // Gray one-pixel detail: any resize averages it away.
+        let original = png(1000, 500, || {
+            let gray = random();
+            [gray, gray, gray, 255]
         });
-        let jpeg = fitted(&noise).unwrap();
-        assert!(jpeg.len() <= FIT_BYTES, "{}", jpeg.len());
-        assert_eq!(dimensions(&jpeg), Some((400, 400)));
+        // Colored noise takes more bytes than FIT_BYTES even as a JPEG.
+        let heavy = png(1200, 1000, || [random(), random(), random(), 255]);
+        assert!(original.len() > FIT_BYTES);
+        let mut messages = [json!({"role": "user", "content": [base64_block("image/png", &original), base64_block("image/png", &heavy)]})];
+        fit_history(&mut messages);
+        let bytes = |index: usize| unbase64(messages[0]["content"][index]["source"]["data"].as_str().unwrap()).unwrap();
+        let pixels = |bytes: &[u8]| ::image::load_from_memory(bytes).unwrap().into_luma8();
+        let (before, after) = (pixels(&original), pixels(&bytes(0)));
+        assert_eq!((sniffed_media_type(&bytes(0)), after.dimensions()), (Some("image/jpeg"), (1000, 500)));
+        let difference: u64 = before.iter().zip(after.iter()).map(|(a, b)| u64::from(a.abs_diff(*b))).sum();
+        assert!(difference / (1000 * 500) < 8, "{}", difference / (1000 * 500));
+        assert_eq!(dimensions(&bytes(1)), Some((1200, 1000)));
+        assert!(bytes(1).len() > FIT_BYTES);
+
+        let once = messages.clone();
+        fit_history(&mut messages);
+        assert_eq!(messages, once, "a resume compresses the same image again");
     }
 
     #[test]
@@ -482,7 +501,7 @@ pub(crate) mod tests {
         // An EXIF block of one tag: orientation 6, turn a quarter clockwise.
         let exif = b"\xff\xe1\x00\x22Exif\0\0MM\0\x2a\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0";
         photo.splice(2..2, *exif);
-        assert_eq!(dimensions(&fitted(&photo).unwrap()), Some((20, 40)));
+        assert_eq!(dimensions(&compressed(&photo).unwrap()), Some((20, 40)));
     }
 
     #[test]
