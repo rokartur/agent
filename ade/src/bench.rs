@@ -276,8 +276,12 @@ async fn terminals(board: &Entity<Board>, cx: &mut AsyncWindowContext) -> Result
     let _heard = cx
         .update(|_, cx| {
             cx.observe(&program, {
-                let heard = heard.clone();
-                move |_, _| heard.set(true)
+                let (heard, board) = (heard.clone(), board.clone());
+                move |_, cx| {
+                    heard.set(true);
+                    // The terminal is drawn again by itself, and the board around it is not: it notes the frame.
+                    board.update(cx, |_, cx| cx.notify());
+                }
             })
         })
         .map_err(|_| GONE)?;

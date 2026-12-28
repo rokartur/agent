@@ -14,6 +14,21 @@ The owner decided on 2026-12-27 that the desktop app goes back to gpui: `gpui-ki
 
 **The engine is vendored.** `ade/vendor/gpui-fast` and `gpui-fast-apple` are 0.1.24 with a few changes of ours, each marked in the code and listed in `ade/vendor/README.md`. `gpui-kit` comes from the owner's fork at one revision.
 
+## Measured
+
+`ade/scripts/bench.sh` on the Studio (M1 Max, 120 Hz), the last Tauri build (0.1.163) against this app, medians of two rounds. The budgets of ADR 0008 stay.
+
+| | Tauri on CEF | gpui | budget |
+|---|---|---|---|
+| start to first paint | 766 ms | 360 ms | 510 ms |
+| CPU while idle | 3.09 s | 0.06 s | 2.4 s |
+| frame while 8 sessions stream, p95 | 9.9 ms | 8.4 ms | 10.2 ms |
+| memory with 8 sessions | 927 MB | 144 MB | 1000 MB |
+| frame under a terminal flood, p95 | 9.9 ms | 8.9 ms | 10.2 ms |
+| key to its echo, p95 | 6.9 ms | 9.8 ms | 11.1 ms |
+| memory with 16 full terminals | 1132 MB | 235 MB | 1150 MB |
+| download, macOS | 140 MB | 69 MB | |
+
 ## What it costs
 
 - Three web engines behind the browser tab. A page can look different on each, and what CDP gave an agent in the browser now goes through each system's own calls.
