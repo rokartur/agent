@@ -20,7 +20,7 @@ use crate::ui::environments::parts::{code, footer, kept_focus, note, one_time_co
 use crate::ui::kit::badge::{Badge, Tone};
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::checkbox::Checkbox;
-use crate::ui::kit::dialog::{Dialog, Handle, Header, Initial, body};
+use crate::ui::kit::dialog::{Dialog, Handle, Header, body};
 use crate::ui::kit::input::{Input, InputState};
 use crate::ui::kit::select::{Choice, Select};
 use crate::ui::kit::textarea::{Textarea, TextareaState};
@@ -125,13 +125,9 @@ fn or_this(name: &str) -> &str {
 
 fn open_link_form(title: String, about: SharedString, known: Known, request: Option<RequestView>, done: Done, window: &mut Window, cx: &mut App) {
     let view = cx.new(|cx| Link::new(known, request, done, window, cx));
-    let first = {
-        let link = view.read(cx);
-        if link.address.read(cx).value().is_empty() { &link.address } else { &link.code }.focus_handle(cx)
-    };
     let (inside, asked, named) = (view.clone(), view.clone(), SharedString::from(title.clone()));
     let content = move |dialog: &Handle, _: &mut Window, _: &mut App| div().child(Header::new(dialog).title(title.clone()).description(about.clone())).child(body().child(inside.clone()));
-    let dialog = wide(Dialog::new(content), 32., window).name(named).initial_focus(Initial::This(first)).on_ask(move |_, _, cx| !asked.read(cx).busy).open(window, cx);
+    let dialog = wide(Dialog::new(content), 32., window).name(named).on_ask(move |_, _, cx| !asked.read(cx).busy).open(window, cx);
     view.update(cx, |view, _| view.dialog = Some(dialog));
 }
 
@@ -341,7 +337,7 @@ impl Render for Link {
 /// Makes a one-time code another computer links to this one with, and shows it.
 pub fn invite(window: &mut Window, cx: &mut App) {
     let view = cx.new(|cx| Invite::new(window, cx));
-    let (inside, asked, named, first) = (view.clone(), view.clone(), view.clone(), view.read(cx).label.focus_handle(cx));
+    let (inside, asked, named) = (view.clone(), view.clone(), view.clone());
     let content = move |dialog: &Handle, _: &mut Window, cx: &mut App| {
         let invite = inside.read(cx);
         let header = Header::new(dialog).title(invite.title());
@@ -353,7 +349,7 @@ pub fn invite(window: &mut Window, cx: &mut App) {
         };
         div().child(header).child(body().child(inside.clone()))
     };
-    let dialog = wide(Dialog::new(content), 32., window).names(move |cx| named.read(cx).title()).initial_focus(Initial::This(first)).on_ask(move |_, _, cx| !asked.read(cx).busy).open(window, cx);
+    let dialog = wide(Dialog::new(content), 32., window).names(move |cx| named.read(cx).title()).on_ask(move |_, _, cx| !asked.read(cx).busy).open(window, cx);
     view.update(cx, |view, _| view.dialog = Some(dialog));
 }
 

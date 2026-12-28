@@ -11,7 +11,7 @@ use gpui_kit::{App, Context, Entity, Focusable as _, SharedString, Subscription,
 use super::parts::{ICONS, environment_icon, footer, form, kept_focus, problem, wide};
 use crate::look::{look, radius};
 use crate::ui::kit::button::{Button, Variant};
-use crate::ui::kit::dialog::{Dialog, Handle, Header, Initial, body};
+use crate::ui::kit::dialog::{Dialog, Handle, Header, body};
 use crate::ui::kit::input::{Input, InputState};
 use crate::ui::kit::{focus_ring, focus_visible};
 
@@ -38,10 +38,10 @@ type Save = Rc<dyn Fn(String, String, &mut App) -> Task<Result<(), String>>>;
 pub fn name(naming: Naming, save: impl Fn(String, String, &mut App) -> Task<Result<(), String>> + 'static, window: &mut Window, cx: &mut App) {
     let (title, about, width) = (naming.title.clone(), naming.about.clone(), naming.width);
     let view = cx.new(|cx| Form::new(naming, Rc::new(save), window, cx));
-    let (inside, asked, first) = (view.clone(), view.clone(), view.read(cx).label.focus_handle(cx));
+    let (inside, asked) = (view.clone(), view.clone());
     let named = title.clone();
     let content = move |dialog: &Handle, _: &mut Window, _: &mut App| div().child(Header::new(dialog).title(title.clone()).description(about.clone())).child(body().child(inside.clone()));
-    let dialog = wide(Dialog::new(content), width, window).name(named).initial_focus(Initial::This(first)).on_ask(move |_, _, cx| !asked.read(cx).saving).open(window, cx);
+    let dialog = wide(Dialog::new(content), width, window).name(named).on_ask(move |_, _, cx| !asked.read(cx).saving).open(window, cx);
     view.update(cx, |view, _| view.dialog = Some(dialog));
 }
 

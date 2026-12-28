@@ -19,7 +19,7 @@ use crate::look::look;
 use crate::query::{self, Held};
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::datalist::{Offer, datalist};
-use crate::ui::kit::dialog::{Dialog, Handle, Header, Initial, body};
+use crate::ui::kit::dialog::{Dialog, Handle, Header, body};
 use crate::ui::kit::input::{Input, InputState};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -32,10 +32,10 @@ enum Kind {
 /// `check` hears the id of a host just added by its route, which is to be checked next.
 pub fn add(check: impl Fn(String, &mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) {
     let view = cx.new(|cx| Add::new(Rc::new(check), window, cx));
-    let (inside, first) = (view.clone(), view.read(cx).name.focus_handle(cx));
+    let inside = view.clone();
     let asked = view.clone();
     let content = move |dialog: &Handle, _: &mut Window, _: &mut App| div().child(Header::new(dialog).title("Add environment")).child(body().child(inside.clone()));
-    let dialog = wide(Dialog::new(content), 34., window).name("Add environment").initial_focus(Initial::This(first)).on_ask(move |_, _, cx| !asked.read(cx).saving).open(window, cx);
+    let dialog = wide(Dialog::new(content), 34., window).name("Add environment").on_ask(move |_, _, cx| !asked.read(cx).saving).open(window, cx);
     view.update(cx, |view, _| view.dialog = Some(dialog));
 }
 

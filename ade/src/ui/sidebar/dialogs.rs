@@ -20,7 +20,6 @@ use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::date_field::{self, DateEvent, DateState};
 use crate::ui::kit::dialog::{self, Dialog, Handle, Header};
-use crate::ui::kit::overlay::Initial;
 use crate::ui::kit::select::{Choice, Select};
 use crate::ui::kit::{focus_ring, focus_visible, tabular};
 use crate::ui::nav::{self, Go, Page};
@@ -111,12 +110,10 @@ fn error(says: Option<&'static str>, cx: &App) -> Option<Stateful<Div>> {
 
 /// An alert dialog: the question waits for an answer, and a press outside does not dismiss it.
 pub fn ask(question: Question, on_yes: impl Fn(&mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) {
-    let (yes, on_yes) = (cx.focus_handle(), Rc::new(on_yes));
-    // What it removes is read first: only a plain question is answered by Enter at once.
-    let initial = if question.trees.is_empty() { Initial::This(yes.clone()) } else { Initial::First };
+    let on_yes = Rc::new(on_yes);
     Dialog::new(move |dialog, window, cx| {
         let (closing, on_yes) = (dialog.clone(), on_yes.clone());
-        let answer = Button::new("answer").track_focus(&yes).variant(if question.danger { Variant::Danger } else { Variant::Primary }).label(tr(question.action, cx)).on_click(move |_, window, cx| {
+        let answer = Button::new("answer").variant(if question.danger { Variant::Danger } else { Variant::Primary }).label(tr(question.action, cx)).on_click(move |_, window, cx| {
             closing.close(window, cx);
             on_yes(window, cx);
         });
@@ -125,7 +122,6 @@ pub fn ask(question: Question, on_yes: impl Fn(&mut Window, &mut App) + 'static,
         div().child(Header::new(dialog).title(question.title.clone()).description(tr(question.says, cx))).child(body)
     })
     .alert()
-    .initial_focus(initial)
     .open(window, cx);
 }
 

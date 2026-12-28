@@ -17,7 +17,7 @@ use crate::look::page::{px, text};
 use crate::host;
 use crate::query::{self, Held};
 use crate::ui::kit::button::{Button, Variant};
-use crate::ui::kit::dialog::{Dialog, Handle, Header, Initial, body};
+use crate::ui::kit::dialog::{Dialog, Handle, Header, body};
 use crate::ui::kit::input::Input;
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::textarea::Textarea;
@@ -34,7 +34,7 @@ trait Form: Render {
     fn hold(&mut self, handle: Handle);
 }
 
-fn show<V: Form>(form: Entity<V>, width: f32, first: Initial, window: &mut Window, cx: &mut App) {
+fn show<V: Form>(form: Entity<V>, width: f32, window: &mut Window, cx: &mut App) {
     let (content, asked, name) = (form.clone(), form.clone(), form.read(cx).title());
     let handle = Dialog::new(move |handle, _, cx| {
         let header = Header::new(handle).title(content.read(cx).title()).description(content.read(cx).about());
@@ -43,7 +43,6 @@ fn show<V: Form>(form: Entity<V>, width: f32, first: Initial, window: &mut Windo
     .name(name)
     .w(px(width))
     .max_w(relative(0.96))
-    .initial_focus(first)
     .on_ask(move |_, _, cx| !asked.read(cx).is_working())
     .open(window, cx);
     form.update(cx, |form, _| form.hold(handle));
@@ -59,8 +58,7 @@ fn close(handle: &Option<Handle>, window: &mut Window, cx: &mut App) {
 pub fn start(definition: &Definition, page: Entity<WorkflowsPage>, window: &mut Window, cx: &mut App) {
     let definition = definition.clone();
     let form = cx.new(|cx| Start::new(definition, page, window, cx));
-    let first = Initial::This(form.read(cx).input.state.focus_handle(cx));
-    show(form, 576., first, window, cx);
+    show(form, 576., window, cx);
 }
 
 /// What a run is started with.
@@ -150,7 +148,7 @@ impl Render for Start {
 
 pub fn import(page: Entity<WorkflowsPage>, window: &mut Window, cx: &mut App) {
     let form = cx.new(|cx| Import::new(page, window, cx));
-    show(form, 832., Initial::First, window, cx);
+    show(form, 832., window, cx);
 }
 
 /// A script of `~/.t3/workflows` as it was read.
@@ -337,10 +335,8 @@ impl Render for Import {
 
 /// Writes a new script, or the one of `file`.
 pub fn edit(file: Option<String>, page: Entity<WorkflowsPage>, window: &mut Window, cx: &mut App) {
-    let is_new = file.is_none();
     let form = cx.new(|cx| Script::new(file, page, window, cx));
-    let first = if is_new { Initial::This(form.read(cx).name.state.focus_handle(cx)) } else { Initial::First };
-    show(form, 832., first, window, cx);
+    show(form, 832., window, cx);
 }
 
 struct Script {
