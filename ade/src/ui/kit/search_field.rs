@@ -10,7 +10,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, Focusable as _, SharedString, Window, div, px, transparent_black};
 
 use super::input::InputState;
-use super::{focus_ring, focus_visible, motion};
+use super::{focus_ring, focus_ring_from, focus_visible, motion};
 use crate::i18n::tr;
 use crate::look::{duration, look, radius, text};
 use crate::ui::icons::icon;
@@ -56,14 +56,18 @@ impl RenderOnce for SearchField {
             }
             _ => filled.then_some((1., 1., 0.)),
         };
-        let clearing = clearing.map(|pose| (pose, window.use_keyed_state(("clear-focus", id), cx, |_, cx| cx.focus_handle()).read(cx).clone()));
+        let clearing = clearing.map(|pose| {
+            let focus = window.use_keyed_state(("clear-focus", id), cx, |_, cx| cx.focus_handle()).read(cx).clone();
+            let from = look(cx).text_muted;
+            let ring = focus_ring_from(("clear-ring", id), from, duration::FAST, focus_visible(&focus, window), radius::CONTROL, 0., 1., window, cx);
+            (pose, focus, ring)
+        });
         let look = look(cx);
         let (strong, muted, back, foreground) = (look.border_strong, look.text_muted, look.surface_muted, look.foreground);
         let mut inside = kit::Input::new(&self.state).appearance(false).bordered(false).focus_bordered(false).disabled(self.disabled).role(gpui_kit::Role::SearchInput).aria_label(self.label.clone());
         inside.style().refine(&text(gpui_kit::StyleRefinement::default(), 400, 14., 20.).h_auto().p_0());
         let (state, escape) = (self.state.clone(), self.state.clone());
-        let button = clearing.map(|((scale, seen, blur), focus)| {
-            let ring = focus_visible(&focus, window).then(|| focus_ring(radius::CONTROL, 0., 1., cx));
+        let button = clearing.map(|((scale, seen, blur), focus, ring)| {
             base::Button::new("clear")
                 .track_focus(&focus)
                 .accessibility_label(tr("Clear search", cx))

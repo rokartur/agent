@@ -704,7 +704,9 @@ fn surface(toast: &Toast, live: Option<(&Entity<Toasts>, usize, bool)>, front: b
         None => div().child(words),
     };
     let title = say("title", toast.title.clone(), window, cx);
+    // One that goes without another in its place leaves over what follows, and takes no room.
     let about = say("about", toast.description.clone().unwrap_or_default(), window, cx);
+    let about = if toast.description.is_some() { about.mt(px(2.)) } else { about.h(px(0.)).top(px(2.)) };
     // The button folds its width away when the toast has nothing to press any more.
     let label = toast.action.as_ref().map(|(label, _)| label.clone());
     let folds = part.and_then(|part| motion::swapped(part("action"), &label.clone().unwrap_or_default(), FOLD, window, cx));
@@ -727,7 +729,8 @@ fn surface(toast: &Toast, live: Option<(&Entity<Toasts>, usize, bool)>, front: b
                 .flex_1()
                 .min_w_0()
                 .child(text(div(), 500, 14., 20.).child(title))
-                .child(div().when(toast.description.is_some(), |about| about.mt(px(2.))).text_color(secondary).child(about)),
+                // Its texts end up within a pixel of what the column has, which the page rounds in their favor.
+                .child(div().mr(px(-1.)).text_color(secondary).child(about)),
         )
         .children(label.map(|label| {
             let whole = f32::from(label::width(label.clone(), 0., &label::styled(window, look(cx).sans.clone(), 500, 14., secondary), window)) + 22.;
@@ -788,6 +791,8 @@ fn surface(toast: &Toast, live: Option<(&Entity<Toasts>, usize, bool)>, front: b
         .border_color(border)
         .bg(back)
         .shadow(if front { floating() } else { raised() })
+        .transition_colors(duration::STANDARD)
+        .transition_no_shadow()
         .fade(now.opacity * fade)
         .child(content);
     let Some((stack, key, focus, ..)) = shown else { return card.into_any_element() };

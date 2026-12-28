@@ -884,6 +884,14 @@ pub trait InteractiveElement: Sized {
         self
     }
 
+    /// Agent's addition: its shadows change at once, called after the one that says how the rest moves.
+    fn transition_no_shadow(mut self) -> Self {
+        if let Some(transition) = &mut self.interactivity().transition {
+            transition.shadows = false;
+        }
+        self
+    }
+
     /// Agent's addition: how it gets smaller when its style while pressed has a `scale`, for one with colors that move.
     fn press_pace(mut self, pace: crate::PressPace) -> Self {
         self.interactivity().press_pace = pace;

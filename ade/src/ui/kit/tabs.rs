@@ -8,7 +8,7 @@ use gpui_kit::{AnyElement, App, ElementId, FocusHandle, Hsla, KeyDownEvent, Role
 
 use super::overlay::arrive;
 use super::strip::{PADDING, Strip, key_target, pill};
-use super::{focus_ring, focus_visible, motion, part};
+use super::{focus_ring, focus_ring_from, focus_visible, motion, part};
 use crate::look::{duration, look, radius, text};
 use crate::ui::icons::icon;
 
@@ -74,7 +74,12 @@ impl RenderOnce for Tabs {
         let slide = || Transition::new(duration::CONSIDERED).easing(motion::spring_curve());
         let x = transition(part(&self.id, "x"), f32::from(x), slide(), window, cx);
         let width = transition(part(&self.id, "width"), f32::from(width), slide(), window, cx);
-        let rings: Vec<_> = handles.iter().map(|handle| focus_visible(handle, window).then(|| focus_ring(radius::CONTROL, 0., -2., cx))).collect();
+        let resting = self.idle.unwrap_or(look(cx).text_muted);
+        let mut rings = Vec::with_capacity(count);
+        for (index, handle) in handles.iter().enumerate() {
+            let id = ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), format!("focus {index}").into());
+            rings.push(focus_ring_from(id, resting, duration::FAST, focus_visible(handle, window), radius::CONTROL, 0., -2., window, cx));
+        }
         // The content of a tab to the right comes from the right, and the other way around.
         let turned = window.use_keyed_state(part(&self.id, "content"), cx, |_, _| (chosen, 0_usize, 0.));
         let (was, turn, side) = *turned.read(cx);

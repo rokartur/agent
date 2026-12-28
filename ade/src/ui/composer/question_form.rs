@@ -34,7 +34,7 @@ use crate::ui::kit::input::Input;
 use crate::ui::kit::markdown::Markdown;
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::textarea::Textarea;
-use crate::ui::kit::{dialog, focus_ring, focus_visible, label, overlay, tabular};
+use crate::ui::kit::{dialog, focus_ring, focus_ring_from, focus_visible, label, overlay, tabular};
 
 /// How long a single choice shows as picked before the form moves on, as in T3 Code.
 const ADVANCE: Duration = Duration::from_millis(200);
@@ -841,9 +841,10 @@ impl QuestionForm {
     }
 
     fn option(&self, at: usize, name: SharedString, checked: Option<(bool, bool)>, content: impl IntoElement, in_text: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let (tokens, focus, busy) = (look(cx), self.options[at].clone(), self.busy());
+        let (tokens, focus, busy) = (look(cx).tokens.clone(), self.options[at].clone(), self.busy());
         let (selected, over) = (checked.is_some_and(|(_, checked)| checked), fade(tokens.surface_muted, 0.6));
-        let ring = focus_visible(&focus, window).then(|| focus_ring(radius::MD, 0., -2., cx));
+        let from = if selected { tokens.foreground } else { fade(tokens.foreground, 0.7) };
+        let ring = focus_ring_from(("option-ring", at), from, duration::FAST, focus_visible(&focus, window), radius::MD, 0., -2., window, cx);
         let shortcuts = self.digits(cx) > 0;
         div()
             .id(("option", at))

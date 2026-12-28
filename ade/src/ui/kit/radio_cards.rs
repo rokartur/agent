@@ -152,7 +152,7 @@ impl RenderOnce for RadioCards {
                     .justify_start()
                     .gap(px(12.))
                     .py(px(13.))
-                    .pr(px(16.))
+                    .pr(px(28.)) // The page leaves the gap before a column of further words, though there are none.
                     .pl(px(14.))
                     .rounded(radius::SURFACE)
                     .border_1()

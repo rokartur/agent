@@ -29,7 +29,7 @@ use crate::ui::kit::overlay::Align;
 use crate::ui::kit::switch::Switch;
 use crate::ui::kit::toast_stack::{self, Toast};
 use crate::ui::kit::tooltip::{Tooltip, tip};
-use crate::ui::kit::{focus_ring, focus_visible, known_by};
+use crate::ui::kit::{focus_ring, focus_ring_from, focus_visible, known_by};
 use crate::ui::settings::layout::anchor;
 
 /// A row's key and condition as the editor has them.
@@ -399,7 +399,8 @@ impl KeysPage {
         };
         let focus = window.use_keyed_state((ElementId::from(id.clone()), "key focus"), cx, |_, cx| cx.focus_handle()).read(cx).clone();
         let visible = focus_visible(&focus, window) && !off;
-        let ring = visible.then(|| focus_ring(radius::MD, 1., 1., cx));
+        let from = if active { look(cx).text_muted } else { look(cx).text_secondary };
+        let ring = focus_ring_from((ElementId::from(id.clone()), "key ring"), from, FADE, visible, radius::MD, 1., 1., window, cx);
         let mono = mono_family(cx);
         let look = look(cx);
         let (border, over, muted) = (look.border, look.surface_muted, look.text_muted);
@@ -634,7 +635,7 @@ impl KeysPage {
 }
 
 /// Tailwind's own transition.
-const FADE: Duration = duration::STANDARD;
+const FADE: Duration = duration::FAST;
 
 impl Render for KeysPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<KeysPage>) -> impl IntoElement {

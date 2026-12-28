@@ -71,11 +71,13 @@ pub(crate) struct Transition {
     pub curve: [f32; 4],
     /// Only its opacity, not its colors.
     pub opacity: bool,
+    /// Its shadows with them.
+    pub shadows: bool,
 }
 
 impl Transition {
     pub(crate) fn new(lasts: Duration) -> Transition {
-        Transition { lasts, curve: STANDARD, opacity: false }
+        Transition { lasts, curve: STANDARD, opacity: false, shadows: true }
     }
 }
 
@@ -272,7 +274,7 @@ pub(crate) fn apply(moving: &mut Option<Moving>, transition: Transition, pace: P
     let (paint, opacity) = (Paint::of(style), style.opacity.unwrap_or(1.));
     let moving = moving.get_or_insert_with(|| Moving { paint: Way::new(paint, now), opacity: Way::new(opacity, now), scale: Way::new(scale, now), shadows: Way::new(style.box_shadow.clone(), now) });
     let down = scale < 1.;
-    let Transition { lasts, curve, opacity: only_opacity } = transition;
+    let Transition { lasts, curve, opacity: only_opacity, shadows } = transition;
     let (mut lasts, mut scales) = match pace {
         PressPace::Tap => (lasts, if down { PRESS } else { BACK }),
         PressPace::Eased { colors: Some(colors), down: scales } if down => (colors, scales),
@@ -305,6 +307,7 @@ pub(crate) fn apply(moving: &mut Option<Moving>, transition: Transition, pace: P
         paint.write(style);
         moves = true;
     }
+    let lasts = if shadows { lasts } else { Duration::ZERO };
     if !(style.box_shadow.is_empty() && moving.shadows.to.is_empty() && moving.shadows.lasts.is_zero())
         && let Some(shadows) = moving.shadows.towards(style.box_shadow.clone(), now, lasts, true, |_, at| ease(at), between_shadows)
     {

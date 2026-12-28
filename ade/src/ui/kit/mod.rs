@@ -55,10 +55,12 @@ pub mod tooltip;
 pub mod tree_view;
 pub mod typeset;
 
+use std::time::Duration;
+
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Div, ElementId, FocusHandle, FontFeatureTag, FontFeatures, Hsla, InspectedPart, Pixels, SharedString, Window, canvas, div, px};
 
-use crate::look::{Look, duration, look, mix_srgb};
+use crate::look::{Look, duration, look, mix, mix_srgb};
 
 /// What the controls that open over a window need before the first window opens.
 pub fn install(cx: &mut App) {
@@ -79,6 +81,26 @@ pub fn focus_ring(radius: impl Into<Pixels>, border: f32, offset: f32, cx: &App)
     let width = if look.choice.high_contrast { 3. } else { 2. };
     let out = offset + width;
     div().absolute().inset(px(-out - border)).rounded(radius.into() + px(out)).border(px(width)).border_color(look.focus_outline)
+}
+
+/// The ring of a control the web gives `transition-colors`, which brings the outline's color along from that of the
+/// control's text, `from`, in `lasts`.
+#[allow(clippy::too_many_arguments)]
+pub fn focus_ring_from(id: impl Into<ElementId>, from: Hsla, lasts: Duration, seen: bool, radius: impl Into<Pixels>, border: f32, offset: f32, window: &mut Window, cx: &mut App) -> Option<Div> {
+    let id = id.into();
+    // Counts the times it came, so that each is a coming of its own.
+    let turn = window.use_keyed_state(id.clone(), cx, |_, _| (false, 0_usize));
+    let (was, turns) = *turn.read(cx);
+    if was != seen {
+        turn.update(cx, |turn, _| *turn = (seen, turns + usize::from(seen)));
+    }
+    if !seen {
+        return None;
+    }
+    let id = ElementId::NamedInteger(format!("{id:?} ring").into(), turn.read(cx).1 as u64);
+    let come = motion::along(motion::entering(id, false, lasts, window, cx), lasts, motion::STANDARD);
+    let to = look(cx).focus_outline;
+    Some(focus_ring(radius, border, offset, cx).border_color(mix(to, come, from)))
 }
 
 /// `:focus-visible`: it has the focus, and a key was pressed after the pointer was.
