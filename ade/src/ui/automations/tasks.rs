@@ -6,7 +6,6 @@ use std::rc::Rc;
 use ade_host::automations as host_automations;
 use ade_host::automations::model::{Run, SettingsPatch, Task, TaskStatus, TaskView, Trigger, Upcoming, View};
 use ade_host::ipc::{SessionAction, SessionReply};
-use gpui_kit::component::input::InputEvent;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, Entity, Role, SharedString, Subscription, Window, div, relative};
 
@@ -23,12 +22,12 @@ use crate::ui::environments::parts::panel_text;
 use crate::ui::kit::alert::{Alert, Tone as AlertTone};
 use crate::ui::kit::badge::{Badge, Tone};
 use crate::ui::kit::button::{Button, Variant};
+use crate::ui::kit::date_field::{DateEvent, DateField, DateState, Kind};
 use crate::ui::kit::dialog::{Dialog, Handle, Header, body};
-use crate::ui::kit::input::Input;
 use crate::ui::kit::switch::Switch;
 use crate::ui::kit::tabular;
 use crate::ui::kit::tooltip::tip;
-use crate::ui::projects::raw::{Text, alert, footer, heading, mono, small, small_button, status};
+use crate::ui::projects::raw::{alert, footer, heading, mono, small, small_button, status};
 
 const HOUR: u64 = 3_600_000;
 /// How far ahead the list of coming runs looks, and how many of them it shows.
@@ -379,15 +378,14 @@ type Move = Rc<dyn Fn(u64, &mut Window, &mut App) -> gpui_kit::Task<Result<View,
 /// Moves the next run of a task once; its schedule stays.
 pub fn postpone(title: &str, next: Option<u64>, run: impl Fn(u64, &mut Window, &mut App) -> gpui_kit::Task<Result<View, SharedString>> + 'static, window: &mut Window, cx: &mut App) {
     let title = tr_with("Postpone {title}", &[("title", &title)], cx);
-    let view = cx.new(|cx| Postpone {
-        at: Text::new(local_input(next.unwrap_or_else(now) + HOUR), "", window, cx, |postpone: &mut Postpone, event, _, window, cx| match event {
-            InputEvent::Change => cx.notify(),
-            InputEvent::PressEnter { .. } => postpone.run(window, cx),
-            _ => {}
-        }),
-        run: Rc::new(run),
-        error: None,
-        handle: None,
+    let view = cx.new(|cx| {
+        let at = cx.new(|cx| DateState::new(Kind::DateTime, &local_input(next.unwrap_or_else(now) + HOUR), cx));
+        cx.subscribe_in(&at, window, |postpone: &mut Postpone, _, event, window, cx| match event {
+            DateEvent::Change => cx.notify(),
+            DateEvent::Enter => postpone.run(window, cx),
+        })
+        .detach();
+        Postpone { at, run: Rc::new(run), error: None, handle: None }
     });
     let (content, name) = (view.clone(), title.clone());
     let handle = Dialog::new(move |handle, _, cx| div().child(Header::new(handle).title(title.clone()).description(tr("Only the next run moves.", cx))).child(body().child(content.clone())))
@@ -399,7 +397,7 @@ pub fn postpone(title: &str, next: Option<u64>, run: impl Fn(u64, &mut Window, &
 }
 
 struct Postpone {
-    at: Text,
+    at: Entity<DateState>,
     run: Move,
     error: Option<SharedString>,
     handle: Option<Handle>,
@@ -413,7 +411,7 @@ impl Postpone {
     }
 
     fn run(&mut self, window: &mut Window, cx: &mut Context<Postpone>) {
-        let Some(at) = parse_local(&self.at.value(cx)) else { return };
+        let Some(at) = parse_local(&self.at.read(cx).value()) else { return };
         self.error = None;
         let run = self.run.clone();
         cx.spawn_in(window, async move |this, cx| {
@@ -433,10 +431,10 @@ impl Postpone {
 
 impl Render for Postpone {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Postpone>) -> impl IntoElement {
-        let is_time = parse_local(&self.at.value(cx)).is_some();
+        let is_time = parse_local(&self.at.read(cx).value()).is_some();
         let zone = jiff::tz::TimeZone::system().iana_name().unwrap_or("UTC").to_string();
         let error = if is_time { self.error.clone() } else { Some(tr("Pick the day and time.", cx)) };
-        let field = Input::new(&self.at.state, tr_with("New time, on this computer ({zone})", &[("zone", &zone)], cx)).labelled().error(error);
+        let field = DateField::new(&self.at, tr_with("New time, on this computer ({zone})", &[("zone", &zone)], cx)).labelled().error(error);
         let cancel = Button::new("cancel").variant(Variant::Ghost).label(tr("Cancel", cx)).on_click(cx.listener(|postpone, _, window, cx| postpone.close(window, cx)));
         let run = Button::new("postpone").label(tr("Postpone", cx)).disabled(!is_time).on_click(cx.listener(|postpone, _, window, cx| postpone.run(window, cx)));
         div().flex().flex_col().gap(px(12.)).child(field).child(footer().child(cancel).child(run))

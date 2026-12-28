@@ -16,6 +16,7 @@ use crate::look::page::{px, text};
 use crate::look::{look, page_width, radius};
 use crate::query::{self, Held};
 use crate::ui::kit::button::{Button, Variant};
+use crate::ui::kit::date_field::{DateEvent, DateField, DateState, Kind};
 use crate::ui::kit::dialog::{Dialog, Handle, Header, body};
 use crate::ui::kit::input::Input;
 use crate::ui::kit::overlay::Initial;
@@ -55,9 +56,7 @@ pub fn open(form: TaskForm, session: Option<OpenSession>, has_workflows: bool, p
 enum Part {
     Title,
     Every,
-    Time,
     Cron,
-    RunAt,
     Project,
     Concurrency,
     SignatureHeader,
@@ -68,12 +67,10 @@ enum Part {
     CoalesceWindow,
 }
 
-const PARTS: [(Part, &str); 13] = [
+const PARTS: [(Part, &str); 11] = [
     (Part::Title, ""),
     (Part::Every, ""),
-    (Part::Time, "09:00"),
     (Part::Cron, ""),
-    (Part::RunAt, "2030-01-31 09:00"),
     (Part::Project, "None: a session without a project"),
     (Part::Concurrency, "No limit"),
     (Part::SignatureHeader, ""),
@@ -88,9 +85,7 @@ fn written(form: &mut TaskForm, part: Part) -> &mut String {
     match part {
         Part::Title => &mut form.title,
         Part::Every => &mut form.every,
-        Part::Time => &mut form.time,
         Part::Cron => &mut form.cron,
-        Part::RunAt => &mut form.run_at,
         Part::Project => &mut form.project,
         Part::Concurrency => &mut form.concurrency,
         Part::SignatureHeader => &mut form.signature_header,
@@ -108,6 +103,8 @@ struct Editor {
     definitions: Option<(Held<Vec<Definition>>, Subscription)>,
     page: Entity<ScheduledTasks>,
     texts: HashMap<Part, Text>,
+    time: Entity<DateState>,
+    run_at: Entity<DateState>,
     prompt: Area,
     /// The path and the value of each filter, by its id.
     filters: HashMap<u64, (Text, Text)>,
@@ -134,6 +131,19 @@ impl Editor {
             }
             (part, text)
         });
+        let mut date = |kind, value: &str, set: fn(&mut TaskForm) -> &mut String| {
+            let date = cx.new(|cx| DateState::new(kind, value, cx));
+            cx.subscribe_in(&date, window, move |editor, date, event, window, cx| match event {
+                DateEvent::Change => {
+                    *set(&mut editor.form) = date.read(cx).value();
+                    cx.notify();
+                }
+                DateEvent::Enter => editor.save(window, cx),
+            })
+            .detach();
+            date
+        };
+        let (time, run_at) = (date(Kind::Time, &form.time, |form| &mut form.time), date(Kind::DateTime, &form.run_at, |form| &mut form.run_at));
         let prompt = Area::new(form.prompt.clone(), "", 5, window, cx, |editor: &mut Editor, value, _, cx| {
             editor.form.prompt = value.to_string();
             cx.notify();
@@ -144,7 +154,7 @@ impl Editor {
             (held, watching)
         });
         let known = form.filters.clone();
-        let mut editor = Editor { form, session, definitions, page, texts: texts.into_iter().collect(), prompt, filters: HashMap::new(), problem: None, saving: false, handle: None };
+        let mut editor = Editor { form, session, definitions, page, texts: texts.into_iter().collect(), time, run_at, prompt, filters: HashMap::new(), problem: None, saving: false, handle: None };
         for filter in &known {
             editor.write_filter(filter, window, cx);
         }
@@ -439,13 +449,13 @@ impl Render for Editor {
                 pair(narrow, self.input(Part::Every, "Every", Some(Field::Every)), unit).into_any_element()
             }
             TriggerKind::FixedTime => {
-                let time = self.input(Part::Time, "Time", Some(Field::Time)).description("In this computer's time zone.");
+                let time = DateField::new(&self.time, "Time").labelled().error(self.error(Field::Time)).description("In this computer's time zone.");
                 div().flex().flex_col().gap(px(16.)).child(time).child(self.days(window, cx)).into_any_element()
             }
             TriggerKind::Cron => {
                 self.input(Part::Cron, "Cron expression", Some(Field::Cron)).description("Minute, hour, day of month, month, weekday, in this computer's time zone.").into_any_element()
             }
-            TriggerKind::Once => self.input(Part::RunAt, "Day and time", Some(Field::RunAt)).into_any_element(),
+            TriggerKind::Once => DateField::new(&self.run_at, "Day and time").labelled().error(self.error(Field::RunAt)).into_any_element(),
             TriggerKind::Webhook => self.webhook(narrow, cx).into_any_element(),
         };
         let kind = self.pick("kind", "Runs", &KINDS.map(|kind| (kind, kind.label())), form.kind, |form, kind| form.kind = kind, cx);
