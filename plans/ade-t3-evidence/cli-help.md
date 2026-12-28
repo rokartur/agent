@@ -1,9 +1,9 @@
 # Dowód: nieinteraktywne CLI na testowym HOME
 
-- Data: 2026-12-27 13:44 UTC
-- Program: wydanie `agent` 0.1.162 zainstalowane na Studio (sha256 `5612d2a711270123…`)
-- Rewizja: tag `v0.1.162`
-- HOME testowy: `/tmp/ade-gpui-parity-scratch/cap/home-cli` (pusty na starcie, bez kont i poświadczeń); PATH=/usr/bin:/bin:/usr/sbin:/sbin
+- Data: 2026-12-28 00:04 UTC
+- Program: `/Volumes/Kingston/offload.noindex/developer/agent/.agents/worktrees/ade-gpui-clean/cli/target/debug/agent` (sha256 `545470249245d692…`)
+- Rewizja niedostępna w kopii bez metadanych Git.
+- HOME testowy: `/var/folders/mn/xzbdlcgd5y98plnlr81z4hy40000gn/T/parity-capture-mfh3w1uk/home-cli` (pusty na starcie, bez kont i poświadczeń); PATH=/usr/bin:/bin:/usr/sbin:/sbin
 - Przechwycone przez `python3 ade/scripts/parity.py --capture`; kontrola porównuje sekcję `agent --help` z USAGE w `cli/src/main.rs`.
 
 ## agent --help
@@ -11,7 +11,7 @@
 Kod wyjścia: 0
 
 ```text
-agent v0.1.162
+agent v0.1.163
 Fast, native coding agent for the terminal.
 
 agent starts an interactive session by default. Use `agent -p <message>` to run one noninteractive request.
@@ -105,7 +105,7 @@ Kod wyjścia: 0
 stdout:
 
 ```text
-agent 0.1.162
+agent 0.1.163
 ```
 
 ## agent --bogus
@@ -403,19 +403,18 @@ error: Unknown plugin command.
 
 ## agent update
 
-Kod wyjścia: 0
+Kod wyjścia: 1
 
 stdout:
 
 ```text
 
-agent v0.1.162 is up to date.
 ```
 
 stderr:
 
 ```text
-Check for updates
+error: Only release builds update themselves. Rebuild from source instead.
 ```
 
 ## agent attach
@@ -566,8 +565,8 @@ error: Usage: agent service install [--on <host>]|status|restart|uninstall|prote
 .agents/modes
 .agents/modes/ponytail.md
 .agents/sessions
-.agents/sessions/753a435d.jsonl
-.agents/sessions/75a16191.jsonl
-.agents/sessions/f3581dae.jsonl
-.agents/sessions/f56d649e.jsonl
+.agents/sessions/2d45e2ce.jsonl
+.agents/sessions/2d84ecad.jsonl
+.agents/sessions/a53e0f87.jsonl
+.agents/sessions/ad5ed3d6.jsonl
 ```

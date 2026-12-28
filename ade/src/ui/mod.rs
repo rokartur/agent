@@ -31,6 +31,7 @@ pub mod navigation;
 pub mod onboarding;
 pub mod palette;
 #[cfg(feature = "driver")]
+pub mod pieces;
 pub mod projects;
 pub mod providers;
 pub mod quit;

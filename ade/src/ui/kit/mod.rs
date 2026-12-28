@@ -1,6 +1,8 @@
 //! The controls, ported from @rokartur/ui 6.2.0, which the web interface was built with: each module is the component of
 //! the same name there, with its variants, sizes and states. How they behave (focus, keys, what a screen reader hears)
 //! comes from the kit's unstyled primitives, `gpui_kit::base`; how they look is here, in the web's own numbers.
+//!
+//! `cargo run --features driver` with `ADE_PIECE=<name>` shows one alone; `ui::pieces` has their variants.
 
 pub mod alert;
 pub mod badge;
