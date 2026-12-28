@@ -131,6 +131,27 @@ pub fn named_context_menu<E: InteractiveElement + ParentElement>(element: E, nam
         })
 }
 
+/// Gives an element a button's menu (`open_menu`): at the pointer for a right click, under the element for the keys.
+pub fn right_click_menu<E: InteractiveElement + ParentElement>(element: E, padding: f32, content: impl Fn(Items, &mut Window, &mut App) -> Items + 'static) -> E {
+    let content: Build = Rc::new(content);
+    let bounds: Rc<Cell<Bounds<Pixels>>> = Rc::default();
+    let (pointed, measured) = (content.clone(), bounds.clone());
+    element
+        .on_prepaint(move |bounds, _, _| measured.set(bounds))
+        .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+            let content = pointed.clone();
+            open_menu(event.position, padding, move |items, window, cx| content(items, window, cx), window, cx);
+            cx.stop_propagation();
+        })
+        .on_key_down(move |event, window, cx| {
+            if asked_by(event) {
+                let content = content.clone();
+                open_menu(bounds.get().bottom_left(), padding, move |items, window, cx| content(items, window, cx), window, cx);
+                cx.stop_propagation();
+            }
+        })
+}
+
 const MOTION: Motion = Motion { enter: duration::FAST, exit: duration::INSTANT, slide: std::time::Duration::ZERO, from: 0., to: 0., grow: SNAPPY_LASTS, small: 0.96, shrunk: 0.98 };
 
 impl RootPlugin for ContextMenus {

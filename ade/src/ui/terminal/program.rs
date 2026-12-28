@@ -10,6 +10,8 @@ use ade_host::term;
 use gpui_kit::{App, AppContext as _, ClipboardItem, Context, Entity, Global, SharedString, Task, Window};
 use libghostty_vt::Terminal as Vt;
 use libghostty_vt::effect::{self, ClipboardWrite, Replied};
+use libghostty_vt::point::{Coordinate, Point};
+use libghostty_vt::screen::Screen;
 use libghostty_vt::terminal::{CompressionMode, CompressionResult};
 
 use super::appearance::Colors;
@@ -330,6 +332,23 @@ pub fn close(id: &str, cx: &mut App) {
     program.update(cx, |program, cx| program.hang_up(cx));
 }
 
+/// Before the screen gets narrower, the line the cursor is in loses what no longer fits, and does not go on in new rows
+/// as the others do: the shell counts its rows as they were when it draws its prompt anew, and would leave the first of
+/// them behind. xterm.js leaves that line to the program too.
+fn cut_prompt(vt: &mut Vt<'static>, cols: u16) {
+    if !vt.active_screen().is_ok_and(|screen| screen == Screen::Primary) {
+        return;
+    }
+    let (Ok(x), Ok(y)) = (vt.cursor_x(), vt.cursor_y()) else { return };
+    let goes_on = |y: u16| vt.grid_ref(Point::Active(Coordinate { x: 0, y: y.into() })).and_then(|cell| cell.row()?.is_wrap_continuation()).unwrap_or(false);
+    let mut first = y;
+    while first > 0 && goes_on(first) {
+        first -= 1;
+    }
+    let cuts: String = (first..=y).map(|row| format!("\x1b[{};{}H\x1b[K", row + 1, cols + 1)).collect();
+    vt.vt_write(format!("{cuts}\x1b[{};{}H", y + 1, x.min(cols.saturating_sub(1)) + 1).as_bytes());
+}
+
 impl Program {
     /// The terminal has this many cells now. The first size starts its program.
     pub fn resize(&mut self, cols: u16, rows: u16, cell: (u32, u32), cx: &mut Context<Program>) {
@@ -337,7 +356,11 @@ impl Program {
             return;
         }
         let first = self.size == (0, 0);
+        let narrower = cols < self.size.0;
         self.size = (cols, rows);
+        if narrower {
+            cut_prompt(&mut self.vt, cols);
+        }
         let _ = self.vt.resize(cols, rows, cell.0, cell.1);
         if first && !self.silent {
             let launch = cx.global_mut::<Programs>().prepared.remove(&self.id);
@@ -613,6 +636,18 @@ fn directory(address: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_narrower_screen_cuts_the_prompt_and_wraps_what_is_above_it() {
+        let mut vt = Vt::new(40, 6).unwrap();
+        vt.vt_write(b"a line of thirty characters...\r\nuser@host ~/work/app (main)> ");
+        assert_eq!((vt.cursor_x().unwrap(), vt.cursor_y().unwrap()), (29, 1));
+        cut_prompt(&mut vt, 20);
+        vt.resize(20, 6, 8, 16).unwrap();
+        let goes_on = |y: u32| vt.grid_ref(Point::Active(Coordinate { x: 0, y })).unwrap().row().unwrap().is_wrap_continuation().unwrap();
+        assert_eq!((vt.cursor_x().unwrap(), vt.cursor_y().unwrap()), (19, 2));
+        assert_eq!([0, 1, 2, 3].map(goes_on), [false, true, false, false]);
+    }
 
     #[test]
     fn the_folder_a_shell_reports_is_a_plain_path_or_nothing() {

@@ -34,7 +34,7 @@ use crate::query::{self, Held};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::Variant;
 use crate::ui::kit::context_menu;
-use crate::ui::kit::menu::{Item, Items};
+use crate::ui::kit::menu::Items;
 use crate::ui::kit::motion::{EASE, easing};
 use crate::ui::kit::popover::Popover;
 use crate::ui::kit::{part, tabular, tooltip};
@@ -145,7 +145,7 @@ fn menu_of(bot: &Bot, view: &View, items: Items) -> Items {
     let locked = view.read_only;
     let item = |label: SharedString, act: Rc<dyn Fn(&Bot, &mut Window, &mut App)>| {
         let bot = bot.clone();
-        Item::new(label).on_select(move |window, cx| act(&bot, window, cx))
+        sidebar::entry(label).on_select(move |window, cx| act(&bot, window, cx))
     };
     let state = |label: &'static str, state: BotState| item(label.into(), Rc::new(move |bot, window, cx| run(BotChange::State { bot: bot.id.clone(), state }, window, cx, |_, _, _| ())));
     let mut items = items
@@ -326,7 +326,7 @@ fn is_open(bot: &Bot, open: Option<&str>, window: &Window, cx: &mut App) -> bool
 /// What every showing of a bot in the sidebar does: it opens the bot, has its menu, and is dragged.
 fn stands_for(element: Stateful<Div>, bot: &Bot, view: &Rc<View>) -> Stateful<Div> {
     let (id, shown, of) = (bot.id.clone(), view.clone(), bot.clone());
-    let element = context_menu::context_menu(element, move |items, _, _| menu_of(&of, &shown, items));
+    let element = context_menu::right_click_menu(element, sidebar::PADDING, move |items, _, _| menu_of(&of, &shown, sidebar::as_row(items)));
     element.on_click(move |_, window, cx| open_bot(&id, window, cx)).on_drag(Moved(bot.clone()), |moved, _, _, cx| {
         let bot = moved.0.clone();
         cx.new(|_| Ghost(bot))
@@ -839,11 +839,12 @@ impl Panel {
             .draw(icon("plus", 16.), window, cx)
             .on_prepaint(move |bounds, _, _| measured.set(bounds))
             .on_click(move |_, window, cx| {
-                let to = |label: &'static str, place: BotPlace| Item::new(label).on_select(move |window, cx| go(place.clone(), window, cx));
-                context_menu::open_under(
-                    under.get(),
+                let to = |label: &'static str, place: BotPlace| sidebar::entry(label).on_select(move |window, cx| go(place.clone(), window, cx));
+                context_menu::open_menu(
+                    under.get().bottom_left(),
+                    sidebar::PADDING,
                     move |items, _, _| {
-                        items
+                        sidebar::as_row(items)
                             .item(to("New bot", BotPlace::Edit(None, None)))
                             .item(to("New group conversation", BotPlace::Room(String::new())))
                             .separator()

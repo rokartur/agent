@@ -169,9 +169,7 @@ impl RenderOnce for VoiceButton {
             .text_color(if recording { red() } else { color })
             .when(recording, |button| button.bg(fade(red(), 0.18)))
             .when(off, |button| button.opacity(0.5))
-            .when(!off, |button| {
-                button.cursor_pointer().hover(move |style| if recording { style.bg(over) } else { style.bg(over).text_color(bright) }).on_click(move |_, window, cx| click(window, cx))
-            })
+            .when(!off, |button| button.cursor_pointer().hover(move |style| style.bg(over).text_color(bright)).on_click(move |_, window, cx| click(window, cx)))
             .child(match self.phase {
                 Phase::Transcribing => spinner(px(16.), color).into_any_element(),
                 Phase::Preparing | Phase::Recording => icon("square", 16.).into_any_element(),

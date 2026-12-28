@@ -688,6 +688,14 @@ impl Transcript {
                 self.remeasure_end();
                 changed = true;
             }
+            // A view grown taller, as over a composer that lost a line, had no room for the prompt at its place.
+            if anchor.held
+                && (prompt.top() - view.top() - list_start()).abs() > px(1.)
+                && let Some(at) = self.position(anchor.id)
+            {
+                self.list.scroll_to(ListOffset { item_ix: at, offset_in_item: px(0.) });
+                changed = true;
+            }
         }
         let held = self.anchor.is_some_and(|anchor| anchor.held);
         let at_end = end.is_some_and(|end| end.top() + list_end() - view.bottom() < FOLLOW_SLACK);

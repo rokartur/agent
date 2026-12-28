@@ -6,14 +6,14 @@ use std::rc::Rc;
 use ade_core::bots::BotState;
 use ade_host::{ipc, sidebar as host_sidebar};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Bounds, Context, Pixels, Point, WeakEntity, Window, div, point, px, size};
+use gpui_kit::{App, Bounds, Context, Div, Pixels, Point, SharedString, WeakEntity, Window, div, point, px, size};
 
 use super::menus::{self, About, Act, Node};
 use super::model::{GroupItem, Shelf, Thread, runs, section_of};
 use super::{Rename, Sidebar};
 use crate::host;
 use crate::i18n::tr;
-use crate::look::{look, radius};
+use crate::look::{look, page};
 use crate::ui::icons::icon;
 use crate::ui::kit::context_menu;
 use crate::ui::kit::menu::{Item, Items};
@@ -57,6 +57,36 @@ impl Allowed {
     }
 }
 
+/// How wide a row's menu is (`.sb-row-menu`).
+const ROW: f32 = 227.;
+/// It keeps this far from the window's edges.
+pub const PADDING: f32 = 4.;
+
+/// An entry without its words.
+fn row(label: &SharedString) -> Item {
+    Item::new(label.clone()).min_h(page::px(28.)).px(page::px(8.)).rounded(page::px(4.))
+}
+
+/// A long one ends in an ellipsis.
+fn words(label: SharedString) -> Div {
+    div().min_w_0().truncate().child(label)
+}
+
+/// An entry of a menu dressed as a row's.
+pub fn entry(label: impl Into<SharedString>) -> Item {
+    let label = label.into();
+    row(&label).child(words(label))
+}
+
+fn dressed(items: Items, width: f32) -> Items {
+    items.w(page::px(width)).min_w(page::px(width)).rounded(page::px(8.))
+}
+
+/// A menu dressed as a row's.
+pub fn as_row(items: Items) -> Items {
+    dressed(items, ROW)
+}
+
 type Run = Rc<dyn Fn(&mut Sidebar, &Act, &mut Window, &mut Context<Sidebar>)>;
 
 /// Draws `nodes`: a line before a group, a submenu for children, the keys or the time at the end.
@@ -67,15 +97,14 @@ fn fill(mut items: Items, nodes: &[Node], glyphs: bool, allowed: &Allowed, this:
             items = items.separator();
         }
         let label = tr(&node.label, cx);
-        let mut item = Item::new(label.clone()).disabled(node.disabled).min_h(px(28.)).px(px(8.)).rounded(radius::SM);
+        let mut item = row(&label).disabled(node.disabled);
         if let Some(glyph) = node.glyph().filter(|_| glyphs) {
             item = item.child(icon(glyph, 16.).flex_none().when(!node.danger, |icon| icon.text_color(muted)));
         } else if let Some(checked) = node.checked {
             item = item
                 .child(div().flex().flex_none().justify_center().w(px(14.)).data("class", "sb-menu-check").children(checked.then(|| div().data("class", "sb-menu-tick").child(icon("check", 14.)))));
         }
-        // A long one ends in an ellipsis.
-        item = item.child(div().min_w_0().truncate().child(label));
+        item = item.child(words(label));
         if node.danger {
             item = item.danger();
         }
@@ -102,15 +131,12 @@ impl Sidebar {
             // Its panel has 4 px of padding and a border of 1, its items 28 px, its lines 9.
             Place::Under(thing) => {
                 let height = nodes.iter().fold(10., |height, node| height + 28. + if node.separated { 9. } else { 0. });
-                point(thing.left(), thing.bottom().min(window.viewport_size().height - px(height + 4.)).max(px(4.)))
+                point(thing.left(), thing.bottom().min(window.viewport_size().height - page::px(height + PADDING)).max(page::px(PADDING)))
             }
         };
         let this = cx.weak_entity();
-        let (width, padding) = if title { (251., 12.) } else { (227., 4.) };
-        let content = move |items: Items, _: &mut Window, cx: &mut App| {
-            let items = items.w(px(width)).min_w(px(width)).rounded(radius::LG);
-            fill(items, &nodes, title, &allowed, &this, &run, cx)
-        };
+        let (width, padding) = if title { (251., 12.) } else { (ROW, PADDING) };
+        let content = move |items: Items, _: &mut Window, cx: &mut App| fill(dressed(items, width), &nodes, title, &allowed, &this, &run, cx);
         // The view that asks is being updated, and the menu reads it as it opens.
         window.defer(cx, move |window, cx| context_menu::open_menu(at, padding, content, window, cx));
     }

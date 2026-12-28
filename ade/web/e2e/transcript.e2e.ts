@@ -554,6 +554,31 @@ test("the first prompt of a new thread stays under the top while its reply strea
   await again.quit();
 });
 
+test("a held prompt keeps its place while the composer grows and shrinks (CHAT-58)", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [{ ...session(home, "t", 1), command: fakeAgent(), agent_session: "fake-old" }]);
+  seedSession(home, "t", records([prompt("earlier"), ...turn({ type: "agent_text", text: "Earlier reply." })]));
+  const app = await launch(home, { ADE_FAKE_CHUNKS: "3", ADE_FAKE_RATE: "1000" });
+  const chat = app.page.getByTestId("chat");
+  const thread = chat.getByRole("log", { name: "Thread" });
+  const at = place(thread);
+  await expect(chat.getByText("Earlier reply.")).toBeVisible();
+  const composer = chat.getByRole("textbox", { name: "Message" });
+  await composer.fill("later");
+  await composer.press("Enter");
+  await expect(thread).toHaveAttribute("aria-busy", "false", { timeout: 30_000 });
+  await expect.poll(() => at.of("later")).toBe(ANCHOR_OFFSET);
+  const height = () => thread.evaluate((log) => log.clientHeight);
+  const before = await height();
+  await composer.fill("one\ntwo\nthree\nfour");
+  await expect.poll(height).toBeLessThan(before);
+  await expect.poll(() => at.of("later")).toBe(ANCHOR_OFFSET);
+  await composer.fill("");
+  await expect.poll(height).toBe(before);
+  await expect.poll(() => at.of("later")).toBe(ANCHOR_OFFSET);
+  await app.quit();
+});
+
 test("a later prompt stays under the top until a scroll lets go; the pill then follows the end (CHAT-58)", async ({
   launch,
 }) => {
