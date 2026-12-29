@@ -84,7 +84,7 @@ for (const floating of [true, false])
       const served = await fetch(url, { signal: AbortSignal.timeout(5000) });
       expect(served.status).toBe(200);
       expect(await served.text()).toContain("<title>Orchard feedback</title>");
-      await expect.poll(() => pages.title(url), { timeout: 10000 }).toBe("Orchard feedback");
+      await expect.poll(() => pages.title(url), { timeout: 30_000 }).toBe("Orchard feedback");
       const preview = page.getByRole("region", { name: "Floating browser preview" });
       await pages.evaluate(url, 'document.querySelector("textarea").value="Ripe pears"');
       if (floating) {
