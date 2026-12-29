@@ -371,7 +371,7 @@ fn row(at: usize, account: &Account, usage: Option<&Usage>, of: &Of, window: &mu
     let fixed = of.limits.is_none_or(|limits| of.locked || limits.managed);
     let bars = usage.filter(|usage| !usage.windows.is_empty()).map(|usage| {
         let field = format!("switch_at:{id}");
-        let save = move |percent: f32, cx: &mut App| limits::save_limit(Group::Accounts, field.clone(), Some(format!("{percent}")), cx).detach();
+        let save = move |percent: f32, cx: &mut App| limits::save_limit(Group::Accounts, field.clone(), Some(format!("{percent}")), cx);
         // Twice the share of the names beside it.
         div().min_w(px(288.)).flex_grow(2.).flex_basis(px(0.)).child(bars(&account.name, usage, (percent, own), of.now, fixed, Rc::new(save), window, cx))
     });

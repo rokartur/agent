@@ -4,7 +4,9 @@
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, CursorStyle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Role, SharedString, Window, canvas, div, px, relative};
+use gpui_kit::{
+    AnyElement, App, Bounds, CursorStyle, Entity, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Role, SharedString, Task, Window, canvas, div, px, relative,
+};
 use serde_json::Value;
 
 use super::accounts::Usage;
@@ -62,6 +64,9 @@ const GRIP: f32 = 8.;
 struct Line {
     at: Option<f32>,
     held: bool,
+    saving: bool,
+    /// The last percent saved, until the row is drawn with it.
+    saved: Option<f32>,
     bounds: Bounds<Pixels>,
 }
 
@@ -84,12 +89,41 @@ fn keyed(key: &str, at: f32) -> Option<f32> {
 }
 
 /// Keeps the percentage an account switches at.
-type Save = Rc<dyn Fn(f32, &mut App)>;
+type Save = Rc<dyn Fn(f32, &mut App) -> Task<Result<(), String>>>;
+
+/// Saves where the line stands, one save at a time: a key pressed meanwhile is saved after it.
+fn keep(line: &Entity<Line>, save: Save, cx: &mut App) {
+    let Some(at) = line.read(cx).at else { return };
+    line.update(cx, |line, _| line.saving = true);
+    let (line, saved) = (line.clone(), save(at, cx));
+    cx.spawn(async move |cx| {
+        let failed = saved.await.is_err();
+        cx.update(|cx| {
+            line.update(cx, |line, cx| {
+                line.saving = false;
+                line.saved = Some(at);
+                if failed {
+                    line.at = None;
+                }
+                cx.notify();
+            });
+            if !line.read(cx).held && line.read(cx).at != Some(at) {
+                keep(&line, save, cx);
+            }
+        });
+    })
+    .detach();
+}
 
 /// What is used of the account `name`, with one line across its bars at the percent it is left at.
 #[allow(clippy::too_many_arguments)]
 pub fn bars(name: &str, usage: &Usage, (percent, own): (f32, bool), now: i64, locked: bool, save: Save, window: &mut Window, cx: &mut App) -> AnyElement {
     let line = window.use_keyed_state("line", cx, |_, _| Line::default());
+    line.update(cx, |line, _| {
+        if line.saved.take().is_some_and(|saved| line.at == Some(saved)) && !line.held {
+            line.at = None;
+        }
+    });
     let at = line.read(cx).at.unwrap_or(percent);
     let rows = usage.windows.iter().enumerate().map(|(index, window)| {
         let used = (window.used + 0.5).floor() as f32;
@@ -132,25 +166,21 @@ pub fn bars(name: &str, usage: &Usage, (percent, own): (f32, bool), now: i64, lo
 }
 
 #[allow(clippy::too_many_arguments)]
-fn threshold(name: &str, at: f32, percent: f32, own: bool, locked: bool, line: gpui_kit::Entity<Line>, save: Save, window: &mut Window, cx: &mut App) -> AnyElement {
+fn threshold(name: &str, at: f32, percent: f32, own: bool, locked: bool, line: Entity<Line>, save: Save, window: &mut Window, cx: &mut App) -> AnyElement {
     let focus = window.use_keyed_state("line focus", cx, |_, cx| cx.focus_handle()).read(cx).clone();
     let commit: Rc<dyn Fn(&mut App)> = {
         let line = line.clone();
         Rc::new(move |cx| {
-            let Some(at) = line.read(cx).at else { return };
-            if at != percent {
-                save(at, cx);
+            if line.read(cx).saving {
+                return;
+            }
+            if line.read(cx).at != Some(percent) {
+                return keep(&line, save.clone(), cx);
             }
             line.update(cx, |line, cx| {
-                (line.at, line.held) = (None, false);
+                line.at = None;
                 cx.notify();
             });
-        })
-    };
-    let moves = |line: &gpui_kit::Entity<Line>, at: f32, cx: &mut App| {
-        line.update(cx, |line, cx| {
-            line.at = Some(at);
-            cx.notify();
         })
     };
     let ring = focus_visible(&focus, window).then(|| div().absolute().inset_0().rounded(radius::SM).border_2().border_color(look(cx).accent));
@@ -190,9 +220,13 @@ fn threshold(name: &str, at: f32, percent: f32, own: bool, locked: bool, line: g
                 if event.keystroke.modifiers.modified() {
                     return;
                 }
-                if let Some(next) = keyed(&event.keystroke.key, at) {
+                // Two presses may come between two frames.
+                if let Some(next) = keyed(&event.keystroke.key, keys.read(cx).at.unwrap_or(percent)) {
                     cx.stop_propagation();
-                    moves(&keys, next, cx);
+                    keys.update(cx, |line, cx| {
+                        line.at = Some(next);
+                        cx.notify();
+                    });
                 }
             })
             .on_key_up(move |_, _, cx| up(cx));
@@ -251,7 +285,9 @@ pub fn usage_note(usage: &Usage, key: bool, now: i64, cx: &App) -> String {
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::{TestAppContext, point, size};
+    use std::cell::{Cell, RefCell};
+
+    use gpui_kit::{Context, KeyUpEvent, Keystroke, Render, TestAppContext, VisualTestContext, point, size};
     use serde_json::json;
 
     use super::super::accounts::Period;
@@ -290,5 +326,62 @@ mod tests {
             assert_eq!(note(&Usage { spent: Some(12.4), ..Usage::default() }, true), "$12.40 in 30 days");
             assert_eq!(note(&Usage::default(), true), "No spending recorded");
         });
+    }
+
+    type Saves = Rc<RefCell<Vec<(f32, async_channel::Sender<Result<(), String>>)>>>;
+
+    struct Shown {
+        percent: Rc<Cell<f32>>,
+        saves: Saves,
+    }
+
+    impl Render for Shown {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let saves = self.saves.clone();
+            let save: Save = Rc::new(move |at, cx| {
+                let (done, saved) = async_channel::bounded(1);
+                saves.borrow_mut().push((at, done));
+                cx.spawn(async move |_| saved.recv().await.unwrap())
+            });
+            let usage = Usage { windows: vec![Period { window: "5h".into(), used: 42., resets_at: None }], ..Usage::default() };
+            div().size_full().child(bars("max", &usage, (self.percent.get(), true), 0, false, save, window, cx))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn keys_pressed_while_the_line_is_saved_are_saved_after_it(cx: &mut TestAppContext) {
+        crate::host::tests::host(cx, |_| {});
+        let (percent, saves) = (Rc::new(Cell::new(90.)), Saves::default());
+        let shown = Shown { percent: percent.clone(), saves: saves.clone() };
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            crate::look::install(crate::look::Choice::default(), window, cx);
+            shown
+        });
+        cx.simulate_keystrokes("tab");
+        let press = |cx: &mut VisualTestContext| {
+            let keystroke = Keystroke::parse("right").unwrap();
+            cx.simulate_event(KeyDownEvent { keystroke: keystroke.clone(), is_held: false, prefer_character_input: false });
+            cx.simulate_event(KeyUpEvent { keystroke });
+        };
+        (0..5).for_each(|_| press(cx));
+        let sent = || saves.borrow().iter().map(|(at, _)| *at).collect::<Vec<_>>();
+        assert_eq!(sent(), [91.]);
+        let answer = |cx: &mut VisualTestContext, result| {
+            let (at, done) = saves.borrow_mut().remove(0);
+            if result == Ok(()) {
+                percent.set(at);
+            }
+            done.try_send(result).unwrap();
+            cx.run_until_parked();
+        };
+        answer(cx, Ok(()));
+        assert_eq!(sent(), [95.]);
+        answer(cx, Ok(()));
+        assert!(saves.borrow().is_empty());
+        // A save that fails puts the line back.
+        press(cx);
+        answer(cx, Err("no".into()));
+        press(cx);
+        assert_eq!(sent(), [96.]);
     }
 }
