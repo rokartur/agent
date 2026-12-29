@@ -85,3 +85,9 @@ pub fn compose(view: &objc2_app_kit::NSView, text: &str, commit: bool) {
     // SAFETY: gpui's view is an NSTextInputClient, which has both with these arguments.
     unsafe { if commit { msg_send![view, insertText: &*text, replacementRange: anywhere] } else { msg_send![view, setMarkedText: &*text, selectedRange: end, replacementRange: anywhere] } }
 }
+
+#[cfg(not(target_os = "macos"))]
+pub fn compose(field: &mut gpui_kit::PlatformInputHandler, text: &str, commit: bool) {
+    let end = text.encode_utf16().count();
+    if commit { field.replace_text_in_range(None, text) } else { field.replace_and_mark_text_in_range(None, text, Some(end..end)) }
+}

@@ -1,12 +1,9 @@
-//! What the end to end tests ask of a page inside a transcript, by the title of its frame: the value of a script in the
-//! page or in the document its frame shows, which the page itself cannot reach, and a click there as a hand makes it.
-//! Only a build with the `driver` feature has it.
+//! WebKit on macOS runs a script in a frame of the page itself.
 
 use std::ptr::NonNull;
 
 use block2::RcBlock;
-use gpui_kit::{App, Entity, Global, SharedString, WeakEntity};
-use gpui_webview::WebView;
+use gpui_kit::App;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject};
 use objc2::{MainThreadMarker, Message as _, msg_send};
@@ -17,21 +14,8 @@ use objc2_foundation::{NSArray, NSError, NSPoint, NSString};
 use objc2_web_kit::{WKContentWorld, WKFrameInfo, WKWebView};
 use wry::WebViewExtMacOS as _;
 
-#[derive(Default)]
-struct Shown(Vec<(SharedString, WeakEntity<WebView>)>);
-
-impl Global for Shown {}
-
-pub fn keep(name: impl Into<SharedString>, view: &Entity<WebView>, cx: &mut App) {
-    let shown = &mut cx.default_global::<Shown>().0;
-    shown.retain(|(_, view)| view.upgrade().is_some());
-    shown.push((name.into(), view.downgrade()));
-}
-
-/// The last page called `name`.
 fn page(name: &str, cx: &mut App) -> Option<Retained<WKWebView>> {
-    let view = cx.default_global::<Shown>().0.iter().rev().filter(|(own, _)| own == name).find_map(|(_, view)| view.upgrade())?;
-    let view = view.read(cx).raw().webview();
+    let view = super::view(name, cx)?.read(cx).raw().webview();
     let view: &WKWebView = &view;
     Some(view.retain())
 }
@@ -53,7 +37,6 @@ fn evaluate(view: &WKWebView, script: &str, frame: Option<&WKFrameInfo>, said: a
     unsafe { view.evaluateJavaScript_inFrame_inContentWorld_completionHandler(&script, frame, &WKContentWorld::pageWorld(main), Some(&done)) };
 }
 
-/// The value of `script` as JSON, `inside` in the first frame of the page.
 pub fn run(name: &str, script: &str, inside: bool, cx: &mut App) -> Option<async_channel::Receiver<Result<String, String>>> {
     let view = page(name, cx)?;
     let (said, result) = async_channel::bounded(1);
@@ -83,7 +66,6 @@ pub fn run(name: &str, script: &str, inside: bool, cx: &mut App) -> Option<async
     Some(result)
 }
 
-/// Presses the left button at a point of the page, which then counts as the user's own click.
 pub fn click(name: &str, x: f64, y: f64, cx: &mut App) -> Option<()> {
     let view = page(name, cx)?;
     let window = view.window()?;
@@ -108,7 +90,6 @@ pub fn click(name: &str, x: f64, y: f64, cx: &mut App) -> Option<()> {
     Some(())
 }
 
-/// Turns the wheel by `by` px, down is positive, over a point of the page.
 pub fn wheel(name: &str, x: f64, y: f64, by: i32, cx: &mut App) -> Option<()> {
     let view = page(name, cx)?;
     let place = view.convertPoint_toView(NSPoint::new(x, y), None);

@@ -180,6 +180,8 @@ impl Render for Page {
             self.view = Some(made.map(|view| crate::pages::part(view, cx)).map_err(|error| SharedString::from(format!("Cannot open a web view: {error}"))));
             #[cfg(feature = "driver")]
             if let Some(Ok(view)) = &self.view {
+                #[cfg(target_os = "linux")]
+                crate::pages::answers(view.read(cx).raw());
                 cx.default_global::<Pages>().0.push((self.name.clone(), view.downgrade()));
             }
         }

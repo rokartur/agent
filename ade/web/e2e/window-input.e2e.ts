@@ -58,9 +58,9 @@ test("the sidebar and the bottom dock keep T3 Code's least and most", async ({ l
     await page.mouse.up();
   };
   await page.setViewportSize({ width: 1100, height: 780 });
-  // The buttons of its head stay whole beside the window's lights.
+  // The buttons of its head stay whole beside the window's lights, which only macOS has there.
   await drag(-100);
-  await expect.poll(() => width(page)).toBe("222px");
+  await expect.poll(() => width(page)).toBe(process.platform === "darwin" ? "222px" : "208px");
   // The chat keeps 640 px.
   await drag(500);
   await expect.poll(() => width(page)).toBe("460px");

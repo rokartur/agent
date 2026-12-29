@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
-import { dialogOver, invoke, newHome } from "./app";
+import { SERIF, dialogOver, invoke, newHome } from "./app";
 import { PERMISSION, answers, cancels, holds, release } from "./appearance-agent";
 import { appearance, expect, rootVar, saved, settled, test, type Session } from "./appearance-host";
 import { borderOf, contrastOf, groundOf, read } from "./drawn";
@@ -906,15 +906,15 @@ test.describe("typography", () => {
       .or(appearance(page).getByLabel("Code font family"))
       .first();
     await field.click();
-    await field.fill("Georgia");
-    await expect.poll(() => rootVar(page, "--appearance-font-code")).toContain("Georgia");
+    await field.fill(SERIF);
+    await expect.poll(() => rootVar(page, "--appearance-font-code")).toContain(SERIF);
     await field.press("Escape");
-    await expect.poll(() => rootVar(page, "--appearance-font-code")).not.toContain("Georgia");
+    await expect.poll(() => rootVar(page, "--appearance-font-code")).not.toContain(SERIF);
 
-    await field.fill("Georgia");
+    await field.fill(SERIF);
     await field.press("Enter");
-    expect((await saved(page))?.settings.fontFamilyCode).toContain("Georgia");
-    await expect.poll(() => rootVar(page, "--appearance-font-code")).toMatch(/^Georgia/);
+    expect((await saved(page))?.settings.fontFamilyCode).toContain(SERIF);
+    await expect.poll(() => rootVar(page, "--appearance-font-code")).toMatch(new RegExp(`^${SERIF}`));
 
     await field.fill("Fira Code; background: red} body{display:none");
     await field.press("Enter");

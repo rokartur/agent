@@ -35,11 +35,12 @@ test("inline details follow the available chat area without stealing focus, the 
       .poll(
         async () => {
           const r = await composer.boundingBox();
-          return r && [r.x, r.width];
+          // A screen of 1x has no half a pixel.
+          return r && Math.abs(r.x - x) <= 0.5 && r.width === width ? true : r;
         },
-        { message: "Composer at " + w },
+        { message: `Composer at ${w}: ${x}, ${width}` },
       )
-      .toEqual([x, width]);
+      .toBe(true);
     await expect(toggle).toHaveAttribute("aria-pressed", String(open));
     if (open) {
       await expect(details).toBeVisible();

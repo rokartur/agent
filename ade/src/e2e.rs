@@ -3,6 +3,8 @@
 //! `tree` by role, name and text as the browser did. Only in a build with the `driver` feature, and only on ask.
 
 mod commands;
+#[cfg(target_os = "linux")]
+mod front;
 mod input;
 #[cfg(target_os = "linux")]
 mod picture;
@@ -27,7 +29,6 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::ui::files::Pages;
-#[cfg(target_os = "macos")]
 use crate::ui::thread::probe;
 use crate::{host, look};
 
@@ -102,7 +103,10 @@ pub fn listen(cx: &mut App) {
         gpui_kit::hold_clock(Some(cx.background_executor().now()));
     }
     #[cfg(target_os = "linux")]
-    App::read_windows_with(picture::of);
+    {
+        App::read_windows_with(picture::of);
+        front::watch();
+    }
     let listener = TcpListener::bind(("127.0.0.1", port)).expect("the port of the end to end tests is free");
     cx.set_global(Drivers::default());
     let (requests, asked) = async_channel::unbounded::<(Value, Answer)>();
@@ -300,19 +304,16 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             None => reply(Err("no such preview".into())),
         },
         // A page inside a transcript, which its own frame keeps from every other page.
-        #[cfg(target_os = "macos")]
         Some("frame") => match probe::run(request["name"].as_str().unwrap_or_default(), request["script"].as_str().unwrap_or_default(), request["inside"] == true, cx) {
             Some(result) => cx.background_spawn(async move { reply(result.recv().await.unwrap_or_else(|_| Err("the page is gone".into())).map(Value::from)) }).detach(),
             None => reply(Err("no such page".into())),
         },
-        #[cfg(target_os = "macos")]
         Some("frame_click") => {
             let (x, y) = arg(&request, "at").unwrap_or_default();
             // The web view answers the button from its own process and may call the app back: not from inside this turn.
             let name = request["name"].as_str().unwrap_or_default().to_string();
             cx.defer(move |cx| reply(probe::click(&name, x, y, cx).map(|()| Value::Null).ok_or_else(|| "no such page".into())));
         }
-        #[cfg(target_os = "macos")]
         Some("frame_wheel") => {
             let (x, y) = arg(&request, "at").unwrap_or_default();
             let (name, by) = (request["name"].as_str().unwrap_or_default().to_string(), request["by"].as_i64().unwrap_or_default() as i32);
@@ -412,6 +413,8 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             let app = objc2_app_kit::NSApplication::sharedApplication(objc2_foundation::MainThreadMarker::new().expect("gpui runs on the main thread"));
             reply(Ok(json!(app.dockTile().badgeLabel().and_then(|label| label.to_string().parse::<u32>().ok()).unwrap_or(0))));
         }
+        #[cfg(not(target_os = "macos"))]
+        Some("badge") => reply(Ok(json!(crate::badge::SHOWN.load(Ordering::SeqCst)))),
         // The next chooser of files answers with these.
         Some("choose") => reply(arg(&request, "paths").map(|paths| {
             cx.set_global(host::Chosen(Some(paths)));
@@ -545,8 +548,22 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             })
             .detach();
         }
+        #[cfg(not(target_os = "macos"))]
+        Some("compose") => {
+            let (text, commit) = (request["text"].as_str().unwrap_or_default().to_string(), request["commit"] == true);
+            cx.spawn(async move |cx| {
+                let field = cx.update(|cx| in_window(&label, cx, |window, _| window.lend_input_handler()));
+                let mut field = match field {
+                    Ok(Some(field)) => field,
+                    Ok(None) => return reply(Err("no field has the focus".into())),
+                    Err(error) => return reply(Err(error)),
+                };
+                input::compose(&mut field, &text, commit);
+                reply(cx.update(|cx| in_window(&label, cx, |window, _| window.return_input_handler(field))).map(|()| Value::Null));
+            })
+            .detach();
+        }
         // A thumb button over a web page, and the end of its process.
-        #[cfg(target_os = "macos")]
         Some(op @ ("page_thumb" | "crash")) => {
             let at = |name: &str| request[name].as_f64().unwrap_or_default();
             let page = request["page"].as_str().unwrap_or_default();
@@ -734,8 +751,10 @@ fn tree(window: &Window, cx: &App) -> Value {
     let theme = if look.is_some_and(|look| look.dark) { "dark" } else { "light" };
     let (marks, variables) = look.map(|_| crate::ui::appearance::told(cx)).unwrap_or_default();
     // The app under test is never the active one: its focus is in the window it has over its others.
-    let handle = window.window_handle();
-    let first = || cx.window_stack().is_some_and(|stack| stack.first() == Some(&handle));
+    #[cfg(not(target_os = "linux"))]
+    let first = || cx.window_stack().is_some_and(|stack| stack.first() == Some(&window.window_handle()));
+    #[cfg(target_os = "linux")]
+    let first = || front::is(window);
     let active = window.is_window_active() || cx.active_window().is_none() && first();
     json!({ "size": [side(size.width), side(size.height)], "title": window.window_title(), "active": active, "scale": window.scale_factor() / grown, "theme": theme, "look": { "attributes": marks, "variables": variables }, "nodes": nodes })
 }

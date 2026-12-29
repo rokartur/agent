@@ -8377,9 +8377,20 @@ impl Window {
     }
 
     /// Gets the window's title at the platform level.
-    /// This is macOS specific.
+    // Agent's change: only macOS tells it back, so elsewhere it is the one that was set.
     pub fn window_title(&self) -> String {
-        self.platform_window.get_title()
+        let title = self.platform_window.get_title();
+        if title.is_empty() { self.a11y.window_title().map(ToString::to_string).unwrap_or_default() } else { title }
+    }
+
+    /// Agent's change: lends what types into the focused field, outside of an update as the platform calls it.
+    pub fn lend_input_handler(&mut self) -> Option<crate::PlatformInputHandler> {
+        self.platform_window.take_input_handler()
+    }
+
+    /// Agent's change: takes the lent handler back.
+    pub fn return_input_handler(&mut self, handler: crate::PlatformInputHandler) {
+        self.platform_window.set_input_handler(handler);
     }
 
     /// Returns a list of all tabbed windows and their titles.

@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
-import { expect, newHome, poppedTab, seedIndex, test, withPopup, type Launch } from "./app";
+import { MONO, expect, newHome, poppedTab, seedIndex, test, withPopup, type Launch } from "./app";
 import { rootVar } from "./appearance-host";
 import { groundOf, read } from "./drawn";
 import { EDITOR, onLine } from "./editor";
@@ -30,7 +30,7 @@ async function theme(page: Page, mode: "light" | "dark") {
       darkTheme: "test",
       lightTheme: "test",
       separateFonts: true,
-      fontFamilyCode: "Courier New",
+      fontFamilyCode: MONO,
       fontSizeCode: 17,
       fontFamilyTerminal: "Menlo",
       fontSizeTerminal: scheme === "dark" ? 20 : 10,
@@ -91,7 +91,7 @@ test("the open editor takes another window's code font and syntax colors without
   await settingsFromSecondWindow(app, async (popup) => {
     await theme(popup, "dark");
     await expect.poll(() => rootVar(page, "--appearance-font-size-code")).toBe("17px");
-    expect(await rootVar(page, "--appearance-font-code")).toMatch(/^Courier New/);
+    expect(await rootVar(page, "--appearance-font-code")).toMatch(new RegExp(`^${MONO}`));
     await expect.poll(() => groundOf(editor)).toBe("rgb(20, 37, 54)");
     // The keyword is written in the theme's own color.
     await expect.poll(() => inks(editor)).toContain("175,199,245");

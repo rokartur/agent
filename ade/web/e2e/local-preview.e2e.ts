@@ -236,8 +236,8 @@ test("a repaired sound file loads, stays paused and keeps its position on unrela
   if (await reveal.isVisible()) await reveal.click();
   // A mark on the element: the one that plays later is still this one.
   const original = await audio<string>("node.currentTime = 0.5; node.dataset.mark = 'first'; return node.currentSrc");
-  // The file's own bytes, by an address only this view answers.
-  expect(original).toMatch(/^(adepreview:|http:\/\/adepreview\.localhost)/);
+  // The file's own bytes, by an address only this view answers; WebKitGTK's player takes them from the page.
+  expect(original).toMatch(/^(blob:)?(adepreview:|http:\/\/adepreview\.localhost)/);
   writeFileSync(join(cwd, "unrelated.txt"), "another document");
   await expect(item("unrelated.txt")).toBeVisible();
   await expect

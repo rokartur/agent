@@ -3,6 +3,10 @@
 
 use gpui_kit::App;
 
+/// The count shown, which only the Dock tells back to the end to end tests.
+#[cfg(all(feature = "driver", not(target_os = "macos")))]
+pub static SHOWN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 /// None and 0 clear it.
 #[cfg(target_os = "macos")]
 pub fn set(count: Option<u32>, _: &mut App) {
@@ -26,6 +30,8 @@ pub fn set(count: Option<u32>, _: &mut App) {
 
     static COUNT: AtomicU32 = AtomicU32::new(0);
     static BUS: Mutex<Option<DBusConnection>> = Mutex::new(None);
+    #[cfg(feature = "driver")]
+    SHOWN.store(count.unwrap_or(0), Ordering::SeqCst);
     COUNT.store(count.unwrap_or(0), Ordering::SeqCst);
     // The bus may be slow to answer. Threads that pass each other all say the newest count.
     std::thread::spawn(|| {
@@ -53,6 +59,8 @@ pub fn set(count: Option<u32>, cx: &mut App) {
     use windows::core::w;
     use wry::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
+    #[cfg(feature = "driver")]
+    SHOWN.store(count.unwrap_or(0), std::sync::atomic::Ordering::SeqCst);
     let unread = count.is_some_and(|count| count > 0);
     let Some(main) = crate::host::window("main", cx) else { return };
     // In the next turn: the window may be the one that asked.

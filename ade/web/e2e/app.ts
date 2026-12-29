@@ -32,6 +32,10 @@ const previous = new Map<string, number>();
 // Every fake agent session streams this many chunks.
 export const FAKE_CHUNKS = 200;
 
+/** A font with serifs and one of fixed width that the system has; the app names only fonts it finds. */
+export const [SERIF, MONO] =
+  process.platform === "linux" ? ["Liberation Serif", "Liberation Mono"] : ["Georgia", "Courier New"];
+
 /** The built app, `ADE_APP`, on a home of its own: `gpui/` finds its elements as Playwright finds a page's. */
 export type Launch = (home: string, env?: Record<string, string>, options?: LaunchOptions) => ReturnType<typeof launch>;
 
@@ -315,6 +319,12 @@ async function launchOnPort(home: string, port: number, env: Record<string, stri
     .first()
     .waitFor({ timeout: 5_000 })
     .catch(() => {});
+  // gpui opens a window no larger than the screen, which is 1024x768 on GitHub's machines.
+  const size = await window.tree().then(
+    ({ shown }) => shown.size,
+    () => undefined,
+  );
+  if (size && (size[0] < 1100 || size[1] < 780)) await window.setViewportSize({ width: 1100, height: 780 });
   child.once("exit", () => natives.delete(port));
   return {
     page,

@@ -208,6 +208,10 @@ impl A11y {
         self.window_title = Some(title.into());
     }
 
+    pub(crate) fn window_title(&self) -> Option<&SharedString> {
+        self.window_title.as_ref()
+    }
+
     /// Ensures that [`Self::is_active`] returns up to date information.
     ///
     /// See the docs for [`Self::active_flag`] and [`Self::active_this_frame`]

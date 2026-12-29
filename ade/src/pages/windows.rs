@@ -349,6 +349,16 @@ impl Engine {
         }
     }
 
+    #[cfg(feature = "driver")]
+    pub fn thumb(&self, back: bool, x: f64, y: f64) {
+        press(&self.view, if back { "back" } else { "forward" }, x, y);
+    }
+
+    #[cfg(feature = "driver")]
+    pub fn crash(&self) {
+        self.protocol("Page.crash", &json!({}), |_| {});
+    }
+
     pub fn call(&self, method: &str, params: &Value, reply: Reply) {
         if method == "Page.handleJavaScriptDialog" && self.answer_dialog(params["accept"] == true, params["promptText"].as_str().unwrap_or_default()) {
             return drop(reply.try_send(Ok(json!({}))));
@@ -357,22 +367,45 @@ impl Engine {
     }
 
     fn protocol(&self, method: &str, params: &Value, answer: impl FnOnce(Result<Value, String>) + 'static) {
-        let answer = Rc::new(Cell::new(Some(answer)));
-        let late = answer.clone();
-        let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, said| {
-            let said: Value = serde_json::from_str(&said).unwrap_or_default();
-            let result = result.map(|()| said.clone()).map_err(|error| said["message"].as_str().map_or_else(|| error.message(), String::from));
-            if let Some(answer) = answer.take() {
-                answer(result);
-            }
-            Ok(())
-        }));
-        if let Err(error) = unsafe { self.view.CallDevToolsProtocolMethod(&HSTRING::from(method), &HSTRING::from(params.to_string()), &done) }
-            && let Some(answer) = late.take()
-        {
-            answer(Err(error.message()));
-        }
+        protocol(&self.view, method, params, answer);
     }
+}
+
+fn protocol(view: &ICoreWebView2, method: &str, params: &Value, answer: impl FnOnce(Result<Value, String>) + 'static) {
+    let answer = Rc::new(Cell::new(Some(answer)));
+    let late = answer.clone();
+    let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, said| {
+        let said: Value = serde_json::from_str(&said).unwrap_or_default();
+        let result = result.map(|()| said.clone()).map_err(|error| said["message"].as_str().map_or_else(|| error.message(), String::from));
+        if let Some(answer) = answer.take() {
+            answer(result);
+        }
+        Ok(())
+    }));
+    // SAFETY: a call on the main thread, which owns the view.
+    if let Err(error) = unsafe { view.CallDevToolsProtocolMethod(&HSTRING::from(method), &HSTRING::from(params.to_string()), &done) }
+        && let Some(answer) = late.take()
+    {
+        answer(Err(error.message()));
+    }
+}
+
+#[cfg(feature = "driver")]
+fn press(view: &ICoreWebView2, button: &str, x: f64, y: f64) {
+    for kind in ["mouseMoved", "mousePressed", "mouseReleased"] {
+        let button = if kind == "mouseMoved" { "none" } else { button };
+        protocol(view, "Input.dispatchMouseEvent", &json!({ "type": kind, "x": x, "y": y, "button": button, "clickCount": 1 }), |_| {});
+    }
+}
+
+#[cfg(feature = "driver")]
+pub fn click(view: &wry::WebView, x: f64, y: f64) {
+    press(&view.webview(), "left", x, y);
+}
+
+#[cfg(feature = "driver")]
+pub fn wheel(view: &wry::WebView, x: f64, y: f64, by: i32) {
+    protocol(&view.webview(), "Input.dispatchMouseEvent", &json!({ "type": "mouseWheel", "x": x, "y": y, "deltaX": 0, "deltaY": by }), |_| {});
 }
 
 /// A cookie as `Network.setCookie` takes it.

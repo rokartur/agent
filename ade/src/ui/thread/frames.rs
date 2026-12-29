@@ -139,10 +139,12 @@ fn page(_name: SharedString, builder: wry::WebViewBuilder, window: &mut Window, 
         .with_transparent(true)
         .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
         .with_download_started_handler(|_, _| false);
+    #[cfg(all(feature = "driver", not(target_os = "macos")))]
+    let builder = builder.with_initialization_script_for_main_only(super::probe::LISTENS, false);
     let view = WebView::build(builder, window, cx).map_err(|error| error.to_string())?;
     let _ = view.set_theme(if look(cx).dark { wry::Theme::Dark } else { wry::Theme::Light });
     let view = crate::pages::part(view, cx);
-    #[cfg(all(feature = "driver", target_os = "macos"))]
+    #[cfg(feature = "driver")]
     super::probe::keep(_name, &view, cx);
     Ok(view)
 }
