@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { expect, invoke, newHome, readSession, seedIndex, test } from "./app";
+import { choose, offers } from "./forge-page";
 
 const ghName = process.platform === "win32" ? "gh.exe" : "gh";
 let compiledGh: string | undefined;
@@ -122,8 +123,8 @@ test("a failing check wakes the session that asked once, and Stop ends the watch
   const { home, env, answer } = watchHome();
   const app = await launch(home, env);
   const { page, detail } = await openDetail(app);
-  await detail.getByRole("button", { name: "Watch", exact: true }).click();
-  await expect(detail.getByRole("button", { name: "Stop watching", exact: true })).toBeVisible(SOON);
+  await choose(app.page, detail, "Watch");
+  await offers(app.page, detail, "Stop watching");
   // It is kept in the store's file, with what it saw when it began; that wakes nobody.
   await expect
     .poll(() => saved(home).map((watch) => [watch.session, watch.number, watch.seen?.passed]), SOON)
@@ -145,8 +146,8 @@ test("a failing check wakes the session that asked once, and Stop ends the watch
   await app.page.waitForTimeout(1_500);
   expect(wakes(home), "the same failure wakes once").toHaveLength(1);
 
-  await detail.getByRole("button", { name: "Stop watching", exact: true }).click();
-  await expect(detail.getByRole("button", { name: "Watch", exact: true })).toBeVisible(SOON);
+  await choose(app.page, detail, "Stop watching");
+  await offers(app.page, detail, "Watch");
   await expect.poll(() => saved(home), SOON).toEqual([]);
   answer([...FAILED, { name: "lint", conclusion: "FAILURE" }]);
   await app.page.waitForTimeout(1_500);
@@ -217,23 +218,23 @@ test("a file the watch cannot keep whole is left as it is, and Watch says why", 
   writeFileSync(watchFile(home), damaged);
   const app = await launch(home, env);
   const { detail } = await openDetail(app);
-  const watch = detail.getByRole("button", { name: "Watch", exact: true });
-  await watch.click();
+  const watch = () => choose(app.page, detail, "Watch");
+  await watch();
   await expect(detail.getByRole("alert")).toContainText("as it is", SOON);
   expect(readFileSync(watchFile(home), "utf8"), "a damaged file is not overwritten").toBe(damaged);
-  await expect(watch).toBeVisible();
+  await offers(app.page, detail, "Watch");
 
   // A file a newer Agent wrote is not touched either.
   const newer = JSON.stringify({ version: 2, watches: [], future: true });
   writeFileSync(watchFile(home), newer);
-  await watch.click();
+  await watch();
   await expect(detail.getByRole("alert")).toContainText("newer Agent", SOON);
   expect(readFileSync(watchFile(home), "utf8")).toBe(newer);
 
   // Once the file is fixed the same click works.
   writeFileSync(watchFile(home), JSON.stringify({ version: 1, watches: [] }));
-  await watch.click();
-  await expect(detail.getByRole("button", { name: "Stop watching", exact: true })).toBeVisible(SOON);
+  await watch();
+  await offers(app.page, detail, "Stop watching");
   await expect.poll(() => saved(home).length, SOON).toBe(1);
   await app.quit();
 });
@@ -361,8 +362,8 @@ test("FORGE-12: Forgejo watches the selected host, wakes on failure and stops on
       timeline: expect.arrayContaining([expect.objectContaining({ text: "Confirmed this morning." })]),
     });
     const { detail } = await openDetail(app);
-    await detail.getByRole("button", { name: "Watch", exact: true }).click();
-    await expect(detail.getByRole("button", { name: "Stop watching", exact: true })).toBeVisible(SOON);
+    await choose(app.page, detail, "Watch");
+    await offers(app.page, detail, "Stop watching");
     await expect.poll(() => saved(home).length, SOON).toBe(1);
     reply(4, [{ context: "lint", status: "failure" }]);
     await expect.poll(() => wakes(home)[0], SOON).toContain("A check failed: lint.");

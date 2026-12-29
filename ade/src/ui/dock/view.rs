@@ -688,7 +688,7 @@ impl Workspace {
                     workspace.activate(id, index, event.keystroke.modifiers.shift, cx);
                 }
             }))
-            .child(icon(tab_icon(tab), 14.).flex_none())
+            .child(icon(status.icon.unwrap_or(tab_icon(tab)), 14.).flex_none())
             .when(status.working, |chip| chip.child(div().id("working").role(Role::Image).aria_label(tr("Agent working", cx)).flex_none().size(px(8.)).rounded_full().bg(accent)))
             .child(name)
             .when(status.audible, |chip| chip.child(self.mute_button(keyed, label, status.muted, cx)))

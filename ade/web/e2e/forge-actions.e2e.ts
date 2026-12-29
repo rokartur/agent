@@ -5,6 +5,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, 
 import { delimiter, join } from "node:path";
 import { memoryClipboard } from "./desktop-fixtures";
 import { expect, invoke, newHome, readIndex, seedIndex, test, type Launch } from "./app";
+import { choose as pick, more, offers, openComment, openReview, sendComment, submitReview } from "./forge-page";
 import { fakeTools, removeFakeTools } from "./media-fixtures";
 
 const ghName = process.platform === "win32" ? "gh.exe" : "gh";
@@ -76,25 +77,30 @@ async function openPage(app: { page: import("@playwright/test").Page }) {
   return app.page.getByRole("region", { name: "Pull requests and issues" });
 }
 
-test("a merge asks first: Escape sends nothing, Confirm merges with the method picked", async ({ launch }) => {
+test("a merge asks first: Escape, a press elsewhere and time send nothing, a second press merges", async ({
+  launch,
+}) => {
   const { home, env, calls } = ghHome(ANSWERS);
   const app = await launch(home, env);
   const page = await openPage(app);
   await page.getByRole("button", { name: /#7 Add API/ }).click();
   await expect(page.getByRole("status").filter({ hasText: "Ready" })).toHaveText("Ready to merge.");
-  const merge = async () => {
-    await page.getByRole("button", { name: "Merge", exact: true }).click();
-    await app.page.getByRole("menuitem", { name: "Squash and merge" }).click();
-  };
-  await merge();
-  const ask = page.getByRole("alertdialog", { name: "Merge #7?" });
-  await expect(ask).toBeVisible();
+  const merge = page.getByRole("button", { name: "Squash and merge", exact: true });
+  const confirm = page.getByRole("button", { name: "Confirm merge?", exact: true });
+  await merge.click();
+  await expect(confirm).toBeVisible();
   await app.page.keyboard.press("Escape");
-  await expect(ask).toHaveCount(0);
+  await expect(confirm).toHaveCount(0);
+  await merge.click();
+  await page.getByRole("tab", { name: "Timeline", exact: true }).click();
+  await expect(confirm, "a press elsewhere lets it go").toHaveCount(0);
+  await merge.click();
+  await expect(confirm).toBeVisible();
+  await expect(confirm, "so does time").toHaveCount(0);
   expect(calls().filter((call) => call.startsWith("pr merge"))).toEqual([]);
-  await merge();
-  await ask.getByRole("button", { name: "Confirm" }).click();
-  await expect(ask).toHaveCount(0);
+  await merge.click();
+  await confirm.click();
+  await expect(confirm).toHaveCount(0);
   await expect.poll(() => calls().filter((call) => call.startsWith("pr merge"))).toHaveLength(1);
   expect(calls().find((call) => call.startsWith("pr merge"))).toContain("pr merge 7 --squash");
   await app.quit();
@@ -307,11 +313,13 @@ for (const work of [true, false])
     if (work) await invoke(page, "worktree_approve", { project: repo, script });
     else await region.getByRole("combobox", { name: "Repository" }).selectOption(second);
     await region.getByRole("button", { name: /#7 Add API/ }).click();
-    const action = region.getByRole("button", { name: work ? "Work on PR" : "Explain this PR", exact: true });
-    await expect(action).toBeEnabled();
+    const article = region.getByRole("article", { name: "#7" });
+    const task = work ? "Work on PR" : "Explain this PR";
+    await expect(await more(page, article, task)).toBeEnabled();
+    await page.keyboard.press("Escape");
     await page.keyboard.press("ControlOrMeta+Shift+k");
     await expect.poll(copied).toEqual(["#7"]);
-    await action.click();
+    await pick(page, article, task);
     const chat = page.getByTestId("chat");
     await expect(chat).not.toHaveAttribute("data-thread", "a");
     await expect(chat.getByRole("textbox", { name: "Message", exact: true })).toHaveValue(
@@ -370,11 +378,12 @@ test("the PR keeps a reviewed file separate from a changed file after a push and
   await expect(region.getByText("Viewed 2/2 files")).toBeVisible();
   writeFileSync(join(home, "bin", "answer-0"), JSON.stringify({ ...item, headRefOid: "next" }));
   writeFileSync(join(home, "bin", "answer-1"), JSON.stringify(details(true)));
-  await button("Link to this session").click();
+  await pick(app.page, region, "Link to this session");
   await expect(button("Load new commits")).toBeVisible();
-  await expect(button("Work on PR")).toBeDisabled();
+  await expect(await more(app.page, region, "Work on PR")).toBeDisabled();
+  await app.page.keyboard.press("Escape");
   await button("Load new commits").click();
-  await expect(button("Linked to this session")).toBeVisible();
+  await offers(app.page, region, "Unlink from this session");
   await region.getByText("Viewed 1/2 files").click();
   await expect(region.getByRole("checkbox", { name: "src/api.rs Changed" })).not.toBeChecked();
   await expect(region.getByRole("checkbox", { name: "guide.md" })).toBeChecked();
@@ -407,6 +416,72 @@ test("missing gh and a folder without a remote keep the project controls availab
   await app.quit();
 });
 
+test("the pull request tab is named after it, folds its head over a long text, and hides bots and resolved threads", async ({
+  launch,
+}) => {
+  const said = (id: string, login: string, body: string) => ({ id, author: { login }, body });
+  const nodes = (body: string) => ({ nodes: [said("PRRC_" + body, "bob", body)] });
+  const pullRequest = {
+    comments: {
+      nodes: [
+        { id: "IC_1", author: { __typename: "User" } },
+        { id: "IC_2", author: { __typename: "Bot" } },
+      ],
+    },
+    reviewThreads: {
+      nodes: [{ id: "PRRT_1", isResolved: true, path: "src/api.rs", line: 2, comments: nodes("Why?") }],
+    },
+    files: { nodes: [] },
+  };
+  const item = {
+    ...pr(7, "Add API"),
+    body: Array.from({ length: 60 }, (_, at) => `Paragraph ${at}.`).join("\n\n"),
+    comments: [said("IC_1", "bob", "Looks close"), said("IC_2", "robot", "Coverage 81%")],
+  };
+  const { home, env } = ghHome([
+    ["pr view 7", item],
+    ["api graphql", { data: { repository: { pullRequest } } }],
+    ...ANSWERS,
+  ]);
+  const app = await launch(home, env);
+  const { page } = app;
+  await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "a");
+  await page.keyboard.press("ControlOrMeta+t");
+  await page.getByRole("menuitem", { name: "Pull request", exact: true }).click();
+  const region = page.getByRole("region", { name: "Pull requests and issues" });
+  const tab = page.locator('[data-tab="pull_request:a"]');
+  await expect(tab).toContainText("Pull request");
+  await region.getByRole("button", { name: /#7 Add API/ }).click();
+  await expect(tab).toContainText("#7");
+
+  const command = region.getByRole("button", { name: "Copy gh pr checkout 7", exact: true });
+  await expect(command).toBeVisible();
+  const box = (await region.getByText("Paragraph 5.").boundingBox())!;
+  await page.mouse.move(box.x + 10, box.y + 5);
+  await page.mouse.wheel(0, 400);
+  await expect(command).toHaveCount(0);
+  await expect(region.getByRole("button", { name: "Open on GitHub", exact: true })).toBeVisible();
+  await page.mouse.wheel(0, -5000);
+  await expect(command).toBeVisible();
+
+  await region.getByRole("button", { name: "Description", exact: true }).click();
+  await expect(region.getByText("Paragraph 5.")).toHaveCount(0);
+  await region.getByRole("button", { name: "Comments (3)", exact: true }).click();
+  const comments = region.getByRole("list", { name: "Comments", exact: true });
+  await expect(comments.getByRole("listitem")).toHaveCount(1);
+  await expect(comments).toContainText("Looks close");
+  await region.getByRole("button", { name: "2 hidden", exact: true }).click();
+  await page.getByRole("menuitemcheckbox", { name: "Bot comments" }).click();
+  await page.getByRole("menuitemcheckbox", { name: "Resolved threads" }).click();
+  await page.keyboard.press("Escape");
+  await expect(comments.getByRole("listitem")).toHaveCount(3);
+
+  await region.getByRole("button", { name: "Back to the list" }).click();
+  await expect(region.getByRole("button", { name: /#8 Fix typo/ })).toBeVisible();
+  await expect(tab).toContainText("Pull request");
+  await app.quit();
+});
+
 test("FORGE-07: a review the host refuses keeps its line comments and text through tabs and a restart, and goes once", async ({
   launch,
 }) => {
@@ -422,7 +497,7 @@ test("FORGE-07: a review the host refuses keeps its line comments and text throu
     const page = await openPage(app);
     await page.getByRole("button", { name: /#7 Add API/ }).click();
     const tab = (name: string) => page.getByRole("tab", { name, exact: true }).click();
-    return { app, page, tab, text: page.getByRole("textbox", { name: "Review comment" }) };
+    return { app, page, tab, review: () => openReview(app.page, page) };
   };
   const first = await open();
   await first.tab("Code");
@@ -431,35 +506,39 @@ test("FORGE-07: a review the host refuses keeps its line comments and text throu
   await first.app.page.keyboard.type("Cover this with a test");
   await first.page.getByRole("button", { name: "Send comment" }).click();
   await expect(first.page.locator("[data-slot=diff-review-comment]")).toContainText("Cover this with a test");
-  await first.tab("Timeline");
   const waiting = "1 draft line comment will be sent with the review.";
-  await expect(first.page.getByText(waiting)).toBeVisible();
-  await first.text.fill("Almost there");
-  await first.page.getByRole("button", { name: "Request changes" }).click();
+  let text = await first.review();
+  await expect(first.app.page.getByText(waiting)).toBeVisible();
+  await text.fill("Almost there");
+  await submitReview(first.app.page, "request-changes");
   const alert = first.page.getByRole("alert");
   await expect(alert).toContainText("Bad Gateway");
   await expect(alert).toContainText("Your draft comments are kept.");
   expect(sent()).toBe(1);
-  await expect(first.text).toHaveValue("Almost there");
-  await expect(first.page.getByText(waiting)).toBeVisible();
+  await expect(text).toHaveValue("Almost there");
+  await expect(first.app.page.getByText(waiting)).toBeVisible();
   // Another tab and the list, then back.
+  await first.app.page.keyboard.press("Escape");
   await first.tab("Summary");
   await first.page.getByRole("button", { name: /#8 Fix typo/ }).click();
-  await first.tab("Timeline");
-  await expect(first.text).toHaveValue("");
-  await expect(first.page.getByText(waiting)).toHaveCount(0);
+  await expect(first.page.getByRole("article", { name: "#8" })).toContainText("Fix typo");
+  text = await first.review();
+  await expect(text).toHaveValue("");
+  await expect(first.app.page.getByText(waiting)).toHaveCount(0);
+  await first.app.page.keyboard.press("Escape");
   await first.page.getByRole("button", { name: /#7 Add API/ }).click();
-  await first.tab("Timeline");
-  await expect(first.text).toHaveValue("Almost there");
+  await expect(first.page.getByRole("article", { name: "#7" })).toContainText("Add API");
+  text = await first.review();
+  await expect(text).toHaveValue("Almost there");
   await first.app.quit();
 
   const second = await open();
   await second.tab("Code");
   await expect(second.page.locator("[data-slot=diff-review-comment]")).toContainText("Cover this with a test");
-  await second.tab("Timeline");
-  await expect(second.text).toHaveValue("Almost there");
+  text = await second.review();
+  await expect(text).toHaveValue("Almost there");
   rmSync(failure(ANSWERS.length));
-  await second.page.getByRole("button", { name: "Request changes" }).click();
+  await submitReview(second.app.page, "request-changes");
   await expect(second.page.getByRole("status", { name: "Result" })).toHaveText("Sent the review with 1 line comment.");
   expect(JSON.parse(readFileSync(join(bin, "last-input"), "utf8"))).toEqual({
     event: "REQUEST_CHANGES",
@@ -468,16 +547,18 @@ test("FORGE-07: a review the host refuses keeps its line comments and text throu
     comments: [{ path: "src/api.rs", line: 2, side: "RIGHT", body: "Cover this with a test" }],
   });
   expect(sent()).toBe(2);
-  await expect(second.text).toHaveValue("");
-  await expect(second.page.getByText(waiting)).toHaveCount(0);
   // A plain comment the host refuses stays in its field as well.
-  await second.text.fill("One more thing");
-  await second.page.getByRole("button", { name: "Comment", exact: true }).click();
+  text = await openComment(second.app.page, second.page);
+  await expect(text).toHaveValue("");
+  await expect(second.app.page.getByText(waiting)).toHaveCount(0);
+  await text.fill("One more thing");
+  await sendComment(second.app.page).click();
   await expect(second.page.getByRole("alert")).toContainText("Bad Gateway");
-  await expect(second.text).toHaveValue("One more thing");
+  await expect(text).toHaveValue("One more thing");
   rmSync(failure(ANSWERS.length + 1));
-  await second.page.getByRole("button", { name: "Comment", exact: true }).click();
-  await expect(second.text).toHaveValue("");
+  await sendComment(second.app.page).click();
+  await expect(text, "the bubble closes once the comment is out").toHaveCount(0);
+  await expect(await openComment(second.app.page, second.page)).toHaveValue("");
   await second.app.quit();
 });
 
@@ -505,10 +586,7 @@ async function openSeven(
     expect(made).toHaveLength(before + 1);
     return made.at(-1);
   };
-  const choose = async (item: string) => {
-    await button("More").click();
-    await app.page.getByRole("menuitem", { name: item, exact: true }).click();
-  };
+  const choose = (item: string) => pick(app.page, detail, item);
   const menu = async () => {
     await button("More").click();
     const names = await app.page.getByRole("menuitem").allTextContents();
@@ -539,7 +617,10 @@ test("FORGE-07: replies, threads, reactions, a comment's text and every field of
       ],
     };
     const line = { id: "PRRC_1", author: { login: "me" }, body: "Why?", viewerCanUpdate: true };
-    const threads = [{ id: "PRRT_1", isResolved, path: "src/api.rs", line: 2, comments: { nodes: [line] } }];
+    const threads = [
+      { id: "PRRT_0", isResolved: false, path: "guide.md", line: 1, comments: { nodes: [] } },
+      { id: "PRRT_1", isResolved, path: "src/api.rs", line: 2, comments: { nodes: [line] } },
+    ];
     const pullRequest = { comments, reviewThreads: { nodes: threads }, files: { nodes: [] } };
     return [
       ["api graphql -f", { data: {} }],
@@ -553,11 +634,12 @@ test("FORGE-07: replies, threads, reactions, a comment's text and every field of
   const mutation = (call: string) => call.startsWith("api graphql -f");
   const edit = (call: string) => call.startsWith("pr edit 7");
   await detail.getByRole("tab", { name: "Timeline", exact: true }).click();
-  const theirs = detail.getByRole("list", { name: "Comments", exact: true }).getByRole("listitem").nth(0);
-  const own = detail.getByRole("list", { name: "Comments", exact: true }).getByRole("listitem").nth(1);
-  const thread = detail.getByRole("list", { name: "Review threads" }).getByRole("listitem");
+  const said = detail.getByRole("list", { name: "Timeline", exact: true }).getByRole("listitem");
+  const [thread, own, theirs] = [said.filter({ hasText: "src/api.rs" }), said.nth(2), said.nth(3)];
+  await expect(theirs).toContainText("Looks close");
 
   await thread.getByRole("textbox", { name: "Reply on src/api.rs" }).fill("Because $x is `null`");
+  await expect(detail.getByRole("textbox", { name: "Reply on guide.md" })).toHaveValue("");
   const reads = () => calls().filter((call) => call.startsWith("api graphql") && !mutation(call)).length;
   const read0 = reads();
   const reply = await does(() => thread.getByRole("button", { name: "Reply" }).click(), "Replied.", mutation);
@@ -587,7 +669,10 @@ test("FORGE-07: replies, threads, reactions, a comment's text and every field of
   const taken = await does(() => react.click(), "Removed the reaction.", mutation);
   expect(taken).toMatch(/removeReaction\(input:\{subjectId:\$id,content:HEART\}.*-f id=IC_1$/);
   const added = await does(
-    async () => void (await theirs.getByRole("combobox", { name: "React" }).selectOption("rocket")),
+    async () => {
+      await theirs.getByRole("button", { name: "React" }).click();
+      await app.page.getByRole("menuitem", { name: "Rocket" }).click();
+    },
     "Reacted.",
     mutation,
   );
@@ -605,19 +690,32 @@ test("FORGE-07: replies, threads, reactions, a comment's text and every field of
   expect(await change(thread, "Why so?")).toMatch(/updatePullRequestReviewComment.*-f id=PRRC_1 -f body=Why so\?$/);
 
   await detail.getByRole("tab", { name: "Summary", exact: true }).click();
-  const field = async (label: string, action: string, text: string, says: string) => {
-    const box = detail.getByRole("textbox", { name: label, exact: true });
-    await box.fill(text);
-    const row = detail.locator(`[data-field="${label}"]`);
-    return does(() => row.getByRole("button", { name: action, exact: true }).click(), says, edit);
+  const press = (name: string) => app.page.getByRole("button", { name, exact: true }).click();
+  /** Changes a field behind the button `opens`, and closes what the button opened. */
+  const field = async (opens: string, label: string, action: string, text: string, says: string) => {
+    await button(opens).click();
+    await app.page.getByRole("textbox", { name: label, exact: true }).fill(text);
+    const row = app.page.locator(`[data-field="${label}"]`);
+    const sent = await does(() => row.getByRole("button", { name: action, exact: true }).click(), says, edit);
+    await app.page.keyboard.press("Escape");
+    return sent;
   };
-  expect(await field("Title", "Rename", "--draft", "Renamed.")).toBe("pr edit 7 --title=--draft");
-  expect(await field("Base branch", "Change base", "next", "#7 now merges into next.")).toBe("pr edit 7 --base=next");
-  expect(await field("Reviewer", "Add", "dan", "Asked dan for a review.")).toBe("pr edit 7 --add-reviewer=dan");
-  expect(await field("Label", "Add", "api", "Added the label api.")).toBe("pr edit 7 --add-label=api");
-  const drop = (name: string, says: string) => does(() => button(`Remove ${name}`).click(), says, edit);
-  expect(await drop("cat", "cat is no longer asked for a review.")).toBe("pr edit 7 --remove-reviewer=cat");
-  expect(await drop("bug", "Removed the label bug.")).toBe("pr edit 7 --remove-label=bug");
+  expect(await field("Edit title", "Title", "Rename", "--draft", "Renamed.")).toBe("pr edit 7 --title=--draft");
+  const base = await field("Base branch: main", "Base branch", "Change base", "next", "#7 now merges into next.");
+  expect(base).toBe("pr edit 7 --base=next");
+  const asked = await field("Edit reviewers", "Reviewer", "Add", "dan", "Asked dan for a review.");
+  expect(asked).toBe("pr edit 7 --add-reviewer=dan");
+  const tagged = await field("Edit labels", "Label", "Add", "api", "Added the label api.");
+  expect(tagged).toBe("pr edit 7 --add-label=api");
+  const drop = async (opens: string, name: string, says: string) => {
+    await button(opens).click();
+    const sent = await does(() => press(`Remove ${name}`), says, edit);
+    await app.page.keyboard.press("Escape");
+    return sent;
+  };
+  const dropped = await drop("Edit reviewers", "cat", "cat is no longer asked for a review.");
+  expect(dropped).toBe("pr edit 7 --remove-reviewer=cat");
+  expect(await drop("Edit labels", "bug", "Removed the label bug.")).toBe("pr edit 7 --remove-label=bug");
   await button("Edit description").click();
   await detail.getByRole("textbox", { name: "Description" }).fill("New text");
   const described = await does(() => button("Save description").click(), "Saved the description.", edit);
@@ -634,34 +732,33 @@ test("FORGE-08: a merge or an approval after a push is refused until the new com
     ["api --method=POST repos/{owner}/{repo}/pulls/7/reviews", {}],
     ...ANSWERS,
   ];
-  const { app, bin, region, detail, button, calls } = await openSeven(launch, at("oid7"));
+  const { app, bin, region, detail, button, choose, calls } = await openSeven(launch, at("oid7"));
   await expect(detail.getByRole("status").filter({ hasText: "Ready" })).toHaveText("Ready to merge.");
   record(bin, at("pushed"));
+  await choose("Merge");
   const merge = async () => {
     await button("Merge").click();
-    await app.page.getByRole("menuitem", { name: "Create a merge commit" }).click();
+    await button("Confirm merge?").click();
   };
   await merge();
   await expect(region.getByRole("alert").filter({ hasText: "Nothing was changed" })).toContainText("Load new commits");
-  const ask = region.getByRole("alertdialog", { name: "Merge #7?" });
-  await expect(ask).toHaveCount(0);
   const merges = () => calls().filter((call) => call.startsWith("pr merge"));
   expect(merges()).toEqual([]);
   // An approval without a word would cover the commits nobody here has seen, so it is refused as well.
   const reviews = "api --method=POST repos/{owner}/{repo}/pulls/7/reviews";
   const approvals = () => calls().filter((call) => call.startsWith(reviews) || call.startsWith("pr review"));
-  await detail.getByRole("tab", { name: "Timeline", exact: true }).click();
-  await button("Approve").click();
+  await openReview(app.page, detail);
+  await submitReview(app.page, "approve");
   await expect(region.getByRole("alert").filter({ hasText: "send the review" })).toContainText("Load new commits");
   expect(approvals()).toEqual([]);
+  await app.page.keyboard.press("Escape");
   await button("Load new commits").click();
   await expect(button("Load new commits")).toHaveCount(0);
-  await button("Approve").click();
+  await openReview(app.page, detail);
+  await submitReview(app.page, "approve");
   await expect(region.getByRole("status", { name: "Result" })).toHaveText("Sent the review.");
   expect(approvals()).toHaveLength(1);
-  await detail.getByRole("tab", { name: "Summary", exact: true }).click();
   await merge();
-  await ask.getByRole("button", { name: "Confirm" }).click();
   await expect(region.getByRole("status", { name: "Result" })).toHaveText("Merged #7.");
   expect(merges()).toEqual(["pr merge 7 --merge --match-head-commit=pushed"]);
   await app.quit();
@@ -697,21 +794,22 @@ test("FORGE-08: every other action of the menus sends its own command, and asks 
   /** Shows the pull request with `fields`: any action reads it again. */
   const show = async (fields: Record<string, unknown>, item: string, inQueue = false) => {
     record(bin, as(fields, inQueue));
-    await button("Link to this session").or(button("Unlink")).last().click();
+    const names = await menu();
+    await choose(names.includes("Link to this session") ? "Link to this session" : "Unlink from this session");
     await expect.poll(menu).toContain(item);
   };
   const confirmed = (name: string, act: () => Promise<void>) => async () => {
     await act();
     await region.getByRole("alertdialog", { name }).getByRole("button", { name: "Confirm" }).click();
   };
-  const fromMerge = (item: string) => async () => {
-    await button("Merge").click();
-    await app.page.getByRole("menuitem", { name: item }).click();
+  const twice = (name: string, sure: string) => async () => {
+    await button(name).click();
+    await button(sure).click();
   };
 
-  const updated = await does(fromMerge("Update branch"), "Updated the branch of #7.", write);
+  const updated = await does(() => choose("Update branch"), "Updated the branch of #7.", write);
   expect(updated).toBe("pr update-branch 7");
-  const later = confirmed("Merge #7?", fromMerge("Merge when ready (auto-merge)"));
+  const later = twice("Auto-merge", "Confirm auto-merge?");
   const auto = await does(later, "#7 merges once its requirements pass.", write);
   expect(auto).toBe("pr merge 7 --squash --auto --match-head-commit=oid7");
   const queue = "Remove from queue";
@@ -738,11 +836,12 @@ test("FORGE-08: every other action of the menus sends its own command, and asks 
   await approve();
   await expect(region.getByRole("status", { name: "Result" })).toHaveText("Approved 2 workflow runs.");
 
-  await show({}, "Close");
-  const rebase = confirmed("Merge #7?", fromMerge("Rebase and merge"));
+  await show({}, "Close pull request");
+  await choose("Rebase and merge");
+  const rebase = twice("Rebase and merge", "Confirm merge?");
   const rebased = await does(rebase, "Merged #7.", write);
   expect(rebased).toBe("pr merge 7 --rebase --match-head-commit=oid7");
-  const close = confirmed("Close #7?", () => choose("Close"));
+  const close = confirmed("Close #7?", () => choose("Close pull request"));
   expect(await does(close, "Closed #7.", write)).toBe("pr close 7");
   await show({ state: "CLOSED" }, "Reopen");
   expect(await does(() => choose("Reopen"), "Reopened #7.", write)).toBe("pr reopen 7");
@@ -817,40 +916,43 @@ test("FORGE-07: Azure DevOps shows the conversation, edits the fields and leads 
   // What the system would open is recorded instead.
   const tools = fakeTools();
   const more = { ADE_MEDIA_TOOLS: tools.dir };
-  const { app, bin, detail, button, does, menu, region } = await openSeven(launch, answers, more, setUp);
+  const { app, bin, detail, button, does, menu } = await openSeven(launch, answers, more, setUp);
   await detail.getByRole("tab", { name: "Timeline", exact: true }).click();
-  const comment = detail.getByRole("list", { name: "Comments", exact: true }).getByRole("listitem");
-  await expect(comment).toContainText("Looks close");
-  await expect(comment.getByRole("button")).toHaveText(["Edit on the host"]);
-  const thread = detail.getByRole("list", { name: "Review threads" }).getByRole("listitem");
-  await expect(thread).toContainText("guide.txt:1");
+  const said = detail.getByRole("list", { name: "Timeline", exact: true }).getByRole("listitem");
+  const comment = said.filter({ hasText: "Looks close" });
+  const thread = said.filter({ hasText: "guide.txt:1" });
   await expect(thread.getByText("Resolved")).toBeVisible();
-  await expect(thread.getByRole("button")).toHaveText(["Edit on the host"]);
-  await expect(detail.getByText("Comments and reviews here are written on the host.")).toBeVisible();
-  await expect(detail.getByRole("textbox", { name: "Review comment" })).toHaveCount(0);
-  for (const name of ["Edit on the host", "Comment on the host"]) await button(name).last().click();
+  for (const place of [comment, thread]) {
+    await expect(place.getByRole("button", { name: "Edit on the host", exact: true })).toBeVisible();
+    await expect(place.getByRole("button")).toHaveCount(1);
+  }
+  await button("Edit on the host").last().click();
+  await button("Comment or review").click();
+  await expect(app.page.getByText("Comments and reviews here are written on the host.")).toBeVisible();
+  await expect(app.page.getByRole("textbox", { name: "Review comment" })).toHaveCount(0);
+  await app.page.getByRole("button", { name: "Comment on the host", exact: true }).click();
   const page = "https://dev.azure.com/org/project/_git/api/pullrequest/7";
   await expect.poll(tools.opened).toEqual([page, page]);
+  await app.page.keyboard.press("Escape");
 
   await detail.getByRole("tab", { name: "Code", exact: true }).click();
   await expect(detail.getByText("changed", { exact: true })).toBeVisible();
   await detail.getByRole("tab", { name: "Summary", exact: true }).click();
   const update = (call: string) => call.startsWith("repos pr update");
+  await button("Edit title").click();
   await detail.getByRole("textbox", { name: "Title", exact: true }).fill("@title");
   const renamed = await does(() => button("Rename").click(), "Renamed.", update);
   expect(renamed).toContain("--title=@-");
   expect(readFileSync(join(bin, "last-input"), "utf8")).toBe("@title");
-  await expect(detail.getByRole("textbox", { name: "Base branch" })).toHaveCount(0);
-  expect(await menu()).toEqual(["Convert to draft", "Close", "Copy link"]);
-  await button("Merge").click();
-  await expect(app.page.getByRole("menuitem")).toHaveText([
-    "Squash and merge",
-    "Create a merge commit",
-    "Merge when ready (auto-merge)",
-  ]);
-  await app.page.getByRole("menuitem", { name: "Squash and merge" }).click();
-  const confirm = region.getByRole("alertdialog", { name: "Merge #7?" }).getByRole("button", { name: "Confirm" });
-  const merged = await does(() => confirm.click(), "Merged #7.", update);
+  await expect(button("Base branch: main"), "Azure CLI does not change it").toHaveCount(0);
+  const offered = await menu();
+  expect(offered).toEqual(expect.arrayContaining(["Convert to draft", "Copy link", "Close pull request"]));
+  expect(offered).not.toContain("Update branch");
+  await button("More").click();
+  await expect(app.page.getByRole("menuitemradio")).toHaveText(["Merge", "Squash and merge"]);
+  await app.page.keyboard.press("Escape");
+  await button("Squash and merge").click();
+  const merged = await does(() => button("Confirm merge?").click(), "Merged #7.", update);
   expect(merged).toContain("--status completed --squash true");
   await app.quit();
   removeFakeTools();
@@ -913,9 +1015,9 @@ test("FORGE-08: Bitbucket merges and declines, and offers no Reopen for a declin
   );
   const post = (call: string) => call.startsWith("POST");
   const confirm = (name: string) => region.getByRole("alertdialog", { name }).getByRole("button", { name: "Confirm" });
-  await detail.getByRole("tab", { name: "Timeline", exact: true }).click();
-  await detail.getByRole("textbox", { name: "Review comment" }).fill("Thanks");
-  expect(await does(() => button("Comment").click(), "Commented.", post)).toBe(`POST ${api}/7/comments`);
+  await (await openComment(app.page, detail)).fill("Thanks");
+  const commented = await does(() => sendComment(app.page).click(), "Commented.", post);
+  expect(commented).toBe(`POST ${api}/7/comments`);
   expect(JSON.parse(readFileSync(join(bin, "last-input"), "utf8"))).toEqual({ content: { raw: "Thanks" } });
 
   // Bitbucket takes a review one part at a time: what it took before it refused is not written twice.
@@ -926,26 +1028,28 @@ test("FORGE-08: Bitbucket merges and declines, and offers no Reopen for a declin
   await app.page.keyboard.press("c");
   await app.page.keyboard.type("Needs a test");
   await detail.getByRole("button", { name: "Send comment" }).click();
-  await detail.getByRole("tab", { name: "Timeline", exact: true }).click();
-  await detail.getByRole("textbox", { name: "Review comment" }).fill("Fine by me");
-  await button("Approve").click();
+  const review = await openReview(app.page, detail);
+  await review.fill("Fine by me");
+  await submitReview(app.page, "approve");
   await expect(region.getByRole("alert").filter({ hasText: "2 of 3 parts" })).toContainText("Bad Gateway");
-  await expect(detail.getByRole("textbox", { name: "Review comment" })).toHaveValue("");
-  await expect(detail.getByText("will be sent with the review")).toHaveCount(0);
+  await expect(review).toHaveValue("");
+  await expect(app.page.getByText("will be sent with the review")).toHaveCount(0);
   rmSync(refusal);
-  expect(await does(() => button("Approve").click(), "Sent the review.", post)).toBe(`POST ${api}/7/approve`);
-  await detail.getByRole("tab", { name: "Summary", exact: true }).click();
-  await button("Merge").click();
-  await app.page.getByRole("menuitem", { name: "Squash and merge" }).click();
-  expect(await does(() => confirm("Merge #7?").click(), "Merged #7.", post)).toBe(`POST ${api}/7/merge`);
+  const approved = await does(() => submitReview(app.page, "approve"), "Sent the review.", post);
+  expect(approved).toBe(`POST ${api}/7/approve`);
+  await button("Squash and merge").click();
+  const merged = await does(() => button("Confirm merge?").click(), "Merged #7.", post);
+  expect(merged).toBe(`POST ${api}/7/merge`);
 
-  expect(await menu()).toEqual(["Close", "Copy link"]);
-  await choose("Close");
+  await choose("Close pull request");
   await expect(region.getByRole("alertdialog", { name: "Close #7?" })).toContainText("does not reopen");
   record(bin, at("DECLINED"));
   expect(await does(() => confirm("Close #7?").click(), "Declined #7.", post)).toBe(`POST ${api}/7/decline`);
-  await expect(detail.getByText("Bitbucket does not reopen a declined pull request")).toBeVisible();
-  expect(await menu()).toEqual(["Copy link"]);
+  const standing = detail.getByRole("status").filter({ hasText: "Bitbucket does not reopen" });
+  await expect(standing).toHaveCount(1);
+  const left = await menu();
+  expect(left).toContain("Copy link");
+  for (const gone of ["Reopen", "Close pull request", "Delete branch"]) expect(left).not.toContain(gone);
   // Nor does Rust, whatever asks.
   const before = calls().length;
   const action = { type: "reopen" };

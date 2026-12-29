@@ -13,7 +13,7 @@ use super::model::is_web;
 use crate::i18n::tr;
 use crate::look::elements::Asks;
 use crate::look::{look, radius, text};
-use crate::ui::kit::button::{Button, Variant};
+use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::input::{Input, InputState};
 use crate::ui::kit::markdown::Markdown;
 use crate::ui::kit::select::{Choice, Select};
@@ -33,6 +33,8 @@ pub struct Confirmed {
     pub ask: Option<ForgeConfirm>,
     pending: Option<(Call, After)>,
     running: Option<Task<()>>,
+    /// The question was answered before it was asked.
+    sure: bool,
     /// Escape cancels while the question is asked, wherever the keyboard is.
     escape: Option<Subscription>,
 }
@@ -48,8 +50,20 @@ impl Confirmed {
         cx: &mut Context<Self>,
     ) {
         self.pending = Some((Rc::new(call), Rc::new(after)));
-        self.message = SharedString::default();
+        (self.message, self.sure) = (SharedString::default(), false);
         self.perform(None, window, cx);
+    }
+
+    /// The same for what the user confirmed already: the host's question is answered at once.
+    pub fn run_sure(
+        &mut self,
+        call: impl Fn(Option<String>, &mut App) -> Task<Result<ForgeOutcome, String>> + 'static,
+        after: impl Fn(&ForgeOutcome, &mut Window, &mut App) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.run(call, after, window, cx);
+        self.sure = true;
     }
 
     pub fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -79,6 +93,7 @@ impl Confirmed {
             let _ = this.update_in(cx, |this, window, cx| {
                 this.busy = false;
                 match answer {
+                    Ok(ForgeOutcome { confirm: Some(ask), .. }) if std::mem::take(&mut this.sure) => return this.perform(Some(ask.token), window, cx),
                     Ok(ForgeOutcome { confirm: Some(ask), .. }) => {
                         this.ask = Some(ask);
                         this.escape = Some(on_escape(window, cx, |this, _, cx| {
@@ -226,11 +241,51 @@ pub fn field(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let (id, label, initial): (ElementId, SharedString, SharedString) = (id.into(), label.into(), initial.into());
+    let (id, label) = (id.into(), label.into());
+    let (input, button) = sends(&id, None, initial.into(), action.into(), busy, send, window, cx);
+    div().id(id).data("field", &label).flex().gap(px(8.)).child(beside(Input::new(&input, label))).child(button).into_any_element()
+}
+
+/// The same in one line: its label stands in the field until something is typed.
+pub fn line(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    initial: impl Into<SharedString>,
+    action: impl Into<SharedString>,
+    busy: bool,
+    send: impl Fn(String, Taken, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let (id, label) = (id.into(), label.into());
+    let (input, button) = sends(&id, Some(label.clone()), initial.into(), action.into(), busy, send, window, cx);
+    div()
+        .id(id)
+        .data("field", &label)
+        .flex()
+        .flex_1()
+        .min_w_0()
+        .items_center()
+        .gap(px(8.))
+        .child(div().flex_1().min_w(px(120.)).child(Input::new(&input, label)))
+        .child(button.size_of(Size::Sm))
+        .into_any_element()
+}
+
+fn sends(
+    id: &ElementId,
+    placeholder: Option<SharedString>,
+    initial: SharedString,
+    action: SharedString,
+    busy: bool,
+    send: impl Fn(String, Taken, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> (Entity<InputState>, Button) {
     let kept = {
         let initial = initial.clone();
-        window.use_keyed_state(part(&id, "text"), cx, |window, cx| {
-            let input = cx.new(|cx| InputState::new(window, cx).default_value(initial.clone()));
+        window.use_keyed_state(part(id, "text"), cx, |window, cx| {
+            let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder.unwrap_or_default()).default_value(initial.clone()));
             let typed = cx.subscribe(&input, |_, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     cx.notify();
@@ -257,14 +312,7 @@ pub fn field(
         });
         send(trimmed, taken, window, cx);
     };
-    div()
-        .id(id)
-        .data("field", &label)
-        .flex()
-        .gap(px(8.))
-        .child(beside(Input::new(&input, label)))
-        .child(Button::new("send").variant(Variant::Secondary).label(action).disabled(busy || empty).on_click(press))
-        .into_any_element()
+    (input, Button::new("send").variant(Variant::Secondary).label(action).disabled(busy || empty).on_click(press))
 }
 
 /// A field in a row of others with its label over it: as wide as a page's own `<input>`, or as its label where that is

@@ -7,6 +7,7 @@ import type { AddressInfo } from "node:net";
 import { delimiter, join } from "node:path";
 import { ANSWERS, EXE, PR, record, repository, session, SOON, trust, URL } from "./agent-bridge";
 import { expect, invoke, readIndex, seedIndex, seedSession, test } from "./app";
+import { choose } from "./forge-page";
 import { chat, openSource, replies, submit } from "./serve-command-fixture";
 import { test as serveTest } from "./serve-fixture";
 
@@ -495,7 +496,7 @@ test("FORGE-13: Bitbucket shortens a commit, and a guide, an approval, a merge a
     await page.keyboard.press("Enter");
     const region = page.getByRole("region", { name: "Pull requests and issues" });
     await region.getByRole("button", { name: /#9 Add API/ }).click();
-    await region.getByRole("button", { name: "Work on PR", exact: true }).click();
+    await choose(page, region, "Work on PR");
     const chat = page.getByTestId("chat");
     await expect(chat).not.toHaveAttribute("data-thread", "a", SOON);
     await expect(chat.getByRole("textbox", { name: "Message", exact: true })).toHaveValue(/Work on pull request #9/);

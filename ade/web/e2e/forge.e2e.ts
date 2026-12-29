@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { expect, invoke, newHome, readIndex, seedIndex, seedSession, test } from "./app";
+import { choose, offers } from "./forge-page";
 
 const ghName = process.platform === "win32" ? "gh.exe" : "gh";
 let compiledGh: string | undefined;
@@ -81,12 +82,10 @@ test("with a fake gh the pull request page lists the checks and the merge menu n
   await page.getByRole("button", { name: /#7 Add API/ }).click();
   await expect(page.getByRole("status").filter({ hasText: "required" })).toHaveText("1 required check failed.");
   await page.getByRole("button", { name: "Checks: 1 passed, 1 failed, 0 running" }).click();
-  const checks = app.page.getByRole("list", { name: "Checks" });
-  await expect(checks.getByRole("listitem")).toHaveText(["passedbuild", "failedtest"]);
-  await app.page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Merge" }).click();
-  await expect(app.page.getByRole("menuitem", { name: "Squash and merge" })).toBeDisabled();
-  await expect(app.page.getByRole("menuitem", { name: "Merge when ready (auto-merge)" })).toBeEnabled();
+  const checks = page.getByRole("list", { name: "Checks" });
+  await expect(checks.getByRole("listitem")).toHaveText([/^build.*Passed$/, /^test.*Failed$/]);
+  await expect(page.getByRole("button", { name: "Auto-merge", exact: true })).toBeEnabled();
+  await expect(page.getByRole("button", { name: /and merge$/ })).toHaveCount(0);
   await app.quit();
 });
 
@@ -153,7 +152,7 @@ for (const reviewer of ["codex", "claude"])
     await expect(page.getByText("Look closely", { exact: true })).toBeVisible();
     git("commit", "--allow-empty", "-qm", "second");
     refresh();
-    await page.getByRole("button", { name: "Link to this session" }).click();
+    await choose(app.page, page, "Link to this session");
     const rewrite = page.getByRole("button", { name: "Rewrite guide" });
     await expect(rewrite).toBeDisabled();
     await page.getByRole("button", { name: "Load new commits" }).click();
@@ -221,14 +220,14 @@ test("WIN-41, WIN-45: new conversation tabs open from the keyboard, show their d
   await item("Pull request").click();
   const forge = page.getByRole("region", { name: "Pull requests and issues" });
   await forge.getByRole("button", { name: /#7 Add API/ }).click();
-  await forge.getByRole("button", { name: "Link to this session" }).click();
-  await expect(forge.getByRole("button", { name: "Linked to this session" })).toBeDisabled();
+  await choose(page, forge, "Link to this session");
+  await offers(page, forge, "Unlink from this session");
   await page.keyboard.press("ControlOrMeta+t");
   await item("Linked items").click();
   const links = page.locator('[data-tab-content="linked_items:a"]').getByRole("region", { name: "Linked items" });
   await links.getByRole("button", { name: /PR #7 Add API/ }).click();
-  await expect(forge.getByRole("button", { name: "Linked to this session" })).toBeDisabled();
-  await forge.getByRole("button", { name: "Done" }).click();
+  await expect(forge.getByRole("article", { name: "#7" })).toContainText("Add API");
+  await forge.getByRole("button", { name: "Back to the list" }).click();
   await expect(links).toBeVisible();
   await page.keyboard.press("ControlOrMeta+t");
   await item("Subagents").click();

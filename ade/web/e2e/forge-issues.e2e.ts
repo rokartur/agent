@@ -345,12 +345,20 @@ for (const host of HOSTS)
       await writes("label", () => button("Add").click(), /Added the label/);
       await type("Comment", "Seen");
       await writes("comment", () => button("Comment").click(), /Commented/);
-      const heart = async () => void (await comments.getByRole("combobox", { name: "React" }).selectOption("heart"));
+      const reactions = page.getByRole("menuitem");
+      const react = () => comments.getByRole("button", { name: "React", exact: true }).click();
+      const heart = async () => {
+        await react();
+        await page.getByRole("menuitem", { name: "Heart", exact: true }).click();
+      };
       await writes("react", heart, /Reacted/);
       // Azure Boards has no rocket and no eyes, so the menu does not offer what the host would refuse.
-      const faces = ["React…", "+1", "-1", "Laugh", "Hooray", "Confused", "Heart"];
+      const faces = ["+1", "-1", "Laugh", "Hooray", "Confused", "Heart"];
       if (host.tool !== "az") faces.push("Rocket", "Eyes");
-      await expect(comments.getByRole("combobox", { name: "React" }).getByRole("option")).toHaveText(faces);
+      await react();
+      await expect(reactions).toHaveCount(faces.length);
+      for (const name of faces) await expect(page.getByRole("menuitem", { name, exact: true })).toBeVisible();
+      await page.keyboard.press("Escape");
 
       // Closing asks first; what is closed opens again.
       const more = async (name: string) => {

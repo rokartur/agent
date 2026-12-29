@@ -160,7 +160,7 @@ pub fn from_gitlab(item: &Value, notes: &Value) -> Value {
 
 /// What `gh pr view` leaves out: the review threads, the files marked viewed, the merge queue, and what the viewer may
 /// do with each comment.
-const PR_MORE: &str = "query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){isInMergeQueue comments(last:100){nodes{id viewerCanUpdate reactionGroups{content viewerHasReacted users{totalCount}}}} reviewThreads(first:100){nodes{id isResolved path line comments(first:50){nodes{id author{login} body createdAt viewerCanUpdate reactionGroups{content viewerHasReacted users{totalCount}}}}}} files(first:100){nodes{path viewerViewedState}}}}}";
+const PR_MORE: &str = "query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){isInMergeQueue comments(last:100){nodes{id author{__typename} viewerCanUpdate reactionGroups{content viewerHasReacted users{totalCount}}}} reviewThreads(first:100){nodes{id isResolved path line comments(first:50){nodes{id author{login __typename} body createdAt viewerCanUpdate reactionGroups{content viewerHasReacted users{totalCount}}}}}} files(first:100){nodes{path viewerViewedState}}}}}";
 const ISSUE_MORE: &str = "query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){issue(number:$number){comments(last:100){nodes{id viewerCanUpdate reactionGroups{content viewerHasReacted users{totalCount}}}}}}}";
 const QUEUED: &str = "query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){id isInMergeQueue}}}";
 
@@ -168,6 +168,11 @@ const QUEUED: &str = "query($owner:String!,$repo:String!,$number:Int!){repositor
 fn more_of(cli: &Cli, dir: &Path, number: u64, query: &str) -> Value {
     cli.json(Program::Gh, dir, &["api", "graphql", "-F", "owner={owner}", "-F", "repo={repo}", "-F", &format!("number={number}"), "-f", &format!("query={query}")]).unwrap_or_default()["data"]["repository"]
         .take()
+}
+
+/// Whether an app wrote a comment, so the page can leave it out.
+fn is_bot(comment: &Value) -> Value {
+    (comment["author"]["__typename"] == "Bot").into()
 }
 
 /// Adds to each comment `gh` listed what the viewer may do with it and which reactions are the viewer's.
@@ -178,6 +183,7 @@ fn add_viewer(item: &mut Value, more: &Value) {
             for field in ["viewerCanUpdate", "reactionGroups"] {
                 comment[field] = found[field].clone();
             }
+            comment["isBot"] = is_bot(found);
         }
     }
 }
@@ -192,6 +198,11 @@ pub fn read(cli: &Cli, dir: &Path, provider: Provider, kind: ForgeKind, number: 
             add_viewer(&mut pr, &more["comments"]);
             pr["isInMergeQueue"] = more["isInMergeQueue"].clone();
             pr["threads"] = more["reviewThreads"]["nodes"].clone();
+            for thread in pr["threads"].as_array_mut().into_iter().flatten() {
+                for comment in thread["comments"]["nodes"].as_array_mut().into_iter().flatten() {
+                    comment["isBot"] = is_bot(comment);
+                }
+            }
             pr["viewed"] = more["files"]["nodes"].as_array().into_iter().flatten().filter(|file| file["viewerViewedState"] == "VIEWED").map(|file| file["path"].clone()).collect();
             pr["changedSinceViewed"] = more["files"]["nodes"].as_array().into_iter().flatten().filter(|file| file["viewerViewedState"] == "DISMISSED").map(|file| file["path"].clone()).collect();
             let patch = cli.text(Program::Gh, dir, &["pr", "diff", &n], READ).unwrap_or_default();
@@ -348,7 +359,7 @@ pub struct ForgeEvent {
     pub kind: String,
     pub author: String,
     pub text: String,
-    /// A comment's id, for a reaction.
+    /// A comment's id, for a reaction, or a commit's.
     pub id: String,
     /// A review's verdict: `APPROVED`, `CHANGES_REQUESTED`, `COMMENTED`.
     pub state: String,
@@ -366,7 +377,7 @@ pub fn timeline(item: &Value) -> Vec<ForgeEvent> {
     };
     let mut events = vec![event(&item["createdAt"], "opened", &item["author"], &Value::Null)];
     for commit in item["commits"].as_array().into_iter().flatten() {
-        events.push(event(&commit["committedDate"], "commit", &commit["authors"][0], &commit["messageHeadline"]));
+        events.push(ForgeEvent { id: text(&commit["oid"]), ..event(&commit["committedDate"], "commit", &commit["authors"][0], &commit["messageHeadline"]) });
     }
     for comment in item["comments"].as_array().into_iter().flatten() {
         events.push(ForgeEvent { id: text(&comment["id"]), ..event(&comment["createdAt"], "comment", &comment["author"], &comment["body"]) });

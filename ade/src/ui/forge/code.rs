@@ -44,7 +44,7 @@ fn look_closely(note: &str) -> Option<&str> {
 
 impl Detail {
     /// The stops of the commit that shows.
-    fn stops(&self, shown: &ForgeItem) -> &[Stop] {
+    pub fn stops(&self, shown: &ForgeItem) -> &[Stop] {
         self.tour.as_ref().filter(|(head, _)| *head == shown.head).map_or(&[], |(_, stops)| stops)
     }
 
@@ -89,7 +89,9 @@ impl Detail {
                 detail.place(cx).change(cx, |draft| draft.comments = kept);
             }
         });
-        self.diff = Some((diff.clone(), heard));
+        // The head folds and unfolds by how far the diff is scrolled.
+        let scrolled = cx.observe(&diff, |_, _, cx| cx.notify());
+        self.diff = Some((diff.clone(), [heard, scrolled]));
         self.follow_code(cx);
         diff
     }

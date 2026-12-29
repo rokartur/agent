@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::Duration;
 
-use ade_host::forge::{self, ForgeAction, ForgeCheck, ForgeKind, ForgeLink, ForgeLinkPull, ForgeOutcome, ForgeSettings};
+use ade_host::forge::{self, ForgeAction, ForgeCheck, ForgeKind, ForgeLink, ForgeLinkPull, ForgeOutcome, ForgePart, ForgeSettings};
 use gpui_kit::base::{Placement, ScrollbarAxis};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, Context, Div, Entity, FocusHandle, Hsla, Role, SharedString, Stateful, Subscription, Window, div, px, transparent_black};
@@ -502,7 +502,7 @@ fn summary_of(link: &ForgeLink, cx: &App) -> AnyElement {
         if pull.conflicting {
             facts = facts.child(div().flex().min_w_0().items_center().gap(px(8.)).text_color(look.danger).child(icon("triangle-alert", 12.)).child(format!("Merge conflicts with {}", pull.base)));
         }
-        facts = facts.child(changes(pull, quiet, look)).children(breakdown(pull, quiet, look));
+        facts = facts.child(changes(pull, quiet, look)).children(breakdown(&pull.breakdown, quiet, look));
     }
     let head = div()
         .flex()
@@ -527,8 +527,8 @@ fn changes(pull: &ForgeLinkPull, quiet: Hsla, look: &Look) -> Div {
     div().flex().min_w_0().items_center().gap(px(8.)).child(icon("file-text", 12.)).child(counts)
 }
 
-fn breakdown(pull: &ForgeLinkPull, quiet: Hsla, look: &Look) -> Option<Div> {
-    let parts: Vec<_> = pull.breakdown.iter().filter(|part| part.files > 0).collect();
+pub fn breakdown(parts: &[ForgePart], quiet: Hsla, look: &Look) -> Option<Div> {
+    let parts: Vec<_> = parts.iter().filter(|part| part.files > 0).collect();
     let cells = parts.iter().flat_map(|part| {
         let count = |sign: char, count: u64, color: Hsla| div().flex().justify_end().text_color(color).child(format!("{sign}{count}"));
         [div().text_color(quiet).child(part.kind.clone()), count('+', part.added, look.success), count('-', part.removed, look.danger)]

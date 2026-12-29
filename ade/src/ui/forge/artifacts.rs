@@ -13,7 +13,9 @@ use super::parts::{boxed, plain, sm, xs};
 use crate::i18n::tr;
 use crate::look::{look, mono_family, radius};
 use crate::query::{self, Held};
+use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
+use crate::ui::kit::empty_state::EmptyState;
 use crate::ui::kit::markdown::Markdown;
 
 pub struct Artifact {
@@ -129,6 +131,10 @@ impl Render for Artifact {
 impl Detail {
     pub fn artifacts(&mut self, shown: &ForgeItem, _: &mut Window, cx: &mut Context<Detail>) -> AnyElement {
         let (session, number) = (self.session.clone(), self.number);
+        if shown.artifacts.is_empty() {
+            let none = EmptyState::new("no-artifacts", tr("No artifacts for this revision", cx)).icon(icon("file-text", 20.));
+            return div().flex().flex_1().items_center().justify_center().child(none).into_any_element();
+        }
         let rows = shown.artifacts.iter().map(|path| self.artifacts.entry(path.clone()).or_insert_with(|| cx.new(|_| Artifact::new(session.clone(), number, path.clone()))).clone().into_any_element());
         column("artifacts", rows.collect::<Vec<_>>())
     }
