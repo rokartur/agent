@@ -212,7 +212,7 @@ pub enum Go {
     FloatDevice(bool),
     /// Shows or hides the card of thread details.
     Details,
-    /// What is wrong, in the line under the title bar; empty clears it.
+    /// Says in a toast what is wrong.
     Problem(SharedString),
     /// Threads were settled: their projects' settle actions run.
     Settled(Vec<String>),

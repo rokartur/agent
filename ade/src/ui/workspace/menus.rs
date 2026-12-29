@@ -64,11 +64,11 @@ impl Workspace {
         };
         match tab {
             Tab::Lane { .. } if place.is_some() => {
-                row("Copy session ID", false, |workspace, tab, _, cx| {
+                row("Copy session ID", false, |workspace, tab, window, cx| {
                     if let Tab::Lane { session } = tab
                         && !clipboard::copy(session, cx)
                     {
-                        workspace.problem("Could not copy the session ID. Check clipboard access and try again.", cx);
+                        workspace.problem("Could not copy the session ID. Check clipboard access and try again.", window, cx);
                     }
                 });
                 row("Open in main view", false, |workspace, tab, window, cx| {
@@ -77,11 +77,11 @@ impl Workspace {
                     }
                 });
             }
-            Tab::Terminal { .. } => row("Copy terminal ID", false, |workspace, tab, _, cx| {
+            Tab::Terminal { .. } => row("Copy terminal ID", false, |workspace, tab, window, cx| {
                 if let Tab::Terminal { terminal } = tab
                     && !clipboard::copy(terminal, cx)
                 {
-                    workspace.problem("Could not copy the terminal ID. Check clipboard access and try again.", cx);
+                    workspace.problem("Could not copy the terminal ID. Check clipboard access and try again.", window, cx);
                 }
             }),
             Tab::Files if self.previewed(tab).is_some() => row("Keep open", false, |workspace, _, _, cx| workspace.keep_file(cx)),
@@ -89,11 +89,11 @@ impl Workspace {
             _ => {}
         }
         if self.previewed(tab).is_some() {
-            row("Copy path", false, |workspace, tab, _, cx| {
+            row("Copy path", false, |workspace, tab, window, cx| {
                 if let (Some(path), Some(owner)) = (workspace.previewed(tab), workspace.place(tab)) {
                     let root = owner.remote_cwd.as_deref().unwrap_or(&owner.cwd);
                     if !clipboard::copy(selection::file_path(root, &path), cx) {
-                        workspace.problem("Could not copy the path. Check clipboard access and try again.", cx);
+                        workspace.problem("Could not copy the path. Check clipboard access and try again.", window, cx);
                     }
                 }
             });

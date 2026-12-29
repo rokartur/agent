@@ -30,8 +30,10 @@ use super::navigation::{self, COMPACT, Details, SHEET, Visits, is_scratch};
 use super::quit::Quit;
 use super::tabs::{self, Ask, Status, TabContent, TabView};
 use super::{bots, browser, data, desktop, device, drafts, files, forge, keys, onboarding, projects, providers, settings, sidebar, terminal, thread, usage};
+use crate::i18n::tr;
 use crate::look::page_width;
 use crate::query::{self, Held};
+use crate::ui::kit::toast_stack::{self, Toast};
 use crate::{host, i18n, prefs};
 
 /// An open tab that was in front once; until then it has no view and its program does not run.
@@ -155,7 +157,6 @@ pub struct Workspace {
     diff_lane: Option<String>,
     /// The file the file view of the chat shows.
     pub file: Option<(String, OpenFile)>,
-    problem: SharedString,
     issue: Option<Issue>,
     title: String,
     panel_menu: bool,
@@ -323,7 +324,6 @@ impl Workspace {
             floating_page: None,
             diff_lane: None,
             file: None,
-            problem: SharedString::default(),
             issue: None,
             title: String::new(),
             panel_menu: false,
@@ -756,9 +756,12 @@ impl Workspace {
         }
     }
 
-    fn problem(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.problem = text.into();
-        cx.notify();
+    fn problem(&self, text: impl Into<SharedString>, window: &mut Window, cx: &mut Context<Self>) {
+        toast_stack::show(Toast::error(text), window, cx);
+    }
+
+    fn not_started(&self, error: String, window: &mut Window, cx: &mut Context<Self>) {
+        toast_stack::show(Toast::error(tr("Could not start the session", cx)).description(error).id("not-started"), window, cx);
     }
 
     /// Shows a tab and gives it the keyboard.
@@ -834,7 +837,6 @@ impl Workspace {
 
     /// Starts a session and shows it: in the chat, or in the place of the lane `replace`.
     fn new_session(&mut self, what: data::Start, replace: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
-        self.problem(SharedString::default(), cx);
         let started = data::start(what, cx);
         cx.spawn_in(window, async move |this, cx| {
             let started = started.await;
@@ -847,7 +849,7 @@ impl Workspace {
                     }
                 },
                 Ok(None) => {}
-                Err(error) => workspace.problem(error, cx),
+                Err(error) => workspace.not_started(error, window, cx),
             });
         })
         .detach();
@@ -1219,7 +1221,7 @@ impl Workspace {
             Go::ThreadWindow(id) => self.toggle_window(id, window, cx),
             Go::FloatDevice(floating) => self.float_device(floating, window, cx),
             Go::Details => self.toggle_details(cx),
-            Go::Problem(text) => self.problem(text, cx),
+            Go::Problem(text) => self.problem(text, window, cx),
             Go::Settled(ids) => {
                 let mut folders: Vec<(String, Vec<SessionInfo>)> = Vec::new();
                 for session in self.list.iter().filter(|session| ids.contains(&session.id) && data::is_local_project(session) && session.remote_host.is_none()) {
@@ -1287,7 +1289,7 @@ impl Workspace {
                 match started {
                     Ok(Some(id)) => workspace.visit(id, window, cx),
                     Ok(None) => {}
-                    Err(error) => workspace.problem(error, cx),
+                    Err(error) => workspace.not_started(error, window, cx),
                 }
                 for url in workspace.pages.take().unwrap_or_default() {
                     workspace.browser_tab(Some(url), None, window, cx);

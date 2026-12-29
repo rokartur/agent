@@ -76,14 +76,9 @@ impl Workspace {
         let sidebar = |view: Div| view.flex_none().h_full().bg(surface).child(self.sidebar.clone());
         let dock = self.panes.as_ref().and_then(|panes| panes.right.clone()).filter(|dock| dock.open);
         let mut dock = dock.map(|dock| self.right_view(&dock, window, cx));
-        let column = (!maximized).then(|| {
-            let problem = (!self.problem.is_empty()).then(|| {
-                let line = div().id("problem").role(gpui_kit::Role::Alert).mx(px(16.)).my(px(8.)).text_color(look(cx).danger).child(self.problem.clone());
-                text(line, 400, 14., 20.)
-            });
-            div().flex().flex_col().flex_1().h_full().min_w_0().child(self.title_bar(window, cx)).children(environments::notice(window, cx)).children(problem).child(self.panes_view(window, cx))
-        });
-        let mode = if !self.is_open(Region::Right) {
+        let column =
+            (!maximized).then(|| div().flex().flex_col().flex_1().h_full().min_w_0().child(self.title_bar(window, cx)).children(environments::notice(window, cx)).child(self.panes_view(window, cx)));
+        let mode = if dock.is_none() {
             "closed"
         } else if maximized {
             "maximized"
