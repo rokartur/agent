@@ -20,6 +20,9 @@ fn main() {
         let icon = std::path::absolute("Icon/export/windows.ico").expect("the icon's path").to_string_lossy().replace('\\', "\\\\");
         std::fs::write(&script, format!("1 ICON \"{icon}\"\n")).expect("the resource script is written");
         embed_resource::compile(&script, embed_resource::NONE).manifest_optional().expect("the icon compiles");
+        // As much stack as macOS and Linux give the main thread: with the 1 MB of Windows a debug build overflows it in a
+        // window's first frame.
+        println!("cargo:rustc-link-arg-bins=/STACK:8388608");
     }
 }
 
