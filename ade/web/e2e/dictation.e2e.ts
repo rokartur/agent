@@ -26,7 +26,7 @@ test("the mic records, shows the words heard so far, and puts them into the draf
   const voice = page.locator("[data-voice]");
   const mic = page.getByRole("button", { name: "Start voice input", exact: true });
   await expect(mic).toBeVisible();
-  await expect(mic).toHaveAttribute("title", /^Start voice input \((⌘|Ctrl)\+Shift\+D\)$/);
+  await expect(mic).toHaveAttribute("title", "Start voice input");
   await expect(mic).toHaveAttribute("aria-pressed", "false");
   // The size of the send button it shares a group with.
   expect(await mic.boundingBox()).toMatchObject({ width: 32, height: 32 });

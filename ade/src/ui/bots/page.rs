@@ -145,7 +145,7 @@ impl Render for BotsPage {
             Some(Shown::Other(page)) => page,
             None => return pages,
         };
-        let close = icon_button("bots-close", "Close", "close", window, cx).on_click(|_, window, cx| nav::go(Go::Panes, window, cx));
+        let close = icon_button("bots-close", "Close", "close", "escape", window, cx).on_click(|_, window, cx| nav::go(Go::Panes, window, cx));
         pages.child(div().flex_1().min_w_0().h_full().child(page)).child(div().absolute().top(px(14.)).right(px(14.)).child(close))
     }
 }

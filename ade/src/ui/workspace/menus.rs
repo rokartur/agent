@@ -25,6 +25,7 @@ use crate::ui::kit::input::{Input, InputState};
 use crate::ui::kit::menu::{Item, Items};
 use crate::ui::kit::overlay::Initial;
 use crate::ui::kit::toast_stack::{self, Toast};
+use crate::ui::kit::tooltip::{Keys, Tooltip};
 use crate::ui::tabs::Ask;
 use crate::ui::{browser, data};
 
@@ -190,7 +191,7 @@ impl Workspace {
                     cx.notify();
                 });
             })
-            .trigger(|trigger| PanelPlus { label: "New panel tab", trigger })
+            .trigger(|trigger| PanelPlus { label: "New panel tab", command: Some("ade::NewPanelTab"), trigger })
             .content(move |mut items, _, cx| {
                 let rows = this.read_with(cx, |workspace, cx| workspace.panel_items(cx)).unwrap_or_default();
                 for row in rows {
@@ -230,7 +231,7 @@ impl Workspace {
         let Some(Tab::Lane { session }) = shown else { return None };
         let this = cx.weak_entity();
         let of = session.clone();
-        let menu = dropdown_menu(SharedString::from(format!("lane-menu-{session}"))).trigger(|trigger| PanelPlus { label: "New tab", trigger }).content(move |items, _, cx| {
+        let menu = dropdown_menu(SharedString::from(format!("lane-menu-{session}"))).trigger(|trigger| PanelPlus { label: "New tab", command: None, trigger }).content(move |items, _, cx| {
             let rows: [(&str, Act); 4] = [
                 ("New session", |workspace, tab, window, cx| {
                     if let Tab::Lane { session } = tab
@@ -420,6 +421,7 @@ impl Workspace {
 #[derive(IntoElement)]
 struct PanelPlus {
     label: &'static str,
+    command: Option<&'static str>,
     trigger: crate::ui::kit::overlay::Trigger,
 }
 
@@ -427,6 +429,7 @@ impl RenderOnce for PanelPlus {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let open = self.trigger.open;
         let button = dropdown_menu::Button::new("plus", tr(self.label, cx), self.trigger).min_h_0().h(px(32.)).mr(px(4.)).border_0().px(px(6.));
-        button.when(!open, |button| button.bg(gpui_kit::transparent_black())).child(icon("plus", 16.))
+        let button = button.when(!open, |button| button.bg(gpui_kit::transparent_black())).child(icon("plus", 16.));
+        Tooltip::text(tr(self.label, cx)).keys(self.command.map(|command| Keys::Command(command.into()))).on(div().id("plus-tip").relative().flex_none().child(button))
     }
 }

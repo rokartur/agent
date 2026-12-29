@@ -12,13 +12,14 @@ use gpui_kit::{ClickEvent, FocusHandle, Focusable as _, MouseButton, MouseDownEv
 use super::*;
 use crate::i18n::tr_with;
 use crate::ui::keys;
+use crate::ui::kit::kbd::Kbd;
 use crate::ui::kit::motion;
 use crate::ui::kit::overlay::Initial;
 use crate::ui::kit::placeholder::{faint, tinted};
 use crate::ui::kit::popover::Popover;
 use crate::ui::kit::scroll_area::{Kind, Scrollbars};
 use crate::ui::kit::toast_stack::{self, Toast};
-use crate::ui::kit::tooltip::title;
+use crate::ui::kit::tooltip::{Keys, tip, title};
 use crate::ui::nav::{Go, Page, go};
 
 const WIDTH: f32 = 360.;
@@ -345,7 +346,17 @@ impl Pickers {
                     }
                 });
             })
-            .trigger(move |trigger| PickerButton { id: "trigger".into(), trigger, name, icon: mark, label: shown.clone(), after: bolts, tip: shown, keys: None, disabled })
+            .trigger(move |trigger| PickerButton {
+                id: "trigger".into(),
+                trigger,
+                name,
+                icon: mark,
+                label: shown.clone(),
+                after: bolts,
+                tip: shown,
+                keys: Some(Keys::Command("ade::PickModel".into())),
+                disabled,
+            })
             .content(move |_, window, cx| Self::draw(&this, speed, window, cx))
             .initial_focus(initial)
             .side(Side::Top)

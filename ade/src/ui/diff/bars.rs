@@ -21,7 +21,7 @@ use crate::ui::kit::menu::Item;
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::select::Choice;
 use crate::ui::kit::tabular;
-use crate::ui::kit::tooltip::tip;
+use crate::ui::kit::tooltip::{Keys, tip};
 
 fn quiet(id: &'static str) -> Button {
     Button::new(id).variant(Variant::Ghost).size_of(Size::Sm)
@@ -100,8 +100,8 @@ impl Diff {
             let line = found.line.map(|line| format!(":{line}")).unwrap_or_default();
             tip(div().id("place").max_w(px(176.)).truncate().text_color(look.text_muted).child(format!("{}{line}", found.file)), found.file.clone())
         });
-        let step = |id: &'static str, name: &'static str, image: &str, forward: bool| {
-            quiet(id).name(name).icon(image, 14.).disabled(none).on_click(cx.listener(move |diff, _: &ClickEvent, _, cx| diff.step(forward, cx)))
+        let step = |id: &'static str, name: &'static str, image: &str, keys: &'static str, forward: bool| {
+            quiet(id).name(name).tooltip(name).tip_keys(Keys::Pressed(keys.into())).icon(image, 14.).disabled(none).on_click(cx.listener(move |diff, _: &ClickEvent, _, cx| diff.step(forward, cx)))
         };
         let edge = if self.query.focus_handle(cx).is_focused(window) { fade(look.foreground, 0.4) } else { look.border };
         let field = xs(Input::new(&self.query, "Search diff lines")).h(px(26.)).min_h(px(26.)).rounded(radius::SM).border_1().border_color(edge).bg(look.background).px(px(8.)).py(px(4.));
@@ -129,9 +129,16 @@ impl Diff {
             .child(div().relative().flex_1().min_w_0().child(field).when(self.query.read(cx).value().is_empty(), |field| field.child(hint("Find in diff…", cx).left(px(9.)).top(px(5.)))))
             .child(div().id("counter").role(Role::Status).aria_label(counter.clone()).flex_none().font_features(tabular()).text_color(look.text_secondary).child(counter))
             .children(place)
-            .child(step("previous", "Previous match", "chevron-up", false))
-            .child(step("next", "Next match", "chevron-down", true))
-            .child(quiet("close").name("Close find").icon("close", 14.).on_click(cx.listener(|diff, _: &ClickEvent, window, cx| diff.find(false, window, cx))))
+            .child(step("previous", "Previous match", "chevron-up", "shift+enter", false))
+            .child(step("next", "Next match", "chevron-down", "enter", true))
+            .child(
+                quiet("close")
+                    .name("Close find")
+                    .tooltip("Close find")
+                    .tip_keys(Keys::Pressed("escape".into()))
+                    .icon("close", 14.)
+                    .on_click(cx.listener(|diff, _: &ClickEvent, window, cx| diff.find(false, window, cx))),
+            )
             .into_any_element()
     }
 

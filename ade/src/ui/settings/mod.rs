@@ -70,7 +70,7 @@ use crate::look::{look, radius, text};
 use crate::query::{self, Held};
 use crate::ui::icons::icon;
 use crate::ui::kit::motion::Glide;
-use crate::ui::kit::tooltip::Tooltip;
+use crate::ui::kit::tooltip::{Keys, Tooltip};
 use crate::ui::tabs::Area;
 use crate::ui::{data, navigation};
 use crate::{host, prefs};
@@ -456,9 +456,11 @@ impl SettingsPage {
         let back = parent.map(|parent| {
             let label = tr_with("Back to {section}", &[("section", &tr(&parent.title, cx))], cx);
             let (parent, row) = (parent.id.clone(), self.openers.get(&section.id).cloned().unwrap_or_else(|| section.id.clone()));
-            header_button("back", "arrow-left", label, window, cx).data("class", "settings-close").on_click(cx.listener(move |page, _, window, cx| page.open(parent.clone(), row.clone(), window, cx)))
+            header_button("back", "arrow-left", label, None, window, cx)
+                .data("class", "settings-close")
+                .on_click(cx.listener(move |page, _, window, cx| page.open(parent.clone(), row.clone(), window, cx)))
         });
-        let done = header_button("done", "x", tr("Done (Esc)", cx), window, cx).accessibility_label(tr("Done", cx)).data("class", "settings-close").on_click(|_, window, cx| go(Go::Panes, window, cx));
+        let done = header_button("done", "x", tr("Done", cx), Some(Keys::Pressed("escape".into())), window, cx).data("class", "settings-close").on_click(|_, window, cx| go(Go::Panes, window, cx));
         let restore = (section.id == GENERAL).then(|| body::restore_defaults(window, cx));
         let (border, muted, strong) = (look(cx).border, look(cx).text_muted, look(cx).foreground);
         let gap = if frame.inset == 16. { 12. } else { 8. };
@@ -492,11 +494,11 @@ impl SettingsPage {
 }
 
 /// A square button of the header, its name under it.
-fn header_button(id: &'static str, glyph: &str, label: SharedString, window: &mut Window, cx: &mut App) -> gpui_kit::base::Button {
+fn header_button(id: &'static str, glyph: &str, label: SharedString, keys: Option<Keys>, window: &mut Window, cx: &mut App) -> gpui_kit::base::Button {
     let button = press(id, label.clone(), radius::MD, 1., window, cx);
     let (over, strong, muted) = (look(cx).surface_muted, look(cx).foreground, look(cx).text_muted);
     let button = button.size(px(28.)).flex_none().text_color(muted).hover(move |style| style.bg(over).text_color(strong)).child(icon(glyph, 16.));
-    Tooltip::text(label).side(gpui_kit::base::Placement::Bottom).on(button)
+    Tooltip::text(label).keys(keys).side(gpui_kit::base::Placement::Bottom).on(button)
 }
 
 impl Focusable for SettingsPage {

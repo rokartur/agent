@@ -11,10 +11,12 @@ use gpui_kit::{
     deferred, div, point, px,
 };
 
+use super::kbd::Kbd;
 use super::label::{self, Label};
 use super::motion;
 use super::overlay::{Motion, Pose};
 use crate::look::{duration, look, mix, radius, raised, text};
+use crate::ui::keys;
 
 const REST: Duration = Duration::from_millis(340);
 /// The pointer may cross to the tooltip in this time.
@@ -24,6 +26,8 @@ const WARM: Duration = Duration::from_millis(400);
 const WIDEST: f32 = 240.;
 /// The padding and the border at both sides.
 const AROUND: f32 = 26.;
+/// The room for a shortcut beside the text.
+const CAPS: f32 = 110.;
 
 /// Shows `text` over `element` once the pointer rests on it. The element must be able to hold a child, which finds its place.
 pub fn tip<E: StatefulInteractiveElement + ParentElement + Styled>(element: E, text: SharedString) -> E {
@@ -33,7 +37,12 @@ pub fn tip<E: StatefulInteractiveElement + ParentElement + Styled>(element: E, t
 /// The `title` of an element on the web: the pointer goes through its text to what is under it, and only the pointer brings
 /// it, never the focus.
 pub fn title<E: StatefulInteractiveElement + ParentElement + Styled>(element: E, text: SharedString) -> E {
-    Tooltip::text(text.clone()).through().on(element.data("title", text))
+    keyed_title(element, text, None)
+}
+
+/// The same with the key that does it.
+pub fn keyed_title<E: StatefulInteractiveElement + ParentElement + Styled>(element: E, text: SharedString, keys: Option<&'static str>) -> E {
+    Tooltip::text(text.clone()).keys(keys.map(|keys| Keys::Pressed(keys.into()))).through().on(element.data("title", text))
 }
 
 type Draw = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
@@ -44,11 +53,30 @@ enum Content {
     Rich(Draw),
 }
 
+/// The shortcut that does what the control does.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Keys {
+    /// The key a command has now, under the user's `keybindings.json`. One without a key shows none.
+    Command(SharedString),
+    /// A key the view itself hears, as [`Kbd::new`] reads it: "escape", "mod+z".
+    Pressed(SharedString),
+}
+
+impl Keys {
+    fn caps(self, cx: &App) -> Option<Kbd> {
+        match self {
+            Keys::Command(command) => Some(keys::signs(&command, cx)).filter(|signs| !signs.is_empty()).map(Kbd::signs),
+            Keys::Pressed(keys) => Some(Kbd::new(&keys)),
+        }
+    }
+}
+
 /// A tooltip with more than a text, on another side, or for the keyboard too. What the web wrote in its `className` is
 /// written over it with the style methods.
 #[derive(Clone, IntoElement)]
 pub struct Tooltip {
     content: Content,
+    keys: Option<Keys>,
     side: Placement,
     anywhere: bool,
     focus: Option<FocusHandle>,
@@ -69,7 +97,13 @@ impl Tooltip {
     }
 
     fn with(content: Content) -> Tooltip {
-        Tooltip { content, side: Placement::Top, anywhere: false, focus: None, through: false, style: StyleRefinement::default(), border: px(0.) }
+        Tooltip { content, keys: None, side: Placement::Top, anywhere: false, focus: None, through: false, style: StyleRefinement::default(), border: px(0.) }
+    }
+
+    /// The caps of a shortcut after its text.
+    pub fn keys(mut self, keys: impl Into<Option<Keys>>) -> Tooltip {
+        self.keys = keys.into();
+        self
     }
 
     /// A line of its text may end between any two characters, for a path.
@@ -256,6 +290,8 @@ impl RenderOnce for Tooltip {
         let title = if let Content::Text(words) = &self.content { Some(words.clone()) } else { None };
         let popup = pose.map(|Pose { opacity, shift, scale }| {
             let words = if let Content::Text(words) = &self.content { Some(words.clone()) } else { None };
+            let caps = self.keys.and_then(|keys| keys.caps(cx));
+            let keyed = caps.is_some();
             let content = match self.content {
                 Content::Text(words) => {
                     let mut font = look(cx).popup.clone();
@@ -279,8 +315,9 @@ impl RenderOnce for Tooltip {
             let mut popup = text(crate::ui::popup(cx), 400, 12., 16.)
                 .id("tooltip popup")
                 .role(Role::Tooltip)
-                .max_w(px(WIDEST))
+                .max_w(px(if keyed { WIDEST + CAPS } else { WIDEST }))
                 .px(px(12.))
+                .when(keyed, |popup| popup.pr(px(6.)))
                 .py(px(6.))
                 .rounded(radius::CONTROL)
                 .border_1()
@@ -323,7 +360,10 @@ impl RenderOnce for Tooltip {
                     });
                 })
                 .when_some(words, |popup, words| popup.aria_label(words))
-                .child(content)
+                .map(|popup| match caps {
+                    Some(caps) => popup.flex().items_center().gap(px(8.)).child(content).child(caps.tinted()),
+                    None => popup.child(content),
+                })
                 .test_support();
             deferred(Positioner::side(bounds).placement(side).offset(px(8.)).margin(px(12.)).on_position(move |to| place.set(to.bounds.origin)).child(popup)).with_priority(TOP_PRIORITY)
         });

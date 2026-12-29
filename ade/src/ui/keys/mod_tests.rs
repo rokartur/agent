@@ -123,6 +123,8 @@ async fn a_change_of_the_file_works_on_the_next_press(cx: &mut TestAppContext) {
     cx.simulate_keystrokes(&format!("{MOD}-b {MOD}-k ctrl-shift-u"));
     assert_eq!(keys.take(), (strings(&["ade::ToggleSidebar"]), vec![format!("{MOD}-b"), format!("{MOD}-k")]));
     cx.update(|_, cx| assert_eq!(hint("ade::ToggleSidebar", cx).as_deref(), Some(if MAC { "⌃⇧U" } else { "Ctrl+Shift+U" })));
+    cx.update(|_, cx| assert_eq!(signs("ade::ToggleSidebar", cx), if MAC { ["⌃", "⇧", "U"] } else { ["Ctrl", "Shift", "U"] }));
+    cx.update(|_, cx| assert!(signs("ade::CommandPalette", cx).is_empty()));
 }
 
 #[gpui_kit::test]

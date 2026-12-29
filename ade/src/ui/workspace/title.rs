@@ -19,7 +19,8 @@ use crate::ui::dock::layout::Region;
 use crate::ui::dock::view::Drag;
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
-use crate::ui::kit::{context_menu, focus_ring, focus_visible, tooltip};
+use crate::ui::kit::tooltip::{self, Keys, Tooltip};
+use crate::ui::kit::{context_menu, focus_ring, focus_visible};
 use crate::ui::nav::Page;
 use crate::ui::navigation::{self, SIDEBAR_WIDTH, is_scratch};
 use crate::ui::{bots, environments, thread};
@@ -223,7 +224,8 @@ impl Workspace {
             .pl(px(if shown && !compact { 20. } else { INSET }))
             .pr(px(if small { 6. } else { 13. }))
             .gap(px(if small { 6. } else { 12. }));
-        let toggle = (!shown || compact).then(|| Tool::new("Toggle main sidebar", "panel-left-open").on_click(cx.listener(|workspace, _, window, cx| workspace.toggle_sidebar(window, cx))));
+        let toggle = (!shown || compact)
+            .then(|| Tool::new("Toggle main sidebar", "panel-left-open").command("ade::ToggleSidebar").on_click(cx.listener(|workspace, _, window, cx| workspace.toggle_sidebar(window, cx))));
         let history = (!compact).then(|| div().flex().flex_none().items_center().mr(px(0.21)).children(self.history_tools(cx)));
         let broadcast = prefs::get(cx).broadcast_mode.then(|| {
             let (muted, foreground, secondary) = (look(cx).surface_muted, look(cx).foreground, look(cx).text_secondary);
@@ -237,21 +239,21 @@ impl Workspace {
                 .hover(move |button| button.bg(muted).text_color(foreground))
                 .on_click(|_, _, cx| prefs::change(cx, |prefs| prefs.broadcast_mode = false))
                 .child(icon("eye-off", 16.));
-            tooltip::tip(button, tr("Turn off Broadcast mode", cx))
+            Tooltip::text(tr("Turn off Broadcast mode", cx)).keys(Keys::Command("ade::ToggleBroadcast".into())).on(button)
         });
-        let nothing = (self.chat().is_none() && !self.list.is_empty()).then(|| text(div().text_color(look(cx).text_muted), 500, 12., 16.).child(tr("No active thread", cx)));
-        let heading = self.chat().cloned().map(|chat| self.heading(&chat, small, window, cx));
         if let Some(Page::Bots(place)) = self.page.as_ref().map(|open| &open.page) {
             let name = div().id("title").role(gpui_kit::Role::Heading).aria_level(2).min_w_0().truncate().child(bots::place_name(place, cx));
             return text(bar, 500, 14., 20.).children(toggle).children(history).children(broadcast).child(name);
         }
+        let nothing = (self.chat().is_none() && !self.list.is_empty()).then(|| text(div().text_color(look(cx).text_muted), 500, 12., 16.).child(tr("No active thread", cx)));
+        let heading = self.chat().cloned().map(|chat| self.heading(&chat, small, window, cx));
         text(bar, 500, 14., 20.).children(toggle).children(history).children(broadcast).children(nothing).children(heading)
     }
 
     /// Back and forward; the sidebar has them in a narrow window.
     pub fn history_tools(&self, cx: &mut Context<Self>) -> [Tool; 2] {
-        [("Go back", "arrow-left", -1), ("Go forward", "arrow-right", 1)].map(|(label, icon, by)| {
-            let tool = Tool::new(label, icon).small();
+        [("Go back", "arrow-left", -1, "ade::GoBack"), ("Go forward", "arrow-right", 1, "ade::GoForward")].map(|(label, icon, by, command)| {
+            let tool = Tool::new(label, icon).small().command(command);
             if self.visits.can_step(by, &self.list) { tool.on_click(cx.listener(move |workspace, _, window, cx| workspace.step_history(by, window, cx))) } else { tool }
         })
     }
@@ -376,7 +378,11 @@ impl Workspace {
         let own: Vec<AnyElement> = bots::session_bot(&chat.id, &project, window, cx).into_iter().chain(thread::plugin_status(&chat.id, window, cx)).collect();
         let mut tools = Vec::new();
         if !scratch {
-            tools.push(Tool::new("Open browser", "globe").on_click(cx.listener(|workspace, _, window, cx| workspace.go(super::Go::Browser { url: None, remember: false }, window, cx))));
+            tools.push(
+                Tool::new("Open browser", "globe")
+                    .command("ade::OpenBrowser")
+                    .on_click(cx.listener(|workspace, _, window, cx| workspace.go(super::Go::Browser { url: None, remember: false }, window, cx))),
+            );
         }
         tools.push(Tool::new("New terminal", "square-terminal").on_click(cx.listener(|workspace, _, _, cx| workspace.new_terminal(None, Region::Bottom, cx))));
         tools.push(self.details_tool().on_click(cx.listener(|workspace, _, _, cx| workspace.toggle_details(cx))));
@@ -401,7 +407,7 @@ impl Workspace {
     }
 
     fn details_tool(&self) -> Tool {
-        Tool::new("Toggle thread details panel", "square-menu").pressed(self.canvas.open)
+        Tool::new("Toggle thread details panel", "square-menu").command("ade::ThreadDetails").pressed(self.canvas.open)
     }
 
     /// The buttons of the panels: in the panel's own header while it shows, else in the title bar.
@@ -410,7 +416,7 @@ impl Workspace {
         let mut tools = Vec::new();
         if open {
             let (label, icon) = if maximized { ("Restore panel size", "minimize-2") } else { ("Maximize panel", "maximize-2") };
-            tools.push(Tool::new(label, icon).id("maximize").pressed(maximized).on_click(cx.listener(|workspace, _, _, cx| workspace.maximize(cx))));
+            tools.push(Tool::new(label, icon).id("maximize").command("ade::MaximizePanel").pressed(maximized).on_click(cx.listener(|workspace, _, _, cx| workspace.maximize(cx))));
         }
         if sheet {
             tools.push(self.details_tool().on_click(cx.listener(|workspace, _, _, cx| {
@@ -418,13 +424,21 @@ impl Workspace {
                 workspace.toggle_details(cx);
             })));
         }
-        tools.push(Tool::new("Bottom panel", "panel-bottom").title("Toggle terminal drawer").pressed(self.is_open(Region::Bottom)).on_click(cx.listener(move |workspace, _, _, cx| {
-            if sheet {
-                workspace.toggle_dock(Region::Right, cx);
-            }
-            workspace.toggle_dock(Region::Bottom, cx);
-        })));
-        tools.push(Tool::new("Right panel", "panel-right").title("Toggle right panel").pressed(open).on_click(cx.listener(|workspace, _, _, cx| workspace.toggle_dock(Region::Right, cx))));
+        tools.push(Tool::new("Bottom panel", "panel-bottom").title("Toggle terminal drawer").command("terminal::ToggleTerminal").pressed(self.is_open(Region::Bottom)).on_click(cx.listener(
+            move |workspace, _, _, cx| {
+                if sheet {
+                    workspace.toggle_dock(Region::Right, cx);
+                }
+                workspace.toggle_dock(Region::Bottom, cx);
+            },
+        )));
+        tools.push(
+            Tool::new("Right panel", "panel-right")
+                .title("Toggle right panel")
+                .command("ade::TogglePanel")
+                .pressed(open)
+                .on_click(cx.listener(|workspace, _, _, cx| workspace.toggle_dock(Region::Right, cx))),
+        );
         tools
     }
 

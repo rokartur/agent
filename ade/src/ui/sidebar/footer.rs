@@ -11,7 +11,7 @@ use gpui_kit::{AnyElement, App, Context, Div, FocusHandle, Role, SharedString, S
 
 use super::Sidebar;
 use super::facts::has_filter;
-use super::header::icon_button;
+use super::header::{command_button, icon_button};
 use super::marks::status_glyph;
 use super::pill::Pill;
 use super::prefs;
@@ -104,8 +104,8 @@ impl Sidebar {
         let buttons = [
             icon_button("by-project", if by_project { "Sort by attention" } else { "Group by project" }, "folder", by_project, window, cx)
                 .on_click(cx.listener(|sidebar, _, window, cx| sidebar.show(|view| view.by_project = !view.by_project, window, cx))),
-            icon_button("schedules", "Show schedules", "calendar", false, window, cx).on_click(schedules),
-            icon_button("history", "Import Claude Code or Codex history", "clock", false, window, cx).on_click(history),
+            command_button("schedules", "Show schedules", "calendar", "ade::ShowSchedules", window, cx).on_click(schedules),
+            command_button("history", "Import Claude Code or Codex history", "clock", "ade::ShowHistory", window, cx).on_click(history),
             icon_button("filters", "Filters", "funnel", chips, window, cx).on_click(cx.listener(|sidebar, _, _, cx| {
                 sidebar.chips = !sidebar.chips;
                 cx.notify();
@@ -120,15 +120,15 @@ impl Sidebar {
 
     pub fn foot(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let color = fade(look(cx).text_muted, 0.8);
-        let settings = Tool::new("Settings", "settings").large().on_click(|_, window, cx| nav::go(Go::Page(Page::Settings(None)), window, cx));
+        let settings = Tool::new("Settings", "settings").command("ade::OpenSettings").large().on_click(|_, window, cx| nav::go(Go::Page(Page::Settings(None)), window, cx));
         let pages: Vec<Tool> = (self.facts.prefs.navigation())
             .map(|entry| {
-                let (glyph, page) = match entry {
-                    prefs::Entry::PullRequests => ("git-pull-request-arrow", Page::Forge(Forge::PullRequests, None)),
-                    prefs::Entry::Issues => ("circle-dot", Page::Forge(Forge::Issues, None)),
-                    prefs::Entry::Usage => ("chart-no-axes-column", Page::Usage),
+                let (glyph, page, command) = match entry {
+                    prefs::Entry::PullRequests => ("git-pull-request-arrow", Page::Forge(Forge::PullRequests, None), "ade::ShowPullRequests"),
+                    prefs::Entry::Issues => ("circle-dot", Page::Forge(Forge::Issues, None), "ade::ShowIssues"),
+                    prefs::Entry::Usage => ("chart-no-axes-column", Page::Usage, "ade::ShowUsage"),
                 };
-                Tool::new(entry.label(), glyph).large().on_click(move |_, window, cx| nav::go(Go::Page(page.clone()), window, cx))
+                Tool::new(entry.label(), glyph).command(command).large().on_click(move |_, window, cx| nav::go(Go::Page(page.clone()), window, cx))
             })
             .collect();
         let apart = self.undo_has_line();
@@ -171,7 +171,7 @@ impl Sidebar {
         let warnings = diagnostics::host_warnings(&|id| Some(facts.thread(id)?.row.title.clone()), stop, window, cx);
         let pill = self.update_pill(cx);
         let bell = self.bell(news, cx);
-        let projects = icon_button("projects-page", "Projects", "folder-open", false, window, cx).on_click(|_, window, cx| nav::go(Go::Page(Page::Projects), window, cx));
+        let projects = command_button("projects-page", "Projects", "folder-open", "ade::ShowProjects", window, cx).on_click(|_, window, cx| nav::go(Go::Page(Page::Projects), window, cx));
         div().flex().flex_none().items_center().gap(px(2.)).children(awake).children(warnings).children(pill).child(bell).child(projects)
     }
 

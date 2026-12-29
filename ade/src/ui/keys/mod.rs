@@ -212,6 +212,11 @@ pub fn hint(command: &str, cx: &App) -> Option<SharedString> {
     strokes(command, cx).first().map(|stroke| rules::label(stroke, MAC).into())
 }
 
+/// The same key, a cap each.
+pub fn signs(command: &str, cx: &App) -> Vec<String> {
+    strokes(command, cx).first().map(|stroke| rules::label_parts(stroke, MAC)).unwrap_or_default()
+}
+
 /// The command that does the same as an item of the application menu (`ade_host::desktop::menu::Action::name`).
 pub fn menu_command(item: &str) -> Option<&'static str> {
     Some(match item {

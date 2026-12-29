@@ -14,6 +14,7 @@ const MAC: bool = cfg!(target_os = "macos");
 pub struct Kbd {
     caps: Vec<AnyElement>,
     name: Option<SharedString>,
+    tinted: bool,
     style: StyleRefinement,
 }
 
@@ -22,7 +23,19 @@ impl Kbd {
     pub fn new(keys: &str) -> Kbd {
         let keys: Vec<_> = keys.split('+').filter(|key| !key.is_empty()).map(key).collect();
         let name = keys.iter().map(|(_, name)| name.as_str()).collect::<Vec<_>>().join(" ");
-        Kbd { caps: keys.into_iter().map(|(glyph, _)| words(glyph)).collect(), name: Some(name.into()), style: StyleRefinement::default() }
+        Kbd { caps: keys.into_iter().map(|(glyph, _)| words(glyph)).collect(), name: Some(name.into()), tinted: false, style: StyleRefinement::default() }
+    }
+
+    /// A cap for each sign, as a command's key gives them: "⇧", "⌘", "K".
+    pub fn signs(signs: Vec<String>) -> Kbd {
+        let name = signs.join(" ");
+        Kbd { caps: signs.into_iter().map(|sign| words(sign.into())).collect(), name: Some(name.into()), tinted: false, style: StyleRefinement::default() }
+    }
+
+    /// Its caps take the color of the text around them, for a ground that is not the window's.
+    pub fn tinted(mut self) -> Kbd {
+        self.tinted = true;
+        self
     }
 
     /// One cap with `text` as it is, which a screen reader passes over.
@@ -32,7 +45,7 @@ impl Kbd {
 
     /// One cap around an icon, which a screen reader passes over.
     pub fn cap(child: impl IntoElement) -> Kbd {
-        Kbd { caps: vec![child.into_any_element()], name: None, style: StyleRefinement::default() }
+        Kbd { caps: vec![child.into_any_element()], name: None, tinted: false, style: StyleRefinement::default() }
     }
 }
 
@@ -65,11 +78,18 @@ impl RenderOnce for Glyph {
 }
 
 impl RenderOnce for Kbd {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let look = look(cx);
+        let tint = self.tinted.then(|| window.text_style().color);
         let mut row = text(div(), 500, length(11.), length(11.)).flex().flex_none().items_center().gap(px(2.)).pb(px(1.)).whitespace_nowrap().font_family(look.popup.family.clone());
         row.style().refine(&self.style);
-        let row = row.children(self.caps.into_iter().map(|child| cap(cx).child(child)));
+        let row = row.children(self.caps.into_iter().map(|child| {
+            let cap = cap(cx).child(child);
+            match tint {
+                Some(color) => cap.border_color(fade(color, 0.12)).bg(fade(color, 0.1)).shadow(Vec::new()).text_color(fade(color, 0.8)),
+                None => cap,
+            }
+        }));
         match self.name {
             Some(name) => row.id(name.clone()).role(Role::Label).aria_label(name).into_any_element(),
             None => row.into_any_element(),

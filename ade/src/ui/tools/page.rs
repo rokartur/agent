@@ -22,7 +22,7 @@ use crate::ui::kit::badge::Tone;
 use crate::ui::kit::button::Variant;
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::skeleton::Skeleton;
-use crate::ui::kit::tooltip::Tooltip;
+use crate::ui::kit::tooltip::{Keys, Tooltip};
 use crate::ui::providers;
 use crate::ui::settings::layout::{COLUMN, Frame, follow, scrolls};
 use crate::ui::settings::{Place, codex_visual, folder_name};
@@ -148,7 +148,7 @@ fn header(place: &Place, held: &Held<ToolSettingsView>, cx: &App) -> AnyElement 
         .gap_y(px(8.))
         .child(div().flex_1().min_w_0().child(text(div(), 500, 16., 24.).id("title").role(Role::Heading).aria_level(1).aria_label("Tools").truncate().child("Tools")).child(line))
         .child(iconed("refresh", "refresh-cw", "Refresh", Variant::Ghost).loading(held.read(cx).loading).tooltip("Read the files again").on_click(|_, _, cx| query::invalidate(KEY, cx)))
-        .child(small("done", "Done", Variant::Secondary).tooltip("Done (Esc)").on_click(move |_, window, cx| close.close(window, cx)))
+        .child(small("done", "Done", Variant::Secondary).tooltip("Done").tip_keys(Keys::Pressed("escape".into())).on_click(move |_, window, cx| close.close(window, cx)))
         .into_any_element()
 }
 
