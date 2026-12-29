@@ -295,6 +295,8 @@ test("the selection bar over a reply copies the selection (CHAT-65..67)", async 
     records([prompt("Explain"), ...turn({ type: "agent_text", text: "The cache misses twice." })]),
   );
   const app = await launch(home);
+  // This computer may have no voice of its own.
+  await native(app.page).request("voice", { does: "install" });
   await expect(app.page.getByTestId("chat").getByText("The cache misses twice.")).toBeVisible();
   await selectReply(app.page);
   const bar = app.page.getByRole("toolbar", { name: "Selection actions" });

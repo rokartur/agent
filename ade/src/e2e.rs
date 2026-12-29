@@ -379,7 +379,7 @@ fn serve(request: Value, answer: Answer, cx: &mut App) {
             }
             if let Some(path) = request["image"].as_str() {
                 match std::fs::read(path) {
-                    Ok(bytes) => cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(ImageFormat::Png, bytes))),
+                    Ok(bytes) => crate::clipboard::copy_image(&Image::from_bytes(ImageFormat::Png, bytes), cx),
                     Err(error) => return reply(Err(error.to_string())),
                 }
             }
@@ -801,5 +801,16 @@ fn copy_file(path: &str) {
     clipboard.writeObjects(&NSArray::from_retained_slice(&[ProtocolObject::from_retained(NSURL::fileURLWithPath(&NSString::from_str(path)))]));
 }
 
-#[cfg(not(target_os = "macos"))]
-fn copy_file(_: &str) {}
+#[cfg(target_os = "linux")]
+fn copy_file(path: &str) {
+    crate::clipboard::copy_file(path);
+}
+
+#[cfg(windows)]
+fn copy_file(path: &str) {
+    // PowerShell's own cmdlet writes what Explorer does.
+    let copied = std::process::Command::new("powershell.exe").args(["-NoProfile", "-Command", "Set-Clipboard -LiteralPath $env:ADE_COPIED"]).env("ADE_COPIED", path).status();
+    if !copied.is_ok_and(|status| status.success()) {
+        eprintln!("ade: the file {path} was not copied");
+    }
+}

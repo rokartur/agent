@@ -357,7 +357,7 @@ mod tests {
             crate::look::install(crate::look::Choice::default(), window, cx);
             shown
         });
-        cx.simulate_keystrokes("tab");
+        cx.update(|window, cx| window.focus_next(cx));
         let press = |cx: &mut VisualTestContext| {
             let keystroke = Keystroke::parse("right").unwrap();
             cx.simulate_event(KeyDownEvent { keystroke: keystroke.clone(), is_held: false, prefer_character_input: false });

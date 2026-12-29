@@ -50,7 +50,7 @@ pub fn start_gtk() -> Result<(), String> {
 /// Lets a page without scripts answer the end to end tests: its own markup still runs none.
 #[cfg(feature = "driver")]
 pub fn answers(view: &wry::WebView) {
-    if let Some(settings) = WebViewExt::settings(&view.webview()).filter(|settings| !settings.enables_javascript()) {
+    if let Some(settings) = webkit2gtk::WebViewExt::settings(&view.webview()).filter(|settings| !settings.enables_javascript()) {
         settings.set_enable_javascript_markup(false);
         settings.set_enable_javascript(true);
     }

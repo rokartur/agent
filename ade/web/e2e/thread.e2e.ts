@@ -635,6 +635,8 @@ test("reading a reply aloud can be stopped without changing the thread", async (
   seedIndex(home, [session(home, "t", 1)]);
   seedSession(home, "t", records(pairs(1)));
   const app = await launch(home);
+  // This computer may have no voice of its own.
+  await native(app.page).request("voice", { does: "install" });
   const reply = app.page.locator('[data-row="text"]');
   await reply.hover();
   await reply.getByRole("button", { name: "Read aloud" }).click();

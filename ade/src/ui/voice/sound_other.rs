@@ -87,7 +87,8 @@ impl Sound for Player {
     fn play(&mut self, from: f64) -> bool {
         #[cfg(feature = "driver")]
         {
-            super::heard::played(held(&self.play).tape.speed as f32, self.duration(), self.level);
+            let speed = held(&self.play).tape.speed as f32;
+            super::heard::played(speed, self.duration(), self.level);
             if super::heard::hangs() {
                 return true;
             }

@@ -1,4 +1,5 @@
 import { once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
 import { expect, invoke, newHome, test, type Launch } from "./app";
 import { chat, composer, desktopHome, FAST, front, menuAction } from "./desktop-fixtures";
 
@@ -84,6 +85,11 @@ test("WIN-10: even idle, holding the shortcut shows progress and quits at 1200 m
   await exits(app, async () => {
     await page.keyboard.down("q");
     await expect(hint(app)).toBeVisible();
+    // Off macOS a held key is known by its repeats.
+    while (process.platform !== "darwin" && app.process.exitCode === null) {
+      await page.keyboard.down("q").catch(() => {});
+      await delay(50);
+    }
   });
   // The app counts from the press, which is after `pressed`, and exits after its last save.
   expect(left - pressed).toBeGreaterThanOrEqual(1200);

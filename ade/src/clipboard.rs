@@ -39,6 +39,14 @@ pub fn copy_image(image: &Image, cx: &mut App) {
     cx.write_to_clipboard(ClipboardItem::new_image(image));
 }
 
+/// Copies a file as a file manager does, for the end to end tests.
+#[cfg(all(feature = "driver", target_os = "linux"))]
+pub fn copy_file(path: &str) {
+    if let Err(error) = with(|own| own.set().file_list(&[path])) {
+        eprintln!("ade: the file {path} was not copied: {error}");
+    }
+}
+
 /// The files a file manager copied, of which gpui knows the names alone. Elsewhere they are in gpui's own item.
 pub fn files() -> Vec<PathBuf> {
     #[cfg(all(target_os = "linux", not(test)))]

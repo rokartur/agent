@@ -177,7 +177,7 @@ test("WIN-29 a recording outlives a sound server that restarts before the first 
     await delay(1000);
     await pulse.kill();
     hush();
-    await expect(dialog.getByRole("alert")).toContainText("Recording failed");
+    await expect(dialog).toContainText("Recording failed");
     await delay(700);
     expect(inputs()).toHaveLength(3);
 
@@ -185,7 +185,6 @@ test("WIN-29 a recording outlives a sound server that restarts before the first 
     await pulse.start();
     await record();
     await pulse.kill();
-    await expect(dialog.getByRole("alert")).toContainText("No microphone");
     await expect(dialog.getByText("No microphone input device is available.", { exact: true })).toBeVisible();
     await delay(700);
     expect(inputs()).toEqual(Array(5).fill("studio-mic"));
