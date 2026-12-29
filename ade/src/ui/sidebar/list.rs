@@ -405,7 +405,9 @@ impl Sidebar {
                     status: Some(thread.row.status),
                     remote: thread.info.as_ref().is_some_and(|info| info.view.host.is_some()),
                 };
-                let drawn = card::hover(SharedString::from(format!("card:{key}")), drawn, of).side(Side::Right).into_any_element();
+                // A card that opens beside the title being written would take the Escape meant for the field.
+                let writes = self.renaming.as_ref().is_some_and(|renaming| renaming.id == thread.id());
+                let drawn = if writes { drawn } else { card::hover(SharedString::from(format!("card:{key}")), drawn, of).side(Side::Right).into_any_element() };
                 match &row.folder {
                     Some(project) if self.bots.is_some() => in_folder(drawn, project, cx),
                     _ => drawn,

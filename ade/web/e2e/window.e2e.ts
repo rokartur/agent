@@ -1234,7 +1234,7 @@ test("WIN-65: send next and send new use the lane, leaving the main conversation
       .poll(() => readSession(home, id).some((entry) => JSON.stringify(entry).includes("Work on " + id)))
       .toBe(true);
   }
-  const fresh = page.locator('[data-testid^="lane-"]');
+  const fresh = page.locator("#lane");
   await expect(fresh).toBeVisible();
   expect(["first", "second", "third"]).not.toContain(await fresh.getAttribute("data-thread"));
   await quit();
@@ -1291,7 +1291,7 @@ test("WIN-65: a pristine lane draft goes into the new worktree while chat stays 
   await dialog.getByRole("radio", { name: "New worktree", exact: true }).click();
   await dialog.getByRole("button", { name: "Create session", exact: true }).click();
   await expect(lane).toHaveCount(0);
-  const next = page.locator('[data-testid^="lane-"]');
+  const next = page.locator("#lane");
   await expect(next).toBeVisible();
   const id = (await next.getAttribute("data-thread"))!;
   const record = () => readIndex(home).findLast((row) => row.id === id && row.kind === undefined);

@@ -146,13 +146,15 @@ impl Sidebar {
             .pt(px(4.))
             .px(px(8.))
             .pb(px(8.))
-            .map(|foot| if apart { foot.flex_wrap() } else { foot.h(px(44.)) })
+            // A warning, an update or a narrow sidebar leaves no room for all of them in one line.
+            .flex_wrap()
             .text_color(color)
             .children(first)
             .child(settings)
             .children(pages)
             .children(beside)
-            .child(actions.when(apart, |actions| actions.ml_auto()))
+            // Their pads reach over the line, which is as high as the links.
+            .child(actions.ml_auto().when(!apart, |actions| actions.h(px(32.))))
     }
 
     fn session_actions(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {

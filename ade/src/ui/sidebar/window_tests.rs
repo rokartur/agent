@@ -223,6 +223,26 @@ fn f2_renames_the_focused_thread_and_escape_keeps_its_title(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
+fn escape_leaves_the_name_of_a_double_clicked_thread_while_the_pointer_rests_on_it(cx: &mut TestAppContext) {
+    let (bar, cx) = three(cx);
+    bar.lists(&["a", "b", "c"], cx);
+    bar.point("row:b", cx);
+    let position = bar.center("row:b", cx);
+    for click_count in [1, 2] {
+        cx.simulate_event(MouseDownEvent { position, button: MouseButton::Left, modifiers: Modifiers::none(), click_count, first_mouse: false });
+        cx.simulate_event(MouseUpEvent { position, button: MouseButton::Left, modifiers: Modifiers::none(), click_count });
+    }
+    bar.draw(cx);
+    cx.simulate_input("Not this");
+    // The thread's card opens after 500 ms.
+    cx.executor().advance_clock(Duration::from_millis(600));
+    bar.draw(cx);
+    cx.simulate_keystrokes("escape");
+    assert!(bar.sidebar.read_with(cx, |sidebar, _| sidebar.renaming.is_none()));
+    assert_ne!(bar.kept("b").title, "Not this");
+}
+
+#[gpui_kit::test]
 fn picked_threads_archive_together_and_one_undo_restores_them(cx: &mut TestAppContext) {
     let (bar, cx) = three(cx);
     bar.lists(&["a", "b", "c"], cx);

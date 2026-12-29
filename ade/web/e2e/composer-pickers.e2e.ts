@@ -126,7 +126,8 @@ test("the permissions stay in the composer when it is narrow", async ({ launch }
       await expect(dock).toHaveCount(0);
       await page.getByRole("button", { name: "Expand composer" }).click();
     }
-    for (const picker of [model(page), effort(page), mode(page)]) await expect(picker, `${width} px`).toBeInViewport({ ratio: 1 });
+    for (const picker of [model(page), effort(page), mode(page)])
+      await expect(picker, `${width} px`).toBeInViewport({ ratio: 1 });
   }
   await mode(page).click();
   await page.getByRole("menuitemradio", { name: "Auto" }).click();

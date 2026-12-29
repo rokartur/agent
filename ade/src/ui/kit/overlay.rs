@@ -382,7 +382,9 @@ impl Popup {
             this.session += 1;
             this.layer = Some(layer);
             this.waiting = None;
-            this.initial = Some(if this.hovered { Initial::None } else { this.wants.clone() });
+            // A menu that starts on a row gives it the focus itself.
+            let row = kind == Kind::Menu && this.start != Start::None;
+            this.initial = Some(if this.hovered || row { Initial::None } else { this.wants.clone() });
             this.blur = matches!(kind, Kind::Menu | Kind::Card).then(|| {
                 cx.observe_window_activation(window, |_, window, cx| {
                     if !window.is_window_active() {

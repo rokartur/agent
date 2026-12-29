@@ -261,6 +261,32 @@ fn an_entry_that_comes_late_leaves_the_chosen_row_chosen(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
+fn a_menu_that_a_command_opens_starts_on_the_row_that_is_on(cx: &mut TestAppContext) {
+    let (log, open) = (Log::default(), Rc::new(Cell::new(false)));
+    let (said, opened) = (log.clone(), open.clone());
+    let cx = show(cx, move |_, _| {
+        let (said, closed) = (said.clone(), opened.clone());
+        let menu = Menu::new("menu").open(opened.get()).from_chosen(true).on_change(move |open, _, _| closed.set(open)).content(move |items, _, _| {
+            let level = |name: &'static str, chosen: bool| Item::new(name).chosen(chosen).on_select(says(&said, name));
+            items.item(level("low", false)).item(level("medium", true)).item(level("high", false))
+        });
+        div().child(menu).into_any_element()
+    });
+    let mut choose = |keys: &str| {
+        open.set(true);
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        cx.simulate_keystrokes(keys);
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        taken(&log)
+    };
+    assert_eq!(choose("enter"), ["medium"]);
+    assert_eq!(choose("down enter"), ["high"]);
+    assert_eq!(choose("up enter"), ["low"]);
+}
+
+#[gpui_kit::test]
 fn a_press_beside_a_menu_only_closes_it(cx: &mut TestAppContext) {
     let log = Log::default();
     let cx = with_menu(cx, &log);
@@ -463,12 +489,13 @@ fn a_palette_runs_the_highlighted_row_or_the_best_match(cx: &mut TestAppContext)
     assert_eq!(taken(&log), ["Choose(\"new\")"]);
     cx.simulate_keystrokes("end enter");
     assert_eq!(taken(&log), ["Choose(\"theme\")"]);
-    cx.simulate_keystrokes("up enter");
+    cx.simulate_keystrokes("end up enter");
     assert!(taken(&log).is_empty(), "a row with a reason does not run");
     cx.simulate_input("look");
     taken(&log);
     cx.simulate_keystrokes("enter");
-    assert_eq!(taken(&log), ["Query(\"\")", "Choose(\"theme\")"]);
+    // The choice comes first: the item may be one that only the query finds.
+    assert_eq!(taken(&log), ["Choose(\"theme\")", "Query(\"\")"]);
     cx.simulate_input("x");
     cx.simulate_keystrokes("escape");
     assert_eq!(taken(&log), ["Query(\"x\")", "Query(\"\")"]);

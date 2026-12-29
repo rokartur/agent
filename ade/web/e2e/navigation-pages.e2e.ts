@@ -64,7 +64,7 @@ test("NAV-19: footer links and palette replace one page at a time without remoun
   for (const [label, , selector] of pages) {
     if (label === "Show activity") await page.getByRole("button", { name: "Notifications", exact: true }).click();
     await page.getByRole("button", { name: label, exact: true }).click({ timeout: 3000 });
-    await expect(page.locator(selector)).toBeVisible();
+    await expect(page.locator(selector).first()).toBeVisible();
     await expect(overlays(page)).toHaveCount(1);
     await page.getByRole("button", { name: "Done", exact: true }).first().click({ timeout: 3000 });
     await expect(overlays(page)).toHaveCount(0);
@@ -72,7 +72,7 @@ test("NAV-19: footer links and palette replace one page at a time without remoun
   await field.focus();
   for (const [at, [, command, selector]] of pages.entries()) {
     await select(page, command);
-    await expect(page.locator(selector)).toBeVisible();
+    await expect(page.locator(selector).first()).toBeVisible();
     // The settings and the usage lie in a modal, over the page that was open.
     await expect(modals(page)).toHaveCount(at > 0 && at < 5 ? 0 : 1);
     await expect(floating(page)).toHaveCount(at ? 1 : 0);
@@ -84,11 +84,34 @@ test("NAV-19: footer links and palette replace one page at a time without remoun
   expect(await screen.evaluate((el) => el.isConnected)).toBe(true);
 });
 
+test("a narrow sidebar keeps every button of its footer inside", async ({ launch }) => {
+  const {
+    app: { page },
+  } = await open(launch);
+  const edge = (await page.getByLabel("Resize Sidebar", { exact: true }).boundingBox())!;
+  await page.mouse.move(edge.x + edge.width / 2, edge.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(edge.x - 40, edge.y + 200, { steps: 4 });
+  await page.mouse.up();
+  const footer = page.locator(".sidebar-tools");
+  const right = async () => Math.round((await footer.boundingBox())!.x + (await footer.boundingBox())!.width);
+  await expect.poll(right).toBeLessThan(edge.x - 20);
+  for (const button of await footer.getByRole("button").all()) {
+    const box = (await button.boundingBox())!;
+    expect(box.x + box.width, (await button.getAttribute("id")) ?? "").toBeLessThanOrEqual(await right());
+  }
+  await page.getByRole("button", { name: "Projects", exact: true }).click();
+  await expect(page.locator('section[aria-label="Projects"]')).toBeVisible();
+});
+
 test("NAV-22: hiding footer links persists without removing their palette commands or the Usage shortcut", async ({
   launch,
 }) => {
   const { app, start } = await open(launch);
-  const links = app.page.locator("#navigation-entries").getByRole("button", { name: /^Navigation entries:/ });
+  const links = app.page
+    .locator("#navigation-entries")
+    .first()
+    .getByRole("button", { name: /^Navigation entries:/ });
   await app.page.keyboard.press("ControlOrMeta+,");
   await app.page.getByRole("tab", { name: "This device" }).click();
   for (const [index, name] of ["Pull requests", "Issues", "Usage"].entries()) {
@@ -112,7 +135,7 @@ test("NAV-22: hiding footer links persists without removing their palette comman
   await expect(page.getByRole("region", { name: "Usage", exact: true })).toBeVisible();
   for (const [, command, selector] of [pages[3], pages[4], pages[6]]) {
     await select(page, command);
-    await expect(page.locator(selector)).toBeVisible();
+    await expect(page.locator(selector).first()).toBeVisible();
   }
   await page.keyboard.press("ControlOrMeta+,");
   await page.getByRole("tab", { name: "This device" }).click();

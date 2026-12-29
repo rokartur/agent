@@ -192,6 +192,7 @@ test("project commands require a current approval and run in the correct checkou
   await confirm.getByRole("button", { name: "Cancel" }).click();
   expect(existsSync(marker)).toBe(false);
   await page.keyboard.press("ControlOrMeta+k");
+  await page.getByRole("combobox", { name: "Command palette" }).fill("Run Build");
   await page.getByText("Run Build widget", { exact: true }).click();
   await expect(confirm).toBeVisible();
   config("changed");

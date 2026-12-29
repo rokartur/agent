@@ -190,6 +190,9 @@ test("a tab's sound is muted by the browser itself and stays so (WIN-51, WEB-04,
       // The tab's menu names what it would do, and turns the sound back on.
       await menu(app.page, "browser", "Unmute tab");
       await expect(again).toHaveAttribute("data-browser-muted", "false");
+      // The menu closed over a button of the page's bar, whose tooltip covers the tab until the pointer leaves both.
+      await app.page.getByRole("textbox", { name: "Message" }).hover();
+      await expect(app.page.getByRole("tooltip")).toHaveCount(0);
       await app.page.locator('[data-tab="browser"]').click({ button: "right" });
       await expect(app.page.getByRole("menuitem", { name: "Mute tab", exact: true })).toBeVisible();
       await app.page.keyboard.press("Escape");

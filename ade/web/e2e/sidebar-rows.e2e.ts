@@ -286,6 +286,9 @@ test("the search of the header opens the palette, which finds a thread (BAR-06)"
   await field.fill("no thread is called this");
   await expect(palette.getByRole("option")).toHaveCount(0);
   await expect(row("a")).toBeVisible();
+  // The first Escape empties the search, the second closes.
+  await page.keyboard.press("Escape");
+  await expect(field).toHaveValue("");
   await page.keyboard.press("Escape");
   await expect(palette).toHaveCount(0);
   await app.quit();
