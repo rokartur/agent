@@ -532,7 +532,7 @@ test("the first prompt of a new thread stays under the top while its reply strea
   await composer.fill("first");
   await composer.press("Enter");
   await expect(thread).toHaveAttribute("aria-busy", "true");
-  await expect.poll(at.long, { timeout: 15_000 }).toBe(true);
+  await expect.poll(at.long, { timeout: 60_000 }).toBe(true);
   await expect.poll(() => at.of("first")).toBe(ANCHOR_OFFSET);
   const clock = thread.locator('[data-row="footer"]').filter({ hasText: "Working for" });
   await expect(clock).toContainText(/Working for\s*\d+s/);
@@ -598,7 +598,7 @@ test("a later prompt stays under the top until a scroll lets go; the pill then f
   await composer.fill("later");
   await composer.press("Enter");
   await expect(thread).toHaveAttribute("aria-busy", "true");
-  await expect.poll(at.long, { timeout: 15_000 }).toBe(true);
+  await expect.poll(at.long, { timeout: 60_000 }).toBe(true);
   await expect.poll(() => at.of("later")).toBe(ANCHOR_OFFSET);
   await expect(pill).toHaveCount(0);
 

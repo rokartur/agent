@@ -265,7 +265,7 @@ test("VOX-13: real keys capture the app in front, and recording a new pair pause
   // The monitor of the system's keys is the real one; the picture is not.
   tools.file("native-shortcut", "");
   seedIndex(home, [session(home)]);
-  const { page, quit, process: agent } = await launch(home, { ADE_MEDIA_TOOLS: tools.dir });
+  const { page, quit, process: agent } = await launch(home, { ADE_MEDIA_TOOLS: tools.dir, ADE_TEST_FRONT: "1" });
   const pictures = attached(page, /snapshot-\d+\.png/);
   const capture = (keys: string[]) => chord(keys, app.pid, agent.pid);
   /** Presses keys that must do nothing, and gives a capture the time it would take. */
@@ -363,7 +363,7 @@ test("VOX-12, VOX-13: both Shift keys attach the real picture and elements of th
   const window = await app.open("a", "Snap notes", "The first fixture");
   seedIndex(home, [session(home)]);
   // No ADE_MEDIA_TOOLS: the windows, the picture, the elements and the keys are the system's.
-  const { page, quit, process: agent } = await launch(home);
+  const { page, quit, process: agent } = await launch(home, { ADE_TEST_FRONT: "1" });
   try {
     await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "capture");
     expect(await invoke(page, "media_permissions")).toMatchObject({

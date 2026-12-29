@@ -7,6 +7,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createCipheriv, createHash, pbkdf2Sync, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { release } from "node:os";
 import { dirname, join } from "node:path";
 import type { Page } from "@playwright/test";
 import { expect, invoke, seedIndex, test, type Launch } from "./app";
@@ -16,6 +17,8 @@ import { makeDatabase } from "./database-fixture";
 const { platform } = process;
 /** What no file of Agent's and no line it prints may hold. */
 const SECRET = "made-up-secret-9f27c1";
+/** WebKit sends a secure cookie to an http://localhost page since macOS 27. */
+const SECURE = platform === "darwin" && Number.parseInt(release()) < 27 ? 0 : 1;
 const soon = Math.floor(Date.now() / 1000) + 30 * 86_400;
 
 /** A home with one session, and the app's answer to where this system keeps things: inside that home. */
@@ -72,7 +75,7 @@ async function makeFirefox(home: string, root = firefoxRoot(home)) {
         host TEXT, path TEXT, expiry INTEGER, lastAccessed INTEGER, creationTime INTEGER, isSecure INTEGER,
         isHttpOnly INTEGER, inBrowserElement INTEGER DEFAULT 0, sameSite INTEGER DEFAULT 0, schemeMap INTEGER DEFAULT 0);
       INSERT INTO moz_cookies (originAttributes, name, value, host, path, expiry, isSecure, isHttpOnly, sameSite) VALUES
-        ('', 'sid', '${SECRET}', '.shop.localhost', '/', ${ms}, 1, 1, 1),
+        ('', 'sid', '${SECRET}', '.shop.localhost', '/', ${ms}, ${SECURE}, 1, 1),
         ('', 'hosted', 'only-here', 'www.shop.localhost', '/', ${ms}, 0, 0, 2),
         ('', 'visit', 'until-quit', 'www.shop.localhost', '/', 0, 0, 0, 0),
         ('', 'stale', 'expired', 'www.shop.localhost', '/', 1000000000000, 0, 0, 0),
@@ -397,7 +400,7 @@ for (const { name: browser, folder: folders, item } of CHROMIUMS)
         : join(home, ".config", ...folders.linux);
     const expires = (BigInt(soon) + 11_644_473_600n) * 1_000_000n;
     const row = (host: string, name: string, value: string, site: string) =>
-      `('${host}', '${site}', '${name}', '', x'${seal(host, value)}', '/', ${expires}, 1, 1, 1)`;
+      `('${host}', '${site}', '${name}', '', x'${seal(host, value)}', '/', ${expires}, ${SECURE}, 1, 1)`;
     write(
       join(root, "Local State"),
       JSON.stringify({

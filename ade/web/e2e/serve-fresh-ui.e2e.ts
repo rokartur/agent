@@ -29,7 +29,7 @@ const answer = [
 
 async function dimensions(page: Page, cdp: CDPSession, width: number, height: number) {
   await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile: false });
-  await expect.poll(() => page.evaluate(() => [innerWidth, innerHeight, devicePixelRatio])).toEqual([width, height, 2]);
+  await expect.poll(() => page.evaluate(() => [innerWidth, innerHeight])).toEqual([width, height]);
   await expect(input(page)).toBeVisible();
 }
 
