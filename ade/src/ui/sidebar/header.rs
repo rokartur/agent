@@ -2,7 +2,7 @@
 //! scope, the list's switches and a new thread (`HeaderControls` in `window-controls.tsx`, `sidebar.tsx`).
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Div, Stateful, Window, anchored, base, div, point};
+use gpui_kit::{App, Context, Div, Stateful, Window, anchored, div, point};
 
 use super::Sidebar;
 use super::facts::has_filter;
