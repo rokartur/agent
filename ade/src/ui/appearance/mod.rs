@@ -333,7 +333,7 @@ pub fn choice(cx: &App) -> Choice {
         code_size: shown.font_size_code.into(),
         terminal_size: shown.terminal_size(),
         glass: f32::from(shown.glass) / 100.,
-        panel_animation: Duration::from_millis(effective.panel_animation_ms.into()),
+        panel_animation: Duration::from_millis(effective.panel_motion_ms.into()),
         reduced_motion: effective.reduced_motion,
         high_contrast: effective.high_contrast,
         chat_width: match shown.chat_width {

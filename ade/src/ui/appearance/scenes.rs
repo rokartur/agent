@@ -379,7 +379,9 @@ fn dunes(half: f64) -> Light {
     const DUNES: [[f64; 6]; 5] =
         [[-0.35, 0.52, 0.9, 0.1, 0.5, 0.34], [0.72, 0.47, 0.62, 0.18, -0.55, 0.5], [-0.78, 0.56, 0.55, 0.22, 0.7, 0.72], [0.5, 0.68, 0.8, 0.24, 0.62, 0.95], [-0.4, 0.86, 0.75, 0.2, 0.8, 1.1]];
     let sun_x = -half * 0.62;
-    Box::new(move |x, y| {
+    Box::new(move |right, y| {
+        // Seen in a mirror: the sidebar would cover a sun on the left.
+        let x = -right;
         let far = (x - sun_x).hypot(y - 0.22);
         let mut light = if far < 0.05 { 1.3 } else { 0.4 * (-(far - 0.05) / 0.09).exp() + 0.16 * step(0.05, 0.6, y) - 0.035 };
         for (at, [top_x, top_y, wide, tall, lean, tone]) in DUNES.into_iter().enumerate() {
@@ -687,7 +689,7 @@ mod tests {
         let web: [(Scene, i64, i64); 15] = [
             (Scene::Horizon, 2228, 313268), (Scene::Eclipse, 3045, 452488), (Scene::Aurora, 2552, 324222), (Scene::Galaxy, 2074, 306466), (Scene::Nebula, 4071, 569526),
             (Scene::Hole, 1753, 285810), (Scene::Rings, 1495, 267609), (Scene::Storm, 3394, 461329), (Scene::Moon, 1807, 301388), (Scene::Comet, 1197, 183144),
-            (Scene::Sea, 3120, 515123), (Scene::Peaks, 3259, 434458), (Scene::Dunes, 3726, 516175), (Scene::Forest, 3259, 445128), (Scene::Silk, 2822, 361929),
+            (Scene::Sea, 3120, 515123), (Scene::Peaks, 3259, 434458), (Scene::Dunes, 3712, 513083), (Scene::Forest, 3259, 445128), (Scene::Silk, 2822, 361929),
         ];
         for (scene, lit, sum) in web {
             let cells = draw(scene, 200, 120);

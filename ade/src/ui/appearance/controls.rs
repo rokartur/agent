@@ -510,9 +510,9 @@ pub(super) fn chip(token: &'static str, label: &'static str, shown: Option<Hsla>
 /// The panel whose movement shows how long panels take, on its stage.
 pub(super) fn panel_demo(open: bool, lasts: Duration, window: &mut Window, cx: &mut App) -> AnyElement {
     use gpui_kit::base::motion::{Transition, transition};
-    // `ease-out`. Its end is where the panel is: with no time given it is there at once.
+    // Its end is where the panel is: with no time given it is there at once.
     let away = if open { 0. } else { 1. };
-    let away = if lasts.is_zero() { away } else { transition("panel demo", away, Transition::new(lasts).easing(crate::ui::kit::motion::easing([0., 0., 0.58, 1.])), window, cx) };
+    let away = if lasts.is_zero() { away } else { transition("panel demo", away, Transition::new(lasts).easing(crate::ui::kit::motion::easing(crate::ui::kit::motion::STANDARD)), window, cx) };
     let look = look(cx);
     let panel = div()
         .id("panel demo")

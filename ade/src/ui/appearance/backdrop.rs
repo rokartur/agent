@@ -1,11 +1,13 @@
 //! The picture behind an empty session, chosen in Settings → Appearance (`backdrop.tsx`). It is worked out away from
-//! the window's thread for the size of its pane, one picture at a time, and painted in the theme's own text color.
+//! the window's thread for the size of the window, one picture at a time, and painted in the theme's own text color.
+//! A panel that slides in or out moves its pane over the picture, and never has it drawn anew.
 
 use std::cell::RefCell;
+use std::ops::Range;
 use std::sync::Arc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Bounds, Context, Corners, Entity, Pixels, RenderImage, Size, Task, Window, canvas, div, px, size};
+use gpui_kit::{AnyElement, App, Bounds, Context, Corners, Entity, Pixels, RenderImage, Task, Window, canvas, div, point, px, relative, size};
 use image::{Frame, RgbaImage};
 
 use super::scenes::{self, Scene};
@@ -77,25 +79,17 @@ struct Key {
     side: u32,
     ink: [u8; 3],
     opacity: f32,
-    dimmed: Option<Dimmed>,
-    width: f32,
 }
 
 /// The cells as an image, `side` pixels to a cell: the renderer draws an enlarged image softly, and these are dots.
-fn bake(cells: &[u8], key: &Key, scale: f32) -> RenderImage {
-    let Key { request: Request { columns, rows, .. }, side, ink: [r, g, b], .. } = *key;
+fn bake(cells: &[u8], key: &Key) -> RenderImage {
+    let Key { request: Request { columns, rows, .. }, side, ink: [r, g, b], opacity } = *key;
     let side = side as usize;
-    let part: Vec<f32> = (0..columns)
-        .map(|column| {
-            let x = (column as f32 + 0.5) * side as f32 / scale;
-            key.opacity * key.dimmed.map_or(1., |dimmed| dimmed.at(x, key.width))
-        })
-        .collect();
     let mut pixels = Vec::with_capacity(columns * rows * side * side * 4);
     for row in cells.chunks(columns) {
         let from = pixels.len();
-        for (cell, part) in row.iter().zip(&part) {
-            let alpha = (f32::from(*cell) * part).round() as u8;
+        for cell in row {
+            let alpha = (f32::from(*cell) * opacity).round() as u8;
             // The renderer takes blue first.
             for _ in 0..side {
                 pixels.extend_from_slice(&[b, g, r, alpha]);
@@ -119,7 +113,7 @@ struct Picture {
 
 impl Picture {
     /// Sees to it that `key` is shown, now or once it is drawn.
-    fn want(&mut self, key: Key, scale: f32, cx: &mut Context<Self>) {
+    fn want(&mut self, key: Key, cx: &mut Context<Self>) {
         if self.drawing.is_some() || self.shown.as_ref().is_some_and(|(shown, _)| *shown == key) {
             return;
         }
@@ -129,7 +123,7 @@ impl Picture {
             let (key, cells, image) = cx
                 .background_spawn(async move {
                     let cells = ready.unwrap_or_else(|| Arc::new(scenes::draw(request.scene, request.columns, request.rows)));
-                    let image = Arc::new(bake(&cells, &key, scale));
+                    let image = Arc::new(bake(&cells, &key));
                     (key, cells, image)
                 })
                 .await;
@@ -148,6 +142,25 @@ impl Picture {
     }
 }
 
+/// The columns of a picture whose first one starts at `left` of a pane `width` wide, in runs that show as much of it.
+fn strips(dimmed: Dimmed, columns: usize, side: f32, left: f32, width: f32) -> Vec<(Range<usize>, f32)> {
+    let mut strips: Vec<(Range<usize>, f32)> = Vec::new();
+    for column in 0..columns {
+        let x = left + (column as f32 + 0.5) * side;
+        if x + side < 0. || x - side > width {
+            continue;
+        }
+        let part = dimmed.at(x.max(0.), width);
+        match strips.last_mut() {
+            Some((run, shown)) if *shown == part => run.end = column + 1,
+            _ => strips.push((column..column + 1, part)),
+        }
+    }
+    strips
+}
+
+/// `dimmed` makes it as large as the window instead of its element, and keeps it to the element's right edge, where
+/// what a scene is about stands.
 fn picture(scene: Scene, cell: f32, corner: Pixels, dimmed: Option<Dimmed>, window: &mut Window, cx: &mut App) -> AnyElement {
     let state: Entity<Picture> = window.use_keyed_state("backdrop", cx, |_, cx| {
         cx.on_release(|picture: &mut Picture, cx| {
@@ -163,10 +176,15 @@ fn picture(scene: Scene, cell: f32, corner: Pixels, dimmed: Option<Dimmed>, wind
     let ink = [r, g, b].map(|channel| (channel * 255.).round() as u8);
     // Dark dots on a light page weigh more than light ones on a dark page.
     let opacity = if look.dark { 1. } else { 0.5 };
+    let whole = dimmed.map(|_| window.viewport_size());
     // How far the picture reaches, for the end to end tests: a little over the edge, by a part of a cell.
     let reach = state.read(cx).shown.as_ref().map(|(key, _)| {
         let side = key.side as f32 / window.scale_factor();
-        div().data("tag", "canvas").absolute().top_0().left_0().w(px(key.request.columns as f32 * side)).h(px(key.request.rows as f32 * side))
+        let reach = div().data("tag", "canvas").absolute().w(px(key.request.columns as f32 * side)).h(px(key.request.rows as f32 * side));
+        match whole {
+            Some(whole) => reach.top(relative(0.5)).mt(-whole.height / 2.).left(relative(1.)).ml(-whole.width),
+            None => reach.top_0().left_0(),
+        }
     });
     let drawn = canvas(
         move |bounds: Bounds<Pixels>, window, cx| {
@@ -174,21 +192,37 @@ fn picture(scene: Scene, cell: f32, corner: Pixels, dimmed: Option<Dimmed>, wind
             // Whole pixels of the display, so every cell is as large as the next.
             let side = (cell * scale).round().max(1.);
             let cells = |length: Pixels| (f32::from(length) * scale / side).ceil() as usize;
-            let request = Request { scene, columns: cells(bounds.size.width), rows: cells(bounds.size.height) };
+            let covered = whole.unwrap_or(bounds.size);
+            let request = Request { scene, columns: cells(covered.width), rows: cells(covered.height) };
             if request.columns > 0 && request.rows > 0 {
-                let key = Key { request, side: side as u32, ink, opacity, dimmed, width: f32::from(bounds.size.width) };
-                state.update(cx, |picture, cx| picture.want(key, scale, cx));
+                let key = Key { request, side: side as u32, ink, opacity };
+                state.update(cx, |picture, cx| picture.want(key, cx));
             }
             let shown = state.read(cx).shown.as_ref().filter(|(key, _)| key.request.scene == scene);
             shown.map(|(key, image)| {
                 let side = key.side as f32 / scale;
-                (image.clone(), size(px(key.request.columns as f32 * side), px(key.request.rows as f32 * side)))
+                (image.clone(), key.request, side)
             })
         },
-        move |bounds: Bounds<Pixels>, shown: Option<(Arc<RenderImage>, Size<Pixels>)>, window, _| {
-            if let Some((image, size)) = shown {
+        move |bounds: Bounds<Pixels>, shown: Option<(Arc<RenderImage>, Request, f32)>, window, _| {
+            let Some((image, Request { columns, rows, .. }, side)) = shown else { return };
+            let size = size(px(columns as f32 * side), px(rows as f32 * side));
+            let (Some(dimmed), Some(whole)) = (dimmed, whole) else {
                 window.with_content_mask(Some(gpui_kit::ContentMask { bounds }), |window| {
                     let _ = window.paint_image(bounds, Bounds { origin: bounds.origin, size }, Corners::all(corner), image, 0, false);
+                });
+                return;
+            };
+            let scale = window.scale_factor();
+            let on_pixel = |at: Pixels| px((f32::from(at) * scale).round() / scale);
+            let origin = point(on_pixel(bounds.right() - whole.width), on_pixel(bounds.center().y - whole.height / 2.));
+            let picture = Bounds { origin, size };
+            for (columns, part) in strips(dimmed, columns, side, f32::from(origin.x - bounds.left()), bounds.size.width.into()) {
+                let strip = Bounds { origin: point(origin.x + px(columns.start as f32 * side), bounds.top()), size: gpui_kit::size(px(columns.len() as f32 * side), bounds.size.height) };
+                window.with_content_mask(Some(gpui_kit::ContentMask { bounds: strip }), |window| {
+                    window.with_element_opacity(Some(part), |window| {
+                        let _ = window.paint_image(picture, picture, Corners::default(), image.clone(), 0, false);
+                    });
                 });
             }
         },
@@ -238,10 +272,21 @@ mod tests {
     }
 
     #[test]
+    fn a_pane_shows_its_part_of_the_picture_in_strips() {
+        let dimmed = Dimmed { content: 448., inset: 0. };
+        // A window 1200 wide with 300 of it under a sidebar: the first 200 columns are not painted.
+        let strips = strips(dimmed, 800, 1.5, -300., 900.);
+        assert_eq!((strips[0].0.start, strips.last().unwrap().0.end), (199, 800));
+        assert!(strips.windows(2).all(|pair| pair[0].0.end == pair[1].0.start && pair[0].1 != pair[1].1));
+        // The text's part is one strip, and so is each margin up to where the picture fades.
+        assert_eq!(strips.iter().filter(|(columns, _)| columns.len() > 40).map(|(_, part)| (part * 100.).round()).collect::<Vec<_>>(), [100., 22., 100.]);
+    }
+
+    #[test]
     fn a_cell_is_whole_pixels_of_the_display() {
         let request = Request { scene: Scene::Moon, columns: 2, rows: 1 };
-        let key = Key { request, side: 2, ink: [1, 2, 3], opacity: 0.5, dimmed: None, width: 2. };
-        let image = bake(&[200, 0], &key, 2.);
+        let key = Key { request, side: 2, ink: [1, 2, 3], opacity: 0.5 };
+        let image = bake(&[200, 0], &key);
         assert_eq!(image.as_bytes(0).unwrap(), [[3, 2, 1, 100], [3, 2, 1, 100], [3, 2, 1, 0], [3, 2, 1, 0]].concat().repeat(2));
     }
 }

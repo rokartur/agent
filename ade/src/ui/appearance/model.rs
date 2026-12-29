@@ -81,8 +81,8 @@ pub struct Settings {
     pub shared_panel_width: bool,
     /// Whether the branch and worktree controls stay under the composer once a thread has started.
     pub persist_composer_context_strip: bool,
-    /// 0 to 400 ms; 0 is no animation.
-    pub panel_animation_ms: u16,
+    /// 0 to 400 ms; 0 is no animation. Not saved as `panelAnimationMs`: 0.1.165 and older wrote a 0 there that nobody chose.
+    pub panel_motion_ms: u16,
     pub environment_identification: Identification,
     pub reduced_motion: Forced,
     pub high_contrast: Forced,
@@ -124,7 +124,7 @@ impl Default for Settings {
             html_preview_width: PreviewWidth::Chat,
             shared_panel_width: false,
             persist_composer_context_strip: true,
-            panel_animation_ms: 0,
+            panel_motion_ms: 200,
             environment_identification: Identification::Artwork,
             reduced_motion: Forced::System,
             high_contrast: Forced::System,
@@ -224,7 +224,7 @@ pub fn normalize(raw: &Value) -> Settings {
         html_preview_width: read(raw, "htmlPreviewWidth", d.html_preview_width),
         shared_panel_width: read(raw, "sharedPanelWidth", d.shared_panel_width),
         persist_composer_context_strip: read(raw, "persistComposerContextStrip", d.persist_composer_context_strip),
-        panel_animation_ms: number("panelAnimationMs", PANEL_ANIMATION, d.panel_animation_ms),
+        panel_motion_ms: number("panelMotionMs", PANEL_ANIMATION, d.panel_motion_ms),
         environment_identification: read(raw, "environmentIdentification", d.environment_identification),
         reduced_motion: read(raw, "reducedMotion", d.reduced_motion),
         high_contrast: read(raw, "highContrast", d.high_contrast),
@@ -319,7 +319,7 @@ pub struct Effective {
     pub mode: Mode,
     pub theme: String,
     pub contrast: u16,
-    pub panel_animation_ms: u16,
+    pub panel_motion_ms: u16,
     pub reduced_motion: bool,
     pub high_contrast: bool,
 }
@@ -336,7 +336,7 @@ pub fn resolve(settings: &Settings, env: Env) -> Effective {
         mode,
         theme: settings.theme(mode).to_string(),
         contrast: if high_contrast { settings.contrast.max(150) } else { settings.contrast },
-        panel_animation_ms: if reduced_motion { 0 } else { settings.panel_animation_ms },
+        panel_motion_ms: if reduced_motion { 0 } else { settings.panel_motion_ms },
         reduced_motion,
         high_contrast,
     }
@@ -458,7 +458,7 @@ mod tests {
             json!(plain()),
             json!({
                 "scheme": "system", "accent": "auto", "lightTheme": "agent", "darkTheme": "agent", "contrast": 100, "glass": 80, "backdrop": "horizon", "appIcon": "agent-white-medium-calm", "chatWidth": "comfortable",
-                "htmlPreviewWidth": "chat", "sharedPanelWidth": false, "persistComposerContextStrip": true, "panelAnimationMs": 0, "environmentIdentification": "artwork",
+                "htmlPreviewWidth": "chat", "sharedPanelWidth": false, "persistComposerContextStrip": true, "panelMotionMs": 200, "environmentIdentification": "artwork",
                 "reducedMotion": "system", "highContrast": "system", "allowCustomCss": false, "fontSizeInterface": 16, "fontSizePrompt": 14, "fontSizeCode": 13,
                 "fontSizeTerminal": 12, "fontFamilySans": "", "fontFamilyComposer": "", "fontFamilyCode": "", "fontFamilyTerminal": "", "separateFonts": false, "fontSmoothing": true,
             })
@@ -502,7 +502,7 @@ mod tests {
             let s = normalize(
                 &json!({ "contrast": value, "glass": value, "panelAnimationMs": value, "fontSizeInterface": value, "fontSizePrompt": value, "fontSizeCode": value, "fontSizeTerminal": value }),
             );
-            [s.contrast, s.glass, s.panel_animation_ms, s.font_size_interface, s.font_size_prompt, s.font_size_code, s.font_size_terminal]
+            [s.contrast, s.glass, s.panel_motion_ms, s.font_size_interface, s.font_size_prompt, s.font_size_code, s.font_size_terminal]
         };
         assert_eq!(all(9000.), [200, 100, 400, 20, 20, 18, 20]);
         assert_eq!(all(-3.), [50, 40, 0, 12, 12, 10, 8]);
@@ -558,11 +558,11 @@ mod tests {
         assert_eq!(resolve(&plain(), Env::default()).mode, Mode::Light);
         assert_eq!(resolve(&Settings { scheme: Scheme::Light, ..plain() }, dark).mode, Mode::Light);
         assert_eq!(resolve(&Settings { scheme: Scheme::Dark, ..plain() }, Env::default()).mode, Mode::Dark);
-        let slider = Settings { panel_animation_ms: 250, ..plain() };
-        assert_eq!(resolve(&slider, Env::default()).panel_animation_ms, 250);
-        assert_eq!(resolve(&slider, Env { reduced_motion: true, ..Env::default() }).panel_animation_ms, 0);
+        let slider = Settings { panel_motion_ms: 250, ..plain() };
+        assert_eq!(resolve(&slider, Env::default()).panel_motion_ms, 250);
+        assert_eq!(resolve(&slider, Env { reduced_motion: true, ..Env::default() }).panel_motion_ms, 0);
         let calm = resolve(&Settings { reduced_motion: Forced::On, ..slider }, Env::default());
-        assert_eq!((calm.panel_animation_ms, calm.reduced_motion), (0, true));
+        assert_eq!((calm.panel_motion_ms, calm.reduced_motion), (0, true));
         let contrast = |contrast, high_contrast, more_contrast| resolve(&Settings { contrast, high_contrast, ..plain() }, Env { more_contrast, ..Env::default() }).contrast;
         assert_eq!(contrast(100, Forced::System, false), 100);
         assert_eq!(contrast(100, Forced::System, true), 150);

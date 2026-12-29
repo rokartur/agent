@@ -271,9 +271,9 @@ impl AppearancePage {
         let said = if reduced { "On: nothing animates, and panels open at once." } else { "Follows your system's reduce-motion setting." };
         let (page, other) = (cx.weak_entity(), cx.weak_entity());
         let demo = self.demo;
-        let lasts = if reduced { Duration::ZERO } else { Duration::from_millis(shown.panel_animation_ms.into()) };
+        let lasts = if reduced { Duration::ZERO } else { Duration::from_millis(shown.panel_motion_ms.into()) };
         let advanced = |window: &mut Window, cx: &mut App| {
-            let animation = Range::of("Panel animation", shown.panel_animation_ms, model::PANEL_ANIMATION, milliseconds, |settings| &mut settings.panel_animation_ms).step(10);
+            let animation = Range::of("Panel animation", shown.panel_motion_ms, model::PANEL_ANIMATION, milliseconds, |settings| &mut settings.panel_motion_ms).step(10);
             let words = if reduced { "Motion is reduced, so panels do not animate whatever this says." } else { "How long panels take to open and close. 0 turns it off." };
             let show = Button::new("preview animation").variant(Variant::Secondary).size_of(Size::Sm).label("Preview the animation").on_click(move |_, _, cx| {
                 let _ = other.update(cx, |page, cx| {
@@ -309,7 +309,7 @@ impl AppearancePage {
             |settings, d| {
                 (settings.chat_width, settings.html_preview_width, settings.shared_panel_width, settings.persist_composer_context_strip) =
                     (d.chat_width, d.html_preview_width, d.shared_panel_width, d.persist_composer_context_strip);
-                (settings.environment_identification, settings.reduced_motion, settings.panel_animation_ms) = (d.environment_identification, d.reduced_motion, d.panel_animation_ms);
+                (settings.environment_identification, settings.reduced_motion, settings.panel_motion_ms) = (d.environment_identification, d.reduced_motion, d.panel_motion_ms);
             },
             cx,
         );
