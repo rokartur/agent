@@ -29,7 +29,7 @@ build() {
     mkdir "$work/src-$name"
     git archive "$ref" . | tar -x -C "$work/src-$name"
     (target=$PWD/target && cd "$work/src-$name" && (cd web && bun install --frozen-lockfile --silent && bun run build >/dev/null) &&
-        ln -s "$target" target && cargo build --release --locked --quiet -p ade -p ade-host --bins && scripts/package.sh >/dev/null)
+        ln -s "$target" target && cargo build --release --locked --quiet -p ade -p ade-agent -p ade-host --bins && scripts/package.sh >/dev/null)
     mv "$work/src-$name/dist/Agent.app" "$work/ADE-$name.app"
 }
 

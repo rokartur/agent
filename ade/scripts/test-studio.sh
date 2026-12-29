@@ -7,7 +7,7 @@ cd "$ade/web"
 bun install --frozen-lockfile
 if [[ -z "${ADE_APP:-}" ]]; then
   bun run build
-  (cd "$ade" && cargo build --locked -p ade --features driver && cargo build --locked -p ade-host --bins && ADE_PROFILE=debug scripts/package.sh)
+  (cd "$ade" && cargo build --locked -p ade --features driver && cargo build --locked -p ade-agent -p ade-host --bins && ADE_PROFILE=debug scripts/package.sh)
   export ADE_APP="$ade/dist/Agent.app/Contents/MacOS/ade-tauri"
 fi
 [[ -x "$ADE_APP" && "$ADE_APP" = /* ]] || { echo "ADE_APP must be an absolute executable path" >&2; exit 1; }
