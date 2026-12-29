@@ -41,6 +41,9 @@ import { expect, invoke, newHome, seedIndex, test, type Launch } from "./app";
 import { confirmPlan, finishJob, manage, openEnvironments, PASSPHRASE, row, SSHD } from "./environment-machines";
 import { cliReleases, installedCli, nextCli, startHosts, stopHosts } from "./update-hosts";
 
+/** The dialog over the settings, which are one themselves. */
+const overSettings = (page: Page) => page.getByRole("dialog", { name: /^(?!Settings$)/ });
+
 type State = {
   status: string;
   channel: string;
@@ -244,7 +247,7 @@ test("About shows the version, a failed check with what to do, and a channel swi
 
   await about.getByRole("combobox", { name: "Update channel" }).click();
   await app.page.getByRole("option", { name: "Pre-release" }).click();
-  const dialog = app.page.getByRole("dialog");
+  const dialog = overSettings(app.page);
   await expect(dialog).toContainText("Switch to Pre-release?");
   await dialog.getByRole("button", { name: "Switch" }).click();
   await expect
@@ -256,7 +259,7 @@ test("About shows the version, a failed check with what to do, and a channel swi
   // Cancel keeps the saved channel.
   await about.getByRole("combobox", { name: "Update channel" }).click();
   await app.page.getByRole("option", { name: "Off" }).click();
-  await app.page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  await overSettings(app.page).getByRole("button", { name: "Cancel" }).click();
   expect(JSON.parse(readFileSync(join(home, ".agents", "settings.json"), "utf8")).update_channel).toBe("pre-release");
   await app.quit();
 });
@@ -591,7 +594,7 @@ test.describe("with other computers", () => {
 
     const about = await openAbout(app.page);
     await about.getByRole("button", { name: "Update everything…" }).click();
-    const dialog = app.page.getByRole("dialog");
+    const dialog = overSettings(app.page);
     await expect(dialog).toContainText("Checking for updates…");
     // Each computer's unknown key is asked about here, one question at a time.
     for (let asked = 0; asked < 2; asked++) {
@@ -686,7 +689,7 @@ test.describe("with other computers", () => {
     const app = await launch(here.home, { PATH: here.path, SSH_AUTH_SOCK: "", ADE_UPDATE_FEED_DIR: feed });
     for (const target of ["alpha", "beta"])
       await invoke(app.page, "environment_add_route", { route: { kind: "ssh", target }, label: target });
-    const dialog = app.page.getByRole("dialog");
+    const dialog = overSettings(app.page);
     const trust = dialog.getByRole("button", { name: "Trust this host" });
     const secret = dialog.locator('input[type="password"]');
     /** Trusts and unlocks what `ssh` asks about until the dialog says `title`. */
@@ -794,7 +797,7 @@ test.describe("with other computers", () => {
 
     writeFileSync(join(here.home, ".agents", "app", "environments.json"), "{broken");
     await about.getByRole("button", { name: "Update everything…" }).click();
-    const dialog = app.page.getByRole("dialog");
+    const dialog = overSettings(app.page);
     await expect(dialog).toContainText("Update 1 computer?", { timeout: 60_000 });
     expect((await leftOut(dialog)).join("\n")).toMatch(/^Other computers: .*environments\.json is broken/);
     await dialog.getByRole("button", { name: "Update", exact: true }).click();
