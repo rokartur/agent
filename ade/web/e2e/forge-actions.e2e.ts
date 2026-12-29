@@ -549,7 +549,7 @@ test("FORGE-07: replies, threads, reactions, a comment's text and every field of
       ...ANSWERS,
     ];
   };
-  const { app, bin, detail, button, does } = await openSeven(launch, read(false, false));
+  const { app, bin, calls, detail, button, does } = await openSeven(launch, read(false, false));
   const mutation = (call: string) => call.startsWith("api graphql -f");
   const edit = (call: string) => call.startsWith("pr edit 7");
   await detail.getByRole("tab", { name: "Timeline", exact: true }).click();
@@ -558,12 +558,16 @@ test("FORGE-07: replies, threads, reactions, a comment's text and every field of
   const thread = detail.getByRole("list", { name: "Review threads" }).getByRole("listitem");
 
   await thread.getByRole("textbox", { name: "Reply on src/api.rs" }).fill("Because $x is `null`");
+  const reads = () => calls().filter((call) => call.startsWith("api graphql") && !mutation(call)).length;
+  const read0 = reads();
   const reply = await does(() => thread.getByRole("button", { name: "Reply" }).click(), "Replied.", mutation);
   expect(reply).toContain("addPullRequestReviewThreadReply");
   expect(reply).toMatch(/-f id=PRRT_1 -f body=Because \$x is `null`$/);
   await expect(thread.getByRole("textbox", { name: "Reply on src/api.rs" })).toHaveValue("");
 
   // What the host has after a change is what the page shows next, so the read that followed the reply ends first.
+  await expect.poll(reads).toBeGreaterThan(read0);
+  await app.page.waitForTimeout(500);
   await expect(thread.getByRole("button", { name: "Resolve", exact: true })).toBeEnabled();
   record(bin, read(true, true));
   const resolved = await does(
