@@ -200,6 +200,8 @@ test("WIN-58: the thread.popout binding and sidebar return a thread even after d
   await expect(palette.getByRole("option", { name: /Pop out into window/ })).toContainText(
     "Enable separate thread windows in Settings.",
   );
+  // The first Escape empties the search, the second closes.
+  await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
   await expect(palette).toBeHidden();
   expect(await pageTargets(app.port)).toHaveLength(1);

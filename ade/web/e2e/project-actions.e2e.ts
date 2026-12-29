@@ -90,6 +90,7 @@ test("details, palette and a script key share approval and open the local previe
     await expect(dialog).toContainText(action.command);
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await page.keyboard.press("ControlOrMeta+k");
+    await page.getByRole("combobox", { name: "Command palette" }).fill("Run Build");
     await page.getByText("Run Build widget", { exact: true }).click();
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await page.keyboard.press("ControlOrMeta+Shift+b");

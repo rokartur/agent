@@ -308,6 +308,7 @@ struct Does {
     disabled: bool,
     submenu: bool,
     stays: bool,
+    chosen: bool,
     select: Option<Select>,
     /// Its place among the panel's children.
     child: usize,
@@ -643,6 +644,7 @@ impl Tree {
             Start::None => None,
             Start::First => rows.first().map(|_| 0),
             Start::Last => rows.len().checked_sub(1),
+            Start::Chosen => rows.iter().position(|row| row.chosen).or(rows.first().map(|_| 0)),
         };
         level.rows = rows;
         if to.is_some() {
@@ -658,7 +660,15 @@ impl Tree {
 pub(super) fn panel(tree: &Entity<Tree>, depth: usize, content: &Build, anchor: Bounds<Pixels>, opacity: f32, window: &mut Window, cx: &mut App) -> AnyElement {
     let Items { rows, style } = content(Items::new(), window, cx);
     let dress = tree.read(cx).dress;
-    let does = |item: &Item, submenu: bool, child: usize| Does { name: item.name.clone(), disabled: item.disabled, submenu, stays: item.stays, select: item.select.clone(), child };
+    let does = |item: &Item, submenu: bool, child: usize| Does {
+        name: item.name.clone(),
+        disabled: item.disabled,
+        submenu,
+        stays: item.stays,
+        chosen: item.one_of && item.checked == Some(true),
+        select: item.select.clone(),
+        child,
+    };
     let learned = rows.iter().enumerate().flat_map(|(child, row)| match row {
         Row::Item(item) => vec![does(item, false, child)],
         Row::Submenu(item, _) => vec![does(item, true, child)],
@@ -917,6 +927,7 @@ pub struct Menu {
     anchor: Option<Bounds<Pixels>>,
     disabled: bool,
     open: Option<bool>,
+    from_chosen: bool,
     change: Option<Change>,
     returns: Option<FocusHandle>,
     springs: Option<bool>,
@@ -933,6 +944,7 @@ impl Menu {
             anchor: None,
             disabled: false,
             open: None,
+            from_chosen: false,
             change: None,
             returns: None,
             springs: None,
@@ -1007,6 +1019,12 @@ impl Menu {
         self
     }
 
+    /// Whether the keys start on the row that is on, where a command opens the menu and not its trigger.
+    pub fn from_chosen(mut self, from_chosen: bool) -> Menu {
+        self.from_chosen = from_chosen;
+        self
+    }
+
     pub fn on_change(mut self, change: impl Fn(bool, &mut Window, &mut App) + 'static) -> Menu {
         self.change = Some(Rc::new(change));
         self
@@ -1024,7 +1042,12 @@ impl RenderOnce for Menu {
         let state = Popup::of(self.id.clone(), Kind::Menu, window, cx);
         let dress = self.dress;
         let tree = window.use_keyed_state(ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "tree".into()), cx, |_, _| Tree::new(&state, dress));
-        state.update(cx, |popup, _| (popup.loose, popup.returns) = (self.trigger.is_none(), self.returns));
+        state.update(cx, |popup, _| {
+            (popup.loose, popup.returns) = (self.trigger.is_none(), self.returns);
+            if self.from_chosen && !popup.is_open() {
+                popup.start = Start::Chosen;
+            }
+        });
         Popup::sync(&state, self.open, self.change, Initial::Panel, window, cx);
         Tree::follow(&tree, &state, cx);
         let popup = state.read(cx);

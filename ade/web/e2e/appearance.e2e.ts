@@ -23,6 +23,8 @@ const choose = (page: Page, group: string, option: string) =>
     .getByRole("button", { name: option, exact: true })
     .click();
 const slider = (page: Page, name: string) => appearance(page).getByRole("slider", { name, exact: true });
+/** What the page is painted on. */
+const ground = (page: Page) => groundOf(page.locator(".settings-main"));
 /** A section of the page, by its heading. */
 const section = (page: Page, name: string) => appearance(page).getByRole("region", { name, exact: true });
 /** The rows few people change, which a section keeps folded behind "Advanced" until they are asked for. */
@@ -100,7 +102,7 @@ test.describe("color scheme and themes", () => {
     await choose(page, "Color scheme", "Light");
     const before = await rootVar(page, "--background");
     // The window itself, not only the variable.
-    const window = () => groundOf(appearance(page));
+    const window = () => ground(page);
     const windowBefore = await window();
     const ocean = card(page, "ocean");
 
@@ -156,7 +158,7 @@ test.describe("color scheme and themes", () => {
     await expect.poll(under).toBe("ocean");
     await settled(page);
     expect(await rootVar(page, "--background")).toBe("#ffeedd");
-    expect(await groundOf(appearance(page))).toBe("rgb(255, 238, 221)");
+    expect(await ground(page)).toBe("rgb(255, 238, 221)");
 
     // Moved, the pointer tries Ocean on as before, and the chosen theme stays chosen.
     const box = (await ocean.boundingBox())!;
@@ -785,10 +787,10 @@ test.describe("layout", () => {
     /** How far the colors along that edge are apart. Text of the page that is not blurred would be white in it. */
     const brightest = (locator: Locator) =>
       read(locator, (drawn, box) => Math.max(...drawn.colors(strip(box)).map(([color]) => color[1])));
-    const seeThrough = async (locator: Locator, name: string) => {
+    const seeThrough = async (locator: Locator, name: string, least = 10) => {
       await expect
         .poll(() => blueness(locator), { message: `the blue page shows through the red ${name}` })
-        .toBeGreaterThan(10);
+        .toBeGreaterThan(least);
       expect(await brightest(locator), `the page is blurred behind the ${name}`).toBeLessThan(110);
     };
 
@@ -799,7 +801,8 @@ test.describe("layout", () => {
     expect(await attr(page, "data-glass")).toBe("true");
     await select.click();
     await expect(list).toBeVisible();
-    await seeThrough(list, "popup");
+    // The group it opens over is itself a little red.
+    await seeThrough(list, "popup", -20);
     await page.keyboard.press("Escape");
     await expect(list).toHaveCount(0);
     await bordered(page).click();
@@ -966,13 +969,13 @@ test.describe("import and export", () => {
     await expect(mine).toHaveAttribute("aria-checked", "true");
     await expect.poll(() => rootVar(page, "--background")).toBe("#ffeedd");
     // The window is that color: the thread under Settings is painted with the theme.
-    await expect.poll(() => groundOf(appearance(page))).toBe("rgb(255, 238, 221)");
+    await expect.poll(() => ground(page)).toBe("rgb(255, 238, 221)");
     // A palette that reads is left as it is.
     expect(await attr(page, "data-appearance-legibility")).toBeNull();
 
     page = await session.restart();
     await expect(card(page, "night")).toHaveAttribute("aria-checked", "true");
-    expect(await groundOf(appearance(page))).toBe("rgb(255, 238, 221)");
+    expect(await ground(page)).toBe("rgb(255, 238, 221)");
 
     await appearance(page).getByRole("button", { name: "Duplicate" }).click();
     await expect(card(page, "night-copy")).toBeVisible();
@@ -1115,7 +1118,7 @@ test.describe("import and export", () => {
       },
     });
     expect(kept?.dark, "a theme of one mode").toBeUndefined();
-    await expect.poll(() => groundOf(appearance(page))).toBe("rgb(248, 248, 242)");
+    await expect.poll(() => ground(page)).toBe("rgb(248, 248, 242)");
     // Every grey of the interface is between the two colors the file names, and all of it reads: nothing was changed.
     expect(await attr(page, "data-appearance-legibility")).toBeNull();
     const heading = appearance(page).getByRole("heading", { name: "Appearance", level: 1 });
@@ -1136,7 +1139,7 @@ test.describe("import and export", () => {
       name: "Ghostty theme",
       dark: { background: "#1d1f21", foreground: "#4a4c4e", "danger.background": "#cc6666" },
     });
-    await expect.poll(() => groundOf(appearance(page))).toBe("rgb(29, 31, 33)");
+    await expect.poll(() => ground(page)).toBe("rgb(29, 31, 33)");
     await expect
       .poll(async () => ((await attr(page, "data-appearance-legibility")) ?? "").split(" "))
       .toContain("--foreground");
@@ -1190,7 +1193,7 @@ test.describe("theme editor", () => {
     await background.fill("#112233");
     await expect.poll(() => rootVar(page, "--background")).toMatch(/112233|17, 34, 51|rgb\(17 34 51\)/i);
     // The window takes the color while it is typed.
-    await expect.poll(() => groundOf(appearance(page))).toBe("rgb(17, 34, 51)");
+    await expect.poll(() => ground(page)).toBe("rgb(17, 34, 51)");
     await background.fill("not a color");
     await expect(background).toHaveAttribute("aria-invalid", "true");
     await expect(editor.getByRole("button", { name: "Save colors" })).toBeDisabled();
@@ -1535,7 +1538,7 @@ test.describe("a palette cannot blank what Agent asks", () => {
       .toEqual(["--accent-foreground", "--danger", "--foreground", "--text-muted", "--text-secondary"]);
     await expect(note).toBeVisible();
     // The theme keeps its page; only what is written on it changed.
-    expect(await groundOf(appearance(page))).toBe("rgb(255, 255, 255)");
+    expect(await ground(page)).toBe("rgb(255, 255, 255)");
     expect(await contrastOf(appearance(page).getByRole("heading", { name: "Appearance", level: 1 }))).toBeGreaterThan(
       4.4,
     );

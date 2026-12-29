@@ -133,7 +133,10 @@ test("EXT-04: thread and project drive the running app from a terminal, with cli
   await good(["project", "rename", repo, "Shop"]);
   await expect(projects.getByText("Shop", { exact: true })).toBeVisible();
   await expect(projects.getByText("Demo", { exact: true })).toHaveCount(0);
+  // The first Escape empties the search, the second closes.
   await app.page.keyboard.press("Escape");
+  await app.page.keyboard.press("Escape");
+  await expect(palette).toHaveCount(0);
   expect(await good(["thread", "show", id])).toMatch(/^Say hello\n.*\n\nYou:\nSay hello\nand more\n\nAgent:\nDone\.$/s);
 
   // The message from stdin, the model, an option and a new worktree.
@@ -207,6 +210,7 @@ test("EXT-04: thread and project drive the running app from a terminal, with cli
   // During a turn a message waits for its end, and a stopped turn says so.
   // Open it first: a thread that works goes to a shelf of the sidebar, which may be closed.
   await app.page.locator(`[data-session="${id}"]`).first().click();
+  await expect(app.page.getByTestId("chat")).toHaveAttribute("data-thread", id);
   await good(["thread", "send", id, "hold"]);
   expect(await bad(["thread", "configure", id, "--provider", "Gemini CLI"])).toContain("once the turn ends");
   expect(await good(["thread", "send", id, "after it"])).toBe("Queued.");

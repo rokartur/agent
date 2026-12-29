@@ -252,6 +252,8 @@ pub(super) enum Start {
     None,
     First,
     Last,
+    /// The one that is on, else the first.
+    Chosen,
 }
 
 /// Whether a popup is open, and its part among the others. What the popup shows closes it with [`Popup::close`].

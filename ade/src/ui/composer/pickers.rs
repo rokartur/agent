@@ -68,6 +68,8 @@ pub struct Pickers {
     leaving: Option<Panel>,
     /// The effort's own menu, opened by its command.
     effort: bool,
+    /// Its command opened it, not a press on its button.
+    by_command: bool,
     /// The limits, asked for once the models open.
     limits: Option<(Asked, Subscription)>,
     /// Antigravity's limits, once the user had them checked, and whether they are being checked.
@@ -163,6 +165,7 @@ impl Pickers {
             panel: None,
             leaving: None,
             effort: false,
+            by_command: false,
             limits: None,
             antigravity: None,
             checking: false,
@@ -303,6 +306,7 @@ impl Pickers {
     pub fn toggle_effort(&mut self, cx: &mut Context<Self>) {
         if !self.session.disabled && models::effort_of(&self.session.config).is_some() {
             self.effort = !self.effort;
+            self.by_command = self.effort;
             cx.notify();
         }
     }
@@ -463,7 +467,7 @@ impl Pickers {
         let menu = Menu::new(("picker", at)).slides().trigger(button).content(content).side(Side::Top).align(Align::Start).offset(8.).disabled(self.session.disabled).on_change(move |open, _, cx| {
             let _ = changed.update(cx, |this, cx| {
                 if effort {
-                    this.effort = open;
+                    (this.effort, this.by_command) = (open, false);
                 }
                 if !open {
                     cx.emit(PickerEvent::Back);
@@ -471,7 +475,7 @@ impl Pickers {
                 cx.notify();
             });
         });
-        let menu = if effort { menu.open(self.effort) } else { menu };
+        let menu = if effort { menu.open(self.effort).from_chosen(self.by_command) } else { menu };
         menu.into_any_element()
     }
 

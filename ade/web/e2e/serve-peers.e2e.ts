@@ -95,8 +95,11 @@ test("CLI-15: coordinator waits for the user's answer and dispatches dependent t
   try {
     await submit(page, "Yes. Proceed.");
     // The question stands above the prompt, which has moved to the top.
-    await toTop(chat(page));
-    await expect(chat(page)).toContainText("Decision sent");
+    // The crew's first answer may still take the thread back to its end.
+    await expect(async () => {
+      await toTop(chat(page));
+      await expect(chat(page)).toContainText("Decision sent", { timeout: 1000 });
+    }).toPass({ timeout: 15000 });
     await toEnd(chat(page));
     await expect.poll(() => shared.model.received("Collect the harvest counts."), { timeout: 15000 }).toBe(true);
     expect(shared.model.received("Write the harvest notes.")).toBe(false);
