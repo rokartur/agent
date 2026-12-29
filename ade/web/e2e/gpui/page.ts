@@ -1,5 +1,5 @@
 // A window of the native app with the part of Playwright's Page and Locator the tests use.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { App, Shown } from "./app";
@@ -9,7 +9,6 @@ import {
   byRole,
   byText,
   containsText,
-  dialogs,
   type Match,
   matches,
   Node,
@@ -882,17 +881,7 @@ export class Page extends Queries {
   }
 
   async tree() {
-    dialogs.clear();
-    const tree = read(await this.request<Shown>("tree"));
-    for (const name of dialogs) {
-      const folder = `${process.env.ADE_OVERFLOW}.pictures`;
-      const path = join(folder, `${name.replaceAll(/[^\w ]/g, "_").slice(0, 80)}.png`);
-      if (existsSync(path)) continue;
-      mkdirSync(folder, { recursive: true });
-      await pause(300);
-      await this.input(`screenshot ${line(path)}`).catch(() => {});
-    }
-    return tree;
+    return read(await this.request<Shown>("tree"));
   }
 
   /** Everything the window says of itself, for a search of what must not show. */

@@ -315,8 +315,6 @@ async function launchOnPort(home: string, port: number, env: Record<string, stri
     .first()
     .waitFor({ timeout: 5_000 })
     .catch(() => {});
-  const small = process.env.ADE_SMALL?.split("x").map(Number);
-  if (small) await page.setViewportSize({ width: small[0]!, height: small[1]! }).catch(() => {});
   child.once("exit", () => natives.delete(port));
   return {
     page,

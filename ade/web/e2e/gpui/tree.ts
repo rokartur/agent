@@ -1,5 +1,4 @@
 // A window of the native app as elements with roles, names and texts, and the queries of a page over them.
-import { appendFileSync } from "node:fs";
 import type { Raw, Shown } from "./app";
 
 /** Roles whose accessible name comes from what is written in them when they have no label. */
@@ -318,8 +317,6 @@ export function read(shown: Shown): Node {
   for (const node of nodes) {
     // The kit's dialog is the layer over the whole window; to a page it is the panel in it.
     const layer = node.raw.id === "dialog" && node.raw.parent !== null ? nodes[node.raw.parent] : undefined;
-    if (process.env.ADE_OVERFLOW && (node.raw.id === "dialog" || node.raw.data?.class === "page-modal"))
-      note(node.raw, layer?.raw.label ?? node.raw.label, shown.size);
     if (layer?.raw.role === "Dialog") [layer.raw.box, layer.raw.clip] = [node.raw.box, node.raw.clip];
     node.parent = owned.get(node) ?? (node.raw.parent === null ? root : nodes[node.raw.parent]);
     // What the kit's button cannot say of itself, a child says for it.
@@ -620,18 +617,4 @@ export function outline(node: Node, depth = 0): string {
           .filter(Boolean)
           .join(" ");
   return `${"  ".repeat(depth)}${line}\n${node.children.map((child) => outline(child, depth + 1)).join("")}`;
-}
-
-/** The dialogs seen with ADE_OVERFLOW, which `Page.tree` takes a picture of. */
-export const dialogs = new Set<string>();
-
-/** For ADE_OVERFLOW: a line in that file for each dialog that is not inside its window. */
-function note(raw: Raw, name: unknown, [wide, high]: [number, number]) {
-  const [x, y, width, height] = raw.box;
-  dialogs.add(String(name ?? "unnamed"));
-  if (x >= -1 && y >= -1 && x + width <= wide + 1 && y + height <= high + 1) return;
-  appendFileSync(
-    process.env.ADE_OVERFLOW!,
-    `${JSON.stringify({ name, box: raw.box.map(Math.round), window: [wide, high] })}\n`,
-  );
 }

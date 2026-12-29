@@ -1,5 +1,3 @@
 node_modules/
 dist/
 test-results/
-/look/.out/
-/look/.behind.dylib
