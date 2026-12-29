@@ -364,8 +364,9 @@ fn recover_folder(store: &mut Store, id: &str, expected: &str, replacement: Opti
     let folder = if scratch {
         let root = ade_core::workspace::canonicalize(&store.root).map_err(|e| e.to_string())?;
         let scratch = workspace::scratch_root(&root);
-        if root.ancestors().any(|dir| dir.join(".git").exists()) || scratch.join(".git").exists() || scratch.is_symlink() {
-            return Err("Cannot start without a project inside a repository or a linked scratch folder.".into());
+        workspace::check_scratch(&root)?;
+        if scratch.is_symlink() {
+            return Err("Cannot start without a project in a linked scratch folder.".into());
         }
         std::fs::create_dir_all(&scratch).map_err(|e| e.to_string())?;
         let dir = scratch.join(crate::ipc::new_id());

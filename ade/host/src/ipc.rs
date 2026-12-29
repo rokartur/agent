@@ -425,12 +425,8 @@ fn create_session(store: &Mutex<Store>, command: Vec<String>, cwd: String, max_m
     crate::providers::require_enabled(&store, &command, &cwd)?;
     let mut meta = SessionMeta { id: id.clone(), cwd, command, max_mode, updated: store::now_ms(), ..SessionMeta::default() };
     if meta.cwd.is_empty() || Path::new(&meta.cwd) == scratch {
-        // Git's ceiling protects child processes. Also refuse to allocate a folder
-        // inside a checkout, where the parent repository could track its files.
-        let root = ade_core::workspace::canonicalize(&store.root).map_err(|error| error.to_string())?;
-        if root.ancestors().any(|dir| dir.join(".git").exists()) || scratch.join(".git").exists() {
-            return Err("Cannot start without a project because the data folder is inside a Git repository. Choose a project instead.".into());
-        }
+        // Git's ceiling protects child processes, not the repository around the data folder.
+        ade_core::workspace::check_scratch(&store.root)?;
         let dir = scratch.join(&id);
         std::fs::create_dir_all(&dir).map_err(|error| format!("Cannot create {}: {error}", dir.display()))?;
         meta.cwd = dir.to_string_lossy().into_owned();
