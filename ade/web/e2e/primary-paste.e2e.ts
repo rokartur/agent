@@ -29,7 +29,7 @@ test("WIN-08: middle click pastes X11 PRIMARY into the composer and terminal", a
     await expect(composer(page)).toHaveValue("Primary text ąę");
     await page.keyboard.press("Control+j");
     const term = page.locator("[data-terminal]:visible .xterm");
-    await expect(term.locator(".xterm-helper-textarea")).toBeFocused();
+    await expect(term).toBeFocused();
     const marker = join(home, "primary-proof");
     primary("echo middle > primary-proof");
     await term.click({ button: "middle" });
@@ -66,7 +66,7 @@ test("WIN-08: with primary paste off in GNOME's settings a middle click leaves b
     await expect(composer(page)).toHaveValue("typed");
     await page.keyboard.press("Control+j");
     const term = page.locator("[data-terminal]:visible .xterm");
-    await expect(term.locator(".xterm-helper-textarea")).toBeFocused();
+    await expect(term).toBeFocused();
     const marker = join(home, "typed-proof");
     primary("echo middle > primary-proof; ");
     await term.click({ button: "middle" });

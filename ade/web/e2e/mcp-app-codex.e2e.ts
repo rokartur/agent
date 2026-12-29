@@ -282,10 +282,8 @@ test("CHAT-76: a Codex server's app is read whole, works with its server and ask
 
     // The app above the line is still on the page, but nothing it says reaches the new agent.
     await expect(async () => {
-      if ((await page.locator('iframe[title="demo app"]').count()) === 0) {
-        await chat.hover({ timeout: 2_000 });
-        await page.mouse.wheel(0, -2_000);
-      }
+      await chat.hover({ timeout: 2_000 });
+      await page.mouse.wheel(0, -2_000);
       await demo.click("#note");
       await demo.says("#state", /started anew/, { timeout: 2_000 });
     }).toPass({ timeout: 20_000 });

@@ -43,6 +43,8 @@ async function slide(page: Page, label: string) {
 test("the sidebar and both docks slide in and out with the chat at their edge, under a toggle that stays, over a backdrop that is not redrawn", async ({
   launch,
 }) => {
+  // Linux runners draw its 140 frames in software.
+  test.setTimeout(180_000);
   const home = newHome();
   seedIndex(home, [{ id: "first", title: "", command: [process.env.ADE_APP!, "--fake-agent"], cwd: home, updated: 1 }]);
   const app = await launch(home, { SHELL: "/bin/sh" });
