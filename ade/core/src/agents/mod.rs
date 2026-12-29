@@ -2,6 +2,7 @@
 
 pub mod acp;
 pub mod attach;
+pub mod built_in;
 pub mod codex;
 pub mod mcp;
 pub mod onepassword;
@@ -270,10 +271,13 @@ pub fn program_on_path(program: &str) -> bool {
     find_program(program, &path()).is_some()
 }
 
-/// Where `program` is: itself when it is a path, else the first directory of `path` that has it and lets it run.
+/// Where `program` is: ADE's own agent for its name, itself when it is a path, else the first directory of `path` that has it and lets it run.
 pub fn find_program(program: &str, path: &OsStr) -> Option<PathBuf> {
     if program.is_empty() {
         return None;
+    }
+    if let Some(own) = built_in::program().filter(|_| program == built_in::NAME) {
+        return Some(own.to_path_buf());
     }
     let given = Path::new(program);
     if given.components().count() > 1 {
@@ -310,7 +314,7 @@ pub const NOT_IN_THE_CURRENT_FOLDER: &[(&str, &str)] = &[("NoDefaultCurrentDirec
 pub fn how_to_start(program: &str, env: &[(String, String)]) -> Start {
     let start = |program: &Path, args, env| Start { program: program.to_string_lossy().into_owned(), args, env };
     if !cfg!(windows) {
-        return start(Path::new(program), Vec::new(), &[]);
+        return start(Path::new(&built_in::resolved(program)), Vec::new(), &[]);
     }
     let path = env.iter().rev().find(|(name, _)| name.eq_ignore_ascii_case("PATH")).map_or_else(path, |(_, path)| path.into());
     // `Command` finds only `codex.exe` for `codex`.

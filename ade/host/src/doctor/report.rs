@@ -266,7 +266,7 @@ pub fn findings(inspection: &Inspection) -> Vec<Finding> {
             FindingKind::CliJournals,
             Some(&inspection.paths.cli_sessions),
             format!(
-                "Agent CLI keeps {} ({}) in {}. The doctor only reads them.{partial}",
+                "Agent keeps {} ({}) in {}. The doctor only reads them.{partial}",
                 count(journals.files, "conversation", "conversations"),
                 bytes(journals.bytes),
                 inspection.paths.cli_sessions.display()

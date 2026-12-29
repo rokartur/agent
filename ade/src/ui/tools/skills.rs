@@ -74,7 +74,7 @@ fn installed(tools: &Tools, view: &SkillsView, shown: &[&SkillRow], search: &Ent
         change(&of, "Changing which skill wins", SkillChange::ConflictPriority { value: value.into() }, cx).detach();
     });
     let title = "When a project skill has a global skill's name";
-    let mut rows = vec![Row::new("clash", title).description("The Agent CLI loads one of the two. This is its conflict_priority.").control(wins).into_any_element()];
+    let mut rows = vec![Row::new("clash", title).description("Agent loads one of the two. This is its conflict_priority.").control(wins).into_any_element()];
     rows.extend(view.repos.iter().map(|source| repo(tools, view, source)));
     if view.skills.is_empty() {
         rows.push(note("No skills installed. Add some with npx skills add owner/repo.", false, window, cx).into_any_element());

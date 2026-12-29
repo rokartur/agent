@@ -21,7 +21,7 @@ test("PKEY-12 and SET-23: sort, move, override and edit private Agent CLI prefer
   await page.keyboard.press("ControlOrMeta+Comma");
   const nav = page.getByRole("navigation", { name: "Settings pages" });
   await nav.getByRole("button", { name: "Providers", exact: true }).click();
-  const section = page.getByRole("region", { name: "Agent CLI preferences" });
+  const section = page.getByRole("region", { name: "Agent preferences" });
   const open = async (name: string) => {
     await section.getByRole("button", { name, exact: true }).click();
     await expect(page.getByRole("dialog", { name, exact: true })).toBeVisible();

@@ -231,6 +231,8 @@ export function sandboxEnv(home: string, env: Record<string, string>, options?: 
     ADE_ONBOARDING: "off",
     // Most suites drive other agents through the same pages. agent-accounts.e2e.ts reads what a release offers.
     ADE_ALL_PROVIDERS: "on",
+    // The agents of the tests are on PATH; without this the app takes its own.
+    ADE_BUILT_IN_AGENT: "off",
     ...env,
     ...(env.PATH ? { PATH: systemPath(env.PATH) } : {}),
   };

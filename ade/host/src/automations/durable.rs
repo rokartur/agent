@@ -1,4 +1,4 @@
-//! TypeScript workflow requests are evaluated by the installed CLI, with no
+//! TypeScript workflow requests are evaluated by the agent's own program, with no
 //! project path, provider command, environment or terminal supplied by a script.
 use super::model::{Choice, Question, Run};
 use super::workflows;
@@ -12,12 +12,9 @@ fn evaluate(request: Value) -> Result<Value, String> {
     if source.len() > 4 << 20 {
         return Err("The workflow request exceeds 4 MiB.".into());
     }
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let program = std::env::split_paths(&path)
-        .filter(|dir| dir.is_absolute())
-        .map(|dir| dir.join(if cfg!(windows) { "agent.exe" } else { "agent" }))
-        .find(|file| file.is_file())
-        .ok_or("TypeScript workflows require the Agent CLI on your PATH.")?;
+    let program = ade_core::agents::find_program(ade_core::agents::built_in::NAME, &ade_core::agents::path())
+        .filter(|file| file.is_absolute())
+        .ok_or("This build has no agent of its own, so TypeScript workflows require the Agent CLI on your PATH.")?;
     let mut command = ade_core::agents::attach::isolated(program.to_str().ok_or("The Agent CLI path must be valid Unicode.")?);
     command.arg("--workflow-evaluate").env_clear().current_dir(program.parent().ok_or("Invalid CLI path.")?).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(windows)]

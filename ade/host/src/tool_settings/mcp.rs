@@ -598,7 +598,7 @@ pub fn build_entry(input: &McpSaveInput, original: Option<&Map<String, Value>>) 
                 entry.insert("headers".into(), Value::Object(headers));
             }
         }
-        McpTransport::Unsupported => return Err("Choose Command or URL: the Agent CLI runs only those two kinds of server.".into()),
+        McpTransport::Unsupported => return Err("Choose Command or URL: Agent runs only those two kinds of server.".into()),
     }
     for (key, value) in original {
         if key == "oauth" && entry.get("url") != original.get("url") {

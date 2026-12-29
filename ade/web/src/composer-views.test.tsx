@@ -439,8 +439,8 @@ describe("the round button (CHAT-16, CHAT-17, CHAT-19)", () => {
     ]);
     const cloning = buttons(draw("unavailable", "Cloning the project", false));
     expect(cloning).toMatchObject([{ label: "Cloning the project", type: "button", disabled: true }]);
-    expect(buttons(draw("retry", "Retry connecting to Agent CLI", false))).toMatchObject([
-      { label: "Retry connecting to Agent CLI", type: "button", disabled: false },
+    expect(buttons(draw("retry", "Retry connecting to Agent", false))).toMatchObject([
+      { label: "Retry connecting to Agent", type: "button", disabled: false },
     ]);
   });
 });

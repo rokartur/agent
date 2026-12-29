@@ -727,7 +727,7 @@ fn start_server(program: &str, args: &[&str], cwd: &str, env: Vec<(String, Strin
             "-c",
             r#"command -v -- "$0" >/dev/null || exit 127
 "$0" serve "$@" </dev/null >/dev/null 2>&1 & echo $!"#,
-            program,
+            &super::built_in::resolved(program),
         ])
         .args(args)
         .current_dir(cwd)

@@ -199,7 +199,7 @@ fn trust(tools: &Tools, project: &str, info: &ProjectInfo, cli: bool, cx: &App) 
             let (of, path, waiting) = (of.clone(), path.clone(), waiting.clone());
             let ask = Confirm {
                 title: format!("Trust {root}?").into(),
-                description: Some("Its files can then add skills, hooks and settings to every session started in it, as the Agent CLI does after /trust.".into()),
+                description: Some("Its files can then add skills, hooks and settings to every session started in it, as Agent does after /trust.".into()),
                 label: "Trust project".into(),
                 danger: false,
                 more: (!waiting.is_empty()).then(|| -> Question { Box::new(move |_, cx| files(&waiting, cx).into_any_element()) }),
@@ -218,7 +218,7 @@ fn trust(tools: &Tools, project: &str, info: &ProjectInfo, cli: bool, cx: &App) 
     // The Plugins section already says that the CLI is missing.
     let error = info.external_imports.error.clone().filter(|_| cli);
     let rows = std::iter::once(row.into_any_element()).chain(external_imports(tools, project, &info.external_imports, error, cx));
-    let words = format!("Trust covers `{}`, the folder the Agent CLI records in `trusted_projects`.", info.trust_root);
+    let words = format!("Trust covers `{}`, the folder Agent records in `trusted_projects`.", info.trust_root);
     let rows = group(rows.collect(), cx);
     section("tools-trust", "This project").description(about(words, cx)).child(rows).into_any_element()
 }

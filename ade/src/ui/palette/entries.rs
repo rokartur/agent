@@ -107,7 +107,7 @@ pub fn entries(here: &Here, cx: &App) -> Vec<Entry> {
     all.push(coordinator.keywords(&["crew", "tasks", "agents"]).reason(reason));
 
     let mine = chat.filter(|_| here.restarts).map(|chat| chat.id.clone());
-    let reason = mine.is_none().then_some("Connect an Agent CLI session first.");
+    let reason = mine.is_none().then_some("Connect an Agent session first.");
     let again = Entry::does("action:restart-agent-session", SESSION, tr("Restart agent session", cx), move |window, cx| {
         if let Some(id) = &mine {
             composer::restart(id, window, cx);
@@ -204,7 +204,7 @@ mod tests {
                     "Open a session on a remote computer first.",
                     "Wait for the sidebar to load.",
                     "Open a local, non-private session first.",
-                    "Connect an Agent CLI session first.",
+                    "Connect an Agent session first.",
                     ""
                 ]
             );

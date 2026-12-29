@@ -45,7 +45,7 @@ export function McpSignIn({ name, url }: { name: string; url: string }) {
       if (active.current === id) close();
     } catch {
       if (active.current === id)
-        setError("Sign-in failed. Check the client settings and Agent CLI version, then start again.");
+        setError("Sign-in failed. Check the client settings and the Agent version, then start again.");
     } finally {
       if (active.current === id) {
         active.current = null;
@@ -126,7 +126,7 @@ export function McpSignIn({ name, url }: { name: string; url: string }) {
                 ) : (
                   <>
                     <p>
-                      Agent CLI opens the authorization page and keeps this login on this device. Sign in only if you
+                      Agent opens the authorization page and keeps this login on this device. Sign in only if you
                       trust this server.
                     </p>
                     <details>
@@ -148,7 +148,7 @@ export function McpSignIn({ name, url }: { name: string; url: string }) {
                         />
 
                         <p>
-                          Enter the variable name only. Agent CLI reads it when you sign in. Clear both fields to use
+                          Enter the variable name only. Agent reads it when you sign in. Clear both fields to use
                           automatic registration.
                         </p>
                         {status.data?.shareable && (

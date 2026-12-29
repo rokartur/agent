@@ -247,7 +247,7 @@ export const RUN_PATH: Record<RunPath, string> = {
   codex: "Codex app server",
   acp: "Agent Client Protocol",
   terminal: "Runs in a terminal",
-  agent_serve: "Agent CLI session server",
+  agent_serve: "Built into this app",
 };
 
 export const MODEL_SOURCE: Record<ModelSource, string> = {
@@ -255,7 +255,7 @@ export const MODEL_SOURCE: Record<ModelSource, string> = {
   fx: "fx lists the models of its backends.",
   kiro: "Kiro lists the models of the signed-in account.",
   session: "The agent names its models when a session starts. Load models starts it once to read them.",
-  agent_cli: "Agent CLI keeps its own models: /model in an Agent CLI session.",
+  agent_cli: "Agent keeps its own models: /model in an Agent session.",
   none: "The agent picks its model in its own terminal.",
 };
 

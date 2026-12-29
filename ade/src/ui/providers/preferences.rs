@@ -80,7 +80,7 @@ pub fn preferences(locked: bool, window: &mut Window, cx: &mut App) -> Option<An
         .child(open(Panel::Token))
         .child(quiet(format!("{url} · {token}"), cx).min_w_0());
     let mut parts = vec![
-        text(div(), 400, 16., 24.).id("title").role(Role::Heading).aria_level(2).child("Agent CLI preferences").into_any_element(),
+        text(div(), 400, 16., 24.).id("title").role(Role::Heading).aria_level(2).child("Agent preferences").into_any_element(),
         muted("Changes apply to new sessions on this device.", cx).into_any_element(),
         line([open(Panel::Order), open(Panel::Windows)]).items_center().into_any_element(),
         service.into_any_element(),
@@ -94,7 +94,7 @@ pub fn preferences(locked: bool, window: &mut Window, cx: &mut App) -> Option<An
         parts.push(failed(error, cx).into_any_element());
     }
     let inset = Frame::of(window, cx).inset;
-    let page = div().id("Agent CLI preferences").role(Role::Region).aria_label("Agent CLI preferences").flex().flex_col().gap(px(8.)).px(px(inset)).pb(px(12.)).children(parts);
+    let page = div().id("Agent preferences").role(Role::Region).aria_label("Agent preferences").flex().flex_col().gap(px(8.)).px(px(inset)).pb(px(12.)).children(parts);
     Some(narrower(2. * inset, page).into_any_element())
 }
 

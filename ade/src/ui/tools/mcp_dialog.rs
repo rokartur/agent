@@ -241,8 +241,7 @@ fn content(server: &Rc<Server>, form: &Entity<Form>, dialog: &Handle, window: &m
         parts.push(pick.into_any_element());
     }
     let of = form.clone();
-    let reach =
-        SegmentedControl::new("transport", "How the Agent CLI reaches it", ["Command", "URL"], usize::from(http)).idle(secondary).on_choose(move |at, _, cx| edit(&of, cx, |form| form.http = at == 1));
+    let reach = SegmentedControl::new("transport", "How Agent reaches it", ["Command", "URL"], usize::from(http)).idle(secondary).on_choose(move |at, _, cx| edit(&of, cx, |form| form.http = at == 1));
     parts.push(reach.into_any_element());
     if http {
         let words = if server.first.url_hidden && editing {
@@ -293,7 +292,7 @@ fn pairs(form: &Entity<Form>, fields: &[Fields], http: bool, moved: bool, proble
     });
     let about = match (http, moved, fields.is_empty()) {
         (true, true, _) => Some("Re-enter saved headers before changing the name, address or scope. Clear any saved client secret in OAuth settings first."),
-        (true, false, _) => Some("Agent CLI stores header values in a private file on this device. Use ${NAME} to read a value from the environment."),
+        (true, false, _) => Some("Agent stores header values in a private file on this device. Use ${NAME} to read a value from the environment."),
         (false, _, true) => Some("Name a secret as ${NAME} rather than typing it, so the file holds no key."),
         (false, _, false) => None,
     };

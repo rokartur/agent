@@ -111,7 +111,7 @@ fn start(server: &Server, state: &Entity<SignIn>, dialog: &Handle, window: &mut 
                 state.update(cx, |state, cx| {
                     state.active = None;
                     if answer.is_err() {
-                        state.error = "Sign-in failed. Check the client settings and Agent CLI version, then start again.".into();
+                        state.error = "Sign-in failed. Check the client settings and the Agent version, then start again.".into();
                     }
                     cx.notify();
                 });
@@ -188,7 +188,7 @@ fn content(server: &Server, state: &Entity<SignIn>, dialog: &Handle, window: &mu
     match active {
         Some(id) => parts.push(window.with_id("waiting", |window| waiting(server, id, state, saving, window, cx))),
         None => {
-            parts.push(div().child("Agent CLI opens the authorization page and keeps this login on this device. Sign in only if you trust this server.").into_any_element());
+            parts.push(div().child("Agent opens the authorization page and keeps this login on this device. Sign in only if you trust this server.").into_any_element());
             let status = known.as_deref().cloned();
             parts.push(window.with_id("client", |window| client(server, status.clone().unwrap_or_default(), state, saving, window, cx)));
             let ready = status.is_some() && !saving;
@@ -255,7 +255,7 @@ fn client(server: &Server, status: Status, state: &Entity<SignIn>, saving: bool,
             .gap(px(8.))
             .child(Input::new(&id.read(cx).input.clone(), "Client ID").labelled())
             .child(Input::new(&variable.read(cx).input.clone(), "Client secret environment variable").labelled())
-            .child(div().child("Enter the variable name only. Agent CLI reads it when you sign in. Clear both fields to use automatic registration."))
+            .child(div().child("Enter the variable name only. Agent reads it when you sign in. Clear both fields to use automatic registration."))
             .children(share.into_iter().flatten())
             .children(status.has_secret.then(|| div().child("Saving replaces the configured secret. Leaving the variable blank removes it.")))
             .child(save)

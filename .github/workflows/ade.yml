@@ -6,9 +6,10 @@ name: ade
 on:
   push:
     branches: [main]
-    paths: [ade/**, .github/workflows/ade.yml]
+    # The app's own agent is made of cli/, whose crates ade/Cargo.lock names too.
+    paths: [ade/**, cli/Cargo.toml, .github/workflows/ade.yml]
   pull_request:
-    paths: [ade/**, .github/workflows/ade.yml]
+    paths: [ade/**, cli/Cargo.toml, .github/workflows/ade.yml]
   workflow_call:
     inputs:
       release:
@@ -195,7 +196,7 @@ jobs:
       - *npm_token
       - run: bun install --frozen-lockfile && bun run build
         working-directory: ade/web
-      - run: cargo build --release --locked -p ade -p ade-host --bins
+      - run: cargo build --release --locked -p ade -p ade-agent -p ade-host --bins
       - if: steps.signing.outputs.identity
         name: Keychain with the Developer ID certificate and the notary key
         env:
@@ -333,7 +334,7 @@ jobs:
           bun run build
       - run: |
           cargo build --locked -p ade --features driver
-          cargo build --locked -p ade-host --bins
+          cargo build --locked -p ade-agent -p ade-host --bins
           ADE_PROFILE=debug scripts/package.sh
       - run: cargo build --locked
         working-directory: cli

@@ -458,7 +458,7 @@ fn fds_of<A, B>(_: &A, _: &B) -> Fds {
 /// The child as a process here. Only it gets the parent's account, --add-dir list and editor MCP servers: a child on
 /// another computer uses that computer's own.
 fn here<'a>(launch: &'a Launch, mut args: Vec<&'a str>) -> Result<Pipes, String> {
-    let exe = std::env::current_exe().map_err(|e| format!("Cannot find the agent binary: {e}"))?;
+    let exe = crate::process::own_program()?;
     if let Some(account) = &launch.account {
         args.extend(["--account", account]);
     }

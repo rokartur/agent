@@ -174,7 +174,7 @@ fn json_entry(name: &str, entry: &Value, project: Option<String>) -> Option<Foun
     }
     let mut view = spec(McpTransport::Http);
     view.url = url.to_string();
-    let unsupported = (entry.get("type").and_then(Value::as_str) == Some("sse")).then(|| "Uses SSE, which the Agent CLI doesn't support.".to_string());
+    let unsupported = (entry.get("type").and_then(Value::as_str) == Some("sse")).then(|| "Uses SSE, which Agent doesn't support.".to_string());
     if unsupported.is_some() {
         view.transport = McpTransport::Unsupported;
     }

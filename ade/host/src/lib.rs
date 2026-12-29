@@ -206,6 +206,7 @@ pub fn prepare(root: &Path, args: &[String], bench: bool) -> Result<Store, Refus
 pub fn start(app: &AppHandle, root: &Path, store: Store, args: &[String], bench: bool) -> Result<(), String> {
     let cwd = std::env::current_dir().unwrap_or_default();
     let args = args.get(1..).unwrap_or_default();
+    ade_core::agents::built_in::install(root);
     secret_provider::configure(&store);
     let clients = client_access::ClientAccess::open(root);
     clients.apply_policy(&store.policy).map_err(|error| format!("Cannot enforce managed client policy: {}", ade_core::log::redact(&error)))?;

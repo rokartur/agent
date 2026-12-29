@@ -175,7 +175,7 @@ impl Primary {
         match self {
             // The reason the project gives is shown instead.
             Primary::Unavailable => "",
-            Primary::Retry => "Retry connecting to Agent CLI",
+            Primary::Retry => "Retry connecting to Agent",
             Primary::Update => "Update queued message",
             Primary::Stop => "Stop",
             Primary::Resume => "Resume thread",

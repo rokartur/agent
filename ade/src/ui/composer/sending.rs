@@ -1231,7 +1231,7 @@ impl Composer {
             return Err(SHELL_ELSEWHERE.into());
         }
         if self.facts.state.missing_agent && !is_command(message) {
-            return Err("Agent CLI is unavailable. Your draft is still here. Choose an installed agent or open provider settings, then retry.".into());
+            return Err("Agent is unavailable. Your draft is still here. Choose an installed agent or open provider settings, then retry.".into());
         }
         if let Some(goal) = self.goal(message, files.len())?.filter(|_| self.facts.goals == Some(goals::Adapter::Codex)) {
             let answer = self.codex_goal(goal.action.id().into(), goal.objective, cx);

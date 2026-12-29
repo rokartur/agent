@@ -138,7 +138,7 @@ impl Page<'_> {
             }
             let ask = Confirm {
                 title: "Allow full access?".into(),
-                description: "New Agent CLI sessions can run commands and edit files without asking. Deny rules still apply.".into(),
+                description: "New Agent sessions can run commands and edit files without asking. Deny rules still apply.".into(),
                 button: "Allow full access".into(),
                 danger: true,
             };
@@ -240,7 +240,7 @@ impl Page<'_> {
             Button::new("add folder").variant(Variant::Secondary).size_of(Size::Sm).label(tr("Add folder", cx)).disabled(!able).on_click(move |_, window, cx| add(Draft::text(&draft, cx), window, cx));
         let form = div().flex().items_center().gap(px(8.)).child(input).child(button);
         Row::new(tr("Other folders the sandbox may write", cx))
-            .description(tr("Besides the project, the temporary folder and the Agent CLI's cache.", cx))
+            .description(tr("Besides the project, the temporary folder and Agent's cache.", cx))
             .child(div().flex().flex_col().gap(px(8.)).children(known).child(form))
             .into_any_element()
     }
@@ -289,7 +289,7 @@ pub fn agent_defaults(area: &'static str, locked: bool, window: &mut Window, cx:
     if let Some((title, rows)) = own {
         let about = match if managed { policy::managed_by(window, cx) } else { None } {
             Some(by) => by,
-            None => div().child("Applies to new Agent CLI sessions on this device.").into_any_element(),
+            None => div().child("Applies to new Agent sessions on this device.").into_any_element(),
         };
         body.push(Section::new(tr(title, cx)).id(format!("agent-defaults-{area}")).description(about).child(Group::new().children(rows)).into_any_element());
     }

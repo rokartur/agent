@@ -310,7 +310,7 @@ describe("primaryAction (CHAT-17, CHAT-18, CHAT-19)", () => {
     });
     expect(at({ missingAgent: true, content: true })).toEqual({
       kind: "retry",
-      label: "Retry connecting to Agent CLI",
+      label: "Retry connecting to Agent",
     });
     // A command needs no agent.
     expect(at({ missingAgent: true, content: true, served: true, command: true }).kind).toBe("run");

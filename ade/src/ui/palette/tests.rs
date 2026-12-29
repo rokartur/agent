@@ -53,7 +53,7 @@ fn a_command_runs_and_one_that_cannot_says_why_and_stays(cx: &mut TestAppContext
     let (stage, cx) = opened(cx, Kind::Commands);
     cx.simulate_input("restart agent session");
     assert_eq!(rows(cx).first().map(String::as_str), Some("Restart agent session"));
-    assert!(says("Connect an Agent CLI session first.", cx));
+    assert!(says("Connect an Agent session first.", cx));
     cx.simulate_keystrokes("enter");
     assert_eq!(cx.update(|window, cx| shown(window, cx)), Some(Kind::Commands));
     assert_eq!(stage.went(), []);

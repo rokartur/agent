@@ -348,7 +348,7 @@ test("Limits shows what an agent reported with when, and CLI accounts only by a 
   await expect(reported).toContainText(/Resets in 1h/);
   await expect(reported.getByRole("button", { name: "Open Beta" })).toBeVisible();
 
-  const accounts = page.getByRole("region", { name: "Agent CLI accounts" });
+  const accounts = page.getByRole("region", { name: "Agent accounts" });
   await expect(accounts).toContainText("…0001");
   expect(await page.innerText()).not.toContain("acct-secret");
   await app.quit();

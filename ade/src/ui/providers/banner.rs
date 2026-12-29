@@ -167,7 +167,7 @@ fn banner(session: &str, limits: &Rc<SessionLimits>, running: bool, note: String
         _ => String::new(),
     };
     let lines = [
-        if limits.agent_cli { "Agent CLI moves to another of its accounts itself; /account in the session picks one.".into() } else { String::new() },
+        if limits.agent_cli { "Agent moves to another of its accounts itself; /account in the session picks one.".into() } else { String::new() },
         waits,
         if running { "A switch waits for the turn to end.".into() } else { String::new() },
         note,

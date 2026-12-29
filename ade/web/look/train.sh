@@ -21,7 +21,7 @@ while :; do
   (until grep -q "the app is ready" "$out/building.log"; do sleep 2; done; echo "$tip" > "$out/built") &
   ready=$!
   offload "ulimit -n 10240; export PATH=\$HOME/.cargo/bin:\$HOME/.bun/bin:/opt/homebrew/bin:\$PATH
-    (cd cli && cargo build --locked -q) && cd ade && cargo build -q -p ade --features driver && cargo build -q -p ade-host --bins || exit 1
+    (cd cli && cargo build --locked -q) && cd ade && cargo build -q -p ade --features driver && cargo build -q -p ade-agent -p ade-host --bins || exit 1
     runs=\$HOME/offload.noindex/ade-gpui-runs new=\$HOME/offload.noindex/ade-gpui-runs/trunk-$tip
     rm -rf \$new; mkdir -p \$new/ade/target/debug \$new/cli/target/debug
     (cd .. && for f in \$(ls -A | grep -vxE 'ade|cli|.git|.agents|target'); do cp -cR \$f \$new/; done

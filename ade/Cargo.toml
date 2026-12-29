@@ -1,8 +1,8 @@
 [workspace]
-members = [".", "core", "host"]
+members = [".", "agent", "core", "host"]
 exclude = ["vendor"]
 # Plain cargo commands in ade/ (the gate, CI) cover every crate's tests.
-default-members = [".", "core", "host"]
+default-members = [".", "agent", "core", "host"]
 
 # One version for all: the update check and the ACP client info read CARGO_PKG_VERSION in each crate.
 [workspace.package]

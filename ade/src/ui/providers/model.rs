@@ -59,7 +59,7 @@ pub fn run_path(run: RunPath) -> &'static str {
         RunPath::Codex => "Codex app server",
         RunPath::Acp => "Agent Client Protocol",
         RunPath::Terminal => "Runs in a terminal",
-        RunPath::AgentServe => "Agent CLI session server",
+        RunPath::AgentServe => "Built into this app",
     }
 }
 
@@ -69,7 +69,7 @@ pub fn model_source(source: ModelSource) -> &'static str {
         ModelSource::Fx => "fx lists the models of its backends.",
         ModelSource::Kiro => "Kiro lists the models of the signed-in account.",
         ModelSource::Session => "The agent names its models when a session starts. Load models starts it once to read them.",
-        ModelSource::AgentCli => "Agent CLI keeps its own models: /model in an Agent CLI session.",
+        ModelSource::AgentCli => "Agent keeps its own models: /model in an Agent session.",
         ModelSource::None => "The agent picks its model in its own terminal.",
     }
 }

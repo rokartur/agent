@@ -197,13 +197,13 @@ pub fn section(group: Group, locked: bool, window: &mut Window, cx: &mut App) ->
             let effort = choice(tr("Implementation effort", cx), tr("Reasoning level for implementation tasks.", cx), limits.text("implementation_effort"), efforts, disabled, |value, cx| {
                 save_limit(Group::Subagents, "implementation_effort", Some(value.into()), cx).detach();
             });
-            ("Agent CLI subagents", vec![concurrency, effort, model, running, started])
+            ("Agent subagents", vec![concurrency, effort, model, running, started])
         }
-        Group::Accounts => ("Agent CLI account limits", accounts(&limits, window, cx)),
+        Group::Accounts => ("Agent account limits", accounts(&limits, window, cx)),
         Group::HeadroomEnv => ("Headroom service", vec![environment(&limits, window, cx)]),
     };
     let managed = if limits.managed { policy::managed_by(window, cx) } else { None };
-    let words = div().child(tr("Applies to new Agent CLI sessions on this device.", cx)).children(managed);
+    let words = div().child(tr("Applies to new Agent sessions on this device.", cx)).children(managed);
     let error = (!limits.error.is_empty()).then(|| super::layout::problem(limits.error.clone(), cx));
     Some(Section::new(tr(title, cx)).id(format!("agent-{}", group.key())).description(words).child(Rows::new().children(rows)).children(error).into_any_element())
 }

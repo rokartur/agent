@@ -77,7 +77,7 @@ fn show(device: Entity<Device>, closed: Closed, window: &mut Window, cx: &mut Ap
         let close = dialog.clone();
         let close: Closed = Rc::new(move |window, cx| close.close(window, cx));
         let content = draw(&device, close, closed.clone(), window, cx);
-        div().child(Header::new(dialog).title(title).description("Agent CLI accounts on this device")).child(body().child(content))
+        div().child(Header::new(dialog).title(title).description("Agent accounts on this device")).child(body().child(content))
     })
     .name(title)
     .w(px(576.))

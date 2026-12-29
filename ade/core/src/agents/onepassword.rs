@@ -21,7 +21,7 @@ pub fn private_environment() -> &'static [&'static str] {
     &["OP_CONNECT_HOST", "OP_CONNECT_TOKEN", "OP_SERVICE_ACCOUNT_TOKEN"]
 }
 pub fn child_command(program: &str) -> Command {
-    let mut command = Command::new(program);
+    let mut command = Command::new(super::built_in::resolved(program));
     for name in private_environment() {
         command.env_remove(name);
     }

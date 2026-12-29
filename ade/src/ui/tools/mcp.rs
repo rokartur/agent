@@ -92,7 +92,7 @@ fn server(tools: &Tools, view: &ToolSettingsView, row: &McpServerRow, window: &m
         count => place.push_str(&format!(" · also in {} other files", count - 1)),
     }
     if row.transport == McpTransport::Http && !signs && !row.signed_in && row.error.is_none() {
-        place.push_str(" · If it asks for a login, sign in from the Agent CLI's /mcp.");
+        place.push_str(" · If it asks for a login, sign in from Agent's /mcp.");
     }
     let mut buttons = Vec::new();
     if let (true, Some(project)) = (waiting, &tools.project) {
@@ -161,7 +161,7 @@ fn remove(tools: &Tools, scope: McpScope, name: &str, path: &str, window: &mut W
 fn sign_out(tools: &Tools, name: &str, window: &mut Window, cx: &mut App) {
     let ask = Confirm {
         title: format!("Sign out of {name}?").into(),
-        description: Some("The stored login is deleted from ~/.agents/mcp-auth.json on this device. Nothing is sent to the server. Sign in again from the Agent CLI's /mcp.".into()),
+        description: Some("The stored login is deleted from ~/.agents/mcp-auth.json on this device. Nothing is sent to the server. Sign in again from Agent's /mcp.".into()),
         label: "Sign out".into(),
         danger: true,
         more: None,

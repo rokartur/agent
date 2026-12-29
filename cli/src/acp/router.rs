@@ -94,7 +94,7 @@ fn start(message: &Value, session_id: Option<String>, initialize: &Value, args: 
     if !Path::new(cwd).is_absolute() || !Path::new(cwd).is_dir() {
         return Err((INVALID_PARAMS, format!("cwd must be the absolute path of a directory, not {cwd:?}.")));
     }
-    let exe = std::env::current_exe().map_err(|e| (INTERNAL_ERROR, format!("Cannot find the agent binary: {e}")))?;
+    let exe = crate::process::own_program().map_err(|e| (INTERNAL_ERROR, e))?;
     let mut child = crate::process::command(exe)
         .args(args)
         .current_dir(cwd)

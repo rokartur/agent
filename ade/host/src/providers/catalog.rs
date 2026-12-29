@@ -78,7 +78,7 @@ const FINISH: &str = "Finish the sign-in in the terminal or the browser it opens
 const SLASH_LOGIN: &str = "Type /login in the agent, finish the sign-in, then close the terminal.";
 const LOGIN_PANEL: &str = "Pick a provider on the /login panel, finish its sign-in, then close the terminal.";
 const AGENT_CLI: &str =
-    "Agent CLI keeps its own providers, accounts and limits: /login, /account and /usage in an Agent CLI session. It moves to another account at a limit by itself, as its accounts settings say.";
+    "Agent keeps its own providers, accounts and limits: /login, /account and /usage in an Agent session. It moves to another account at a limit by itself, as its accounts settings say.";
 
 const BASE: Entry =
     Entry { known: None, id: "", name: "", t3: None, command: &[], install: "", login: &[], logout: &[], methods: &[], hint: FINISH, sign_in: SignIn::Unknown, models: ModelSource::Session, note: "" };

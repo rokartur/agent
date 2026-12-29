@@ -301,7 +301,7 @@ const BUILT_IN: readonly SettingsSectionDefinition[] = [
       },
       {
         id: "agent-subagents",
-        title: msg("Agent CLI subagents"),
+        title: msg("Agent subagents"),
         searchTerms: [
           msg("subagents concurrency implementation_effort max_running max_sessions model children StartSession"),
         ],
@@ -513,7 +513,7 @@ const BUILT_IN: readonly SettingsSectionDefinition[] = [
       },
       {
         id: "agent-accounts",
-        title: msg("Agent CLI account limits"),
+        title: msg("Agent account limits"),
         searchTerms: [msg("accounts fallback_model when_all_over_limit default provider least-used block")],
       },
       {
@@ -534,7 +534,7 @@ const BUILT_IN: readonly SettingsSectionDefinition[] = [
       {
         id: "agent-preferences",
         targetId: "settings-page-providers",
-        title: msg("Agent CLI preferences"),
+        title: msg("Agent preferences"),
         searchTerms: [msg("provider order sort models web search context windows headroom proxy url token")],
       },
     ],

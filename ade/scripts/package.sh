@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Packages the app that `cargo build --release --locked -p ade -p ade-host --bins` built into dist: macOS Agent.app
-# signed by sign.sh and zipped; Windows and Linux an ADE folder with the binary, zipped or tarred. Beside the binary goes
-# web, the page phones and browsers get, which `bun run build` makes in ade/web.
+# Packages the app that `cargo build --release --locked -p ade -p ade-agent -p ade-host --bins` built into dist: macOS Agent.app
+# signed by sign.sh and zipped; Windows and Linux an ADE folder with the binary, zipped or tarred. Beside the binary go
+# ade-agent, the agent the app brings of its own, and web, the page phones and browsers get, which `bun run build` makes in ade/web.
 # Prints the download and installed size. Usage: package.sh [--target x86_64-pc-windows-msvc]
 # ADE_PROFILE=debug packages a debug build, for the end to end tests.
 #
@@ -107,6 +107,7 @@ case "$platform" in
         mkdir -p "$contents/MacOS" "$contents/Resources"
         cp "$release/ade" "$contents/MacOS/ade-tauri"
         cp "$release/ade-voice" "$contents/MacOS/ade-voice"
+        cp "$release/ade-agent" "$contents/MacOS/ade-agent"
         cp -R web/dist "$contents/Resources/web"
         # actool writes nothing and exits 0 unless the icon is named after --app-icon, hence Icon/AppIcon.icon.
         partial=$(mktemp)
@@ -128,6 +129,7 @@ case "$platform" in
         installed=$out/ADE
         mkdir "$installed"
         cp "$release/ade.exe" "$installed/ade-tauri.exe"
+        cp "$release/ade-agent.exe" "$installed/"
         cp -R web/dist "$installed/web"
         archive=$out/ADE-windows-x86_64.zip
         update_target=windows-x86_64
@@ -136,6 +138,7 @@ case "$platform" in
         installed=$out/ADE
         mkdir "$installed"
         cp "$release/ade" "$installed/ade-tauri"
+        cp "$release/ade-agent" "$installed/"
         cp -R web/dist "$installed/web"
         archive=$out/ADE-linux-x86_64.tar.gz
         update_target=linux-x86_64

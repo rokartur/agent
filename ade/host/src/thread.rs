@@ -241,7 +241,7 @@ pub async fn rewind_session(app: AppHandle, id: String, nth: usize, scope: Rewin
         let served = agents::attaches(&crate::ipc::launch_of(&store, &meta).0);
         if !served {
             if matches!(scope, RewindScope::Code | RewindScope::Summary) {
-                return Err("Only an Agent CLI session can keep the conversation or summarize it.".into());
+                return Err("Only an Agent session can keep the conversation or summarize it.".into());
             }
             if files {
                 if meta.remote_host().is_some() {

@@ -529,7 +529,7 @@ fn labels(plugins: &[PluginStatus], provider: &str, account: &str) -> Vec<String
 /// Agent CLI's own accounts, models and usage, read from a live `agent serve` session with its slash commands.
 fn agent_cli(session: Option<&SessionLink>, window: &mut Window, cx: &mut App) -> AnyElement {
     let Some(session) = session.filter(|session| session.slash_commands) else {
-        return Part::new("Agent CLI").about("Open a thread to see its models, limits and plugins here.").build(cx);
+        return Part::new("Agent").about("Open a thread to see its models, limits and plugins here.").build(cx);
     };
     let of = session.id.clone();
     let plugins = query::blocking(format!("session-plugins/{of}"), move |app| Ok(session_plugin_status(app.state(), app.state(), of.clone())), cx);
@@ -591,14 +591,14 @@ fn agent_cli(session: Option<&SessionLink>, window: &mut Window, cx: &mut App) -
     };
     let answer = now.as_ref().filter(|_| rows.is_empty()).and_then(|(kind, reply)| match kind {
         Kind::Usage => {
-            let words: SharedString = if reply.text.is_empty() { "Agent CLI reported no usage.".into() } else { reply.text.clone().into() };
+            let words: SharedString = if reply.text.is_empty() { "Agent reported no usage.".into() } else { reply.text.clone().into() };
             let block = text(div(), 400, 12., 16.).font_family(mono_family(cx)).p(px(12.)).child(words);
             Some(div().overflow_hidden().rounded(radius::XL).bg(back).child(ScrollArea::plain("cli usage", ScrollbarAxis::Vertical).max_h(px(256.)).child(block)).into_any_element())
         }
         _ => (!reply.text.is_empty()).then(|| quiet(reply.text.clone(), cx).into_any_element()),
     });
-    Part::new("Agent CLI")
-        .about("Read from this session's CLI with /account, /model and /usage.")
+    Part::new("Agent")
+        .about("Read from this session with /account, /model and /usage.")
         .child(div().flex().flex_wrap().gap(px(8.)).children(choices))
         .children((!error.is_empty()).then(|| quiet(error, cx).id("cli error").role(Role::Alert).text_color(danger)))
         .children((!said.is_empty()).then(|| quiet(said.clone(), cx).id("cli said").role(Role::Status)))

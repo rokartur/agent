@@ -236,7 +236,7 @@ describe("the sections of Settings", () => {
         },
         {
           id: "agent-subagents",
-          title: "Agent CLI subagents",
+          title: "Agent subagents",
           searchTerms: [
             "subagents concurrency implementation_effort max_running max_sessions model children StartSession",
           ],

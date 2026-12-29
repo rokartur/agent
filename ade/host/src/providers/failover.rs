@@ -99,7 +99,7 @@ pub(super) fn switch_checked(app: &AppHandle, id: &str, account: &str, grok_from
     }
     let command = crate::ipc::command_of(&meta);
     if agents::attaches(&command) {
-        return Err("Agent CLI switches its accounts itself: pick one with /account in the session.".into());
+        return Err("Agent switches its accounts itself: pick one with /account in the session.".into());
     }
     let known = agents::known(&command).filter(|known| !known.home.is_empty());
     let known = known.ok_or_else(|| format!("{} keeps one login of its own, so it has no accounts here.", agents::name(&command)))?;

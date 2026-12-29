@@ -2163,7 +2163,7 @@ pub async fn session_handoff_status(app: AppHandle, id: String, wait_for_idle: O
         return Err("Private conversations cannot move between computers.".into());
     }
     if !agents::attaches(&meta.command) {
-        return Err("Only a session hosted by Agent CLI can continue on another machine. Your conversation is unchanged.".into());
+        return Err("Only a session hosted by Agent can continue on another machine. Your conversation is unchanged.".into());
     }
     let adapter = agent(&live, &meta, &launch).await?;
     let Agent::Attach(attach) = &*adapter else { return Err("The session is using another adapter.".into()) };
@@ -2204,7 +2204,7 @@ pub async fn session_shell(app: AppHandle, id: String, text: Option<String>, tic
         (None, Some(ticket)) => json!({"method":"shell_run","ticket":ticket}),
         _ => return Err("Review the command in the composer without including credentials.".into()),
     };
-    const CLOSED: &str = "Reconnect to the local Agent CLI session and review the command again.";
+    const CLOSED: &str = "Reconnect to the local Agent session and review the command again.";
     let live = app.state::<Sessions>().live.lock().unwrap().get(&id).cloned().ok_or(CLOSED)?;
     let adapter = live.agent.lock().unwrap().clone();
     let Some(Agent::Attach(attach)) = adapter.as_deref() else { return Err(CLOSED.into()) };
@@ -2280,7 +2280,7 @@ pub(crate) async fn remote_files(app: &AppHandle, id: &str, cwd: &str, request: 
 pub async fn control(app: &AppHandle, id: &str, request: Value) -> Result<SessionReply, String> {
     let (meta, launch, live) = prepare(app, id)?;
     if !agents::attaches(&meta.command) {
-        return Err("This action requires an Agent CLI session. Your conversation has not changed.".into());
+        return Err("This action requires an Agent session. Your conversation has not changed.".into());
     }
     let adapter = agent(&live, &meta, &launch).await?;
     let Agent::Attach(attach) = &*adapter else { return Err("The session is using another adapter.".into()) };
@@ -2295,7 +2295,7 @@ pub async fn control(app: &AppHandle, id: &str, request: Value) -> Result<Sessio
     if fresh {
         app.state::<Sessions>().fresh.lock().unwrap().note(&meta, &value);
     }
-    let mut reply: SessionReply = serde_json::from_value(value).map_err(|_| "Agent CLI returned an unreadable reply. Check the session before trying again.")?;
+    let mut reply: SessionReply = serde_json::from_value(value).map_err(|_| "Agent returned an unreadable reply. Check the session before trying again.")?;
     reply.defer_clear = defer_clear.then_some(true);
     // A fork made on a remote server lives there. A move alone supplies a different destination.
     if reply.session.is_some() && reply.host.is_none() {
@@ -2839,7 +2839,7 @@ pub async fn close_session(window: Window, store: State<'_, Mutex<Store>>, sessi
     let live = all.get(&id).ok_or("This session is already disconnected. Reopen it from the sidebar.")?;
     let adapter = live.agent.lock().unwrap().clone();
     let Some(Agent::Attach(attach)) = adapter.as_deref() else {
-        return Err("Only an attached Agent CLI session can be detached. The current agent was left running.".into());
+        return Err("Only an attached Agent session can be detached. The current agent was left running.".into());
     };
     let meta = store.session(&id).ok_or("Session no longer available.")?;
     if meta.agent_session.is_empty() {
@@ -3116,7 +3116,7 @@ async fn apply_picker(live: &Arc<Live>, agent: &Agent, before: u64, category: &'
 
 async fn start_agent(live: &Live, meta: &SessionMeta, launch: &Launch) -> Result<Agent, String> {
     if meta.private && !agents::attach::private_command(&meta.command) {
-        return Err("The selected adapter cannot keep this session private. Restore Agent CLI and retry. No prompt was sent.".into());
+        return Err("The selected adapter cannot keep this session private. Restore Agent and retry. No prompt was sent.".into());
     }
     let events = live.events.clone();
     // Read a repository-specific GitHub login only for a trusted local project.

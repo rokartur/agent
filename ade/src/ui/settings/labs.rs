@@ -203,7 +203,7 @@ fn shared(change: Option<Value>, cx: &App) -> Task<Result<Value, String>> {
 
 fn gateway(window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
     let state = switched("mcp gateway", shared, window, cx);
-    let words = "Let new local agents in trusted projects use selected tools through Agent CLI. Sign in under Tools, then choose the servers below. Restart an existing agent to add tools. Turning this off keeps your choices and blocks further calls.";
+    let words = "Let new local agents in trusted projects use selected tools through Agent. Sign in under Tools, then choose the servers below. Restart an existing agent to add tools. Turning this off keeps your choices and blocks further calls.";
     let now = state.read(cx);
     let (on, fixed, managed, error) = (now.flag("enabled"), now.fixed(), now.flag("locked"), now.error.clone());
     let servers = now.now.as_ref().and_then(|now| now["servers"].as_array().cloned()).unwrap_or_default();

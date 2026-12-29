@@ -617,7 +617,7 @@ fn describe(home: &Path, root: &Path, probed: Option<&Probed>, action: &Action) 
             true,
             false,
         ),
-        Action::AgentUpdate { .. } if local => return Err("Update the Agent CLI of this computer in Settings, About. Nothing was changed.".into()),
+        Action::AgentUpdate { .. } if local => return Err("The agent of this computer is part of the app and updates with it. Nothing was changed.".into()),
         Action::AgentUpdate { .. } => (
             format!("Update agent on {label}"),
             vec![
@@ -1094,7 +1094,7 @@ fn handoff(view: &EnvironmentsView, session: Option<&store::SessionMeta>, runnin
     let Some(meta) = session else { return HandoffView { source: LOCAL.into(), blocked: "This session no longer exists.".into(), targets: Vec::new() } };
     let source = attach::host(&meta.command).unwrap_or(LOCAL).to_string();
     let blocked = if !agents::attaches(&meta.command) {
-        "Only an Agent CLI session moves to another computer: it carries the conversation and the checkout. This session runs another agent and stays here."
+        "Only an Agent session moves to another computer: it carries the conversation and the checkout. This session runs another agent and stays here."
     } else if meta.private {
         "Private conversations cannot move between computers."
     } else if meta.agent_session.is_empty() || (meta.worked == 0 && meta.title.is_empty()) {
@@ -1317,7 +1317,7 @@ mod tests {
         let remote = handoff(&shown, Some(&meta(&["agent", "serve", "--on", "studio"], "abc-1", false)), false);
         assert_eq!(remote.source, "studio");
         assert!(!remote.targets.iter().any(|target| target.name == "studio"));
-        assert!(handoff(&shown, Some(&meta(&["claude-code-acp"], "abc-1", false)), false).blocked.contains("Only an Agent CLI session"));
+        assert!(handoff(&shown, Some(&meta(&["claude-code-acp"], "abc-1", false)), false).blocked.contains("Only an Agent session"));
         assert!(handoff(&shown, Some(&meta(&["agent", "serve"], "", false)), false).blocked.contains("no saved conversation"));
         // The agent has started and named its session, but nobody has asked it anything.
         let unasked = store::SessionMeta { title: String::new(), ..cli.clone() };

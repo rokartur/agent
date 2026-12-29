@@ -42,7 +42,7 @@ mkdir -p ../target/Resources && ln -sfn \$page ../target/Resources/web
 behind=\$PWD/../target/.e2e-behind.dylib
 [[ \$behind -nt ../scripts/e2e-behind.m ]] || clang -dynamiclib -fobjc-arc -framework AppKit ../scripts/e2e-behind.m -o "\$behind"
 export ADE_AGENT_CLI=\$PWD/../../cli/target/debug/agent ADE_APP=\$PWD/../target/debug/ade ADE_E2E_PORT=$port ADE_TEST_BEHIND=\$behind
-${ADE_SMALL:+export ADE_SMALL=$ADE_SMALL ADE_OVERFLOW=\$PWD/../target/overflow.txt; rm -f ../target/overflow.txt}
+${ADE_SMALL:+export ADE_SMALL=$ADE_SMALL ADE_OVERFLOW=\$PWD/../target/overflow.txt; rm -rf ../target/overflow.txt*}
 ${ADE_TEST_CYCLES:+export ADE_TEST_CYCLES=$ADE_TEST_CYCLES}
 if [[ -n "${ADE_PACKAGE:-}" ]]; then
   [[ -f dist/mobile.html ]] || bun run build > /dev/null || exit 1

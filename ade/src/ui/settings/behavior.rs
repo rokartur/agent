@@ -132,7 +132,7 @@ fn within(field: &str, typed: &str) -> bool {
 }
 
 fn section(id: &str, title: &str, rows: Vec<AnyElement>, cx: &App) -> AnyElement {
-    Section::new(tr(title, cx)).id(id.to_string()).description(tr("Applies to new Agent CLI sessions on this device.", cx)).child(Group::new().children(rows)).into_any_element()
+    Section::new(tr(title, cx)).id(id.to_string()).description(tr("Applies to new Agent sessions on this device.", cx)).child(Group::new().children(rows)).into_any_element()
 }
 
 /// The sections of `area` (appearance, general, chat, labs, tools) from `data`, what [`super::limits::routing`] holds.

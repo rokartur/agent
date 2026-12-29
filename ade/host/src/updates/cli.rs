@@ -1,4 +1,4 @@
-//! Updating the Agent CLI that `agent serve` runs, from the app: T3 Code's "Update server", as `agent update` does it.
+//! Updating the Agent CLI on `PATH`, a program beside the app's own agent, from the app: T3 Code's "Update server", as `agent update` does it.
 //! The CLI keeps its own channel, download check and atomic replace (`cli/src/update.rs`); the app runs it, shows its
 //! output and exit code, and can stop it. A stop leaves the installed binary: the CLI swaps it by one rename, at the end.
 //!
@@ -118,7 +118,8 @@ const CHECK_LIMIT: Duration = Duration::from_secs(30);
 /// Installs nothing. A CLI from before `--check` refuses the argument, so it is offered without a version.
 pub fn check(program: Option<&Path>) -> CliCheck {
     let Some(program) = program else {
-        return CliCheck { message: Some("Agent cannot find the agent CLI on its PATH.".into()), ..CliCheck::default() };
+        // The app has its own agent, so a computer without the CLI has nothing to update.
+        return CliCheck { latest: Some(String::new()), ..CliCheck::default() };
     };
     let Some(current) = version(program) else {
         return CliCheck { message: Some(format!("{} does not answer --version.", program.display())), ..CliCheck::default() };
@@ -562,7 +563,7 @@ mod tests {
                 assert_eq!(check(Some(&program)), expected, "{name}");
                 std::fs::remove_dir_all(folder(&program)).unwrap();
             }
-            assert_eq!(check(None).message.as_deref(), Some("Agent cannot find the agent CLI on its PATH."));
+            assert_eq!(check(None), CliCheck { latest: Some(String::new()), ..CliCheck::default() }, "the app needs no CLI");
         }
 
         /// A CLI slow to say its version holds no command: the start answers at once, and a stop then keeps the

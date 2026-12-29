@@ -133,7 +133,7 @@ pub const BUILT_IN: &[Fixed] = &[
     ]),
     section("chat", "Chat", Preferences, "message-square-text").device().rows(&[
         row("agent-defaults-chat", "Reasoning effort", &["thinking model high low medium minimal max"]),
-        row("agent-subagents", "Agent CLI subagents", &["subagents concurrency implementation_effort max_running max_sessions model children StartSession"]),
+        row("agent-subagents", "Agent subagents", &["subagents concurrency implementation_effort max_running max_sessions model children StartSession"]),
         row("agent-compaction", "Context management", &["auto_compact precompute_compaction reserve_tokens condense.enabled automatic compaction background summaries reserved tokens old tool results"]),
         row("agent-style", "Response style", &["ponytail caveman ultracave megacave output_style Claude Code concise"]),
         row("show-skills-in-slash-menu", "Show skills in the slash menu", &["slash commands skills"]),
@@ -169,11 +169,11 @@ pub const BUILT_IN: &[Fixed] = &[
         row("usage-providers", "Usage providers", &["CLIProxyAPI", "Add hub", "Management key", "HTTP quota"]),
         row("agent-providers", "Agent providers", &["agents cli install sign in subscription api key models usage limit fallback"]).at("settings-page-providers"),
         row("agent-account-rules", "Accounts and limits", &["accounts start_on switch_at_percent threshold soonest reset least used usage limit"]),
-        row("agent-accounts", "Agent CLI account limits", &["accounts fallback_model when_all_over_limit default provider least-used block"]),
+        row("agent-accounts", "Agent account limits", &["accounts fallback_model when_all_over_limit default provider least-used block"]),
         row("agent-headroom_env", "Headroom service", &["headroom_env HEADROOM_TOOL_SEARCH service environment"]),
         row("agent-custom-providers", "Custom CLI providers", &["custom_providers endpoint model api_key_env base_url responses messages chat completions"]),
         row("agent-defaults-providers", "Models and generation", &["default small image model speed fast ultrafast message threads prompt cache lifetime"]),
-        row("agent-preferences", "Agent CLI preferences", &["provider order sort models web search context windows headroom proxy url token"]).at("settings-page-providers"),
+        row("agent-preferences", "Agent preferences", &["provider order sort models web search context windows headroom proxy url token"]).at("settings-page-providers"),
     ]),
     section("bots", "Bots", Agents, "users").device().rows(&[
         row("bots", "Bots", &["captains team inbox calendar active work grok import read-only"]),

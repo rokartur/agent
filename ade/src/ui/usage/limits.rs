@@ -182,7 +182,7 @@ fn accounts(limits: &UsageLimits, now: i64, room: Pixels, cx: &App) -> impl Into
     let tag = format::tag(cx);
     let about = "What each account spent in the 5-hour and 7-day windows the CLI reads limits in. The CLI asks the provider for the remaining allowance when it runs and keeps no percent on disk, so run /usage in \
                  the CLI for it.";
-    let section = section("usage-accounts", "Agent CLI accounts", about, cx);
+    let section = section("usage-accounts", "Agent accounts", about, cx);
     if limits.accounts.is_empty() {
         return section.child(quiet("No request in the last 7 days was made with a subscription account.", cx));
     }

@@ -553,7 +553,7 @@ impl UsagePage {
             let (title, about) = if filtered {
                 ("Every provider is hidden", "Show a provider to see its usage again.")
             } else {
-                ("No usage in this period", "Requests from the Agent CLI and from sessions run here appear once an agent replies.")
+                ("No usage in this period", "Requests from Agent and from sessions run here appear once an agent replies.")
             };
             let all = filtered.then(|| div().flex().justify_center().child(action("all", "Show all providers").on_click(cx.listener(|page, _, _, cx| page.show_all(cx)))));
             return div().flex().flex_col().gap(px(16.)).child(EmptyState::new("nothing", title).icon(icon("chart-pie", 16.)).description(about).children(all)).children(lines).into_any_element();

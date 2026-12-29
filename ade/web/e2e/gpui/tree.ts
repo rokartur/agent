@@ -621,9 +621,13 @@ export function outline(node: Node, depth = 0): string {
   return `${"  ".repeat(depth)}${line}\n${node.children.map((child) => outline(child, depth + 1)).join("")}`;
 }
 
+/** The dialogs seen with ADE_OVERFLOW, which `Page.tree` takes a picture of. */
+export const dialogs = new Set<string>();
+
 /** For ADE_OVERFLOW: a line in that file for each dialog that is not inside its window. */
 function note(raw: Raw, name: unknown, [wide, high]: [number, number]) {
   const [x, y, width, height] = raw.box;
+  dialogs.add(String(name ?? "unnamed"));
   if (x >= -1 && y >= -1 && x + width <= wide + 1 && y + height <= high + 1) return;
   appendFileSync(process.env.ADE_OVERFLOW!, `${JSON.stringify({ name, box: raw.box.map(Math.round), window: [wide, high] })}\n`);
 }

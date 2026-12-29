@@ -214,7 +214,7 @@ impl Doctor {
             .control(controls(picker.into_iter().chain([check.into_any_element()])))
             .children(error)
             .children(lines);
-        let words = tr("Runs agent doctor from the Agent CLI: each saved account is checked and answers in one line. It runs only when you ask.", cx);
+        let words = tr("Runs agent doctor from Agent: each saved account is checked and answers in one line. It runs only when you ask.", cx);
         section("doctor-accounts", tr("Accounts", cx)).description(about(words, cx)).child(group(vec![row.into_any_element()], cx)).into_any_element()
     }
 }

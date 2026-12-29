@@ -89,7 +89,7 @@ fn plugins(tools: &Tools, view: &PluginsView, window: &mut Window, cx: &mut App)
         rows.push(note("No plugins installed or bundled.", false, window, cx).into_any_element());
     }
     rows.extend(view.plugins.iter().map(|row| plugin(tools, &command, &running, view.cli, row, cx)));
-    let words = format!("Installed in `{}`. Installing, updating and removing run the Agent CLI's own `agent plugin`; sessions load the change when they next start.", view.dir);
+    let words = format!("Installed in `{}`. Installing, updating and removing run Agent's own `agent plugin`; sessions load the change when they next start.", view.dir);
     let rows = group(rows, cx);
     section("tools-plugins", "Plugins").description(about(words, cx)).child(rows).into_any_element()
 }

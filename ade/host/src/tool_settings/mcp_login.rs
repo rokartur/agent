@@ -23,7 +23,7 @@ static PENDING: Mutex<Option<Pending>> = Mutex::new(None);
 const STOPPED: &str = "The sign-in ended. Start again.";
 const CHANGED: &str = "The MCP server changed. Reload Settings and try again.";
 const DISMISSED: &str = "dismissedMcpSignIns";
-const FAILED: &str = "Sign-in failed. Check the Agent CLI version, OAuth client and redirect, then try again.";
+const FAILED: &str = "Sign-in failed. Check the Agent version, OAuth client and redirect, then try again.";
 
 fn login(name: &str, url: &str, id: &str) -> Result<Value, String> {
     let input = serde_json::to_string(&(name, url)).map_err(|_| CHANGED)?;

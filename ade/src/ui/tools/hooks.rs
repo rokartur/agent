@@ -108,7 +108,7 @@ fn form(tools: &Tools, view: &HooksView, window: &mut Window, cx: &mut App) -> A
             parts.push(window.with_id(("edit hooks", at), |window| edit_hooks(tools, project, file, at == 0, window, cx)));
         }
     }
-    let words = "Commands the Agent CLI runs, kept in `~/.agents/settings.json`. A before_tool hook that fails, crashes or times out refuses the call.";
+    let words = "Commands Agent runs, kept in `~/.agents/settings.json`. A before_tool hook that fails, crashes or times out refuses the call.";
     let rows = group(parts, cx);
     titled("tools-hooks", "Hooks").description(about(words, cx)).action(save).child(rows).into_any_element()
 }
@@ -138,7 +138,7 @@ fn lifecycle(view: &HooksView, cx: &App) -> AnyElement {
         });
         text(div(), 400, 12., 16.).id("lifecycle list").role(Role::List).aria_label(title.clone()).flex().flex_col().gap(px(8.)).pt(px(12.)).children(items).into_any_element()
     };
-    let words = "Commands under hooks in the settings files of the Agent CLI and Claude Code, for events like PreToolUse, PostToolUse, UserPromptSubmit and Stop. Edit them in their file.";
+    let words = "Commands under hooks in the settings files of Agent and Claude Code, for events like PreToolUse, PostToolUse, UserPromptSubmit and Stop. Edit them in their file.";
     Row::new("lifecycle", title).description(tr(words, cx)).child(body).into_any_element()
 }
 

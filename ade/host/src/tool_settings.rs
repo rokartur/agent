@@ -428,7 +428,7 @@ pub async fn provider_routing(store: crate::shell::State<'_, std::sync::Mutex<ad
     if managed && change.is_some() {
         return Err(owner.manages("provider settings"));
     }
-    let mut view = blocking("Agent CLI preferences", move || routing::preferences(&home()?, change)).await?;
+    let mut view = blocking("Agent preferences", move || routing::preferences(&home()?, change)).await?;
     view.locked = locked;
     view.managed = managed;
     Ok(view)
@@ -471,5 +471,5 @@ pub async fn account_usage(store: crate::shell::State<'_, std::sync::Mutex<ade_c
 
 pub async fn device_accounts(store: crate::shell::State<'_, std::sync::Mutex<ade_core::store::Store>>, change: Option<DeviceAccountEdit>) -> Result<DeviceAccounts, String> {
     accounts_unlocked(&store)?;
-    blocking("Agent CLI accounts", move || device_accounts::edit(&home()?, change)).await
+    blocking("Agent accounts", move || device_accounts::edit(&home()?, change)).await
 }
