@@ -1,7 +1,7 @@
 //! The windows of the projects over a real store in a folder of its own: Add project, the scripts of a project, and
 //! the Projects page.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use ade_core::store::Store;
@@ -80,8 +80,8 @@ async fn add_project_walks_folders_with_the_keys_and_adds_the_typed_one(cx: &mut
     until(window, cx, |window, cx| !any_open(window, cx));
     assert!(code.path().join("beta/fresh").is_dir());
     let store = app.state::<Mutex<Store>>();
-    let added: Vec<String> = store.lock().unwrap().projects().iter().map(|project| project.path.clone()).collect();
-    assert_eq!(added, [format!("{base}/beta/fresh")]);
+    let added: Vec<PathBuf> = store.lock().unwrap().projects().iter().map(|project| PathBuf::from(&project.path)).collect();
+    assert_eq!(added, [PathBuf::from(format!("{base}/beta/fresh"))]);
 }
 
 #[gpui_kit::test]

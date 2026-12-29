@@ -387,7 +387,13 @@ mod tests {
 
     #[test]
     fn the_recorder_writes_a_key_as_keybindings_json_does() {
-        let platform = if cfg!(target_os = "macos") { "cmd" } else { "super" };
+        let platform = if cfg!(target_os = "macos") {
+            "cmd"
+        } else if cfg!(windows) {
+            "win"
+        } else {
+            "super"
+        };
         assert_eq!(press("u", "u", "ctrl shift").recorded(), "ctrl-shift-u");
         assert_eq!(press("]", "]", "meta").recorded(), format!("{platform}-]"));
         assert_eq!(press("u", "u", "ctrl alt shift meta").recorded(), format!("ctrl-alt-{platform}-shift-u"));

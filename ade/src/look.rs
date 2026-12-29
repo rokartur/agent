@@ -293,6 +293,10 @@ fn is_dark(appearance: WindowAppearance) -> bool {
 
 /// Asks the system for its accent, off the main thread, and paints with it.
 fn read_accent(cx: &mut App) {
+    // D-Bus answers on a thread of its own, and gpui's test scheduler aborts the program for that.
+    if cfg!(all(test, target_os = "linux")) {
+        return;
+    }
     cx.spawn(async move |cx| {
         let Some(accent) = ade_host::system_accent().await else { return };
         cx.update(|cx| {

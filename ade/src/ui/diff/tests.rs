@@ -85,6 +85,8 @@ fn open(cx: &mut TestAppContext) -> Open {
     git(at, &["init", "-q", "-b", "main"]);
     git(at, &["config", "user.name", "Test"]);
     git(at, &["config", "user.email", "test@example.invalid"]);
+    // Git for Windows would write CRLF where it restores a file.
+    git(at, &["config", "core.autocrlf", "false"]);
     std::fs::write(at.join("one.txt"), BASE).unwrap();
     git(at, &["add", "."]);
     git(at, &["commit", "-qm", "base"]);
