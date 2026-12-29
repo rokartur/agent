@@ -85,7 +85,7 @@ fn help_validation_and_runtime_failures_have_distinct_status_and_streams() {
         (&["message", "absent", "Hi."], "No session absent runs here."),
         (&["status"], "Usage: agent status <text>"),
         (&["status", "Hi."], "ADE is not running"),
-        (&["crew", "peer", "task", "first", "--after", "next"], "\n       agent crew <coordinator> gate <question>"),
+        (&["crew", "peer", "task", "first", "--after", "next"], "\n       agent crew <coordinator> gate [--option <answer>]... <question>"),
     ] {
         let error = run(args, 1).1;
         assert!(error.contains(why), "{args:?} {error}");
