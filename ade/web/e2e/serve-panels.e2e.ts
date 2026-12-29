@@ -273,9 +273,20 @@ async function openMemory(shared: Shared, { trustProject = true, relayWindow = f
   const editor = dialog(page, "Edit memory document");
   const field = editor.getByRole("textbox", { name: "Memory document" });
   const save = editor.getByRole("button", { name: "Save", exact: true });
+  /** The folder's row, which long paths before it push out of the list. */
+  async function folderRow() {
+    const list = panel.getByRole("list", { name: "Choices" });
+    const row = panel.getByRole("button", { name: /^Project memory folder/ });
+    await list.hover();
+    await expect(async () => {
+      if (!(await row.count())) await page.mouse.wheel(0, 120);
+      expect(await row.count()).toBe(1);
+    }).toPass();
+    return row;
+  }
   async function select() {
     await submit(page, "/memory ");
-    await panel.getByRole("button", { name: /^Project memory folder/ }).press("Enter");
+    await (await folderRow()).press("Enter");
     await panel.getByRole("button", { name: "MEMORY.md", exact: true }).press("Enter");
   }
   async function discard() {
@@ -290,7 +301,21 @@ async function openMemory(shared: Shared, { trustProject = true, relayWindow = f
     expect(shared.model.requests).toHaveLength(1);
     await expect(prompts(page)).toHaveText([/Keep the original conversation\./]);
   }
-  return { page, file, read, initial, panel, editor, field, save, select, discard, checkPrivacy, relay: source.relay };
+  return {
+    page,
+    file,
+    read,
+    initial,
+    panel,
+    folderRow,
+    editor,
+    field,
+    save,
+    select,
+    discard,
+    checkPrivacy,
+    relay: source.relay,
+  };
 }
 
 test("PKEY-14: Space and Enter switch memory without sending a prompt", async ({ shared }) => {
@@ -308,11 +333,11 @@ test("PKEY-14: Space and Enter switch memory without sending a prompt", async ({
 });
 
 test("PKEY-29: Control+E and Control+G open a memory document in the editor", async ({ shared }) => {
-  const { page, panel, editor, field } = await openMemory(shared);
+  const { page, panel, folderRow, editor, field } = await openMemory(shared);
   const document = panel.getByRole("button", { name: "MEMORY.md", exact: true });
   for (const key of ["Control+e", "Control+g"]) {
     await submit(page, "/memory ");
-    const folder = panel.getByRole("button", { name: /^Project memory folder/ });
+    const folder = await folderRow();
     await folder.press(key);
     await expect(folder).toBeFocused();
     await folder.press("Enter");

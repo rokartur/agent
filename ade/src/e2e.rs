@@ -632,6 +632,11 @@ fn line(label: &str, line: &str, cx: &mut App) -> Result<Value, String> {
     let mut driver = if alone { Session::new() } else { known.unwrap_or_default() };
     driver.add_window(handle);
     let answer = driver.execute(&placed(line, grown(cx)), cx);
+    #[cfg(windows)]
+    if let Some((width, height)) = line.strip_prefix("resize ").and_then(|size| size.split_once(' ')) {
+        let size = (width.parse().unwrap_or_default(), height.parse().unwrap_or_default());
+        in_window(label, cx, |window, _| reach_past_screen(window, size))?;
+    }
     if !alone {
         cx.global_mut::<Drivers>().0.insert(label.into(), driver);
     }
@@ -639,6 +644,38 @@ fn line(label: &str, line: &str, cx: &mut App) -> Result<Value, String> {
     match answer["error"].as_str() {
         Some(error) => Err(error.into()),
         None => Ok(answer),
+    }
+}
+
+/// Windows cuts a window's new size to the screen's, 1024 by 768 on a runner, unless the change is not announced to it.
+#[cfg(windows)]
+fn reach_past_screen(window: &Window, (width, height): (f32, f32)) {
+    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClientRect, GetSystemMetrics, GetWindowRect, SM_CXMAXTRACK, SM_CYMAXTRACK, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSENDCHANGING, SWP_NOZORDER, SetWindowPos,
+    };
+    use wry::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let Ok(RawWindowHandle::Win32(own)) = HasWindowHandle::window_handle(window).map(|handle| handle.as_raw()) else { return };
+    let own = HWND(own.hwnd.get() as _);
+    let side = |length: f32| (length * window.scale_factor()).round() as i32;
+    let (wide, high) = (side(width), side(height));
+    // SAFETY: plain calls on the app's own open window. The change is posted: made here, it would call back into the
+    // window that is being updated.
+    unsafe {
+        if wide <= GetSystemMetrics(SM_CXMAXTRACK) && high <= GetSystemMetrics(SM_CYMAXTRACK) {
+            return;
+        }
+        let (mut outer, mut inner) = (RECT::default(), RECT::default());
+        if GetWindowRect(own, &mut outer).is_err() || GetClientRect(own, &mut inner).is_err() {
+            return;
+        }
+        let (wide, high) = (wide + outer.right - outer.left - inner.right, high + outer.bottom - outer.top - inner.bottom);
+        let own = own.0 as isize;
+        std::thread::spawn(move || {
+            // After the driver's own change, which is on its way.
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            SetWindowPos(HWND(own as _), None, 0, 0, wide, high, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSENDCHANGING)
+        });
     }
 }
 

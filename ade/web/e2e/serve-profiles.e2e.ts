@@ -103,8 +103,11 @@ test("PKEY-10: copy full report, switch date ranges and focus the Stats breakdow
   await expect.poll(() => report.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
   await press("Control+s");
   await expect.poll(copied).toBe(await report.textContent());
-  await press("PageUp");
-  await expect.poll(() => report.evaluate((node) => node.scrollTop)).toBe(0);
+  // The first page may have been a taller one, from before the window got its new size.
+  await expect(async () => {
+    await press("PageUp");
+    expect(await report.evaluate((node) => node.scrollTop)).toBe(0);
+  }).toPass();
   await press("ArrowUp");
   await press("ArrowRight");
   await expect(tab("Skill Profiles")).toHaveAttribute("aria-selected", "true");

@@ -441,7 +441,8 @@ test("a version that never opens its window is put back on its fourth start, and
 
   // The version put back here is a stand-in, so the copy returns to its place by hand and starts as that version.
   rmSync(copy.app, { recursive: true, force: true, maxRetries: 10 });
-  renameSync(failed(current), copy.app);
+  // Windows refuses while a program that ran from the folder is still ending.
+  await expect(() => renameSync(failed(current), copy.app)).toPass({ timeout: 30_000 });
   app = await launch(home);
   const state = (await invoke(app.page, "update_state")) as State;
   expect(state.rolled_back_from).toBe(current);

@@ -71,6 +71,7 @@ pub fn release(window: WindowId, claim: u64, cx: &mut App) {
 
 /// What the end to end tests ask of sounds nobody hears.
 #[cfg(feature = "driver")]
+#[cfg_attr(target_os = "linux", allow(dead_code, reason = "Linux has no voice of the system"))]
 pub mod heard {
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};

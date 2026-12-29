@@ -4,6 +4,18 @@ import { once } from "node:events";
 import type { Page } from "@playwright/test";
 import { closeTarget, expect, newHome, pageTargets, test } from "./app";
 
+/** The process that listens on the port. */
+function listener(port: number): number {
+  const [command, args] =
+    process.platform === "win32"
+      ? [
+          "powershell",
+          ["-NoProfile", "-Command", `(Get-NetTCPConnection -State Listen -LocalPort ${port}).OwningProcess`],
+        ]
+      : ["lsof", ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-t"]];
+  return Number(execFileSync(command as string, args as string[], { encoding: "utf8" }));
+}
+
 test("a busy port never receives a request and the worker drives only its own window", async ({ launch }) => {
   let hits = 0;
   const other = createServer((_request, reply) => {
@@ -20,8 +32,7 @@ test("a busy port never receives a request and the worker drives only its own wi
     await expect(closeTarget(port, "unknown")).rejects.toThrow("No app of this worker");
     const app = await launch(newHome(), {}, { preferredPort: port });
     expect(app.port).not.toBe(port);
-    const listens = execFileSync("lsof", ["-nP", `-iTCP:${app.port}`, "-sTCP:LISTEN", "-t"], { encoding: "utf8" });
-    expect(Number(listens)).toBe(app.process.pid);
+    expect(listener(app.port)).toBe(app.process.pid);
     expect(await pageTargets(app.port)).toHaveLength(1);
     expect(await app.quit()).toBe(0);
     await expect(pageTargets(app.port)).rejects.toThrow("No app of this worker");

@@ -626,9 +626,11 @@ export class Locator extends Queries {
       !node.visible ? "it is not visible" : node.disabled ? "it is disabled" : null,
     );
     await this.focusIn(options);
-    await this.owner.keyboard.press("ControlOrMeta+a");
+    // In an empty field Ctrl+A may be the list's own key, as in /resume.
+    const written = (await this.inputValue(options)) !== "";
+    if (written) await this.owner.keyboard.press("ControlOrMeta+a");
     if (text) await this.owner.request("insert", { text });
-    else await this.owner.keyboard.press("Backspace");
+    else if (written) await this.owner.keyboard.press("Backspace");
   }
 
   async selectText(options: Timeout = {}) {

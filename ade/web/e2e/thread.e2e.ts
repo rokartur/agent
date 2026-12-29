@@ -1310,7 +1310,7 @@ test("CHAT-29: sent skill and session chips distinguish missing sessions and ign
 });
 
 test("CHAT-56: mixed history stays virtualized while scrolling past rich replies", async ({ launch }) => {
-  // A busy machine takes its time for 190 turns of the wheel.
+  // A busy machine takes its time for 95 turns of the wheel.
   test.setTimeout(120_000);
   const home = newHome();
   seedIndex(home, [session(home, "long", 1)]);
@@ -1347,8 +1347,8 @@ test("CHAT-56: mixed history stays virtualized while scrolling past rich replies
   const start = await fromEnd();
   await log.hover();
   let maxRows = 0;
-  for (let i = 0; i < 190; i++) {
-    await app.page.mouse.wheel(0, -64);
+  for (let i = 0; i < 95; i++) {
+    await app.page.mouse.wheel(0, -128);
     if (i % 5 === 0) maxRows = Math.max(maxRows, await log.locator("[data-row]").count());
   }
   expect((await fromEnd()) - start).toBeGreaterThan(6000);

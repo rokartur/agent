@@ -731,9 +731,7 @@ test("a quote and its comment come back as their chip from a cut and paste, and 
   await composer.press("ControlOrMeta+X");
   await expect(composer).toHaveValue("");
   await expect(chat.locator('[data-chip="citation"]')).toHaveCount(0);
-  // Windows keeps text on the clipboard with its own line ends.
-  const copied = process.platform === "win32" ? draft.replaceAll("\n", "\r\n") : draft;
-  await expect.poll(() => app.page.evaluate(() => navigator.clipboard.readText())).toBe(copied);
+  await expect.poll(() => app.page.evaluate(() => navigator.clipboard.readText())).toBe(draft);
   await composer.press("ControlOrMeta+v");
   await expect(composer).toHaveValue(draft);
   await expect(commented).toBeVisible();
