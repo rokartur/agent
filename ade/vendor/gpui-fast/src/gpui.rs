@@ -59,6 +59,8 @@ mod path_winding;
 mod platform;
 mod platform_scheduler;
 mod render_guard;
+#[cfg(any(test, feature = "test-support"))]
+mod window_picture;
 mod scene;
 mod shared_uri;
 mod spring;

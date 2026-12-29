@@ -4,6 +4,8 @@
 
 mod commands;
 mod input;
+#[cfg(target_os = "linux")]
+mod picture;
 pub mod voice;
 
 use std::collections::HashMap;
@@ -99,6 +101,8 @@ pub fn listen(cx: &mut App) {
     if std::env::var_os(HELD).is_some() {
         gpui_kit::hold_clock(Some(cx.background_executor().now()));
     }
+    #[cfg(target_os = "linux")]
+    App::read_windows_with(picture::of);
     let listener = TcpListener::bind(("127.0.0.1", port)).expect("the port of the end to end tests is free");
     cx.set_global(Drivers::default());
     let (requests, asked) = async_channel::unbounded::<(Value, Answer)>();

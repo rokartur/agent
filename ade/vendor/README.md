@@ -87,6 +87,8 @@ Copies of `gpui-fast` and `gpui-fast-apple` 0.1.24 from crates.io (Apache-2.0, t
   `Window::has_focus` says whether something on screen has the keyboard (`gpui-fast/src/window.rs`);
 - it builds without its feature `test-support` too (`gpui-fast/src/elements/div.rs`, `src/window/inspected.rs`,
   `src/fast/misc/idle_frame_power.rs`);
+- `App::read_windows_with` has the pictures of the end to end tests read from the window system where the renderer cannot
+  read its frame back, on Linux (`gpui-fast/src/window_picture.rs`, `src/window.rs`);
 - a text's strike and ground stand where the browser has them (`gpui-fast/src/text_system/line.rs`).
 
 For a new version: copy the crates again and carry these over.
