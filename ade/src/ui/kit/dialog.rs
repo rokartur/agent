@@ -543,3 +543,28 @@ impl RenderOnce for Dismiss {
             .children(ring)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dialog_stays_within_its_window() {
+        let limits = |ask: &dyn Fn(gpui_kit::Div) -> gpui_kit::Div, wide: f32, high: f32| {
+            let mut panel = ask(div());
+            within(panel.style(), gpui_kit::size(px(wide), px(high)));
+            let shown = |length: Option<Length>| match length {
+                Some(Length::Definite(DefiniteLength::Absolute(AbsoluteLength::Pixels(length)))) => f32::from(length),
+                _ => -1.,
+            };
+            let style = panel.style();
+            (shown(style.max_size.width), shown(style.max_size.height), shown(style.min_size.height))
+        };
+        // Sizes taken from a large window, once it is small, and in one that has the room.
+        let asked = |panel: gpui_kit::Div| panel.max_w(px(900.)).max_h(px(800.)).min_h(px(600.));
+        assert_eq!(limits(&asked, 400., 360.), (368., 328., 328.));
+        assert_eq!(limits(&asked, 1400., 1000.), (900., 800., 600.));
+        // One that hangs from the top ends above the bottom.
+        assert_eq!(limits(&|panel| panel.mt(px(100.)).max_h(px(480.)), 1000., 460.), (-1., 344., -1.));
+    }
+}
