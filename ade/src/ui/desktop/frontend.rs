@@ -21,8 +21,9 @@ use serde_json::Value;
 use crate::i18n::tr;
 use crate::look::{look, mono_family, radius, text};
 use crate::ui::kit::button::{Button, Size, Variant};
-use crate::ui::kit::dialog::{self, Dialog, Handle, Header, Initial, body};
+use crate::ui::kit::dialog::{Dialog, Handle, Header, Initial, body};
 use crate::ui::kit::input::{Input, InputState};
+use crate::ui::kit::overlay;
 use crate::ui::kit::toast_stack::{Toast, show};
 use crate::ui::kit::tooltip::tip;
 use crate::ui::workspace::controls::drags_window;
@@ -268,9 +269,7 @@ impl Layer {
                 .child(words)
                 .child(again)
         });
-        // On Windows a native view draws above the window's own dialogs.
-        let under = cfg!(windows) && dialog::any_open(window, cx);
-        let view = pages::view(&page.label, cx).filter(|_| !under);
+        let view = pages::view(&page.label, cx).filter(|_| !overlay::under_pages(window, cx));
         pages::show(&page.label, view.is_some(), cx);
         let frame = div().id("custom-frontend-frame").data("tag", "iframe").data("title", "Custom frontend").data("src", page.key.0.clone());
         div()

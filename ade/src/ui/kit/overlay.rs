@@ -137,6 +137,11 @@ pub fn any_open(window: &Window, cx: &App) -> bool {
     open(window, cx).iter().any(|layer| matches!(layer.kind, Kind::Menu | Kind::Context | Kind::Popover))
 }
 
+/// Whether something is open that a web page would show through: on Windows its view draws above all the window draws.
+pub fn under_pages(window: &Window, cx: &App) -> bool {
+    cfg!(windows) && (any_open(window, cx) || super::dialog::any_open(window, cx))
+}
+
 /// Whether a menu or popover is open that does not hold what is at `at`.
 pub(super) fn behind(at: Point<Pixels>, window: &Window, cx: &App) -> bool {
     any_open(window, cx) && !open(window, cx).iter().any(|layer| layer.kind != Kind::Toasts && layer.bounds.borrow().iter().any(|bounds| bounds.contains(&at)))

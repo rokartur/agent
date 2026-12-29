@@ -196,6 +196,7 @@ impl Render for Page {
                     .detach();
                     Drawn
                 });
+                crate::pages::step_aside(view, window, cx);
                 view.clone().into_any_element()
             }
             Some(Err(error)) => failure(error.clone(), cx),

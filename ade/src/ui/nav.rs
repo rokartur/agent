@@ -250,6 +250,8 @@ pub struct Shown {
     pub inset: f32,
     /// A page or the sidebar lies over the panes, where a native view would show through.
     pub covered: bool,
+    /// See `overlay::under_pages`.
+    pub under: bool,
     /// The sidebar: whether it shows, and lies over the panes.
     pub sidebar: bool,
     pub compact: bool,

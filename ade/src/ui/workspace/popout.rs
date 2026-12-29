@@ -13,6 +13,7 @@ use crate::ui::dock::layout::{self as panes, Region, tab_key};
 use crate::ui::dock::view::title;
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
+use crate::ui::kit::overlay;
 use crate::ui::nav::{self, Go, Shown};
 use crate::ui::tabs::{self, Ask, TabView};
 use crate::ui::{data, desktop, drafts, files, keys, thread};
@@ -392,6 +393,11 @@ impl PopOut {
 
 impl Render for PopOut {
     fn render(&mut self, window: &mut Window, cx: &mut Context<PopOut>) -> impl IntoElement {
+        let (shown, under) = (nav::shown(window, cx), overlay::under_pages(window, cx));
+        if shown.read(cx).under != under {
+            shown.update(cx, |shown, _| shown.under = under);
+            cx.defer(move |cx| shown.update(cx, |_, cx| cx.notify()));
+        }
         let session = self.session.as_ref().and_then(|id| data::session(id, cx));
         let name = match &session {
             Some(session) if self.conversation() && !session.title.is_empty() => session.title.clone().into(),

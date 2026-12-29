@@ -34,8 +34,8 @@ use super::{bots, browser, data, desktop, device, drafts, files, forge, keys, on
 use crate::i18n::tr;
 use crate::look::{look, page_width};
 use crate::query::{self, Held};
-use crate::ui::kit::motion;
 use crate::ui::kit::toast_stack::{self, Toast};
+use crate::ui::kit::{motion, overlay};
 use crate::{host, i18n, prefs};
 
 /// An open tab that was in front once; until then it has no view and its program does not run.
@@ -735,6 +735,7 @@ impl Workspace {
             front,
             inset: self.canvas.inset,
             covered: self.page.is_some() || cfg!(windows) && self.modal.is_some() || self.desktop.read(cx).over(cx).is_some() || compact && sidebar || self.canvas.open && !self.canvas.inline,
+            under: overlay::under_pages(window, cx),
             sidebar,
             compact,
             popped_out: self.away.iter().filter_map(|away| Some((away.owner.clone()?, away.label.clone()))).collect(),

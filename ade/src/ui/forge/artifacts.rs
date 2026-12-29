@@ -72,7 +72,10 @@ impl Artifact {
             WebView::build(builder, window, cx).map(|page| crate::pages::part(page, cx)).map_err(|error| format!("Cannot open a web view: {error}"))
         });
         match made {
-            Ok(page) => page.clone().into_any_element(),
+            Ok(page) => {
+                crate::pages::step_aside(page, window, cx);
+                page.clone().into_any_element()
+            }
             Err(error) => sm(div()).p(px(12.)).text_color(look(cx).text_secondary).child(error.clone()).into_any_element(),
         }
     }

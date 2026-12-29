@@ -174,6 +174,16 @@ pub fn part(view: WebView, cx: &mut App) -> Entity<WebView> {
     })
 }
 
+/// Hides a drawn `part` while a menu is open that it would show through: on Windows its view draws above all the window
+/// draws. A dialog may be what the page stands in, so it hides nothing.
+pub fn step_aside(view: &Entity<WebView>, window: &gpui_kit::Window, cx: &App) {
+    let shows = !(cfg!(windows) && crate::ui::kit::overlay::any_open(window, cx));
+    let view = view.read(cx);
+    if view.visible() != shows {
+        said(view.set_visible(shows));
+    }
+}
+
 /// A view takes the page into its layout, or lets go of it. A page let go of leaves the window's sight at once: the host
 /// hides it only after what it does for the page now.
 pub fn show(label: &str, shown: bool, cx: &mut App) {

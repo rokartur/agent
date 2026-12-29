@@ -39,9 +39,9 @@ use crate::ui::dock::layout::agent_tab_id;
 use crate::ui::files::annotate;
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
-use crate::ui::kit::dialog;
 use crate::ui::kit::input::Input;
 use crate::ui::kit::menu::{Align, Menu};
+use crate::ui::kit::overlay;
 use crate::ui::nav::{self, Shown};
 use crate::ui::tabs::{Ask, Status, TabContent};
 use crate::ui::terminal::find::{Find, FindBar, in_small, keyed_tool, tool};
@@ -1071,9 +1071,7 @@ impl Browser {
 
     /// Whether the page shows in its place now.
     fn shows(&self, window: &Window, cx: &App) -> bool {
-        // On Windows a native view draws above the window's own dialogs.
-        let under = cfg!(windows) && dialog::any_open(window, cx);
-        self.opened && self.front && !self.leaving && !self.covered(cx) && !self.replaced() && !under
+        self.opened && self.front && !self.leaving && !self.covered(cx) && !self.replaced() && !overlay::under_pages(window, cx)
     }
 
     /// Sends the native view where the frame has its place, and tells it what to lay out at.
