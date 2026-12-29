@@ -186,6 +186,7 @@ fn close(id: &'static str, name: SharedString, title: SharedString, act: Act, cx
     let (over, bright) = (look.surface, look.foreground);
     let button = div()
         .id(id)
+        .debug_selector(|| id.into())
         .tab_index(0)
         .role(Role::Button)
         .aria_label(name)
@@ -236,6 +237,7 @@ pub fn note(error: &VoiceError, explain: bool, retry: Option<Act>, settings: Opt
         .aria_label(said)
         .flex()
         .min_w_0()
+        .max_w_full()
         .items_center()
         .gap(px(6.))
         .rounded(if full { px(8.) } else { px(16.) })
@@ -773,6 +775,28 @@ pub fn insert(field: &Entity<TextareaState>, words: &str, window: &mut Window, c
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct Explained;
+
+    impl gpui_kit::Render for Explained {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let error = VoiceError::new("microphone-blocked", "Allow Microphone for Agent in System Settings, Privacy & Security.");
+            let note = note(&error, true, None, None, Rc::new(|_, _| {}), cx);
+            div().flex().flex_col().w(px(300.)).child(div().flex().flex_none().flex_col().items_center().child(note))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_note_that_explains_wraps_its_sentence_and_keeps_its_button(cx: &mut gpui_kit::TestAppContext) {
+        crate::host::tests::host(cx, |_| {});
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            crate::look::install(crate::look::Choice::default(), window, cx);
+            Explained
+        });
+        cx.run_until_parked();
+        let button = cx.debug_bounds("dismiss").unwrap();
+        assert!(button.right() <= px(300.), "{button:?}");
+    }
 
     #[test]
     fn a_bar_shows_quiet_speech_and_does_not_clip_early() {
