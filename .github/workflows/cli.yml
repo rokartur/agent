@@ -124,14 +124,14 @@ jobs:
       # cargo test runs its binaries one after another, and both mostly wait on child processes: run them side by side.
       - run: |
           kinds=$(cargo metadata --no-deps --format-version 1 | jq -r '[.packages[].targets[].kind[]] | unique | join(" ")')
-          if [ "$kinds" != "bin test" ]; then
-            echo "::error::--bins and --test '*' miss targets of kind: $kinds"
+          if [ "$kinds" != "bin lib test" ]; then
+            echo "::error::--lib, --bins and --test '*' miss targets of kind: $kinds"
             exit 1
           fi
           # tests/acp.rs took 30 s on Windows' 4 cores at 4 threads, its tests mostly waiting on the agent processes they drive.
           cargo test --locked --test '*' -- --test-threads=8 > "$RUNNER_TEMP/integration.log" 2>&1 &
           integration=$!
-          units=0; cargo test --locked --bins || units=$?
+          units=0; cargo test --locked --lib --bins || units=$?
           status=0; wait "$integration" || status=$?
           cat "$RUNNER_TEMP/integration.log"
           exit $((units || status))
