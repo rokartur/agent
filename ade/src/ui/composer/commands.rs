@@ -11,7 +11,7 @@ use ade_core::event::ConfigOption;
 use ade_host::ipc::{self, SessionAction};
 use gpui_kit::base::TextSelection;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, AsyncWindowContext, ClipboardItem, Context, Entity, Focusable, Image, ImageFormat, Keystroke, Role, SharedString, Task, WeakEntity, Window, div, px};
+use gpui_kit::{App, AsyncWindowContext, Bounds, ClipboardItem, Context, Entity, Focusable, Image, ImageFormat, Keystroke, Pixels, Role, SharedString, Task, WeakEntity, Window, div, px};
 use onig::Regex;
 
 use super::attachments::{Attachment, Sized, Source, check, format_size, mime_for};
@@ -612,8 +612,8 @@ impl Composer {
 
     pub(super) fn wish(&mut self, wish: Wish, window: &mut Window, cx: &mut Context<Self>) {
         match wish {
-            Wish::Cite(citation) => self.cite(citation, false, window, cx),
-            Wish::Reply(citation) => self.cite(citation, true, window, cx),
+            Wish::Cite(citation, at) => self.cite(citation, Some(at), window, cx),
+            Wish::Reply(citation) => self.cite(citation, None, window, cx),
             Wish::Retry(retry) => self.retry_prompt(retry.prompt, retry.nth, retry.attachments, window, cx),
             Wish::Focus => self.focus_field(window, cx),
             Wish::Command(command) => match command.as_ref() {
@@ -659,17 +659,18 @@ impl Composer {
         }
     }
 
-    fn write(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn write(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) {
         self.field.update(cx, |field, cx| field.apply(edit, window, cx));
     }
 
-    /// Quotes a reply in the draft: a citation where the caret is, a reply's quote before the draft, one at a time.
-    fn cite(&mut self, citation: Citation, reply: bool, window: &mut Window, cx: &mut Context<Self>) {
+    /// Quotes a reply in the draft: a citation, whose text is at `at` in the window, where the caret is; a reply's quote
+    /// before the draft, one at a time.
+    fn cite(&mut self, citation: Citation, at: Option<Bounds<Pixels>>, window: &mut Window, cx: &mut Context<Self>) {
         if self.locked(cx) {
             return;
         }
         // Only "Reply to this response" hands over more than a selection may hold: it is answered by how it starts.
-        let reply = reply || limits::units(&citation.text) > citations::MAX_CHARS;
+        let reply = at.is_none() || limits::units(&citation.text) > citations::MAX_CHARS;
         let markdown = if reply { quote_markdown(&reply_opening(&citation.text)) } else { citation.markdown };
         if markdown.chars().all(|letter| letter == '>' || letter.is_whitespace()) {
             return;
@@ -678,7 +679,9 @@ impl Composer {
         citations::remember(&markdown, source, !self.facts.untraced(), cx);
         (self.problem, self.notice) = Default::default();
         let (value, selection) = self.field.read(cx).text(cx);
-        let edit = if let Some(same) = quote_blocks(&value).into_iter().find(|block| value[block.clone()] == markdown) {
+        let same = quote_blocks(&value).into_iter().find(|block| value[block.clone()] == markdown);
+        let fresh = same.is_none();
+        let edit = if let Some(same) = same {
             // Quoted already: the caret goes to what is typed about it.
             let place = comment_place(&value, same.end);
             let caret = if reply { place.text.len() } else { place.end };
@@ -694,7 +697,13 @@ impl Composer {
         };
         self.write(edit, window, cx);
         self.focus_field(window, cx);
-        self.ground.update(cx, |_, cx| cx.emit(Said::Cited));
+        let value = self.field.read(cx).value(cx);
+        let quote = quote_blocks(&value).into_iter().find(|block| value[block.clone()] == markdown);
+        let Some((quote, at)) = quote.zip(at.filter(|_| !reply)) else {
+            return self.ground.update(cx, |_, cx| cx.emit(Said::Cited));
+        };
+        self.open_comment(&quote, fresh, at, window, cx);
+        self.ground.update(cx, |_, cx| cx.emit(Said::Citing));
     }
 
     /// Writes a saved key where the caret is, on a line of its own.
@@ -719,13 +728,11 @@ impl Composer {
         }
     }
 
-    /// The comment on a quote is what is typed under it: the caret goes to its end.
-    pub(super) fn comment_quote(&mut self, quote: &Quote, window: &mut Window, cx: &mut Context<Self>) {
+    /// The comment on a quote is what is typed under it: the pencil of its chip, which is at `at`, opens it.
+    pub(super) fn comment_quote(&mut self, quote: &Quote, at: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let value = self.field.read(cx).value(cx);
         if quote_blocks(&value).contains(&quote.range) {
-            let place = comment_place(&value, quote.range.end);
-            self.write(Edit::at(place.text, place.end), window, cx);
-            self.focus_field(window, cx);
+            self.open_comment(&quote.range, false, at, window, cx);
         }
     }
 

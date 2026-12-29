@@ -10,7 +10,7 @@ import { memoryClipboard } from "./desktop-fixtures";
 import type { Page as NativePage } from "./gpui/page";
 import { fakeTools, removeFakeTools } from "./media-fixtures";
 import { expect, invoke, newHome, readSession, seedIndex, seedSession, test } from "./app";
-import { caretTo, dragOver, hues, pageCalled, roundOf, sizeOf, toEnd, toTop, wordIn } from "./reading";
+import { dragOver, hues, pageCalled, roundOf, sizeOf, toEnd, toTop, wordIn } from "./reading";
 
 const session = (cwd: string, id: string, updated: number) => ({
   id,
@@ -673,9 +673,15 @@ test("Cite quotes the selection in the composer; its chip leads back, and the pr
   await selectReply(app.page);
   const bar = app.page.getByRole("toolbar", { name: "Selection actions" });
   await bar.getByRole("button", { name: "Cite" }).click();
-  // The quote is a block of its own, and the caret waits under it for the comment.
+  // The quote is a block of its own, and its comment is asked for beside the text, which stays marked.
+  const comment = app.page.getByRole("dialog", { name: "Comment on selected text" });
+  const words = comment.getByRole("textbox", { name: "Comment on selected text" });
+  await expect(words).toBeFocused();
   await expect(composer).toHaveValue("> The cache misses twice.\n\n");
   await expect(bar).toHaveCount(0);
+  await comment.getByRole("button", { name: "Cancel" }).click();
+  await expect(comment).toHaveCount(0);
+  await expect(composer).toBeFocused();
   const chip = chat.locator('[data-chip="citation"]');
   await expect(chip).toContainText("The cache misses twice.");
 
@@ -686,15 +692,26 @@ test("Cite quotes the selection in the composer; its chip leads back, and the pr
   await selectReply(app.page);
   await bar.getByRole("button", { name: "Cite" }).click();
   await expect(chip).toHaveCount(1);
+  await app.page.keyboard.type("Why");
+  await app.page.keyboard.press("Enter");
+  await expect(comment).toHaveCount(0);
+  await expect(composer).toHaveValue("> The cache misses twice.\n\nWhy");
 
   // The chip shows the cited reply where it was said.
   await chip.getByRole("button", { name: "View cited assistant text: The cache misses twice." }).click();
   await expect(chat.locator('[data-row="text"]').first()).toBeInViewport();
 
-  // Typed under the quote, where Cite left the caret.
-  await caretTo(composer, "> The cache misses twice.\n\n".length);
-  await app.page.keyboard.type("Why twice?");
-  await composer.press("Enter");
+  // The pencil opens the comment again: given up only once that is confirmed, and sent from there.
+  await chip.getByRole("button", { name: "Edit citation comment: The cache misses twice." }).click();
+  await expect(words).toHaveValue("Why");
+  await expect(words).toBeFocused();
+  await app.page.keyboard.type(" twice?");
+  await app.page.keyboard.press("Escape");
+  await expect(comment.getByText("Discard your comment?")).toBeVisible();
+  await comment.getByRole("button", { name: "Keep editing" }).click();
+  await expect(words).toHaveValue("Why twice?");
+  await expect(words).toBeFocused();
+  await app.page.keyboard.press("ControlOrMeta+Enter");
   await expect.poll(() => prompts(home, "t")).toEqual(["Explain", "> The cache misses twice.\n\nWhy twice?"]);
   await expect(chat.getByText("chunk 0 chunk 1 chunk 2")).toBeVisible();
   await expect(chip).toHaveCount(0);
@@ -721,8 +738,10 @@ test("a quote and its comment come back as their chip from a cut and paste, and 
   await expect(chat.getByText("The cache misses twice.")).toBeVisible();
   await selectReply(app.page);
   await app.page.getByRole("toolbar", { name: "Selection actions" }).getByRole("button", { name: "Cite" }).click();
-  await expect(composer).toBeFocused();
+  await expect(app.page.getByRole("textbox", { name: "Comment on selected text" })).toBeFocused();
   await app.page.keyboard.type("Why twice?");
+  await app.page.keyboard.press("Enter");
+  await expect(composer).toBeFocused();
   await expect(composer).toHaveValue(draft);
   await expect(commented).toBeVisible();
 
@@ -1017,6 +1036,8 @@ test("CHAT-04: a citation and its comment count toward the limit and Enter keeps
   await app.page.getByRole("toolbar", { name: "Selection actions" }).getByRole("button", { name: "Cite" }).click();
   const citation = "> The cache misses twice.\n\n";
   await expect(field).toHaveValue(citation);
+  await app.page.keyboard.press("Escape");
+  await expect(field).toBeFocused();
   const full = citation + "word ".repeat(24_000).slice(0, 120_000 - citation.length - 1) + "!";
   await expect(chat.locator('[data-chip="citation"]')).toHaveCount(1);
   // Long drafts use plain text. The quote and comment must still count in full.

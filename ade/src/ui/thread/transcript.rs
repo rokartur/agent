@@ -12,8 +12,8 @@ use gpui_kit::base::TextSelection;
 use gpui_kit::component::input as field;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable, FollowMode, InspectedPart, KeyDownEvent, ListAlignment, ListOffset, ListState, MouseButton, MouseDownEvent,
-    MouseUpEvent, Pixels, Point, Role, ScrollDelta, ScrollEvent, SharedString, Subscription, Task, Window, anchored, canvas, deferred, div, list, point, px,
+    AnyElement, App, Bounds, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable, FollowMode, InspectedPart, KeyDownEvent, ListAlignment, ListOffset, ListState, MouseButton,
+    MouseDownEvent, MouseUpEvent, Pixels, Point, Role, ScrollDelta, ScrollEvent, SharedString, Subscription, Task, Window, anchored, canvas, deferred, div, list, point, px,
 };
 
 use super::conversation::{Changed, Conversation};
@@ -98,8 +98,9 @@ pub enum Act {
         prompt: String,
     },
     Fork(ForkRequest),
-    /// For the composer; `cited` tells the transcript that it took it.
-    Cite(Citation),
+    /// For the composer; `cited` tells the transcript that it took it. With the bounds of the cited text in the
+    /// window.
+    Cite(Citation, Bounds<Pixels>),
     Reply(Citation),
     SideChat(Citation),
     Retry(Retry),
@@ -1007,11 +1008,26 @@ impl Transcript {
         if !self.can.cite || self.too_long() {
             return false;
         }
-        cx.emit(Act::Cite(citation));
+        let at = self.picked_at().unwrap_or_else(|| self.list.viewport_bounds());
+        cx.emit(Act::Cite(citation, at));
         true
     }
 
-    /// The composer took the citation.
+    /// The lines of the selection in the window, as wide as nothing at their middle. None while their row is not laid out.
+    fn picked_at(&self) -> Option<Bounds<Pixels>> {
+        let picked = self.picked.as_ref()?;
+        let row = self.list.bounds_for_item(self.position(picked.id)?)?;
+        let at = |y: Pixels| point(row.left() + picked.center, row.top() + y);
+        Some(Bounds::from_corners(at(picked.top), at(picked.bottom)))
+    }
+
+    /// The composer took the citation and asks for its comment: the text stays marked, without the bar over it.
+    pub fn citing(&mut self, cx: &mut Context<Transcript>) {
+        self.picked = None;
+        cx.notify();
+    }
+
+    /// The comment on the citation is written or given up.
     pub fn cited(&mut self, window: &mut Window, cx: &mut Context<Transcript>) {
         TextSelection::clear(window, cx);
         self.picked = None;
@@ -1143,15 +1159,14 @@ impl Transcript {
     }
 
     fn draw_bar(&mut self, window: &mut Window, cx: &mut Context<Transcript>) -> Option<AnyElement> {
-        let picked = self.picked.as_ref()?;
-        let bounds = self.list.bounds_for_item(self.position(picked.id)?)?;
+        let at = self.picked_at()?;
         let view = self.list.viewport_bounds();
-        let (top, bottom) = (bounds.top() + picked.top, bounds.top() + picked.bottom);
+        let (top, bottom) = (at.top(), at.bottom());
         if bottom < view.top() || top > view.bottom() {
             return None;
         }
         let width = window.viewport_size().width;
-        let center = (bounds.left() + picked.center).clamp(px(160.), (width - px(160.)).max(px(160.)));
+        let center = at.left().clamp(px(160.), (width - px(160.)).max(px(160.)));
         let above = top > px(56.);
         let (anchor, y) = if above { (gpui_kit::Anchor::BottomCenter, top - px(8.)) } else { (gpui_kit::Anchor::TopCenter, bottom + px(8.)) };
         let (current, long) = (self.quote(cx).is_some_and(|(_, current)| current), self.too_long());
@@ -1175,7 +1190,7 @@ impl Transcript {
                 let (label, name) = if long { ("Shorten selection", "Selection is too long to cite") } else { ("Cite", "Cite selection in composer") };
                 bar.child(controls::bar_button(
                     "cite",
-                    "paperclip",
+                    "quote",
                     label,
                     name,
                     long,
@@ -1191,7 +1206,7 @@ impl Transcript {
                         cx.emit(Act::SideChat(citation));
                     }
                 });
-                bar.child(controls::bar_button("side", "message-circle", "Ask in side chat", "Ask in side chat", long, cx, ask))
+                bar.child(controls::bar_button("side", "side-chat", "Ask in side chat", "Ask in side chat", long, cx, ask))
             })
             .when(reads, |bar| {
                 let read = cx.listener(|this: &mut Transcript, _, _, cx| {

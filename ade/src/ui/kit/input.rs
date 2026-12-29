@@ -32,6 +32,8 @@ pub(super) struct Field {
     pub invalid: bool,
     pub disabled: bool,
     pub read_only: bool,
+    /// Without a box of its own: the panel around it is one.
+    pub bare: bool,
     /// What lies over its box, such as the corner that drags it higher.
     pub over: Option<AnyElement>,
     pub style: StyleRefinement,
@@ -205,8 +207,8 @@ pub(super) fn frame(id: EntityId, field: Field, focus: &FocusHandle, height: f32
     let edge = field.style.border_widths.top.map_or(1., |edge| f32::from(edge.to_pixels(window.rem_size())));
     let border = match (invalid, focused) {
         (true, _) => look.danger,
-        (false, true) => look.ring,
-        (false, false) => transparent_black(),
+        (false, true) if !field.bare => look.ring,
+        _ => transparent_black(),
     };
     let strong = look.border_strong;
     let (muted, danger) = (field.muted.unwrap_or(look.text_muted), look.danger);
@@ -219,12 +221,16 @@ pub(super) fn frame(id: EntityId, field: Field, focus: &FocusHandle, height: f32
         .rounded(radius::CONTROL)
         .border_1()
         .border_color(border)
-        .bg(if field.disabled { fade(look.control_surface, 0.45) } else { look.control_surface })
+        .bg(match (field.bare, field.disabled) {
+            (true, _) => transparent_black(),
+            (_, true) => fade(look.control_surface, 0.45),
+            _ => look.control_surface,
+        })
         .text_color(look.foreground)
         .transition_colors(duration::FAST)
-        .when(!invalid && !field.disabled, |outside| outside.hover(move |style| style.border_color(strong)));
+        .when(!invalid && !field.disabled && !field.bare, |outside| outside.hover(move |style| style.border_color(strong)));
     outside.style().refine(&StyleRefinement { padding: Default::default(), text: Default::default(), ..field.style });
-    let outside = outside.child(inside).children(field.over).when(focused, |outside| outside.child(focus_ring(corners, edge, 1., cx)));
+    let outside = outside.child(inside).children(field.over).when(focused && !field.bare, |outside| outside.child(focus_ring(corners, edge, 1., cx)));
     let label = field.label_shown.then(|| {
         let focus = focus.clone();
         text(div(), 500, 14., 20.).id("label").mb(px(6.)).on_click(move |_, window, cx| focus.focus(window, cx)).child(field.label)

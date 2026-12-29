@@ -937,7 +937,7 @@ impl Thread {
                 if self.served() { self.ask_rewind(target, window, cx) } else { self.take_back(target, RewindScope::Conversation, window, cx) }
             }
             Act::Fork(request) => self.fork(request, window, cx),
-            Act::Cite(citation) => self.wish(Wish::Cite(citation), cx),
+            Act::Cite(citation, at) => self.wish(Wish::Cite(citation, at), cx),
             Act::Reply(citation) => self.wish(Wish::Reply(citation), cx),
             Act::SideChat(citation) => self.side_chat(Some(citation.markdown), window, cx),
             Act::Retry(retry) => self.wish(Wish::Retry(retry), cx),
@@ -948,6 +948,7 @@ impl Thread {
 
     fn told(&mut self, told: Told, window: &mut Window, cx: &mut Context<Thread>) {
         match told {
+            Told::Citing => self.transcript.update(cx, |transcript, cx| transcript.citing(cx)),
             Told::Cited => self.transcript.update(cx, |transcript, cx| transcript.cited(window, cx)),
             Told::Rewind => self.pick_prompt(window, cx),
             Told::Leave { stop } => self.detach(stop, window, cx),

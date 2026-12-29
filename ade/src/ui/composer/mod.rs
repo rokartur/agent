@@ -12,6 +12,7 @@ pub mod answers;
 pub mod attachments;
 pub mod background;
 pub mod chips;
+mod citation_comment;
 pub mod citations;
 mod commands;
 pub mod field;

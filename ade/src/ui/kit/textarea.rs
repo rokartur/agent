@@ -48,6 +48,12 @@ impl Textarea {
         self
     }
 
+    /// Draws no box of its own, as the panel around it is one.
+    pub fn bare(mut self) -> Textarea {
+        self.field.bare = true;
+        self
+    }
+
     pub fn read_only(mut self, read_only: bool) -> Textarea {
         self.field.read_only = read_only;
         self

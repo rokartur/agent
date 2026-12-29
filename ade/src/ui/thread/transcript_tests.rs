@@ -259,7 +259,8 @@ fn text_selected_in_an_answer_can_be_cited(cx: &mut TestAppContext) {
     assert!(thread.transcript.update(cx, |this, cx| this.cite_selection(cx)));
     cx.run_until_parked();
     let acts = thread.acts.take();
-    let [Act::Cite(citation)] = acts.as_slice() else { panic!("{acts:?}") };
+    let [Act::Cite(citation, at)] = acts.as_slice() else { panic!("{acts:?}") };
+    assert!(at.top() <= y && y <= at.bottom(), "the panel stands beside the line, at {at:?}");
     assert!(citation.text.contains("nothing but a pear"), "{:?}", citation.text);
 }
 

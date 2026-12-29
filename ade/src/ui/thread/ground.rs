@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, EventEmitter, FocusHandle, Global, SharedString, Task, WeakEntity, Window, WindowId};
+use gpui_kit::{App, Bounds, Context, Entity, EventEmitter, FocusHandle, Global, Pixels, SharedString, Task, WeakEntity, Window, WindowId};
 
 use super::conversation::{Conversation, conversation};
 use super::shown::{Citation, Retry};
@@ -43,8 +43,9 @@ pub struct State {
 /// What the conversation asks of the message field.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Wish {
-    /// A quote where the caret is; the field answers `Said::Cited` when it took it.
-    Cite(Citation),
+    /// A quote where the caret is, and a panel for its comment beside the cited text, which is at these bounds of the
+    /// window. The field answers `Said::Citing` when it took it and `Said::Cited` once the panel closed.
+    Cite(Citation, Bounds<Pixels>),
     /// How the reply starts, before the draft, in place of an earlier reply's quote.
     Reply(Citation),
     /// Sends the prompt again by the rules of a typed one, without touching the draft.
@@ -63,6 +64,7 @@ pub enum Wish {
 /// What the message field says to the conversation.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Said {
+    Citing,
     Cited,
     /// `/rewind`: which prompt?
     Rewind,

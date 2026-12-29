@@ -3,11 +3,13 @@
 //! `ContextChip.tsx` and `AssistantCitationChip.tsx` at 3f4e5a2. Copyright (c) 2026 T3 Tools Inc. MIT license in
 //! ade/web/public/licenses/t3-code-MIT.txt.
 
+use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
 
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, ElementId, Role, SharedString, Stateful, Window, div, px};
+use gpui_kit::{AnyElement, App, Bounds, Div, ElementId, Pixels, Role, SharedString, Stateful, Window, div, px};
 
 use super::citations::{Quote, quote_blocks};
 use super::limits;
@@ -231,8 +233,8 @@ pub fn prompt_text(prompt: &str, known: &Known, open: Option<Act<Chip>>) -> Vec<
 pub struct QuoteActs {
     /// Shows the quoted text where it was said.
     pub open: Act<Quote>,
-    /// Puts the caret where the comment on the quote is typed.
-    pub comment: Act<Quote>,
+    /// Opens the comment on the quote beside its chip, which is at these bounds of the window.
+    pub comment: Rc<dyn Fn(&Quote, Bounds<Pixels>, &mut Window, &mut App)>,
     /// Takes the quote out of the draft.
     pub remove: Act<Quote>,
 }
@@ -256,7 +258,7 @@ impl RenderOnce for CitationChip {
         };
         let named = |what: &str, cx: &App| tr_with(what, &[("label", &label)], cx);
         // The same glyphs as "Cite" and "Reply to this response" in the thread.
-        let mut words = vec![div().flex_none().child(icon(if reply { "message-circle" } else { "paperclip" }, 14.)).into_any_element()];
+        let mut words = vec![div().flex_none().child(icon(if reply { "message-circle" } else { "quote" }, 14.)).into_any_element()];
         if reply {
             words.push(div().flex_none().text_color(look(cx).text_muted).child(tr("Replying to", cx)).into_any_element());
         }
@@ -264,14 +266,17 @@ impl RenderOnce for CitationChip {
         let open = self.opens.then(|| (named(if reply { "Go to the response this replies to: {label}" } else { "View cited assistant text: {label}" }, cx), doing(&self.acts.open)));
         let face = face(&id, words, open, window, cx);
         // A reply is answered by the message itself: only a citation takes a comment.
+        let at = window.use_keyed_state(part(&id, "at"), cx, |_, _| Rc::<Cell<Bounds<Pixels>>>::default()).read(cx).clone();
         let comment = (!reply).then(|| {
+            let (act, quote_of, at) = (self.acts.comment.clone(), quote.clone(), at.clone());
+            let edit = Rc::new(move |window: &mut Window, cx: &mut App| act(&quote_of, at.get(), window, cx));
             let what = if quote.commented { "Edit citation comment" } else { "Add comment to citation" };
             let title = tr(what, cx);
-            tool(&id, "comment", "pencil", format!("{title}: {label}").into(), Some(title), false, doing(&self.acts.comment), window, cx)
+            tool(&id, "comment", "pencil", format!("{title}: {label}").into(), Some(title), false, edit, window, cx)
         });
         let (name, title) = if reply { (tr("Cancel reply", cx), tr("Cancel reply", cx)) } else { (named("Remove citation: {label}", cx), tr("Remove citation", cx)) };
         let remove = tool(&id, "remove", "close", name, Some(title), true, doing(&self.acts.remove), window, cx);
-        shell(id, 288., cx).data("chip", "citation").when(reply, |chip| chip.data("reply", "")).child(face).children(comment).child(remove)
+        shell(id, 288., cx).data("chip", "citation").when(reply, |chip| chip.data("reply", "")).child(face).children(comment).child(remove).on_prepaint(move |bounds, _, _| at.set(bounds))
     }
 }
 

@@ -318,6 +318,7 @@ const ALIASES: &[(&str, &str)] = &[
     ("panels-top-left", "layout-dashboard"),
     ("rectangle-ellipsis", "ellipsis"),
     ("server", "hard-drive"),
+    ("side-chat", "messages-square"),
     ("shield", "mode-auto"),
     ("shield-check", "mode-auto"),
     ("shield-off", "mode-full-access"),
@@ -348,9 +349,16 @@ pub fn has_brand(name: &str) -> bool {
     BRANDS.iter().any(|(path, _)| path.strip_prefix("brands/").and_then(|path| path.strip_suffix(".svg")) == Some(name))
 }
 
+// Iconly has no quotation marks and no two bubbles, and the kit's own set leaves both out.
+#[cfg(iconly)]
+gpui_kit::assets::icon_assets!(Others, [Quote, MessagesSquare]);
+
 #[cfg(iconly)]
 fn lucide(path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-    gpui_kit::assets::Assets.load(path)
+    match Others.load(path)? {
+        Some(other) => Ok(Some(other)),
+        None => gpui_kit::assets::Assets.load(path),
+    }
 }
 
 // The composer's mode icons are not kit icons, so a build without Iconly draws these Lucide icons for them.

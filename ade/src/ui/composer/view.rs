@@ -273,6 +273,7 @@ pub struct Composer {
     pub(super) handling: bool,
     pub(super) exit_until: Option<Instant>,
     pub(super) feedback: Option<Entity<super::commands::Feedback>>,
+    pub(super) comment: Option<super::citation_comment::Comment>,
     pub(super) dangerous: Option<(ConfigOption, String, dialog::Handle)>,
     pub(super) background: Option<(Entity<Background>, Subscription)>,
 
@@ -576,6 +577,7 @@ impl Composer {
             handling: false,
             exit_until: None,
             feedback: None,
+            comment: None,
             dangerous: None,
             background: None,
             expanded: false,
@@ -1355,7 +1357,9 @@ impl Composer {
             let act: super::chips::Act<citations::Quote> = Rc::new(move |quote, window, cx| drop(this.update(cx, |this, cx| act(this, quote, window, cx))));
             act
         };
-        let acts = QuoteActs { open: on(Self::open_quote), comment: on(Self::comment_quote), remove: on(|this, quote, window, cx| this.remove_quote(&quote.range, window, cx)) };
+        let this = cx.weak_entity();
+        let comment = Rc::new(move |quote: &citations::Quote, at, window: &mut Window, cx: &mut App| drop(this.update(cx, |this, cx| this.comment_quote(quote, at, window, cx))));
+        let acts = QuoteActs { open: on(Self::open_quote), comment, remove: on(|this, quote, window, cx| this.remove_quote(&quote.range, window, cx)) };
         let chip = |act: fn(&mut Composer, &Chip, &mut Window, &mut Context<Composer>)| {
             let this = cx.weak_entity();
             let act: super::chips::Act<Chip> = Rc::new(move |chip, window, cx| drop(this.update(cx, |this, cx| act(this, chip, window, cx))));
@@ -1828,6 +1832,7 @@ impl Render for Composer {
             .children(self.background.as_ref().map(|(rows, _)| rows.clone()))
             .child(self.menu.clone())
             .child(self.paths.clone())
+            .children(self.comment_panel(cx))
             .child(said);
         elements::hook(wrap, Hook::Composer, cx).into_any_element()
     }

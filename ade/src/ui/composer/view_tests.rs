@@ -215,3 +215,56 @@ fn an_at_sign_offers_the_files_of_the_folder(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("tab");
     form.until(cx, "the mention", |form, cx| form.value(cx).starts_with("Read @orchard.txt"));
 }
+
+/// Cites `text` of row 1 as the bar over a selection does.
+fn cite(form: &Form, text: &str, cx: &mut VisualTestContext) {
+    let citation = crate::ui::thread::shown::Citation { session: "s".into(), row: 1, turns: 1, text: text.into(), markdown: citations::quote_markdown(text) };
+    let at = Bounds { origin: gpui_kit::point(px(400.), px(300.)), size: size(px(0.), px(20.)) };
+    form.composer.update_in(cx, |composer, window, cx| composer.wish(crate::ui::thread::ground::Wish::Cite(citation, at), window, cx));
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn a_citations_comment_is_written_beside_it(cx: &mut TestAppContext) {
+    let (form, cx) = open("", cx);
+    let open = |cx: &mut VisualTestContext| form.composer.read_with(cx, |composer, _| composer.comment.is_some());
+    cite(&form, "It misses twice.", cx);
+    assert!(open(cx));
+    assert_eq!(form.value(cx), "> It misses twice.\n\n");
+    cx.simulate_input("Why twice?");
+    cx.simulate_keystrokes("shift-enter");
+    cx.simulate_input("And when?");
+    assert_eq!(form.value(cx), "> It misses twice.\n\n", "nothing is kept before it is saved");
+    cx.simulate_keystrokes("enter");
+    assert!(!open(cx));
+    assert_eq!(form.value(cx), "> It misses twice.\n\nWhy twice?\nAnd when?");
+
+    // Cited again, the panel holds the comment; the keyboard is in the message once it closed.
+    cite(&form, "It misses twice.", cx);
+    cx.simulate_input(" Tell me.");
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input(" Now.");
+    assert_eq!(form.value(cx), "> It misses twice.\n\nWhy twice?\nAnd when? Tell me. Now.");
+}
+
+#[gpui_kit::test]
+fn a_changed_comment_is_given_up_only_when_asked(cx: &mut TestAppContext) {
+    let (form, cx) = open("", cx);
+    let asks = |cx: &mut VisualTestContext| form.composer.read_with(cx, |composer, _| composer.comment.as_ref().map(|comment| comment.asks()));
+    cite(&form, "It misses twice.", cx);
+    cx.simulate_keystrokes("escape");
+    assert_eq!(asks(cx), None, "nothing was written, so nothing is asked");
+    assert_eq!(form.value(cx), "> It misses twice.\n\n", "the citation stays");
+
+    cite(&form, "It misses twice.", cx);
+    cx.simulate_input("Why");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(asks(cx), Some(true));
+    cx.simulate_keystrokes("escape");
+    assert_eq!(asks(cx), Some(false));
+    cx.simulate_input(" twice?");
+    // A press beside the panel keeps it.
+    cx.simulate_click(gpui_kit::point(px(790.), px(590.)), Default::default());
+    assert_eq!(asks(cx), None);
+    assert_eq!(form.value(cx), "> It misses twice.\n\nWhy twice?");
+}

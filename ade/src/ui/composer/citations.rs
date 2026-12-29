@@ -125,6 +125,18 @@ pub fn comment_place(draft: &str, end: usize) -> Edit {
     Edit { text: draft.into(), start, end: PARAGRAPH_END.find(next).map_or(draft.len(), |(stop, _)| start + stop) }
 }
 
+/// The draft with this comment under the quote that ends at `end`, in place of the one there if it `replaces` it, and the
+/// caret after it. A comment is one paragraph, so the empty lines in it go.
+pub fn with_comment(draft: &str, end: usize, comment: &str, replaces: bool) -> Edit {
+    let comment = comment.trim().lines().filter(|line| !line.trim().is_empty()).collect::<Vec<_>>().join("\n");
+    let place = comment_place(draft, end);
+    let rest = if replaces { &place.text[place.end..] } else { &place.text[place.start..] };
+    let rest = rest.trim_start_matches('\n');
+    let head = format!("{}{comment}", &place.text[..place.start]);
+    let gap = if rest.is_empty() || comment.is_empty() { "" } else { "\n\n" };
+    Edit::at(format!("{head}{gap}{rest}"), head.len())
+}
+
 /// The draft without the quote and the blank line that set it apart. What was typed stays.
 pub fn remove_quote(draft: &str, block: &Range<usize>) -> Edit {
     let after = &draft[block.end..];
@@ -282,6 +294,22 @@ mod tests {
         let between = place("> first\n\n> second\n\n");
         assert_eq!(between, Edit::at("> first\n\n\n\n> second\n\n", 9));
         assert_eq!(blocks(&between.text), ["> first", "> second"]);
+    }
+
+    #[test]
+    fn a_comment_is_written_under_its_quote_alone() {
+        let write = |draft: &str, comment: &str, replaces: bool| {
+            let edit = with_comment(draft, quote_blocks(draft)[0].end, comment, replaces);
+            (edit.text.clone(), edit.text[..edit.start].len())
+        };
+        assert_eq!(write("> a\n\n", "Why?", false), ("> a\n\nWhy?".into(), 9));
+        assert_eq!(write("> a\n\nWhy?", "How?", true), ("> a\n\nHow?".into(), 9));
+        // What followed the quote before it had a comment stays, and so does the next quote.
+        assert_eq!(write("> a\n\nThe rest", "Why?", false).0, "> a\n\nWhy?\n\nThe rest");
+        assert_eq!(write("> a\n\n> b\n\nTwo", "One", true).0, "> a\n\nOne\n\n> b\n\nTwo");
+        assert_eq!(write("> a\n\nWhy?\n\nThe rest", "", true).0, "> a\n\nThe rest");
+        // An empty line would end the comment there.
+        assert_eq!(write("> a\n\n", " One\n\n  \nTwo\n", false).0, "> a\n\nOne\nTwo");
     }
 
     #[test]
