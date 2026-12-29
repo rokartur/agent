@@ -462,13 +462,13 @@ export function AppearancePage({
               >
                 <Range
                   label="Panel animation"
-                  value={state.shown.panelAnimationMs}
-                  min={LIMITS.panelAnimationMs[0]}
-                  max={LIMITS.panelAnimationMs[1]}
+                  value={state.shown.panelMotionMs}
+                  min={LIMITS.panelMotionMs[0]}
+                  max={LIMITS.panelMotionMs[1]}
                   step={10}
                   format={ms}
-                  onPreview={(panelAnimationMs) => preview({ panelAnimationMs })}
-                  onCommit={(panelAnimationMs) => set({ panelAnimationMs })}
+                  onPreview={(panelMotionMs) => preview({ panelMotionMs })}
+                  onCommit={(panelMotionMs) => set({ panelMotionMs })}
                 />
               </Row>
               <div className="appearance-row" data-stack="true">
@@ -525,7 +525,7 @@ export function AppearancePage({
                     "persistComposerContextStrip",
                     "environmentIdentification",
                     "reducedMotion",
-                    "panelAnimationMs",
+                    "panelMotionMs",
                   ]);
                   say("Layout and motion reset.");
                 }}

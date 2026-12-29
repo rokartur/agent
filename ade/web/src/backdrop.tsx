@@ -123,7 +123,9 @@ export function ChatBackdrop() {
   if (backdrop === "none") return null;
   return (
     <div className="chat-backdrop" data-backdrop={backdrop} aria-hidden="true">
-      <Backdrop scene={backdrop} />
+      <div>
+        <Backdrop scene={backdrop} />
+      </div>
     </div>
   );
 }

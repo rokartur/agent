@@ -500,7 +500,7 @@ mod tests {
     fn numbers_are_rounded_and_clamped() {
         let all = |value: f64| {
             let s = normalize(
-                &json!({ "contrast": value, "glass": value, "panelAnimationMs": value, "fontSizeInterface": value, "fontSizePrompt": value, "fontSizeCode": value, "fontSizeTerminal": value }),
+                &json!({ "contrast": value, "glass": value, "panelMotionMs": value, "fontSizeInterface": value, "fontSizePrompt": value, "fontSizeCode": value, "fontSizeTerminal": value }),
             );
             [s.contrast, s.glass, s.panel_motion_ms, s.font_size_interface, s.font_size_prompt, s.font_size_code, s.font_size_terminal]
         };

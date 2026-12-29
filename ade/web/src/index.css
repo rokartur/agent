@@ -182,6 +182,15 @@ main header button[aria-pressed="true"] {
      one it ends with. */
   mask-size: calc(100% - var(--chat-inset, 0px)) 100%;
 }
+/* As large as the window, not the pane: a panel that slides in or out moves the picture or covers it, and never has it
+   drawn anew. It keeps to the right edge, where what a scene is about stands. */
+.chat-backdrop > div {
+  position: absolute;
+  top: calc(50% - 50vh);
+  right: 0;
+  width: 100vw;
+  height: 100vh;
+}
 :is(.chat-backdrop, .appearance-backdrop-picture) canvas {
   max-width: none;
   image-rendering: pixelated;

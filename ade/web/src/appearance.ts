@@ -110,7 +110,7 @@ export type AppearanceSnapshot = {
   persistComposerContextStrip: boolean;
   environmentIdentification: "artwork" | "pill" | "none";
   /** The animation time of panels in ms; 0 when motion is reduced. */
-  panelAnimationMs: number;
+  panelMotionMs: number;
   reducedMotion: boolean;
   /** What xterm draws with: a concrete font-family list and a size in px. */
   terminal: { family: string; size: number };
@@ -139,7 +139,7 @@ export function appearanceSnapshot(): AppearanceSnapshot {
       sharedPanelWidth: settings.sharedPanelWidth,
       persistComposerContextStrip: settings.persistComposerContextStrip,
       environmentIdentification: settings.environmentIdentification,
-      panelAnimationMs: effective.panelAnimationMs,
+      panelMotionMs: effective.panelMotionMs,
       reducedMotion: effective.reducedMotion,
       terminal: terminalFontOf(settings),
       terminalChoices: terminalChoices(settings, effective),

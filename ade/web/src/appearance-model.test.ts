@@ -49,7 +49,7 @@ describe("A-01 defaults", () => {
       chatWidth: "comfortable",
       sharedPanelWidth: false,
       persistComposerContextStrip: true,
-      panelAnimationMs: 0,
+      panelMotionMs: 200,
       environmentIdentification: "artwork",
       fontSizeInterface: 16,
       fontSizePrompt: 14,
@@ -229,26 +229,26 @@ describe("A-02 / T-01 limits", () => {
     const high = normalizeSettings({
       contrast: 900,
       glass: 900,
-      panelAnimationMs: 9000,
+      panelMotionMs: 9000,
       fontSizeInterface: 99,
       fontSizePrompt: 99,
       fontSizeCode: 99,
       fontSizeTerminal: 99,
     });
-    expect([high.contrast, high.glass, high.panelAnimationMs]).toEqual([200, 100, 400]);
+    expect([high.contrast, high.glass, high.panelMotionMs]).toEqual([200, 100, 400]);
     expect([high.fontSizeInterface, high.fontSizePrompt, high.fontSizeCode, high.fontSizeTerminal]).toEqual([
       20, 20, 18, 20,
     ]);
     const low = normalizeSettings({
       contrast: -3,
       glass: 0,
-      panelAnimationMs: -1,
+      panelMotionMs: -1,
       fontSizeInterface: 1,
       fontSizePrompt: 1,
       fontSizeCode: 1,
       fontSizeTerminal: 1,
     });
-    expect([low.contrast, low.glass, low.panelAnimationMs]).toEqual([50, 40, 0]);
+    expect([low.contrast, low.glass, low.panelMotionMs]).toEqual([50, 40, 0]);
     expect([low.fontSizeInterface, low.fontSizePrompt, low.fontSizeCode, low.fontSizeTerminal]).toEqual([
       12, 12, 10, 8,
     ]);
@@ -342,10 +342,10 @@ describe("A-06 / A-09 / A-10 effective values", () => {
   });
 
   test("reduced motion from the system or from the setting keeps panel animations at 0, whatever the slider says", () => {
-    const slider = { ...DEFAULT_SETTINGS, panelAnimationMs: 250 };
-    expect(resolveEffective(slider, env()).panelAnimationMs).toBe(250);
-    expect(resolveEffective(slider, env({ prefersReducedMotion: true })).panelAnimationMs).toBe(0);
-    expect(resolveEffective({ ...slider, reducedMotion: "on" }, env()).panelAnimationMs).toBe(0);
+    const slider = { ...DEFAULT_SETTINGS, panelMotionMs: 250 };
+    expect(resolveEffective(slider, env()).panelMotionMs).toBe(250);
+    expect(resolveEffective(slider, env({ prefersReducedMotion: true })).panelMotionMs).toBe(0);
+    expect(resolveEffective({ ...slider, reducedMotion: "on" }, env()).panelMotionMs).toBe(0);
     expect(resolveEffective({ ...slider, reducedMotion: "on" }, env()).reducedMotion).toBe(true);
   });
 
@@ -870,7 +870,7 @@ describe("rootStyle: what reaches the document", () => {
   });
 
   test("A-10 motion: the panel duration and the reduced-motion attribute follow the effective values", () => {
-    const set = { ...DEFAULT_SETTINGS, panelAnimationMs: 200 };
+    const set = { ...DEFAULT_SETTINGS, panelMotionMs: 200 };
     const calm = rootStyle(
       set,
       resolveEffective(set, env({ prefersReducedMotion: true })),

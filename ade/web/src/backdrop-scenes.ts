@@ -320,7 +320,9 @@ const dunes = (half: number): Light => {
     { x: -0.4, y: 0.86, wide: 0.75, tall: 0.2, lean: 0.8, tone: 1.1 },
   ];
   const sunX = -half * 0.62;
-  return (x, y) => {
+  return (right, y) => {
+    // Seen in a mirror: the sidebar would cover a sun on the left.
+    const x = -right;
     const far = Math.hypot(x - sunX, y - 0.22);
     let light = far < 0.05 ? 1.3 : 0.4 * Math.exp(-(far - 0.05) / 0.09) + 0.16 * step(0.05, 0.6, y) - 0.035;
     for (let at = 0; at < all.length; at++) {

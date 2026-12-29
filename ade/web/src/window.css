@@ -62,7 +62,36 @@
 .window-content [data-tab-content="chat"] {
   background: var(--background);
 }
-.sidebar-surface:not([hidden]) {
+/* How much of a panel is in the window, as a share its margin follows. A transform would displace the tabs, which are
+   fixed, and a width would trail the pointer while a divider is dragged. */
+@property --shown {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 1;
+}
+.session-list,
+.beside-sidebar,
+[data-dock],
+[data-dock] .panel-controls {
+  transition: --shown var(--appearance-panel-duration, 0ms) var(--ease-standard);
+}
+[hidden] > .session-list,
+[data-dock][inert],
+[data-dock][inert] .panel-controls {
+  --shown: 0;
+}
+[data-slides] :is(.session-list, [data-dock], [data-dock] .panel-controls) {
+  @starting-style {
+    --shown: 0;
+  }
+}
+.sidebar-surface,
+.sidebar-overlay {
+  transition-duration: var(--appearance-panel-duration, 0ms);
+  transition-property: display, background-color;
+  transition-behavior: allow-discrete;
+}
+.sidebar-surface {
   display: contents;
 }
 .sidebar-overlay {
@@ -72,12 +101,29 @@
   background: rgb(0 0 0 / 32%);
   z-index: 30;
 }
+[data-slides] .sidebar-overlay {
+  @starting-style {
+    background: transparent;
+  }
+}
+:is(.sidebar-surface, .sidebar-overlay)[hidden] {
+  display: none;
+  background: transparent;
+}
+.beside-sidebar {
+  left: calc((var(--sidebar-width) + 1px) * var(--shown));
+}
+.workspace:is([data-sidebar="false"], [data-compact="true"]) .beside-sidebar {
+  --shown: 0;
+}
 .session-list {
+  --list-width: calc(var(--sidebar-width) + 1px);
   position: relative;
   display: flex;
   flex: none;
   flex-direction: column;
-  width: min(100%, calc(var(--sidebar-width) + 1px));
+  width: min(100%, var(--list-width));
+  margin-inline-start: calc(var(--list-width) * (var(--shown) - 1));
   min-height: 0;
   /* T3 Code 6517, MIT, public/licenses/t3-code-MIT.txt. Keep the theme's colour underneath the grain. */
   --surface-grain: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.035'/%3E%3C/svg%3E");
@@ -89,7 +135,7 @@
 }
 .sidebar-overlay .session-list {
   /* T3 Code 6517 leaves a 12 px strip of the backdrop beside the mobile drawer. */
-  width: calc(100% - 0.75rem);
+  --list-width: calc(100% - 0.75rem);
 }
 .sidebar-header,
 .window-titlebar {
@@ -101,7 +147,19 @@
   user-select: none;
 }
 .sidebar-header {
-  padding: 0 12px 0 var(--window-inset);
+  padding: 0 12px 0 calc(var(--window-inset) + 28px);
+}
+/* The toggles of the panels stay under the pointer while the bar they belong to slides. */
+:is(.sidebar-header, .window-titlebar) > .window-tool {
+  position: fixed;
+  top: 12px;
+  left: var(--window-inset);
+}
+.sidebar-header > .window-tool {
+  z-index: 1;
+}
+[hidden] .sidebar-header > .window-tool {
+  visibility: hidden;
 }
 .window-history,
 .title-tools,
@@ -284,13 +342,23 @@
 }
 
 .window-titlebar {
-  padding: 0 13px 0 20px;
-  gap: 12px;
+  --shown: 0;
+  --gap: 12px;
+  width: calc(100% - var(--panel-width) * var(--shown));
+  /* Room for the two buttons of .panel-controls. */
+  padding: 0 77px 0 20px;
+  gap: var(--gap);
   font: 500 14px/20px var(--window-font);
+  transition: var(--appearance-panel-duration, 0ms) var(--ease-standard);
+  transition-property: --shown, padding;
+}
+.window-content[data-panel-mode="inline"] .window-titlebar {
+  --shown: 1;
+  padding-right: 13px;
 }
 .workspace[data-sidebar="false"] .window-titlebar,
 .workspace[data-compact="true"] .window-titlebar {
-  padding-left: var(--window-inset);
+  padding-left: calc(var(--window-inset) + 28px + var(--gap));
 }
 .window-crumbs {
   display: flex;
@@ -545,8 +613,12 @@
 }
 @media (max-width: 560px) {
   .window-titlebar {
-    gap: 6px;
-    padding-right: 6px;
+    --gap: 6px;
+    padding-right: 62px;
+  }
+  .window-titlebar > .panel-controls {
+    right: 6px;
+    gap: 0;
   }
   .window-crumbs {
     max-width: 28%;
@@ -569,11 +641,17 @@
     max(360px, min(70vw, calc(100% - 360px)))
   );
 }
-.window-content[data-panel-mode="inline"] .window-titlebar {
-  width: calc(100% - var(--panel-width));
+[data-dock="left"] {
+  width: var(--dock-size);
+  margin-left: calc(var(--dock-size) * (var(--shown) - 1));
+}
+[data-dock="bottom"] {
+  height: var(--dock-size);
+  margin-bottom: calc(var(--dock-size) * (var(--shown) - 1));
 }
 [data-dock="right"] {
   margin-top: calc(-1 * var(--title-height));
+  margin-right: calc(var(--panel-width) * (var(--shown) - 1));
   width: var(--panel-width);
   position: relative;
   background: var(--background);
@@ -609,11 +687,26 @@
   background: color-mix(in srgb, var(--foreground) 3%, transparent);
 }
 .panel-controls {
+  position: relative;
+  /* In place while their dock slides: 22px is its border and the padding of its header. */
+  right: calc((100% + 22px) * (1 - var(--shown)));
   display: flex;
   align-items: center;
   gap: 4px;
   margin-inline-start: auto;
+  /* The tabs of the dock slide under them. */
+  background: var(--background);
   color: color-mix(in srgb, var(--foreground) 70%, transparent);
+}
+.window-titlebar > .panel-controls {
+  position: fixed;
+  z-index: 1;
+  top: 0;
+  right: 13px;
+  height: var(--title-height);
+}
+[data-dock][inert] .panel-controls {
+  visibility: hidden;
 }
 .workspace-divider {
   position: absolute;
@@ -635,25 +728,28 @@
 .window-content[data-panel-mode="maximized"] [data-dock="right"] {
   border-left: none;
 }
-.window-content[data-panel-mode="sheet"] [data-dock="right"] {
-  position: fixed;
-  inset: 0 0 0 auto;
-  z-index: 21;
-  margin: 0;
-  width: clamp(320px, 42vw, 448px);
-  box-shadow: -2px 0 12px rgb(0 0 0 / 4%);
+/* The sheet, by the width panel-width.ts goes by: one that closes has left its mode already, and still slides. */
+@media (width <= 980px) {
+  .window-content:not([data-panel-mode="maximized"]) [data-dock="right"] {
+    --panel-width: clamp(320px, 42vw, 448px);
+    position: fixed;
+    inset: 0 0 0 auto;
+    z-index: 21;
+    margin-top: 0;
+    box-shadow: -2px 0 12px rgb(0 0 0 / 4%);
+  }
+  .window-content:not([data-panel-mode="maximized"]) [data-panel-content] {
+    z-index: 22;
+    background: var(--background);
+  }
 }
 @media (width <= 760px) {
-  .window-content[data-panel-mode="sheet"] [data-dock="right"] {
-    width: min(88vw, 384px);
+  .window-content:not([data-panel-mode="maximized"]) [data-dock="right"] {
+    --panel-width: min(88vw, 384px);
   }
 }
 .panel-backdrop {
   position: fixed;
   inset: 0;
   z-index: 20;
-}
-[data-sheet="true"] [data-panel-content] {
-  z-index: 22;
-  background: var(--background);
 }
