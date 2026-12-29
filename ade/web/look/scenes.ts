@@ -439,7 +439,7 @@ export const SCENES: Record<string, Scene> = {
       await page.locator(".bots-face-tile").nth(1).focus();
       await page.waitForTimeout(700);
     };
-    return { ...botsHere, web, gpui: ["click 35 103", "wait 400", "key tab", "key tab", "key right", "move 700 500", "wait 700"] };
+    return { ...botsHere, web, gpui: ["click 35 103", "wait 400", "key tab", "key right", "move 700 500", "wait 700"] };
   },
   bar_archived: { ...clicked(bar(), ["Show archived"]), area: BAR },
   bar_narrow: { ...at("click 104 26", "wait 500"), seed: bar(), size: [640, 700] },
