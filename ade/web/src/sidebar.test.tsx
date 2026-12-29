@@ -257,6 +257,6 @@ describe("the sidebar's dark tones", () => {
     const selectors = [...css.matchAll(/([^{};]+)\{/g)].flatMap((match) => match[1]!.split(",").map((s) => s.trim()));
     expect(selectors.filter((selector) => /\.dark(?![\w-])/.test(selector))).toEqual([]);
     expect(selectors).toContain(':root[data-theme="dark"] .session-list');
-    expect(selectors).toContain(':root[data-theme="dark"] .sb-monogram[data-color="gray"]');
+    expect(selectors).toContain(':root[data-theme="dark"] [data-color="gray"]');
   });
 });

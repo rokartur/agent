@@ -667,7 +667,7 @@ describe("thread.next and thread.previous", () => {
       prefs,
       current: "g1b",
     });
-    expect(traversalOrder(grouped, false)).toEqual(["a", "g1b"]);
+    expect(traversalOrder(grouped, false)).toEqual(["g1b", "a"]);
 
     const boring = { ...base, boring: true };
     const inFolders = [
@@ -1265,12 +1265,13 @@ describe("gestures and keys", () => {
       dragging: true,
     });
     expect(dropIntent(items, "a", "group:g1")).toEqual({ kind: "group", group: "g1" });
-    expect(dropIntent(items, "c", "m2")).toEqual({ kind: "group", group: "g1" });
+    expect(dropIntent(items, "c", "m2")).toEqual({ kind: "group", group: "g1", target: "m2" });
     // Among the loose rows it leaves its group.
     expect(dropIntent(items, "m1", "a")).toEqual({ kind: "reorder", target: "a", section: "active", ungroup: true });
     expect(dropIntent(items, "m2", "c")).toEqual({ kind: "reorder", target: "c", section: "active", ungroup: true });
-    // Right under its own group it stays in it, and among its members it only moves.
-    expect(dropIntent(items, "m1", "b")).toEqual({ kind: "reorder", target: "b", section: "active" });
+    expect(dropIntent(items, "m1", "boundary:active")).toEqual({ kind: "ungroup" });
+    expect(dropIntent(items, "a", "boundary:active")).toBeNull();
+    // Among its members it only moves.
     expect(dropIntent(items, "m2", "m1")).toEqual({ kind: "reorder", target: "m1", section: "active" });
   });
 
@@ -1303,12 +1304,10 @@ describe("gestures and keys", () => {
       section: "active",
       members: ["m1", "m2"],
     });
-    expect(dropIntent(items, "group:g1", "c")).toEqual(move("c"));
-    expect(dropIntent(items, "group:g1", "a")).toEqual(move("a"));
     // On another group it goes above that group's heading, not into it.
     expect(dropIntent(items, "group:g1", "group:g2")).toEqual(move("n1"));
     expect(dropIntent(items, "group:g1", "n1")).toEqual(move("n1"));
-    // Onto itself, just under its own block, or into another section or a shelf, it stays where it is.
+    // Onto itself, onto the loose rows, or into another section or a shelf, it stays where it is.
     expect(dropIntent(items, "group:g1", "group:g1")).toBeNull();
     expect(dropIntent(items, "group:g1", "m2")).toBeNull();
     expect(dropIntent(items, "group:g1", "b")).toBeNull();

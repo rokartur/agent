@@ -42,6 +42,8 @@ import {
 
 export const SESSION_MIME = "application/x-ade-session";
 const PADDING = 8;
+/** Past the 180 ms glide of a folding group's neighbors (sidebar.css). */
+const FOLDING_MS = 250;
 
 type GroupItem = Extract<Item, { kind: "group" }>;
 type MoreItem = Extract<Item, { kind: "more" }>;
@@ -73,8 +75,10 @@ export type ListProps = {
   onMore: (item: MoreItem) => void;
   /** A row's drag starts (its id) or ends (null). */
   onDragRow: (id: string | null) => void;
-  /** Whether dropping row `dragged` on the item with key `target` changes something. */
-  canDrop: (dragged: string, target: string) => boolean;
+  /** What dropping row `dragged` on the item with key `target` does: lands above it, goes into it, or nothing. */
+  canDrop: (dragged: string, target: string) => "above" | "into" | null;
+  /** How many threads a drag of row `id` moves: every picked one when it is picked. */
+  dragCount?: (id: string) => number;
   onDropRow: (dragged: string, target: string) => void;
   onDropTarget?: (key: string | null) => void;
   hoverCard?: (row: ThreadRow) => ReactNode;
@@ -219,6 +223,18 @@ export function SidebarList(props: ListProps) {
   const inner = useRef<HTMLDivElement>(null);
   /** The height of what scrolls over the list. */
   const [head, setHead] = useState(0);
+  const [drag, setDrag] = useState<"above" | "into" | null>(null);
+  const [many, setMany] = useState(false);
+  const [folding, setFolding] = useState(0);
+  useEffect(() => {
+    if (!folding) return;
+    const timer = setTimeout(() => setFolding(0), FOLDING_MS);
+    return () => clearTimeout(timer);
+  }, [folding]);
+  const toggleGroup = (group: ThreadGroup) => {
+    setFolding((count) => count + 1);
+    props.onToggleGroup(group);
+  };
   const virtual = useVirtualizer({
     count: items.length,
     getScrollElement: () => scroll.current,
@@ -346,7 +362,7 @@ export function SidebarList(props: ListProps) {
       case "ArrowRight": {
         const expand = event.key === "ArrowRight";
         if (item.kind === "folder" && item.collapsed === expand) props.onToggleFolder(item.project);
-        else if (item.kind === "group" && item.collapsed === expand) props.onToggleGroup(item.group);
+        else if (item.kind === "group" && item.collapsed === expand) toggleGroup(item.group);
         else if (
           item.kind === "shelf" &&
           item.expanded !== expand &&
@@ -375,7 +391,7 @@ export function SidebarList(props: ListProps) {
     if (key !== (props.dropTarget ?? null)) props.onDropTarget?.(key);
   };
 
-  const onDragStart = (event: DragEvent) => {
+  const onDragStart = (event: DragEvent<HTMLDivElement>) => {
     const from = event.target as HTMLElement | null;
     const surface = from?.closest?.("[data-session]");
     // A group's heading carries its members, as T3's sortable heading does (BAR-60).
@@ -387,7 +403,17 @@ export function SidebarList(props: ListProps) {
     if (!id) return;
     event.dataTransfer.setData(SESSION_MIME, id);
     event.dataTransfer.effectAllowed = "move";
+    const count = surface ? (props.dragCount?.(id) ?? 1) : 1;
+    setMany(count > 1);
+    if (surface && count > 1) {
+      const box = surface.getBoundingClientRect();
+      const stack = dragStack(surface, count, box.width);
+      event.currentTarget.append(stack);
+      event.dataTransfer.setDragImage(stack, event.clientX - box.left, event.clientY - box.top);
+      setTimeout(() => stack.remove());
+    }
     dragged.current = id;
+    setDrag("into");
     props.onDragRow(id);
   };
   const onDragOver = (event: DragEvent) => {
@@ -400,9 +426,11 @@ export function SidebarList(props: ListProps) {
       else if (event.clientY > box.bottom - 28) scroller.scrollTop += 12;
     }
     if (event.dataTransfer.types.includes(SESSION_MIME) && dragged.current) {
-      if (key && props.canDrop(dragged.current, key)) {
+      const landing = key && props.canDrop(dragged.current, key);
+      if (landing) {
         event.preventDefault();
         event.dataTransfer.dropEffect = "move";
+        setDrag(landing);
         setTarget(key);
       } else setTarget(null);
       return;
@@ -432,6 +460,7 @@ export function SidebarList(props: ListProps) {
   };
   const onDragEnd = () => {
     dragged.current = null;
+    setDrag(null);
     setTarget(null);
     props.onDragRow(null);
   };
@@ -443,6 +472,8 @@ export function SidebarList(props: ListProps) {
       role="group"
       aria-label="Thread list"
       className="sb-list"
+      data-dragging={drag ? (many ? "many" : "one") : undefined}
+      data-folding={folding ? "true" : undefined}
       onKeyDown={onKeyDown}
       onDragStart={(event) => {
         props.bots?.drag.onDragStart?.(event);
@@ -471,6 +502,8 @@ export function SidebarList(props: ListProps) {
           const item = items[virtualItem.index]!;
           const spacer = item.kind === "spacer";
           const start = virtualItem.start - head + layout.offset(virtualItem.index);
+          const target = props.dropTarget === item.key;
+          const gap = target && drag === "above";
           return (
             <div
               key={virtualItem.key}
@@ -485,9 +518,18 @@ export function SidebarList(props: ListProps) {
               }
               ref={layout.measures(virtualItem.index) ? virtual.measureElement : undefined}
               className="sb-slot-item"
+              data-gap={gap ? "true" : undefined}
               style={{ transform: `translateY(${start}px)`, ...(spacer ? { height: `${layout.fill}px` } : {}) }}
             >
-              {spacer ? null : <ItemView item={item} index={virtualItem.index} props={props} />}
+              {spacer ? null : (
+                <ItemView
+                  item={item}
+                  index={virtualItem.index}
+                  target={target && !gap}
+                  toggleGroup={toggleGroup}
+                  props={props}
+                />
+              )}
             </div>
           );
         })}
@@ -496,9 +538,46 @@ export function SidebarList(props: ListProps) {
   );
 }
 
-function ItemView({ item, index, props }: { item: Item; index: number; props: ListProps }) {
+/** The picked threads as one card with their count, for the drag image. */
+function dragStack(surface: Element, count: number, width: number) {
+  const stack = document.createElement("div");
+  stack.className = "sb-drag-stack";
+  stack.style.width = `${width}px`;
+  const card = surface.cloneNode(true) as Element;
+  card.removeAttribute("data-session");
+  const badge = document.createElement("span");
+  badge.className = "sb-drag-count";
+  badge.textContent = String(count);
+  stack.append(card, badge);
+  return stack;
+}
+
+/** Whether the group's line passes this row on its way to the open thread, or ends at it. */
+function trailOf({ items, current }: ListProps, group: string, index: number) {
+  if (!current) return;
+  for (let at = index; at < items.length; at++) {
+    const each = items[at]!;
+    if (each.kind !== "row" || each.group !== group) return;
+    if (each.row.id === current) return at === index ? "end" : "through";
+  }
+}
+
+function ItemView({
+  item,
+  index,
+  target,
+  toggleGroup,
+  props,
+}: {
+  item: Item;
+  index: number;
+  target: boolean;
+  toggleGroup: (group: ThreadGroup) => void;
+  props: ListProps;
+}) {
   const { prefs, handlers } = props;
-  const target = props.dropTarget === item.key;
+  const next = props.items[index + 1];
+  const above = props.items[index - 1];
   switch (item.kind) {
     case "divider":
       return <div className="sb-divider" data-testid="sidebar-draft-divider" role="separator" />;
@@ -550,9 +629,10 @@ function ItemView({ item, index, props }: { item: Item; index: number; props: Li
           count={item.rows.length}
           urgency={item.urgency}
           tint={prefs.groupTint}
+          open={next?.kind === "row" && next.group === item.group.id}
           target={target}
           draggable={item.section === "pinned" || item.section === "active"}
-          onToggle={() => props.onToggleGroup(item.group)}
+          onToggle={() => toggleGroup(item.group)}
           onMenu={(anchor) => props.onGroupMenu(item, anchor)}
         />
       );
@@ -568,7 +648,6 @@ function ItemView({ item, index, props }: { item: Item; index: number; props: Li
             handlers={handlers}
           />
         );
-      const next = props.items[index + 1];
       const lastInGroup = !!item.group && !(next?.kind === "row" && next.group === item.group);
       const group = item.group ? prefs.groups.find((each) => each.id === item.group) : undefined;
       const card = (
@@ -588,6 +667,8 @@ function ItemView({ item, index, props }: { item: Item; index: number; props: Li
           projectIcon={props.projectIcon(row.project)}
           tint={prefs.groupTint ? (group?.color ?? null) : null}
           lastInGroup={lastInGroup}
+          trail={item.group ? trailOf(props, item.group, index) : undefined}
+          stacked={above?.kind === "group" && above.collapsed && above.rows.length > 1}
           childToggle={props.childToggle(row)}
           sweeping={props.sweeping?.includes(row.id)}
           dropTarget={target}

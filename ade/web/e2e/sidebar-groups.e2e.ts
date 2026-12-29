@@ -40,7 +40,7 @@ async function labs(page: Page) {
   return settings;
 }
 const color = (page: Page) =>
-  page.locator('[data-session="b"]').evaluate((node) => getComputedStyle(node).backgroundColor);
+  page.locator('.sb-item:has([data-session="b"])').evaluate((node) => getComputedStyle(node).backgroundColor);
 const transparent = "rgba(0, 0, 0, 0)";
 
 test("BAR-62 changing the group tint only affects the current device and preserves membership", async ({ launch }) => {
@@ -89,15 +89,23 @@ test("BAR-59 group editing validates names and offers distinct colors, and new t
   await edit.getByRole("button", { name: "Save" }).click();
   await expect(edit.getByRole("alert")).toHaveText("Name the group.");
   await name.fill("Updated");
-  await edit.getByLabel("Group icon").fill("☀");
-  const colors = await edit
-    .getByRole("radio")
-    .evaluateAll((nodes) => nodes.map((node) => getComputedStyle(node).backgroundColor));
-  expect(new Set(colors).size).toBe(9);
+  await edit.getByRole("button", { name: "Emoji", exact: true }).click();
+  await expect(edit.getByLabel("Group emoji")).toBeVisible();
+  await edit.getByRole("button", { name: "Icons", exact: true }).click();
+  await edit.getByLabel("Search icons").fill("rocket");
+  await edit.getByRole("button", { name: "Use rocket icon" }).click();
+  await edit.getByRole("button", { name: /^Group color/ }).click();
+  const swatches = page.getByRole("radiogroup", { name: "Group color" }).getByRole("radio");
+  await expect(swatches).toHaveCount(18);
+  const colors = await swatches.evaluateAll((nodes) => nodes.map((node) => getComputedStyle(node).backgroundColor));
+  expect(new Set(colors).size).toBe(18);
   expect(colors).not.toContain(transparent);
-  await edit.getByRole("radio", { name: "blue" }).click();
+  await page.getByRole("radio", { name: "blue", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await expect(swatches).toHaveCount(0);
   await edit.getByRole("button", { name: "Save" }).click();
-  await expect(page.locator(".sb-group-icon")).toHaveText("☀");
+  await expect(page.locator(".sb-group .sb-group-icon")).toHaveAttribute("data-glyph", "rocket");
+  await expect(page.locator(".sb-group")).toHaveAttribute("data-color", "blue");
   await expect(page.locator(".sb-group-name")).toHaveText("Updated");
   await actions.click();
   await page.getByRole("menuitem", { name: "New thread in group" }).hover();
@@ -106,6 +114,7 @@ test("BAR-59 group editing validates names and offers distinct colors, and new t
   await expect(chat).toHaveAttribute("data-thread", /^(?!a$|b$|c$).+/);
   const id = (await chat.getAttribute("data-thread"))!;
   await expect.poll(() => sidebarOf(home, id).group).toBe("work");
+  await expect(chat.locator(".welcome-group")).toHaveText("Updated");
   await app.quit();
 });
 
@@ -114,7 +123,7 @@ test("BAR-58 turning groups off keeps assignments across projects", async ({ lau
   const app = await launch(home);
   const { page } = app;
   await rowMenu(page, "a", "Organize", "Add to group…");
-  await page.getByRole("dialog").getByRole("button", { name: /Work/ }).click();
+  await page.getByRole("dialog").getByRole("option", { name: /Work/ }).click();
   await expect.poll(() => sidebarOf(home, "a").group).toBe("work");
   const settings = await labs(page);
   const toggle = settings.getByRole("switch", { name: "Thread groups" });
@@ -138,18 +147,68 @@ test("BAR-60 dragging into and out of a group and moving its heading preserve th
   const { page } = app;
   const row = (id: string) => page.locator(`[data-session="${id}"]`);
   const group = page.locator(".sb-group");
-  await expect.poll(() => listed(page)).toEqual(["a", "b", "c"]);
+  await expect.poll(() => listed(page)).toEqual(["b", "c", "a"]);
   await dragRow(page, row("b"), row("a"));
   await expect.poll(() => sidebarOf(home, "b").groupRemoved).toBe(true);
-  await expect.poll(() => listed(page)).toEqual(["b", "a", "c"]);
+  await expect.poll(() => listed(page)).toEqual(["c", "b", "a"]);
   await dragRow(page, row("b"), group);
   await expect.poll(() => sidebarOf(home, "b").group).toBe("work");
   await expect(group.locator(".sb-count")).toHaveText("2");
   await app.quit();
-  const next = await launch(setup());
-  await dragRow(next.page, next.page.locator(".sb-group"), next.page.locator('[data-session="a"]'));
+  const two = newHome();
+  seedPrefs(two, {
+    threadGroupsEnabled: true,
+    threadGroups: [
+      { id: "work", name: "Work" },
+      { id: "docs", name: "Docs" },
+    ],
+  });
+  seedIndex(two, [
+    session(two, "a", 4, { sidebar: { group: "work" } }),
+    session(two, "b", 3, { sidebar: { group: "docs" } }),
+    session(two, "c", 2, { sidebar: { group: "docs" } }),
+  ]);
+  const next = await launch(two);
+  const heading = (id: string) => next.page.locator(`.sb-group[data-group="${id}"]`);
+  await expect.poll(() => listed(next.page)).toEqual(["a", "b", "c"]);
+  await dragRow(next.page, heading("docs"), heading("work"));
   await expect.poll(() => listed(next.page)).toEqual(["b", "c", "a"]);
   await next.quit();
+});
+
+test("BAR-60 picked threads drop into a group together, above the member they land on", async ({ launch }) => {
+  const home = newHome();
+  seedPrefs(home, { threadGroupsEnabled: true, threadGroups: [{ id: "work", name: "Work" }] });
+  seedIndex(home, [
+    session(home, "a", 5),
+    session(home, "b", 4),
+    session(home, "c", 3),
+    session(home, "m", 2, { sidebar: { group: "work" } }),
+    session(home, "n", 1, { sidebar: { group: "work" } }),
+  ]);
+  const { page, quit } = await launch(home);
+  const row = (id: string) => page.locator(`[data-session="${id}"]`);
+  await expect.poll(() => listed(page)).toEqual(["m", "n", "a", "b", "c"]);
+  for (const id of ["a", "c"]) await row(id).click({ modifiers: ["ControlOrMeta"] });
+  await row("a").evaluate((source) =>
+    source.dispatchEvent(new DragEvent("dragstart", { bubbles: true, dataTransfer: new DataTransfer() })),
+  );
+  await expect(page.locator(".sb-list")).toHaveAttribute("data-dragging", "many");
+  // The bots' chip names one thread, so it stays out of a drag of two.
+  await expect(page.locator(".bots-carried")).toHaveCSS("display", "none");
+  // The gap opens inside the group's row, so its tint has no hole.
+  await row("n").evaluate((target) => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.setData("application/x-ade-session", "a");
+    target.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer }));
+  });
+  await expect(page.locator('.sb-outline-item:has([data-session="n"])')).toHaveCSS("padding-top", "48px");
+  await expect(page.locator(".sb-slot-item[data-gap]")).toHaveCSS("padding-top", "0px");
+  await row("a").evaluate((source) => source.dispatchEvent(new DragEvent("dragend", { bubbles: true })));
+  await dragRow(page, row("a"), row("n"));
+  await expect.poll(() => listed(page)).toEqual(["m", "a", "c", "n", "b"]);
+  for (const id of ["a", "c"]) await expect.poll(() => sidebarOf(home, id).group).toBe("work");
+  await quit();
 });
 
 test("BAR-60 group actions move both threads through all shelves", async ({ launch }) => {
@@ -187,7 +246,7 @@ test("BAR-60 joining a snoozed group takes its latest wake time", async ({ launc
   const app = await launch(home);
   const { page } = app;
   await rowMenu(page, "a", "Organize", "Add to group…");
-  await page.getByRole("dialog").getByRole("button", { name: /Work/ }).click();
+  await page.getByRole("dialog").getByRole("option", { name: /Work/ }).click();
   await expect.poll(() => sidebarOf(home, "a").snoozedUntil).toBe(later);
   await unfold(page.getByTestId("sidebar-snoozed-shelf-toggle"));
   await expect(page.locator('[data-session="a"]')).toHaveAttribute("data-section", "snoozed");
@@ -221,13 +280,13 @@ test("BAR-58: group, move and remove a selection spanning a local project and a 
     await rowMenu(page, "a", "Organize", "Add to group…");
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel("Group name").fill("Cross");
-    await dialog.getByRole("button", { name: "Create group" }).click();
+    await dialog.getByRole("option", { name: "Create group" }).click();
     await expect(page.locator(".sb-group .sb-count")).toHaveText("2");
     expect(sidebarOf(home, "a").group).toBeTruthy();
     expect(sidebarOf(home, "a").group).toBe(sidebarOf(home, "b").group);
     await select();
     await rowMenu(page, "a", "Organize", "Move to group…");
-    await dialog.getByRole("button", { name: /Work/ }).click();
+    await dialog.getByRole("option", { name: /Work/ }).click();
     for (const id of ["a", "b"]) await expect.poll(() => sidebarOf(home, id).group).toBe("work");
     await select();
     await rowMenu(page, "a", "Organize", "Remove from group");

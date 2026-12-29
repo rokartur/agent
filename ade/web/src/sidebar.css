@@ -77,10 +77,11 @@
   position: relative;
   padding-block: 2px;
 }
-.sb-item[data-depth="1"] {
+/* A group's rows are at depth 1 too and draw their own line. */
+.sb-item[data-depth="1"]:not(.sb-outline-item) {
   padding-inline-start: 0.75rem;
 }
-.sb-item[data-depth="1"]::before {
+.sb-item[data-depth="1"]:not(.sb-outline-item)::before {
   content: "";
   position: absolute;
   inset-block: 2px;
@@ -447,6 +448,7 @@ button.sb-pin:focus-visible {
 .sb-monogram {
   border-radius: 0;
   background: none;
+  color: var(--sb-color);
 }
 .sb-monogram svg {
   width: 100%;
@@ -457,113 +459,113 @@ button.sb-pin:focus-visible {
   font-family: var(--font-mono, ui-monospace, monospace);
   user-select: none;
 }
-.sb-monogram[data-color="gray"] {
-  color: oklch(44.6% 0.03 256.802);
+[data-color="gray"] {
+  --sb-color: oklch(44.6% 0.03 256.802);
 }
-.sb-monogram[data-color="red"] {
-  color: oklch(57.7% 0.245 27.325);
+[data-color="red"] {
+  --sb-color: oklch(57.7% 0.245 27.325);
 }
-.sb-monogram[data-color="orange"] {
-  color: oklch(64.6% 0.222 41.116);
+[data-color="orange"] {
+  --sb-color: oklch(64.6% 0.222 41.116);
 }
-.sb-monogram[data-color="amber"] {
-  color: oklch(66.6% 0.179 58.318);
+[data-color="amber"] {
+  --sb-color: oklch(66.6% 0.179 58.318);
 }
-.sb-monogram[data-color="yellow"] {
-  color: oklch(68.1% 0.162 75.834);
+[data-color="yellow"] {
+  --sb-color: oklch(68.1% 0.162 75.834);
 }
-.sb-monogram[data-color="lime"] {
-  color: oklch(64.8% 0.2 131.684);
+[data-color="lime"] {
+  --sb-color: oklch(64.8% 0.2 131.684);
 }
-.sb-monogram[data-color="green"] {
-  color: oklch(62.7% 0.194 149.214);
+[data-color="green"] {
+  --sb-color: oklch(62.7% 0.194 149.214);
 }
-.sb-monogram[data-color="emerald"] {
-  color: oklch(59.6% 0.145 163.225);
+[data-color="emerald"] {
+  --sb-color: oklch(59.6% 0.145 163.225);
 }
-.sb-monogram[data-color="teal"] {
-  color: oklch(60% 0.118 184.704);
+[data-color="teal"] {
+  --sb-color: oklch(60% 0.118 184.704);
 }
-.sb-monogram[data-color="cyan"] {
-  color: oklch(60.9% 0.126 221.723);
+[data-color="cyan"] {
+  --sb-color: oklch(60.9% 0.126 221.723);
 }
-.sb-monogram[data-color="sky"] {
-  color: oklch(58.8% 0.158 241.966);
+[data-color="sky"] {
+  --sb-color: oklch(58.8% 0.158 241.966);
 }
-.sb-monogram[data-color="blue"] {
-  color: oklch(54.6% 0.245 262.881);
+[data-color="blue"] {
+  --sb-color: oklch(54.6% 0.245 262.881);
 }
-.sb-monogram[data-color="indigo"] {
-  color: oklch(51.1% 0.262 276.966);
+[data-color="indigo"] {
+  --sb-color: oklch(51.1% 0.262 276.966);
 }
-.sb-monogram[data-color="violet"] {
-  color: oklch(54.1% 0.281 293.009);
+[data-color="violet"] {
+  --sb-color: oklch(54.1% 0.281 293.009);
 }
-.sb-monogram[data-color="purple"] {
-  color: oklch(55.8% 0.288 302.321);
+[data-color="purple"] {
+  --sb-color: oklch(55.8% 0.288 302.321);
 }
-.sb-monogram[data-color="fuchsia"] {
-  color: oklch(59.1% 0.293 322.896);
+[data-color="fuchsia"] {
+  --sb-color: oklch(59.1% 0.293 322.896);
 }
-.sb-monogram[data-color="pink"] {
-  color: oklch(59.2% 0.249 0.584);
+[data-color="pink"] {
+  --sb-color: oklch(59.2% 0.249 0.584);
 }
-.sb-monogram[data-color="rose"] {
-  color: oklch(58.6% 0.253 17.585);
+[data-color="rose"] {
+  --sb-color: oklch(58.6% 0.253 17.585);
 }
-:root[data-theme="dark"] .sb-monogram[data-color="gray"] {
-  color: oklch(70.7% 0.022 261.325);
+:root[data-theme="dark"] [data-color="gray"] {
+  --sb-color: oklch(70.7% 0.022 261.325);
 }
-:root[data-theme="dark"] .sb-monogram[data-color="red"] {
-  color: oklch(70.4% 0.191 22.216);
+:root[data-theme="dark"] [data-color="red"] {
+  --sb-color: oklch(70.4% 0.191 22.216);
 }
-:root[data-theme="dark"] .sb-monogram[data-color="orange"] {
-  color: oklch(75% 0.183 55.934);
+:root[data-theme="dark"] [data-color="orange"] {
+  --sb-color: oklch(75% 0.183 55.934);
 }
-:root[data-theme="dark"] .sb-monogram[data-color="amber"] {
-  color: oklch(82.8% 0.189 84.429);
+:root[data-theme="dark"] [data-color="amber"] {
+  --sb-color: oklch(82.8% 0.189 84.429);
 }
-:root[data-theme="dark"] .sb-monogram[data-color="yellow"] {
-  color: oklch(85.2% 0.199 91.936);
+:root[data-theme="dark"] [data-color="yellow"] {
+  --sb-color: oklch(85.2% 0.199 91.936);
 }
-:root[data-theme="dark"] .sb-monogram[data-color="lime"] {
-  color: oklch(84.1% 0.238 128.85);
+:root[data-theme="dark"] [data-color="lime"] {
+  --sb-color: oklch(84.1% 0.238 128.85);
 }
-:root[data-theme="dark"] .sb-monogram[data-color="green"] {
-  color: oklch(79.2% 0.209 151.711);
+:root[data-theme="dark"] [data-color="green"] {
+  --sb-color: oklch(79.2% 0.209 151.711);
 }
-:root[data-theme="dark"] .sb-monogram[data-color="emerald"] {
-  color: oklch(76.5% 0.177 163.223);
+:root[data-theme="dark"] [data-color="emerald"] {
+  --sb-color: oklch(76.5% 0.177 163.223);
 }
-:root[data-theme="dark"] .sb-monogram[data-color="teal"] {
-  color: oklch(77.7% 0.152 181.912);
+:root[data-theme="dark"] [data-color="teal"] {
+  --sb-color: oklch(77.7% 0.152 181.912);
 }
-:root[data-theme="dark"] .sb-monogram[data-color="cyan"] {
-  color: oklch(78.9% 0.154 211.53);
+:root[data-theme="dark"] [data-color="cyan"] {
+  --sb-color: oklch(78.9% 0.154 211.53);
 }
-:root[data-theme="dark"] .sb-monogram[data-color="sky"] {
-  color: oklch(74.6% 0.16 232.661);
+:root[data-theme="dark"] [data-color="sky"] {
+  --sb-color: oklch(74.6% 0.16 232.661);
 }
-:root[data-theme="dark"] .sb-monogram[data-color="blue"] {
-  color: oklch(70.7% 0.165 254.624);
+:root[data-theme="dark"] [data-color="blue"] {
+  --sb-color: oklch(70.7% 0.165 254.624);
 }
-:root[data-theme="dark"] .sb-monogram[data-color="indigo"] {
-  color: oklch(67.3% 0.182 276.935);
+:root[data-theme="dark"] [data-color="indigo"] {
+  --sb-color: oklch(67.3% 0.182 276.935);
 }
-:root[data-theme="dark"] .sb-monogram[data-color="violet"] {
-  color: oklch(70.2% 0.183 293.541);
+:root[data-theme="dark"] [data-color="violet"] {
+  --sb-color: oklch(70.2% 0.183 293.541);
 }
-:root[data-theme="dark"] .sb-monogram[data-color="purple"] {
-  color: oklch(71.4% 0.203 305.504);
+:root[data-theme="dark"] [data-color="purple"] {
+  --sb-color: oklch(71.4% 0.203 305.504);
 }
-:root[data-theme="dark"] .sb-monogram[data-color="fuchsia"] {
-  color: oklch(74% 0.238 322.16);
+:root[data-theme="dark"] [data-color="fuchsia"] {
+  --sb-color: oklch(74% 0.238 322.16);
 }
-:root[data-theme="dark"] .sb-monogram[data-color="pink"] {
-  color: oklch(71.8% 0.202 349.761);
+:root[data-theme="dark"] [data-color="pink"] {
+  --sb-color: oklch(71.8% 0.202 349.761);
 }
-:root[data-theme="dark"] .sb-monogram[data-color="rose"] {
-  color: oklch(71.2% 0.194 13.428);
+:root[data-theme="dark"] [data-color="rose"] {
+  --sb-color: oklch(71.2% 0.194 13.428);
 }
 
 /* Crew and nested threads. */
@@ -583,31 +585,118 @@ button.sb-pin:focus-visible {
   --focus-outline-offset: -2px;
 }
 
-/* Thread groups' outline rows: a connector from the group header down the left. */
+/* A thread group's rows: a line from the heading's chevron with a branch to each row's title, brighter up to the open
+   thread. */
 .sb-outline-item {
-  padding-inline-start: 1.25rem;
+  padding-inline-start: 1.5rem;
 }
 .sb-connector {
+  --sb-line: color-mix(in srgb, var(--foreground) 16%, transparent);
   position: absolute;
-  inset-block: 0;
-  inset-inline-start: 0.625rem;
+  /* Over the list's 1 px gap, so the line does not break between rows. */
+  inset-block: 0 -1px;
+  inset-inline-start: 0.9375rem;
   width: 1px;
-  background: var(--border);
+  background: var(--sb-line);
   pointer-events: none;
 }
-.sb-outline-item[data-last="true"] .sb-connector {
-  bottom: auto;
-  height: calc(1.125rem + 1px);
-}
-.sb-outline-item[data-last="true"] .sb-connector::after {
+.sb-connector::after {
   content: "";
   position: absolute;
   top: 0;
   inset-inline-start: 0;
   width: 0.5rem;
-  height: 100%;
-  border-bottom: 1px solid var(--border);
-  border-end-start-radius: 0.25rem;
+  height: 1rem;
+  border: 0 solid var(--sb-line);
+  border-block-end-width: 1px;
+  border-end-start-radius: 0.375rem;
+}
+.sb-outline-item[data-trail="through"] .sb-connector {
+  background: color-mix(in srgb, var(--foreground) 45%, transparent);
+}
+.sb-outline-item[data-trail="end"] .sb-connector::after {
+  border-color: color-mix(in srgb, var(--foreground) 45%, transparent);
+}
+.sb-outline-item:is([data-last], [data-trail="end"]) .sb-connector::after {
+  border-inline-start-width: 1px;
+}
+.sb-outline-item[data-last] {
+  margin-block-end: 0.25rem;
+  border-end-start-radius: var(--radius-md, 0.5rem);
+  border-end-end-radius: var(--radius-md, 0.5rem);
+}
+.sb-outline-item[data-last] .sb-connector {
+  background: none;
+}
+/* A folded group that keeps the open thread: the edges of the threads under it. */
+.sb-outline-item[data-stacked] {
+  padding-block-end: 0.5rem;
+}
+.sb-outline-item[data-stacked] > .sb-row {
+  box-shadow:
+    0 5px 0 -2px color-mix(in srgb, var(--surface), var(--sb-color, var(--foreground)) 16%),
+    0 9px 0 -4px color-mix(in srgb, var(--surface), var(--sb-color, var(--foreground)) 9%);
+}
+
+/* A dragged thread opens a gap where it lands, and a folding group's neighbors glide to their places. Both run only
+   while the list asks for them: a transition that stays on keeps the virtualizer measuring. */
+.sb-list[data-dragging] :is(.sb-slot-item, .sb-outline-item) {
+  transition: padding-top 120ms ease;
+}
+.sb-slot-item[data-gap]:not(:has(.sb-outline-item)) {
+  padding-top: 2.875rem;
+}
+/* Inside a group the row itself grows, so the group's tint and line run through the gap. */
+.sb-slot-item[data-gap] .sb-outline-item {
+  padding-top: calc(2.875rem + 2px);
+}
+.sb-slot-item[data-gap] .sb-connector::after {
+  height: 3.875rem;
+}
+.sb-list[data-folding] .sb-slot-item {
+  transition:
+    transform 180ms ease,
+    opacity 180ms ease;
+}
+@starting-style {
+  .sb-list[data-folding] .sb-slot-item {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sb-list:is([data-dragging], [data-folding]) :is(.sb-slot-item, .sb-outline-item) {
+    transition: none;
+  }
+}
+/* What the pointer carries while several picked threads are dragged. The bots' own chip names one thread: it waits for a
+   bot, which takes only that one. */
+body:has(.sb-list[data-dragging="many"]) .bots-carried:not([data-to]) {
+  display: none;
+}
+.sb-drag-stack {
+  position: fixed;
+  inset: -200px auto auto 0;
+  padding-block-end: 0.5rem;
+}
+.sb-drag-stack > .sb-row {
+  background: color-mix(in srgb, var(--surface), var(--foreground) 11%);
+  box-shadow:
+    0 5px 0 -2px color-mix(in srgb, var(--surface), var(--foreground) 16%),
+    0 9px 0 -4px color-mix(in srgb, var(--surface), var(--foreground) 9%);
+}
+.sb-drag-count {
+  position: absolute;
+  inset-block-start: 0.375rem;
+  inset-inline-end: 0.5rem;
+  min-width: 1.125rem;
+  padding-inline: 0.25rem;
+  border-radius: 999px;
+  background: var(--foreground);
+  color: var(--background);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1.125rem;
+  text-align: center;
 }
 
 /* Unsent drafts above the threads. */
@@ -792,24 +881,22 @@ button.sb-pin:focus-visible {
 
 /* Thread groups. */
 .sb-group {
-  --sb-group-tint: transparent;
-  display: flex;
-  align-items: center;
-  gap: 0.25rem;
+  position: relative;
   height: 1.875rem;
-  padding-inline-end: 0.25rem;
   border-radius: var(--radius-md, 0.5rem);
-  background: var(--sb-group-tint);
+}
+.sb-group[data-open] {
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
 }
 .sb-group:hover {
-  background: color-mix(in srgb, var(--sb-group-tint), var(--foreground) 4.5%);
+  background: color-mix(in srgb, var(--sb-group-tint, transparent), var(--foreground) 4.5%);
 }
 .sb-group-toggle {
   display: flex;
-  flex: 1 1 auto;
   align-items: center;
   gap: 0.375rem;
-  min-width: 0;
+  width: 100%;
   height: 100%;
   padding-inline: 0.5rem;
   border-radius: var(--radius-md, 0.5rem);
@@ -820,11 +907,16 @@ button.sb-pin:focus-visible {
 .sb-group-icon {
   display: inline-flex;
   flex: none;
-  width: 1rem;
+  align-items: center;
   justify-content: center;
+  min-width: 1rem;
+  color: var(--sb-color, var(--text-secondary));
   font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1;
 }
 .sb-group-name {
+  flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
   color: var(--foreground);
@@ -832,75 +924,41 @@ button.sb-pin:focus-visible {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* The actions take the count's place while the heading is pointed at. */
 .sb-group-actions {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0.25rem;
   display: inline-flex;
-  flex: none;
   align-items: center;
   justify-content: center;
   width: 1.5rem;
-  height: 1.5rem;
-  border-radius: var(--radius-sm, 0.25rem);
   color: var(--sb-muted);
+  border-radius: var(--radius-sm, 0.25rem);
   opacity: 0;
 }
 .sb-group:is(:hover, :focus-within) .sb-group-actions,
 .sb-group-actions[aria-expanded="true"] {
   opacity: 1;
 }
+.sb-group:is(:hover, :focus-within) :is(.sb-count, .sb-urgency) {
+  opacity: 0;
+}
 .sb-group-actions:hover {
   color: var(--foreground);
 }
-.sb-color[data-color="red"],
-.sb-group[data-color="red"],
-.sb-item[data-tint="red"] {
-  --sb-group-color: oklch(0.64 0.21 25);
-}
-.sb-color[data-color="orange"],
-.sb-group[data-color="orange"],
-.sb-item[data-tint="orange"] {
-  --sb-group-color: oklch(0.7 0.18 50);
-}
-.sb-color[data-color="yellow"],
-.sb-group[data-color="yellow"],
-.sb-item[data-tint="yellow"] {
-  --sb-group-color: oklch(0.8 0.16 90);
-}
-.sb-color[data-color="green"],
-.sb-group[data-color="green"],
-.sb-item[data-tint="green"] {
-  --sb-group-color: oklch(0.68 0.15 150);
-}
-.sb-color[data-color="teal"],
-.sb-group[data-color="teal"],
-.sb-item[data-tint="teal"] {
-  --sb-group-color: oklch(0.66 0.12 185);
-}
-.sb-color[data-color="blue"],
-.sb-group[data-color="blue"],
-.sb-item[data-tint="blue"] {
-  --sb-group-color: oklch(0.62 0.17 250);
-}
-.sb-color[data-color="purple"],
-.sb-group[data-color="purple"],
-.sb-item[data-tint="purple"] {
-  --sb-group-color: oklch(0.6 0.2 300);
-}
-.sb-color[data-color="pink"],
-.sb-group[data-color="pink"],
-.sb-item[data-tint="pink"] {
-  --sb-group-color: oklch(0.68 0.18 350);
-}
-.sb-color[data-color="gray"],
-.sb-group[data-color="gray"],
-.sb-item[data-tint="gray"] {
-  --sb-group-color: oklch(0.57 0.02 255);
-}
-.sb-group[data-color],
-.sb-item[data-tint] {
-  --sb-group-tint: color-mix(in srgb, var(--sb-group-color) 9%, transparent);
-}
-.sb-item[data-tint] > .sb-row:not([aria-current="true"], [aria-pressed="true"]) {
+.sb-group[data-tint],
+.sb-outline-item[data-color] {
+  --sb-group-tint: color-mix(in srgb, var(--sb-color) 12%, transparent);
+  --sb-hover: color-mix(in srgb, var(--sb-color) 14%, transparent);
+  --sb-picked: color-mix(in srgb, var(--sb-color) 20%, transparent);
+  --sb-active: color-mix(in srgb, var(--sb-color) 28%, transparent);
   background: var(--sb-group-tint);
+}
+/* The heading and its rows read as one block: each fills the list's 1 px gap under it. */
+.sb-group[data-tint][data-open],
+.sb-outline-item[data-color]:not([data-last]) {
+  box-shadow: 0 1px 0 var(--sb-group-tint);
 }
 
 /* Menus. */
@@ -1302,10 +1360,6 @@ button.sb-pin:focus-visible {
   width: 5rem;
   font-variant-numeric: tabular-nums;
 }
-.sb-input-icon {
-  width: 3rem;
-  text-align: center;
-}
 .sb-error {
   color: var(--danger);
   font-size: 0.75rem;
@@ -1345,22 +1399,16 @@ button.sb-pin:focus-visible {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.sb-colors {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.375rem;
-}
 .sb-color {
-  background: var(--sb-group-color);
-  width: 1.5rem;
-  height: 1.5rem;
+  width: 1.25rem;
+  height: 1.25rem;
   border-radius: 999px;
-  box-shadow: inset 0 0 0 1px var(--border);
+  background: var(--sb-color);
 }
 .sb-color-on {
   box-shadow:
-    0 0 0 2px var(--background),
-    0 0 0 4px var(--sb-ring, var(--accent));
+    0 0 0 2px var(--surface-raised),
+    0 0 0 3px var(--foreground);
 }
 
 /* Settings rows (Settings → Sidebar). */

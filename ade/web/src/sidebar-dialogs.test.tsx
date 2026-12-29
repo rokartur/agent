@@ -1,17 +1,9 @@
-// The sidebar's dialogs, rendered to a string: Custom snooze, a thread group's name and icon, the move to another
-// project and the confirmations T3 Code asks before unpinning, archiving and deleting.
+// The sidebar's dialogs, rendered to a string: Custom snooze, the move to another project
+// and the confirmations T3 Code asks before unpinning, archiving and deleting.
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import {
-  confirmation,
-  CustomSnoozeBody,
-  customSnoozeChoice,
-  GroupBody,
-  groupNameError,
-  MoveBody,
-  type SnoozeForm,
-} from "./sidebar-dialogs";
+import { confirmation, CustomSnoozeBody, customSnoozeChoice, MoveBody, type SnoozeForm } from "./sidebar-dialogs";
 
 const NOW = new Date(2026, 11, 16, 10, 0);
 const noop = () => {};
@@ -68,33 +60,6 @@ describe("Custom snooze (BAR-38)", () => {
     expect(customSnoozeChoice(form({ mode: "duration", amount: 90, unit: "minutes" }), NOW)).toEqual({
       until: new Date(NOW.getTime() + 90 * 60_000).toISOString(),
     });
-  });
-});
-
-describe("a thread group (BAR-58, BAR-59)", () => {
-  it("names the field and rejects an empty name", () => {
-    const markup = html(
-      <GroupBody name="" icon="" color={null} groups={[]} error={groupNameError("  ")} onChange={noop} onPick={noop} />,
-    );
-    expect(labels(markup)).toContain("Group name");
-    expect(labels(markup)).toContain("Group icon");
-    expect(text(markup)).toContain("Name the group.");
-    expect(groupNameError("Launch")).toBeNull();
-  });
-
-  it("lists the groups a thread can join", () => {
-    const markup = html(
-      <GroupBody
-        name=""
-        icon=""
-        color={null}
-        groups={[{ id: "g", name: "Launch", icon: "🚀", color: null, collapsed: false }]}
-        error={null}
-        onChange={noop}
-        onPick={noop}
-      />,
-    );
-    expect(text(markup)).toContain("Launch");
   });
 });
 

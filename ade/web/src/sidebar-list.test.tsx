@@ -113,7 +113,7 @@ const list = (all: Item[], more: Partial<ListProps> = {}) =>
       onGroupMenu={noop}
       onMore={noop}
       onDragRow={noop}
-      canDrop={() => false}
+      canDrop={() => null}
       onDropRow={noop}
       initialRect={{ width: 300, height: 900 }}
       {...more}
@@ -168,6 +168,21 @@ describe("the virtual list", () => {
     expect(markup).toContain("Group actions for Launch");
     expect(count(markup, 'data-testid="sidebar-row-outline"')).toBe(2);
     expect(markup).toContain('data-last="true"');
+  });
+
+  it("leads a group's line to the open thread, and stacks the others under it once the group folds", () => {
+    const prefs = (collapsed: boolean): SidebarPrefs => ({
+      ...DEFAULT_PREFS,
+      groupsEnabled: true,
+      groups: [{ id: "g", name: "Launch", icon: null, color: null, collapsed }],
+    });
+    const rows = ["a", "b", "c"].map((id) => thread(id, {}, { sidebar: { group: "g" } }));
+    const open = list(items(rows, prefs(false), "b"), { prefs: prefs(false), current: "b" });
+    expect([...open.matchAll(/data-trail="(\w+)"/g)].map((match) => match[1])).toEqual(["through", "end"]);
+    expect(open).not.toContain("data-stacked");
+    const folded = list(items(rows, prefs(true), "b"), { prefs: prefs(true), current: "b" });
+    expect(count(folded, 'data-testid="sidebar-row-outline"')).toBe(1);
+    expect(folded).toContain('data-stacked="true"');
   });
 
   it("marks the open, the picked and the swept rows and the drop target", () => {

@@ -76,15 +76,7 @@ import {
   registerThreadOrder,
   releaseThreadUndo,
 } from "./sidebar-commands";
-import {
-  ConfirmDialog,
-  CustomSnoozeDialog,
-  GroupDialog,
-  MoveDialog,
-  confirmation,
-  type Confirmation,
-  type GroupRequest,
-} from "./sidebar-dialogs";
+import { ConfirmDialog, CustomSnoozeDialog, MoveDialog, confirmation, type Confirmation } from "./sidebar-dialogs";
 import {
   Chips,
   ProjectScopeMenu,
@@ -95,6 +87,7 @@ import {
   type ScopeProject,
   type UndoEntry,
 } from "./sidebar-filters";
+import { GroupEditor, GroupPicker, type GroupRequest } from "./sidebar-group-dialogs";
 import {
   attachToDraft,
   deleteSessions,
@@ -976,9 +969,10 @@ export function Sidebar(props: Props) {
 
   // Thread groups (BAR-58 to BAR-62).
   const saveGroups = (groups: ThreadGroup[]) => setPref("groups", groups);
+  const membersOf = (group: string) => [...rowById.values()].filter((row) => row.info?.sidebar.group === group);
   /** Puts `ids` in group `group`; a thread joining a group asleep to the last member sleeps until its latest wake. */
   const join = async (ids: string[], group: string) => {
-    const members = [...rowById.values()].filter((row) => row.info?.sidebar.group === group);
+    const members = membersOf(group);
     const at = Date.now();
     const wakes = ids.map((id) => {
       const row = rowById.get(id);
@@ -1009,7 +1003,7 @@ export function Sidebar(props: Props) {
   const ungroup = (ids: string[]) => run(() => updateViews(ids, { group: null, groupRemoved: true }));
   const dissolve = (group: ThreadGroup) =>
     run(async () => {
-      const members = [...rowById.values()].filter((row) => row.info?.sidebar.group === group.id).map((row) => row.id);
+      const members = membersOf(group.id).map((row) => row.id);
       if (members.length) await updateViews(members, { group: null });
       await saveGroups(prefs.groups.filter((each) => each.id !== group.id));
     });
@@ -1093,7 +1087,7 @@ export function Sidebar(props: Props) {
             }),
         );
       }),
-    group: (ids) => setGroupRequest({ kind: prefs.groups.length ? "add" : "create", ids }),
+    group: (ids) => setGroupRequest({ kind: "add", ids }),
     joinGroup: (ids, group) => {
       if (prefs.groups.some((each) => each.id === group))
         void run(async () => {
@@ -1413,26 +1407,55 @@ export function Sidebar(props: Props) {
   };
   // A session another device moved out of its section meanwhile stays there.
   const filedIn = (id: string) => rowById.get(id)?.section ?? null;
+  /** What a drag of `dragged` moves, in list order: every picked thread when it is one. By project, only itself. */
+  const dragIds = (dragged: string) => {
+    const ids = byProject ? [] : selection(dragged);
+    return ids.length > 1 ? order.filter((id) => ids.includes(id)) : [dragged];
+  };
+  const canDrop = (dragged: string, target: string) => {
+    if (props.readOnly) return null;
+    const ids = dragIds(dragged);
+    if (ids.some((id) => target === `row:${id}`)) return null;
+    const intent = dropIntent(items, dragged, target);
+    // Another project takes one thread at a time: its dialog asks about one folder.
+    if (!intent || (intent.kind === "move" && ids.length > 1)) return null;
+    if (intent.kind === "move-group") {
+      const landing = items.find((item) => item.key === target);
+      return landing?.kind === "row" && landing.group ? "into" : "above";
+    }
+    return "target" in intent && intent.target ? "above" : "into";
+  };
   const dropRow = (dragged: string, target: string) => {
     const intent = dropIntent(items, dragged, target);
     if (!intent) return;
+    const ids = dragIds(dragged);
+    // Picked threads can differ in what the drop does to their group: one joins it while another only moves.
+    const each = ids.map((id) => ({ id, intent: dropIntent(items, id, target) }));
+    const leaving = each
+      .filter(({ intent }) => intent?.kind === "ungroup" || (intent?.kind === "reorder" && intent.ungroup))
+      .map(({ id }) => id);
     switch (intent.kind) {
       case "reorder":
+      case "group":
         return void run(async () => {
-          await dropSession(dragged, intent.target, byProject ? null : intent.section, byProject, filedIn(dragged));
+          const section = intent.kind === "reorder" ? intent.section : "active";
+          if (intent.target)
+            for (const [id, below] of groupMoves(ids, intent.target))
+              await dropSession(id, below, byProject ? null : section, byProject, filedIn(id));
+          for (const { id, intent } of each) if (intent?.kind === "group") await join([id], intent.group);
           // Out among the loose rows, by hand: a fork's group does not take it back.
-          if (intent.ungroup) await updateViews([dragged], { group: null, groupRemoved: true });
+          if (leaving.length) await updateViews(leaving, { group: null, groupRemoved: true });
         });
+      case "ungroup":
+        return void ungroup(leaving);
       case "file":
-        if (intent.section === "settled") return void settle([dragged]);
-        if (intent.section === "pinned") return void pin([dragged]);
+        if (intent.section === "settled") return void settle(ids);
+        if (intent.section === "pinned") return void pin(ids);
         return void run(() =>
-          change([dragged], { settledAt: null, snoozedUntil: null, snoozedAt: null }, { section: "active" }),
+          change(ids, { settledAt: null, snoozedUntil: null, snoozedAt: null }, { section: "active" }),
         );
       case "move":
         return setMoving({ id: dragged, from: rowById.get(dragged)?.project ?? "", to: intent.project });
-      case "group":
-        return void run(() => join([dragged], intent.group));
       case "move-folder": {
         if (prefs.projectSort !== "manual") return;
         // Keep the slots of hidden and filtered projects when only part of the list is visible.
@@ -1981,7 +2004,8 @@ export function Sidebar(props: Props) {
           else setShowAllFolders((shown) => toggled(shown, item.target));
         }}
         onDragRow={setDragging}
-        canDrop={(dragged, target) => !props.readOnly && dropIntent(items, dragged, target) !== null}
+        canDrop={canDrop}
+        dragCount={(id) => dragIds(id).length}
         onDropRow={dropRow}
         onDropTarget={setDropTarget}
         hoverCard={(row) => (
@@ -2112,12 +2136,21 @@ export function Sidebar(props: Props) {
           }}
         />
       )}
-      {groupRequest && (
-        <GroupDialog
-          key={JSON.stringify(groupRequest)}
-          request={groupRequest}
+      {groupRequest?.kind === "add" && (
+        <GroupPicker
+          title={groupRequest.ids.some((id) => rowById.get(id)?.info?.sidebar.group) ? "Move to group" : "Add to group"}
           groups={prefs.groups}
-          onSubmit={submitGroup}
+          titlesOf={(group) => membersOf(group).map((row) => row.title)}
+          onPick={(group) => submitGroup(group, groupRequest)}
+          onClose={() => setGroupRequest(null)}
+        />
+      )}
+      {groupRequest?.kind === "edit" && (
+        <GroupEditor
+          key={groupRequest.group.id}
+          group={groupRequest.group}
+          count={membersOf(groupRequest.group.id).length}
+          onSave={(group) => submitGroup(group, groupRequest)}
           onClose={() => setGroupRequest(null)}
         />
       )}
