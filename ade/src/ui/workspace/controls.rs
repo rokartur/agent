@@ -5,11 +5,12 @@ use std::time::Duration;
 
 use gpui_kit::base;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ClickEvent, Div, MouseButton, Pixels, Stateful, Window, WindowControlArea};
+use gpui_kit::{AnyElement, App, ClickEvent, Div, MouseButton, Pixels, SharedString, Stateful, Window, WindowControlArea, div};
 
 use crate::look::page::px;
 use crate::look::{fade, look, radius};
 use crate::ui::icons::icon;
+use crate::ui::kit::overlay::Trigger;
 use crate::ui::kit::tooltip::{Keys, Tooltip};
 use crate::ui::kit::{focus_ring, focus_visible};
 
@@ -23,7 +24,6 @@ pub struct Tool {
     title: Option<&'static str>,
     icon: &'static str,
     glyph: f32,
-    side: f32,
     corners: Pixels,
     pressed: Option<bool>,
     command: Option<&'static str>,
@@ -32,7 +32,7 @@ pub struct Tool {
 
 impl Tool {
     pub fn new(label: &'static str, icon: &'static str) -> Tool {
-        Tool { id: label, label, title: None, icon, glyph: 16., side: 28., corners: radius::MD.into(), pressed: None, command: None, click: None }
+        Tool { id: label, label, title: None, icon, glyph: 16., corners: radius::MD.into(), pressed: None, command: None, click: None }
     }
 
     /// It stays the same button under another label.
@@ -65,12 +65,6 @@ impl Tool {
         self
     }
 
-    /// A square of 32, for the sidebar's footer.
-    pub fn large(mut self) -> Tool {
-        self.side = 32.;
-        self.round()
-    }
-
     pub fn pressed(mut self, pressed: bool) -> Tool {
         self.pressed = Some(pressed);
         self
@@ -98,7 +92,7 @@ impl RenderOnce for Tool {
             .flex_none()
             .items_center()
             .justify_center()
-            .size(px(self.side))
+            .size(px(28.))
             .rounded(self.corners)
             .transition_eased(Duration::from_millis(120))
             .when_some(self.pressed, |tool, pressed| tool.aria_toggled(if pressed { gpui_kit::Toggled::True } else { gpui_kit::Toggled::False }))
@@ -110,6 +104,45 @@ impl RenderOnce for Tool {
             .child(icon(self.icon, self.glyph))
             .children(ring);
         Tooltip::text(title).keys(self.command.map(|command| Keys::Command(command.into()))).on(button)
+    }
+}
+
+/// A round [`Tool`] that opens a menu or a popover, lit while that is open.
+#[derive(IntoElement)]
+pub struct Opener {
+    pub id: &'static str,
+    pub label: SharedString,
+    pub trigger: Trigger,
+    pub sign: AnyElement,
+    /// A dot in its corner, that what it opens is not as it came.
+    pub dot: bool,
+}
+
+impl RenderOnce for Opener {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Trigger { open, focus } = self.trigger;
+        let ring = focus_visible(&focus, window).then(|| focus_ring(radius::LG, 0., 1., cx));
+        let look = look(cx);
+        let (over, held, color, info) = (fade(look.foreground, 0.07), fade(look.foreground, 0.12), look.foreground, look.info);
+        let button = base::Button::new(self.id)
+            .track_focus(&focus)
+            .accessibility_label(self.label.clone())
+            .aria_expanded(open)
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(28.))
+            .rounded(radius::LG)
+            .transition_eased(Duration::from_millis(120))
+            .when(open, |tool| tool.bg(over).text_color(color))
+            .hover(move |style| style.bg(over).text_color(color))
+            .active(move |style| style.bg(held))
+            .child(self.sign)
+            .when(self.dot, |tool| tool.child(div().absolute().top(px(4.)).right(px(4.)).size(px(6.)).rounded_full().bg(info)))
+            .children(ring);
+        Tooltip::text(self.label).on(button)
     }
 }
 

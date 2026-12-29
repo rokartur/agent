@@ -224,7 +224,7 @@ fn hand(bot: &Bot, session: String, window: &mut Window, cx: &mut App) {
                         query::invalidate(crate::ui::data::SESSIONS, cx);
                         if let Some(account) = back.account {
                             // What was done meanwhile keeps its own undo: the sidebar offers one at a time.
-                            let undo = Undo { summary: format!("Undone, {}", on(&account)).into(), message: format!("Undone. {}", under(&account)).into(), line: true, revert: None };
+                            let undo = Undo { summary: format!("Undone, {}", on(&account)).into(), message: format!("Undone. {}", under(&account)).into(), revert: None };
                             sidebar::offer(undo, window, cx);
                         }
                     });
@@ -235,7 +235,7 @@ fn hand(bot: &Bot, session: String, window: &mut Window, cx: &mut App) {
                 Some(account) => (format!("Gave it to {}, {}", bot.name, on(account)), format!("Gave the thread to {}. {}", bot.name, under(account))),
                 None => (format!("Gave it to {}", bot.name), format!("Gave the thread to {}.", bot.name)),
             };
-            let undo = Undo { summary: summary.into(), message: message.into(), line: made.account.is_some(), revert: Some(revert) };
+            let undo = Undo { summary: summary.into(), message: message.into(), revert: Some(revert) };
             let _ = handle.update(cx, |_, window, cx| sidebar::offer(undo, window, cx));
         })
     });

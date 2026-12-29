@@ -598,7 +598,7 @@ impl Render for Sidebar {
             None => (notes, None),
         };
         let list = self.list_view(head, window, cx);
-        let switches = self.switches(window, cx);
+        let undo = self.undo_notice(window, cx);
         let foot = self.foot(window, cx);
         let start_error = (!self.start_error.is_empty()).then(|| filters::message("start-error", self.start_error.clone(), cx));
         let list_of_sessions = div()
@@ -620,7 +620,7 @@ impl Render for Sidebar {
             .children(narrowing)
             .children(above)
             .child(list)
-            .child(switches)
+            .children(undo)
             .child(foot)
             .children(start_error);
         elements::hook(list_of_sessions, Hook::Sidebar, cx)

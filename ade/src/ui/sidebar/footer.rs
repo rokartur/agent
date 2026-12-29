@@ -1,5 +1,5 @@
-//! The sidebar's foot: Settings and the pages the user keeps there, the undo of the last action, keep awake, warnings,
-//! the update pill, the bell and Projects. The list's own switches stand in a line over it (`sidebar.tsx`, `background-awake.tsx`, `bell.tsx`).
+//! The sidebar's foot: Settings, the pages the user keeps there and the others in a menu, then keep awake, warnings, the
+//! update pill and the bell (`sidebar.tsx`, `background-awake.tsx`, `bell.tsx`).
 
 use std::time::Duration;
 
@@ -7,27 +7,26 @@ use ade_core::activity::{Entry, Kind};
 use ade_core::sidebar::Status;
 use ade_host::background::{self, Awake, BackgroundState, Pause, Schedule};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, FocusHandle, Role, SharedString, Stateful, Subscription, Task, Toggled, Window, base, div};
+use gpui_kit::{AnyElement, App, Context, Div, FocusHandle, Pixels, Role, SharedString, Stateful, Subscription, Task, Toggled, Window, base, div};
 
 use super::Sidebar;
-use super::facts::has_filter;
-use super::header::{command_button, icon_button};
 use super::marks::status_glyph;
 use super::pill::Pill;
 use super::prefs;
 use crate::host;
 use crate::i18n::{tr, tr_with};
 use crate::look::page::{px, text};
-use crate::look::{fade, look, radius};
+use crate::look::{look, radius};
 use crate::query::{self, Held};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Variant};
+use crate::ui::kit::menu::{Item, Menu, Side};
 use crate::ui::kit::overlay::Popup;
 use crate::ui::kit::popover::Popover;
 use crate::ui::kit::{focus_ring, focus_visible, tooltip};
 use crate::ui::nav::{self, Forge, Go, Page};
-use crate::ui::workspace::controls::Tool;
-use crate::ui::{data, diagnostics};
+use crate::ui::workspace::controls::{Opener, Tool};
+use crate::ui::{data, diagnostics, keys};
 
 /// A turn's end reaches the window about when the app lets the computer sleep again, so it is asked once more after
 /// this long.
@@ -35,6 +34,8 @@ const SETTLES: Duration = Duration::from_millis(1000);
 
 const AWAKE: &str = "background-state";
 const SCHEDULE: &str = "background-schedule";
+
+const MORE_PAGES: [(&str, &str, &str); 3] = [("folder-open", "Projects", "ade::ShowProjects"), ("calendar", "Schedules", "ade::ShowSchedules"), ("clock", "Import history", "ade::ShowHistory")];
 
 pub struct Footer {
     awake: Held<BackgroundState>,
@@ -66,12 +67,12 @@ pub fn background_paused(cx: &mut App) -> bool {
 
 /// The ring of a button that is built where no window is at hand.
 #[derive(IntoElement)]
-pub struct Ring(pub FocusHandle);
+pub struct Ring(pub FocusHandle, pub Pixels);
 
 impl RenderOnce for Ring {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let shown = focus_visible(&self.0, window);
-        div().absolute().inset_0().children(shown.then(|| focus_ring(radius::MD, 0., 1., cx)))
+        div().absolute().inset_0().children(shown.then(|| focus_ring(self.1, 0., 1., cx)))
     }
 }
 
@@ -94,33 +95,8 @@ fn waiting(entries: &[Entry]) -> Vec<Entry> {
 }
 
 impl Sidebar {
-    /// The list's own switches.
-    pub fn switches(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
-        let view = &self.view;
-        let chips = self.chips || has_filter(view);
-        let (by_project, archived, hidden) = (view.by_project, view.show_archived, view.show_hidden);
-        let schedules = |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| nav::go(Go::Page(Page::Settings(Some("Scheduled tasks".into()))), window, cx);
-        let history = |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| nav::go(Go::Page(Page::Settings(Some("/settings/projects#import-projects".into()))), window, cx);
-        let buttons = [
-            icon_button("by-project", if by_project { "Sort by attention" } else { "Group by project" }, "folder", by_project, window, cx)
-                .on_click(cx.listener(|sidebar, _, window, cx| sidebar.show(|view| view.by_project = !view.by_project, window, cx))),
-            command_button("schedules", "Show schedules", "calendar", "ade::ShowSchedules", window, cx).on_click(schedules),
-            command_button("history", "Import Claude Code or Codex history", "clock", "ade::ShowHistory", window, cx).on_click(history),
-            icon_button("filters", "Filters", "funnel", chips, window, cx).on_click(cx.listener(|sidebar, _, _, cx| {
-                sidebar.chips = !sidebar.chips;
-                cx.notify();
-            })),
-            icon_button("archived", if archived { "Hide archived" } else { "Show archived" }, "archive", archived, window, cx)
-                .on_click(cx.listener(|sidebar, _, window, cx| sidebar.show(|view| view.show_archived = !view.show_archived, window, cx))),
-            icon_button("hidden-projects", if hidden { "Hide hidden projects" } else { "Show hidden projects" }, "eye-off", hidden, window, cx)
-                .on_click(cx.listener(|sidebar, _, window, cx| sidebar.show(|view| view.show_hidden = !view.show_hidden, window, cx))),
-        ];
-        div().id("switches").flex().flex_none().items_center().self_end().gap(px(2.)).pr(px(10.)).children(buttons)
-    }
-
     pub fn foot(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
-        let color = fade(look(cx).text_muted, 0.8);
-        let settings = Tool::new("Settings", "settings").command("ade::OpenSettings").large().on_click(|_, window, cx| nav::go(Go::Page(Page::Settings(None)), window, cx));
+        let settings = Tool::new("Settings", "settings").command("ade::OpenSettings").round().on_click(|_, window, cx| nav::go(Go::Page(Page::Settings(None)), window, cx));
         let pages: Vec<Tool> = (self.facts.prefs.navigation())
             .map(|entry| {
                 let (glyph, page, command) = match entry {
@@ -128,12 +104,23 @@ impl Sidebar {
                     prefs::Entry::Issues => ("circle-dot", Page::Forge(Forge::Issues, None), "ade::ShowIssues"),
                     prefs::Entry::Usage => ("chart-no-axes-column", Page::Usage, "ade::ShowUsage"),
                 };
-                Tool::new(entry.label(), glyph).command(command).large().on_click(move |_, window, cx| nav::go(Go::Page(page.clone()), window, cx))
+                Tool::new(entry.label(), glyph).command(command).round().on_click(move |_, window, cx| nav::go(Go::Page(page.clone()), window, cx))
             })
             .collect();
-        let apart = self.undo_has_line();
-        let notice = self.undo_notice(window, cx);
-        let (first, beside) = if apart { (notice, None) } else { (None, Some(notice.unwrap_or_else(|| div().id("no-undo").flex_1()))) };
+        let more = tr("More pages", cx);
+        let more = Menu::new("more-pages")
+            .side(Side::Top)
+            .trigger(move |trigger| Opener { id: "more-pages-trigger", label: more, trigger, sign: icon("ellipsis", 16.).into_any_element(), dot: false })
+            .content(|items, _, cx| {
+                let secondary = look(cx).text_secondary;
+                let page = |(glyph, name, command): (&str, &str, &'static str)| {
+                    let item = Item::new(tr(name, cx)).leading(div().text_color(secondary).child(icon(glyph, 16.)));
+                    let item = item.on_select(move |window, cx| nav::go(Go::Command(command.into()), window, cx));
+                    keys::hint(command, cx).into_iter().fold(item, Item::shortcut)
+                };
+                items.items(MORE_PAGES.map(page))
+            });
+        let color = look(cx).text_secondary;
         let actions = self.session_actions(window, cx);
         div()
             .id("sidebar-tools")
@@ -142,19 +129,18 @@ impl Sidebar {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(4.))
+            .gap(px(2.))
+            .min_h(px(44.))
             .pt(px(4.))
             .px(px(8.))
             .pb(px(8.))
             // A warning, an update or a narrow sidebar leaves no room for all of them in one line.
             .flex_wrap()
             .text_color(color)
-            .children(first)
             .child(settings)
             .children(pages)
-            .children(beside)
-            // Their pads reach over the line, which is as high as the links.
-            .child(actions.ml_auto().when(!apart, |actions| actions.h(px(32.))))
+            .child(more)
+            .child(actions.ml_auto())
     }
 
     fn session_actions(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -171,8 +157,7 @@ impl Sidebar {
         let warnings = diagnostics::host_warnings(&|id| Some(facts.thread(id)?.row.title.clone()), stop, window, cx);
         let pill = self.update_pill(cx);
         let bell = self.bell(news, cx);
-        let projects = command_button("projects-page", "Projects", "folder-open", "ade::ShowProjects", window, cx).on_click(|_, window, cx| nav::go(Go::Page(Page::Projects), window, cx));
-        div().flex().flex_none().items_center().gap(px(2.)).children(awake).children(warnings).children(pill).child(bell).child(projects)
+        div().flex().flex_none().items_center().gap(px(2.)).children(awake).children(warnings).children(pill).child(bell)
     }
 
     /// The turns that run are others now: the hold on the computer's wake is asked for now and once they settled.
@@ -196,7 +181,7 @@ impl Sidebar {
         let focus = window.use_keyed_state("awake-focus", cx, |_, cx| cx.focus_handle()).read(cx).clone();
         let look = look(cx);
         let (over, foreground, warning, danger) = (look.surface_muted, look.foreground, look.warning, look.danger);
-        let rest = if awake.enabled { foreground } else { look.text_secondary };
+        let rest = look.text_secondary;
         let tone = failure.as_ref().map(|_| danger).or(awake.held.then_some(warning));
         let (enabled, locked) = (awake.enabled, awake.locked);
         let button = base::Button::new("keep-awake")
@@ -207,11 +192,10 @@ impl Sidebar {
             .relative()
             .flex()
             .flex_none()
-            .items_start()
-            .h(px(36.))
-            .px(px(6.))
-            .pt(px(8.))
-            .rounded(radius::MD)
+            .items_center()
+            .justify_center()
+            .size(px(28.))
+            .rounded(radius::LG)
             .text_color(tone.unwrap_or(rest))
             .when(!enabled, |button| button.opacity(0.5))
             .when(locked, |button| button.cursor_not_allowed())
@@ -219,7 +203,7 @@ impl Sidebar {
             // It keeps the focus and its tooltip, which says that the policy sets it.
             .when(!locked, |button| button.on_click(cx.listener(move |sidebar, _, _, cx| sidebar.set_awake(!enabled, cx))))
             .child(icon("sun", 16.))
-            .child(Ring(focus));
+            .child(Ring(focus, radius::LG.into()));
         let alert = failure.map(|says| div().id("awake-failure").role(Role::Alert).aria_label(says).absolute().size_0());
         let look_again = cx.listener(|sidebar, over: &bool, _, cx| {
             if *over {
@@ -265,13 +249,14 @@ impl Sidebar {
                     .flex_none()
                     .items_center()
                     .gap(px(2.))
-                    .p(px(6.))
-                    .rounded(radius::MD)
+                    .h(px(28.))
+                    .px(px(6.))
+                    .rounded(radius::LG)
                     .text_color(color)
                     .hover(move |button| button.bg(over).text_color(foreground))
                     .child(icon("bell", 16.))
                     .children(shown)
-                    .child(Ring(trigger.focus));
+                    .child(Ring(trigger.focus, radius::LG.into()));
                 tooltip::tip(button, title)
             })
             .content(move |popup, window, cx| {
@@ -321,7 +306,7 @@ impl Sidebar {
                     }))
                     .child(text(div(), 400, 14., 20.).w_full().truncate().child(entry.title.clone()))
                     .child(text(div(), 400, 12., 16.).flex().items_center().gap(px(4.)).text_color(secondary).children(status.map(|status| status_glyph(status, cx))).child(says))
-                    .child(Ring(focus))
+                    .child(Ring(focus, radius::MD.into()))
             })
             .collect();
         let finished: Vec<String> = waiting.iter().filter(|entry| entry.kind != Kind::NeedsYou).map(|entry| entry.id.clone()).collect();

@@ -1,8 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import type { Page } from "@playwright/test";
 import { expect, invoke, newHome, readIndex, seedIndex, test } from "./app";
+import { viewOption } from "./sidebar-helpers";
 
 const session = (cwd: string, id: string, updated: number, more: Record<string, unknown> = {}) => ({
   id,
@@ -12,11 +12,6 @@ const session = (cwd: string, id: string, updated: number, more: Record<string, 
   command: [],
   ...more,
 });
-
-/** One of ADE's own list switches, which stand over the footer. */
-async function sidebarSwitch(page: Page, name: string) {
-  await page.getByRole("button", { name }).click();
-}
 
 /** Each session's last record in the index: its section and whether it is archived. */
 const filed = (home: string) => {
@@ -84,7 +79,7 @@ test("a click on a row shows its session in the chat, and the chips filter the l
   await app.page.keyboard.press("Escape");
   await expect(app.page.getByRole("menu")).toHaveCount(0);
 
-  await sidebarSwitch(app.page, "Filters");
+  await viewOption(app.page, "Filters");
   await app.page.getByRole("combobox", { name: "Project", exact: true }).selectOption(project);
   await expect(app.page.locator("[data-session]")).toHaveCount(1);
   await expect(row("a")).toBeVisible();

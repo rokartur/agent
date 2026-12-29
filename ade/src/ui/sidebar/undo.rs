@@ -1,4 +1,4 @@
-//! The undo of what was done last, five seconds beside the footer's buttons (`SidebarThreadUndoNotice.tsx`).
+//! The undo of what was done last, five seconds on a line above the footer (`SidebarThreadUndoNotice.tsx`).
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -27,8 +27,6 @@ pub struct Undo {
     pub summary: SharedString,
     /// The whole sentence, for a screen reader and the pointer.
     pub message: SharedString,
-    /// On a line of its own: beside the footer's buttons its text may have no room.
-    pub line: bool,
     pub revert: Option<Revert>,
 }
 
@@ -37,7 +35,6 @@ impl Undo {
         Undo {
             summary: if count == 1 { format!("{action},") } else { format!("{action} {count},") }.into(),
             message: format!("{action} {count} {}.", if count == 1 { "thread" } else { "threads" }).into(),
-            line: false,
             revert: Some(revert),
         }
     }
@@ -135,11 +132,6 @@ impl Sidebar {
         }
     }
 
-    /// Whether the notice needs a line of its own in the footer.
-    pub fn undo_has_line(&self) -> bool {
-        self.undo.as_ref().is_some_and(|offered| offered.undo.line || offered.error.is_some())
-    }
-
     pub fn undo_notice(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let offered = self.undo.as_ref()?;
         let focus = window.use_keyed_state("undo-focus", cx, |_, cx| cx.focus_handle()).read(cx).clone();
@@ -170,8 +162,7 @@ impl Sidebar {
             let button = text(button, 500, 12., 16.);
             Tooltip::text(tr("Undo", cx)).keys(Keys::Command("ade::UndoThreadChange".into())).on(button)
         });
-        let notice = div().flex().items_center().gap(px(4.)).min_w_0().text_color(look.text_secondary);
-        let notice = if self.undo_has_line() { notice.w_full().justify_between().pl(px(8.)) } else { notice.flex_1().justify_center() };
+        let notice = div().flex().flex_none().items_center().justify_between().gap(px(4.)).pt(px(4.)).pr(px(8.)).pl(px(16.)).text_color(look.text_secondary);
         let notice = text(notice, 400, 12., 16.).data("class", "sb-undo").id("undo-notice").role(Role::Status).aria_label(message.clone());
         Some(notice.child(tooltip::tip(says, message)).children(button))
     }
