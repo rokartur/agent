@@ -26,6 +26,7 @@ mod tilt;
 
 use ade_core::bots::{Access, Bot, Job, Kind, Memory};
 
+pub use faces::aimed;
 pub use page::BotsPage;
 pub use panel::{Listed, by_name, carried, figure, in_projects, landing_project, lands_in_project, miniatures, news, panel, row, view};
 pub use session::{answers, bots_to_ask, give, on_item, session_bot};

@@ -293,6 +293,15 @@ pub fn prefs(cx: &mut App) -> Prefs {
     data::views(cx).data(cx).map_or_else(Prefs::default, |views| Prefs::read(&views.prefs))
 }
 
+/// The group a session is in, None while thread groups are off.
+pub fn group_of(session: &str, cx: &mut App) -> Option<ThreadGroup> {
+    let views = data::views(cx).data(cx)?.clone();
+    let view = views.sessions.iter().find(|view| view.id == session)?;
+    let id = view.sidebar["group"].as_str()?;
+    let prefs = Prefs::read(&views.prefs);
+    prefs.groups.into_iter().find(|group| prefs.groups_enabled && group.id == id)
+}
+
 /// Writes one preference. Every window shows it before the file has it, and reads the file again after.
 pub fn set(key: &'static str, value: impl Serialize, cx: &mut App) {
     set_all([(key, json!(value))], cx).detach();

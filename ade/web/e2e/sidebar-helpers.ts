@@ -116,9 +116,11 @@ export async function dragRow(page: Page, from: Locator, to: Locator) {
   await page.mouse.down();
   const start = (await from.boundingBox())!;
   await page.mouse.move(start.x + start.width / 2 + 6, start.y + start.height / 2, { steps: 2 });
-  // The list draws its Pinned and Active boundaries for the drag before anything lands.
-  await page.waitForTimeout(150);
-  const target = (await to.boundingBox())!;
-  await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 4 });
+  // The list draws its Pinned and Active boundaries for the drag, and a gap over each row on the way: both move `to`.
+  for (let aim = 0; aim < 2; aim++) {
+    await page.waitForTimeout(150);
+    const target = (await to.boundingBox())!;
+    await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 4 });
+  }
   await page.mouse.up();
 }

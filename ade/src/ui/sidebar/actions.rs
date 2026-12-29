@@ -16,7 +16,8 @@ use jiff::Timestamp;
 use serde_json::{Map, Value, json};
 
 use super::dialogs::{self, Question};
-use super::model::{self, Dragged, Drop, Thread, runs};
+use super::groups;
+use super::model::{self, Dragged, Drop, Item, Thread, runs};
 use super::prefs::{self, ProjectSort, ThreadGroup, key};
 use super::undo::{LASTS, Revert, Undo};
 use super::{Sidebar, menus::Act, snooze};
@@ -578,7 +579,7 @@ impl Sidebar {
     }
 
     /// Puts `ids` in the group; a thread that joins a group asleep to the last member sleeps until its latest wake.
-    fn join(&self, ids: &[String], group: &str) -> impl FnOnce(AppHandle) -> Result<(), Failure> + Send + 'static {
+    fn join(&self, ids: &[String], group: &str) -> impl FnOnce(AppHandle) -> Result<(), Failure> + Send + use<> {
         let (members, now) = (self.facts.members(group), Timestamp::now().as_millisecond());
         let (mut awake, mut asleep, mut until) = (Vec::new(), Vec::new(), None);
         for id in ids {
@@ -603,15 +604,33 @@ impl Sidebar {
         }
     }
 
-    /// Makes a group for `ids`, adds them to one, or edits `edited`.
-    fn ask_group(&mut self, ids: Vec<String>, edited: Option<ThreadGroup>, window: &mut Window, cx: &mut Context<Self>) {
-        let groups = if edited.is_some() { Vec::new() } else { self.facts.prefs.groups.clone() };
+    /// Puts `ids` in a group that is picked by its name, or in a new one of that name.
+    pub fn choose_group(&mut self, ids: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let grouped = ids.iter().any(|id| self.facts.thread(id).is_some_and(|thread| thread.group().is_some()));
+        let known = self.facts.prefs.groups.iter().map(|group| {
+            let (members, order) = (self.facts.members(&group.id), &self.facts.order);
+            let first = members.iter().min_by_key(|thread| order.iter().position(|id| id == thread.id()).unwrap_or(usize::MAX));
+            groups::Known { group: group.clone(), threads: members.len(), first: first.map(|thread| thread.row.title.clone()) }
+        });
         let this = cx.weak_entity();
-        dialogs::ask_group(
-            edited,
-            groups,
+        groups::choose(
+            if grouped { "Move to group" } else { "Add to group" },
+            known.collect(),
             move |group, window, cx| {
                 let _ = this.update(cx, |sidebar, cx| sidebar.save_group(group, &ids, window, cx));
+            },
+            window,
+            cx,
+        );
+    }
+
+    pub fn edit_group(&mut self, group: ThreadGroup, window: &mut Window, cx: &mut Context<Self>) {
+        let (this, threads) = (cx.weak_entity(), self.facts.members(&group.id).len());
+        groups::edit(
+            group,
+            threads,
+            move |group, window, cx| {
+                let _ = this.update(cx, |sidebar, cx| sidebar.save_group(group, &[], window, cx));
             },
             window,
             cx,
@@ -663,6 +682,7 @@ impl Sidebar {
         let mut groups = self.facts.prefs.groups.clone();
         if let Some(group) = groups.iter_mut().find(|group| group.id == id) {
             group.collapsed = !group.collapsed;
+            self.glide(id, group.collapsed);
             self.save_groups(groups, cx);
         }
     }
@@ -783,7 +803,7 @@ impl Sidebar {
                 self.regenerate_title(thread, window, cx);
             }
             Act::ForceStop => self.force_stop(id, &thread.row.title, None, window, cx),
-            Act::ChooseGroup => self.ask_group(ids, None, window, cx),
+            Act::ChooseGroup => self.choose_group(ids, window, cx),
             Act::Join(group) => self.join_group(&ids, group, window, cx),
             Act::Ungroup => self.change(ids, json!({ "group": null, "groupRemoved": true }), window, cx),
             Act::AutoSettle(on) => self.change(ids, json!({ "autoSettle": if *on { Value::Null } else { "never".into() } }), window, cx),
@@ -857,44 +877,32 @@ impl Sidebar {
             Act::Wake => self.wake(members, window, cx),
             Act::Snooze(preset) => self.snooze_by(members, preset, window, cx),
             Act::CustomSnooze => self.ask_snooze(members, window, cx),
-            Act::EditGroup => self.ask_group(Vec::new(), Some(group.group.clone()), window, cx),
+            Act::EditGroup => self.edit_group(group.group.clone(), window, cx),
             Act::DissolveGroup => self.dissolve(id, window, cx),
             _ => {}
         }
     }
 
-    /// Does what a drop in the list means.
-    pub fn land(&mut self, dragged: &Dragged, drop: Drop, window: &mut Window, cx: &mut Context<Self>) {
-        // A session another device moved out of its section meanwhile stays there.
-        let filed = |sidebar: &Self, id: &str| sidebar.facts.thread(id).map(|thread| thread.row.section);
-        let by_project = self.view.by_project;
-        match (drop, dragged) {
-            (Drop::Reorder { target, section, ungroup }, Dragged::Thread(id)) => {
-                let (id, from) = (id.clone(), filed(self, id));
-                let reorder = move |app: AppHandle| {
-                    host_sidebar::drop_session(app.clone(), app.state(), app.state(), id.clone(), target, (!by_project).then_some(section), by_project, None, from)?;
-                    if ungroup {
-                        // Out among the loose rows, by hand: a fork's group does not take it back.
-                        views::sidebar_views_update(app.clone(), app.state(), vec![id], patch(json!({ "group": null, "groupRemoved": true })), None, None, None)?;
-                    }
-                    Ok(())
-                };
-                self.call(window, cx, reorder, |_, (), _, _| {});
+    /// Does what a drop on the item `at` means, for all the threads `ids` that the drag of one moves.
+    pub fn land(&mut self, items: &[Item], dragged: &Dragged, ids: Vec<String>, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(drop) = model::drop_on(items, dragged, at) else { return };
+        match drop {
+            Drop::Reorder { target, section, .. } => self.put(items, ids, at, Some((target, section)), window, cx),
+            Drop::Join { target, .. } => self.put(items, ids, at, target.map(|target| (target, Section::Active)), window, cx),
+            Drop::Ungroup => self.put(items, ids, at, None, window, cx),
+            Drop::File(Section::Settled) => self.settle(ids, window, cx),
+            Drop::File(Section::Pinned) => self.pin(ids, window, cx),
+            Drop::File(_) => self.file(ids, json!({ "settledAt": null, "snoozedUntil": null, "snoozedAt": null }), Section::Active, None, window, cx),
+            Drop::Move { project } => {
+                if let Dragged::Thread(id) = dragged {
+                    self.ask_to_move(id.clone(), Some(project), window, cx);
+                }
             }
-            (Drop::File(Section::Settled), Dragged::Thread(id)) => self.settle(vec![id.clone()], window, cx),
-            (Drop::File(Section::Pinned), Dragged::Thread(id)) => self.pin(vec![id.clone()], window, cx),
-            (Drop::File(_), Dragged::Thread(id)) => {
-                self.file(vec![id.clone()], json!({ "settledAt": null, "snoozedUntil": null, "snoozedAt": null }), Section::Active, None, window, cx);
-            }
-            (Drop::Move { project }, Dragged::Thread(id)) => self.ask_to_move(id.clone(), Some(project), window, cx),
-            (Drop::Join { group }, Dragged::Thread(id)) => {
-                let join = self.join(std::slice::from_ref(id), &group);
-                self.call(window, cx, join, |_, (), _, _| {});
-            }
-            (Drop::MoveFolder { order }, _) if self.facts.prefs.project_sort == ProjectSort::Manual => prefs::set(key::PROJECT_ORDER, merged_order(&self.facts.prefs.project_order, &order), cx),
-            (Drop::MoveGroup { target, members, .. }, _) => {
+            Drop::MoveFolder { order } if self.facts.prefs.project_sort == ProjectSort::Manual => prefs::set(key::PROJECT_ORDER, merged_order(&self.facts.prefs.project_order, &order), cx),
+            Drop::MoveFolder { .. } => {}
+            Drop::MoveGroup { target, members, .. } => {
                 // Each member keeps its own section, pinned or not, as the group moves within it.
-                let moves: Vec<(String, String, Option<Section>)> = model::group_moves(&members, &target).into_iter().map(|(id, below)| (id.clone(), below, filed(self, &id))).collect();
+                let moves = self.moves(&members, &target);
                 let moved = move |app: AppHandle| {
                     for (id, below, from) in moves {
                         host_sidebar::drop_session(app.clone(), app.state(), app.state(), id, below, None, false, None, from)?;
@@ -903,8 +911,49 @@ impl Sidebar {
                 };
                 self.call(window, cx, moved, |_, (), _, _| {});
             }
-            _ => {}
         }
+    }
+
+    /// The drops that put `ids` above `target`, each with its section: a session another device moved out of it meanwhile
+    /// stays there.
+    fn moves(&self, ids: &[String], target: &str) -> Vec<(String, String, Option<Section>)> {
+        let filed = |id: &str| self.facts.thread(id).map(|thread| thread.row.section);
+        model::group_moves(ids, target).into_iter().map(|(id, below)| (id.clone(), below, filed(&id))).collect()
+    }
+
+    /// Puts `ids` above a row, in the group of the item `at` or out of theirs. Picked threads can differ in what the drop
+    /// does to their group: one joins it while another only moves.
+    fn put(&mut self, items: &[Item], ids: Vec<String>, at: usize, above: Option<(String, Section)>, window: &mut Window, cx: &mut Context<Self>) {
+        let (mut joining, mut into, mut leaving) = (Vec::new(), None, Vec::new());
+        for id in &ids {
+            match model::drop_on(items, &Dragged::Thread(id.clone()), at) {
+                Some(Drop::Join { group, .. }) => {
+                    joining.push(id.clone());
+                    into = Some(group);
+                }
+                Some(Drop::Ungroup | Drop::Reorder { ungroup: true, .. }) => leaving.push(id.clone()),
+                _ => {}
+            }
+        }
+        let join = into.map(|group| self.join(&joining, &group));
+        let by_project = self.view.by_project;
+        let moves = above.map(|(target, section)| (self.moves(&ids, &target), (!by_project).then_some(section)));
+        let put = move |app: AppHandle| {
+            if let Some((moves, section)) = moves {
+                for (id, below, from) in moves {
+                    host_sidebar::drop_session(app.clone(), app.state(), app.state(), id, below, section, by_project, None, from)?;
+                }
+            }
+            if let Some(join) = join {
+                join(app.clone())?;
+            }
+            if !leaving.is_empty() {
+                // Out among the loose rows, by hand: a fork's group does not take it back.
+                views::sidebar_views_update(app.clone(), app.state(), leaving, patch(json!({ "group": null, "groupRemoved": true })), None, None, None)?;
+            }
+            Ok(())
+        };
+        self.call(window, cx, put, |_, (), _, _| {});
     }
 
     // What the sidebar does by itself.

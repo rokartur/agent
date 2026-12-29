@@ -469,7 +469,7 @@ fn the_keys_skip_what_a_fold_hides_but_not_the_open_thread() {
     assert_eq!(traversal(&built(&inbox_rows(), Asked { current: Some("s"), ..asked(&folded) })), ["d", "p", "a", "b", "s"]);
     let groups = grouped(json!({ "threadGroups": [{"id": "g1", "name": "Launch", "collapsed": true}] }));
     let rows = list([made("a"), made("m1").group("g1"), made("m2").group("g1")]);
-    assert_eq!(traversal(&built(&rows, Asked { current: Some("m2"), ..asked(&groups) })), ["a", "m2"]);
+    assert_eq!(traversal(&built(&rows, Asked { current: Some("m2"), ..asked(&groups) })), ["m2", "a"]);
     let boring = prefs(json!({ "boringSidebarEnabled": true, "collapsedProjectFolders": ["/work/other"] }));
     let rows = list([made("a").updated(NOW - 1_000), made("o1").project("/work/other"), made("o2").project("/work/other")]);
     assert_eq!(traversal(&built(&rows, Asked { current: Some("o2"), ..asked(&boring) })), ["a", "o2"]);
@@ -516,13 +516,51 @@ fn a_row_joins_the_group_it_lands_in_and_leaves_it_among_the_loose_rows() {
     let prefs = grouped(json!({}));
     let rows = list([made("a"), made("m1").group("g1"), made("m2").group("g1"), made("b"), made("c")]);
     let items = built(&rows, Asked { dragging: true, ..asked(&prefs) });
-    let join = Some(Drop::Join { group: "g1".into() });
-    assert_eq!((drop(&items, "a", "group:g1"), drop(&items, "c", "row:m2")), (join.clone(), join));
+    let join = |target: Option<&str>| Some(Drop::Join { group: "g1".into(), target: target.map(Into::into) });
+    assert_eq!((drop(&items, "a", "group:g1"), drop(&items, "c", "row:m2")), (join(None), join(Some("m2"))));
     assert_eq!(drop(&items, "m1", "row:a"), reorder("a", Section::Active, true));
     assert_eq!(drop(&items, "m2", "row:c"), reorder("c", Section::Active, true));
-    // Right under its own group it stays in it, and among its members it only moves.
-    assert_eq!(drop(&items, "m1", "row:b"), reorder("b", Section::Active, false));
+    assert_eq!((drop(&items, "m1", "boundary:active"), drop(&items, "a", "boundary:active")), (Some(Drop::Ungroup), None));
+    // Among its members it only moves.
     assert_eq!(drop(&items, "m2", "row:m1"), reorder("m1", Section::Active, false));
+}
+
+#[test]
+fn groups_have_a_section_above_idle_that_counts_them() {
+    let prefs = grouped(json!({}));
+    let rows = list([made("a"), made("m1").group("g1"), made("n1").group("g2"), made("m2").group("g1"), made("b"), made("w").status(Status::Working)]);
+    let items = built(&rows, asked(&prefs));
+    let place = at(&items, "boundary:groups");
+    assert_eq!(items[place], Item::Boundary { is: Boundary::Groups, count: 2 });
+    let under = ["boundary:groups", "group:g1", "row:m1", "row:m2", "group:g2", "row:n1", "boundary:active", "row:a", "row:b"];
+    assert_eq!(keys(&items)[place..place + under.len()], under);
+    assert_eq!(items[at(&items, "boundary:active")], Item::Boundary { is: Boundary::Idle, count: 2 });
+    // A thread of a group that is gone is a loose one.
+    assert!(!keys(&built(&list([made("x").group("gone")]), asked(&prefs))).contains(&"boundary:groups".into()));
+}
+
+#[test]
+fn a_gap_opens_where_the_dragged_threads_go_above_a_row() {
+    let prefs = grouped(json!({}));
+    let rows = list([made("p").section(Section::Pinned), made("a"), made("b"), made("c"), made("m1").group("g1"), made("n1").group("g2")]);
+    let items = built(&rows, Asked { dragging: true, ..asked(&prefs) });
+    let lands = |ids: &[&str], on: &str| {
+        let ids: Vec<String> = ids.iter().map(|id| id.to_string()).collect();
+        landing(&items, &Dragged::Thread(ids[0].clone()), &ids, at(&items, on))
+    };
+    assert_eq!((lands(&["a"], "row:c"), lands(&["a", "b"], "row:m1")), (Some(Landing::Above), Some(Landing::Above)));
+    assert_eq!((lands(&["a"], "group:g1"), lands(&["a"], "boundary:pinned"), lands(&["a"], "shelf:settled")), (Some(Landing::Into), Some(Landing::Into), Some(Landing::Into)));
+    // On one of the dragged rows nothing moves.
+    assert_eq!((lands(&["a", "b"], "row:b"), lands(&["a"], "row:b")), (None, Some(Landing::Above)));
+    let heading = |on: &str| landing(&items, &Dragged::Group("g1".into()), &[], at(&items, on));
+    assert_eq!((heading("group:g2"), heading("row:n1"), heading("row:a")), (Some(Landing::Above), Some(Landing::Into), None));
+
+    let folders = self::prefs(json!({ "boringSidebarEnabled": true }));
+    let rows = list([made("a"), made("b"), made("o").project("/work/other")]);
+    let items = built(&rows, asked(&folders));
+    let lands = |ids: &[&str]| landing(&items, &Dragged::Thread("a".into()), &ids.iter().map(|id| id.to_string()).collect::<Vec<_>>(), at(&items, "row:o"));
+    // Another project takes one thread at a time.
+    assert_eq!((lands(&["a"]), lands(&["a", "b"])), (Some(Landing::Into), None));
 }
 
 #[test]
@@ -531,10 +569,10 @@ fn a_groups_heading_moves_with_its_members_within_its_section() {
     let rows = list([made("p").section(Section::Pinned), made("a"), made("m1").group("g1"), made("m2").group("g1"), made("b"), made("n1").group("g2"), made("c")]);
     let items = built(&rows, Asked { dragging: true, ..asked(&prefs) });
     let to = |target: &str| Some(Drop::MoveGroup { group: "g1".into(), target: target.into(), section: Section::Active, members: vec!["m1".into(), "m2".into()] });
-    assert_eq!((drop(&items, "group:g1", "row:c"), drop(&items, "group:g1", "row:a")), (to("c"), to("a")));
     // On another group it goes above that group's heading, not into it.
     assert_eq!((drop(&items, "group:g1", "group:g2"), drop(&items, "group:g1", "row:n1")), (to("n1"), to("n1")));
-    for nowhere in ["group:g1", "row:m2", "row:b", "row:p", "shelf:settled"] {
+    // The loose rows are listed apart from the groups.
+    for nowhere in ["group:g1", "row:m2", "row:a", "row:c", "row:p", "shelf:settled"] {
         assert_eq!(drop(&items, "group:g1", nowhere), None, "{nowhere}");
     }
     let pinned = list([made("p").section(Section::Pinned).order(1), made("q1").section(Section::Pinned).order(2).group("g2"), made("q2").group("g2")]);

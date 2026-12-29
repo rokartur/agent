@@ -724,7 +724,7 @@ export type Item =
   | {
       kind: "boundary";
       key: string;
-      label: "Pinned" | "Needs you" | "Idle";
+      label: "Pinned" | "Needs you" | "Groups" | "Idle";
       section: "pinned" | "active";
       count: number;
     }
@@ -966,7 +966,9 @@ export function buildItems(parts: Partition, options: BuildOptions): Item[] {
       return needsYou(row) || (group !== null && groupsById.has(group) && urgentGroups.has(group));
     };
     const needing = active.filter(urgent);
-    const idle = active.filter((row) => !urgent(row));
+    const calm = active.filter((row) => !urgent(row));
+    const grouped = calm.filter((row) => groupsById.has(groupId(row) ?? ""));
+    const idle = calm.filter((row) => !grouped.includes(row));
     if (needing.length) {
       items.push({
         kind: "boundary",
@@ -980,6 +982,16 @@ export function buildItems(parts: Partition, options: BuildOptions): Item[] {
     if (working.length) {
       shelf("working", working.length, prefs.shelves.working);
       pushSection(prefs.shelves.working ? working : routeOnly(working), "working");
+    }
+    if (grouped.length) {
+      items.push({
+        kind: "boundary",
+        key: "boundary:groups",
+        label: "Groups",
+        section: "active",
+        count: new Set(grouped.map(groupId)).size,
+      });
+      pushSection(grouped, "active");
     }
     if (idle.length || options.dragging)
       items.push({ kind: "boundary", key: "boundary:active", label: "Idle", section: "active", count: idle.length });
@@ -1291,7 +1303,9 @@ export type DropIntent =
   | { kind: "file"; section: "pinned" | "active" | "settled" }
   | { kind: "move"; project: string }
   | { kind: "move-folder"; order: string[] }
-  | { kind: "group"; group: string }
+  /** Into `group`, above `target` when it lands on an active member. */
+  | { kind: "group"; group: string; target?: string }
+  | { kind: "ungroup" }
   /** A group's heading dragged: `members`, in their order, above `target`; in Pinned only its pinned members move. */
   | { kind: "move-group"; group: string; target: string; section: "pinned" | "active"; members: string[] };
 
@@ -1323,7 +1337,9 @@ export function dropIntent(items: Item[], dragged: string, target: string): Drop
       if (landing.folder && from?.row.project !== landing.row.project)
         return { kind: "move", project: landing.row.project };
       if (landing.group && from?.kind === "row" && from.group !== landing.group)
-        return { kind: "group", group: landing.group };
+        return landing.section === "active"
+          ? { kind: "group", group: landing.group, target: landing.row.id }
+          : { kind: "group", group: landing.group };
       if (landing.section === "pinned" || landing.section === "active") {
         const reorder = { kind: "reorder" as const, target: landing.row.id, section: landing.section };
         if (!from?.group || landing.group === from.group) return reorder;
@@ -1339,6 +1355,7 @@ export function dropIntent(items: Item[], dragged: string, target: string): Drop
       return null;
     }
     case "boundary":
+      if (landing.key === "boundary:active" && from?.group && from.section === "active") return { kind: "ungroup" };
       return from?.section === landing.section ? null : { kind: "file", section: landing.section };
     case "shelf":
       return landing.shelf === "settled" && from?.section !== "settled" ? { kind: "file", section: "settled" } : null;
@@ -1354,7 +1371,7 @@ export function dropIntent(items: Item[], dragged: string, target: string): Drop
 /**
  * A group heading's drop (T3's `resolveSidebarDropTarget` for a group): the heading and its members move as one block
  * above the row it lands on, in Pinned or Active and never out of it. On another group it goes above that group's
- * heading, not into it; onto itself or just under its own block nothing moves.
+ * heading, not into it; onto itself, just under its own block or on Active's loose rows, listed apart, nothing moves.
  */
 function groupDrop(items: Item[], dragged: string, landing: Item): DropIntent | null {
   const heading = items.find((item) => item.kind === "group" && item.key === dragged);
@@ -1362,7 +1379,7 @@ function groupDrop(items: Item[], dragged: string, landing: Item): DropIntent | 
   const { section } = heading;
   const own = heading.group.id;
   const other = landing.kind === "group" ? landing.group.id : landing.kind === "row" ? landing.group : undefined;
-  if (other === own) return null;
+  if (other === own || (other === undefined && section === "active")) return null;
   const target =
     other === undefined
       ? landing

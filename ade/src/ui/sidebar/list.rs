@@ -4,29 +4,32 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use gpui_kit::base::{ElementExt as _, ScrollbarAxis};
+use gpui_kit::base::{ElementExt as _, ScrollbarAxis, Transition, transition};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, DragMoveEvent, Empty, ExternalPaths, FocusHandle, KeyDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, ScrollHandle, SharedString, Subscription,
-    Task, WeakEntity, Window, canvas, div, point, px,
+    AnyElement, App, Bounds, Context, DragMoveEvent, ElementId, Empty, ExternalPaths, FocusHandle, KeyDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, ScrollHandle, SharedString,
+    Subscription, Task, WeakEntity, Window, canvas, div, point, px,
 };
 
 use super::marks::tones;
-use super::model::{self, Dragged, Item, Shelf, Stood, Sweep};
+use super::model::{self, Dragged, Item, Landing, Shelf, Stood, Sweep};
 use super::prefs::Prefs;
-use super::row::Drawing;
+use super::row::{Drawing, InGroup, Trail};
 use super::{Carried, Sidebar, card, layout};
 use crate::i18n::tr;
 use crate::look::{look, page};
 use crate::ui::bots;
+use crate::ui::kit::motion;
 use crate::ui::kit::overlay::Side;
 use crate::ui::kit::scroll_area::{Kind, Scrollbars};
 
 /// Between two lines, and after the last.
-const GAP: f32 = 1.;
+pub const GAP: f32 = 1.;
 const FOOT: f32 = 8.;
+/// What a drag opens over the line it lands above.
+const OPENS: f32 = 46.;
 /// The lines drawn over and under what is in sight.
 const AROUND: usize = 8;
 /// How near an edge a drag scrolls the list, and how far each time.
@@ -50,6 +53,20 @@ pub struct Scroll {
     head: f32,
     view: f32,
     edge: Option<(bool, Task<()>)>,
+    /// The drag lands above its target, not on it.
+    above: bool,
+    /// Where the lines stood in the last frame.
+    starts: Vec<f32>,
+    fold: Option<Fold>,
+}
+
+/// A thread group folds or opens, and the lines glide from where they stood.
+struct Fold {
+    group: String,
+    collapses: bool,
+    from: HashMap<String, f32>,
+    /// None until the list has changed.
+    since: Option<Instant>,
 }
 
 impl Scroll {
@@ -258,12 +275,65 @@ impl Sidebar {
         self.facts.keys.iter().position(|key| self.list.places.get(key).is_some_and(|bounds| bounds.contains(&at)))
     }
 
-    fn aim(&mut self, target: Option<usize>, cx: &mut Context<Self>) {
+    fn aim(&mut self, target: Option<usize>, above: bool, cx: &mut Context<Self>) {
         let target = target.map(|at| self.facts.keys[at].clone());
-        if self.target != target {
-            self.target = target;
+        if self.target != target || self.list.above != above {
+            (self.target, self.list.above) = (target, above);
             cx.notify();
         }
+    }
+
+    /// Whether a drag would go into this line, which lights up.
+    pub fn targets(&self, key: &str) -> bool {
+        self.target.as_deref() == Some(key) && !self.list.above
+    }
+
+    /// Whether a drag would land above this line, where a gap opens.
+    fn opens(&self, key: &str) -> bool {
+        self.target.as_deref() == Some(key) && self.list.above
+    }
+
+    /// The gap over a line in this frame. It closes at once when the drag ends.
+    fn opening(&self, key: &str, window: &mut Window, cx: &mut App) -> f32 {
+        let to = if self.opens(key) { OPENS } else { 0. };
+        if self.dragging.is_none() || look(cx).reduced_motion {
+            return to;
+        }
+        let ease = Transition::new(Duration::from_millis(120)).easing(motion::easing(motion::EASE));
+        transition(ElementId::Name(format!("gap:{key}").into()), to, ease, window, cx)
+    }
+
+    /// The threads a drag moves, in the list's order: every picked one when it is one of them. By project only itself.
+    pub fn drag_ids(&self, dragged: &Dragged) -> Vec<String> {
+        let Dragged::Thread(id) = dragged else { return Vec::new() };
+        let picked = if self.view.by_project { Vec::new() } else { self.selection(id) };
+        if picked.len() < 2 {
+            return vec![id.clone()];
+        }
+        self.facts.order.iter().filter(|id| picked.contains(id)).cloned().collect()
+    }
+
+    /// Has the lines glide from where they stand once the group has folded or opened.
+    pub fn glide(&mut self, group: &str, collapses: bool) {
+        let from = self.facts.keys.iter().cloned().zip(self.list.starts.iter().copied()).collect();
+        self.list.fold = Some(Fold { group: group.into(), collapses, from, since: None });
+    }
+
+    /// How far the lines are on that way, 0 to 1.
+    fn glided(&mut self, window: &Window, cx: &App) -> f32 {
+        let Some(fold) = &mut self.list.fold else { return 1. };
+        let now = cx.background_executor().now();
+        if fold.since.is_none() && self.facts.prefs.groups.iter().any(|group| group.id == fold.group && group.collapsed == fold.collapses) {
+            fold.since = Some(now);
+        }
+        let Some(since) = fold.since else { return 1. };
+        let along = motion::along(now - since, Duration::from_millis(180), motion::EASE);
+        if along >= 1. || look(cx).reduced_motion {
+            self.list.fold = None;
+            return 1.;
+        }
+        window.request_animation_frame();
+        along
     }
 
     /// Near an edge the list scrolls, so a drop can reach any row.
@@ -295,21 +365,23 @@ impl Sidebar {
 
     fn dragged_over(&mut self, dragged: &Dragged, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         self.scroll_at_edge(at, window, cx);
-        let target = self.line_at(at).filter(|line| model::drop_on(&self.facts.items, dragged, *line).is_some());
-        self.aim(target, cx);
+        let ids = self.drag_ids(dragged);
+        let landing = self.line_at(at).and_then(|line| Some((line, model::landing(&self.facts.items, dragged, &ids, line)?)));
+        self.aim(landing.map(|(line, _)| line), landing.is_some_and(|(_, landing)| landing == Landing::Above), cx);
     }
 
     fn dropped(&mut self, dragged: &Dragged, window: &mut Window, cx: &mut Context<Self>) {
-        let at = self.target.take().and_then(|key| self.facts.keys.iter().position(|each| *each == key));
-        let drop = at.and_then(|at| model::drop_on(&self.facts.items, dragged, at));
+        let (ids, facts) = (self.drag_ids(dragged), self.facts.clone());
+        let at = self.target.take().and_then(|key| facts.keys.iter().position(|each| *each == key));
+        let at = at.filter(|at| model::landing(&facts.items, dragged, &ids, *at).is_some());
         self.end_drag(window, cx);
-        if let Some(drop) = drop {
-            self.land(dragged, drop, window, cx);
+        if let Some(at) = at {
+            self.land(&facts.items, dragged, ids, at, window, cx);
         }
     }
 
     fn end_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        (self.dragging, self.target, self.list.edge) = (None, None, None);
+        (self.dragging, self.target, self.list.edge, self.list.above) = (None, None, None, false);
         self.changed(window, cx);
     }
 
@@ -376,10 +448,12 @@ impl Sidebar {
         }
     }
 
-    fn line(&mut self, at: usize, drawing: &Drawing, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    /// `gap` is what a drag opens over it in a group, where the row itself grows.
+    fn line(&mut self, at: usize, gap: f32, drawing: &Drawing, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let facts = self.facts.clone();
         let (item, key) = (&facts.items[at], &facts.keys[at]);
-        let target = self.target.as_deref() == Some(key);
+        let target = self.targets(key);
+        let next = facts.items.get(at + 1).and_then(Item::row).and_then(|next| next.group.as_ref());
         match item {
             Item::Divider => div().h(page::px(1.)).mx(px(4.)).my(page::px(4.)).bg(look(cx).border).into_any_element(),
             Item::Spacer => Empty.into_any_element(),
@@ -387,15 +461,20 @@ impl Sidebar {
             Item::Shelf { is, count, expanded } => self.shelf_head(*is, *count, *expanded, key, &drawing.tones, window, cx),
             Item::More { of, count } => self.more_button(of, *count, key, &drawing.tones, window, cx),
             Item::Folder(folder) => self.folder_head(folder, key, &drawing.tones, window, cx),
-            Item::Group(group) => self.group_head(group, key, &drawing.tones, window, cx),
+            Item::Group(group) => self.group_head(group, next == Some(&group.group.id), key, &drawing.tones, window, cx),
             Item::Bot { id, project } => {
                 let bot = bots::row(id, &self.bots_listed(cx), window, cx);
                 in_folder(bot, project, cx)
             }
             Item::Row(row) if row.shelf == Shelf::Drafts => self.draft_row(row, key, drawing, window, cx),
             Item::Row(row) => {
-                let last = row.group.is_some() && facts.items.get(at + 1).and_then(Item::row).is_none_or(|next| next.group != row.group);
-                let drawn = self.thread_row(row, last, key, drawing, window, cx);
+                let within = InGroup {
+                    last: next != row.group.as_ref(),
+                    trail: trail(&facts.items[at..], drawing.current.as_deref()),
+                    stacked: at > 0 && matches!(&facts.items[at - 1], Item::Group(above) if above.group.collapsed && above.rows.len() > 1),
+                    gap,
+                };
+                let drawn = self.thread_row(row, within, key, drawing, window, cx);
                 let thread = &row.thread;
                 let of = card::Of {
                     id: thread.id().into(),
@@ -427,6 +506,7 @@ impl Sidebar {
         }
         let facts = self.facts.clone();
         let geometry = self.list_geometry(window);
+        let glided = self.glided(window, cx);
         let view = if self.list.view > 0. { self.list.view } else { f32::from(window.viewport_size().height) };
         let top = -f32::from(self.list.handle.offset().y) - self.list.head;
         self.list.places.clear();
@@ -447,7 +527,24 @@ impl Sidebar {
             .map(|at| {
                 let (start, key, this) = (geometry.starts[at], facts.keys[at].clone(), this.clone());
                 let measured = facts.items[at] != Item::Spacer;
-                let line = div().data("item-key", &key).absolute().left_0().w_full().top(px(start)).child(self.line(at, &drawing, window, cx));
+                let (stands, shown) = match self.list.fold.as_ref().filter(|_| glided < 1.).map(|fold| fold.from.get(&key)) {
+                    Some(Some(from)) => (from + (start - from) * glided, 1.),
+                    Some(None) => (start, glided),
+                    None => (start, 1.),
+                };
+                let gap = self.opening(&key, window, cx);
+                let grouped = facts.items[at].row().is_some_and(|row| row.group.is_some());
+                let line = div()
+                    .data("item-key", &key)
+                    .data("class", "sb-slot-item")
+                    .when(self.opens(&key), |line| line.data("gap", true))
+                    .absolute()
+                    .left_0()
+                    .w_full()
+                    .top(px(stands))
+                    .opacity(shown)
+                    .when(!grouped, |line| line.pt(px(gap)))
+                    .child(self.line(at, gap, &drawing, window, cx));
                 if !measured {
                     return line.into_any_element();
                 }
@@ -503,9 +600,11 @@ impl Sidebar {
             .size_0()
         });
         let measured = this.clone();
+        let carried = self.dragging.as_ref().map(|dragged| if self.drag_ids(dragged).len() > 1 { "many" } else { "one" });
         let scroller = div()
             .id("threads")
             .data("class", "session-list sb-list")
+            .when_some(carried, |list, carried| list.data("dragging", carried))
             .track_focus(&self.focus)
             .role(Role::Group)
             .aria_label(tr("Thread list", cx))
@@ -526,13 +625,14 @@ impl Sidebar {
             .on_drag_move(cx.listener(|sidebar, event: &DragMoveEvent<ExternalPaths>, window, cx| {
                 sidebar.scroll_at_edge(event.event.position, window, cx);
                 let target = sidebar.takes_files(event.event.position);
-                sidebar.aim(target, cx);
+                sidebar.aim(target, false, cx);
             }))
             .on_drop(cx.listener(|sidebar, carried: &Carried, window, cx| sidebar.dropped(&Dragged::Thread(carried.id.clone()), window, cx)))
             .on_drop(cx.listener(|sidebar, dragged: &Dragged, window, cx| sidebar.dropped(dragged, window, cx)))
             .on_drop(cx.listener(|sidebar, paths: &ExternalPaths, window, cx| sidebar.dropped_files(paths.paths().to_vec(), window, cx)))
             .children(head)
             .child(div().data("class", "sb-list-inner").relative().w_full().h(px(geometry.height)).children(lines));
+        self.list.starts = geometry.starts;
         div()
             .relative()
             .flex_1()
@@ -547,6 +647,16 @@ impl Sidebar {
             .children(sweeps)
             .child(Scrollbars::new("threads-bars", &self.list.handle, ScrollbarAxis::Vertical, Kind::System))
             .into_any_element()
+    }
+}
+
+/// Whether the group's line passes the first of these rows on its way to the open thread, or ends at it.
+fn trail(rows: &[Item], current: Option<&str>) -> Option<Trail> {
+    let (current, group) = (current?, rows.first()?.row()?.group.as_ref()?);
+    let mut rows = rows.iter().map_while(Item::row).take_while(|row| row.group.as_ref() == Some(group));
+    match rows.position(|row| row.thread.id() == current)? {
+        0 => Some(Trail::End),
+        _ => Some(Trail::Through),
     }
 }
 

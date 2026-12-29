@@ -143,7 +143,7 @@ test("BAR-60 joining an entirely snoozed group keeps a request for approval awak
   const row = page.locator(`[data-session="${id}"]`);
   await expect(row.locator('[data-status="needs_you"]')).toBeVisible();
   await rowMenu(page, id, "Organize", "Add to group…");
-  await page.getByRole("dialog").getByRole("button", { name: /Work/ }).click();
+  await page.getByRole("dialog").getByRole("option", { name: /Work/ }).click();
   await expect.poll(() => sidebarOf(shared.home, id).group).toBe("work");
   await expect(row).toHaveAttribute("data-section", "active");
   await expect(approve).toBeVisible();

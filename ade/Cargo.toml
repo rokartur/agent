@@ -66,6 +66,8 @@ katex-native = "0.1.1"
 # Words to read aloud, in any language.
 icu_segmenter = "2.4"
 unicode-segmentation = "1"
+# The names and categories of the emoji a thread group can have as its icon.
+emojis = "0.9"
 notify = "9"
 # The kit's own strings use it, so one set_locale switches both.
 rust-i18n = "4.2.4"

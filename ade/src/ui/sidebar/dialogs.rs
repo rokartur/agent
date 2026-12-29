@@ -1,22 +1,18 @@
-//! The sidebar's dialogs: the questions before an unpin, an archive, a delete or a forced stop, the custom snooze, a
-//! thread group, the move to another project and a worktree's setup script (`sidebar-dialogs.tsx`).
+//! The sidebar's dialogs: the questions before an unpin, an archive, a delete or a forced stop, the custom snooze, the
+//! move to another project and a worktree's setup script (`sidebar-dialogs.tsx`).
 
 use std::rc::Rc;
 
 use ade_host::worktrees::finish::Removal;
 use gpui_kit::component::input::{self as kit_input, InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, BoxShadow, Context, Div, Entity, Focusable as _, Hsla, KeyDownEvent, Render, Role, SharedString, Stateful, Subscription, Toggled, Window, base, div, px, relative};
+use gpui_kit::{AnyElement, App, BoxShadow, Context, Div, Entity, Focusable as _, KeyDownEvent, Render, Role, SharedString, Stateful, Subscription, Toggled, Window, base, div, px, relative};
 use jiff::{Span, Zoned, civil};
 use serde::Deserialize;
-use serde_json::Map;
 
-use super::marks::{GROUP_COLORS, group_color};
-use super::prefs::ThreadGroup;
 use super::snooze::{self, Custom, Unit};
 use crate::i18n::tr;
 use crate::look::{fade, look, mono_family, radius, text};
-use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::date_field::{self, DateEvent, DateState};
 use crate::ui::kit::dialog::{self, Dialog, Handle, Header};
@@ -398,103 +394,6 @@ impl Render for SnoozeForm {
     }
 }
 
-/// A thread group as it is written, new or known.
-struct GroupForm {
-    dialog: Option<Handle>,
-    edited: Option<ThreadGroup>,
-    groups: Vec<ThreadGroup>,
-    name: Entity<InputState>,
-    icon: Entity<InputState>,
-    color: Option<String>,
-    error: Option<&'static str>,
-    on: Rc<dyn Fn(ThreadGroup, &mut Window, &mut App)>,
-    _heard: Vec<Subscription>,
-}
-
-/// Makes a group, picks one of `groups` to join, or edits one; an empty name is refused.
-pub fn ask_group(edited: Option<ThreadGroup>, groups: Vec<ThreadGroup>, on: impl Fn(ThreadGroup, &mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) {
-    let form = cx.new(|cx| GroupForm::new(edited, groups, Rc::new(on), window, cx));
-    let shown = form.clone();
-    let dialog = Dialog::new(move |_, _, _| shown.clone()).open(window, cx);
-    form.update(cx, |form, _| form.dialog = Some(dialog));
-}
-
-impl GroupForm {
-    fn new(edited: Option<ThreadGroup>, groups: Vec<ThreadGroup>, on: Rc<dyn Fn(ThreadGroup, &mut Window, &mut App)>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let known = edited.as_ref();
-        let (name, glyph) = (known.map(|group| group.name.clone()).unwrap_or_default(), known.and_then(|group| group.icon.clone()).unwrap_or_default());
-        let placeholder = tr("Group name", cx);
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder).default_value(name));
-        // Eight units of the web's text, enough for a joined emoji.
-        let icon = cx.new(|cx| InputState::new(window, cx).placeholder("🙂").default_value(glyph).validate(|text, _| text.encode_utf16().count() <= 8));
-        let heard = [&name, &icon]
-            .map(|field| {
-                cx.subscribe_in(field, window, |form, _, event: &InputEvent, window, cx| match event {
-                    InputEvent::PressEnter { .. } => form.submit(window, cx),
-                    InputEvent::Change => {
-                        form.error = None;
-                        cx.notify();
-                    }
-                    _ => cx.notify(),
-                })
-            })
-            .into();
-        let color = known.and_then(|group| group.color.clone());
-        GroupForm { dialog: None, edited, groups, name, icon, color, error: None, on, _heard: heard }
-    }
-
-    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let said = |field: &Entity<InputState>| field.read(cx).value().trim().to_string();
-        let (name, icon) = (said(&self.name), Some(said(&self.icon)).filter(|icon| !icon.is_empty()));
-        if name.is_empty() {
-            self.error = Some("Name the group.");
-            return cx.notify();
-        }
-        let group = match self.edited.clone() {
-            Some(known) => ThreadGroup { name, icon, color: self.color.clone(), ..known },
-            None => ThreadGroup { id: ade_host::ipc::new_id(), name, icon, color: self.color.clone(), collapsed: false, extra: Map::new() },
-        };
-        self.answer(group, window, cx);
-    }
-
-    fn answer(&self, group: ThreadGroup, window: &mut Window, cx: &mut Context<Self>) {
-        let (dialog, on) = (self.dialog.clone(), self.on.clone());
-        window.defer(cx, move |window, cx| {
-            if let Some(dialog) = dialog {
-                dialog.close(window, cx);
-            }
-            on(group, window, cx);
-        });
-    }
-
-    fn color_choice(&self, name: &'static str, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let focus = window.use_keyed_state(name, cx, |_, cx| cx.focus_handle()).read(cx).clone();
-        let on = self.color.as_deref() == Some(name);
-        let look = look(cx);
-        let around = |color: Hsla, spread: f32, inset| BoxShadow { color, offset: Default::default(), blur_radius: px(0.), spread_radius: px(spread), inset };
-        let rings = if on { vec![around(look.system_accent, 4., false), around(look.background, 2., false)] } else { vec![around(look.border, 1., true)] };
-        let ring = focus_visible(&focus, window).then(|| focus_ring(px(12.), 0., 1., cx));
-        div()
-            .id(name)
-            .data("color", name)
-            .role(Role::RadioButton)
-            .aria_label(name)
-            .aria_toggled(if on { Toggled::True } else { Toggled::False })
-            .track_focus(&focus.tab_stop(true))
-            .relative()
-            .size(px(24.))
-            .rounded_full()
-            .bg(group_color(name).unwrap_or_default())
-            .shadow(rings)
-            .on_click(cx.listener(move |form, _, _, cx| {
-                form.color = if form.color.as_deref() == Some(name) { None } else { Some(name.into()) };
-                form.error = None;
-                cx.notify();
-            }))
-            .children(ring)
-    }
-}
-
 /// `.sb-pick`: one line of a list to choose from.
 fn pick(id: usize, name: String, window: &mut Window, cx: &mut App) -> base::Button {
     let focus = window.use_keyed_state(("pick-focus", id), cx, |_, cx| cx.focus_handle()).read(cx).clone();
@@ -520,29 +419,6 @@ fn pick(id: usize, name: String, window: &mut Window, cx: &mut App) -> base::But
 
 fn picks(id: &'static str, role: Role, name: SharedString, picks: Vec<AnyElement>) -> Stateful<Div> {
     div().id(id).role(role).aria_label(name).flex().flex_col().gap(px(2.)).max_h(px(256.)).overflow_y_scroll().children(picks)
-}
-
-impl Render for GroupForm {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(dialog) = self.dialog.clone() else { return div() };
-        let edits = self.edited.is_some();
-        let known: Vec<AnyElement> = (self.groups.clone().into_iter().enumerate())
-            .map(|(index, group)| {
-                let glyph = group.icon.clone().map_or_else(|| icon("layers", 14.).into_any_element(), IntoElement::into_any_element);
-                let line = pick(index, group.name.clone(), window, cx).child(div().child(glyph)).child(group.name.clone());
-                line.on_click(cx.listener(move |form, _, window, cx| form.answer(group.clone(), window, cx))).into_any_element()
-            })
-            .collect();
-        let groups = (!known.is_empty()).then(|| picks("groups", Role::Group, tr("Groups", cx), known));
-        let glyph = dressed("Group icon", self.icon.focus_handle(cx).is_focused(window), letters(&self.icon, "Group icon", cx).text_center(), cx);
-        let names = div().flex().items_end().gap(px(8.)).child(glyph.w(px(48.))).child(field(&self.name, "Group name", window, cx).flex_1());
-        let colors = GROUP_COLORS.map(|(name, _)| self.color_choice(name, window, cx));
-        let colors = div().id("colors").role(Role::RadioGroup).aria_label(tr("Group color", cx)).flex().flex_wrap().gap(px(6.)).children(colors);
-        let (title, says, does) = if edits { ("Edit group", "Change the group's name, icon, and color.", "Save") } else { ("Add to group", "Threads stay in their current lists.", "Create group") };
-        let buttons = footer().child(cancel(&dialog, cx)).child(Button::new("save").label(tr(does, cx)).on_click(cx.listener(|form, _, window, cx| form.submit(window, cx))));
-        let fields = body().children(groups).child(names).child(colors).children(error(self.error, cx));
-        div().child(Header::new(&dialog).title(tr(title, cx)).description(tr(says, cx))).child(dialog::body().child(fields).child(buttons))
-    }
 }
 
 /// The projects a thread can move to, by name and path.

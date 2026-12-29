@@ -89,6 +89,25 @@ test("WIN-10: even idle, holding the shortcut shows progress and quits at 1200 m
   expect(left - pressed).toBeGreaterThanOrEqual(1200);
 });
 
+test("WIN-10: holding the shortcut erases the window and letting go gives it back", async ({ launch }) => {
+  const app = await launch(desktopHome(), FAST);
+  const { page } = app;
+  await front(page, "a");
+  const cover = page.locator("[data-erased]");
+  /** The part of the window the quit front has erased, 0 to 1. */
+  const erased = async () => Number(await cover.getAttribute("data-erased"));
+  const mod = process.platform === "darwin" ? "Meta" : "Control";
+  await page.keyboard.down(mod);
+  await page.keyboard.down("q");
+  await expect(cover).toHaveCount(1);
+  await expect.poll(erased, { intervals: [50] }).toBeGreaterThan(0.2);
+  await page.keyboard.up("q");
+  await page.keyboard.up(mod);
+  await expect(hint(app)).toHaveCount(0);
+  await expect(cover).toHaveCount(0);
+  expect(await app.quit()).toBe(0);
+});
+
 test("WIN-11: a single press shows a hint, times out after 500 ms and only a fresh pair quits", async ({ launch }) => {
   const app = await launch(desktopHome(), FAST);
   const { page } = app;
