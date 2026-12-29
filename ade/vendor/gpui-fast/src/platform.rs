@@ -2346,6 +2346,13 @@ impl PlatformInputHandler {
         self.handler.unmark_text(window, cx);
     }
 
+    /// Agent's change: see [`Window::type_at`].
+    pub(crate) fn type_at(&mut self, position: Point<Pixels>, text: &str, window: &mut Window, cx: &mut App) {
+        if self.handler.element_bounds(window, cx).is_some_and(|bounds| bounds.contains(&position)) {
+            self.handler.replace_text_in_range(None, text, window, cx);
+        }
+    }
+
     pub fn dispatch_input(&mut self, input: &str, window: &mut Window, cx: &mut App) {
         self.handler.replace_text_in_range(None, input, window, cx);
     }

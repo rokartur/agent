@@ -534,6 +534,11 @@ async fn blocking<T: Send + 'static>(app: AppHandle, run: impl FnOnce(&Desktop) 
     crate::shell::task::spawn_blocking(move || run(&app.state::<Desktop>())).await.map_err(|error| format!("Agent could not finish the request: {error}. Nothing was changed."))
 }
 
+/// Whether a middle click pastes what is selected.
+pub fn primary_paste(app: &AppHandle) -> bool {
+    app.state::<Desktop>().primary_paste.enabled()
+}
+
 /// The window calls this when it opens. It also gives the calling window the saved zoom: only now is it there.
 pub async fn desktop_state(app: AppHandle, webview: Window) -> Result<DesktopState, String> {
     blocking(app, move |desktop| {

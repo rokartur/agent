@@ -606,11 +606,17 @@ impl Field {
         }
     }
 
-    /// "Copy on select": what a drag over the field left selected.
-    fn copy_selected(&self, cx: &mut Context<Field>) {
+    /// The mouse may have selected something: "copy on select" has it on the clipboard, Linux in its primary selection.
+    fn selected(&self, copies: bool, cx: &mut Context<Field>) {
         let (value, selection) = self.text(cx);
-        if !value[selection.clone()].trim().is_empty() {
-            cx.write_to_clipboard(ClipboardItem::new_string(value[selection].to_string()));
+        let words = &value[selection];
+        if words.trim().is_empty() {
+            return;
+        }
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        cx.write_to_primary(ClipboardItem::new_string(words.to_string()));
+        if copies {
+            cx.write_to_clipboard(ClipboardItem::new_string(words.to_string()));
         }
     }
 
@@ -958,8 +964,8 @@ impl Render for Field {
             .on_mouse_up_out(
                 MouseButton::Left,
                 cx.listener(move |this: &mut Field, _, window, cx| {
-                    if copies && std::mem::take(&mut this.dragged) {
-                        cx.defer_in(window, |this: &mut Field, _, cx| this.copy_selected(cx));
+                    if std::mem::take(&mut this.dragged) {
+                        cx.defer_in(window, move |this: &mut Field, _, cx| this.selected(copies, cx));
                     }
                 }),
             )
@@ -972,8 +978,8 @@ impl Render for Field {
                     cx.defer_in(window, move |this: &mut Field, window, cx| {
                         if twice {
                             this.open_tag(window, cx);
-                        } else if copies {
-                            this.copy_selected(cx);
+                        } else {
+                            this.selected(copies, cx);
                         }
                     });
                 }),

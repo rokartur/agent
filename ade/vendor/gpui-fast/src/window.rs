@@ -5282,7 +5282,8 @@ impl Window {
         result
     }
 
-    pub(crate) fn with_element_opacity<R>(
+    /// Paints what `f` draws with a part of its opacity. Agent's change: public, for strips of one picture.
+    pub fn with_element_opacity<R>(
         &mut self,
         opacity: Option<f32>,
         f: impl FnOnce(&mut Self) -> R,
@@ -8386,6 +8387,20 @@ impl Window {
     /// Agent's change: lends what types into the focused field, outside of an update as the platform calls it.
     pub fn lend_input_handler(&mut self) -> Option<crate::PlatformInputHandler> {
         self.platform_window.take_input_handler()
+    }
+
+    /// Agent's change: whether the pointer is over words, as its cursor shows.
+    pub fn points_at_text(&self) -> bool {
+        self.rendered_frame.cursor_style(self) == Some(CursorStyle::IBeam)
+    }
+
+    /// Agent's change: types `text` into the focused field if `position` is in it.
+    pub fn type_at(&mut self, position: Point<Pixels>, text: &str, cx: &mut App) {
+        let Some(mut handler) = self.platform_window.take_input_handler() else {
+            return;
+        };
+        handler.type_at(position, text, self, cx);
+        self.platform_window.set_input_handler(handler);
     }
 
     /// Agent's change: takes the lent handler back.

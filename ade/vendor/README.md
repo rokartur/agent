@@ -50,6 +50,8 @@ Copies of `gpui-fast` and `gpui-fast-apple` 0.1.24 from crates.io (Apache-2.0, t
   body, not to the root of the tree above it (`gpui-fast/src/window.rs`, `src/key_dispatch.rs`);
 - `Window::inspect` records what a frame drew, and `.data(name, value)` names an element there, for the end to end tests (`gpui-fast/src/window/inspected.rs`,
   `src/element.rs`, `src/elements/div.rs`, `src/fast/text.rs`);
+- `Window::points_at_text` and `Window::type_at` let a middle click paste into the field it hits, and
+  `Window::lend_input_handler` lets the end to end tests compose text (`gpui-fast/src/window.rs`, `src/platform.rs`);
 - a focus shows from the start of the window and from a key until the pointer is pressed, not until it moves, as `:focus-visible`
   (`Window::focus_is_visible` in `gpui-fast/src/window.rs`, `src/elements/div.rs`), and what the program focuses from a
   field of text shows it too (`Window::takes_focus_from_field`);
@@ -73,7 +75,8 @@ Copies of `gpui-fast` and `gpui-fast-apple` 0.1.24 from crates.io (Apache-2.0, t
 - blanks at the end of a wrapped line hang past its edge (`gpui-fast/src/text_system/line_layout.rs`,
   `line_wrapper.rs`);
 - `ViewElement::view` gives the view a component was made of (`gpui-fast/src/view.rs`);
-- `Window::with_glyph_transformation` is public, for text on a tilted ground (`gpui-fast/src/fast/glyph_transform.rs`);
+- `Window::with_glyph_transformation` is public, for text on a tilted ground (`gpui-fast/src/fast/glyph_transform.rs`),
+  and so is `Window::with_element_opacity`, for a picture that fades across its width (`src/window.rs`);
 - a tab group stands among its siblings of the same tab index where it was painted, as in a page, not after all of them
   (`gpui-fast/src/fast/tab_stop.rs`);
 - a window on macOS is in sRGB, so a wide screen shows its colors as a browser does, and a picture with a color profile

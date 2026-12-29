@@ -32,6 +32,8 @@ pub mod onboarding;
 pub mod palette;
 #[cfg(feature = "driver")]
 pub mod pieces;
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+pub mod primary;
 pub mod projects;
 pub mod providers;
 pub mod quit;

@@ -1410,6 +1410,8 @@ impl Render for Workspace {
         if self.panes.is_none() {
             return root;
         }
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        let root = root.child(crate::ui::primary::listener());
         let listener = self.swipe_listener(cx);
         let toasts = crate::ui::kit::toast_stack::stack(window, cx);
         self.window(root.child(listener), window, cx).child(toasts)

@@ -466,6 +466,11 @@ impl Terminal {
 
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Terminal>) {
         self.focus.focus(window, cx);
+        // Its own paste, below, is the only one here.
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        if event.button == MouseButton::Middle {
+            cx.stop_propagation();
+        }
         let place = self.grid.place.get();
         if event.button == MouseButton::Left {
             let took = self.program.update(cx, |program, _| self.bar.press(event.position, &mut program.vt));
@@ -485,7 +490,7 @@ impl Terminal {
             self.mouse.select_from(event.position, place, &self.program.read(cx).vt);
         } else if event.button == MouseButton::Middle {
             #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-            {
+            if crate::ui::primary::pastes(cx) {
                 let text = cx.read_from_primary().and_then(|item| item.text());
                 self.paste_text(text, cx);
             }
