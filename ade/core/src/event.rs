@@ -291,6 +291,9 @@ pub enum Event {
     Gate {
         #[serde(default)]
         question: String,
+        /// The answers the user can pick; any other can be typed.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        options: Vec<String>,
     },
     /// The user answered the open gate with a prompt.
     Decided,

@@ -1369,7 +1369,9 @@ fresh?: boolean } |
 /**  The crew session `session` was started for the coordinator's task `task`. */
 { type: "dispatched"; task?: string; session?: string } | 
 /**  A coordinator's decision gate: it needs the user until `Decided`. */
-{ type: "gate"; question?: string } | 
+{ type: "gate"; question?: string; 
+/**  The answers the user can pick; any other can be typed. */
+options?: string[] } | 
 /**  The user answered the open gate with a prompt. */
 { type: "decided" } | 
 /**
@@ -1488,7 +1490,9 @@ fresh?: boolean } |
 /**  The crew session `session` was started for the coordinator's task `task`. */
 { type: "dispatched"; task: string; session: string } | 
 /**  A coordinator's decision gate: it needs the user until `Decided`. */
-{ type: "gate"; question: string } | 
+{ type: "gate"; question: string; 
+/**  The answers the user can pick; any other can be typed. */
+options?: string[] } | 
 /**  The user answered the open gate with a prompt. */
 { type: "decided" } | 
 /**

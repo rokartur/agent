@@ -711,5 +711,17 @@
   "Accent color": "강조 색상",
   "App icon": "앱 아이콘",
   "highlight tint buttons links selection red orange yellow green teal blue violet purple magenta pink": "하이라이트 색조 버튼 링크 선택 빨강 주황 노랑 초록 청록 파랑 바이올렛 보라 마젠타 분홍",
-  "dock taskbar logo figure shape color eyes emotion mood face distance size": "dock 작업 표시줄 로고 캐릭터 모양 색상 눈 감정 기분 얼굴 거리 크기"
+  "dock taskbar logo figure shape color eyes emotion mood face distance size": "dock 작업 표시줄 로고 캐릭터 모양 색상 눈 감정 기분 얼굴 거리 크기",
+  "Needs your decision": "결정이 필요합니다",
+  "Answer in the message field.": "메시지 입력란에서 답하세요.",
+  "Crew": "크루",
+  "Crew tasks": "크루 작업",
+  "Queued": "대기 중",
+  "After {tasks}": "{tasks} 다음",
+  "{count} waiting for you": "{count}개 응답 필요",
+  "{count} failed": "{count}개 실패",
+  "{count} working": "{count}개 작업 중",
+  "{count} idle": "{count}개 유휴",
+  "{count} queued": "{count}개 대기",
+  "{count} done": "{count}개 완료"
 }

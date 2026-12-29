@@ -711,5 +711,17 @@
   "Accent color": "Color de acento",
   "App icon": "Icono de la app",
   "highlight tint buttons links selection red orange yellow green teal blue violet purple magenta pink": "resaltado tono botones enlaces selección rojo naranja amarillo verde turquesa azul violeta morado magenta rosa",
-  "dock taskbar logo figure shape color eyes emotion mood face distance size": "dock barra de tareas logotipo figura forma color ojos emoción estado de ánimo cara distancia tamaño"
+  "dock taskbar logo figure shape color eyes emotion mood face distance size": "dock barra de tareas logotipo figura forma color ojos emoción estado de ánimo cara distancia tamaño",
+  "Needs your decision": "Necesita tu decisión",
+  "Answer in the message field.": "Responde en el campo de mensaje.",
+  "Crew": "Equipo",
+  "Crew tasks": "Tareas del equipo",
+  "Queued": "En cola",
+  "After {tasks}": "Después de {tasks}",
+  "{count} waiting for you": "te esperan: {count}",
+  "{count} failed": "fallidas: {count}",
+  "{count} working": "en curso: {count}",
+  "{count} idle": "inactivas: {count}",
+  "{count} queued": "en cola: {count}",
+  "{count} done": "hechas: {count}"
 }

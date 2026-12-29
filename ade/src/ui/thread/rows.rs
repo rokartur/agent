@@ -6,6 +6,7 @@ use std::rc::Rc;
 use ade_core::event::{self, AgentPhase, AgentRun, Command, ConfigOption, Event, PermissionOption, PlanEntry, Record, Tokens, TranscriptPreferences};
 use serde_json::Value;
 
+use super::crew::Crew;
 use super::mcp_app::{self, McpApp};
 use super::mentions::{MentionKind, mention_ranges};
 
@@ -233,6 +234,8 @@ pub struct Thread {
     /// The agent's slash commands; a skill's name starts with `skill:`.
     pub commands: Vec<Command>,
     pub transcript: Option<TranscriptPreferences>,
+    /// The tasks and the open question of a coordinator.
+    pub crew: Crew,
     pub next_id: i64,
     /// A prompt came since the last turn started or ended, so the next `turn_start` is that prompt's turn.
     prompted: bool,
@@ -405,6 +408,7 @@ impl Thread {
     }
 
     fn apply_one(&mut self, at: u64, event: &Event, seq: Option<u64>) {
+        self.crew.apply(event);
         if ends_replay(event) && self.replayed_to == REPLAYING {
             self.replayed_to = self.next_id;
         }
@@ -588,7 +592,7 @@ impl Thread {
             Event::Config { options } => self.configure(options),
             // The agent's own copy of the conversation replaces ADE's, which holds only the prompts ADE typed into a TUI.
             Event::Replay => {
-                *self = Thread { next_id: self.next_id, limits_revision: self.limits_revision + 1, replayed_to: REPLAYING, ..Thread::default() };
+                *self = Thread { next_id: self.next_id, limits_revision: self.limits_revision + 1, replayed_to: REPLAYING, crew: std::mem::take(&mut self.crew), ..Thread::default() };
             }
             Event::Started { version, resumed, .. } => {
                 self.agent_version = Some(version.clone());
@@ -641,7 +645,11 @@ impl Thread {
             Event::Task { name, after, .. } if after.is_empty() => self.push(Body::Divider(format!("Task {name}"))),
             Event::Task { name, after, .. } => self.push(Body::Divider(format!("Task {name}, after {}", after.join(", ")))),
             Event::Dispatched { task, .. } => self.push(Body::Divider(format!("Crew session started for {task}"))),
-            Event::Gate { question } => self.push(Body::Gate { text: question.clone(), decided: false }),
+            Event::Gate { question, options } => {
+                let list: String = options.iter().map(|option| format!("\n- {option}")).collect();
+                let text = if list.is_empty() { question.clone() } else { format!("{question}\n{list}") };
+                self.push(Body::Gate { text, decided: false });
+            }
             Event::Report { session, title, text } => self.push(Body::Report { session: session.clone(), title: title.clone(), text: text.clone() }),
             Event::Woke { kind, text, context } => self.push(Body::Trigger { trigger: kind.clone(), text: text.clone(), context: *context }),
             Event::LinkRequest { kind, number } => self.push(Body::LinkRequest { seq, link: kind.clone(), number: *number, answer: None }),

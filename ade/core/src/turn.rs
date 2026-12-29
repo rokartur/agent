@@ -108,7 +108,7 @@ impl Turn {
                 }
                 Event::AgentText { text } => self.hear(text, false),
                 Event::Error { text } => self.hear(text, true),
-                Event::Gate { question } => self.gate = Some(question.clone()),
+                Event::Gate { question, .. } => self.gate = Some(question.clone()),
                 Event::Decided => self.gate = None,
                 _ => {}
             }
@@ -230,7 +230,7 @@ mod tests {
 
     #[test]
     fn a_gate_stays_open_across_turns_until_decided() {
-        let gate = |question: &str| Event::Gate { question: question.into() };
+        let gate = |question: &str| Event::Gate { question: question.into(), options: Vec::new() };
         let open = Turn::of(&records(vec![gate("a"), Event::TurnStart, end("end_turn"), gate("b")]));
         assert_eq!(open.gate(), Some("b"));
         assert_eq!(Turn::of(&records(vec![gate("a"), Event::Decided, Event::TurnStart])).gate(), None);

@@ -301,7 +301,7 @@ struct Shown(Vec<(WindowId, String, WeakEntity<Composer>)>);
 impl Global for Shown {}
 
 /// The composer of session `id`, that of `window` first.
-pub(super) fn shown(id: &str, window: Option<WindowId>, cx: &mut App) -> Option<Entity<Composer>> {
+pub fn shown(id: &str, window: Option<WindowId>, cx: &mut App) -> Option<Entity<Composer>> {
     let shown = &mut cx.default_global::<Shown>().0;
     shown.retain(|(_, _, composer)| composer.upgrade().is_some());
     let of = |entry: &&(WindowId, String, WeakEntity<Composer>)| entry.1 == id;

@@ -711,5 +711,17 @@
   "Accent color": "强调色",
   "App icon": "应用图标",
   "highlight tint buttons links selection red orange yellow green teal blue violet purple magenta pink": "高亮 色调 按钮 链接 选中 红 橙 黄 绿 青 蓝 紫罗兰 紫 洋红 粉",
-  "dock taskbar logo figure shape color eyes emotion mood face distance size": "dock 任务栏 标志 形象 形状 颜色 眼睛 情绪 心情 表情 距离 大小"
+  "dock taskbar logo figure shape color eyes emotion mood face distance size": "dock 任务栏 标志 形象 形状 颜色 眼睛 情绪 心情 表情 距离 大小",
+  "Needs your decision": "需要你决定",
+  "Answer in the message field.": "请在消息框中回答。",
+  "Crew": "团队",
+  "Crew tasks": "团队任务",
+  "Queued": "排队中",
+  "After {tasks}": "在 {tasks} 之后",
+  "{count} waiting for you": "{count} 个等你处理",
+  "{count} failed": "{count} 个失败",
+  "{count} working": "{count} 个进行中",
+  "{count} idle": "{count} 个空闲",
+  "{count} queued": "{count} 个排队",
+  "{count} done": "{count} 个完成"
 }

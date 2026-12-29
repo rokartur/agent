@@ -22,6 +22,7 @@ use gpui_kit::{
 
 use super::clone::Clone as Unfinished;
 use super::conversation::{Changed, Conversation, conversation};
+use super::crew::CrewPill;
 use super::ground::{Ground, Preparing, Said as Told, State, Wish, ground};
 use super::links::{self, LinkKind, link_kind};
 use super::now::{Idle, Now};
@@ -230,6 +231,8 @@ pub struct Thread {
     spoken: (usize, SharedString),
     pending_speech: String,
     pub(super) subagents: super::subagents::Bar,
+    /// Made once the session has a crew.
+    crew: Option<Entity<CrewPill>>,
     size: Rc<Cell<Area<Pixels>>>,
     visible: bool,
     _poll: Option<Task<()>>,
@@ -333,6 +336,7 @@ impl Thread {
             spoken: (0, SharedString::default()),
             pending_speech: String::new(),
             subagents: Default::default(),
+            crew: None,
             size: Rc::default(),
             visible: true,
             _poll: None,
@@ -472,6 +476,10 @@ impl Thread {
             self.conversation.update(cx, |conversation, cx| conversation.read_previous(cx));
         }
         self.make_parts(window, cx);
+        if self.crew.is_none() && self.conversation.read(cx).shown.thread.crew.goes_on() {
+            let conversation = self.conversation.clone();
+            self.crew = Some(cx.new(|cx| CrewPill::new(conversation, cx)));
+        }
         self.tell(cx);
         self.announce(cx);
         let conversation = self.conversation.read(cx);
@@ -1644,6 +1652,9 @@ impl Render for Thread {
             }
         }
         top.extend(self.previous(cx));
+        if self.left.is_none() && moves.is_none() {
+            top.extend(self.crew.iter().map(|crew| slot(neutral(crew.clone()).into_any_element()).into_any_element()));
+        }
 
         let error = self.conversation.read(cx).error(cx).map(|error| text(div(), 400, 14., 20.).id("records-error").role(Role::Alert).p(px(16.)).text_color(look(cx).danger).child(error));
         let transcript = if blank {

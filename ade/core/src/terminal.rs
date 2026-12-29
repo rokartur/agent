@@ -412,6 +412,8 @@ pub struct PeerMessage {
     /// A task's name and the tasks it waits on.
     pub task: String,
     pub after: Vec<String>,
+    /// The answers a gate offers.
+    pub options: Vec<String>,
     pub from: String,
     pub from_cwd: String,
     pub text: String,
@@ -445,8 +447,17 @@ fn with_peer_sender<R>(f: impl FnOnce(&mut Option<async_channel::Sender<PeerMess
 
 fn peer_message(hook: &Value) -> Result<PeerMessage, String> {
     let field = |key: &str| hook[key].as_str().unwrap_or_default().to_string();
-    let after = hook["after"].as_array().into_iter().flatten().filter_map(|task| task.as_str()).map(String::from).collect();
-    let message = PeerMessage { kind: field("kind"), to: field("to"), task: field("task"), after, from: field("from"), from_cwd: field("from_cwd"), text: field("text") };
+    let list = |key: &str| hook[key].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect();
+    let message = PeerMessage {
+        kind: field("kind"),
+        to: field("to"),
+        task: field("task"),
+        after: list("after"),
+        options: list("options"),
+        from: field("from"),
+        from_cwd: field("from_cwd"),
+        text: field("text"),
+    };
     if message.to.is_empty() || message.text.trim().is_empty() {
         return Err("an Agent thread takes a message with text only".into());
     }

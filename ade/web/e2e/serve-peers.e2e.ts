@@ -50,9 +50,7 @@ test("CLI-14: peer messages are queued behind a running turn, labelled as non-us
   expect(messages.split("Share orchard notes.")).toHaveLength(2);
 });
 
-test("CLI-15: coordinator waits for the user's answer and dispatches dependent tasks only after reports", async ({
-  shared,
-}) => {
+async function openCoordinator(shared: Shared) {
   const { page, id: source } = await openSource(shared);
   await page.keyboard.press("ControlOrMeta+k");
   const palette = page.getByRole("dialog", { name: "Command palette" });
@@ -63,6 +61,13 @@ test("CLI-15: coordinator waits for the user's answer and dispatches dependent t
   const id = String(coordinator());
   expect(id).not.toEqual(source);
   await expect(chat(page)).toHaveAttribute("data-thread", id);
+  return { page, id };
+}
+
+test("CLI-15: coordinator waits for the user's answer and dispatches dependent tasks only after reports", async ({
+  shared,
+}) => {
+  const { page, id } = await openCoordinator(shared);
   const folder = join(shared.home, ".agents", "app", "coordinators", id);
   expect(readdirSync(folder).sort()).toEqual(["AGENTS.md", "CREW.md", "NOTES.md", "reports"]);
   writeFileSync(join(folder, "AGENTS.md"), "Coordinate the spring harvest.");
@@ -70,7 +75,7 @@ test("CLI-15: coordinator waits for the user's answer and dispatches dependent t
   writeFileSync(join(folder, "NOTES.md"), "Do not replace.");
   const crew = (...args: string[]) => run(shared, 0, "crew", id, ...args);
   expect(run(shared, 1, "crew", id, "task", "api", "--after", "schema")).toContain(
-    "agent crew <coordinator> gate <question>",
+    "agent crew <coordinator> gate [--option <answer>]... <question>",
   );
   expect(crew("gate", "Continue the harvest?")).toContain("The user is asked.");
   await expect(chat(page)).toContainText("Continue the harvest?");
@@ -129,6 +134,46 @@ test("CLI-15: coordinator waits for the user's answer and dispatches dependent t
   const errors = (await events()).filter((event) => event.type === "error");
   expect(JSON.stringify(errors)).toContain("unknown task");
   expect(JSON.stringify(errors)).toContain("exists already");
+});
+
+test("CLI-15: a button over the conversation answers the coordinator, and the pill then leads to the crew", async ({
+  shared,
+}) => {
+  const { page, id } = await openCoordinator(shared);
+  const crew = (...args: string[]) => run(shared, 0, "crew", id, ...args);
+  expect(run(shared, 1, "crew", id, "gate", "--option", "!ls", "List them?")).toContain("do not start with");
+  crew("gate", "--option", "Ship it", "--option", "Hold", "Release the harvest?");
+  crew("task", "api", "Collect the harvest counts.");
+  crew("task", "docs", "--after", "api", "Write the harvest notes.");
+  const gate = chat(page).getByRole("group", { name: "Needs your decision" });
+  await expect(gate).toContainText("Release the harvest?");
+  await expect(gate.getByRole("button", { name: "Hold" })).toBeEnabled();
+  if (process.env.ADE_SHOTS) await page.screenshot({ path: join(process.env.ADE_SHOTS, "crew-gate.png") });
+  await input(page).fill("An unsent note.");
+  let release!: () => void;
+  const wait = new Promise<void>((ready) => {
+    release = ready;
+  });
+  shared.model.replies.push({ text: "Starting the crew." });
+  shared.model.scriptChild("Collect the harvest counts.", { text: "There were 28 trees.", wait });
+  shared.model.scriptChild("Write the harvest notes.", { text: "Notes complete." });
+  try {
+    await gate.getByRole("button", { name: "Ship it" }).click();
+    await expect(gate).toHaveCount(0);
+    await expect(prompts(page).last()).toContainText("Ship it");
+    await expect(input(page)).toHaveValue("An unsent note.");
+    const pill = chat(page).getByRole("button", { name: "Crew", exact: true });
+    await expect(pill).toContainText("1 working · 1 queued", { timeout: 15000 });
+    await pill.click();
+    const tasks = chat(page).getByRole("region", { name: "Crew tasks" });
+    await expect(tasks).toContainText("After api");
+    if (process.env.ADE_SHOTS) await page.screenshot({ path: join(process.env.ADE_SHOTS, "crew-tasks.png") });
+    await tasks.getByRole("button", { name: "api" }).click();
+    const child = readIndex(shared.home).find((meta) => meta.parent === id)?.id;
+    await expect(chat(page)).toHaveAttribute("data-thread", String(child));
+  } finally {
+    release();
+  }
 });
 
 test("EVT-07 CLI peer messages retain a separate sender and wait for the pending model response", async ({

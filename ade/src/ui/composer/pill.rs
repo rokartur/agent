@@ -60,13 +60,14 @@ pub struct Pill {
     panel: Vec<AnyElement>,
     open: bool,
     wide: bool,
+    drops: bool,
     toggle: Option<Toggle>,
     tip: Option<SharedString>,
 }
 
 impl Pill {
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Pill {
-        Pill { id: id.into(), icon: None, label: label.into(), detail: None, count: None, panel: Vec::new(), open: false, wide: false, toggle: None, tip: None }
+        Pill { id: id.into(), icon: None, label: label.into(), detail: None, count: None, panel: Vec::new(), open: false, wide: false, drops: false, toggle: None, tip: None }
     }
 
     pub fn icon(mut self, name: &'static str) -> Pill {
@@ -91,6 +92,12 @@ impl Pill {
 
     pub fn wide(mut self) -> Pill {
         self.wide = true;
+        self
+    }
+
+    /// Its content unfolds under the label, for a pill at the top.
+    pub fn drops(mut self) -> Pill {
+        self.drops = true;
         self
     }
 
@@ -139,7 +146,7 @@ impl RenderOnce for Pill {
             .children(self.count.map(|count| div().flex_none().text_color(muted).font_features(tabular()).child(count)));
         let summary = match self.toggle {
             Some(toggle) => {
-                let turned = !self.open;
+                let turned = self.open == self.drops;
                 let chevron = div().flex_none().text_color(muted).child(icon(if turned { "chevron-up" } else { "chevron-down" }, 12.));
                 let button = summary
                     .id("summary")
@@ -164,8 +171,12 @@ impl RenderOnce for Pill {
         };
         let open = self.open && !self.panel.is_empty();
         let pill = surface(self.id, if open { px(18.) } else { radius::XL2.into() }, cx).flex().flex_none().flex_col().overflow_hidden();
-        let pill = pill
-            .when(open, |pill| pill.w(relative(1.)).max_w(px(if self.wide { 576. } else { 416. })).child(div().min_w_0().mx(px(10.)).py(px(8.)).border_b_1().border_color(line).children(self.panel)));
-        enters(pill.child(summary), "pill", cx)
+        let pill = pill.when(open, |pill| pill.w(relative(1.)).max_w(px(if self.wide { 576. } else { 416. })));
+        let panel = open.then(|| {
+            let panel = div().min_w_0().mx(px(10.)).py(px(8.)).border_color(line).children(self.panel);
+            if self.drops { panel.border_t_1() } else { panel.border_b_1() }
+        });
+        let pill = if self.drops { pill.child(summary).children(panel) } else { pill.children(panel).child(summary) };
+        enters(pill, "pill", cx)
     }
 }

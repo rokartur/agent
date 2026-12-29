@@ -19,6 +19,7 @@ pub mod children;
 mod clone;
 mod controls;
 pub mod conversation;
+mod crew;
 pub mod details;
 mod diagram;
 pub mod earlier;

@@ -325,6 +325,23 @@ impl Composer {
         .detach();
     }
 
+    /// Sends an answer the user picked by the rules of a typed one, without touching the draft. `taken` hears when it is
+    /// out of the composer's hands: its turn ended, it waits in the queue, or it failed.
+    pub fn answer(&mut self, text: String, taken: impl FnOnce(&mut App) + 'static, window: &mut Window, cx: &mut Context<Self>) {
+        (self.problem, self.notice) = Default::default();
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let sent = route(&this, text, Vec::new(), None, cx).await;
+            let _ = this.update(cx, |this, cx| {
+                if let Err(problem) = sent {
+                    this.report(problem, cx)
+                }
+            });
+            let _ = cx.update(|_, cx| taken(cx));
+        })
+        .detach();
+    }
+
     /// What the window does once the message is taken: the turn has started, or the send has resolved.
     pub(super) fn move_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((after, next)) = self.after_send.take() {
