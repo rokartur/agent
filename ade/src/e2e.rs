@@ -845,9 +845,29 @@ fn copy_file(path: &str) {
 
 #[cfg(windows)]
 fn copy_file(path: &str) {
-    // PowerShell's own cmdlet writes what Explorer does.
-    let copied = std::process::Command::new("powershell.exe").args(["-NoProfile", "-Command", "Set-Clipboard -LiteralPath $env:ADE_COPIED"]).env("ADE_COPIED", path).status();
-    if !copied.is_ok_and(|status| status.success()) {
-        eprintln!("ade: the file {path} was not copied");
+    if let Err(error) = copy_drop(path) {
+        eprintln!("ade: the file {path} was not copied: {error}");
+    }
+}
+
+/// `CF_HDROP` as Explorer writes it: a `DROPFILES` of wide names and a list of one.
+#[cfg(windows)]
+fn copy_drop(path: &str) -> windows::core::Result<()> {
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
+    use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
+    use windows::Win32::System::Ole::CF_HDROP;
+    const HEAD: [u32; 5] = [20, 0, 0, 0, 1];
+    let mut data: Vec<u8> = HEAD.iter().flat_map(|word| word.to_le_bytes()).collect();
+    data.extend(path.encode_utf16().chain([0, 0]).flat_map(u16::to_le_bytes));
+    // SAFETY: the block is as large as what is copied into it, and the clipboard owns it once it takes it.
+    unsafe {
+        let block = GlobalAlloc(GMEM_MOVEABLE, data.len())?;
+        std::ptr::copy_nonoverlapping(data.as_ptr(), GlobalLock(block).cast(), data.len());
+        let _ = GlobalUnlock(block);
+        OpenClipboard(None)?;
+        let set = EmptyClipboard().and_then(|()| SetClipboardData(CF_HDROP.0.into(), Some(HANDLE(block.0))));
+        CloseClipboard()?;
+        set.map(drop)
     }
 }

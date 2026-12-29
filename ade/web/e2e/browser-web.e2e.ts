@@ -467,8 +467,8 @@ test("a page that cannot be reached is tried again where it was, and a load can 
 });
 
 /**
- * Where WebKit keeps what a profile's pages stored, once a tab opened in it: under the id the app gives the directory
- * that the host notes for the profile (`store_id` in src/pages/mac.rs).
+ * Where a profile's pages keep what they stored, once a tab opened in it: in the directory the host notes for the
+ * profile, and on macOS in WebKit's own under the id the app gives that directory (`store_id` in src/pages/mac.rs).
  */
 function storeOf(home: string, profile: string): string {
   const noted = readdirSync(home, { recursive: true, encoding: "utf8" }).find((path) =>
@@ -477,6 +477,9 @@ function storeOf(home: string, profile: string): string {
   const { directories } = JSON.parse(readFileSync(join(home, noted), "utf8")) as {
     directories: Record<string, string>;
   };
+  if (process.platform !== "darwin") {
+    return join(directories[profile]!, process.platform === "win32" ? "webview2" : "webkit");
+  }
   const hash = (seed: bigint) =>
     [...Buffer.from(directories[profile]!)].reduce(
       (hash, byte) => BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n),
