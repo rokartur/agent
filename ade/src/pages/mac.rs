@@ -136,6 +136,8 @@ struct Watched {
     allows: Allows,
     /// A main-frame load that has not committed.
     under_way: Cell<bool>,
+    /// The page's last address that was let through.
+    let_through: RefCell<Option<Url>>,
     committed: RefCell<String>,
     title: RefCell<String>,
 }
@@ -380,7 +382,11 @@ impl Delegate {
         }
         // One without a frame goes on to `new_window`; a frame of the page is the page's own affair.
         // SAFETY: the caller's.
-        if target.is_none_or(|frame| !unsafe { frame.isMainFrame() }) || (self.ivars().allows)(&url) {
+        if target.is_none_or(|frame| !unsafe { frame.isMainFrame() }) {
+            return true;
+        }
+        if (self.ivars().allows)(&url) {
+            *self.ivars().let_through.borrow_mut() = Some(url);
             return true;
         }
         self.hear(Heard::Blocked(url));
@@ -399,7 +405,8 @@ impl Delegate {
         if !is_cancelled(error) {
             let failing = error.userInfo().objectForKey(ns_string!("NSErrorFailingURLKey")).and_then(|url| url.downcast::<NSURL>().ok());
             engine.protocol("Network.loadingFailed", json!({ "requestId": "", "type": "Document", "errorText": reason(error) }));
-            if let Some(url) = failing.and_then(|url| parsed(&url)) {
+            // macOS 26 does not name the address of a port it refuses.
+            if let Some(url) = failing.and_then(|url| parsed(&url)).or_else(|| self.ivars().let_through.borrow().clone()) {
                 engine.hear(Heard::Frame(Frame::NavigationFailed { url }));
             }
         }
@@ -484,7 +491,15 @@ impl Mac {
     pub fn new(webview: &wry::WebView, allows: Allows, engine: Weak<Webkit>) -> Mac {
         let mtm = main_thread();
         let view: Retained<WKWebView> = Retained::into_super(webview.webview());
-        let watched = Watched { engine, view: objc2::rc::Weak::from_retained(&view), allows, under_way: Cell::new(false), committed: RefCell::default(), title: RefCell::default() };
+        let watched = Watched {
+            engine,
+            view: objc2::rc::Weak::from_retained(&view),
+            allows,
+            under_way: Cell::new(false),
+            let_through: RefCell::default(),
+            committed: RefCell::default(),
+            title: RefCell::default(),
+        };
         let delegate = Delegate::alloc(mtm).set_ivars(watched);
         // SAFETY: NSObject's init on a new object; the delegates and observers are taken off in `drop`.
         let delegate: Retained<Delegate> = unsafe { msg_send![super(delegate), init] };
