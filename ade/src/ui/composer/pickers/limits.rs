@@ -7,6 +7,7 @@ use gpui_kit::relative;
 use super::*;
 use crate::i18n::tr_with;
 use crate::ui::kit::tabular;
+use crate::ui::kit::tooltip::tip;
 use crate::ui::providers::{AccountUsage, account_usages};
 use crate::ui::usage::{model::resets_in, rows::now};
 

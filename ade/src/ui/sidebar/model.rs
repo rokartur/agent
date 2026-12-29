@@ -122,7 +122,7 @@ impl Thread {
         self.info.as_deref().map(|info| &info.kept)
     }
 
-    fn group(&self) -> Option<&str> {
+    pub fn group(&self) -> Option<&str> {
         self.kept()?.group.as_deref()
     }
 
@@ -454,6 +454,7 @@ pub fn joined_wake(thread: &Thread, members: &[Rc<Thread>], group: &str, now: i6
 pub enum Boundary {
     Pinned,
     NeedsYou,
+    Groups,
     Idle,
 }
 
@@ -462,6 +463,7 @@ impl Boundary {
         match self {
             Boundary::Pinned => "Pinned",
             Boundary::NeedsYou => "Needs you",
+            Boundary::Groups => "Groups",
             Boundary::Idle => "Idle",
         }
     }
@@ -470,6 +472,7 @@ impl Boundary {
         match self {
             Boundary::Pinned => "pinned",
             Boundary::NeedsYou => "needs-you",
+            Boundary::Groups => "groups",
             Boundary::Idle => "active",
         }
     }
@@ -758,7 +761,7 @@ impl Building<'_> {
     }
 }
 
-/// The inbox: drafts, Pinned, Needs you, Working and Idle, or with the plain sidebar the projects' folders in their
+/// The inbox: drafts, Pinned, Needs you, Working, Groups and Idle, or with the plain sidebar the projects' folders in their
 /// place, then Snoozed and Settled at the bottom. `folders` are the projects core lists, the empty ones too.
 pub fn items(parts: &Parts, folders: &[Folder], asked: Asked) -> Vec<Item> {
     let prefs = asked.prefs;
@@ -813,13 +816,19 @@ fn inbox(list: &mut Building, active: Rows, working: &[Rc<Thread>]) {
     let needs = |row: &Thread| attention(row.row.status) || row.unread();
     // A group stays whole: one member that needs the user takes it to Needs you.
     let urgent: HashSet<&str> = active.iter().filter(|row| needs(row)).filter_map(|row| row.group()).filter(|group| list.groups.contains_key(group)).collect();
-    let (needing, idle): (Vec<_>, Vec<_>) = active.iter().cloned().partition(|row| needs(row) || row.group().is_some_and(|group| urgent.contains(group)));
+    let (needing, calm): (Vec<_>, Vec<_>) = active.iter().cloned().partition(|row| needs(row) || row.group().is_some_and(|group| urgent.contains(group)));
+    let (grouped, idle): (Vec<_>, Vec<_>) = calm.into_iter().partition(|row| row.group().is_some_and(|group| list.groups.contains_key(group)));
     if !needing.is_empty() {
         list.items.push(Item::Boundary { is: Boundary::NeedsYou, count: needing.len() });
         list.section(&needing, Shelf::Active);
     }
     if !working.is_empty() {
         list.shelf(working, working.len(), Shelf::Working, list.asked.prefs.shelves.working);
+    }
+    if !grouped.is_empty() {
+        let count = grouped.iter().filter_map(|row| row.group()).collect::<HashSet<_>>().len();
+        list.items.push(Item::Boundary { is: Boundary::Groups, count });
+        list.section(&grouped, Shelf::Active);
     }
     if !idle.is_empty() || list.asked.dragging {
         list.items.push(Item::Boundary { is: Boundary::Idle, count: idle.len() });
@@ -1063,9 +1072,12 @@ pub enum Drop {
     MoveFolder {
         order: Vec<String>,
     },
+    /// Into `group`, above `target` where it lands on an active member.
     Join {
         group: String,
+        target: Option<String>,
     },
+    Ungroup,
     /// A group's heading: `members`, in their order, above `target`; in Pinned only its pinned members move.
     MoveGroup {
         group: String,
@@ -1111,7 +1123,8 @@ pub fn drop_on(items: &[Item], dragged: &Dragged, on: usize) -> Option<Drop> {
                 return Some(Drop::Move { project: project.clone() });
             }
             if let Some(group) = row.group.as_ref().filter(|group| from.is_some_and(|from| from.group.as_ref() != Some(group))) {
-                return Some(Drop::Join { group: group.clone() });
+                let target = (row.shelf == Shelf::Active).then(|| row.thread.id().into());
+                return Some(Drop::Join { group: group.clone(), target });
             }
             if let Some(section) = inbox_section(row.shelf) {
                 let own = from.and_then(|from| from.group.as_ref());
@@ -1122,11 +1135,36 @@ pub fn drop_on(items: &[Item], dragged: &Dragged, on: usize) -> Option<Drop> {
             }
             (row.shelf == Shelf::Settled && from_shelf != Some(Shelf::Settled)).then_some(Drop::File(Section::Settled))
         }
+        Item::Boundary { is: Boundary::Idle, .. } if from.is_some_and(|from| from.group.is_some() && from.shelf == Shelf::Active) => Some(Drop::Ungroup),
         Item::Boundary { is, .. } => (from_shelf != Some(is.shelf())).then(|| inbox_section(is.shelf()).map(Drop::File)).flatten(),
         Item::Shelf { is: Shelf::Settled, .. } => (from_shelf != Some(Shelf::Settled)).then_some(Drop::File(Section::Settled)),
         Item::Folder(folder) => from.is_none_or(|from| from.thread.row.project != folder.project).then(|| Drop::Move { project: folder.project.clone() }),
-        Item::Group(group) => from.is_none_or(|from| from.group.as_ref() != Some(&group.group.id)).then(|| Drop::Join { group: group.group.id.clone() }),
+        Item::Group(group) => from.is_none_or(|from| from.group.as_ref() != Some(&group.group.id)).then(|| Drop::Join { group: group.group.id.clone(), target: None }),
         _ => None,
+    }
+}
+
+/// Whether what lands on the item goes above it, where a gap opens, or into it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Landing {
+    Above,
+    Into,
+}
+
+/// How a drag of the threads `ids`, or of a heading, lands on the item `on`; None where it changes nothing.
+pub fn landing(items: &[Item], dragged: &Dragged, ids: &[String], on: usize) -> Option<Landing> {
+    let onto = items.get(on)?;
+    // On one of the dragged rows nothing moves.
+    if onto.thread().is_some_and(|thread| ids.iter().any(|id| id == thread.id())) {
+        return None;
+    }
+    match drop_on(items, dragged, on)? {
+        // The dialog of a move asks about one thread's folder.
+        Drop::Move { .. } if ids.len() > 1 => None,
+        // Above the whole of the other group and not above the member the pointer is on.
+        Drop::MoveGroup { .. } if onto.row().is_some_and(|row| row.group.is_some()) => Some(Landing::Into),
+        Drop::MoveGroup { .. } | Drop::Reorder { .. } | Drop::Join { target: Some(_), .. } => Some(Landing::Above),
+        _ => Some(Landing::Into),
     }
 }
 
@@ -1146,7 +1184,8 @@ fn folder_drop(items: &[Item], project: &str, landing: &Item) -> Option<Drop> {
 }
 
 /// The heading and its members move as one block above the row it lands on, never out of Pinned or Active. On another
-/// group it goes above that group's heading and not into it; onto itself or just under its own block nothing moves.
+/// group it goes above that group's heading and not into it; onto itself, just under its own block or on Active's loose
+/// rows, listed apart, nothing moves.
 fn group_drop(items: &[Item], group: &str, on: usize) -> Option<Drop> {
     let heading = items.iter().find_map(|item| match item {
         Item::Group(heading) if heading.group.id == group && inbox_section(heading.shelf).is_some() => Some(heading),
@@ -1161,6 +1200,7 @@ fn group_drop(items: &[Item], group: &str, on: usize) -> Option<Drop> {
     let at = match other {
         Some(other) if other == group => return None,
         Some(_) => items.iter().position(|item| item.row().is_some_and(|row| row.group.as_ref() == other && row.shelf == heading.shelf))?,
+        None if section == Section::Active => return None,
         None => on,
     };
     let target = items[at].row().filter(|row| row.shelf == heading.shelf)?;

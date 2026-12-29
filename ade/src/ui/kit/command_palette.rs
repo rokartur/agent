@@ -34,7 +34,7 @@ use crate::look::page::length;
 use crate::look::{duration, fade, look, radius, text};
 use crate::ui::icons::icon;
 
-/// The second line of a row.
+/// A part of a row that its owner draws: the second line, or what stands for the icon.
 pub type Line = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 
 /// A row of a palette.
@@ -46,6 +46,7 @@ pub struct Item {
     group: Option<SharedString>,
     keywords: Vec<SharedString>,
     icon: Option<&'static str>,
+    mark: Option<Line>,
     shortcut: Option<SharedString>,
     /// What stands under the label in place of the description, and what it says.
     line: Option<Line>,
@@ -58,7 +59,21 @@ pub struct Item {
 
 impl Item {
     pub fn new(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Item {
-        Item { id: id.into(), label: label.into(), description: None, group: None, keywords: Vec::new(), icon: None, shortcut: None, line: None, time: None, pinned: false, reason: None, opens: false }
+        Item {
+            id: id.into(),
+            label: label.into(),
+            description: None,
+            group: None,
+            keywords: Vec::new(),
+            icon: None,
+            mark: None,
+            shortcut: None,
+            line: None,
+            time: None,
+            pinned: false,
+            reason: None,
+            opens: false,
+        }
     }
 
     pub fn description(mut self, description: Option<impl Into<SharedString>>) -> Item {
@@ -68,6 +83,12 @@ impl Item {
 
     pub fn icon(mut self, icon: Option<&'static str>) -> Item {
         self.icon = icon;
+        self
+    }
+
+    /// What stands in the icon's place.
+    pub fn mark(mut self, build: impl Fn(&mut Window, &mut App) -> AnyElement + 'static) -> Item {
+        self.mark = Some(Rc::new(build));
         self
     }
 
@@ -157,6 +178,7 @@ type Under = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 
 pub struct CommandPalette {
     rows: Rows,
+    name: SharedString,
     input: Entity<InputState>,
     items: Vec<Item>,
     /// The items that answer the query.
@@ -290,6 +312,7 @@ impl CommandPalette {
         });
         CommandPalette {
             rows,
+            name: tr("Command palette", cx),
             input,
             items: Vec::new(),
             found: Vec::new(),
@@ -309,6 +332,12 @@ impl CommandPalette {
     /// Opened from a row of another, which Backspace in the empty field and its button go back to.
     pub fn nested(mut self) -> CommandPalette {
         self.nested = true;
+        self
+    }
+
+    /// The name of its field for a screen reader.
+    pub fn name(mut self, name: impl Into<SharedString>) -> CommandPalette {
+        self.name = name.into();
         self
     }
 
@@ -583,7 +612,7 @@ impl CommandPalette {
     }
 
     fn header(&self, cx: &mut Context<CommandPalette>) -> AnyElement {
-        let mut inside = kit::Input::new(&self.input).appearance(false).bordered(false).focus_bordered(false).role(Role::EditableComboBox).aria_label(tr("Command palette", cx));
+        let mut inside = kit::Input::new(&self.input).appearance(false).bordered(false).focus_bordered(false).role(Role::EditableComboBox).aria_label(self.name.clone());
         inside.style().refine(&text(StyleRefinement::default(), 400, 14., 20.).h_auto().p_0());
         let look = look(cx);
         div()
@@ -661,9 +690,10 @@ impl CommandPalette {
             .gap(px(6.))
             .child(text(div(), 400, 14., 20.).min_w_0().truncate().child(item.label.clone()))
             .children(beside.map(|line| small(line).flex_none().max_w(gpui_kit::relative(0.45))));
-        row.children(item.icon.map(|glyph| {
+        let mark = item.mark.as_ref().map(|mark| mark(window, cx)).or_else(|| item.icon.map(|glyph| icon(glyph, 16.).into_any_element()));
+        row.children(mark.map(|mark| {
             // Beside a second line it stands at the first one.
-            div().flex().flex_none().h(px(20.)).items_center().when(tall, |slot| slot.self_start().mt(px(6.))).text_color(muted).child(icon(glyph, 16.))
+            div().flex().flex_none().h(px(20.)).items_center().when(tall, |slot| slot.self_start().mt(px(6.))).text_color(muted).child(mark)
         }))
         .child(div().flex().flex_col().min_w_0().flex_1().child(title).children(line))
         .children(item.time.clone().map(|time| text(div(), 400, 12., 16.).flex_none().min_w(px(48.)).text_right().font_features(tabular()).text_color(fade(muted, 0.8)).child(time)))

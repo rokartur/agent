@@ -101,14 +101,14 @@ impl FindBar {
             })
             .child(div().relative().w(page::px(200.)).h(page::px(19.5)).flex().flex_none().items_center().children(hint).child(field).children(ring))
             .child(text(div(), 400, 12., 16.).id("count").role(Role::Status).flex_none().w(px(72.)).text_color(secondary).child(count))
-            .child(self.step("Previous match", "chevron-up", Find::Previous, window, cx))
-            .child(self.step("Next match", "chevron-down", Find::Next, window, cx))
-            .child(self.step("Close find", "close", Find::Close, window, cx))
+            .child(self.step("Previous match", "chevron-up", "shift+enter", Find::Previous, window, cx))
+            .child(self.step("Next match", "chevron-down", "enter", Find::Next, window, cx))
+            .child(self.step("Close find", "close", "escape", Find::Close, window, cx))
     }
 
-    fn step(&self, label: &'static str, glyph: &str, find: Find, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
+    fn step(&self, label: &'static str, glyph: &str, keys: &'static str, find: Find, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
         let act = self.act.clone();
-        tool(label, tr(label, cx), glyph, window, cx).on_click(move |_, window, cx| act(find, window, cx))
+        keyed_tool(label, tr(label, cx), glyph, Some(keys), window, cx).on_click(move |_, window, cx| act(find, window, cx))
     }
 }
 
@@ -120,6 +120,11 @@ pub fn in_small(button: gpui_kit::base::Button, under: f32) -> gpui_kit::base::B
 /// `IconButton` of `icon.tsx`: a glyph of 16 px that lights up under the pointer. The glyph stands on the baseline of a
 /// line of 24 px; where the text around it is smaller, the button takes [`in_small`].
 pub fn tool(id: impl Into<ElementId>, label: SharedString, glyph: &str, window: &mut Window, cx: &mut App) -> gpui_kit::base::Button {
+    keyed_tool(id, label, glyph, None, window, cx)
+}
+
+/// The same with the key that does it in the tooltip.
+pub fn keyed_tool(id: impl Into<ElementId>, label: SharedString, glyph: &str, keys: Option<&'static str>, window: &mut Window, cx: &mut App) -> gpui_kit::base::Button {
     let id = id.into();
     let focus = window.use_keyed_state(id.clone(), cx, |_, cx| cx.focus_handle()).read(cx).clone();
     let ring = focus_visible(&focus, window).then(|| focus_ring(radius::MD, 0., 1., cx));
@@ -139,5 +144,5 @@ pub fn tool(id: impl Into<ElementId>, label: SharedString, glyph: &str, window: 
         .hover(move |style| style.bg(muted).text_color(foreground))
         .child(icon(glyph, 16.))
         .children(ring);
-    tooltip::Tooltip::text(label).focus(&focus).on(button)
+    tooltip::Tooltip::text(label).keys(keys.map(|keys| tooltip::Keys::Pressed(keys.into()))).focus(&focus).on(button)
 }

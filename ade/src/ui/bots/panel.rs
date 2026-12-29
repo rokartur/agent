@@ -323,7 +323,7 @@ fn place(window: &Window, cx: &mut App) -> Option<BotPlace> {
 /// Whether the bot's own page shows, or one of its sessions that has no row.
 fn is_open(bot: &Bot, open: Option<&str>, window: &Window, cx: &mut App) -> bool {
     match place(window, cx) {
-        Some(BotPlace::Bot(id, _) | BotPlace::Edit(Some(id), _)) => id == bot.id,
+        Some(BotPlace::Bot(id, _)) => id == bot.id,
         Some(_) => false,
         None => open == Some(&bot.id),
     }
@@ -829,7 +829,11 @@ impl Panel {
 
     fn heading(&mut self, view: &Rc<View>, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let (waiting, running) = (inbox(view).len() as u64, active_work(view, &Default::default(), now()).len() as u64);
-        let (here, tones) = (place(window, cx), tones(cx));
+        let here = match &nav::shown(window, cx).read(cx).modal {
+            Some(Page::Bots(place)) => Some(place.clone()),
+            _ => None,
+        };
+        let tones = tones(cx);
         let name = if waiting > 0 { format!("Inbox, {waiting}") } else { "Inbox".into() };
         let current = here == Some(BotPlace::Inbox) || here == Some(BotPlace::Work) && running == 0;
         let inbox = Tool { id: "bots-inbox", name: name.into(), title: "Inbox and active work", count: (waiting > 0).then_some((waiting, tones.amber)), current }

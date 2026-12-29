@@ -7,13 +7,14 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, ElementId, FocusHandle, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, SharedString, Stateful, Window, base, div, px};
 
 use super::Sidebar;
-use super::marks::{Tones, chevron, group_color, project_mark, status_glyph};
+use super::list::GAP;
+use super::marks::{Tones, chevron, group_color, group_mark, group_tint, project_mark, status_glyph};
 use super::menu::Place;
 use super::model::{Dragged, Folder, GroupItem, More, Shelf};
 use super::prefs::{ProjectSort, key};
 use super::row::{drags, edge};
 use crate::i18n::{tr, tr_with};
-use crate::look::{fade, look, mix_srgb, radius, text};
+use crate::look::{look, mix_srgb, radius, text};
 use crate::ui::bots;
 use crate::ui::icons::icon;
 use crate::ui::kit::{context_menu, focus_ring, focus_visible, tabular, tooltip};
@@ -27,6 +28,10 @@ fn head(name: &str, focus: &FocusHandle, window: &Window, cx: &App) -> base::But
 /// How a heading shows that a drag would land on it.
 fn landing<E: Styled>(element: E, target: bool, tones: &Tones) -> E {
     if target { element.bg(tones.hover).shadow(edge(tones.target)) } else { element }
+}
+
+fn tail_focus(item: &str, name: &str, window: &mut Window, cx: &mut App) -> FocusHandle {
+    window.use_keyed_state(SharedString::from(format!("{name}:{item}")), cx, |_, cx| cx.focus_handle()).read(cx).clone()
 }
 
 fn count(count: usize, size: f32, color: Hsla) -> Div {
@@ -43,7 +48,7 @@ impl Sidebar {
 
     /// Working, Snoozed or Settled: its label, its count and the fold.
     pub fn shelf_head(&mut self, shelf: Shelf, rows: usize, expanded: bool, item: &str, tones: &Tones, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let (muted, target) = (look(cx).text_muted, self.target.as_deref() == Some(item));
+        let (muted, target) = (look(cx).text_muted, self.targets(item));
         let focus = self.list.focus(item, cx);
         let label = tr(shelf.label(), cx);
         let fold = chevron(SharedString::from(format!("fold:{item}")), expanded, 12.);
@@ -78,7 +83,7 @@ impl Sidebar {
 
     /// The button at a heading's end, which shows while the heading is pointed at or has the keyboard.
     fn tail(&self, item: &str, name: &'static str, label: SharedString, glyph: &str, shown: bool, over: Option<Hsla>, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
-        let focus = window.use_keyed_state(SharedString::from(format!("{name}:{item}")), cx, |_, cx| cx.focus_handle()).read(cx).clone();
+        let focus = tail_focus(item, name, window, cx);
         let shown = shown || focus.is_focused(window);
         let ring = focus_visible(&focus, window).then(|| focus_ring(radius::SM, 0., -2., cx));
         let look = look(cx);
@@ -121,7 +126,7 @@ impl Sidebar {
         let (line, shown) = self.heading(item, cx);
         let focus = self.list.focus(item, cx);
         let shown = shown || focus.is_focused(window);
-        let target = self.target.as_deref() == Some(item) || bots::landing_project(cx).as_deref() == Some(&*folder.project);
+        let target = self.targets(item) || bots::landing_project(cx).as_deref() == Some(&*folder.project);
         let own = self.facts.prefs.project_icons.get(&folder.project).cloned();
         let look_now = look(cx);
         let (muted, foreground, secondary) = (look_now.text_muted, look_now.foreground, look_now.text_secondary);
@@ -185,22 +190,21 @@ impl Sidebar {
         if moves { drags(line, Dragged::Folder(folder.project.clone()), folder.label.clone(), cx).into_any_element() } else { line.into_any_element() }
     }
 
-    pub fn group_head(&mut self, group: &GroupItem, item: &str, tones: &Tones, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    /// `open` is whether rows of the group follow under it.
+    pub fn group_head(&mut self, group: &GroupItem, open: bool, item: &str, tones: &Tones, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let (line, shown) = self.heading(item, cx);
         let focus = self.list.focus(item, cx);
-        let shown = shown || focus.is_focused(window);
-        let target = self.target.as_deref() == Some(item);
+        let shown = shown || focus.is_focused(window) || tail_focus(item, "actions", window, cx).is_focused(window);
+        let target = self.targets(item);
         let of = &group.group;
         let look_now = look(cx);
         let (muted, foreground, secondary) = (look_now.text_muted, look_now.foreground, look_now.text_secondary);
-        let tint = of.color.as_deref().filter(|_| self.facts.prefs.group_tint).and_then(group_color).map(|color| fade(color, 0.09));
+        let color = of.color.as_deref().filter(|_| self.facts.prefs.group_tint).and_then(|color| group_color(color, cx));
+        let tint = color.map(group_tint);
+        let tones = color.map_or(*tones, |color| tones.of_group(color));
         let over = mix_srgb(tint.unwrap_or(gpui_kit::transparent_black()), 0.955, foreground);
         let status = group.urgency.filter(|_| of.collapsed);
         let fold = chevron(SharedString::from(format!("fold:{item}")), !of.collapsed, 14.);
-        let glyph = match &of.icon {
-            Some(own) => div().text_size(px(13.)).child(own.clone()),
-            None => div().child(icon("layers", 14.)),
-        };
         let name = format!("{} {}", of.name, status.map_or_else(|| group.rows.len().to_string(), |status| tr(super::marks::status_label(status), cx).to_string()));
         let shared = Rc::new(group.clone());
         let (toggled, pointed, asked) = (of.id.clone(), shared.clone(), shared.clone());
@@ -222,11 +226,17 @@ impl Sidebar {
                     sidebar.open_group_menu(pointed.clone(), Place::At(event.position), window, cx)
                 }),
             )
-            .child(glyph.data("class", "sb-group-icon").flex().flex_none().justify_center().w(px(16.)))
-            .child(div().data("class", "sb-group-name").min_w_0().truncate().font_weight(gpui_kit::FontWeight::MEDIUM).text_color(foreground).child(of.name.clone()))
-            .children(status.map(|status| div().data("class", "sb-urgency").child(status_glyph(status, cx))))
-            .children(status.is_none().then(|| count(group.rows.len(), 11., muted)))
-            .child(div().text_color(muted).child(fold));
+            .child(div().text_color(muted).child(fold))
+            .child(group_mark(of.icon.as_deref(), of.color.as_deref(), 13., cx))
+            .child(div().data("class", "sb-group-name").flex_1().min_w_0().truncate().font_weight(gpui_kit::FontWeight::MEDIUM).text_color(foreground).child(of.name.clone()))
+            // The actions take its place.
+            .child(
+                match status {
+                    Some(status) => div().data("class", "sb-urgency").child(status_glyph(status, cx)),
+                    None => count(group.rows.len(), 11., muted),
+                }
+                .when(shown, |end| end.opacity(0.)),
+            );
         let (label, place) = (tr_with("Group actions for {name}", &[("name", &of.name)], cx), format!("actions:{item}"));
         let (this, measured) = (cx.weak_entity(), place.clone());
         let actions = self.tail(item, "actions", label, "ellipsis", shown, None, window, cx).data("class", "sb-group-actions");
@@ -234,8 +244,19 @@ impl Sidebar {
             let _ = this.update(cx, |sidebar, _| sidebar.list.place(&measured, bounds));
         })
         .on_click(cx.listener(move |sidebar, _, window, cx| sidebar.open_group_menu(asked.clone(), Place::Under(sidebar.list.bounds(&place)), window, cx)));
-        let line = landing(line.when_some(tint, |line, tint| line.bg(tint)).hover(move |line| line.bg(over)), target, tones).child(toggle).child(actions);
-        let line = line.data("class", "sb-group").data("group", &of.id).when_some(tint.and(of.color.as_ref()), |line, color| line.data("color", color));
+        let line = line.relative().pr_0().when_some(tint, |line, tint| line.bg(tint)).when(open, |line| line.rounded_b(px(0.))).hover(move |line| line.bg(over));
+        let line = landing(line, target, &tones)
+            .child(toggle)
+            // They lie over the toggle, which would fold the group with the same press.
+            .child(div().absolute().top(px(3.)).right(px(4.)).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(actions))
+            // The heading and its rows are one block over the gap between lines.
+            .children(tint.filter(|_| open).map(|tint| div().absolute().left_0().right_0().bottom(px(-GAP)).h(px(GAP)).bg(tint)));
+        let line = line
+            .data("class", "sb-group")
+            .data("group", &of.id)
+            .when_some(of.color.as_ref(), |line, color| line.data("color", color))
+            .when(tint.is_some(), |line| line.data("tint", true))
+            .when(open, |line| line.data("open", true));
         // In Pinned and Active the heading moves its members with it.
         let moves = matches!(group.shelf, Shelf::Pinned | Shelf::Active);
         if moves { drags(line, Dragged::Group(of.id.clone()), of.name.clone(), cx).into_any_element() } else { line.into_any_element() }

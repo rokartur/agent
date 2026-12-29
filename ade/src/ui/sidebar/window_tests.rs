@@ -171,6 +171,11 @@ impl Bar {
         self.app.state::<Mutex<Store>>().lock().unwrap().session(id).unwrap_or_default()
     }
 
+    fn group_of(&self, id: &str) -> Value {
+        let views = ade_host::sidebar::views::sidebar_views_state(self.app.state());
+        views.sessions.iter().find(|view| view.id == id).map(|view| view.sidebar["group"].clone()).unwrap_or_default()
+    }
+
     fn settled(&self, id: &str) -> bool {
         self.kept(id).section == Section::Settled
     }
@@ -411,6 +416,79 @@ fn a_folded_group_hides_its_threads_and_keeps_them_together(cx: &mut TestAppCont
         let kept = ade_host::sidebar::views::sidebar_views_state(bar.app.state()).prefs["threadGroups"][0].clone();
         kept["collapsed"] == true && kept["later"] == 1
     });
+}
+
+/// A window with room for the dialogs, in which group `g` has the thread `m`.
+fn grouped(cx: &mut TestAppContext) -> (Bar, &mut VisualTestContext) {
+    let group = json!({ "id": "g", "name": "Launch", "icon": "🚀", "color": "blue", "collapsed": false });
+    let (bar, cx) = open([meta("a", 4), meta("b", 3), meta("c", 2), meta("m", 1)], json!({ "threadGroupsEnabled": true, "threadGroups": [group] }), cx);
+    cx.simulate_resize(size(px(900.), px(700.)));
+    bar.lists(&["a", "b", "c", "m"], cx);
+    let patch = serde_json::from_value(json!({ "group": "g" })).unwrap();
+    ade_host::sidebar::views::sidebar_views_update(bar.app.clone(), bar.app.state(), vec!["m".into()], patch, None, None, None).unwrap();
+    cx.update(|_, cx| crate::query::invalidate(data::VIEWS, cx));
+    bar.lists(&["m", "a", "b", "c"], cx);
+    (bar, cx)
+}
+
+#[gpui_kit::test]
+fn picked_threads_dropped_on_a_member_join_its_group_above_it(cx: &mut TestAppContext) {
+    let (bar, cx) = grouped(cx);
+    bar.sidebar.update_in(cx, |sidebar, _, cx| {
+        sidebar.picked = vec!["a".into(), "c".into()];
+        cx.notify();
+    });
+    bar.draw(cx);
+    let high = |bar: &Bar, cx: &mut VisualTestContext| bar.sidebar.read_with(cx, |sidebar, _| sidebar.list.bounds("row:m")).size.height;
+    let closed = high(&bar, cx);
+    let from = bar.center("row:a", cx);
+    cx.simulate_event(MouseDownEvent { position: from, button: MouseButton::Left, modifiers: Modifiers::none(), click_count: 1, first_mouse: false });
+    // The drag starts with the first move, and the boundaries it draws move the lines.
+    for _ in 0..3 {
+        let position = bar.center("row:m", cx) + point(px(1.), px(0.));
+        cx.simulate_event(MouseMoveEvent { position, pressed_button: Some(MouseButton::Left), modifiers: Modifiers::none() });
+        bar.draw(cx);
+    }
+    assert!(high(&bar, cx) > closed + px(40.), "no gap opens: {:?} after {closed:?}", high(&bar, cx));
+    let position = bar.center("row:m", cx);
+    cx.simulate_event(MouseUpEvent { position, button: MouseButton::Left, modifiers: Modifiers::none(), click_count: 1 });
+    bar.lists(&["a", "c", "m", "b"], cx);
+    for id in ["a", "c"] {
+        bar.until(cx, "it joins", |bar, _| bar.group_of(id) == "g");
+    }
+}
+
+#[gpui_kit::test]
+fn the_picker_makes_a_group_of_the_name_that_is_typed(cx: &mut TestAppContext) {
+    let (bar, cx) = grouped(cx);
+    bar.sidebar.update_in(cx, |sidebar, window, cx| sidebar.choose_group(vec!["b".into()], window, cx));
+    bar.draw(cx);
+    cx.simulate_input("Docs");
+    bar.draw(cx);
+    cx.simulate_keystrokes("enter");
+    bar.until(cx, "b is in a new group", |bar, _| {
+        let groups = ade_host::sidebar::views::sidebar_views_state(bar.app.state()).prefs["threadGroups"].clone();
+        groups[1]["name"] == "Docs" && groups[1]["id"].is_string() && bar.group_of("b") == groups[1]["id"]
+    });
+}
+
+#[gpui_kit::test]
+fn the_editor_refuses_an_empty_name_and_keeps_what_was_picked(cx: &mut TestAppContext) {
+    let (bar, cx) = grouped(cx);
+    let group = bar.sidebar.read_with(cx, |sidebar, _| sidebar.facts.prefs.groups[0].clone());
+    bar.sidebar.update_in(cx, |sidebar, window, cx| sidebar.edit_group(group, window, cx));
+    bar.draw(cx);
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-a backspace enter" } else { "ctrl-a backspace enter" });
+    bar.draw(cx);
+    assert!(cx.update(|window, cx| kit::dialog::any_open(window, cx)));
+    cx.simulate_input("Ship");
+    bar.press("remove", cx);
+    bar.press("save", cx);
+    bar.until(cx, "the group is stored", |bar, _| {
+        let kept = ade_host::sidebar::views::sidebar_views_state(bar.app.state()).prefs["threadGroups"][0].clone();
+        kept["name"] == "Ship" && kept["icon"].is_null() && kept["color"] == "blue"
+    });
+    assert!(!cx.update(|window, cx| kit::dialog::any_open(window, cx)));
 }
 
 #[gpui_kit::test]

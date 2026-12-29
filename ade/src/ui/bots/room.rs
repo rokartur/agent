@@ -25,7 +25,7 @@ use crate::ui::kit::checkbox::Checkbox;
 use crate::ui::kit::input::Input;
 use crate::ui::kit::textarea::{Textarea, TextareaState};
 use crate::ui::kit::tooltip;
-use crate::ui::nav::BotPlace;
+use crate::ui::nav::{self, BotPlace, Go};
 
 /// A file to send, named and measured; its bytes are read when the message leaves.
 #[derive(Clone, Debug, PartialEq)]
@@ -250,7 +250,7 @@ impl RoomPage {
                     (page.edit, page.shown) = (None, None);
                     cx.notify();
                 } else {
-                    go(BotPlace::Inbox, window, cx);
+                    nav::go(Go::Panes, window, cx);
                 }
             })))
             .child(

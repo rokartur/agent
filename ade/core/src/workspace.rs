@@ -494,6 +494,21 @@ pub fn scratch_root(root: &Path) -> PathBuf {
     root.join("scratch")
 }
 
+/// Refuses scratch folders whose files a repository around the data folder `root` would track. A repository that ignores
+/// them, such as a dotfiles checkout of `~/.agents`, is fine.
+pub fn check_scratch(root: &Path) -> Result<(), String> {
+    let scratch = scratch_root(&canonicalize(root).map_err(|error| error.to_string())?);
+    let around = scratch.ancestors().find(|dir| dir.join(".git").exists());
+    // Git matches a pattern such as `scratch/` only against a folder, so it is asked about something inside.
+    let ignored = |repo: &Path| git(repo, &["check-ignore", "-q", "--", &scratch.join("session").strip_prefix(repo).expect("an ancestor").to_string_lossy()]).is_ok();
+    match around {
+        Some(repo) if repo == scratch || !ignored(repo) => {
+            Err("Cannot start without a project because the data folder is inside a Git repository that does not ignore it. Choose a project instead.".into())
+        }
+        _ => Ok(()),
+    }
+}
+
 /// `GIT_CEILING_DIRECTORIES` with the store root added, so git looking for a repository from the scratch root or a
 /// scratch folder stops below it. Worktrees under the root carry their own `.git` and are found before the ceiling.
 pub fn git_ceiling(root: &Path) -> std::ffi::OsString {
@@ -1561,6 +1576,18 @@ mod tests {
         assert!(checkout_available(&nested));
         std::fs::remove_dir(&nested).unwrap();
         assert!(!checkout_available(&nested));
+    }
+
+    #[test]
+    fn scratch_folders_may_lie_in_a_repository_that_ignores_them() {
+        let repo = repo("scratch-ignored");
+        let root = repo.join("app");
+        std::fs::create_dir_all(&root).unwrap();
+        assert!(check_scratch(&root).unwrap_err().contains("does not ignore it"));
+        std::fs::write(repo.join(".gitignore"), "app/\n").unwrap();
+        assert_eq!(check_scratch(&root), Ok(()));
+        std::fs::create_dir_all(scratch_root(&root).join(".git")).unwrap();
+        assert!(check_scratch(&root).is_err());
     }
 
     #[test]

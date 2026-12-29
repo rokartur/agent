@@ -27,7 +27,7 @@ use crate::look::{fade, look, page, text};
 use crate::query::{self, Held};
 use crate::ui::icons::icon;
 use crate::ui::kit::spinner::spinner;
-use crate::ui::kit::tooltip::tip;
+use crate::ui::kit::tooltip::{Keys, Tooltip, tip};
 use crate::ui::kit::{focus_ring, focus_visible, motion, tabular, unseen};
 
 const MAC: bool = cfg!(target_os = "macos");
@@ -144,8 +144,9 @@ impl RenderOnce for VoiceButton {
         } else if recording {
             tr("Stop voice input. Esc discards the recording", cx)
         } else {
-            format!("{} ({}+Shift+D)", tr(label, cx), if MAC { "⌘" } else { "Ctrl" }).into()
+            tr(label, cx)
         };
+        let keys = (!self.busy && !recording).then(|| Keys::Pressed("shift+mod+d".into()));
         let off = self.disabled || self.busy || transcribing;
         let look = look(cx);
         let (side, corner) = if self.group { (page::px(32.), page::px(12.)) } else { (px(28.), px(14.)) };
@@ -176,12 +177,12 @@ impl RenderOnce for VoiceButton {
                 Phase::Idle | Phase::Error => icon("mic", 16.).into_any_element(),
             })
             .children(ring);
-        tip(button, hint)
+        Tooltip::text(hint).keys(keys).on(button)
     }
 }
 
 /// A small round button at the end of a pill.
-fn close(id: &'static str, name: SharedString, title: SharedString, act: Act, cx: &App) -> AnyElement {
+fn close(id: &'static str, name: SharedString, keys: Option<Keys>, act: Act, cx: &App) -> AnyElement {
     let look = look(cx);
     let (over, bright) = (look.surface, look.foreground);
     let button = div()
@@ -189,7 +190,7 @@ fn close(id: &'static str, name: SharedString, title: SharedString, act: Act, cx
         .debug_selector(|| id.into())
         .tab_index(0)
         .role(Role::Button)
-        .aria_label(name)
+        .aria_label(name.clone())
         .flex()
         .flex_none()
         .size(px(24.))
@@ -200,7 +201,7 @@ fn close(id: &'static str, name: SharedString, title: SharedString, act: Act, cx
         .hover(move |style| style.bg(over).text_color(bright))
         .on_click(move |_, window, cx| act(window, cx))
         .child(icon("close", 14.));
-    tip(button, title).into_any_element()
+    Tooltip::text(name).keys(keys).on(button).into_any_element()
 }
 
 fn link(id: &'static str, label: SharedString, act: Act, cx: &App) -> AnyElement {
@@ -250,7 +251,7 @@ pub fn note(error: &VoiceError, explain: bool, retry: Option<Act>, settings: Opt
         .child(if full && more { words.child(tr(&error.message, cx)) } else { words })
         .children(retry)
         .children(settings)
-        .child(close("dismiss", tr("Dismiss", cx), tr("Dismiss", cx), dismiss, cx));
+        .child(close("dismiss", tr("Dismiss", cx), None, dismiss, cx));
     tip(note, title).into_any_element()
 }
 
@@ -622,7 +623,7 @@ impl Dictation {
                 tail.push(div().flex_none().whitespace_nowrap().text_color(look.text_muted).child(tr(VOICE_COMMAND_HINT, cx)).into_any_element());
             }
             let voice = self.voice.clone();
-            tail.push(close("discard", tr("Discard recording", cx), tr("Discard recording (Esc)", cx), Rc::new(move |_, cx| voice.update(cx, |voice, cx| voice.cancel(cx))), cx));
+            tail.push(close("discard", tr("Discard recording", cx), Some(Keys::Pressed("escape".into())), Rc::new(move |_, cx| voice.update(cx, |voice, cx| voice.cancel(cx))), cx));
         }
         tail
     }

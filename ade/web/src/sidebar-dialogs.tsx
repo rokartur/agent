@@ -1,4 +1,4 @@
-// The sidebar's dialogs, after T3 Code 0.1.18: `CustomSnoozeDialog.tsx`, `ThreadGroupDialog.tsx`,
+// The sidebar's dialogs, after T3 Code 0.1.18: `CustomSnoozeDialog.tsx`,
 // `chat/ThreadWorkspaceDialog.tsx` (Move to project) and the confirmations of `useThreadActions.ts` and `Sidebar.tsx`.
 // The bodies are plain views; the dialogs around them keep the state and answer once.
 import { Button } from "@rokartur/ui/button";
@@ -7,7 +7,7 @@ import { cn } from "cn";
 import { useState, type FormEvent } from "react";
 import type { Removal } from "./sidebar-ipc";
 import { Icon } from "./icon";
-import { customSnoozeUntil, type ThreadGroup } from "./sidebar-model";
+import { customSnoozeUntil } from "./sidebar-model";
 
 // ---------------------------------------------------------------------------------------------------------------
 // Custom snooze (BAR-38).
@@ -177,167 +177,6 @@ export function CustomSnoozeDialog({
           </form>
         </DialogPopup>
       )}
-    </Dialog>
-  );
-}
-
-// ---------------------------------------------------------------------------------------------------------------
-// Thread groups (BAR-58, BAR-59).
-
-export const GROUP_COLORS = ["gray", "red", "orange", "yellow", "green", "teal", "blue", "purple", "pink"] as const;
-
-export function groupNameError(name: string) {
-  return name.trim() ? null : "Name the group.";
-}
-
-export function GroupBody({
-  name,
-  icon,
-  color,
-  groups,
-  error,
-  onChange,
-  onPick,
-}: {
-  name: string;
-  icon: string;
-  color: string | null;
-  /** Groups the thread can join instead of making one. */
-  groups: ThreadGroup[];
-  error: string | null;
-  onChange: (change: { name?: string; icon?: string; color?: string | null }) => void;
-  onPick: (group: ThreadGroup) => void;
-}) {
-  return (
-    <div className="sb-dialog-body">
-      {groups.length > 0 && (
-        <div className="sb-pick-list" role="group" aria-label="Groups">
-          {groups.map((group) => (
-            <button key={group.id} type="button" className="sb-pick" onClick={() => onPick(group)}>
-              <span aria-hidden>{group.icon ?? <Icon name="layers" className="size-3.5" />}</span>
-              <span>{group.name}</span>
-            </button>
-          ))}
-        </div>
-      )}
-      <div className="sb-dialog-row">
-        <input
-          aria-label="Group icon"
-          placeholder="🙂"
-          className="sb-input sb-input-icon"
-          value={icon}
-          maxLength={8}
-          onChange={(event) => onChange({ icon: event.target.value })}
-        />
-        <input
-          aria-label="Group name"
-          placeholder="Group name"
-          className="sb-input sb-grow"
-          value={name}
-          onChange={(event) => onChange({ name: event.target.value })}
-        />
-      </div>
-      <div role="radiogroup" aria-label="Group color" className="sb-colors">
-        {GROUP_COLORS.map((each) => (
-          <button
-            key={each}
-            type="button"
-            role="radio"
-            aria-checked={color === each}
-            aria-label={each}
-            data-color={each}
-            className={cn("sb-color", color === each && "sb-color-on")}
-            onClick={() => onChange({ color: color === each ? null : each })}
-          />
-        ))}
-      </div>
-      {error && (
-        <p role="alert" className="sb-error">
-          {error}
-        </p>
-      )}
-    </div>
-  );
-}
-
-export type GroupRequest =
-  | { kind: "create"; ids: string[] }
-  | { kind: "add"; ids: string[] }
-  | { kind: "edit"; group: ThreadGroup };
-
-/** Makes a group, picks one to join, or edits one; an empty name is refused. */
-export function GroupDialog({
-  request,
-  groups,
-  onSubmit,
-  onClose,
-}: {
-  request: GroupRequest | null;
-  groups: ThreadGroup[];
-  onSubmit: (group: ThreadGroup, request: GroupRequest) => void;
-  onClose: () => void;
-}) {
-  const editing = request?.kind === "edit" ? request.group : null;
-  const [name, setName] = useState(editing?.name ?? "");
-  const [icon, setIcon] = useState(editing?.icon ?? "");
-  const [color, setColor] = useState<string | null>(editing?.color ?? null);
-  const [error, setError] = useState<string | null>(null);
-  if (!request) return null;
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    const problem = groupNameError(name);
-    if (problem) {
-      setError(problem);
-      return;
-    }
-    onSubmit(
-      {
-        id: editing?.id ?? crypto.randomUUID(),
-        name: name.trim(),
-        icon: icon.trim() || null,
-        color,
-        collapsed: editing?.collapsed ?? false,
-      },
-      request,
-    );
-  };
-  return (
-    <Dialog
-      open
-      onOpenChange={(next) => {
-        if (!next) onClose();
-      }}
-    >
-      <DialogPopup>
-        <form onSubmit={submit}>
-          <DialogHeader
-            title={editing ? "Edit group" : "Add to group"}
-            description={editing ? "Change the group's name, icon, and color." : "Threads stay in their current lists."}
-          />
-          <DialogBody>
-            <GroupBody
-              name={name}
-              icon={icon}
-              color={color}
-              groups={editing ? [] : groups}
-              error={error}
-              onChange={(change) => {
-                if (change.name !== undefined) setName(change.name);
-                if (change.icon !== undefined) setIcon(change.icon);
-                if (change.color !== undefined) setColor(change.color);
-                setError(null);
-              }}
-              onPick={(group) => onSubmit(group, request)}
-            />
-            <div className="sb-dialog-footer">
-              <Button type="button" variant="ghost" onClick={onClose}>
-                Cancel
-              </Button>
-              <Button type="submit">{editing ? "Save" : "Create group"}</Button>
-            </div>
-          </DialogBody>
-        </form>
-      </DialogPopup>
     </Dialog>
   );
 }

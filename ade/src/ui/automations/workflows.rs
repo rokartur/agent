@@ -33,7 +33,7 @@ use crate::ui::kit::button::Variant;
 use crate::ui::kit::input::Input;
 use crate::ui::kit::kbd::Kbd;
 use crate::ui::kit::scroll_area::ScrollArea;
-use crate::ui::kit::tooltip::tip;
+use crate::ui::kit::tooltip::{Keys, tip};
 use crate::ui::kit::{focus_ring, focus_visible};
 use crate::ui::nav::{Go, go, shown};
 use crate::ui::projects::raw::{Details, Text, heading, mono, note, small, small_button, status};
@@ -714,7 +714,7 @@ impl Render for WorkflowsPage {
         let wide = page_width(window, cx) >= WIDE;
         let face = read.map(|(view, known)| self.face(&view.settings, &known, wide, window, cx)).unwrap_or_default();
         self.reveal = false;
-        let done = small_button("done", "Done", Variant::Secondary).tooltip("Done (Esc)").on_click(|_, window, cx| go(Go::Panes, window, cx));
+        let done = small_button("done", "Done", Variant::Secondary).tooltip("Done").tip_keys(Keys::Pressed("escape".into())).on_click(|_, window, cx| go(Go::Panes, window, cx));
         let words = div()
             .flex_1()
             .min_w_0()

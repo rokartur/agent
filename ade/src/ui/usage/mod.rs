@@ -51,7 +51,7 @@ use crate::ui::kit::segmented_control::SegmentedControl;
 use crate::ui::kit::select::{Choice, Select};
 use crate::ui::kit::skeleton::Skeleton;
 use crate::ui::kit::tabular;
-use crate::ui::kit::tooltip::Tooltip;
+use crate::ui::kit::tooltip::{Keys, Tooltip};
 use crate::ui::nav::{Go, go};
 
 /// The clock's step; what is shown is read again every second one.
@@ -393,12 +393,20 @@ impl UsagePage {
             .variant(Variant::Secondary)
             .size_of(Size::Sm)
             .name("Refresh")
-            .tooltip("Refresh (R)")
+            .tooltip("Refresh")
+            .tip_keys(Keys::Pressed("r".into()))
             .loading(self.busy(cx))
             .icon("refresh-cw", 16.)
             .when(widest, |button| button.child("Refresh"))
             .on_click(cx.listener(|page, _, _, cx| page.refresh(cx)));
-        let done = Button::new("done").variant(Variant::Ghost).size_of(Size::Sm).name("Done").tooltip("Done (Esc)").icon("x", 16.).on_click(|_, window, cx| go(Go::Panes, window, cx));
+        let done = Button::new("done")
+            .variant(Variant::Ghost)
+            .size_of(Size::Sm)
+            .name("Done")
+            .tooltip("Done")
+            .tip_keys(Keys::Pressed("escape".into()))
+            .icon("x", 16.)
+            .on_click(|_, window, cx| go(Go::Panes, window, cx));
         let title = div()
             .flex_1()
             .min_w(px(120.))

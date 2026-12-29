@@ -10,7 +10,8 @@ use gpui_kit::{App, ClickEvent, Div, MouseButton, Pixels, Stateful, Window, Wind
 use crate::look::page::px;
 use crate::look::{fade, look, radius};
 use crate::ui::icons::icon;
-use crate::ui::kit::{focus_ring, focus_visible, tooltip};
+use crate::ui::kit::tooltip::{Keys, Tooltip};
+use crate::ui::kit::{focus_ring, focus_visible};
 
 type Click = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
@@ -25,12 +26,13 @@ pub struct Tool {
     side: f32,
     corners: Pixels,
     pressed: Option<bool>,
+    command: Option<&'static str>,
     click: Option<Click>,
 }
 
 impl Tool {
     pub fn new(label: &'static str, icon: &'static str) -> Tool {
-        Tool { id: label, label, title: None, icon, glyph: 16., side: 28., corners: radius::MD.into(), pressed: None, click: None }
+        Tool { id: label, label, title: None, icon, glyph: 16., side: 28., corners: radius::MD.into(), pressed: None, command: None, click: None }
     }
 
     /// It stays the same button under another label.
@@ -42,6 +44,12 @@ impl Tool {
     /// What the pointer reads, when it is not the label.
     pub fn title(mut self, title: &'static str) -> Tool {
         self.title = Some(title);
+        self
+    }
+
+    /// The command that does the same, whose key the tooltip shows.
+    pub fn command(mut self, command: &'static str) -> Tool {
+        self.command = Some(command);
         self
     }
 
@@ -101,7 +109,7 @@ impl RenderOnce for Tool {
             })
             .child(icon(self.icon, self.glyph))
             .children(ring);
-        tooltip::tip(button, title)
+        Tooltip::text(title).keys(self.command.map(|command| Keys::Command(command.into()))).on(button)
     }
 }
 

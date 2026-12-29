@@ -26,10 +26,10 @@ use crate::query::{self, Held};
 use crate::ui::icons::{brand, icon};
 use crate::ui::kit::menu::{Item, Items, Menu};
 use crate::ui::kit::overlay::{Align, Side, Trigger};
-use crate::ui::kit::tooltip::{Tooltip, tip};
-use crate::ui::kit::{focus_ring, focus_visible, kbd::Kbd};
+use crate::ui::kit::tooltip::{Keys, Tooltip};
+use crate::ui::kit::{focus_ring, focus_visible};
 
-const MODE_KEYS: &str = "mod+shift+a";
+const MODE_KEYS: &str = "shift+mod+a";
 const FAVORITES: &str = "settings/favorite-models";
 
 pub enum PickerEvent {
@@ -358,7 +358,7 @@ struct PickerButton {
     /// What follows the label.
     after: Option<AnyElement>,
     tip: SharedString,
-    keys: Option<&'static str>,
+    keys: Option<Keys>,
     disabled: bool,
 }
 
@@ -394,10 +394,7 @@ impl RenderOnce for PickerButton {
             .children(self.after)
             .children(ring);
         let words = self.tip;
-        match self.keys {
-            Some(keys) => Tooltip::rich(move |_, _| div().flex().items_center().gap(px(6.)).child(words.clone()).child(Kbd::new(keys))).on(button),
-            None => tip(button, words),
-        }
+        Tooltip::text(words).keys(self.keys).on(button)
     }
 }
 
@@ -431,7 +428,8 @@ impl Pickers {
         let glyph = drawn.or_else(|| Some(icon(glyph?, 14.).into_any_element()));
         let title = if effort { tr("Reasoning", cx) } else { option.name.clone().into() };
         let button = {
-            let (title, disabled, keys) = (title.clone(), self.session.disabled, (option.category == "mode").then_some(MODE_KEYS));
+            let (title, disabled, keys) =
+                (title.clone(), self.session.disabled, if effort { Some(Keys::Command("ade::PickEffort".into())) } else { (option.category == "mode").then(|| Keys::Pressed(MODE_KEYS.into())) });
             let name = SharedString::from(format!("{}: {shown}", option.name));
             // An icon alone tells its value in words.
             let title = if alone { format!("{title}: {shown}").into() } else { title };

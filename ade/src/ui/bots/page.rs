@@ -1,5 +1,5 @@
-//! The bots' pages, beside their panel (`bots-page.tsx`). They take the place of the conversation, so the panel stays
-//! in sight.
+//! The bots' pages (`bots-page.tsx`). A bot and a group conversation take the place of the conversation, beside the
+//! panel; the lists and the forms open in a modal.
 
 use std::time::Duration;
 
@@ -145,7 +145,7 @@ impl Render for BotsPage {
             Some(Shown::Other(page)) => page,
             None => return pages,
         };
-        let close = icon_button("bots-close", "Close", "close", window, cx).on_click(|_, window, cx| nav::go(Go::Panes, window, cx));
+        let close = icon_button("bots-close", "Close", "close", "escape", window, cx).on_click(|_, window, cx| nav::go(Go::Panes, window, cx));
         pages.child(div().flex_1().min_w_0().h_full().child(page)).child(div().absolute().top(px(14.)).right(px(14.)).child(close))
     }
 }

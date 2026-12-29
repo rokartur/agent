@@ -19,6 +19,7 @@ use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::dialog::{Dialog, Handle, Header, Initial, body};
 use crate::ui::kit::overlay::Reason;
 use crate::ui::kit::scroll_area::ScrollArea;
+use crate::ui::kit::tooltip::Keys;
 use crate::ui::kit::{focus_ring, focus_visible};
 use crate::ui::projects::raw::{alert, heading, mono, note, small, small_button};
 
@@ -452,7 +453,8 @@ impl SessionWorkflows {
         let (muted, secondary) = (look(cx).surface_muted, look(cx).text_secondary);
         let agent = step.agent.as_deref().unwrap_or_default();
         let view = view_agent(&self.snapshot, agent).map(|command| self.does("view", "View", Variant::Ghost, command, cx).name(format!("View agent {}", step.label)));
-        let stop = stop_agent(&self.snapshot, run, agent).map(|command| self.does("stop", "Stop", Variant::Ghost, command, cx).name(format!("Stop agent {}", step.label)).tooltip("Stop agent (X)"));
+        let stop = stop_agent(&self.snapshot, run, agent)
+            .map(|command| self.does("stop", "Stop", Variant::Ghost, command, cx).name(format!("Stop agent {}", step.label)).tooltip("Stop agent").tip_keys(Keys::Pressed("x".into())));
         let line = text(div(), 400, 12., 16.).id(("step", at)).role(Role::Group).data("step", at).flex().flex_wrap().items_center().gap(px(4.)).rounded(radius::MD).bg(muted).px(px(8.)).py(px(4.));
         let words = div().mr_auto().min_w_0().child(step.label.clone()).child(div().text_color(secondary).child(step.summary.clone()));
         self.placed(line, place, step.label.clone(), window, cx).child(words).children(view).children(stop).into_any_element()
@@ -473,13 +475,15 @@ impl SessionWorkflows {
         let (border, muted, secondary) = (look(cx).border, look(cx).surface_muted, look(cx).text_secondary);
         let id = run.id.clone();
         let paused = if run.status == "paused" { "Resume" } else { "Pause" };
-        let toggle = toggle(&self.snapshot, run).map(|command| self.does("toggle", paused, Variant::Secondary, command, cx).tooltip("Pause or resume (P)"));
-        let stop = on_run(&self.snapshot, run, "stop").map(|command| self.does("stop", "Stop", Variant::Secondary, command, cx).name("Stop workflow").tooltip("Stop workflow (X)"));
+        let toggle = toggle(&self.snapshot, run).map(|command| self.does("toggle", paused, Variant::Secondary, command, cx).tooltip("Pause or resume").tip_keys(Keys::Pressed("p".into())));
+        let stop = on_run(&self.snapshot, run, "stop")
+            .map(|command| self.does("stop", "Stop", Variant::Secondary, command, cx).name("Stop workflow").tooltip("Stop workflow").tip_keys(Keys::Pressed("x".into())));
         let (project, personal) = (on_run(&self.snapshot, run, "save"), on_run(&self.snapshot, run, "personal"));
         let save = (project.is_some() || personal.is_some()).then(|| {
             small_button("save", "Save", Variant::Secondary)
                 .name("Save workflow")
-                .tooltip("Save workflow (S)")
+                .tooltip("Save workflow")
+                .tip_keys(Keys::Pressed("s".into()))
                 .disabled(self.is_off())
                 .on_click(cx.listener(move |panel, _, window, cx| panel.save(&id, window, cx)))
         });

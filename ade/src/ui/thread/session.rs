@@ -10,7 +10,7 @@ use ade_core::store::ToolCalls;
 use ade_host::branches::{self, BranchOptions};
 use ade_host::ipc;
 use ade_host::project_sources::CloneSnapshot;
-use ade_host::sidebar::views::sidebar_views_recover_folder;
+use ade_host::sidebar::views::{ViewsState, sidebar_views_recover_folder};
 use ade_host::thread::{self as host_thread, RewindScope};
 use ade_host::window::SessionInfo;
 use gpui_kit::component::input::{MovePageDown, MovePageUp};
@@ -54,7 +54,7 @@ use crate::ui::navigation::is_scratch;
 use crate::ui::projects::{job, toasts};
 use crate::ui::tabs::{self, Ask, Status, TabContent};
 use crate::ui::terminal::{AgentView, Terminal};
-use crate::ui::{bots, data, drafts, files, providers};
+use crate::ui::{bots, data, drafts, files, providers, sidebar};
 use crate::{host, i18n, prefs};
 
 /// How long "Press Esc again to rewind" waits for the second press.
@@ -186,6 +186,8 @@ pub struct Thread {
     view: String,
     info: Option<SessionInfo>,
     sessions: Held<Vec<SessionInfo>>,
+    /// Held while the thread shows: `group_of` would ask the host again with every frame.
+    _views: Held<ViewsState>,
     conversation: Entity<Conversation>,
     transcript: Entity<Transcript>,
     ground: Entity<Ground>,
@@ -245,7 +247,7 @@ impl Thread {
         conversation.update(cx, |conversation, cx| conversation.opened(cx));
         let transcript = cx.new(|cx| Transcript::new(conversation.clone(), window, cx));
         let ground = ground(&session, lane, window, cx);
-        let sessions = data::sessions(cx);
+        let (sessions, views) = (data::sessions(cx), data::views(cx));
         let shown = nav::shown(window, cx);
         let now = cx.new(|cx| Now::new(conversation.clone(), cx));
         let live = conversation.read(cx).live.clone();
@@ -270,6 +272,7 @@ impl Thread {
                 }
             }),
             cx.observe_in(&sessions, window, |this, _, window, cx| this.follow(window, cx)),
+            query::watch(&views, cx),
             cx.observe(&shown, |this, shown, cx| {
                 let shown = shown.read(cx);
                 // A sheet lies over the chat only: another thread may stand in it.
@@ -297,6 +300,7 @@ impl Thread {
             view,
             info: None,
             sessions,
+            _views: views,
             conversation,
             transcript,
             ground,
@@ -1270,6 +1274,11 @@ impl Thread {
             .child(page::text(div(), 500, 14., 20.).truncate().child(name))
             .on_click(|_, window, cx| nav::go(Go::Page(Page::Projects), window, cx));
         let project = crate::ui::kit::tooltip::tip(project, info.folder.clone().into());
+        let group = sidebar::prefs::group_of(&self.id, cx).map(|group| {
+            let mark = sidebar::marks::group_mark(group.icon.as_deref(), group.color.as_deref(), 13., cx);
+            let name = div().min_w_0().truncate().child(group.name);
+            page::text(div(), 400, 14., 20.).data("class", "welcome-group").flex().items_center().gap(page::px(6.)).max_w_full().text_color(look(cx).text_secondary).child(mark).child(name)
+        });
         div()
             .id("welcome")
             .data("class", "welcome")
@@ -1280,6 +1289,7 @@ impl Thread {
             .mx_auto()
             .mb(page::px(18.))
             .w(width)
+            .children(group)
             .child(
                 page::text(div(), 400, 30., 36.)
                     .id("question")

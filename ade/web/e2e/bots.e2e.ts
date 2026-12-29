@@ -312,6 +312,36 @@ test("faces show who works, open a card, unfold their conversations and take a j
   await quit();
 });
 
+test("the lists and forms open over the window, and the title bar names the bot in front", async ({ launch }) => {
+  const { home, env } = botsHome({ bots: TEAM });
+  const { page, quit } = await launch(home, env);
+  await showBots(page);
+  const title = page.locator("#title");
+  const dialog = (name: string) => page.getByRole("dialog", { name, exact: true });
+  await expect(title).toHaveText("My own thread");
+  await panelOf(page).getByRole("button", { name: "Calendar" }).click();
+  await expect(dialog("Calendar")).toBeVisible();
+  await expect(title, "the conversation stays below").toHaveText("My own thread");
+  await shot(page, "bots-modal");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  await panelOf(page).locator('[data-bot="otto"]').click();
+  await expect(title).toHaveText("otto");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.locator('[data-dock="right"]'), "no buttons of a panel the page covers").toHaveCount(0);
+  await shot(page, "bots-title");
+  await page.getByRole("region", { name: "otto", exact: true }).getByRole("button", { name: "Edit" }).click();
+  await expect(dialog("Edit otto")).toBeVisible();
+  await dialog("Edit otto").getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(title, "the bot's page was below the form").toHaveText("otto");
+  await page.keyboard.press("Escape");
+  await expect(title).toHaveText("My own thread");
+  await expect(page.locator('[data-dock="right"]')).toBeVisible();
+  await quit();
+});
+
 test("a new bot takes a role's figure until one is chosen", async ({ launch }) => {
   const { home, env } = botsHome();
   const { page, quit } = await launch(home, env);
@@ -1090,7 +1120,7 @@ test("the Calendar makes a routine, runs it now, skips, moves and pauses it, in 
   await routine.getByRole("button", { name: "Skip next" }).click();
   await expect.poll(async () => (await task()).next_run_at).toBe(first + 24 * HOUR);
   await routine.getByRole("button", { name: "Postpone…" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "Postpone" }).click();
+  await page.getByRole("dialog").last().getByRole("button", { name: "Postpone" }).click();
   await expect(routine.getByText("Moved once")).toBeVisible();
   expect((await task()).next_run_at).toBe(first + 25 * HOUR);
   await routine.getByRole("switch", { name: "Weekly report on" }).click();

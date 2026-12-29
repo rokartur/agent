@@ -7,11 +7,12 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Div, Role, SharedString, Stateful, Task, Window, base, div, px};
 
 use super::{Sidebar, Sidebars};
-use crate::i18n::{tr, tr_with};
+use crate::i18n::tr;
 use crate::look::{look, radius, text};
 use crate::query;
 use crate::ui::icons::icon;
-use crate::ui::kit::{focus_ring, focus_visible, tooltip};
+use crate::ui::kit::tooltip::{self, Keys, Tooltip};
+use crate::ui::kit::{focus_ring, focus_visible};
 use crate::ui::{data, keys};
 
 /// How long an undo is offered, and a discarded draft waits for it before its session is deleted.
@@ -167,10 +168,7 @@ impl Sidebar {
                 .child(tr("Undo", cx))
                 .children(ring);
             let button = text(button, 500, 12., 16.);
-            match keys::hint("ade::UndoThreadChange", cx) {
-                Some(keys) => tooltip::tip(button, tr_with("Undo ({keys})", &[("keys", &keys)], cx)).into_any_element(),
-                None => button.into_any_element(),
-            }
+            Tooltip::text(tr("Undo", cx)).keys(Keys::Command("ade::UndoThreadChange".into())).on(button)
         });
         let notice = div().flex().items_center().gap(px(4.)).min_w_0().text_color(look.text_secondary);
         let notice = if self.undo_has_line() { notice.w_full().justify_between().pl(px(8.)) } else { notice.flex_1().justify_center() };

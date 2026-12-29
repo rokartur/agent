@@ -1,11 +1,12 @@
-//! The settings and the usage in a modal over the window (`AppRouteModal.tsx` of T3 Code). Closed, they give the keyboard
-//! back to what opened them.
+//! The settings, the usage and the bots' lists and forms in a modal over the window (`AppRouteModal.tsx` of T3 Code).
+//! Closed, they give the keyboard back to what opened them.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, FocusHandle, StyleRefinement, Window};
 
 use super::{Modal, OpenPage, Workspace};
 use crate::i18n::tr;
+use crate::ui::bots;
 use crate::ui::kit::modal::modal;
 use crate::ui::nav::Page;
 
@@ -49,7 +50,11 @@ impl Workspace {
 
     pub(super) fn modal_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let shown = self.modal.as_ref()?;
-        let name = tr(if matches!(shown.page.page, Page::Usage) { "Usage" } else { "Settings" }, cx);
+        let name = match &shown.page.page {
+            Page::Usage => tr("Usage", cx),
+            Page::Bots(place) => bots::place_name(place, cx),
+            _ => tr("Settings", cx),
+        };
         let (open, turn, this) = (shown.open, shown.turn, cx.weak_entity());
         let page = shown.page.view.clone().cached(StyleRefinement::default().size_full());
         let ground = shown.ground.clone();

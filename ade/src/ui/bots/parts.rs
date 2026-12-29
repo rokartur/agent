@@ -20,7 +20,8 @@ use crate::ui::kit::markdown::Markdown;
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::select::{self, Select};
 use crate::ui::kit::textarea::TextareaState;
-use crate::ui::kit::{focus_ring, focus_visible, part, tooltip};
+use crate::ui::kit::tooltip::{Keys, Tooltip};
+use crate::ui::kit::{focus_ring, focus_visible, part};
 use crate::ui::nav::{self, BotPlace, Go, Page};
 
 pub use gpui_kit::base::ScrollbarAxis;
@@ -333,11 +334,11 @@ pub fn bot_name(id: impl Into<ElementId>, bot: Option<&Bot>, opens: bool, window
         .into_any_element()
 }
 
-/// `IconButton` of the window: a sign of 16 px with its name in a tooltip.
-pub fn icon_button(id: impl Into<ElementId>, name: &'static str, sign: &str, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+/// `IconButton` of the window: a sign of 16 px with its name and its key in a tooltip.
+pub fn icon_button(id: impl Into<ElementId>, name: &'static str, sign: &str, keys: &'static str, window: &mut Window, cx: &mut App) -> Stateful<Div> {
     let (back, over, color) = (look(cx).surface_muted, look(cx).foreground, look(cx).text_secondary);
     let button = pressable(id, name, radius::MD, window, cx).p(px(6.)).rounded(radius::MD).text_color(color).hover(move |button| button.bg(back).text_color(over)).child(icon(sign, 16.));
-    tooltip::tip(button, name.into())
+    Tooltip::text(name).keys(Keys::Pressed(keys.into())).on(button)
 }
 
 /// `<details>`: closed until its summary is pressed.

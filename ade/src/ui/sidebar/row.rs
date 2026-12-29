@@ -14,12 +14,13 @@ use gpui_kit::{
 };
 
 use super::layout::{self, Layout};
-use super::marks::{Tones, agent_mark, ago, project_mark, sign, status_glyph, status_label};
+use super::list::GAP;
+use super::marks::{Tones, agent_mark, ago, group_color, group_tint, project_mark, sign, status_glyph, status_label};
 use super::menu::Place;
 use super::model::{self, Dragged, RowItem, Shelf, Sweep, Thread};
 use super::{Carried, Sidebar, snooze};
 use crate::i18n::{tr, tr_with};
-use crate::look::{fade, look, page, radius, text};
+use crate::look::{fade, look, mix_srgb, page, radius, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::{context_menu, focus_ring, focus_visible, tabular, tooltip};
 use crate::ui::{bots, nav};
@@ -46,6 +47,24 @@ pub struct Drawing {
     pub current: Option<String>,
     pub swept: Vec<String>,
     pub pressed: Vec<String>,
+}
+
+/// Where a row stands in its thread group; a row out of one reads none of it.
+#[derive(Clone, Copy)]
+pub struct InGroup {
+    pub last: bool,
+    pub trail: Option<Trail>,
+    /// The open thread that a folded group keeps, over the others.
+    pub stacked: bool,
+    /// What a drag opens over it.
+    pub gap: f32,
+}
+
+/// The group's line leads through the row to the open thread, or ends at it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trail {
+    Through,
+    End,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -84,17 +103,44 @@ struct Ghost {
     width: Pixels,
     /// Where in its row the pointer took a session, which a bot may take.
     session: Option<Point<Pixels>>,
+    /// How many picked threads go with it, itself included.
+    count: usize,
 }
 
 impl Render for Ghost {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if let Some(chip) = self.session.and_then(|grabbed| bots::carried(&self.title, grabbed, cx)) {
+        // The chip names one thread: with more it waits for a bot, which takes only that one.
+        let names = self.count < 2 || bots::aimed(cx).is_some();
+        if let Some(chip) = self.session.filter(|_| names).and_then(|grabbed| bots::carried(&self.title, grabbed, cx)) {
             return chip;
         }
         let look = look(cx);
-        let row = div().w(self.width).rounded(radius::MD).bg(look.surface_raised).border_1().border_color(look.border).px(px(10.)).py(px(6.)).opacity(0.8);
-        text(row, 500, 14., 20.).text_color(look.foreground).child(div().truncate().child(self.title.clone())).into_any_element()
+        let row = div().w(self.width).rounded(radius::MD).bg(look.surface_raised).border_1().border_color(look.border).px(px(10.)).py(px(6.));
+        let row = text(row, 500, 14., 20.).text_color(look.foreground).child(div().truncate().child(self.title.clone()));
+        if self.count < 2 {
+            return row.opacity(0.8).into_any_element();
+        }
+        let count = text(div(), 600, 11., 18.)
+            .absolute()
+            .top(px(7.))
+            .right(px(8.))
+            .min_w(px(18.))
+            .px(px(4.))
+            .flex()
+            .justify_center()
+            .rounded_full()
+            .bg(look.foreground)
+            .text_color(look.background)
+            .child(self.count.to_string());
+        div().relative().w(self.width).pb(px(8.)).children(under(look.foreground, 8., cx)).child(row).child(count).into_any_element()
     }
+}
+
+/// The edges of the threads under one card, which stands `room` over the foot of their box.
+fn under(color: Hsla, room: f32, cx: &App) -> [Div; 2] {
+    let surface = look(cx).surface;
+    let sheet = |inset: f32, down: f32, share: f32| div().absolute().left(px(inset)).right(px(inset)).bottom(px(room - down)).h(px(down)).rounded_b(px(6.)).bg(mix_srgb(color, share, surface));
+    [sheet(4., 5., 0.09), sheet(2., 3., 0.16)]
 }
 
 /// Starts a drag of `what`, named `title`, in the list.
@@ -106,19 +152,19 @@ pub fn drags(element: Stateful<Div>, what: Dragged, title: String, cx: &mut Cont
             sidebar.list.hovered = None;
             sidebar.changed(window, cx);
         });
-        this.read_with(cx, |sidebar, _| sidebar.list.width()).unwrap_or_default()
+        this.read_with(cx, |sidebar, _| (sidebar.list.width(), sidebar.drag_ids(what).len())).unwrap_or_default()
     };
     match what {
         // Other areas let a thread land too: they know it as `Carried`.
         Dragged::Thread(id) => element.on_drag(Carried { id: id.clone(), title }, move |carried, grabbed, window, cx| {
-            let width = began(&Dragged::Thread(id.clone()), window, cx);
+            let (width, count) = began(&Dragged::Thread(id.clone()), window, cx);
             let title = carried.title.clone();
-            cx.new(|_| Ghost { title, width, session: Some(grabbed) })
+            cx.new(|_| Ghost { title, width, session: Some(grabbed), count })
         }),
         what => element.on_drag(what, move |what, _, window, cx| {
-            let width = began(what, window, cx);
+            let (width, count) = began(what, window, cx);
             let title = title.clone();
-            cx.new(|_| Ghost { title, width, session: None })
+            cx.new(|_| Ghost { title, width, session: None, count })
         }),
     }
 }
@@ -338,6 +384,14 @@ impl Sidebar {
         field.capture_key_down(escape).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(|_, _, cx| cx.stop_propagation()).child(inside).children(ring).into_any_element()
     }
 
+    /// The color the row's group is tinted with, and its stored name.
+    fn tint(&self, item: &RowItem, cx: &App) -> Option<(String, Hsla)> {
+        let group = item.group.as_ref().filter(|_| self.facts.prefs.group_tint)?;
+        let name = self.facts.prefs.groups.iter().find(|each| each.id == *group)?.color.clone()?;
+        let color = group_color(&name, cx)?;
+        Some((name, color))
+    }
+
     /// What every row is: a button that opens its thread, with a menu, keys, a drag and the colors of its state.
     fn surface(&mut self, item: &RowItem, key: &str, name: String, drawing: &Drawing, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let thread = &item.thread;
@@ -346,22 +400,15 @@ impl Sidebar {
         let still = draft || item.shelf == Shelf::Archived || thread.row.archived;
         let focus = self.list.focus(key, cx);
         let ring = focus_visible(&focus, window).then(|| focus_ring(radius::MD, 0., -2., cx));
-        let tones = &drawing.tones;
+        let tones = self.tint(item, cx).map_or(drawing.tones, |(_, color)| drawing.tones.of_group(color));
         let current = drawing.current.as_deref() == Some(id.as_str());
         let picked = self.picked.contains(&id) || drawing.swept.contains(&id);
-        let target = self.target.as_deref() == Some(key);
+        let target = self.targets(key);
         let unsent = draft || thread.info.as_ref().is_some_and(|info| info.view.draft);
-        let tint = item
-            .group
-            .as_ref()
-            .filter(|_| self.facts.prefs.group_tint)
-            .and_then(|group| self.facts.prefs.groups.iter().find(|each| each.id == *group))
-            .and_then(|group| super::marks::group_color(group.color.as_deref()?));
 
-        let (rest, over) = match (current, picked, tint) {
-            (true, ..) => (Some(tones.active), tones.active),
-            (_, true, _) => (Some(tones.picked), tones.picked),
-            (.., Some(tint)) => (Some(fade(tint, 0.09)), fade(tint, 0.09)),
+        let (rest, over) = match (current, picked) {
+            (true, _) => (Some(tones.active), tones.active),
+            (_, true) => (Some(tones.picked), tones.picked),
             _ if target => (Some(tones.hover), tones.hover),
             _ if unsent => (Some(tones.draft), tones.draft_over),
             _ => (None, tones.hover),
@@ -379,7 +426,6 @@ impl Sidebar {
             .data("section", item.shelf.name())
             .data("draggable", !still)
             .when(current, |row| row.data("aria-current", true))
-            .when_some(tint, |row, _| row.data("tint", true))
             .when(drawing.swept.contains(&id), |row| row.data("sweeping", true))
             .when(target, |row| row.data("drop", true))
             .track_focus(&focus)
@@ -462,8 +508,7 @@ impl Sidebar {
         div().relative().py(page::px(2.)).child(row).into_any_element()
     }
 
-    /// `last` is whether a thread group ends with it.
-    pub fn thread_row(&mut self, item: &RowItem, last: bool, key: &str, drawing: &Drawing, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub fn thread_row(&mut self, item: &RowItem, within: InGroup, key: &str, drawing: &Drawing, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let thread = item.thread.clone();
         let (row, id) = (&thread.row, thread.id().to_string());
         let (kept, view) = (thread.kept(), thread.info.as_ref().map(|info| &info.view));
@@ -658,22 +703,56 @@ impl Sidebar {
                 .child(words)
                 .children(ring)
         });
-        let look = look(cx);
-        let (border, subtle) = (look.border, look.border_subtle);
+        let children = children.map(|button| div().flex().child(button));
+        if variant == Variant::Outline {
+            return self.outlined(item, within, surface, children, cx);
+        }
+        let subtle = look(cx).border_subtle;
         div()
             .relative()
             .py(page::px(2.))
             .when(item.depth == 1, |place| place.pl(px(12.)).child(div().absolute().top(page::px(2.)).bottom(page::px(2.)).left(px(6.)).w(page::px(1.)).bg(subtle)))
-            .when(variant == Variant::Outline, |place| {
-                let rail = div().absolute().top_0().left(px(10.));
-                // The last row's rail turns into it.
-                let rail = if last { rail.h(px(19.)).w(px(8.)).border_l_1().border_b_1().border_color(border).rounded_bl(px(4.)) } else { rail.bottom_0().w(px(1.)).bg(border) };
-                // In a row under another the page's rule of its depth wins.
-                place.when(item.depth != 1, |place| place.pl(px(20.))).child(rail)
-            })
             .child(surface)
-            .children(children.map(|button| div().flex().child(button)))
+            .children(children)
             .into_any_element()
+    }
+
+    /// A row of a thread group: a line from the heading's chevron with a branch to the row's title, brighter up to the
+    /// open thread, on the group's color.
+    fn outlined(&self, item: &RowItem, within: InGroup, surface: impl IntoElement, children: Option<Div>, cx: &App) -> AnyElement {
+        let InGroup { last, trail, stacked, gap } = within;
+        let foreground = look(cx).foreground;
+        let (line, bright) = (fade(foreground, 0.16), fade(foreground, 0.45));
+        let tint = self.tint(item, cx);
+        let ends = trail == Some(Trail::End);
+        let through = div().absolute().top_0().bottom(px(-GAP)).left(px(15.)).w(px(1.)).bg(if trail == Some(Trail::Through) { bright } else { line });
+        let branch = div().absolute().top_0().left(px(15.)).w(px(8.)).h(px(16. + gap)).border_b_1().when(last || ends, |branch| branch.border_l_1()).rounded_bl(px(6.)).border_color(if ends {
+            bright
+        } else {
+            line
+        });
+        let edges = stacked.then(|| under(tint.as_ref().map_or(foreground, |(_, color)| *color), 0., cx));
+        let row = div().relative().children(edges.into_iter().flatten()).child(surface);
+        let place = div()
+            .data("class", "sb-item sb-outline-item")
+            .when_some(tint.as_ref(), |place, (name, _)| place.data("color", name))
+            .when_some(trail, |place, trail| place.data("trail", if trail == Trail::End { "end" } else { "through" }))
+            .when(stacked, |place| place.data("stacked", true))
+            .when(last, |place| place.data("last", true).rounded_b(radius::MD))
+            .relative()
+            .pt(page::px(2.) + px(gap))
+            .pb(if stacked { px(8.) } else { page::px(2.) })
+            .pl(px(24.))
+            .when_some(tint, |place, (_, color)| {
+                let ground = group_tint(color);
+                // The rows are one block over the gap between lines.
+                place.bg(ground).when(!last, |place| place.child(div().absolute().left_0().right_0().bottom(px(-GAP)).h(px(GAP)).bg(ground)))
+            })
+            .children((!last).then_some(through))
+            .child(branch)
+            .child(row)
+            .children(children);
+        div().when(last, |line| line.pb(px(4.))).child(place).into_any_element()
     }
 
     /// A pinned row's pin; a press on it unpins, except in one that nothing changes.

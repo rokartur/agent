@@ -10,7 +10,7 @@ use gpui_kit::{Animation, AnimationExt as _, AnyElement, App, Div, ElementId, Fo
 
 use super::identity;
 use crate::i18n::tr;
-use crate::look::{color, fade, look, mono_family, radius};
+use crate::look::{color, fade, look, mono_family, radius, text};
 use crate::ui::icons::{brand, has_brand, icon};
 use crate::ui::kit::motion::{self, Turning};
 use crate::ui::kit::tooltip;
@@ -20,6 +20,7 @@ fn css(text: &str) -> Hsla {
 }
 
 /// The colors that only the sidebar has: `--sb-*`.
+#[derive(Clone, Copy)]
 pub struct Tones {
     pub hover: Hsla,
     pub active: Hsla,
@@ -31,6 +32,18 @@ pub struct Tones {
     pub label: Hsla,
     /// Around what a drag would land on.
     pub target: Hsla,
+}
+
+impl Tones {
+    /// In a group that is tinted with `color`.
+    pub fn of_group(self, color: Hsla) -> Tones {
+        Tones { hover: fade(color, 0.14), picked: fade(color, 0.2), active: fade(color, 0.28), ..self }
+    }
+}
+
+/// The ground of a group that is tinted with `color`.
+pub fn group_tint(color: Hsla) -> Hsla {
+    fade(color, 0.12)
 }
 
 pub fn tones(cx: &App) -> Tones {
@@ -154,25 +167,94 @@ const PROJECT_COLORS: [(&str, &str); 18] = [
     ("oklch(58.6% 0.253 17.585)", "oklch(71.2% 0.194 13.428)"),
 ];
 
-/// The colors a thread group can have, by their stored names.
-pub const GROUP_COLORS: [(&str, &str); 9] = [
-    ("gray", "oklch(0.57 0.02 255)"),
-    ("red", "oklch(0.64 0.21 25)"),
-    ("orange", "oklch(0.7 0.18 50)"),
-    ("yellow", "oklch(0.8 0.16 90)"),
-    ("green", "oklch(0.68 0.15 150)"),
-    ("teal", "oklch(0.66 0.12 185)"),
-    ("blue", "oklch(0.62 0.17 250)"),
-    ("purple", "oklch(0.6 0.2 300)"),
-    ("pink", "oklch(0.68 0.18 350)"),
-];
+fn palette(at: usize, cx: &App) -> Hsla {
+    let (light, dark) = PROJECT_COLORS[at];
+    css(if look(cx).dark { dark } else { light })
+}
 
-pub fn group_color(name: &str) -> Option<Hsla> {
-    GROUP_COLORS.iter().find(|(each, _)| *each == name).map(|(_, color)| css(color))
+/// Whether a group's color is one of the user's own, `#rrggbb`.
+pub fn is_custom_color(color: &str) -> bool {
+    color.strip_prefix('#').is_some_and(|digits| digits.len() == 6 && digits.bytes().all(|digit| digit.is_ascii_hexdigit()))
+}
+
+/// A thread group's color: a name of `identity::COLORS`, or the user's own.
+pub fn group_color(color: &str, cx: &App) -> Option<Hsla> {
+    if is_custom_color(color) {
+        return Some(css(color));
+    }
+    identity::COLORS.iter().position(|name| *name == color).map(|at| palette(at, cx))
 }
 
 /// The icons of the interface a project can have as its own, stored as `iconly:<name>`.
 pub const PROJECT_GLYPHS: [&str; 13] = ["folder", "bot", "bookmark", "camera", "cpu", "github", "globe", "heart", "layers", "palette", "pencil", "star", "zap"];
+
+/// The icons a thread group can have, by category, stored as a project's are.
+pub const GROUP_GLYPHS: [(&str, &[&str]); 6] = [
+    ("Work", &["target", "flag", "calendar", "presentation", "chart-pie", "users", "user", "message-circle", "inbox", "send", "bell", "graduation-cap"]),
+    (
+        "Code",
+        &[
+            "code-xml",
+            "square-terminal",
+            "bot",
+            "git-branch",
+            "git-pull-request",
+            "git-merge",
+            "git-fork",
+            "github",
+            "database",
+            "hard-drive",
+            "cpu",
+            "network",
+            "blocks",
+            "variable",
+            "plug",
+            "flask-conical",
+        ],
+    ),
+    ("Files", &["folder", "folder-open", "file", "file-text", "file-code", "file-spreadsheet", "archive", "package", "layers", "book-open", "bookmark", "paperclip"]),
+    ("Status", &["circle-check", "circle-dot", "circle-alert", "triangle-alert", "clock", "eye", "lock", "activity", "gauge", "zap", "flame", "star", "heart", "thumbs-up"]),
+    (
+        "Objects",
+        &[
+            "rocket",
+            "lightbulb",
+            "wand-sparkles",
+            "palette",
+            "camera",
+            "clapperboard",
+            "mic",
+            "wrench",
+            "key-round",
+            "scale",
+            "stethoscope",
+            "gift",
+            "shopping-bag",
+            "keyboard",
+            "laptop",
+            "monitor",
+            "smartphone",
+        ],
+    ),
+    ("Places", &["house", "building-2", "store", "map", "map-pin", "globe", "orbit", "plane", "car", "cloud", "sun", "moon"]),
+];
+
+/// The glyph a group's icon names, None for an emoji, a monogram or a name this version has not.
+fn group_glyph(own: Option<&str>) -> Option<&'static str> {
+    let name = own?.strip_prefix("iconly:")?;
+    GROUP_GLYPHS.iter().flat_map(|(_, names)| *names).find(|glyph| **glyph == name).copied()
+}
+
+/// A thread group's icon in its color, with letters of `size` px: a glyph, an emoji or a monogram.
+pub fn group_mark(own: Option<&str>, color: Option<&str>, size: f32, cx: &App) -> Div {
+    let glyph = group_glyph(own);
+    let mark = text(div(), 600, size, size).data("class", "sb-group-icon").when_some(color, |mark, color| mark.data("color", color)).when_some(glyph, |mark, glyph| mark.data("glyph", glyph));
+    let mark = mark.flex().flex_none().items_center().justify_center().min_w(px(16.)).text_color(color.and_then(|color| group_color(color, cx)).unwrap_or(look(cx).text_secondary));
+    match own.filter(|own| !own.starts_with("iconly:")) {
+        Some(own) => mark.child(own.to_string()),
+        None => mark.child(icon(glyph.unwrap_or("layers"), size * 1.15)),
+    }
+}
 
 /// A project's icon: its glyph, image or emoji, else its two letters on a tile of its color; a session without a project
 /// has a sheet.
@@ -196,8 +278,7 @@ pub fn project_mark(label: &str, own: Option<&str>, scratch: bool, cx: &App) -> 
     if scratch {
         return tile.bg(look.surface_muted).text_color(look.text_secondary).child(icon("file-text", 12.));
     }
-    let (light, dark) = PROJECT_COLORS[identity::color(label)];
-    let color = css(if look.dark { dark } else { light });
+    let color = palette(identity::color(label), cx);
     // The web draws letters of 8.25 px, stretched to 6 px each and, as our copy of the font has no bold, thickened by the
     // browser on every side. A larger letter drawn twice, half a pixel apart in the middle of its 6 px, comes to the same.
     let monogram = identity::monogram(label);
@@ -249,9 +330,22 @@ mod tests {
 
     #[test]
     fn every_color_is_one() {
-        for color in PROJECT_COLORS.iter().flat_map(|(light, dark)| [light, dark]).chain(GROUP_COLORS.iter().map(|(_, color)| color)) {
+        for color in PROJECT_COLORS.iter().flat_map(|(light, dark)| [light, dark]) {
             assert!(color::parse(color, &|_| None).is_some(), "{color}");
         }
-        assert_eq!(group_color("mauve"), None);
+        assert_eq!(["#3b82f6", "#3B82F6", "#3b82f", "#3b82fg", "3b82f6", "blue"].map(is_custom_color), [true, true, false, false, false, false]);
+    }
+
+    #[test]
+    fn a_groups_icon_is_a_glyph_only_by_a_name_of_the_picker() {
+        assert_eq!([Some("iconly:rocket"), Some("iconly:yacht"), Some("🚀"), None].map(group_glyph), [Some("rocket"), None, None, None]);
+    }
+
+    #[test]
+    fn every_glyph_of_the_picker_is_an_icon() {
+        use gpui_kit::AssetSource as _;
+        for name in GROUP_GLYPHS.iter().flat_map(|(_, names)| *names) {
+            assert!(crate::ui::icons::Icons.load(&format!("icons/{name}.svg")).unwrap().is_some(), "{name} draws nothing");
+        }
     }
 }

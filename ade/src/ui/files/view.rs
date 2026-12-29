@@ -184,13 +184,20 @@ pub struct Tool {
     size: f32,
     pressed: Option<bool>,
     disabled: bool,
+    keys: Option<&'static str>,
     click: Option<Click>,
 }
 
 impl Tool {
     /// `label` is an English text of the catalog, which may change with what the button does next; `id` stays.
     pub fn new(id: &'static str, icon: &'static str, label: &str, cx: &App) -> Tool {
-        Tool { id, icon, label: tr(label, cx), size: 28., pressed: None, disabled: false, click: None }
+        Tool { id, icon, label: tr(label, cx), size: 28., pressed: None, disabled: false, keys: None, click: None }
+    }
+
+    /// The key that does the same, for the tooltip.
+    pub fn keys(mut self, keys: &'static str) -> Tool {
+        self.keys = Some(keys);
+        self
     }
 
     pub fn small(mut self) -> Tool {
@@ -233,7 +240,7 @@ impl RenderOnce for Tool {
             .when_some(self.click.filter(|_| !self.disabled), |button, click| button.on_click(move |event, window, cx| click(event, window, cx)))
             .child(icon(self.icon, 16.))
             .children(ring);
-        tooltip::title(button, self.label)
+        tooltip::keyed_title(button, self.label, self.keys)
     }
 }
 
@@ -336,7 +343,11 @@ impl Render for Find {
         let field =
             kit::Input::new(&self.input).appearance(false).bordered(false).focus_bordered(false).aria_label(tr(self.label, cx)).h_auto().py_0().px(px(8.)).text_size(px(13.)).line_height(px(19.5));
         let field = tinted(field, &self.input, Some(faint(cx)));
-        let (previous, next, close) = (Tool::new("previous", "chevron-up", "Previous match", cx), Tool::new("next", "chevron-down", "Next match", cx), Tool::new("close", "close", "Close find", cx));
+        let (previous, next, close) = (
+            Tool::new("previous", "chevron-up", "Previous match", cx).keys("shift+enter"),
+            Tool::new("next", "chevron-down", "Next match", cx).keys("enter"),
+            Tool::new("close", "close", "Close find", cx).keys("escape"),
+        );
         let look = look(cx);
         div()
             .id("find")
