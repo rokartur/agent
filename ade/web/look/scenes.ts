@@ -116,6 +116,10 @@ const at = (...gpui: string[]): Scene => ({
       if (what === "wait") await page.waitForTimeout(Number(x));
       if (what === "type") await page.keyboard.type(line.slice(5));
       if (what === "key") for (const key of [x, y, ...more].filter(Boolean)) await page.keyboard.press(KEYS[key]);
+      if (what === "scroll") {
+        await page.mouse.move(Number(x), Number(y));
+        await page.mouse.wheel(-Number(more[0]), -Number(more[1]));
+      }
       if (what !== "click") continue;
       const button = more.includes("right") ? ("right" as const) : ("left" as const);
       const mod = more.includes("mods=cmd") ? "Meta" : more.includes("mods=shift") ? "Shift" : undefined;
