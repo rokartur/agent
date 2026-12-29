@@ -10,7 +10,7 @@ import { memoryClipboard } from "./desktop-fixtures";
 import type { Page as NativePage } from "./gpui/page";
 import { fakeTools, removeFakeTools } from "./media-fixtures";
 import { expect, invoke, newHome, readSession, seedIndex, seedSession, test } from "./app";
-import { dragOver, hues, pageCalled, roundOf, sizeOf, toEnd, toTop, wordIn } from "./reading";
+import { chosen, dragOver, hues, pageCalled, roundOf, sizeOf, toEnd, toTop, wordIn } from "./reading";
 
 const session = (cwd: string, id: string, updated: number) => ({
   id,
@@ -679,8 +679,10 @@ test("Cite quotes the selection in the composer; its chip leads back, and the pr
   await expect(words).toBeFocused();
   await expect(composer).toHaveValue("> The cache misses twice.\n\n");
   await expect(bar).toHaveCount(0);
+  expect(await chosen(app.page)).toBe("The cache misses twice.");
   await comment.getByRole("button", { name: "Cancel" }).click();
   await expect(comment).toHaveCount(0);
+  expect(await chosen(app.page)).toBe("");
   await expect(composer).toBeFocused();
   const chip = chat.locator('[data-chip="citation"]');
   await expect(chip).toContainText("The cache misses twice.");

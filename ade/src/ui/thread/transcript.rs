@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use ade_core::store::ToolCalls;
-use gpui_kit::base::TextSelection;
+use gpui_kit::base::{ElementExt as _, TextSelection};
 use gpui_kit::component::input as field;
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -1188,17 +1188,20 @@ impl Transcript {
             .text_color(look.foreground)
             .when(self.can.cite && current, |bar| {
                 let (label, name) = if long { ("Shorten selection", "Selection is too long to cite") } else { ("Cite", "Cite selection in composer") };
-                bar.child(controls::bar_button(
-                    "cite",
-                    "quote",
-                    label,
-                    name,
-                    long,
-                    cx,
-                    cx.listener(|this, _, _, cx| {
-                        this.cite_selection(cx);
-                    }),
-                ))
+                bar.child(
+                    controls::bar_button(
+                        "cite",
+                        "quote",
+                        label,
+                        name,
+                        long,
+                        cx,
+                        cx.listener(|this, _, _, cx| {
+                            this.cite_selection(cx);
+                        }),
+                    )
+                    .keep_text_selection("keeps"),
+                )
             })
             .when(self.can.side_chat && current, |bar| {
                 let ask = cx.listener(|this: &mut Transcript, _, _, cx| {

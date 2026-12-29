@@ -4,6 +4,7 @@
 
 use std::ops::Range;
 
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Bounds, Context, Entity, FocusHandle, Focusable as _, Pixels, Role, SharedString, Subscription, Window, div, px};
@@ -167,7 +168,7 @@ impl Composer {
                 let ink = look(cx).text_muted;
                 let buttons = if asks {
                     vec![
-                        text(div(), 400, 14., 20.).id("question").role(Role::Alert).mr_auto().pl(px(8.)).child(tr("Discard your comment?", cx)).into_any_element(),
+                        text(div(), 400, 14., 20.).id("question").role(Role::Alert).w_full().px(px(8.)).child(tr("Discard your comment?", cx)).into_any_element(),
                         small("keep", "Keep editing", cx).variant(Variant::Ghost).track_focus(&keep).on_click(move |_, window, cx| stay(window, cx)).into_any_element(),
                         small("discard", "Discard", cx).variant(Variant::Danger).on_click(move |_, window, cx| discard(window, cx)).into_any_element(),
                     ]
@@ -191,6 +192,7 @@ impl Composer {
                     .flex_col()
                     .gap(px(4.))
                     .on_action(move |_: &Close, window, cx| escape(window, cx))
+                    .keep_text_selection("keeps")
                     .child(field)
                     .child(div().flex().flex_wrap().items_center().justify_end().gap(px(4.)).children(microphone.filter(|_| !asks)).children(buttons))
             });
