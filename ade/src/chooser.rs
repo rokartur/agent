@@ -39,10 +39,10 @@ pub fn pick(start: Option<PathBuf>, folder: bool, answer: Answer, window: &Windo
     .detach();
 }
 
-/// The desktop's own, through its portal.
+/// The desktop's own, through its portal, or GTK's where there is none.
 // shortcut: only X11 is told the window it belongs to; Wayland needs the surface exported, which gpui does not pass on.
 #[cfg(target_os = "linux")]
-pub fn pick(start: Option<PathBuf>, folder: bool, answer: Answer, window: &Window, _: &mut App) {
+pub fn pick(start: Option<PathBuf>, folder: bool, answer: Answer, window: &Window, cx: &mut App) {
     use ashpd::WindowIdentifier;
     use ashpd::desktop::ResponseError;
     use ashpd::desktop::file_chooser::SelectedFiles;
@@ -53,17 +53,55 @@ pub fn pick(start: Option<PathBuf>, folder: bool, answer: Answer, window: &Windo
         Ok(RawWindowHandle::Xcb(own)) => Some(own.window.get().into()),
         _ => None,
     };
+    let (told, asked) = async_channel::bounded(1);
+    let at = start.clone();
     std::thread::spawn(move || {
         let picked = async_io::block_on(async {
             let request = SelectedFiles::open_file().identifier(owner.map(WindowIdentifier::from_xid)).title(if folder { "Open Folder" } else { "Open File" });
-            request.modal(true).multiple(false).directory(folder).current_folder::<PathBuf>(start)?.send().await?.response()
+            request.modal(true).multiple(false).directory(folder).current_folder::<PathBuf>(at)?.send().await?.response()
         });
-        let _ = answer.try_send(match picked {
+        let _ = told.try_send(match picked {
             Ok(files) => Ok(files.uris().first().and_then(|uri| url::Url::parse(uri.as_str()).ok()).and_then(|uri| uri.to_file_path().ok())),
             Err(ashpd::Error::Response(ResponseError::Cancelled)) => Ok(None),
-            Err(error) => Err(error.to_string()),
+            Err(error) => Err(error),
         });
     });
+    cx.spawn(async move |cx| {
+        let picked = match asked.recv().await {
+            Ok(Ok(picked)) => Ok(picked),
+            Ok(Err(error)) => {
+                eprintln!("ade: the desktop's chooser: {error}");
+                gtks(start, folder, cx).await
+            }
+            Err(_) => return,
+        };
+        let _ = answer.try_send(picked);
+    })
+    .detach();
+}
+
+#[cfg(target_os = "linux")]
+async fn gtks(start: Option<PathBuf>, folder: bool, cx: &mut gpui_kit::AsyncApp) -> Result<Option<PathBuf>, String> {
+    use gtk::prelude::*;
+    crate::pages::start_gtk()?;
+    let (title, action) = if folder { ("Select a Folder", gtk::FileChooserAction::SelectFolder) } else { ("Open File", gtk::FileChooserAction::Open) };
+    let chooser = gtk::FileChooserNative::new(Some(title), gtk::Window::NONE, action, None, None);
+    if let Some(start) = start {
+        chooser.set_current_folder(start);
+    }
+    let (chose, chosen) = async_channel::bounded(1);
+    chooser.connect_response(move |chooser, response| drop(chose.try_send(chooser.filename().filter(|_| response == gtk::ResponseType::Accept))));
+    chooser.show();
+    loop {
+        // GTK's loop turns by itself only while a web page is open.
+        while gtk::events_pending() {
+            gtk::main_iteration_do(false);
+        }
+        if let Ok(path) = chosen.try_recv() {
+            return Ok(path);
+        }
+        cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
+    }
 }
 
 #[cfg(windows)]

@@ -255,9 +255,9 @@ pub fn list(cx: &App) -> Vec<serde_json::Value> {
         .map(|(label, page)| {
             let view = page.view.read(cx);
             let drawn = page.metrics.map_or(1., |metrics| metrics.scale) * f64::from(crate::look::scale(cx));
-            #[cfg(target_os = "macos")]
+            #[cfg(not(windows))]
             let (process, inspected, zoom) = page.engine.facts();
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(windows)]
             let (process, inspected, zoom) = (0, false, page.zoom * drawn);
             serde_json::json!({
                 "label": label,
@@ -273,10 +273,19 @@ pub fn list(cx: &App) -> Vec<serde_json::Value> {
 }
 
 /// What drives the page `label`: for the end to end tests.
-#[cfg(all(feature = "driver", target_os = "macos"))]
+#[cfg(feature = "driver")]
 pub fn engine(label: &str, cx: &App) -> Option<Rc<Engine>> {
     Some(cx.try_global::<Pages>()?.open.get(label)?.engine.clone())
 }
+
+#[cfg(all(feature = "driver", not(target_os = "macos")))]
+pub use platform::{click, wheel};
+
+#[cfg(all(feature = "driver", target_os = "linux"))]
+pub use linux::answers;
+
+#[cfg(target_os = "linux")]
+pub use linux::start_gtk;
 
 /// Deletes what a profile kept; no page is open in it any more.
 pub fn forget_profile(folder: &Path) {

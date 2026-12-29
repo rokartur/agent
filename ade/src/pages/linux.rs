@@ -38,14 +38,28 @@ fn folder(profile: &Path) -> PathBuf {
     profile.join("webkit")
 }
 
+/// gpui-webview does this too, but only with the first view, and a profile's context panics without GTK.
+pub fn start_gtk() -> Result<(), String> {
+    if gtk::is_initialized_main_thread() {
+        return Ok(());
+    }
+    gtk::gdk::set_allowed_backends("x11");
+    gtk::init().map_err(|error| error.to_string())
+}
+
+/// Lets a page without scripts answer the end to end tests: its own markup still runs none.
+#[cfg(feature = "driver")]
+pub fn answers(view: &wry::WebView) {
+    if let Some(settings) = WebViewExt::settings(&view.webview()).filter(|settings| !settings.enables_javascript()) {
+        settings.set_enable_javascript_markup(false);
+        settings.set_enable_javascript(true);
+    }
+}
+
 pub fn builder<'a>(profile: Option<&Path>) -> Result<WebViewBuilder<'a>, String> {
     let builder = match profile {
         Some(profile) => {
-            // gpui-webview does this too, but only with the first view, and a profile's context panics without GTK.
-            if !gtk::is_initialized_main_thread() {
-                gtk::gdk::set_allowed_backends("x11");
-                gtk::init().map_err(|error| error.to_string())?;
-            }
+            start_gtk()?;
             let folder = folder(profile);
             let context = CONTEXTS.with_borrow_mut(|contexts| *contexts.entry(folder.clone()).or_insert_with(|| Box::leak(Box::new(RefCell::new(WebContext::new(Some(folder)))))));
             // SAFETY: it lives as long as the program, on this thread, and a builder is used up before the next is made.
@@ -314,23 +328,58 @@ impl Linux {
         data.clear(kinds, glib::TimeSpan(0), NEVER, move |result| drop(done.try_send(result.map_err(|error| error.message().to_string()))));
     }
 
-    /// Hands the view an event as if GDK had sent it: `fill` completes one of its kind.
     fn event(&self, kind: gdk::GdkEventType, fill: impl FnOnce(*mut gdk::GdkEvent, *mut gdk::GdkDevice)) {
-        let (Some(window), Some(seat)) = (self.view.window(), self.view.display().default_seat()) else { return };
-        let device = if matches!(kind, gdk::GDK_KEY_PRESS | gdk::GDK_KEY_RELEASE) { seat.keyboard() } else { seat.pointer() };
-        let device: *mut gdk::GdkDevice = device.as_ref().map_or(std::ptr::null_mut(), |device| device.to_glib_none().0);
-        // SAFETY: the event is made here for this kind and freed here, and every kind starts with these fields; it owns
-        // the window it names, so it gets a reference of its own.
-        unsafe {
-            let event = gdk::gdk_event_new(kind);
-            (*event).any.window = window.to_glib_full();
-            (*event).any.send_event = 1;
-            fill(event, device);
-            gdk::gdk_event_set_device(event, device);
-            gtk::ffi::gtk_widget_event(self.view.upcast_ref::<gtk::Widget>().to_glib_none().0, event);
-            gdk::gdk_event_free(event);
-        }
+        event(&self.view, kind, fill);
     }
+}
+
+/// Hands the view an event as if GDK had sent it: `fill` completes one of its kind.
+fn event(view: &WebView, kind: gdk::GdkEventType, fill: impl FnOnce(*mut gdk::GdkEvent, *mut gdk::GdkDevice)) {
+    let (Some(window), Some(seat)) = (view.window(), view.display().default_seat()) else { return };
+    let device = if matches!(kind, gdk::GDK_KEY_PRESS | gdk::GDK_KEY_RELEASE) { seat.keyboard() } else { seat.pointer() };
+    let device: *mut gdk::GdkDevice = device.as_ref().map_or(std::ptr::null_mut(), |device| device.to_glib_none().0);
+    // SAFETY: the event is made here for this kind and freed here, and every kind starts with these fields; it owns
+    // the window it names, so it gets a reference of its own.
+    unsafe {
+        let event = gdk::gdk_event_new(kind);
+        (*event).any.window = window.to_glib_full();
+        (*event).any.send_event = 1;
+        fill(event, device);
+        gdk::gdk_event_set_device(event, device);
+        gtk::ffi::gtk_widget_event(view.upcast_ref::<gtk::Widget>().to_glib_none().0, event);
+        gdk::gdk_event_free(event);
+    }
+}
+
+#[cfg(feature = "driver")]
+fn press(view: &WebView, button: u32, x: f64, y: f64) {
+    event(view, gdk::GDK_MOTION_NOTIFY, |event, device| {
+        // SAFETY: an event of this kind has these fields.
+        let motion = unsafe { &mut (*event).motion };
+        (motion.x, motion.y, motion.device) = (x, y, device);
+    });
+    for kind in [gdk::GDK_BUTTON_PRESS, gdk::GDK_BUTTON_RELEASE] {
+        event(view, kind, |event, device| {
+            // SAFETY: an event of this kind has these fields.
+            let pressed = unsafe { &mut (*event).button };
+            (pressed.x, pressed.y, pressed.button, pressed.device) = (x, y, button, device);
+        });
+    }
+}
+
+#[cfg(feature = "driver")]
+pub fn click(view: &wry::WebView, x: f64, y: f64) {
+    press(&view.webview(), 1, x, y);
+}
+
+#[cfg(feature = "driver")]
+pub fn wheel(view: &wry::WebView, x: f64, y: f64, by: i32) {
+    event(&view.webview(), gdk::GDK_SCROLL, |event, device| {
+        // SAFETY: an event of this kind has these fields.
+        let scroll = unsafe { &mut (*event).scroll };
+        // WebKitGTK goes 40 px for a step of the wheel.
+        (scroll.x, scroll.y, scroll.direction, scroll.delta_y, scroll.device) = (x, y, gdk::GDK_SCROLL_SMOOTH, f64::from(by) / 40., device);
+    });
 }
 
 fn held(key: &KeyPress) -> gdk::GdkModifierType {
@@ -408,6 +457,21 @@ impl Native for Linux {
 
     fn reload(&self) {
         self.view.reload();
+    }
+
+    #[cfg(feature = "driver")]
+    fn thumb(&self, back: bool, x: f64, y: f64) {
+        press(&self.view, if back { 8 } else { 9 }, x, y);
+    }
+
+    #[cfg(feature = "driver")]
+    fn crash(&self) {
+        self.view.terminate_web_process();
+    }
+
+    #[cfg(feature = "driver")]
+    fn facts(&self) -> (i32, bool, f64) {
+        (0, self.view.inspector().is_some_and(|inspector| inspector.web_view().is_some()), self.view.zoom_level())
     }
 
     fn mute(&self, muted: bool) -> Result<bool, String> {
