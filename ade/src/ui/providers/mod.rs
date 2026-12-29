@@ -73,9 +73,10 @@ pub fn settings_page(place: &Place, window: &mut Window, cx: &mut App) -> AnyEle
 /// The providers page in a dialog over the welcome page; `closed` is called once it is closed.
 pub fn show_page(closed: impl Fn(&mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) {
     let view = window.viewport_size();
-    let (wide, high) = ((view.width * 0.94).min(px(1024.)), (view.height * 0.88).min(px(736.)));
+    let wide = (view.width * 0.94).min(px(1024.));
     let page = cx.new(|cx| Providers::new(None, None, f32::from(wide) - 48., cx));
-    Dialog::new(move |dialog, _, cx| {
+    Dialog::new(move |dialog, window, cx| {
+        let high = (window.viewport_size().height * 0.88).min(px(736.));
         let page = ScrollArea::plain("providers", ScrollbarAxis::Vertical).flex_1().when(dialog.is_open(cx), |area| area.child(page.clone()));
         div()
             .flex()

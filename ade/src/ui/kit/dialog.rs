@@ -16,8 +16,8 @@ use std::time::Duration;
 use gpui_kit::base::{self, Root, RootPlugin};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, BorderStyle, Context, Div, ElementId, Entity, FocusHandle, Pixels, PressPace, Role, ScrollHandle, SharedString, StyleRefinement, Subscription, WeakEntity, Window, canvas, div,
-    px, quad, transparent_black,
+    AbsoluteLength, AnyElement, App, BorderStyle, Context, DefiniteLength, Div, ElementId, Entity, FocusHandle, Length, Pixels, PressPace, Role, ScrollHandle, SharedString, Size, StyleRefinement,
+    Subscription, WeakEntity, Window, canvas, div, px, quad, transparent_black,
 };
 
 use super::label::Label;
@@ -324,6 +324,27 @@ impl Render for Dialogs {
     }
 }
 
+/// Room left free around a dialog.
+const BESIDE: Pixels = px(16.);
+
+/// Keeps the sizes `style` asks for, and the margin over it, within a window of `viewport`.
+fn within(style: &mut StyleRefinement, viewport: Size<Pixels>) {
+    let least = |length: Option<Length>, room: Pixels| match length {
+        Some(Length::Definite(DefiniteLength::Absolute(AbsoluteLength::Pixels(asked)))) => Some(asked.min(room).into()),
+        // A share of the window is inside it.
+        other => other,
+    };
+    let above = match style.margin.top {
+        Some(Length::Definite(DefiniteLength::Absolute(AbsoluteLength::Pixels(above)))) => above,
+        _ => px(0.),
+    };
+    let (wide, high) = (viewport.width - BESIDE * 2., (viewport.height - BESIDE - above.max(BESIDE)).max(px(0.)));
+    style.max_size.width = least(style.max_size.width, wide);
+    style.max_size.height = least(style.max_size.height, high);
+    style.min_size.width = least(style.min_size.width, wide);
+    style.min_size.height = least(style.min_size.height, high);
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw(shown: &Shown, index: usize, top: bool, Pose { opacity, shift, scale }: Pose, dim: f32, host: &Entity<Dialogs>, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
     let handle = Handle { id: shown.id, host: host.downgrade() };
@@ -341,8 +362,8 @@ fn draw(shown: &Shown, index: usize, top: bool, Pose { opacity, shift, scale }: 
         .relative()
         .translate(px(0.), px(shift))
         .w(px(440.))
-        .max_w(viewport.width - px(32.))
-        .max_h(viewport.height - px(32.))
+        .max_w(viewport.width - BESIDE * 2.)
+        .max_h(viewport.height - BESIDE * 2.)
         .overflow_y_scroll()
         .track_scroll(&shown.scroll)
         .rounded(radius::SURFACE)
@@ -359,6 +380,8 @@ fn draw(shown: &Shown, index: usize, top: bool, Pose { opacity, shift, scale }: 
     if let Some(widths) = &shown.dialog.widths {
         panel = panel.w(widths(cx));
     }
+    // What a dialog asked for was measured in the window it was opened in: in one that got smaller it stays inside.
+    within(panel.style(), viewport);
     // The first frame that shows it knows where it stands and what in it can have the focus. It stands before the content:
     // the press that opens a list in the dialog must reach the dialog first, or it would close the list again.
     let (host, id, scroll) = (host.clone(), shown.id, shown.scroll.clone());
