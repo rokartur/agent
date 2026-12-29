@@ -663,12 +663,13 @@ impl Sidebar {
         div()
             .relative()
             .py(page::px(2.))
-            .when(item.depth > 0, |place| place.pl(px(12.)).child(div().absolute().top(page::px(2.)).bottom(page::px(2.)).left(px(6.)).w(page::px(1.)).bg(subtle)))
+            .when(item.depth == 1, |place| place.pl(px(12.)).child(div().absolute().top(page::px(2.)).bottom(page::px(2.)).left(px(6.)).w(page::px(1.)).bg(subtle)))
             .when(variant == Variant::Outline, |place| {
                 let rail = div().absolute().top_0().left(px(10.));
                 // The last row's rail turns into it.
                 let rail = if last { rail.h(px(19.)).w(px(8.)).border_l_1().border_b_1().border_color(border).rounded_bl(px(4.)) } else { rail.bottom_0().w(px(1.)).bg(border) };
-                place.pl(px(20.)).child(rail)
+                // In a row under another the page's rule of its depth wins.
+                place.when(item.depth != 1, |place| place.pl(px(20.))).child(rail)
             })
             .child(surface)
             .children(children.map(|button| div().flex().child(button)))

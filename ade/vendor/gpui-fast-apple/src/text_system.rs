@@ -22,7 +22,7 @@ use core_text::{
     font::{CTFont, CTFontNameSpecifier},
     font_collection::CTFontCollectionRef,
     font_descriptor::{
-        CTFontDescriptor, kCTFontSlantTrait, kCTFontSymbolicTrait, kCTFontWeightTrait,
+        CTFontDescriptor, kCTFontDefaultOrientation, kCTFontSlantTrait, kCTFontSymbolicTrait, kCTFontWeightTrait,
         kCTFontWidthTrait,
     },
     line::CTLine,
@@ -531,7 +531,17 @@ impl AppleTextSystemState {
 
     /// Agent's addition: the glyph at the size it is seen at in an enlarged interface, whose own scale is then the
     /// screen's alone. The picture is as large as before, but drawn from the letters the font has for that size.
+    ///
+    /// Core Text enlarges Apple's emoji under 24 px by up to a quarter, so they are drawn for the pixels of the screen, as
+    /// Blink draws them: an emoji of 13 px is one of 26 on a screen of two pixels to a point.
     fn seen<'a>(&self, params: &'a RenderGlyphParams) -> Cow<'a, RenderGlyphParams> {
+        if params.is_emoji {
+            return Cow::Owned(RenderGlyphParams {
+                font_size: params.font_size * params.scale_factor,
+                scale_factor: 1.,
+                ..params.clone()
+            });
+        }
         if self.text_scale == 1. {
             return Cow::Borrowed(params);
         }
@@ -805,6 +815,9 @@ impl AppleTextSystemState {
         let mut runs = <Vec<ShapedRun>>::with_capacity(glyph_runs.len() as usize);
         let mut ix_converter = StringIndexConverter::new(text);
         let mut missing_text_indices = Vec::new();
+        // Agent's addition: how much narrower the emoji so far are than Core Text laid them, and where the last one began
+        // and how wide it is in a page.
+        let (mut narrowed, mut last_emoji) = (0., None::<(f64, f64)>);
         for run in glyph_runs.into_iter() {
             let attributes = run.attributes().unwrap();
             let font = unsafe {
@@ -816,6 +829,8 @@ impl AppleTextSystemState {
             let postscript_name = font.get_string_by_name_key(CTFontNameSpecifier::PostScript);
             let is_last_resort = self.missing_glyph_sink.is_some()
                 && postscript_name.as_deref() == Some(LAST_RESORT_POSTSCRIPT_NAME);
+            // Beside the system's letters it is `.AppleColorEmojiUI`.
+            let emoji = postscript_name.as_deref().is_some_and(|name| name.contains("AppleColorEmoji")).then(|| font.clone());
             let base = self.id_for_native_font(font, postscript_name);
             let italic = run
                 .string_indices()
@@ -862,9 +877,13 @@ impl AppleTextSystemState {
                 if is_last_resort || glyph_id == 0 {
                     missing_text_indices.push(ix_converter.utf8_ix);
                 }
+                if let Some((from, wide)) = last_emoji.take() {
+                    narrowed += position.x - from - wide;
+                }
+                last_emoji = emoji.as_ref().and_then(|font| Some((position.x, emoji_width(font, glyph_id)?)));
                 glyphs.push(ShapedGlyph {
                     id: GlyphId(glyph_id as u32),
-                    position: point(position.x as f32, position.y as f32).map(px),
+                    position: point((position.x - narrowed) as f32, position.y as f32).map(px),
                     index: ix_converter.utf8_ix,
                     is_emoji: self.is_color_glyph(font_id, GlyphId(glyph_id.into())),
                 });
@@ -883,15 +902,24 @@ impl AppleTextSystemState {
             }
         }
         let typographic_bounds = line.get_typographic_bounds();
+        if let Some((from, wide)) = last_emoji {
+            narrowed += typographic_bounds.width - from - wide;
+        }
         LineLayout {
             runs,
             font_size,
-            width: typographic_bounds.width.into(),
+            width: (typographic_bounds.width - narrowed).into(),
             ascent: max_ascent.into(),
             descent: max_descent.into(),
             len: text.len(),
         }
     }
+}
+
+/// Agent's addition: the room Blink gives an emoji, its picture's width in whole pixels. Core Text gives it more.
+fn emoji_width(font: &CTFont, glyph: CGGlyph) -> Option<f64> {
+    let picture = font.get_bounding_rects_for_glyphs(kCTFontDefaultOrientation, &[glyph]);
+    (picture.size.width > 0.).then(|| picture.size.width.round())
 }
 
 /// The font Core Text falls back to once no other font covers a character. It draws a placeholder
@@ -1087,6 +1115,23 @@ mod tests {
         assert_ne!(line.width, plain.width);
         let last = |line: &gpui::LineLayout| line.runs[0].glyphs.last().unwrap().position.x;
         assert_eq!(last(&line), last(&seen) / 1.25);
+    }
+
+    /// The widths are the ones Chromium gives the same emoji.
+    #[test]
+    fn an_emoji_is_as_wide_as_in_a_page() {
+        let fonts = AppleTextSystem::new();
+        let font_id = fonts.font_id(&font(".SystemUIFont")).unwrap();
+        let width = |text: &str, size: f32| {
+            let line = fonts.layout_line(text, px(size), &[FontRun { font_id, len: text.len() }]);
+            f32::from(line.width)
+        };
+        for (size, wide) in [(10., 13.), (12., 15.), (13., 16.), (14., 18.), (16., 20.), (20., 22.), (24., 24.), (28., 28.)] {
+            assert_eq!(width("🚀", size), wide, "at {size} px");
+        }
+        let after = fonts.layout_line("🚀🚀a", px(13.), &[FontRun { font_id, len: 9 }]);
+        let last = after.runs.last().unwrap().glyphs.last().unwrap();
+        assert_eq!(f32::from(last.position.x), 32.);
     }
 
     #[test]

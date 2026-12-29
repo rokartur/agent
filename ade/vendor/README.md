@@ -45,6 +45,7 @@ Copies of `gpui-fast` and `gpui-fast-apple` 0.1.24 from crates.io (Apache-2.0, t
   `src/fast/misc/reentrant_window.rs`, `src/window.rs`, `src/platform.rs`, `src/fast/beyond_window`), and on macOS the
   letters are spaced and drawn for the size they are seen at (`PlatformTextSystem::set_text_scale`,
   `gpui-fast-apple/src/text_system.rs`);
+- Apple's emoji are as wide and as large as Blink has them, not enlarged under 24 px (`gpui-fast-apple/src/text_system.rs`);
 - with nothing focused, keys and modifier changes go to the element with the key context `Body`, as a page's go to its
   body, not to the root of the tree above it (`gpui-fast/src/window.rs`, `src/key_dispatch.rs`);
 - `Window::inspect` records what a frame drew, and `.data(name, value)` names an element there, for the end to end tests (`gpui-fast/src/window/inspected.rs`,

@@ -176,8 +176,11 @@ pub fn ask_setup(file: String, script: String, on: impl Fn(bool, &mut Window, &m
 
 /// `.sb-input`: a field of 32 px in the sidebar's own dress.
 pub fn field(state: &Entity<InputState>, name: &'static str, window: &Window, cx: &App) -> Stateful<Div> {
-    let inside = kit_input::Input::new(state).appearance(false).bordered(false).focus_bordered(false).aria_label(tr(name, cx)).p_0().h(px(20.)).text_size(px(13.)).line_height(px(20.));
-    dressed(name, state.focus_handle(cx).is_focused(window), inside, cx)
+    dressed(name, state.focus_handle(cx).is_focused(window), letters(state, name, cx), cx)
+}
+
+fn letters(state: &Entity<InputState>, name: &'static str, cx: &App) -> kit_input::Input {
+    kit_input::Input::new(state).appearance(false).bordered(false).focus_bordered(false).aria_label(tr(name, cx)).p_0().h(px(20.)).text_size(px(13.)).line_height(px(20.))
 }
 
 /// The same dress for a day or a time, with its letters `size` high.
@@ -531,7 +534,8 @@ impl Render for GroupForm {
             })
             .collect();
         let groups = (!known.is_empty()).then(|| picks("groups", Role::Group, tr("Groups", cx), known));
-        let names = div().flex().items_end().gap(px(8.)).child(field(&self.icon, "Group icon", window, cx).w(px(48.)).text_center()).child(field(&self.name, "Group name", window, cx).flex_1());
+        let glyph = dressed("Group icon", self.icon.focus_handle(cx).is_focused(window), letters(&self.icon, "Group icon", cx).text_center(), cx);
+        let names = div().flex().items_end().gap(px(8.)).child(glyph.w(px(48.))).child(field(&self.name, "Group name", window, cx).flex_1());
         let colors = GROUP_COLORS.map(|(name, _)| self.color_choice(name, window, cx));
         let colors = div().id("colors").role(Role::RadioGroup).aria_label(tr("Group color", cx)).flex().flex_wrap().gap(px(6.)).children(colors);
         let (title, says, does) = if edits { ("Edit group", "Change the group's name, icon, and color.", "Save") } else { ("Add to group", "Threads stay in their current lists.", "Create group") };
