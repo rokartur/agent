@@ -73,9 +73,9 @@ export function KeepAwakeFace({
         onPointerEnter={onLook}
         onFocus={onLook}
         className={cn(
-          "rounded-md p-1.5 text-secondary hover:bg-surface-muted hover:text-foreground aria-pressed:text-foreground",
-          awake.held && "text-warning hover:text-warning aria-pressed:text-warning",
-          failure && "text-danger hover:text-danger aria-pressed:text-danger",
+          "inline-flex size-7 items-center justify-center rounded-lg text-secondary hover:bg-surface-muted hover:text-foreground",
+          awake.held && "text-warning hover:text-warning",
+          failure && "text-danger hover:text-danger",
           !awake.enabled && "opacity-50",
           awake.locked && "cursor-not-allowed",
         )}

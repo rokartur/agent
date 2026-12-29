@@ -32,7 +32,7 @@ export function Bell({ open, showActivity }: { open: (id: string) => void; showA
       <PopoverTrigger
         aria-label={count === 0 ? "Notifications" : `Notifications, ${count} waiting`}
         title="Notifications"
-        className="flex items-center gap-0.5 rounded-md p-1.5 text-xs text-secondary hover:bg-surface-muted hover:text-foreground"
+        className="flex h-7 items-center gap-0.5 rounded-lg px-1.5 text-xs text-secondary hover:bg-surface-muted hover:text-foreground"
       >
         <Icon name="bell" />
         {count > 0 && <span>{count > 9 ? "9+" : count}</span>}

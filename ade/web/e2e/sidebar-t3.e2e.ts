@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { Locator } from "@playwright/test";
 import { expect, invoke, newHome, readIndex, seedIndex, type Launch } from "./app";
 import { storedBlobs } from "./media-fixtures";
-import { attentionTest as test, byAttention } from "./sidebar-helpers";
+import { attentionTest as test, byAttention, viewOption } from "./sidebar-helpers";
 import { paintedTheme } from "./theme";
 
 const session = (cwd: string, id: string, updated: number, more: Record<string, unknown> = {}) => ({
@@ -359,7 +359,6 @@ test("cards stand 55 px apart, each a title over what the thread waits for or it
       title: [Math.round(box(title).top - top), getComputedStyle(title).fontSize, getComputedStyle(title).lineHeight],
       meta: [Math.round(box(meta).top - top), Math.round(box(meta).height)],
       below: meta.textContent?.trim() ?? "",
-      // Sort by attention is on, so ADE's row of switches (36 px) stands between the list and the footer.
       listToFooter: Math.round(footer.top - list.bottom),
       shelfToFooter: Math.round(footer.top - shelf.bottom),
       shelfInset: [Math.round(shelf.left - left), Math.round(left + scroller.clientWidth - shelf.right)],
@@ -370,8 +369,8 @@ test("cards stand 55 px apart, each a title over what the thread waits for or it
   expect(geometry.title).toEqual([6, "14px", "20px"]);
   expect(geometry.meta).toEqual([28, 16]);
   expect(geometry.below).not.toBe("");
-  expect(geometry.listToFooter).toBe(36);
-  expect(geometry.shelfToFooter).toBe(44);
+  expect(geometry.listToFooter).toBe(0);
+  expect(geometry.shelfToFooter).toBe(8);
   expect(geometry.shelfInset).toEqual([10, 10]);
   await app.quit();
 });
@@ -464,8 +463,7 @@ test("BAR-27: pull request cards follow device style and both shelves keep their
     await style(false);
     for (const shelf of shelves) await expect(shelf).toHaveAttribute("aria-expanded", "false");
     await expect(card).toHaveCount(0);
-    await page.locator(".sidebar-tools").hover();
-    await page.getByRole("button", { name: "Group by project", exact: true }).click();
+    await viewOption(page, "Group by project");
     await expect(row).toBeVisible();
   } finally {
     await quit();

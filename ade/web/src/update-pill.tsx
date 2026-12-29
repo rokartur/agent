@@ -155,7 +155,7 @@ export function UpdatePillFace(props: FaceProps) {
         title={view.title}
         data-testid="update-pill"
         className={cn(
-          "flex items-center gap-1 rounded-md px-1.5 py-1 text-xs hover:bg-surface-muted hover:text-foreground",
+          "flex h-7 items-center gap-1 rounded-lg px-1.5 text-xs hover:bg-surface-muted hover:text-foreground",
           TONE[view.tone],
         )}
       >

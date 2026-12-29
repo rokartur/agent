@@ -24,29 +24,6 @@
   --sb-label: #8f8f8f;
 }
 
-/* ADE's own switches (Group by project, Filters, archived, hidden projects) have no place in T3 Code's sidebar. While
-   none is on they take no room: they sit over the list's foot, above the footer whose hover shows them, and are
-   neither seen nor hit until then. A switch that is on keeps them in place above the footer. */
-@media (hover: hover) {
-  .session-list > .sidebar-extra:not([data-active="true"]) {
-    position: relative;
-    z-index: 2;
-    height: 2.25rem;
-    margin-top: -2.25rem;
-    background-color: var(--surface);
-    visibility: hidden;
-  }
-  .session-list:has(
-      .sidebar-tools:hover,
-      .sidebar-extra:hover,
-      .sidebar-extra:focus-within,
-      .sidebar-tools:focus-within
-    )
-    > .sidebar-extra {
-    visibility: visible;
-  }
-}
-
 /* The list: one scroller, the virtual rows placed inside it. */
 .sb-list {
   position: relative;
@@ -1243,14 +1220,13 @@ body:has(.sb-list[data-dragging="many"]) .bots-carried:not([data-to]) {
   font-size: 0.75rem;
 }
 
-/* The undo notice takes the footer's spare room, as T3's beside its navigation. */
 .sb-undo {
   display: flex;
-  flex: 1 1 auto;
+  flex: none;
   align-items: center;
-  justify-content: center;
+  justify-content: space-between;
   gap: 0.25rem;
-  min-width: 0;
+  padding: 0.25rem 0.5rem 0 1rem;
   color: var(--sb-secondary);
   font-size: 0.75rem;
 }
@@ -1259,19 +1235,6 @@ body:has(.sb-list[data-dragging="many"]) .bots-carried:not([data-to]) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.sidebar-tools:has(> .sb-undo[data-line]) {
-  flex-wrap: wrap;
-  height: auto;
-}
-.sidebar-tools:has(> .sb-undo[data-line]) > .session-actions {
-  margin-inline-start: auto;
-}
-.sb-undo[data-line] {
-  flex-basis: 100%;
-  order: -1;
-  justify-content: space-between;
-  padding-inline-start: 0.5rem;
 }
 .sb-undo-button {
   display: inline-flex;

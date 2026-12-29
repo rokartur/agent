@@ -15,6 +15,7 @@ import {
   sidebarOf,
   threeThreads,
   unfold,
+  viewOption,
 } from "./sidebar-helpers";
 
 const sidebar = (page: Page) => page.getByRole("complementary", { name: "Sessions" });
@@ -265,12 +266,11 @@ test("BAR-09 hidden projects keep their sessions and accept a new one from the p
   await page.getByRole("menuitem", { name: "Hide project", exact: true }).click();
   await expect(row(page, "b")).toHaveCount(0);
   expect(lastRecord(home, "b")?.cwd).toBe(two);
-  await page.locator(".sidebar-tools").hover();
-  await page.getByRole("button", { name: "Show hidden projects" }).click();
+  await viewOption(page, "Show hidden projects");
   const hidden = page.getByTestId("sidebar-hidden-shelf-toggle");
   if (await hidden.count()) await unfold(hidden);
   await expect(row(page, "b")).toBeVisible();
-  await page.getByRole("button", { name: "Hide hidden projects" }).click();
+  await viewOption(page, "Show hidden projects");
   await expect(row(page, "b")).toHaveCount(0);
   await page.keyboard.press("ControlOrMeta+k");
   const palette = page.getByRole("dialog", { name: "Command palette" });
@@ -339,8 +339,7 @@ test("BAR-64 dropping files opens the target draft and skips archived rows", asy
       for (const type of ["dragenter", "dragover", "drop"])
         target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: data }));
     });
-  await page.locator(".sidebar-tools").hover();
-  await page.getByRole("button", { name: "Show archived", exact: true }).click();
+  await viewOption(page, "Show archived");
   await expect(row(page, "c")).toBeVisible();
   await drop("c");
   await drop("b");

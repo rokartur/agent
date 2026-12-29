@@ -1,6 +1,6 @@
 import type { Listing_Serialize, ProjectEntry } from "../src/bindings";
 import { execFileSync } from "node:child_process";
-import { seedSettings } from "./sidebar-helpers";
+import { morePage, seedSettings } from "./sidebar-helpers";
 import { existsSync, readFileSync, realpathSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, invoke, newHome, readIndex, seedIndex, test } from "./app";
@@ -18,7 +18,7 @@ test("an added project is listed without a session, and its override wins over a
   writeFileSync(join(repo, "agent.json"), JSON.stringify({ worktree: { branchPrefix: "repo/" } }));
   seedIndex(home, [{ id: "a", title: "A", cwd: home, updated: 1, command: [] }]);
   const app = await launch(home);
-  await app.page.getByRole("button", { name: "Projects", exact: true }).click();
+  await morePage(app.page, "Projects");
   const page = app.page.getByRole("region", { name: "Projects" });
   await page.getByLabel("Folder", { exact: true }).fill(repo);
   await page.getByRole("button", { name: "Add project" }).click();
@@ -46,7 +46,7 @@ test("an unset field shows what it inherits and from where, and a blur on it wri
   const app = await launch(home);
   // The page selects the shown session's project: a click before the session list loads selects none.
   await expect(app.page.getByTestId("chat")).toHaveAttribute("data-thread", "a");
-  await app.page.getByRole("button", { name: "Projects", exact: true }).click();
+  await morePage(app.page, "Projects");
   const page = app.page.getByRole("region", { name: "Projects" });
   const prefix = page.getByLabel("Branch prefix");
   await expect(prefix).toHaveAttribute("placeholder", "ade/, from default");
@@ -56,7 +56,7 @@ test("an unset field shows what it inherits and from where, and a blur on it wri
   await page.getByLabel("Name").blur();
   await page.getByRole("button", { name: "Done" }).click();
   writeFileSync(join(repo, "agent.json"), JSON.stringify({ worktree: { branchPrefix: "repo/" } }));
-  await app.page.getByRole("button", { name: "Projects", exact: true }).click();
+  await morePage(app.page, "Projects");
   await expect(prefix).toHaveAttribute("placeholder", "repo/, from agent.json");
   expect(projectRecords(home, repo)).toEqual([]);
   await app.quit();
@@ -66,7 +66,7 @@ test("one page shows at a time: settings replaces projects", async ({ launch }) 
   const home = newHome();
   seedIndex(home, [{ id: "a", title: "A", cwd: home, updated: 1, command: [] }]);
   const app = await launch(home);
-  await app.page.getByRole("button", { name: "Projects", exact: true }).click();
+  await morePage(app.page, "Projects");
   await expect(app.page.getByRole("region", { name: "Projects" })).toBeVisible();
   await app.page.keyboard.press("ControlOrMeta+Comma");
   await expect(app.page.getByRole("region", { name: "Settings" })).toBeVisible();
@@ -117,7 +117,7 @@ test("PRJ-04: project defaults override user and repository settings and an unto
       .filter((repo) => repo.selected)
       .map((repo) => repo.name);
   expect(await selected()).toEqual(["web"]);
-  await page.getByRole("button", { name: "Projects", exact: true }).click();
+  await morePage(page, "Projects");
   const panel = page.getByRole("region", { name: "Projects" });
   const fields = [
     ["Branch prefix", "device/, from settings.json", "personal/"],
@@ -181,7 +181,7 @@ test("PRJ-05: review workspace folders, share plain files, isolate checkouts and
   seedIndex(home, [{ id: "initial", cwd: project, project, title: "Suite", command: [], updated: 1 }]);
   const app = await launch(home);
   const page = app.page;
-  await page.getByRole("button", { name: "Projects", exact: true }).click();
+  await morePage(page, "Projects");
   const panel = page.getByRole("region", { name: "Projects" });
   await panel.getByText("Project folders", { exact: true }).click();
   const field = panel.getByLabel("Folder or .code-workspace path");
@@ -260,7 +260,7 @@ test("BAR-08: archiving a project hides it from pickers and retains session arch
     const { page, quit } = await launch(home);
     try {
       await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "active");
-      await page.getByRole("button", { name: "Projects", exact: true }).click();
+      await morePage(page, "Projects");
       const pane = page.getByRole("region", { name: "Projects" });
       const action = (restore: boolean) =>
         pane.getByRole("button", { name: restore ? "Unarchive project" : "Archive project", exact: true });
@@ -292,7 +292,7 @@ test("BAR-10: project glyph, emoji, file and fallback survive edits and reload",
   try {
     const open = async () => {
       await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "owner");
-      await page.getByRole("button", { name: "Projects", exact: true }).click();
+      await morePage(page, "Projects");
       await page.getByTestId("project-icon-picker").locator("summary").click();
     };
     await open();

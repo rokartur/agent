@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { expect, newHome, seedIndex, seedSession, test, type Launch } from "./app";
+import { morePage } from "./sidebar-helpers";
 
 async function open(launch: Launch) {
   const home = newHome();
@@ -24,9 +25,9 @@ const pages = [
   ["Show activity", "Show activity", 'section[aria-label="Activity"]'],
   ["Pull requests", "Show pull requests", '[role="tab"][aria-selected="true"]:text-is("Pull requests")'],
   ["Issues", "Show issues", '[role="tab"][aria-selected="true"]:text-is("Issues")'],
-  ["Show schedules", "Show schedules", "#settings-page-scheduled-tasks"],
+  ["Schedules", "Show schedules", "#settings-page-scheduled-tasks"],
   ["Usage", "Usage", '[role="region"][aria-label="Usage"]'],
-  ["Import Claude Code or Codex history", "Import Claude Code or Codex history", "#import-projects"],
+  ["Import history", "Import Claude Code or Codex history", "#import-projects"],
 ] as const;
 
 async function select(page: Page, command: string) {
@@ -57,9 +58,11 @@ test("NAV-19: footer links and palette replace one page at a time without remoun
     .elementHandle({ timeout: 3000 });
   const screen = await shell.elementHandle();
   for (const [label, , selector] of pages) {
-    await page.locator(".sidebar-tools").hover();
-    if (label === "Show activity") await page.getByRole("button", { name: "Notifications", exact: true }).click();
-    await page.getByRole("button", { name: label, exact: true }).click({ timeout: 3000 });
+    if (["Projects", "Schedules", "Import history"].includes(label)) await morePage(page, label);
+    else {
+      if (label === "Show activity") await page.getByRole("button", { name: "Notifications", exact: true }).click();
+      await page.getByRole("button", { name: label, exact: true }).click({ timeout: 3000 });
+    }
     await expect(page.locator(selector)).toBeVisible();
     await expect(overlays(page)).toHaveCount(1);
     await page

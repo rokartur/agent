@@ -124,12 +124,11 @@ describe("the sidebar", () => {
     expect(markup).toContain('aria-label="Sessions"');
     expect(markup).toMatch(/aria-label="New thread"[^>]*title="New session"/);
     expect(markup).toContain('aria-label="Search threads"');
-    expect(markup).toContain('aria-label="Sort by attention"');
+    expect(markup).toContain('aria-label="View options"');
     expect(markup).toContain('aria-label="Project scope"');
     for (const name of ["Toggle main sidebar", "Settings", "Pull requests", "Issues", "Usage"])
       expect(markup).toContain(`aria-label="${name}"`);
-    expect(markup).toContain('aria-label="Projects"');
-    expect(markup).toContain('aria-label="Filters"');
+    expect(markup).toContain('aria-label="More pages"');
     expect(markup).toContain('data-session="a"');
     expect(STATUS_LABELS.needs_you).toBe("Needs you");
   });

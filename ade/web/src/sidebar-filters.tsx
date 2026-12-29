@@ -1,6 +1,6 @@
 // What narrows the list and what acts on a selection: T3 Code 0.1.18's project scope menu with its environment
 // filter (`SidebarProjectScopeMenu.tsx`, `SidebarEnvironmentFilter.tsx`, MIT), ADE's status, agent and project chips,
-// the bar over picked rows and the undo notice in the footer (`SidebarThreadUndoNotice.tsx`).
+// the bar over picked rows and the undo notice above the footer (`SidebarThreadUndoNotice.tsx`).
 import { Popover, PopoverContent, PopoverTrigger } from "@rokartur/ui/popover";
 import { cn } from "cn";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
@@ -512,18 +512,17 @@ export function SelectionBar({
   );
 }
 
-/** Without `undo` it only tells. `line` gives it a line of its own: beside the footer's buttons its text may have no room. */
+/** Without `undo` it only tells. */
 export type UndoEntry = {
   key: number;
   summary: string;
   message: string;
-  line?: boolean;
   undo?: () => Promise<void>;
 };
 
 /**
- * T3's undo notice in the footer: "Settled," or "Archived 3," beside Undo, for 5 s; screen readers hear the whole
- * sentence. A new action replaces the last one.
+ * T3's undo notice, on a line above the footer: "Settled," or "Archived 3," beside Undo, for 5 s; screen readers hear
+ * the whole sentence. A new action replaces the last one.
  */
 export function UndoNotice({
   entry,
@@ -543,10 +542,10 @@ export function UndoNotice({
     const timer = setTimeout(() => onDone(entry.key), UNDO_MS);
     return () => clearTimeout(timer);
   }, [entry, onDone]);
-  if (!entry) return <span className="sb-grow" />;
+  if (!entry) return null;
   const { undo } = entry;
   return (
-    <div role="status" aria-label={entry.message} className="sb-undo" data-line={entry.line || !!error || undefined}>
+    <div role="status" aria-label={entry.message} className="sb-undo">
       <span className="sb-undo-text" title={entry.message}>
         {error ?? entry.summary}
       </span>

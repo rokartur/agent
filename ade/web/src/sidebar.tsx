@@ -8,6 +8,7 @@ import { devicePreferences } from "./settings-store";
 // `sidebar-list.tsx` draws the list and `sidebar-row.tsx` a row; this file holds the state and runs the actions.
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
+import { Menu, MenuCheckboxItem, MenuContent, MenuItem, MenuTrigger } from "@rokartur/ui/menu";
 import { useProbeInterval } from "./background-probe";
 import { forgeLinks } from "./forge-ipc";
 import { SegmentedControlList, SegmentedControlRoot } from "@rokartur/ui/segmented-control";
@@ -23,7 +24,7 @@ import {
   useState,
   type RefObject,
 } from "react";
-import type { ToolbarIcon } from "../icons";
+import type { IconName, ToolbarIcon } from "../icons";
 import { KeepAwakeToggle } from "./background-awake";
 import { platformContext } from "./keys-context";
 import { dispatchQueue } from "./composer-queue-store";
@@ -32,7 +33,7 @@ import { Bell } from "./bell";
 import { notify } from "./add-project-toasts";
 import { buildThreadLink } from "./desktop-prompt-link";
 import { HostWarnings, useLocalPressure } from "./host-pressure";
-import { Icon, IconButton, ToolbarGlyph } from "./icon";
+import { Icon, ToolbarGlyph } from "./icon";
 import {
   addProject as addFolder,
   dropSession,
@@ -244,6 +245,12 @@ const NAVIGATION: Record<NavEntry | "settings", { icon: ToolbarIcon; page: Page;
   usage: { icon: "chart-no-axes-column", page: "usage", label: "Usage" },
 };
 
+const MORE_PAGES: { icon: IconName; page: Page; label: string }[] = [
+  { icon: "folder-open", page: "projects", label: "Projects" },
+  { icon: "calendar", page: "schedules", label: "Schedules" },
+  { icon: "clock", page: "history", label: "Import history" },
+];
+
 type RowItem = Extract<Item, { kind: "row" }>;
 type GroupItem = Extract<Item, { kind: "group" }>;
 
@@ -394,7 +401,6 @@ export function Sidebar(props: Props) {
         key,
         summary: `Gave it to ${bot.name}${account === null ? "" : `, ${on(account)}`}`,
         message: `Gave the thread to ${bot.name}.${account === null ? "" : ` ${under(account)}`}`,
-        line: account !== null,
         undo: async () => {
           const login = await back();
           if (login !== null)
@@ -406,7 +412,6 @@ export function Sidebar(props: Props) {
                     key: Date.now() + Math.random(),
                     summary: `Undone, ${on(login)}`,
                     message: `Undone. ${under(login)}`,
-                    line: true,
                   },
             );
           await refresh();
@@ -1794,6 +1799,30 @@ export function Sidebar(props: Props) {
               ? `No threads in ${scopedLabels.join(", ")} yet`
               : "No threads yet";
 
+  const showChips = chips || hasFilter(view);
+  const viewOptions: { icon: IconName; label: string; on: boolean; toggle: () => void }[] = [
+    {
+      icon: "folder",
+      label: "Group by project",
+      on: byProject,
+      toggle: () => setView({ ...view, by_project: !byProject }),
+    },
+    { icon: "funnel", label: "Filters", on: showChips, toggle: () => setChips(!chips) },
+    {
+      icon: "archive",
+      label: "Show archived",
+      on: !!view.show_archived,
+      toggle: () => setView({ ...view, show_archived: !view.show_archived }),
+    },
+    {
+      icon: "eye-off",
+      label: "Show hidden projects",
+      on: !!view.show_hidden,
+      toggle: () => setView({ ...view, show_hidden: !view.show_hidden }),
+    },
+  ];
+  const viewChanged = showChips || !!view.show_archived || !!view.show_hidden || !byProject;
+  const viewLabel = viewChanged ? "View options, changed" : "View options";
   const search = (
     <div className="session-search" data-tauri-drag-region>
       <label>
@@ -1856,6 +1885,20 @@ export function Sidebar(props: Props) {
           }
         />
       )}
+      <Menu>
+        <MenuTrigger aria-label={viewLabel} title={viewLabel} className="window-tool sb-scope-trigger">
+          <Icon name="eye" />
+          {viewChanged && <span aria-hidden className="sb-scope-dot" />}
+        </MenuTrigger>
+        <MenuContent align="end">
+          {viewOptions.map(({ icon, label, on, toggle }) => (
+            <MenuCheckboxItem key={label} value={label} checked={on} onCheckedChange={toggle} closeOnSelect>
+              <Icon name={icon} className="text-secondary" />
+              {label}
+            </MenuCheckboxItem>
+          ))}
+        </MenuContent>
+      </Menu>
       <Tool
         label="New thread"
         title="New session"
@@ -1873,9 +1916,7 @@ export function Sidebar(props: Props) {
           onScope={(scope) => void setPref("projectScope", scope)}
         />
       )}
-      {(chips || hasFilter(view)) && (
-        <Chips view={view} rows={groups.flatMap((group) => group.rows)} setView={setView} />
-      )}
+      {showChips && <Chips view={view} rows={groups.flatMap((group) => group.rows)} setView={setView} />}
       {picked.length > 0 && (
         <SelectionBar
           count={picked.length}
@@ -2065,32 +2106,7 @@ export function Sidebar(props: Props) {
         // Rows paint on the first frame, before the list has measured itself.
         initialRect={{ width: panel.width, height: typeof window === "undefined" ? 800 : window.innerHeight }}
       />
-      <div
-        className="sidebar-extra"
-        data-active={chips || hasFilter(view) || !!view.show_archived || !!view.show_hidden || !byProject}
-      >
-        <IconButton
-          label={byProject ? "Sort by attention" : "Group by project"}
-          icon="folder"
-          pressed={byProject}
-          onClick={() => setView({ ...view, by_project: !byProject })}
-        />
-        <IconButton label="Show schedules" icon="calendar" onClick={() => openPage("schedules")} />
-        <IconButton label="Import Claude Code or Codex history" icon="clock" onClick={() => openPage("history")} />
-        <IconButton label="Filters" icon="funnel" pressed={chips || hasFilter(view)} onClick={() => setChips(!chips)} />
-        <IconButton
-          label={view.show_archived ? "Hide archived" : "Show archived"}
-          icon="archive"
-          pressed={!!view.show_archived}
-          onClick={() => setView({ ...view, show_archived: !view.show_archived })}
-        />
-        <IconButton
-          label={view.show_hidden ? "Hide hidden projects" : "Show hidden projects"}
-          icon="eye-off"
-          pressed={!!view.show_hidden}
-          onClick={() => setView({ ...view, show_hidden: !view.show_hidden })}
-        />
-      </div>
+      <UndoNotice entry={undo} onDone={dismissUndo} shortcut={props.shortcutLabel?.("thread.undo")} />
       <footer className="sidebar-tools">
         {navigationEntries(prefs).map((entry) => (
           <Tool
@@ -2100,13 +2116,24 @@ export function Sidebar(props: Props) {
             onClick={() => openPage(NAVIGATION[entry].page)}
           />
         ))}
-        <UndoNotice entry={undo} onDone={dismissUndo} shortcut={props.shortcutLabel?.("thread.undo")} />
+        <Menu>
+          <MenuTrigger aria-label="More pages" title="More pages" className="window-tool">
+            <Icon name="ellipsis" />
+          </MenuTrigger>
+          <MenuContent side="top">
+            {MORE_PAGES.map(({ icon, page, label }) => (
+              <MenuItem key={page} onSelect={() => openPage(page)}>
+                <Icon name={icon} className="text-secondary" />
+                {label}
+              </MenuItem>
+            ))}
+          </MenuContent>
+        </Menu>
         <div className="session-actions">
           <KeepAwakeToggle running={working} />
           <HostWarnings local={pressure} rows={rows} stop={(row, turn) => actions.forceStop?.(row, turn)} />
           <UpdatePill prepareRestart={props.prepareRestart} />
           <Bell open={openRow} showActivity={() => openPage("activity")} />
-          <IconButton label="Projects" icon="folder-open" onClick={() => openPage("projects")} />
         </div>
       </footer>
       {startError && (

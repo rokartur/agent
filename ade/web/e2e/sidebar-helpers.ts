@@ -16,10 +16,25 @@ export const session = (cwd: string, id: string, updated: number, more: Record<s
 });
 
 /** Lists the threads by attention, the view with the shelves and the groups. A start and a reload list by project. */
-export const byAttention = (page: Page) =>
-  page
-    .getByRole("button", { name: "Sort by attention", includeHidden: true })
-    .evaluate((button: HTMLButtonElement) => button.click());
+export const byAttention = (page: Page) => viewOption(page, "Group by project");
+
+/** Flips one of the list's switches in the View options menu beside the search; the Changes panel has one too. */
+export async function viewOption(page: Page, name: string) {
+  await page
+    .locator(".session-search")
+    .getByRole("button", { name: /^View options/ })
+    .click();
+  const option = page.getByRole("menuitemcheckbox", { name, exact: true });
+  await option.click();
+  // The menu fades out, and until it is gone `getByRole("menu")` finds two.
+  await expect(option).toHaveCount(0);
+}
+
+/** Opens a page from the footer's More pages menu. */
+export async function morePage(page: Page, name: string) {
+  await page.getByRole("button", { name: "More pages", exact: true }).click();
+  await page.getByRole("menuitem", { name, exact: true }).click();
+}
 
 /** `test` for the suites about that view: every launch shows it. */
 export const attentionTest = test.extend<{ launch: Launch }>({
