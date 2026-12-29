@@ -106,8 +106,7 @@
 .window-history,
 .title-tools,
 .sidebar-tools,
-.session-actions,
-.sidebar-extra {
+.session-actions {
   display: flex;
   flex: none;
   align-items: center;
@@ -132,7 +131,7 @@
   opacity: 0.5;
 }
 .window-tool:enabled:hover,
-.window-tool[aria-pressed="true"] {
+.window-tool:is([aria-pressed="true"], [aria-expanded="true"]) {
   color: var(--foreground);
   background: color-mix(in srgb, var(--foreground) 7%, transparent);
 }
@@ -271,31 +270,17 @@
 .home-actions .home-secondary [aria-hidden] {
   color: var(--text-muted);
 }
+/* At 256 px the update pill has no room beside the page buttons: the status buttons wrap to a second row. */
 .sidebar-tools {
-  height: 44px;
+  flex-wrap: wrap;
+  min-height: 44px;
   padding: 4px 8px 8px;
-  gap: 4px;
-  color: color-mix(in oklab, var(--text-muted) 80%, transparent);
-}
-.sidebar-tools .window-tool {
-  width: 32px;
-  height: 32px;
-}
-.session-actions,
-.sidebar-extra {
   gap: 2px;
-  opacity: 0;
-  transition: opacity 120ms;
+  color: var(--text-secondary);
 }
-.sidebar-extra {
-  align-self: flex-end;
-  padding-right: 10px;
-}
-.session-list:has(.sidebar-tools:hover, .sidebar-extra:hover, .sidebar-extra:focus-within, .sidebar-tools:focus-within)
-  :is(.session-actions, .sidebar-extra),
-.session-actions:has([aria-expanded="true"], [data-held="true"], [aria-label^="Notifications,"]),
-.sidebar-extra[data-active="true"] {
-  opacity: 1;
+.session-actions {
+  margin-inline-start: auto;
+  gap: 2px;
 }
 
 .window-titlebar {
@@ -546,8 +531,6 @@
   background: var(--surface-muted);
 }
 @media (hover: none) {
-  .session-actions,
-  .sidebar-extra,
   .title-tools .window-tool:first-child {
     opacity: 1;
   }

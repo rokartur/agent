@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, invoke, newHome, removeHome, seedIndex, show, test as base } from "./app";
+import { morePage } from "./sidebar-helpers";
 
 type Done = {
   kind: "done";
@@ -387,7 +388,7 @@ test("PRJ-20: review and recheck explicitly selected worktrees while preserving 
       apply: true,
     }),
   ).rejects.toThrow(/select worktrees/);
-  await page.getByRole("button", { name: "Projects", exact: true }).click();
+  await morePage(page, "Projects");
   await page.getByText("Worktrees and script approvals", { exact: true }).click();
   const start = page.getByRole("button", { name: "Delete now…" });
   await start.click();
@@ -614,7 +615,7 @@ test("PRJ-19: inherited and overridden cleanup rules select only proven candidat
   expect(await review()).toEqual([]);
   await invoke(page, "sidebar_views_delete", { ids: ["gone"] });
   expect(await review()).toEqual([gone]);
-  await page.getByRole("button", { name: "Projects", exact: true }).click();
+  await morePage(page, "Projects");
   await page.getByText("Worktrees and script approvals", { exact: true }).click();
   await page.getByText("Worktree cleanup rules", { exact: true }).click();
   await expect(page.getByLabel("Cleanup mode")).toHaveValue("custom");

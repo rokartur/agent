@@ -23,6 +23,7 @@ use crate::ui::kit::overlay::Initial;
 use crate::ui::kit::popover::Popover;
 use crate::ui::kit::{context_menu, focus_ring, focus_visible, tooltip};
 use crate::ui::projects;
+use crate::ui::workspace::controls::Opener;
 
 pub struct Scope {
     open: bool,
@@ -118,12 +119,11 @@ impl Sidebar {
                 div().flex().items_center().child(self.project_mark(first, cx)).child(self.project_mark(second, cx).ml(px(-6.)).shadow(vec![line])).into_any_element()
             }
         };
-        let info = look(cx).info;
-        let dot = self.hides_computers().then(|| div().absolute().top(px(4.)).right(px(4.)).size(px(6.)).rounded_full().bg(info));
+        let dot = self.hides_computers();
         let (this, panel) = (cx.weak_entity(), cx.entity());
         let search = self.scope.query.focus_handle(cx);
         Popover::new("scope")
-            .trigger(move |trigger| Trigger { label, open: trigger.open, focus: trigger.focus, marks, dot })
+            .trigger(move |trigger| Opener { id: "scope-trigger", label, trigger, sign: marks, dot })
             .content(move |_, window, cx| panel.update(cx, |sidebar, cx| sidebar.scope_panel(window, cx).into_any_element()))
             .name(tr("Projects", cx))
             .initial_focus(Initial::This(search))
@@ -384,41 +384,5 @@ impl Sidebar {
             div().id("environment-lines").role(Role::Group).aria_label(tr("Filter environments", cx)).flex().flex_col().child(first).children(rest.collect::<Vec<_>>())
         });
         div().id("environments-box").flex_none().border_t_1().border_color(border).p(px(4.)).line_height(relative(1.)).child(toggle).children(lines)
-    }
-}
-
-/// The button that opens the menu, one of the title bar's tools with a sign of the scope in it.
-#[derive(IntoElement)]
-struct Trigger {
-    label: SharedString,
-    open: bool,
-    focus: gpui_kit::FocusHandle,
-    marks: AnyElement,
-    dot: Option<Div>,
-}
-
-impl RenderOnce for Trigger {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let ring = focus_visible(&self.focus, window).then(|| focus_ring(radius::LG, 0., 1., cx));
-        let look = look(cx);
-        let (over, held, foreground) = (crate::look::fade(look.foreground, 0.07), crate::look::fade(look.foreground, 0.12), look.foreground);
-        let button = base::Button::new("scope-trigger")
-            .track_focus(&self.focus)
-            .accessibility_label(self.label.clone())
-            .aria_expanded(self.open)
-            .relative()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(px(28.))
-            .rounded(radius::LG)
-            .transition_eased(std::time::Duration::from_millis(120))
-            .hover(move |button| button.bg(over).text_color(foreground))
-            .active(move |button| button.bg(held))
-            .child(self.marks)
-            .children(self.dot)
-            .children(ring);
-        tooltip::tip(button, self.label)
     }
 }

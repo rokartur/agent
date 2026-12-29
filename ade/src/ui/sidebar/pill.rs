@@ -296,14 +296,14 @@ impl Sidebar {
                     .flex_none()
                     .items_center()
                     .gap(px(4.))
+                    .h(px(28.))
                     .px(px(6.))
-                    .py(px(4.))
-                    .rounded(radius::MD)
+                    .rounded(radius::LG)
                     .text_color(color)
                     .hover(move |button| button.bg(over).text_color(foreground))
                     .child(sign)
                     .child(label)
-                    .child(super::footer::Ring(trigger.focus));
+                    .child(super::footer::Ring(trigger.focus, radius::LG.into()));
                 tooltip::tip(button, title)
             })
             .content(move |_, window, cx| panel.update(cx, |sidebar, cx| sidebar.update_panel(&view, window, cx)))

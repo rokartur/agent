@@ -15,6 +15,7 @@ import type { Relations } from "../src/side-chat-bindings";
 import { expect, invoke, newHome, readIndex, readSession, seedIndex, seedSession, test } from "./app";
 import type { Launch } from "./app";
 import { dragOver, still, toTop } from "./reading";
+import { viewOption } from "./sidebar-helpers";
 
 /** The folder under a test's home with the witness's script and what it was sent. It is not the app's. */
 const WITNESS = "witness-agent";
@@ -566,7 +567,7 @@ test("archiving a session from the sidebar archives its side chats with it, and 
   await menu("s", "Archive");
   await expect.poll(filed).toEqual(SOURCE_AND_ITS_SIDE_CHAT);
   // The archive lists the session, still without its side chat as a row, and Unarchive brings both back.
-  await page.getByRole("button", { name: "Show archived", exact: true }).click();
+  await viewOption(page, "Show archived");
   await expect(row(page, "s")).toBeVisible();
   await expect(row(page, "c")).toHaveCount(0);
   await menu("s", "Unarchive");
@@ -1096,7 +1097,7 @@ test("an archived session opens read-only in Settings without a fork or side cha
   await menu("Archive");
   await expect.poll(() => latest(home, "s")?.archived ?? false).toBe(true);
   // Its row opens the archive in Settings: it is read there, and nothing is made from it.
-  await page.getByRole("button", { name: "Show archived", exact: true }).click();
+  await viewOption(page, "Show archived");
   await row(page, "s").click();
   const archive = page.getByRole("list", { name: "Archived sessions" });
   await archive.getByRole("button", { name: "Preview", exact: true }).click();

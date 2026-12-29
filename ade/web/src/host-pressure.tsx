@@ -143,7 +143,7 @@ export function HostWarnings({ local, rows, stop }: Props) {
         aria-label={label}
         title={label}
         data-host-pressure=""
-        className="rounded-md p-1.5 text-warning hover:bg-surface-muted"
+        className="inline-flex size-7 items-center justify-center rounded-lg text-warning hover:bg-surface-muted"
       >
         <Icon name="triangle-alert" />
       </PopoverTrigger>

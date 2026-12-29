@@ -9,7 +9,6 @@ use gpui_kit::{AnyElement, App, Context, Div, ElementId, Role, SharedString, Sta
 
 use super::Sidebar;
 use super::facts::has_filter;
-use super::header::icon_button;
 use super::marks::tones;
 use super::prefs::{self, active_space, key};
 use crate::i18n::{tr, tr_with};
@@ -20,6 +19,30 @@ use crate::ui::kit::{focus_ring, focus_visible, tooltip};
 use crate::ui::projects;
 
 const STATUSES: [&str; 6] = ["Needs you", "Working", "Waiting", "Done", "Failed", "Idle"];
+
+/// A button of the selection's bar: a glyph of 16 px, a little over the middle as the web's line of text has it.
+fn icon_button(id: &'static str, label: &'static str, glyph: &str, window: &mut Window, cx: &mut App) -> base::Button {
+    let focus = window.use_keyed_state(id, cx, |_, cx| cx.focus_handle()).read(cx).clone();
+    let ring = focus_visible(&focus, window).then(|| focus_ring(radius::MD, 0., 1., cx));
+    let look = look(cx);
+    let (over, foreground) = (look.surface_muted, look.foreground);
+    let button = base::Button::new(id)
+        .track_focus(&focus)
+        .accessibility_label(tr(label, cx))
+        .relative()
+        .flex()
+        .flex_none()
+        .items_start()
+        .h(px(32.5))
+        .px(px(6.))
+        .pt(px(6.))
+        .rounded(radius::MD)
+        .text_color(look.text_secondary)
+        .hover(move |button| button.bg(over).text_color(foreground))
+        .child(icon(glyph, 16.))
+        .children(ring);
+    tooltip::tip(button, tr(label, cx))
+}
 
 /// `.sb-text-button`.
 pub fn text_button(id: impl Into<ElementId>, label: SharedString, window: &mut Window, cx: &mut App) -> base::Button {
@@ -165,25 +188,22 @@ impl Sidebar {
             .rounded(radius::MD)
             .bg(look(cx).surface_muted)
             .child(div().flex_grow_1().flex_shrink_0().whitespace_nowrap().child(count));
-        // In the bar's smaller text the tools are a little less high than in the footer.
-        let small = |button: base::Button| button.h(px(32.5)).pt(px(6.));
         let tools = (!archived).then(|| {
-            let pin = icon_button("pin-selected", if pinned { "Unpin selected" } else { "Pin selected" }, "pin", false, window, cx)
+            let pin = icon_button("pin-selected", if pinned { "Unpin selected" } else { "Pin selected" }, "pin", window, cx)
                 .on_click(cx.listener(move |sidebar, _, window, cx| if pinned { sidebar.unpin(ids(sidebar), window, cx) } else { sidebar.pin(ids(sidebar), window, cx) }));
-            let snooze =
-                icon_button("snooze-selected", "Snooze selected", "clock", false, window, cx).on_click(cx.listener(move |sidebar, _, window, cx| sidebar.ask_snooze(ids(sidebar), window, cx)));
-            let settle = icon_button("settle-selected", if settled { "Un-settle selected" } else { "Settle selected" }, "check", false, window, cx)
+            let snooze = icon_button("snooze-selected", "Snooze selected", "clock", window, cx).on_click(cx.listener(move |sidebar, _, window, cx| sidebar.ask_snooze(ids(sidebar), window, cx)));
+            let settle = icon_button("settle-selected", if settled { "Un-settle selected" } else { "Settle selected" }, "check", window, cx)
                 .on_click(cx.listener(move |sidebar, _, window, cx| if settled { sidebar.unsettle(ids(sidebar), window, cx) } else { sidebar.settle(ids(sidebar), window, cx) }));
-            [pin, snooze, settle].map(small)
+            [pin, snooze, settle]
         });
         let archive = text_button("archive-selected", tr(if archived { "Unarchive" } else { "Archive" }, cx), window, cx)
             .on_click(cx.listener(move |sidebar, _, window, cx| if archived { sidebar.set_archived(ids(sidebar), false, window, cx) } else { sidebar.archive(ids(sidebar), window, cx) }));
-        let read = icon_button("read-selected", "Mark read", "eye", false, window, cx).on_click(cx.listener(move |sidebar, _, window, cx| sidebar.mark(ids(sidebar), false, window, cx)));
-        let clear = icon_button("clear-selection", "Clear selection", "close", false, window, cx).on_click(cx.listener(|sidebar, _, window, cx| {
+        let read = icon_button("read-selected", "Mark read", "eye", window, cx).on_click(cx.listener(move |sidebar, _, window, cx| sidebar.mark(ids(sidebar), false, window, cx)));
+        let clear = icon_button("clear-selection", "Clear selection", "close", window, cx).on_click(cx.listener(|sidebar, _, window, cx| {
             sidebar.picked.clear();
             sidebar.changed(window, cx);
         }));
-        bar.children(tools.into_iter().flatten()).child(archive).child(small(read)).child(small(clear))
+        bar.children(tools.into_iter().flatten()).child(archive).child(read).child(clear)
     }
 
     /// Notices of threads, what went wrong, and what an empty list says. They stand over the list, or scroll with it

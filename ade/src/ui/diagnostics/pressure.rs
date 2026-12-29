@@ -274,7 +274,8 @@ impl Render for HostWarnings {
         });
         let label: SharedString = label.collect::<Vec<_>>().join(" · ").into();
         let (warning, over) = (look(cx).warning, look(cx).surface_muted);
-        let trigger = press("host-pressure", label.clone(), radius::MD, 1., window, cx).p(px(6.)).text_color(warning).hover(move |style| style.bg(over)).child(icon("triangle-alert", 16.));
+        let trigger = press("host-pressure", label.clone(), radius::LG, 1., window, cx).flex().items_center().justify_center().size(px(28.));
+        let trigger = trigger.text_color(warning).hover(move |style| style.bg(over)).child(icon("triangle-alert", 16.));
         let (page, change) = (cx.weak_entity(), cx.weak_entity());
         let titles = self.titles.clone();
         let popover = Popover::new("host-warnings")

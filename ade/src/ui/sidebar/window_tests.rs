@@ -398,6 +398,19 @@ fn the_scope_narrows_the_list_to_a_project(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_view_options_flip_the_lists_switches_and_close(cx: &mut TestAppContext) {
+    let archived = SessionMeta { archived: true, ..meta("old", 1) };
+    let (bar, cx) = open([meta("a", 3), meta("b", 2), archived], Value::Null, cx);
+    bar.lists(&["a", "b"], cx);
+    bar.press("view-options-trigger", cx);
+    bar.draw(cx);
+    // A letter goes to the first entry that starts with it: Show archived.
+    cx.simulate_keystrokes("s enter");
+    bar.until(cx, "the archive is listed", |bar, cx| bar.rows(cx).contains(&"old".to_string()));
+    assert!(bar.sidebar.read_with(cx, |sidebar, _| sidebar.view.show_archived && !sidebar.view.by_project && !sidebar.chips));
+}
+
+#[gpui_kit::test]
 fn a_folded_group_hides_its_threads_and_keeps_them_together(cx: &mut TestAppContext) {
     let group = json!({ "id": "g", "name": "Launch", "icon": "🚀", "color": "blue", "collapsed": false, "later": 1 });
     let (bar, cx) = open([meta("a", 3), meta("b", 2), meta("c", 1)], json!({ "threadGroupsEnabled": true, "threadGroups": [group] }), cx);
