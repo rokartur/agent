@@ -19,6 +19,7 @@ use ade_core::event::Event;
 use ade_core::layout::{Layout, Tab};
 use ade_host::window::SessionInfo;
 use ade_host::worktrees::ActionsView;
+use gpui_kit::base::{Transition, transition};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyView, AnyWindowHandle, App, Context, Entity, FocusHandle, Focusable as _, Pixels, SharedString, Size, Subscription, Task, WeakFocusHandle, Window};
 
@@ -31,8 +32,9 @@ use super::quit::Quit;
 use super::tabs::{self, Ask, Status, TabContent, TabView};
 use super::{bots, browser, data, desktop, device, drafts, files, forge, keys, onboarding, projects, providers, settings, sidebar, terminal, thread, usage};
 use crate::i18n::tr;
-use crate::look::page_width;
+use crate::look::{look, page_width};
 use crate::query::{self, Held};
+use crate::ui::kit::motion;
 use crate::ui::kit::toast_stack::{self, Toast};
 use crate::{host, i18n, prefs};
 
@@ -92,6 +94,15 @@ struct Modal {
     turn: usize,
 }
 
+/// How much of each panel is in the window, from 0 to 1: they slide in and out by it.
+#[derive(Clone, Copy, Default)]
+pub struct Shares {
+    pub sidebar: f32,
+    pub left: f32,
+    pub right: f32,
+    pub bottom: f32,
+}
+
 pub struct Workspace {
     shown: Entity<Shown>,
     sessions: Held<Vec<SessionInfo>>,
@@ -134,6 +145,7 @@ pub struct Workspace {
     open: bool,
     /// The sidebar over the panes of a narrow window.
     drawer: bool,
+    pub shares: Shares,
     /// Has the keyboard as the drawer opens, so that Escape is the drawer's, and what had it before.
     drawer_focus: FocusHandle,
     before_drawer: Option<FocusHandle>,
@@ -308,6 +320,7 @@ impl Workspace {
             width,
             open,
             drawer: false,
+            shares: Shares::default(),
             drawer_focus: cx.focus_handle(),
             before_drawer: None,
             drag: None,
@@ -369,7 +382,25 @@ impl Workspace {
     }
 
     pub fn sheet(&self, window: &Window, cx: &App) -> bool {
-        page_width(window, cx) <= SHEET && self.is_open(Region::Right) && !self.maximized()
+        self.is_open(Region::Right) && self.sheet_wide(window, cx)
+    }
+
+    /// Whether the right dock lies over the panes, one that is on its way out of the window too.
+    pub fn sheet_wide(&self, window: &Window, cx: &App) -> bool {
+        page_width(window, cx) <= SHEET && !self.maximized()
+    }
+
+    /// Where the panels stand in this frame. Those a window opens with are there from its first one.
+    fn slide(&self, window: &mut Window, cx: &mut App) -> Shares {
+        let slide = Transition::new(look(cx).choice.panel_animation).easing(motion::easing(motion::STANDARD));
+        let sidebar = self.sidebar_shown(window, cx);
+        let mut share = |id: &'static str, open: bool| transition(id, if open { 1. } else { 0. }, slide.clone(), window, cx);
+        Shares {
+            sidebar: share("sidebar-share", sidebar),
+            left: share("left-share", self.is_open(Region::Left)),
+            right: share("right-share", self.is_open(Region::Right)),
+            bottom: share("bottom-share", self.is_open(Region::Bottom)),
+        }
     }
 
     pub fn is_open(&self, region: Region) -> bool {
@@ -1415,6 +1446,7 @@ impl Render for Workspace {
         if self.panes.is_none() {
             return root;
         }
+        self.shares = self.slide(window, cx);
         #[cfg(any(target_os = "linux", target_os = "freebsd"))]
         let root = root.child(crate::ui::primary::listener());
         let listener = self.swipe_listener(cx);

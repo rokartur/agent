@@ -100,6 +100,14 @@ struct Finding {
     again: Option<Task<()>>,
 }
 
+/// The size of a terminal in cells, and of a cell in pixels of the display.
+#[derive(Clone, Copy, PartialEq)]
+struct Fit {
+    cols: u16,
+    rows: u16,
+    cell: (u32, u32),
+}
+
 /// The terminal `id`, in the folder of the session it was opened for.
 pub struct Terminal {
     program: Entity<Program>,
@@ -127,6 +135,9 @@ pub struct Terminal {
     blinked: bool,
     _blinking: Option<Task<()>>,
     _drag: Option<Task<()>>,
+    fitted: Option<Fit>,
+    /// The size it has now, for the program once it stays.
+    settling: Option<(Fit, Task<()>)>,
     /// Since when the program has been drawing one frame.
     drawing: Option<(Instant, Task<()>)>,
 }
@@ -196,6 +207,8 @@ impl Terminal {
             blinked: false,
             _blinking: None,
             _drag: None,
+            fitted: None,
+            settling: None,
             drawing: None,
         };
         terminal.tell_status(cx);
@@ -685,6 +698,29 @@ impl Terminal {
         });
     }
 
+    /// Gives the program its size, a changed one once a panel stops sliding: a shell draws its prompt again for each
+    /// size it is told of.
+    fn fit(&mut self, fit: Fit, cx: &mut Context<Terminal>) {
+        if self.fitted.is_none_or(|fitted| fitted.cell != fit.cell) {
+            return self.resize(fit, cx);
+        }
+        if self.fitted == Some(fit) {
+            self.settling = None;
+        } else if self.settling.as_ref().is_none_or(|(size, _)| *size != fit) {
+            let settled = cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(Duration::from_millis(50)).await;
+                let _ = this.update(cx, |this, cx| this.resize(fit, cx));
+            });
+            self.settling = Some((fit, settled));
+        }
+    }
+
+    fn resize(&mut self, fit: Fit, cx: &mut Context<Terminal>) {
+        self.fitted = Some(fit);
+        self.settling = None;
+        self.program.update(cx, |program, cx| program.resize(fit.cols, fit.rows, fit.cell, cx));
+    }
+
     fn picture(&self, look: appearance::Appearance, cx: &App) -> Picture {
         let program = self.program.read(cx);
         let place = self.grid.place.get();
@@ -715,7 +751,7 @@ impl Terminal {
                 let cell = ((f32::from(now.cell.width) * scale) as u32, (f32::from(now.cell.height) * scale) as u32);
                 measured.update(cx, |this, cx| {
                     if bounds.size.width > px(0.) && bounds.size.height > px(0.) {
-                        this.program.update(cx, |program, cx| program.resize(now.cols, now.rows, cell, cx));
+                        this.fit(Fit { cols: now.cols, rows: now.rows, cell }, cx);
                     }
                 });
                 now

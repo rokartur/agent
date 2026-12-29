@@ -2,7 +2,7 @@
 //! scope and a new thread (`HeaderControls` in `window-controls.tsx`, `sidebar.tsx`).
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Div, Stateful, Toggled, Window, base, div};
+use gpui_kit::{App, Context, Div, Stateful, Toggled, Window, anchored, base, div, point};
 
 use super::Sidebar;
 use super::facts::has_filter;
@@ -46,9 +46,10 @@ impl Sidebar {
             .items_center()
             .h(title_height())
             .min_w_0()
-            .pl(px(INSET))
+            .pl(px(INSET + 28.))
             .pr(px(12.))
-            .child(toggle)
+            // It stays under the pointer while the sidebar slides, and the title bar has its like once it closes.
+            .children(self.shown.read(cx).sidebar.then(|| anchored().position(point(px(INSET), px(12.))).child(toggle)))
             .children(steps)
             .child(row)
     }

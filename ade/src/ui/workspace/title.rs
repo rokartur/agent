@@ -44,7 +44,16 @@ fn crumbs(session: &SessionInfo) -> Vec<String> {
 impl Workspace {
     /// What the sidebar takes of the window's width.
     pub fn beside(&self, window: &Window, cx: &App) -> f32 {
-        if self.sidebar_shown(window, cx) && !Self::compact(window, cx) { self.sidebar_width(window, cx) + 1. } else { 0. }
+        if Self::compact(window, cx) { 0. } else { (self.sidebar_width(window, cx) + 1.) * self.shares.sidebar }
+    }
+
+    /// How much of the right dock is in the window, 0 while a bots' page is over the panes. `None` when it is not drawn.
+    pub fn right_share(&self) -> Option<f32> {
+        // Its header would stay in sight over that page.
+        let bots = self.page.as_ref().is_some_and(|open| matches!(open.page, Page::Bots(_)));
+        let dock = self.panes.as_ref().and_then(|panes| panes.right.as_ref()).filter(|_| !bots);
+        let drawn = dock.is_some_and(|dock| dock.open || self.shares.right > 0.);
+        drawn.then_some(self.shares.right)
     }
 
     /// As wide as this window lets it be: one too narrow for the width it was given does not change that.
@@ -72,16 +81,15 @@ impl Workspace {
 
     /// The window: everything in the order it lies over the other.
     pub fn window(&mut self, root: Stateful<Div>, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
-        // A bots' page covers the right panel, whose header would stay in sight over it.
         let bots = self.page.as_ref().is_some_and(|open| matches!(open.page, Page::Bots(_)));
         let (compact, shown, sheet, maximized) = (Self::compact(window, cx), self.sidebar_shown(window, cx), self.sheet(window, cx) && !bots, self.maximized() && !bots);
         let (back, surface) = (look(cx).background, look(cx).surface);
         let sidebar = |view: Div| view.flex_none().h_full().bg(surface).child(self.sidebar.clone());
-        let dock = self.panes.as_ref().and_then(|panes| panes.right.clone()).filter(|dock| dock.open && !bots);
+        let dock = self.panes.as_ref().and_then(|panes| panes.right.clone()).filter(|_| self.right_share().is_some());
         let mut dock = dock.map(|dock| self.right_view(&dock, window, cx));
         let column =
             (!maximized).then(|| div().flex().flex_col().flex_1().h_full().min_w_0().child(self.title_bar(window, cx)).children(environments::notice(window, cx)).child(self.panes_view(window, cx)));
-        let mode = if dock.is_none() {
+        let mode = if bots || !self.is_open(Region::Right) {
             "closed"
         } else if maximized {
             "maximized"
@@ -91,12 +99,19 @@ impl Workspace {
             "inline"
         };
         let content =
-            div().tab_group().data("class", "window-content").data("panel-mode", mode).relative().flex().flex_1().h_full().min_w_0().children(column).children(if sheet { None } else { dock.take() });
+            div().tab_group().data("class", "window-content").data("panel-mode", mode).relative().flex().flex_1().h_full().min_w_0().children(column).children(if self.sheet_wide(window, cx) {
+                None
+            } else {
+                dock.take()
+            });
         let page = self.page.as_ref().map(|open| {
             let left = if bots { self.beside(window, cx) } else { 0. };
             div().absolute().top(title_height()).right_0().bottom_0().left(page_px(left, cx)).occlude().flex().bg(back).child(open.view.clone().cached(StyleRefinement::default().size_full()))
         });
-        let drawer = (compact && shown).then(|| {
+        let share = self.shares.sidebar;
+        let in_sight = shown || share > 0.;
+        let drawer = (compact && in_sight).then(|| {
+            let width = window.viewport_size().width - px(12.);
             div()
                 .id("drawer")
                 .track_focus(&self.drawer_focus)
@@ -104,8 +119,9 @@ impl Workspace {
                 .aria_label(tr("Threads", cx))
                 .absolute()
                 .inset_0()
-                .occlude()
-                .bg(gpui_kit::black().opacity(0.32))
+                .overflow_hidden()
+                .when(shown, |drawer| drawer.occlude())
+                .bg(gpui_kit::black().opacity(0.32 * share))
                 .on_mouse_down(MouseButton::Left, cx.listener(|workspace, _, window, cx| workspace.close_drawer(window, cx)))
                 .on_key_down(cx.listener(|workspace, event: &gpui_kit::KeyDownEvent, window, cx| {
                     if event.keystroke.key == "escape" {
@@ -113,10 +129,11 @@ impl Workspace {
                         workspace.close_drawer(window, cx);
                     }
                 }))
-                .child(sidebar(div().w(window.viewport_size().width - px(12.))).id("drawer-panel").occlude().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()))
+                .child(sidebar(div().w(width).ml(width * (share - 1.))).id("drawer-panel").occlude().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()))
         });
         // Tab goes through the sidebar and to its edge before the rest.
-        root.children((shown && !compact).then(|| sidebar(div().w(page_px(self.sidebar_width(window, cx) + 1., cx))).tab_group().tab_index(-2)))
+        let width = page_px(self.sidebar_width(window, cx) + 1., cx);
+        root.children((in_sight && !compact).then(|| sidebar(div().w(width).ml(width * (share - 1.))).tab_group().tab_index(-2)))
             .child(content)
             .children((!compact).then(|| self.rail(window, cx)))
             .children(sheet.then(|| div().id("sheet-backdrop").absolute().inset_0().occlude().on_mouse_down(MouseButton::Left, cx.listener(|workspace, _, _, cx| workspace.close_sheet(cx)))))
@@ -145,6 +162,7 @@ impl Workspace {
     /// The edge of the sidebar: it drags its width, hides it, and brings it back.
     fn rail(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (shown, accent, width) = (self.sidebar_shown(window, cx), look(cx).system_accent, self.sidebar_width(window, cx));
+        let edge = page_px(self.beside(window, cx) - 1., cx);
         let focus = window.use_keyed_state("rail-focus", cx, |_, cx| cx.focus_handle().tab_stop(true).tab_index(-1)).read(cx).clone();
         // With the keyboard its line is the ring.
         let ring = focus_visible(&focus, window).then(|| {
@@ -152,80 +170,85 @@ impl Workspace {
             look(cx).focus_outline
         });
         let lit = matches!(self.drag, Some(Drag::Rail { .. }));
-        let rail = div()
-            .id("sidebar-rail")
-            .data("class", "sidebar-rail")
-            .group("sidebar-rail")
-            .role(gpui_kit::Role::Button)
-            .aria_label(tr(if shown { "Resize Sidebar" } else { "Restore sidebar" }, cx))
-            .track_focus(&focus)
-            .on_key_down(cx.listener(move |workspace, event: &gpui_kit::KeyDownEvent, window, cx| {
-                let step = if event.keystroke.modifiers.shift { 1. } else { 16. };
-                let next = match event.keystroke.key.as_str() {
-                    "enter" | "space" if !shown => {
-                        cx.stop_propagation();
-                        return workspace.toggle_sidebar(window, cx);
-                    }
-                    _ if !shown => return,
-                    "left" => width - step,
-                    "right" => width + step,
-                    "home" | "enter" => SIDEBAR_WIDTH,
-                    _ => return,
-                };
-                cx.stop_propagation();
-                workspace.set_sidebar_width_in(next, window, true, cx);
-            }))
-            .absolute()
-            .occlude()
-            .bottom_0()
-            .map(|rail| {
-                if shown {
-                    rail.top_0().left(page_px(width, cx) - px(8.)).w(px(16.)).cursor(CursorStyle::ResizeLeftRight)
-                } else {
-                    rail.top(title_height()).left_0().w(px(8.)).cursor(CursorStyle::ResizeRight)
-                }
-            })
-            .child(
-                div()
-                    .id("rail-line")
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .map(|line| if shown { line.left(px(7.)).w(px(2.)) } else { line.left_0().w(px(3.)) })
-                    .transition_eased(std::time::Duration::from_millis(150))
-                    .when(lit, |line| line.bg(accent))
-                    .group_hover("sidebar-rail", move |line| line.bg(ring.unwrap_or(accent)))
-                    .when_some(ring, |line, ring| line.rounded_full().bg(ring)),
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |workspace, event: &MouseDownEvent, window, cx| {
+        let rail =
+            div()
+                .id("sidebar-rail")
+                .data("class", "sidebar-rail")
+                .group("sidebar-rail")
+                .role(gpui_kit::Role::Button)
+                .aria_label(tr(if shown { "Resize Sidebar" } else { "Restore sidebar" }, cx))
+                .track_focus(&focus)
+                .on_key_down(cx.listener(move |workspace, event: &gpui_kit::KeyDownEvent, window, cx| {
+                    let step = if event.keystroke.modifiers.shift { 1. } else { 16. };
+                    let next = match event.keystroke.key.as_str() {
+                        "enter" | "space" if !shown => {
+                            cx.stop_propagation();
+                            return workspace.toggle_sidebar(window, cx);
+                        }
+                        _ if !shown => return,
+                        "left" => width - step,
+                        "right" => width + step,
+                        "home" | "enter" => SIDEBAR_WIDTH,
+                        _ => return,
+                    };
                     cx.stop_propagation();
-                    if event.click_count == 2 {
-                        workspace.drag = None;
-                        return workspace.set_sidebar_width_in(SIDEBAR_WIDTH, window, true, cx);
-                    }
-                    workspace.drag = Some(Drag::Rail { from: event.position.x, width, open: shown, shown });
-                    cx.notify();
-                }),
-            );
+                    workspace.set_sidebar_width_in(next, window, true, cx);
+                }))
+                .absolute()
+                .occlude()
+                .bottom_0()
+                .map(|rail| {
+                    if shown { rail.top_0().left(edge - px(8.)).w(px(16.)).cursor(CursorStyle::ResizeLeftRight) } else { rail.top(title_height()).left_0().w(px(8.)).cursor(CursorStyle::ResizeRight) }
+                })
+                .child(
+                    div()
+                        .id("rail-line")
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .map(|line| if shown { line.left(px(7.)).w(px(2.)) } else { line.left_0().w(px(3.)) })
+                        .transition_eased(std::time::Duration::from_millis(150))
+                        .when(lit, |line| line.bg(accent))
+                        .group_hover("sidebar-rail", move |line| line.bg(ring.unwrap_or(accent)))
+                        .when_some(ring, |line, ring| line.rounded_full().bg(ring)),
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |workspace, event: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        if event.click_count == 2 {
+                            workspace.drag = None;
+                            return workspace.set_sidebar_width_in(SIDEBAR_WIDTH, window, true, cx);
+                        }
+                        workspace.drag = Some(Drag::Rail { from: event.position.x, width, open: shown, shown });
+                        cx.notify();
+                    }),
+                );
         tooltip::tip(rail, tr(if shown { "Drag to resize. Double-click to reset." } else { "Click or drag to restore the sidebar." }, cx))
     }
 
     fn title_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (compact, shown) = (Self::compact(window, cx), self.sidebar_shown(window, cx));
         let small = page_width(window, cx) <= 560.;
+        let (gap, end) = if small { (6., 6.) } else { (12., 13.) };
+        // Beside the sidebar it starts closer to its edge, else after the button that opens it, which stays in place.
+        let (beside, closed) = (if compact { 0. } else { self.shares.sidebar }, INSET + 28. + gap);
+        // The panels' buttons are in the dock's header while that is drawn, and in the same place.
+        let taken = self.right_share().map_or(0., |share| if self.sheet_wide(window, cx) { 1. } else { 1. - share }) * if small { 56. } else { 64. };
         let bar = drags_window(div().id("title-bar").data("tag", "header").data("class", "window-titlebar"))
+            .relative()
             .flex()
             .flex_none()
             .items_center()
             .h(title_height())
             .min_w_0()
-            .pl(px(if shown && !compact { 20. } else { INSET }))
-            .pr(px(if small { 6. } else { 13. }))
-            .gap(px(if small { 6. } else { 12. }));
-        let toggle = (!shown || compact)
-            .then(|| Tool::new("Toggle main sidebar", "panel-left-open").command("ade::ToggleSidebar").on_click(cx.listener(|workspace, _, window, cx| workspace.toggle_sidebar(window, cx))));
+            .pl(px(closed + (20. - closed) * beside))
+            .pr(px(end + taken))
+            .gap(px(gap));
+        let toggle = (!shown || compact).then(|| {
+            let tool = Tool::new("Toggle main sidebar", "panel-left-open").command("ade::ToggleSidebar").on_click(cx.listener(|workspace, _, window, cx| workspace.toggle_sidebar(window, cx)));
+            div().absolute().top(px(12.)).left(px(INSET) - page_px(self.beside(window, cx), cx)).child(tool)
+        });
         let history = (!compact).then(|| div().flex().flex_none().items_center().mr(px(0.21)).children(self.history_tools(cx)));
         let broadcast = prefs::get(cx).broadcast_mode.then(|| {
             let (muted, foreground, secondary) = (look(cx).surface_muted, look(cx).foreground, look(cx).text_secondary);
@@ -386,7 +409,7 @@ impl Workspace {
         }
         tools.push(Tool::new("New terminal", "square-terminal").on_click(cx.listener(|workspace, _, _, cx| workspace.new_terminal(None, Region::Bottom, cx))));
         tools.push(self.details_tool().on_click(cx.listener(|workspace, _, _, cx| workspace.toggle_details(cx))));
-        if !self.is_open(Region::Right) {
+        if self.right_share().is_none() {
             tools.extend(self.panel_buttons(window, cx));
         }
         let focus = self.chip("title-tools", cx);

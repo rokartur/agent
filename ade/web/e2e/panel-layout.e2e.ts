@@ -1,4 +1,78 @@
+import type { Page } from "@playwright/test";
 import { expect, newHome, seedIndex, test } from "./app";
+import type { Page as NativePage } from "./gpui/page";
+
+const WINDOW = { width: 1440, height: 900 };
+
+/** Presses `label` with the window's clock held, and reads the window every 20 ms until a slide is over. */
+async function slide(page: Page, label: string) {
+  const clock = (request: Record<string, unknown>) => (page as unknown as NativePage).request<number>("clock", request);
+  const box = async (selector: string) => {
+    const part = page.locator(selector);
+    return (await part.count()) ? part.first().boundingBox() : null;
+  };
+  const frames: { chat: number[]; ends: number[]; picture: unknown; button: number }[] = [];
+  await clock({ held: true });
+  try {
+    await page.getByRole("button", { name: label, exact: true }).click();
+    for (let at = 0; at < 14; at++) {
+      const button = (await page.getByRole("button", { name: label, exact: true }).boundingBox())!;
+      const chat = (await box('[data-tab-content="chat"]'))!;
+      const [sidebar, right, bottom] = [
+        await box(".session-list"),
+        await box('[data-dock="right"]'),
+        await box('[data-dock="bottom"]'),
+      ];
+      const picture = (await box(".chat-backdrop canvas"))!;
+      frames.push({
+        chat: [chat.x, chat.x + chat.width, chat.y + chat.height],
+        // What the chat ends at on each side: a gap or an overlap there is a pane that trails its panel.
+        ends: [sidebar ? sidebar.x + sidebar.width : 0, right?.x ?? WINDOW.width, bottom?.y ?? WINDOW.height],
+        picture: [picture.width, picture.height],
+        button: button.x,
+      });
+      for (let left = 20; left > 0;) left = await clock({ by: left });
+      await clock({});
+    }
+  } finally {
+    await clock({ held: false });
+  }
+  return frames;
+}
+
+test("the sidebar and both docks slide in and out with the chat at their edge, under a toggle that stays, over a backdrop that is not redrawn", async ({
+  launch,
+}) => {
+  const home = newHome();
+  seedIndex(home, [{ id: "first", title: "", command: [process.env.ADE_APP!, "--fake-agent"], cwd: home, updated: 1 }]);
+  const app = await launch(home, { SHELL: "/bin/sh" });
+  const { page } = app;
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.setViewportSize(WINDOW);
+  const panel = page.getByRole("button", { name: "Right panel", exact: true });
+  if ((await panel.getAttribute("aria-pressed")) === "true") await panel.click();
+  await expect.poll(async () => (await page.locator(".chat-backdrop canvas").boundingBox())?.width).toBe(1440);
+  const [sidebar, right, bottom] = ["Toggle main sidebar", "Right panel", "Bottom panel"];
+  for (const label of [sidebar, sidebar, right, right, bottom, bottom]) {
+    const frames = await slide(page, label);
+    for (const { chat, ends, picture, button } of frames) {
+      expect(picture, label).toEqual(frames[0]!.picture);
+      expect(Math.abs(button - frames[0]!.button), `${label} stays in place`).toBeLessThanOrEqual(1);
+      for (const [side, at] of chat.entries())
+        expect(Math.abs(at - ends[side]!), `${label}: ${chat} in ${ends}`).toBeLessThanOrEqual(2);
+    }
+    expect(new Set(frames.map(({ chat }) => String(chat))).size, label).toBeGreaterThan(4);
+  }
+  await expect(page.locator("[data-dock]"), "a closed dock is gone").toHaveCount(0);
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(page.locator("html")).toHaveAttribute("data-reduced-motion", "true");
+  for (const label of [sidebar, right, bottom, bottom]) {
+    const frames = await slide(page, label);
+    expect(new Set(frames.map(({ chat }) => String(chat))).size, `${label}: before and after`).toBeLessThanOrEqual(2);
+  }
+  await app.quit();
+});
 
 test("the right panel shares the header, clamps to the chat and changes to a sheet without losing its width", async ({
   launch,

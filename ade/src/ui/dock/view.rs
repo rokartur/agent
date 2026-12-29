@@ -7,7 +7,7 @@ use gpui_kit::base::ElementExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, Context, CursorStyle, Div, Empty, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Role, SharedString, Stateful, StyleRefinement, Window, canvas, div, point, px,
-    relative, size,
+    size,
 };
 
 use super::layout::{Dock, Group, Id, Node, Region, Zone, tab_key};
@@ -216,6 +216,21 @@ impl Workspace {
         navigation::bottom_limits(viewport, viewport - f32::from(title_height()) * grown(cx))
     }
 
+    /// The width of the right dock however it lies, in the interface's own pixels, and how much of that is still out of
+    /// the window.
+    fn right_dock(&self, window: &Window, cx: &App) -> (Pixels, Pixels) {
+        let viewport = page_width(window, cx);
+        let width = if !self.sheet_wide(window, cx) {
+            self.panel_width(window, cx)
+        } else if viewport <= 760. {
+            (viewport * 0.88).min(384.)
+        } else {
+            (viewport * 0.42).clamp(320., 448.)
+        };
+        let width = page_px(width, cx);
+        (width, if self.maximized() { px(0.) } else { width * (1. - self.shares.right) })
+    }
+
     /// The left dock, the center and the bottom dock.
     pub fn panes_view(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(panes) = self.panes.clone() else { return Empty.into_any_element() };
@@ -225,39 +240,54 @@ impl Workspace {
             Some(notice) if empty => div().flex().flex_1().min_h_0().items_center().justify_center().child(notice).into_any_element(),
             notice => div().flex().flex_col().flex_1().min_h_0().children(notice).child(div().flex().flex_1().min_h_0().child(self.node(&panes.center, Region::Center, window, cx))).into_any_element(),
         };
-        let left = panes.left.as_ref().filter(|dock| dock.open).map(|dock| {
+        let shares = self.shares;
+        let row = page_px(self.row_width(window, cx), cx) - if self.sheet_wide(window, cx) { px(0.) } else { self.right_dock(window, cx).0 * self.right_share().unwrap_or(0.) };
+        let left = panes.left.as_ref().filter(|dock| dock.open || shares.left > 0.).map(|dock| {
+            let width = page_px(dock.size as f32, cx).min(row * 0.48);
             div()
                 .flex()
                 .flex_none()
                 .min_h_0()
                 .min_w_0()
-                .w(page_px(dock.size as f32, cx))
-                .max_w(relative(0.48))
+                .w(width)
+                .ml(width * (shares.left - 1.))
                 .data("dock", "left")
                 .child(div().flex().flex_1().min_w_0().min_h_0().child(self.node(&dock.node, Region::Left, window, cx)))
                 .child(self.dock_handle(Region::Left, cx))
         });
         let (least, most) = self.bottom_limits(window, cx);
-        let bottom = panes.bottom.as_ref().filter(|dock| dock.open).map(|dock| {
+        let bottom = panes.bottom.as_ref().filter(|dock| dock.open || shares.bottom > 0.).map(|dock| {
+            let height = page_px((dock.size as f32).clamp(least, most), cx);
             div()
                 .flex()
                 .flex_col()
                 .flex_none()
                 .min_h_0()
                 .min_w_0()
-                .h(page_px((dock.size as f32).clamp(least, most), cx))
+                .h(height)
+                .mb(height * (shares.bottom - 1.))
                 .data("dock", "bottom")
                 .child(self.dock_handle(Region::Bottom, cx))
                 .child(div().flex().flex_1().min_w_0().min_h_0().child(self.node(&dock.node, Region::Bottom, window, cx)))
         });
-        div().relative().flex().flex_1().min_h_0().min_w_0().children(left).child(div().flex().flex_col().flex_1().min_w_0().child(center).children(bottom)).into_any_element()
+        // A left dock slides out under the sidebar.
+        div()
+            .relative()
+            .flex()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .when(shares.left > 0. && shares.left < 1., |row| row.overflow_hidden())
+            .children(left)
+            .child(div().flex().flex_col().flex_1().min_w_0().child(center).children(bottom))
+            .into_any_element()
     }
 
     /// The right dock: beside the panes from the window's top, over them in a narrow window, or in their place.
     pub fn right_view(&self, dock: &Dock, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let (sheet, maximized) = (self.sheet(window, cx), self.maximized());
+        let (sheet, maximized) = (self.sheet_wide(window, cx), self.maximized());
         let (back, border) = (look(cx).background, look(cx).border);
-        let viewport = page_width(window, cx);
+        let (width, out) = self.right_dock(window, cx);
         let view = div()
             .id("right-dock")
             .data("dock", "right")
@@ -274,8 +304,7 @@ impl Workspace {
         let view = if maximized {
             view.w_full()
         } else if sheet {
-            let width = if viewport <= 760. { (viewport * 0.88).min(384.) } else { (viewport * 0.42).clamp(320., 448.) };
-            view.absolute().top_0().bottom_0().right_0().w(page_px(width, cx)).occlude().shadow(vec![gpui_kit::BoxShadow { offset: point(px(-2.), px(0.)), ..shadow(0.04, 0., 12., 0.) }]).on_key_down(
+            view.absolute().top_0().bottom_0().right(-out).w(width).occlude().shadow(vec![gpui_kit::BoxShadow { offset: point(px(-2.), px(0.)), ..shadow(0.04, 0., 12., 0.) }]).on_key_down(
                 cx.listener(|workspace, event: &KeyDownEvent, _, cx| {
                     if event.keystroke.key == "escape" && !event.is_held {
                         cx.stop_propagation();
@@ -284,7 +313,7 @@ impl Workspace {
                 }),
             )
         } else {
-            view.w(page_px(self.panel_width(window, cx), cx))
+            view.w(width).mr(-out)
         };
         let view = view.child(div().flex().flex_1().min_w_0().min_h_0().child(self.node(&dock.node, Region::Right, window, cx)));
         if sheet || maximized { view.into_any_element() } else { view.child(self.panel_divider(window, cx)).into_any_element() }
@@ -440,7 +469,20 @@ impl Workspace {
                     .pr(page::px(13.))
                     .child(strip)
                     .children(self.panel_menu(window, cx))
-                    .child(div().flex().flex_none().items_center().gap(page::px(4.)).ml_auto().text_color(fade(look(cx).foreground, 0.7)).children(self.panel_buttons(window, cx)))
+                    // In place while the dock slides, and its tabs slide under them.
+                    .child(
+                        div()
+                            .relative()
+                            .right(self.right_dock(window, cx).1)
+                            .bg(look(cx).background)
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .gap(page::px(4.))
+                            .ml_auto()
+                            .text_color(fade(look(cx).foreground, 0.7))
+                            .children(self.panel_buttons(window, cx)),
+                    )
                     .into_any_element(),
             ),
             Some(strip) => Some(div().flex().flex_none().items_center().child(strip).children(self.lane_menu(shown.as_ref(), window, cx)).into_any_element()),
@@ -494,8 +536,12 @@ impl Workspace {
     /// The tab in front of a group.
     fn content(&self, tab: &Tab, region: Region, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let back = look(cx).background;
-        let ground =
-            div().data("tab-content", tab_key(tab)).relative().size_full().overflow_hidden().when(*tab == Tab::Chat || region == Region::Right && self.sheet(window, cx), |ground| ground.bg(back));
+        let ground = div()
+            .data("tab-content", tab_key(tab))
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .when(*tab == Tab::Chat || region == Region::Right && self.sheet_wide(window, cx), |ground| ground.bg(back));
         let chat = *tab == Tab::Chat;
         let Some(open) = self.tabs.get(&tab_key(tab)) else {
             if chat && self.chat().is_none() {
