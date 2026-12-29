@@ -163,7 +163,10 @@ describe("the app icon", () => {
     );
     const drawn = [...shapes, ...moods].map((parts) => {
       const { path, place } = drawEyes({ ...parts, tone: "white" });
-      const points = path.split(/[MLZ]+/).filter(Boolean).map((point) => point.split(" ").map(Number) as [number, number]);
+      const points = path
+        .split(/[MLZ]+/)
+        .filter(Boolean)
+        .map((point) => point.split(" ").map(Number) as [number, number]);
       const sum = (axis: 0 | 1) => +points.reduce((total, point) => total + point[axis], 0).toFixed(3);
       return [iconOf({ ...parts, tone: "white" }), [place, points.length, sum(0), sum(1)]] as const;
     });

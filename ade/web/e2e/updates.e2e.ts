@@ -731,7 +731,9 @@ test.describe("with other computers", () => {
     await expect(dialog).toHaveCount(0);
     await about.getByRole("button", { name: "Update everything…" }).click();
     await answerUntil("Update 2 computers?");
-    expect((await leftOut(dialog)).join("\n")).toMatch(/^beta: Cannot check for updates: agent\.rokartur\.com answered 403\.$/);
+    expect((await leftOut(dialog)).join("\n")).toMatch(
+      /^beta: Cannot check for updates: agent\.rokartur\.com answered 403\.$/,
+    );
     await expect(dialog.getByRole("list", { name: "What this does" })).not.toContainText("npm");
     await dialog.getByRole("button", { name: "Cancel" }).click();
 

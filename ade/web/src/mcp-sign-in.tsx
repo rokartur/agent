@@ -126,8 +126,8 @@ export function McpSignIn({ name, url }: { name: string; url: string }) {
                 ) : (
                   <>
                     <p>
-                      Agent opens the authorization page and keeps this login on this device. Sign in only if you
-                      trust this server.
+                      Agent opens the authorization page and keeps this login on this device. Sign in only if you trust
+                      this server.
                     </p>
                     <details>
                       <summary>OAuth client</summary>

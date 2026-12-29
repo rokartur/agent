@@ -9,7 +9,17 @@ import AxeBuilder from "./gpui/axe";
 import type { Locator, Page } from "@playwright/test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { dialogOver, expect, invoke, type Launch, newHome, removeHome, seedIndex, seedSession, test as base } from "./app";
+import {
+  dialogOver,
+  expect,
+  invoke,
+  type Launch,
+  newHome,
+  removeHome,
+  seedIndex,
+  seedSession,
+  test as base,
+} from "./app";
 import { POWERSHELL } from "./native-chooser";
 
 const H = 3_600_000;

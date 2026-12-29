@@ -20,11 +20,18 @@ async function pack() {
   const blobs: Buffer[] = [];
   const index: Record<string, unknown> = {};
   let offset = 0;
-  for (const [name, { embeddedLangs, embeddedLangsLazy, displayName, aliases, ...grammar }] of [...grammars].sort(([a], [b]) => (a < b ? -1 : 1))) {
+  for (const [name, { embeddedLangs, embeddedLangsLazy, displayName, aliases, ...grammar }] of [...grammars].sort(
+    ([a], [b]) => (a < b ? -1 : 1),
+  )) {
     // As pairs: their order decides between two injections of one priority, and an object's is lost in Rust.
     const injections = Object.entries((grammar as { injections?: Record<string, unknown> }).injections ?? {});
     const blob = gzipSync(JSON.stringify({ ...grammar, injections }), { level: 9 });
-    index[name] = { at: [offset, blob.length], scope: grammar.scopeName, embedded: embeddedLangs ?? [], inject: grammar.injectTo ?? [] };
+    index[name] = {
+      at: [offset, blob.length],
+      scope: grammar.scopeName,
+      embedded: embeddedLangs ?? [],
+      inject: grammar.injectTo ?? [],
+    };
     blobs.push(blob);
     offset += blob.length;
   }
@@ -54,7 +61,11 @@ async function expect(folder: string) {
       langs: [bundledLanguages[lang as keyof typeof bundledLanguages]()],
       engine: createJavaScriptRegexEngine({ forgiving: true }),
     });
-    const { tokens } = highlighter.codeToTokens(readFileSync(join(folder, file), "utf8"), { lang, themes: THEMES, defaultColor: false });
+    const { tokens } = highlighter.codeToTokens(readFileSync(join(folder, file), "utf8"), {
+      lang,
+      themes: THEMES,
+      defaultColor: false,
+    });
     files[file] = tokens.map((line) =>
       line.reduce<[string, string, string][]>((runs, token) => {
         const style = token.htmlStyle as Record<string, string>;

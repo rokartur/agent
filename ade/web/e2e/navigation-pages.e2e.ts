@@ -36,7 +36,9 @@ async function select(page: Page, command: string) {
 }
 const modals = (page: Page) => page.locator(".page-modal");
 const floating = (page: Page) =>
-  page.locator('section[aria-label="Projects"],section[aria-label="Activity"],section[aria-label="Pull requests and issues"]');
+  page.locator(
+    'section[aria-label="Projects"],section[aria-label="Activity"],section[aria-label="Pull requests and issues"]',
+  );
 const overlays = (page: Page) =>
   page.locator(
     '.settings-close, section[aria-label="Projects"],section[aria-label="Activity"],section[aria-label="Pull requests and issues"],[role="region"][aria-label="Usage"]',
