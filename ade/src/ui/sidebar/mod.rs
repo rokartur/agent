@@ -617,12 +617,14 @@ impl Sidebar {
             let this = cx.weak_entity();
             let new = if self.facts.news > 0 { i18n::tr_with("Unread ({n})", &[("n", &self.facts.news.to_string())], cx) } else { i18n::tr("Unread", cx) };
             let chosen = usize::from(self.unread_only(cx));
-            let choice = SegmentedControl::new("seen", i18n::tr("Which sessions and bots", cx), [i18n::tr("All", cx), new], chosen).on_choose(move |chosen, window, cx| {
-                let _ = this.update(cx, |sidebar, cx| {
-                    sidebar.only_new = chosen == 1;
-                    sidebar.changed(window, cx);
-                });
-            });
+            let choice = SegmentedControl::new("seen", i18n::tr("Which sessions and bots", cx), [i18n::tr("All", cx), new], chosen).idle(crate::look::look(cx).text_secondary).on_choose(
+                move |chosen, window, cx| {
+                    let _ = this.update(cx, |sidebar, cx| {
+                        sidebar.only_new = chosen == 1;
+                        sidebar.changed(window, cx);
+                    });
+                },
+            );
             choice.into_any_element()
         });
         super::bots::panel(&self.bots_listed(cx), seen, window, cx)

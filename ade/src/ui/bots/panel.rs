@@ -373,7 +373,7 @@ fn bot_row(id: SharedString, bot: &Bot, view: &Rc<View>, open: Option<&str>, foc
         row = row.bg(tones.active).shadow(outset(tones.edge, 1.));
     }
     if focused {
-        row = row.shadow(inset(tones.ring, 2.));
+        row = row.relative().shadow(inset(tones.ring, 2.)).child(outline(radius::LG, cx));
     }
     if target(cx) == Some(&bot.id) {
         row = row.shadow(inset(tones.blue, 1.)).data("drop", true);
@@ -551,6 +551,11 @@ fn fold(key: String, folded: bool, cx: &mut App) {
     );
 }
 
+/// The kit's own outline of the keyboard's focus, which the web draws around the panel's ring.
+fn outline(corners: impl Into<Pixels>, cx: &App) -> Div {
+    crate::ui::kit::focus_ring(corners, 0., 1., cx)
+}
+
 /// `.sb-text-button`.
 fn text_button(id: impl Into<ElementId>, label: impl Into<SharedString>, window: &mut Window, cx: &mut App) -> Stateful<Div> {
     let (label, over, color) = (label.into(), tones(cx).hover, look(cx).foreground);
@@ -626,7 +631,7 @@ impl Tool {
             .when(self.current, |tool| tool.bg(muted).text_color(over));
         tool = if counted { text(tool, 600, 11., 16.).font_features(tabular()).gap(px(4.)).px(px(6.)) } else { tool.w(px(26.)) };
         if crate::ui::kit::focus_visible(&focus, window) {
-            tool = tool.shadow(inset(tones(cx).ring, 2.));
+            tool = tool.shadow(inset(tones(cx).ring, 2.)).child(outline(radius::MD, cx));
         }
         let tool = tool.child(sign).children(self.count.map(|(count, _)| SharedString::from(amount(count))));
         tooltip::tip(tool, self.title.into())
@@ -687,7 +692,7 @@ fn rooms(panel: &Entity<Panel>, view: &View, listed: &Listed, window: &mut Windo
             row = row.bg(tones.active).shadow(outset(tones.edge, 1.));
         }
         if crate::ui::kit::focus_visible(&focus, window) {
-            row = row.shadow(inset(tones.ring, 2.));
+            row = row.relative().shadow(inset(tones.ring, 2.)).child(outline(radius::LG, cx));
         }
         drawn.push(
             row.on_click(move |_, window, cx| go(BotPlace::Room(to.clone()), window, cx))
@@ -972,7 +977,7 @@ impl Panel {
             .pr(px(8.))
             .child(ground)
             .child(line(color))
-            .when(focused, |row| row.rounded(px(8.)).shadow(inset(tones.ring, 2.)))
+            .when(focused, |row| row.rounded(px(8.)).shadow(inset(tones.ring, 2.)).child(outline(px(8.), cx)))
     }
 
     fn order(&mut self, bot: &Bot, view: &Rc<View>, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -1065,7 +1070,7 @@ impl Panel {
             .rounded(radius::LG)
             .text_color(secondary)
             .hover(move |row| row.bg(tones.hover))
-            .when(crate::ui::kit::focus_visible(&focus, window), |row| row.shadow(inset(tones.ring, 2.)))
+            .when(crate::ui::kit::focus_visible(&focus, window), |row| row.relative().shadow(inset(tones.ring, 2.)).child(outline(radius::LG, cx)))
             .on_click(move |_, _, cx| fold(to.clone(), !collapsed, cx))
             .child(div().min_w_0().truncate().child(SharedString::from(name.to_string())))
             .child(time(bots.len().to_string(), cx).mr_auto())
@@ -1115,17 +1120,22 @@ impl Panel {
             tile = tile.shadow(inset(fade(tint, 0.45), 1.));
         }
         if focused {
-            tile = tile.shadow(inset(tones.ring, 2.));
+            tile = tile.shadow(inset(tones.ring, 2.)).child(outline(px(12.), cx));
         }
         if aimed {
             tile = tile.bg(fade(tint, 0.24)).shadow(inset(tint, 1.5)).data("drop", true);
         }
         let weight = if status == BotStatus::Unread { 650 } else { 500 };
         let foreground = look(cx).foreground;
+        // A name that does not fit fills its line from the left, where a shorter one stands in the middle.
+        let font = gpui_kit::Font { weight: gpui_kit::FontWeight(weight as f32), ..look(cx).sans.clone() };
+        let run = gpui_kit::TextRun { len: bot.name.len(), font, color: foreground, background_color: None, underline: None, strikethrough: None };
+        let room = (self.width - 16.) / columns_in(self.width) as f32 - 12.;
+        let cut = window.text_system().shape_line(bot.name.clone().into(), px(12.), &[run], None).width > px(room);
         let tile = tile
             .children(glow(SharedString::from(format!("face-glow-{}", bot.id)), tint, status == BotStatus::Working, window, cx))
             .child(marked(SharedString::from(format!("face-figure-{}", bot.id)), bot, 38., status, Beside::Face, aimed, window, cx))
-            .child(text(div(), weight, 12., 16.).max_w_full().px(px(2.)).truncate().text_color(foreground).child(SharedString::from(bot.name.clone())));
+            .child(text(div(), weight, 12., 16.).max_w_full().when(cut, gpui_kit::Styled::w_full).px(px(2.)).truncate().text_color(foreground).child(SharedString::from(bot.name.clone())));
         let tile = stands_for(tile, bot, view);
 
         let key = SharedString::from(format!("count-{}", bot.id));
@@ -1163,7 +1173,7 @@ impl Panel {
             .font_features(tabular())
             .hover(move |count| count.text_color(foreground))
             .when(waits, |count| count.invisible().group_hover(group.clone(), |count| count.visible()))
-            .when(count_focused, |count| count.shadow(outset(tones.ring, 2.)))
+            .when(count_focused, |count| count.shadow(outset(tones.ring, 2.)).child(outline(px(9.), cx)))
             .on_click(cx.listener(move |panel, _, window, cx| {
                 // The face under it opens the bot.
                 cx.stop_propagation();
@@ -1298,7 +1308,7 @@ impl RenderOnce for Filter {
             .text_color(color)
             .hover(move |sign| sign.bg(muted).text_color(over));
         if crate::ui::kit::focus_visible(focus, window) {
-            sign = sign.shadow(inset(tones(cx).ring, 2.));
+            sign = sign.shadow(inset(tones(cx).ring, 2.)).child(outline(radius::MD, cx));
         }
         tooltip::tip(sign.child(icon("list-filter", 14.)), "Filter bots".into())
     }

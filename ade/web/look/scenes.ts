@@ -432,6 +432,15 @@ export const SCENES: Record<string, Scene> = {
     };
     return { ...botsHere, web };
   },
+  /** The keyboard on a face, and the row of tabs before it. */
+  get bots_focus(): Scene {
+    const web = async (page: Page) => {
+      await page.keyboard.press("Tab");
+      await page.locator(".bots-face-tile").nth(1).focus();
+      await page.waitForTimeout(700);
+    };
+    return { ...botsHere, web, gpui: ["click label:Search nth=0", "key escape", "wait 600", "key shift-tab", ...Array(16).fill("key tab"), "wait 700"] };
+  },
   bar_archived: { ...clicked(bar(), ["Show archived"]), area: BAR },
   bar_narrow: { ...at("click 104 26", "wait 500"), seed: bar(), size: [640, 700] },
   bar_cli: command("ade::OpenCliSession"),
