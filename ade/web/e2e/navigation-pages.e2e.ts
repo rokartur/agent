@@ -62,7 +62,6 @@ test("NAV-19: footer links and palette replace one page at a time without remoun
     .elementHandle({ timeout: 3000 });
   const screen = await shell.elementHandle();
   for (const [label, , selector] of pages) {
-    await page.locator(".sidebar-tools").hover();
     if (label === "Show activity") await page.getByRole("button", { name: "Notifications", exact: true }).click();
     await page.getByRole("button", { name: label, exact: true }).click({ timeout: 3000 });
     await expect(page.locator(selector)).toBeVisible();

@@ -652,7 +652,6 @@ pub struct Asked<'a> {
     pub current: Option<&'a str>,
     pub dragging: bool,
     pub settled: usize,
-    pub searching: bool,
     pub show_hidden: bool,
     pub show_archived: bool,
     /// Folders that list all their rows and not only the first six.
@@ -680,7 +679,7 @@ struct Building<'a> {
 impl Building<'_> {
     fn shown(&self, row: &Thread) -> bool {
         let prefs = self.asked.prefs;
-        if self.asked.searching || !prefs.hide_tagged {
+        if !prefs.hide_tagged {
             return true;
         }
         let tags = row.kept().map_or(&[][..], |kept| &kept.tags);
@@ -1017,10 +1016,10 @@ impl Stood {
     }
 }
 
-/// The threads the next and previous keys walk, in the list's order. The drafts drop out while a search is open. A
+/// The threads the next and previous keys walk, in the list's order. A
 /// folded group, shelf or folder gives only the open thread, whose row it keeps.
-pub fn traversal(items: &[Item], searching: bool) -> Vec<String> {
-    items.iter().filter_map(Item::row).filter(|row| !(searching && row.shelf == Shelf::Drafts)).map(|row| row.thread.id().to_string()).collect()
+pub fn traversal(items: &[Item]) -> Vec<String> {
+    items.iter().filter_map(Item::row).map(|row| row.thread.id().to_string()).collect()
 }
 
 /// The row the open thread stands at: its own, else the nearest listed thread it was started from, as a coordinator

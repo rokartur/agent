@@ -184,7 +184,7 @@ pub fn section(group: Group, locked: bool, window: &mut Window, cx: &mut App) ->
     let (title, rows) = match group {
         Group::PruneSessions => ("Saved CLI sessions", vec![prune(&limits, cx)]),
         Group::Subagents => {
-            let efforts = ["off", "minimal", "low", "medium", "high", "xhigh", "max"].map(|value| (value.to_string(), tr(value, cx))).to_vec();
+            let efforts = ["off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"].map(|value| (value.to_string(), tr(value, cx))).to_vec();
             let mut field = |id: &str, name: &str, words: &str, kind| {
                 let (name, words) = (tr(name, cx), tr(words, cx));
                 self::field(&limits, id, name, words, kind, window, cx)

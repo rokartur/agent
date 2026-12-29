@@ -157,7 +157,7 @@ test("/reload reattaches to the same session, on Unix with its PID, after a loca
   await input(page).fill("An unsent note.");
   await page.keyboard.press("ControlOrMeta+k");
   const palette = page.getByRole("dialog", { name: "Command palette" });
-  await palette.getByPlaceholder("Run a command...").fill("Restart agent session");
+  await palette.getByPlaceholder("Search commands, projects, and threads...").fill("Restart agent session");
   await palette.getByRole("option", { name: "Restart agent session" }).click();
   const panel = dialog(page, "/reload");
   // Release builds offer to install an update. Never click through that confirmation in a test.

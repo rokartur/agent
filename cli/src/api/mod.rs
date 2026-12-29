@@ -482,6 +482,11 @@ impl Client {
                 on_delta(Delta::Notice(&format!("{} Retrying at standard speed.", error.message)));
                 continue;
             }
+            // The list can offer an access program that the account may not use.
+            if error.message.contains("access_program") && request.as_object_mut().expect("a request is an object").remove("cyber_access").is_some() {
+                on_delta(Delta::Notice(&format!("{} Retrying with the account's default access.", error.message)));
+                continue;
+            }
             // Reasoning another account or model encrypted may not decrypt here (400 invalid_encrypted_content).
             // shortcut: the history keeps it, so each later request on this account fails once more; drop it there if that shows.
             if error.message.contains("encrypted") && drop_blocks(&mut request, codex::is_reasoning) {
@@ -877,6 +882,9 @@ impl Client {
         let chatgpt_base = headroom.as_ref().map_or_else(|| self.chatgpt_base.clone(), |url| format!("{url}/backend-api"));
         let proxy_token = headroom.as_ref().map(|_| headroom_token).filter(|token| !token.is_empty());
         let custom = self.custom_provider(&account.provider);
+        let catalog = self.catalog();
+        let fitted = fit(request, account, catalog.iter().find(|m| m.id == request["model"]));
+        let request = fitted.as_ref().unwrap_or(request);
         let without_google_thoughts;
         let has_google_thoughts = || request["messages"].as_array().into_iter().flatten().filter_map(|m| m["content"].as_array()).flatten().any(is_google_thought);
         let request = if !has_google_thoughts() {
@@ -906,7 +914,6 @@ impl Client {
                     }
                     (call, body, Parser::Messages)
                 } else if custom.api == CustomApi::Responses {
-                    let catalog = self.catalog();
                     let efforts = catalog.iter().find(|m| m.id == request["model"]).map_or(&[][..], |m| &m.efforts);
                     let mut body = codex::request(request, &self.cache_key, efforts, false);
                     body["model"] = json!(id);
@@ -924,8 +931,9 @@ impl Client {
             }
             (accounts::POOL, Secret::Pool { url, token }) if !models::pool_claude(request["model"].as_str().unwrap_or_default()) => {
                 let id = request["model"].as_str().unwrap_or_default();
+                let efforts = catalog.iter().find(|m| m.id == id).map_or(&[][..], |m| &m.efforts);
                 let id = models::pool_id(id).unwrap_or(id);
-                let mut body = if id.starts_with("grok") { xai::request(request, &self.cache_key) } else { codex::request(request, &self.cache_key, &[], codex_web_search) };
+                let mut body = if id.starts_with("grok") { xai::request(request, &self.cache_key) } else { codex::request(request, &self.cache_key, efforts, codex_web_search) };
                 body["model"] = json!(id);
                 let call = self.http.post(format!("{url}/api/v1/pool/v1/responses")).header("x-api-key", token).header("accept", "text/event-stream").header("x-session-id", &self.cache_key);
                 (call, body, Parser::Codex)
@@ -1022,13 +1030,11 @@ impl Client {
                     .header("originator", "pi")
                     .header("accept", "text/event-stream")
                     .header("session-id", &self.cache_key);
-                let catalog = self.catalog();
                 let listed = catalog.iter().find(|m| m.provider == "openai-codex" && m.id == request["model"]);
                 (call, codex::request(request, &self.cache_key, listed.map_or(&[], |m| &m.efforts), codex_web_search), Parser::Codex)
             }
             ("openai-codex", Secret::ApiKey(key)) => {
                 let call = self.http.post(format!("{}/responses", self.openai_base)).header("authorization", format!("Bearer {key}")).header("accept", "text/event-stream");
-                let catalog = self.catalog();
                 let listed = catalog.iter().find(|m| m.provider == "openai-codex" && m.id == request["model"]);
                 (call, codex::request(request, &self.cache_key, listed.map_or(&[], |m| &m.efforts), codex_web_search), Parser::Codex)
             }
@@ -1387,6 +1393,35 @@ impl Client {
         };
         Ok(format!("{pinged}, {usage}"))
     }
+}
+
+/// The request with the nearest the model takes where it takes no such effort, speed or access; None when it takes all.
+fn fit(request: &Value, account: &Account, model: Option<&Model>) -> Option<Value> {
+    let efforts = model.map_or(&[][..], |model| &model.efforts);
+    let claude = account.provider == "anthropic" || (account.is_pool() && request["model"].as_str().is_some_and(models::pool_claude));
+    let asked = request["output_config"]["effort"].as_str();
+    let effort = asked.map(|asked| match asked {
+        "persistent" if !efforts.iter().any(|effort| effort == "persistent") => "max",
+        asked => asked,
+    });
+    let effort = effort.map(|effort| if claude && !efforts.is_empty() { codex::effort(effort, efforts) } else { effort }).filter(|effort| *effort != "none" && Some(*effort) != asked);
+    let slower = request["speed"] == "ultrafast" && model.is_some_and(|model| !model.speeds.is_empty() && !model.speeds.iter().any(|speed| speed == "ultrafast"));
+    let program = request["cyber_access"].as_str();
+    let closed = program.is_some_and(|program| account.provider != "openai-codex" || !account.is_oauth() || !model.is_some_and(|model| model.cyber.iter().any(|known| known == program)));
+    if effort.is_none() && !slower && !closed {
+        return None;
+    }
+    let mut fitted = request.clone();
+    if let Some(effort) = effort {
+        fitted["output_config"]["effort"] = json!(effort);
+    }
+    if slower {
+        fitted["speed"] = json!("fast");
+    }
+    if closed {
+        fitted.as_object_mut().expect("a request is an object").remove("cyber_access");
+    }
+    Some(fitted)
 }
 
 fn moved_to(request: &mut Value, model: &Model) {

@@ -29,7 +29,9 @@ require("node:readline").createInterface({input:process.stdin}).on("line",line=>
 });
 `;
 
-test("one click picks a model with its effort, and the picked models lead the Favorites tab", async ({ launch }) => {
+test("the reasoning offers the levels of the picked model, and the picked models lead the Favorites tab", async ({
+  launch,
+}) => {
   const home = newHome();
   writeFileSync(join(home, "pair.cjs"), adapter);
   const command = [process.execPath, join(home, "pair.cjs")];
@@ -47,18 +49,21 @@ test("one click picks a model with its effort, and the picked models lead the Fa
 
   await model("small").click();
   const row = page.locator("[data-model-picker-row]").filter({ hasText: "large" });
-  await row.hover();
-  await page.screenshot({ path: test.info().outputPath("effort-on-rows.png") });
-  await row.getByRole("button", { name: "Use large with high effort" }).click();
+  await row.click();
   await expect(model("large")).toBeVisible();
-  await expect.poll(picks).toEqual(["model=large", "effort=high"]);
   await expect(page.locator("[data-model-picker-content]")).toHaveCount(0);
+  const effort = page.getByRole("button", { name: /^effort: / });
+  await effort.click();
+  await expect(page.getByRole("menuitemradio")).toHaveText(["Low", "High", "Max"]);
+  await page.screenshot({ path: test.info().outputPath("reasoning.png") });
+  await page.getByRole("menuitemradio", { name: "High", exact: true }).click();
+  await expect.poll(picks).toEqual(["model=large", "effort=high"]);
 
-  // A model without efforts is still picked, and nothing else is asked of the agent.
+  // A model without efforts has no button for them.
   await model("large").click();
-  await page.locator("[data-model-picker-row]").filter({ hasText: "plain" }).hover();
-  await page.getByRole("button", { name: "Use plain with max effort" }).click();
+  await page.locator("[data-model-picker-row]").filter({ hasText: "plain" }).click();
   await expect(model("plain")).toBeVisible();
+  await expect(effort).toHaveCount(0);
   expect(picks()).toEqual(["model=large", "effort=high", "model=plain"]);
 
   await model("plain").click();

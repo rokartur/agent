@@ -3,6 +3,9 @@ import { join } from "node:path";
 import { chat, dialog, input, openSource, submit } from "./serve-command-fixture";
 import { expect, test } from "./serve-fixture";
 
+/** A level as the window writes it. */
+const written = (level: string) => (level === "xhigh" ? "Extra High" : level[0]!.toUpperCase() + level.slice(1));
+
 test("CMD-14: open the active effort menu and step in either direction without changing the draft", async ({
   shared,
 }) => {
@@ -11,11 +14,11 @@ test("CMD-14: open the active effort menu and step in either direction without c
   const effort = chat(page).getByRole("button", { name: /^Effort: / });
   const draft = "Keep the unsent draft";
   await field.fill(draft);
-  await expect(effort).toHaveAccessibleName("Effort: high");
+  await expect(effort).toHaveAccessibleName("Effort: High");
   await field.press("ControlOrMeta+Shift+e");
-  await expect(page.getByRole("menuitemradio", { name: "high", exact: true })).toBeChecked();
-  await page.getByRole("menuitemradio", { name: "off", exact: true }).click();
-  await expect(effort).toHaveAccessibleName("Effort: off");
+  await expect(page.getByRole("menuitemradio", { name: "High", exact: true })).toBeChecked();
+  await page.getByRole("menuitemradio", { name: "Off", exact: true }).click();
+  await expect(effort).toHaveAccessibleName("Effort: Off");
   await expect(field).toBeFocused();
   for (const [key, level] of [
     ["Comma", "max"],
@@ -24,9 +27,9 @@ test("CMD-14: open the active effort menu and step in either direction without c
     ["Comma", "off"],
   ] as const) {
     await field.press("Control+Shift+" + key);
-    await expect(effort).toHaveAccessibleName("Effort: " + level);
+    await expect(effort).toHaveAccessibleName("Effort: " + written(level));
     // One notice, which the next press changes in place.
-    await expect(page.locator("#toasts").getByText(/^Effort: /)).toHaveText(["Effort: " + level]);
+    await expect(page.locator("#toasts").getByText(/^Effort: /)).toHaveText(["Effort: " + written(level)]);
     await expect(page.getByRole("menu")).toHaveCount(0);
     await expect(field).toHaveValue(draft);
     await expect(field).toBeFocused();
@@ -38,9 +41,10 @@ test("CMD-14: open the active effort menu and step in either direction without c
       .locator('[data-session="' + id + '"]')
       .first()
       .click();
-  await expect(chat(page).getByRole("button", { name: "More composer controls" })).toBeVisible();
+  // With little room the button is its icon alone.
+  await expect(effort).toHaveText("");
   await field.press("ControlOrMeta+Shift+e");
-  const current = page.getByRole("menuitemradio", { name: "off", exact: true });
+  const current = page.getByRole("menuitemradio", { name: "Off", exact: true });
   await expect(current).toBeChecked();
   await expect(current).toBeFocused();
   await page.keyboard.press("Escape");
@@ -64,7 +68,7 @@ test("CMD-14: both effort aliases report the source, accept all supported levels
   await status("/effort status", "high", "settings");
   for (const [index, level] of ["off", "minimal", "low", "medium", "high", "xhigh", "max"].entries()) {
     await status((index % 2 ? "/effort " : "/thinking ") + level, level, "session only");
-    await expect(chat(page).getByRole("button", { name: "Effort: " + level, exact: true })).toBeVisible();
+    await expect(chat(page).getByRole("button", { name: "Effort: " + written(level), exact: true })).toBeVisible();
   }
   await status("/thinking status", "max", "session only");
   await status("/effort auto", "high", "settings");
@@ -93,7 +97,7 @@ test("CMD-14: physical punctuation on AZERTY and typed angle brackets on Dvorak 
     for (const type of ["keydown", "keyup"]) {
       await field.dispatchEvent(type, { code, key, ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true });
     }
-    await expect(effort, code + " typing " + key).toHaveAccessibleName("Effort: " + level);
+    await expect(effort, code + " typing " + key).toHaveAccessibleName("Effort: " + written(level));
     await expect(page.getByRole("menu")).toHaveCount(0);
   }
   await expect(field).toHaveValue("keep draft");
@@ -114,11 +118,11 @@ test("CMD-14: keybindings.json accepts all three T3 composer aliases", async ({ 
   const field = input(page);
   const effort = chat(page).getByRole("button", { name: /^Effort: / });
   await field.press("Control+Alt+Shift+i");
-  await expect(effort).toHaveAccessibleName("Effort: xhigh");
+  await expect(effort).toHaveAccessibleName("Effort: Extra High");
   await field.press("Control+Alt+Shift+y");
-  await expect(effort).toHaveAccessibleName("Effort: high");
+  await expect(effort).toHaveAccessibleName("Effort: High");
   await field.press("Control+Alt+Shift+u");
-  await expect(page.getByRole("menuitemradio", { name: "high", exact: true })).toBeChecked();
+  await expect(page.getByRole("menuitemradio", { name: "High", exact: true })).toBeChecked();
   await page.keyboard.press("Escape");
   expect(shared.model.requests).toHaveLength(1);
 });

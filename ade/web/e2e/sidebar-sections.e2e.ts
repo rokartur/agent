@@ -96,7 +96,7 @@ test("BAR-36 Never only exempts the selected thread and survives restart", async
 async function folders(page: Page, turn: "on" | "off") {
   await page.keyboard.press("ControlOrMeta+k");
   const palette = page.getByRole("dialog", { name: "Command palette" });
-  await palette.getByPlaceholder("Run a command...").fill("boring sidebar");
+  await palette.getByPlaceholder("Search commands, projects, and threads...").fill("boring sidebar");
   await palette.getByRole("option", { name: `Turn ${turn} boring sidebar` }).click();
   await expect(palette).toHaveCount(0);
 }
@@ -190,8 +190,6 @@ test("BAR-40 confirmation, cancellation and five seconds of Undo keep archived s
   const start = Date.now();
   await archive.click();
   await expect(undo).toBeVisible();
-  await page.getByRole("searchbox", { name: "Search threads" }).fill("B");
-  await expect(row("b")).toHaveCount(0);
   await expect(undo).toHaveCount(0, { timeout: 8500 });
   expect(Date.now() - start).toBeGreaterThanOrEqual(5000);
   await expect(row("b")).toHaveCount(0);
@@ -256,7 +254,6 @@ test("BAR-09 hidden projects keep their sessions and accept a new one from the p
   await page.getByRole("menuitem", { name: "Hide project", exact: true }).click();
   await expect(row(page, "b")).toHaveCount(0);
   expect(lastRecord(home, "b")?.cwd).toBe(two);
-  await page.locator(".sidebar-tools").hover();
   await page.getByRole("button", { name: "Show hidden projects" }).click();
   const hidden = page.getByTestId("sidebar-hidden-shelf-toggle");
   if (await hidden.count()) await unfold(hidden);
@@ -265,7 +262,7 @@ test("BAR-09 hidden projects keep their sessions and accept a new one from the p
   await expect(row(page, "b")).toHaveCount(0);
   await page.keyboard.press("ControlOrMeta+k");
   const palette = page.getByRole("dialog", { name: "Command palette" });
-  await palette.getByPlaceholder("Run a command...").fill("New session");
+  await palette.getByPlaceholder("Search commands, projects, and threads...").fill("New session");
   await palette.getByRole("option", { name: /^New session(?:$|\s+(?:⌘|Ctrl))/ }).click();
   const menu = page.getByRole("dialog", { name: "New session in…" });
   await menu.getByRole("option").filter({ hasText: two }).click();
@@ -277,7 +274,7 @@ test("BAR-09 hidden projects keep their sessions and accept a new one from the p
   await app.quit();
 });
 
-test("BAR-66 tag filters only affect the list, not the jumper or search", async ({ launch }) => {
+test("BAR-66 tag filters only affect the list, not the jumper or the palette", async ({ launch }) => {
   const home = newHome();
   seedPrefs(home, { hideTaggedThreads: true, hiddenThreadTags: ["bot"] });
   seedIndex(home, [
@@ -289,12 +286,11 @@ test("BAR-66 tag filters only affect the list, not the jumper or search", async 
   const app = await launch(home);
   const { page } = app;
   await expect.poll(() => listed(page)).toEqual(["a", "c"]);
-  const search = page.getByRole("searchbox", { name: "Search threads" });
-  await search.fill("maple");
-  await expect(row(page, "b")).toBeVisible();
-  await search.fill("");
-  await expect(row(page, "b")).toHaveCount(0);
   await page.keyboard.press("ControlOrMeta+k");
+  const palette = page.getByPlaceholder("Search commands, projects, and threads...");
+  await palette.fill("maple");
+  await expect(page.getByRole("option", { name: /Invisible maple/ })).toBeVisible();
+  await palette.fill("");
   await page.keyboard.type("Jump to session");
   await page.keyboard.press("Enter");
   await page.getByPlaceholder("Jump to a session...").fill("maple");
@@ -329,7 +325,6 @@ test("BAR-64 dropping files opens the target draft and skips archived rows", asy
     const box = (await row(page, id).boundingBox())!;
     await systemDrop(app, { x: box.x + box.width / 2, y: box.y + box.height / 2 }, dropped);
   };
-  await page.locator(".sidebar-tools").hover();
   await page.getByRole("button", { name: "Show archived", exact: true }).click();
   await expect(row(page, "c")).toBeVisible();
   await drop("c");
@@ -376,7 +371,7 @@ test("BAR-48 the row, title, command palette and thread.toggleRead switch the sa
   await page.keyboard.press("ControlOrMeta+Shift+u");
   await expect.poll(unread).toBe(false);
   await page.keyboard.press("ControlOrMeta+k");
-  await page.getByPlaceholder("Run a command...").fill("Mark thread read or unread");
+  await page.getByPlaceholder("Search commands, projects, and threads...").fill("Mark thread read or unread");
   await page.getByRole("option", { name: /Mark thread read or unread/ }).click();
   await expect.poll(unread).toBe(true);
   await rowMenu(page, "a", "Mark read");
@@ -434,7 +429,7 @@ test("BAR-48 the latest turn decides, including a quiet schedule, interruption a
   await page.keyboard.press("Escape");
   await page.keyboard.press("ControlOrMeta+Shift+u");
   await page.keyboard.press("ControlOrMeta+k");
-  await page.getByPlaceholder("Run a command...").fill("Mark thread read or unread");
+  await page.getByPlaceholder("Search commands, projects, and threads...").fill("Mark thread read or unread");
   await expect(page.getByRole("option", { name: /Mark thread read or unread/ })).toContainText(
     "This session has no messages to mark unread.",
   );

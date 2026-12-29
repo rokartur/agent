@@ -18,9 +18,8 @@ use crate::agent::lineage::Lineage;
 use crate::agent::permissions::{Decision, MODES, Mode, Request};
 use crate::agent::prompt::{self, Skill};
 use crate::agent::{Agent, Event, workflow};
-use crate::api::models::{Model, PROVIDERS};
+use crate::api::models::{self, Model, PROVIDERS};
 use crate::mcp;
-use crate::settings::THINKING_LEVELS;
 use crate::tools::ask::{self, Answer, Question};
 use crate::tools::hashline::EditorFiles;
 use crate::tools::plan::Plan;
@@ -496,12 +495,14 @@ fn config_options(agent: &Agent) -> Vec<Value> {
         .filter(|model| usable(model) || model.id == agent.model)
         .map(|model| json!({"value": model.id, "name": format!("{} ({})", model.name, model.provider), "description": model.provider}))
         .collect();
-    let efforts: Vec<Value> = THINKING_LEVELS.iter().map(|level| json!({"value": level, "name": level})).collect();
+    let levels = models::levels(catalog.iter().find(|model| model.id == agent.model));
+    let effort = models::nearest(&levels, &agent.effort);
+    let efforts: Vec<Value> = levels.iter().map(|level| json!({"value": level, "name": level})).collect();
     let modes: Vec<Value> = mode_choices().into_iter().map(|(value, name, description)| json!({"value": value, "name": name, "description": description})).collect();
     vec![
         json!({"id": "mode", "name": "Mode", "category": "mode", "type": "select", "currentValue": current_mode(agent), "options": modes}),
         json!({"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": agent.model, "options": models}),
-        json!({"id": "effort", "name": "Effort", "category": "thought_level", "type": "select", "currentValue": agent.effort, "options": efforts}),
+        json!({"id": "effort", "name": "Effort", "category": "thought_level", "type": "select", "currentValue": effort, "options": efforts}),
     ]
 }
 

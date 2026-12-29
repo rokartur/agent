@@ -176,15 +176,32 @@ impl App {
             && let Some(model) = self.model().filter(usable)
         {
             let efforts = Efforts::new(Some(&model), &self.settings.thinking);
-            let choices = efforts.levels.iter().map(|level| json!({"value": level, "name": level})).collect();
-            options.push(select_option("effort", "Effort", "thought_level", efforts.current, choices));
-            // Only these routes accept both priority tiers. A managed ChatGPT
-            // login and single-tier endpoints do not get a three-way picker.
+            let choice = |level: &&str| {
+                let mut choice = json!({"value": level, "name": level});
+                if efforts.default == Some(*level) {
+                    choice["description"] = json!("Default");
+                }
+                choice
+            };
+            options.push(select_option("effort", "Effort", "thought_level", efforts.current, efforts.levels.iter().map(choice).collect()));
+            // Codex's list says which tiers a model has. The other routes here list none and accept both.
             let responses =
                 self.settings.custom_providers.iter().any(|provider| provider.name == model.provider && provider.name != crate::api::meta::PRESET && provider.api == settings::CustomApi::Responses);
-            if self.stream.thread_limit().is_none() && (responses || model.id.starts_with("usagefleet/codex/")) {
-                let speeds = SPEEDS.into_iter().zip(["Standard", "Fast", "Ultrafast"]).map(|(value, name)| json!({"value":value,"name":name})).collect();
-                options.push(select_option("speed", "Speed", "speed", &self.settings.speed, speeds));
+            // A transferred thread keeps to what its sender allowed, and both of these can cost more.
+            if self.stream.thread_limit().is_none() {
+                let unlisted = model.speeds.is_empty() && (responses || model.id.starts_with("usagefleet/codex/"));
+                let has = |speed: &str| speed == "standard" || unlisted || model.speeds.iter().any(|known| known == speed);
+                let speeds: Vec<_> = SPEEDS.into_iter().zip(["Standard", "Fast", "Ultrafast"]).filter(|(value, _)| has(value)).collect();
+                if speeds.len() > 1 {
+                    let current = if has(&self.settings.speed) { self.settings.speed.as_str() } else { "fast" };
+                    options.push(select_option("speed", "Speed", "speed", current, speeds.into_iter().map(|(value, name)| json!({"value":value,"name":name})).collect()));
+                }
+                let names = [("standard", "Standard"), ("daybreak_blue", "Daybreak Blue"), ("daybreak_red", "Daybreak Red")];
+                let programs: Vec<_> = names.into_iter().filter(|(value, _)| model.cyber.iter().any(|known| known == value)).collect();
+                if programs.len() > 1 {
+                    let current = programs.iter().find(|(value, _)| *value == self.settings.cyber_access).unwrap_or(&programs[0]).0;
+                    options.push(select_option("cyber_access", "Cyber Access", "other", current, programs.into_iter().map(|(value, name)| json!({"value":value,"name":name})).collect()));
+                }
             }
         }
         options
@@ -410,6 +427,7 @@ impl App {
             "model" => Choice::Model(value.into()),
             "effort" => Choice::Effort(value.into()),
             "speed" => Choice::Speed(value.into()),
+            "cyber_access" => Choice::CyberAccess(value.into()),
             "mode" if value == "plan" => Choice::Plan,
             "mode" => Choice::Mode(Mode::parse(value).ok_or("Unknown permission mode.")?),
             _ => return Err("Unknown option.".into()),
@@ -424,6 +442,7 @@ impl App {
         match choice {
             Choice::Model(model) | Choice::SaveModel(model) => self.settings.model = model,
             Choice::Speed(speed) => self.settings.speed = speed,
+            Choice::CyberAccess(program) => self.settings.cyber_access = program,
             Choice::EffortPanel { model, level, source, ultracode, save, .. } => {
                 if let Some(id) = model {
                     self.settings.model = id;
@@ -511,7 +530,7 @@ impl App {
             let scroll = self.scroll;
             // Only the visible user message can change styles, never an attached context block.
             self.stop_requested_modes(&display.text);
-            let prompt = if self.ultracode || mentions_ultracode(&display.text) { format!("{text}\n\n{ULTRACODE_NOTE}") } else { text };
+            let prompt = self.with_note(&display.text).map_or(text.clone(), |note| format!("{text}\n\n{note}"));
             let typed = display.text.clone();
             self.push(Item::User(typed.clone()));
             if !display.attachments.is_empty() {

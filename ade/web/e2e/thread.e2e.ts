@@ -441,7 +441,7 @@ test("CHAT-19: Stop during cold launch holds the next prompt until Resume", asyn
   await app.quit();
 });
 
-// A narrow composer folds the agent and model buttons into More composer controls.
+// A narrow composer shows the icons of its pickers alone.
 async function showWidePickers(page: Page) {
   await page.setViewportSize({ width: 1640, height: 920 });
 }
@@ -1223,9 +1223,10 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
   await expect(panel).toHaveCount(0);
   const thread = page.getByTestId("chat");
   const field = thread.getByRole("textbox", { name: "Message" });
-  const compact = thread.getByRole("button", { name: "More composer controls" });
-  await expect(compact).toBeVisible();
-  await compact.click();
+  const picker = (name: string) => thread.getByRole("button", { name, exact: true });
+  await expect(picker("Mode: Ask")).toHaveText("");
+  await expect(picker("Effort: Low")).toHaveText("");
+  await picker("Model: Small").click();
   await expect(page.getByRole("menuitemradio", { name: "Small", exact: true })).toHaveAttribute("aria-checked", "true");
   await page.keyboard.press("Escape");
   await field.fill("keep me");
@@ -1235,18 +1236,16 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
   await expect(field).toBeFocused();
   await field.press("ControlOrMeta+Shift+e");
   const option = (name: string) => page.getByRole("menuitemradio", { name, exact: true });
-  await expect(option("Large")).toHaveAttribute("aria-checked", "true");
+  await expect(picker("Model: Large")).toBeVisible();
   await expect(option("Low")).toBeFocused();
   await option("High").click();
   await expect(field).toBeFocused();
   await field.press("ControlOrMeta+Shift+a");
-  await compact.click();
-  await expect(option("High")).toHaveAttribute("aria-checked", "true");
-  await expect(option("Plan")).toHaveAttribute("aria-checked", "true");
-  await page.keyboard.press("Escape");
+  await expect(picker("Effort: High")).toBeVisible();
+  await expect(picker("Mode: Plan")).toBeVisible();
   await expect(field).toHaveValue("keep me");
   for (const [button, width, height] of [
-    [compact, 28, 24],
+    [picker("Mode: Plan"), 28, 24],
     [thread.locator(".composer-primary").last(), 32, 32],
   ] as const) {
     const box = (await button.boundingBox())!;

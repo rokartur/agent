@@ -1,13 +1,11 @@
-//! The sidebar's foot: Settings and the pages the user keeps there, the undo of the last action, and what shows under
-//! the pointer: keep awake, warnings, the update pill, the bell and Projects. The list's own switches stand over the
-//! list's end (`sidebar.tsx`, `background-awake.tsx`, `bell.tsx`).
+//! The sidebar's foot: Settings and the pages the user keeps there, the undo of the last action, keep awake, warnings,
+//! the update pill, the bell and Projects. The list's own switches stand in a line over it (`sidebar.tsx`, `background-awake.tsx`, `bell.tsx`).
 
 use std::time::Duration;
 
 use ade_core::activity::{Entry, Kind};
 use ade_core::sidebar::Status;
 use ade_host::background::{self, Awake, BackgroundState, Pause, Schedule};
-use gpui_kit::base::{Transition, transition};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, FocusHandle, Role, SharedString, Stateful, Subscription, Task, Toggled, Window, base, div};
 
@@ -26,7 +24,7 @@ use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::overlay::Popup;
 use crate::ui::kit::popover::Popover;
-use crate::ui::kit::{focus_ring, focus_visible, motion, tooltip};
+use crate::ui::kit::{focus_ring, focus_visible, tooltip};
 use crate::ui::nav::{self, Forge, Go, Page};
 use crate::ui::workspace::controls::Tool;
 use crate::ui::{data, diagnostics};
@@ -34,18 +32,11 @@ use crate::ui::{data, diagnostics};
 /// A turn's end reaches the window about when the app lets the computer sleep again, so it is asked once more after
 /// this long.
 const SETTLES: Duration = Duration::from_millis(1000);
-/// The switches' strip over the list's end.
-const STRIP: f32 = 36.;
 
 const AWAKE: &str = "background-state";
 const SCHEDULE: &str = "background-schedule";
 
 pub struct Footer {
-    /// The pointer is over the footer, or over the switches above it.
-    over: bool,
-    over_switches: bool,
-    focus: FocusHandle,
-    switches: FocusHandle,
     awake: Held<BackgroundState>,
     awake_failure: Option<SharedString>,
     settles: Option<Task<()>>,
@@ -61,19 +52,7 @@ impl Footer {
         let awake = query::blocking(AWAKE, |app| Ok(background::background_state(app)), cx);
         let activity = data::activity(cx);
         let heard = [query::watch(&awake, cx), query::watch(&activity, cx)];
-        Footer {
-            over: false,
-            over_switches: false,
-            focus: cx.focus_handle(),
-            switches: cx.focus_handle(),
-            awake,
-            awake_failure: None,
-            settles: None,
-            bell: false,
-            activity,
-            pill: Pill::new(cx),
-            _heard: heard,
-        }
+        Footer { awake, awake_failure: None, settles: None, bell: false, activity, pill: Pill::new(cx), _heard: heard }
     }
 }
 
@@ -115,25 +94,11 @@ fn waiting(entries: &[Entry]) -> Vec<Entry> {
 }
 
 impl Sidebar {
-    fn footer_shown(&self, window: &Window, cx: &App) -> bool {
-        let footer = &self.footer;
-        footer.over || footer.over_switches || footer.focus.contains_focused(window, cx) || footer.switches.contains_focused(window, cx)
-    }
-
-    /// The list's own switches. While none is on they take no room and are neither seen nor hit until the footer is
-    /// pointed at; one that is on keeps them in their place.
-    pub fn switches(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+    /// The list's own switches.
+    pub fn switches(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let view = &self.view;
         let chips = self.chips || has_filter(view);
         let (by_project, archived, hidden) = (view.by_project, view.show_archived, view.show_hidden);
-        let stays = chips || archived || hidden || !by_project;
-        let shown = self.footer_shown(window, cx);
-        // The strip fades in over the list; gone, it leaves at once, as `visibility` does.
-        let seen = transition("switches", if stays || shown { 1f32 } else { 0. }, Transition::new(Duration::from_millis(120)).easing(motion::easing(motion::EASE)), window, cx);
-        if !stays && !shown {
-            self.footer.over_switches = false;
-            return None;
-        }
         let schedules = |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| nav::go(Go::Page(Page::Settings(Some("Scheduled tasks".into()))), window, cx);
         let history = |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| nav::go(Go::Page(Page::Settings(Some("/settings/projects#import-projects".into()))), window, cx);
         let buttons = [
@@ -150,22 +115,7 @@ impl Sidebar {
             icon_button("hidden-projects", if hidden { "Hide hidden projects" } else { "Show hidden projects" }, "eye-off", hidden, window, cx)
                 .on_click(cx.listener(|sidebar, _, window, cx| sidebar.show(|view| view.show_hidden = !view.show_hidden, window, cx))),
         ];
-        let strip = div()
-            .id("switches")
-            .track_focus(&self.footer.switches)
-            .flex()
-            .flex_none()
-            .items_center()
-            .self_end()
-            .gap(px(2.))
-            .pr(px(10.))
-            .opacity(seen)
-            .on_hover(cx.listener(|sidebar, over: &bool, _, cx| {
-                sidebar.footer.over_switches = *over;
-                cx.notify();
-            }))
-            .children(buttons);
-        Some(if stays { strip } else { strip.relative().h(gpui_kit::px(STRIP)).mt(gpui_kit::px(-STRIP)).bg(look(cx).surface).occlude() })
+        div().id("switches").flex().flex_none().items_center().self_end().gap(px(2.)).pr(px(10.)).children(buttons)
     }
 
     pub fn foot(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -189,7 +139,6 @@ impl Sidebar {
             .id("sidebar-tools")
             .data("tag", "footer")
             .data("class", "sidebar-tools")
-            .track_focus(&self.footer.focus)
             .flex()
             .flex_none()
             .items_center()
@@ -199,10 +148,6 @@ impl Sidebar {
             .pb(px(8.))
             .map(|foot| if apart { foot.flex_wrap() } else { foot.h(px(44.)) })
             .text_color(color)
-            .on_hover(cx.listener(|sidebar, over: &bool, _, cx| {
-                sidebar.footer.over = *over;
-                cx.notify();
-            }))
             .children(first)
             .child(settings)
             .children(pages)
@@ -210,13 +155,8 @@ impl Sidebar {
             .child(actions.when(apart, |actions| actions.ml_auto()))
     }
 
-    /// Seen while the footer is pointed at or has the keyboard, or while one of them has something to say.
     fn session_actions(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let news = waiting(self.footer.activity.data(cx).map_or(&[][..], |entries| entries));
-        let held = self.footer.awake.data(cx).is_some_and(|state| state.awake.held);
-        let open = self.footer.bell || self.footer.pill.open;
-        let seen = self.footer_shown(window, cx) || held || open || !news.is_empty();
-        let seen = transition("actions", if seen { 1f32 } else { 0. }, Transition::new(Duration::from_millis(120)).easing(motion::easing(motion::EASE)), window, cx);
         let awake = self.keep_awake(window, cx);
         let this = cx.weak_entity();
         let stop: diagnostics::Stop = std::rc::Rc::new(move |id, turn, window, cx| {
@@ -230,7 +170,7 @@ impl Sidebar {
         let pill = self.update_pill(cx);
         let bell = self.bell(news, cx);
         let projects = icon_button("projects-page", "Projects", "folder-open", false, window, cx).on_click(|_, window, cx| nav::go(Go::Page(Page::Projects), window, cx));
-        div().flex().flex_none().items_center().gap(px(2.)).opacity(seen).children(awake).children(warnings).children(pill).child(bell).child(projects)
+        div().flex().flex_none().items_center().gap(px(2.)).children(awake).children(warnings).children(pill).child(bell).child(projects)
     }
 
     /// The turns that run are others now: the hold on the computer's wake is asked for now and once they settled.

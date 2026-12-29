@@ -13,9 +13,8 @@ const session = (cwd: string, id: string, updated: number, more: Record<string, 
   ...more,
 });
 
-/** One of ADE's own list switches. They take no room in T3 Code's sidebar: pointing at its footer shows them. */
+/** One of ADE's own list switches, which stand over the footer. */
 async function sidebarSwitch(page: Page, name: string) {
-  await page.locator(".sidebar-tools").hover();
   await page.getByRole("button", { name }).click();
 }
 

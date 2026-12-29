@@ -361,9 +361,6 @@ pub fn brand_of(id: &str) -> Option<&'static str> {
     })
 }
 
-/// A long list draws the rows in view alone; a short one is drawn whole.
-pub const VIRTUAL_FROM: usize = 40;
-
 #[cfg(test)]
 #[path = "model_tests.rs"]
 mod tests;

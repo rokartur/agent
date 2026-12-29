@@ -465,7 +465,6 @@ test("BAR-27: pull request cards follow device style and both shelves keep their
     await style(false);
     for (const shelf of shelves()) await expect(shelf).toHaveAttribute("aria-expanded", "false");
     await expect(card()).toHaveCount(0);
-    await page.locator(".sidebar-tools").hover();
     await page.getByRole("button", { name: "Group by project", exact: true }).click();
     await expect(row()).toBeVisible();
   } finally {

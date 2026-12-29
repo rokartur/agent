@@ -20,7 +20,7 @@ use gpui_kit::{
 use super::faces::{Beside, Ghost, Moved, aim, aimed, color_of, glow, inset, line_color, mark, marked, outset, target, time, tones, with_card};
 use super::figure::{Figure, react};
 use super::model::{
-    BotStatus, ByBot, PanelInput, PanelItem, Step, active_work, age, amount, by_bot, columns_in, dropped, folder_name, group_names, inbox, last_active, line_of, named, panel_items, project_bots,
+    BotStatus, ByBot, PanelInput, PanelItem, Step, active_work, age, amount, by_bot, columns_in, dropped, folder_name, group_names, inbox, last_active, line_of, members_of, panel_items, project_bots,
     room_at, rooms_of, shown_bots, status_of, step_in, talk_status, talks_of,
 };
 use super::motion::Move;
@@ -49,8 +49,6 @@ pub fn view(cx: &mut App) -> Held<View> {
 /// How the sidebar asks for its bots.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Listed {
-    /// The sidebar's search.
-    pub query: String,
     /// Only those with something new.
     pub unread: bool,
     /// The projects the list leaves out.
@@ -72,14 +70,22 @@ pub fn in_projects(listed: &Listed, cx: &mut App) -> Vec<(String, Vec<String>)> 
     let Some(view) = shown(cx) else { return Vec::new() };
     let of = by_bot(&view);
     let bots = shown_bots(&view, &prefs::get(cx).filter, &of, listed.unread, &listed.hidden());
-    project_bots(&bots, &listed.query).into_iter().map(|(project, bots)| (project.to_string(), bots.into_iter().map(|bot| bot.id.clone()).collect())).collect()
+    project_bots(&bots).into_iter().map(|(project, bots)| (project.to_string(), bots.into_iter().map(|bot| bot.id.clone()).collect())).collect()
 }
 
-/// How many of the bots the search leaves have something new.
+/// Every bot and group conversation by its name, with the bot's role or who is in the conversation.
+pub fn by_name(cx: &mut App) -> Vec<(BotPlace, String, String)> {
+    let Some(view) = shown(cx) else { return Vec::new() };
+    let bots = view.bots.iter().map(|bot| (BotPlace::Bot(bot.id.clone(), None), bot.name.clone(), bot.role.clone()));
+    let rooms = rooms_of(&view).into_iter().map(|room| (BotPlace::Room(room.id.clone()), room.name.clone(), members_of(room, &view)));
+    bots.chain(rooms).collect()
+}
+
+/// How many of the bots have something new.
 pub fn news(listed: &Listed, cx: &mut App) -> usize {
     let Some(view) = shown(cx) else { return 0 };
     let of = by_bot(&view);
-    named(&shown_bots(&view, &prefs::get(cx).filter, &of, true, &listed.hidden()), &listed.query).len()
+    shown_bots(&view, &prefs::get(cx).filter, &of, true, &listed.hidden()).len()
 }
 
 /// The figures of a folded project's bots (`Miniatures`).
@@ -87,7 +93,7 @@ pub fn miniatures(project: &str, listed: &Listed, window: &mut Window, cx: &mut 
     let view = shown(cx)?;
     let of = by_bot(&view);
     let bots = shown_bots(&view, &prefs::get(cx).filter, &of, listed.unread, &listed.hidden());
-    let (_, bots) = project_bots(&bots, &listed.query).into_iter().find(|(of, _)| *of == project)?;
+    let (_, bots) = project_bots(&bots).into_iter().find(|(of, _)| *of == project)?;
     stack(SharedString::from(format!("bots-of-{project}")), &bots, &of, window, cx).map(IntoElement::into_any_element)
 }
 
@@ -658,14 +664,14 @@ pub fn panel(listed: &Listed, seen: Option<AnyElement>, window: &mut Window, cx:
             .when(failed.is_some(), |line| line.child(text_button("bots-retry", "Retry", window, cx).on_click(|_, _, cx| query::invalidate(BOTS, cx))));
         return Some(div().flex().flex_col().child(line).child(rule).into_any_element());
     };
-    let rooms = if listed.unread { Vec::new() } else { rooms(&panel, &view, listed, window, cx) };
+    let rooms = if listed.unread { Vec::new() } else { rooms(&panel, &view, window, cx) };
     let body = panel.update(cx, |panel, cx| panel.draw(listed, &view, seen, window, cx));
     Some(div().flex().flex_col().child(body).children(rooms).child(rule).into_any_element())
 }
 
 /// The group conversations, over the sessions.
-fn rooms(panel: &Entity<Panel>, view: &View, listed: &Listed, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
-    let (all, rooms) = (panel.read(cx).all_rooms, rooms_of(view, &listed.query));
+fn rooms(panel: &Entity<Panel>, view: &View, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
+    let (all, rooms) = (panel.read(cx).all_rooms, rooms_of(view));
     let here = place(window, cx);
     let tones = tones(cx);
     let mut drawn: Vec<AnyElement> = Vec::new();
@@ -729,7 +735,6 @@ impl Panel {
             filter: &prefs.filter,
             collapsed: &prefs.collapsed,
             projects: listed.by_project,
-            query: &listed.query,
             unread: listed.unread,
             hidden: &hidden,
             columns,

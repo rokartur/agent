@@ -163,7 +163,12 @@ pub fn request(model: &str, max_tokens: u64, thinking: &str, cache_ttl: &str, sy
         request["system"].as_array_mut().unwrap().push(json!({"type": "text", "text": per_session_system}));
     }
     if thinking != "off" {
-        let effort = if thinking == "minimal" { "low" } else { thinking };
+        let effort = match thinking {
+            "minimal" => "low",
+            // The most reasoning, with work given to subagents on top, which is the prompt's to ask for.
+            "ultra" => "max",
+            thinking => thinking,
+        };
         // Same as pi: thinking that no longer matches the history after compaction is dropped instead of failing with 400.
         request["thinking"] = json!({"type": "adaptive", "display": "summarized", "block_binding": {"prefix_mismatch_behavior": "drop_block"}});
         request["output_config"] = json!({"effort": effort});

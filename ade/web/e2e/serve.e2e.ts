@@ -987,7 +987,7 @@ esac
   const { page } = await shared.open();
   await page.keyboard.press("ControlOrMeta+k");
   const palette = page.getByRole("dialog", { name: "Command palette" });
-  await expect(palette.getByPlaceholder("Run a command...")).toBeFocused();
+  await expect(palette.getByPlaceholder("Search commands, projects, and threads...")).toBeFocused();
   await page.keyboard.type("Open Agent CLI session");
   await palette.getByRole("option", { name: "Open Agent CLI session" }).click();
   const panel = page.getByRole("dialog", { name: "Agent CLI sessions" });

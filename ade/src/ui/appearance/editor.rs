@@ -20,7 +20,7 @@ use crate::look::{color, elements, look, radius};
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::input::{Input, InputState};
 use crate::ui::kit::textarea::{Textarea, TextareaState};
-use crate::ui::settings::layout::{Frame, NAVIGATION, RAIL, problem};
+use crate::ui::settings::layout::{Frame, problem};
 
 pub(super) struct Editor {
     pub theme: String,
@@ -366,8 +366,7 @@ impl Render for Editor {
                 .child(crate::look::text(div(), 700, 14., 20.).child(color.clone()))
                 .child(div().min_w_0().flex_1().child(format!(": {said}")))
         });
-        let frame = Frame::of(window, cx);
-        let room = (frame.page - if frame.narrow { RAIL } else { NAVIGATION } - 32.).min(760.) - 2. - 32.;
+        let room = Frame::of(window, cx).room() - 32.;
         // 280 px at least, and 16 px between two.
         let across = columns(room - 4., 276.);
         let fields: Vec<AnyElement> = (0..TOKENS.len()).map(|at| self.field(at, window, cx)).collect();

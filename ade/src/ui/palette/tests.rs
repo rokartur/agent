@@ -49,6 +49,18 @@ fn a_key_of_the_window_runs_one_of_the_first_rows(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_palette_opens_to_what_can_be_done_and_the_last_sessions(cx: &mut TestAppContext) {
+    let (stage, cx) = opened(cx, Kind::Commands);
+    let all = rows(cx);
+    assert_eq!(all[all.len() - 3..], ["Fix the login", "Write the docs", "Ship it"]);
+    assert!(says("Recent threads", cx) && !all.iter().any(|label| label == "Quit"));
+    cx.simulate_input("docs");
+    assert!(rows(cx).iter().any(|label| label == "Write the docs"));
+    cx.simulate_keystrokes("end enter");
+    assert_eq!(stage.went(), [Go::Session("two".into())]);
+}
+
+#[gpui_kit::test]
 fn a_command_runs_and_one_that_cannot_says_why_and_stays(cx: &mut TestAppContext) {
     let (stage, cx) = opened(cx, Kind::Commands);
     cx.simulate_input("restart agent session");
@@ -74,8 +86,7 @@ fn an_entry_with_a_list_of_its_own_opens_it_and_backspace_goes_back(cx: &mut Tes
     cx.simulate_input("widgets");
     cx.simulate_keystrokes("enter");
     assert_eq!(rows(cx).first().map(String::as_str), Some("Open project"));
-    // Nothing is highlighted in a list nobody typed into yet.
-    cx.simulate_keystrokes("down");
+    // The first row of a list has the highlight from the start.
     cx.simulate_keystrokes("enter");
     assert_eq!(stage.went(), [Go::Project("/work/widgets".into())]);
 }

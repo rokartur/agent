@@ -274,6 +274,6 @@ impl AppearancePage {
             cx,
         );
         let lines = Lines::default().row(plain_row(true).children([shapes, tones, moods])).row(row(None, "Distance", "How near the figure stands.", distance, window, cx));
-        section("App icon", Some(rows::APP_ICON), lines, window, cx)
+        section("App icon", Some(rows::APP_ICON), lines, cx)
     }
 }

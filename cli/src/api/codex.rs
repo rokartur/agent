@@ -8,7 +8,7 @@ use crate::api::{ApiError, Delta, Reply, Usage};
 const REASONING: &str = "openai-reasoning:";
 
 /// Responses efforts, lowest first; `none` is the agent's "off".
-const EFFORTS: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+const EFFORTS: [&str; 9] = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"];
 
 /// Turns an Anthropic Messages request into a Codex Responses body, like pi-ai's openai-codex-responses.
 /// `efforts` is the model's `supported_reasoning_levels`, empty when unknown.
@@ -60,6 +60,8 @@ pub fn request(anthropic: &Value, cache_key: &str, efforts: &[String], native_we
         })
         .collect();
     let effort = effort(anthropic["output_config"]["effort"].as_str().unwrap_or("none"), efforts);
+    // The API's name for Codex's persistent reasoning.
+    let effort = if effort == "persistent" { "disabled" } else { effort };
     let reasoning = if effort == "none" { json!({"effort": "none"}) } else { json!({"effort": effort, "summary": "auto"}) };
     let mut body = json!({
         "model": anthropic["model"],
@@ -86,6 +88,9 @@ pub fn request(anthropic: &Value, cache_key: &str, efforts: &[String], native_we
         Some("ultrafast") => body["service_tier"] = json!("ultrafast"),
         _ => {}
     }
+    if let Some(program) = anthropic["cyber_access"].as_str() {
+        body["access_programs"] = json!({"cyber": program});
+    }
     body
 }
 
@@ -94,7 +99,7 @@ pub(super) fn effort<'a>(asked: &'a str, listed: &'a [String]) -> &'a str {
     let rank = |effort: &str| EFFORTS.iter().position(|e| *e == effort);
     let known: Vec<(usize, &str)> = listed.iter().filter_map(|e| Some((rank(e)?, e.as_str()))).collect();
     if known.is_empty() {
-        return if asked == "max" { "xhigh" } else { asked };
+        return if matches!(asked, "max" | "ultra" | "persistent") { "xhigh" } else { asked };
     }
     let Some(wanted) = rank(asked) else { return asked };
     let below = known.iter().filter(|(rank, _)| *rank <= wanted).max();
@@ -293,6 +298,8 @@ mod tests {
         assert_eq!(sent(Some("xhigh"), &listed[..3]), "high");
         assert_eq!(sent(Some("max"), &[]), "xhigh");
         assert_eq!(sent(None, &[]), "none");
+        assert_eq!((sent(Some("persistent"), &listed), sent(Some("persistent"), &["high", "persistent"].map(String::from))), (json!("ultra"), json!("disabled")));
+        assert_eq!(sent(Some("persistent"), &[]), "xhigh");
     }
 
     #[test]
@@ -319,6 +326,7 @@ mod tests {
         assert_eq!(tier(json!("fast")), "priority");
         assert_eq!(tier(json!("ultrafast")), "ultrafast");
         assert_eq!(tier(Value::Null), Value::Null);
+        assert_eq!(request(&json!({"model": "m", "messages": [], "cyber_access": "daybreak_blue"}), "k", &[], false)["access_programs"], json!({"cyber": "daybreak_blue"}));
     }
 
     #[test]

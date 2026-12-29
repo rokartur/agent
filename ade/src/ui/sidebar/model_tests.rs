@@ -132,7 +132,7 @@ fn grouped(more: Value) -> Prefs {
 static NONE: std::sync::LazyLock<Aliases> = std::sync::LazyLock::new(Aliases::new);
 
 pub fn asked(prefs: &Prefs) -> Asked<'_> {
-    Asked { prefs, current: None, dragging: false, settled: SETTLED_FIRST, searching: false, show_hidden: false, show_archived: false, whole: &[], aliases: &NONE }
+    Asked { prefs, current: None, dragging: false, settled: SETTLED_FIRST, show_hidden: false, show_archived: false, whole: &[], aliases: &NONE }
 }
 
 fn built(rows: &[Rc<Thread>], asked: Asked) -> Vec<Item> {
@@ -428,11 +428,10 @@ fn the_folders_keep_the_order_the_preferences_ask_for() {
 }
 
 #[test]
-fn hidden_tags_leave_the_list_but_not_a_search() {
+fn hidden_tags_leave_the_list() {
     let rows = list([made("a"), made("b").kept(json!({ "tags": ["bot"] }))]);
     let prefs = prefs(json!({ "hideTaggedThreads": true, "hiddenThreadTags": ["bot"] }));
     assert_eq!(keys(&built(&rows, asked(&prefs))), ["boundary:active", "row:a", "spacer", "shelf:settled"]);
-    assert!(keys(&built(&rows, Asked { searching: true, ..asked(&prefs) })).contains(&"row:b".into()));
     let other = self::prefs(json!({ "hideTaggedThreads": true, "hiddenThreadTags": ["wip"] }));
     assert!(keys(&built(&rows, asked(&other))).contains(&"row:b".into()));
     let any = self::prefs(json!({ "hideTaggedThreads": true }));
@@ -454,7 +453,7 @@ fn inbox_rows() -> Rows {
 #[test]
 fn the_next_and_previous_keys_walk_the_list_round() {
     let prefs = prefs(json!({ "shelvesExpanded": { "snoozed": true, "settled": true } }));
-    let order = traversal(&built(&inbox_rows(), Asked { current: Some("a"), ..asked(&prefs) }), false);
+    let order = traversal(&built(&inbox_rows(), Asked { current: Some("a"), ..asked(&prefs) }));
     assert_eq!(order, ["d", "p", "w", "a", "b", "s", "t"]);
     let step = |from, forward| adjacent(&order, from, forward).map(String::as_str);
     assert_eq!([step(Some("a"), true), step(Some("a"), false), step(Some("t"), true), step(Some("d"), false)], [Some("b"), Some("w"), Some("d"), Some("t")]);
@@ -462,21 +461,20 @@ fn the_next_and_previous_keys_walk_the_list_round() {
     assert_eq!([step(Some("gone"), true), step(Some("gone"), false), step(None, true), step(None, false)], [Some("d"), Some("t"), Some("d"), Some("t")]);
     let only = ["a".to_string()];
     assert_eq!((adjacent(&only, Some("a"), true), adjacent(&only, Some("x"), false), adjacent(&[], None, true)), (None, Some(&only[0]), None));
-    assert_eq!(traversal(&built(&inbox_rows(), asked(&prefs)), true), ["p", "w", "a", "b", "s", "t"]);
 }
 
 #[test]
 fn the_keys_skip_what_a_fold_hides_but_not_the_open_thread() {
     let folded = prefs(json!({ "shelvesExpanded": { "working": false } }));
-    assert_eq!(traversal(&built(&inbox_rows(), Asked { current: Some("s"), ..asked(&folded) }), false), ["d", "p", "a", "b", "s"]);
+    assert_eq!(traversal(&built(&inbox_rows(), Asked { current: Some("s"), ..asked(&folded) })), ["d", "p", "a", "b", "s"]);
     let groups = grouped(json!({ "threadGroups": [{"id": "g1", "name": "Launch", "collapsed": true}] }));
     let rows = list([made("a"), made("m1").group("g1"), made("m2").group("g1")]);
-    assert_eq!(traversal(&built(&rows, Asked { current: Some("m2"), ..asked(&groups) }), false), ["a", "m2"]);
+    assert_eq!(traversal(&built(&rows, Asked { current: Some("m2"), ..asked(&groups) })), ["a", "m2"]);
     let boring = prefs(json!({ "boringSidebarEnabled": true, "collapsedProjectFolders": ["/work/other"] }));
     let rows = list([made("a").updated(NOW - 1_000), made("o1").project("/work/other"), made("o2").project("/work/other")]);
-    assert_eq!(traversal(&built(&rows, Asked { current: Some("o2"), ..asked(&boring) }), false), ["a", "o2"]);
+    assert_eq!(traversal(&built(&rows, Asked { current: Some("o2"), ..asked(&boring) })), ["a", "o2"]);
     let crew = list([made("c").with(|made| made.children.push(self::made("c1"))), made("z")]);
-    assert_eq!(traversal(&built(&crew, asked(&Prefs::default())), false), ["c", "c1", "z"]);
+    assert_eq!(traversal(&built(&crew, asked(&Prefs::default()))), ["c", "c1", "z"]);
 }
 
 #[test]

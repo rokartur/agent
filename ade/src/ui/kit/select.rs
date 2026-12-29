@@ -437,7 +437,7 @@ impl RenderOnce for Select {
             .min_w_0()
             .gap(px(6.))
             .when(self.label_shown, |select| select.child(text(div(), 500, 14., 20.).id(part("label")).on_click(move |_, window, cx| focus.focus(window, cx)).child(self.label)))
-            .child(Anchored { child: control, popup, opens, at, floating, over: None })
+            .child(Anchored { id: None, child: control, popup, opens, at, floating, over: None })
             .children(self.description.map(|line| text(div(), 400, 12., 16.).text_color(muted).child(line)))
     }
 }

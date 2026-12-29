@@ -22,7 +22,7 @@ use crate::ui::kit::popover::{Align, Popover};
 use crate::ui::kit::segmented_control::SegmentedControl;
 use crate::ui::kit::switch::Switch;
 use crate::ui::kit::{focus_ring, focus_visible, part, tabular};
-use crate::ui::settings::layout::{anchor, glyph_button, press};
+use crate::ui::settings::layout::{Section, anchor, framed, glyph_button, hairline, press};
 
 /// The parts of a card one under the other. Only two rows that follow each other have a line between them.
 #[derive(Default)]
@@ -40,7 +40,7 @@ impl Lines {
     }
 
     pub fn stack(self, gap: f32, cx: &App) -> Div {
-        let line = look(cx).border;
+        let line = hairline(cx);
         let mut before = false;
         div().flex().flex_col().gap(px(gap)).children(self.0.into_iter().map(move |(row, element)| {
             let ruled = row && std::mem::replace(&mut before, row);
@@ -51,20 +51,15 @@ impl Lines {
 }
 
 pub(super) fn card(lines: Lines, cx: &App) -> Div {
-    let look = look(cx);
-    lines.stack(0., cx).rounded(radius::XL).border_1().border_color(look.border).bg(look.surface)
+    framed(lines.stack(0., cx), cx)
 }
 
-pub(super) fn section(title: &'static str, id: Option<&'static str>, lines: Lines, window: &mut Window, cx: &mut App) -> AnyElement {
-    let heading = text(div(), 600, 13., 18.).id("heading").role(Role::Heading).aria_level(2).pb(px(8.)).text_color(look(cx).text_secondary).child(title);
-    let body = div().flex().flex_col().child(heading).child(card(lines, cx));
+pub(super) fn section(title: &'static str, id: Option<&'static str>, lines: Lines, cx: &App) -> AnyElement {
+    let section = Section::new(title).region().fixed().child(card(lines, cx));
     match id {
-        Some(id) => anchor(body, id, window, cx),
-        None => body.id(title),
+        Some(id) => section.id(id).into_any_element(),
+        None => section.into_any_element(),
     }
-    .role(Role::Region)
-    .aria_label(title)
-    .into_any_element()
 }
 
 /// A row's own box. A stacked one has its parts one under the other.

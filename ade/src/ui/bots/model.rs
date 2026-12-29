@@ -388,21 +388,16 @@ fn captains_first<'a>(bots: &[&'a Bot]) -> Vec<&'a Bot> {
     captains
 }
 
-/// The bots listed among their project's sessions, by project in the order they come. A search keeps those it names.
-pub fn project_bots<'a>(bots: &[&'a Bot], query: &str) -> Vec<(&'a str, Vec<&'a Bot>)> {
+/// The bots listed among their project's sessions, by project in the order they come.
+pub fn project_bots<'a>(bots: &[&'a Bot]) -> Vec<(&'a str, Vec<&'a Bot>)> {
     let mut projects: Vec<(&str, Vec<&Bot>)> = Vec::new();
-    for bot in captains_first(&named(bots, query)).into_iter().filter(|bot| !bot.project.is_empty()) {
+    for bot in captains_first(bots).into_iter().filter(|bot| !bot.project.is_empty()) {
         match projects.iter_mut().find(|(project, _)| *project == bot.project) {
             Some((_, bots)) => bots.push(bot),
             None => projects.push((&bot.project, vec![bot])),
         }
     }
     projects
-}
-
-pub fn named<'a>(bots: &[&'a Bot], query: &str) -> Vec<&'a Bot> {
-    let words = query.trim().to_lowercase();
-    bots.iter().copied().filter(|bot| words.is_empty() || format!("{} {}", bot.name, bot.role).to_lowercase().contains(&words)).collect()
 }
 
 /// What a folder is called: its last part.
@@ -417,7 +412,6 @@ pub struct PanelInput<'a> {
     pub collapsed: &'a [String],
     /// The sidebar lists the projects, each with its bots; otherwise the panel does, under a heading for each.
     pub projects: bool,
-    pub query: &'a str,
     /// Only the bots with something new.
     pub unread: bool,
     /// Projects the user hid: their bots go with them.
@@ -430,7 +424,7 @@ pub struct PanelInput<'a> {
 
 pub fn panel_items<'a>(input: &PanelInput<'a>) -> Vec<PanelItem<'a>> {
     let all = shown_bots(input.view, input.filter, input.of, input.unread, input.hidden);
-    let shown = captains_first(&named(&all, input.query));
+    let shown = captains_first(&all);
     let mut items = Vec::new();
     let free: Vec<&Bot> = shown.iter().copied().filter(|bot| bot.project.is_empty()).collect();
     let stand = |bots: &[&'a Bot], items: &mut Vec<PanelItem<'a>>| {
@@ -461,11 +455,11 @@ pub fn panel_items<'a>(input: &PanelInput<'a>) -> Vec<PanelItem<'a>> {
         heading(format!("group:{name}"), &name, "", free.iter().copied().filter(|bot| bot.group == name).collect(), &mut items);
     }
     if !input.projects {
-        for (project, bots) in project_bots(&shown, "") {
+        for (project, bots) in project_bots(&shown) {
             heading(format!("project:{project}"), folder_name(project), project, bots, &mut items);
         }
     }
-    if shown.is_empty() && input.query.trim().is_empty() {
+    if shown.is_empty() {
         items.push(PanelItem::Note(if input.unread {
             "No bot has anything new"
         } else if input.filter.on() {
@@ -508,20 +502,16 @@ pub fn group_names<'a>(bots: impl IntoIterator<Item = &'a Bot>) -> Vec<String> {
 }
 
 /// The group conversations, the newest first; a search finds them by name and by member.
-pub fn rooms_of<'a>(view: &'a View, search: &str) -> Vec<&'a Room> {
-    let words = search.trim().to_lowercase();
-    let name = |id: &String| view.bots.iter().find(|bot| bot.id == *id).map_or("", |bot| bot.name.as_str());
-    let found = |room: &&Room| {
-        let mut said = room.name.clone();
-        for member in &room.members {
-            said.push(' ');
-            said.push_str(name(member));
-        }
-        said.to_lowercase().contains(&words)
-    };
-    let mut rooms: Vec<&Room> = view.rooms.iter().filter(found).collect();
+pub fn rooms_of(view: &View) -> Vec<&Room> {
+    let mut rooms: Vec<&Room> = view.rooms.iter().collect();
     rooms.sort_by_key(|room| std::cmp::Reverse(room_at(room)));
     rooms
+}
+
+/// Who is in the room, by name.
+pub fn members_of(room: &Room, view: &View) -> String {
+    let names = room.members.iter().filter_map(|id| view.bots.iter().find(|bot| bot.id == *id)).map(|bot| bot.name.as_str());
+    names.collect::<Vec<_>>().join(", ")
 }
 
 pub fn room_at(room: &Room) -> u64 {

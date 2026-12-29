@@ -458,12 +458,12 @@ fn a_palette_runs_the_highlighted_row_or_the_best_match(cx: &mut TestAppContext)
         window.refresh();
     });
     cx.run_until_parked();
-    // Nothing is highlighted yet.
+    // The first row is highlighted from the start.
     cx.simulate_keystrokes("enter");
-    assert!(taken(&log).is_empty());
-    cx.simulate_keystrokes("up enter");
+    assert_eq!(taken(&log), ["Choose(\"new\")"]);
+    cx.simulate_keystrokes("end enter");
     assert_eq!(taken(&log), ["Choose(\"theme\")"]);
-    cx.simulate_keystrokes("down down enter");
+    cx.simulate_keystrokes("up enter");
     assert!(taken(&log).is_empty(), "a row with a reason does not run");
     cx.simulate_input("look");
     taken(&log);

@@ -118,7 +118,7 @@ test("KEY-20 KEY-23: question mark toggles help only on an empty field and Shift
   await field.press("Shift+Tab");
   await expect.poll(() => settings().thinking).toBe("xhigh");
   const effort = chat(page).getByRole("button", { name: /^Effort: / });
-  await expect(effort).toHaveAttribute("aria-label", /xhigh/i);
+  await expect(effort).toHaveAttribute("aria-label", /Extra High/);
   await field.press("Shift+Tab");
   await expect(effort).toHaveAttribute("aria-label", /max/i);
   expect(settings().thinking).toBe("xhigh");
@@ -137,7 +137,7 @@ test("KEY-38 KEY-39 KEY-40: Alt+T cycles effort, Alt+P opens the model picker an
   await field.fill("Keep this draft");
   const effort = chat(page).getByRole("button", { name: /^Effort: / });
   await field.press("Alt+t");
-  await expect(effort).toHaveAttribute("aria-label", /xhigh/i);
+  await expect(effort).toHaveAttribute("aria-label", /Extra High/);
   await expect.poll(() => settings().thinking).toBe("xhigh");
   await field.press("Alt+t");
   await expect(effort).toHaveAttribute("aria-label", /max/i);
@@ -299,7 +299,7 @@ test("CMD-10: the shortcut toggles the provider picker and jumps within the filt
   await expect(search).toBeFocused();
   await expect(owner("fixture")).toHaveAttribute("aria-pressed", "true");
   await expect(row("fixture/first")).toHaveAttribute("aria-checked", "true");
-  await expect(row("fixture/first")).toContainText("200k context");
+  await expect(row("fixture/first").getByTitle(/200k context/)).toBeVisible();
   await toggle();
   await expect(search).toHaveCount(0);
   await expect(field).toBeFocused();
@@ -314,7 +314,7 @@ test("CMD-10: the shortcut toggles the provider picker and jumps within the filt
   }
   await key("ControlOrMeta+Shift+ArrowDown");
   await expect(owner("orchard")).toHaveAttribute("aria-pressed", "true");
-  await expect(row("orchard/pear-9")).toContainText("128k context");
+  await expect(row("orchard/pear-9").getByTitle(/128k context/)).toBeVisible();
   await key("ControlOrMeta+Shift+ArrowUp");
   await expect(owner("fixture")).toHaveAttribute("aria-pressed", "true");
   await key("ControlOrMeta+9");
@@ -383,7 +383,7 @@ test("CMD-10: T3 aliases can rebind the picker and its model jumps only while op
   await field.press("ControlOrMeta+Shift+u");
   await expect(search).toBeFocused();
   await page.keyboard.press("ArrowDown");
-  await expect(page.getByRole("menuitemradio", { name: "fixture/first", exact: true })).toBeFocused();
+  await expect(search).toBeFocused();
   await page.keyboard.press("ArrowLeft");
   await expect(
     page.getByRole("toolbar", { name: "Model providers" }).getByRole("button", { name: "fixture" }),

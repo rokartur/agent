@@ -8,10 +8,11 @@
     "$schema": { "type": "string" },
     "shell": { "enum": ["auto", "bash", "pwsh", "powershell", "cmd"], "default": "auto", "description": "Windows shell for the shell tool and ! commands. Auto tries Git Bash, PowerShell 7, then Windows PowerShell 5.1. The model sees the tool as Bash, PowerShell or Cmd. Restart after changing." },
     "model": { "type": "string", "default": "claude-opus-5-5" },
-    "thinking": { "enum": ["off", "minimal", "low", "medium", "high", "xhigh", "max"], "default": "high" },
+    "thinking": { "enum": ["off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"], "default": "high" },
     "default_model": { "type": "string", "default": "", "description": "Model each start and /clear begin on; when set, /model picks last until /clear and are not saved." },
-    "default_thinking": { "enum": ["", "off", "minimal", "low", "medium", "high", "xhigh", "max"], "default": "", "description": "Thinking level each start and /clear begin on; when set, /effort updates it, and other thinking changes last until /clear and are not saved." },
+    "default_thinking": { "enum": ["", "off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"], "default": "", "description": "Thinking level each start and /clear begin on; when set, /effort updates it, and other thinking changes last until /clear and are not saved." },
     "speed": { "enum": ["standard", "fast", "ultrafast"], "default": "standard", "description": "Faster output at a higher price: Anthropic speed fast (ultrafast counts as fast), OpenAI Codex service_tier priority or ultrafast." },
+    "cyber_access": { "enum": ["", "standard", "daybreak_blue", "daybreak_red"], "default": "", "description": "Cyber Access program a ChatGPT login asks for on the OpenAI Codex models that offer a choice; empty leaves it to the account." },
     "cache_ttl": { "enum": ["5m", "1h"], "default": "5m", "description": "Anthropic prompt cache lifetime; 1h writes cost more." },
     "message_threads": { "type": "boolean", "default": true, "description": "Anthropic turns send only the new messages, and the API keeps the conversation between them (message threads beta). Off behind headroom or ANTHROPIC_BASE_URL." },
     "permission_mode": { "enum": ["ask", "accept edits", "auto", "full access"], "default": "ask" },
@@ -204,7 +205,7 @@
       "additionalProperties": false,
       "properties": {
         "concurrency": { "type": "integer", "minimum": 1, "default": 4 },
-        "implementation_effort": { "enum": ["off", "minimal", "low", "medium", "high", "xhigh", "max"], "default": "medium" },
+        "implementation_effort": { "enum": ["off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"], "default": "medium" },
         "model": { "type": "string", "default": "", "description": "Model for a subagent call that names none; empty means the parent's." },
         "max_running": { "oneOf": [{ "type": "integer", "minimum": 1 }, { "const": "unlimited" }], "default": "unlimited", "description": "Subagents one session runs at once." },
         "max_sessions": { "oneOf": [{ "type": "integer", "minimum": 1 }, { "const": "unlimited" }], "default": "unlimited", "description": "Sessions one session keeps running through StartSession on a computer, idle ones included. All agents together keep at most 8 there." }

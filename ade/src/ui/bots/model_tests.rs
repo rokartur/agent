@@ -141,7 +141,6 @@ struct Panel<'a> {
     filter: PanelFilter,
     collapsed: &'a [String],
     projects: bool,
-    query: &'a str,
     unread: bool,
     columns: usize,
     unfolded: Option<&'a str>,
@@ -149,7 +148,7 @@ struct Panel<'a> {
 
 impl<'a> Panel<'a> {
     fn of(view: &'a View) -> Panel<'a> {
-        Panel { view, filter: PanelFilter::default(), collapsed: &[], projects: true, query: "", unread: false, columns: 0, unfolded: None }
+        Panel { view, filter: PanelFilter::default(), collapsed: &[], projects: true, unread: false, columns: 0, unfolded: None }
     }
 
     fn items<T>(&self, read: impl FnOnce(&[PanelItem]) -> T) -> T {
@@ -160,7 +159,6 @@ impl<'a> Panel<'a> {
             filter: &self.filter,
             collapsed: self.collapsed,
             projects: self.projects,
-            query: self.query,
             unread: self.unread,
             hidden: &HashSet::new(),
             columns: self.columns,
@@ -183,18 +181,10 @@ fn the_panel_lists_the_bots_without_a_project_captains_first_then_by_group() {
 fn a_projects_bots_stand_in_its_folder_and_sorted_by_attention_the_panel_gives_them_a_heading() {
     let team = team();
     let all: Vec<&Bot> = team.bots.iter().collect();
-    let ids = |query| project_bots(&all, query).into_iter().map(|(project, bots)| (project, bots.iter().map(|one| one.id.as_str()).collect::<Vec<_>>())).collect::<Vec<_>>();
-    assert_eq!(ids(""), [("/work/api", vec!["lead", "deploy", "docs"])]);
-    assert_eq!(ids("DOC"), [("/work/api", vec!["docs"])]);
+    let listed = project_bots(&all).into_iter().map(|(project, bots)| (project, bots.iter().map(|one| one.id.as_str()).collect::<Vec<_>>())).collect::<Vec<_>>();
+    assert_eq!(listed, [("/work/api", vec!["lead", "deploy", "docs"])]);
     let keys = Panel { projects: false, ..Panel::of(&team) }.keys();
     assert_eq!(keys[keys.len() - 4..], ["project:/work/api", "lead", "deploy", "docs"]);
-}
-
-#[test]
-fn a_search_keeps_the_bots_it_names() {
-    let team = team();
-    assert_eq!(Panel { query: " WEB ", ..Panel::of(&team) }.keys(), ["group:Site", "web"]);
-    assert!(Panel { query: "nobody", ..Panel::of(&team) }.keys().is_empty(), "the list under it says that nothing was found");
 }
 
 #[test]
@@ -282,11 +272,11 @@ fn a_long_list_of_teams_makes_one_row_for_each_bot_and_group() {
 }
 
 #[test]
-fn group_conversations_come_newest_first_and_are_found_by_a_members_name() {
+fn group_conversations_come_newest_first_with_their_members_names() {
     let room = |id: &str, members: &[&str], created| Room { id: id.into(), name: format!("Room {id}"), members: members.iter().map(|one| one.to_string()).collect(), messages: vec![], created };
     let all = View { bots: vec![bot("ada"), bot("lin")], rooms: vec![room("1", &["ada"], 1), room("2", &["ada", "lin"], 2)], ..view() };
-    let ids = |search| rooms_of(&all, search).into_iter().map(|one| one.id.as_str()).collect::<Vec<_>>();
-    assert_eq!((ids(""), ids("LIN"), ids("room 1")), (vec!["2", "1"], vec!["2"], vec!["1"]));
+    let rooms: Vec<_> = rooms_of(&all).into_iter().map(|one| (one.id.as_str(), members_of(one, &all))).collect();
+    assert_eq!(rooms, [("2", format!("{}, {}", bot("ada").name, bot("lin").name)), ("1", bot("ada").name)]);
 }
 
 #[test]

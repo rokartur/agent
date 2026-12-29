@@ -35,6 +35,7 @@ use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, SharedString, Window, div, px};
 
+pub use accounts::{Usage as AccountUsage, account_usages};
 pub use banner::usage_limit;
 pub use defaults::agent_defaults;
 pub use maintenance::update_known;

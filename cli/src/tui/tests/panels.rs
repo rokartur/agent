@@ -1,4 +1,5 @@
 use super::*;
+use crate::settings::COMMON_LEVELS;
 
 #[test]
 fn step_wraps_and_starts_over_from_an_unlisted_value() {
@@ -532,9 +533,17 @@ fn effort_slider_tracks_the_label_and_confirms_ultracode_only_for_the_session() 
     app.key(KeyCode::Tab.into());
     app.key(KeyCode::Esc.into());
     assert!(!app.ultracode);
+    let every: Vec<Value> = THINKING_LEVELS.iter().map(|level| json!({"effort": if *level == "off" { "none" } else { level }})).collect();
+    let mut catalog = models::parse_codex(&json!({"models": [{"slug": "deep", "visibility": "list", "context_window": 10000, "supported_reasoning_levels": every}]}));
+    catalog[0].accounts.push("work".into());
+    std::fs::create_dir_all(home.join(".agents/cache")).unwrap();
+    std::fs::write(home.join(".agents/cache/models.json"), models::to_cache(&catalog)).unwrap();
+    assert!(app.client.load_cached_catalog("deep"));
+    let unlisted = std::mem::replace(&mut app.settings.model, "deep".into());
     app.submit("/thinking".into(), false);
-    for columns in [40, 80, 120] {
-        for (i, level) in THINKING_LEVELS.iter().enumerate() {
+    for (columns, levels) in [40, 80, 120].into_iter().flat_map(|columns| [(columns, &THINKING_LEVELS[..]), (columns, &COMMON_LEVELS[..])]) {
+        app.settings.model = if levels.len() == THINKING_LEVELS.len() { "deep".into() } else { unlisted.clone() };
+        for (i, level) in levels.iter().enumerate() {
             app.key(KeyCode::Char((b'1' + i as u8) as char).into());
             let lines = app.render_panel(app.panel.as_ref().unwrap(), columns, 40);
             assert!(lines.iter().all(|l| line_width(l) <= columns));

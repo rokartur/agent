@@ -194,8 +194,9 @@ pub fn is_advanced(field: &SettingField) -> bool {
 }
 
 /// Keys with rows of their own, so their generated rows are left out: the language and the thread details card, which
-/// General keeps on this device, and the three of Background activity, saved for this computer and not for a project.
-const REPLACED: [&str; 5] = ["language", "thread_details", "keep_awake", "resume_on_start", "run_in_background"];
+/// General keeps on this device, the color scheme, which Appearance picks, and the three of Background activity, saved for
+/// this computer and not for a project.
+const REPLACED: [&str; 6] = ["appearance", "language", "thread_details", "keep_awake", "resume_on_start", "run_in_background"];
 
 pub fn is_replaced(field: &SettingField) -> bool {
     field.path.len() == 1 && REPLACED.contains(&field.path[0].as_str())

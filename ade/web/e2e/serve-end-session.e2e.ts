@@ -87,10 +87,10 @@ test("KEY-18: text that comes in while the exit hint shows stays in the field an
   const hint = page.getByText("Press Ctrl+C again to exit", { exact: true });
   await field.press("Control+c");
   await expect(hint).toBeVisible();
-  // Narrow enough for the pickers to fold into one menu: the hint and the text come between two layouts.
+  // Narrow enough for the pickers to be icons alone: the hint and the text come between two layouts.
   await page.setViewportSize({ width: 680, height: 620 });
   await page.keyboard.insertText("Keep this draft");
   await expect(hint).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "More composer controls" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Effort: / })).toHaveText("");
   await expect(field).toHaveValue("Keep this draft");
 });

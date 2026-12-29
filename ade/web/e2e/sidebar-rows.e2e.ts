@@ -276,24 +276,18 @@ test("Copy link, Thread ID and Path copy this thread's; Branch is disabled witho
   await app.quit();
 });
 
-test("a search with no match says No threads found, and its clear button empties the field (BAR-06)", async ({
-  launch,
-}) => {
+test("the search of the header opens the palette, which finds a thread (BAR-06)", async ({ launch }) => {
   const { app, row } = await threeThreads(launch);
   const { page } = app;
-  const search = page.getByRole("searchbox", { name: "Search threads" });
-  const clear = page.getByRole("button", { name: "Clear thread search" });
-  await expect(clear).toHaveCount(0);
-  await search.fill("no thread is called this");
-  await expect(row("a")).toHaveCount(0);
-  await expect(page.getByRole("complementary", { name: "Sessions" }).getByRole("status")).toHaveText(
-    "No threads found",
-  );
-  await clear.click();
-  await expect(search).toHaveValue("");
-  await expect(search).toBeFocused();
-  await expect(clear).toHaveCount(0);
+  await page.locator(".sidebar-header").getByRole("button", { name: "Search", exact: true }).click();
+  const palette = page.getByRole("dialog", { name: "Command palette" });
+  const field = palette.getByPlaceholder("Search commands, projects, and threads...");
+  await expect(field).toBeFocused();
+  await field.fill("no thread is called this");
+  await expect(palette.getByRole("option")).toHaveCount(0);
   await expect(row("a")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(palette).toHaveCount(0);
   await app.quit();
 });
 
@@ -435,13 +429,6 @@ test("BAR-05 hiding the only environment of a project remembers its scope and fi
   await expect(scope(page)).toHaveAccessibleName("Project scope · Local");
   await page.keyboard.press("Escape");
   await expect.poll(() => listed(page)).toEqual(["a"]);
-  const search = page.getByRole("searchbox", { name: "Search threads" });
-  await search.fill("Harvest");
-  await expect(page.getByRole("complementary", { name: "Sessions" }).getByRole("status")).toHaveText(
-    "No threads found",
-  );
-  await expect.poll(() => listed(page)).toEqual([]);
-  await search.fill("");
   await quit();
   seedIndex(home, [...records, session(local, "c", 5, { command: agent("plum") })]);
   const next = await launch(home);

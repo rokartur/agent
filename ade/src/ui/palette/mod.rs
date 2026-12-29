@@ -29,21 +29,26 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, Focusable as _, Global, Role, SharedString, Subscription, Task, WeakEntity, Window, WindowId, div, px, relative};
 use serde_json::json;
 
-use self::entries::{Here, entries};
-use self::model::{Act, Entry, Summary};
-use self::search::Search;
+use self::entries::{Here, actions, entries};
+use self::model::{Act, Entry, Place, RECENT, Summary, Under};
+use self::search::{Search, of_session, session_id};
 use crate::i18n::tr;
-use crate::look::{look, text};
+use crate::look::{fade, look, text};
 use crate::query::{self, Held};
-use crate::ui::kit::command_palette::{CommandPalette, Event, Item, Rows};
+use crate::ui::icons::{brand, has_brand, icon};
+use crate::ui::kit::command_palette::{CommandPalette, Event, Item, Line, Rows};
 use crate::ui::kit::dialog::{Dialog, Handle};
 use crate::ui::kit::overlay::{Initial, Reason};
 use crate::ui::kit::toast_stack::{Toast, show};
 use crate::ui::nav::{self, Go, OpenFile, go};
+use crate::ui::navigation::is_scratch;
+use crate::ui::sidebar::marks::project_mark;
 use crate::ui::sidebar::prefs::{self, key};
 use crate::ui::{composer, data, files};
 use crate::{host, prefs as device};
 
+/// How many of the sessions show before anything is typed.
+const RECENTS: usize = 12;
 /// How long typing pauses before a search runs.
 const DELAY: Duration = Duration::from_millis(150);
 /// How often the servers of the worktree are looked for while the palette lists them.
@@ -63,7 +68,7 @@ pub enum Kind {
 impl Kind {
     fn placeholder(self) -> &'static str {
         match self {
-            Kind::Commands => "Run a command...",
+            Kind::Commands => "Search commands, projects, and threads...",
             Kind::Sessions => "Jump to a session...",
             Kind::Files => "Open a file...",
             Kind::Search => "Search the files...",
@@ -261,7 +266,10 @@ fn list_of(kind: Kind, placeholder: SharedString, nested: bool, palette: WeakEnt
         let list = CommandPalette::new(kind.rows(), placeholder, window, cx);
         match kind {
             Kind::Sessions => list.under(move |window, cx| palette.upgrade().map_or_else(|| div().into_any_element(), |palette| filter_chips(&palette, window, cx))),
-            _ if nested => list.nested(),
+            Kind::Commands => {
+                let list = list.none(tr("No matching commands, projects, or threads.", cx));
+                if nested { list.nested() } else { list }
+            }
             _ => list,
         }
     })
@@ -343,6 +351,8 @@ impl Palette {
                     let menu = all.iter().find(|entry| entry.id == *parent);
                     // What it stood for went away, such as a project that was removed.
                     all = menu.map(Entry::children).unwrap_or_default();
+                } else if self.query.trim().is_empty() {
+                    all = self.first(all, cx);
                 } else {
                     all.extend(self.sessions_found(cx));
                 }
@@ -381,6 +391,45 @@ impl Palette {
         self.list.update(cx, |list, cx| list.set_items(items, cx));
     }
 
+    /// What shows before anything is typed: what can be done, then the sessions that were at work last.
+    fn first(&self, all: Vec<Entry>, cx: &App) -> Vec<Entry> {
+        let projects = self.asked.as_ref().and_then(|asked| asked.projects.data(cx)).cloned();
+        let here = Here { chat: self.chat.as_ref(), projects: projects.as_deref().map(Vec::as_slice).unwrap_or_default(), ..Here::default() };
+        let mut first = actions(&here, &all, cx);
+        let sessions = self.sessions.data(cx).into_iter().flat_map(|sessions| sessions.iter()).filter(|session| !session.pristine).filter_map(Summary::of);
+        first.extend(sessions.take(RECENTS).map(|session| of_session(&session, RECENT)));
+        self.placed(first, cx)
+    }
+
+    /// The entries with where the session of each is and how long ago it was at work.
+    fn placed(&self, entries: Vec<Entry>, cx: &App) -> Vec<Entry> {
+        let rows = self.rows(cx);
+        let marks = self.asked.as_ref().and_then(|asked| asked.views.data(cx)).map(|views| prefs::Prefs::read(&views.prefs).project_icons).unwrap_or_default();
+        let chat = self.chat.as_ref().map(|chat| chat.id.as_str());
+        let sessions = self.sessions.data(cx).cloned();
+        let by_id: HashMap<String, &SessionInfo> = sessions.iter().flat_map(|sessions| sessions.iter()).map(|session| (session_id(&session.id), session)).collect();
+        let place = |entry: Entry| {
+            let Some(session) = by_id.get(&entry.id) else { return entry };
+            let row = rows.get(session.id.as_str());
+            let time = row.map(|row| row.ago.clone().into());
+            if entry.under == Some(Under::Said) {
+                return Entry { time, ..entry };
+            }
+            let place = Place {
+                project: row.map_or_else(|| session.folder.clone(), |row| row.project_label.clone()),
+                mark: marks.get(&session.project).cloned(),
+                scratch: is_scratch(&session.project),
+                host: session.remote_host.clone().unwrap_or_else(|| tr("Local", cx).to_string()),
+                branch: session.branch.clone().unwrap_or_default(),
+                worktree: session.remote_host.is_none() && session.cwd != session.project,
+                agent: row.map(|row| row.agent.clone()).unwrap_or_default(),
+                current: chat == Some(session.id.as_str()),
+            };
+            Entry { time, under: Some(Under::Place(Rc::new(place))), ..entry }
+        };
+        entries.into_iter().map(place).collect()
+    }
+
     fn commands(&self, window: &mut Window, cx: &mut App) -> Vec<Entry> {
         let Some(asked) = &self.asked else { return Vec::new() };
         let own = self.chat.as_ref().map(|chat| chat.id.as_str());
@@ -409,7 +458,7 @@ impl Palette {
         let rows = self.rows(cx);
         let sessions: Vec<Summary> = self.sessions.data(cx).into_iter().flat_map(|sessions| sessions.iter()).filter_map(Summary::of).collect();
         let project = |session: &Summary| rows.get(session.id.as_str()).map_or_else(|| session.folder.clone(), |row| row.project_label.clone());
-        self.search.read(cx).entries(&sessions, project)
+        self.placed(self.search.read(cx).entries(&sessions, project), cx)
     }
 
     fn heard(&mut self, _: &Entity<CommandPalette>, event: &Event, window: &mut Window, cx: &mut Context<Self>) {
@@ -428,7 +477,10 @@ impl Palette {
     fn typed(&mut self, query: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         self.query = query.clone();
         match self.kind {
-            Kind::Commands if self.parent.is_none() => self.search.update(cx, |search, cx| search.look_for(&query, cx)),
+            Kind::Commands if self.parent.is_none() => {
+                self.search.update(cx, |search, cx| search.look_for(&query, cx));
+                self.fill(window, cx);
+            }
             Kind::Files => self.fill(window, cx),
             Kind::Search | Kind::Found => {
                 // A slower search for an older query ends with its task.
@@ -576,8 +628,55 @@ fn item(entry: &Entry) -> Item {
         .description(entry.description.clone())
         .keywords(entry.keywords.iter().cloned())
         .shortcut(entry.shortcut.clone())
-        .reason(entry.reason.clone());
+        .reason(entry.reason.clone())
+        .icon(Some(entry.icon))
+        .line(entry.under.clone().and_then(|under| line_of(under, entry.description.clone())))
+        .time(entry.time.clone());
     if matches!(entry.act, Act::List(_)) { item.opens() } else { item }
+}
+
+/// The line under a session's name.
+fn line_of(under: Under, said: Option<String>) -> Option<Line> {
+    let place = match under {
+        Under::Place(place) => place,
+        Under::Said => {
+            let said = SharedString::from(said?);
+            return Some(Rc::new(move |_, cx| {
+                let muted = fade(look(cx).text_muted, 0.8);
+                text(div(), 400, 12., 16.).min_w_0().truncate().text_color(muted).child(said.clone()).into_any_element()
+            }));
+        }
+    };
+    Some(Rc::new(move |_, cx| place_line(&place, cx)))
+}
+
+/// The project, the computer, the branch and the agent of a session, parted by dots.
+fn place_line(place: &Place, cx: &App) -> AnyElement {
+    let muted = fade(look(cx).text_muted, 0.8);
+    let word = |word: &str| div().min_w_0().truncate().child(SharedString::from(word.to_string())).into_any_element();
+    let mut parts: Vec<Vec<AnyElement>> = Vec::new();
+    if !place.project.is_empty() {
+        // The mark of 16 px, as small as the letters beside it.
+        let mark = div().flex().flex_none().size(px(12.)).overflow_hidden().child(project_mark(&place.project, place.mark.as_deref(), place.scratch, cx).size(px(12.)));
+        parts.push(vec![mark.into_any_element(), word(&place.project)]);
+    }
+    if !place.host.is_empty() {
+        parts.push(vec![word(&place.host)]);
+    }
+    if !place.branch.is_empty() {
+        let glyph = icon(if place.worktree { "folder-tree" } else { "folder" }, 12.);
+        parts.push(vec![glyph.into_any_element(), word(&place.branch)]);
+    }
+    if !place.agent.is_empty() {
+        let mark = brand(if has_brand(&place.agent) { &place.agent } else { "agent" }, 12.);
+        parts.push(vec![div().id("agent").role(Role::Image).aria_label(place.agent.clone()).flex().flex_none().child(mark).into_any_element()]);
+    }
+    if place.current {
+        parts.push(vec![word(&tr("Current thread", cx))]);
+    }
+    let dot = || div().flex_none().opacity(0.7).child("·").into_any_element();
+    let pieces = parts.into_iter().enumerate().flat_map(|(at, part)| (at > 0).then(dot).into_iter().chain(part));
+    text(div(), 400, 12., 16.).flex().items_center().gap(px(4.)).min_w_0().text_color(muted).children(pieces.collect::<Vec<_>>()).into_any_element()
 }
 
 /// A chip: its words, whether it is pressed and what a click on it does.

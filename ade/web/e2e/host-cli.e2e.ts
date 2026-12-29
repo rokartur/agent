@@ -127,10 +127,12 @@ test("EXT-04: thread and project drive the running app from a terminal, with cli
   await expect(app.page.locator(`[data-session="${id}"]`).first()).toContainText("Say hello");
   await app.page.keyboard.press("ControlOrMeta+k");
   const palette = app.page.getByRole("dialog", { name: "Command palette" });
-  await expect(palette.getByText("Demo", { exact: true })).toBeVisible();
+  const projects = palette.getByRole("group", { name: "Projects", exact: true });
+  await palette.getByPlaceholder("Search commands, projects, and threads...").fill(repo);
+  await expect(projects.getByText("Demo", { exact: true })).toBeVisible();
   await good(["project", "rename", repo, "Shop"]);
-  await expect(palette.getByText("Shop", { exact: true })).toBeVisible();
-  await expect(palette.getByText("Demo", { exact: true })).toHaveCount(0);
+  await expect(projects.getByText("Shop", { exact: true })).toBeVisible();
+  await expect(projects.getByText("Demo", { exact: true })).toHaveCount(0);
   await app.page.keyboard.press("Escape");
   expect(await good(["thread", "show", id])).toMatch(/^Say hello\n.*\n\nYou:\nSay hello\nand more\n\nAgent:\nDone\.$/s);
 

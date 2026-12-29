@@ -149,7 +149,8 @@ test("AGT-04: speed options and limit bars give way to Manage usage, and a threa
       .split("\n")
       .map((line) => JSON.parse(line) as { who: string; text: string });
   const pickers = page.locator(".composer-pickers");
-  const speed = pickers.getByRole("button", { name: /^Service Tier/ });
+  // The speeds stand under the models.
+  const speed = page.getByRole("radiogroup", { name: "Speed" });
   const limits = page
     .getByRole("region", { name: "Thread details", exact: true })
     .getByRole("region", { name: "Usage limits", exact: true });
@@ -177,7 +178,7 @@ test("AGT-04: speed options and limit bars give way to Manage usage, and a threa
   };
   const models = async () => {
     await pickers.getByRole("button", { name: /^Model: / }).click();
-    const menu = page.getByRole("menu").filter({ has: page.locator("[data-model-picker-content]") });
+    const menu = page.locator("[data-model-picker-content]");
     await expect(menu.getByRole("menuitemradio", { name: "Fixture" })).toBeVisible();
     return menu;
   };
@@ -185,13 +186,11 @@ test("AGT-04: speed options and limit bars give way to Manage usage, and a threa
   // The CLI's own login: speed options, both windows and no link.
   await send("Plant an apple tree");
   await expect(chat.getByText("Answer from the existing login")).toBeVisible();
-  await speed.click();
-  for (const name of ["Standard", "Fast", "Ultrafast"])
-    await expect(page.getByRole("menu").getByText(name, { exact: true })).toBeVisible();
-  await page.keyboard.press("Escape");
   await expect(limits.getByRole("button", { name: /^Session: 58% left/ })).toBeVisible();
   await expect(limits.getByRole("button", { name: /^Weekly: 85% left/ })).toBeVisible();
   let menu = await models();
+  for (const name of ["Standard", "Fast", "Ultrafast"])
+    await expect(speed.getByRole("radio", { name, exact: true })).toBeVisible();
   await expect(menu.getByText("Using ChatGPT plan")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await openUsage();
@@ -212,17 +211,17 @@ test("AGT-04: speed options and limit bars give way to Manage usage, and a threa
   await expect(chat.getByText("Answer from the private login")).toBeVisible();
   await expect(chat.getByText("Handed off from the Codex CLI login to the ChatGPT connection")).toBeVisible();
   expect(prompts().at(-1)).toMatchObject({ who: "private", text: expect.stringContaining("Plant an apple tree") });
-  await expect(speed).toHaveCount(0);
   await expect(limits.getByText("Using ChatGPT plan")).toBeVisible();
   await expect(limits.getByRole("button", { name: /% left/ })).toHaveCount(0);
   await limits.getByRole("button", { name: "Manage usage" }).click();
   await expect.poll(links).toHaveLength(2);
   menu = await models();
+  await expect(speed).toHaveCount(0);
   await expect(menu.getByText("Using ChatGPT plan")).toBeVisible();
   await menu.getByText("Using ChatGPT plan").hover();
   await expect(page.getByRole("tooltip")).toContainText("Fast and Ultrafast are unavailable");
   if (process.env.ADE_SHOTS) await page.screenshot({ path: join(process.env.ADE_SHOTS, "agt04-menu.png") });
-  await menu.getByRole("menuitem", { name: "Manage usage" }).click();
+  await menu.getByRole("button", { name: "Manage usage" }).click();
   await expect.poll(links).toHaveLength(3);
   await openUsage();
   await expect(usage.getByText("ChatGPT shared usage")).toBeVisible();
@@ -261,9 +260,9 @@ test("AGT-04: speed options and limit bars give way to Manage usage, and a threa
   // The list keeps only the end of a long thread, so the first answer may be gone from it.
   await expect(chat.getByText("Answer from the existing login").last()).toBeVisible();
   await expect(banner).toHaveCount(0);
-  await expect(speed).toBeVisible();
   await expect(limits.getByRole("button", { name: /^Session: 58% left/ })).toBeVisible();
   menu = await models();
+  await expect(speed).toBeVisible();
   await expect(menu.getByText("Using ChatGPT plan")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await openUsage();

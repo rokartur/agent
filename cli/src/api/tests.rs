@@ -1835,3 +1835,24 @@ fn only_a_spent_plan_moves_an_antigravity_turn() {
         assert!(!antigravity::out_of_quota(error), "{error}");
     }
 }
+
+#[test]
+fn a_request_asks_each_model_only_for_the_effort_speed_and_access_it_lists() {
+    let tokens = oauth::Tokens { access: "a".into(), refresh: "r".into(), expires: u64::MAX, account_id: None };
+    let account = |provider: &str, secret: Secret| Account { provider: provider.into(), name: "work".into(), secret };
+    let words = |list: &[&str]| list.iter().map(|word| word.to_string()).collect::<Vec<_>>();
+    let model = |efforts: &[&str], speeds: &[&str], cyber: &[&str]| Model { efforts: words(efforts), speeds: words(speeds), cyber: words(cyber), ..Model::default() };
+    let request = json!({"model": "m", "output_config": {"effort": "persistent"}, "speed": "ultrafast", "cyber_access": "daybreak_blue"});
+    let sent = |account: &Account, model: &Model| {
+        let fitted = fit(&request, account, Some(model)).unwrap_or_else(|| request.clone());
+        [&fitted["output_config"]["effort"], &fitted["speed"], &fitted["cyber_access"]].map(|value| value.as_str().unwrap_or("-").to_string())
+    };
+
+    let chatgpt = account("openai-codex", Secret::OAuth(tokens));
+    assert_eq!(sent(&chatgpt, &model(&["high", "persistent"], &["fast", "ultrafast"], &["standard", "daybreak_blue"])), ["persistent", "ultrafast", "daybreak_blue"]);
+    assert_eq!(sent(&chatgpt, &model(&["high", "ultra"], &["fast"], &["standard"])), ["max", "fast", "-"]);
+    let key = account("openai-codex", Secret::ApiKey("sk".into()));
+    assert_eq!(sent(&key, &model(&["persistent"], &[], &["daybreak_blue"])), ["persistent", "ultrafast", "-"], "only a ChatGPT login has the access programs");
+    let claude = account("anthropic", Secret::ApiKey("sk".into()));
+    assert_eq!(sent(&claude, &model(&["low", "high"], &[], &[]))[0], "high");
+}

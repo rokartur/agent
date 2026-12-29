@@ -317,7 +317,7 @@ impl RenderOnce for Combobox {
         });
         let mut whole = div().flex().flex_col().min_w_0();
         whole.style().refine(&self.style);
-        whole.child(Anchored { child: control, popup, opens: Opens::Never, at, floating, over: None })
+        whole.child(Anchored { id: None, child: control, popup, opens: Opens::Never, at, floating, over: None })
     }
 }
 

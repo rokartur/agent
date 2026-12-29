@@ -97,8 +97,10 @@ printf 'HTTP/1.1 200 OK\\r\\nConnection: close\\r\\nContent-Type: text/html\\r\\
     expect(await (await fetch(base + "/")).text()).toBe("Orchard");
     await page.keyboard.press("ControlOrMeta+k");
     const palette = page.getByRole("dialog", { name: "Command palette" });
+    const field = palette.getByPlaceholder("Search commands, projects, and threads...");
+    await field.fill("localhost");
     await expect(palette.getByRole("option", { name: /Open localhost:6789/ })).toBeVisible();
-    await palette.getByPlaceholder("Run a command...").fill("Forwarded ports");
+    await field.fill("Forwarded ports");
     await palette
       .getByRole("option", { name: /^Forwarded ports/ })
       .first()

@@ -239,6 +239,6 @@ impl RenderOnce for Popover {
             let popup = popup_state.clone();
             Rc::new(move |pointer, at, window: &mut Window, cx: &mut App| over(&popup, pointer, at, window, cx)) as Over
         });
-        Anchored { child, popup: popup_state, opens, at, floating, over }
+        Anchored { id: Some(self.id), child, popup: popup_state, opens, at, floating, over }
     }
 }

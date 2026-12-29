@@ -832,10 +832,7 @@ for (const width of [560, 1920])
       await expect(input(page)).toBeVisible();
     };
     await reveal();
-    const picker = source.getByRole("button", {
-      name: width === 560 ? "More composer controls" : "Model: fixture/first",
-      exact: true,
-    });
+    const picker = source.getByRole("button", { name: "Model: fixture/first", exact: true });
     await invoke(page, "warm_session", { id: "parallel" });
     await expect
       .poll(async () => (await transcriptOf(page, "parallel")).records.some((row) => row.event.type === "config"))

@@ -128,7 +128,7 @@ async function resumeWith(shared: Shared, state: object) {
 async function openHandoff(page: Page) {
   await page.keyboard.press("ControlOrMeta+k");
   const palette = page.getByRole("dialog", { name: "Command palette" });
-  await expect(palette.getByPlaceholder("Run a command...")).toBeFocused();
+  await expect(palette.getByPlaceholder("Search commands, projects, and threads...")).toBeFocused();
   await page.keyboard.type("Continue on another machine");
   await expect(palette.getByRole("option", { name: "Continue on another machine" })).toBeVisible();
   await page.keyboard.press("Enter");

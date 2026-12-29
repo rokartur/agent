@@ -111,7 +111,7 @@ pub const BUILT_IN: &[Fixed] = &[
         row("language", "Language", &["locale translation english deutsch german español spanish français french português portuguese brasil brazilian chinese 中文 japanese 日本語 korean 한국어 russian русский swedish svenska sprache idioma langue 语言 言語 언어 язык", "polish polski interface language system default"]),
         row("time-format", "Time format", &["timestamp clock locale system browser os 12 hour 24 hour"]),
     ]),
-    section("appearance", "Appearance", Preferences, "palette").device().generated("Appearance").fill().owns_escape().rows(&[
+    section("appearance", "Appearance", Preferences, "palette").device().generated("Appearance").owns_escape().rows(&[
         row("color-scheme", "Color scheme", &["appearance light dark system mode"]).at("settings-page-appearance"),
         row("accent-color", "Accent color", &["highlight tint buttons links selection red orange yellow green teal blue violet purple magenta pink"]),
         row("theme", "Themes", &["appearance colors palette custom import"]).at("settings-page-appearance"),

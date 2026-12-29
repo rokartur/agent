@@ -491,7 +491,7 @@ impl Composer {
         let rests = self.facts.asks || self.queue.read(cx).editing.is_some() || self.waiting || self.panel || state.offline || state.preparing.is_some() || self.locked(cx);
         let Some(option) = models::effort_of(&self.facts.config).filter(|_| !rests).cloned() else { return };
         let Some(up) = up else {
-            return self.pickers.update(cx, |pickers, cx| pickers.toggle_effort(window, cx));
+            return self.pickers.update(cx, |pickers, cx| pickers.toggle_effort(cx));
         };
         if let Some(next) = models::step(&option.choices, &option.current, up) {
             let says = format!("{}: {}", option.name, models::label(&next));

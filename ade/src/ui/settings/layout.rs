@@ -66,6 +66,11 @@ impl Frame {
         let row = main.min(COLUMN) - 2. * gutter - 2. - 2. * inset - less;
         Frame { page, narrow, inset, gutter, beside: row >= 512. }
     }
+
+    /// The inside of a group in the column.
+    pub fn room(&self) -> f32 {
+        (self.page - if self.narrow { RAIL } else { NAVIGATION }).min(COLUMN) - 2. * self.gutter - 2.
+    }
 }
 
 thread_local! {
@@ -437,12 +442,17 @@ pub fn ruled(children: impl IntoIterator<Item = AnyElement>, cx: &App) -> Div {
     div().flex().flex_col().children(children.into_iter().enumerate().map(row))
 }
 
+/// `rows` in the frame of a group.
+pub fn framed(rows: Div, cx: &App) -> Div {
+    let look = look(cx);
+    // Mixed with the ground, since a shadow would show through a surface that lets light through.
+    let (border, back) = (mix_srgb(look.border, 0.6, look.background), mix_srgb(look.surface_raised, 0.4, look.background));
+    rows.rounded(radius::XL).border_1().border_color(border).bg(back).shadow(vec![shadow(0.05, 1., 2., 0.)])
+}
+
 impl RenderOnce for Group {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let look = look(cx);
-        // Mixed with the ground, since a shadow would show through a surface that lets light through.
-        let (border, back) = (mix_srgb(look.border, 0.6, look.background), mix_srgb(look.surface_raised, 0.4, look.background));
-        let group = ruled(self.children, cx).rounded(radius::XL).border_1().border_color(border).bg(back).shadow(vec![shadow(0.05, 1., 2., 0.)]);
+        let group = framed(ruled(self.children, cx), cx);
         match self.id {
             Some(id) => anchor(group, id, window, cx).into_any_element(),
             None => group.into_any_element(),

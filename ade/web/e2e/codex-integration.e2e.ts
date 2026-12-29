@@ -113,20 +113,26 @@ send({id,result:{}});
     ).toEqual([{ classification: "bug", includeLogs: true, threadId: "history", reason: "Broken icon" }]);
     expect(calls().filter((call) => call.method === "turn/start")).toHaveLength(1);
     const chat = page.getByTestId("chat");
-    for (const [label, value] of [
-      ["Effort", "Persistent"],
-      ["Service Tier", "Fast"],
-      ["Cyber Access", "Daybreak Blue"],
-    ]) {
-      const picker = chat.getByRole("button", { name: new RegExp("^" + label + ": ") });
-      const compact = chat.getByRole("button", { name: "More composer controls" });
-      const narrow = await compact.isVisible();
-      if (narrow) await compact.click();
-      else await picker.click();
-      await expect(page.getByText("Daybreak Red", { exact: true })).toHaveCount(0);
-      await page.getByText(value, { exact: true }).filter({ visible: true }).last().click();
-      if (!narrow) await expect(picker).toHaveAccessibleName(label + ": " + value);
-    }
+    const effort = chat.getByRole("button", { name: /^Effort: / });
+    const choice = (name: string) => page.getByRole("menuitemradio", { name, exact: true });
+    await effort.click();
+    await choice("Persistent").click();
+    await expect(effort).toHaveAccessibleName("Effort: Persistent");
+    // What else Codex offers for the model stands under the reasoning.
+    await effort.click();
+    await page.getByRole("menuitem", { name: "Cyber Access: Standard" }).click();
+    await expect(choice("Daybreak Red")).toHaveCount(0);
+    await choice("Daybreak Blue").click();
+    await effort.click();
+    await expect(page.getByRole("menuitem", { name: "Cyber Access: Daybreak Blue" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    // The speeds stand under the models.
+    const speeds = page.getByRole("radiogroup", { name: "Speed" });
+    await chat.getByRole("button", { name: /^Model: / }).click();
+    await speeds.getByRole("radio", { name: "Fast", exact: true }).click();
+    await expect(speeds.getByRole("radio", { name: "Fast", exact: true })).toBeChecked();
+    await page.keyboard.press("Escape");
+    await expect(speeds).toHaveCount(0);
     await input.fill("Draw again");
     await input.press("Enter");
     await expect

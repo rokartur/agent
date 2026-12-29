@@ -56,7 +56,7 @@ test("CLI-15: coordinator waits for the user's answer and dispatches dependent t
   const { page, id: source } = await openSource(shared);
   await page.keyboard.press("ControlOrMeta+k");
   const palette = page.getByRole("dialog", { name: "Command palette" });
-  await palette.getByPlaceholder("Run a command...").fill("New coordinator session");
+  await palette.getByPlaceholder("Search commands, projects, and threads...").fill("New coordinator session");
   await palette.getByRole("option", { name: "New coordinator session" }).click();
   const coordinator = () => readIndex(shared.home).findLast((meta) => meta.coordinator === true)?.id;
   await expect.poll(coordinator).toEqual(expect.any(String));

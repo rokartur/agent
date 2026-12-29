@@ -259,6 +259,6 @@ impl RenderOnce for HoverCard {
             }
         });
         let hears = Rc::new(move |pointer, at, window: &mut Window, cx: &mut App| over(&state, pointer, at, window, cx));
-        Anchored { child: self.child, popup: popup_state, opens: Opens::Never, at, floating, over: Some(hears) }
+        Anchored { id: None, child: self.child, popup: popup_state, opens: Opens::Never, at, floating, over: Some(hears) }
     }
 }

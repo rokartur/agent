@@ -83,7 +83,7 @@ fn installed(tools: &Tools, view: &SkillsView, shown: &[&SkillRow], search: &Ent
     } else {
         let items = shown.iter().enumerate().map(|(at, skill)| div().id(("skill", at)).role(Role::ListItem).child(item(tools, skill, cx)));
         let list = div().id("skills").role(Role::List).aria_label("Skills").flex().flex_col().children(items);
-        rows.push(ScrollArea::plain("list", ScrollbarAxis::Vertical).max_h(px(448.)).child(list).into_any_element());
+        rows.push(list.into_any_element());
     }
     let field = div().w(px(224.)).child(Input::new(&search.read(cx).input.clone(), "Search skills").search());
     let rows = group(rows, cx);

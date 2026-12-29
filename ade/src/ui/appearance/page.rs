@@ -6,9 +6,8 @@
 
 use std::time::Duration;
 
-use gpui_kit::component::scroll::ScrollbarAxis;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, KeyDownEvent, Role, ScrollHandle, SharedString, Subscription, Window, div};
+use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, KeyDownEvent, Role, SharedString, Subscription, Window, div};
 
 use super::cards::Cards;
 use super::controls::{FontField, Lines, Range, Sample, aside, choice, fold, milliseconds, panel_demo, percent, pixels, plain_row, row, sample, section, toggle, words};
@@ -20,16 +19,12 @@ use super::{Appearance, appearance, change, dialogs, set};
 use crate::look::look;
 use crate::look::page::px;
 use crate::ui::kit::button::{Button, Size, Variant};
-use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::select::{Choice, Select};
 use crate::ui::settings::Place;
-use crate::ui::settings::layout::{self, Frame, NAVIGATION, RAIL, anchor, problem};
+use crate::ui::settings::layout::{self, Frame, anchor, problem};
 
 const SANS: [&str; 8] = ["Inter", "SF Pro Text", "Segoe UI", "Roboto", "Helvetica Neue", "Arial", "Noto Sans", "Georgia"];
 const MONO: [&str; 9] = ["JetBrains Mono", "Fira Code", "SF Mono", "Menlo", "Consolas", "Cascadia Code", "Source Code Pro", "IBM Plex Mono", "Hack"];
-
-/// The widest the page's sections are.
-const BODY: f32 = 760.;
 
 pub fn settings_page(place: &Place, window: &mut Window, cx: &mut App) -> AnyElement {
     let page = window.use_keyed_state("appearance page", cx, |window, cx| AppearancePage::new(place.clone(), window, cx));
@@ -41,7 +36,6 @@ pub(super) struct AppearancePage {
     place: Place,
     focus: FocusHandle,
     heading: FocusHandle,
-    scroll: ScrollHandle,
     message: SharedString,
     pub(super) cards: Cards,
     pub(super) icons: Picker,
@@ -84,7 +78,6 @@ impl AppearancePage {
             place,
             focus: cx.focus_handle(),
             heading,
-            scroll: ScrollHandle::new(),
             message: SharedString::default(),
             cards: Cards::new(window, cx),
             icons: Picker::new(cx),
@@ -235,7 +228,7 @@ impl AppearancePage {
             .row(row(None, "High contrast", said, high, window, cx))
             .row(row(Some(rows::GLASS), "Glass", "How solid menus and panels are, 40–100%. At 100% they are opaque.", glass, window, cx))
             .row(plain_row(false).child(reset));
-        section("Color", None, lines, window, cx)
+        section("Color", None, lines, cx)
     }
 
     fn theme_section(&mut self, room: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -246,7 +239,7 @@ impl AppearancePage {
         let line = crate::look::text(div(), 400, 14., 20.).min_w_0().text_color(look(cx).text_secondary).child(format!("Pick a theme for {} mode. Hover or focus one to preview it.", mode.name()));
         let head = plain_row(true).child(div().flex().flex_wrap().items_center().gap(px(8.)).child(line).child(div().flex().flex_wrap().gap(px(8.)).ml_auto().child(import).child(editor)));
         let lines = self.themes(room, Lines::default().row(head), window, cx);
-        section("Themes", Some(rows::THEMES), lines, window, cx)
+        section("Themes", Some(rows::THEMES), lines, cx)
     }
 
     fn background(&mut self, room: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -254,7 +247,7 @@ impl AppearancePage {
         let words = if plain { "High contrast is on, so an empty session stays plain whatever is chosen here." } else { "What an empty session shows until its first message." };
         let line = plain_row(true).child(crate::look::text(div(), 400, 14., 20.).min_w_0().text_color(look(cx).text_secondary).child(words));
         let cards = self.backdrops(room, window, cx);
-        section("New session background", Some(rows::BACKDROP), Lines::default().row(line).other(cards), window, cx)
+        section("New session background", Some(rows::BACKDROP), Lines::default().row(line).other(cards), cx)
     }
 
     fn layout(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -327,7 +320,7 @@ impl AppearancePage {
             .row(row(None, "Reduce motion", said, motion, window, cx))
             .row(advanced)
             .row(plain_row(false).child(reset));
-        section("Layout and motion", None, lines, window, cx)
+        section("Layout and motion", None, lines, cx)
     }
 
     fn typography(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -435,7 +428,7 @@ impl AppearancePage {
         let d = Settings::default();
         let defaults = aside(format!("Defaults: {} / {} px.", d.font_size_interface, d.font_size_code), cx);
         let lines = Lines::default().row(interface).row(code).row(advanced).row(plain_row(false).child(reset).child(defaults));
-        section("Typography", None, lines, window, cx)
+        section("Typography", None, lines, cx)
     }
 }
 
@@ -453,9 +446,7 @@ impl Render for AppearancePage {
         if let Some((_, theme)) = opened.filter(|(mode, _)| *mode != appearance(cx).effective.mode) {
             cx.defer_in(window, move |page, window, cx| page.edit(Some(theme), window, cx));
         }
-        layout::scrolls(&self.scroll, window, cx);
-        let frame = Frame::of(window, cx);
-        let room = (frame.page - if frame.narrow { RAIL } else { NAVIGATION } - 32.).min(BODY) - 2.;
+        let room = Frame::of(window, cx).room();
         let store = &appearance(cx).store;
         let (can_undo, can_redo) = (store.can_undo(), store.can_redo());
         let (failed, damaged) = (store.save_error(), store.status() == Status::Damaged);
@@ -484,9 +475,7 @@ impl Render for AppearancePage {
         let body = div()
             .flex()
             .flex_col()
-            .w_full()
-            .max_w(px(BODY))
-            .gap(px(28.))
+            .gap(px(32.))
             .child(self.color(window, cx))
             .child(self.theme_section(room, window, cx))
             .children(self.editor.clone())
@@ -501,17 +490,14 @@ impl Render for AppearancePage {
             .aria_label("Appearance")
             .on_key_down(cx.listener(Self::pressed))
             .flex()
-            .flex_1()
-            .min_h_0()
             .min_w_0()
             .flex_col()
             .gap(gpui_kit::px(12.))
-            .p(gpui_kit::px(16.))
             .text_color(look(cx).foreground)
             .child(header)
             .child(message)
             .children(failed.map(|error| problem(error, cx)))
             .children(damaged)
-            .child(ScrollArea::plain("sections", ScrollbarAxis::Vertical).track_scroll(&self.scroll).flex_1().min_h_0().child(body))
+            .child(body)
     }
 }

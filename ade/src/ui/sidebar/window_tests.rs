@@ -294,18 +294,6 @@ fn delete_asks_first_and_cancel_changes_nothing(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_search_without_a_match_says_so_and_escape_empties_it(cx: &mut TestAppContext) {
-    let (bar, cx) = three(cx);
-    bar.lists(&["a", "b", "c"], cx);
-    bar.sidebar.update_in(cx, |sidebar, window, cx| sidebar.search.update(cx, |search, cx| search.focus(window, cx)));
-    bar.draw(cx);
-    cx.simulate_input("nothing like it");
-    bar.lists(&[], cx);
-    cx.simulate_keystrokes("escape");
-    bar.lists(&["a", "b", "c"], cx);
-}
-
-#[gpui_kit::test]
 fn a_thread_in_the_folded_shelf_leaves_the_keyboard_on_the_next_row(cx: &mut TestAppContext) {
     let (bar, cx) = three(cx);
     bar.lists(&["a", "b", "c"], cx);

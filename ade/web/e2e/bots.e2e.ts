@@ -140,7 +140,7 @@ test("as rows the bots say what they do, in one list with the sessions, pins and
 
   const box = async (name: string | RegExp) => (await row(name).boundingBox())!;
   const [search, otto, studio] = [
-    (await threads.getByRole("searchbox", { name: "Search threads" }).boundingBox())!,
+    (await threads.getByRole("button", { name: "Search", exact: true }).boundingBox())!,
     await box(/otto/),
     await box(/content studio/),
   ];
@@ -637,10 +637,10 @@ test("a mention in a group reaches that bot alone and its answer comes back ther
   ).toEqual(["two"]);
   expect(rooms[0]!.messages.map((message) => message.author)).toEqual(["", "two"]);
   expect(said().filter((entry) => entry.prompt)).toHaveLength(1);
-  // The list's search finds it by a member's name.
-  await page.getByRole("searchbox", { name: "Search threads" }).fill("tester");
-  const threads = page.getByRole("complementary", { name: "Sessions" });
-  await expect(threads.getByRole("button", { name: /^Release room/ })).toBeVisible();
+  // The palette finds it by a member's name.
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.getByPlaceholder("Search commands, projects, and threads...").fill("tester");
+  await expect(page.getByRole("option", { name: /Release room/ })).toBeVisible();
   await quit();
 });
 
@@ -1245,11 +1245,10 @@ test("a session of a bot without a project opens from the bot alone, and the bot
   await expect(threads.locator('[data-session="a"]')).toBeVisible();
   await expect(listed, "the bot's row leads to it").toHaveCount(0);
 
-  const search = threads.getByRole("searchbox", { name: "Search threads" });
-  await search.fill("docs");
-  await expect(listed, "a search finds it").toBeVisible();
-  await listed.click();
-  await search.fill("");
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.getByPlaceholder("Search commands, projects, and threads...").fill("Reads the notes");
+  await page.getByRole("option", { name: /Reads the notes/ }).click();
+  await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", session);
   await expect(listed).toHaveCount(0);
   await expect(row, "the bot's row stands for its open session").toHaveAttribute("aria-current", "true");
   await shot(page, "panel-hidden-session");

@@ -229,9 +229,7 @@ impl Sidebar {
     fn nothing(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let filters = self.filtering(cx);
         let (empty, scope, hides) = (self.is_empty(cx), self.scoped_labels(), !self.facts.prefs.hidden_environments.is_empty());
-        let says = if self.searching() {
-            tr("No threads found", cx)
-        } else if self.unread_only(cx) {
+        let says = if self.unread_only(cx) {
             tr("Nothing unread", cx)
         } else if filters {
             tr("No matching sessions", cx)
@@ -275,20 +273,7 @@ impl Sidebar {
         let computers = (!filters && !empty && hides)
             .then(|| button("all-environments", "Show all environments", None, window, cx).on_click(|_, _, cx| prefs::set(key::HIDDEN_ENVIRONMENTS, Vec::<String>::new(), cx)));
         let color = fade(look(cx).text_muted, 0.6);
-        text(div(), 400, 12., 16.)
-            .id("nothing")
-            .when(self.searching(), |line| line.role(Role::Status).aria_label(says.clone()))
-            .flex()
-            .flex_none()
-            .flex_col()
-            .items_center()
-            .gap(px(8.))
-            .pt(px(24.))
-            .text_color(color)
-            .child(says)
-            .children(add)
-            .children(every)
-            .children(computers)
+        text(div(), 400, 12., 16.).id("nothing").flex().flex_none().flex_col().items_center().gap(px(8.)).pt(px(24.)).text_color(color).child(says).children(add).children(every).children(computers)
     }
 }
 

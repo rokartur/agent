@@ -12,7 +12,7 @@ use ade_host::linked_hosts::{LinkedHostsView, Status, linked_hosts_records, link
 use async_lock::Mutex;
 use gpui_kit::{AppContext as _, AsyncApp, Context, SharedString, Subscription, Task, WeakEntity};
 
-use super::model::{Entry, Summary, phrase};
+use super::model::{Entry, Summary, THREADS, Under, phrase};
 use crate::host;
 use crate::query::Held;
 use crate::ui::environments::linked::{self, Kind, LinkedCall, read_transcript};
@@ -141,8 +141,8 @@ impl Search {
         let Some(line) = session.answers(&self.query, &session.folder, message) else { return false };
         let started = LinkedCall { environment: link.id.clone(), session: session.id.clone() };
         let id = format!("session:{}", serde_json::json!([link.id, session.id]));
-        let entry = Entry::does(id, "Sessions", session.name(), move |window, cx| linked::watch(started.clone(), window, cx)).description(line);
-        self.linked.push(Entry { keywords: vec![self.query.clone().into()], ..entry });
+        let entry = Entry::does(id, THREADS, session.name(), move |window, cx| linked::watch(started.clone(), window, cx)).description(line).icon("message-square");
+        self.linked.push(Entry { keywords: vec![self.query.clone().into()], under: Some(Under::Said), ..entry });
         cx.notify();
         true
     }
@@ -151,12 +151,20 @@ impl Search {
     pub fn entries(&self, sessions: &[Summary], project: impl Fn(&Summary) -> String) -> Vec<Entry> {
         let here = sessions.iter().filter_map(|session| {
             let line = session.answers(&self.query, &project(session), self.lines.get(&session.id).map(String::as_str))?;
-            let id = session.id.clone();
-            let entry = Entry::does(format!("session:{}", serde_json::json!([null, id])), "Sessions", session.name(), move |window, cx| go(Go::Session(id.clone()), window, cx));
-            Some(Entry { keywords: vec![SharedString::from(self.query.clone())], ..entry.description(line) })
+            Some(Entry { keywords: vec![SharedString::from(self.query.clone())], under: Some(Under::Said), ..of_session(session, THREADS).description(line) })
         });
         here.chain(self.linked.iter().cloned()).collect()
     }
+}
+
+/// The entry that shows a session of this computer.
+pub fn of_session(session: &Summary, group: &'static str) -> Entry {
+    let id = session.id.clone();
+    Entry::does(session_id(&id), group, session.name(), move |window, cx| go(Go::Session(id.clone()), window, cx)).icon("message-square")
+}
+
+pub fn session_id(id: &str) -> String {
+    format!("session:{}", serde_json::json!([null, id]))
 }
 
 /// Searches the next linked computer; None when there is none or the search is over.

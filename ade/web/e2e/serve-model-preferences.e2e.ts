@@ -10,23 +10,31 @@ test("CHAT-86: star, shortcut, order and visibility in the active model picker",
   const model = (name: string) => chat(page).getByRole("button", { name: "Model: fixture/" + name, exact: true });
   const row = (name: string) => page.getByRole("menuitemradio", { name: "fixture/" + name, exact: true });
   const item = (name: string) => page.getByRole("menuitem", { name, exact: true });
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const close = async () => {
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("menuitemradio")).toHaveCount(0);
+  };
   const open = async (name = "first") => {
     if (!(await row(name).isVisible())) await model(name).click();
     await expect(row(name)).toHaveAttribute("aria-checked", "true");
   };
   const act = async (name: string, action: string) => {
-    await item("Manage fixture/" + name).hover();
+    await row(name).hover();
+    await button("Manage fixture/" + name).click();
     await item(action).click();
-    await expect(page.getByRole("menuitemradio")).toHaveCount(0);
+    await close();
   };
   await input(page).fill("Leave this draft alone");
   await open();
-  await item("Favorite fixture/second").click();
+  await row("second").hover();
+  await button("Favorite fixture/second").click();
   await expect.poll(favorites).toEqual(["agent serve/fixture/second"]);
   await open();
   await expect(page.getByRole("menuitemradio").first()).toHaveAccessibleName("fixture/second");
-  await expect(item("Unfavorite fixture/second")).toBeEnabled();
-  await row("second").press("ControlOrMeta+d");
+  await expect(button("Unfavorite fixture/second")).toBeVisible();
+  await row("second").hover();
+  await page.keyboard.press("ControlOrMeta+d");
   await expect.poll(favorites).toEqual([]);
   await open();
   await act("second", "Move up");
@@ -39,9 +47,9 @@ test("CHAT-86: star, shortcut, order and visibility in the active model picker",
   await expect(page.getByRole("menuitemradio")).toHaveCount(0);
   await open("second");
   await expect(row("first")).toHaveCount(0);
-  await item("Hidden models").hover();
-  await item("Show fixture/first").click();
-  await expect(page.getByRole("menuitemradio")).toHaveCount(0);
+  await item("Show more").click();
+  await expect(item("Show less")).toBeVisible();
+  await act("first", "Show model");
   await open("second");
   await expect(row("first")).toBeVisible();
   await page.keyboard.press("Escape");

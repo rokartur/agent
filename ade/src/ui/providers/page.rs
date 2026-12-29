@@ -24,7 +24,7 @@ use super::acp_login::{OnTerminal, command_of};
 use super::antigravity::Connection;
 use super::bars::fill;
 use super::detail::{REGISTRY, Shown, mark};
-use super::model::{VIRTUAL_FROM, health, move_index, offered_providers, row_status, session_link, shown_account};
+use super::model::{health, move_index, offered_providers, row_status, session_link, shown_account};
 use super::parts::{muted, quiet, read, small, status, titled};
 use super::{accounts, acp_login, add, antigravity, failover, forms, grok, history, maintenance, opencode, preferences, registry};
 use crate::host;
@@ -33,7 +33,6 @@ use crate::query::{self, Held};
 use crate::ui::icons::icon;
 use crate::ui::kit::alert::{Alert, Tone};
 use crate::ui::kit::button::{Button, Size, Variant};
-use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::switch::Switch;
 use crate::ui::kit::{focus_ring, focus_visible};
 use crate::ui::settings::background::{repeat_while_idle, schedule};
@@ -687,11 +686,6 @@ impl Providers {
             page.pick(order[to].clone(), cx);
         });
         let list = div().id("providers list").role(Role::List).aria_label("Providers").on_key_down(keys).children(rows);
-        let list = if providers.len() >= VIRTUAL_FROM {
-            ScrollArea::plain("providers scroll", gpui_kit::base::ScrollbarAxis::Vertical).max_h(px(640.)).child(list).into_any_element()
-        } else {
-            list.into_any_element()
-        };
         let add = adds.then(|| {
             let focus = window.use_keyed_state("add focus", cx, |_, cx| cx.focus_handle()).read(cx).clone();
             let shown = focus_visible(&focus, window).then(|| fade(look(cx).foreground, 0.06));

@@ -895,7 +895,7 @@ fn draw(tree: &Entity<Tree>, depth: usize, index: usize, item: Item, submenu: Op
             })),
         }
     });
-    Anchored { child: row.into_any_element(), popup, opens: Opens::Never, at, floating, over: None }.into_any_element()
+    Anchored { id: None, child: row.into_any_element(), popup, opens: Opens::Never, at, floating, over: None }.into_any_element()
 }
 
 /// The keys of a row. A menu's stand apart by the web's `tracking-wider`, which the engine has no property for.
@@ -1045,7 +1045,7 @@ impl RenderOnce for Menu {
             leaves: false,
             build: Some(Box::new(move |anchor, window, cx| panel(&tree, 0, &content, anchor, opacity, window, cx))),
         });
-        Anchored { child, popup: state, opens, at, floating, over: None }
+        Anchored { id: Some(self.id), child, popup: state, opens, at, floating, over: None }
     }
 }
 

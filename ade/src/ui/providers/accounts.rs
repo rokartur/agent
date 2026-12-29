@@ -178,6 +178,12 @@ fn accounts_of(cx: &mut App) -> Held<Accounts> {
     query::query(ACCOUNTS, |app| async move { read(serde_json::to_value(device_accounts(app.state(), None).await?).map_err(|error| error.to_string())?) }, cx)
 }
 
+/// The limits of the CLI's accounts as they are now, for who only shows them.
+pub fn account_usages(cx: &mut App) -> Held<Vec<Usage>> {
+    query::query(format!("{USAGE}now"), |app| async move { read(serde_json::to_value(account_usage(app.state()).await?).map_err(|error| error.to_string())?) }, cx)
+        .fresh_for(Duration::from_secs(60), cx)
+}
+
 /// Asks the CLI again every minute for as long as the caller is drawn.
 fn each_minute(window: &mut Window, cx: &mut App) {
     window.use_keyed_state("each minute", cx, |_, cx| {

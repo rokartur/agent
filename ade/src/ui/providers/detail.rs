@@ -13,8 +13,7 @@ use std::time::Duration;
 
 use super::bars::bars;
 use super::model::{
-    SessionLink, Tone, VIRTUAL_FROM, account_label, auth_text, brand_of, cli_accounts, cli_models, diagnostics, efforts_text, format_checked, health, method_label, model_source, row_status, run_path,
-    source_label,
+    SessionLink, Tone, account_label, auth_text, brand_of, cli_accounts, cli_models, diagnostics, efforts_text, format_checked, health, method_label, model_source, row_status, run_path, source_label,
 };
 use super::page::Providers;
 use super::parts::{Part, card, code, long_list, put, quiet, quiet_code, small, titled};
@@ -30,6 +29,8 @@ use crate::ui::settings::forms::{Act, Draft, Submit};
 use crate::ui::settings::layout::{Work, follow, press};
 use crate::{host, query};
 
+/// A long list draws the rows in view alone; a short one is drawn whole.
+const VIRTUAL_FROM: usize = 40;
 /// The first word of an agent of the ACP Registry.
 pub const REGISTRY: &str = "ade-acp-registry";
 

@@ -1,5 +1,6 @@
-//! `@rokartur/ui/command-palette` with the results the app's own palette draws under it (`palette-results.tsx`): a field
-//! over the rows that answer it, which the arrows walk and Enter runs.
+//! A field over the rows that answer it, which the arrows walk and Enter runs. It looks as T3 Code's palette does
+//! (`ui/command.tsx`, `CommandPaletteContent.tsx` and `CommandPaletteResults.tsx` at b8dbec2c, in apps/web/src/components).
+//! Copyright (c) 2026 T3 Tools Inc. MIT license in ade/web/public/licenses/t3-code-MIT.txt.
 //!
 //! ```ignore
 //! let palette = cx.new(|cx| CommandPalette::new(Rows::Actions, "Run a command...", window, cx));
@@ -20,17 +21,21 @@ use gpui_kit::component::input as kit;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, Div, ElementId, Entity, EventEmitter, FocusHandle, Focusable, HighlightStyle, InspectedPart, Role, ScrollHandle, SharedString, Stateful, StyleRefinement, StyledText,
-    Subscription, Window, canvas, div, point, px, rgb, transparent_black,
+    Subscription, Window, canvas, div, point, px, rgb,
 };
 
 use super::input::InputState;
+use super::kbd::glyph;
 use super::motion::{self, along, entering, sprung};
 use super::scroll_area::{Kind, Scrollbars};
-use super::{focus_ring, focus_visible};
+use super::{focus_ring, focus_visible, tabular};
 use crate::i18n::tr;
 use crate::look::page::length;
-use crate::look::{duration, look, radius, text};
+use crate::look::{duration, fade, look, radius, text};
 use crate::ui::icons::icon;
+
+/// The second line of a row.
+pub type Line = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 
 /// A row of a palette.
 #[derive(Clone)]
@@ -40,8 +45,12 @@ pub struct Item {
     description: Option<SharedString>,
     group: Option<SharedString>,
     keywords: Vec<SharedString>,
-    icon: &'static str,
+    icon: Option<&'static str>,
     shortcut: Option<SharedString>,
+    /// What stands under the label in place of the description, and what it says.
+    line: Option<Line>,
+    /// How long ago, at the end of the row.
+    time: Option<SharedString>,
     pinned: bool,
     reason: Option<SharedString>,
     opens: bool,
@@ -49,12 +58,36 @@ pub struct Item {
 
 impl Item {
     pub fn new(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Item {
-        Item { id: id.into(), label: label.into(), description: None, group: None, keywords: Vec::new(), icon: "command", shortcut: None, pinned: false, reason: None, opens: false }
+        Item { id: id.into(), label: label.into(), description: None, group: None, keywords: Vec::new(), icon: None, shortcut: None, line: None, time: None, pinned: false, reason: None, opens: false }
     }
 
     pub fn description(mut self, description: Option<impl Into<SharedString>>) -> Item {
         self.description = description.map(Into::into).filter(|line| !line.is_empty());
         self
+    }
+
+    pub fn icon(mut self, icon: Option<&'static str>) -> Item {
+        self.icon = icon;
+        self
+    }
+
+    pub fn line(mut self, line: Option<Line>) -> Item {
+        self.line = line;
+        self
+    }
+
+    pub fn time(mut self, time: Option<impl Into<SharedString>>) -> Item {
+        self.time = time.map(Into::into);
+        self
+    }
+
+    /// Under the label there is a second line: its own, or why it cannot be run.
+    fn tall(&self) -> bool {
+        self.line.is_some() || self.reason.is_some()
+    }
+
+    fn high(&self) -> f32 {
+        if self.tall() { TALL } else { ROW }
     }
 
     /// The heading it stands under, "Actions" by default.
@@ -80,7 +113,7 @@ impl Item {
         self
     }
 
-    /// Why it cannot be run now, shown in place of its description.
+    /// Why it cannot be run now, under its label.
     pub fn reason(mut self, reason: Option<impl Into<SharedString>>) -> Item {
         self.reason = reason.map(Into::into);
         self
@@ -103,7 +136,7 @@ impl Item {
 pub enum Rows {
     /// In groups; the frame follows their height.
     Plain,
-    /// In groups, with what the keys do under them.
+    /// In groups, all of them in their places at once.
     Actions,
     /// Lines of files: the label, then the description with the query marked in it.
     Lines,
@@ -130,12 +163,11 @@ pub struct CommandPalette {
     found: Vec<usize>,
     row: Option<usize>,
     nested: bool,
-    ringed: bool,
     warning: Option<SharedString>,
+    none: SharedString,
     under: Option<Under>,
     scroll: ScrollHandle,
     drawn: Option<Drawn>,
-    clear: FocusHandle,
     close: FocusHandle,
     back: FocusHandle,
     _heard: [Subscription; 2],
@@ -149,18 +181,20 @@ impl Focusable for CommandPalette {
     }
 }
 
-const ROW: f32 = 34.;
-const HEADING: f32 = 25.;
+const ROW: f32 = 32.;
+/// A row with a second line.
+const TALL: f32 = 48.;
+const HEADING: f32 = 28.;
+/// Over the first row and under the last one.
+const PADDING: f32 = 8.;
 const GAP: f32 = 6.;
-/// How much lower a line of 12 px starts to stand on the baseline of one of 14 px: the engine aligns their boxes.
-const BASELINE: f32 = 2.5;
 /// Rows that move no further than this glide to their new places; a longer way is a jump.
 const GLIDE: usize = 6;
 /// `spring.smooth`, and when nothing of it is left to see.
 const SMOOTH: Duration = Duration::from_millis(200);
 const STILL: Duration = Duration::from_millis(600);
 /// How high the list is when it says that nothing answers.
-const EMPTY: f32 = 69.;
+const EMPTY: f32 = 100.;
 
 /// Where a row or a heading stands in the list and how it got there.
 #[derive(Clone, Copy)]
@@ -242,7 +276,7 @@ impl CommandPalette {
             let taken = this.update(cx, |this, cx| {
                 let stroke = &event.keystroke;
                 // One that closed still hears the keys until it is dropped, and what has the keyboard then is not its own.
-                let within = [&this.input.focus_handle(cx), &this.clear, &this.close, &this.back].iter().any(|own| own.is_focused(window));
+                let within = [&this.input.focus_handle(cx), &this.close, &this.back].iter().any(|own| own.is_focused(window));
                 if within && stroke.key == "k" && (stroke.modifiers.platform || stroke.modifiers.control) {
                     this.input.focus_handle(cx).focus(window, cx);
                     return true;
@@ -261,12 +295,11 @@ impl CommandPalette {
             found: Vec::new(),
             row: None,
             nested: false,
-            ringed: false,
             warning: None,
+            none: tr("No matching actions.", cx),
             under: None,
             scroll: ScrollHandle::new(),
             drawn: None,
-            clear: cx.focus_handle(),
             close: cx.focus_handle(),
             back: cx.focus_handle(),
             _heard: [typed, keys],
@@ -276,6 +309,12 @@ impl CommandPalette {
     /// Opened from a row of another, which Backspace in the empty field and its button go back to.
     pub fn nested(mut self) -> CommandPalette {
         self.nested = true;
+        self
+    }
+
+    /// What it says when nothing answers.
+    pub fn none(mut self, line: impl Into<SharedString>) -> CommandPalette {
+        self.none = line.into();
         self
     }
 
@@ -325,6 +364,11 @@ impl CommandPalette {
         cx.notify();
     }
 
+    /// The highlighted row: the one walked to, else the first, which Enter runs.
+    fn lit(&self) -> usize {
+        self.row.unwrap_or(0)
+    }
+
     fn walk(&mut self, to: usize, cx: &mut Context<CommandPalette>) {
         self.row = Some(to.min(self.found.len().saturating_sub(1)));
         self.reveal();
@@ -336,7 +380,7 @@ impl CommandPalette {
         let Some(row) = self.row.filter(|row| *row < self.found.len()) else { return };
         let (top, _) = self.places();
         let (offset, high) = (self.scroll.offset(), f32::from(self.scroll.bounds().size.height));
-        let (from, to) = (top[row], top[row] + ROW);
+        let (from, to) = (top[row], top[row] + self.items[self.found[row]].high());
         let mut y = -f32::from(offset.y);
         if to > y + high {
             y = to - high;
@@ -349,7 +393,7 @@ impl CommandPalette {
 
     /// Where each row starts in the list, and how high the list is.
     fn places(&self) -> (Vec<f32>, f32) {
-        let mut at = GAP;
+        let mut at = PADDING;
         let mut group = None;
         let mut top = Vec::with_capacity(self.found.len());
         for item in &self.found {
@@ -359,24 +403,22 @@ impl CommandPalette {
                 group = next;
             }
             top.push(at);
-            at += ROW;
+            at += self.items[*item].high();
         }
-        (top, at + GAP)
+        (top, at + PADDING)
     }
 
     /// What a key in the field does; whether it did anything.
     fn key(&mut self, key: &str, window: &mut Window, cx: &mut Context<CommandPalette>) -> bool {
         let empty = self.query(cx).is_empty();
         match key {
-            "down" => self.walk(self.row.map_or(0, |row| row + 1), cx),
-            "up" => self.walk(self.row.unwrap_or(self.found.len()).saturating_sub(1), cx),
+            "down" => self.walk(self.lit() + 1, cx),
+            "up" => self.walk(self.lit().saturating_sub(1), cx),
             "home" => self.walk(0, cx),
             "end" => self.walk(self.found.len(), cx),
             "enter" => {
-                // After typing, with nothing highlighted yet, it is the best match.
-                let row = self.row.or((!empty).then_some(0));
-                if let Some(row) = row.filter(|row| *row < self.found.len()) {
-                    self.choose(row, window, cx);
+                if self.lit() < self.found.len() {
+                    self.choose(self.lit(), window, cx);
                 }
             }
             "backspace" if empty && self.nested => cx.emit(Event::Back),
@@ -408,14 +450,16 @@ impl CommandPalette {
         let item = &self.items[self.found[row]];
         if item.reason.is_none() {
             let id = item.id.clone();
-            self.empty(window, cx);
+            // Heard before the query goes: the item may be one that only it finds.
             cx.emit(Event::Choose(id));
+            self.empty(window, cx);
         }
     }
 
     /// How much of the list shows at most.
     fn most(&self, window: &Window) -> f32 {
-        if self.rows == Rows::Plain { 342. } else { 342f32.min(f32::from(window.viewport_size().height) * 0.54) }
+        // The whole is 420 px at most, the field and the footer with it.
+        330f32.min(f32::from(window.viewport_size().height) * 0.7 - 88.).max(ROW * 3.)
     }
 
     fn group(&self, item: &Item, cx: &App) -> SharedString {
@@ -525,7 +569,7 @@ impl CommandPalette {
                     }
                     (drawn.rows, drawn.groups) = (rows, groups);
                 }
-                (drawn.items, drawn.high, drawn.lit) = (items, high, self.row);
+                (drawn.items, drawn.high, drawn.lit) = (items, high, Some(self.row.unwrap_or(0)));
             }
         }
         let moves = match drawn.stage {
@@ -538,104 +582,31 @@ impl CommandPalette {
         }
     }
 
-    fn header(&self, window: &mut Window, cx: &mut Context<CommandPalette>) -> AnyElement {
-        let filled = !self.query(cx).is_empty();
-        let focused = self.input.focus_handle(cx).is_focused(window) || self.clear.is_focused(window) || self.close.is_focused(window);
-        // The button to clear grows out of a blur, and shrinks into one.
-        let swap = motion::swapped("clear-shown", &(if filled { "x" } else { "" }).into(), STILL, window, cx).map(|(_, since)| since);
-        let (seen, grown) = swap.filter(|_| filled).map_or((1., 1.), |since| (along(since, duration::INSTANT, motion::EASE_OUT), sprung(since, Duration::from_millis(160))));
-        let gone = swap.filter(|since| !filled && *since < duration::INSTANT).map(|since| along(since, duration::INSTANT, motion::STANDARD));
-        let ring = |focus: &FocusHandle, border: f32, window: &Window, cx: &App| focus_visible(focus, window).then(|| focus_ring(px(7.), border, 1., cx));
-        let (clear_ring, close_ring) = (ring(&self.clear, 0., window, cx), ring(&self.close, 1., window, cx));
-        let field_ring = (self.ringed && self.input.focus_handle(cx).is_focused(window)).then(|| focus_ring(radius::MD, 0., 1., cx));
+    fn header(&self, cx: &mut Context<CommandPalette>) -> AnyElement {
         let mut inside = kit::Input::new(&self.input).appearance(false).bordered(false).focus_bordered(false).role(Role::EditableComboBox).aria_label(tr("Command palette", cx));
         inside.style().refine(&text(StyleRefinement::default(), 400, 14., 20.).h_auto().p_0());
         let look = look(cx);
-        let (surface, foreground, muted) = (look.surface, look.foreground, look.text_muted);
-        let button = |id: &'static str, focus: &FocusHandle| {
-            base::Button::new(id)
-                .track_focus(focus)
-                .relative()
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .h(px(24.))
-                .rounded(px(7.))
-                .text_color(muted)
-                .cursor_pointer()
-                .transition_colors(duration::FAST)
-                .hover(move |style| style.bg(surface).text_color(foreground))
-        };
         div()
             .id("header")
             .relative()
             .flex()
-            .min_h(px(length(54.)))
+            .flex_none()
+            .h(px(length(46.)))
             .items_center()
             .gap(px(10.))
-            .border_b_1()
-            .border_color(look.border_subtle)
-            .px(px(14.))
-            .py(px(8.))
-            .when(focused, |header| header.bg(look.surface_muted))
-            .transition_colors(duration::FAST)
-            .child(div().flex().flex_none().size(px(length(22.))).items_center().justify_center().text_color(muted).child(icon("search", length(18.))))
-            .child(div().relative().flex_1().min_w_0().text_color(foreground).child(inside).children(field_ring).children(gone.map(|gone| {
-                let place = div().absolute().right_0().top(px(-2.)).flex().size(px(24.)).items_center().justify_center().text_color(muted);
-                place.scale(1. - 0.4 * gone).fade_blurred(1. - gone, px(motion::SUBTLE * gone)).child(icon("x", length(15.)))
-            })))
-            .children(filled.then(|| {
-                button("clear", &self.clear)
-                    .w(px(24.))
-                    .scale(0.6 + 0.4 * grown)
-                    .fade_blurred(seen, px(motion::SUBTLE * (1. - grown)))
-                    .accessibility_label(tr("Clear search", cx))
-                    .on_click(cx.listener(|this, _, window, cx| this.empty(window, cx)))
-                    .child(icon("x", length(15.)))
-                    .children(clear_ring)
-            }))
-            .child(
-                text(button("close", &self.close), 500, 12., 12.)
-                    .min_w(px(length(27.)))
-                    .border_1()
-                    .border_color(look.border_subtle)
-                    .px(px(6.))
-                    .accessibility_label(tr("Close command palette", cx))
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(Event::Close)))
-                    .child("Esc")
-                    .children(close_ring),
-            )
-            .child(
-                text(div(), 500, 12., 12.)
-                    .flex()
-                    .flex_none()
-                    .h(px(24.))
-                    .min_w(px(length(38.)))
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(7.))
-                    .border_1()
-                    .border_color(look.border)
-                    .bg(look.surface_muted)
-                    .px(px(6.))
-                    // The web's line is half a pixel higher for the ⌘ from another font.
-                    .pb(px(1.))
-                    .text_color(muted)
-                    .child(if cfg!(target_os = "macos") { "⌘ K" } else { "Ctrl K" }),
-            )
+            .px(px(17.))
+            .child(div().flex().flex_none().text_color(look.text_muted).child(icon("search", 16.)))
+            .child(div().relative().flex_1().min_w_0().text_color(look.foreground).child(inside))
             .into_any_element()
     }
 
     /// A row in its place, or as it leaves, without one, and with what is left of its highlight.
     #[allow(clippy::too_many_arguments)]
-    fn row(&self, index: Option<usize>, item: &Item, query: &str, off: f32, shown: f32, lit_still: f32, cx: &Context<CommandPalette>) -> AnyElement {
+    fn row(&self, index: Option<usize>, item: &Item, query: &str, off: f32, shown: f32, lit_still: f32, window: &mut Window, cx: &mut Context<CommandPalette>) -> AnyElement {
         let look = look(cx);
-        let (muted, lit) = (look.text_muted, look.surface_muted);
+        let (muted, lit) = (look.text_muted, fade(look.foreground, 0.08));
         let disabled = item.reason.is_some();
-        let selected = index.is_some() && self.row == index;
-        let description = item.reason.as_ref().or(item.description.as_ref());
-        let shortcut = if item.opens { Some("›".into()) } else { item.shortcut.clone() };
+        let selected = index.is_some_and(|index| self.lit() == index);
         let row = div()
             .id(ElementId::Name(item.id.clone()))
             .when(index.is_some(), |row| row.role(Role::ListBoxOption).aria_label(item.label.clone()).aria_selected(selected))
@@ -644,13 +615,12 @@ impl CommandPalette {
             .translate(px(0.), px(off))
             .flex()
             .flex_none()
-            .min_h(px(ROW))
+            .h(px(item.high()))
             .items_center()
-            .gap(px(10.))
-            .rounded(px(8.))
+            .gap(px(8.))
+            .rounded(radius::LG)
             .px(px(8.))
-            // The web's own fade hides that a row with a reason was meant to be paler.
-            .fade(shown)
+            .fade(if disabled { shown * 0.64 } else { shown })
             .transition_colors(duration::INSTANT)
             .when(selected, |row| row.bg(lit))
             .when(lit_still > 0., |row| row.bg(lit.opacity(lit_still)))
@@ -676,33 +646,30 @@ impl CommandPalette {
                 .child(text(div(), 400, 14., 20.).min_w_0().flex_1().truncate().text_color(look.text_secondary).relative().child(StyledText::new(line).with_highlights(marks)).children(said.map(told)))
                 .into_any_element();
         }
-        row.child(div().flex().flex_none().size(px(16.)).items_center().justify_center().text_color(muted).child(icon(item.icon, 16.)))
-            .child(
-                div()
-                    .flex()
-                    .min_w_0()
-                    .flex_1()
-                    .gap(px(8.))
-                    .child(text(div(), 500, 14., 20.).flex_none().max_w_full().truncate().child(item.label.clone()))
-                    .children(description.map(|line| text(div(), 400, 12., 16.).min_w_0().pt(px(BASELINE)).truncate().text_color(muted).child(line.clone()))),
-            )
-            .children(shortcut.map(|keys| {
-                text(div(), 500, length(11.), length(11.))
-                    .flex()
-                    .flex_none()
-                    .h(px(length(18.)))
-                    .min_w(px(length(18.)))
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(5.))
-                    .border_1()
-                    .border_color(transparent_black())
-                    .bg(look.surface_muted)
-                    .px(px(4.))
-                    .text_color(muted)
-                    .child(keys)
-            }))
-            .into_any_element()
+        let small = |line: SharedString| text(div(), 400, 12., 16.).min_w_0().truncate().text_color(fade(muted, 0.8)).child(line);
+        let tall = item.tall();
+        let line = match (&item.reason, &item.line) {
+            (Some(reason), _) => Some(small(reason.clone()).into_any_element()),
+            (None, Some(line)) => Some(line(window, cx)),
+            _ => None,
+        };
+        let beside = item.description.clone().filter(|_| !tall);
+        let title = div()
+            .flex()
+            .min_w_0()
+            .items_center()
+            .gap(px(6.))
+            .child(text(div(), 400, 14., 20.).min_w_0().truncate().child(item.label.clone()))
+            .children(beside.map(|line| small(line).flex_none().max_w(gpui_kit::relative(0.45))));
+        row.children(item.icon.map(|glyph| {
+            // Beside a second line it stands at the first one.
+            div().flex().flex_none().h(px(20.)).items_center().when(tall, |slot| slot.self_start().mt(px(6.))).text_color(muted).child(icon(glyph, 16.))
+        }))
+        .child(div().flex().flex_col().min_w_0().flex_1().child(title).children(line))
+        .children(item.time.clone().map(|time| text(div(), 400, 12., 16.).flex_none().min_w(px(48.)).text_right().font_features(tabular()).text_color(fade(muted, 0.8)).child(time)))
+        .children(item.shortcut.as_ref().map(|keys| caps(keys_of(keys), cx)))
+        .children(item.opens.then(|| div().flex_none().mr(px(-2.)).text_color(fade(muted, 0.8)).child(icon("chevron-right", 16.))))
+        .into_any_element()
     }
 
     /// The rows in their groups, each on its way to its place.
@@ -725,23 +692,15 @@ impl CommandPalette {
                     }
                     _ => (1., 0., 0.),
                 };
-                let empty = div()
-                    .translate(px(0.), px(off))
-                    .fade_blurred(seen, px(blur))
-                    .child(div().flex().size(px(32.)).mb(px(length(5.))).items_center().justify_center().text_color(muted).child(icon("search", length(20.))))
-                    .child(
-                        div()
-                            .flex()
-                            .child(text(div(), 500, 14., 20.).child(tr("No matching actions", cx)))
-                            .child(text(div(), 400, 12., 16.).pt(px(BASELINE)).text_color(muted).child(tr("Try a different word or clear the search.", cx))),
-                    );
+                let empty =
+                    div().translate(px(0.), px(off)).fade_blurred(seen, px(blur)).child(text(div(), 400, 14., 20.).py(px(40. - PADDING)).text_center().text_color(muted).child(self.none.clone()));
                 return vec![empty.into_any_element()];
             }
             Stage::Rows { from, since } => from + (1. - from) * along(past(since), duration::STANDARD, motion::ENTER),
             Stage::RowsLeave(_) => 0.,
         };
         let query = self.query(cx).trim().to_lowercase();
-        let heading = |name: SharedString| text(div(), 500, 12., 16.).flex_none().px(px(8.)).pt(px(6.)).pb(px(length(3.))).text_color(muted).child(name);
+        let heading = |name: SharedString| text(div(), 500, 12., 16.).flex_none().h(px(HEADING)).px(px(8.)).py(px(6.)).text_color(muted).child(name);
         let mut rows = Vec::new();
         for gone in &drawn.gone {
             let left = 1. - along(past(gone.since), duration::INSTANT, motion::STANDARD);
@@ -750,12 +709,12 @@ impl CommandPalette {
             let place = div().absolute().left(px(8.)).right(px(8.)).top(px(top)).fade(left);
             rows.push(match &gone.item {
                 None => place.child(heading(gone.group.clone())).into_any_element(),
-                Some(item) => place.child(self.row(None, item, &query, 0., 1., if gone.lit { left } else { 0. }, cx)).into_any_element(),
+                Some(item) => place.child(self.row(None, item, &query, 0., 1., if gone.lit { left } else { 0. }, window, cx)).into_any_element(),
             });
         }
         if let Stage::RowsLeave(_) = drawn.stage {
             // The list keeps its height until they are gone.
-            rows.push(div().flex_none().h(px(drawn.high - 2. * GAP)).into_any_element());
+            rows.push(div().flex_none().h(px(drawn.high - 2. * PADDING)).into_any_element());
             return rows;
         }
         let mut groups: Vec<Stateful<Div>> = Vec::new();
@@ -772,7 +731,7 @@ impl CommandPalette {
                 group = Some(item.group.clone());
             }
             let (off, shown) = drawn.rows.get(&item.id).map_or((0., 1.), |place| (place.off(now), place.shown(now)));
-            let row = self.row(Some(index), item, &query, off, whole * shown, 0., cx);
+            let row = self.row(Some(index), item, &query, off, whole * shown, 0., window, cx);
             match groups.pop() {
                 Some(last) => groups.push(last.child(row)),
                 None => rows.push(row),
@@ -782,25 +741,90 @@ impl CommandPalette {
         rows
     }
 
-    fn footer(&self, cx: &App) -> AnyElement {
+    fn footer(&self, window: &Window, cx: &mut Context<CommandPalette>) -> AnyElement {
+        let ring = focus_visible(&self.close, window).then(|| focus_ring(radius::SM, 0., 1., cx));
+        let hint = |keys: Vec<AnyElement>, says: &'static str, cx: &App| div().flex().items_center().gap(px(4.)).children(keys.into_iter().map(|key| cap(key, cx))).child(tr(says, cx));
+        let word = |word: &'static str| word.into_any_element();
+        let close = base::Button::new("close")
+            .track_focus(&self.close)
+            .accessibility_label(tr("Close command palette", cx))
+            .relative()
+            .rounded(radius::SM)
+            .cursor_pointer()
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(Event::Close)))
+            .child(hint(vec![word("Esc")], "Close", cx))
+            .children(ring);
+        let hints = [
+            Some(hint(vec![icon("arrow-up", 12.).into_any_element(), icon("arrow-down", 12.).into_any_element()], "Navigate", cx)),
+            Some(hint(vec![word("Enter")], "Select", cx)),
+            self.nested.then(|| hint(vec![word("Backspace")], "Back", cx)),
+        ];
         let look = look(cx);
-        text(div(), 400, 12., 16.)
+        text(div(), 500, 14., 20.)
             .id("footer")
             .role(Role::ContentInfo)
+            .data("tag", "footer")
             .flex()
+            .flex_none()
             .flex_wrap()
-            .gap(px(12.))
+            .items_center()
+            .gap_x(px(12.))
+            .gap_y(px(6.))
             .border_t_1()
-            .border_color(look.border)
-            .px(px(12.))
-            .py(px(8.))
-            .text_color(look.text_secondary)
-            .child(tr("↑ ↓ Navigate", cx))
-            .child(tr("↵ Select", cx))
-            .when(self.nested, |footer| footer.child(tr("⌫ Back", cx)))
-            .child(tr("Esc Close", cx))
+            .border_color(fade(look.foreground, 0.07))
+            .bg(fade(look.foreground, 0.025))
+            .px(px(16.))
+            .py(px(10.))
+            .text_color(look.text_muted)
+            .children(hints.into_iter().flatten())
+            .child(close)
             .into_any_element()
     }
+}
+
+/// One key: "⌘⇧N" and "Ctrl+Shift+N" are a cap each. A last "+" is the plus key itself.
+fn keys_of(shortcut: &str) -> Vec<String> {
+    let mut keys = vec![String::new()];
+    let letters: Vec<char> = shortcut.chars().collect();
+    for (at, letter) in letters.iter().enumerate() {
+        let last = at + 1 == letters.len();
+        match letter {
+            '+' if !last && !keys[keys.len() - 1].is_empty() => keys.push(String::new()),
+            _ => {
+                if let Some(key) = keys.last_mut() {
+                    key.push(*letter);
+                }
+                if "⌃⌥⇧⌘".contains(*letter) && !last {
+                    keys.push(String::new());
+                }
+            }
+        }
+    }
+    keys.retain(|key| !key.trim().is_empty());
+    keys
+}
+
+fn cap(key: AnyElement, cx: &App) -> Div {
+    let look = look(cx);
+    text(div(), 500, 12., 16.)
+        .flex()
+        .flex_none()
+        .h(px(20.))
+        .min_w(px(20.))
+        .items_center()
+        .justify_center()
+        .rounded(px(4.))
+        .px(px(4.))
+        .bg(fade(look.foreground, 0.08))
+        .text_color(look.foreground)
+        .child(key)
+}
+
+/// The caps of a shortcut beside a row, in the second color.
+pub fn caps(keys: Vec<String>, cx: &App) -> Div {
+    let look = look(cx);
+    let (muted, back) = (look.text_muted, fade(look.foreground, 0.07));
+    div().flex().flex_none().items_center().gap(px(4.)).children(keys.into_iter().map(|key| cap(glyph(key.trim().to_string().into()), cx).bg(back).text_color(muted)))
 }
 
 /// Tells the end to end tests the words that are marked, as a page's `<mark>` had them. The line says them too, so its text
@@ -846,7 +870,7 @@ impl Render for CommandPalette {
     fn render(&mut self, window: &mut Window, cx: &mut Context<CommandPalette>) -> impl IntoElement {
         let since = entering("comes", false, STILL, window, cx);
         let (opacity, rise) = (along(since, duration::FAST, motion::ENTER), if since < STILL { sprung(since, SMOOTH) } else { 1. });
-        let header = self.header(window, cx);
+        let header = self.header(cx);
         let under = self.under.clone().map(|under| under(window, cx));
         let rows = self.list(window, cx);
         let most = self.most(window);
@@ -861,7 +885,7 @@ impl Render for CommandPalette {
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .px(px(8.))
-            .py(px(GAP))
+            .py(px(PADDING))
             .children(rows);
         let bars = Scrollbars::new("results bars", &self.scroll, ScrollbarAxis::Vertical, Kind::System);
         let list = div().relative().flex().flex_col().child(list).child(bars);
@@ -873,7 +897,7 @@ impl Render for CommandPalette {
             list.into_any_element()
         };
         let back_ring = focus_visible(&self.back, window).then(|| focus_ring(radius::MD, 0., 1., cx));
-        let footer = (self.rows == Rows::Actions).then(|| self.footer(cx));
+        let footer = self.footer(window, cx);
         let look = look(cx);
         let (foreground, secondary) = (look.foreground, look.text_secondary);
         div()
@@ -883,11 +907,10 @@ impl Render for CommandPalette {
             .scale_around(0.98 + 0.02 * rise, gpui_kit::point(0.5, 0.))
             .w_full()
             .overflow_hidden()
-            .rounded(radius::PANEL)
+            .rounded(px(16.))
             .border_1()
             .border_color(look.border)
             .bg(look.surface)
-            // The web's shadow is cut off by the dialog, whose corners are round there.
             .child(header)
             .children(under)
             .when(self.nested, |palette| {
@@ -909,7 +932,7 @@ impl Render for CommandPalette {
             })
             .child(list)
             .children(self.warning.clone().map(|line| text(div(), 400, 12., 16.).id("warning").role(Role::Status).px(px(12.)).text_color(secondary).child(line)))
-            .children(footer)
+            .child(footer)
     }
 }
 
@@ -923,6 +946,15 @@ mod tests {
         assert_eq!(marked("Żółw i żółw", "żółw"), Some(0..7));
         assert_eq!(marked("nothing", "name"), None);
         assert_eq!(marked("anything", ""), None);
+    }
+
+    #[test]
+    fn each_key_of_a_shortcut_has_a_cap() {
+        assert_eq!(keys_of("⌘⇧N"), ["⌘", "⇧", "N"]);
+        assert_eq!(keys_of("Ctrl+Shift+N"), ["Ctrl", "Shift", "N"]);
+        assert_eq!(keys_of("⌘+"), ["⌘", "+"]);
+        assert_eq!(keys_of("Ctrl++"), ["Ctrl", "+"]);
+        assert_eq!(keys_of("F6"), ["F6"]);
     }
 
     #[test]

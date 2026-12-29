@@ -87,7 +87,7 @@ pub(super) fn thread_row_layout(window: &mut Window, cx: &mut App) -> AnyElement
     if own {
         row = row.reset(tr("Reset sidebar thread rows to default", cx), move |_, cx| resets.update(cx, |editor, cx| editor.reset(cx)));
     }
-    Section::new(title).hidden().child(Group::new().child(row)).into_any_element()
+    Section::new(tr("Sidebar", cx)).child(Group::new().child(row)).into_any_element()
 }
 
 /// The way to the welcome page that lists every project found (`ImportProjectsSetting`): `onboarding::settings`.

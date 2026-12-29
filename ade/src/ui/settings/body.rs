@@ -6,12 +6,12 @@ use ade_host::linked_hosts::Edit;
 use ade_host::settings::{SettingField, add_mcp_server, remove_mcp_server};
 use gpui_kit::component::scroll::ScrollbarAxis;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, FocusHandle, Role, ScrollHandle, SharedString, Task, WeakEntity, Window, div, px};
+use gpui_kit::{AnyElement, App, Context, FocusHandle, Role, SharedString, Task, WeakEntity, Window, div, px};
 use serde_json::Value;
 
 use super::fields::{self, Act, Ask, McpServers, Rows};
 use super::hosts::HostField;
-use super::layout::{COLUMN, Frame, Section as Titled, embedded, hairline, note, problem, waiting};
+use super::layout::{COLUMN, Frame, Section as Titled, embedded, note, problem, waiting};
 use super::scopes::{Scopes, host_notice, sentence};
 use super::sections::{GENERAL, Section, is_replaced};
 use super::{Place, SettingsPage, about, archive, chat, folder_name, general, labs, messages, others, policy, threads};
@@ -129,9 +129,6 @@ impl SettingsPage {
         let gutter = px(frame.gutter);
         if section.fill {
             let top = (alert.is_some() || !strip.is_empty()).then(|| centered().flex_none().gap(px(8.)).pt(px(24.)).px(gutter).children(alert).children(strip));
-            let mut under = if section.id == "appearance" && remote.is_none() { messages::rows(&place, window, cx) } else { Vec::new() };
-            under.extend(generated);
-            let bottom = (!under.is_empty()).then(|| below(under, window, cx));
             return div()
                 .id(name)
                 .flex()
@@ -141,7 +138,6 @@ impl SettingsPage {
                 .flex_col()
                 .children(top)
                 .child(div().id(anchor).track_focus(&self.body).flex().min_w_0().min_h_0().flex_1().flex_col().children(own))
-                .children(bottom)
                 .into_any_element();
         }
         let column = centered().id(anchor).track_focus(&self.body).gap(px(32.)).pt(px(24.)).pb(px(48.)).px(gutter).children(alert).children(strip).children(notes).children(generated).children(own);
@@ -284,17 +280,6 @@ fn centered() -> gpui_kit::Div {
     div().flex().w_full().max_w(px(COLUMN)).flex_col().mx_auto()
 }
 
-/// What a page that scrolls by itself has under it, two fifths of its height at most.
-fn below(rows: Vec<AnyElement>, window: &mut Window, cx: &mut App) -> AnyElement {
-    let (line, frame) = (hairline(cx), Frame::of(window, cx));
-    // No scrollbar is drawn over what else is under the page.
-    let scroll = window.use_keyed_state("below", cx, |_, _| ScrollHandle::new()).read(cx).clone();
-    super::layout::scrolls(&scroll, window, cx);
-    let list =
-        ScrollArea::plain("below", ScrollbarAxis::Vertical).track_scroll(&scroll).max_h(gpui_kit::relative(0.4)).flex_none().w_full().max_w(px(COLUMN)).mx_auto().border_t_1().border_color(line);
-    list.child(div().flex().flex_col().gap(px(8.)).pt(px(12.)).pb(px(16.)).px(px(frame.gutter)).children(rows)).into_any_element()
-}
-
 /// The section's own rows.
 fn own_rows(section: &Section, place: &Place, window: &mut Window, cx: &mut Context<SettingsPage>) -> Vec<AnyElement> {
     let title = tr(&section.title, cx);
@@ -312,7 +297,11 @@ fn own_rows(section: &Section, place: &Place, window: &mut Window, cx: &mut Cont
         "labs" => labs::rows(place, window, cx),
         "about" => about::rows(place, window, cx),
         "open-source-licenses" => about::licenses(window, cx),
-        "appearance" => vec![crate::ui::appearance::settings_page(place, window, cx)],
+        "appearance" => {
+            let mut rows = vec![crate::ui::appearance::settings_page(place, window, cx)];
+            rows.extend(messages::rows(place, window, cx));
+            rows
+        }
         "background" => super::background::rows(place, window, cx),
         "keybindings" => vec![window.use_keyed_state("keybindings page", cx, crate::ui::keys::settings::KeysPage::new).into_any_element()],
         "snap-shot" => super::snapshots::rows(place, window, cx),

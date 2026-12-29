@@ -200,7 +200,7 @@ test("WIN-58: the thread.popout binding and sidebar return a thread even after d
   await expect(palette.getByRole("option", { name: /Pop out into window/ })).toContainText(
     "Enable separate thread windows in Settings.",
   );
-  await palette.getByRole("button", { name: "Close command palette" }).click();
+  await page.keyboard.press("Escape");
   await expect(palette).toBeHidden();
   expect(await pageTargets(app.port)).toHaveLength(1);
   await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "first");

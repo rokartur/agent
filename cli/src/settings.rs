@@ -20,6 +20,9 @@ pub struct Settings {
     pub default_thinking: String,
     /// One of `SPEEDS`: Anthropic's `speed: "fast"`, Codex's `service_tier`; faster output at a higher price.
     pub speed: String,
+    /// One of `CYBER_ACCESS`: the access program a ChatGPT login asks for on the models that offer a choice; empty leaves
+    /// it to the account.
+    pub cyber_access: String,
     /// One of `CACHE_TTLS`, for every Anthropic cache breakpoint.
     pub cache_ttl: String,
     /// Anthropic turns send only the new messages and the API keeps the rest (the message threads beta).
@@ -257,7 +260,11 @@ impl ContextSource {
     }
 }
 
-pub const THINKING_LEVELS: [&str; 7] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+/// `ultra` is the most reasoning with work given to subagents, `persistent` keeps at a task; only some Codex models take them.
+pub const THINKING_LEVELS: [&str; 9] = ["off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"];
+/// The levels offered for a model whose list names none.
+pub const COMMON_LEVELS: [&str; 7] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+pub const CYBER_ACCESS: [&str; 4] = ["", "standard", "daybreak_blue", "daybreak_red"];
 pub const DEFAULT_VOICE_MODEL: &str = "large-v3-turbo-q5_0";
 pub const CACHE_TTLS: [&str; 2] = ["5m", "1h"];
 pub const SPEEDS: [&str; 3] = ["standard", "fast", "ultrafast"];
@@ -654,6 +661,7 @@ fn from_json(own: &Value) -> Settings {
         default_thinking: level(&own["default_thinking"], &THINKING_LEVELS, ""),
         // Before `speed`, fast mode was `"fast": true`.
         speed: if own["speed"].is_null() && own["fast"] == true { "fast".into() } else { level(&own["speed"], &SPEEDS, "standard") },
+        cyber_access: level(&own["cyber_access"], &CYBER_ACCESS, ""),
         cache_ttl: level(&own["cache_ttl"], &CACHE_TTLS, "5m"),
         message_threads: own["message_threads"].as_bool().unwrap_or(true),
         permission_mode: own["permission_mode"].as_str().and_then(Mode::parse).unwrap_or(Mode::Ask),
@@ -859,6 +867,7 @@ fn to_json(settings: &Settings) -> Value {
         "default_model": settings.default_model,
         "default_thinking": settings.default_thinking,
         "speed": settings.speed,
+        "cyber_access": settings.cyber_access,
         "cache_ttl": settings.cache_ttl,
         "message_threads": settings.message_threads,
         "permission_mode": settings.permission_mode.label(),

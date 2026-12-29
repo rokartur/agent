@@ -809,6 +809,7 @@ impl Composer {
         self.paths.update(cx, |paths, cx| paths.offer(facts.state.served && no_files && !held, cx));
 
         let session = pickers::Session {
+            id: self.id.clone(),
             agents: self.agents(cx),
             agent: facts.agent.clone(),
             config: facts.config.clone(),

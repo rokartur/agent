@@ -101,6 +101,12 @@ pub async fn provider_antigravity_usage(store: State<'_, Mutex<Store>>, account:
     crate::shell::task::spawn_blocking(move || read(&exe, &root)).await.map_err(|_| FAILED)?
 }
 
+/// The limits of the account Antigravity's models run on first; the caller has the user's word to ask for them.
+pub async fn default_usage(store: State<'_, Mutex<Store>>) -> Result<Value, String> {
+    let account = store.lock().unwrap().settings(None).agents.get(super::NAME).map(|agent| agent.account.clone()).unwrap_or_default();
+    provider_antigravity_usage(store, account, true).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

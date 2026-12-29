@@ -88,18 +88,60 @@ pub fn favorite_rows(rows: &[Choice], recent: &[String], starred: &BTreeSet<Stri
     (used, favorites)
 }
 
-/// Whose model a choice is. The CLI names the provider before its account and context; other agents may give only an id
-/// with a namespace.
-pub fn provider_of(choice: &Choice) -> &str {
+/// The provider an agent names with a model. The CLI puts it before the account and the context; other agents may give
+/// only an id with a namespace.
+fn owner_of(choice: &Choice) -> Option<&str> {
     let owner = choice.description.split(" · ").next().unwrap_or_default().trim();
     if !owner.is_empty() && owner.chars().all(|char| char.is_ascii_alphanumeric() || "_.-".contains(char)) {
-        return owner;
+        return Some(owner);
     }
-    choice.value.split_once('/').map_or("Models", |(owner, _)| owner)
+    choice.value.split_once('/').map(|(owner, _)| owner)
 }
 
+/// Whose model a choice is: as the agent says, else by the model's name.
+pub fn provider_of(choice: &Choice) -> &str {
+    owner_of(choice).or_else(|| maker_of(choice)).unwrap_or("Models")
+}
+
+/// Who made a model, by its name.
+pub fn maker_of(choice: &Choice) -> Option<&'static str> {
+    const FAMILIES: [(&str, &str); 11] = [
+        ("claude", "anthropic"),
+        ("gpt", "openai"),
+        ("codex", "openai"),
+        ("gemini", "google"),
+        ("grok", "xai"),
+        ("deepseek", "deepseek"),
+        ("qwen", "qwen"),
+        ("kimi", "kimi"),
+        ("mistral", "mistral"),
+        ("devstral", "mistral"),
+        ("codestral", "mistral"),
+    ];
+    let name = format!("{} {}", choice.value, choice.name).to_lowercase();
+    FAMILIES.iter().find(|(family, _)| name.contains(family)).map(|(_, maker)| *maker)
+}
+
+/// What a choice is called. Agents give the levels of effort and the modes as they are in their settings.
 pub fn label(choice: &Choice) -> &str {
-    if choice.name.is_empty() { &choice.value } else { &choice.name }
+    match if choice.name.is_empty() { choice.value.as_str() } else { &choice.name } {
+        "off" => "Off",
+        "none" => "None",
+        "minimal" => "Minimal",
+        "low" => "Low",
+        "medium" => "Medium",
+        "high" => "High",
+        "xhigh" => "Extra High",
+        "max" => "Max",
+        "ultra" => "Ultra",
+        "persistent" => "Persistent",
+        "ask" => "Ask",
+        "accept edits" => "Accept edits",
+        "auto" => "Auto",
+        "plan" => "Plan",
+        "full access" => "Full access",
+        name => name,
+    }
 }
 
 /// The program an agent runs, without its folder.
@@ -152,13 +194,6 @@ pub fn effort_of(config: &[ConfigOption]) -> Option<&ConfigOption> {
     config.iter().find(|option| option.category == "thought_level")
 }
 
-/// The effort still to set once the agent has changed to `model`: none while it has not, or when the model does not
-/// offer that effort or already runs at it. Agents list the efforts of the current model only.
-pub fn effort_to_apply<'a>(config: &'a [ConfigOption], model: &str, effort: &str) -> Option<&'a ConfigOption> {
-    config.iter().find(|option| option.category == "model").filter(|option| option.current == model)?;
-    effort_of(config).filter(|option| option.current != effort && option.choices.iter().any(|choice| choice.value == effort))
-}
-
 /// How many of the five bars stand for `value`; none for one the picker does not offer.
 pub fn effort_bars(choices: &[Choice], value: &str) -> Option<usize> {
     let off = |value: &str| ["off", "none", "disabled"].iter().any(|name| name.eq_ignore_ascii_case(value));
@@ -177,11 +212,7 @@ pub fn mentions(config: &[ConfigOption], agent: &[String]) -> Vec<Named> {
     let mut models = BTreeMap::new();
     let mut order = Vec::new();
     for choice in config.iter().filter(|option| option.category == "model").flat_map(|option| &option.choices) {
-        let instance = match provider_of(choice) {
-            "Models" if program == "opencode" => "opencode",
-            "Models" => "",
-            owner => owner,
-        };
+        let instance = owner_of(choice).unwrap_or(if program == "opencode" { "opencode" } else { "" });
         let slug = choice.value.strip_prefix(instance).and_then(|rest| rest.strip_prefix('/')).filter(|_| !instance.is_empty()).unwrap_or(&choice.value);
         let id = if instance.is_empty() || slug.contains(':') { slug.to_string() } else { format!("{slug}:{instance}") };
         if id.is_empty() || id.contains(|char: char| char.is_whitespace() || char == '@') {
@@ -240,7 +271,14 @@ mod tests {
     fn a_model_names_its_provider_first_in_its_description() {
         assert_eq!(provider_of(&choice("gpt", "codex · Work · 400K")), "codex");
         assert_eq!(provider_of(&choice("xai/grok", "Fast and small")), "xai");
-        assert_eq!(provider_of(&choice("grok", "Fast and small")), "Models");
+        assert_eq!(provider_of(&choice("composer-2", "Fast and small")), "Models");
+        assert_eq!(provider_of(&choice("gpt-6-sol", "")), "openai");
+        assert_eq!(provider_of(&Choice { name: "Claude Opus 5.6".into(), ..choice("opus", "The strongest one") }), "anthropic");
+    }
+
+    #[test]
+    fn a_level_is_written_out() {
+        assert_eq!(["xhigh", "ultra", "gpt-6-sol"].map(|value| label(&choice(value, "")).to_string()), ["Extra High", "Ultra", "gpt-6-sol"]);
     }
 
     #[test]
@@ -262,15 +300,6 @@ mod tests {
         let next = |current: &str, forward: bool| step(&efforts, current, forward).unwrap().value;
         assert_eq!([next("high", true), next("low", false), next("low", true), next("gone", true)], ["low", "high", "medium", "low"]);
         assert_eq!(step(&efforts[..1], "low", true), None);
-    }
-
-    #[test]
-    fn an_effort_waits_for_its_model() {
-        let config = [option("model", "b", &["a", "b"]), option("thought_level", "low", &["low", "high"])];
-        assert_eq!(effort_to_apply(&config, "a", "high"), None);
-        assert_eq!(effort_to_apply(&config, "b", "high").unwrap().id, "thought_level");
-        assert_eq!(effort_to_apply(&config, "b", "low"), None);
-        assert_eq!(effort_to_apply(&config, "b", "max"), None);
     }
 
     #[test]

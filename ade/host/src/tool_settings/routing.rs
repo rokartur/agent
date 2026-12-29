@@ -291,7 +291,9 @@ fn valid_url(value: &str) -> bool {
             && ade_core::log::redact(value) == value
 }
 
-const EFFORTS: [&str; 7] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+const EFFORTS: [&str; 9] = ["off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"];
+/// How many of them every model is offered whose list names none: the last two are for some Codex models.
+const COMMON: usize = 7;
 const SPEEDS: [&str; 3] = ["standard", "fast", "ultrafast"];
 const TTLS: [&str; 2] = ["5m", "1h"];
 const MODES: [&str; 4] = ["ask", "accept edits", "auto", "full access"];
@@ -306,7 +308,7 @@ fn efforts(home: &Path, model: &str) -> Vec<String> {
     let cache = files::read(&home.join(".agents/cache/models.json")).unwrap_or_default();
     let listed = cache.as_array().into_iter().flatten().find(|row| row["id"] == model).map(|row| files::strings(&row["efforts"])).unwrap_or_default();
     let choices: Vec<_> = EFFORTS.into_iter().filter(|level| listed.iter().any(|e| e == level || (*level == "off" && e == "none"))).map(String::from).collect();
-    if choices.is_empty() { EFFORTS.map(String::from).to_vec() } else { choices }
+    if choices.is_empty() { EFFORTS[..COMMON].iter().map(ToString::to_string).collect() } else { choices }
 }
 
 fn view(home: &Path, settings: &Value) -> ProviderRouting {

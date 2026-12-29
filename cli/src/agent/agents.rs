@@ -215,8 +215,7 @@ mod tests {
             accounts: Vec::new(),
             price: None,
             async_tools: false,
-            efforts: Vec::new(),
-            default_effort: None,
+            ..Model::default()
         };
         let catalog = vec![make_model("anthropic/claude-haiku-4-5", "Haiku"), make_model("anthropic/claude-sonnet-4-6", "Sonnet")];
         assert_eq!(resolve_model_alias("haiku", &catalog, "anthropic/claude-sonnet-4-6").as_deref(), Some("anthropic/claude-haiku-4-5"));

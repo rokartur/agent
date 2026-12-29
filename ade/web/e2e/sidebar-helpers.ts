@@ -18,8 +18,6 @@ export const session = (cwd: string, id: string, updated: number, more: Record<s
 
 /** Lists the threads by attention, the view with the shelves and the groups. A start and a reload list by project. */
 export async function byAttention(page: Page) {
-  // The list's switches are there only while the footer is pointed at, or once one of them is on.
-  await page.locator(".sidebar-tools").hover();
   await page.getByRole("button", { name: "Sort by attention" }).click();
   await page.mouse.move(1, 1);
 }

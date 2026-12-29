@@ -39,6 +39,6 @@ pub(super) fn rows(place: &Place, window: &mut Window, cx: &mut App) -> Vec<AnyE
         on: |prefs| &mut prefs.word_wrap,
     };
     let group = Group::new().child(display).child(toggle(math, false, window, cx)).child(toggle(wrap, false, window, cx));
-    let messages = Section::new(tr("Messages", cx)).hidden().child(group);
+    let messages = Section::new(tr("Messages", cx)).child(group);
     vec![messages.into_any_element(), others::agent_defaults("appearance", false, place, window, cx), others::thread_row_layout(window, cx)]
 }

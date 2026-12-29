@@ -104,7 +104,7 @@ test("WIN-102: sidebar visibility can be toggled in either direction by button o
   await expect(sidebar).toBeHidden();
   await button.click();
   await expect(sidebar).toBeVisible();
-  await expect(page.getByRole("searchbox", { name: "Search threads" })).toBeVisible();
+  await expect(sidebar.getByRole("button", { name: "Search", exact: true })).toBeVisible();
   await app.quit();
 });
 

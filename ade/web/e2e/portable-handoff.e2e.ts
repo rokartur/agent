@@ -90,7 +90,7 @@ test("CMD-28: restart through the command palette and a non-native fork both use
   await field.fill(message);
   await page.keyboard.press("ControlOrMeta+k");
   const palette = page.getByRole("dialog", { name: "Command palette" });
-  await palette.getByPlaceholder("Run a command...").fill("Restart agent session");
+  await palette.getByPlaceholder("Search commands, projects, and threads...").fill("Restart agent session");
   await palette.getByRole("option", { name: "Restart agent session" }).click();
   await expect.poll(() => readIndex(home).findLast((row) => row.id === "t")?.agent_session).toBe("fresh");
   await expect(field).toHaveValue(message);

@@ -1,4 +1,4 @@
-//! The list of threads with the bots, its search, menus and tools (`sidebar*.ts*`, `streams.tsx`, `update-pill.tsx`).
+//! The list of threads with the bots, its menus and tools (`sidebar*.ts*`, `streams.tsx`, `update-pill.tsx`).
 //! `model.rs` decides what is listed and `facts.rs` keeps it by the host's answers; `actions.rs` does what the rows, menus
 //! and keys ask; the other files draw.
 
@@ -39,7 +39,6 @@ use ade_host::projects::ProjectEntry;
 use ade_host::sidebar::Listing;
 use ade_host::sidebar::views::ViewsState;
 use ade_host::window::SessionInfo;
-use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Entity, ExternalPaths, FocusHandle, Focusable, Global, Pixels, Point, Role, SharedString, Subscription, Task, WeakEntity, Window, WindowId, div};
 use jiff::Zoned;
@@ -113,7 +112,6 @@ impl Listed {
 pub struct Sidebar {
     focus: FocusHandle,
     shown: Entity<Shown>,
-    search: Entity<InputState>,
 
     // How the list is asked for.
     view: View,
@@ -127,8 +125,6 @@ pub struct Sidebar {
     listed: Listed,
     /// The answer of the list on screen, which stays until the one of a new view is there.
     listing: Option<Rc<Listing>>,
-    /// The list without the search, which the next and previous keys walk meanwhile.
-    unsearched: Option<Listed>,
     /// The list without anything that narrows it, while the open thread is in no other.
     unfiltered: Option<Listed>,
     views: Heard<ViewsState>,
@@ -189,7 +185,7 @@ impl Global for Sidebars {}
 /// The thread below `id` in the list of the window, for a message sent with "and go to the next".
 pub fn next_after(id: &str, window: &Window, cx: &App) -> Option<String> {
     let sidebar = cx.try_global::<Sidebars>()?.0.get(&window.window_handle().window_id())?.upgrade()?;
-    sidebar.read(cx).after(id, cx)
+    sidebar.read(cx).after(id)
 }
 
 const REPOSITORIES: &str = "sidebar-repositories";
@@ -221,24 +217,14 @@ fn had_bots(cx: &App) -> bool {
 impl Sidebar {
     pub fn new(window: &mut Window, cx: &mut Context<Sidebar>) -> Sidebar {
         query::refresh_on("sidebar-layout-changed", data::VIEWS, cx);
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(i18n::tr("Search", cx)));
         let shown = nav::shown(window, cx);
-        // Core's list by project, nothing folded, no search, until the preferences are read.
+        // Core's list by project, nothing folded, until the preferences are read.
         let view = View { by_project: true, ..View::default() };
         let listed = Listed::new(view.clone(), window, cx);
         let (views, sessions, projects) = (data::views(cx), data::sessions(cx), data::projects(cx));
         let hidden = query::blocking(HIDDEN, |app| Ok(ade_host::projects::hidden_projects(app.state())), cx);
         let generators = query::query(GENERATORS, |app| ade_host::forge::text::text_generation(app, serde_json::json!({ "action": "read" })), cx).fresh_for(Duration::from_secs(60), cx);
-        let heard = vec![
-            cx.subscribe_in(&search, window, |sidebar, field, event: &InputEvent, window, cx| match event {
-                InputEvent::Change => {
-                    let query = field.read(cx).value().to_string();
-                    sidebar.show(|view| view.query = query, window, cx);
-                }
-                _ => cx.notify(),
-            }),
-            cx.observe_in(&shown, window, |sidebar, _, window, cx| sidebar.moved(window, cx)),
-        ];
+        let heard = vec![cx.observe_in(&shown, window, |sidebar, _, window, cx| sidebar.moved(window, cx))];
         let this = cx.weak_entity();
         cx.default_global::<Sidebars>().0.insert(window.window_handle().window_id(), this);
         let mut sidebar = Sidebar {
@@ -246,7 +232,6 @@ impl Sidebar {
             scope: scope::Scope::new(window, cx),
             footer: footer::Footer::new(window, cx),
             shown,
-            search,
             view,
             only_new: false,
             chips: false,
@@ -254,7 +239,6 @@ impl Sidebar {
             whole: Vec::new(),
             listed,
             listing: None,
-            unsearched: None,
             unfiltered: None,
             views: Heard::new(views, window, cx),
             sessions: Heard::new(sessions, window, cx),
@@ -353,10 +337,6 @@ impl Sidebar {
         self.views.held.data(cx).is_none()
     }
 
-    fn searching(&self) -> bool {
-        !self.view.query.trim().is_empty()
-    }
-
     fn has_bots(&self, cx: &App) -> bool {
         self.bots.as_ref().is_some_and(|bots| bots.held.data(cx).map_or_else(|| had_bots(cx), |view| view.bots.iter().any(|bot| bot.state != ade_core::bots::BotState::Archived)))
     }
@@ -373,7 +353,6 @@ impl Sidebar {
             Some(bots.sessions.iter().find(|session| session.id == *id)?.bot.clone())
         });
         super::bots::Listed {
-            query: self.view.query.clone(),
             unread: self.unread_only(cx),
             hidden: if self.view.show_hidden { Vec::new() } else { self.hidden.held.data(cx).map(|hidden| hidden.to_vec()).unwrap_or_default() },
             open,
@@ -409,10 +388,7 @@ impl Sidebar {
         let views = self.views.data(cx);
         let prefs = Rc::new(views.as_ref().map_or_else(Prefs::default, |views| Prefs::read(&views.prefs)));
 
-        let query = self.view.query.trim().to_lowercase();
-        let named = |view: &bots::View| view.bots.iter().filter(|bot| bot.name.to_lowercase().contains(&query)).map(|bot| bot.id.clone()).collect();
-        let named = bots.as_ref().filter(|_| !query.is_empty()).map(|view| named(view)).unwrap_or_default();
-        let asked = core_view(&View { bots: named, ..self.view.clone() }, prefs.boring);
+        let asked = core_view(&self.view, prefs.boring);
         if asked != self.listed.view {
             self.listed = Listed::new(asked, window, cx);
         }
@@ -432,11 +408,11 @@ impl Sidebar {
         let infos = model::infos(views.as_ref().map_or(&[][..], |views| &views.sessions), sessions);
         let all = self.listing.as_ref().map(|listing| listing.groups.clone()).unwrap_or_default();
         let unread = self.unread_only(cx);
-        let (searching, filtered) = (self.searching(), has_filter(&self.view));
-        // An archived bot has no row, so its sessions keep theirs. A search and a filter look for sessions, a bot's too.
-        let of_bots: HashSet<String> = bots.as_ref().filter(|_| !searching && !filtered).map(|view| sessions_of_bots(view)).unwrap_or_default();
+        let filtered = has_filter(&self.view);
+        // An archived bot has no row, so its sessions keep theirs. A filter looks for sessions, a bot's too.
+        let of_bots: HashSet<String> = bots.as_ref().filter(|_| !filtered).map(|view| sessions_of_bots(view)).unwrap_or_default();
         let blank = current.as_deref().filter(|id| sessions.iter().any(|session| session.id == *id && session.pristine && navigation::is_scratch(&session.project)));
-        let keep = Keep { blank: blank.filter(|_| !searching && !filtered && !unread), picked: &self.picked, prefs: &prefs, infos: &infos, of_bots: &of_bots };
+        let keep = Keep { blank: blank.filter(|_| !filtered && !unread), picked: &self.picked, prefs: &prefs, infos: &infos, of_bots: &of_bots };
         let every = facts::kept_groups(&all, keep);
         let bots_listed = self.bots_listed(cx);
         let news = if self.bots.is_some() { facts::unread_groups(&every, &infos, None).iter().map(|group| group.rows.len()).sum::<usize>() + super::bots::news(&bots_listed, cx) } else { 0 };
@@ -472,7 +448,6 @@ impl Sidebar {
             current: current.as_deref(),
             dragging: self.dragging.is_some(),
             settled: self.settled,
-            searching,
             show_hidden: self.view.show_hidden,
             show_archived: self.view.show_archived,
             whole: &self.whole,
@@ -484,14 +459,6 @@ impl Sidebar {
         } else {
             model::items(&parts, &model::known_folders(&groups), asked)
         };
-
-        // The list without the search is asked for as soon as one is typed: a key may need it at once.
-        let unsearched = core_view(&View { query: String::new(), ..self.view.clone() }, prefs.boring);
-        if !searching {
-            self.unsearched = None;
-        } else if self.unsearched.as_ref().is_none_or(|kept| kept.view != unsearched) {
-            self.unsearched = Some(Listed::new(unsearched, window, cx));
-        }
 
         let projects = self.projects.data(cx);
         let facts = Facts {
@@ -522,45 +489,11 @@ impl Sidebar {
         cx.notify();
     }
 
-    /// The threads the next and previous keys walk: the list as it is without the search.
-    fn traversal(&self, cx: &App) -> Vec<String> {
-        let facts = &self.facts;
-        if !self.searching() {
-            return model::traversal(&facts.items, false);
-        }
-        let Some(listing) = self.unsearched.as_ref().and_then(|listed| listed.listing.data(cx)) else { return model::traversal(&facts.items, true) };
-        let (current, filtered) = (self.current(cx), has_filter(&self.view));
-        let bots = self.bots.as_ref().and_then(|bots| bots.data(cx));
-        let of_bots: HashSet<String> = bots.filter(|_| !filtered).map(|view| sessions_of_bots(&view)).unwrap_or_default();
-        let blank = current.as_deref().filter(|id| !filtered && self.session(id, cx).is_some_and(|session| session.pristine && navigation::is_scratch(&session.project)));
-        let groups = facts::kept_groups(&listing.groups, Keep { blank, picked: &self.picked, prefs: &facts.prefs, infos: &facts.infos, of_bots: &of_bots });
-        let checkouts = self.repositories.as_ref().and_then(|held| held.data(cx));
-        let aliases = checkouts.map(|checkouts| model::repository_folders(&groups, &facts.infos, &checkouts, &facts.prefs)).unwrap_or_default();
-        let now = self.now.timestamp().as_millisecond();
-        let asked = Asked {
-            prefs: &facts.prefs,
-            current: current.as_deref(),
-            dragging: false,
-            settled: self.settled,
-            searching: false,
-            show_hidden: self.view.show_hidden,
-            show_archived: self.view.show_archived,
-            whole: &self.whole,
-            aliases: &aliases,
-        };
-        let items = if self.view.by_project {
-            model::project_items(&groups, &facts.infos, &[], now, asked)
-        } else {
-            model::items(&partition(&threads(&groups, &facts.infos), &facts.prefs, now), &model::known_folders(&groups), asked)
-        };
-        model::traversal(&items, true)
-    }
-
     /// A command about the thread in front or the list: the next one, pin, settle, undo, jump. False when it has nothing
     /// to act on.
     pub fn run(&mut self, command: &Command, window: &mut Window, cx: &mut Context<Sidebar>) -> bool {
         if let Some(index) = command.strip_prefix("ade::JumpThread").and_then(|index| index.parse::<usize>().ok()) {
-            let order = model::traversal(&self.facts.items, false);
+            let order = model::traversal(&self.facts.items);
             let Some(id) = index.checked_sub(1).and_then(|index| order.get(index)) else { return false };
             self.picked.clear();
             self.open(id, window, cx);
@@ -589,7 +522,7 @@ impl Sidebar {
     /// Opens the thread after or before the open one, round from end to end, and drops the selection as going anywhere
     /// does. The only listed thread has none, so that the key falls through.
     fn step(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Sidebar>) -> bool {
-        let order = self.traversal(cx);
+        let order = model::traversal(&self.facts.items);
         let parent = |id: &str| self.facts.infos.get(id).map(|info| info.view.parent.clone());
         let at = self.current(cx).map(|current| model::listed_ancestor(&order, &current, parent));
         let Some(target) = model::adjacent(&order, at.as_deref(), forward).cloned() else { return false };
@@ -599,8 +532,8 @@ impl Sidebar {
     }
 
     /// The thread below `id` in the list, for a message sent with "and go to the next".
-    pub fn after(&self, id: &str, cx: &App) -> Option<String> {
-        let order = self.traversal(cx);
+    pub fn after(&self, id: &str) -> Option<String> {
+        let order = model::traversal(&self.facts.items);
         let at = order.iter().position(|each| each == id)?;
         order.get(at + 1).cloned()
     }
@@ -653,7 +586,7 @@ impl Render for Sidebar {
         if crate::prefs::get(cx).show_bots != self.bots.is_some() {
             self.changed(window, cx);
         }
-        let header = self.header(window, cx);
+        let header = self.header(cx);
         let narrowing = self.narrowing(window, cx);
         let head = self.bots_head(window, cx);
         let notes = self.notes(window, cx);
@@ -686,7 +619,7 @@ impl Render for Sidebar {
             .children(narrowing)
             .children(above)
             .child(list)
-            .children(switches)
+            .child(switches)
             .child(foot)
             .children(start_error);
         elements::hook(list_of_sessions, Hook::Sidebar, cx)

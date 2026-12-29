@@ -137,9 +137,9 @@ pub fn any_open(window: &Window, cx: &App) -> bool {
     open(window, cx).iter().any(|layer| matches!(layer.kind, Kind::Menu | Kind::Context | Kind::Popover))
 }
 
-/// Whether `at` is over what opened last.
-pub fn top_holds(at: Point<Pixels>, window: &Window, cx: &App) -> bool {
-    open(window, cx).last().is_some_and(|layer| layer.holds(at))
+/// Whether a menu or popover is open that does not hold what is at `at`.
+pub(super) fn behind(at: Point<Pixels>, window: &Window, cx: &App) -> bool {
+    any_open(window, cx) && !open(window, cx).iter().any(|layer| layer.kind != Kind::Toasts && layer.bounds.borrow().iter().any(|bounds| bounds.contains(&at)))
 }
 
 /// Where the focus returns to once what opens now closes. What a menu's row opens returns to the menu's trigger, since
@@ -674,8 +674,18 @@ pub(super) enum Opens {
     Never,
 }
 
-/// An element with a popup beside it. In the layout it is the element alone.
+thread_local! {
+    static UNDER_OPEN: Cell<bool> = const { Cell::new(false) };
+}
+
+/// What is laid out now is the trigger of a panel that is open: its tooltip stays away, for the panel says more.
+pub(super) fn under_open() -> bool {
+    UNDER_OPEN.get()
+}
+
 pub(super) struct Anchored {
+    /// What the child's own ids are under, so two triggers built alike share neither hover nor tooltip.
+    pub id: Option<ElementId>,
     pub child: AnyElement,
     pub popup: Entity<Popup>,
     pub opens: Opens,
@@ -702,7 +712,7 @@ impl Element for Anchored {
     type PrepaintState = Option<Hitbox>;
 
     fn id(&self) -> Option<ElementId> {
-        None
+        self.id.clone()
     }
 
     fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
@@ -710,7 +720,11 @@ impl Element for Anchored {
     }
 
     fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, ()) {
-        (self.child.request_layout(window, cx), ())
+        // Components render as their layout is asked for.
+        let before = UNDER_OPEN.replace(self.opens != Opens::Never && self.popup.read(cx).is_open());
+        let layout = self.child.request_layout(window, cx);
+        UNDER_OPEN.set(before);
+        (layout, ())
     }
 
     fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) -> Option<Hitbox> {

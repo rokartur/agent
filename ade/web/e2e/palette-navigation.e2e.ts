@@ -39,7 +39,7 @@ function setup() {
 async function open(page: Page) {
   await page.keyboard.press("ControlOrMeta+k");
   const dialog = page.getByRole("dialog", { name: "Command palette" });
-  const field = dialog.getByPlaceholder("Run a command...");
+  const field = dialog.getByPlaceholder("Search commands, projects, and threads...");
   await expect(field).toBeFocused();
   return { dialog, field };
 }
@@ -55,7 +55,7 @@ test("NAV-12: command search finds titles, projects, branches, PRs and exact mes
     const draft = chat.getByRole("textbox", { name: "Message", exact: true });
     await draft.fill("Keep my unsent note.");
     const { dialog, field } = await open(page);
-    const sessions = dialog.getByRole("group", { name: "Sessions", exact: true });
+    const sessions = dialog.getByRole("group", { name: "Threads", exact: true });
     for (const query of ["inventory", "peach-workshop", "CHERRY-preview", "#6543", "PR #6543"]) {
       await field.fill(query);
       await expect(sessions.getByRole("option", { name: /Inventory/ }), query).toBeVisible();
@@ -122,20 +122,24 @@ test("NAV-13 NAV-14: grouped actions, project and theme menus, Backspace and key
   try {
     await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "two");
     const { dialog, field } = await open(page);
-    for (const group of [
-      "Projects",
-      "Session actions",
-      "Project actions",
-      "Settings",
-      "Themes",
-      "Forwarded ports",
-      "Global commands",
-    ])
+    // It opens to what is done most and the last threads. Typing searches the rest.
+    for (const group of ["Actions", "Recent threads"])
       await expect(dialog.getByRole("group", { name: group, exact: true })).toBeVisible();
+    await expect(dialog.getByRole("group")).toHaveCount(2);
+    for (const [query, group] of [
+      ["peach-workshop", "Projects"],
+      ["Restart agent session", "Session actions"],
+      ["Appearance", "Settings"],
+      ["Grove", "Themes"],
+      ["Forwarded ports", "Forwarded ports"],
+    ] as const) {
+      await field.fill(query);
+      await expect(dialog.getByRole("group", { name: group, exact: true }), query).toBeVisible();
+    }
+    await field.fill("Pop out into window");
     const popout = dialog.getByRole("option", { name: /Pop out into window/ });
     await expect(popout).toBeDisabled();
     await expect(popout).toHaveAttribute("title", /Enable separate/);
-    await field.fill("Pop out into window");
     await field.press("Enter");
     await expect(field).toHaveValue("Pop out into window");
     await field.fill("peach-workshop");
@@ -145,7 +149,7 @@ test("NAV-13 NAV-14: grouped actions, project and theme menus, Backspace and key
     await expect(project).toBeVisible();
     await project.click();
     await expect(dialog.getByText("New session in project", { exact: true })).toBeVisible();
-    await expect(dialog.locator("footer")).toContainText("Back");
+    await expect(dialog.getByText("Back", { exact: true })).toBeVisible();
     await page.keyboard.type("abc");
     await page.keyboard.press("Backspace");
     await expect(dialog.getByRole("combobox")).toHaveValue("ab");

@@ -405,9 +405,9 @@ test("a key an input method composes runs no command, and the same key after it 
       keyCode: composing ? 229 : 75,
     });
   await send(true);
-  await expect(app.page.getByPlaceholder("Run a command...")).toHaveCount(0);
+  await expect(app.page.getByPlaceholder("Search commands, projects, and threads...")).toHaveCount(0);
   await send(false);
-  await expect(app.page.getByPlaceholder("Run a command...")).toBeVisible();
+  await expect(app.page.getByPlaceholder("Search commands, projects, and threads...")).toBeVisible();
   await app.quit();
 });
 

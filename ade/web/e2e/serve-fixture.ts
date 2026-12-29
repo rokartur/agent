@@ -559,7 +559,7 @@ export const test = base.extend<{ shared: Shared }>({
 export async function findExisting(page: Page, session: string, state: "Running" | "Saved") {
   await page.keyboard.press("ControlOrMeta+k");
   const palette = page.getByRole("dialog", { name: "Command palette" });
-  await expect(palette.getByPlaceholder("Run a command...")).toBeFocused();
+  await expect(palette.getByPlaceholder("Search commands, projects, and threads...")).toBeFocused();
   await page.keyboard.type("Open Agent CLI session");
   await expect(palette.getByRole("option", { name: "Open Agent CLI session" })).toBeVisible();
   await page.keyboard.press("Enter");

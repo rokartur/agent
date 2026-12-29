@@ -143,6 +143,8 @@ struct State {
     focused: bool,
     open: bool,
     by_focus: bool,
+    /// The panel of what it is on is open, so it stays away.
+    away: bool,
     /// Another one was there, so this one is there without coming.
     instant: bool,
     waiting: Option<Task<()>>,
@@ -152,7 +154,7 @@ struct State {
 impl State {
     fn show(&mut self, by_focus: bool, cx: &mut Context<State>) {
         self.waiting = None;
-        if self.open {
+        if self.open || self.away {
             return;
         }
         let now = cx.background_executor().now();
@@ -224,6 +226,15 @@ impl RenderOnce for Tooltip {
         if !cx.has_global::<LastKey>() {
             cx.set_global(LastKey::default());
             cx.intercept_keystrokes(|event, _, cx| cx.global_mut::<LastKey>().0.clone_from(&event.keystroke.key)).detach();
+        }
+        let away = super::overlay::under_open();
+        if away != state.read(cx).away {
+            state.update(cx, |state, cx| {
+                state.away = away;
+                if away {
+                    state.hide(cx);
+                }
+            });
         }
         // It comes with the focus the keyboard or the program gave, not with the one of a press.
         let focused = self.focus.as_ref().is_some_and(|focus| focus.is_focused(window));
@@ -326,9 +337,11 @@ impl RenderOnce for Tooltip {
             .inset(-border)
             // A key leaves the pointer where it is: one that closes a menu brings it back to the control under it.
             .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
-            .on_hover(move |is, _, cx| {
+            .on_hover(move |is, window, cx| {
+                // What is behind an open menu or popover keeps quiet: that one has the user's attention.
+                let quiet = *is && super::overlay::behind(window.mouse_position(), window, cx);
                 over.update(cx, |state, cx| {
-                    state.over = *is;
+                    state.over = *is && !quiet;
                     state.moved(cx);
                 })
             })

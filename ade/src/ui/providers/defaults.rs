@@ -25,7 +25,7 @@ use crate::ui::settings::{behavior, policy};
 const FIELD: Pixels = px(182.);
 
 const PART: &str = "agent-defaults";
-const LEVELS: [&str; 7] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+const LEVELS: [&str; 9] = ["off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"];
 const MODES: [&str; 4] = ["ask", "accept edits", "auto", "full access"];
 const RULES: [&str; 3] = ["deny", "ask", "allow"];
 const ISOLATIONS: [(&str, &str); 3] = [("off", "Off"), ("workspace-write", "Write in the project only"), ("read-only", "Read only")];

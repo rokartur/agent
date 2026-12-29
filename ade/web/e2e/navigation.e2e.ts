@@ -7,9 +7,11 @@ import { expect, invoke, newHome, readIndex, seedIndex, seedSession, test, works
 test("the sidebar header uses the sidebar theme without a decorative banner", async ({ launch }) => {
   const app = await launch(newHome());
   const header = app.page.locator(".sidebar-header");
-  for (const name of ["Toggle main sidebar", "New thread"])
+  for (const name of ["Toggle main sidebar", "Search", "New thread"])
     await expect(header.getByRole("button", { name, exact: true })).toBeVisible();
-  await expect(header.getByRole("searchbox", { name: "Search threads" })).toBeVisible();
+  await header.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(app.page.getByRole("dialog", { name: "Command palette" })).toBeVisible();
+  await app.page.keyboard.press("Escape");
   await expect(header.locator(".night-sky, :scope > svg")).toHaveCount(0);
   for (const colorScheme of ["dark", "light"] as const) {
     await app.page.emulateMedia({ colorScheme });

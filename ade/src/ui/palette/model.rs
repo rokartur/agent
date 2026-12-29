@@ -20,6 +20,31 @@ pub enum Act {
     List(Vec<Entry>),
 }
 
+/// Where a session is: the second line of its row (T3 Code's `ThreadCommandSubtitle.tsx`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Place {
+    pub project: String,
+    /// The project's own icon.
+    pub mark: Option<String>,
+    pub scratch: bool,
+    /// The computer it runs on.
+    pub host: String,
+    pub branch: String,
+    /// It has a checkout of its own.
+    pub worktree: bool,
+    pub agent: String,
+    /// It is in the chat.
+    pub current: bool,
+}
+
+/// What stands under a session's name.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Under {
+    Place(Rc<Place>),
+    /// The entry's description, such as the line of the text that was found.
+    Said,
+}
+
 #[derive(Clone)]
 pub struct Entry {
     pub id: String,
@@ -30,12 +55,16 @@ pub struct Entry {
     pub shortcut: Option<SharedString>,
     /// Why it cannot be chosen now.
     pub reason: Option<SharedString>,
+    pub icon: &'static str,
+    pub under: Option<Under>,
+    /// How long ago the session was at work.
+    pub time: Option<SharedString>,
     pub act: Act,
 }
 
 impl Entry {
     pub fn new(id: impl Into<String>, group: impl Into<SharedString>, label: impl Into<SharedString>, act: Act) -> Entry {
-        Entry { id: id.into(), label: label.into(), group: group.into(), description: None, keywords: Vec::new(), shortcut: None, reason: None, act }
+        Entry { id: id.into(), label: label.into(), group: group.into(), description: None, keywords: Vec::new(), shortcut: None, reason: None, icon: "command", under: None, time: None, act }
     }
 
     pub fn does(id: impl Into<String>, group: impl Into<SharedString>, label: impl Into<SharedString>, act: impl Fn(&mut Window, &mut App) + 'static) -> Entry {
@@ -50,6 +79,10 @@ impl Entry {
     pub fn description(mut self, line: impl Into<String>) -> Entry {
         self.description = Some(line.into());
         self
+    }
+
+    pub fn icon(self, icon: &'static str) -> Entry {
+        Entry { icon, ..self }
     }
 
     pub fn reason(mut self, reason: Option<impl Into<SharedString>>) -> Entry {
@@ -143,6 +176,10 @@ impl Summary {
     }
 }
 
+/// The group of what an untyped palette offers to do.
+pub const ACTIONS: &str = "Actions";
+pub const RECENT: &str = "Recent threads";
+pub const THREADS: &str = "Threads";
 pub const GLOBAL: &str = "Global commands";
 pub const PROJECT: &str = "Project actions";
 pub const SESSION: &str = "Session actions";

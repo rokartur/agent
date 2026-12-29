@@ -44,23 +44,35 @@ test("CMD-17: the Responses speed picker maps each choice to a service tier and 
     writeFileSync(file, JSON.stringify(settings));
     const { page } = await openSource(shared);
     const model = chat(page).getByRole("button", { name: /^Model:/ });
-    const speed = chat(page).getByRole("button", { name: /^Speed:/ });
-    await expect(speed).toHaveCount(0);
+    const speeds = page.getByRole("radiogroup", { name: "Speed" });
+    // The speeds stand under the models.
+    const shown = async (name: string) => {
+      await model.click();
+      await expect(speeds.getByRole("radio", { name, exact: true })).toBeChecked();
+    };
+    const close = async () => {
+      await page.keyboard.press("Escape");
+      await expect(speeds).toHaveCount(0);
+    };
     await model.click();
+    await expect(page.getByRole("menuitemradio", { name: "fixture/first" })).toBeVisible();
+    await expect(speeds).toHaveCount(0);
     await page
       .getByRole("toolbar", { name: "Model providers" })
       .getByRole("button", { name: "orchard", exact: true })
       .click();
     await page.getByRole("menuitemradio", { name: "orchard/swift" }).click();
-    await expect(speed).toHaveAccessibleName("Speed: Standard");
+    await shown("Standard");
+    await close();
     for (const [name, tier] of [
       ["Fast", "priority"],
       ["Ultrafast", "ultrafast"],
       ["Standard", "standard"],
     ] as const) {
-      await speed.click();
-      await page.getByRole("menuitemradio", { name, exact: true }).click();
-      await expect(speed).toHaveAccessibleName("Speed: " + name);
+      await model.click();
+      await speeds.getByRole("radio", { name, exact: true }).click();
+      await expect(speeds.getByRole("radio", { name, exact: true })).toBeChecked();
+      await close();
       await submit(page, "Use " + name);
       await expect(replies(page).last()).toContainText("Applied " + tier);
     }
@@ -73,7 +85,8 @@ test("CMD-17: the Responses speed picker maps each choice to a service tier and 
       const panel = dialog(page, "/fast");
       await expect(panel).toContainText("Speed: " + name.toLowerCase());
       await panel.getByRole("button", { name: "Done" }).click();
-      await expect(speed).toHaveAccessibleName("Speed: " + name);
+      await shown(name);
+      await close();
       await submit(page, "Say " + name);
       await expect(replies(page).last()).toContainText("Applied " + tier);
       await expect.poll(() => tiers.at(-1)).toBe(tier);
@@ -85,7 +98,9 @@ test("CMD-17: the Responses speed picker maps each choice to a service tier and 
       .getByRole("button", { name: "fixture", exact: true })
       .click();
     await page.getByRole("menuitemradio", { name: "fixture/first" }).click();
-    await expect(speed).toHaveCount(0);
+    await model.click();
+    await expect(page.getByRole("menuitemradio", { name: "fixture/first" })).toBeChecked();
+    await expect(speeds).toHaveCount(0);
   } finally {
     endpoint.closeAllConnections();
     endpoint.close();
