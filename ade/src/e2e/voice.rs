@@ -2,11 +2,10 @@
 //! its end. Until a test installs it, the system's own voice speaks.
 
 use std::sync::Mutex;
-use std::time::Instant;
 
 use serde_json::{Value, json};
 
-use crate::ui::voice::sound::{Sound, Told, platform};
+use crate::ui::voice::sound::{Told, platform};
 
 type Voices = Vec<(String, String, String)>;
 
@@ -103,56 +102,4 @@ pub fn run(request: &Value) -> Value {
         _ => {}
     }
     json!({ "spoken": fake.spoken, "paused": fake.paused, "cancels": fake.cancels })
-}
-
-/// A sound that goes by the clock where the computer has no output for it, as GitHub's Macs.
-struct Unheard {
-    sound: Box<dyn Sound>,
-    rate: f64,
-    /// Where it started and when, while the clock plays it.
-    since: Option<(f64, Instant)>,
-    /// Where the clock was paused.
-    rests: Option<f64>,
-}
-
-pub fn open(bytes: &[u8]) -> Option<Box<dyn Sound>> {
-    Some(Box::new(Unheard { sound: platform::open(bytes)?, rate: 1., since: None, rests: None }))
-}
-
-impl Unheard {
-    fn clock(&self) -> Option<f64> {
-        self.since.map(|(from, at)| from + at.elapsed().as_secs_f64() * self.rate)
-    }
-}
-
-impl Sound for Unheard {
-    fn duration(&self) -> f64 {
-        self.sound.duration()
-    }
-
-    fn position(&self) -> f64 {
-        self.clock().or(self.rests).map_or_else(|| self.sound.position(), |at| at.min(self.duration()))
-    }
-
-    fn play(&mut self, from: f64) -> bool {
-        self.rests = None;
-        self.since = (!self.sound.play(from)).then(|| (from, Instant::now()));
-        true
-    }
-
-    fn pause(&mut self) {
-        self.rests = self.clock();
-        self.since = None;
-        self.sound.pause();
-    }
-
-    fn set_rate(&mut self, rate: f32) {
-        self.since = self.clock().map(|at| (at, Instant::now()));
-        self.rate = f64::from(rate);
-        self.sound.set_rate(rate);
-    }
-
-    fn is_playing(&self) -> bool {
-        self.clock().map_or_else(|| self.sound.is_playing(), |at| at < self.duration())
-    }
 }

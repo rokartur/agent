@@ -158,13 +158,13 @@ pub mod heard {
 pub use mac as platform;
 #[cfg(not(target_os = "macos"))]
 pub use other as platform;
-pub use platform::samples;
+pub use platform::{open, samples};
 
-// An end to end test can put a silent voice in the system's place, and runs on computers without a sound output.
+// An end to end test can put a silent voice in the system's place.
 #[cfg(feature = "driver")]
-pub use crate::e2e::voice::{System, open, voices};
+pub use crate::e2e::voice::{System, voices};
 #[cfg(not(feature = "driver"))]
-pub use platform::{System, open, voices};
+pub use platform::{System, voices};
 
 #[cfg(target_os = "macos")]
 pub mod mac {

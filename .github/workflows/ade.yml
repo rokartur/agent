@@ -398,6 +398,11 @@ jobs:
           echo "3750b2e93f37e0c692657da574d7019a101c0084da05a790c83fd335bad973e4  ripgrep-15.2.0-aarch64-apple-darwin.tar.gz" | shasum -a 256 -c
           # The tests' agent has its own PATH, and looks in Homebrew's folder too.
           tar xzf ripgrep-15.2.0-aarch64-apple-darwin.tar.gz -C /opt/homebrew/bin --strip-components=1 ripgrep-15.2.0-aarch64-apple-darwin/rg
+      # The runner has no sound output, and the read-aloud tests play. coreaudiod finds the new device once it starts again.
+      - if: runner.os == 'macOS'
+        run: |
+          brew install --cask blackhole-2ch
+          sudo killall coreaudiod
       - if: runner.os == 'Windows'
         working-directory: ${{ runner.temp }}
         run: |
