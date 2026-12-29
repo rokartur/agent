@@ -1,5 +1,5 @@
-//! The bots' pages, beside their panel (`bots-page.tsx`). They take the place of the conversation, so the panel stays
-//! in sight.
+//! The bots' pages (`bots-page.tsx`). A bot and a group conversation take the place of the conversation, beside the
+//! panel; the lists and the forms open in a modal.
 
 use std::time::Duration;
 

@@ -71,10 +71,12 @@ impl Workspace {
 
     /// The window: everything in the order it lies over the other.
     pub fn window(&mut self, root: Stateful<Div>, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
-        let (compact, shown, sheet, maximized) = (Self::compact(window, cx), self.sidebar_shown(window, cx), self.sheet(window, cx), self.maximized());
+        // A bots' page covers the right panel, whose header would stay in sight over it.
+        let bots = self.page.as_ref().is_some_and(|open| matches!(open.page, Page::Bots(_)));
+        let (compact, shown, sheet, maximized) = (Self::compact(window, cx), self.sidebar_shown(window, cx), self.sheet(window, cx) && !bots, self.maximized() && !bots);
         let (back, surface) = (look(cx).background, look(cx).surface);
         let sidebar = |view: Div| view.flex_none().h_full().bg(surface).child(self.sidebar.clone());
-        let dock = self.panes.as_ref().and_then(|panes| panes.right.clone()).filter(|dock| dock.open);
+        let dock = self.panes.as_ref().and_then(|panes| panes.right.clone()).filter(|dock| dock.open && !bots);
         let mut dock = dock.map(|dock| self.right_view(&dock, window, cx));
         let column =
             (!maximized).then(|| div().flex().flex_col().flex_1().h_full().min_w_0().child(self.title_bar(window, cx)).children(environments::notice(window, cx)).child(self.panes_view(window, cx)));
@@ -90,7 +92,7 @@ impl Workspace {
         let content =
             div().tab_group().data("class", "window-content").data("panel-mode", mode).relative().flex().flex_1().h_full().min_w_0().children(column).children(if sheet { None } else { dock.take() });
         let page = self.page.as_ref().map(|open| {
-            let left = if matches!(open.page, Page::Bots(_)) { self.beside(window, cx) } else { 0. };
+            let left = if bots { self.beside(window, cx) } else { 0. };
             div().absolute().top(title_height()).right_0().bottom_0().left(page_px(left, cx)).occlude().flex().bg(back).child(open.view.clone().cached(StyleRefinement::default().size_full()))
         });
         let drawer = (compact && shown).then(|| {
@@ -239,6 +241,10 @@ impl Workspace {
         });
         let nothing = (self.chat().is_none() && !self.list.is_empty()).then(|| text(div().text_color(look(cx).text_muted), 500, 12., 16.).child(tr("No active thread", cx)));
         let heading = self.chat().cloned().map(|chat| self.heading(&chat, small, window, cx));
+        if let Some(Page::Bots(place)) = self.page.as_ref().map(|open| &open.page) {
+            let name = div().id("title").role(gpui_kit::Role::Heading).aria_level(2).min_w_0().truncate().child(bots::place_name(place, cx));
+            return text(bar, 500, 14., 20.).children(toggle).children(history).children(broadcast).child(name);
+        }
         text(bar, 500, 14., 20.).children(toggle).children(history).children(broadcast).children(nothing).children(heading)
     }
 

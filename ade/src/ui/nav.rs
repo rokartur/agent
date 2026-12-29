@@ -10,7 +10,7 @@ use ade_core::layout::Tab;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, Global, SharedString, Window, WindowId};
 
-/// The pages that take the place of the panes; the settings and the usage open in a modal over them.
+/// The pages that take the place of the panes, and those that open in a modal over them: [`Page::is_modal`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum Page {
     /// The settings; None where they were left, else a page of theirs (`Appearance`, `Scheduled tasks`) or a row
@@ -23,6 +23,19 @@ pub enum Page {
     /// The view of pull requests or issues: of the session in front, or at the one a link names.
     Forge(Forge, Option<PullRequest>),
     Bots(BotPlace),
+}
+
+impl Page {
+    /// Whether it opens over what the window shows. Of the bots, only a bot and a group conversation are places to stay in.
+    pub fn is_modal(&self) -> bool {
+        match self {
+            Page::Settings(_) | Page::Usage => true,
+            Page::Bots(BotPlace::Bot(..)) => false,
+            Page::Bots(BotPlace::Room(id)) => id.is_empty(),
+            Page::Bots(_) => true,
+            Page::Projects | Page::Activity | Page::Workflows | Page::Forge(..) => false,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -47,6 +60,7 @@ pub enum BotPlace {
     Bot(String, Option<String>),
     /// None makes a new bot, in `project` when it is given.
     Edit(Option<String>, Option<String>),
+    /// A group conversation; the empty id makes a new one.
     Room(String),
     Import(String),
 }
@@ -226,7 +240,7 @@ pub struct Shown {
     /// The session in the chat.
     pub session: Option<String>,
     pub page: Option<Page>,
-    /// The page in the modal over the window: the settings or the usage.
+    /// The page in the modal over the window.
     pub modal: Option<Page>,
     pub can_go_back: bool,
     pub can_go_forward: bool,
@@ -281,5 +295,19 @@ pub fn shown(window: &Window, cx: &mut App) -> Entity<Shown> {
     match cx.default_global::<Roots>().0.get(&id) {
         Some(root) => root.shown.clone(),
         None => cx.new(|_| Shown::default()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_bot_and_a_group_conversation_are_pages_of_the_bots() {
+        let modal = |place: BotPlace| Page::Bots(place).is_modal();
+        let lists =
+            [BotPlace::Inbox, BotPlace::Work, BotPlace::Calendar, BotPlace::Edit(None, None), BotPlace::Edit(Some("a".into()), None), BotPlace::Room(String::new()), BotPlace::Import(String::new())];
+        assert!(lists.into_iter().all(modal));
+        assert!(!modal(BotPlace::Bot("a".into(), None)) && !modal(BotPlace::Room("r".into())));
     }
 }

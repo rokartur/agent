@@ -664,7 +664,7 @@ impl Workspace {
     /// Says to the keymap what only the window knows, and which commands it has no use for now.
     fn tell_keys(&self, window: &mut Window, cx: &mut Context<Self>) {
         let page = self.open_modal().map(|modal| &modal.page.page);
-        let (settings, usage) = (matches!(page, Some(Page::Settings(_))), matches!(page, Some(Page::Usage)));
+        let (settings, usage, bots) = (matches!(page, Some(Page::Settings(_))), matches!(page, Some(Page::Usage)), matches!(page, Some(Page::Bots(_))));
         let terminal = self.panes.as_ref().is_some_and(|panes| panes.shown_groups().iter().any(|group| matches!(group.shown(), Some(Tab::Terminal { .. }))));
         let values = [
             ("usagePageOpen", usage),
@@ -676,7 +676,7 @@ impl Workspace {
         ];
         keys::values(window, values, cx);
         let pops_out = self.chat().is_some_and(|chat| Self::thread_windows(cx) || self.away.iter().any(|away| away.owner.as_ref() == Some(&chat.id)));
-        let skipped = [("ade::Quit", true), ("ade::PopOutTab", !pops_out), ("ade::FindInThread", settings), ("ade::UndoThreadChange", settings || usage)];
+        let skipped = [("ade::Quit", true), ("ade::PopOutTab", !pops_out), ("ade::FindInThread", settings || bots), ("ade::UndoThreadChange", page.is_some())];
         keys::skip(window, skipped.into_iter().filter(|(_, skipped)| *skipped).map(|(command, _)| command), cx);
     }
 
@@ -998,13 +998,17 @@ impl Workspace {
             let (Some(at), Some(view)) = (at, view) else { return };
             return view.update(cx, |settings, cx| settings.reveal(at, window, cx));
         }
-        if let (Page::Bots(place), Some(open)) = (&page, &mut self.page)
-            && let (Page::Bots(_), Ok(view)) = (&open.page, open.view.clone().downcast::<bots::BotsPage>())
+        let modal = page.is_modal();
+        let there = if modal { self.modal.as_mut().filter(|modal| modal.open).map(|modal| &mut modal.page) } else { self.page.as_mut() };
+        if let (Page::Bots(place), Some(open)) = (&page, there)
+            && let Ok(view) = open.view.clone().downcast::<bots::BotsPage>()
         {
-            let place = place.clone();
+            let (place, focus) = (place.clone(), open.focus.clone());
             open.page = page;
             view.update(cx, |bots, cx| bots.reveal(place, window, cx));
-            self.modal = None;
+            if !modal && self.modal.take().is_some() {
+                focus.focus(window, cx);
+            }
             return cx.notify();
         }
         macro_rules! view {
@@ -1032,7 +1036,6 @@ impl Workspace {
         };
         window.takes_focus_from_field();
         focus.focus(window, cx);
-        let modal = matches!(page, Page::Settings(_) | Page::Usage);
         let open = OpenPage { page, view, focus };
         if modal {
             self.show_modal(open, before, cx);
