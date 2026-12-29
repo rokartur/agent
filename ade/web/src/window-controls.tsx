@@ -176,10 +176,11 @@ export function SidebarSurface({ panel, children }: { panel: SidePanel; children
     <div
       ref={ref}
       hidden={!panel.shown}
+      inert={!panel.shown}
       role={overlay ? "dialog" : undefined}
       aria-modal={overlay || undefined}
       aria-label={overlay ? "Threads" : undefined}
-      className={overlay ? "sidebar-overlay" : "sidebar-surface"}
+      className={panel.compact ? "sidebar-overlay" : "sidebar-surface"}
       onPointerDown={(event) => {
         if (overlay && event.target === event.currentTarget) panel.closeMobile();
       }}

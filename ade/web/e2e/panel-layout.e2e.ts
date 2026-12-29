@@ -1,4 +1,79 @@
+import type { Page } from "@playwright/test";
 import { expect, newHome, seedIndex, test } from "./app";
+
+/** Presses `label` and reads the window after each frame painted until the panels stand still. */
+const slide = (page: Page, label: string) =>
+  page.evaluate(async (label) => {
+    const box = (selector: string) => document.querySelector(selector)?.getBoundingClientRect();
+    const button = [...document.querySelectorAll<HTMLElement>(`[aria-label="${label}"]`)].find((node) =>
+      node.checkVisibility({ visibilityProperty: true }),
+    )!;
+    const painted = () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => {
+          const channel = new MessageChannel();
+          channel.port1.onmessage = resolve;
+          channel.port2.postMessage(null);
+        }),
+      );
+    const picture = document.querySelector<HTMLCanvasElement>(".chat-backdrop canvas")!;
+    const cells = picture.width;
+    const frames = [];
+    button.click();
+    for (const start = performance.now(); performance.now() - start < 700;) {
+      await painted();
+      const chat = box('[data-tab-content="chat"]')!;
+      frames.push({
+        chat: [chat.left, chat.right, chat.bottom].map(Math.round),
+        // What the chat ends at on each side: a gap or an overlap there is a tab that trails its pane.
+        ends: [
+          box(".session-list")?.right ?? 0,
+          box('[data-dock="right"]')?.left ?? innerWidth,
+          box('[data-dock="bottom"]')?.top ?? innerHeight,
+        ].map((at) => Math.round(Math.max(0, at))),
+        redrawn: !picture.isConnected || picture.width !== cells,
+      });
+    }
+    return frames;
+  }, label);
+
+test("the sidebar and both docks slide in and out with the chat at their edge, over a backdrop that is not redrawn", async ({
+  launch,
+}) => {
+  const home = newHome();
+  seedIndex(home, [{ id: "first", title: "", command: [process.env.ADE_APP!, "--fake-agent"], cwd: home, updated: 1 }]);
+  const app = await launch(home, { SHELL: "/bin/sh" });
+  const { page } = app;
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: 1440,
+    height: 900,
+    deviceScaleFactor: 2,
+    mobile: false,
+  });
+  const panel = page.getByRole("button", { name: "Right panel", exact: true });
+  if ((await panel.getAttribute("aria-pressed")) === "true") await panel.click();
+  await expect.poll(() => page.locator(".chat-backdrop canvas").evaluate((node) => node.clientWidth)).toBe(1440);
+  const [sidebar, right, bottom] = ["Toggle main sidebar", "Right panel", "Bottom panel"];
+  for (const label of [sidebar, sidebar, right, right, bottom, bottom]) {
+    const frames = await slide(page, label);
+    for (const { chat, ends, redrawn } of frames) {
+      expect(redrawn, label).toBe(false);
+      for (const [side, at] of chat.entries())
+        expect(Math.abs(at - ends[side]!), `${label}: ${chat} in ${ends}`).toBeLessThanOrEqual(1);
+    }
+    expect(new Set(frames.map(({ chat }) => String(chat))).size, label).toBeGreaterThan(4);
+  }
+  await expect(page.locator("[data-dock]"), "a closed dock is gone").toHaveCount(0);
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(page.locator("html")).toHaveAttribute("data-reduced-motion", "true");
+  for (const label of [sidebar, right, bottom, bottom]) {
+    const frames = await slide(page, label);
+    expect(new Set(frames.map(({ chat }) => String(chat))).size, `${label}: before and after`).toBeLessThanOrEqual(2);
+  }
+  await app.quit();
+});
 
 test("the right panel shares the header, clamps to the chat and changes to a sheet without losing its width", async ({
   launch,

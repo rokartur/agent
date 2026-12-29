@@ -480,7 +480,7 @@
   background: var(--surface-muted);
   border: 1px solid var(--border-strong);
   transform: translateX(0);
-  transition: transform var(--appearance-panel-duration, 0ms) ease-out;
+  transition: transform var(--appearance-panel-duration, 0ms) var(--ease-standard);
 }
 /* The UI kit keeps a short transition for popup cleanup. The preview needs no completion event. */
 :root[data-reduced-motion="true"] .appearance-panel-demo {

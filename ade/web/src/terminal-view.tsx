@@ -231,10 +231,16 @@ function OpenedTerminal({
       else if (shown.pty) void resizeTerminal(shown.pty, shown.term.cols, shown.term.rows);
     };
     refit();
-    const observer = new ResizeObserver(refit);
+    // Once a panel stops sliding: a shell draws its prompt again for each size it is told of.
+    let settled = 0;
+    const observer = new ResizeObserver(() => {
+      clearTimeout(settled);
+      settled = window.setTimeout(refit, 50);
+    });
     observer.observe(host.current!);
     const stop = watchTerminalAppearance(shown.term, refit);
     return () => {
+      clearTimeout(settled);
       stop();
       observer.disconnect();
     };

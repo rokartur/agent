@@ -466,7 +466,7 @@ test.describe("contrast, high contrast, reduced motion", () => {
 
     // Both are saved as set, and a window that starts with them still animates nothing.
     page = await session.restart();
-    expect((await saved(page))!.settings).toMatchObject({ panelAnimationMs: 400, reducedMotion: "on" });
+    expect((await saved(page))!.settings).toMatchObject({ panelMotionMs: 400, reducedMotion: "on" });
     expect(await attr(page, "data-reduced-motion")).toBe("true");
     expect(await rootVar(page, "--appearance-panel-duration")).toBe("0ms");
   });
@@ -483,8 +483,8 @@ test.describe("layout", () => {
     await advanced(page, "Layout and motion").focus();
     await page.keyboard.press("Enter");
     await expect(duration).toBeVisible();
-    await expect(duration).toHaveAttribute("aria-valuetext", "Off");
-    expect(await rootVar(page, "--appearance-panel-duration")).toBe("0ms");
+    await expect(duration).toHaveAttribute("aria-valuetext", "200 ms");
+    expect(await rootVar(page, "--appearance-panel-duration")).toBe("200ms");
 
     await duration.focus();
     await page.keyboard.press("End");
@@ -492,7 +492,7 @@ test.describe("layout", () => {
     await page.keyboard.press("ArrowLeft");
     await expect(duration).toHaveAttribute("aria-valuetext", "390 ms");
     await expect.poll(() => rootVar(page, "--appearance-panel-duration")).toBe("390ms");
-    expect((await saved(page))!.settings.panelAnimationMs).toBe(390);
+    expect((await saved(page))!.settings.panelMotionMs).toBe(390);
 
     // The preview is a panel that opens and closes in that time.
     const moves = await watchPanelDemo(page);
@@ -519,7 +519,7 @@ test.describe("layout", () => {
     await page.keyboard.press("ArrowRight");
     await expect(duration).toHaveAttribute("aria-valuetext", "10 ms");
     page = await session.restart();
-    expect((await saved(page))!.settings.panelAnimationMs).toBe(10);
+    expect((await saved(page))!.settings.panelMotionMs).toBe(10);
     expect(await rootVar(page, "--appearance-panel-duration")).toBe("10ms");
     // The fold is the page's, not a setting: it starts closed again.
     await expect(slider(page, "Panel animation")).toBeHidden();
@@ -768,11 +768,13 @@ test.describe("layout", () => {
           })
           .toEqual([width, 900]);
         await expect.poll(async () => await sides(backdrop)).toEqual(await sides(thread(page)));
-        // The picture is drawn anew for the size.
+        // The picture is drawn anew for the window's size, and no part of the pane is without it.
         await expect
           .poll(async () => {
             const [pane, picture] = [await sides(backdrop), await sides(backdrop.locator("canvas"))];
-            return [picture.right - pane.right, picture.bottom - pane.bottom].every((over) => over >= 0 && over < 2);
+            const over = [pane.left - picture.left, picture.right - pane.right];
+            over.push(pane.top - picture.top, picture.bottom - pane.bottom);
+            return picture.right - picture.left < width + 2 && over.every((by) => by >= 0);
           })
           .toBe(true);
       }

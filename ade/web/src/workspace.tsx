@@ -3,6 +3,7 @@ import { settleProjects } from "./project-settle";
 // The main window: the title bar over the panes, the layout saved as it changes, tabs popped out to windows of their
 // own, and cmd-q held while agents work.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { cn } from "cn";
 import { MenuItem, MenuSub, MenuSubContent, MenuSubTrigger } from "@rokartur/ui/menu";
 import { allProfiles, browserPreferences, useBrowserPreferences } from "./browser-prefs";
 import { DropdownMenuItem, DropdownMenuPanel, DropdownMenuRoot, DropdownMenuTrigger } from "@rokartur/ui/dropdown-menu";
@@ -214,6 +215,11 @@ const STATUS_EVENTS = new Set([
   "transfer_changed",
   "started",
 ]);
+
+/** The panels a window opens with stand there from its first frame: only those that open later slide in. */
+function slideFromNowOn(shell: HTMLElement | null) {
+  requestAnimationFrame(() => requestAnimationFrame(() => shell?.setAttribute("data-slides", "")));
+}
 
 export function WorkspacePage() {
   const saved = useQuery({ queryKey: ["layout"], queryFn: loadLayout, staleTime: Infinity });
@@ -1330,8 +1336,8 @@ export function WorkspacePage() {
     }
   };
 
-  const panelButtons = (
-    <>
+  const panelControls = (
+    <div className="panel-controls">
       {showingPanel && (
         <Tool
           label={maximized ? "Restore panel size" : "Maximize panel"}
@@ -1368,7 +1374,7 @@ export function WorkspacePage() {
         pressed={showingPanel}
         onClick={() => toggleDock("right")}
       />
-    </>
+    </div>
   );
   const workspaceControls = (session: SessionInfo | undefined, visible: boolean) =>
     localProject(session) && (
@@ -1440,8 +1446,6 @@ export function WorkspacePage() {
         </div>
       </>
     );
-  /** Where Settings and the bots' page start: beside the threads while they show. */
-  const beside = panel.shown && !panel.compact ? panel.width + 1 : 0;
   const panelItems: { label: string; icon: IconName; onSelect: () => void }[] = [];
   if (chat) {
     panelItems.push({ label: "Browser", icon: "globe", onSelect: () => openBrowser() });
@@ -1517,10 +1521,11 @@ export function WorkspacePage() {
   );
   return (
     <main
+      ref={slideFromNowOn}
       data-sidebar={panel.shown}
       data-compact={panel.compact}
       data-mac={mac}
-      className="workspace flex h-dvh min-h-0 overflow-hidden bg-background text-foreground"
+      className="workspace flex h-dvh min-h-0 overflow-clip bg-background text-foreground"
       style={{ "--sidebar-width": panel.width + "px" } as React.CSSProperties}
     >
       {mac && <HistorySwipe back={back} forward={forward} />}
@@ -1666,9 +1671,9 @@ export function WorkspacePage() {
                 onClick={toggleDetails}
                 pressed={detailsOpen}
               />
-              {!showingPanel && panelButtons}
             </ThreadHeading>
           )}
+          {chat && !showingPanel && panelControls}
         </header>
         <Suspense fallback={null}>
           <ExternalMcpNotice review={() => settings("access")} />
@@ -1684,7 +1689,7 @@ export function WorkspacePage() {
             onChatBounds={setChatBounds}
             maximized={maximized}
             panelWidth={panelWidth}
-            panelControls={<div className="panel-controls">{panelButtons}</div>}
+            panelControls={panelControls}
             closeSheet={() => {
               toggleDock("right");
               requestAnimationFrame(() => focusTab("chat"));
@@ -2079,8 +2084,7 @@ export function WorkspacePage() {
         <div
           role="region"
           aria-label="Bots"
-          className="fixed top-[52px] right-0 bottom-0 z-20 flex bg-background"
-          style={{ left: beside }}
+          className="beside-sidebar fixed top-[52px] right-0 bottom-0 z-20 flex bg-background"
         >
           <Suspense fallback={<p role="status">Opening…</p>}>
             <BotsPages
@@ -2098,8 +2102,10 @@ export function WorkspacePage() {
       {page && (
         // Over the panes rather than in their place: the tabs' content, a terminal's program included, stays alive.
         <div
-          className="fixed top-[52px] right-0 bottom-0 z-20 flex bg-background"
-          style={{ left: page === "settings" ? beside : 0 }}
+          className={cn(
+            "fixed top-[52px] right-0 bottom-0 z-20 flex bg-background",
+            page === "settings" ? "beside-sidebar" : "left-0",
+          )}
         >
           <Suspense fallback={<p role="status">Opening…</p>}>
             {page === "settings" && (

@@ -28,6 +28,7 @@ import {
   type ReactNode,
   type PointerEvent,
 } from "react";
+import { flushSync } from "react-dom";
 import { ContextTarget } from "./context-target";
 import { useHotkey } from "@tanstack/react-hotkeys";
 import { commitPanelWidth, DEFAULT_PANEL_WIDTH, MIN_PANEL_WIDTH, panelLimit, type usePanelWidth } from "./panel-width";
@@ -129,8 +130,12 @@ export function DockView({
     );
     target?.focus({ preventScroll: true });
   }, [sheet]);
-  const slots = useSlots(workspace, maximized);
-  const tabs = everyTab(workspace, maximized);
+  // A dock that closes stays until it has slid out of the window.
+  const open = SIDES.filter((side) => workspace[side]?.open);
+  const [present, setPresent] = useState(open);
+  if (open.some((side) => !present.includes(side))) setPresent([...new Set([...present, ...open])]);
+  const slots = useSlots(workspace, maximized, present);
+  const tabs = everyTab(workspace, maximized, present);
   const group = tabs.find((item) => item.shown && item.tab.kind === "chat")?.group;
   const chatBounds = group ? slots[group] : undefined;
   useLayoutEffect(() => {
@@ -159,8 +164,9 @@ export function DockView({
     addEventListener("pointerup", up);
   }
 
-  const region = (dock: Dock | null, side: "left" | "right" | "bottom") =>
-    dock?.open &&
+  const region = (dock: Dock | null, side: Side) =>
+    dock &&
+    present.includes(side) &&
     (!maximized || side === "right") && (
       <DockRegion
         panelWidth={panelWidth}
@@ -168,6 +174,7 @@ export function DockView({
         side={side}
         dock={dock}
         resized={(size) => change(setDock(workspace, side, { size }))}
+        gone={() => setPresent((sides) => sides.filter((other) => other !== side))}
       >
         <NodeView
           panelControls={side === "right" ? panelControls : undefined}
@@ -185,7 +192,6 @@ export function DockView({
     <div
       ref={root}
       data-panels
-      data-sheet={sheet}
       data-modal-backdrop={sheet || undefined}
       className="relative flex min-h-0 min-w-0 flex-1"
       role={sheet ? "dialog" : undefined}
@@ -208,13 +214,14 @@ export function DockView({
         {region(workspace.bottom, "bottom")}
       </div>
       {region(workspace.right, "right")}
-      {tabs.map(({ tab, group, shown, right }) => (
+      {tabs.map(({ tab, group, shown, closing, right }) => (
         <div
           key={tabKey(tab)}
           data-tab-content={tabKey(tab)}
+          data-pane={group}
           onFocusCapture={() => commands.visit(tabKey(tab))}
           data-panel-content={right || undefined}
-          inert={sheet && !right}
+          inert={closing || (sheet && !right)}
           hidden={!shown || !slots[group]}
           className="fixed overflow-hidden"
           style={
@@ -641,6 +648,9 @@ export function focusTab(key: string) {
   document.querySelector<HTMLElement>(`[data-tab="${CSS.escape(key)}"]`)?.focus();
 }
 
+const SIDES = ["left", "right", "bottom"] as const;
+type Side = (typeof SIDES)[number];
+
 /** A side or bottom dock, sized in pixels by the handle on its inner edge. */
 function DockRegion({
   panelWidth,
@@ -648,15 +658,25 @@ function DockRegion({
   side,
   dock,
   resized,
+  gone,
   children,
 }: {
   panelWidth?: ReturnType<typeof usePanelWidth>;
   maximized: boolean;
-  side: "left" | "right" | "bottom";
+  side: Side;
   dock: Dock;
   resized: (size: number) => void;
+  gone: () => void;
   children: ReactNode;
 }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (dock.open) return;
+    const slide = slideOf(ref.current!);
+    if (!slide) return gone();
+    // Rejects when the dock opens again on its way out.
+    slide.finished.then(gone, () => {});
+  }, [dock.open]);
   const axis = side === "bottom" ? "column" : "row";
   // The handle sits on the inner edge, so a drag toward the center grows the dock.
   const sign = side === "left" ? 1 : -1;
@@ -671,7 +691,9 @@ function DockRegion({
 
   return (
     <div
+      ref={ref}
       data-dock={side}
+      inert={!dock.open}
       role={right && !panelWidth?.sheet ? "region" : undefined}
       aria-label={right && !panelWidth?.sheet ? "Workspace panel" : undefined}
       className={cn("flex min-h-0 min-w-0 flex-none", axis === "row" ? "flex-row" : "flex-col")}
@@ -680,9 +702,9 @@ function DockRegion({
           ? { width: "100%" }
           : right && panelWidth
             ? undefined
-            : axis === "row"
-              ? { width: dock.size, maxWidth: "48%" }
-              : { height: dock.size, maxHeight: "65%" }
+            : ({
+                "--dock-size": `min(${dock.size}px, ${axis === "row" ? "48%" : "0.65 * (100dvh - var(--title-height))"})`,
+              } as React.CSSProperties)
       }
     >
       {side !== "left" && handle}
@@ -850,14 +872,10 @@ export function title(tab: Tab) {
   return tab.kind[0]!.toUpperCase() + tab.kind.slice(1);
 }
 
-function everyTab(workspace: Workspace, maximized = false) {
+function everyTab(workspace: Workspace, maximized: boolean, present: Side[]) {
   const nodes = [workspace.center, workspace.left?.node, workspace.right?.node, workspace.bottom?.node];
-  const shownDocks = new Set([
-    workspace.center,
-    workspace.left?.open && workspace.left.node,
-    workspace.right?.open && workspace.right.node,
-    workspace.bottom?.open && workspace.bottom.node,
-  ]);
+  const shownDocks = new Set([workspace.center, ...present.map((side) => workspace[side]?.node)]);
+  const closing = new Set(present.map((side) => !workspace[side]?.open && workspace[side]?.node));
   return nodes.flatMap((node) =>
     node
       ? groups(node).flatMap((group) =>
@@ -865,6 +883,7 @@ function everyTab(workspace: Workspace, maximized = false) {
             tab,
             group: group.id,
             right: node === workspace.right?.node,
+            closing: closing.has(node),
             shown: (!maximized || node === workspace.right?.node) && shownDocks.has(node) && index === group.active,
           })),
         )
@@ -906,8 +925,15 @@ function previewRect({ zone, rect }: Drop) {
   return box;
 }
 
-/** Each group's content box on screen, measured after each layout and on each resize. */
-function useSlots(workspace: Workspace, maximized: boolean) {
+/** The transition that slides a panel in or out, as window.css has it. */
+function slideOf(panel: Element) {
+  return panel
+    .getAnimations()
+    .find((animation) => animation instanceof CSSTransition && animation.transitionProperty === "--shown");
+}
+
+/** Each group's content box on screen, measured after each layout, on each resize and in each frame a panel slides. */
+function useSlots(workspace: Workspace, maximized: boolean, present: Side[]) {
   const [slots, setSlots] = useState<Record<string, DOMRect>>({});
   useLayoutEffect(() => {
     // Measure only the pane placeholders. UI controls elsewhere also have data-slot attributes.
@@ -918,14 +944,35 @@ function useSlots(workspace: Workspace, maximized: boolean) {
       setSlots((old) => (same(old, next) ? old : next));
     };
     measure();
-    const observer = new ResizeObserver(measure);
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      if (!frame) measure();
+    });
     for (const pane of panes) observer.observe(pane);
     addEventListener("resize", measure);
+    // While a panel slides, past React: rendering every tab took 10 ms of a frame that has 8 at 120 Hz.
+    const follow = () => {
+      cancelAnimationFrame(frame);
+      frame = 0;
+      const panels = document.querySelectorAll(".session-list, [data-dock]");
+      if (![...panels].some(slideOf)) return flushSync(measure);
+      for (const pane of panes) {
+        const { left, top, width, height } = pane.getBoundingClientRect();
+        for (const tab of document.querySelectorAll<HTMLElement>(`[data-pane="${pane.dataset.slot}"]`))
+          Object.assign(tab.style, { left: left + "px", top: top + "px", width: width + "px", height: height + "px" });
+      }
+      frame = requestAnimationFrame(follow);
+    };
+    const slid = (event: TransitionEvent) => event.propertyName === "--shown" && follow();
+    frame = requestAnimationFrame(follow);
+    addEventListener("transitionrun", slid);
     return () => {
+      cancelAnimationFrame(frame);
       observer.disconnect();
       removeEventListener("resize", measure);
+      removeEventListener("transitionrun", slid);
     };
-  }, [workspace, maximized]);
+  }, [workspace, maximized, present]);
   return slots;
 }
 

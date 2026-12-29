@@ -38,8 +38,8 @@ export type Settings = {
   sharedPanelWidth: boolean;
   /** Whether the branch and worktree controls stay under the composer once a thread has started. */
   persistComposerContextStrip: boolean;
-  /** 0-400 ms; 0 is no animation. */
-  panelAnimationMs: number;
+  /** 0-400 ms; 0 is no animation. Not `panelAnimationMs`: 0.1.165 and older saved a 0 there that nobody chose. */
+  panelMotionMs: number;
   environmentIdentification: EnvironmentIdentification;
   reducedMotion: Forced;
   highContrast: Forced;
@@ -71,7 +71,7 @@ export const DEFAULT_SETTINGS: Settings = {
   htmlPreviewWidth: "chat",
   sharedPanelWidth: false,
   persistComposerContextStrip: true,
-  panelAnimationMs: 0,
+  panelMotionMs: 200,
   environmentIdentification: "artwork",
   reducedMotion: "system",
   highContrast: "system",
@@ -91,7 +91,7 @@ export const DEFAULT_SETTINGS: Settings = {
 export const LIMITS = {
   contrast: [50, 200],
   glass: [40, 100],
-  panelAnimationMs: [0, 400],
+  panelMotionMs: [0, 400],
   fontSizeInterface: [12, 20],
   fontSizePrompt: [12, 20],
   fontSizeCode: [10, 18],
@@ -163,7 +163,7 @@ export function normalizeSettings(raw: unknown): Settings {
     chatWidth: oneOf(own.chatWidth, ["comfortable", "wide", "full"], d.chatWidth),
     sharedPanelWidth: bool(own.sharedPanelWidth, d.sharedPanelWidth),
     persistComposerContextStrip: bool(own.persistComposerContextStrip, d.persistComposerContextStrip),
-    panelAnimationMs: d.panelAnimationMs,
+    panelMotionMs: d.panelMotionMs,
     environmentIdentification: oneOf(
       own.environmentIdentification,
       ["artwork", "pill", "none"],
@@ -262,7 +262,7 @@ export type Effective = {
   mode: "light" | "dark";
   themeId: string;
   contrast: number;
-  panelAnimationMs: number;
+  panelMotionMs: number;
   reducedMotion: boolean;
   highContrast: boolean;
   forcedColors: boolean;
@@ -277,7 +277,7 @@ export function resolveEffective(settings: Settings, env: Env): Effective {
     themeId: mode === "dark" ? settings.darkTheme : settings.lightTheme,
     // Forced colors (Windows high contrast) are the system's to draw; the user's contrast would only fight them.
     contrast: env.forcedColors ? 100 : highContrast ? Math.max(settings.contrast, 150) : settings.contrast,
-    panelAnimationMs: reducedMotion ? 0 : settings.panelAnimationMs,
+    panelMotionMs: reducedMotion ? 0 : settings.panelMotionMs,
     reducedMotion,
     highContrast,
     forcedColors: env.forcedColors,
@@ -590,7 +590,7 @@ export function rootStyle(settings: Settings, effective: Effective, env: Env): R
   set("--window-primary-foreground", accent && accent.label);
 
   set("-webkit-font-smoothing", env.mac && settings.fontSmoothing ? "antialiased" : null);
-  set("--appearance-panel-duration", `${effective.panelAnimationMs}ms`);
+  set("--appearance-panel-duration", `${effective.panelMotionMs}ms`);
   set("--appearance-glass", `${settings.glass}%`);
 
   return {
