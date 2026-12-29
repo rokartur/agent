@@ -126,6 +126,7 @@ import { platformContext, useKeyContextValues } from "./keys-context";
 import { useKeybindingsWarning } from "./keys-warning";
 import { devicePreferences, useDevicePreferences, type DevicePreferences } from "./settings-store";
 import { useRecentThreads } from "./recent-threads";
+import { QUIT_HOLD_MS, QuitOverlay, type QuitHint } from "./quit-overlay";
 import { jumpThread, runSidebarCommand } from "./sidebar-commands";
 import { CliSessionDialog } from "./cli-sessions";
 import { useWorkspaceFocus } from "./workspace-focus";
@@ -160,8 +161,6 @@ import {
   terminalRunning,
 } from "./terminal-view";
 
-/** How long cmd-q is held to quit while a turn runs. */
-const QUIT_HOLD_MS = 1200;
 const SAVE_DELAY_MS = 300;
 const FloatingBrowser = lazy(() => import("./floating-browser"));
 const DeviceAccountDialog = lazy(() => import("./device-accounts"));
@@ -2181,7 +2180,7 @@ export function WorkspacePage() {
           </Suspense>
         </div>
       )}
-      {holding !== null && <QuitOverlay {...holding} />}
+      <QuitOverlay hint={holding} />
       {issue && (
         <div
           role="alert"
@@ -2446,31 +2445,36 @@ function useSave(workspace: Workspace | null) {
     await flushEditorDrafts();
     await writer.flush();
   }, [writer]);
+  /** False when the app stays open. */
   const saveAndQuit = useCallback(async () => {
-    if (quitting.current || !canLeaveMemory()) return;
+    if (quitting.current || !canLeaveMemory()) return false;
     quitting.current = true;
     try {
       await flushDrafts();
       await flushEditorDrafts();
       await writer.flush();
       await quit();
+      return true;
     } catch (error) {
       quitting.current = false;
       setIssue({ kind: "quit", message: `Agent stayed open because saving failed. ${String(error)}` });
+      return false;
     }
   }, [writer]);
   return { writer, issue, setIssue, saveAndQuit, saveNow, prepareRestart };
 }
 
 const QUIT_DOUBLE_PRESS_MS = 500;
-type QuitHint = { started: number; twice: boolean; shortcut: string };
 
-function useQuitHold(key: Stroke | null, mode: DevicePreferences["confirmQuit"], saveAndQuit: () => Promise<void>) {
+function useQuitHold(key: Stroke | null, mode: DevicePreferences["confirmQuit"], saveAndQuit: () => Promise<boolean>) {
   const [hint, setHint] = useState<QuitHint | null>(null);
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let last: number | undefined;
+    // The window stays covered until the app is gone, whatever keys or focus do meanwhile.
+    let closing = false;
     const release = () => {
+      if (closing) return;
       clearTimeout(timer);
       timer = undefined;
       setHint(null);
@@ -2479,13 +2483,18 @@ function useQuitHold(key: Stroke | null, mode: DevicePreferences["confirmQuit"],
       last = undefined;
       release();
     };
-    const finish = () => {
+    const finish = async () => {
+      if (closing) return;
+      clearTimeout(timer);
+      setHint((shown) => shown && { ...shown, phase: "closing" });
+      closing = true;
+      closing = await saveAndQuit();
       cancel();
-      void saveAndQuit();
     };
     const show = (twice: boolean) => {
+      if (closing) return;
       release();
-      setHint({ started: performance.now(), twice, shortcut: key ? label(key) : "" });
+      setHint({ phase: twice ? "twice" : "hold", shortcut: key ? label(key) : "" });
       timer = twice ? setTimeout(cancel, QUIT_DOUBLE_PRESS_MS) : setTimeout(finish, QUIT_HOLD_MS);
     };
     const down = (event: KeyboardEvent) => {
@@ -2497,9 +2506,11 @@ function useQuitHold(key: Stroke | null, mode: DevicePreferences["confirmQuit"],
       event.preventDefault();
       if (event.repeat) return;
       const now = performance.now();
-      if (mode === "direct" || (last !== undefined && now - last <= QUIT_DOUBLE_PRESS_MS)) return finish();
+      if (mode === "direct") return void finish();
+      const second = last !== undefined && now - last <= QUIT_DOUBLE_PRESS_MS;
       last = now;
       show(mode === "double-click");
+      if (second) void finish();
     };
     const up = (event: KeyboardEvent) => {
       if (
@@ -2528,33 +2539,12 @@ function useQuitHold(key: Stroke | null, mode: DevicePreferences["confirmQuit"],
 
 async function quitStandalone() {
   await quit();
+  return true;
 }
 
 export function StandaloneQuit() {
   const keys = useKeys();
   const { confirmQuit } = useDevicePreferences();
   const hint = useQuitHold(keys.get("ade::Quit") ?? null, confirmQuit, quitStandalone);
-  return hint ? <QuitOverlay {...hint} /> : null;
-}
-
-function QuitOverlay({ started, twice, shortcut }: QuitHint) {
-  const bar = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const animation = bar.current?.animate([{ width: "0%" }, { width: "100%" }], {
-      duration: twice ? QUIT_DOUBLE_PRESS_MS : QUIT_HOLD_MS,
-      fill: "forwards",
-    });
-    if (animation) animation.currentTime = performance.now() - started;
-    return () => animation?.cancel();
-  }, [started, twice]);
-  return (
-    <div role="alertdialog" aria-label="Quitting" className="fixed inset-0 flex items-center justify-center">
-      <div className="flex w-75 flex-col gap-2 rounded-xl border border-border bg-surface p-4 text-sm shadow-lg">
-        <p>{twice ? `Press ${shortcut} again to quit.` : `Keep holding ${shortcut} or press it twice to quit.`}</p>
-        <div className="h-1 w-full overflow-hidden rounded-full bg-surface-muted">
-          <div ref={bar} className="h-full rounded-full bg-accent" />
-        </div>
-      </div>
-    </div>
-  );
+  return <QuitOverlay hint={hint} />;
 }

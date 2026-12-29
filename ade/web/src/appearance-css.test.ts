@@ -774,7 +774,7 @@ describe("the form the document adopts", () => {
     expect(workflow.map((tag) => [tag.name, tag.attributes.role])).toEqual([["div", "group"]]);
     // The app's own dialogs that are not the kit's.
     expect(
-      tags("workspace.tsx").some(
+      tags("quit-overlay.tsx").some(
         (tag) => tag.attributes.role === "alertdialog" && tag.attributes["aria-label"] === "Quitting",
       ),
     ).toBe(true);

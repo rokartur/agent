@@ -91,6 +91,32 @@ test("WIN-10: even idle, holding the shortcut shows progress and quits at 1200 m
   await exits(app, () => page.clock.fastForward(1));
 });
 
+/** The part of the window the quit front has erased, 0 to 1. */
+const erased = ({ page }: App) =>
+  page.evaluate(() => {
+    const canvas = document.querySelector<HTMLCanvasElement>("canvas:has(+ [aria-label='Quitting'])");
+    if (!canvas?.width) return 0;
+    const { data } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
+    let filled = 0;
+    for (let alpha = 3; alpha < data.length; alpha += 4) if (data[alpha]) filled++;
+    return filled / (data.length / 4);
+  });
+
+test("WIN-10: holding the shortcut erases the window and letting go gives it back", async ({ launch }) => {
+  const app = await launch(desktopHome(), FAST);
+  const { page } = app;
+  await front(page, "a");
+  const mod = process.platform === "darwin" ? "Meta" : "Control";
+  await page.keyboard.down(mod);
+  await page.keyboard.down("q");
+  await expect.poll(() => erased(app), { intervals: [50] }).toBeGreaterThan(0.2);
+  await page.keyboard.up("q");
+  await page.keyboard.up(mod);
+  await expect(hint(app)).toHaveCount(0);
+  await expect(page.locator("main > canvas[width='0']")).toHaveCount(1);
+  expect(await app.quit()).toBe(0);
+});
+
 test("WIN-11: a single press shows a hint, times out after 500 ms and only a fresh pair quits", async ({ launch }) => {
   const app = await launch(desktopHome(), FAST);
   const { page } = app;
