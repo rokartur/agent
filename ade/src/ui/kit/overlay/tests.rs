@@ -266,7 +266,7 @@ fn a_menu_that_a_command_opens_starts_on_the_row_that_is_on(cx: &mut TestAppCont
     let (said, opened) = (log.clone(), open.clone());
     let cx = show(cx, move |_, _| {
         let (said, closed) = (said.clone(), opened.clone());
-        let menu = Menu::new("menu").open(opened.get()).from_chosen(true).on_change(move |open, _, _| closed.set(open)).content(move |items, _, _| {
+        let menu = Menu::new("menu").open(opened.get()).starts_chosen(true).on_change(move |open, _, _| closed.set(open)).content(move |items, _, _| {
             let level = |name: &'static str, chosen: bool| Item::new(name).chosen(chosen).on_select(says(&said, name));
             items.item(level("low", false)).item(level("medium", true)).item(level("high", false))
         });

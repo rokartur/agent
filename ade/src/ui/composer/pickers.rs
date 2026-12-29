@@ -475,7 +475,7 @@ impl Pickers {
                 cx.notify();
             });
         });
-        let menu = if effort { menu.open(self.effort).from_chosen(self.by_command) } else { menu };
+        let menu = if effort { menu.open(self.effort).starts_chosen(self.by_command) } else { menu };
         menu.into_any_element()
     }
 

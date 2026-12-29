@@ -249,7 +249,10 @@ impl Pickers {
         if let Some(at) = panel.rail.iter().position(|focus| focus.is_focused(window)) {
             let to = match key {
                 _ if !plain => return false,
-                "right" => return panel.search.focus_handle(cx).focus(window, cx) == (),
+                "right" => {
+                    panel.search.focus_handle(cx).focus(window, cx);
+                    return true;
+                }
                 "down" => (at + 1) % panel.rail.len(),
                 "up" => (at + panel.rail.len() - 1) % panel.rail.len(),
                 _ => return false,

@@ -927,7 +927,7 @@ pub struct Menu {
     anchor: Option<Bounds<Pixels>>,
     disabled: bool,
     open: Option<bool>,
-    from_chosen: bool,
+    starts_chosen: bool,
     change: Option<Change>,
     returns: Option<FocusHandle>,
     springs: Option<bool>,
@@ -944,7 +944,7 @@ impl Menu {
             anchor: None,
             disabled: false,
             open: None,
-            from_chosen: false,
+            starts_chosen: false,
             change: None,
             returns: None,
             springs: None,
@@ -1020,8 +1020,8 @@ impl Menu {
     }
 
     /// Whether the keys start on the row that is on, where a command opens the menu and not its trigger.
-    pub fn from_chosen(mut self, from_chosen: bool) -> Menu {
-        self.from_chosen = from_chosen;
+    pub fn starts_chosen(mut self, starts_chosen: bool) -> Menu {
+        self.starts_chosen = starts_chosen;
         self
     }
 
@@ -1044,7 +1044,7 @@ impl RenderOnce for Menu {
         let tree = window.use_keyed_state(ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "tree".into()), cx, |_, _| Tree::new(&state, dress));
         state.update(cx, |popup, _| {
             (popup.loose, popup.returns) = (self.trigger.is_none(), self.returns);
-            if self.from_chosen && !popup.is_open() {
+            if self.starts_chosen && !popup.is_open() {
                 popup.start = Start::Chosen;
             }
         });
