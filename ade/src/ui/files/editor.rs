@@ -922,11 +922,18 @@ impl Render for FileEditor {
                 .aria_label(self.file.path.clone());
             // The numbers' column of the web, and the one of the marks: a letter and 1 px on both of its sides.
             let numbers = (digit * digits + 8.).max(27.);
+            let focused = open.editor.focus_handle(cx).is_focused(window);
+            // With the keyboard in it, the web's editor keeps CodeMirror's own color of a selection.
+            let selection = match (focused, look.dark) {
+                (false, _) => look.selection,
+                (true, false) => gpui_kit::rgb(0xd7d4f0).into(),
+                (true, true) => gpui_kit::rgb(0x223333).into(),
+            };
             let grounds = Grounds {
                 editor: open.editor.clone(),
                 marks: open.finder.read(cx).marks().to_vec(),
-                selection: look.selection,
-                caret: open.editor.focus_handle(cx).is_focused(window).then_some(look.surface_muted),
+                selection,
+                caret: focused.then_some(look.surface_muted),
                 font: gpui_kit::font(mono),
                 size: px(size),
                 line: px(size + 7.),

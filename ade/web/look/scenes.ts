@@ -242,6 +242,15 @@ const clicked = (seed: Scene["seed"], names: string[], ...after: string[]): Scen
   },
 });
 
+/** The menu of the group, with the list at its end on both sides. */
+const grouped = (...after: string[]): Scene => ({
+  seed: bar(),
+  web: async (page) => {
+    await clicked(bar(), ["Sort by attention"], "scroll 120 500 0 -3000", "wait 600").web!(page);
+    await clicked(bar(), ["Group actions for Launch"], ...after).web!(page);
+  },
+});
+
 /** The sidebar alone; what opens from it goes over the thread beside it. */
 const BAR = [0, 0, 257, 780] as const;
 
@@ -393,7 +402,7 @@ export const SCENES: Record<string, Scene> = {
   bar_attention: { ...clicked(bar(), ["Sort by attention"]), area: BAR },
   bar_scope: clicked(bar(), ["Project scope"]),
   bar_bell: clicked(bar(), ["Notifications, 1 waiting"]),
-  bar_group: clicked(bar(), ["Sort by attention", "Group actions for Launch"]),
+  bar_group: grouped(),
   bar_boring: { ...at(), seed: bar({ boringSidebarEnabled: true, boringSidebarMultilineRows: true, sidebarThreadGroupTint: true }), area: BAR },
   bar_spaces: {
     ...at(),
@@ -408,7 +417,7 @@ export const SCENES: Record<string, Scene> = {
   bar_menu: { ...at("click 120 287 right", "wait 400"), seed: bar() },
   bar_snooze: { ...at("click 120 287 right", "wait 400", "key down down right", "wait 400"), seed: bar() },
   bar_custom: { ...at("click 120 287 right", "wait 400", "key down down right", "wait 400", "click 390 511", "wait 600"), seed: bar() },
-  bar_group_edit: clicked(bar(), ["Sort by attention", "Group actions for Launch"], "key up up enter", "wait 600"),
+  bar_group_edit: grouped("key up up enter", "wait 600"),
   bar_organize: { ...at("click 120 287 right", "wait 400", "key down down down down down down right", "wait 400"), seed: bar() },
   bar_organized: { ...at("click 120 287 right", "wait 400", "key down down down down down down right", "wait 400", "key enter", "wait 600"), seed: bar() },
   bar_move: { ...at("click 558 26", "wait 400", "click 567 266", "wait 600"), seed: bar() },

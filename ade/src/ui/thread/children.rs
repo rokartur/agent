@@ -240,7 +240,7 @@ impl ChildSessions {
         let surface = look(cx).surface;
         // A page's own field: its name, and under it the control without a frame.
         let named = |name: &'static str, control: AnyElement, cx: &App| div().flex().flex_col().child(tr(name, cx)).child(control);
-        let bare = |select: Select| select.bare().w_full().h(px(19.)).min_h(px(19.)).rounded(px(0.)).bg(surface).text_size(px(14.)).line_height(px(20.));
+        let bare = |select: Select| select.bare().w_full().h(px(18.5)).min_h(px(18.5)).rounded(px(0.)).bg(surface).text_size(px(14.)).line_height(px(20.));
         let provider = Select::new("child-provider", tr("Provider", cx), self.provider.clone())
             .options(std::iter::once(Choice::new("", tr("Same provider", cx))).chain(offers.into_iter().map(|(id, name)| Choice::new(id, name))))
             .on_change(cx.listener(|this, value: &SharedString, window, cx| {
