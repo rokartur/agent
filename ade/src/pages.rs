@@ -112,7 +112,7 @@ fn opened(spec: Spec, cx: &mut App) -> Result<(), String> {
         cx.global_mut::<Pages>()._look = Some(look);
     }
     let Spec { label, url, bounds, hidden, profile, allows, heard, .. } = spec;
-    let builder = platform::builder(profile.as_deref()).with_bounds(rect(bounds)).with_visible(!hidden);
+    let builder = platform::builder(profile.as_deref())?.with_bounds(rect(bounds)).with_visible(!hidden);
     let made = window.update(cx, |_, window, cx| WebView::build(builder, window, cx).map(|view| cx.new(|_| view)));
     let view = made.map_err(|error| error.to_string())?.map_err(|error| error.to_string())?;
     let outside = {
@@ -191,7 +191,7 @@ const AWAY: f64 = -10_000.;
 /// recording. It ends with its view.
 pub fn helper(html: &str, said: async_channel::Sender<String>, window: &mut gpui_kit::Window, cx: &mut App) -> Result<Entity<WebView>, String> {
     let away = Rect { x: AWAY, y: 0., width: 64., height: 64. };
-    let builder = platform::builder(None).with_html(html).with_bounds(rect(away)).with_ipc_handler(move |request| {
+    let builder = platform::builder(None)?.with_html(html).with_bounds(rect(away)).with_ipc_handler(move |request| {
         let _ = said.try_send(request.into_body());
     });
     let view = WebView::build(builder, window, cx).map_err(|error| error.to_string())?;

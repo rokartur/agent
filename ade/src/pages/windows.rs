@@ -61,10 +61,10 @@ fn folder(profile: Option<&Path>) -> PathBuf {
     profile.map_or_else(|| std::env::temp_dir().join("agent-private-pages"), |profile| profile.join("webview2"))
 }
 
-pub fn builder<'a>(profile: Option<&Path>) -> WebViewBuilder<'a> {
+pub fn builder<'a>(profile: Option<&Path>) -> Result<WebViewBuilder<'a>, String> {
     // The view borrows the context, which is a path and little else, for as long as it lives.
     let context = Box::leak(Box::new(WebContext::new(Some(folder(profile)))));
-    WebViewBuilder::new_with_web_context(context).with_incognito(profile.is_none()).with_browser_accelerator_keys(false).with_focused(false)
+    Ok(WebViewBuilder::new_with_web_context(context).with_incognito(profile.is_none()).with_browser_accelerator_keys(false).with_focused(false))
 }
 
 /// Deletes the data of a profile no page is open in. Its processes hold the files a while longer.

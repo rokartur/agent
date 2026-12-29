@@ -38,9 +38,14 @@ fn folder(profile: &Path) -> PathBuf {
     profile.join("webkit")
 }
 
-pub fn builder<'a>(profile: Option<&Path>) -> WebViewBuilder<'a> {
+pub fn builder<'a>(profile: Option<&Path>) -> Result<WebViewBuilder<'a>, String> {
     let builder = match profile {
         Some(profile) => {
+            // gpui-webview does this too, but only with the first view, and a profile's context panics without GTK.
+            if !gtk::is_initialized_main_thread() {
+                gtk::gdk::set_allowed_backends("x11");
+                gtk::init().map_err(|error| error.to_string())?;
+            }
             let folder = folder(profile);
             let context = CONTEXTS.with_borrow_mut(|contexts| *contexts.entry(folder.clone()).or_insert_with(|| Box::leak(Box::new(RefCell::new(WebContext::new(Some(folder)))))));
             // SAFETY: it lives as long as the program, on this thread, and a builder is used up before the next is made.
@@ -48,7 +53,7 @@ pub fn builder<'a>(profile: Option<&Path>) -> WebViewBuilder<'a> {
         }
         None => WebViewBuilder::new().with_incognito(true),
     };
-    builder.with_focused(false)
+    Ok(builder.with_focused(false))
 }
 
 pub fn engine(view: &wry::WebView, allows: Allows, heard: Listener, cx: AsyncApp, outside: impl Fn(Outside) + 'static) -> Result<Rc<Webkit>, String> {

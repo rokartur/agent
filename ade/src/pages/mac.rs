@@ -83,7 +83,7 @@ fn save_cookies(store: &WKWebsiteDataStore) {
     }
 }
 
-pub fn builder<'a>(profile: Option<&std::path::Path>) -> WebViewBuilder<'a> {
+pub fn builder<'a>(profile: Option<&std::path::Path>) -> Result<WebViewBuilder<'a>, String> {
     if let Some(profile) = profile {
         let id = store_id(profile);
         // SAFETY: on the main thread.
@@ -93,10 +93,10 @@ pub fn builder<'a>(profile: Option<&std::path::Path>) -> WebViewBuilder<'a> {
         });
     }
     let builder = WebViewBuilder::new().with_user_agent(user_agent()).with_background_throttling(wry::BackgroundThrottlingPolicy::Disabled).with_focused(false);
-    match profile {
+    Ok(match profile {
         Some(profile) => builder.with_data_store_identifier(store_id(profile)),
         None => builder.with_incognito(true),
-    }
+    })
 }
 
 pub fn engine(view: &wry::WebView, allows: Allows, heard: Listener, cx: AsyncApp, outside: impl Fn(Outside) + 'static) -> Result<Rc<Webkit>, String> {
