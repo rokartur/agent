@@ -10,7 +10,7 @@ use crate::look::{duration, look, radius, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::focus_ring;
 use crate::ui::kit::text_shimmer::TextShimmer;
-use crate::ui::kit::tooltip::tip;
+use crate::ui::kit::tooltip::{Keys, Tooltip, tip};
 
 /// A button without a look of its own; `name` is what a screen reader hears.
 pub fn plain_button(id: impl Into<ElementId>, name: impl Into<SharedString>) -> Button {
@@ -70,6 +70,11 @@ pub fn bare_square(id: impl Into<ElementId>, label: impl Into<SharedString>, gly
         .child(icon(glyph, glyph_size))
 }
 
+fn find_button(id: &'static str, label: &'static str, glyph: &str, keys: &'static str, cx: &App) -> Button {
+    let button = bare_square(id, label, glyph, 28., 16., cx).h(px(36.)).pb(px(4.));
+    Tooltip::text(label).keys(Keys::Pressed(keys.into())).on(button)
+}
+
 /// `FindBar`: a find field over a view. Its keys are the caller's.
 pub fn find_bar(
     input: &Entity<field::InputState>,
@@ -102,9 +107,9 @@ pub fn find_bar(
         .child(crate::look::page::text(div(), 400, 13., 19.5).relative().w(px(200.)).px(px(8.)).child(input).children(ring))
         .child(text(div(), 400, 12., 16.).id("find-count").role(Role::Status).aria_label(count.clone()).w(px(72.)).text_color(look.text_secondary).child(count))
         // Each glyph stands on the baseline of a line of 24 px, over the middle.
-        .child(icon_button("find-previous", "Previous match", "chevron-up", cx, previous).h(px(36.)).pb(px(4.)))
-        .child(icon_button("find-next", "Next match", "chevron-down", cx, next).h(px(36.)).pb(px(4.)))
-        .child(icon_button("find-close", "Close find", "close", cx, close).h(px(36.)).pb(px(4.)))
+        .child(find_button("find-previous", "Previous match", "chevron-up", "shift+enter", cx).on_click(previous))
+        .child(find_button("find-next", "Next match", "chevron-down", "enter", cx).on_click(next))
+        .child(find_button("find-close", "Close find", "close", "escape", cx).on_click(close))
 }
 
 /// A line that opens what is under it (`Disclosure`).

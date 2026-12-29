@@ -17,7 +17,7 @@ use super::segmented_control::SegmentedControl;
 use super::switch::Switch;
 use super::tabs::Tabs;
 use super::textarea::{Textarea, TextareaState};
-use super::tooltip::tip;
+use super::tooltip::{Keys, Tooltip, tip};
 use crate::look::{self, Choice, look};
 
 /// A view of one control, with the value it has.
@@ -182,6 +182,29 @@ fn a_tooltip_waits_and_the_next_one_does_not(cx: &mut TestAppContext) {
     assert_eq!(seen(cx), ["First", "Second"]);
     cx.executor().advance_clock(Duration::from_millis(100));
     assert_eq!(seen(cx), ["Second"]);
+}
+
+#[gpui_kit::test]
+fn a_tooltip_shows_the_keys_that_do_the_same(cx: &mut TestAppContext) {
+    let (window, _) = open(cx, |_, _, _| {
+        let on = |id: &'static str, keys: Keys| Tooltip::text("Does it").keys(keys).on(div().id(id).size(px(40.))).test_support();
+        let without = Keys::Command("ade::NoSuchCommand".into());
+        div().flex().gap(px(60.)).p(px(100.)).child(on("a", Keys::Pressed("shift+escape".into()))).child(on("b", without)).into_any_element()
+    });
+    let mut caps = |id: &'static str| {
+        cx.update_window(window, |_, window, cx| window.hover(id, cx)).unwrap();
+        cx.executor().advance_clock(Duration::from_millis(600));
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.inspect(true);
+            window.render_frame(cx);
+            assert_eq!(window.find_all("tooltip popup").iter().filter_map(|popup| popup.label()).collect::<Vec<_>>(), ["Does it"]);
+            window.inspected().iter().any(|drawn| drawn.id.as_deref() == Some("Shift Escape"))
+        })
+        .unwrap()
+    };
+    assert!(caps("a"));
+    assert!(!caps("b"), "a command without a key has no caps");
 }
 
 #[gpui_kit::test]

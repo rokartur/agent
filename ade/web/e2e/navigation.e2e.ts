@@ -276,6 +276,17 @@ test("BAR-16 a repository around the data folder prevents scratch creation", asy
   await app.quit();
 });
 
+test("BAR-16 a repository that ignores the data folder leaves scratch creation alone", async ({ launch }) => {
+  const home = newHome();
+  execFileSync("git", ["init", "-q", home]);
+  writeFileSync(join(home, ".gitignore"), ".agents/app/\n");
+  const app = await launch(home);
+  await expect(app.page.getByRole("button", { name: "Start without a project" })).toBeVisible();
+  await app.page.keyboard.press("ControlOrMeta+Alt+n");
+  await expect(app.page.getByTestId("chat")).toHaveAttribute("data-thread", /.+/);
+  await app.quit();
+});
+
 test("BAR-16 a terminal in Scratch inherits the data root as a Git ceiling", async ({ launch }) => {
   test.skip(process.platform === "win32", "Uses a POSIX shell in the embedded terminal.");
   const home = newHome();

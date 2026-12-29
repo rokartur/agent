@@ -28,7 +28,7 @@ use crate::ui::kit::dialog::{Dialog, Handle, Header, body};
 use crate::ui::kit::native_check::NativeCheck;
 use crate::ui::kit::overlay::Popup;
 use crate::ui::kit::popover::Popover;
-use crate::ui::kit::tooltip::tip;
+use crate::ui::kit::tooltip::{Keys, Tooltip, tip};
 use crate::ui::nav::{Go, go, shown};
 use crate::ui::terminal::{self, Prepared};
 use crate::ui::{data, environments};
@@ -176,7 +176,7 @@ pub fn controls(session: &SessionInfo, window: &mut Window, cx: &mut App) -> Any
         .child(div().min_w_0().truncate().child(shown))
         .on_click(move |_, window, cx| super::pick_workspace(id.clone(), Intent::Choose, window, cx));
     let elsewhere = bare("choose-host", "Choose host", window, cx).child(icon("globe", 12.)).on_click(move |_, window, cx| environments::pick(project.clone(), None, None, window, cx));
-    let elsewhere = tip(elsewhere, "Start a session on another environment".into());
+    let elsewhere = Tooltip::text("Start a session on another environment").keys(Keys::Command("ade::EnvironmentPicker".into())).on(elsewhere);
     let others = has_layout(session).then(|| {
         let (id, project) = (session.id.clone(), session.project.clone());
         bare("other-repositories", "Other repositories…", window, cx).child("Other repositories…").on_click(move |_, window, cx| other_repositories(id.clone(), project.clone(), window, cx))
@@ -218,7 +218,10 @@ fn menu(session: &SessionInfo, window: &mut Window, cx: &mut App) -> Option<AnyE
     };
     let many = actions.len() > 1;
     let (first, name, command) = (run.clone(), primary.name.clone(), primary.command.clone());
-    let first = meta(small_button("run-primary", name, Variant::Ghost), cx).tooltip(command).on_click(move |_, window, cx| first(primary.clone(), window, cx));
+    let first = meta(small_button("run-primary", name, Variant::Ghost), cx)
+        .tooltip(command)
+        .tip_keys(Keys::Command(format!("script.{}.run", primary.id).into()))
+        .on_click(move |_, window, cx| first(primary.clone(), window, cx));
     let (color, muted) = (fade(look(cx).foreground, 0.7), look(cx).surface_muted);
     let more = Popover::new("more-actions")
         .trigger(move |trigger| {
@@ -282,7 +285,11 @@ pub fn details_row(session: &SessionInfo, window: &mut Window, cx: &mut App) -> 
         .child(icon("globe", 16.).flex_none().text_color(muted))
         .on_click(move |_, window, cx| environments::pick(project.clone(), None, None, window, cx));
     let line = div().group("thread-location").flex().items_center().h(px(32.));
-    Some(line.child(tip(choose, session.cwd.clone().into())).child(tip(elsewhere, "Start a session on another environment".into())).into_any_element())
+    Some(
+        line.child(tip(choose, session.cwd.clone().into()))
+            .child(Tooltip::text("Start a session on another environment").keys(Keys::Command("ade::EnvironmentPicker".into())).on(elsewhere))
+            .into_any_element(),
+    )
 }
 
 /// "Other repositories…" as a row of that card, for a session over several of them (`repositoriesRow`).

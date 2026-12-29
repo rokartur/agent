@@ -266,8 +266,7 @@ impl Annotate {
             .into_iter()
             .map(|(tool, label, key)| {
                 let name = tr(label, cx);
-                let tip = SharedString::from(format!("{name} ({key})"));
-                Square { id: label, name, tip, glyph: glyph(tool), pressed: Some(self.tool == tool), disabled: !ready }.element(
+                Square { id: label, name, keys: key, glyph: glyph(tool), pressed: Some(self.tool == tool), disabled: !ready }.element(
                     cx.listener(move |view, _, _, cx| {
                         view.tool = tool;
                         cx.notify();
@@ -305,7 +304,7 @@ impl Annotate {
                 tooltip::title(dot, name)
             })
             .collect();
-        let undo = Square { id: "undo", name: tr("Undo", cx), tip: tr("Undo (⌘Z)", cx), glyph: "undo-2", pressed: None, disabled: !self.history.can_undo() };
+        let undo = Square { id: "undo", name: tr("Undo", cx), keys: "mod+z", glyph: "undo-2", pressed: None, disabled: !self.history.can_undo() };
         div()
             .flex()
             .flex_wrap()
@@ -403,7 +402,7 @@ impl Annotate {
 struct Square {
     id: &'static str,
     name: SharedString,
-    tip: SharedString,
+    keys: &'static str,
     glyph: &'static str,
     pressed: Option<bool>,
     disabled: bool,
@@ -417,7 +416,7 @@ impl Square {
         let (over, strong, on) = (look.surface_muted, look.foreground, self.pressed == Some(true));
         let button = base::Button::new(self.id)
             .track_focus(&focus)
-            .accessibility_label(self.name)
+            .accessibility_label(self.name.clone())
             .disabled(self.disabled)
             .relative()
             .flex()
@@ -433,7 +432,7 @@ impl Square {
             .on_click(click)
             .child(icon(self.glyph, 16.))
             .children(ring);
-        tooltip::title(button, self.tip).into_any_element()
+        tooltip::keyed_title(button, self.name, Some(self.keys)).into_any_element()
     }
 }
 

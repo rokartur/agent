@@ -334,3 +334,17 @@ fn a_page_says_what_is_gone(cx: &mut TestAppContext) {
     }
     let _ = (&desk.app, JobState::Done);
 }
+
+#[gpui_kit::test]
+fn a_place_is_called_by_its_name_and_a_new_conversation_can_be_left_alone(cx: &mut TestAppContext) {
+    let kept = json!({ "bots": [bot("a", "Ana")], "rooms": [{ "id": "r", "name": "Talk", "members": ["a"] }] });
+    let (desk, cx) = open(kept, Some(BotPlace::Room(String::new())), None, cx);
+    let names = [BotPlace::Bot("a".into(), None), BotPlace::Edit(Some("a".into()), None), BotPlace::Room("r".into()), BotPlace::Room(String::new())];
+    let names = cx.update(|_, cx| {
+        crate::prefs::change(cx, |prefs| prefs.show_bots = true);
+        names.map(|place| super::place_name(&place, cx).to_string())
+    });
+    assert_eq!(names, ["Ana", "Edit Ana", "Talk", "New group conversation"]);
+    desk.press("cancel", cx);
+    assert_eq!(desk.went(), [Go::Panes]);
+}

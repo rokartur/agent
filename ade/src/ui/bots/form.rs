@@ -28,7 +28,7 @@ use crate::ui::kit::input::Input;
 use crate::ui::kit::switch::Switch;
 use crate::ui::kit::textarea::{Textarea, TextareaState};
 use crate::ui::kit::tooltip;
-use crate::ui::nav::BotPlace;
+use crate::ui::nav::{self, BotPlace, Go};
 
 /// The groups of tools a bot can have.
 const GROUPS: [(&str, &str); 4] = [("sessions", "Sessions"), ("issues", "Issues"), ("pull_requests", "Pull requests and CI"), ("computer", "Its browser and device")];
@@ -802,7 +802,6 @@ impl Render for BotForm {
         let figure = self.look(window, cx);
         let starts = if self.saved.is_none() { self.starts(window, cx) } else { Vec::new() };
         let place = self.place(&view, window, cx);
-        let back = self.saved.as_ref().map(|saved| saved.id.clone());
         let options = is_unfolded("more-options", window, cx).then(|| [self.agent(cx), self.work(cx), self.access(cx), self.computer(cx)]);
         let more = details("more-options", "More options", 20., window, cx, move |_, _| div().flex().flex_col().gap(px(20.)).children(options.into_iter().flatten()).into_any_element());
         let pair = div()
@@ -828,21 +827,14 @@ impl Render for BotForm {
             .child(place)
             .child(more)
             .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(px(8.))
-                    .child(
-                        Button::new("cancel").variant(Variant::Ghost).label("Cancel").on_click(move |_, window, cx| go(back.clone().map_or(BotPlace::Inbox, |id| BotPlace::Bot(id, None)), window, cx)),
-                    )
-                    .child(
-                        Button::new("save")
-                            .variant(Variant::Primary)
-                            .label(if self.saved.is_some() { "Save" } else { "Make the bot" })
-                            .disabled(self.bot.name.trim().is_empty())
-                            .loading(saving)
-                            .on_click(cx.listener(|form, _, window, cx| form.save(window, cx))),
-                    ),
+                div().flex().justify_end().gap(px(8.)).child(Button::new("cancel").variant(Variant::Ghost).label("Cancel").on_click(|_, window, cx| nav::go(Go::Panes, window, cx))).child(
+                    Button::new("save")
+                        .variant(Variant::Primary)
+                        .label(if self.saved.is_some() { "Save" } else { "Make the bot" })
+                        .disabled(self.bot.name.trim().is_empty())
+                        .loading(saving)
+                        .on_click(cx.listener(|form, _, window, cx| form.save(window, cx))),
+                ),
             );
         let import = self.saved.is_none().then(|| button("import", "Import from Grok Bot", Variant::Secondary).on_click(|_, window, cx| go(BotPlace::Import(String::new()), window, cx)));
         page("bots-form", title.clone())

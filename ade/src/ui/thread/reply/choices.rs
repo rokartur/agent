@@ -23,6 +23,7 @@ use crate::ui::kit::overlay::Reason;
 use crate::ui::kit::search_field::SearchField;
 use crate::ui::kit::selectable::selectable;
 use crate::ui::kit::toast_stack::{self, Toast};
+use crate::ui::kit::tooltip::Keys;
 use crate::ui::thread::plugins::{Plugins, account_labels};
 use crate::ui::thread::prose::{linked, plain};
 
@@ -467,7 +468,7 @@ impl Choices {
             .when(!row.detail.is_empty(), |button| button.child(aside(row.detail.clone())));
         let remove = row.remove.clone().filter(|_| self.nature.worktrees).map(|command| {
             let click = cx.listener(move |this: &mut Choices, _, window: &mut Window, cx: &mut Context<Choices>| this.desk.run(command.clone(), window, cx));
-            small(("remove", at), Variant::Ghost, "Remove", pending, click).name(format!("Remove {}", row.label)).tooltip("Remove worktree (D)")
+            small(("remove", at), Variant::Ghost, "Remove", pending, click).name(format!("Remove {}", row.label)).tooltip("Remove worktree").tip_keys(Keys::Pressed("d".into()))
         });
         div().id(("row", at)).data("index", at).role(Role::ListItem).flex().items_center().child(button).children(remove).into_any_element()
     }

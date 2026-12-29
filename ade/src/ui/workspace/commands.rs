@@ -2,7 +2,7 @@
 
 use ade_core::layout::Tab;
 use gpui_kit::Focusable as _;
-use gpui_kit::{Context, SharedString, Window};
+use gpui_kit::{Context, Window};
 
 use super::{Workspace, fresh, new_terminal, project_of};
 use crate::prefs;
@@ -57,7 +57,7 @@ impl Workspace {
         }
         if THREAD.contains(&id) {
             if !self.session_command(command, window, cx) {
-                self.problem("Open a conversation first.", cx);
+                self.problem("Open a conversation first.", window, cx);
             }
             return;
         }
@@ -77,7 +77,7 @@ impl Workspace {
             "ade::NewScratchSession" => self.start_in(String::new(), None, window, cx),
             "ade::NewLocalSession" => match chat.filter(|chat| !is_scratch(&chat.project)) {
                 None => self.start_in(String::new(), None, window, cx),
-                Some(chat) if chat.remote_host.is_some() => self.problem("Open a local checkout first.", cx),
+                Some(chat) if chat.remote_host.is_some() => self.problem("Open a local checkout first.", window, cx),
                 Some(chat) if chat.branch.is_some() || chat.project != chat.cwd => {
                     self.new_session(data::Start::Beside { session: chat.id, branch: chat.branch.unwrap_or_default() }, None, window, cx);
                 }
@@ -132,7 +132,7 @@ impl Workspace {
             "ade::EnvironmentPicker" => environments::pick(project_of(chat.as_ref()), None, None, window, cx),
             "ade::Handoff" => match chat {
                 Some(chat) => environments::hand_off(chat.id, window, cx),
-                None => self.problem("Open a conversation before continuing on another machine.", cx),
+                None => self.problem("Open a conversation before continuing on another machine.", window, cx),
             },
             "ade::ToggleSidebar" => self.toggle_sidebar(window, cx),
             "ade::GoBack" => self.step_history(-1, window, cx),
@@ -162,7 +162,7 @@ impl Workspace {
         let Some(chat) = self.chat().map(|chat| chat.id.clone()) else { return };
         let Some((_, held)) = &self.scripts else { return };
         let there = held.data(cx).is_some_and(|view| view.actions.iter().any(|action| action.id == id && !action.run_on_settle && !action.run_on_worktree_create));
-        if there { projects::run(chat, id.into(), window, cx) } else { self.problem("This project has no manual action for that shortcut.", cx) }
+        if there { projects::run(chat, id.into(), window, cx) } else { self.problem("This project has no manual action for that shortcut.", window, cx) }
     }
 
     /// Whether a turn runs in the chat. The conversation knows before the sidebar has read its row again.
@@ -175,11 +175,11 @@ impl Workspace {
 
     fn pick_workspace(&mut self, intent: Intent, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(intent, Intent::Base) && self.turn_runs(window, cx) {
-            return self.problem("Wait for the current turn to finish before changing branches.", cx);
+            return self.problem("Wait for the current turn to finish before changing branches.", window, cx);
         }
         match self.chat().filter(|chat| data::is_local_project(chat)).map(|chat| chat.id.clone()) {
             Some(id) => projects::pick_workspace(id, intent, window, cx),
-            None => self.problem("Open a local project first to choose a worktree.", cx),
+            None => self.problem("Open a local project first to choose a worktree.", window, cx),
         }
     }
 
@@ -206,21 +206,20 @@ impl Workspace {
             Some(tab) => self.place(tab),
             None => self.chat(),
         };
-        let Some(owner) = owner.map(|owner| owner.id.clone()) else { return self.problem("Open a workspace before choosing an editor.", cx) };
+        let Some(owner) = owner.map(|owner| owner.id.clone()) else { return self.problem("Open a workspace before choosing an editor.", window, cx) };
         let file = match tab {
             Some(Tab::File { path, line, column, preview, .. }) => Some(OpenFile { path, line, column, preview }),
             Some(Tab::Files) => self.file.clone().filter(|(of, _)| *of == owner).map(|(_, file)| file),
             _ => None,
         };
-        self.problem(SharedString::default(), cx);
         let opened = files::open_in_editor(&owner, file.as_ref(), window, cx);
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let said = match opened.await {
                 Ok(true) => return,
                 Ok(false) => "No compatible editor is installed for this workspace.".into(),
                 Err(error) => error,
             };
-            let _ = this.update(cx, |workspace, cx| workspace.problem(said, cx));
+            let _ = this.update_in(cx, |workspace, window, cx| workspace.problem(said, window, cx));
         })
         .detach();
     }

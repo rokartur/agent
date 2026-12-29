@@ -10,10 +10,10 @@ use gpui_kit::{AnyElement, App, ClickEvent, ElementId, Hsla, SharedString, Windo
 
 use super::send::Primary;
 use crate::i18n::tr;
-use crate::look::{fade, look, mix, page, text};
+use crate::look::{fade, look, page, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
-use crate::ui::kit::tooltip::Tooltip;
+use crate::ui::kit::tooltip::{Keys, Tooltip};
 use crate::ui::kit::{focus_ring, focus_visible, kbd, tabular};
 
 /// The keys of a shortcut as the prompt's kit writes them: signs without caps.
@@ -81,7 +81,6 @@ impl RenderOnce for Round {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let focus = window.use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle()).read(cx).clone();
         let look = look(cx);
-        let hint = mix(look.background, 0.58, look.foreground);
         let corner = page::px(if self.grouped { 12. } else { 16. });
         let ring = focus_visible(&focus, window).then(|| focus_ring(corner, 1., 1., cx));
         let off = self.click.is_none() && self.look == Face::Night;
@@ -113,8 +112,7 @@ impl RenderOnce for Round {
                 round.bg(gpui_kit::linear_gradient(150., stops.0, stops.1)).text_color(white()).opacity(0.6)
             }
         };
-        let (words, keys_of) = (self.tip, self.keys);
-        let round = Tooltip::rich(move |_, _| div().flex().items_center().gap(px(4.)).child(words.clone()).children(keys_of.as_ref().map(|caps| keys(caps, hint)))).focus(&focus).on(round);
+        let round = Tooltip::text(self.tip).keys(self.keys.map(Keys::Pressed)).focus(&focus).on(round);
         round.when_some(self.click, |round, click| round.cursor_pointer().on_click(move |event, window, cx| click(event, window, cx))).child(icon(self.glyph.0, self.glyph.1)).children(ring)
     }
 }

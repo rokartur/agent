@@ -9,6 +9,7 @@ use gpui_kit::component::Icon;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Bounds, ClickEvent, ElementId, FocusHandle, Hsla, Pixels, SharedString, StyleRefinement, ViewElement, Window, div, px, transparent_black};
 
+use super::tooltip::Keys;
 use super::{focus_ring, focus_visible, motion, part, spinner};
 use crate::look::elements::{self, Hook};
 use crate::look::{duration, fade, look, mix_srgb, radius, text};
@@ -47,6 +48,7 @@ pub struct Button {
     hover: StyleRefinement,
     focus: Option<FocusHandle>,
     tip: Option<SharedString>,
+    tip_keys: Option<Keys>,
     title: bool,
     pressed: Option<bool>,
     lit: Option<bool>,
@@ -73,6 +75,7 @@ impl Button {
             hover: StyleRefinement::default(),
             focus: None,
             tip: None,
+            tip_keys: None,
             title: false,
             pressed: None,
             lit: None,
@@ -136,6 +139,12 @@ impl Button {
 
     pub fn tooltip(mut self, tip: impl Into<SharedString>) -> Button {
         self.tip = Some(tip.into());
+        self
+    }
+
+    /// The shortcut in its tooltip.
+    pub fn tip_keys(mut self, keys: Keys) -> Button {
+        self.tip_keys = Some(keys);
         self
     }
 
@@ -269,7 +278,7 @@ impl RenderOnce for Button {
             .when_some(self.pressed, |button, pressed| button.aria_toggled(if pressed { gpui_kit::Toggled::True } else { gpui_kit::Toggled::False }))
             .when_some(self.expanded, |button, expanded| button.aria_expanded(expanded))
             .when(!self.data.is_empty(), |button| button.child(super::known_by(self.data)))
-            .when_some(self.tip, |button, tip| if self.title { super::tooltip::title(button, tip) } else { super::tooltip::Tooltip::text(tip).focus(&focus).on(button) })
+            .when_some(self.tip, |button, tip| if self.title { super::tooltip::title(button, tip) } else { super::tooltip::Tooltip::text(tip).keys(self.tip_keys).focus(&focus).on(button) })
             .when_some(self.click.filter(|_| !self.loading), |button, click| button.on_click(move |event, window, cx| click(event, window, cx)))
             .children(lit.filter(|lit| *lit > 0.).map(|lit| div().absolute().inset(px(-1.)).rounded(corners).bg(ground).scale(0.88 + 0.12 * lit).opacity(lit)))
             .child(content)

@@ -31,6 +31,7 @@ use crate::ui::kit::input::InputState;
 use crate::ui::kit::placeholder::{faint, tinted};
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::tabular;
+use crate::ui::kit::tooltip::{Keys, Tooltip};
 
 const HIT: u32 = 0xffd50066;
 const SELECTED: u32 = 0x368bfa55;
@@ -689,9 +690,9 @@ impl PdfView {
         let label = tr("Find in PDF", cx);
         let look = look(cx).clone();
         let over = look.surface_muted;
-        let round = move |id: &'static str, glyph: &'static str, name: SharedString, off: bool| {
-            base::Button::new(id)
-                .accessibility_label(name)
+        let round = move |id: &'static str, glyph: &'static str, name: SharedString, keys: &'static str, off: bool| {
+            let button = base::Button::new(id)
+                .accessibility_label(name.clone())
                 .disabled(off)
                 .ml(px(2.))
                 .flex()
@@ -702,14 +703,15 @@ impl PdfView {
                 .rounded_full()
                 .when(off, |button| button.opacity(0.5))
                 .hover(move |style| style.bg(over))
-                .child(icon(glyph, 16.))
+                .child(icon(glyph, 16.));
+            Tooltip::text(name).keys(Keys::Pressed(keys.into())).on(button)
         };
         let wrong = !matches!(reader.status, "" | "Searching…");
         let asked = !reader.query.is_empty();
         let count = if reader.status.is_empty() { SharedString::from(format!("{}/{}", reader.at.map_or(0, |at| at + 1), reader.results.len())) } else { tr(reader.status, cx) };
         let count = (asked && !wrong)
             .then(|| text(div(), 400, 12., 16.).font_features(tabular()).id("count").role(Role::Status).aria_label(count.clone()).pr(px(4.)).text_color(look.text_secondary).child(count));
-        let next = asked.then(|| round("next-match", "chevron-down", tr("Next matching page", cx), reader.results.is_empty()).on_click(cx.listener(|this, _, _, cx| this.step(true, cx))));
+        let next = asked.then(|| round("next-match", "chevron-down", tr("Next matching page", cx), "enter", reader.results.is_empty()).on_click(cx.listener(|this, _, _, cx| this.step(true, cx))));
         let input = kit::Input::new(&self.find)
             .appearance(false)
             .bordered(false)
@@ -738,7 +740,7 @@ impl PdfView {
             .child(div().flex_1().min_w_0().child(input))
             .children(count)
             .children(next)
-            .child(round("close-find", "close", tr("Close find", cx), false).on_click(cx.listener(|this, _, window, cx| this.close_find(window, cx))));
+            .child(round("close-find", "close", tr("Close find", cx), "escape", false).on_click(cx.listener(|this, _, window, cx| this.close_find(window, cx))));
         let error = wrong.then(|| {
             let line = tr(reader.status, cx);
             text(div(), 400, 12., 16.).id("find-error").role(Role::Alert).aria_label(line.clone()).mt(px(4.)).rounded(radius::MD).bg(look.surface).p(px(8.)).text_color(look.danger).child(line)

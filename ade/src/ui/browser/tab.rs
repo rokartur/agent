@@ -44,7 +44,7 @@ use crate::ui::kit::input::Input;
 use crate::ui::kit::menu::{Align, Menu};
 use crate::ui::nav::{self, Shown};
 use crate::ui::tabs::{Ask, Status, TabContent};
-use crate::ui::terminal::find::{Find, FindBar, in_small, tool};
+use crate::ui::terminal::find::{Find, FindBar, in_small, keyed_tool, tool};
 use crate::{host, pages};
 
 const NOTICE: Duration = Duration::from_secs(4);
@@ -1196,16 +1196,16 @@ impl Browser {
         let colors = look(cx);
         let (border, secondary, foreground) = (colors.border_subtle, colors.text_secondary, colors.foreground);
         let session = self.session(cx).is_some();
-        let button = |id: &'static str, label: &'static str, glyph: &str, off: bool, window: &mut Window, cx: &mut Context<Browser>| {
+        let button = |id: &'static str, label: &'static str, glyph: &str, keys: Option<&'static str>, off: bool, window: &mut Window, cx: &mut Context<Browser>| {
             let name = tr(label, cx);
-            tool(id, name, glyph, window, cx).disabled(off).when(off, |button| button.opacity(0.4).hover(|style| style.bg(gpui_kit::transparent_black())))
+            keyed_tool(id, name, glyph, keys, window, cx).disabled(off).when(off, |button| button.opacity(0.4).hover(|style| style.bg(gpui_kit::transparent_black())))
         };
-        let back = button("back", "Back", "arrow-left", !back, window, cx).on_click(does(|| BrowserAction::Back, cx));
-        let forward = button("forward", "Forward", "arrow-right", !forward, window, cx).on_click(does(|| BrowserAction::Forward, cx));
+        let back = button("back", "Back", "arrow-left", Some(if MAC { "mod+[" } else { "alt+left" }), !back, window, cx).on_click(does(|| BrowserAction::Back, cx));
+        let forward = button("forward", "Forward", "arrow-right", Some(if MAC { "mod+]" } else { "alt+right" }), !forward, window, cx).on_click(does(|| BrowserAction::Forward, cx));
         let again = if loading {
-            button("stop", "Stop loading", "close", false, window, cx).on_click(does(|| BrowserAction::Stop, cx))
+            button("stop", "Stop loading", "close", None, false, window, cx).on_click(does(|| BrowserAction::Stop, cx))
         } else {
-            button("reload", "Reload", "rotate-cw", !self.opened, window, cx).on_click(does(|| BrowserAction::Reload, cx))
+            button("reload", "Reload", "rotate-cw", Some("mod+r"), !self.opened, window, cx).on_click(does(|| BrowserAction::Reload, cx))
         };
         let address = self.address_field(window, cx);
         let shown_zoom = (self.opened && (self.zoom_shown || zoom != 1.)).then(|| {
@@ -1218,10 +1218,11 @@ impl Browser {
         });
         let shots = (session && self.opened).then(|| {
             let (label, busy) = (if picking { "Stop picking an element" } else { "Pick an element for the message" }, self.capturing);
-            let pick =
-                button("pick", label, "inspector", false, window, cx).when(picking, |button| button.text_color(foreground)).on_click(cx.listener(move |this, _, _, cx| this.toggle_pick(!picking, cx)));
-            let shot = button("shot", "Attach a screenshot", "camera", busy, window, cx).on_click(cx.listener(|this, _, window, cx| this.capture(false, window, cx)));
-            let draw = button("draw", "Draw on a screenshot", "pencil", busy, window, cx).on_click(cx.listener(|this, _, window, cx| this.capture(true, window, cx)));
+            let pick = button("pick", label, "inspector", None, false, window, cx)
+                .when(picking, |button| button.text_color(foreground))
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_pick(!picking, cx)));
+            let shot = button("shot", "Attach a screenshot", "camera", None, busy, window, cx).on_click(cx.listener(|this, _, window, cx| this.capture(false, window, cx)));
+            let draw = button("draw", "Draw on a screenshot", "pencil", None, busy, window, cx).on_click(cx.listener(|this, _, window, cx| this.capture(true, window, cx)));
             [pick, shot, draw]
         });
         let said = if self.capturing { tr("Taking a screenshot…", cx) } else { self.attached.clone() };
