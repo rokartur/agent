@@ -767,14 +767,19 @@ test("the Device panel shows a live screen that takes taps, and leaving it stops
   await expect(screen).toHaveAttribute("data-frame", `${WIDTH}x${HEIGHT}`);
   const drawn = (await screen.boundingBox())!;
   const file = join(home, "panel.png");
-  await app.page.screenshot({ path: file });
-  const picture = new Picture(readFileSync(file), await app.page.evaluate(() => innerWidth));
-  const at = (part: number) => picture.at(drawn.x + drawn.width / 2, drawn.y + drawn.height * part);
-  for (const [part, color] of [
-    [1 / 4, TOP],
-    [3 / 4, BOTTOM],
-  ] as const)
-    at(part).forEach((value, channel) => expect(Math.abs(value - color[channel]!)).toBeLessThanOrEqual(2));
+  const width = await app.page.evaluate(() => innerWidth);
+  // The screen says its frame before the frame is drawn over the black ground.
+  await expect(async () => {
+    await app.page.screenshot({ path: file });
+    const picture = new Picture(readFileSync(file), width);
+    for (const [part, color] of [
+      [1 / 4, TOP],
+      [3 / 4, BOTTOM],
+    ] as const)
+      picture
+        .at(drawn.x + drawn.width / 2, drawn.y + drawn.height * part)
+        .forEach((value, channel) => expect(Math.abs(value - color[channel]!)).toBeLessThanOrEqual(2));
+  }).toPass({ timeout: 10_000 });
 
   // The screen takes touches once the device has said what it takes, which also brings its Home button.
   await expect(panel.getByRole("button", { name: "Home", exact: true })).toBeVisible();

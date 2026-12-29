@@ -1,5 +1,6 @@
 // `expect` for the native app's elements beside Playwright's own, which answers for everything else.
 import { expect as playwright } from "@playwright/test";
+import config from "../../playwright.config";
 import { Locator, Page } from "./page";
 import { containsText, type Match, matches, type Node } from "./tree";
 
@@ -154,7 +155,7 @@ function element(locator: Locator, settings: Settings, negated: boolean): unknow
             (typeof options === "object" && !Array.isArray(options) && !(options instanceof RegExp)
               ? options?.timeout
               : undefined) ?? settings.timeout;
-          const until = Date.now() + (typeof timeout === "number" ? timeout : 5_000);
+          const until = Date.now() + (typeof timeout === "number" ? timeout : config.expect!.timeout!);
           for (;;) {
             let seen: Check;
             try {

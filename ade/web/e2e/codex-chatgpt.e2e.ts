@@ -82,7 +82,8 @@ test("AGT-04: verify a separate ChatGPT profile, hide paid tiers and switch back
       invoke(page, "set_option", { id, option: { id: "serviceTier", category: "other" }, value, confirmed: true });
     for (const value of ["fast", "ultrafast"]) {
       if (managed) await expect(set(value)).rejects.toThrow();
-      else await set(value);
+      // The agent's options come a moment after the session is warm.
+      else await expect(() => set(value)).toPass({ timeout: 15_000 });
     }
   };
   try {

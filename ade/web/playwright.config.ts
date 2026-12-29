@@ -8,5 +8,7 @@ export default defineConfig({
   testIgnore: "**/mobile*.e2e.ts",
   workers: 1,
   timeout: 60_000,
+  // The first web view of a run can take over 5 s to load its page on GitHub's Macs.
+  expect: { timeout: process.env.CI ? 15_000 : 5_000 },
   reporter: process.env.CI ? [["list"], ["github"]] : "list",
 });

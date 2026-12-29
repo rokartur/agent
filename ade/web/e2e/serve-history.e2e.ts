@@ -139,6 +139,7 @@ test("Ctrl+R opens /history without replacing the unsent draft on Escape and arr
   await expect(input(page)).toBeFocused();
   await input(page).press("Control+r");
   await expect(filter).toHaveValue("");
+  await expect(panel.getByRole("button", { name: entry(119), exact: true })).toBeVisible();
   await capture(page, "history-shortcut");
   await filter.press("ArrowDown");
   await filter.press("ArrowDown");
