@@ -68,12 +68,12 @@ impl Inbox {
 
 const MAX_OPTIONS: usize = 6;
 
-/// An option is sent as the user's own prompt, so none may be a command.
+/// An option is sent as the user's own prompt: `/` and `!` would run a command, `@ana` would give a bot the work.
 fn options(options: Vec<String>) -> Result<Vec<String>, String> {
     let options: Vec<String> = options.iter().map(|option| option.trim().to_string()).collect();
-    let bad = |option: &String| option.is_empty() || option.chars().count() > 100 || option.chars().any(char::is_control) || option.starts_with(['/', '!']);
+    let bad = |option: &String| option.is_empty() || option.chars().count() > 100 || option.chars().any(char::is_control) || option.starts_with(['/', '!', '@']);
     if options.len() > MAX_OPTIONS || options.iter().any(bad) {
-        return Err(format!("Give at most {MAX_OPTIONS} short, single-line options that do not start with / or !"));
+        return Err(format!("Give at most {MAX_OPTIONS} short, single-line options that do not start with /, ! or @"));
     }
     Ok(options)
 }
@@ -316,7 +316,7 @@ mod tests {
         let of = |list: &[&str]| options(list.iter().map(|option| option.to_string()).collect());
         assert_eq!(of(&[" Ship ", "Hold"]).unwrap(), ["Ship", "Hold"]);
         assert!(of(&[]).unwrap().is_empty());
-        for refused in [" !rm -rf build", "/clear", " ", "two\nlines"] {
+        for refused in [" !rm -rf build", "/clear", "@ana ship it", " ", "two\nlines"] {
             assert!(of(&["Ship", refused]).is_err(), "{refused}");
         }
         assert!(of(&["x"; MAX_OPTIONS + 1]).is_err());
