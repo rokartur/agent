@@ -88,10 +88,13 @@ Copies of `gpui-fast` and `gpui-fast-apple` 0.1.24 from crates.io (Apache-2.0, t
   `src/fast/misc/idle_frame_power.rs`);
 - a text's strike and ground stand where the browser has them (`gpui-fast/src/text_system/line.rs`).
 
-For a new version: copy the crates again, carry these over, and run `LOOK=pieces ade/web/look/run.sh both type_scale`.
+For a new version: copy the crates again and carry these over.
 
-Their own tests run in a copy outside the workspace, whose `gpui-fast-apple/Cargo.toml` gets an empty `[workspace]`, a
-`[patch.crates-io]` with `gpui-fast = { path = "../gpui-fast" }` and the features `CVBase` and `bitflags` of
-`objc2-core-video`; beside the crates lie a link `gpui` to `gpui-fast` and `gpui_platform_linux` from its repository. Then `cargo test --lib` in the first and
-`RUST_MIN_STACK=67108864 cargo test --lib --features test-support,font-kit` in the second: a debug build of a hundred
-nested clips needs more than a test thread's 2 MB since elements carry the additions above.
+Their own tests run in a copy outside the workspace. `gpui-fast/Cargo.toml` gets an empty `[workspace]`,
+`static_assertions = "1"` among its dev-dependencies and a `[patch.crates-io]` with
+`gpui-fast-apple = { path = "../gpui-fast-apple" }`, and beside its `src` lie the folders `examples` and `test_fonts` of the
+crate as published; `cargo test --lib --features test-support` runs them. `gpui-fast-apple/Cargo.toml` gets an empty
+`[workspace]`, a `[patch.crates-io]` with `gpui-fast = { path = "../gpui-fast" }` and the features `CVBase` and `bitflags`
+of `objc2-core-video`; beside the crates lie a link `gpui` to `gpui-fast` and `gpui_platform_linux` from its repository.
+`RUST_MIN_STACK=67108864 cargo test --lib --features test-support,font-kit` runs those: a debug build of a hundred nested
+clips needs more than a test thread's 2 MB since elements carry the additions above.

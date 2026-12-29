@@ -8,7 +8,9 @@ The owner decided on 2026-12-27 that the desktop app goes back to gpui: `gpui-ki
 
 **Three crates.** `ade-core` stays as it was. `ade/host` is what the Tauri app did beside its page: agents, terminals, linked computers, client access, bots, updates. It knows no toolkit: it asks its shell for windows, menus and dialogs through `ade_host::shell`, and tells it what happened with the same events the page heard. `ade` draws. The files in `~/.agents/app`, the URL schemes, the identifiers, the command line and the package's names are the Tauri app's, so an installed copy updates into this one and back. What the page kept in Chromium's local storage (the window's layout, drafts, this window's settings) is read once from there.
 
-**The look.** The web interface is the specification, measured and not remembered: during the port a harness ran the same scenes in the last Tauri build (0.1.163) and in this app and compared the pictures. It is in the history as `ade/web/look`. Tokens, fonts and sizes come from the same style sheets. Where the toolkit cannot do what CSS does, it is written down in the code that comes closest: no blur behind a sheet, no opacity over a whole subtree.
+**The look.** The web interface is the specification, measured and not remembered: during the port a harness ran the same scenes in the last Tauri builds (0.1.163 and 0.1.165) and in this app and compared the pictures, still and frame by frame. It is in the history as `ade/web/look`. Tokens, fonts and sizes come from the same style sheets. What the toolkit could not do and CSS does was added to the copy of it in `ade/vendor`, whose README lists it; without the Metal renderer some of it is simpler: things fade one by one and nothing blurs.
+
+Three things differ from the web interface because the owner asked for them: settings, usage and files from links open in dialogs over the window as in T3 Code, a thread's status in the sidebar is an icon for each state instead of a colored dot, and the least and greatest sizes of the window, the sidebar and the terminal are T3 Code's.
 
 **The browser tab** and an agent's HTML pages are system web views: WKWebView, WebView2 and WebKitGTK. The app itself no longer depends on an engine, so an engine's bug is a bug of that tab and not of the window, and the operating system ships the engine's security fixes. That was the largest running cost of ADR 0008: CEF had to be raised by hand for each Chromium release, and `tauri-runtime-cef` pinned a branch whose fixes end in January 2027.
 
@@ -16,7 +18,7 @@ The owner decided on 2026-12-27 that the desktop app goes back to gpui: `gpui-ki
 
 ## Measured
 
-`ade/scripts/bench.sh` on the Studio (M1 Max, 120 Hz), the last Tauri build (0.1.163) against this app, medians of two rounds. The budgets of ADR 0008 stay.
+`ade/scripts/bench.sh` on the Studio (M1 Max, 120 Hz), the last Tauri builds (0.1.163 and 0.1.165) against this app, medians of two rounds. The budgets of ADR 0008 stay.
 
 | | Tauri on CEF | gpui | budget |
 |---|---|---|---|
