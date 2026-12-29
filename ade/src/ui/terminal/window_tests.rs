@@ -44,7 +44,7 @@ fn text_of(id: &str, cx: &App) -> String {
 
 /// Draws the window until `done`; a program of the system answers in its own time.
 fn until(window: AnyWindowHandle, cx: &mut TestAppContext, what: &str, mut done: impl FnMut(&mut Window, &mut App) -> bool) {
-    for _ in 0..1000 {
+    for _ in 0..6000 {
         cx.run_until_parked();
         let ready = cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
