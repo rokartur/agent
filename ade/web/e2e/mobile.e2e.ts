@@ -126,10 +126,7 @@ test("waits for a list still on its way, then reads the change that list missed"
   expect(host.callsOf("sidebar")).toHaveLength(read + 2);
 });
 
-test("keeps a row's open sheet when a new list changes the row or moves it to another section", async ({
-  page,
-  host,
-}) => {
+test("keeps a row's open sheet when a new list changes or moves the row", async ({ page, host }) => {
   await pair(page, host);
   const session = host.session("session-beta")!;
   await page.getByRole("button", { name: "Actions for Fix the flaky test" }).click();
@@ -140,10 +137,19 @@ test("keeps a row's open sheet when a new list changes the row or moves it to an
   session.working = true;
   host.listChanged();
   await expect(sheet).toContainText("Working");
-  expect(await shown!.evaluate((button) => button.isConnected)).toBe(true);
+  // Down the list, up again, then into another section: the same sheet stays on the screen.
+  for (const order of ["down", "up"]) {
+    host.sessions.reverse();
+    const read = host.callsOf("sidebar").length;
+    host.listChanged();
+    await expect.poll(() => host.callsOf("sidebar").length, order).toBeGreaterThan(read);
+    await page.waitForTimeout(300);
+    await expect(archive).toBeVisible();
+  }
   session.settled = true;
   host.listChanged();
   await expect(sheet.getByRole("button", { name: "Un-settle" })).toBeVisible();
+  expect(await shown!.evaluate((button) => button.isConnected)).toBe(true);
   // Gone from the list, its sheet goes too, and does not open by itself when the row is back.
   session.archived = true;
   host.listChanged();

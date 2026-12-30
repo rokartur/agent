@@ -106,9 +106,9 @@ export function HomeScreen({ compact = false, create }: { compact?: boolean; cre
   const outbox = useOutbox(known?.host.id);
   const pending = new Set(useFilings(known?.host.id).map((filing) => filing.session));
   const groups = listing.data?.groups ?? [];
-  // Kept here and not in the row: a row that a new list puts in another section mounts again, and its sheet would close.
-  const [menu, setMenu] = useState<string | null>(null);
-  if (menu && !rowsOf(listing.data).some((row) => row.id === menu)) setMenu(null);
+  const [sheet, setSheet] = useState({ id: "", open: false });
+  const sheetRow = rowsOf(listing.data).find((row) => row.id === sheet.id);
+  if (sheet.open && !sheetRow) setSheet({ id: "", open: false });
   const empty = listing.isSuccess && groups.every((group) => !group.rows.length);
   return (
     <section className="m-screen m-home" aria-labelledby="m-home-title">
@@ -208,14 +208,22 @@ export function HomeScreen({ compact = false, create }: { compact?: boolean; cre
                     key={row.id}
                     row={{ ...row, ago: aged(row.ago, minutes) }}
                     pending={pending.has(row.id)}
-                    beside={neighbours(listing.data, row)}
-                    menu={menu === row.id}
-                    setMenu={(open) => setMenu(open ? row.id : null)}
+                    openSheet={() => setSheet({ id: row.id, open: true })}
                   />
                 ))}
               </ul>
             </section>
           ),
+      )}
+      {/* Not in the row: browsers hide an open popover when a new list moves the row it is in. */}
+      {sheetRow && (
+        <RowSheet
+          key={sheetRow.id}
+          row={sheetRow}
+          beside={neighbours(listing.data, sheetRow)}
+          menu={sheet.open}
+          setMenu={(open) => setSheet({ id: sheetRow.id, open })}
+        />
       )}
       {!compact && (
         <button
@@ -248,39 +256,14 @@ export function PendingBadge() {
   );
 }
 
-function SessionRow({
-  row,
-  pending,
-  beside,
-  menu,
-  setMenu,
-}: {
-  row: Row;
-  pending: boolean;
-  beside: ReturnType<typeof neighbours>;
-  menu: boolean;
-  setMenu: (open: boolean) => void;
-}) {
-  const known = useKnown();
-  const canFile = canOperate(known, "file_sessions");
-  const client = useQueryClient();
-  const { toast } = useToastStack();
+const archiveRow = (file: ReturnType<typeof useFiling>, row: Row) =>
+  file(row, { archived: !row.archived }, row.archived ? "Restored" : "Archived");
+
+function SessionRow({ row, pending, openSheet }: { row: Row; pending: boolean; openSheet: () => void }) {
+  const canFile = canOperate(useKnown(), "file_sessions");
   const [dx, setDx] = useState(0);
-  const [renaming, setRenaming] = useState(false);
   const drag = useRef<{ x: number; y: number; id: number; horizontal: boolean | null } | null>(null);
-  const refresh = () => client.invalidateQueries({ queryKey: ["sidebar"] });
   const file = useFiling();
-  const { can: canMove, move } = useMove();
-  const archive = () => file(row, { archived: !row.archived }, row.archived ? "Restored" : "Archived");
-  const unread = async () => {
-    try {
-      await setUnread([row.id], row.status !== "done");
-      await refresh();
-    } catch (error) {
-      toast({ type: "error", title: String(error) });
-    }
-  };
-  const label = STATUS_LABELS[row.status];
   return (
     <li className="m-row-wrap" data-nested={row.nested || undefined}>
       <div className="m-row-under" aria-hidden data-shown={dx < -8 || undefined}>
@@ -310,7 +293,7 @@ function SessionRow({
           const swiped = dx <= -SWIPE;
           drag.current = null;
           setDx(0);
-          if (swiped && canFile) void archive();
+          if (swiped && canFile) void archiveRow(file, row);
         }}
         onPointerCancel={() => {
           drag.current = null;
@@ -332,21 +315,55 @@ function SessionRow({
         </button>
         {pending && <PendingBadge />}
         <Badge tone={STATUS_TONES[row.status] ?? "neutral"} size="sm">
-          {label}
+          {STATUS_LABELS[row.status]}
         </Badge>
         <button
           type="button"
           className="m-icon-button"
           aria-label={`Actions for ${row.title || "New session"}`}
           aria-haspopup="dialog"
-          onClick={() => setMenu(true)}
+          onClick={openSheet}
         >
           <Icon name="ellipsis" />
         </button>
       </div>
+    </li>
+  );
+}
+
+function RowSheet({
+  row,
+  beside,
+  menu,
+  setMenu,
+}: {
+  row: Row;
+  beside: ReturnType<typeof neighbours>;
+  menu: boolean;
+  setMenu: (open: boolean) => void;
+}) {
+  const known = useKnown();
+  const client = useQueryClient();
+  const { toast } = useToastStack();
+  const [renaming, setRenaming] = useState(false);
+  const file = useFiling();
+  const { can: canMove, move } = useMove();
+  const unread = async () => {
+    try {
+      await setUnread([row.id], row.status !== "done");
+      await client.invalidateQueries({ queryKey: ["sidebar"] });
+    } catch (error) {
+      toast({ type: "error", title: String(error) });
+    }
+  };
+  return (
+    <>
       <Dialog open={menu} onOpenChange={setMenu}>
         <DialogPopup className="m-sheet">
-          <DialogHeader title={row.title || "New session"} description={`${row.project_label} · ${label}`} />
+          <DialogHeader
+            title={row.title || "New session"}
+            description={`${row.project_label} · ${STATUS_LABELS[row.status]}`}
+          />
           <DialogBody>
             <div className="m-sheet-actions">
               <SheetAction icon="message-circle" onClick={() => go({ name: "session", id: row.id })} close={setMenu}>
@@ -412,9 +429,9 @@ function SessionRow({
                 </>
               )}
               <SheetAction
-                disabled={!canFile}
+                disabled={!canOperate(known, "file_sessions")}
                 icon={row.archived ? "archive-restore" : "archive"}
-                onClick={() => void archive()}
+                onClick={() => void archiveRow(file, row)}
                 close={setMenu}
               >
                 {row.archived ? "Restore" : "Archive"}
@@ -424,7 +441,7 @@ function SessionRow({
         </DialogPopup>
       </Dialog>
       {renaming && <RenameDialog id={row.id} title={row.title} close={() => setRenaming(false)} />}
-    </li>
+    </>
   );
 }
 
