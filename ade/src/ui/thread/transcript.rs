@@ -203,6 +203,8 @@ pub struct Transcript {
     /// The person scrolled since the last layout, and where the list was in it.
     moved: bool,
     was: Pixels,
+    /// Whether the wheel last turned up since then.
+    turned_up: Option<bool>,
     pub(super) flash: Option<(i64, Task<()>)>,
     pub(super) command: Option<CommandText>,
     pub(super) closed_visual: Option<i64>,
@@ -302,6 +304,7 @@ impl Transcript {
             width: Rc::default(),
             moved: false,
             was: px(0.),
+            turned_up: None,
             flash: None,
             command: None,
             closed_visual: None,
@@ -661,8 +664,7 @@ impl Transcript {
         self.frames.settle(cx);
         self.wheeled = px(0.);
         let scrolled = self.scrolled();
-        // The first steps up are still within the slack. To follow again there would take the person back down.
-        let up = scrolled < std::mem::replace(&mut self.was, scrolled);
+        let back = scrolled < std::mem::replace(&mut self.was, scrolled);
         let view = self.list.viewport_bounds();
         if let Some(row) = self.centers.take()
             && let Some(at) = self.position(row).and_then(|ix| self.list.bounds_for_item(ix))
@@ -701,6 +703,9 @@ impl Transcript {
         }
         let held = self.anchor.is_some_and(|anchor| anchor.held);
         let at_end = end.is_some_and(|end| end.top() + list_end() - view.bottom() < FOLLOW_SLACK);
+        // The first steps up are still within the slack. To follow again there would take the person back down. The wheel
+        // says which way it turned: at a new width the list counts from another row, and `scrolled` with it.
+        let up = self.turned_up.take().unwrap_or(back);
         if std::mem::take(&mut self.moved) && at_end && !held && !up && !self.list.is_following_tail() {
             self.go_to_end(cx);
         }
@@ -1080,6 +1085,10 @@ impl Transcript {
     fn wheel(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Transcript>) {
         self.detach(cx);
         self.rest = px(0.);
+        let by = event.delta.pixel_delta(LINE).y;
+        if by != px(0.) {
+            self.turned_up = Some(by > px(0.));
+        }
         let turned = |before: Pixels, now: Pixels| if before * f32::from(now) < px(0.) { now } else { before + now };
         match event.delta {
             // It knows no height of rows it never drew and stops at the first of them: the next frames go on from there.
@@ -1108,6 +1117,7 @@ impl Transcript {
         self.detach(cx);
         self.rest = px(0.);
         self.list.scroll_by(by);
+        self.turned_up = Some(by < px(0.));
         self.moved = true;
         cx.notify();
     }

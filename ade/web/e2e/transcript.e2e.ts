@@ -81,6 +81,41 @@ test("the browser that shows a link keeps no socket or file of Agent's (CHAT-49)
   await app.quit();
 });
 
+test("the settings scroll where an HTML answer lies below them, and the answer is back once they close", async ({
+  launch,
+}) => {
+  const home = newHome();
+  seedIndex(home, [session(home, "plot", 1)]);
+  seedSession(
+    home,
+    "plot",
+    records([prompt("Plot"), ...turn({ type: "agent_html", uri: "plot.html", html: "<strong>Plot ready</strong>" })]),
+  );
+  const { page, quit } = await launch(home);
+  const frame = page.locator('iframe[title="Agent frame"]');
+  await expect(frame).toBeVisible();
+  const { x, y, width, height } = (await frame.boundingBox())!;
+  await page.keyboard.press("ControlOrMeta+Comma");
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await expect(settings).toBeVisible();
+  const scrolled = () =>
+    settings.evaluate((dialog) => Math.max(...[...dialog.querySelectorAll("*")].map((element) => element.scrollTop)));
+  await page.mouse.move(x + width / 2, y + height / 2);
+  await expect
+    .poll(async () => {
+      await page.mouse.wheel(0, 40);
+      return scrolled();
+    })
+    .toBeGreaterThan(0);
+  await page.keyboard.press("Escape");
+  await expect(settings).toHaveCount(0);
+  await expect(frame).toBeVisible();
+  await expect
+    .poll(async () => (await pageCalled(page, "Agent frame").source("strong")).map(({ text }) => text))
+    .toEqual(["Plot ready"]);
+  await quit();
+});
+
 test("CHAT-35: protect a paste, rename a key, confirm explicit plain text and bypass the detector", async ({
   launch,
 }) => {

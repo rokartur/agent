@@ -731,7 +731,7 @@ impl Workspace {
             can_go_forward: self.visits.can_step(1, &self.list),
             front,
             inset: self.canvas.inset,
-            covered: self.page.is_some() || cfg!(windows) && self.modal.is_some() || self.desktop.read(cx).over(cx).is_some() || compact && sidebar || self.canvas.open && !self.canvas.inline,
+            covered: self.page.is_some() || self.modal.is_some() || self.desktop.read(cx).over(cx).is_some() || compact && sidebar || self.canvas.open && !self.canvas.inline,
             under: overlay::under_pages(window, cx),
             sidebar,
             compact,

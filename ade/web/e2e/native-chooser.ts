@@ -82,7 +82,8 @@ const linux = {
       "GTK's chooser did not say what its button does.",
     );
     xdotool("click", "1");
-    spawnSync("sleep", ["1"]);
+    // Nothing tells when the popover has the keyboard, and what is typed before that is lost.
+    spawnSync("sleep", ["3"]);
     xdotool("type", name);
     xdotool("key", "Return");
   },

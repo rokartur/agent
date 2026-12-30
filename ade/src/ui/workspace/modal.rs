@@ -64,7 +64,12 @@ impl Workspace {
             // After this frame, so that its fields still hear that the keyboard left them.
             let this = cx.weak_entity();
             cx.defer(move |cx| {
-                let _ = this.update(cx, |workspace, _| workspace.modal.take_if(|modal| !modal.open && modal.turn == turn));
+                let _ = this.update(cx, |workspace, cx| {
+                    if workspace.modal.take_if(|modal| !modal.open && modal.turn == turn).is_some() {
+                        // The web pages below come back.
+                        cx.notify();
+                    }
+                });
             });
         }
         view
