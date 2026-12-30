@@ -1514,7 +1514,7 @@ export type ExistingWorktree = {
 	path: string,
 	/**  Empty on a detached HEAD. */
 	branch: string,
-	/**  Agent made it: only these are ever merged or removed. */
+	/**  Agent made its branch. Only a label: a merge or a removal asks `Worktree::of`. */
 	made_by_agent: boolean,
 	/**  Files with uncommitted changes. */
 	dirty: number,
