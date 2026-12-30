@@ -262,7 +262,12 @@ fn custom_models(provider: &CustomProvider, key: &str) -> Result<Vec<Model>, Str
 }
 
 pub(super) fn fetch_models(request: ureq::RequestBuilder<ureq::typestate::WithoutBody>, parse: impl Fn(&Value) -> Vec<Model>) -> Result<Vec<Model>, String> {
-    let mut response = request.call().map_err(|e| format!("Model list request failed: {e}."))?;
+    // Asked for here only: ureq's `gzip` feature would ask on streamed replies too, which a proxy may then hold back.
+    let mut response = request.header("accept-encoding", "gzip").call().map_err(|e| format!("Model list request failed: {e}."))?;
+    if response.headers().get("content-encoding").is_some_and(|encoding| encoding.as_bytes().eq_ignore_ascii_case(b"gzip")) {
+        // As a body again, so `read_to_string` counts its 10 MB limit in decoded bytes.
+        response = response.map(|body| ureq::Body::builder().reader(flate2::read::MultiGzDecoder::new(body.into_reader())));
+    }
     let status = response.status().as_u16();
     if status != 200 {
         let text = response.body_mut().read_to_string().unwrap_or_default();
