@@ -169,8 +169,8 @@ pub(super) fn session_changes(snapshots: &Snapshots, checkpoints: &[Checkpoint])
     }
     let now = snapshots.take()?;
     let mut changes = Vec::new();
-    for (path, (before, _)) in changed {
-        let diff = snapshots.diff(before, &now, &path)?;
+    for (path, change) in changed {
+        let diff = snapshots.diff(change.tree, &now, &path)?;
         if !diff.is_empty() {
             changes.push(FileChange { path, diff });
         }
@@ -193,44 +193,41 @@ pub(super) fn restore_files(snapshots: &Snapshots, checkpoints: &[Checkpoint], f
     if changed.is_empty() {
         return Ok(files);
     }
+    let paths: Vec<&str> = changed.keys().map(String::as_str).collect();
     // A pull or commit in these calls moved HEAD, and the rewind leaves HEAD where it is: a file git moved from
     // the old commit to the new one stays, or the tree would undo the commit against a HEAD that still has it.
     let head_move = match (rewound.first().and_then(|checkpoint| checkpoint.head.clone()), snapshots.head()) {
-        (Some(old), Some(new)) if old != new => Some((old, new)),
+        (Some(old), Some(new)) if old != new => Some((snapshots.committed_ids(&old, &paths), snapshots.committed_ids(&new, &paths))),
         _ => None,
     };
-    let moved_by_git = |path: &str, before: &Option<String>, current: &Option<String>| {
-        head_move.as_ref().is_some_and(|(old, new)| *before == snapshots.committed_blob(old, path) && *current == snapshots.committed_blob(new, path))
-    };
-    let now = snapshots.take()?;
+    let current = snapshots.ids(&snapshots.take()?, &paths)?;
     let mut deletions = Vec::new();
-    for (path, (before, after)) in changed {
-        let current = snapshots.blob(&now, &path);
-        let before_blob = snapshots.blob(before, &path);
-        if current != snapshots.blob(after, &path) {
-            files.kept.push(path);
+    for (path, ChangedPath { tree, before, after }) in &changed {
+        let current = current.get(path);
+        if current != after.as_ref() {
+            files.kept.push(path.clone());
             continue;
         }
-        if current == before_blob {
+        if current == before.as_ref() {
             continue;
         }
-        if moved_by_git(&path, &before_blob, &current) {
-            files.kept.push(path);
-        } else if before_blob.is_none() {
-            deletions.push((path, before));
+        if head_move.as_ref().is_some_and(|(old, new)| before.as_ref() == old.get(path) && current == new.get(path)) {
+            files.kept.push(path.clone());
+        } else if before.is_none() {
+            deletions.push(path);
         } else {
-            snapshots.restore(before, &path)?;
-            files.restored.push(path);
+            snapshots.checkout(tree, path)?;
+            files.restored.push(path.clone());
         }
     }
     // Snapshots skip ignored files, so a path missing from `before` may have been ignored then (an unignored `.env`).
     // Asked after the restores above, so the ignore files are as they were before.
-    for (path, before) in deletions {
-        if snapshots.ignored(&path)? {
-            files.kept.push(path);
+    for path in deletions {
+        if snapshots.ignored(path)? {
+            files.kept.push(path.clone());
         } else {
-            snapshots.restore(before, &path)?;
-            files.restored.push(path);
+            snapshots.delete(path)?;
+            files.restored.push(path.clone());
         }
     }
     Ok(files)
@@ -267,13 +264,20 @@ fn restore_files_left_out(snapshots: &Snapshots, file_checkpoints: &[FileCheckpo
     Ok(files)
 }
 
-/// Each path `checkpoints` changed, with the snapshot from before the first change and after the last.
-fn changed_paths<'a>(snapshots: &Snapshots, checkpoints: impl IntoIterator<Item = &'a Checkpoint>) -> Result<BTreeMap<String, (&'a str, &'a str)>, String> {
+/// The snapshot from before the first change to a path, with the path's id in it and in the snapshot after the last change.
+struct ChangedPath<'a> {
+    tree: &'a str,
+    before: Option<String>,
+    after: Option<String>,
+}
+
+fn changed_paths<'a>(snapshots: &Snapshots, checkpoints: impl IntoIterator<Item = &'a Checkpoint>) -> Result<BTreeMap<String, ChangedPath<'a>>, String> {
+    let pairs: Vec<(&str, &str)> = checkpoints.into_iter().map(|checkpoint| (checkpoint.before.as_str(), checkpoint.after.as_str())).collect();
     let mut changed = BTreeMap::new();
-    for checkpoint in checkpoints {
-        for path in snapshots.changed(&checkpoint.before, &checkpoint.after)? {
-            let (_, last_after) = changed.entry(path).or_insert((checkpoint.before.as_str(), checkpoint.after.as_str()));
-            *last_after = checkpoint.after.as_str();
+    for ((tree, _), files) in pairs.iter().zip(snapshots.changed(&pairs)?) {
+        for (path, change) in files {
+            let first = changed.entry(path).or_insert(ChangedPath { tree, before: change.before, after: None });
+            first.after = change.after;
         }
     }
     Ok(changed)
@@ -281,11 +285,172 @@ fn changed_paths<'a>(snapshots: &Snapshots, checkpoints: impl IntoIterator<Item 
 
 #[cfg(test)]
 mod tests {
+    use super::super::snapshots::tests::{SNAPSHOT_INDEX, STARTED, git_work};
     use super::*;
+
+    fn tool_call(snapshots: &Snapshots, change: impl FnOnce()) -> Checkpoint {
+        let (head, before) = (snapshots.head(), snapshots.take().unwrap());
+        change();
+        Checkpoint { at: 0, before, after: snapshots.take().unwrap(), head }
+    }
+
+    fn commit(work: &Path, message: &str) {
+        for args in [&["add", "-A"][..], &["commit", "-qm", message]] {
+            assert!(crate::process::command("git").arg("-C").arg(work).args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).status().unwrap().success());
+        }
+    }
+
+    fn files(restored: &[&str], kept: &[&str]) -> RestoredFiles {
+        let owned = |paths: &[&str]| paths.iter().map(|path| path.to_string()).collect();
+        RestoredFiles { restored: owned(restored), kept: owned(kept) }
+    }
+
+    #[test]
+    fn a_long_session_starts_no_more_git_processes_than_a_short_one() {
+        let _index = SNAPSHOT_INDEX.lock().unwrap();
+        let (root, work) = git_work("agent-rewind-processes");
+        let file = work.join("a.txt");
+        std::fs::write(&file, "v0").unwrap();
+        let snapshots = Snapshots::open(&root, &work).unwrap();
+        let edits: Vec<Checkpoint> = (1..=20).map(|n| tool_call(&snapshots, || std::fs::write(&file, format!("v{n}")).unwrap())).collect();
+        let started = [18, 0].map(|first| {
+            std::fs::write(&file, "v20").unwrap();
+            STARTED.set(0);
+            assert_eq!(session_changes(&snapshots, &edits[first..]).unwrap().len(), 1);
+            assert_eq!(restore_files(&snapshots, &edits[first..], &[], 0).unwrap(), files(&["a.txt"], &[]));
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("v{first}"));
+            STARTED.get()
+        });
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(started[0], started[1]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rewind_reads_any_file_name_and_puts_back_modes_and_links() {
+        let _index = SNAPSHOT_INDEX.lock().unwrap();
+        let (root, work) = git_work("agent-rewind-names");
+        let names = ["*.txt", "--option", ":(top)x", "a b", "end\n", "new\nline", "quo\"te'", "tab\t", "zażółć"];
+        for name in names {
+            std::fs::write(work.join(name), "v1").unwrap();
+        }
+        crate::process::make_executable(&work.join("a b")).unwrap();
+        std::os::unix::fs::symlink("a b", work.join("link")).unwrap();
+        let snapshots = Snapshots::open(&root, &work).unwrap();
+        let edit = tool_call(&snapshots, || {
+            for name in names.iter().chain(&["link"]) {
+                std::fs::remove_file(work.join(name)).unwrap();
+                std::fs::write(work.join(name), "v2").unwrap();
+            }
+        });
+        std::fs::write(work.join("new\nline"), "mine").unwrap();
+        let outcome = restore_files(&snapshots, &[edit], &[], 0).unwrap();
+        let texts = names.map(|name| std::fs::read_to_string(work.join(name)).unwrap());
+        let (link, mode) = (std::fs::read_link(work.join("link")), std::fs::metadata(work.join("a b")).unwrap());
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(outcome, files(&["*.txt", "--option", ":(top)x", "a b", "end\n", "link", "quo\"te'", "tab\t", "zażółć"], &["new\nline"]));
+        assert_eq!(texts, names.map(|name| if name == "new\nline" { "mine" } else { "v1" }));
+        assert_eq!(link.unwrap(), Path::new("a b"));
+        assert_ne!(std::os::unix::fs::PermissionsExt::mode(&mode.permissions()) & 0o100, 0);
+    }
+
+    #[test]
+    fn rewind_keeps_a_folder_the_user_changed_after_it_replaced_a_file() {
+        let _index = SNAPSHOT_INDEX.lock().unwrap();
+        let (root, work) = git_work("agent-rewind-folder");
+        std::fs::write(work.join("a"), "file").unwrap();
+        let snapshots = Snapshots::open(&root, &work).unwrap();
+        let replace = tool_call(&snapshots, || {
+            std::fs::remove_file(work.join("a")).unwrap();
+            std::fs::create_dir(work.join("a")).unwrap();
+            std::fs::write(work.join("a/agent"), "x").unwrap();
+        });
+        std::fs::write(work.join("a/mine"), "x").unwrap();
+        let outcome = restore_files(&snapshots, &[replace], &[], 0).unwrap();
+        let mine = work.join("a/mine").exists();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(outcome, files(&["a/agent"], &["a"]));
+        assert!(mine);
+    }
+
+    #[test]
+    fn rewind_puts_back_a_folder_the_agent_replaced_with_a_file() {
+        let _index = SNAPSHOT_INDEX.lock().unwrap();
+        let (root, work) = git_work("agent-rewind-file");
+        std::fs::create_dir(work.join("a")).unwrap();
+        std::fs::write(work.join("a/b"), "x").unwrap();
+        let snapshots = Snapshots::open(&root, &work).unwrap();
+        let replace = tool_call(&snapshots, || {
+            std::fs::remove_dir_all(work.join("a")).unwrap();
+            std::fs::write(work.join("a"), "file").unwrap();
+        });
+        let outcome = restore_files(&snapshots, &[replace], &[], 0);
+        let text = std::fs::read_to_string(work.join("a/b"));
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(outcome, Ok(files(&["a", "a/b"], &[])));
+        assert_eq!(text.unwrap(), "x");
+    }
+
+    #[test]
+    fn a_snapshot_deleted_from_the_store_stops_the_rewind_before_it_writes() {
+        let _index = SNAPSHOT_INDEX.lock().unwrap();
+        let (root, work) = git_work("agent-rewind-pruned");
+        let snapshots = Snapshots::open(&root, &work).unwrap();
+        let edits = ["v1", "v2", "v3"].map(|text| tool_call(&snapshots, || std::fs::write(work.join("a.txt"), text).unwrap()));
+        let store = std::fs::read_dir(root.join(".agents/snapshots")).unwrap().next().unwrap().unwrap().path();
+        let gone = &edits[1].after;
+        std::fs::remove_file(store.join("objects").join(&gone[..2]).join(&gone[2..])).unwrap();
+        let errors = [session_changes(&snapshots, &edits).unwrap_err(), restore_files(&snapshots, &edits, &[], 0).unwrap_err()];
+        let text = std::fs::read_to_string(work.join("a.txt")).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(errors.iter().all(|error| error.contains(gone)), "{errors:?}");
+        assert_eq!(text, "v3");
+    }
+
+    #[test]
+    fn rewind_keeps_a_file_the_agent_committed_when_the_old_head_is_gone() {
+        let _index = SNAPSHOT_INDEX.lock().unwrap();
+        let (root, work) = git_work("agent-rewind-old-head");
+        std::fs::write(work.join("a.txt"), "v1").unwrap();
+        commit(&work, "base");
+        let snapshots = Snapshots::open(&root, &work).unwrap();
+        let create = tool_call(&snapshots, || {
+            std::fs::write(work.join("new.txt"), "x").unwrap();
+            commit(&work, "new");
+        });
+        let head = create.head.as_ref().unwrap();
+        std::fs::remove_file(work.join(".git/objects").join(&head[..2]).join(&head[2..])).unwrap();
+        let outcome = restore_files(&snapshots, &[create], &[], 0).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(outcome, files(&[], &["new.txt"]));
+    }
+
+    #[test]
+    fn rewind_keeps_a_submodule_the_user_moved_and_skips_the_ones_git_diff_hides() {
+        let _index = SNAPSHOT_INDEX.lock().unwrap();
+        let (root, work) = git_work("agent-rewind-submodule");
+        let sub = work.join("sub");
+        let step = |text: &str| {
+            std::fs::write(sub.join("s.txt"), text).unwrap();
+            commit(&sub, text);
+        };
+        std::fs::create_dir(&sub).unwrap();
+        assert!(crate::process::command("git").arg("-C").arg(&sub).args(["init", "-q"]).status().unwrap().success());
+        step("v1");
+        let snapshots = Snapshots::open(&root, &work).unwrap();
+        let edits = [tool_call(&snapshots, || step("v2"))];
+        step("mine");
+        let moved = restore_files(&snapshots, &edits, &[], 0).unwrap();
+        let store = std::fs::read_dir(root.join(".agents/snapshots")).unwrap().next().unwrap().unwrap().path();
+        assert!(crate::process::command("git").arg("--git-dir").arg(store).args(["config", "diff.ignoreSubmodules", "all"]).status().unwrap().success());
+        let hidden = restore_files(&snapshots, &edits, &[], 0).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!((moved, hidden), (files(&[], &["sub"]), files(&[], &[])));
+    }
 
     #[test]
     fn rewind_restores_shell_edit_and_keeps_concurrent_user_edit_while_clone_preserves_original() {
-        let _index = super::super::snapshots::tests::SNAPSHOT_INDEX.lock().unwrap();
+        let _index = SNAPSHOT_INDEX.lock().unwrap();
         let root = std::env::temp_dir().join(format!("agent-rewind-handoff-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let repo = root.join("repo");
