@@ -241,7 +241,7 @@ impl App {
                 self.set_title(&title);
                 self.system("session", format!("Resumed {title}"));
                 if let Some(notice) = notice {
-                    self.system("session", notice);
+                    self.warn("session", notice);
                 }
                 self.session_id = id;
                 self.session_path = path;

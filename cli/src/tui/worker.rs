@@ -220,7 +220,7 @@ pub(super) fn spawn_worker(mut agent: Agent, mut settings: Settings, model_lists
                                 messages,
                                 context_tokens: agent.last_context_tokens,
                                 spent: agent.spent,
-                                notice: agent.session.fork_notice(),
+                                notice: agent.session.fork_notice(&agent.home),
                                 accounts,
                             });
                             let _ = events.send(Msg::Workspace(agent.extra_dirs.clone()));

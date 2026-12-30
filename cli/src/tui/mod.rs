@@ -1282,8 +1282,8 @@ impl App {
         let messages = agent.history.display_messages();
         app.push_history(&messages);
         app.replay_windows(&messages, agent.last_context_tokens);
-        if let Some(notice) = agent.session.fork_notice() {
-            app.system("session", notice);
+        if let Some(notice) = agent.session.fork_notice(&agent.home) {
+            app.warn("session", notice);
         }
         if let Some(notice) = agent.cold_resume_notice() {
             app.system("session", notice);

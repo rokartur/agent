@@ -1389,6 +1389,21 @@ fn resuming_a_session_open_in_another_process_continues_in_a_copy() {
     let copied = Session::history(copy.path.as_ref().unwrap()).unwrap();
     let copied_page = std::fs::read_to_string(copy.path.as_ref().unwrap().with_extension("").join("pages/1.html"));
     let id = open.id.clone();
+    let home = dir.with_extension("home");
+    let peers = home.join(".agents/peers");
+    std::fs::create_dir_all(&peers).unwrap();
+    let elsewhere = copy.fork_notice(&home).unwrap();
+    // Any process that lives on: the one that runs this test.
+    #[cfg(unix)]
+    let in_terminal = {
+        let pid = std::os::unix::process::parent_id();
+        std::fs::write(peers.join(format!("{pid}.json")), json!({"pid": pid, "session": id}).to_string()).unwrap();
+        let socket = crate::serve::socket(&home, pid);
+        std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
+        std::fs::write(socket, "").unwrap();
+        (pid, copy.fork_notice(&home).unwrap())
+    };
+    std::fs::remove_dir_all(&home).unwrap();
     drop(open);
     // A process other tests spawn holds a copy of the lock fd between its fork and exec on Linux, so retry briefly.
     let mut again = Session::resume(&dir, &id).unwrap().0;
@@ -1404,6 +1419,10 @@ fn resuming_a_session_open_in_another_process_continues_in_a_copy() {
     assert_eq!(copy.forked_from.as_deref(), Some(id.as_str()));
     assert_eq!((history.messages, copied.history.messages), (vec![user("hi")], vec![user("hi")]));
     assert_eq!(copied_page.unwrap(), "<p>page</p>", "the copy keeps the session's pages");
+    assert!(elsewhere.starts_with(&format!("Session {id} is open in ADE, an editor or an `agent -p` run, so this is a copy, {}:", copy.id)), "{elsewhere}");
+    #[cfg(unix)]
+    assert!(in_terminal.1.contains(&format!("another terminal session (pid {})", in_terminal.0)) && in_terminal.1.ends_with(&format!("`agent attach {id}`.")), "{}", in_terminal.1);
+    assert!(again.fork_notice(&home).is_none());
     assert_eq!((again.id, again.forked_from), (id, None));
 }
 
