@@ -52,9 +52,9 @@ const MAX_REQUEST_BYTES: u64 = 1 << 20;
 const UNKNOWN_REQUEST: &str = "This computer's agent does not know that request.";
 /// A relay that cannot write to its peer for this long gives up, so the session server sees the terminal detach.
 const RELAY_WRITE_TIMEOUT: Duration = Duration::from_secs(30);
-/// A session skips old frames for a terminal on a slow link, but not the ones already in the relay's send buffer,
-/// which the kernel grows to 4 MB: 32 s at 1 Mbit. The price is throughput over a long link, 640 KB/s at 200 ms.
-const TERMINAL_SEND_BUFFER: i32 = 128 * 1024;
+/// A session skips old frames, but not those in the relay's send buffer, which Linux grows to 4 MB: 32 s at 1 Mbit.
+/// 128 KB halved the frame rate at 100 Mbit and 200 ms, and Linux hosts with a `wmem_max` of 212992 grant no more than this.
+const TERMINAL_SEND_BUFFER: i32 = 208 * 1024;
 
 /// `local` first, then the computers in `environments`, then this user's other computers online on the tailnet.
 pub fn environments(settings: &Settings) -> Vec<String> {
