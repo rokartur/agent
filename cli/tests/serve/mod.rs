@@ -5,6 +5,7 @@ use super::*;
 use std::os::unix::net::UnixStream;
 use std::time::Instant;
 
+mod catalog;
 mod cli;
 mod files;
 mod handoff;

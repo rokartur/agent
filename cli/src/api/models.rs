@@ -408,10 +408,10 @@ pub fn to_cache(catalog: &[Model]) -> String {
     Value::Array(models).to_string()
 }
 
-/// The catalog `to_cache` wrote; None when the file is not one.
+/// The catalog `to_cache` wrote; None when the file is not one, or an older version wrote it without a field of today.
 pub fn from_cache(text: &str) -> Option<Vec<Model>> {
     let rates = |v: &Value| Some(Rates { input: v[0].as_f64()?, output: v[1].as_f64()?, cache_read: v[2].as_f64()?, cache_write: v[3].as_f64()? });
-    let words = |value: &Value| value.as_array().into_iter().flatten().filter_map(|word| Some(word.as_str()?.to_string())).collect();
+    let words = |value: &Value| value.as_array()?.iter().map(|word| word.as_str().map(String::from)).collect::<Option<Vec<_>>>();
     let mut catalog = Vec::new();
     for m in serde_json::from_str::<Value>(text).ok()?.as_array()? {
         let price = match &m["price"] {
@@ -424,13 +424,13 @@ pub fn from_cache(text: &str) -> Option<Vec<Model>> {
             name: m["name"].as_str()?.into(),
             context_window: m["context_window"].as_u64()?,
             max_tokens: m["max_tokens"].as_u64()?,
-            accounts: m["accounts"].as_array()?.iter().map(|a| a.as_str().map(String::from)).collect::<Option<_>>()?,
+            accounts: words(&m["accounts"])?,
             price,
             async_tools: m["async_tools"] == true,
             default_effort: m["default_effort"].as_str().map(String::from),
-            efforts: words(&m["efforts"]),
-            speeds: words(&m["speeds"]),
-            cyber: words(&m["cyber"]),
+            efforts: words(&m["efforts"])?,
+            speeds: words(&m["speeds"])?,
+            cyber: words(&m["cyber"])?,
         });
     }
     Some(catalog)

@@ -1679,6 +1679,60 @@ fn no_openrouter_key_skips_the_public_list_and_stale_cached_models() {
 }
 
 #[test]
+fn the_cached_catalog_leaves_out_what_the_accounts_and_settings_no_longer_have() {
+    let home = std::env::temp_dir().join(format!("agent-cache-accounts-{}", std::process::id()));
+    let client = Client::new(&home).unwrap();
+    client.reload(vec![Account { provider: "anthropic".into(), name: "work".into(), secret: Secret::ApiKey("sk".into()) }]);
+    let provider = |name: &str| CustomProvider { name: name.into(), base_url: "http://127.0.0.1:1".into(), api_key_env: String::new(), api: CustomApi::OpenAi, models: Vec::new() };
+    client.state.lock().unwrap().custom_providers = vec![provider("lab")];
+    let model = |provider: &str, id: &str, accounts: &[&str]| Model { provider: provider.into(), id: id.into(), accounts: accounts.iter().map(|name| name.to_string()).collect(), ..Model::default() };
+    let saved = models::to_cache(&[model("anthropic", "shared", &["work", "removed"]), model("anthropic", "lost", &["removed"]), model("lab", "lab/m", &[]), model("dropped", "dropped/m", &[])]);
+    let path = home.join(".agents/cache/models.json");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, &saved).unwrap();
+
+    assert!(!client.load_cached_catalog("lost") && !client.load_cached_catalog("dropped/m"));
+    assert!(client.catalog().is_empty());
+    assert!(client.load_cached_catalog("shared"));
+    let catalog = client.catalog();
+    assert_eq!(catalog.iter().map(|m| (m.id.as_str(), m.accounts.join(","))).collect::<Vec<_>>(), [("shared", "work".to_string()), ("lab/m", String::new())]);
+
+    for unusable in [saved.replace(r#""cyber":[],"#, ""), saved[..saved.len() / 2].to_string()] {
+        std::fs::write(&path, unusable).unwrap();
+        assert!(!client.load_cached_catalog("shared"), "an older version's cache or a cut one waits for the lists");
+    }
+    std::fs::remove_dir_all(&home).ok();
+}
+
+#[test]
+fn a_failed_list_keeps_its_accounts_models_and_an_older_listing_changes_nothing() {
+    let home = std::env::temp_dir().join(format!("agent-adopt-{}", std::process::id()));
+    let client = Client::new(&home).unwrap();
+    let model = |provider: &str, id: &str, accounts: &[&str]| Model { provider: provider.into(), id: id.into(), accounts: accounts.iter().map(|name| name.to_string()).collect(), ..Model::default() };
+    let ids = || client.catalog().iter().map(|m| format!("{} {}", m.id, m.accounts.join(","))).collect::<Vec<_>>();
+    *client.catalog.write().unwrap() = vec![
+        model("anthropic", "retired", &["work"]),
+        model("anthropic", "shared", &["work", "home"]),
+        model("anthropic", "own", &["home"]),
+        model("lab", "lab/m", &[]),
+        model("openai-codex", "gpt", &["work"]),
+    ]
+    .into();
+
+    let errors = vec!["anthropic/home: Model list request failed (500).".to_string(), "lab: Model list request failed.".to_string()];
+    let late = Listing { models: vec![model("anthropic", "logged-out", &["old"])], errors: Vec::new(), load: 1 };
+    let newer = Listing { models: vec![model("anthropic", "shared", &["work"]), model("openrouter", "lab/m", &[]), model("anthropic", "new", &["work"])], errors: errors.clone(), load: 2 };
+    assert_eq!(client.adopt(newer), errors);
+    let adopted = ["shared work,home", "lab/m ", "new work", "own home"];
+    assert_eq!(ids(), adopted);
+    assert_eq!(client.catalog()[1].provider, "lab", "the direct provider wins over OpenRouter's twin");
+
+    assert!(client.adopt(late).is_empty());
+    assert_eq!(ids(), adopted);
+    std::fs::remove_dir_all(&home).ok();
+}
+
+#[test]
 fn turning_provider_search_off_keeps_the_query_local() {
     let home = std::env::temp_dir().join(format!("agent-local-search-{}", std::process::id()));
     let (client, requests) = threaded_client(&home, &[(200, &ended_turn("unused"))]);

@@ -436,10 +436,18 @@ fn effort_picker_cancels_previews_and_can_save_a_session_pick() {
     std::fs::remove_dir_all(home).unwrap();
 }
 
+/// The cached catalog lists only the models of saved accounts.
+fn add_claude_and_a_pool(app: &App) {
+    use crate::api::accounts::{Account, POOL, Secret};
+    app.client.add(Account { provider: "anthropic".into(), name: "work".into(), secret: Secret::ApiKey("sk".into()) }).unwrap();
+    app.client.add(Account { provider: POOL.into(), name: "work".into(), secret: Secret::Pool { url: "https://fleet.example".into(), token: "t".into() } }).unwrap();
+}
+
 #[test]
 fn shift_tab_steps_the_model_picker_through_provider_tabs() {
     let home = std::env::temp_dir().join(format!("agent-model-tabs-{}", std::process::id()));
     let mut app = test_app(&home);
+    add_claude_and_a_pool(&app);
     let model = |provider: &str, id: &str| Model { provider: provider.into(), id: id.into(), accounts: vec!["work".into()], ..Model::default() };
     let cache = home.join(".agents/cache");
     std::fs::create_dir_all(&cache).unwrap();
@@ -464,6 +472,7 @@ fn shift_tab_steps_the_model_picker_through_provider_tabs() {
 fn settings_model_row_saves_default_model_while_model_picks_stay_session_only() {
     let home = std::env::temp_dir().join(format!("agent-settings-default-model-{}", std::process::id()));
     let mut app = test_app(&home);
+    add_claude_and_a_pool(&app);
     let model = |provider: &str, id: &str| Model { provider: provider.into(), id: id.into(), accounts: vec!["work".into()], ..Model::default() };
     let cache = home.join(".agents/cache");
     std::fs::create_dir_all(&cache).unwrap();

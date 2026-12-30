@@ -2,7 +2,7 @@
 
 Question: can the built-in model list be replaced by asking each provider which models exist, so new models appear without a release?
 
-Answer: yes. Since 344267f the agent has no built-in list. At each start it asks every account for its models, and saves the result to `~/.agents/cache/models.json` so a one-shot run (`-p`) does not wait for the lists. See [What the agent does](#what-the-agent-does).
+Answer: yes. Since 344267f the agent has no built-in list. At each start it asks every account for its models, and saves the result to `~/.agents/cache/models.json` so the first request does not wait for the lists. See [What the agent does](#what-the-agent-does).
 
 Checked with live requests in October 2026, with the Codex list checked again on 2026-12-15. Credentials came from `~/.agents/accounts.json` (Anthropic) and `~/.codex/auth.json` (Codex). They were never printed.
 
@@ -31,7 +31,7 @@ Checked with live requests in October 2026, with the Codex list checked again on
 ## What the agent does
 
 - `Client::load_catalog` in `cli/src/api/catalog.rs` fetches OpenRouter's public list, then the list of each Anthropic and Codex account. A list that fails becomes a startup notice. A catalog with no failed list is saved to `~/.agents/cache/models.json`.
-- A one-shot run (`-p`) starts on that cached catalog when it lists the configured model, and the lists only refresh the cache behind the request. The lists take 1-3 s of network.
+- A run starts on that cached catalog when it lists the configured model, without the models of accounts and custom providers removed since. The lists take 1-3 s of network. In a one-shot run (`-p`) they only refresh the cache. A session moves to them between two requests: an account whose list failed keeps its cached models, and a model no list has any more is swapped with a notice.
 - Each entry in `custom_providers` (settings) is an OpenAI-compatible server: `GET {base_url}/models`, or the `models` list from settings when it is set. Ids get the prefix `<name>/`, which the agent removes before it sends a request to `{base_url}/chat/completions`. With `"api": "anthropic"` the list is `GET {base_url}/v1/models` and requests go to `{base_url}/v1/messages` with `x-api-key`, without `thinking`, `output_config` and `speed`. A custom model with the same id as an OpenRouter model replaces it. The key comes from the env var named in `api_key_env`. If that is empty, no `authorization` header is sent. A missing key or a failed list becomes a startup notice. Missing context sizes default to 32768 / 16384, or come from the OpenRouter model with the same id. With `"api": "responses"` requests go to `{base_url}/responses` in the Codex Responses format. The `openai` preset (`https://api.openai.com/v1`, `OPENAI_API_KEY`) defaults to it; its models replace OpenRouter's `openai/` ones.
 - Codex and Responses requests send `store: false` with `include: ["reasoning.encrypted_content"]`. Each reasoning item comes back as a thinking block whose signature is `openai-reasoning:` and the item's JSON, and later requests replay it before the turn's tool calls. Messages requests and xAI leave these blocks out. A 400 that names encrypted content retries once without them.
 - A `github-copilot` account (device login in `/login`) lists `GET {base}/models` and sends Chat Completions to `{base}/chat/completions`. `base` comes from `proxy-ep` in the Copilot token. The token lasts about 30 minutes and is refreshed with the saved GitHub token.

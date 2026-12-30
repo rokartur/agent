@@ -223,6 +223,8 @@ enum Msg {
     PullRequests(Vec<(String, String)>),
     /// Output lines from the custom `status_line` command.
     StatusLine(Vec<String>),
+    /// The model lists arrived in a session that started on the cached catalog.
+    ModelsListed(crate::api::Listing),
     /// The model the worker settled on with the notice of a swapped model, and the failed model lists.
     ModelSettled {
         model: Result<(String, Option<String>), String>,
@@ -340,6 +342,8 @@ enum Command {
     Handoff(Option<String>),
     /// New settings; the worker settles their model and answers with Msg::ModelSettled.
     Apply(Box<Settings>),
+    /// Moves the session to these model lists between two requests; the answer is Msg::ModelSettled.
+    ModelsListed(crate::api::Listing, Box<Settings>),
     ReloadInstructions(Box<Settings>),
     Clear,
     /// Starts a fresh conversation with this prompt.
@@ -827,8 +831,8 @@ pub struct Setup {
 
 /// Runs the session for the terminals that attach on `socket`, until one quits or it idles unattached past
 /// `unload_idle_sessions_after_minutes`. `model_lists` is the startup load of the account model lists; the worker
-/// settles the model on it before its first command. Returns the server to exec after /reload.
-pub fn run(agent: Agent, setup: Setup, model_lists: JoinHandle<Vec<String>>, resume: ResumeOptions, socket: &Path) -> Result<Option<std::process::Command>, String> {
+/// settles the model on it before its first command, or on the cached catalog when the client has one. Returns the server to exec after /reload.
+pub fn run(agent: Agent, setup: Setup, model_lists: JoinHandle<crate::api::Listing>, resume: ResumeOptions, socket: &Path) -> Result<Option<std::process::Command>, String> {
     let prompt = setup.prompt.clone();
     let pick_session = setup.pick_session;
     let (events, inbox) = mpsc::channel();

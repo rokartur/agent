@@ -36,6 +36,17 @@ impl Inbox {
             Command::Apply(mut settings) => {
                 let _ = self.events.send(settle_model(agent, &mut settings, Vec::new()));
             }
+            Command::ModelsListed(listing, mut settings) => {
+                let failures = agent.client.adopt(listing);
+                let model = agent.resettle_model(&mut settings).map(|swapped| {
+                    // As an event it reaches the attached windows too, which see no ModelSettled notice.
+                    if let Some(notice) = swapped {
+                        let _ = self.events.send(Msg::Agent(Event::Notice(format!("[models] {notice}"))));
+                    }
+                    (settings.model, None)
+                });
+                let _ = self.events.send(Msg::ModelSettled { model, failures, restored_effort: None });
+            }
             Command::Rename(name) => {
                 let result = agent.rename_session(Some(name));
                 let _ = self.events.send(Msg::Agent(result.map_or_else(Event::Notice, Event::Titled)));
@@ -106,9 +117,11 @@ impl Inbox {
     }
 }
 
-pub(super) fn spawn_worker(mut agent: Agent, mut settings: Settings, model_lists: JoinHandle<Vec<String>>, resume: ResumeOptions, commands: Receiver<Command>, events: Sender<Msg>) {
+pub(super) fn spawn_worker(mut agent: Agent, mut settings: Settings, model_lists: JoinHandle<crate::api::Listing>, resume: ResumeOptions, commands: Receiver<Command>, events: Sender<Msg>) {
     std::thread::spawn(move || {
-        let notices = model_lists.join().expect("the model lists thread");
+        let listed = move || model_lists.join().expect("the model lists thread");
+        let cached = !agent.client.catalog().is_empty();
+        let (notices, refresh) = if cached { (Vec::new(), Some(listed)) } else { (agent.client.adopt(listed()), None) };
         let catalog = agent.client.catalog();
         if let Some(id) = resume.model
             && catalog.iter().any(|model| model.id == id && controls::usable(model))
@@ -128,6 +141,10 @@ pub(super) fn spawn_worker(mut agent: Agent, mut settings: Settings, model_lists
             *restored_effort = restored;
         }
         let _ = events.send(settled);
+        if let Some(listed) = refresh {
+            let events = events.clone();
+            std::thread::spawn(move || _ = events.send(Msg::ModelsListed(listed())));
+        }
         agent.announce_session();
         let inbox = Arc::new(Mutex::new(Inbox { commands, events: events.clone(), held: VecDeque::new(), picked: None }));
         let during_turn = inbox.clone();
@@ -297,6 +314,7 @@ pub(super) fn spawn_worker(mut agent: Agent, mut settings: Settings, model_lists
                 }
                 Command::ReloadInstructions(_)
                 | Command::Apply(_)
+                | Command::ModelsListed(..)
                 | Command::Rename(_)
                 | Command::RenameTitle
                 | Command::Context
