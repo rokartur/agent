@@ -9,7 +9,6 @@ import { expect, invoke, newHome, seedDocked as seedIndex } from "./app";
 import { standIn } from "./stand-in";
 
 export const NOW = Date.now();
-export const HOUR = 3_600_000;
 const SHOTS = process.env.ADE_SHOTS;
 
 export type Bot = { id: string } & Record<string, unknown>;

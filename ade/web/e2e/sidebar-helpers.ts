@@ -1,10 +1,9 @@
 // What the sidebar's suites share: sessions and device preferences seeded into a home, the rows the list shows, its
 // shelves and menus, and the page's copies and drags. Not a suite itself (`playwright.config.ts` runs `*.e2e.ts`).
-import { memoryClipboard } from "./desktop-fixtures";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
-import { expect, newHome, readIndex, seedIndex, test, type Launch } from "./app";
+import { expect, readIndex, test, type Launch } from "./app";
 
 /** An index record of a session in `cwd`; `updated` orders the list, newest first. */
 export const session = (cwd: string, id: string, updated: number, more: Record<string, unknown> = {}) => ({
@@ -67,17 +66,6 @@ export function seedPrefs(home: string, prefs: Record<string, unknown>) {
   const saved = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>) : {};
   seedSettings(home, { sidebar: { ...(saved.sidebar as Record<string, unknown> | undefined), ...prefs } });
 }
-
-/** Three idle threads in one folder, `a` the newest and open. */
-export async function threeThreads(launch: Launch, prefs?: Record<string, unknown>, home = newHome()) {
-  seedIndex(home, [session(home, "a", 3), session(home, "b", 2), session(home, "c", 1)]);
-  if (prefs) seedPrefs(home, prefs);
-  const app = await launch(home);
-  const row = (id: string) => app.page.locator(`[data-session="${id}"]`);
-  await expect(row("a")).toBeVisible();
-  return { app, home, row };
-}
-
 /** The sessions the list shows, top to bottom. */
 export const listed = (page: Page) =>
   page.locator("[data-session]").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-session")));
@@ -120,13 +108,6 @@ export async function pick(page: Page, ...path: string[]) {
     else await item.click();
   }
 }
-
-/** What the clipboard holds now. */
-export const clipboard = (page: Page) => page.evaluate(() => navigator.clipboard.readText());
-
-/** What Copy puts on the clipboard, without the system's. */
-export const recordCopies = memoryClipboard;
-
 /** Drags one row onto the middle of another with the pointer. */
 export async function dragRow(page: Page, from: Locator, to: Locator) {
   await from.hover();

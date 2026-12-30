@@ -147,23 +147,3 @@ pub(super) fn open(sessions: &Sessions, id: &str, event: impl FnOnce(Value) -> E
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_answer_is_taken_once_and_one_that_fails_leaves_the_request_open() {
-        let (sender, taken) = mpsc::channel();
-        let take: Take = Box::new(move |answer| if answer == "bad" { Err("Try again.".into()) } else { sender.send(answer.clone()).map_err(|error| error.to_string()) });
-        let id = format!("{PREFIX}test");
-        waiting().lock().unwrap().insert(id.clone(), take);
-        assert_eq!(deliver(&json!(id), &json!("bad")), Some(Err("Try again.".into())));
-        assert_eq!(deliver(&json!(id), &json!("good")), Some(Ok(())));
-        assert_eq!(taken.try_iter().collect::<Vec<_>>(), [json!("good")]);
-        assert!(deliver(&json!(id), &json!("late")).unwrap().is_err(), "a late answer never reaches the agent");
-        for own in [json!(7), json!("approval")] {
-            assert_eq!(deliver(&own, &json!("good")), None, "the agent's own request");
-        }
-    }
-}

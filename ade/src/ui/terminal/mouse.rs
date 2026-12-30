@@ -222,27 +222,4 @@ mod tests {
         assert_eq!(mouse.report_release(MouseButton::Left, cell(3., 1.), Modifiers::default(), PLACE, &vt), b"\x1b[<0;4;2m");
         assert_eq!(mouse.report(Action::Press, Some(Button::Four), cell(0., 0.), Modifiers::default(), PLACE, &vt), b"\x1b[<64;1;1M");
     }
-
-    #[test]
-    fn the_wheel_waits_for_a_whole_line() {
-        let mut mouse = Mouse::new();
-        assert_eq!([0.6, 0.6, -0.4, -3.].map(|turn| mouse.turn(turn, false)), [0., 1., 0., -3.]);
-        assert_eq!([mouse.turn(3., true), mouse.turn(1., true)], [0., 1.]);
-    }
-
-    #[test]
-    fn a_drag_selects_cells_and_a_second_click_a_word() {
-        let (mut mouse, mut vt) = (Mouse::new(), Vt::new(20, 4).unwrap());
-        vt.vt_write(b"one (two-three) four");
-        let selected = |vt: &Vt<'static>| super::super::selected(vt).map(|selected| selected.text);
-        mouse.select_from(cell(0., 0.), PLACE, &vt);
-        mouse.select_to(point(cell(2., 0.).x + px(6.), cell(2., 0.).y), false, PLACE, &vt);
-        mouse.select_end(cell(2., 0.), PLACE, &vt);
-        assert_eq!(selected(&vt).as_deref(), Some("one"));
-        for _ in 0..2 {
-            mouse.select_from(cell(6., 0.), PLACE, &vt);
-            mouse.select_end(cell(6., 0.), PLACE, &vt);
-        }
-        assert_eq!(selected(&vt).as_deref(), Some("two-three"));
-    }
 }

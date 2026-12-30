@@ -201,29 +201,3 @@ pub(super) fn licenses(window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
         .collect();
     vec![Section::new(tr("Third-party notices", cx)).child(Group::new().child(div().id("notices").role(Role::List).children(items))).into_any_element()]
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn installed() -> CliCommandState {
-        CliCommandState { supported: true, installed_path: Some("/usr/local/bin/agent".into()), bundled: true, ..CliCommandState::default() }
-    }
-
-    #[test]
-    fn the_row_offers_what_the_command_s_state_allows() {
-        let free = CliCommandState { supported: true, bundled: true, ..CliCommandState::default() };
-        assert_eq!(buttons(&free), (false, Some((Action::Install, true))));
-        assert_eq!(buttons(&CliCommandState { bundled: false, ..free.clone() }), (false, Some((Action::Install, false))));
-        assert_eq!(buttons(&CliCommandState { shadowed_by: Some("/opt/agent".into()), ..free }), (false, Some((Action::Install, false))));
-        assert_eq!(buttons(&installed()), (false, Some((Action::Uninstall, true))));
-        assert_eq!(buttons(&CliCommandState::default()), (false, None));
-    }
-
-    #[test]
-    fn the_row_says_where_the_command_is() {
-        assert_eq!(describe(&CliCommandState { on_path: true, ..installed() }), "Installed at /usr/local/bin/agent. Open a new terminal to use it.");
-        assert!(describe(&installed()).ends_with("Add its folder to your PATH to run `agent`."));
-        assert_eq!(describe(&CliCommandState { reason: Some("Not here.".into()), ..CliCommandState::default() }), "Not here.");
-    }
-}

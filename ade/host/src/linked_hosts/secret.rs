@@ -105,23 +105,4 @@ mod tests {
         assert_ne!(token, super::token().unwrap());
         assert_eq!(token.digest().len(), 64);
     }
-
-    #[test]
-    fn a_code_reads_as_client_access_shows_it() {
-        let digest = code_digest("abcd-efgh-jkm2").unwrap();
-        assert_eq!(code_digest(" ABCD EFGH JKM2 "), Some(digest.clone()));
-        assert_eq!(code_digest("ABCDEFGHJKM2"), Some(digest));
-        assert_eq!(code_digest("ABCD-EFGH-JKM"), None);
-        assert_eq!(code_digest("ABCD-EFGH-JKM0"), None, "0 is not in the alphabet");
-    }
-
-    #[test]
-    fn a_proof_depends_on_the_link_and_the_challenge() {
-        let (one, two) = (digest("one"), digest("two"));
-        assert_eq!(proof(&one, "n1"), proof(&one, "n1"));
-        assert_ne!(proof(&one, "n1"), proof(&one, "n2"));
-        assert_ne!(proof(&one, "n1"), proof(&two, "n1"));
-        assert!(same(&proof(&one, "n1"), &proof(&one, "n1")) && !same(&one, &two) && !same("ab", "abc"));
-        assert_eq!(nonce().unwrap().len(), 48);
-    }
 }

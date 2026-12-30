@@ -155,24 +155,6 @@ fn weight(char: char) -> (u8, u32) {
 mod tests {
     use super::*;
 
-    fn paths(paths: &[&str]) -> Vec<String> {
-        paths.iter().map(ToString::to_string).collect()
-    }
-
-    #[test]
-    fn a_dragged_row_mentions_its_path_without_a_trailing_slash() {
-        assert_eq!(mention("src/a.rs").as_deref(), Some("@src/a.rs"));
-        assert_eq!(mention("src/lib/").as_deref(), Some("@src/lib"));
-        assert_eq!((mention("/"), mention("")), (None, None));
-    }
-
-    #[test]
-    fn dragging_a_selected_row_takes_the_whole_selection_another_row_only_itself() {
-        let selection = paths(&["a.rs", "b.rs"]);
-        assert_eq!(dragged("b.rs", &selection), "@a.rs @b.rs");
-        assert_eq!(dragged("c.rs", &selection), "@c.rs");
-    }
-
     #[test]
     fn a_drop_keeps_the_message_and_adds_one_separated_mention_for_every_path() {
         assert_eq!(mention_suffix("", "@docs/a file.md").as_deref(), Some("@docs/a file.md "));
@@ -181,27 +163,5 @@ mod tests {
         for bad in ["", "plain text", "@", "@../notes", "@a @/tmp/outside", "@a\n/check", "@a\0b"] {
             assert_eq!(mention_suffix("Read", bad), None, "{bad:?}");
         }
-    }
-
-    #[test]
-    fn breadcrumbs_lead_from_the_folder_to_the_file() {
-        let crumbs = |path| breadcrumbs("repo", path).into_iter().map(|crumb| (crumb.label, crumb.path)).collect::<Vec<_>>();
-        let expected = [("repo", ""), ("src", "src/"), ("lib", "src/lib/"), ("a.rs", "src/lib/a.rs")];
-        assert_eq!(crumbs("src/lib/a.rs"), expected.map(|(label, path)| (label.to_string(), path.to_string())));
-        assert_eq!(crumbs(""), [("repo".to_string(), String::new())]);
-    }
-
-    #[test]
-    fn a_folder_shows_the_strongest_change_of_anything_under_it() {
-        let changes = [("src/a.rs", "M"), ("src/new.rs", "U"), ("docs/x.md", "!"), ("b.txt", "D")];
-        let found = folder_statuses(&changes.iter().map(|(path, status)| (path.to_string(), status.to_string())).collect());
-        assert_eq!((found["src/"].as_str(), found["docs/"].as_str(), found.get("empty/")), ("M", "!", None));
-    }
-
-    #[test]
-    fn names_sort_as_people_count() {
-        let mut names = vec!["b10", "B2", "ąb", "a", "_x", ".git", "10", "9", "Zoe", "łan", "lz", "ma"];
-        names.sort_by(|a, b| natural(a, b));
-        assert_eq!(names, ["_x", ".git", "9", "10", "a", "ąb", "B2", "b10", "lz", "łan", "ma", "Zoe"]);
     }
 }

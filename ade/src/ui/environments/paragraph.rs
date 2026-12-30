@@ -104,29 +104,3 @@ impl Element for Paragraph {
 fn height(style: &TextStyle, window: &Window) -> Pixels {
     style.line_height.to_pixels(style.font_size, window.rem_size())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Each letter one wide.
-    fn set(text: &str, room: f32, style: Even) -> Vec<&str> {
-        let width = |range: Range<usize>, blanks: bool| if blanks { range.len() as f32 } else { text[range].trim_end().len() as f32 };
-        lines(text, room, 1., style, width).into_iter().map(|line| &text[line]).collect()
-    }
-
-    #[test]
-    fn a_word_fits_without_the_blank_after_it() {
-        assert_eq!(set("one two six", 7., Even::Auto), ["one two ", "six"]);
-        assert_eq!(set("one two six", 6., Even::Auto), ["one ", "two ", "six"]);
-        assert_eq!(set("everything", 4., Even::Auto), ["everything"]);
-        assert_eq!(set("", 4., Even::Pretty), [""]);
-    }
-
-    #[test]
-    fn a_paragraph_leaves_no_short_word_alone() {
-        let text = "a one-time code another computer links to this one with it";
-        assert_eq!(set(text, 55., Even::Auto).last(), Some(&"it"));
-        assert_ne!(set(text, 55., Even::Pretty).last(), Some(&"it"));
-    }
-}

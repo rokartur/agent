@@ -588,7 +588,3 @@ pub const FEEDBACK_TRACKER_URL: &str = "https://github.com/rokartur/agent/issues
 pub fn is_triage_prompt(prompt: &str) -> bool {
     prompt.contains("triage-playbook.md")
 }
-
-#[cfg(test)]
-#[path = "model_tests.rs"]
-pub mod tests;

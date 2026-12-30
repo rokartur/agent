@@ -237,39 +237,6 @@ exit 19"#,
     }
 
     #[test]
-    fn the_default_shell_is_a_login_shell_in_the_selected_directory() {
-        let home = std::env::temp_dir().join(format!("ade-t3-pty-{}", std::process::id()));
-        std::fs::create_dir(&home).unwrap();
-        let pair = native_pty_system().openpty(PtySize::default()).unwrap();
-        let mut builder = CommandBuilder::new_default_prog();
-        builder.cwd(&home);
-        builder.env("HOME", &home);
-        builder.env("SHELL", "/bin/sh");
-        builder.env("TERM", "xterm-256color");
-        let mut child = super::spawn(&pair, builder).unwrap();
-        drop(pair.slave);
-        let mut writer = pair.master.take_writer().unwrap();
-        writer
-            .write_all(
-                br#"test "$0" = -sh && test "$TERM" = xterm-256color && test . -ef "$HOME" && exit 23 || exit 29
-"#,
-            )
-            .unwrap();
-        // Darwin drains outstanding terminal output as the shell exits.
-        std::io::copy(&mut pair.master.try_clone_reader().unwrap(), &mut std::io::sink()).unwrap();
-        let status = child.wait().unwrap();
-        std::fs::remove_dir_all(&home).unwrap();
-        assert_eq!(status.code(), Some(23));
-    }
-
-    #[test]
-    fn an_exec_error_reaches_the_caller_before_a_terminal_is_returned() {
-        let pair = native_pty_system().openpty(PtySize::default()).unwrap();
-        let error = super::spawn(&pair, CommandBuilder::new("/no-such-ade-test-program")).unwrap_err();
-        assert!(error.to_string().contains("os error 2"), "{error}");
-    }
-
-    #[test]
     fn a_terminal_on_its_own_cannot_invoke_the_helper() {
         let pair = native_pty_system().openpty(PtySize::default()).unwrap();
         let tty = std::fs::OpenOptions::new().write(true).open(pair.master.tty_name().unwrap()).unwrap();

@@ -132,13 +132,6 @@ impl Fake {
         self.redeem(&code, "cli").unwrap().1
     }
 
-    /// A client the owner gave full access: its token.
-    pub fn paired_full(&self) -> String {
-        let token = self.paired(OPERATE);
-        self.world.lock().unwrap().clients.iter_mut().filter(|(known, _, _)| *known == token).for_each(|(_, client, _)| client.max_mode = "full-access".into());
-        token
-    }
-
     pub fn advance(&self, ms: u64) {
         self.clock.fetch_add(ms, Ordering::SeqCst);
     }
@@ -160,40 +153,8 @@ impl Fake {
         });
     }
 
-    pub fn can(&self, method: &str, reply: impl FnMut(&Value) -> Result<Reply, Response> + Send + 'static) {
-        self.world.lock().unwrap().canned.insert(method.into(), Box::new(reply));
-    }
-
-    pub fn answers(&self, method: &str, value: Value) {
-        self.can(method, move |_| Ok(Reply::Json(value.clone())));
-    }
-
-    /// `method` answers as the gate would by itself again.
-    pub fn forget(&self, method: &str) {
-        self.world.lock().unwrap().canned.remove(method);
-    }
-
-    /// The table gains `method`, as a later version of client access may. It asks for the permission to operate.
-    pub fn offer(&self, method: &str) {
-        self.offer_as(method, Scope::Operate);
-    }
-
-    /// The table gains `method` for a client that holds `scope`, as another module's rows add one.
-    pub fn offer_as(&self, method: &str, scope: Scope) {
-        self.world.lock().unwrap().extra.insert(method.into(), scope);
-    }
-
-    /// The table keeps `method` from clients of this kind, as client access narrows what an outside app may call.
-    pub fn withhold(&self, method: &str) {
-        self.world.lock().unwrap().withheld.insert(method.into());
-    }
-
     pub fn calls(&self) -> Vec<(String, Value)> {
         self.world.lock().unwrap().calls.iter().map(|(_, method, params)| (method.clone(), params.clone())).collect()
-    }
-
-    pub fn calls_of(&self, method: &str) -> Vec<Value> {
-        self.calls().into_iter().filter(|(name, _)| name == method).map(|(_, params)| params).collect()
     }
 
     pub fn clients(&self) -> Vec<Client> {
@@ -202,38 +163,6 @@ impl Fake {
 
     pub fn signed_out(&self) -> Vec<String> {
         self.world.lock().unwrap().signed_out.clone()
-    }
-
-    pub fn feeds(&self) -> usize {
-        self.world.lock().unwrap().feeds.len()
-    }
-
-    /// A record of `session` that changes the list, as the hub sends it to a milestone stream.
-    pub fn publish(&self, session: &str, seq: u64, event: Value) {
-        let record = json!({"session": session, "record": {"seq": seq, "at": self.now(), "event": event}}).to_string();
-        self.world.lock().unwrap().feeds.retain(|(_, feed)| feed.send(Step::Record(record.clone())).is_ok());
-    }
-
-    /// The app has a feedback tool to pass on, as it does when its diagnostics run.
-    pub fn offer_feedback(&self, tool: AppTool) {
-        self.world.lock().unwrap().feedback = Some(tool);
-    }
-
-    /// The app refuses the next reports in its own words: feedback is off, or the session is private.
-    pub fn refuse_feedback(&self, reason: &str) {
-        self.world.lock().unwrap().feedback_refusal = Some(reason.into());
-    }
-
-    /// The reports the app was handed: the session, the arguments, and the tools named.
-    pub fn reports(&self) -> Vec<(Option<String>, Value, Vec<String>)> {
-        self.world.lock().unwrap().reports.iter().map(|(_, session, arguments, tools)| (session.clone(), arguments.clone(), tools.clone())).collect()
-    }
-
-    /// The hub ends every stream that fell behind.
-    pub fn lag(&self) {
-        for (_, feed) in self.world.lock().unwrap().feeds.drain(..) {
-            let _ = feed.send(Step::Ended(End::Lagged));
-        }
     }
 }
 
@@ -390,14 +319,6 @@ impl Wire {
     pub fn posts(&self) -> Vec<Post<Value>> {
         self.posts.lock().unwrap().iter().map(|(url, headers, body)| (url.clone(), headers.clone(), serde_json::from_str(body).unwrap_or(Value::Null))).collect()
     }
-
-    pub fn bodies(&self) -> Vec<Value> {
-        self.posts().into_iter().map(|(_, _, body)| body).collect()
-    }
-
-    pub fn script(&self, answers: Vec<Result<Posted, Unreached>>) {
-        *self.scripted.lock().unwrap() = answers;
-    }
 }
 
 impl Transport for Wire {
@@ -473,23 +394,6 @@ impl Bench {
         assert_eq!(response.status, 200, "{}", text(&response));
         json_of(&response)
     }
-
-    /// A tool's result: `structuredContent` and whether it is an error.
-    pub fn tool(&self, token: &str, name: &str, arguments: Value) -> (Value, bool) {
-        let answer = self.rpc(token, "tools/call", json!({"name": name, "arguments": arguments}));
-        assert!(answer.get("error").is_none(), "{answer}");
-        let result = &answer["result"];
-        assert_eq!(serde_json::from_str::<Value>(result["content"][0]["text"].as_str().unwrap()).unwrap(), result["structuredContent"], "the text is the same JSON");
-        (result["structuredContent"].clone(), result["isError"] == true)
-    }
-
-    /// A client signed in through OAuth with a code of `scopes`: its access token.
-    pub fn signed_in(&self, scopes: &[&str]) -> String {
-        let flow = oauth::Flow::start(self, "Test app", "http://127.0.0.1:53123/callback");
-        let code = self.fake.code(scopes);
-        let redirect = flow.approve(self, &code);
-        flow.exchange(self, &redirect)["access_token"].as_str().unwrap().to_string()
-    }
 }
 
 pub fn send(shared: &Arc<Shared>, fake: &Fake, method: &str, target: &str, headers: &[(&str, &str)], body: &[u8]) -> Answer {
@@ -523,15 +427,4 @@ pub fn base64url(bytes: &[u8]) -> String {
 
 pub fn sha256(text: &str) -> Vec<u8> {
     ring::digest::digest(&ring::digest::SHA256, text.as_bytes()).as_ref().to_vec()
-}
-
-/// Waits for what a worker thread does, a few milliseconds at a time.
-pub fn eventually<T>(what: &str, mut check: impl FnMut() -> Option<T>) -> T {
-    for _ in 0..2000 {
-        if let Some(found) = check() {
-            return found;
-        }
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    panic!("never happened: {what}");
 }

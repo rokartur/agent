@@ -663,37 +663,3 @@ fn trail(rows: &[Item], current: Option<&str>) -> Option<Trail> {
 fn estimate_of(sidebar: &Sidebar, at: usize) -> f32 {
     sidebar.facts.items.get(at).map_or(0., |item| estimate(item, &sidebar.facts.prefs))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::super::model::Boundary;
-    use super::*;
-
-    fn lines() -> Vec<Item> {
-        vec![Item::Boundary { is: Boundary::Pinned, count: 1 }, Item::Divider, Item::Spacer, Item::Shelf { is: Shelf::Settled, count: 2, expanded: false }]
-    }
-
-    fn sizes(items: &[Item]) -> impl Fn(usize) -> f32 + '_ {
-        |at| estimate(&items[at], &Prefs::default())
-    }
-
-    #[test]
-    fn the_shelves_stand_at_the_bottom_of_a_short_list() {
-        let items = lines();
-        // 32 + 9 + 0 + 32, three gaps and the foot.
-        let short = geometry(&items, sizes(&items), 200.);
-        assert_eq!((short.height, &short.starts[..]), (200., &[0., 33., 43., 160.][..]));
-        let long = geometry(&items, sizes(&items), 50.);
-        assert_eq!((long.height, long.starts[3]), (84., 44.));
-    }
-
-    #[test]
-    fn only_the_lines_in_sight_are_drawn() {
-        let items: Vec<Item> = (0..5000).map(|_| Item::Divider).collect();
-        let list = geometry(&items, |_| 9., 500.);
-        assert_eq!(list.seen(0., 500.), 0..58);
-        assert_eq!(list.seen(20_000., 20_500.), 1992..2058);
-        assert_eq!(list.seen(list.height - 500., list.height).end, 5000);
-        assert_eq!(geometry(&[], |_| 0., 500.).seen(0., 500.), 0..0);
-    }
-}

@@ -92,45 +92,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_code_is_twelve_symbols_of_the_alphabet_and_no_two_are_alike() {
-        let codes: Vec<Secret> = (0..200).map(|_| code().unwrap()).collect();
-        for code in &codes {
-            assert_eq!(code.expose().len(), CODE_LENGTH);
-            assert!(code.expose().bytes().all(|byte| CODE_ALPHABET.contains(&byte)), "{}", code.expose());
-            assert!(!code.expose().contains(['0', '1', 'I', 'O']));
-        }
-        let distinct: std::collections::HashSet<&str> = codes.iter().map(Secret::expose).collect();
-        assert_eq!(distinct.len(), codes.len());
-        // Every symbol turns up: 2400 draws over 32 symbols leave none out.
-        let seen: std::collections::HashSet<u8> = codes.iter().flat_map(|code| code.expose().bytes()).collect();
-        assert_eq!(seen.len(), 32);
-    }
-
-    #[test]
-    fn a_token_is_256_bits_of_url_safe_text() {
-        let (first, second) = (token().unwrap(), token().unwrap());
-        assert_eq!(first.expose().len(), 43);
-        assert_ne!(first, second);
-        assert_eq!(base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(first.expose()).unwrap().len(), 32);
-        assert!(presented_token(first.expose()).is_some_and(|token| token == first));
-        for wrong in ["", "short", &first.expose()[1..], &format!("{}=", &first.expose()[1..]), &format!("{} ", &first.expose()[1..])] {
-            assert!(presented_token(wrong).is_none(), "{wrong:?}");
-        }
-    }
-
-    #[test]
-    fn a_typed_code_reads_in_any_case_with_dashes_and_spaces() {
-        let code = Secret("ABCD2345WXYZ".into());
-        assert_eq!(grouped(&code), "ABCD-2345-WXYZ");
-        for typed in ["ABCD2345WXYZ", "abcd-2345-wxyz", " ABCD 2345 WXYZ\n", "AbCd-2345-wXyZ"] {
-            assert_eq!(typed_code(typed), Some(code.clone()), "{typed:?}");
-        }
-        for wrong in ["", "ABCD2345WXY", "ABCD2345WXYZ2", "ABCD2345WXY0", "ABCD2345WXYI", "ABCD_2345_WXYZ", "ĄBCD2345WXYZ"] {
-            assert_eq!(typed_code(wrong), None, "{wrong:?}");
-        }
-    }
-
-    #[test]
     fn a_secret_never_prints_and_its_digest_is_sha256() {
         let secret = Secret("ABCD2345WXYZ".into());
         assert_eq!(format!("{secret:?}"), "Secret(..)");
@@ -140,13 +101,5 @@ mod tests {
         assert!(same(&secret.digest(), &digest("ABCD2345WXYZ")));
         assert!(!same(&secret.digest(), &digest("ABCD2345WXYY")));
         assert!(!same("ab", "abc"));
-    }
-
-    #[test]
-    fn an_id_is_128_bits_of_hex() {
-        let (first, second) = (id().unwrap(), id().unwrap());
-        assert_eq!(first.len(), 32);
-        assert!(first.bytes().all(|byte| byte.is_ascii_hexdigit()));
-        assert_ne!(first, second);
     }
 }

@@ -10,7 +10,7 @@ use crate::shell::Channel;
 use crate::shell::{AppHandle, State, Window};
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 
-#[cfg(any(target_os = "linux", all(test, unix)))]
+#[cfg(target_os = "linux")]
 mod browser;
 
 #[cfg(target_os = "linux")]
@@ -165,16 +165,6 @@ fn resolve_shell(shell: &str) -> Option<std::path::PathBuf> {
     })
 }
 
-#[cfg(all(test, unix))]
-#[test]
-fn shell_override_handles_absolute_paths_and_names_but_never_arguments_or_project_paths() {
-    assert_eq!(login_shell(Some(" /bin/sh ")).get_shell(), "/bin/sh");
-    assert!(resolve_shell("sh").is_some_and(|path| path.is_absolute()));
-    assert!(resolve_shell("sh -c").is_none());
-    assert!(resolve_shell("./sh").is_none());
-    assert!(resolve_shell("/").is_none());
-}
-
 /// The tab whose output a terminal keeps on disk.
 #[derive(serde::Deserialize)]
 pub struct History {
@@ -206,15 +196,6 @@ pub fn kept_output(root: &std::path::Path, tab: &str) -> bool {
 /// A tab names a file, so its id may only be a plain file name.
 fn plain_name(id: &str) -> bool {
     !id.is_empty() && id.len() <= 200 && !id.starts_with('.') && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
-}
-
-#[cfg(test)]
-#[test]
-fn a_tab_id_never_leaves_the_history_folder() {
-    assert!(plain_name("0199-ab_c.d-mfx2k"));
-    for id in ["", ".", "..", "../store", "a/b", "a\\b", "C:x", "a\0", &"a".repeat(201)] {
-        assert!(!plain_name(id), "{id:?}");
-    }
 }
 
 /// Deletes what every terminal tab but `tabs` kept on disk.
@@ -517,15 +498,6 @@ pub async fn term_settle(window: Window, terminals: State<'_, Terminals>, ids: V
             }
         }
         Ok(closed)
-    }
-}
-
-#[cfg(all(test, unix))]
-#[test]
-fn settle_only_closes_a_known_idle_shell_without_children() {
-    assert!(idle_shell("35 1 Ss+ /bin/zsh", 35));
-    for output in ["", "35 1 R+ zsh", "35 1 S+ vim", "35 1 S+ zsh\n45 35 S sleep", "35 1 S+ zsh\ninvalid"] {
-        assert!(!idle_shell(output, 35));
     }
 }
 

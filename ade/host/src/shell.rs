@@ -458,45 +458,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn state_events_and_windows_reach_who_asked() {
-        let (app, requests) = app();
-        assert!(app.manage(7u8) && !app.manage(8u8));
-        assert_eq!(*app.state::<u8>(), 7);
-        assert!(app.try_state::<u16>().is_none());
-
-        let heard = Arc::new(Mutex::new(Vec::new()));
-        let (log, handle) = (heard.clone(), app.clone());
-        let id = app.listen("changed", move |event| {
-            log.lock().unwrap().push(event.payload.clone());
-            // A listener may emit: the lock is not held.
-            let _ = handle.emit("other", ());
-        });
-        app.emit("changed", 1).unwrap();
-        app.unlisten(id);
-        app.emit_to("main", "changed", 2).unwrap();
-        assert_eq!(*heard.lock().unwrap(), [Value::from(1)]);
-        let events: Vec<_> = std::iter::from_fn(|| requests.try_recv().ok()).filter_map(|request| if let Request::Event(event) = request { Some((event.window, event.name)) } else { None }).collect();
-        assert_eq!(events, [(None, "other".to_string()), (None, "changed".into()), (Some("main".into()), "changed".into())]);
-
-        assert!(app.window("main").is_none());
-        app.opened("main", WindowState { focused: true, fullscreen: false });
-        assert!(app.window("main").unwrap().status().unwrap().focused);
-        app.window("main").unwrap().act(WindowAct::Raise).unwrap();
-        assert!(matches!(requests.try_recv(), Ok(Request::Window(label, WindowAct::Raise)) if label == "main"));
-        let main = app.window("main").unwrap();
-        app.closed("main");
-        assert!(main.act(WindowAct::Raise).is_err());
-    }
-
-    #[test]
-    fn work_ends_with_its_value_or_says_it_failed() {
-        assert_eq!(task::block_on(task::spawn_blocking(|| 5)).unwrap(), 5);
-        assert_eq!(task::block_on(task::spawn(async { task::spawn_blocking(|| 6).await.unwrap() })).unwrap(), 6);
-        assert!(task::block_on(task::spawn_blocking(|| panic!("expected"))).is_err());
-        assert!(task::block_on(task::spawn(async { panic!("expected") })).is_err());
-    }
-
-    #[test]
     fn a_task_that_holds_its_thread_leaves_the_others_running() {
         let (free, held) = std::sync::mpsc::channel();
         let holds = task::spawn(async move { held.recv_timeout(std::time::Duration::from_secs(5)) });

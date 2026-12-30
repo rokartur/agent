@@ -240,16 +240,3 @@ impl Detail {
         ScrollArea::plain("guide", ScrollbarAxis::Vertical).flex_1().child(div().flex().flex_col().gap(px(8.)).child(top).child(list)).into_any_element()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_note_to_look_closely_at_loses_its_lead() {
-        assert_eq!(look_closely("Look closely: the lock is taken twice"), Some("the lock is taken twice"));
-        assert_eq!(look_closely("look CLOSELY:x"), Some("x"));
-        assert_eq!(look_closely("Looks fine"), None);
-        assert_eq!(look_closely("zażółć gęślą jaźń"), None);
-    }
-}

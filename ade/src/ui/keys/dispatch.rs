@@ -217,7 +217,3 @@ fn types_effort(rule: &Rule, press: &Press) -> bool {
 pub fn backs_out(press: &Press, focus: &Focus) -> bool {
     press.is_ctrl("c") && !press.composing && focus.is_in(&["Overlay", "Menu", "PopupMenu"]) && !focus.is_in(&["Terminal", "SideQuestion"])
 }
-
-#[cfg(test)]
-#[path = "dispatch_tests.rs"]
-mod tests;

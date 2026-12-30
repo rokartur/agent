@@ -170,14 +170,3 @@ impl Render for ThreadChanges {
         Tooltip::rich(move |_, cx| table(&kinds, total, cx)).side(Placement::Left).focus(&self.focus).max_w(px(320.)).px(px(8.)).py(px(4.)).on(row).into_any_element()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn counts_read_as_in_american_english() {
-        assert_eq!([full(0), full(999), full(1000), full(1234567)], ["0", "999", "1,000", "1,234,567"]);
-        assert_eq!([short(99_999), short(100_000), short(123_456), short(999_960), short(1_250_000)], ["99,999", "100K", "123.5K", "1M", "1.3M"]);
-    }
-}

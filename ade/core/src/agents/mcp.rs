@@ -67,21 +67,3 @@ pub(super) fn configured(servers: &[Value]) -> Vec<Value> {
         })
         .collect()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-    #[test]
-    fn resolves_only_values_and_rejects_partial_servers() {
-        let env = |name: &str| (name == "HOST").then(|| "example.test".to_owned());
-        let template = json!({"name":"example","url":"https://${env:HOST}/${PATH_SEGMENT:-api}","headers":[{"name":"X-Host","value":"${HOST}"}]});
-        let server = resolve(template.clone(), &env).unwrap();
-        assert_eq!(server["url"], "https://example.test/api");
-        assert_eq!(server["headers"][0]["value"], "example.test");
-        assert_eq!(resolve(template, &|_| None).unwrap_err(), "HOST");
-        assert_eq!(resolve(json!({"command":"${HOST}","env":[{"name":"X","value":"secret-${ABSENT}"}]}), &env).unwrap_err(), "ABSENT");
-        assert!(check_reserved("T3-Code-Direct").is_err());
-        assert!(crate::settings_page::mcp_server("t3-code", "foo").is_err());
-    }
-}

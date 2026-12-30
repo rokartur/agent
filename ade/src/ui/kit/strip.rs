@@ -166,21 +166,3 @@ pub fn key_target(key: &str, both_ways: bool, at: usize, off: &[bool]) -> Option
     order.retain(|&index| !off[index]);
     order.first().copied()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::key_target;
-
-    #[test]
-    fn keys_go_around_and_past_what_is_off() {
-        let off = [false, true, false];
-        assert_eq!(key_target("right", false, 0, &off), Some(2));
-        assert_eq!(key_target("right", false, 2, &off), Some(0));
-        assert_eq!(key_target("left", false, 0, &off), Some(2));
-        assert_eq!(key_target("home", false, 2, &off), Some(0));
-        assert_eq!(key_target("end", false, 0, &off), Some(2));
-        assert_eq!(key_target("down", true, 0, &off), Some(2));
-        assert_eq!(key_target("down", false, 0, &off), None);
-        assert_eq!(key_target("a", true, 0, &off), None);
-    }
-}

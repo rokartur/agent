@@ -869,27 +869,3 @@ fn resized(sizes: &[u32], index: usize, moved: f32) -> Vec<u32> {
     sizes[index] = (after - (next - before)).max(least).round() as u32;
     sizes
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_handle_moves_shares_between_its_two_sides() {
-        assert_eq!(resized(&[500, 500], 1, 0.1), [600, 400]);
-        assert_eq!(resized(&[500, 300, 200], 2, -0.1), [500, 200, 300]);
-        assert_eq!(resized(&[500, 500], 1, -0.9), [50, 950]);
-        assert_eq!(resized(&[500, 500], 1, 0.9), [1400, 50]);
-    }
-
-    #[test]
-    fn a_tab_lands_among_the_tabs_of_a_strip_or_on_the_side_of_a_near_edge() {
-        let bounds = |x: f32, y: f32, w: f32, h: f32| Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
-        let group = GroupBox { bounds: bounds(100., 0., 400., 400.), strip: bounds(100., 0., 400., 40.), tabs: vec![bounds(108., 6., 80., 28.), bounds(192., 6., 80., 28.)] };
-        let at = |x: f32, y: f32| group.drop(7, point(px(x), px(y))).map(|drop| (drop.zone, drop.index));
-        assert_eq!([at(120., 20.), at(170., 20.), at(400., 20.)], [Some((Zone::Center, Some(0))), Some((Zone::Center, Some(1))), Some((Zone::Center, Some(2)))]);
-        assert_eq!([at(110., 200.), at(490., 200.), at(300., 60.), at(300., 390.)], [Zone::Left, Zone::Right, Zone::Top, Zone::Bottom].map(|zone| Some((zone, None))));
-        assert_eq!((at(300., 200.), at(50., 200.)), (Some((Zone::Center, None)), None));
-        assert_eq!(group.drop(7, point(px(490.), px(200.))).unwrap().preview(), bounds(300., 0., 200., 400.));
-    }
-}

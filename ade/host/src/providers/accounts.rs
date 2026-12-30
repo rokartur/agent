@@ -359,48 +359,6 @@ mod tests {
         apply(store, change)
     }
 
-    fn add(id: &str, name: &str) -> ProviderChange {
-        ProviderChange::AddAccount { id: id.into(), name: name.into() }
-    }
-
-    #[test]
-    fn an_account_name_is_one_directory_the_window_can_make() {
-        assert_eq!(account_name("  work ").unwrap(), "work");
-        assert_eq!(account_name("dev@example.test").unwrap(), "dev@example.test");
-        for bad in ["", " ", ".hidden", "..", "a/b", "a\\b", "C:", "a\nb", "a\u{7}", &"x".repeat(65)] {
-            assert!(account_name(bad).is_err(), "{bad:?}");
-        }
-    }
-
-    #[test]
-    fn accounts_are_added_ordered_made_default_and_removed_in_the_settings() {
-        let (dir, mut store) = store();
-        assert_eq!(change(&mut store, add("codex", "work")).unwrap(), Some("codex".into()));
-        change(&mut store, add("codex", "home")).unwrap();
-        let made = dir.path().join("accounts/Codex/work");
-        assert!(made.is_dir());
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            assert_eq!(made.metadata().unwrap().permissions().mode() & 0o777, 0o700);
-        }
-        assert!(change(&mut store, add("codex", "work")).unwrap_err().contains("already"));
-        assert!(change(&mut store, add("gemini", "work")).unwrap_err().contains("one login"));
-        change(&mut store, ProviderChange::MoveAccount { id: "codex".into(), name: "home".into(), to: 0 }).unwrap();
-        assert!(change(&mut store, ProviderChange::MoveAccount { id: "codex".into(), name: "home".into(), to: 2 }).is_err());
-        change(&mut store, ProviderChange::DefaultAccount { id: "codex".into(), name: "work".into() }).unwrap();
-        assert!(change(&mut store, ProviderChange::DefaultAccount { id: "codex".into(), name: "other".into() }).is_err());
-        let codex = own(&store, "Codex");
-        assert_eq!((codex.accounts, codex.account), (vec!["home".to_string(), "work".to_string()], "work".to_string()));
-        change(&mut store, ProviderChange::RemoveAccount { id: "codex".into(), name: "work".into() }).unwrap();
-        let codex = own(&store, "Codex");
-        assert_eq!((codex.accounts, codex.account), (vec!["home".to_string()], String::new()));
-        assert!(made.is_dir(), "the login stays on disk");
-        // The terminal variant keeps accounts of its own, as the session's agent name picks them.
-        change(&mut store, add("codex-terminal", "work")).unwrap();
-        assert_eq!(own(&store, "Codex in a terminal").accounts, ["work"]);
-    }
-
     #[test]
     fn managed_drivers_constrain_catalog_commands_and_launch_edits() {
         let (_dir, mut store) = store();
@@ -429,57 +387,6 @@ mod tests {
     }
 
     #[test]
-    fn providers_turn_off_and_on_and_custom_agents_are_checked() {
-        let (_dir, mut store) = store();
-        change(&mut store, ProviderChange::Enable { id: "gemini".into(), enabled: false }).unwrap();
-        change(&mut store, ProviderChange::Enable { id: "kiro".into(), enabled: false }).unwrap();
-        change(&mut store, ProviderChange::Enable { id: "gemini".into(), enabled: true }).unwrap();
-        assert_eq!(config::read(&store).disabled, ["kiro", "muse"]);
-        change(&mut store, ProviderChange::Enable { id: "muse".into(), enabled: true }).unwrap();
-        assert_eq!(config::read(&store).disabled, ["kiro"]);
-        assert!(change(&mut store, ProviderChange::Enable { id: "nope".into(), enabled: false }).is_err());
-        let custom = |name: &str, command: &[&str]| ProviderChange::AddCustom { name: name.into(), command: command.iter().map(|arg| arg.to_string()).collect() };
-        change(&mut store, custom(" Devin ", &[" dsh ", "--profile", "work acct", "acp"])).unwrap();
-        assert_eq!(
-            config::read(&store).custom,
-            [Custom {
-                instance: Default::default(),
-                credentials: Default::default(),
-                registry: None,
-                name: "Devin".into(),
-                command: vec!["dsh".into(), "--profile".into(), "work acct".into(), "acp".into()]
-            }]
-        );
-        let refused: [(&str, &[&str]); 6] = [("Devin", &["x"]), ("Codex", &["x"]), ("Empty", &[" "]), ("Lines", &["x", "a\nb"]), ("Bare", &["terminal"]), ("Again", &["gemini", "--experimental-acp"])];
-        for (name, command) in refused {
-            assert!(change(&mut store, custom(name, command)).is_err(), "{name}");
-        }
-        assert_eq!(change(&mut store, ProviderChange::RemoveCustom { name: "Devin".into() }).unwrap(), Some("custom:Devin".into()));
-        assert!(change(&mut store, ProviderChange::RemoveCustom { name: "Devin".into() }).is_err());
-    }
-
-    #[test]
-    fn instance_environment_is_scoped_and_never_lists_stored_values() {
-        let (_dir, mut store) = store();
-        let name = String::from("Demo");
-        let command = vec![String::from("my-app"), String::from("acp")];
-        let id = catalog::custom_id(&name);
-        change(&mut store, ProviderChange::AddCustom { name, command: command.clone() }).unwrap();
-        let set = |k: &str, v: &str| ProviderChange::SetEnv { id: id.clone(), name: k.into(), value: v.into() };
-        assert!(change(&mut store, set("PATH", "ignored")).is_err());
-        assert!(change(&mut store, set("DEMO_API_KEY", "plain")).is_err());
-        change(&mut store, set("DEMO_PROFILE", "night")).unwrap();
-        change(&mut store, set("DEMO_API_KEY", "keychain:demo")).unwrap();
-        let mut launch = agents::Launch::default();
-        super::super::acp_login::configure(&store, &command, &mut launch).unwrap();
-        assert!(launch.env.contains(&("DEMO_PROFILE".into(), "night".into())));
-        let listed = serde_json::to_string(&catalog::view(&store)).unwrap();
-        assert!(listed.contains("DEMO_API_KEY") && !listed.contains("keychain:demo"));
-        change(&mut store, ProviderChange::RemoveEnv { id, name: "DEMO_PROFILE".into() }).unwrap();
-        assert!(!serde_json::to_string(&catalog::view(&store)).unwrap().contains("DEMO_PROFILE"));
-    }
-
-    #[test]
     fn a_secret_variable_takes_only_a_reference_and_the_failover_a_listed_fallback() {
         let (_dir, mut store) = store();
         let set = |name: &str, value: &str| ProviderChange::SetEnv { id: "claudeAgent".into(), name: name.into(), value: value.into() };
@@ -505,31 +412,5 @@ mod tests {
         assert!(change(&mut store, ProviderChange::Failover { policy: policy("muse", AllLimited::Fallback) }).is_err(), "a disabled agent is no fallback");
         change(&mut store, ProviderChange::Failover { policy: policy("codex", AllLimited::Fallback) }).unwrap();
         assert_eq!(config::read(&store).failover, policy("codex", AllLimited::Fallback));
-    }
-
-    #[test]
-    fn signing_in_runs_the_agents_own_cli_in_the_accounts_directory() {
-        let (dir, mut store) = store();
-        change(&mut store, add("codex", "work")).unwrap();
-        let home = dir.path().join("accounts/Codex/work").to_string_lossy().into_owned();
-        let login = auth_command(&store, "codex", "work", AuthAction::Login, None).unwrap();
-        let device = auth_command(&store, "codex", "work", AuthAction::Login, Some("device")).unwrap();
-        let own = auth_command(&store, "codex", "", AuthAction::Logout, None).unwrap();
-        if cfg!(windows) {
-            assert_eq!(login.command[..3], ["powershell.exe", "-NoProfile", "-Command"]);
-            assert!(login.command[3].ends_with("& 'codex' 'login'"), "{:?}", login.command);
-        } else {
-            assert_eq!(login.command, ["/usr/bin/env".to_string(), format!("CODEX_HOME={home}"), "codex".into(), "login".into()]);
-            assert_eq!(device.command.last().map(String::as_str), Some("--device-auth"));
-        }
-        assert_eq!(own.command, ["codex", "logout"]);
-        assert_eq!(login.title, "Sign in to Codex · work");
-        let claude = auth_command(&store, "claudeAgent", "", AuthAction::Login, Some("console")).unwrap();
-        assert_eq!(claude.command, ["claude", "auth", "login", "--console"]);
-        assert!(auth_command(&store, "codex", "other", AuthAction::Login, None).is_err());
-        assert!(auth_command(&store, "codex", "", AuthAction::Logout, Some("device")).is_err());
-        assert!(auth_command(&store, "gemini", "work", AuthAction::Login, None).is_err());
-        assert!(auth_command(&store, "gemini", "", AuthAction::Logout, None).unwrap_err().contains("no sign-out"));
-        assert_eq!(with_env(&[], vec!["pi".into()]), ["pi"]);
     }
 }

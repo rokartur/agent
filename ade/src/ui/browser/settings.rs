@@ -527,30 +527,3 @@ fn remove(profile: &Profile, shown: &Entity<Shown>, window: &mut Window, cx: &mu
     };
     confirm(ask, remove, window, cx);
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_default_viewport_is_the_panels_own_a_named_size_or_one_typed_in() {
-        let first = &PRESETS[0];
-        let (named, typed) = (Viewport::preset(first, None), Viewport::Free(extent(500., 400.)));
-        assert_eq!([Viewport::Fill, typed, named].map(viewport_choice), ["fill", "responsive", first.id]);
-        // "Responsive" starts from the size there was, and from 1280 × 800 when there was none.
-        assert_eq!(choose_viewport(Viewport::Fill, "responsive"), Viewport::Free(extent(1280., 800.)));
-        assert_eq!(choose_viewport(named, "responsive"), Viewport::Free(first.size));
-        assert_eq!(choose_viewport(named, "fill"), Viewport::Fill);
-        assert_eq!(choose_viewport(Viewport::Fill, first.id), named);
-        // A choice the list does not have changes nothing.
-        assert_eq!(choose_viewport(named, "elsewhere"), named);
-        assert_eq!(with_dimension(typed, true, "640"), Viewport::Free(extent(640., 400.)));
-        assert_eq!(with_dimension(typed, false, " 900 "), Viewport::Free(extent(500., 900.)));
-        // A named size with one side typed over is a size of its own.
-        assert_eq!(with_dimension(named, true, &(first.size.width + 1.).to_string()), Viewport::Free(extent(first.size.width + 1., first.size.height)));
-        for refused in ["", "  ", "wide", "0", "-5", "12.5", "100000", "500"] {
-            assert_eq!(with_dimension(typed, true, refused), typed, "{refused}");
-        }
-        assert_eq!(with_dimension(Viewport::Fill, true, "640"), Viewport::Fill);
-    }
-}

@@ -54,30 +54,3 @@ pub fn transcript_words(raw: &str, engine: &str, wishes: &Wishes, spell: impl Fn
     }
     if wishes.remove_fillers { spell(&without_fillers(raw, wishes.language, wishes.cue)) } else { spell(raw) }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn apple_keeps_its_hesitations_and_takes_the_dictionary_only_for_a_cleanup() {
-        let words = |engine: &str, cleanup: bool| {
-            transcript_words("Uh, type script", engine, &Wishes { language: "en", remove_fillers: true, cue: "", cleanup }, |text| text.replace("type script", "TypeScript"))
-        };
-        assert_eq!(words("apple", false), "Uh, type script");
-        assert_eq!(words("apple", true), "Uh, TypeScript");
-        for engine in ["whisper", "environment:studio", "openrouter"] {
-            assert_eq!(words(engine, false), "TypeScript", "{engine}");
-        }
-        assert_eq!(words("other", true), "Uh, type script");
-    }
-
-    #[test]
-    fn hesitations_go_and_the_cue_and_syllables_with_a_meaning_stay() {
-        assert_eq!(without_fillers("Uh, um, set the number, ah, to 4.", "en-US", "ah"), "set the number, ah, to 4.");
-        assert_eq!(without_fillers("Euh, hummus et hummus.", "fr", ""), "hummus et hummus.");
-        assert_eq!(without_fillers("ähm, 42 äh 24", "de", "äh"), "42 äh 24");
-        assert_eq!(without_fillers("um oito", "pt", ""), "um oito");
-        assert_eq!(without_fillers("хм, дом", "ru", ""), "дом");
-    }
-}

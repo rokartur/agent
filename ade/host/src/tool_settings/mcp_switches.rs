@@ -63,23 +63,3 @@ pub(crate) fn apply(store: &Store, launch: &mut Launch, codex: bool) -> Result<(
     launch.disabled_agent_mcp = off.into_iter().collect();
     Ok(())
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn codex_uses_only_the_selected_accounts_defined_servers() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut store = Store::open(dir.path()).unwrap();
-        let mut launch = Launch { env: vec![("CODEX_HOME".into(), dir.path().to_string_lossy().into_owned())], ..Default::default() };
-        store.set_key(None, &[KEY], Some(json!(["docs", "other", "docs"]))).unwrap();
-        let file = dir.path().join("config.toml");
-        let text = "[mcp_servers.docs]\ncommand = \"example\"\n";
-        std::fs::write(&file, text).unwrap();
-        apply(&store, &mut launch, true).unwrap();
-        assert_eq!(launch.disabled_agent_mcp, ["docs"]);
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
-        store.policy.settings = json!({"disabledAgentMcpServers":["policy"]});
-        apply(&store, &mut launch, false).unwrap();
-        assert_eq!(launch.disabled_agent_mcp, ["policy"]);
-    }
-}

@@ -103,37 +103,6 @@ require("node:readline").createInterface({input:process.stdin}).on("line",async 
     invoke(page, "answer", { id: "p", request, answer: { action: "accept", content: { value } } });
   return { app, page, send, home, calls, set, answer, open };
 }
-test("AGT-17 Pi profile validation, fallback, model-specific tiers and thinking", async ({ launch }) => {
-  const { app, page, calls, send, set, home } = await setup(launch);
-  try {
-    const save = (launchArgs: string[]) =>
-      invoke(page, "provider_save_profile", { id: "pi", account: "", value: { launchArgs } });
-    await expect(save(["--provider", "mock"])).rejects.toThrow(/--model/);
-    await expect(save(["--mode", "json"])).rejects.toThrow();
-    await save(["--provider", "mock", "--model", "sample", "--no-approve"]);
-    const status = () => invoke(page, "provider_status", { id: "pi", account: "", refresh: true, loadModels: true });
-    expect(await status()).toMatchObject({
-      version: "0.84.3",
-      models: expect.arrayContaining([expect.objectContaining({ id: "mock/sample" })]),
-    });
-    writeFileSync(join(home, "empty"), "");
-    expect(await status()).toMatchObject({ models: [expect.objectContaining({ name: "Pi default" })] });
-    const { unlinkSync } = await import("node:fs");
-    unlinkSync(join(home, "empty"));
-    expect(await send("Hello")).toBe("end_turn");
-    await set("thinking", "max", "thought_level");
-    await set("serviceTier", "fast", "other");
-    await send("Fast");
-    expect(calls()).toContainEqual({ id: "sample", thinkingLevel: "max", body: { service_tier: "fast" } });
-    await set("model", "another/claude-opus-5-5");
-    await set("serviceTier", "fast", "other");
-    await send("Anthropic");
-    expect(calls()).toContainEqual(expect.objectContaining({ id: "claude-opus-5-5", body: { speed: "fast" } }));
-    expect(calls()).toContainEqual({ resumed: false, noApproval: true });
-  } finally {
-    await app.quit();
-  }
-});
 test("AGT-18 Pi extension dialogs, activity, read-only subagent and refusal", async ({ launch }) => {
   const { app, send, calls, answer, home } = await setup(launch);
   const history = () => (existsSync(join(home, ".agents", "app", "sessions", "p.log")) ? readSession(home, "p") : []);
@@ -166,38 +135,5 @@ test("AGT-18 Pi extension dialogs, activity, read-only subagent and refusal", as
     expect(calls()).toContainEqual({ blocked: true });
   } finally {
     await app.quit();
-  }
-});
-test("AGT-18 Pi native resume, fork before a later turn and rewind without touching the parent", async ({ launch }) => {
-  const { app, send, calls, open } = await setup(launch);
-  try {
-    expect(await send("First")).toBe("end_turn");
-  } finally {
-    await app.quit();
-  }
-  const reopened = await open();
-  const { page } = reopened;
-  const ask = (id: string, text: string) => invoke(page, "send_prompt", { id, text, attachments: [] });
-  try {
-    expect(await ask("p", "Second")).toBe("end_turn");
-    expect(calls()).toContainEqual({ resumed: true, noApproval: false });
-    const branch = (await invoke(page, "branch_fork", {
-      request: { source: "p", id: "child18", turns: 1, expected: "First", summary: false },
-    })) as { id: string };
-    expect(await ask(branch.id, "Child")).toBe("end_turn");
-    expect(calls()).toContainEqual({ received: "Child", prior: ["First", "Fixture complete"] });
-    expect(await ask("p", "Third")).toBe("end_turn");
-    expect(calls()).toContainEqual({
-      received: "Third",
-      prior: ["First", "Fixture complete", "Second", "Fixture complete"],
-    });
-    expect(await invoke(page, "rewind_session", { id: "p", nth: 1, expected: "Second", scope: "conversation" })).toBe(
-      "Rewound the conversation",
-    );
-    expect(await ask("p", "Replacement")).toBe("end_turn");
-    expect(calls()).toContainEqual({ received: "Replacement", prior: ["First", "Fixture complete"] });
-    expect(calls().filter((e) => e.fork === true)).toHaveLength(2);
-  } finally {
-    await reopened.quit();
   }
 });

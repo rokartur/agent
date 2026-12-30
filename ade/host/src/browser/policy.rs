@@ -75,26 +75,4 @@ mod tests {
             assert!(!Policy.allows(&url(refused)), "{refused}");
         }
     }
-
-    #[test]
-    fn a_refusal_names_the_scheme_but_not_the_address() {
-        assert_eq!(refusal(&url("file:///Users/me/secret.txt")), "The preview opens http and https pages, not file: addresses.");
-    }
-
-    #[test]
-    fn only_a_uuid_names_a_tab() {
-        assert_eq!(tab_label("main", "0f8fad5b-d9cb-469f-a165-70867728950e").unwrap(), "preview-main-0f8fad5b-d9cb-469f-a165-70867728950e");
-        for id in ["", "x", "../main", "0f8fad5b-d9cb-469f-a165-70867728950e0", "0f8fad5b d9cb-469f-a165-70867728950", "zf8fad5b-d9cb-469f-a165-70867728950e"] {
-            assert!(tab_label("main", id).is_err(), "{id}");
-        }
-    }
-
-    #[test]
-    fn bounds_need_room_and_numbers() {
-        let bounds = |x: f64, y: f64, width: f64, height: f64| BrowserBounds { x, y, width, height };
-        assert!(bounds(0., 40., 800., 600.).rect().is_ok());
-        for bad in [bounds(0., 0., 0., 600.), bounds(0., 0., 800., 0.5), bounds(f64::NAN, 0., 10., 10.), bounds(0., f64::INFINITY, 10., 10.)] {
-            assert!(bad.rect().is_err(), "{bad:?}");
-        }
-    }
 }

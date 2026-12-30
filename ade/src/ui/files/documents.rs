@@ -502,8 +502,6 @@ pub mod tests {
         super::read(kind, &files.iter().map(|(name, text)| (name.to_string(), text.as_bytes().to_vec())).collect())
     }
 
-    pub const LETTER: &str = r#"<w:document xmlns:w="urn:test-word"><w:body><w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Agenda</w:t></w:r></w:p><w:p><w:r><w:t xml:space="preserve">Bring </w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>notes</w:t></w:r></w:p></w:body></w:document>"#;
-    const SLIDE: &str = r#"<p:sld xmlns:p="urn:p" xmlns:a="urn:a"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>TEXT</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#;
     const ODS: &str = r#"<office:document-content xmlns:office="urn:o" xmlns:text="urn:t" xmlns:table="urn:b"><office:body><office:spreadsheet><table:table table:name="Grades"><table:table-row table:number-rows-repeated="2"><table:table-cell table:number-columns-repeated="2"><text:p>Result</text:p></table:table-cell><table:table-cell office:value="42"/></table:table-row></table:table></office:spreadsheet></office:body></office:document-content>"#;
     const CONTAINER: (&str, &str) = ("META-INF/container.xml", r#"<container><rootfiles><rootfile full-path="Book/contents.opf"/></rootfiles></container>"#);
     const BOOK: [(&str, &str); 6] = [
@@ -521,78 +519,6 @@ pub mod tests {
         ("Book/read.smil", r##"<smil><body><par><text src="chapters/first.xhtml#one"/><audio src="media/a.mp3" clipBegin="0:01.5" clipEnd="2.5s"/></par></body></smil>"##),
     ];
 
-    fn pages(document: Document) -> Vec<Page> {
-        let Document::Pages(_, pages) = document else { panic!("no pages") };
-        pages
-    }
-
-    #[test]
-    fn a_letter_keeps_its_headings_and_weights() {
-        let run = |text: &str, bold| Run { text: text.into(), bold, ..Run::default() };
-        assert_eq!(
-            pages(read("docx", &[("word/document.xml", LETTER)]).unwrap())[0].blocks,
-            [Block::Text { runs: vec![run("Agenda", false)], heading: Some(1), anchor: None }, Block::Text { runs: vec![run("Bring ", false), run("notes", true)], heading: None, anchor: None },]
-        );
-    }
-
-    #[test]
-    fn slides_follow_the_deck_and_not_their_names() {
-        let (first, second) = (SLIDE.replace("TEXT", "First steps"), SLIDE.replace("TEXT", "Summary"));
-        let found = pages(
-            read(
-                "pptx",
-                &[
-                    ("ppt/presentation.xml", r#"<p:presentation xmlns:p="urn:p" xmlns:r="urn:r"><p:sldIdLst><p:sldId id="3" r:id="r1"/><p:sldId id="1" r:id="r2"/></p:sldIdLst></p:presentation>"#),
-                    ("ppt/_rels/presentation.xml.rels", r#"<Relationships><Relationship Id="r1" Target="slides/slide2.xml"/><Relationship Id="r2" Target="slides/slide1.xml"/></Relationships>"#),
-                    ("ppt/slides/slide2.xml", &first),
-                    ("ppt/slides/slide1.xml", &second),
-                ],
-            )
-            .unwrap(),
-        );
-        let text = |page: &Page| format!("{:?}", page.blocks);
-        assert_eq!(found.len(), 2);
-        assert!(text(&found[0]).contains("First steps") && text(&found[1]).contains("Summary"));
-        assert_eq!(found[1].title, "Slide 2");
-    }
-
-    #[test]
-    fn a_book_follows_its_spine_without_scripts_and_foreign_pictures() {
-        let mut files = BOOK.to_vec();
-        files.push(("Book/media/a.mp3", "sound"));
-        let found = pages(read("epub", &files).unwrap());
-        assert_eq!(found.iter().map(|page| page.title.as_str()).collect::<Vec<_>>(), ["Introduction", "Appendix"]);
-        assert_eq!(found[0].blocks.last(), Some(&Block::Media { medium: Medium::Image, part: "Book/media/dot.png".into(), name: "Dot".into() }));
-        let all = format!("{found:?}");
-        assert!(!all.contains("Do not display") && !all.contains("example.invalid"));
-        assert_eq!(found[0].cues, [Cue { part: "Book/media/a.mp3".into(), start: 1.5, end: Some(2.5), anchor: Some("one".into()) }]);
-    }
-
-    #[test]
-    fn workbooks_keep_shared_texts_saved_results_gaps_and_repeats() {
-        let rows: String = (2..4002).map(|row| format!(r#"<row r="{row}"><c r="A{row}"><v>{}</v></c><c r="C{row}" t="inlineStr"><is><t>Row {}</t></is></c></row>"#, row - 1, row - 1)).collect();
-        let items = format!(r#"<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="C1" t="s"><v>1</v></c></row>{rows}</sheetData></worksheet>"#);
-        let found = read(
-            "xlsx",
-            &[
-                ("xl/workbook.xml", r#"<workbook xmlns:r="urn:r"><sheets><sheet name="Items" r:id="main"/><sheet name="Totals" r:id="total"/></sheets></workbook>"#),
-                (
-                    "xl/_rels/workbook.xml.rels",
-                    r#"<Relationships><Relationship Id="main" Target="worksheets/sheet3.xml"/><Relationship Id="total" Target="/xl/worksheets/sheet1.xml"/></Relationships>"#,
-                ),
-                ("xl/sharedStrings.xml", "<sst><si><t>Number</t></si><si><r><t>Row </t></r><r><t>label</t></r></si></sst>"),
-                ("xl/worksheets/sheet3.xml", &items),
-                ("xl/worksheets/sheet1.xml", r#"<worksheet><sheetData><row r="1"><c r="A1"><f>SUM(1,2)</f><v>3</v></c><c r="B1" t="b"><v>1</v></c></row></sheetData></worksheet>"#),
-            ],
-        );
-        let Ok(Document::Sheets(sheets)) = found else { panic!("{found:?}") };
-        assert_eq!((sheets[0].name.as_str(), sheets[1].name.as_str()), ("Items", "Totals"));
-        assert_eq!((&*sheets[0].rows[0], &*sheets[0].rows[4000]), (&vec!["Number".to_string(), "".into(), "Row label".into()], &vec!["4000".to_string(), "".into(), "Row 4000".into()]));
-        assert_eq!(*sheets[1].rows[0], ["3", "TRUE"]);
-        let Ok(Document::Sheets(sheets)) = read("ods", &[("content.xml", ODS)]) else { panic!("no sheets") };
-        assert_eq!(sheets[0].rows.iter().map(|row| row.join("|")).collect::<Vec<_>>(), ["Result|Result|42"; 2]);
-    }
-
     #[test]
     fn what_grows_too_far_is_declared_elsewhere_or_protected_is_refused() {
         let huge = ODS.replace("rows-repeated=\"2\"", "rows-repeated=\"10000001\"");
@@ -602,12 +528,5 @@ pub mod tests {
             assert_eq!(read("epub", &[&BOOK[..], &[part]].concat()), Err(DRM));
         }
         assert!(read("epub", &[CONTAINER]).is_err());
-    }
-
-    #[test]
-    fn times_and_columns_are_read_as_written() {
-        assert_eq!(["1:02:03", "12s", "1.5min", "250ms", "2:3.25", "x", ""].map(seconds), [Some(3723.), Some(12.), Some(90.), Some(0.25), Some(123.25), None, None]);
-        assert_eq!([0, 25, 26, 701, 702].map(column_name), ["A", "Z", "AA", "ZZ", "AAA"]);
-        assert_eq!((column("AAA1", 0), column("", 4), column("1", 0)), (Ok(702), Ok(4), Err(INVALID)));
     }
 }

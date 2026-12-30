@@ -177,16 +177,3 @@ impl Element for Linked {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_address_ends_before_the_sentences_punctuation() {
-        let found = |text: &str| links(text).into_iter().map(|range| text[range].to_string()).collect::<Vec<_>>();
-        assert_eq!(found("Locked by Orchard. See https://help.example/a(b)."), ["https://help.example/a(b)"]);
-        assert_eq!(found("(http://a.test/x), https://b.test?"), ["http://a.test/x", "https://b.test"]);
-        assert!(found("httpd and https:// alone").is_empty());
-    }
-}

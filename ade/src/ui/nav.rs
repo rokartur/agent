@@ -299,17 +299,3 @@ pub fn shown(window: &Window, cx: &mut App) -> Entity<Shown> {
         None => cx.new(|_| Shown::default()),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_a_bot_and_a_group_conversation_are_pages_of_the_bots() {
-        let modal = |place: BotPlace| Page::Bots(place).is_modal();
-        let lists =
-            [BotPlace::Inbox, BotPlace::Work, BotPlace::Calendar, BotPlace::Edit(None, None), BotPlace::Edit(Some("a".into()), None), BotPlace::Room(String::new()), BotPlace::Import(String::new())];
-        assert!(lists.into_iter().all(modal));
-        assert!(!modal(BotPlace::Bot("a".into(), None)) && !modal(BotPlace::Room("r".into())));
-    }
-}

@@ -1,21 +1,16 @@
 // The computers of the environment tests: homes on this machine that a real sshd reaches and a simulated launchd serves.
 // environments.e2e.ts says what is simulated and what is real.
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
-import { userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import type { Page } from "@playwright/test";
 import type { EnvironmentsView_Serialize } from "../src/environment-bindings";
 import { expect, invoke } from "./app";
 
 export type View = EnvironmentsView_Serialize;
-
-export const mac = process.platform === "darwin";
-export const cli = resolve(process.env.ADE_AGENT_CLI || "../../cli/target/debug/agent");
-export const SSHD = "/usr/sbin/sshd";
+const cli = resolve(process.env.ADE_AGENT_CLI || "../../cli/target/debug/agent");
 export const SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
-export const LABEL = "com.rokartur.agent.tailnet";
+const LABEL = "com.rokartur.agent.tailnet";
 export const OWNER = 7;
 export const LOGIN = "tester@example.com";
 // The secret the test types into the window. It must reach ssh and appear nowhere else.
@@ -34,17 +29,7 @@ export async function openEnvironments(app: Page) {
   await button.click();
   await expect(button).toHaveAttribute("aria-current", "page");
 }
-
-export const refused = (app: Page, command: string, args: Record<string, unknown> = {}) =>
-  call(app, command, args).then(
-    () => "",
-    (error: unknown) => String(error instanceof Error ? error.message : error),
-  );
-export const json = (path: string) => JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
-export const settings = (home: string) => json(join(home, ".agents", "settings.json"));
-export const lines = (path: string) => (existsSync(path) ? readFileSync(path, "utf8").split("\n").filter(Boolean) : []);
-
-export function script(path: string, text: string) {
+function script(path: string, text: string) {
   writeFileSync(path, text);
   chmodSync(path, 0o755);
 }
@@ -69,7 +54,7 @@ export function answers(port: number, host = "127.0.0.1") {
   });
 }
 
-export type Peer = { name: string; os?: string; online?: boolean; user?: number; tags?: string[] };
+type Peer = { name: string; os?: string; online?: boolean; user?: number; tags?: string[] };
 
 export function tailscaleStatus(self: string, address: string, peers: Peer[]) {
   const node = (peer: Peer, at: number) => ({
@@ -205,11 +190,11 @@ esac
   return { home, state, bin, port, path: `${bin}:${SYSTEM_PATH}` };
 }
 
-export const listenerPid = (computer: Machine) => {
+const listenerPid = (computer: Machine) => {
   const file = join(computer.state, "launchd", `${LABEL}.pid`);
   return existsSync(file) ? Number(readFileSync(file, "utf8")) : 0;
 };
-export const alive = (pid: number) => {
+const alive = (pid: number) => {
   if (!pid) return false;
   try {
     process.kill(pid, 0);
@@ -224,72 +209,7 @@ export function reap(computer: Machine) {
   const pid = listenerPid(computer);
   if (alive(pid)) process.kill(pid, "SIGKILL");
 }
-
-/** The developer's own listener, which no test may touch: its pid, or what launchctl says when there is none. */
-export function realListener() {
-  try {
-    const printed = execFileSync("/bin/launchctl", ["print", `gui/${userInfo().uid}/${LABEL}`], { encoding: "utf8" });
-    return /^\s*pid = (\d+)/m.exec(printed)?.[1] ?? "loaded, not running";
-  } catch {
-    return "not loaded";
-  }
-}
-
 export type Sshd = { port: number; dir: string; restart: (newKey: boolean) => Promise<void>; stop: () => void };
-
-/** An `sshd` of the test on 127.0.0.1: one authorized key, no forwarding, every command run inside `box`. */
-export async function startSshd(dir: string, box: Machine, publicKey: string): Promise<Sshd> {
-  mkdirSync(dir, { recursive: true });
-  const port = await freePort();
-  writeFileSync(join(dir, "authorized_keys"), publicKey);
-  script(
-    join(dir, "force"),
-    `#!/bin/sh
-HOME='${box.home}'
-SHELL=/bin/sh
-PATH='${box.path}'
-export HOME SHELL PATH
-unset SSH_AUTH_SOCK
-cd "$HOME" || exit 1
-echo "$SSH_ORIGINAL_COMMAND" >> '${dir}/commands'
-exec /bin/sh -c "$SSH_ORIGINAL_COMMAND"
-`,
-  );
-  writeFileSync(
-    join(dir, "config"),
-    [
-      `Port ${port}`,
-      "ListenAddress 127.0.0.1",
-      `HostKey ${join(dir, "host_key")}`,
-      `PidFile ${join(dir, "pid")}`,
-      `AuthorizedKeysFile ${join(dir, "authorized_keys")}`,
-      "StrictModes no",
-      "UsePAM no",
-      "PasswordAuthentication no",
-      "KbdInteractiveAuthentication no",
-      "AllowTcpForwarding no",
-      "AllowAgentForwarding no",
-      "X11Forwarding no",
-      `ForceCommand ${join(dir, "force")}`,
-      "",
-    ].join("\n"),
-  );
-  let child: ChildProcess | null = null;
-  const restart = async (newKey: boolean) => {
-    child?.kill("SIGKILL");
-    await expect.poll(() => answers(port)).toBe(false);
-    if (newKey) {
-      for (const file of ["host_key", "host_key.pub"])
-        if (existsSync(join(dir, file))) execFileSync("rm", [join(dir, file)]);
-      execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", join(dir, "host_key")]);
-    }
-    child = spawn(SSHD, ["-D", "-e", "-f", join(dir, "config")], { stdio: ["ignore", "ignore", "ignore"] });
-    await expect.poll(() => answers(port), { message: "the test's sshd listens" }).toBe(true);
-  };
-  await restart(true);
-  return { port, dir, restart, stop: () => child?.kill("SIGKILL") };
-}
-
 /** Confirms the plan the window shows, whose effects Rust worded. */
 export async function confirmPlan(app: Page, title: string, button = "Continue") {
   const dialog = app.getByRole("dialog", { name: title });

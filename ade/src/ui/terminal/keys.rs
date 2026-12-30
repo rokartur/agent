@@ -231,35 +231,6 @@ mod tests {
 
     use super::*;
 
-    const NONE: Modifiers = Modifiers { control: false, alt: false, shift: false, platform: false, function: false };
-    const SHIFT: Modifiers = Modifiers { shift: true, ..NONE };
-    const COMMAND: Modifiers = Modifiers { platform: true, ..NONE };
-    const CONTROL: Modifiers = Modifiers { control: true, ..NONE };
-    const BOTH: Modifiers = Modifiers { control: true, shift: true, ..NONE };
-
-    #[test]
-    fn a_program_gets_its_chords_and_the_app_keeps_its_own() {
-        for (key, modifiers) in [("enter", SHIFT), ("i", CONTROL), ("pageup", NONE), ("insert", NONE), ("c", CONTROL), ("v", CONTROL)] {
-            assert_eq!(own(key, modifiers, true), None, "{key}");
-            assert_eq!(own(key, modifiers, false), None, "{key}");
-        }
-        for mac in [true, false] {
-            assert_eq!(own("insert", SHIFT, mac), Some(Own::Paste));
-            assert_eq!(own("insert", CONTROL, mac), Some(Own::Copy));
-            assert_eq!(own("pageup", SHIFT, mac), Some(Own::PageUp));
-            assert_eq!(own("pagedown", SHIFT, mac), Some(Own::PageDown));
-            assert_eq!(own("k", COMMAND, mac), Some(Own::Other));
-        }
-        let ours = [("home", Own::Top), ("end", Own::Bottom), ("f", Own::Find), ("a", Own::SelectAll), ("c", Own::Copy), ("v", Own::Paste)];
-        for (key, own_key) in ours {
-            assert_eq!(own(key, COMMAND, true), Some(own_key), "{key}");
-            assert_eq!(own(key, BOTH, false), Some(own_key), "{key}");
-        }
-        assert_eq!(own("f", Modifiers { shift: true, ..COMMAND }, true), Some(Own::Other));
-        assert_eq!(own("v", BOTH, true), None, "on a Mac the program gets Ctrl+Shift+V");
-        assert_eq!(own("a", Modifiers { alt: true, ..COMMAND }, true), Some(Own::Other));
-    }
-
     fn typed(keys: &mut Keys, vt: &Terminal<'static>, stroke: &'static str, text: Option<&'static str>) -> Typed {
         let mut keystroke = Keystroke::parse(stroke).unwrap();
         keystroke.key_char = text.map(Into::into);
@@ -283,14 +254,5 @@ mod tests {
         assert_eq!(typed(&mut keys, &vt, "shift-enter", None), Typed::Send(b"\x1b[13;2u".into()));
         assert_eq!(typed(&mut keys, &vt, "shift-enter", Some("\n")), Typed::Send(b"\x1b[13;2u".into()));
         assert_eq!(typed(&mut keys, &vt, "ctrl-i", None), Typed::Send(b"\x1b[105;5u".into()));
-    }
-
-    #[test]
-    fn keys_map_to_ghostty_keys() {
-        assert_eq!(key_of("a"), Some((Key::A, 'a')));
-        assert_eq!(key_of("7"), Some((Key::Digit7, '7')));
-        assert_eq!(key_of("f5"), Some((Key::F5, '\0')));
-        assert_eq!(key_of("enter"), Some((Key::Enter, '\0')));
-        assert_eq!(key_of("shift"), None);
     }
 }

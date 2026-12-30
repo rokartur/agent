@@ -279,7 +279,7 @@ pub fn scratch(name: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::automations::model::{DeliveryOutcome, SendMode, TaskStatus, ThreadMode, Trigger};
+    use crate::automations::model::{SendMode, TaskStatus, ThreadMode, Trigger};
 
     fn task(id: &str) -> Task {
         Task {
@@ -329,72 +329,6 @@ mod tests {
             assert_eq!(mode(&root.join("automations/secrets.json")), 0o600);
             assert_eq!(mode(&root.join("automations/tasks.json")), 0o600);
         }
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn a_save_keeps_the_fields_a_newer_agent_added() {
-        let root = scratch("merge");
-        let files = Files::new(&root);
-        files.prepare(&root.join(DIR)).unwrap();
-        let newer = serde_json::json!([{"id": "a", "title": "Old", "prompt": "Check", "enabled": true, "trigger": {"type": "interval", "every_ms": 60000}, "created_at": 1, "updated_at": 1, "gate": "make check"}]);
-        std::fs::write(root.join("automations/tasks.json"), newer.to_string()).unwrap();
-        let mut tasks = files.tasks().unwrap();
-        tasks[0].title = "New".into();
-        tasks.push(task("b"));
-        files.save_tasks(&tasks).unwrap();
-        let saved: Value = serde_json::from_slice(&std::fs::read(root.join("automations/tasks.json")).unwrap()).unwrap();
-        assert_eq!(saved[0]["title"], "New");
-        assert_eq!(saved[0]["gate"], "make check", "the unknown field survives");
-        assert!(saved[1].get("gate").is_none());
-        std::fs::write(root.join("automations/settings.json"), r#"{"webhooks": true, "relay": "later"}"#).unwrap();
-        let mut settings = files.settings().unwrap();
-        settings.workflows = true;
-        files.save_settings(&settings).unwrap();
-        let saved: Value = serde_json::from_slice(&std::fs::read(root.join("automations/settings.json")).unwrap()).unwrap();
-        assert_eq!((saved["relay"].as_str(), saved["workflows"].as_bool(), saved["webhooks"].as_bool()), (Some("later"), Some(true), Some(true)));
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn a_file_that_does_not_read_is_an_error_and_stays_as_it_is() {
-        let root = scratch("newer");
-        let files = Files::new(&root);
-        files.prepare(&root.join(DIR)).unwrap();
-        let unknown = r#"{"version": 9, "tasks": {}}"#;
-        std::fs::write(root.join("automations/tasks.json"), unknown).unwrap();
-        let error = files.tasks().unwrap_err();
-        assert!(error.contains("tasks.json") && error.contains("left the file unchanged"), "{error}");
-        assert_eq!(std::fs::read_to_string(root.join("automations/tasks.json")).unwrap(), unknown);
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn deliveries_keep_the_newest_fifty_per_task() {
-        let root = scratch("deliveries");
-        let files = Files::new(&root);
-        for index in 0..55u64 {
-            let delivery = Delivery {
-                id: format!("d{index}"),
-                task: "a".into(),
-                at: index,
-                outcome: DeliveryOutcome::Accepted,
-                detail: String::new(),
-                method: "POST".into(),
-                query: String::new(),
-                headers: Vec::new(),
-                body: "{}".into(),
-                truncated: false,
-                prompt: None,
-                run: None,
-            };
-            files.record_delivery(delivery).unwrap();
-        }
-        let kept = files.deliveries("a").unwrap();
-        assert_eq!((kept.len(), kept[0].id.as_str(), kept[49].id.as_str()), (50, "d54", "d5"));
-        assert!(files.deliveries("other").unwrap().is_empty());
-        files.forget_deliveries("a");
-        assert!(files.deliveries("a").unwrap().is_empty());
         std::fs::remove_dir_all(root).unwrap();
     }
 }

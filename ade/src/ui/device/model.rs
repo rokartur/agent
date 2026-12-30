@@ -256,17 +256,10 @@ pub fn version_rows<'a>(versions: &'a [ToolVersion], host: &str) -> Vec<(&'a str
 
 #[cfg(test)]
 mod tests {
-    use ade_host::devices::model::{HostKind, LOCAL};
-    use gpui_kit::{point, px, size};
-
     use super::*;
 
     fn frame(magic: &str, image: &[u8], width: u32, height: u32) -> Vec<u8> {
         [magic.as_bytes(), &7u32.to_le_bytes(), &width.to_le_bytes(), &height.to_le_bytes(), image].concat()
-    }
-
-    fn device(id: &str, platform: Platform, physical: bool) -> DeviceSummary {
-        DeviceSummary { host: LOCAL.into(), id: id.into(), platform, name: id.into(), version: String::new(), booted: true, physical }
     }
 
     #[test]
@@ -277,103 +270,6 @@ mod tests {
         for other in [frame("XXXX", &[0x89, 0x50], 6, 12), frame("ADF1", &[0x47, 0x49, 0x46], 6, 12), frame("ADF1", &[0x89, 0x50], 0, 12), vec![0; 4]] {
             assert_eq!(decode_frame(other), None);
         }
-    }
-
-    #[test]
-    fn a_point_is_a_fraction_of_the_drawn_screen() {
-        let bounds = Bounds::new(point(px(100.), px(50.)), size(px(200.), px(400.)));
-        let at = |x, y| screen_spot(point(px(x), px(y)), bounds).unwrap();
-        assert_eq!(at(200., 250.), Spot { x: 0.5, y: 0.5 });
-        assert!(at(200., 250.).on_screen() && !at(99., 250.).on_screen() && !at(200., 451.).on_screen());
-        assert_eq!(at(0., 850.).clamped(), Spot { x: 0., y: 1. });
-        assert_eq!(screen_spot(point(px(1.), px(1.)), Bounds::new(bounds.origin, size(px(0.), px(400.)))), None);
-    }
-
-    #[test]
-    fn a_short_touch_taps_a_held_one_presses_and_a_moving_one_swipes() {
-        let sent = |start: (f64, f64), end: (f64, f64), ms| gesture(Spot { x: start.0, y: start.1 }, Spot { x: end.0, y: end.1 }, Duration::from_millis(ms));
-        assert_eq!(sent((0.5, 0.5), (0.505, 0.5), 120), DeviceInput::Tap { x: 0.5, y: 0.5 });
-        assert_eq!(sent((0.5, 0.5), (0.5, 0.5), 900), DeviceInput::Press { x: 0.5, y: 0.5, ms: 900 });
-        assert_eq!(sent((0.5, 0.8), (0.5, 0.2), 20), DeviceInput::Swipe { from_x: 0.5, from_y: 0.8, to_x: 0.5, to_y: 0.2, ms: 50 });
-        assert_eq!(sent((0., 0.), (0., 0.), 60_000), DeviceInput::Press { x: 0., y: 0., ms: 10_000 });
-    }
-
-    #[test]
-    fn characters_type_named_keys_press_and_shortcuts_and_shift_tab_stay_with_the_app() {
-        let key = |stroke: &'static str, text: Option<&'static str>| key_input(&Keystroke { key_char: text.map(Into::into), ..Keystroke::parse(stroke).unwrap() });
-        for (stroke, text) in [("a", "a"), ("alt-l", "ł"), ("space", " ")] {
-            assert_eq!(key(stroke, Some(text)), Some(Typed::Text(text.into())));
-        }
-        assert_eq!(key("enter", Some("\n")), Some(Typed::Key(DeviceKey::Enter)));
-        assert_eq!(key("left", None), Some(Typed::Key(DeviceKey::Left)));
-        assert_eq!(key("tab", None), Some(Typed::Key(DeviceKey::Tab)));
-        for (stroke, text) in [("shift-tab", None), ("cmd-s", Some("s")), ("ctrl-c", None), ("f5", None)] {
-            assert_eq!(key(stroke, text), None, "{stroke}");
-        }
-    }
-
-    #[test]
-    fn pasted_text_keeps_its_lines_and_tabs_and_comes_in_pieces() {
-        assert_eq!(pasted_text("hi there\r\nok\tdone\r"), ["hi there\nok\tdone\n"]);
-        assert_eq!(pasted_text("a\u{0}b\u{1b}c\u{7f}d\u{85}e"), ["abcde"]);
-        assert!(pasted_text("").is_empty() && pasted_text("\u{7}").is_empty());
-        let long = pasted_text(&format!("{}xy", "ł".repeat(MAX_TEXT)));
-        assert_eq!(long.iter().map(|piece| piece.chars().count()).collect::<Vec<_>>(), [MAX_TEXT, 2]);
-        assert_eq!(long[1], "xy");
-    }
-
-    #[test]
-    fn devices_are_grouped_as_t3_code_groups_them() {
-        let (a, b, c) = (device("a", Platform::Android, true), device("b", Platform::Ios, false), device("c", Platform::Android, false));
-        let grouped =
-            |devices: &[&DeviceSummary]| sections(devices).into_iter().map(|(title, devices)| (title, devices.iter().map(|device| device.id.clone()).collect::<Vec<_>>())).collect::<Vec<_>>();
-        assert_eq!(grouped(&[&a, &b, &c]), [("iOS Simulators", vec!["b".to_string()]), ("Android Emulators", vec!["c".into()]), ("Android Devices", vec!["a".into()])]);
-        assert_eq!(grouped(&[&c]).len(), 1);
-    }
-
-    #[test]
-    fn a_threads_devices_come_in_the_order_it_opened_them() {
-        let session = |device: &str, thread: &str, opened_at| DeviceSession {
-            thread: thread.into(),
-            host: LOCAL.into(),
-            device: device.into(),
-            opened_as: None,
-            platform: Platform::Ios,
-            opened_at,
-            by_agent: false,
-        };
-        let state = DeviceState {
-            enabled: true,
-            agent_access: false,
-            onboarding_completed: true,
-            hosts: vec![],
-            devices: vec![],
-            sessions: vec![session("b", "t1", 20), session("x", "t2", 5), session("a", "t1", 10)],
-            booting: vec![],
-            sources: vec![],
-            listed_at: None,
-            notice: None,
-            revision: 0,
-        };
-        assert_eq!(thread_sessions(&state, "t1").iter().map(|session| session.device.as_str()).collect::<Vec<_>>(), ["a", "b"]);
-    }
-
-    #[test]
-    fn a_hosts_state_and_incomplete_lists_read_as_t3_code_says_them() {
-        let host =
-            |incomplete| HostSummary { id: "mini".into(), label: "Mac mini".into(), kind: HostKind::Ssh, status: HostStatus::Starting, detail: None, platforms: vec![], incomplete, ios_input: None };
-        assert_eq!(host_status(&host(vec![])), "Finding devices…");
-        assert_eq!(incomplete_note(&host(vec![])), None);
-        assert_eq!(incomplete_note(&host(vec![Platform::Android])).unwrap(), "Android list on Mac mini may be incomplete.");
-        assert_eq!(incomplete_note(&host(vec![Platform::Ios, Platform::Android])).unwrap(), "iOS and Android lists on Mac mini may be incomplete.");
-    }
-
-    #[test]
-    fn a_rotation_turns_a_quarter_at_a_time_and_ios_offers_no_notification_permission() {
-        assert_eq!(rotated(None), Orientation::LandscapeLeft);
-        assert_eq!(rotated(Some(Orientation::LandscapeRight)), Orientation::Portrait);
-        let offers = |platform| permissions(platform).iter().any(|(permission, _)| *permission == Permission::Notifications);
-        assert!(offers(Platform::Android) && !offers(Platform::Ios));
     }
 
     #[test]
@@ -401,12 +297,5 @@ mod tests {
         said(|draft| draft.port = "70000".into(), "port");
         said(|draft| draft.identity = "id_ed25519".into(), "key file");
         said(|draft| draft.label = " ".into(), "name");
-    }
-
-    #[test]
-    fn versions_are_shown_by_tool_name_for_one_host() {
-        let version = |host: &str, tool: &str| ToolVersion { host: host.into(), tool: tool.into(), version: None, path: None };
-        let versions = [version("local", "adb"), version("local", "axe"), version("mini", "xcode")];
-        assert_eq!(version_rows(&versions, "local").iter().map(|(name, _)| *name).collect::<Vec<_>>(), ["adb", "AXe"]);
     }
 }

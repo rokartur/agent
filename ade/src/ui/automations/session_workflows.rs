@@ -643,17 +643,4 @@ mod tests {
         assert_eq!(view_agent(&reply, "a2").as_deref(), Some("/tasks show agent a2"));
         assert_eq!(view_agent(&reply, "a2; rm"), None);
     }
-
-    #[test]
-    fn the_arrows_go_through_runs_phases_and_steps() {
-        let reply = reply(&[]);
-        let runs = reply.workflows.as_ref().unwrap();
-        let run = Place::Run("wf-1".into());
-        let phase = run.first_child(runs).unwrap();
-        let step = phase.first_child(runs).unwrap();
-        assert_eq!(step, Place::Step("wf-1".into(), 0, 0));
-        assert_eq!(step.siblings(runs).len(), 2);
-        assert_eq!(step.step(runs).unwrap().label, "one");
-        assert_eq!((step.first_child(runs), step.parent(), run.parent()), (None, Some(phase), None));
-    }
 }

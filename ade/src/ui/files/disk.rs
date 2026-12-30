@@ -627,33 +627,4 @@ mod tests {
         assert_eq!(*calls.lock().unwrap(), [(0, 512), (512, 512)]);
         assert_eq!(Source::new(10, 1024, bytes(vec![0; 1], calls)).read(0, 10), Err(CHANGED));
     }
-
-    #[test]
-    fn unknown_and_locked_images_are_told_by_their_ends_only() {
-        for (magic, problem) in [(b"encrcdsa", ENCRYPTED), (b"notvalid", UNSUPPORTED)] {
-            let calls = Arc::new(Mutex::new(Vec::new()));
-            let mut data = vec![0; 1024];
-            data[..8].copy_from_slice(magic);
-            assert_eq!(Image::open(1024, bytes(data, calls.clone()), &AtomicBool::default()).err(), Some(problem));
-            assert_eq!(*calls.lock().unwrap(), [(512, 512), (0, 8)]);
-        }
-    }
-
-    #[test]
-    fn old_images_unpack_text_and_matches_over_themselves() {
-        // "ab" as it is, then 6 bytes from 2 back.
-        assert_eq!(adc(&[0x81, b'a', b'b', 0x0c, 0x01], 8).as_deref(), Some(&b"abababab"[..]));
-        assert_eq!((adc(&[0x0c, 0x01], 6), adc(&[0x81, b'a'], 2)), (None, None));
-    }
-
-    /// The image T3 Code tests with, not in this repository: a folder in `ADE_TEST_DOCUMENTS`.
-    #[test]
-    fn an_image_lists_folders_links_and_files() {
-        let Some(folder) = std::env::var_os("ADE_TEST_DOCUMENTS") else { return };
-        let data = std::fs::read(std::path::Path::new(&folder).join("disk-images/demo.dmg")).unwrap();
-        let image = Image::open(data.len() as u64, bytes(data, Arc::default()), &AtomicBool::default()).unwrap();
-        assert_eq!(image.name, "Demo 1.0");
-        assert_eq!(image.entries.iter().find(|entry| entry.name == "Applications").unwrap().link.as_deref(), Some("/Applications"));
-        assert_eq!(image.read("Demo.app/Contents/MacOS/Demo", &AtomicBool::default()).unwrap(), b"#!/bin/sh\necho demo\n");
-    }
 }

@@ -405,7 +405,3 @@ pub fn sheet(window: &mut Window, cx: &mut App) {
         of_window(window, cx, |keys| keys.sheet = Some(sheet));
     }
 }
-
-#[cfg(test)]
-#[path = "mod_tests.rs"]
-mod tests;

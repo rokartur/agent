@@ -6,7 +6,6 @@ import type { Page } from "@playwright/test";
 import { join } from "node:path";
 import { EXE, PR, record } from "./agent-bridge";
 import { backToThread } from "./app";
-import { openReview } from "./forge-page";
 import { expect, openExisting, test } from "./serve-fixture";
 
 const PRIVATE = "Cobalt private review";
@@ -18,7 +17,12 @@ async function draft(page: Page) {
   await page.keyboard.press("Enter");
   const region = page.getByRole("region", { name: "Pull requests and issues" });
   await region.getByRole("button", { name: /#9 Add API/ }).click();
-  return openReview(page, region);
+  await region.getByRole("button", { name: "Comment or review", exact: true }).click();
+  await page
+    .getByRole("group", { name: "What to send" })
+    .getByRole("button", { name: /^Review/ })
+    .click();
+  return page.getByRole("textbox", { name: "Review comment", exact: true });
 }
 
 test("FORGE-07: a private session's review draft stays its own and off the disk", async ({ shared }) => {

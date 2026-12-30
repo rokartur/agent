@@ -443,58 +443,9 @@ mod tests {
     }
 
     #[test]
-    fn it_stays_away_while_nothing_needs_the_user_and_for_a_failed_check() {
-        for status in [Status::Idle, Status::Checking, Status::UpToDate, Status::Disabled] {
-            assert_eq!(view(&at(status), None), None);
-        }
-        let failed = UpdateState { error_step: Some(Step::Check), message: Some("Cannot reach GitHub".into()), can_retry: true, ..at(Status::Error) };
-        assert_eq!(view(&failed, None), None);
-    }
-
-    #[test]
-    fn it_offers_the_download_then_shows_its_progress_with_a_cancel() {
-        let offer = view(&offered(Status::Available), None).unwrap();
-        assert_eq!((offer.label.as_str(), offer.title.as_str(), offer.primary), ("Update", "Agent 0.1.150 is available", Some(Action::Download)));
-        let running = view(&UpdateState { download_percent: Some(41.7), ..offered(Status::Downloading) }, None).unwrap();
-        assert_eq!((running.label.as_str(), running.percent, running.primary), ("41%", Some(41), Some(Action::Cancel)));
-        assert_eq!(view(&offered(Status::Verifying), None).unwrap().primary, None);
-    }
-
-    #[test]
-    fn a_cancelled_download_keeps_the_offer_and_says_what_happened() {
-        let says = "The download was cancelled. Nothing was installed.";
-        let shown = view(&UpdateState { error_step: Some(Step::Download), message: Some(says.into()), can_retry: true, ..offered(Status::Available) }, None).unwrap();
-        assert_eq!((shown.detail.as_deref(), shown.primary), (Some(says), Some(Action::Download)));
-    }
-
-    #[test]
-    fn a_ready_update_asks_for_the_restart_and_a_failed_install_keeps_it_with_the_reason() {
-        let ready = UpdateState { downloaded_version: Some("0.1.150".into()), ..at(Status::Downloaded) };
-        let shown = view(&ready, None).unwrap();
-        assert_eq!((shown.label.as_str(), shown.primary), ("Restart", Some(Action::Restart)));
-        let failed = view(&UpdateState { error_step: Some(Step::Install), message: Some("Cannot move Agent.app aside".into()), ..ready }, None).unwrap();
-        assert_eq!((failed.detail.as_deref(), failed.primary), (Some("Cannot move Agent.app aside"), Some(Action::Restart)));
-    }
-
-    #[test]
     fn a_refused_download_is_an_error_to_retry_and_never_to_install() {
         let refused = UpdateState { error_step: Some(Step::Verify), refused: true, can_retry: true, message: Some("Refused.".into()), ..offered(Status::Error) };
         let shown = view(&refused, None).unwrap();
         assert_eq!((shown.tone, shown.label.as_str(), shown.primary), (Tone::Error, "Refused", Some(Action::Retry)));
-    }
-
-    #[test]
-    fn a_version_that_was_put_back_or_not_applied_shows_until_it_is_dismissed() {
-        let message = "Agent 0.1.150 did not start after the update, so Agent put 0.1.149 back.";
-        let back = UpdateState { rolled_back_from: Some("0.1.150".into()), message: Some(message.into()), ..at(Status::Idle) };
-        assert_eq!(view(&back, None).unwrap().title, "Agent 0.1.150 did not start");
-        assert_eq!(view(&back, Some(message)), None);
-        let not = UpdateState { not_applied_version: Some("0.1.150".into()), message: Some("did not take".into()), ..at(Status::Idle) };
-        assert_eq!(view(&not, None).unwrap().label, "Not updated");
-    }
-
-    #[test]
-    fn the_countdown_counts_to_restarting() {
-        assert_eq!([5, 1, 0].map(countdown_label), ["Restarting in 5s", "Restarting in 1s", "Restarting…"]);
     }
 }

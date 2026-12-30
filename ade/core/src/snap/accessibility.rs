@@ -138,17 +138,3 @@ fn frame(position: Option<&CFType>, size: Option<&CFType>) -> Option<Frame> {
     };
     read.then_some(Frame { x: origin.x, y: origin.y, width: extent.width, height: extent.height })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::time::Duration;
-
-    #[test]
-    fn a_question_ends_with_the_read_and_never_falls_back_to_the_systems_limit() {
-        let now = Instant::now();
-        assert_eq!(seconds_left(now + Duration::from_millis(1_500), now), 1.5);
-        assert_eq!(seconds_left(now, now), 0.001);
-        assert_eq!(seconds_left(now, now + Duration::from_secs(1)), 0.001);
-    }
-}

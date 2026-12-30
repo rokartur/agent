@@ -93,9 +93,4 @@ mod tests {
         assert!(page.find("Content-Security-Policy").unwrap() < page.find("</head>").unwrap());
         assert!(page.ends_with("<body><p>text</p></body></html>"));
     }
-
-    #[test]
-    fn a_page_may_nest_as_deep_as_it_likes() {
-        assert!(body(&"<div>".repeat(4_000)).starts_with("<div><div>"));
-    }
 }

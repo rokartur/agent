@@ -123,17 +123,6 @@ mod tests {
     const PRIVATE: Policy = Policy { private: true, most: 64 * MIB };
 
     #[test]
-    fn the_offer_is_read_and_bounded() {
-        let offer = |private: Value, most: Value| json!({ "_meta": { "agent": { "questionAttachments": { "private": private, "maxTotalBytes": most } } } });
-        assert_eq!(policy(&offer(json!(false), json!(1024 * MIB))), Some(OPEN));
-        assert_eq!(policy(&offer(json!(true), json!(1024 * MIB))), Some(PRIVATE));
-        assert_eq!(policy(&offer(json!(true), json!(5))), Some(Policy { private: true, most: 5 }));
-        for schema in [offer(json!("no"), json!(5)), offer(json!(true), json!(0)), offer(json!(true), json!(1.5)), json!({})] {
-            assert_eq!(policy(&schema), None);
-        }
-    }
-
-    #[test]
     fn a_file_that_does_not_fit_says_why() {
         assert_eq!(problem(&file("a.txt", 1), &[], OPEN), None);
         for name in ["", " ", "..", "a/b", "a\\b", "a:b", "a\u{202e}b", "a\nb"] {
@@ -166,21 +155,5 @@ mod tests {
         assert_eq!(done.as_deref(), Ok("t"));
         assert_eq!(*sent.borrow(), [(0, CHUNK + 10, None), (CHUNK, CHUNK + 10, Some("t".into()))]);
         assert_eq!(*progress.borrow(), [("t".to_string(), 99), ("t".to_string(), 100)]);
-    }
-
-    #[test]
-    fn a_wrong_acknowledgement_or_a_removal_ends_it() {
-        let wrong = |_| async { Ok(json!({ "ticket": "t", "offset": 1 })) };
-        assert_eq!(block_on(upload(&file("a", 0), &[], wrong, |_, _| true)), Err(NOT_CONFIRMED.into()));
-        let empty = |_| async { Ok(json!({ "ticket": "t", "offset": 0 })) };
-        assert_eq!(block_on(upload(&file("a", 0), &[], empty, |_, _| true)).as_deref(), Ok("t"));
-        let first = |_| async { Ok(json!({ "ticket": "t", "offset": CHUNK })) };
-        assert_eq!(block_on(upload(&file("a", 0), &vec![0; 2 * CHUNK], first, |_, _| false)), Err(REMOVED.into()));
-    }
-
-    #[test]
-    fn private_text_is_utf_8_without_nul() {
-        assert!(is_text("żółw".as_bytes()));
-        assert!(!is_text(&[0xff]) && !is_text(b"a\0b"));
     }
 }

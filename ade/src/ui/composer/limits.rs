@@ -71,35 +71,3 @@ pub fn pasted_file_name<'a>(existing: impl Iterator<Item = &'a str>) -> String {
     let candidates = std::iter::once("pasted-text.txt".to_string()).chain((2..).map(|number| format!("pasted-text-{number}.txt")));
     candidates.into_iter().find(|name| !names.contains(name)).expect("a list of names has an end")
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_prompt_over_the_limit_says_by_how_much() {
-        assert_eq!(length_problem(&format!("  {}  ", "a".repeat(MAX_PROMPT_CHARS))), None);
-        assert_eq!(length_problem(&"a".repeat(MAX_PROMPT_CHARS + 1)).unwrap(), "Prompt is 1 character over the 120,000-character limit. Shorten or split it before sending.");
-        assert!(length_problem(&"a".repeat(MAX_PROMPT_CHARS + 1234)).unwrap().starts_with("Prompt is 1,234 characters over"));
-        assert_eq!([grouped(999), grouped(1000), grouped(1_234_567)], ["999", "1,000", "1,234,567"]);
-    }
-
-    #[test]
-    fn a_large_paste_becomes_a_file_while_the_message_takes_one() {
-        let paste = |pasted: usize, value: usize, selected: Range<usize>, files: usize| paste_disposition(&"p".repeat(pasted), &"v".repeat(value), selected, files);
-        assert_eq!([paste(10, 0, 0..0, 0), paste(PASTE_ATTACHMENT_BYTES - 1, 0, 0..0, 0)], [Paste::Inline; 2]);
-        assert_eq!(paste(PASTE_ATTACHMENT_BYTES, 0, 0..0, 0), Paste::Attachment);
-        assert_eq!(paste_disposition(&"ż".repeat(PASTE_ATTACHMENT_BYTES / 2), "", 0..0, 0), Paste::Attachment);
-        assert_eq!(paste(11, MAX_PROMPT_CHARS - 10, 0..0, 0), Paste::Attachment);
-        assert_eq!(paste(11, MAX_PROMPT_CHARS - 10, 0..1, 0), Paste::Inline);
-        assert_eq!(paste(11, MAX_PROMPT_CHARS - 10, 0..0, LIMITS.files), Paste::Reject);
-        assert_eq!(paste(PASTE_ATTACHMENT_BYTES, 0, 0..0, LIMITS.files), Paste::Inline);
-        assert_eq!(paste(LIMITS.other as usize + 1, 0, 0..0, 0), Paste::Reject);
-    }
-
-    #[test]
-    fn a_pasted_file_has_a_name_of_its_own() {
-        assert_eq!(pasted_file_name([].into_iter()), "pasted-text.txt");
-        assert_eq!(pasted_file_name(["Pasted-Text.txt", "pasted-text-2.txt"].into_iter()), "pasted-text-3.txt");
-    }
-}

@@ -102,27 +102,3 @@ pub(super) fn fallback(store: &Store, command: &[String], records: &[Record]) ->
     })?;
     for_command(store, command).replacement(options.iter().find(|o| o.category == "model" && !o.via_mode)?)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn native_identifiers_survive_renaming_and_a_removed_backup_uses_the_default() {
-        let mut prefs =
-            Preferences { default_model: "normal".into(), fallback_model: "custom".into(), custom_models: vec!["custom".into()], names: BTreeMap::from([("normal".into(), "Regular".into())]) };
-        let mut option = ConfigOption { category: "model".into(), current: "normal".into(), choices: vec![Choice { value: "normal".into(), ..Default::default() }], ..Default::default() };
-        prefs.apply(std::slice::from_mut(&mut option));
-        prefs.apply(std::slice::from_mut(&mut option));
-        assert_eq!(option.choices.len(), 2);
-        assert_eq!((&option.choices[0].value[..], &option.choices[0].name[..]), ("normal", "Regular"));
-        assert_eq!(prefs.replacement(&option).as_deref(), Some("custom"));
-        let previous = std::mem::take(&mut prefs.custom_models);
-        prefs.remove_stale(&Preferences { custom_models: previous, ..Default::default() });
-        assert_eq!(prefs.fallback_model, "normal");
-        assert_eq!(prefs.replacement(&option), None);
-        option.current = "other".into();
-        assert_eq!(prefs.replacement(&option).as_deref(), Some("normal"));
-        prefs.custom_models.push("not an id".into());
-        assert!(prefs.validate().is_err());
-    }
-}

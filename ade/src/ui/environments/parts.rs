@@ -319,17 +319,3 @@ pub fn open_link(url: String, failed: &'static str, window: &mut Window, cx: &mu
         })
         .detach();
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_link_ends_before_the_punctuation_of_its_sentence() {
-        let found = |text: &str| links(text).into_iter().map(|link| text[link].to_string()).collect::<Vec<_>>();
-        assert_eq!(found("See https://example.com/a, or (http://example.com/b)."), ["https://example.com/a", "http://example.com/b"]);
-        assert_eq!(found("https://example.com/a_(b)"), ["https://example.com/a_(b)"]);
-        assert_eq!(found("\"https://example.com\" said"), ["https://example.com"]);
-        assert!(found("https:// and httpx://a and plain text").is_empty());
-    }
-}

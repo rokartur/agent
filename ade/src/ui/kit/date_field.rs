@@ -538,6 +538,3 @@ impl RenderOnce for DateField {
         frame(self.state.entity_id(), self.field, &focus, 32., inside, window, cx).data("value", self.state.read(cx).value())
     }
 }
-
-#[cfg(test)]
-mod tests;

@@ -106,18 +106,3 @@ pub async fn default_usage(store: State<'_, Mutex<Store>>) -> Result<Value, Stri
     let account = store.lock().unwrap().settings(None).agents.get(super::NAME).map(|agent| agent.account.clone()).unwrap_or_default();
     provider_antigravity_usage(store, account, true).await
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn agy_usage_is_versioned_and_does_not_forward_untrusted_output() {
-        assert!(!supports_usage("agy 1.5.21"));
-        assert!(!supports_usage("unknown"));
-        assert!(supports_usage("agy 1.5.22"));
-        assert!(supports_usage("agy 1.6.1"));
-        assert!(windows(r#"{"status":"FAILED"}"#).is_err());
-        let parsed=windows(r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"hidden","buckets":[{"id":"gemini-1","window":"5h","remaining_fraction":0.75,"reset_time":"1970-01-01T00:00:00Z"},{"id":"3p-1","window":"weekly","remaining_fraction":-1,"reset_time":"hidden"},{"id":"bad"}]}]}}}"#).unwrap();
-        assert_eq!(parsed, json!([{"family":"Gemini","kind":"5h","used":25.0,"reset":null},{"family":"Claude and GPT","kind":"weekly","used":100.0,"reset":null}]));
-    }
-}

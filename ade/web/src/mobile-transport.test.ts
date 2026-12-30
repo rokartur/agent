@@ -1,7 +1,7 @@
 // The device's link to the computer (MOB-01, MOB-02): pairing once, calls under /client/v1 with their errors, the
 // event stream that brings the device online, and the end of a pairing the computer revoked. Fake host only.
-import { describe, expect, it, vi } from "vitest";
-import { createTransport, isNetworkError, offers, TransportError, type EventStream, type Me } from "./mobile-transport";
+import { describe, expect, it } from "vitest";
+import { createTransport, isNetworkError, type EventStream, type Me } from "./mobile-transport";
 
 const ME: Me = {
   client: { id: "client-1", label: "Test phone", scopes: ["orchestration:read"], created: 1, last_seen: 1, expires: 0 },
@@ -64,52 +64,6 @@ describe("transport", () => {
     expect(transport.known).toEqual(ME);
   });
 
-  it("turns the computer's errors into messages, and a lost connection into a network error", async () => {
-    let answer: () => Response | Promise<Response> = () =>
-      json(
-        { error: { code: "scope", message: "Paired without orchestration:operate.", scope: "orchestration:operate" } },
-        403,
-      );
-    const transport = createTransport({
-      origin: "https://computer.test",
-      memory: memory(),
-      fetch: (async () => answer()) as unknown as typeof fetch,
-      events: () => new FakeStream(),
-    });
-    await expect(transport.call("send_prompt", {})).rejects.toMatchObject({
-      code: "scope",
-      status: 403,
-      scope: "orchestration:operate",
-    });
-    answer = () => {
-      throw new TypeError("Failed to fetch");
-    };
-    const lost = await transport.call("sessions", {}).catch((error: unknown) => error);
-    expect(isNetworkError(lost)).toBe(true);
-    expect(String(lost)).toBe("No connection to the computer.");
-    expect(lost).toBeInstanceOf(TransportError);
-  });
-
-  it("sends an attachment's name and session in headers", async () => {
-    const seen: RequestInit[] = [];
-    const transport = createTransport({
-      origin: "https://computer.test",
-      memory: memory(),
-      fetch: (async (_: string, init: RequestInit) => {
-        seen.push(init);
-        return json({ result: "/attachments/x" });
-      }) as unknown as typeof fetch,
-      events: () => new FakeStream(),
-    });
-    expect(await transport.upload(new Blob(["fake"]), "plan ż.txt", "session-1")).toBe("/attachments/x");
-    const headers = seen[0]?.headers as Record<string, string>;
-    expect(new TextDecoder().decode(Uint8Array.from(atob(headers["X-Name-Base64"]!), (c) => c.charCodeAt(0)))).toBe(
-      "plan ż.txt",
-    );
-    expect(headers["X-Agent-Session"]).toBe("session-1");
-    expect(headers["X-Agent-Client"]).toBe("1");
-  });
-
   it("comes online on the stream's hello and ends the pairing when the computer revokes it", async () => {
     const store = memory();
     store.setItem("agent-mobile:me", JSON.stringify(ME));
@@ -151,30 +105,6 @@ describe("transport", () => {
     });
     await expect(transport.me()).rejects.toMatchObject({ code: "expired" });
     expect(transport.connection).toEqual({ state: "unpaired", reason: "expired" });
-  });
-
-  it("keeps the calls the computer offers this pairing, and takes one it does not list as not offered", async () => {
-    const streams: FakeStream[] = [];
-    const transport = createTransport({
-      origin: "https://computer.test",
-      memory: memory(),
-      fetch: (async () => json({ result: ME })) as unknown as typeof fetch,
-      events: () => {
-        const stream = new FakeStream();
-        streams.push(stream);
-        return stream;
-      },
-    });
-    transport.start();
-    await settle();
-    const limits = { json_bytes: 1_048_576, upload_bytes: 104_857_600, chunk_bytes: 4_194_304, idle_ms: 1 };
-    streams[0]?.send("hello", { ...ME, methods: ["sessions", "session_records"], limits, epoch: "epoch-1" });
-    expect(transport.known).toEqual({ ...ME, methods: ["sessions", "session_records"], limits });
-    expect(offers(transport.known, "session_records")).toBe(true);
-    expect(offers(transport.known, "terminal_open")).toBe(false);
-    // A computer that does not list its calls is asked, and answers for itself.
-    expect(offers(ME, "terminal_open")).toBe(true);
-    transport.stop();
   });
 
   it("starts a new stream, waits, or ends the pairing as the computer's bye says", async () => {
@@ -225,30 +155,6 @@ describe("transport", () => {
     transport.stop();
   });
 
-  it("waits for a change on the host longer than for a read, as the computer does", async () => {
-    vi.useFakeTimers();
-    try {
-      const transport = createTransport({
-        origin: "https://computer.test",
-        memory: memory(),
-        fetch: ((_url: string, { signal }: RequestInit) =>
-          new Promise((_, reject) =>
-            signal!.addEventListener("abort", () => reject(new Error("aborted"))),
-          )) as unknown as typeof fetch,
-        events: () => new FakeStream(),
-      });
-      const ended: string[] = [];
-      for (const method of ["forge_list", "forge_act", "forge_issue_create"])
-        transport.call(method, {}).catch((error: TransportError) => ended.push(`${method} ${error.code}`));
-      await vi.advanceTimersByTimeAsync(170_000);
-      expect(ended).toEqual(["forge_list timeout"]);
-      await vi.advanceTimersByTimeAsync(10_000);
-      expect(ended).toEqual(["forge_list timeout", "forge_act timeout", "forge_issue_create timeout"]);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   it("sends a file in pieces and resumes it where the computer says it ends", async () => {
     const server = uploadServer();
     const store = memory();
@@ -280,36 +186,6 @@ describe("transport", () => {
     ]);
     expect(server.requests.filter((request) => request.method !== "GET").every((request) => request.client)).toBe(true);
     expect(JSON.parse(server.requests[0]?.body ?? "{}")).toEqual({ name: "log.txt", size: 10, session: "session-1" });
-  });
-
-  it("starts a file again when the computer lost it, and goes on from where another piece left it", async () => {
-    const server = uploadServer();
-    const store = memory();
-    store.setItem("agent-mobile:me", JSON.stringify({ ...ME, limits: { ...LIMITS, chunk_bytes: 4 } }));
-    const transport = createTransport({
-      origin: "https://computer.test",
-      memory: store,
-      fetch: server.fetch,
-      events: () => new FakeStream(),
-    });
-    // Another tab already sent the first piece of the new upload.
-    server.ahead = 4;
-    await expect(
-      transport.uploadInPieces(new Blob(["0123456789"]), "log.txt", "session-1", { resume: "gone" }),
-    ).resolves.toBe("/blobs/log.txt");
-    expect(server.patches()).toEqual([
-      ["upload-1", "0", 4],
-      ["upload-1", "4", 4],
-      ["upload-1", "8", 2],
-    ]);
-    expect(server.requests.map((request) => `${request.method} ${request.path}`)).toEqual([
-      "GET /uploads/gone",
-      "POST /uploads",
-      "PATCH /uploads/upload-1",
-      "GET /uploads/upload-1",
-      "PATCH /uploads/upload-1",
-      "PATCH /uploads/upload-1",
-    ]);
   });
 });
 

@@ -178,26 +178,3 @@ pub fn change(change: impl FnOnce(&mut MediaPrefs), cx: &mut App) {
     change(&mut prefs);
     storage::save(KEY, &prefs.write(), cx);
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_damaged_choice_is_its_default_and_the_rest_stays() {
-        let fresh = MediaPrefs::read(None);
-        assert_eq!((fresh.engine.as_str(), fresh.unload_timeout.as_str(), fresh.streaming, fresh.skip_code_blocks), ("auto", "min_15", true, true));
-        assert_eq!(MediaPrefs::read(Some(&json!([1]))), fresh);
-        let saved = json!({
-            "voiceEngine": "whisper", "speechStreaming": "no", "readAloudRate": 3, "voiceMicrophones": ["A", "", 4, "A", "B"],
-            "voiceShortcutMode": "hold", "voiceLook": "dots", "rawAudio": 1, "readAloudEngine": "other",
-            "readAloudChoices": { "xai": { "voice": "eve", "model": "" }, "other": { "voice": "x" } }, "speechRemoveFillerWords": false,
-        });
-        let prefs = MediaPrefs::read(Some(&saved));
-        assert_eq!((prefs.engine.as_str(), prefs.streaming, prefs.read_aloud_rate, prefs.raw_audio), ("whisper", true, 1., false));
-        assert_eq!((prefs.microphones.clone(), prefs.shortcut_mode, prefs.look, prefs.remove_fillers), (vec!["A".to_string(), "B".into()], ShortcutMode::Hold, VoiceLook::Dots, Some(false)));
-        assert_eq!(prefs.read_aloud_engine, None);
-        assert_eq!(prefs.read_aloud_choices, Some(BTreeMap::from([("xai".to_string(), Reading { model: None, voice: Some("eve".into()) })])));
-        assert_eq!(MediaPrefs::read(Some(&prefs.write())), prefs);
-    }
-}

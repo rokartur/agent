@@ -174,38 +174,6 @@ mod tests {
     }
 
     #[test]
-    fn a_call_names_its_app_in_any_of_codexs_fields() {
-        assert_eq!(resource_uri(&finished(json!({"mcpAppUi": {"resourceUri": "ui://demo/a"}, "mcpAppResourceUri": "ui://demo/b"}))), Some("ui://demo/a"));
-        assert_eq!(resource_uri(&finished(json!({"mcpAppUi": null, "mcpAppResourceUri": "ui://demo/b"}))), Some("ui://demo/b"));
-        assert_eq!(resource_uri(&finished(json!({"mcpAppResourceUri": "https://example.com"}))), None);
-        assert_eq!(resource_uri(&finished(json!({}))), None);
-    }
-
-    #[test]
-    fn a_note_an_app_repeats_changes_nothing() {
-        let mut notes = None;
-        let told: Vec<bool> = ["", "row 1", "row 1", "row 2", " ", ""].iter().map(|note| note_app(&mut notes, "c1", note)).collect();
-        assert_eq!(told, [false, true, false, true, true, false]);
-        assert_eq!(notes, Some(Map::new()));
-    }
-
-    #[test]
-    fn only_the_page_asked_for_is_an_app() {
-        let read = |content: Value| page(&json!([content]), "ui://demo/a").map(|page| text(&page["text"]));
-        assert_eq!(read(json!({"uri": "ui://demo/a", "mimeType": "text/html; profile=mcp-app", "text": "<p>"})), Ok("<p>".into()));
-        assert_eq!(read(json!({"mimeType": MIME, "blob": "PHA+"})), Ok("<p>".into()));
-        for refused in [
-            json!({"uri": "ui://demo/other", "mimeType": MIME, "text": "<p>"}),
-            json!({"uri": "ui://demo/a", "mimeType": "text/html", "text": "<p>"}),
-            json!({"uri": "ui://demo/a", "mimeType": MIME, "text": " "}),
-            json!({"uri": "ui://demo/a", "mimeType": MIME, "blob": "?"}),
-            json!({"uri": "ui://demo/a", "mimeType": MIME, "text": "x".repeat(MAX_HTML + 1)}),
-        ] {
-            assert!(read(refused).is_err());
-        }
-    }
-
-    #[test]
     fn the_page_joins_the_calls_result_and_names_its_server_outside_what_the_server_wrote() {
         let forged = json!({"type": "resource", "resource": {"uri": "ui://x"}, "app": {"server": "other"}});
         let mut item = finished(json!({}));

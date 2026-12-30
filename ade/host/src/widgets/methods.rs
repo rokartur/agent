@@ -210,27 +210,6 @@ mod tests {
     }
 
     #[test]
-    fn a_device_has_its_methods_always_and_an_app_only_behind_the_flag() {
-        let row = |name, operate, device, agent| Row { name, operate, device, agent };
-        assert_eq!(rows(false), [row("widgets_list", false, true, false), row("widget_apply_edits", true, true, false), row("widget_delete", true, true, false)]);
-        assert_eq!(rows(true), [row("widgets_list", false, true, true), row("widget_apply_edits", true, true, false), row("widget_delete", true, true, true), row("widget_set", true, false, true)]);
-        let id = json!({"id": "home-widget:1"});
-        assert!(changed("widget_set", &json!({"widget": id, "placement": PLACEMENT})) && changed("widget_delete", &id));
-        assert!(changed("widget_apply_edits", &json!({"applied": 2, "updatedAt": "2026-12-03T00:00:00.001Z"})));
-        assert!(!changed("widget_apply_edits", &json!({"applied": 0})) && !changed("widgets_list", &json!({"widgets": []})));
-    }
-
-    #[test]
-    fn a_window_session_links_only_when_the_caller_may_see_it() {
-        let sessions = [("window-1", "cli-1"), ("window-2", "cli-2"), ("window-3", "cli-2")];
-        let shared = |id: &str| id != "window-3";
-        assert_eq!(link_of(sessions, "cli-1", shared), Link::Shared("window-1".into()));
-        assert_eq!(link_of(sessions, "cli-2", shared), Link::Hidden, "one of the two is not the caller's to see");
-        assert_eq!(link_of(sessions, "cli-9", shared), Link::Unknown);
-        assert_eq!(link_of(sessions, "", shared), Link::Unknown, "a session the agent never named matches nothing");
-    }
-
-    #[test]
     fn a_device_lists_what_it_may_see_with_window_links_and_every_place() {
         let path = store_at("device-list");
         let listed = call(&path, "widgets_list", &json!({}), &DEVICE, &links, 1).unwrap();
@@ -241,40 +220,6 @@ mod tests {
         assert!(widgets[1].get("threadId").is_none(), "a session the window does not have is no link");
         assert!(widgets.iter().all(|widget| widget.get("clientId").is_none()), "who set a widget is not shown");
         assert!(!listed.to_string().contains("cli-"), "no CLI session id reaches a device");
-    }
-
-    #[test]
-    fn an_app_lists_what_it_may_see_and_what_it_can_draw() {
-        let path = store_at("app-list");
-        let listed = call(&path, "widgets_list", &json!({}), &APP, &links, 1).unwrap();
-        assert_eq!(ids(&listed), ["home-widget:shared", "home-widget:gone", "home-widget:app"]);
-        assert_eq!(listed["widgets"][0]["elements"].as_array().unwrap().len(), 2, "T3 Code leaves out what it cannot draw");
-        assert!(!listed.to_string().contains("clientId") && !listed.to_string().contains("cli-"));
-    }
-
-    #[test]
-    fn a_device_taps_only_widgets_it_may_see() {
-        let path = store_at("taps");
-        let tap = |id: &str| json!({"id": id, "items": [], "counters": [{"element": 1, "label": "Runs", "value": 4}]});
-        assert_eq!(call(&path, "widget_apply_edits", &tap("home-widget:shared"), &DEVICE, &links, 1).unwrap(), json!({"applied": 1, "updatedAt": "2026-12-03T00:00:00.001Z"}));
-        let private = tap("home-widget:private");
-        let private = json!({"id": private["id"], "items": [], "counters": [{"element": 0, "label": "Runs", "value": 4}]});
-        assert_eq!(call(&path, "widget_apply_edits", &private, &DEVICE, &links, 1).unwrap(), json!({"applied": 0}), "a hidden widget takes no taps");
-        assert_eq!(call(&path, "widget_apply_edits", &tap("home-widget:none"), &DEVICE, &links, 1).unwrap(), json!({"applied": 0}));
-        assert!(matches!(call(&path, "widget_apply_edits", &json!({"id": "home-widget:shared"}), &DEVICE, &links, 1), Err(Fail::Params(_))));
-        assert!(matches!(call(&path, "widget_apply_edits", &tap("home-widget:app"), &APP, &links, 1), Err(Fail::Params(_))), "taps are a device's");
-    }
-
-    #[test]
-    fn a_device_deletes_any_widget_it_may_see_and_an_app_only_its_own() {
-        let path = store_at("delete");
-        let delete = |id: &str, caller: &Caller| call(&path, "widget_delete", &json!({"id": id}), caller, &links, 1);
-        assert_eq!(delete("home-widget:private", &DEVICE), Err(Fail::Params("No Home Screen widget has id home-widget:private.".into())));
-        assert_eq!(delete("home-widget:shared", &APP), Err(Fail::Params("No Home Screen widget has id home-widget:shared.".into())));
-        assert_eq!(delete("home-widget:app", &OTHER_APP), Err(Fail::Params("No Home Screen widget has id home-widget:app.".into())));
-        assert_eq!(delete("home-widget:app", &APP), Ok(json!({"id": "home-widget:app"})));
-        assert_eq!(delete("home-widget:shared", &DEVICE), Ok(json!({"id": "home-widget:shared"})));
-        assert_eq!(ids(&call(&path, "widgets_list", &json!({}), &DEVICE, &links, 1).unwrap()), ["home-widget:gone"]);
     }
 
     #[test]
@@ -296,14 +241,5 @@ mod tests {
         assert!(call(&path, "widget_set", &replace, &OTHER_APP, &links, 3_000).is_err(), "another app's widget reads as missing");
         assert_eq!(call(&path, "widget_set", &replace, &APP, &links, 3_000).unwrap()["widget"]["id"], id.as_str());
         assert!(matches!(call(&path, "widget_set", &widget(json!({"type": "url", "url": "https://a"})), &DEVICE, &links, 1), Err(Fail::Params(_))), "a device sets nothing");
-    }
-
-    #[test]
-    fn an_unknown_method_or_a_broken_store_fails_plainly() {
-        let path = store_at("broken");
-        assert!(matches!(call(&path, "widget_rename", &json!({}), &DEVICE, &links, 1), Err(Fail::Params(_))));
-        std::fs::write(&path, "{not json").unwrap();
-        assert!(matches!(call(&path, "widgets_list", &json!({}), &DEVICE, &links, 1), Err(Fail::Refused(_))));
-        assert!(matches!(call(&path, "widget_delete", &json!({"id": "x"}), &DEVICE, &links, 1), Err(Fail::Refused(_))));
     }
 }

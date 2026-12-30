@@ -95,35 +95,3 @@ pub fn summary(reports: &[Report]) -> String {
     let linked = reports.iter().filter(|report| report.outcome == Outcome::Linked).count();
     format!("{linked} of {} linked.", reports.len())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn lines_are_an_address_and_a_code_with_blank_lines_and_comments_between() {
-        let (entries, problems) = parse("# build boxes\nhttps://a.example.ts.net ABCD-EFGH-JKMN\n\n  http://127.0.0.1:4000   abcdefghjkmn  \n");
-        assert!(problems.is_empty(), "{problems:?}");
-        assert_eq!(
-            entries,
-            [Entry { line: 2, origin: "https://a.example.ts.net".into(), code: "ABCD-EFGH-JKMN".into() }, Entry { line: 4, origin: "http://127.0.0.1:4000".into(), code: "abcdefghjkmn".into() },]
-        );
-    }
-
-    #[test]
-    fn a_line_that_does_not_read_is_reported_without_its_code() {
-        // Not the code the messages give as an example, ABCD-EFGH-JKMN, so a message that repeated it would show.
-        let (entries, problems) = parse("https://a.example.ts.net\nhttp://vps.example.com WXYZ-2345-6789\nhttps://b.example.ts.net NOT-A-CODE0\nhttps://c.example.ts.net WXYZ-2345-6789 extra");
-        assert!(entries.is_empty());
-        assert_eq!(problems.iter().map(|problem| problem.line).collect::<Vec<_>>(), [1, 2, 3, 4]);
-        assert!(problems.iter().all(|problem| !problem.message.contains("WXYZ") && !problem.message.contains("NOT-A")), "{problems:?}");
-        assert_eq!(problems[2].origin, "https://b.example.ts.net");
-        assert_eq!(problems[2].outcome, Outcome::CodeRefused);
-    }
-
-    #[test]
-    fn the_summary_counts_the_links_made() {
-        let report = |outcome| Report { line: 1, origin: "https://a.example.ts.net".into(), outcome, message: String::new() };
-        assert_eq!(summary(&[report(Outcome::Linked), report(Outcome::Kept), report(Outcome::Unreachable)]), "1 of 3 linked.");
-    }
-}

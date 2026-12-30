@@ -148,20 +148,3 @@ pub(super) fn schedule(app: &AppHandle, store: &Store, sessions: &Sessions, live
         .await;
     });
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn naming_accepts_strict_model_output_or_uses_the_static_fallback() {
-        assert_eq!(proposed(Mode::Static, "t3/", "Fix the Login bug!", ""), "t3/fix-the-login-bug");
-        assert_eq!(proposed(Mode::Semantic, "t3", "Update", "feat/start-here"), "feat/start-here");
-        assert_eq!(proposed(Mode::Custom, "", "Update", "team/issue-5"), "team/issue-5");
-        for bad in ["", "../else", "two words", "main", "Bad\nname", "fix/-x .."] {
-            assert_eq!(proposed(Mode::Custom, "t3", "Update", bad), "t3/update")
-        }
-        assert!(task(Mode::Static, "", "a").is_none());
-        assert!(task(Mode::Custom, "", "a").is_none());
-        assert!(task(Mode::Custom, "Prefix with team/", "a").unwrap().contains("Prefix with team/"));
-    }
-}

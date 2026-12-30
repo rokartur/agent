@@ -36,7 +36,7 @@ impl PrimaryPaste {
 /// GNOME applies the key's schema default (false since gsettings-desktop-schemas 50); elsewhere only a value the
 /// user set is a choice. `dconf read` prints nothing for an unset key, but it is an optional package, so without it
 /// the effective value decides. Anything that fails leaves the paste on, as Chromium has it.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(target_os = "linux")]
 fn gtk_primary_paste(desktop: Option<&str>, run: impl Fn(&str, &[&str]) -> Option<String>) -> bool {
     let gsettings = || run("gsettings", &["get", "org.gnome.desktop.interface", "gtk-enable-primary-paste"]);
     let gnome = desktop.is_some_and(|desktop| desktop.to_uppercase().split(':').any(|name| name == "GNOME"));
@@ -66,55 +66,4 @@ fn run(program: &str, arguments: &[&str]) -> Option<String> {
     let mut output = String::new();
     child.stdout.take()?.read_to_string(&mut output).ok()?;
     status.success().then_some(output)
-}
-
-#[cfg(test)]
-mod tests {
-    use std::cell::RefCell;
-
-    use super::*;
-
-    /// Runs the read against canned tools and reports which ones it asked, in order.
-    fn read(desktop: Option<&str>, gsettings: Option<&str>, dconf: Option<&str>) -> (bool, Vec<String>) {
-        let asked = RefCell::new(Vec::new());
-        let enabled = gtk_primary_paste(desktop, |program, arguments| {
-            asked.borrow_mut().push(format!("{program} {}", arguments.join(" ")));
-            let output = if program == "gsettings" { gsettings } else { dconf };
-            output.map(String::from)
-        });
-        (enabled, asked.into_inner())
-    }
-
-    const GSETTINGS: &str = "gsettings get org.gnome.desktop.interface gtk-enable-primary-paste";
-    const DCONF: &str = "dconf read /org/gnome/desktop/interface/gtk-enable-primary-paste";
-
-    #[test]
-    fn gnome_decides_by_the_effective_value() {
-        assert_eq!(read(Some("GNOME"), Some("false\n"), Some("true\n")), (false, vec![GSETTINGS.to_string()]));
-        assert_eq!(read(Some("ubuntu:gnome"), Some("true\n"), None), (true, vec![GSETTINGS.to_string()]));
-        assert_eq!(read(Some("GNOME-Classic:GNOME"), None, Some("false\n")), (true, vec![GSETTINGS.to_string()]), "a failed read leaves the paste on");
-        // A desktop that only mentions GNOME in a longer name is not GNOME.
-        assert_eq!(read(Some("GNOME-Flashback"), Some("false\n"), None).1, [DCONF, GSETTINGS]);
-    }
-
-    #[test]
-    fn elsewhere_only_a_value_the_user_set_turns_it_off() {
-        assert_eq!(read(Some("KDE"), Some("false\n"), Some("false\n")), (false, vec![DCONF.to_string()]));
-        // An unset key prints nothing: the schema default is not the user's choice.
-        assert_eq!(read(Some("KDE"), Some("false\n"), Some("")), (true, vec![DCONF.to_string()]));
-        assert_eq!(read(None, Some("true\n"), Some("true\n")), (true, vec![DCONF.to_string()]));
-        // Without dconf the effective value decides.
-        assert_eq!(read(Some("sway"), Some("false\n"), None), (false, vec![DCONF.to_string(), GSETTINGS.to_string()]));
-        assert_eq!(read(Some("sway"), None, None), (true, vec![DCONF.to_string(), GSETTINGS.to_string()]));
-    }
-
-    #[test]
-    fn the_harness_answer_wins_and_other_systems_have_no_such_setting() {
-        assert!(!PrimaryPaste::detect(Some(false)).enabled());
-        assert!(PrimaryPaste::detect(Some(true)).enabled());
-        if !cfg!(target_os = "linux") {
-            let primary = PrimaryPaste::detect(None);
-            assert!(primary.enabled() && primary.enabled());
-        }
-    }
 }

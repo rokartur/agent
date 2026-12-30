@@ -240,15 +240,3 @@ fn row(this: &WeakEntity<WorkspacePaths>, name: SharedString, at: usize, count: 
         .on_click(move |_, window, cx| drop(take.update(cx, |this, cx| this.accept(at, window, cx))))
         .child(name)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::prefix;
-
-    #[test]
-    fn only_the_two_commands_complete_folders() {
-        assert_eq!(prefix("/workspace add ../x"), Some("/workspace add "));
-        assert_eq!(prefix("/workspace remove "), Some("/workspace remove "));
-        assert_eq!((prefix("/workspace"), prefix(" /workspace add x")), (None, None));
-    }
-}

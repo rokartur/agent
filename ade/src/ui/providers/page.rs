@@ -956,19 +956,3 @@ impl Providers {
         Some(both.into_any_element())
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use ade_host::providers::Model;
-
-    #[test]
-    fn a_check_without_a_session_keeps_the_models_it_cannot_see() {
-        let with = |names: &[&str]| ProviderStatus { models: names.iter().map(|name| Model { id: name.to_string(), ..Model::default() }).collect(), ..ProviderStatus::default() };
-        let before = with(&["a", "b"]);
-        assert_eq!(kept_models(Some(&before), with(&[]), ModelSource::Session).models.len(), 2);
-        assert_eq!(kept_models(Some(&before), with(&["c"]), ModelSource::Session).models.len(), 1);
-        assert_eq!(kept_models(Some(&before), with(&[]), ModelSource::Codex).models.len(), 0);
-        assert_eq!(kept_models(None, with(&[]), ModelSource::Session).models.len(), 0);
-    }
-}

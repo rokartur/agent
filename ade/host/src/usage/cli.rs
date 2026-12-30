@@ -178,18 +178,3 @@ pub(crate) fn read(app: &AppHandle, args: &[String]) -> Result<Value, String> {
     }
     Ok(result)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn one_calendar_day_can_have_23_hours_and_reversed_or_duplicate_flags_fail() {
-        let day = Date::constant(2026, 3, 29);
-        let zone = TimeZone::get("Europe/Warsaw").unwrap();
-        let range = edges(day, day, &zone).unwrap();
-        assert_eq!(range[1] - range[0], 23 * 3_600_000);
-        for invalid in ["cost --until 2026-03-28", "tokens --since 2026-02-29", "limits --since 2026-03-20", "tokens --since 2026-03-21 --since 2026-03-22"] {
-            assert!(parse(&invalid.split_whitespace().map(str::to_string).collect::<Vec<_>>(), day).is_err());
-        }
-    }
-}

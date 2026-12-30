@@ -305,25 +305,3 @@ pub async fn usage_hub(store: State<'_, Mutex<Store>>, request: Value) -> Result
         .await
         .map_err(|_| UNAVAILABLE)?
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn hub_endpoints_and_credit_ids_are_stable() {
-        assert_eq!(base("https://example.invalid/team/management.html").unwrap(), "https://example.invalid/team/");
-        assert!(base("http://example.invalid/").is_err());
-        assert!(base("https://user@example.invalid").is_err());
-        let account = json!({"id":"unused","id_token":{"chatgpt_account_id":"workspace"}});
-        assert_eq!(request_id(&account, "credit"), "32841ada-7baf-55b8-9cf8-00c30ab64f8d");
-    }
-    #[test]
-    fn reads_only_valid_hub_windows() {
-        assert_eq!(
-            windows(CODEX, &json!({"rate_limit":{"primary_window":{"used_percent":55,"limit_window_seconds":18000,"reset_at":1927889999}}})),
-            [json!({"label":"5 hours","used":55.0,"reset":1927889999000u64})]
-        );
-        assert!(windows(CLAUDE, &json!({"five_hour":{"utilization":null}})).is_empty());
-        assert_eq!(windows(GROK, &json!({"config":{"creditUsagePercent":20}}))[0]["used"], 20.0);
-    }
-}

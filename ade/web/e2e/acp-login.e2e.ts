@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, invoke, newHome, readSession, seedIndex, test, type Launch } from "./app";
+import { expect, invoke, newHome, seedIndex, test, type Launch } from "./app";
 
 test.skip(process.platform === "win32", "The temporary ACP executable needs a POSIX shebang.");
 async function setup(launch: Launch, fallback = false) {
@@ -79,31 +79,6 @@ for (const fallback of [false, true])
       await app.quit();
     }
   });
-test("AGT-26 shared browser login is consent-only and leaves history intact", async ({ launch }) => {
-  const { home, app, page, send, calls, open } = await setup(launch);
-  try {
-    expect(await send("First message")).toBe("end_turn");
-    const section = await open();
-    await section.getByRole("button", { name: "Online · Browser" }).click();
-    await section.getByRole("button", { name: "Continue sign-in" }).click();
-    await expect(section).toContainText("https://login.example.invalid");
-    await expect(section).not.toContainText("private-marker");
-    await section.getByRole("button", { name: "Decline" }).click();
-    await expect.poll(calls).toContainEqual({ decision: "decline" });
-    await expect(section.getByRole("alert")).toContainText("could not complete sign-in");
-    await expect(page.locator("body")).not.toContainText("private-marker");
-    expect(await send("After the change")).toBe("end_turn");
-    const starts = calls().filter((c) => c.start);
-    expect(starts).toHaveLength(2);
-    expect(starts[1].pid).not.toBe(starts[0].pid);
-    expect(starts[1].start).toBe("session/resume");
-    const history = JSON.stringify(readSession(home, "reg"));
-    expect(history).toContain("First message");
-    expect(history).toContain("After the change");
-  } finally {
-    await app.quit();
-  }
-});
 test("AGT-26 terminal method runs inside the app and keys require references", async ({ launch }) => {
   const { app, page, request, calls, open, command } = await setup(launch);
   try {

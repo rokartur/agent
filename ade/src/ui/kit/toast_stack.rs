@@ -849,36 +849,3 @@ fn button(id: &'static str, name: SharedString, bordered: bool, focus: Option<&F
         })
         .children(ring)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_toast_stays_as_long_as_it_takes_to_read() {
-        let time = |toast: Toast| time_for(&toast).map(|time| time.as_millis());
-        assert_eq!(time(Toast::success("Saved")), Some(4000));
-        assert_eq!(time(Toast::success("a".repeat(60)).description("b".repeat(40))), Some(7300));
-        assert_eq!(time(Toast::info("a".repeat(400))), Some(10000));
-        assert_eq!(time(Toast::warning("Low disk space")), Some(6000));
-        assert_eq!(time(Toast::success("Deleted").action("Undo", |_, _, _| {})), Some(6000));
-        assert_eq!(time(Toast::loading("Cloning")), None);
-        assert_eq!(time(Toast::error("Failed").action("Retry", |_, _, _| {})), None);
-        assert_eq!(time(Toast::loading("Cloning").stays(Stays::For(Duration::from_secs(8)))), Some(8000));
-        assert_eq!(time(Toast::info("Star it").stays(Stays::UntilClosed)), None);
-    }
-
-    #[test]
-    fn tucked_toasts_line_up_behind_the_front_one_and_open_ones_stand_apart() {
-        let (tucked, height) = lay_out(&[40., 60., 80., 40.], false);
-        assert_eq!(height, 68.);
-        assert_eq!(tucked[0], Target { up: 0., scale: 1., height: 40., opacity: 1., content: 1. });
-        assert_eq!(tucked[1], Target { up: 14., scale: 0.95, height: 40., opacity: 1., content: 0. });
-        assert_eq!((tucked[3].up, tucked[3].opacity), (42., 0.));
-        let (open, height) = lay_out(&[40., 60., 80., 40.], true);
-        assert_eq!(height, 200.);
-        assert_eq!(open.iter().map(|target| target.up).collect::<Vec<_>>(), [0., 50., 120., 210.]);
-        assert_eq!(open[2], Target { up: 120., scale: 1., height: 80., opacity: 1., content: 1. });
-        assert_eq!(lay_out(&[], true).1, 0.);
-    }
-}

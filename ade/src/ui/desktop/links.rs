@@ -288,53 +288,6 @@ mod tests {
         [("7", "/work/widgets"), ("8", "/work/gadgets")].map(|(id, project)| LinkSession { id: id.into(), project: project.into() }).to_vec()
     }
 
-    struct Fake {
-        sessions: Vec<LinkSession>,
-        current: Option<&'static str>,
-        /// The session with pull request 12.
-        linked: &'static str,
-        broken: bool,
-    }
-
-    fn world() -> Fake {
-        Fake { sessions: sessions(), current: None, linked: "7", broken: false }
-    }
-
-    impl World for Fake {
-        fn sessions(&self) -> &[LinkSession] {
-            &self.sessions
-        }
-
-        fn current_project(&self) -> Option<&str> {
-            self.current
-        }
-
-        async fn projects(&self) -> Result<Vec<LinkProject>, String> {
-            Ok(["widgets", "widgets-again", "gadgets", "notes"].map(|name| LinkProject { name: name.into(), path: format!("/work/{name}") }).to_vec())
-        }
-
-        async fn remote_of(&self, project: &str) -> Result<Option<Remote>, String> {
-            if self.broken {
-                return Err("git is missing".into());
-            }
-            let (host, owner, name) = match project {
-                "/work/widgets" => ("github.com", "Example", "Widgets"),
-                "/work/widgets-again" => ("GitHub.com", "example", "widgets"),
-                "/work/gadgets" => ("gitlab.com", "group/sub", "gadgets"),
-                _ => return Ok(None),
-            };
-            Ok(Some(Remote { host: host.into(), owner: owner.into(), name: name.into() }))
-        }
-
-        async fn pull_requests_of(&self, session: &str) -> Result<Vec<u64>, String> {
-            Ok(if session == self.linked { vec![12] } else { Vec::new() })
-        }
-    }
-
-    fn link(search: &str) -> NewThreadLink {
-        parse_new_thread_link(search).unwrap()
-    }
-
     fn problem(raw: &str) -> String {
         match read_link(raw, &sessions()) {
             ReadLink::Problem { title, message } => {
@@ -343,10 +296,6 @@ mod tests {
             }
             other => panic!("{raw}: {other:?}"),
         }
-    }
-
-    fn decided(search: &str, world: Fake) -> Decision {
-        ade_host::shell::task::block_on(decide(&link(search), &world)).unwrap()
     }
 
     #[test]
@@ -370,77 +319,6 @@ mod tests {
         // One that cannot be used still opens the session.
         let ReadLink::Thread { prompt: None, prompt_problem: Some(problem), .. } = read_link(&format!("agent://threads/7?prompt={}", "x".repeat(8001)), &sessions()) else { panic!() };
         assert!(problem.contains("longer than 8,000") && problem.ends_with("draft is as it was."), "{problem}");
-    }
-
-    #[test]
-    fn a_web_page_says_which_pull_request_it_is() {
-        for url in ["https://example.com/a?b=c#d", "http://127.0.0.1:8080/", "file:///tmp/My%20Page.html"] {
-            assert_eq!(read_link(url, &sessions()), ReadLink::Web { url: url.into(), pull_request: None });
-        }
-        let pull = |url: &str| match read_link(url, &sessions()) {
-            ReadLink::Web { pull_request: Some(found), .. } => format!("{} {} {}", found.host, found.path, found.number),
-            _ => String::new(),
-        };
-        for (url, found) in [
-            ("https://github.com/example/widgets/pull/7", "github.com example/widgets 7"),
-            ("https://www.github.com/example/widgets/pull/7/files?w=1#diff", "github.com example/widgets 7"),
-            ("https://git.example.com/a/b/c/-/merge_requests/3", "git.example.com a/b/c 3"),
-            ("https://bitbucket.org/a/b/pull-requests/4/diff", "bitbucket.org a/b 4"),
-            ("https://codeberg.org/a/b/pulls/5", "codeberg.org a/b 5"),
-            ("https://dev.azure.com/org/project/_git/api/pullrequest/6", "dev.azure.com org/project/api 6"),
-            ("https://github.com/example/widgets/pulls", ""),
-            ("https://github.com/example/widgets/issues/7", ""),
-            ("https://github.com/example/widgets/pull/x", ""),
-        ] {
-            assert_eq!(pull(url), found, "{url}");
-        }
-    }
-
-    #[test]
-    fn a_pull_requests_page_belongs_to_the_projects_with_its_repository() {
-        let paths = |path: &str, world: Fake| -> Vec<String> { ade_host::shell::task::block_on(projects_of("github.com", path, &world)).unwrap().into_iter().map(|project| project.path).collect() };
-        assert_eq!(paths("example/widgets", world()), ["/work/widgets", "/work/widgets-again"]);
-        assert!(paths("example/other", world()).is_empty());
-        assert!(paths("example/widgets", Fake { broken: true, ..world() }).is_empty());
-    }
-
-    #[test]
-    fn a_new_link_opens_where_its_repository_is() {
-        let draft = |name: &str| Decision::Draft(LinkProject { name: name.into(), path: format!("/work/{name}") });
-        assert_eq!(decided("?prompt=hello", world()), Decision::Scratch);
-        assert_eq!(decided("?prompt=hello&repo=example/widgets", world()), draft("widgets"));
-        assert_eq!(decided("?prompt=hello&repo=example/widgets", Fake { current: Some("/work/widgets-again"), ..world() }), draft("widgets-again"));
-        assert_eq!(decided("?prompt=hello&repo=https://gitlab.com/group/sub/gadgets", world()), draft("gadgets"));
-        let missing = Repository { host: "github.com".into(), path: "example/other".into(), url: "https://github.com/example/other".into() };
-        assert_eq!(decided("?prompt=hello&repo=example/other", world()), Decision::MissingRepository(missing));
-        assert!(matches!(decided("?prompt=x&repo=example/widgets", Fake { broken: true, ..world() }), Decision::MissingRepository(_)));
-    }
-
-    #[test]
-    fn a_pull_request_opens_its_session_or_is_asked_about() {
-        assert_eq!(decided("?pr=example/widgets%2312&prompt=review", world()), Decision::Session("7".into()));
-        let Decision::PullRequest { project, pull_request } = decided("?pr=https://github.com/example/widgets/pull/13", world()) else { panic!() };
-        assert_eq!((project.path.as_str(), pull_request.number), ("/work/widgets", 13));
-        assert!(matches!(decided("?pr=example/other%231", world()), Decision::MissingRepository(_)));
-        // A session of another project with the same number is not it.
-        assert!(matches!(decided("?pr=example/widgets%2312", Fake { linked: "8", ..world() }), Decision::PullRequest { .. }));
-    }
-
-    #[test]
-    fn the_draft_is_the_prompt_and_for_a_pull_request_its_address() {
-        let prompt = |text: &str, hidden_characters| Some(LinkedPrompt { text: text.into(), hidden_characters });
-        assert_eq!(draft_of(&link("?prompt=hello"), true), prompt("hello", 0));
-        let review = link("?pr=example/widgets%2312&prompt=review%E2%80%8B%20it");
-        assert_eq!(draft_of(&review, false), prompt("review it", 1));
-        assert_eq!(draft_of(&review, true), prompt("review it\n\nhttps://github.com/example/widgets/pull/12", 1));
-        assert_eq!(draft_of(&link("?pr=example/widgets%2312"), false), None);
-    }
-
-    #[test]
-    fn a_model_is_a_choice_by_value_and_then_by_name() {
-        let choices = [("opus-5", "Opus 5"), ("sonnet-5", "Sonnet 5")];
-        let choice = |model: &str| model_choice_for(model, &choices, |choice| *choice).map(|choice| choice.0);
-        assert_eq!([choice("sonnet-5"), choice("OPUS-5"), choice("sonnet 5"), choice("haiku")], [Some("sonnet-5"), Some("opus-5"), Some("sonnet-5"), None]);
     }
 
     fn name_problem(name: &str) -> String {

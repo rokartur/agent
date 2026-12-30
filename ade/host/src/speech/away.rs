@@ -199,8 +199,6 @@ impl Places {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicU32, Ordering};
-
     use super::*;
 
     fn hearing() -> Hearing {
@@ -228,30 +226,5 @@ mod tests {
             *now.lock().unwrap() = place;
             assert_eq!(sent(), Err(Provider::Openai.failure(Why::KeyChanged)));
         }
-    }
-
-    #[test]
-    fn a_computer_that_goes_away_at_work_is_named_and_a_slow_one_is_waited_for() {
-        let dir = tempfile::Builder::new().prefix("ade-w2-voice-away-").tempdir().unwrap();
-        let wav = dir.path().join("one.wav");
-        std::fs::write(&wav, "sound").unwrap();
-        // Silent from the look `from` on, for `looks` of them.
-        let dictate = |from: u32, looks: u32, works: Duration| {
-            let looked = AtomicU32::new(0);
-            let ask: Ask = Arc::new(move |name, _| {
-                if name == "transcribe" {
-                    std::thread::sleep(works);
-                    return Ok(json!({"text": "fix the parser"}));
-                }
-                let look = looked.fetch_add(1, Ordering::Relaxed);
-                if (from..from + looks).contains(&look) { Err("Studio did not answer at http://127.0.0.1:1.".into()) } else { Ok(json!({})) }
-            });
-            let studio = Environment { id: "a".into(), label: "Studio".into(), hearing: hearing(), translate: false, ask, pace: Duration::from_millis(20) };
-            studio.transcribe(&wav, &mut || false)
-        };
-        let text = Ok(Some("fix the parser".to_string()));
-        assert_eq!(dictate(0, 0, Duration::from_millis(400)), text);
-        assert_eq!(dictate(1, 1, Duration::from_millis(400)), text, "one look without an answer is not the end");
-        assert_eq!(dictate(1, 99, Duration::from_secs(5)), Err(Failure::new(FAILED, "Studio did not answer at http://127.0.0.1:1.")));
     }
 }

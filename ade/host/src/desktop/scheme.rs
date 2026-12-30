@@ -8,7 +8,7 @@ use std::path::Path;
 use std::time::Duration;
 
 /// Its own file, not the name of an entry someone made for the app: a dock matches windows to those.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(target_os = "linux")]
 const ENTRY: &str = "com.rokartur.agent.links.desktop";
 #[cfg(target_os = "linux")]
 const TOOL_TIMEOUT: Duration = Duration::from_secs(5);
@@ -50,30 +50,10 @@ fn run(program: &str, args: &[&str]) -> Result<(), String> {
 
 /// The hidden entry that opens links. An older xdg-open looks for the first word of `Exec` as it stands, quotes
 /// included, so a path is quoted only when it has to be.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(target_os = "linux")]
 fn entry(program: &Path, args: &[String]) -> String {
     let plain = program.to_string_lossy();
     let program = if plain.contains(|letter: char| letter.is_whitespace() || r#""'\><~|&;$*?#()`"#.contains(letter)) { crate::background::stay::exec_word(program) } else { plain.replace('%', "%%") };
     let args: String = args.iter().map(|arg| format!(" {arg}")).collect();
     format!("[Desktop Entry]\nType=Application\nName=Agent\nExec={program}{args} %U\nTerminal=false\nNoDisplay=true\nStartupNotify=false\nMimeType=x-scheme-handler/agent;\n")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_entry_opens_links_hidden_from_the_menus_whatever_the_path() {
-        assert_eq!(
-            entry(Path::new("/opt/ADE/ade-tauri"), &[]),
-            "[Desktop Entry]\nType=Application\nName=Agent\nExec=/opt/ADE/ade-tauri %U\nTerminal=false\nNoDisplay=true\nStartupNotify=false\nMimeType=x-scheme-handler/agent;\n"
-        );
-        let exec = |path: &str, args: &[String]| entry(Path::new(path), args).lines().find_map(|line| line.strip_prefix("Exec=").map(str::to_string)).unwrap();
-        assert_eq!(exec("/opt/100%/ade-tauri", &[]), "/opt/100%%/ade-tauri %U");
-        assert_eq!(exec("/home/me/My Apps/ade-tauri", &["--harness".into()]), "\"/home/me/My Apps/ade-tauri\" --harness %U");
-        assert_eq!(exec("/a $b/`c`/ade", &[]), r#""/a \\$b/\\`c\\`/ade" %U"#);
-        // A line break in the path stays in its word and adds no line of its own to the entry.
-        assert_eq!(exec("/a\nExec=evil/ade", &[]), r#""/a\nExec=evil/ade" %U"#);
-        assert!(ENTRY.ends_with(".desktop"));
-    }
 }

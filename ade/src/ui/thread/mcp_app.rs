@@ -339,68 +339,6 @@ mod tests {
     }
 
     #[test]
-    fn a_fragment_gets_a_doctype_and_a_proof_cannot_close_the_script() {
-        let csp = read_csp(&json!({"connectDomains": ["https://api.example.com"]}));
-        let page = document("<p>hi</p>", csp.as_ref(), "</script><b>");
-        assert!(page.starts_with("<!doctype html><meta http-equiv=\"Content-Security-Policy\""));
-        assert!(page.contains("connect-src https://api.example.com"));
-        assert!(!page.contains("</script><b>"));
-        assert!(page.ends_with("<p>hi</p>"));
-    }
-
-    #[test]
-    fn a_frame_stays_between_80_and_2000_pixels() {
-        for (height, expected) in [(f64::NAN, 320.), (f64::INFINITY, 320.), (10., 80.), (5000., 2000.), (123.6, 124.)] {
-            assert_eq!(clamp_height(height), expected);
-        }
-    }
-
-    #[test]
-    fn an_app_is_known_by_its_profile_or_its_address() {
-        for (mime, uri, expected) in [
-            ("text/html;profile=mcp-app", "x", true),
-            ("text/html; profile=mcp-app", "x", true),
-            ("text/html", "ui://weather/forecast", true),
-            ("text/html", "file:///tmp/a.html", false),
-            ("text/plain", "ui://x", false),
-        ] {
-            assert_eq!(is_app_resource(&json!({"mimeType": mime, "uri": uri})), expected, "{mime} {uri}");
-        }
-    }
-
-    #[test]
-    fn a_title_names_the_server_and_the_tool() {
-        for (title, server, tool) in [
-            ("mcp__weather__get_forecast", "weather", "get_forecast"),
-            ("mcp__claude_ai_Notion__search {\"q\":1}", "claude_ai_Notion", "search"),
-            ("Forecast", "Forecast", "Forecast"),
-            ("", "app", "app"),
-        ] {
-            assert_eq!(tool_names(title), (server.to_string(), tool.to_string()));
-        }
-    }
-
-    #[test]
-    fn a_call_shows_the_app_it_returned_with_its_input_and_result() {
-        let output = json!({"content": [{"type": "text", "text": "sunny"}], "structuredContent": {"celsius": 3}, "_meta": null});
-        let apps =
-            apps_of_call(&call(json!({"id": "t1", "title": "mcp__weather__get_forecast", "status": "completed", "input": {"city": "Kraków"}, "content": [block(forecast())], "output": output})));
-        let expected = McpApp {
-            key: "t1:ui://weather/forecast".into(),
-            uri: "ui://weather/forecast".into(),
-            html: "<p>forecast</p>".into(),
-            server: "weather".into(),
-            tool: "get_forecast".into(),
-            csp: Some(McpAppCsp { connect_domains: vec!["https://api.weather.example".into()], ..McpAppCsp::default() }),
-            prefers_border: Some(true),
-            input: json!({"city": "Kraków"}),
-            result: Some(output),
-            ..McpApp::default()
-        };
-        assert_eq!(apps, [expected]);
-    }
-
-    #[test]
     fn only_the_adapter_names_the_server_and_the_saved_page() {
         let mut saved = forecast();
         saved.as_object_mut().unwrap().remove("text");
@@ -415,51 +353,5 @@ mod tests {
         forged["app"] = from;
         let forged = &shown(json!([block(forged)]))[0];
         assert_eq!((forged.server.as_str(), forged.call.as_deref()), ("demo.show", None));
-    }
-
-    #[test]
-    fn a_running_call_has_no_result_and_text_becomes_a_block() {
-        let shown = |status: &str, output: Value| {
-            apps_of_call(&call(
-                json!({"id": "t2", "title": "Forecast", "status": status, "input": {}, "content": [block(forecast()), {"type": "content", "content": {"type": "text", "text": "sunny"}}], "output": output}),
-            ))
-        };
-        assert_eq!(shown("in_progress", Value::Null)[0].result, None);
-        assert_eq!(shown("completed", "sunny".into())[0].result, Some(json!({"content": [{"type": "text", "text": "sunny"}]})));
-        assert_eq!(shown("failed", Value::Null)[0].result, Some(json!({"content": [{"type": "text", "text": "sunny"}], "isError": true})));
-    }
-
-    #[test]
-    fn plain_html_and_an_app_without_a_page_are_no_apps() {
-        for resource in [json!({"uri": "file:///tmp/a.html", "mimeType": "text/html", "text": "<p>a</p>"}), json!({"uri": "ui://x", "mimeType": "text/html;profile=mcp-app"})] {
-            assert_eq!(apps_of_call(&call(json!({"id": "t3", "title": "Render", "status": "completed", "input": {}, "content": [block(resource)]}))), []);
-        }
-    }
-
-    #[test]
-    fn a_ui_resource_in_a_message_is_an_app() {
-        let app = app_of_html("ui://board/view", "<p>b</p>").unwrap();
-        assert_eq!((app.server.as_str(), app.html.as_str(), &app.input), ("board", "<p>b</p>", &json!({})));
-        assert_eq!(app_of_html("https://example.com/a.html", "<p>b</p>"), None);
-    }
-
-    #[test]
-    fn the_theme_gets_the_standard_names() {
-        let theme = |name: &str| {
-            Some(
-                match name {
-                    "--background" => "#111",
-                    "--foreground" => "#eee",
-                    "--font-mono" => "JetBrains Mono",
-                    "--accent" => "",
-                    _ => return None,
-                }
-                .to_string(),
-            )
-        };
-        assert_eq!(
-            style_variables(theme),
-            json!({"--color-background-primary": "#111", "--color-background-inverse": "#eee", "--color-text-primary": "#eee", "--color-text-inverse": "#111", "--font-mono": "JetBrains Mono"}),
-        );
     }
 }

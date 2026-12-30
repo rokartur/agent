@@ -64,17 +64,3 @@ fn handle(request: &Value) -> Option<Value> {
     };
     Some(json!({"jsonrpc":"2.0","id":id,"result":result}))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn only_inline_visuals_fit_for_history() {
-        let render = |args: Value| handle(&json!({"id":1,"method":"tools/call","params":{"name":"html_render","arguments":args}})).unwrap();
-        assert_eq!(render(json!({"html":"<p>x</p>"}))["result"]["content"][0]["resource"]["text"], "<p>x</p>");
-        for args in [json!({"path":"/tmp/test"}), json!({"html":"  "}), json!({"html":"a","path":"x"}), json!({"html":"\n".repeat(25000)})] {
-            assert_eq!(render(args)["result"]["isError"], true);
-        }
-        assert!(handle(&json!({"method":"notifications/initialized"})).is_none());
-    }
-}

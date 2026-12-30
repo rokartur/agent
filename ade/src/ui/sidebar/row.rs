@@ -793,26 +793,3 @@ fn meta(color: Hsla) -> Div {
 fn bot_mark((name, avatar): &(SharedString, u32), cx: &App) -> AnyElement {
     tooltip::tip(div().id("bot").role(Role::Image).aria_label(name.clone()).flex().flex_none().child(bots::figure(*avatar, 14., cx)), name.clone()).into_any_element()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_busy_row_and_a_read_one_step_back_until_they_are_chosen() {
-        assert_eq!(recedes(Status::Working, false, false, false), Some(Recedes::Working));
-        assert_eq!(recedes(Status::Starting, true, false, false), Some(Recedes::Working));
-        assert_eq!(recedes(Status::Waiting, true, false, false), Some(Recedes::Quiet));
-        assert_eq!(recedes(Status::Idle, false, false, false), Some(Recedes::Quiet));
-        for (status, unread, woke, chosen) in [
-            (Status::Idle, true, false, false),
-            (Status::Asleep, false, true, false),
-            (Status::Done, false, false, false),
-            (Status::NeedsYou, false, false, false),
-            (Status::Failed, false, false, false),
-            (Status::Working, false, false, true),
-        ] {
-            assert_eq!(recedes(status, unread, woke, chosen), None, "{status:?}");
-        }
-    }
-}

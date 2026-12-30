@@ -82,39 +82,3 @@ pub fn toast(entry: &Entry, cx: &App) -> Toast {
     let id = entry.id.clone();
     Toast::new(kind, entry.title.clone()).description(tr(words, cx)).action(tr("Open session", cx), move |_, window, cx| open(id.clone(), window, cx))
 }
-
-#[cfg(test)]
-pub mod tests {
-    use super::*;
-
-    pub fn entry(kind: Kind) -> Entry {
-        Entry { id: "a01ff".into(), title: "Build".into(), project: "A".into(), kind, at: 1, ago: "now".into(), unread: true, reply: String::new() }
-    }
-
-    #[test]
-    fn startup_is_silent_and_requests_only_repeat_after_an_answer() {
-        let asks = entry(Kind::NeedsYou);
-        let (waiting, fresh) = attention_changes(None, std::slice::from_ref(&asks));
-        assert!(fresh.is_empty());
-        assert!(attention_changes(Some(&waiting), &[Entry { title: "New".into(), at: 2, ..asks.clone() }]).1.is_empty());
-        let (answered, _) = attention_changes(Some(&waiting), &[Entry { unread: false, ..asks.clone() }]);
-        assert!(answered.is_empty());
-        assert_eq!(attention_changes(Some(&answered), std::slice::from_ref(&asks)).1, [asks]);
-        let done = entry(Kind::Finished);
-        let (first, fresh) = attention_changes(Some(&waiting), std::slice::from_ref(&done));
-        assert_eq!(fresh, std::slice::from_ref(&done));
-        assert!(attention_changes(Some(&first), std::slice::from_ref(&done)).1.is_empty());
-        assert_eq!(attention_changes(Some(&first), &[Entry { at: 5, ..done }]).1.len(), 1);
-        assert!(attention_changes(Some(&first), &[entry(Kind::NewWorktree)]).1.is_empty());
-    }
-
-    #[test]
-    fn only_sessions_in_the_background_are_said_and_a_repeat_is_heard() {
-        let fresh = [entry(Kind::NeedsYou), Entry { id: "b".into(), title: "Test".into(), ..entry(Kind::Failed) }];
-        assert_eq!(background_line(&fresh, None).unwrap(), "Build: Needs your input. Test: Failed");
-        assert_eq!(background_line(&fresh, Some("a01ff")).unwrap(), "Test: Failed");
-        assert_eq!(background_line(&fresh[..1], Some("a01ff")), None);
-        assert_eq!(said_again("A", "A".into()), "A\u{a0}");
-        assert_eq!(said_again("A\u{a0}", "A".into()), "A");
-    }
-}

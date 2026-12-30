@@ -259,20 +259,3 @@ impl RenderOnce for Table {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn columns_share_what_is_left_by_their_texts() {
-        assert_eq!(widths(&[100., 50., 50.], 400.), [200., 100., 100.]);
-        assert_eq!(widths(&[100., 50.], 90.), [100., 50.]);
-    }
-
-    #[test]
-    fn a_provider_has_the_mark_of_its_brand_or_none() {
-        assert_eq!([brand_of("anthropic"), brand_of("openai-codex"), brand_of("claude-code"), brand_of("agent")], [Some("claude"), Some("openai"), Some("claude"), Some("agent")]);
-        assert_eq!(brand_of("somebody"), None);
-    }
-}

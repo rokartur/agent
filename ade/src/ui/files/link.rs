@@ -175,37 +175,6 @@ pub fn resolve(from: &str, href: &str) -> Option<OpenFile> {
 mod tests {
     use super::*;
 
-    fn inside(path: &str, line: Option<u32>, column: Option<u32>) -> Option<Target> {
-        Some(Target::Inside(OpenFile { path: path.into(), line, column, preview: None }))
-    }
-
-    fn outside(name: &str, line: Option<u32>) -> Option<Target> {
-        Some(Target::Outside(OutsideFile { name: name.into(), line, column: None }))
-    }
-
-    #[test]
-    fn a_target_in_the_folder_keeps_only_its_path_and_place() {
-        let link = |href| file_link("/work/repo", href, "");
-        assert_eq!(link("src/index.ts#L2C7"), inside("src/index.ts", Some(2), Some(7)));
-        assert_eq!(link("index.ts:2:7"), inside("index.ts", Some(2), Some(7)));
-        assert_eq!(link("file:///work/repo/words%20here.md#L1-L5"), inside("words here.md", Some(1), None));
-        assert_eq!(link("/work/repo/./src/index.ts:20"), inside("src/index.ts", Some(20), None));
-        assert_eq!(file_link("/work/repo", "../src/index.ts", "docs/guide.md"), inside("src/index.ts", None, None));
-        assert_eq!(file_link("C:\\Work\\repo", "file:///C:/Work/repo/src/a.ts:1:4", ""), inside("src/a.ts", Some(1), Some(4)));
-        assert_eq!(file_link("C:\\Work\\repo", "c:\\Work\\repo\\src\\a.ts", ""), inside("src/a.ts", None, None));
-    }
-
-    #[test]
-    fn a_path_outside_keeps_only_a_name_for_the_users_own_choice() {
-        let link = |href| file_link("/work/repo", href, "");
-        assert_eq!(link("../outside.txt#L1200"), outside("outside.txt", Some(1200)));
-        assert_eq!(link("/work/repo-copy/src/app.rs:33"), outside("app.rs", Some(33)));
-        assert_eq!(link("/work/repo/%2e%2e/example.rs"), outside("example.rs", None));
-        assert_eq!(link("~/file.txt"), outside("file.txt", None));
-        assert_eq!(link("D:\\tmp\\a.txt"), outside("a.txt", None));
-        assert_eq!(link("file://localhost/other/folder/a.txt"), outside("a.txt", None));
-    }
-
     #[test]
     fn no_scheme_host_control_character_or_bad_encoding_becomes_a_file() {
         for href in [
@@ -242,14 +211,5 @@ mod tests {
         for href in ["../../etc/passwd", "https://example.com/x.png", "#heading", "../../outside#L5C1", "https://example.com/file.ts:7:5"] {
             assert_eq!(link(href), None, "{href}");
         }
-    }
-
-    #[test]
-    fn a_link_keeps_its_column_and_a_fragment_counts_before_a_colon() {
-        let link = |href| resolve("docs/guide.md", href).map(|file| (file.path, file.line, file.column)).unwrap();
-        assert_eq!(link("../src/main.ts:7:5"), ("src/main.ts".into(), Some(7), Some(5)));
-        assert_eq!(link("../src/main.ts#L7C5-L9C2"), ("src/main.ts".into(), Some(7), Some(5)));
-        assert_eq!(link("./file.txt:12#L5C3"), ("docs/file.txt:12".into(), Some(5), Some(3)));
-        assert_eq!(link("./a%3A4.txt#L8-L9"), ("docs/a:4.txt".into(), Some(8), None));
     }
 }

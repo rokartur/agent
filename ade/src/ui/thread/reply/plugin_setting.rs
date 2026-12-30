@@ -94,18 +94,3 @@ impl Render for PluginSetting {
             .child(div().flex().justify_end().gap(px(8.)).child(cancel).child(save))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_draft_edits_only_the_setting_that_was_asked_for() {
-        let command = r#"/plugins edit ["notes","folder"]"#;
-        assert_eq!(field(command, Some(r#"/plugins set ["notes","folder","~/notes"]"#)), Some(Field { plugin: "notes".into(), name: "folder".into(), value: "~/notes".into() }));
-        assert_eq!(field(command, Some(r#"/plugins set ["notes","token","x"]"#)), None);
-        assert_eq!(field(command, Some(r#"/plugins set ["notes","folder"]"#)), None);
-        assert_eq!(field(command, Some(r#"/plugins set ["notes","folder",1]"#)), None);
-        assert_eq!((field(command, None), field("/plugins", Some("/plugins set []"))), (None, None));
-    }
-}

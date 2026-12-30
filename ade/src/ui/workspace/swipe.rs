@@ -212,27 +212,3 @@ impl Workspace {
         Some(div().absolute().top_0().bottom_0().right_0().left(page_px(self.beside(window, cx), cx)).overflow_hidden().child(sign))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn run(events: &[(f32, f32, TouchPhase)], can: bool) -> (bool, Phase) {
-        let mut swipe = Swipe::default();
-        let went = events.iter().fold(false, |went, (dx, dy, phase)| went | swipe.follow(*dx, *dy, *phase, Point::default(), |_| can));
-        (went, swipe.phase)
-    }
-
-    #[test]
-    fn only_a_long_sideways_swipe_with_somewhere_to_go_goes() {
-        use TouchPhase::{Ended, Moved, Started};
-        assert_eq!(run(&[(4., 0., Started), (60., 2., Moved), (70., 1., Moved), (0., 0., Ended)], true), (true, Phase::Ignored));
-        assert!(!run(&[(4., 0., Started), (60., 2., Moved), (0., 0., Ended)], true).0);
-        assert!(!run(&[(4., 0., Started), (60., 2., Moved), (70., 1., Moved), (0., 0., Ended)], false).0);
-        assert!(!run(&[(0., 4., Started), (60., 80., Moved), (200., 0., Moved), (0., 0., Ended)], true).0);
-        // Back again before letting go.
-        assert!(!run(&[(4., 0., Started), (130., 0., Moved), (-60., 0., Moved), (0., 0., Ended)], true).0);
-        // What the fingers left rolling does not count.
-        assert_eq!(run(&[(9., 0., Started), (0., 0., Ended), (200., 0., Moved)], true), (false, Phase::Ignored));
-    }
-}

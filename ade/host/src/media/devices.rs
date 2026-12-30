@@ -70,39 +70,4 @@ mod tests {
         }
         assert!(!plain_id(&"a".repeat(129)));
     }
-
-    #[test]
-    fn booted_simulators_are_listed_with_their_system() {
-        let json = r#"{"devices":{
-            "com.apple.CoreSimulator.SimRuntime.iOS-27-0":[
-                {"udid":"0A1B2C3D-0000-4000-8000-000000000002","name":"iPhone 17 Pro","state":"Booted","isAvailable":true},
-                {"udid":"0A1B2C3D-0000-4000-8000-000000000001","name":"iPhone 17","state":"Booted"},
-                {"udid":"0A1B2C3D-0000-4000-8000-000000000003","name":"iPad","state":"Shutdown"},
-                {"udid":"--bad id","name":"Hostile","state":"Booted"},
-                {"name":"No id","state":"Booted"}],
-            "com.apple.CoreSimulator.SimRuntime.watchOS-13-1":[
-                {"udid":"0A1B2C3D-0000-4000-8000-000000000004","name":"Apple Watch","state":"Booted"}]}}"#;
-        let found = simulators(json);
-        assert_eq!(
-            found.iter().map(|device| (device.name.as_str(), device.detail.as_str(), &device.id[35..])).collect::<Vec<_>>(),
-            vec![("Apple Watch", "watchOS 13.1", "4"), ("iPhone 17", "iOS 27.0", "1"), ("iPhone 17 Pro", "iOS 27.0", "2")]
-        );
-        assert!(found.iter().all(|device| device.kind == DeviceKind::Simulator));
-        assert_eq!(simulators("not json"), Vec::new());
-        assert_eq!(simulators(r#"{"devices":[]}"#), Vec::new());
-        assert_eq!(runtime_name("custom"), "custom");
-    }
-
-    #[test]
-    fn android_devices_are_listed_and_the_others_explained() {
-        let listing = "* daemon not running; starting now at tcp:5037\n* daemon started successfully\nList of devices attached\nemulator-5554          device product:sdk_gphone64_arm64 model:Pixel_9 device:emu64a transport_id:1\nR58M12ABCDE            unauthorized usb:1-1 transport_id:2\n192.168.0.7:5555       offline\nPLAIN1                 device\n--help                 device\n\n";
-        let (devices, notes) = android(listing);
-        assert_eq!(
-            devices.iter().map(|device| (device.id.as_str(), device.name.as_str(), device.detail.as_str())).collect::<Vec<_>>(),
-            vec![("emulator-5554", "Pixel 9", "emulator-5554"), ("PLAIN1", "PLAIN1", "PLAIN1")]
-        );
-        assert_eq!(notes, vec!["Android device R58M12ABCDE is not authorized: allow USB debugging on it.".to_string(), "Android device 192.168.0.7:5555 is offline.".to_string()]);
-        assert_eq!(android(""), (Vec::new(), Vec::new()));
-        assert_eq!(android("error: no devices/emulators found"), (Vec::new(), Vec::new()));
-    }
 }

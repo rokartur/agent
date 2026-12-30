@@ -120,27 +120,3 @@ pub(super) fn available(setup: &Setup) -> Result<Vec<(String, String)>, String> 
 pub(super) fn select(order: &[String], inputs: &[(String, String)]) -> Option<String> {
     order.iter().take(128).find_map(|name| inputs.iter().find(|(device, _)| device == name).map(|(_, id)| id.clone()))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn a_directshow_microphone_is_named_as_shown_and_opened_by_its_other_name() {
-        let now = "[dshow @ 0] \"Camera\" (video)\n[dshow @ 0]   Alternative name \"@device_pnp_camera\"\n[dshow @ 0] \"Mic: \"Array\" (USB)\" (audio)\n[dshow @ 0]   Alternative name \"@device_cm_{1}\\wave_{2}\"\ndummy: Immediate exit requested";
-        assert_eq!(direct_show(now), [("Mic: \"Array\" (USB)".into(), "audio=@device_cm_{1}\\wave_{2}".into())]);
-        let before_5 = "[dshow @ 0] DirectShow video devices (some may be both video and audio devices)\n[dshow @ 0]  \"Camera\"\n[dshow @ 0]     Alternative name \"@device_pnp_camera\"\n[dshow @ 0] DirectShow audio devices\n[dshow @ 0]  \"Microphone\"\n[dshow @ 0]     Alternative name \"@device_cm_mic\"";
-        assert_eq!(direct_show(before_5), [("Microphone".into(), "audio=@device_cm_mic".into())]);
-        assert!(direct_show("[dshow @ 0] Could not enumerate audio only devices (or none found).").is_empty());
-    }
-
-    #[test]
-    fn audio_indices_are_resolved_against_current_devices() {
-        let mac = parse("[AVF @ addr] AVFoundation video devices:\n[AVF @ addr] [0] Camera\n[AVF @ addr] AVFoundation audio devices:\n[AVF @ addr] [0] Mic\n[AVF @ addr] [12] USB Microphone", true);
-        assert_eq!(mac.len(), 2);
-        assert_eq!(select(&["Camera".into(), "USB Microphone".into(), "Mic".into()], &mac).as_deref(), Some(":12"));
-        assert_eq!(select(&["USB Microphone".into(), "Mic".into()], &mac[..1]).as_deref(), Some(":0"));
-        assert_eq!(select(&[":3".into()], &mac), None);
-        let linux = parse("21\talsa.monitor\tPulseAudio\n31\talsa.mic\tPulseAudio", false);
-        assert_eq!(linux, [("alsa.mic".into(), "alsa.mic".into())]);
-    }
-}

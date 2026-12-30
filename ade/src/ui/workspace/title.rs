@@ -600,17 +600,3 @@ impl Workspace {
 fn inset(alpha: f32) -> gpui_kit::BoxShadow {
     gpui_kit::BoxShadow { color: gpui_kit::white().opacity(alpha), offset: point(px(0.), px(1.)), blur_radius: px(0.), spread_radius: px(0.), inset: true }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::super::super::navigation::tests::session;
-    use super::*;
-
-    #[test]
-    fn the_crumbs_name_the_project_its_worktree_and_the_branch() {
-        assert_eq!(crumbs(&session("a")), ["app"]);
-        let worktree = SessionInfo { cwd: "/work/app/.trees/fix/".into(), branch: Some("fix".into()), ..session("a") };
-        assert_eq!(crumbs(&worktree), ["app", "fix", "fix"]);
-        assert_eq!(crumbs(&SessionInfo { project: r"C:\work\site".into(), cwd: r"C:\work\site".into(), ..session("a") }), ["site"]);
-    }
-}

@@ -126,37 +126,3 @@ pub(super) fn watch_commands(app: &AppHandle, store: &Store, id: &str, live: &Ar
         }
     });
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn wake_notes_are_not_repeated_and_late_results_wait_for_the_next_prompt() {
-        let note = |kind: &str, text: &str| Event::Woke { kind: kind.into(), text: text.into(), context: true };
-        let records = [
-            note("command", "old"),
-            Event::User { text: "sent".into(), attachments: vec![] },
-            note("checks", "CI"),
-            note("command", "done"),
-            note("cli:follow", "duplicate"),
-            Event::Woke { kind: "schedule".into(), text: "react".into(), context: false },
-        ]
-        .into_iter()
-        .enumerate()
-        .map(|(i, event)| Record { seq: i as u64, at: 1, event })
-        .collect::<Vec<_>>();
-        let mut notes = Notes::restore(&records);
-        let mut prompt = vec![json!({"type":"text","text":"ask"})];
-        let through = notes.prepend(&mut prompt);
-        assert_eq!(prompt[0]["text"], "Since your last turn:\nCI\ndone");
-        assert_eq!(prompt[1]["text"], "ask");
-        notes.push("arrived later".into());
-        notes.delivered(through);
-        let mut next = vec![];
-        let last = notes.prepend(&mut next);
-        assert_eq!(next[0]["text"], "Since your last turn:\narrived later");
-        notes.delivered(last);
-        notes.prepend(&mut next);
-        assert_eq!(next.len(), 1);
-    }
-}

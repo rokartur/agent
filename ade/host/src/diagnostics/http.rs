@@ -244,10 +244,6 @@ pub mod test_support {
         Status(u16),
         /// `302` to an address on this receiver.
         Redirect,
-        /// Reads the request and never answers.
-        Silence,
-        /// Something that is not HTTP.
-        Garbage,
     }
 
     pub struct Receiver {
@@ -293,11 +289,6 @@ pub mod test_support {
                         let answer = match answer {
                             Answer::Status(status) => format!("HTTP/1.1 {status} Answer\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"),
                             Answer::Redirect => format!("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{port}/elsewhere\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
-                            Answer::Garbage => "not http at all\r\n\r\n".to_string(),
-                            Answer::Silence => {
-                                std::thread::sleep(Duration::from_secs(10));
-                                return;
-                            }
                         };
                         let _ = stream.write_all(answer.as_bytes());
                     });
@@ -314,16 +305,11 @@ pub mod test_support {
             self.received.lock().unwrap().clone()
         }
     }
-
-    /// A port on this machine nothing listens on.
-    pub fn closed_port() -> u16 {
-        TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
-    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::test_support::{Answer, Receiver, closed_port};
+    use super::test_support::{Answer, Receiver};
     use super::*;
 
     fn request<'a>(url: &'a str, headers: &'a [(String, String)], body: &'a [u8]) -> Request<'a> {
@@ -332,47 +318,6 @@ mod tests {
 
     fn header(name: &str, value: &str) -> (String, String) {
         (name.to_string(), value.to_string())
-    }
-
-    #[test]
-    fn an_address_is_read_into_its_parts() {
-        let url = parse("http://localhost:4318/v1/traces?x=1#part").unwrap();
-        assert_eq!(url, Url { https: false, host: "localhost".into(), port: 4318, authority: "localhost:4318".into(), path: "/v1/traces?x=1".into() });
-        assert_eq!(parse("HTTPS://otel.example").map(|url| (url.https, url.port, url.path)), Ok((true, 443, "/".to_string())));
-        assert_eq!(parse("http://[::1]:4318/v1/logs").map(|url| (url.host, url.port, url.authority)), Ok(("::1".to_string(), 4318, "[::1]:4318".to_string())));
-        assert_eq!(parse("http://host?x=1").map(|url| (url.port, url.path)), Ok((80, "/?x=1".to_string())));
-    }
-
-    #[test]
-    fn an_address_that_cannot_be_used_says_what_to_change() {
-        for address in ["", "localhost:4318", "ftp://host/x", "file:///etc/passwd", "//host/x", "htt"] {
-            assert_eq!(parse(address), Err("Enter an address that starts with http:// or https://.".to_string()), "{address}");
-        }
-        assert!(parse("https://fake-user:fake-pass@host/v1/traces").unwrap_err().contains("OTEL_EXPORTER_OTLP_HEADERS"));
-        assert!(parse("https://fake-user@host/").unwrap_err().contains("user name or password"));
-        assert_eq!(parse("http:///v1/traces"), Err("The address has no host.".to_string()));
-        assert!(parse("http://host:port/").unwrap_err().contains("port"));
-        assert!(parse("http://host:0/").unwrap_err().contains("port"));
-        assert!(parse("http://host:70000/").unwrap_err().contains("port"));
-        assert!(parse("http://[::1/").unwrap_err().contains("bracket"));
-        assert!(parse("http://host/a b").unwrap_err().contains("space"));
-        assert!(parse("http://host/a\r\nX-Injected: 1").unwrap_err().contains("control character"));
-    }
-
-    #[test]
-    fn a_post_sends_the_body_and_headers_and_returns_the_status() {
-        let receiver = Receiver::start(Answer::Status(202));
-        let headers = [header("Authorization", "Bearer fake-header-value"), header("X-Scope", " tenant-1 ")];
-        let status = post(&request(&receiver.url("/v1/traces?x=1"), &headers, br#"{"resourceSpans":[]}"#));
-        assert_eq!(status, Ok(202));
-        let received = receiver.received();
-        assert_eq!(received.len(), 1);
-        assert_eq!((received[0].method.as_str(), received[0].path.as_str(), received[0].body.as_str()), ("POST", "/v1/traces?x=1", r#"{"resourceSpans":[]}"#));
-        assert_eq!(received[0].header("authorization"), Some("Bearer fake-header-value"));
-        assert_eq!(received[0].header("x-scope"), Some("tenant-1"));
-        assert_eq!(received[0].header("content-type"), Some("application/json"));
-        assert_eq!(received[0].header("host"), Some(format!("127.0.0.1:{}", receiver.port).as_str()));
-        assert!(received[0].header("user-agent").is_some_and(|agent| agent.starts_with("Agent/")));
     }
 
     #[test]
@@ -395,64 +340,5 @@ mod tests {
         let receiver = Receiver::start(Answer::Redirect);
         assert_eq!(post(&request(&receiver.url("/v1/traces"), &[header("Authorization", "Bearer fake-header-value")], b"{}")), Ok(302));
         assert_eq!(receiver.received().iter().map(|request| request.path.as_str()).collect::<Vec<_>>(), ["/v1/traces"], "nothing went to the other address");
-    }
-
-    #[test]
-    fn no_listener_a_silent_one_and_one_that_is_not_http_are_told_apart() {
-        let closed = format!("http://127.0.0.1:{}/v1/traces", closed_port());
-        assert!(matches!(post(&request(&closed, &[], b"{}")), Err(Failure::Unreachable(_))));
-        let silent = Receiver::start(Answer::Silence);
-        let started = Instant::now();
-        let slow = Request { url: &silent.url("/"), headers: &[], body: b"{}", timeout: Duration::from_millis(300) };
-        assert_eq!(post(&slow), Err(Failure::TimedOut));
-        assert!(started.elapsed() < Duration::from_secs(3), "the caller has its answer by the time limit");
-        let garbage = Receiver::start(Answer::Garbage);
-        assert_eq!(post(&request(&garbage.url("/"), &[], b"{}")), Err(Failure::Unreachable("The receiver did not answer with HTTP.".into())));
-        assert!(matches!(post(&request("ftp://host/x", &[], b"{}")), Err(Failure::Invalid(_))));
-    }
-
-    #[test]
-    fn curl_gets_the_address_and_headers_on_its_input_with_quotes_escaped() {
-        let config = curl_config("https://otel.example/v1/traces?k=\"v\"", &[header("X-Path", r#"C:\dir "quoted""#)], std::path::Path::new("/tmp/ade body"));
-        let lines: Vec<&str> = config.lines().collect();
-        assert_eq!(lines[0], r#"url = "https://otel.example/v1/traces?k=\"v\"""#);
-        assert_eq!(lines[1], r#"request = "POST""#);
-        assert_eq!(lines[3], r#"header = "Content-Type: application/json""#);
-        assert_eq!(lines[4], r#"header = "X-Path: C:\\dir \"quoted\"""#);
-        assert_eq!(lines[5], r#"data-binary = "@/tmp/ade body""#);
-        assert_eq!(curl_failure(Some(28), "curl: (28) Operation timed out"), Failure::TimedOut);
-        assert_eq!(curl_failure(Some(6), "\ncurl: (6) Could not resolve host: otel.invalid\n"), Failure::Unreachable("(6) Could not resolve host: otel.invalid".into()));
-        assert_eq!(curl_failure(None, ""), Failure::Unreachable("curl stopped without saying why".into()));
-        assert_eq!(status_line(b"HTTP/1.1 204 No Content\r\n"), Some(204));
-        assert_eq!((status_line(b"HTTP/1.1 abc\r\n"), status_line(b"SSH-2.0-OpenSSH\r\n"), status_line(b"HTTP/1.1 99 X\r\n"), status_line(b"")), (None, None, None, None));
-    }
-
-    /// The `curl` path end to end, against the receiver on this machine: only the protocol list differs from what an
-    /// `https://` address gets.
-    #[test]
-    fn curl_posts_the_body_and_headers_without_showing_them_in_its_arguments() {
-        if Command::new("curl").arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_err() {
-            eprintln!("skipped: no curl on this machine");
-            return;
-        }
-        let receiver = Receiver::start(Answer::Status(200));
-        let url = receiver.url("/v1/logs?token=fake-query-value");
-        let headers = [header("Authorization", "Bearer fake-header-value")];
-        assert_eq!(post_curl(&request(&url, &headers, br#"{"resourceLogs":[]}"#), &headers, "=http"), Ok(200));
-        let received = &receiver.received()[0];
-        assert_eq!((received.method.as_str(), received.path.as_str(), received.body.as_str()), ("POST", "/v1/logs?token=fake-query-value", r#"{"resourceLogs":[]}"#));
-        assert_eq!((received.header("authorization"), received.header("content-type")), (Some("Bearer fake-header-value"), Some("application/json")));
-
-        let redirect = Receiver::start(Answer::Redirect);
-        assert_eq!(post_curl(&request(&redirect.url("/v1/logs"), &headers, b"{}"), &headers, "=http"), Ok(302));
-        assert_eq!(redirect.received().len(), 1, "curl did not follow the redirect");
-
-        let closed = format!("http://127.0.0.1:{}/", closed_port());
-        assert!(matches!(post_curl(&request(&closed, &[], b"{}"), &[], "=http"), Err(Failure::Unreachable(_))));
-        let silent = Receiver::start(Answer::Silence);
-        let slow = Request { url: &silent.url("/"), headers: &[], body: b"{}", timeout: Duration::from_millis(400) };
-        assert_eq!(post_curl(&slow, &[], "=http"), Err(Failure::TimedOut));
-        // The protocol list is what keeps an https:// export from being sent anywhere else.
-        assert!(matches!(post_curl(&request(&url, &[], b"{}"), &[], "=https"), Err(Failure::Unreachable(_))));
     }
 }

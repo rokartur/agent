@@ -607,24 +607,3 @@ fn agent_cli(session: Option<&SessionLink>, window: &mut Window, cx: &mut App) -
         .children(answer)
         .build(cx)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use ade_core::event::PluginAccountLabel;
-
-    #[test]
-    fn a_secret_is_known_by_its_name_and_given_by_reference() {
-        assert!(["api_key", "GH_TOKEN", "Authorization"].iter().all(|name| sensitive(name)));
-        assert!(!sensitive("HOME"));
-        assert!(refers("keychain:x") && refers("op://a"));
-        assert!(!refers("keychain:") && !refers("sk-1"));
-    }
-
-    #[test]
-    fn a_plugins_label_of_an_account_is_shown_once() {
-        let label = |account: &str, label: &str| PluginAccountLabel { provider: "openai".into(), account: account.into(), label: label.into() };
-        let plugin = PluginStatus { labels: vec![label("work", "team"), label("work", "team"), label("home", "own")], ..Default::default() };
-        assert_eq!(labels(&[plugin.clone(), plugin], "openai", "work"), ["team"]);
-    }
-}

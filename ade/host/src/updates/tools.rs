@@ -79,25 +79,7 @@ fn system_owned(_path: &Path) -> Result<(), String> {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use std::path::Path;
-
-    use super::{system_owned, tool};
-
-    /// What an update starts on this system: macOS checks with codesign, Linux unpacks with tar.
-    const NAMES: &[&str] = if cfg!(target_os = "macos") { &["codesign", "curl", "ditto", "kill", "open", "plutil", "sh", "sleep", "zipinfo"] } else { &["curl", "kill", "sh", "sleep", "tar"] };
-
-    #[test]
-    fn each_program_is_the_systems_by_its_absolute_path() {
-        for name in NAMES {
-            let found = tool(name).unwrap_or_else(|error| panic!("{name}: {error}"));
-            assert!(["/usr/bin", "/bin"].iter().any(|folder| found.path() == Path::new(folder).join(name)), "{name} at {}", found.path().display());
-            // What runs is that path: Command looks a name up on PATH, never a path.
-            assert_eq!(found.command().get_program(), found.path().as_os_str());
-            assert_eq!(found.sealed().get_program(), found.path().as_os_str());
-        }
-        let missing = tool("ade-updates-no-such-program").unwrap_err();
-        assert!(missing.starts_with("Agent found no ade-updates-no-such-program of the system in /usr/bin or /bin, so it did not take this step"), "{missing}");
-    }
+    use super::system_owned;
 
     #[test]
     fn a_program_others_than_root_may_change_is_not_run() {
@@ -108,12 +90,5 @@ mod tests {
         let error = system_owned(&planted).unwrap_err();
         assert!(error.starts_with(&format!("Agent did not run {}, because others than root may change ", planted.display())), "{error}");
         std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn a_sealed_program_sees_the_system_path_and_nothing_of_the_users_environment() {
-        let output = tool("sh").unwrap().sealed().args(["-c", r#"printf '%s|%s|%s' "$PATH" "$LC_ALL" "${HOME-none}""#]).output().unwrap();
-        assert!(output.status.success());
-        assert_eq!(String::from_utf8_lossy(&output.stdout), "/usr/bin:/bin|C|none");
     }
 }

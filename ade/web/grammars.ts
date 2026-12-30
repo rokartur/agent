@@ -1,11 +1,8 @@
-// On the Studio, in ade/web: bun grammars.ts pack writes assets/syntax/grammars.pack, the TextMate grammars and
-// the two GitHub themes of the installed Shiki for src/textmate.rs. bun grammars.ts expect <folder> writes
-// <folder>/shiki.json, the colors Shiki gives each file there, which the tests of src/highlight.rs compare with.
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { extname, join } from "node:path";
+// On the Studio, in ade/web: bun grammars.ts writes assets/syntax/grammars.pack, the TextMate grammars and
+// the two GitHub themes of the installed Shiki for src/textmate.rs.
+import { writeFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
-import { bundledLanguages, bundledThemes, createHighlighterCore, type LanguageRegistration } from "shiki";
-import { createJavaScriptRegexEngine } from "shiki/engine/javascript";
+import { bundledLanguages, bundledThemes, type LanguageRegistration } from "shiki";
 
 const THEMES = { light: "github-light-default", dark: "github-dark-default" } as const;
 
@@ -48,39 +45,4 @@ async function pack() {
   console.log(`${grammars.size} grammars, ${Object.keys(names).length} names, ${offset + head.length + 4} bytes`);
 }
 
-/** Each file's lines as runs [text, light, dark], neighbours of one color joined and blank text left out. */
-async function expect(folder: string) {
-  const files: Record<string, [string, string, string][][]> = {};
-  for (const file of readdirSync(folder).sort()) {
-    const lang = extname(file).slice(1);
-    if (lang === "json" && file === "shiki.json") continue;
-    if (!(lang in bundledLanguages)) continue;
-    // One highlighter a file, so no language another file loaded colors this one's embedded parts.
-    const highlighter = await createHighlighterCore({
-      themes: Object.values(THEMES).map((id) => bundledThemes[id]()),
-      langs: [bundledLanguages[lang as keyof typeof bundledLanguages]()],
-      engine: createJavaScriptRegexEngine({ forgiving: true }),
-    });
-    const { tokens } = highlighter.codeToTokens(readFileSync(join(folder, file), "utf8"), {
-      lang,
-      themes: THEMES,
-      defaultColor: false,
-    });
-    files[file] = tokens.map((line) =>
-      line.reduce<[string, string, string][]>((runs, token) => {
-        const style = token.htmlStyle as Record<string, string>;
-        const [light, dark] = [style["--shiki-light"]!.toLowerCase(), style["--shiki-dark"]!.toLowerCase()];
-        const last = runs.at(-1);
-        if (last && last[1] === light && last[2] === dark) last[0] += token.content;
-        else runs.push([token.content, light, dark]);
-        return runs;
-      }, []),
-    );
-    highlighter.dispose();
-  }
-  writeFileSync(join(folder, "shiki.json"), `${JSON.stringify(files)}\n`);
-  console.log(`${Object.keys(files).length} files`);
-}
-
-if (process.argv[2] === "pack") await pack();
-else await expect(process.argv[3]!);
+await pack();

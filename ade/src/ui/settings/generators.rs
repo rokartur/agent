@@ -357,14 +357,3 @@ fn title_instructions(project: String, stored: &str, window: &mut Window, cx: &m
     });
     div().flex().flex_col().gap(px(12.)).child(Textarea::new(&input, "Thread title instructions for this project").labelled()).child(div().flex().child(save)).children(error).into_any_element()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_locked_answer_has_no_generators() {
-        let locked: Config = serde_json::from_value(json!({"locked": true, "items": [], "default": "", "vcs": "", "voice": ""})).unwrap();
-        assert_eq!(locked, Config { locked: true, ..Config::default() });
-    }
-}

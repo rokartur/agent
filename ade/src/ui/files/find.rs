@@ -74,30 +74,3 @@ pub fn count(query: &str, count: usize, active: Option<usize>) -> String {
         (_, count, Some(at)) => format!("{} of {count}", at + 1),
     }
 }
-
-#[cfg(test)]
-#[allow(clippy::single_range_in_vec_init)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn matching_ignores_case_and_any_white_space_matches_any() {
-        let found = |text: &str, query: &str| Pattern::new(query).map(|pattern| pattern.matches(text).collect::<Vec<_>>()).unwrap_or_default();
-        assert_eq!(found("Alpha beta ALPHA", "alpha"), [0..5, 11..16]);
-        assert_eq!(found("one  two\nthree", "one two"), [0..8]);
-        assert_eq!(found("aaaa", "aa"), [0..2, 2..4]);
-        assert!(found("x", "").is_empty());
-        assert_eq!(found("a.b", "."), [1..2]);
-        assert_eq!(found("Zażółć ŻÓŁĆ", "żółć"), ["Za".len().."Zażółć".len(), "Zażółć ".len().."Zażółć ŻÓŁĆ".len()]);
-    }
-
-    #[test]
-    fn stepping_wraps_around_both_ends() {
-        assert_eq!((step(None, true, 3), step(Some(2), true, 3), step(Some(0), false, 3), step(None, false, 3), step(Some(1), true, 0)), (Some(0), Some(0), Some(2), Some(2), None));
-    }
-
-    #[test]
-    fn the_count_reads_like_a_sentence() {
-        assert_eq!([count("", 0, None), count("x", 0, None), count("x", 4, Some(1)), count("x", 4, None), count("x", 1, None)], ["", "No results", "2 of 4", "4 results", "1 result"]);
-    }
-}

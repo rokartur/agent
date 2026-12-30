@@ -1,7 +1,7 @@
 // A picture of the window, read pixel by pixel: what a page answered with computed colors, the app answers with paint.
 import { inflateSync } from "node:zlib";
 
-export type Color = [red: number, green: number, blue: number];
+type Color = [red: number, green: number, blue: number];
 
 /** The share of light of a color, as WCAG 2 counts it. */
 const luminance = (color: Color) => {
@@ -12,7 +12,7 @@ const luminance = (color: Color) => {
   return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
 };
 
-export const contrast = (one: Color, other: Color) => {
+const contrast = (one: Color, other: Color) => {
   const [a, b] = [luminance(one), luminance(other)].sort((x, y) => y - x);
   return (a! + 0.05) / (b! + 0.05);
 };

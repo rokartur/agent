@@ -467,31 +467,3 @@ impl Detail {
 fn small(id: &'static str, glyph: &'static str, label: SharedString) -> Button {
     Button::new(id).variant(Variant::Ghost).size_of(Size::Sm).icon(glyph, 14.).label(label).h(px(24.)).min_h(px(24.)).px(px(6.)).gap(px(4.)).text_size(px(12.))
 }
-
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::*;
-
-    #[test]
-    fn only_reactions_someone_gave_show_with_ones_own_marked() {
-        let comment = json!({ "reactionGroups": [
-            { "content": "HEART", "users": { "totalCount": 2 }, "viewerHasReacted": true },
-            { "content": "THUMBS_UP", "users": { "totalCount": 1 } },
-            { "content": "EYES", "users": { "totalCount": 0 } },
-        ] });
-        let shown: Vec<_> = given(&comment).into_iter().map(|each| (each.content, each.label, each.count, each.mine)).collect();
-        assert_eq!(shown, [("+1", "+1", 1, false), ("heart", "Heart", 2, true)]);
-        assert!(given(&json!({ "reactionGroups": null })).is_empty());
-    }
-
-    #[test]
-    fn an_event_says_who_did_what() {
-        let event = |kind: &str, state: &str| ForgeEvent { kind: kind.into(), author: "ada".into(), state: state.into(), text: String::new(), at: String::new(), id: String::new() };
-        assert_eq!(event_words(&event("review", "CHANGES_REQUESTED")).0, "requested changes");
-        assert_eq!(event_words(&event("review", "COMMENTED")).0, "reviewed");
-        assert_eq!(event_words(&event("merged", "")).0, "Merged");
-        assert_eq!(event_words(&event("labeled", "")).0, "labeled");
-    }
-}

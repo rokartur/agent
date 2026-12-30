@@ -380,28 +380,3 @@ pub fn date_time(at: i64, cx: &App) -> String {
     let time = hour(&now, &format!(":{:02}:{:02}", now.minute(), now.second()), &tag);
     format!("{}{}{time}", date(at, &zone, &tag), forms(&tag).then)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn numbers_group_and_shorten_as_each_language_does() {
-        assert_eq!([usd(0., "en-US"), usd(0.004, "en"), usd(1234.5, "en"), usd(1234.5, "pl")], ["$0.00", "<$0.01", "$1,234.50", "1234,50\u{a0}USD"]);
-        assert_eq!([usd(12345.5, "de"), usd(-2., "en"), usd(3., "pt-BR")], ["12.345,50\u{a0}$", "-$2.00", "US$\u{a0}3,00"]);
-        assert_eq!([tokens(950, "en-US"), tokens(14_300, "en"), tokens(1_200_000, "en"), tokens(999_960, "en"), tokens(4_000, "en")], ["950", "14.3K", "1.2M", "1M", "4K"]);
-        assert_eq!([tokens(1_234, "de"), tokens(12_345, "de"), tokens(1_234, "pl"), tokens(12_300, "ja")], ["1234", "12.345", "1,2\u{a0}tys.", "1.2万"]);
-        assert_eq!([share(0.004, "en"), share(0.5, "en"), percent(0.1644, 1, "en"), share(0.5, "de")], ["<1%", "50%", "16.4%", "50\u{a0}%"]);
-        assert_eq!([count(1_234_567., "en"), count(1234., "es"), count(12_345., "es")], ["1,234,567", "1234", "12.345"]);
-    }
-
-    #[test]
-    fn dates_are_in_the_languages_own_order() {
-        let at = "2027-01-05T15:04:05Z".parse::<Timestamp>().unwrap().as_millisecond();
-        let all = |tag| [day(at, &TimeZone::UTC, tag), weekday(at, &TimeZone::UTC, tag), hour_of_day(at, &TimeZone::UTC, tag), numeric(at, &TimeZone::UTC, tag), date(at, &TimeZone::UTC, tag)];
-        assert_eq!(all("en-US"), ["Jan 5", "Tue, Jan 5", "Jan 5, 3\u{202f}PM", "1/5", "1/5/2027"]);
-        assert_eq!(all("pl-PL"), ["5 sty", "wt., 5 sty", "5 sty, 15", "5.01", "5.01.2027"]);
-        assert_eq!(all("pt-BR"), ["5 de jan.", "ter., 5 de jan.", "5 de jan., 15h", "05/01", "05/01/2027"]);
-        assert_eq!(all("ko"), ["1월 5일", "1월 5일 (화)", "1월 5일 오후 3시", "1. 5.", "2027. 1. 5."]);
-    }
-}

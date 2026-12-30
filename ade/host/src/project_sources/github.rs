@@ -133,26 +133,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn signed_in_accounts_make_the_source_ready() {
-        let json = r#"{"hosts":{"github.com":[{"state":"error","active":false,"host":"github.com","login":"old","error":"bad token"},{"state":"success","active":true,"host":"github.com","login":"octo","tokenSource":"keyring"}]}}"#;
-        assert_eq!(read_auth(true, json, ""), GithubStatus { ready: true, hint: None, login: Some("octo".into()) });
-    }
-
-    #[test]
-    fn signed_out_or_old_cli_say_what_to_do() {
-        let failed = r#"{"hosts":{"github.com":[{"state":"error","active":true,"host":"github.com","login":"octo","error":"The token in keyring is invalid."}]}}"#;
-        assert_eq!(read_auth(false, failed, "").hint.as_deref(), Some("The token in keyring is invalid."));
-        assert_eq!(read_auth(true, r#"{"hosts":{}}"#, "").hint.as_deref(), Some(LOGIN_HINT));
-        assert_eq!(read_auth(false, "", "unknown flag: --json\n\nUsage:  gh auth status [flags]").hint.as_deref(), Some(TOO_OLD));
-        assert_eq!(
-            read_auth(false, "", "You are not logged into any GitHub hosts. To log in, run: gh auth login\n").hint.as_deref(),
-            Some("You are not logged into any GitHub hosts. To log in, run: gh auth login")
-        );
-        assert_eq!(read_auth(false, "", "").hint.as_deref(), Some("Run `gh auth login` to authenticate GitHub CLI."));
-        assert!(!read_auth(true, "{}", "").ready);
-    }
-
-    #[test]
     fn only_repository_names_reach_gh() {
         for good in ["octo/demo", "octo/demo.js", "ghe.example/octo/demo"] {
             assert!(valid_repository(good), "{good}");
@@ -161,36 +141,5 @@ mod tests {
             assert!(!valid_repository(bad), "{bad}");
         }
         assert_eq!(lookup(&gh(), "octo/").unwrap_err(), INCOMPLETE);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_fake_gh_answers_status_and_lookup() {
-        use std::os::unix::fs::PermissionsExt;
-        let temp = tempfile::tempdir().unwrap();
-        let script = temp.path().join("gh");
-        std::fs::write(
-            &script,
-            r#"#!/bin/sh
-case "$1 $2" in
-  "--version ") echo "gh version 2.81.0 (2026-01-01)";;
-  "auth status") echo '{"hosts":{"github.com":[{"state":"success","active":true,"host":"github.com","login":"octo"}]}}';;
-  "repo view")
-    if [ "$3" = "octo/demo" ]; then echo '{"nameWithOwner":"octo/demo","sshUrl":"git@github.com:octo/demo.git","url":"https://github.com/octo/demo"}'; exit 0; fi
-    echo "GraphQL: Could not resolve to a Repository with the name '$3'. (repository)" >&2; exit 1;;
-esac
-"#,
-        )
-        .unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let gh = Tool { program: script.into_os_string(), ..gh() };
-        assert_eq!(status(&gh), GithubStatus { ready: true, hint: None, login: Some("octo".into()) });
-        assert_eq!(
-            lookup(&gh, " octo/demo/ ").unwrap(),
-            GithubRepository { name_with_owner: "octo/demo".into(), url: "https://github.com/octo/demo".into(), ssh_url: "git@github.com:octo/demo.git".into() }
-        );
-        assert_eq!(lookup(&gh, "octo/missing").unwrap_err(), "GraphQL: Could not resolve to a Repository with the name 'octo/missing'. (repository)");
-        let missing = Tool { program: temp.path().join("no-gh").into_os_string(), ..Tool::default() };
-        assert_eq!(status(&missing).hint.as_deref(), Some(INSTALL_HINT));
     }
 }

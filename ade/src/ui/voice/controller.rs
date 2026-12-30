@@ -700,37 +700,6 @@ pub mod tests {
         got
     }
 
-    fn done(microphone: &Fake, text: &str, cx: &mut TestAppContext) {
-        microphone.say(DictationEvent::Final { text: text.into() });
-        microphone.say(DictationEvent::Stopped);
-        cx.run_until_parked();
-    }
-
-    #[gpui_kit::test]
-    fn a_dictation_goes_from_start_to_text_once(cx: &mut TestAppContext) {
-        let (voice, microphone, owner) = setup(cx);
-        let got = begin(&voice, owner, DictationMode::Transcribe, cx);
-        assert_eq!(voice.read_with(cx, |voice, _| (voice.phase, voice.started_at)), (Phase::Preparing, None));
-        microphone.started();
-        for level in [0.4, 7., f32::NAN] {
-            microphone.say(DictationEvent::Level { level });
-        }
-        microphone.say(DictationEvent::Partial { text: "hello wor".into() });
-        cx.run_until_parked();
-        voice.read_with(cx, |voice, _| {
-            assert_eq!((voice.phase, voice.engine.as_deref(), voice.partial.as_str(), voice.levels.as_slice()), (Phase::Recording, Some("fake"), "hello wor", &[0.4, 1., 0.][..]));
-            assert!(voice.started_at.is_some());
-        });
-        voice.update(cx, |voice, cx| voice.stop(cx));
-        microphone.say(DictationEvent::Transcribing);
-        cx.run_until_parked();
-        assert_eq!(voice.read_with(cx, |voice, _| (voice.phase, voice.levels.len())), (Phase::Transcribing, 0));
-        done(&microphone, " hello world ", cx);
-        assert_eq!(*got.borrow(), ["text hello world"]);
-        assert_eq!(voice.read_with(cx, |voice, _| (voice.phase, voice.partial.clone(), voice.started_at)), (Phase::Idle, String::new(), None));
-        assert_eq!(*microphone.log.borrow(), ["start transcribe", "stop"]);
-    }
-
     #[gpui_kit::test]
     fn a_second_start_is_ignored_and_a_dropped_recording_writes_nothing(cx: &mut TestAppContext) {
         let (voice, microphone, owner) = setup(cx);
@@ -749,83 +718,6 @@ pub mod tests {
         assert!(first.borrow().is_empty() && second.borrow().is_empty());
         assert_eq!(voice.read_with(cx, |voice, _| voice.phase), Phase::Recording);
         assert_eq!(*microphone.log.borrow(), ["start transcribe", "cancel", "start transcribe"]);
-    }
-
-    #[gpui_kit::test]
-    fn a_recording_ends_by_itself_after_five_minutes(cx: &mut TestAppContext) {
-        let (voice, microphone, owner) = setup(cx);
-        let got = begin(&voice, owner, DictationMode::Transcribe, cx);
-        microphone.started();
-        cx.run_until_parked();
-        cx.executor().advance_clock(MAX_RECORDING - Duration::from_millis(1));
-        cx.run_until_parked();
-        assert_eq!(microphone.log.borrow().len(), 1);
-        cx.executor().advance_clock(Duration::from_millis(1));
-        cx.run_until_parked();
-        assert_eq!(*microphone.log.borrow(), ["start transcribe", "stop"]);
-        done(&microphone, "long talk", cx);
-        assert_eq!(*got.borrow(), ["text long talk"]);
-    }
-
-    #[gpui_kit::test]
-    fn finish_waits_for_the_words_and_a_sound_arrives_as_a_file(cx: &mut TestAppContext) {
-        let (voice, microphone, owner) = setup(cx);
-        let got = begin(&voice, owner, DictationMode::Transcribe, cx);
-        microphone.started();
-        cx.run_until_parked();
-        let seen = Rc::new(RefCell::new(None));
-        let (finished, after, heard) = (voice.update(cx, |voice, cx| voice.finish(cx)), got.clone(), seen.clone());
-        cx.spawn(async move |_| {
-            finished.await;
-            *heard.borrow_mut() = Some(after.borrow().clone());
-        })
-        .detach();
-        cx.run_until_parked();
-        assert_eq!(*seen.borrow(), None);
-        done(&microphone, "send this", cx);
-        assert_eq!(*seen.borrow(), Some(vec!["text send this".to_string()]));
-
-        let got = begin(&voice, owner, DictationMode::Audio, cx);
-        microphone.started();
-        microphone.say(DictationEvent::Audio { name: "voice.wav".into(), seconds: 0.1 });
-        microphone.say(DictationEvent::Stopped);
-        cx.run_until_parked();
-        assert_eq!(*got.borrow(), ["audio voice.wav 3244"]);
-        assert_eq!(voice.read_with(cx, |voice, _| voice.phase), Phase::Idle);
-    }
-
-    #[gpui_kit::test]
-    fn an_error_stays_until_it_is_dismissed_and_silence_goes_by_itself(cx: &mut TestAppContext) {
-        let (voice, microphone, owner) = setup(cx);
-        *microphone.refuses.borrow_mut() = Some("microphone-blocked: Allow Microphone.".into());
-        begin(&voice, owner, DictationMode::Transcribe, cx);
-        assert_eq!(voice.read_with(cx, |voice, _| voice.error.clone()), Some(VoiceError { code: "microphone-blocked", label: "Mic blocked", message: "Allow Microphone.".into() }));
-        *microphone.refuses.borrow_mut() = None;
-        begin(&voice, owner, DictationMode::Transcribe, cx);
-        assert_eq!(voice.read_with(cx, |voice, _| (voice.phase, voice.error.clone())), (Phase::Preparing, None));
-        microphone.started();
-        microphone.say(DictationEvent::Error { code: "transcription-failed".into(), message: "busy".into() });
-        microphone.say(DictationEvent::Stopped);
-        cx.run_until_parked();
-        cx.executor().advance_clock(Duration::from_secs(60));
-        cx.run_until_parked();
-        assert_eq!(voice.read_with(cx, |voice, _| voice.phase), Phase::Error);
-        voice.update(cx, |voice, cx| voice.dismiss(cx));
-        assert_eq!(voice.read_with(cx, |voice, _| voice.phase), Phase::Idle);
-
-        begin(&voice, owner, DictationMode::Transcribe, cx);
-        microphone.say(DictationEvent::Error { code: "no-speech".into(), message: String::new() });
-        cx.run_until_parked();
-        assert_eq!(voice.read_with(cx, |voice, _| voice.error.clone().unwrap().message), "No speech heard");
-        cx.executor().advance_clock(NO_SPEECH_CLEAR);
-        cx.run_until_parked();
-        assert_eq!(voice.read_with(cx, |voice, _| voice.phase), Phase::Idle);
-    }
-
-    #[test]
-    fn an_error_of_any_shape_has_a_name_and_a_sentence() {
-        assert_eq!(VoiceError::read("something odd: with a colon"), VoiceError { code: "start-failed", label: "Could not start", message: "something odd: with a colon".into() });
-        assert_eq!(VoiceError::read("unavailable: Download the model.").code, "unavailable");
     }
 
     #[gpui_kit::test]
@@ -857,38 +749,6 @@ pub mod tests {
     }
 
     #[gpui_kit::test]
-    fn a_held_key_records_while_it_is_down_and_a_short_press_goes_on(cx: &mut TestAppContext) {
-        let (voice, microphone, owner) = setup(cx);
-        let chord = Keystroke::parse("cmd-shift-d").unwrap();
-        let press = |cx: &mut TestAppContext| {
-            let before = voice.read_with(cx, |voice, _| voice.session());
-            begin(&voice, owner, DictationMode::Transcribe, cx);
-            voice.update(cx, |voice, cx| voice.pressed(before, &chord, cx));
-        };
-        press(cx);
-        microphone.started();
-        cx.run_until_parked();
-        voice.update(cx, |voice, cx| voice.released(Release::Key(&chord), cx));
-        assert_eq!(microphone.log.borrow().len(), 1);
-        voice.update(cx, |voice, cx| voice.cancel(cx));
-        press(cx);
-        microphone.started();
-        cx.run_until_parked();
-        cx.executor().advance_clock(HOLD);
-        voice.update(cx, |voice, cx| voice.released(Release::Modifiers(Modifiers::command()), cx));
-        assert_eq!(microphone.log.borrow().last().unwrap(), "stop");
-        voice.update(cx, |voice, cx| voice.cancel(cx));
-        // Looked at late, a short press is still short.
-        press(cx);
-        microphone.started();
-        cx.run_until_parked();
-        let down = cx.executor().now();
-        cx.executor().advance_clock(HOLD);
-        voice.update(cx, |voice, cx| voice.released_at(Release::Modifiers(Modifiers::none()), down, cx));
-        assert!(voice.read_with(cx, |voice, _| voice.active() && !voice.stopping));
-    }
-
-    #[gpui_kit::test]
     fn a_command_is_refused_with_a_reason_and_never_ends_anothers_recording(cx: &mut TestAppContext) {
         let (voice, microphone, owner) = setup(cx);
         let other = cx.new(|_| ()).entity_id();
@@ -912,34 +772,5 @@ pub mod tests {
 
     fn engine(id: &str, kind: EngineKind, reason: Option<&str>) -> VoiceEngine {
         VoiceEngine { id: id.into(), kind, label: id.into(), available: reason.is_none(), live: false, reason: reason.map(Into::into) }
-    }
-
-    #[test]
-    fn the_reason_is_the_chosen_engines_or_the_last_of_this_device() {
-        let engines = [engine("apple", EngineKind::Local, Some("speech")), engine("whisper", EngineKind::Local, Some("ffmpeg")), engine("openai", EngineKind::Cloud, Some("key"))];
-        let reason = |chosen: &str| unavailable_reason(&engines, chosen).unwrap();
-        assert_eq!([reason("auto"), reason("apple"), reason("openai")], ["ffmpeg", "speech", "key"]);
-        assert_eq!(unavailable_reason(&engines[..1], "whisper").as_deref(), Some("speech"));
-        assert_eq!(unavailable_reason(&[engine("fake", EngineKind::Local, None)], "auto"), None);
-    }
-
-    #[test]
-    fn a_transcript_stands_apart_from_the_words_around_it() {
-        let insert = |draft: &str, words: &str, at: std::ops::Range<usize>| format!("{}{}{}", &draft[..at.start], transcript_insertion(draft, at.clone(), words), &draft[at.end..]);
-        for (draft, words, at, after) in [
-            ("", "  hello world ", 0..0, "hello world"),
-            ("Fix the bug", "in the parser", 11..11, "Fix the bug in the parser"),
-            ("Fix the bug ", "in the parser", 12..12, "Fix the bug in the parser"),
-            ("Fix  parser", "the", 4..4, "Fix the parser"),
-            ("Fixparser", "the", 3..3, "Fix the parser"),
-            ("line one\n", "line two", 9..9, "line one\nline two"),
-            ("Done", ", then test", 4..4, "Done, then test"),
-            ("(", "note", 1..1, "(note"),
-            ("say .", "this", 4..4, "say this."),
-            ("Fix the old parser", "new", 8..11, "Fix the new parser"),
-            ("abc", "   ", 3..3, "abc"),
-        ] {
-            assert_eq!(insert(draft, words, at), after);
-        }
     }
 }

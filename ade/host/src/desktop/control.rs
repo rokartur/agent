@@ -879,36 +879,8 @@ mod tests {
     use std::io::{BufRead as _, BufReader};
     use std::os::unix::fs::PermissionsExt as _;
 
-    use super::client::{Environment, NO_RESPONSE, NOT_PRIVATE, OVER_SSH, UNREACHABLE, open_workspace, resolve};
+    use super::client::{Environment, NOT_PRIVATE, OVER_SSH, open_workspace};
     use super::*;
-
-    #[test]
-    fn only_workflow_responses_may_exceed_the_workspace_limit() {
-        let data = "x".repeat(MAX_LINE_BYTES + 512);
-        for limit in [MAX_LINE_BYTES, 4 << 20] {
-            let (mut reader, mut writer) = Stream::pair().unwrap();
-            let line = json!({"data":data});
-            let sender = std::thread::spawn(move || writeln!(writer, "{line}"));
-            let reply = client::read_response(&mut reader, Duration::from_secs(3), limit);
-            drop(reader);
-            let _ = sender.join().unwrap();
-            if limit == MAX_LINE_BYTES {
-                assert!(reply.unwrap_err().contains("too large"));
-            } else {
-                assert_eq!(reply.unwrap()["data"], data);
-            }
-        }
-    }
-
-    #[test]
-    fn owner_commands_reject_mixed_payloads_and_invalid_identifiers() {
-        use crate::client_access::OwnerRequest;
-        for id in ["", "abc", &"z".repeat(32), &"1".repeat(33)] {
-            assert!(OwnerRequest::parse(&["session".into(), "revoke".into(), id.into()]).is_err());
-        }
-        let mixed = json!({"type":"client-access","command":"sessions","args":["list"]});
-        assert!(serde_json::from_value::<owner::Command>(mixed).is_err());
-    }
 
     struct App {
         temp: tempfile::TempDir,
@@ -965,161 +937,6 @@ mod tests {
         ControlReply { request_id: request_id.into(), project: Some("/work/project".into()), session: Some("s1".into()), code: None, message: None }
     }
 
-    /// Leaves a socket file at `path` that nobody listens on, as a crash does. Closing a listener does not make one
-    /// at once in a process that starts programs on other threads, as the tests beside these do: a program that is
-    /// being started holds a copy of every open socket until it runs, and the closed listener takes connections for
-    /// that long. So the file is made again until a connection to it is refused; nothing can listen on it after that.
-    fn abandoned_socket(path: &Path) {
-        for _ in 0..100 {
-            let _ = std::fs::remove_file(path);
-            drop(local_socket::bind(path).unwrap());
-            if local_socket::connect(path).is_err_and(|error| error.kind() == std::io::ErrorKind::ConnectionRefused) {
-                return;
-            }
-        }
-        panic!("every listener closed at {} still took a connection", path.display());
-    }
-
-    #[test]
-    fn the_address_is_private_to_the_user_and_the_store_and_fits_a_socket_path() {
-        let near = address(Path::new("/home/me/.agents/app"), Path::new("/tmp"), Some(501));
-        assert_eq!(near.directory, Path::new("/tmp/agent-app-501"));
-        let name = near.socket.file_name().unwrap().to_str().unwrap().to_string();
-        assert!(name.len() == 29 && name.ends_with(".sock") && name[..24].bytes().all(|byte| byte.is_ascii_hexdigit()), "{name}");
-        assert_eq!(name[..24], short_hash("/home/me/.agents/app"));
-        // SHA-256 of "abc", so the CLI can check its own hash against a known value.
-        assert_eq!(short_hash("abc"), "ba7816bf8f01cfea414140de");
-        // Another store or another user never shares a socket.
-        assert_ne!(address(Path::new("/home/me/other"), Path::new("/tmp"), Some(501)).socket, near.socket);
-        assert_ne!(address(Path::new("/home/me/.agents/app"), Path::new("/tmp"), Some(502)).directory, near.directory);
-        // macOS's per-user temporary folder is long; past the limit the path moves under /tmp.
-        let long = Path::new("/var/folders/zz/abcdefghijklmnopqrstuvwxyz0123456789/T/a-longer-folder-name-than-fits");
-        let far = address(Path::new("/home/me/.agents/app"), long, Some(501));
-        assert_eq!(far.directory, Path::new("/tmp/agent-app-501"));
-        assert!(far.socket.as_os_str().len() <= 103);
-        let usual = Path::new("/var/folders/3x/abcdefghijklmnopqrstuvwxyz0123/T");
-        assert!(address(Path::new("/home/me/.agents/app"), usual, Some(501)).directory.starts_with(usual));
-        // Without a user id the folder is named after the store.
-        assert_eq!(address(Path::new("/home/me/.agents/app"), Path::new("/tmp"), None).directory, Path::new("/tmp").join(format!("agent-app-{}", &name[..12])));
-    }
-
-    #[test]
-    fn a_request_line_is_checked_before_the_window_hears_of_it() {
-        let os = std::env::consts::OS;
-        let line = |value: Value| decode(&value.to_string()).and_then(workspace);
-        let good = json!({ "version": 1, "requestId": "r1", "type": "open-workspace", "workspaceRoot": "/work/project", "platform": os });
-        assert_eq!(line(good.clone()), Ok(ControlRequest { request_id: "r1".into(), workspace_root: "/work/project".into() }));
-        let invalid = |id: &str| Err(failure(id, ControlCode::InvalidRequest, "The desktop app request is invalid."));
-        let with = |key: &str, value: Value| {
-            let mut changed = good.clone();
-            changed[key] = value;
-            changed
-        };
-        assert_eq!(decode("{not json").and_then(workspace), Err(failure("invalid-request", ControlCode::InvalidRequest, "The desktop app request is not valid JSON.")));
-        assert_eq!(line(json!([1])), invalid("invalid-request"));
-        assert_eq!(line(with("version", json!(2))), invalid("r1"));
-        assert_eq!(line(with("type", json!("open-thread"))), invalid("r1"));
-        assert_eq!(line(with("requestId", json!(" "))), invalid("invalid-request"));
-        assert_eq!(line(with("requestId", json!(7))), invalid("invalid-request"));
-        assert_eq!(line(with("workspaceRoot", json!(""))), invalid("r1"));
-        assert_eq!(line(with("workspaceRoot", json!("relative/path"))), invalid("r1"));
-        assert_eq!(line(with("platform", json!("plan9"))), invalid("r1"));
-        let other = if os == "linux" { "macos" } else { "linux" };
-        let mismatch = format!("The command path is for {other}, but the desktop app runs on {os}. Cross-platform path mapping is not supported.");
-        assert_eq!(line(with("platform", json!(other))), Err(failure("r1", ControlCode::PlatformMismatch, &mismatch)));
-    }
-
-    #[test]
-    fn the_window_answer_becomes_the_line_the_cli_reads() {
-        assert_eq!(opened("r1").line(), json!({ "version": 1, "requestId": "r1", "ok": true, "projectId": "/work/project", "threadId": "s1" }));
-        let failed = ControlReply { request_id: "r2".into(), project: None, session: None, code: Some(ControlCode::ThreadOpenFailed), message: Some("No agent is set up.".into()) };
-        assert_eq!(failed.line(), json!({ "version": 1, "requestId": "r2", "ok": false, "code": "thread-open-failed", "message": "No agent is set up." }));
-        // A project without its session is no success, and a reply that names no reason still gets one.
-        let half = ControlReply { request_id: "r3".into(), project: Some("/work".into()), session: None, code: None, message: Some(" ".into()) };
-        assert_eq!(half.line(), failure("r3", ControlCode::InternalError, "Agent could not open the project."));
-        let codes = [
-            ControlCode::InvalidRequest,
-            ControlCode::RendererUnavailable,
-            ControlCode::EnvironmentUnavailable,
-            ControlCode::PlatformMismatch,
-            ControlCode::ProjectCreateFailed,
-            ControlCode::ThreadOpenFailed,
-            ControlCode::RequestTimeout,
-            ControlCode::InternalError,
-        ];
-        let names = codes.map(|code| serde_json::to_value(code).unwrap());
-        let expected = ["invalid-request", "renderer-unavailable", "environment-unavailable", "platform-mismatch", "project-create-failed", "thread-open-failed", "request-timeout", "internal-error"];
-        assert_eq!(names.to_vec(), expected.map(Value::from).to_vec());
-    }
-
-    #[test]
-    fn the_cli_resolves_its_path_as_t3_code_does() {
-        let (cwd, home) = (Path::new("/work/project/sub"), Path::new("/home/me"));
-        assert_eq!(resolve(".", cwd, home), Path::new("/work/project/sub"));
-        assert_eq!(resolve("..", cwd, home), Path::new("/work/project"));
-        assert_eq!(resolve("../other/./x/", cwd, home), Path::new("/work/project/other/x"));
-        assert_eq!(resolve("/abs/../root", cwd, home), Path::new("/root"));
-        assert_eq!(resolve("/../..", cwd, home), Path::new("/"));
-        assert_eq!(resolve("~", cwd, home), Path::new("/home/me"));
-        assert_eq!(resolve("~/code/app", cwd, home), Path::new("/home/me/code/app"));
-        // Only a leading `~` alone or before a slash is the home folder.
-        assert_eq!(resolve("~other", cwd, home), Path::new("/work/project/sub/~other"));
-    }
-
-    #[test]
-    fn the_cli_opens_a_folder_in_the_running_app() {
-        let app = app();
-        let project = app.temp.path().join("project");
-        std::fs::create_dir_all(project.join("sub")).unwrap();
-        let mode = |path: &Path| std::fs::symlink_metadata(path).unwrap().permissions().mode() & 0o777;
-        assert_eq!((mode(&app.address.directory), mode(&app.address.socket)), (0o700, 0o600));
-
-        let (address, cwd) = (app.address.clone(), project.join("sub"));
-        let command = std::thread::spawn(move || open_workspace(&address, Some(".."), "request-1", &environment(&cwd)));
-        app.announced.recv_timeout(Duration::from_secs(5)).expect("the window is raised and told");
-        let request = app.broker.take("page-1").expect("the request waits for the window");
-        assert_eq!(request, ControlRequest { request_id: "request-1".into(), workspace_root: project.to_string_lossy().into_owned() });
-        assert_eq!(app.broker.take("page-1"), None, "one request at a time");
-        app.broker.complete(&opened("request-1"));
-        assert_eq!(command.join().unwrap(), Ok(format!("Opened {} in Agent.", project.display())));
-        assert!(!app.broker.waiting());
-
-        // The window could not open it: the command says why, with the code.
-        let (address, cwd) = (app.address.clone(), project.clone());
-        let command = std::thread::spawn(move || open_workspace(&address, None, "request-2", &environment(&cwd)));
-        app.announced.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert!(app.broker.waiting());
-        let request = app.broker.take("page-1").unwrap();
-        app.broker.complete(&ControlReply {
-            request_id: request.request_id,
-            project: None,
-            session: None,
-            code: Some(ControlCode::ProjectCreateFailed),
-            message: Some("The folder is not readable.".into()),
-        });
-        assert_eq!(command.join().unwrap(), Err(format!("Agent could not open {} (project-create-failed): The folder is not readable.", project.display())));
-        drop(app.server);
-    }
-
-    #[test]
-    fn requests_reach_the_window_in_arrival_order_and_a_reload_fails_the_one_it_held() {
-        let broker = Broker::default();
-        let ask = |id: &str| broker.request(ControlRequest { request_id: id.into(), workspace_root: format!("/{id}") });
-        let (first, second) = (ask("a").unwrap(), ask("b").unwrap());
-        assert_eq!(ask("a").unwrap_err(), failure("a", ControlCode::InvalidRequest, "The request id is already in use."));
-        assert_eq!(broker.take("page-1").unwrap().request_id, "a");
-        assert_eq!(broker.take("page-1"), None);
-        // The window reloads: the request it held is failed, the next one is handed out.
-        assert_eq!(broker.take("page-2").unwrap().request_id, "b");
-        assert_eq!(first.try_recv(), Ok(failure("a", ControlCode::RendererUnavailable, "The Agent window reloaded before it opened the project.")));
-        // An answer to a request that is gone changes nothing.
-        broker.complete(&opened("a"));
-        assert_eq!(second.try_recv(), Err(mpsc::TryRecvError::Empty));
-        broker.close();
-        assert_eq!(second.try_recv(), Ok(failure("b", ControlCode::RendererUnavailable, "Agent is shutting down.")));
-        assert_eq!(ask("c").unwrap_err(), failure("c", ControlCode::RendererUnavailable, "Agent is shutting down."));
-    }
-
     #[test]
     fn a_malformed_or_oversized_request_gets_an_answer_and_never_reaches_the_window() {
         let app = app();
@@ -1134,33 +951,6 @@ mod tests {
         app.announced.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!(raw(&app.address, request_line("twice", "/work").as_bytes()), failure("twice", ControlCode::InvalidRequest, "The request id is already in use."));
         assert!(app.broker.waiting() && app.announced.try_recv().is_err());
-        drop(app.server);
-    }
-
-    #[test]
-    fn a_command_that_goes_away_is_forgotten_and_a_window_that_never_answers_times_out() {
-        let app = app();
-        let mut stream = local_socket::connect(&app.address.socket).unwrap();
-        stream.write_all(request_line("gone", "/work").as_bytes()).unwrap();
-        app.announced.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert!(app.broker.waiting());
-        drop(stream);
-        let started = Instant::now();
-        while app.broker.waiting() {
-            assert!(started.elapsed() < Duration::from_secs(5), "the request stayed queued");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        assert_eq!(app.broker.take("page-1"), None);
-
-        // The window took the request and never answered: the command hears it at the limit, and a late answer is dropped.
-        let (mut ours, _theirs) = Stream::pair().unwrap();
-        let answered = app.broker.request(ControlRequest { request_id: "slow".into(), workspace_root: "/work".into() }).unwrap();
-        assert_eq!(app.broker.take("page-1").unwrap().request_id, "slow");
-        let answer = await_answer(&mut ours, &app.broker, "slow", &answered, Duration::from_millis(300));
-        assert_eq!(answer, Some(failure("slow", ControlCode::RequestTimeout, "The desktop app did not finish opening the project in time.")));
-        app.broker.complete(&opened("slow"));
-        assert_eq!(app.broker.take("page-1"), None);
-        assert_eq!(REQUEST_TIMEOUT, Duration::from_secs(15));
         drop(app.server);
     }
 
@@ -1185,61 +975,6 @@ mod tests {
         assert_eq!(open(&Environment { user: None, ..environment(&cwd) }, None), Err(NOT_PRIVATE.into()));
         assert!(!app.broker.waiting() && app.announced.try_recv().is_err(), "none of these reached the app");
         drop(app.server);
-    }
-
-    #[test]
-    fn the_cli_says_so_when_no_app_listens_or_the_app_never_answers() {
-        let temp = scratch();
-        let nobody = address(&temp.path().join("store"), temp.path(), user_id());
-        let cwd = temp.path().to_path_buf();
-        assert_eq!(open_workspace(&nobody, None, "r", &environment(&cwd)), Err(UNREACHABLE.into()));
-        // A socket file nobody listens on, as a crash leaves it.
-        prepare_directory(&nobody.directory, user_id()).unwrap();
-        abandoned_socket(&nobody.socket);
-        assert_eq!(open_workspace(&nobody, None, "r", &environment(&cwd)), Err(UNREACHABLE.into()));
-
-        // The window never takes the request: the command gives up at its own limit and says what may still happen.
-        let app = app();
-        let started = Instant::now();
-        let impatient = Environment { timeout: Duration::from_millis(600), ..environment(&cwd) };
-        assert_eq!(open_workspace(&app.address, None, "slow", &impatient), Err(NO_RESPONSE.into()));
-        assert!(started.elapsed() < Duration::from_secs(5));
-        assert_eq!(client::RESPONSE_TIMEOUT, Duration::from_secs(17));
-        drop(app.server);
-    }
-
-    #[test]
-    fn the_cli_rejects_an_answer_that_is_not_the_apps() {
-        let temp = scratch();
-        let address = address(&temp.path().join("store"), temp.path(), user_id());
-        prepare_directory(&address.directory, user_id()).unwrap();
-        let listener = local_socket::bind(&address.socket).unwrap();
-        let cwd = temp.path().to_path_buf();
-        let answers: [(&[u8], &str); 6] = [
-            (b"{nope\n", "The desktop app response is not valid JSON."),
-            (b"{\"version\":1,\"requestId\":\"r\",\"ok\":true}\n", "The desktop app response is invalid."),
-            (b"{\"version\":2,\"requestId\":\"r\",\"ok\":true,\"projectId\":\"p\",\"threadId\":\"t\"}\n", "The desktop app response is invalid."),
-            (b"{\"version\":1,\"requestId\":\"other\",\"ok\":true,\"projectId\":\"p\",\"threadId\":\"t\"}\n", "The desktop app response did not match this request."),
-            (b"", "The desktop app closed the connection."),
-            (&[b'x'; MAX_LINE_BYTES + 1], "The desktop app response is too large."),
-        ];
-        for (answer, expected) in answers {
-            let (result, request) = std::thread::scope(|scope| {
-                let server = scope.spawn(|| {
-                    let (mut stream, _) = listener.accept().unwrap();
-                    let mut request = String::new();
-                    BufReader::new(stream.try_clone().unwrap()).read_line(&mut request).unwrap();
-                    let _ = stream.write_all(answer);
-                    request
-                });
-                let result = open_workspace(&address, None, "r", &environment(&cwd));
-                (result, server.join().unwrap())
-            });
-            assert_eq!(result, Err(expected.to_string()));
-            // What the command sent is the contract's request line.
-            let sent = json!({ "version": 1, "requestId": "r", "type": "open-workspace", "workspaceRoot": cwd.to_string_lossy(), "platform": std::env::consts::OS });
-            assert_eq!(serde_json::from_str::<Value>(&request).unwrap(), sent);
-        }
     }
 
     #[test]

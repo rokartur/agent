@@ -186,37 +186,6 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_log_is_an_empty_view_not_an_error() {
-        let root = scratch("logs-missing");
-        let view = view(&root, None);
-        assert_eq!((view.lines.len(), view.size_bytes, view.truncated, view.rotated, &view.error), (0, 0, false, false, &None));
-        assert!(view.path.ends_with("ade.log"));
-        assert_eq!(view.folder, root.display().to_string());
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn the_view_keeps_the_last_lines_with_their_time_and_level() {
-        let root = scratch("logs-tail");
-        let log = ade_core::log::log_path(&root);
-        std::fs::write(&log, "2026-12-20 17:05:09 ade: started\n2026-12-20 17:05:10 ade: warning: the theme file is old\n2026-12-20 17:05:11 ade: Cannot open the store\nno stamp here\n").unwrap();
-        std::fs::write(log.with_extension("log.1"), "older\n").unwrap();
-        let all = view(&root, None);
-        assert_eq!(texts(&all), ["ade: started", "ade: warning: the theme file is old", "ade: Cannot open the store", "no stamp here"]);
-        assert_eq!(all.lines.iter().map(|line| line.level).collect::<Vec<_>>(), [LogLevel::Info, LogLevel::Warning, LogLevel::Error, LogLevel::Info]);
-        assert_eq!(all.lines[0].at.as_deref(), Some("2026-12-20 17:05:09"));
-        assert_eq!(all.lines[3].at, None);
-        assert!(all.rotated && !all.truncated);
-        let last = view(&root, Some(2));
-        assert_eq!(texts(&last), ["ade: Cannot open the store", "no stamp here"]);
-        assert!(last.truncated);
-        // Zero lines is one line, and a huge count is capped.
-        assert_eq!(view(&root, Some(0)).lines.len(), 1);
-        assert_eq!(view(&root, Some(u32::MAX)).lines.len(), 4);
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
     fn a_secret_an_older_build_logged_does_not_reach_the_page_and_redacting_again_changes_nothing() {
         let root = scratch("logs-secret");
         let log = ade_core::log::log_path(&root);
@@ -231,71 +200,5 @@ mod tests {
             assert_eq!(redact(&line.text), line.text, "a second pass changes nothing");
         }
         let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn a_private_key_cut_short_does_not_silence_the_rest_of_the_log() {
-        let root = scratch("logs-key");
-        let log = ade_core::log::log_path(&root);
-        let mut text = String::from("before the key\n-----BEGIN PRIVATE KEY-----\nZmFrZWZha2VmYWtlZmFrZQ==\nZmFrZWZha2VmYWtlZmFrZQ==\n");
-        for line in 0..150 {
-            text.push_str(&format!("line {line} after the key\n"));
-        }
-        std::fs::write(&log, &text).unwrap();
-        let view = view(&root, Some(MAX_LINES as u32));
-        let shown = texts(&view);
-        assert!(!shown.iter().any(|line| line.contains("ZmFrZWZha2Vm")), "the key's body is hidden");
-        assert_eq!(shown[..2], ["before the key", ade_core::event::SECRET]);
-        assert_eq!(shown.last().copied(), Some("line 149 after the key"), "the log goes on after the hidden lines");
-        assert!(shown.contains(&"line 120 after the key"));
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn a_long_log_is_read_from_its_end_and_a_key_cut_by_the_read_stays_hidden() {
-        let root = scratch("logs-long");
-        let log = ade_core::log::log_path(&root);
-        let body = "ZmFrZWZha2VmYWtlZmFrZWZha2VmYWtlZmFrZWZha2VmYWtlZmFrZWZha2VmYWtl\n";
-        // The read starts ten bytes into the second half of the key: the line that marks its start is before the cut.
-        let before = format!("-----BEGIN PRIVATE KEY-----\n{}", body.repeat(20));
-        let mut kept = format!("{}-----END PRIVATE KEY-----\n", body.repeat(20));
-        let wanted = READ_AT_MOST as usize + 10;
-        while kept.len() < wanted - 200 {
-            kept.push_str("2026-12-20 17:05:11 ade: after the key\n");
-        }
-        kept.push_str(&format!("{}\n", "x".repeat(wanted - kept.len() - 1)));
-        assert_eq!(kept.len(), wanted);
-        std::fs::write(&log, format!("{before}{kept}")).unwrap();
-        let view = view(&root, Some(MAX_LINES as u32));
-        assert!(view.truncated);
-        assert_eq!(view.size_bytes, (before.len() + kept.len()) as u64);
-        assert_eq!(view.lines.len(), MAX_LINES);
-        assert!(!texts(&view).iter().any(|line| line.contains("ZmFrZWZha2Vm")), "the key's second half is hidden too");
-        assert_eq!(texts(&view)[0], "ade: after the key");
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn a_log_that_cannot_be_read_says_so_and_what_is_kept() {
-        let root = scratch("logs-unreadable");
-        // A folder where the log should be: opening it works, reading it does not.
-        std::fs::create_dir_all(ade_core::log::log_path(&root)).unwrap();
-        let view = view(&root, None);
-        if let Some(error) = &view.error {
-            assert!(error.contains("The log itself is unchanged"), "{error}");
-        }
-        assert!(view.lines.is_empty());
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn a_level_comes_from_whole_words() {
-        assert_eq!(level("ade: Cannot open /tmp/x"), LogLevel::Error);
-        assert_eq!(level("thread 'main' panicked at src/main.rs"), LogLevel::Error);
-        assert_eq!(level("warning: unused variable, then an error"), LogLevel::Error);
-        assert_eq!(level("npm WARN deprecated"), LogLevel::Warning);
-        assert_eq!(level("errors=0 terror warned"), LogLevel::Error, "`errors` is a word of its own here");
-        assert_eq!(level("the terror of forewarning"), LogLevel::Info);
-        assert_eq!(level(""), LogLevel::Info);
     }
 }

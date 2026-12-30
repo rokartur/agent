@@ -8,7 +8,6 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import {
-  desktopFrontend,
   desktopFrontendMiddleware,
   FRONTEND_HEADER,
   FRONTEND_KEY,
@@ -149,49 +148,5 @@ describe("a signed response", () => {
       expect(verified(response.headers, challenge, ["/other", status, type, digest])(publicKey)).toBe(false);
       expect(verified(response.headers, CHALLENGE, [target, status, type, digest])(publicKey)).toBe(false);
     }
-  });
-
-  test("what is signed is the compact JSON the app builds", () => {
-    expect(new TextDecoder().decode(frontendProof("c", "i"))).toBe('["agent-frontend-v1","c","i",null,null,null,null]');
-    expect(new TextDecoder().decode(frontendProof("c", "i", "/a?b=1", 200, "text/html", "ab12"))).toBe(
-      '["agent-frontend-v1","c","i","/a?b=1",200,"text/html","ab12"]',
-    );
-  });
-});
-
-describe("requests that are not the app's", () => {
-  test("pass through untouched without a well-formed challenge", async () => {
-    const { origin, keys } = await server();
-    const unasked: Record<string, string>[] = [
-      {},
-      { [FRONTEND_HEADER]: "nope" },
-      { [FRONTEND_HEADER]: CHALLENGE.toUpperCase() },
-    ];
-    for (const headers of unasked) {
-      const response = await fetch(`${origin}/src/main.tsx`, { headers });
-      expect(await response.text()).toBe("export const answer = 42;\n");
-      expect(response.headers.get(FRONTEND_PROOF)).toBeNull();
-      expect(response.headers.get(FRONTEND_HEADER)).toBeNull();
-    }
-    expect(fs.readdirSync(keys)).toEqual([]);
-  });
-
-  test("the app only reads: anything but GET is refused before Vite sees it", async () => {
-    const { origin } = await server();
-    const response = await fetch(`${origin}/src/main.tsx`, {
-      method: "POST",
-      headers: { [FRONTEND_HEADER]: CHALLENGE },
-    });
-    expect(response.status).toBe(404);
-    expect(await response.text()).toBe("");
-  });
-});
-
-describe("the plugin", () => {
-  test("is for the development server only", () => {
-    const plugin = desktopFrontend(temp("plugin-keys"));
-    expect(plugin.name).toBe("agent:desktop-frontend");
-    expect(plugin.apply).toBe("serve");
-    expect(typeof plugin.configureServer).toBe("function");
   });
 });

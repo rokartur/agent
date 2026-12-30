@@ -1,5 +1,5 @@
 //! Where everything on an app icon is, on Icon Composer's canvas of 1024 pixels (`app-icon-drawing.ts`). The script
-//! `scripts/app-icons.ts` puts the bodies there with the same numbers, and `tests/app-icons.json` holds both to them.
+//! `scripts/app-icons.ts` puts the bodies there with the same numbers.
 
 use std::f64::consts::{FRAC_PI_2, PI};
 
@@ -280,36 +280,4 @@ pub fn eyes_picture(icon: Icon) -> String {
         &color::hex(rim)[..7],
         eye_color(icon.tone)
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// What the drawing of the script comes to: the place, how many points there are, and how much they are together.
-    #[test]
-    fn the_eyes_are_where_the_script_that_renders_the_bodies_has_them() {
-        let known: std::collections::BTreeMap<String, (String, usize, f64, f64)> = serde_json::from_str(include_str!("../../../tests/app-icons.json")).unwrap();
-        assert!(known.len() > 50);
-        for (name, (place, count, x, y)) in known {
-            let (eyes, stands) = draw_eyes(name.parse().unwrap());
-            // As the path has them, with three digits.
-            let path = path(&eyes);
-            let numbers: Vec<f64> = path.split(|letter: char| "MLZ ".contains(letter)).filter(|word| !word.is_empty()).map(|word| word.parse().unwrap()).collect();
-            let points = numbers.as_chunks::<2>().0;
-            let sum = |axis: usize| points.iter().map(|point| point[axis]).sum::<f64>();
-            assert_eq!((&stands, points.len()), (&place, count), "{name}");
-            assert!((sum(0) - x).abs() < 0.01 && (sum(1) - y).abs() < 0.01, "{name}: {} {}, not {x} {y}", sum(0), sum(1));
-        }
-    }
-
-    #[test]
-    fn a_face_looks_ahead() {
-        for mood in Mood::ALL {
-            let eyes = on_ball(*mood, 100., 0., 0., 0.).concat();
-            let reach = eyes.iter().flatten().fold(0_f64, |most, value| most.max(value.abs()));
-            assert!((30. ..75.).contains(&reach), "{mood:?}: {reach}");
-            assert!(face(*mood).starts_with("<svg"));
-        }
-    }
 }

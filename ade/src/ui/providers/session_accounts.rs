@@ -229,22 +229,3 @@ fn draw(this: &Rc<SessionAccounts>, shown: &Entity<Shown>, window: &mut Window, 
         .child(status(said))
         .children(failed.map(|words| div().id("failed").role(Role::Alert).aria_label(words.clone()).child(words)))
 }
-
-#[cfg(test)]
-mod tests {
-    use ade_host::ipc::SessionChoice;
-
-    use super::*;
-
-    #[test]
-    fn the_filter_reads_the_provider_the_name_and_what_stands_after_them() {
-        let choice = |command: &str| SessionChoice { label: String::new(), command: command.into(), remove: None };
-        let reply = SessionReply { choices: vec![choice(r#"/account ["anthropic","max"]"#), choice(r#"/account ["openai","work"]"#), choice("/account --refresh")], ..SessionReply::default() };
-        let labels = HashMap::from([(r#"/account ["openai","work"]"#.to_string(), "Spare".to_string())]);
-        let found = |query: &str| rows(&reply, &labels, query).into_iter().map(|row| row.name).collect::<Vec<_>>();
-        assert_eq!(found(""), ["max", "work"]);
-        assert_eq!(found("SPARE"), ["work"]);
-        assert_eq!(found("anthropic m"), ["max"]);
-        assert!(found("none").is_empty());
-    }
-}

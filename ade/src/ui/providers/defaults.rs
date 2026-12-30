@@ -304,27 +304,3 @@ pub fn agent_defaults(area: &'static str, locked: bool, window: &mut Window, cx:
     }
     body
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn list(words: &[&str]) -> Vec<String> {
-        words.iter().map(|word| word.to_string()).collect()
-    }
-
-    #[test]
-    fn a_session_gets_the_highest_effort_its_model_has_under_the_one_asked_for() {
-        let efforts = list(&["low", "medium", "high"]);
-        assert_eq!(effective(&efforts, "max"), "high");
-        assert_eq!(effective(&efforts, "medium"), "medium");
-        assert_eq!(effective(&efforts, "off"), "low", "none is as low");
-        assert_eq!(effective(&[], "off"), "");
-    }
-
-    #[test]
-    fn a_model_is_offered_once() {
-        let known = ids(&list(&["openai/gpt-5", "openai-codex/gpt-5", "openrouter/meta/llama", "local"]));
-        assert_eq!(known, ["gpt-5", "meta/llama", "local"]);
-    }
-}

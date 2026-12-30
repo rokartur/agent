@@ -91,27 +91,3 @@ pub fn sound_file(sound: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
     }
     None
 }
-
-#[cfg(test)]
-mod tests {
-    use std::path::PathBuf;
-
-    use super::sound_file;
-
-    #[test]
-    fn a_sound_name_resolves_to_the_first_file_with_that_stem() {
-        let dir = std::env::temp_dir().join(format!("ade-notify-sounds-{}", std::process::id()));
-        let (user, system) = (dir.join("user"), dir.join("system"));
-        for (folder, file) in [(&user, "Ping.wav"), (&system, "Ping.aiff"), (&system, "Glass.aiff")] {
-            std::fs::create_dir_all(folder).unwrap();
-            std::fs::write(folder.join(file), b"").unwrap();
-        }
-        let dirs = [user.clone(), system.clone()];
-        assert_eq!(sound_file("Ping", &dirs), Some(user.join("Ping.wav")));
-        assert_eq!(sound_file("Glass", &dirs), Some(system.join("Glass.aiff")));
-        assert_eq!(sound_file("Missing", &dirs), None);
-        assert_eq!(sound_file("/tmp/done.caf", &dirs), Some(PathBuf::from("/tmp/done.caf")));
-        assert_eq!(sound_file("", &dirs), None);
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-}

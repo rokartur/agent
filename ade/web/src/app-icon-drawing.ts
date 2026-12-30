@@ -1,6 +1,6 @@
 // Where everything on an app icon is, on Icon Composer's canvas of 1024 pixels. `scripts/app-icons.ts` renders the bodies
 // in Liquid Glass. The app puts the eyes on them, so a mood costs no picture of its own: `ui/appearance/icon_drawing.rs`
-// has the same numbers, and `ade/tests/app-icons.json` holds both to them.
+// has the same numbers.
 import type { IconDistance, IconMood, IconParts, IconTone } from "./app-icons";
 import { eyesOf, MIDDLE, type Drawing } from "./bots-figures";
 

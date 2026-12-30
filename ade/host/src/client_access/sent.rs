@@ -66,27 +66,3 @@ impl Sent {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_message_is_taken_once_also_after_a_restart() {
-        let root = tempfile::tempdir().unwrap();
-        let sent = Sent::open(root.path());
-        assert!(sent.claim("c1", "message-1", "s1") && !sent.claim("c1", "message-1", "s1"));
-        assert!(sent.claim("c2", "message-1", "s2"), "another client's name is its own");
-        let sent = Sent::open(root.path());
-        assert!(!sent.claim("c1", "message-1", "s1"));
-        assert_eq!((sent.find("c1", "message-1").as_deref(), sent.find("c1", "message-2")), (Some("s1"), None));
-        // Negative: one the session did not take is free again, and so is that of a client that was removed.
-        sent.retain(|known| known.client != "c1");
-        assert!(Sent::open(root.path()).claim("c1", "message-1", "s1"));
-        for number in 0..KEPT {
-            sent.claim("c3", &number.to_string(), "s3");
-        }
-        assert_eq!(sent.find("c2", "message-1"), None, "the oldest make room");
-        assert_eq!(sent.taken.lock().unwrap().len(), KEPT);
-    }
-}

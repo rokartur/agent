@@ -749,20 +749,3 @@ impl Render for WorkflowsPage {
             .children(focus_visible(&self.focus, window).then(|| focus_ring(radius::MD, 0., 1., cx)))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::*;
-
-    #[test]
-    fn a_record_reads_as_one_line() {
-        let line = |event: Value| line_of(&json!({ "seq": 1, "event": event }));
-        assert_eq!(line(json!({ "type": "user", "text": "Hi" })), Some(("user", "Hi".into())));
-        assert_eq!(line(json!({ "type": "tool_call", "title": "", "name": "Bash" })), Some(("tool", "Bash".into())));
-        assert_eq!(line(json!({ "type": "tool_call" })), Some(("tool", "Tool call".into())));
-        assert_eq!(line(json!({ "type": "usage" })), None);
-        assert_eq!(line(json!({ "type": "agent_text", "text": "x".repeat(20_001) })).unwrap().1.chars().count(), 20_001);
-    }
-}

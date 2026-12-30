@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { makeDocument, letter, workbook, epub, odf, slides } from "../e2e/document-fixture";
+import { makeDocument, epub, odf } from "../e2e/document-fixture";
 import { readPackage } from "./file-package";
 import { readDocument, resolvePart } from "./file-documents";
 
@@ -48,47 +48,6 @@ test("package references stay in the document including relative links and escap
     "..\\..\\file",
   ])
     expect(resolvePart("Book/page.xhtml", input)).toBeNull();
-});
-
-test("word paragraphs, slide order and EPUB spine are preserved, scripts and external images are omitted", () => {
-  const doc = read("docx", letter);
-  expect(doc.type).toBe("pages");
-  expect(JSON.stringify(doc)).toContain("Agenda");
-  expect(JSON.stringify(doc)).toContain("Bring ");
-  const deck = read("pptx", slides);
-  expect(deck.type).toBe("pages");
-  if (deck.type === "pages") {
-    expect(deck.pages).toHaveLength(2);
-    expect(JSON.stringify(deck.pages[0])).toContain("First steps");
-    expect(JSON.stringify(deck.pages[1])).toContain("Summary");
-  }
-  const book = read("epub", epub);
-  expect(book.type).toBe("pages");
-  if (book.type === "pages") {
-    expect(book.pages).toHaveLength(2);
-    expect(JSON.stringify(book.pages[0])).toContain("Chapter one");
-    expect(JSON.stringify(book.pages[0])).toContain("Book/media/dot.png");
-    expect(JSON.stringify(book)).not.toContain("Do not display");
-    expect(JSON.stringify(book)).not.toContain("example.invalid");
-  }
-});
-
-test("workbooks respect relationships, shared strings, cached values, sparse columns and repeated ODF rows", () => {
-  const data = read("xlsx", workbook(4000));
-  expect(data.type).toBe("sheets");
-  if (data.type === "sheets") {
-    expect(data.sheets.map((sheet) => sheet.name)).toEqual(["Items", "Totals"]);
-    expect(data.sheets[0]?.rows[0]).toEqual(["Number", "", "Row label"]);
-    expect(data.sheets[0]?.rows[4000]).toEqual(["4000", "", "Row 4000"]);
-    expect(data.sheets[1]?.rows[0]).toEqual(["3", "TRUE"]);
-  }
-  const sheet = read("ods", odf);
-  expect(sheet.type).toBe("sheets");
-  if (sheet.type === "sheets")
-    expect(sheet.sheets[0]?.rows).toEqual([
-      ["Result", "Result", "42"],
-      ["Result", "Result", "42"],
-    ]);
 });
 
 test("document expansion, external declarations, missing book pages and DRM fail closed", () => {

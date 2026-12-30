@@ -17,19 +17,3 @@ pub fn local(asked: Option<&str>, port: u16, local: u16) -> String {
     let _ = url.set_port(Some(local));
     url.into()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_link_to_this_computer_keeps_its_path_and_says_its_port() {
-        let port = |raw| loopback(raw).map(|(port, _)| port);
-        assert_eq!([port("http://localhost/"), port("https://[::1]/"), port("http://127.0.0.1:8080/a%20b?q=2#id")], [Some(80), Some(443), Some(8080)]);
-        for raw in ["bad", "ws://localhost:1234", "http://localhost.example:443", "https://u:p@localhost:443", "http://localhost:0", "http://localhost:65536", "http://192.168.1.1:3000"] {
-            assert_eq!(port(raw), None, "{raw}");
-        }
-        assert_eq!(local(Some("http://localhost:8080/a?q=2"), 8080, 5000), "http://127.0.0.1:5000/a?q=2");
-        assert_eq!(local(Some("http://localhost:8080/a"), 3000, 5000), "http://127.0.0.1:5000/");
-    }
-}

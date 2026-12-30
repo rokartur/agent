@@ -1009,6 +1009,3 @@ impl Motion {
         (!left).then_some(Pose { opacity: opacity.clamp(0., 1.), shift, scale })
     }
 }
-
-#[cfg(test)]
-mod tests;

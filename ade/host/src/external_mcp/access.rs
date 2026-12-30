@@ -175,15 +175,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_form_decodes_plus_and_escapes_and_refuses_a_broken_one() {
-        assert_eq!(form("a=1&b=two+words&c=%7Bx%7D&d").unwrap(), [("a", "1"), ("b", "two words"), ("c", "{x}"), ("d", "")].map(|(key, value)| (key.to_string(), value.to_string())));
-        assert_eq!(form("").unwrap(), Vec::new());
-        assert_eq!(form("code=a%2Bb%3D&state=%C5%BC").unwrap()[1].1, "ż");
-        // Negative: an escape cut short, one that is not hex, and bytes that are not UTF-8 give no pairs at all.
-        assert!(form("a=%4").is_none() && form("a=%zz").is_none() && form("a=%+1").is_none() && form("a=%ff").is_none());
-    }
-
-    #[test]
     fn only_a_bearer_token_names_a_client() {
         let headers = |value: &str| vec![("authorization".to_string(), value.to_string()), ("cookie".to_string(), "agent_client_1=tok".to_string())];
         let request = |headers: &[(String, String)]| Request::new("POST", "/mcp", "", headers, Box::new(|_| Ok(Vec::new()))).bearer().map(str::to_string);

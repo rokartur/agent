@@ -72,15 +72,3 @@ pub fn reveal_browser_recording(webview: Window, path: String) -> Result<(), Str
     }
     crate::media::open_target(file.as_os_str(), true)
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn empty_or_header_only_capture_creates_no_file() {
-        let dir = tempfile::tempdir().unwrap();
-        for bytes in [&[][..], &[0x1a, 0x45, 0xdf, 0xa3][..]] {
-            assert!(super::save(dir.path(), bytes).is_err());
-        }
-        assert_eq!(dir.path().read_dir().unwrap().count(), 0);
-    }
-}

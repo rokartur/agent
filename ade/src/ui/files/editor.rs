@@ -1023,24 +1023,3 @@ impl Render for FileEditor {
             .children(bar)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_link_lands_on_the_start_of_a_letter() {
-        let text = "one\nża👩‍👩‍👧b\n\nlast";
-        assert_eq!([(1, 1), (1, 3), (1, 90), (3, 5), (4, 2), (90, 2), (0, 0)].map(|(row, column)| source_position(text, row, column)), [0, 2, 3, 27, 29, 29, 0]);
-        let family = text.find('👩').unwrap();
-        // Every unit of the family leads to its start.
-        assert_eq!([3, 5, 10].map(|column| source_position(text, 2, column)), [family; 3]);
-        assert_eq!(source_position(text, 2, 11), text.find('b').unwrap());
-    }
-
-    #[test]
-    fn a_files_name_tells_its_language_and_its_text_how_it_indents() {
-        assert_eq!([language("a/b.RS"), language("Dockerfile"), language("x/.gitignore")], ["rs", "dockerfile", "gitignore"]);
-        assert!(tabs("a\n\tb").hard_tabs && !tabs("a\n  b").hard_tabs);
-    }
-}

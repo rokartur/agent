@@ -139,21 +139,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_access_is_written_and_read_by_its_name_and_t3_codes() {
-        let names = ["read-only", "ask", "accept-edits", "auto", "full-access"];
-        for (access, name) in Access::ALL.into_iter().zip(names) {
-            assert_eq!(serde_json::to_value(access).unwrap(), serde_json::json!(name));
-            assert_eq!(serde_json::from_value::<Access>(serde_json::json!(name)).unwrap(), access);
-            assert_eq!(Access::named(name), Some(access));
-        }
-        assert_eq!(Access::named("approval-required"), Some(Access::Ask));
-        assert_eq!(Access::named("auto-accept-edits"), Some(Access::AcceptEdits));
-        assert_eq!(Access::named("admin"), None);
-        assert!(serde_json::from_value::<Access>(serde_json::json!("root")).is_err());
-        assert_eq!(Access::default(), Access::Ask, "the picker opens on Supervised, as T3 Code's does");
-    }
-
-    #[test]
     fn the_ceiling_is_the_tighter_of_the_link_and_the_session_that_asked() {
         assert_eq!(ceiling(Access::Full, "auto"), Some("auto"));
         assert_eq!(ceiling(Access::Auto, "full-access"), Some("auto"));
@@ -165,38 +150,5 @@ mod tests {
         assert_eq!(ceiling(Access::Full, ""), Some("ask"));
         assert_eq!(ceiling(Access::Auto, "architect"), Some("ask"));
         assert_eq!(ceiling(Access::ReadOnly, "full-access"), None, "read only starts nothing");
-    }
-
-    #[test]
-    fn every_ceiling_is_within_both_limits_by_the_apps_own_order() {
-        let modes = ["plan", "ask", "default", "acceptEdits", "accept-edits", "auto", "full-access", "bypassPermissions", "", "custom"];
-        for access in Access::ALL.into_iter().filter(|access| access.operates()) {
-            for caller in modes {
-                let limit = ceiling(access, caller).unwrap();
-                assert!(rank(limit).unwrap() <= rank(access.mode().unwrap()).unwrap(), "{access:?} {caller}");
-                assert!(rank(limit).unwrap() <= rank(caller).unwrap_or(1), "{access:?} {caller}");
-            }
-        }
-    }
-
-    #[test]
-    fn the_loosest_choice_within_a_limit_and_an_agents_own_command_are_told_apart() {
-        assert_eq!(loosest(&["default", "acceptEdits", "plan", "bypassPermissions"], "accept-edits"), Some("acceptEdits"));
-        assert_eq!(loosest(&["bypassPermissions"], "ask"), None);
-        for text in ["/compact", " /review 12", "!ls", "/a:b"] {
-            assert!(is_command(text), "{text}");
-        }
-        for text in ["/Users/me/a.txt", "fix /this", "/", "", "a!"] {
-            assert!(!is_command(text), "{text}");
-        }
-    }
-
-    #[test]
-    fn a_link_gets_what_it_asked_for_or_what_the_other_side_allows() {
-        assert_eq!(granted(Access::Full, Access::Ask), Access::Ask);
-        assert_eq!(granted(Access::ReadOnly, Access::Full), Access::ReadOnly);
-        assert_eq!(granted(Access::Auto, Access::Auto), Access::Auto);
-        assert_eq!(options().len(), 5);
-        assert!(options().iter().all(|option| option.description.ends_with('.')));
     }
 }

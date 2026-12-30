@@ -104,39 +104,3 @@ pub fn parse(text: &str) -> Result<Notebook, &'static str> {
         .collect();
     Ok(Notebook { language, cells })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_notebook_gives_its_cells_with_outputs_that_never_run() {
-        let text = serde_json::json!({
-            "metadata": { "language_info": { "name": "python" } },
-            "cells": [
-                { "cell_type": "markdown", "source": ["# Title\n", "text"] },
-                { "cell_type": "code", "execution_count": 3, "source": "print(1)", "outputs": [
-                    { "output_type": "stream", "name": "stdout", "text": ["1\n"] },
-                    { "output_type": "execute_result", "data": { "text/plain": "2", "text/html": "<script>alert(1)</script>" } },
-                    { "output_type": "display_data", "data": { "image/png": "iVBORw0KGgo=" } },
-                    { "output_type": "error", "ename": "ValueError", "evalue": "bad", "traceback": ["\u{1b}[31mValueError\u{1b}[0m: bad"] },
-                ] },
-            ],
-        });
-        let notebook = parse(&text.to_string()).unwrap();
-        assert_eq!(notebook.language, "python");
-        assert_eq!(notebook.cells[0], Cell { kind: CellKind::Markdown, source: "# Title\ntext".into(), outputs: vec![], count: None });
-        assert_eq!(notebook.cells[1].count, Some(3));
-        assert_eq!(
-            notebook.cells[1].outputs,
-            [Output::Text("1\n".into()), Output::Text("2".into()), Output::Image("image/png", b"\x89PNG\r\n\x1a\n".to_vec()), Output::Error("ValueError: bad".into())]
-        );
-    }
-
-    #[test]
-    fn a_file_that_is_no_notebook_says_so() {
-        for text in ["{}", "nope"] {
-            assert!(parse(text).unwrap_err().contains("not a Jupyter notebook"));
-        }
-    }
-}

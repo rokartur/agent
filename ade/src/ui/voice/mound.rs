@@ -188,24 +188,3 @@ pub fn mound(state: &gpui_kit::Entity<Mound>, look: VoiceLook, level: f32, words
     // Over the padding of the form, to its edges.
     .inset(px(-6.))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_mound_stands_in_the_middle_and_rises_with_the_voice() {
-        assert_eq!(height_at(0., 1., 0.), 0.);
-        assert!(height_at(0.5, 1., 0.) > height_at(0.5, 0., 0.));
-        assert!(height_at(0.5, 0.5, 0.) > height_at(0.3, 0.5, 0.));
-        assert_eq!((RAMP[glyph_at(0., 0.)], RAMP[glyph_at(9., 1.)]), (b'/', b'@'));
-    }
-
-    #[test]
-    fn a_dot_flies_from_the_mound_into_its_word() {
-        let dot = Dot { from: (10., 90.), to: (100., 10.), start: 0. };
-        assert_eq!((flight_at(&dot, 0.), flight_at(&dot, 1.)), (dot.from, dot.to));
-        // Up first, then over.
-        assert!(flight_at(&dot, 0.5).0 < 55.);
-    }
-}

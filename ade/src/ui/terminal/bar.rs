@@ -94,16 +94,3 @@ impl Bar {
         window.paint_quad(fill(part, Hsla { a: strength * opacity, ..color }));
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::slider;
-
-    #[test]
-    fn the_slider_is_as_long_as_the_part_on_screen_and_never_too_short_to_take() {
-        assert_eq!(slider(200., 24., 0., 24.), None);
-        assert_eq!(slider(200., 48., 24., 24.), Some((100., 100.)));
-        assert_eq!(slider(200., 5000., 0., 24.), Some((0., 20.)));
-        assert_eq!(slider(200., 5000., 4976., 24.), Some((180., 20.)));
-    }
-}

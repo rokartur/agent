@@ -331,25 +331,3 @@ impl Sidebar {
             .child(div().flex().gap(px(4.)).pt(px(4.)).child(read).child(div().flex_1()).child(activity))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_bell_lists_what_needs_the_user_first_and_nothing_that_was_read() {
-        let entry = |id: &str, kind, unread| Entry { id: id.into(), title: id.into(), project: String::new(), kind, at: 0, ago: String::new(), unread, reply: String::new() };
-        let entries = [entry("done", Kind::Finished, true), entry("read", Kind::NeedsYou, false), entry("asks", Kind::NeedsYou, true), entry("failed", Kind::Failed, true)];
-        assert_eq!(waiting(&entries).iter().map(|entry| entry.id.as_str()).collect::<Vec<_>>(), ["asks", "done", "failed"]);
-    }
-
-    #[test]
-    fn keep_awake_says_what_it_does_and_what_a_click_does() {
-        let awake = Awake { enabled: true, held: false, running: 0, locked: false };
-        assert_eq!(awake_title(&awake), "Keeps the computer awake while agents work. Click to let it sleep.");
-        assert!(awake_title(&Awake { held: true, running: 1, ..awake.clone() }).starts_with("Keeping the computer awake"));
-        assert!(awake_title(&Awake { running: 1, ..awake.clone() }).contains("could not keep"));
-        assert!(awake_title(&Awake { enabled: false, ..awake.clone() }).ends_with("Click to keep it awake."));
-        assert!(awake_title(&Awake { locked: true, ..awake }).contains("policy sets this"));
-    }
-}

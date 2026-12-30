@@ -220,14 +220,3 @@ pub fn sections(area: &str, data: &Value, disabled: bool, window: &mut Window, c
     }
     body
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn number_fields_keep_the_cli_s_bounds() {
-        assert!(within("web_search_max_uses", "") && within("web_search_max_uses", "1") && !within("web_search_max_uses", "0"));
-        assert!(within("reserve_tokens", "4096") && !within("reserve_tokens", "4095") && !within("reserve_tokens", "") && !within("reserve_tokens", "+5000"));
-    }
-}

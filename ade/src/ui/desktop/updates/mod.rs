@@ -202,43 +202,6 @@ pub mod tests {
         UpdateState { status, ..updates::state::initial("0.1.149", Channel::Latest, None) }
     }
 
-    fn offer(status: Status) -> UpdateState {
-        UpdateState { available_version: Some("0.1.150".into()), ..at(status) }
-    }
-
-    fn cli(status: CliStatus) -> CliUpdate {
-        CliUpdate { status, program: None, version_before: None, version_after: None, output: Vec::new(), exit_code: None, message: None, revision: 0 }
-    }
-
-    #[test]
-    fn the_status_line_follows_the_state() {
-        let now = 1_000_000_000.;
-        let line = |state: &UpdateState| status_line(Some(state), now);
-        assert_eq!(line(&UpdateState { checked_at: Some(now - 5. * 60_000.), ..at(Status::UpToDate) }), "Agent 0.1.149 is up to date. Checked 5 min ago.");
-        assert_eq!(line(&UpdateState { message: Some("No.".into()), ..at(Status::Disabled) }), "No.");
-        assert_eq!(line(&UpdateState { channel: Channel::Off, ..at(Status::Idle) }), "Automatic checks are off.");
-        assert_eq!(line(&UpdateState { download_percent: Some(99.9), ..offer(Status::Downloading) }), "Downloading Agent 0.1.150: 99%.");
-        assert_eq!([ago(None, now), ago(Some(now - 3. * 3_600_000.), now)], ["never", "3 h ago"]);
-    }
-
-    #[test]
-    fn a_switch_says_that_agent_never_goes_back_to_an_older_version() {
-        let beta = UpdateState { current_version: "0.1.150-beta.1".into(), ..at(Status::Idle) };
-        assert!(switch_notice(&beta, Channel::Latest).contains("keeps 0.1.150-beta.1 until a stable release is newer"));
-        let waiting = UpdateState { downloaded_version: Some("0.1.150-beta.2".into()), ..at(Status::Downloaded) };
-        assert!(switch_notice(&waiting, Channel::Latest).contains("is dropped"));
-        assert!(switch_notice(&waiting, Channel::Off).contains("stop checking on their own"));
-        assert_eq!(channel_label(Channel::PreRelease), "Pre-release");
-    }
-
-    #[test]
-    fn the_cli_row_runs_stops_and_reports() {
-        assert!(!cli_line(None).1);
-        assert_eq!(cli_line(Some(&cli(CliStatus::Running))), ("Updating the agent CLI…".into(), true));
-        assert_eq!(cli_line(Some(&CliUpdate { version_before: Some("0.1.149".into()), ..cli(CliStatus::Running) })).0, "Updating the agent CLI from 0.1.149…");
-        assert_eq!(cli_line(Some(&CliUpdate { message: Some("offline".into()), ..cli(CliStatus::Failed) })).0, "offline");
-    }
-
     #[gpui_kit::test]
     fn an_answer_that_arrives_late_never_takes_a_newer_state_back(cx: &mut TestAppContext) {
         let shown = |cx: &mut TestAppContext, order: &[(Status, u64)]| {

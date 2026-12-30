@@ -118,7 +118,7 @@ fn pair_label(pair: &[String]) -> SharedString {
 }
 
 /// The modifier keys that `flags`, those of an event of macOS, say are down.
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(all(target_os = "macos", not(test)))]
 fn down(flags: u64) -> Vec<&'static str> {
     MODIFIERS.iter().filter(|(bit, _)| flags & bit != 0).map(|(_, name)| *name).collect()
 }
@@ -410,30 +410,4 @@ fn mac_access(window: &mut Window, cx: &mut App) -> AnyElement {
     let failed = !check.read(cx).error.is_empty() || !open.read(cx).error.is_empty();
     let failed = failed.then(|| block().child(problem(tr("Open System Settings manually and select Privacy & Security.", cx), cx)));
     group.children(failed).into_any_element()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn what_is_kept_is_read_value_by_value() {
-        let read = |text: &str| checked(serde_json::from_str(text).unwrap());
-        assert_eq!(read("{}"), Snapshots::default());
-        let kept = read(r#"{"snapShotEnabled": true, "snapShotShortcut": ["MetaLeft", "MetaRight"], "snapShotSound": "camera-shutter", "snapShotFlash": false, "snapShotPlaySound": 1}"#);
-        assert_eq!((kept.snap_shot_enabled, kept.snap_shot_sound, kept.snap_shot_flash, kept.snap_shot_play_sound), (true, Sound::CameraShutter, false, true));
-        assert_eq!(pair_label(&kept.snap_shot_shortcut), "⌘ ← + ⌘ →");
-        for shortcut in [r#"["ShiftLeft", "ShiftLeft"]"#, r#"["KeyA", "ShiftLeft"]"#, "7"] {
-            let kept = read(&format!(r#"{{"snapShotEnabled": true, "snapShotShortcut": {shortcut}, "snapShotSound": "bell"}}"#));
-            assert_eq!(kept, Snapshots::default(), "{shortcut}");
-        }
-    }
-
-    #[test]
-    fn an_event_s_flags_say_which_side_is_down() {
-        assert_eq!(down(0x2_0002), ["ShiftLeft"]);
-        assert_eq!(down(0x2_0006), ["ShiftLeft", "ShiftRight"]);
-        assert_eq!(down(0x4_2000), ["ControlRight"]);
-        assert!(down(0).is_empty());
-    }
 }

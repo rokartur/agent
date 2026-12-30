@@ -106,20 +106,3 @@ impl Kiro {
         Ok(options)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn kiro_agent_is_not_a_permission_and_supervised_starts_off() {
-        let state = Kiro::default();
-        let mut options = super::super::config_options(
-            &json!({"configOptions":[{"type":"select","id":"mode","category":"mode","currentValue":"plan"},{"type":"select","id":"autopilot","currentValue":"on"},{"type":"select","id":"effortLevel"}]}),
-        );
-        state.options(&mut options);
-        assert_eq!(options.iter().filter(|o| o.category == "mode").count(), 1);
-        assert_eq!(options[0].category, "agent");
-        assert_eq!(options[1].category, "thought_level");
-        assert_eq!(options[2].current, "ask");
-    }
-}

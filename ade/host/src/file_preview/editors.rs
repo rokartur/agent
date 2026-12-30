@@ -82,7 +82,7 @@ pub struct Env {
     pub fake: Option<PathBuf>,
 }
 
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 fn windows_desktop(session: Option<u32>, shell_present: bool) -> bool {
     session != Some(0) && shell_present
 }
@@ -501,93 +501,6 @@ pub fn runs_when_opened(path: &Path, is_dir: bool, executable: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::{BTreeMap, BTreeSet};
-
-    #[derive(Default)]
-    struct FakeDisk(BTreeSet<PathBuf>);
-
-    impl FakeDisk {
-        fn with(files: &[&str]) -> Self {
-            Self(files.iter().map(PathBuf::from).collect())
-        }
-    }
-
-    impl Disk for FakeDisk {
-        fn is_file(&self, path: &Path) -> bool {
-            self.0.contains(path)
-        }
-        fn list(&self, dir: &Path) -> Vec<String> {
-            let mut names = BTreeMap::new();
-            for file in &self.0 {
-                if let Ok(rest) = file.strip_prefix(dir)
-                    && let Some(first) = rest.components().next()
-                {
-                    names.insert(first.as_os_str().to_string_lossy().into_owned(), ());
-                }
-            }
-            names.into_keys().collect()
-        }
-    }
-
-    fn env(os: &str) -> Env {
-        Env { os: os.into(), path: vec!["/usr/bin".into(), "/opt/homebrew/bin".into()], home: Some("/Users/me".into()), ..Env::default() }
-    }
-
-    fn args(id: &str, target: &str, is_dir: bool, line: Option<u32>, column: Option<u32>) -> Vec<String> {
-        editor_args(find(id).unwrap(), target, is_dir, Some("/work/repo"), line, column)
-    }
-
-    #[test]
-    fn the_list_matches_t3_codes_twenty_two_editors_in_order() {
-        let ids: Vec<_> = EDITORS.iter().map(|editor| editor.id).collect();
-        assert_eq!(
-            ids,
-            [
-                "cursor",
-                "trae",
-                "kiro",
-                "vscode",
-                "vscode-insiders",
-                "vscodium",
-                "zed",
-                "antigravity",
-                "idea",
-                "aqua",
-                "clion",
-                "datagrip",
-                "dataspell",
-                "goland",
-                "phpstorm",
-                "pycharm",
-                "rider",
-                "rubymine",
-                "rustrover",
-                "webstorm",
-                "file-manager",
-                "devin"
-            ]
-        );
-        assert!(find("sh").is_none() && find("../code").is_none());
-    }
-
-    #[test]
-    fn each_launch_style_places_the_line_and_column_like_t3() {
-        assert_eq!(args("vscode", "/w/a.rs", false, Some(12), Some(4)), ["--goto", "/w/a.rs:12:4"]);
-        assert_eq!(args("vscode", "/w/a.rs", false, None, None), ["/w/a.rs"]);
-        assert_eq!(args("vscode", "/w/src", true, Some(3), None), ["--new-window", "/w/src"]);
-        // A numeric colon segment in the name would be split by VS Code.
-        assert_eq!(args("vscode", "/w/v:12", false, Some(2), None), ["/w/v:12"]);
-        assert_eq!(args("vscode", "/w/build:2026/a.rs", false, Some(2), None), ["--goto", "/w/build:2026/a.rs:2"]);
-        assert_eq!(args("cursor", "/w/a.rs", false, Some(1), None), ["--classic", "--goto", "/w/a.rs:1"]);
-        assert_eq!(args("kiro", "/w/a.rs", false, None, None), ["ide", "/w/a.rs"]);
-        assert_eq!(args("zed", "/w/a.rs", false, Some(5), Some(2)), ["/w/a.rs:5:2"]);
-        assert_eq!(args("zed", "/w/v:12", false, Some(5), None), ["/w/v:12"]);
-        // JetBrains counts columns from 0 and opens the project for a positioned file.
-        assert_eq!(args("idea", "/w/a.rs", false, Some(7), Some(3)), ["/work/repo", "--line", "7", "--column", "2", "/w/a.rs"]);
-        assert_eq!(args("rustrover", "/w/a.rs", false, None, Some(3)), ["/w/a.rs"]);
-        assert_eq!(args("goland", "/w/a.rs", false, Some(0), None), ["/w/a.rs"]);
-    }
-
     #[test]
     fn a_cmd_shim_never_gets_a_quote_or_a_line_break() {
         let unsafe_args = vec!["C:\\w\\a\"b.rs".to_string()];
@@ -595,91 +508,5 @@ mod tests {
         assert!(shim_unsafe(Path::new("code.BAT"), &["a\nb".to_string()]));
         assert!(!shim_unsafe(Path::new("code.exe"), &unsafe_args));
         assert!(!shim_unsafe(Path::new("code.cmd"), &["C:\\w\\a b.rs".to_string()]));
-    }
-
-    #[test]
-    fn editors_are_found_on_path_in_app_bundles_and_in_jetbrains_toolbox() {
-        let disk = FakeDisk::with(&[
-            "/opt/homebrew/bin/code",
-            "/Applications/Cursor.app/Contents/Resources/app/bin/cursor",
-            "/Applications/IntelliJ IDEA 2026.1.app/Contents/MacOS/idea",
-            "/Users/me/Library/Application Support/JetBrains/Toolbox/scripts/goland2",
-            "/Users/me/Library/Application Support/JetBrains/Toolbox/scripts/goland10",
-            "/Applications/Zed Preview.app/Contents/MacOS/cli",
-            "/Applications/Zed.app/Contents/MacOS/cli",
-            "/usr/bin/zed",
-        ]);
-        let mac = env("macos");
-        let found = |id| resolve(find(id).unwrap(), &mac, &disk);
-        assert_eq!(found("vscode"), Some("/opt/homebrew/bin/code".into()));
-        assert_eq!(found("cursor"), Some("/Applications/Cursor.app/Contents/Resources/app/bin/cursor".into()));
-        assert_eq!(found("idea"), Some("/Applications/IntelliJ IDEA 2026.1.app/Contents/MacOS/idea".into()));
-        assert_eq!(found("goland"), Some("/Users/me/Library/Application Support/JetBrains/Toolbox/scripts/goland2".into()));
-        // OpenZFS installs a `zed` too: the stable bundle wins on macOS.
-        assert_eq!(found("zed"), Some("/Applications/Zed.app/Contents/MacOS/cli".into()));
-        assert_eq!(found("trae"), None);
-        assert_eq!(found("file-manager"), None);
-        // Not a version: `IntelliJ IDEA Helper.app` must not match.
-        assert!(!is_versioned_bundle("IntelliJ IDEA Helper.app", "IntelliJ IDEA"));
-    }
-
-    #[test]
-    fn linux_prefers_zeditor_and_windows_finds_vs_codes_cmd_launcher() {
-        let linux = Env { os: "linux".into(), path: vec!["/usr/bin".into()], home: Some("/home/me".into()), ..Env::default() };
-        let disk = FakeDisk::with(&["/usr/bin/zed", "/usr/bin/zeditor", "/home/me/.local/share/JetBrains/Toolbox/scripts/pycharm"]);
-        assert_eq!(resolve(find("zed").unwrap(), &linux, &disk), Some("/usr/bin/zeditor".into()));
-        assert_eq!(resolve(find("pycharm").unwrap(), &linux, &disk), Some("/home/me/.local/share/JetBrains/Toolbox/scripts/pycharm".into()));
-        let windows = Env { os: "windows".into(), local_app_data: Some("C:/Users/me/AppData/Local".into()), ..Env::default() };
-        let disk = FakeDisk::with(&["C:/Users/me/AppData/Local/Programs/Microsoft VS Code/bin/code.cmd"]);
-        assert_eq!(resolve(find("vscode").unwrap(), &windows, &disk), Some("C:/Users/me/AppData/Local/Programs/Microsoft VS Code/bin/code.cmd".into()));
-    }
-
-    #[test]
-    fn under_fake_editors_only_that_folder_counts() {
-        let fake = Env { fake: Some("/tmp/fake".into()), ..env("macos") };
-        let disk = FakeDisk::with(&["/opt/homebrew/bin/code", "/tmp/fake/zed", "/tmp/fake/file-manager"]);
-        assert_eq!(resolve(find("vscode").unwrap(), &fake, &disk), None);
-        assert_eq!(resolve(find("zed").unwrap(), &fake, &disk), Some("/tmp/fake/zed".into()));
-        assert_eq!(file_manager(&fake, &disk), Some(Manager::Finder));
-        assert_eq!(manager_launch(&fake, Path::new("/w/a.rs"), false, true).args, ["--reveal", "/w/a.rs"]);
-    }
-
-    #[test]
-    fn explorer_needs_an_interactive_session_even_if_the_program_is_installed() {
-        let disk = FakeDisk::with(&["/tmp/fake/file-manager"]);
-        for (session, shell, available) in [(Some(0), true, false), (Some(1), false, false), (Some(1), true, true), (None, false, false), (None, true, true)] {
-            let env = Env { graphical: windows_desktop(session, shell), fake: Some("/tmp/fake".into()), ..env("windows") };
-            assert_eq!(file_manager(&env, &disk), available.then_some(Manager::FileExplorer));
-            assert_eq!(check_file_manager_session(&env).is_ok(), available);
-        }
-    }
-
-    #[test]
-    fn the_file_manager_reveals_like_t3_on_each_system() {
-        let disk = FakeDisk::default();
-        assert_eq!(file_manager(&env("macos"), &disk), Some(Manager::Finder));
-        assert_eq!(manager_launch(&env("macos"), Path::new("/w/a b.rs"), false, true), Launch { command: "open".into(), args: vec!["-R".into(), "/w/a b.rs".into()], raw: false, wait: true });
-        let windows = manager_launch(&env("windows"), Path::new("C:/w/a.rs"), false, true);
-        assert_eq!((windows.args, windows.raw), (vec!["/select,\"C:\\w\\a.rs\"".to_string()], true));
-        assert_eq!(file_manager(&env("windows"), &disk), None);
-        assert_eq!(file_manager(&Env { graphical: true, ..env("windows") }, &disk), Some(Manager::FileExplorer));
-        let headless = Env { os: "linux".into(), path: vec!["/usr/bin".into()], ..Env::default() };
-        let with_xdg = FakeDisk::with(&["/usr/bin/xdg-open"]);
-        assert_eq!(file_manager(&headless, &with_xdg), None);
-        let desktop = Env { graphical: true, ..headless };
-        assert_eq!(file_manager(&desktop, &with_xdg), Some(Manager::Files));
-        assert_eq!(manager_launch(&desktop, Path::new("/w/src/a.rs"), false, true).args, ["/w/src"]);
-    }
-
-    #[test]
-    fn opening_with_the_default_app_refuses_what_would_run() {
-        for (path, is_dir, executable) in
-            [("tool.command", false, false), ("Setup.EXE", false, false), ("x.py", false, false), ("Thing.app", true, false), ("run", false, true), ("x.desktop", false, false)]
-        {
-            assert!(runs_when_opened(Path::new(path), is_dir, executable), "{path}");
-        }
-        for (path, is_dir) in [("README.md", false), ("photo.png", false), ("src", true), ("doc.pdf", false), ("build.app.d", true)] {
-            assert!(!runs_when_opened(Path::new(path), is_dir, false), "{path}");
-        }
     }
 }

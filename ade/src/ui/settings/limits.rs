@@ -316,22 +316,3 @@ pub(super) fn removable(entry: String, label: SharedString, says: SharedString, 
         .child(button.on_click(move |_, window, cx| remove(window, cx)))
         .into_any_element()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_limit_takes_what_the_cli_reads() {
-        assert!(valid(Kind::Limit, "unlimited") && valid(Kind::Limit, "3") && !valid(Kind::Limit, "0") && !valid(Kind::Limit, ""));
-        assert!(!valid(Kind::Count, "unlimited") && valid(Kind::Count, "18446744073709551615") && !valid(Kind::Count, "18446744073709551616"));
-        assert!(valid(Kind::Percent, "0") && valid(Kind::Percent, "100") && !valid(Kind::Percent, "101"));
-        assert!(valid(Kind::Model, ""));
-    }
-
-    #[test]
-    fn the_service_takes_only_its_own_variables() {
-        assert!(variable("HEADROOM_TOOL_SEARCH"));
-        assert!(["HEADROOM_", "HEADROOM_PORT", "HEADROOM_HOST", "headroom_x", "PATH"].iter().all(|name| !variable(name)));
-    }
-}

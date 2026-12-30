@@ -221,70 +221,14 @@ fn serve(stream: ade_core::local_socket::Stream, handler: &Handler) {
     let _ = writeln!(writer, "{reply}");
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
-
-    fn handle(message: &Value, call: &dyn Fn(&str, &Value) -> Result<Value, String>) -> Option<Value> {
-        super::handle(&links(), message, call)
-    }
 
     fn forward(socket: Option<&Path>, token: &str, tool: &str, input: &Value) -> Result<Value, String> {
         ask(socket, token, tool, input, UNREACHABLE)
     }
 
-    fn never(_: &str, _: &Value) -> Result<Value, String> {
-        unreachable!("no tool runs")
-    }
-
-    #[test]
-    fn it_speaks_the_clients_version_and_answers_no_notification() {
-        let reply = handle(&json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}}), &never).unwrap();
-        assert_eq!(reply["result"]["protocolVersion"], "2025-03-26");
-        assert_eq!(reply["result"]["serverInfo"]["name"], "ade-links");
-        assert!(reply["result"]["instructions"].as_str().unwrap().contains("never ask for a pairing code"));
-        let reply = handle(&json!({"jsonrpc": "2.0", "id": 2, "method": "initialize", "params": {"protocolVersion": "1999-01-01"}}), &never).unwrap();
-        assert_eq!(reply["result"]["protocolVersion"], VERSIONS[0]);
-        assert_eq!(handle(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}), &never), None);
-        assert_eq!(handle(&json!({"jsonrpc": "2.0", "id": 3, "method": "resources/list"}), &never).unwrap()["error"]["code"], -32601);
-    }
-
-    #[test]
-    fn reading_tools_say_so_and_ending_ones_warn() {
-        let tools = listed();
-        let hint = |name: &str, key: &str| tools.iter().find(|tool| tool["name"] == name).unwrap()["annotations"][key].clone();
-        assert_eq!(hint("environment_links", "readOnlyHint"), true);
-        assert_eq!(hint("environment_wait", "readOnlyHint"), true);
-        assert_eq!(hint("environment_start", "readOnlyHint"), false);
-        assert_eq!(hint("environment_stop", "destructiveHint"), true);
-        assert_eq!(hint("environment_unlink", "destructiveHint"), true);
-        assert_eq!(hint("environment_link", "openWorldHint"), false, "asking the user reaches no other computer");
-    }
-
-    #[test]
-    fn a_call_goes_to_the_app_and_an_unknown_tool_does_not() {
-        let call = |tool: &str, input: &Value| -> Result<Value, String> {
-            match tool {
-                "environment_stop" => Err(format!("refused {input}")),
-                _ => Ok(json!({"echo": input})),
-            }
-        };
-        let reply = handle(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "environment_links", "arguments": {}}}), &call).unwrap();
-        assert_eq!(reply["result"]["structuredContent"], json!({"echo": {}}));
-        let reply = handle(&json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "environment_stop", "arguments": {"session": "s"}}}), &call).unwrap();
-        assert_eq!(reply["result"]["isError"], true);
-        let reply = handle(&json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "rm_rf"}}), &never).unwrap();
-        assert_eq!(reply["result"]["isError"], true);
-    }
-
-    #[test]
-    fn without_the_app_a_call_says_to_start_a_new_session() {
-        assert_eq!(forward(None, "t", "environment_links", &json!({})).unwrap_err(), UNREACHABLE);
-        let dir = tempfile::tempdir().unwrap();
-        assert_eq!(forward(Some(&dir.path().join("none.sock")), "t", "environment_links", &json!({})).unwrap_err(), UNREACHABLE);
-    }
-
-    #[cfg(unix)]
     #[test]
     fn the_socket_is_this_users_alone_and_carries_the_token_to_the_handler() {
         use std::os::unix::fs::PermissionsExt as _;

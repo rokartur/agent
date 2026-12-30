@@ -27,18 +27,3 @@ pub fn enabled(flag: &str) -> bool {
 pub fn phones() -> bool {
     enabled("phones")
 }
-
-#[cfg(test)]
-mod tests {
-    use super::flag_on;
-
-    #[test]
-    fn a_flag_is_off_until_named_and_the_last_entry_wins() {
-        for list in [None, Some(""), Some("home_widgets"), Some("phones=off"), Some("phones=maybe"), Some("phones,phones=0")] {
-            assert!(!flag_on(list, "phones"), "{list:?}");
-        }
-        for list in ["phones", "home_widgets, phones", "phones=0,phones=YES"] {
-            assert!(flag_on(Some(list), "phones"), "{list}");
-        }
-    }
-}

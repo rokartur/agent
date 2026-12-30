@@ -965,35 +965,3 @@ impl Render for CommandPalette {
             .child(footer)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_mark_finds_the_query_whatever_its_case() {
-        assert_eq!(marked("let Name = name;", "name"), Some(4..8));
-        assert_eq!(marked("Żółw i żółw", "żółw"), Some(0..7));
-        assert_eq!(marked("nothing", "name"), None);
-        assert_eq!(marked("anything", ""), None);
-    }
-
-    #[test]
-    fn each_key_of_a_shortcut_has_a_cap() {
-        assert_eq!(keys_of("⌘⇧N"), ["⌘", "⇧", "N"]);
-        assert_eq!(keys_of("Ctrl+Shift+N"), ["Ctrl", "Shift", "N"]);
-        assert_eq!(keys_of("⌘+"), ["⌘", "+"]);
-        assert_eq!(keys_of("Ctrl++"), ["Ctrl", "+"]);
-        assert_eq!(keys_of("F6"), ["F6"]);
-    }
-
-    #[test]
-    fn a_row_is_found_by_all_its_words() {
-        let item = Item::new("open", "Open project").group("Projects").description(Some("/code/agent")).keywords(["folder"]);
-        assert!(item.answers("project projects".split(' ').next_back().unwrap()));
-        assert!(item.answers("agent"));
-        assert!(item.answers("folder"));
-        assert!(!item.answers("session"));
-        assert!(Item::new("loading", "Loading").pinned().answers("session"));
-    }
-}

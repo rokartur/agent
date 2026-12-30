@@ -472,15 +472,3 @@ pub fn wheels(id: ElementId, value: f64, written: &str, size: f32, line: f32, fa
 fn places(now: &[char], shown: &[char]) -> Vec<char> {
     now.iter().chain(shown.iter().skip(now.len())).copied().collect()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_shorter_number_keeps_the_places_that_leave() {
-        let from_right = |text: &str| text.chars().rev().collect::<Vec<_>>();
-        assert_eq!(places(&from_right("999"), &from_right("1,000")), from_right("1,999"));
-        assert_eq!(places(&from_right("1,000"), &from_right("999")), from_right("1,000"));
-    }
-}

@@ -3,13 +3,13 @@
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { createServer as createHttpServer, type RequestListener } from "node:http";
-import { createServer, type AddressInfo } from "node:net";
+import { type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Locator, Page } from "@playwright/test";
-import { expect, native, type Launch } from "./app";
+import type { Page } from "@playwright/test";
+import { expect, type Launch } from "./app";
 
 /** A home for one app under `/tmp/ade-t3-6517-browser2-*`, as the Studio's shared /tmp asks. */
 export function browserHome() {
@@ -85,13 +85,6 @@ type SystemPage = {
 /** What a page is while a menu, a list or a dialog of the app is over it. What opens draws above the page, which stays;
  *  on Windows the page's own window is above everything the app draws, so there it has to go. */
 export const UNDER_POPUP = process.platform !== "win32" ? "visible" : "hidden";
-
-/** What the browser tab `id` says of itself, one behind another too, which the app does not draw. */
-export async function tabState(page: Page, id: string, name: string): Promise<string | null> {
-  const tabs = await native(page).request<Record<string, string>[]>("tabs");
-  return tabs.find((tab) => tab["browser-tab"] === id)?.[name.replace(/^data-/, "")] ?? null;
-}
-
 /** The browser tab's pages: the app passes the calls on (`pages` of ade/src/e2e.rs). */
 export async function nativePages(browser: Awaited<ReturnType<Launch>>["browser"]) {
   const app = browser.native;
@@ -171,58 +164,6 @@ const pointer = (send: Send) => ({
     }
   },
 });
-
-/** Clicks the page while it waits for a pick, until `picked` shows. On Windows the real cursor, outside the page, can send
- *  a mouse leave in the middle of the click, and the pick then misses it. */
-export async function clickPicked(
-  pages: Awaited<ReturnType<typeof nativePages>>,
-  prefix: string,
-  at: { x: number; y: number },
-  picked: Locator,
-) {
-  await expect(async () => {
-    await pages.click(prefix, at.x, at.y);
-    await expect(picked).toHaveCount(1, { timeout: 2_000 });
-  }).toPass({ timeout: 15_000 });
-}
-
-/** Picks the element `id` of the page at `prefix`, as the user would, and returns the note the message got. */
-export async function pickElement(
-  app: Page,
-  pages: Awaited<ReturnType<typeof nativePages>>,
-  home: string,
-  prefix: string,
-  id: string,
-): Promise<string> {
-  const tab = app.getByTestId("browser");
-  await tab.getByRole("button", { name: "Pick an element for the message" }).click();
-  await expect(tab.getByRole("status").filter({ hasText: "Click an element" })).toBeVisible();
-  const box = (await pages.evaluate(
-    prefix,
-    `(() => { const r = document.getElementById("${id}").getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
-  )) as { x: number; y: number };
-  await clickPicked(pages, prefix, box, app.getByRole("button", { name: /^Remove element-button-\d+\.md$/ }));
-  await expect(tab.getByRole("status").filter({ hasText: "Attached <button> to the message." })).toBeVisible();
-  const blobs = join(home, ".agents", "app", "blobs");
-  let note: string | undefined;
-  await expect
-    .poll(() => {
-      const paths = existsSync(blobs) ? readdirSync(blobs, { recursive: true, encoding: "utf8" }) : [];
-      const notes = paths.filter((path) => path.endsWith(".md")).map((path) => readFileSync(join(blobs, path), "utf8"));
-      return (note = notes.find((text) => text.includes(`#${id}`)));
-    })
-    .toBeDefined();
-  return note!;
-}
-
-/** A port on 127.0.0.1 that nothing listens on now. */
-export async function closedPort(): Promise<number> {
-  const probe = createServer();
-  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
-  const { port } = probe.address() as AddressInfo;
-  await new Promise<void>((resolve) => probe.close(() => resolve()));
-  return port;
-}
 
 /**
  * A fixture server in the test's own process, for pages that answer late or only after a while: `answer` gets every

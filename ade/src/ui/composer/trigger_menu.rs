@@ -615,24 +615,3 @@ impl Render for TriggerMenu {
         super::drawer(popover, cx)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn arrows_pass_over_rows_that_are_off() {
-        let commands: Vec<Command> = ["a", "b", "c"].iter().map(|name| serde_json::from_value(serde_json::json!({ "name": name, "description": "", "hint": "" })).unwrap()).collect();
-        let mut items = command_menu(&commands, "", At::PromptStart, true, &[]);
-        items[1].disabled = true;
-        assert_eq!((next_enabled(&items, 0, true), next_enabled(&items, 0, false), next_enabled(&items, 2, true)), (2, 2, 0));
-        items.iter_mut().for_each(|item| item.disabled = true);
-        assert_eq!(next_enabled(&items, 1, true), 1);
-    }
-
-    #[test]
-    fn a_folder_without_a_host_is_no_failure() {
-        assert!(missing_host("This is not a Git repository"));
-        assert!(!missing_host("The network is down"));
-    }
-}

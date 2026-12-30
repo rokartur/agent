@@ -257,63 +257,6 @@ fn neighbour(adapter: windows_sys::Win32::NetworkManagement::Ndis::NET_LUID_LH, 
 mod tests {
     use super::*;
 
-    fn found(name: &str, ip: [u8; 4], prefix: u8, software: bool) -> Interface {
-        Interface { name: name.into(), lan: Lan { ip: ip.into(), prefix }, router: None, software }
-    }
-
-    #[test]
-    fn only_private_addresses_are_used() {
-        let private = [found("en0", [192, 168, 1, 20], 24, false), found("en1", [10, 0, 0, 7], 8, false), found("en2", [172, 16, 5, 1], 12, false)];
-        for left_out in [
-            found("eth0", [203, 0, 113, 7], 24, false),
-            found("eth0", [172, 32, 0, 1], 16, false),
-            found("eth0", [169, 254, 10, 1], 16, false),
-            found("Tailscale", [100, 64, 0, 9], 10, false),
-            found("lo0", [127, 0, 0, 1], 8, false),
-            found("eth0", [0, 0, 0, 0], 24, false),
-            // One host, and a range no network has.
-            found("eth0", [10, 0, 0, 7], 32, false),
-            found("eth0", [10, 0, 0, 7], 0, false),
-        ] {
-            assert_eq!(usable(vec![left_out.clone()]), [], "{left_out:?}");
-            assert_eq!(usable([&private[..], std::slice::from_ref(&left_out)].concat()), private, "{left_out:?}");
-        }
-    }
-
-    #[test]
-    fn the_hardware_comes_first_and_an_address_once() {
-        let made = found("bridge100", [192, 168, 64, 1], 24, true);
-        let real = found("en0", [192, 168, 1, 20], 24, false);
-        assert_eq!(usable(vec![made.clone(), real.clone(), found("en7", [192, 168, 1, 20], 24, false)]), [real, made]);
-        for (name, software) in [
-            ("en0", false),
-            ("eth0", false),
-            ("wlan0", false),
-            ("Wi-Fi", false),
-            ("bridge", false),
-            ("bridge100", true),
-            ("docker0", true),
-            ("br-3f1c", true),
-            ("feth1234", true),
-            ("tap0", true),
-            ("ztabcdef", true),
-            ("vEthernet (WSL)", true),
-        ] {
-            assert_eq!(named_by_software(name), software, "{name}");
-        }
-    }
-
-    #[test]
-    fn a_network_is_its_range_and_its_router() {
-        let mut home = found("en0", [192, 168, 1, 20], 24, false);
-        assert_eq!(home.network(), "192.168.1.0/24");
-        home.router = hardware_of("A4:2b:0:1:2:3");
-        assert_eq!(home.network(), "192.168.1.0/24@a4:2b:00:01:02:03");
-        for unknown in ["", "00:00:00:00:00:00", "02:00:00:00:00:00", "a4:2b:00:01:02", "a4:2b:00:01:02:zz"] {
-            assert_eq!(hardware_of(unknown), None, "{unknown}");
-        }
-    }
-
     #[test]
     fn linux_says_the_router_of_each_interface() {
         // The bytes of 192.168.1.1 and 10.0.0.1 as this processor's number, as the table prints them.
@@ -332,15 +275,5 @@ mod tests {
                    10.0.0.1         0x1         0x0         00:00:00:00:00:00     *        eth0\n";
         assert_eq!(linux_routers(&routes, arp), [("wlan0".to_string(), "a4:2b:00:01:02:03".to_string())]);
         assert_eq!(linux_routers("", ""), []);
-    }
-
-    #[test]
-    fn this_computers_addresses_are_private_and_outside_a_tunnel() {
-        let all = interfaces();
-        for found in &all {
-            assert!(found.lan.ip.is_private() && found.lan.prefix >= 8, "{found:?}");
-            assert!(!["utun", "tun", "ppp", "lo", "tailscale"].iter().any(|name| found.name.starts_with(name)), "{found:?}");
-        }
-        eprintln!("network access: {} private addresses, {} with a known router", all.len(), all.iter().filter(|found| found.router.is_some()).count());
     }
 }

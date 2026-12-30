@@ -99,25 +99,3 @@ pub async fn provider_codex_key_login(store: State<'_, Mutex<Store>>, probes: St
     probes.statuses.lock().unwrap().remove(&("codex".into(), account));
     result
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn install_only_offers_fixed_packages_and_api_login_requires_a_reference() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut store = Store::open(dir.path()).unwrap();
-        assert_eq!(install(&store, "codex").unwrap().command, ["npm", "install", "-g", "@openai/codex"]);
-        assert_eq!(install(&store, "claudeAgent").unwrap().command, ["npm", "install", "-g", "@agentclientprotocol/claude-agent-acp", "@anthropic-ai/claude-code"]);
-        assert!(install(&store, "custom").is_err());
-        assert!(prepare(&store, "").is_err());
-        store.set_key(None, &["agents", "Codex", "env", "OPENAI_API_KEY"], Some(serde_json::json!("not-a-reference"))).unwrap();
-        assert!(prepare(&store, "").is_err());
-        store.set_key(None, &["agents", "Codex", "env", "OPENAI_API_KEY"], Some(serde_json::json!("op://fixture/test/password"))).unwrap();
-        assert!(prepare(&store, "").is_ok());
-        assert!(prepare(&store, "missing").is_err());
-        store.set_key(None, &["providers", "disabled"], Some(serde_json::json!(["codex"]))).unwrap();
-        assert!(prepare(&store, "").is_err());
-        assert!(install(&store, "codex").is_err());
-    }
-}

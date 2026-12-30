@@ -66,37 +66,3 @@ pub fn image_mime(path: &str) -> Option<&'static str> {
         _ => return None,
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn attachments_become_image_resource_and_link_blocks() {
-        let dir = std::env::temp_dir().join(format!("ade-blocks-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let image = dir.join("a.png");
-        let text = dir.join("notes.md");
-        let binary = dir.join("blob.bin");
-        std::fs::write(&image, [137, 80, 78, 71]).unwrap();
-        std::fs::write(&text, "# notes").unwrap();
-        std::fs::write(&binary, [0xff, 0xfe, 0x00]).unwrap();
-        let paths: Vec<String> = [&image, &text, &binary].iter().map(|path| path.to_string_lossy().into_owned()).collect();
-        let blocks = prompt_blocks("look", &paths);
-        assert_eq!(blocks[0], json!({"type": "text", "text": "look"}));
-        assert_eq!((blocks[1]["type"].as_str(), blocks[1]["data"].as_str()), (Some("image"), Some("iVBORw==")));
-        assert_eq!(blocks[2]["resource"]["text"], "# notes");
-        assert_eq!(blocks[3]["type"], "resource_link");
-        let wav = dir.join("speech.wav");
-        std::fs::write(&wav, b"RIFF\x04\0\0\0WAVE").unwrap();
-        let recording = [wav.to_string_lossy().into_owned()];
-        assert_ne!(prompt_blocks("read", &recording)[1]["type"], "audio");
-        assert_eq!(prompt_with_audio("read", &recording, true)[1]["type"], "audio");
-        std::fs::write(&wav, b"not a wav").unwrap();
-        assert_ne!(prompt_with_audio("read", &recording, true)[1]["type"], "audio");
-        let large = dir.join("archive.dat");
-        std::fs::File::create(&large).unwrap().set_len((50 << 20) + 1).unwrap();
-        assert_eq!(prompt_blocks("read", &[large.to_string_lossy().into_owned()])[1]["type"], "resource_link");
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-}

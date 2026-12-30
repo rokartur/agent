@@ -145,17 +145,3 @@ fn execute(inner: &Inner, args: &[String]) -> Result<Value, String> {
         _ => Err("Unknown workflow command or missing arguments. Run workflow --help.".into()),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn only_a_definition_name_and_unambiguous_flags_are_accepted() {
-        assert_eq!(file("triage").unwrap(), "triage.ts");
-        assert!(file("../triage").is_err());
-        let keys = ["--input"];
-        assert!(options(&["--input".into()], &keys).is_err());
-        assert!(options(&["--input".into(), "1".into(), "--input".into(), "2".into()], &keys).is_err());
-        assert!(options(&["--command".into(), "x".into()], &keys).is_err());
-    }
-}

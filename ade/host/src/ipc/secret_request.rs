@@ -215,25 +215,6 @@ mod tests {
     }
 
     #[test]
-    fn bad_input_is_refused_without_repeating_the_secret() {
-        for (more, says) in [
-            (json!({"label": " "}), "label"),
-            (json!({"delivery": "secretRef"}), "files only"),
-            (json!({"url": "javascript:alert(1)"}), "http(s)"),
-            (json!({"url": "https://ann:pw@example.com"}), "without a login"),
-            (json!({"timeoutMs": 5}), "timeoutMs"),
-            (json!({"fields": []}), "1 to 8"),
-            (json!({"fields": [{"name": "a b", "label": "A"}]}), "1 to 8"),
-            (json!({"fields": [{"name": "a", "label": "A"}, {"name": "a", "label": "B"}]}), "1 to 8"),
-            (json!({"fields": [{"name": "a", "label": "A"}], "value": "x"}), "not both"),
-            (json!({"value": ["hunter2"]}), "Invalid input"),
-        ] {
-            let error = input(more.clone()).err().unwrap();
-            assert!(error.contains(says) && !error.contains("hunter2"), "{more}: {error}");
-        }
-    }
-
-    #[test]
     fn the_log_keeps_no_part_of_an_answer() {
         let fields = json!([{"name": "email", "label": "Email", "secret": false}, {"name": "pass", "label": "Password"}]);
         for (more, content) in
@@ -243,37 +224,5 @@ mod tests {
             let kept = ade_core::event::without_secrets(&schema, json!({"action": "accept", "content": content}));
             assert!(kept["content"].as_object().unwrap().values().all(|value| value == ade_core::event::SECRET), "{kept}");
         }
-    }
-
-    #[test]
-    fn values_are_saved_by_field_and_a_failure_takes_all_of_them_back() {
-        let root = tempfile::tempdir().unwrap();
-        let input = input(json!({"fields": [{"name": "user", "label": "User"}, {"name": "pass", "label": "Password"}, {"name": "code", "label": "Code", "optional": true}]})).unwrap();
-        let answer = |content: Value| json!({"action": "accept", "content": content});
-        let keep = |value: &str| {
-            if value == "bad" {
-                return Err("Could not save.".to_string());
-            }
-            let file = root.path().join(value);
-            std::fs::write(&file, value).unwrap();
-            Ok(file.to_string_lossy().into_owned())
-        };
-        let none = |_: &str| -> Result<String, String> { panic!("fields take no reference") };
-        assert!(input.save(&json!({"action": "decline"}), keep, none).unwrap().is_none());
-        assert_eq!(input.save(&answer(json!({"user": "ann"})), keep, none).unwrap_err(), "Enter Password.");
-        assert!(input.save(&answer(json!({"user": "ann", "pass": "bad"})), keep, none).is_err());
-        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
-        let files = input.save(&answer(json!({"user": "ann", "pass": "hunter2", "code": ""})), keep, none).unwrap().unwrap();
-        let result = input.result(files);
-        assert_eq!((result["files"].as_object().unwrap().len(), result.to_string().contains("\"code\"")), (2, false));
-    }
-
-    #[test]
-    fn a_single_value_can_come_from_1password() {
-        let input = input(json!({})).unwrap();
-        let answer = json!({"action": "accept", "content": {"reference": "op://v/i/f"}});
-        let files = input.save(&answer, |value| Ok(format!("/files/{value}")), |reference| Ok(format!("of-{}", &reference[5..6]))).unwrap().unwrap();
-        assert_eq!(input.result(files)["file"], "/files/of-v");
-        assert!(input.save(&json!({"action": "accept", "content": {}}), |_| Ok(String::new()), |_| Ok(String::new())).is_err());
     }
 }

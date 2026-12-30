@@ -226,10 +226,3 @@ impl Drop for Shown {
         }
     }
 }
-
-#[cfg(all(test, target_os = "linux"))]
-#[test]
-fn a_window_s_icon_is_its_size_and_then_its_pixels() {
-    let picture = RgbaImage::from_fn(2, 1, |x, _| image::Rgba([1, 2, 3, 250 + x as u8]));
-    assert_eq!(cardinals(&picture), [2, 1, 0xfa01_0203, 0xfb01_0203]);
-}

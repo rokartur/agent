@@ -12,7 +12,7 @@ import { join } from "node:path";
 export const AGENT_DIR = "appearance-agent";
 
 /** What the agent asks to run; the title is what the approval shows. */
-export const PERMISSION = {
+const PERMISSION = {
   title: "Run rm -rf ./release",
   options: [
     { optionId: "allow", name: "Allow", kind: "allow_once" },
@@ -173,19 +173,6 @@ export function appearanceAgent(home: string, plan = false, resumable = false) {
     file("cancels"),
   ];
 }
-
-/** How many times the agent on `home` has come to a `hold`. */
-export function holds(home: string) {
-  const path = join(home, AGENT_DIR, "holds");
-  return existsSync(path) ? Number(readFileSync(path, "utf8")) : 0;
-}
-
-/** How many times the agent on `home` was told to stop its turn. */
-export function cancels(home: string) {
-  const path = join(home, AGENT_DIR, "cancels");
-  return existsSync(path) ? readFileSync(path, "utf8").split("\n").filter(Boolean).length : 0;
-}
-
 /** Lets the agent on `home` go on past the `hold` it is waiting at, or the next one it comes to. */
 export function release(home: string) {
   writeFileSync(join(home, AGENT_DIR, "release"), "");

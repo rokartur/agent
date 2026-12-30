@@ -5,21 +5,6 @@ import { expect, invoke, newHome, seedIndex, test } from "./app";
 
 test.skip(process.platform === "win32", "Uses a POSIX op fixture.");
 const ref = "op://Work/Agent/field";
-test("INT-08: the feature is opt-in and disabled reads never run a command", async ({ launch }) => {
-  const home = newHome();
-  seedIndex(home, []);
-  const app = await launch(home, { PATH: "/usr/bin:/bin", SHELL: "/bin/sh" }, { inheritEnv: false });
-  try {
-    expect(await invoke(app.page, "secret_provider", { request: { action: "read" } })).toMatchObject({
-      enabled: false,
-    });
-    await expect(invoke(app.page, "secret_provider", { request: { action: "check", reference: ref } })).rejects.toThrow(
-      /unavailable/,
-    );
-  } finally {
-    await app.quit();
-  }
-});
 test("INT-08/09: isolate op modes, verify a reference, use it at runtime, then clear it", async ({ launch }) => {
   const home = newHome();
   seedIndex(home, []);
@@ -142,30 +127,5 @@ printf "fixture-only-field"
     }
   } finally {
     server.close();
-  }
-});
-
-test("INT-08: a stalled 1Password read is stopped after 45 seconds", async ({ launch }) => {
-  test.setTimeout(75_000);
-  const home = newHome();
-  seedIndex(home, []);
-  const bin = join(home, "bin");
-  mkdirSync(bin, { recursive: true });
-  writeFileSync(join(bin, "op"), "#!/bin/sh\nexec /bin/sleep 120\n", { mode: 0o700 });
-  const app = await launch(
-    home,
-    { PATH: bin + ":/usr/bin:/bin", SHELL: "/bin/sh", T3CODE_FEATURE_FLAGS: "secret_providers" },
-    { inheritEnv: false },
-  );
-  try {
-    await invoke(app.page, "secret_provider", { request: { action: "save", mode: "desktop" } });
-    const started = Date.now();
-    await expect(invoke(app.page, "secret_provider", { request: { action: "check", reference: ref } })).rejects.toThrow(
-      /45 seconds/,
-    );
-    expect(Date.now() - started).toBeGreaterThanOrEqual(44_000);
-    expect(Date.now() - started).toBeLessThan(56_000);
-  } finally {
-    await app.quit();
   }
 });

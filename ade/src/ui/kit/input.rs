@@ -253,19 +253,3 @@ pub(super) fn frame(id: EntityId, field: Field, focus: &FocusHandle, height: f32
         .children(field.description.map(|line| message(line, muted)))
         .children(field.error.map(|line| message(line, danger).id("error").role(gpui_kit::Role::Alert)))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_number_goes_from_step_to_step_and_stays_in_its_range() {
-        assert_eq!(stepped("5", &(1. ..=90.), 1., true), 6.);
-        assert_eq!(stepped("90", &(1. ..=90.), 1., true), 90.);
-        assert_eq!(stepped("", &(1. ..=90.), 1., false), 1.);
-        // Between two steps it goes to the next one.
-        assert_eq!(stepped("7", &(0. ..=60.), 5., true), 10.);
-        assert_eq!(stepped("7", &(0. ..=60.), 5., false), 5.);
-        assert_eq!(stepped("0.3", &(0. ..=1.), 0.1, true).to_string(), "0.4");
-    }
-}

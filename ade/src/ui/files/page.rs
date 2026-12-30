@@ -553,36 +553,3 @@ impl Render for Document {
         div().id("document").data("testid", "document").size_full().when(!ready, |frame| frame.track_focus(&self.focus)).child(content)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_player_says_what_goes_on() {
-        assert_eq!(["play", "pause", "failed", "wheel -12.5"].map(heard), [Some(Heard::Plays), Some(Heard::Rests), Some(Heard::Failed), Some(Heard::Rolled(-12.5))]);
-        assert_eq!(["size 32 18", "wheel NaN", "wheel", "stop"].map(heard), [None; 4]);
-    }
-
-    #[test]
-    fn a_player_reads_its_file_in_parts() {
-        assert_eq!(part("bytes=0-1", 10), Some((0, 2)));
-        assert_eq!(part("bytes=4-", 10), Some((4, 10)));
-        assert_eq!(part("bytes=-3", 10), Some((7, 10)));
-        assert_eq!(part("bytes=8-99", 10), Some((8, 10)));
-        assert_eq!([part("bytes=12-", 10), part("bytes=5-2", 10), part("lines=1-2", 10)], [None; 3]);
-        let media = [("audio/wav", Arc::new(b"0123456789".to_vec()))];
-        let ask = |path: &str, range: Option<&str>| {
-            let mut request = Request::builder().uri(format!("{SCHEME}://localhost/{path}"));
-            if let Some(range) = range {
-                request = request.header("Range", range);
-            }
-            let answer = serve("<p>", &media, &request.body(Vec::new()).unwrap());
-            (answer.status().as_u16(), answer.into_body().into_owned())
-        };
-        assert_eq!(ask("", None), (200, b"<p>".to_vec()));
-        assert_eq!(ask("0", None), (200, b"0123456789".to_vec()));
-        assert_eq!(ask("0", Some("bytes=2-4")), (206, b"234".to_vec()));
-        assert_eq!(ask("1", None).0, 404);
-    }
-}

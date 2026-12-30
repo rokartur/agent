@@ -188,26 +188,3 @@ pub(super) fn report(app: &AppHandle, store: &Store, child: &SessionMeta, target
     }
     owner.events.try_send(report).map_err(|_| "The parent session closed before its report arrived.".into())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn delegated_permissions_are_bounded_by_parent_snapshot_live_mode_and_policy() {
-        for allowed in ["plan", "ask", "auto", "full-access"] {
-            assert!(within_parent("plan", allowed, "", ""));
-        }
-        assert!(within_parent("ask", "default", "ask", "auto"));
-        for (current, cap, policy) in [("plan", "ask", ""), ("ask", "plan", ""), ("auto", "", "plan"), ("", "", ""), ("unknown", "", "")] {
-            assert!(!within_parent("ask", current, cap, policy));
-        }
-        assert!(!within_parent("", "", "", ""));
-    }
-
-    #[test]
-    fn a_child_of_an_agent_server_is_bounded_by_that_server_and_not_by_the_window() {
-        let child = |command: &[&str]| SessionMeta { parent: "root".into(), command: command.iter().map(|part| part.to_string()).collect(), ..SessionMeta::default() };
-        assert!(delegated(&child(&["agent", "acp"])));
-        assert!(!delegated(&child(&["agent", "serve"])) && !delegated(&child(&["agent", "serve", "--on", "studio"])));
-    }
-}

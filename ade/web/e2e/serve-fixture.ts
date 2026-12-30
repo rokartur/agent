@@ -107,7 +107,7 @@ async function stream(response: ServerResponse, reply: Reply) {
 }
 
 /** A model of the test on loopback: it answers with the scripted `replies`, in order. */
-export async function provider() {
+async function provider() {
   const replies: Reply[] = [];
   const requests: ModelRequest[] = [];
   const titleReplies: Reply[] = [];

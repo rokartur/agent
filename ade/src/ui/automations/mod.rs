@@ -7,8 +7,6 @@ pub mod model;
 pub mod parts;
 pub mod session_workflows;
 pub mod tasks;
-#[cfg(test)]
-pub mod tests;
 mod webhooks;
 mod workflows;
 

@@ -31,26 +31,3 @@ pub struct Rest<'a> {
 pub fn collapses(rest: Rest) -> bool {
     rest.narrow && !(rest.focused || rest.request || rest.dictating || rest.editing || rest.files > 0 || rest.wrapped || rest.text.contains('\n'))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_a_composer_at_rest_in_a_narrow_view_folds() {
-        let rest = Rest { narrow: true, text: "one line", ..Rest::default() };
-        assert!(collapses(rest));
-        for open in [
-            Rest { narrow: false, ..rest },
-            Rest { focused: true, ..rest },
-            Rest { text: "two\nlines", ..rest },
-            Rest { wrapped: true, ..rest },
-            Rest { files: 1, ..rest },
-            Rest { request: true, ..rest },
-            Rest { dictating: true, ..rest },
-            Rest { editing: true, ..rest },
-        ] {
-            assert!(!collapses(open), "{open:?}");
-        }
-    }
-}

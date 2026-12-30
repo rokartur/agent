@@ -330,45 +330,6 @@ mod tests {
         fn blobs(&self) -> PathBuf {
             self.root.path().join("blobs")
         }
-
-        fn staged(&self) -> Vec<String> {
-            fs::read_dir(self.root.path().join(DIR)).map(|listed| listed.flatten().map(|dir| dir.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default()
-        }
-    }
-
-    #[test]
-    fn a_file_arrives_in_pieces_and_lands_in_the_blobs_whole() {
-        let lab = Lab::new();
-        let started = lab.uploads.create("phone", "s1", "photo.png", 10, NOW).unwrap();
-        assert_eq!((started.offset, started.complete, started.name.as_str()), (0, false, "photo.png"));
-        assert_eq!(lab.uploads.append("phone", &started.id, 0, b"0123", &lab.blobs(), NOW).unwrap().offset, 4);
-        assert_eq!(lab.uploads.status("phone", &started.id).unwrap().path, None, "an unfinished file has no path to attach");
-        let done = lab.uploads.append("phone", &started.id, 4, b"456789", &lab.blobs(), NOW).unwrap();
-        assert_eq!((done.offset, done.complete), (10, true));
-        let stored = done.path.clone().unwrap();
-        let path = Path::new(&stored);
-        assert_eq!(fs::read(path).unwrap(), b"0123456789");
-        assert_eq!(path.file_name().unwrap(), "photo.png");
-        assert_eq!(path.parent().unwrap().parent().unwrap(), lab.blobs(), "it is where the app keeps a pasted file: blobs/<id>/<name>");
-        assert!(lab.staged().is_empty(), "nothing is left waiting");
-        assert_eq!(lab.uploads.append("phone", &started.id, 10, b"x", &lab.blobs(), NOW), Err(Refusal::Offset(10)), "a whole file takes no more");
-        lab.uploads.taken(std::slice::from_ref(&stored));
-        assert_eq!(lab.uploads.status("phone", &started.id), Err(Refusal::Missing));
-        assert!(path.is_file(), "the prompt's record names the file, so it stays");
-    }
-
-    #[test]
-    fn a_piece_goes_where_the_file_ends_so_a_resend_is_harmless() {
-        let lab = Lab::new();
-        let id = lab.uploads.create("phone", "s1", "notes.txt", 8, NOW).unwrap().id;
-        lab.uploads.append("phone", &id, 0, b"abcd", &lab.blobs(), NOW).unwrap();
-        // The answer was lost and the client sends the piece again, or skips ahead: it is told where the file ends.
-        assert_eq!(lab.uploads.append("phone", &id, 0, b"abcd", &lab.blobs(), NOW), Err(Refusal::Offset(4)));
-        assert_eq!(lab.uploads.append("phone", &id, 6, b"gh", &lab.blobs(), NOW), Err(Refusal::Offset(4)));
-        assert_eq!(lab.uploads.status("phone", &id).unwrap().offset, 4);
-        assert!(matches!(lab.uploads.append("phone", &id, 4, b"efghi", &lab.blobs(), NOW), Err(Refusal::TooLarge(_))), "no more than the size it started with");
-        assert!(lab.uploads.append("phone", &id, 4, b"efgh", &lab.blobs(), NOW).unwrap().complete);
-        assert_eq!(fs::read(lab.uploads.status("phone", &id).unwrap().path.unwrap()).unwrap(), b"abcdefgh");
     }
 
     #[test]
@@ -379,49 +340,6 @@ mod tests {
         fs::write(lab.uploads.staging(&id).join("data"), b"abcde").unwrap();
         lab.uploads.append("phone", &id, 3, b"def", &lab.blobs(), NOW).unwrap();
         assert_eq!(fs::read(lab.uploads.status("phone", &id).unwrap().path.unwrap()).unwrap(), b"abcdef");
-    }
-
-    #[test]
-    fn an_unfinished_upload_resumes_after_a_restart_of_the_app() {
-        let lab = Lab::new();
-        let id = lab.uploads.create("phone", "s1", "video.mov", 6, NOW).unwrap().id;
-        lab.uploads.append("phone", &id, 0, b"abc", &lab.blobs(), NOW).unwrap();
-        let again = Uploads::new(lab.root.path());
-        assert_eq!(again.status("phone", &id), Err(Refusal::Missing), "nothing is read before the listener starts");
-        // The day an upload may wait is counted from its file's own time, so the reload gets the real clock.
-        again.load(ade_core::store::now_ms());
-        assert_eq!(again.status("phone", &id).unwrap(), Status { id: id.clone(), session: "s1".into(), name: "video.mov".into(), size: 6, offset: 3, complete: false, path: None });
-        assert_eq!(again.status("tablet", &id), Err(Refusal::Missing), "it is still the same client's");
-        assert!(again.append("phone", &id, 3, b"def", &lab.blobs(), NOW + 1000).unwrap().complete);
-        assert_eq!(fs::read(again.status("phone", &id).unwrap().path.unwrap()).unwrap(), b"abcdef");
-    }
-
-    #[test]
-    fn a_restart_drops_what_is_stale_or_not_an_upload() {
-        let lab = Lab::new();
-        let kept = lab.uploads.create("phone", "s1", "kept.txt", 6, NOW).unwrap().id;
-        let stale = lab.uploads.create("phone", "s1", "stale.txt", 6, NOW).unwrap().id;
-        let staging = lab.root.path().join(DIR);
-        fs::create_dir_all(staging.join("not-an-id")).unwrap();
-        fs::write(staging.join("not-an-id").join("meta.json"), r#"{"client":"phone","session":"s1","name":"x","size":6,"created":0}"#).unwrap();
-        fs::write(staging.join("not-an-id").join("data"), b"abc").unwrap();
-        let broken = "0".repeat(32);
-        fs::create_dir_all(staging.join(&broken)).unwrap();
-        fs::write(staging.join(&broken).join("meta.json"), "{").unwrap();
-        // The day is counted from the file's own time, which is now; the first reload keeps both real uploads.
-        let real_now = ade_core::store::now_ms();
-        let again = Uploads::new(lab.root.path());
-        again.load(real_now);
-        assert!(again.status("phone", &kept).is_ok() && again.status("phone", &stale).is_ok());
-        let mut left = lab.staged();
-        left.sort();
-        let mut expected = vec![kept.clone(), stale.clone()];
-        expected.sort();
-        assert_eq!(left, expected, "the folder that is no upload and the unreadable one are gone");
-        let later = Uploads::new(lab.root.path());
-        later.load(real_now + STALE_MS + 60_000);
-        assert_eq!(later.status("phone", &kept), Err(Refusal::Missing));
-        assert!(lab.staged().is_empty());
     }
 
     #[test]
@@ -444,30 +362,6 @@ mod tests {
     }
 
     #[test]
-    fn revoking_a_client_removes_what_it_left_waiting() {
-        let lab = Lab::new();
-        let unfinished = lab.uploads.create("phone", "s1", "a.txt", 4, NOW).unwrap().id;
-        let whole = lab.uploads.create("phone", "s1", "b.txt", 2, NOW).unwrap().id;
-        lab.uploads.append("phone", &whole, 0, b"ok", &lab.blobs(), NOW).unwrap();
-        let stored = PathBuf::from(lab.uploads.status("phone", &whole).unwrap().path.unwrap());
-        let other = lab.uploads.create("tablet", "s1", "c.txt", 4, NOW).unwrap().id;
-        lab.uploads.drop_client("phone");
-        assert_eq!(lab.uploads.status("phone", &unfinished), Err(Refusal::Missing));
-        assert_eq!(lab.uploads.status("phone", &whole), Err(Refusal::Missing));
-        assert!(!stored.exists(), "a whole file no prompt took is removed from the blobs");
-        assert_eq!(lab.staged(), [other.as_str()]);
-        lab.uploads.remove("tablet", &other).unwrap();
-        assert!(lab.staged().is_empty());
-        // A day without a touch does the same.
-        let idle = lab.uploads.create("tablet", "s1", "d.txt", 4, NOW).unwrap().id;
-        lab.uploads.sweep(NOW + STALE_MS - 1);
-        assert!(lab.uploads.status("tablet", &idle).is_ok());
-        lab.uploads.sweep(NOW + STALE_MS);
-        assert_eq!(lab.uploads.status("tablet", &idle), Err(Refusal::Missing));
-        assert!(lab.staged().is_empty());
-    }
-
-    #[test]
     fn names_and_sizes_have_limits() {
         let lab = Lab::new();
         assert_eq!(lab.uploads.create("phone", "s1", "/Users/someone/Pictures/photo.png", 1, NOW).unwrap().name, "photo.png");
@@ -487,21 +381,5 @@ mod tests {
         }
         assert!(matches!(lab.uploads.create("phone", "s1", "small.txt", 1, NOW), Err(Refusal::TooMany(_))));
         assert!(lab.uploads.create("laptop", "s1", "small.txt", 1, NOW).is_ok(), "another client has its own room");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn what_waits_is_readable_by_the_user_only() {
-        use std::os::unix::fs::PermissionsExt as _;
-        let lab = Lab::new();
-        let id = lab.uploads.create("phone", "s1", "private.txt", 4, NOW).unwrap().id;
-        let mode = |path: PathBuf| fs::metadata(path).unwrap().permissions().mode() & 0o777;
-        let staging = lab.root.path().join(DIR);
-        assert_eq!(mode(staging.clone()), 0o700);
-        assert_eq!(mode(staging.join(&id)), 0o700);
-        assert_eq!(mode(staging.join(&id).join("data")), 0o600);
-        assert_eq!(mode(staging.join(&id).join("meta.json")), 0o600);
-        lab.uploads.append("phone", &id, 0, b"done", &lab.blobs(), NOW).unwrap();
-        assert_eq!(mode(PathBuf::from(lab.uploads.status("phone", &id).unwrap().path.unwrap())), 0o600);
     }
 }

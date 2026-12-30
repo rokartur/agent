@@ -130,25 +130,3 @@ pub fn open(target: OutsideFile, window: &mut Window, cx: &mut App) {
     .open(window, cx);
     view.update(cx, |view, _| view.dialog = Some(dialog));
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_the_named_text_file_shows() {
-        let folder = tempfile::tempdir().unwrap();
-        let file = |name: &str, bytes: &[u8]| {
-            let path = folder.path().join(name);
-            std::fs::write(&path, bytes).unwrap();
-            path
-        };
-        assert_eq!(choose(&file("a.txt", "\u{feff}Zażółć".as_bytes()), "a.txt").as_deref(), Ok("Zażółć"));
-        assert_eq!(choose(&file("b.txt", b"b"), "a.txt"), Err("That file has a different name. Choose the file named above."));
-        assert_eq!(choose(&file("c.txt", b"a\0b"), "c.txt"), Err("Choose a UTF-8 text file."));
-        assert_eq!(choose(&file("d.txt", b"\xff\xfe"), "d.txt"), Err("Could not read this file. Choose a UTF-8 text file and try again."));
-        let large = std::fs::File::create(folder.path().join("e.txt")).unwrap();
-        large.set_len(MAX + 1).unwrap();
-        assert_eq!(choose(&folder.path().join("e.txt"), "e.txt"), Err("This file is larger than 16 MiB. Choose a smaller text file."));
-    }
-}

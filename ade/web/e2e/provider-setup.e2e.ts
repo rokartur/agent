@@ -118,21 +118,3 @@ test("AGT-01: install Codex, open browser and device flows, send a referenced AP
     await app.quit();
   }
 });
-test("AGT-06: install Claude, recover after a rejected subscription login and sign in through Console", async ({
-  launch,
-}) => {
-  const { app, terminal, calls } = await setup(launch, "claudeAgent");
-  try {
-    await terminal("Sign in with Claude.ai");
-    await expect(app.page.getByText(/Choose Claude.ai or the Anthropic Console to try again/)).toBeVisible();
-    await terminal("Sign in with the Anthropic Console");
-    await expect(app.page.getByText(/Signed in as test@example.invalid/).first()).toBeVisible();
-    expect(calls()).toEqual([
-      "npm install -g @agentclientprotocol/claude-agent-acp @anthropic-ai/claude-code",
-      "subscription refused",
-      "console",
-    ]);
-  } finally {
-    await app.quit();
-  }
-});

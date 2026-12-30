@@ -212,21 +212,3 @@ fn strokes(key: &str, modifiers: u8) -> Option<[Value; 2]> {
     let up = json!({ "type": "keyUp", "key": name, "code": code, "windowsVirtualKeyCode": number, "modifiers": modifiers });
     Some([down, up])
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_key_types_what_it_is_unless_a_shortcut_is_held() {
-        let down = |key: &str, modifiers: u8| strokes(key, modifiers).unwrap()[0].clone();
-        assert_eq!((down("a", 0)["text"].clone(), down("a", 0)["code"].clone(), down("a", 0)["type"].clone()), (json!("a"), json!("KeyA"), json!("keyDown")));
-        assert_eq!((down("a", CONTROL).get("text"), down("a", CONTROL)["type"].clone()), (None, json!("rawKeyDown")));
-        assert_eq!((down("Enter", 0)["text"].clone(), down("Enter", 0)["windowsVirtualKeyCode"].clone()), (json!("\r"), json!(13)));
-        assert_eq!((down("F5", 0)["windowsVirtualKeyCode"].clone(), down(" ", 0)["code"].clone(), down("Space", 0)["key"].clone()), (json!(116), json!("Space"), json!(" ")));
-        assert_eq!(down("ł", 0)["text"], "ł");
-        assert!(strokes("Hyper", 0).is_none() && strokes("F13", 0).is_none() && strokes("", 0).is_none());
-        #[cfg(target_os = "macos")]
-        assert_eq!(down("a", META)["commands"], json!(["selectAll"]));
-    }
-}

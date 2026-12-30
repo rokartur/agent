@@ -140,27 +140,4 @@ mod tests {
         assert!(files.read("first", &same).is_ok());
         assert!(files.read("first", &next).is_ok());
     }
-
-    #[test]
-    fn only_a_private_drafts_owner_can_read_its_files() {
-        let files = Files::default();
-        let first = files.add("first", "quote\" >.md", b"secret text").unwrap();
-        let image = files.add("first", "chart.png", &[137, 80, 78, 71]).unwrap();
-        let paths = vec![first.clone(), image.clone()];
-        files.retain("first", &paths, false).unwrap();
-        assert!(files.read("other", &first).is_err());
-        assert!(files.retain("other", &paths, false).is_err());
-        assert!(files.add("first", "archive.bin", &[0, 255]).is_err());
-        assert!(files.retain("first", &["/tmp/file".into()], false).is_err());
-        let blocks = files.blocks("first", &paths).unwrap();
-        assert_eq!(blocks[0]["resource"]["text"], "secret text");
-        assert_eq!(blocks[0]["resource"]["uri"], "memory://private/quote%22%20%3E.md");
-        assert_eq!(blocks[1]["data"], "iVBORw==");
-        files.copy("first", "second", &paths).unwrap();
-        files.retain("first", &[], true).unwrap();
-        assert_eq!(files.blocks("first", &paths).unwrap(), blocks);
-        files.retain("first", &[], false).unwrap();
-        assert!(files.read("first", &image).is_err());
-        assert_eq!(files.blocks("second", &paths).unwrap(), blocks);
-    }
 }

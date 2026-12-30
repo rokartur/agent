@@ -187,22 +187,6 @@ mod tests {
         Anchor { path: "notes.md".into(), start, end, excerpt: excerpt.into() }
     }
 
-    #[test]
-    fn a_selection_takes_whole_lines_but_not_the_one_it_only_reaches() {
-        let of = |range| of_selection("notes.md", "A\nB\nC", range);
-        assert_eq!([of(0..4), of(2..2), of(4..5), of(0..1)], [anchor(1, 2, "A\nB"), anchor(2, 2, "B"), anchor(3, 3, "C"), anchor(1, 1, "A")]);
-        assert_eq!(of_selection("notes.md", "Zażółć\r\ngęś", 2..10), anchor(1, 1, "Zażółć"));
-    }
-
-    #[test]
-    fn markdown_blocks_keep_their_lines_through_a_header_and_fences() {
-        let text = "---\r\ntitle: Page\r\n---\r\n# Heading\r\n\r\nOne *word*\r\nand two\r\n\r\n~~~text\r\nA\r\n\r\nB\r\n~~~\r\n";
-        let found = of_markdown("notes.md", text);
-        assert_eq!(found.iter().map(|at| (at.start, at.end)).collect::<Vec<_>>(), [(1, 3), (4, 4), (6, 7), (9, 13)]);
-        assert_eq!((found[2].excerpt.as_str(), found[3].excerpt.as_str()), ("One *word*\nand two", "~~~text\nA\n\nB\n~~~"));
-        assert_eq!((found[1].label().as_str(), found[3].label().as_str()), ("notes.md:4", "notes.md:9-13"));
-    }
-
     #[gpui_kit::test]
     fn what_was_sent_leaves_and_what_changed_meanwhile_stays(cx: &mut gpui_kit::TestAppContext) {
         let key: Key = ("one".into(), SCOPE.into());

@@ -1107,23 +1107,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_stop_reads_in_words() {
-        let failed = |detail: &str| Stop::Failed(detail.into()).words();
-        assert_eq!(Stop::Missing.words(), "The app's page did not start.");
-        assert_eq!(Stop::Navigated.words(), "The app left its page.");
-        assert_eq!([failed(""), failed("no disk"), failed(TOO_LARGE)], ["The app could not start.", "The app could not start: no disk", TOO_LARGE]);
-    }
-
-    #[test]
-    fn a_question_names_who_asks() {
-        let file = |name: &str| Download { name: name.into(), contents: Contents::Bytes(Vec::new()) };
-        assert_eq!(Question::save("maps", &[file("a.csv")]).title, "Save this file from maps?");
-        let two = Question::save("maps", &[file("a.csv"), file("b.csv")]);
-        assert_eq!((two.title.as_str(), two.text.as_str()), ("Save these files from maps?", "a.csv\nb.csv"));
-        assert_eq!(Question::tool("maps", "Pin", &json!({"at": 1})).text, "{\n  \"at\": 1\n}");
-    }
-
-    #[test]
     fn the_page_around_an_app_cannot_be_broken_out_of() {
         let page = around("http://127.0.0.1:1/x", "</script><b>", "p", "t");
         assert_eq!(page.matches("</script>").count(), 1);

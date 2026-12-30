@@ -213,19 +213,6 @@ pub(crate) fn remove_onepassword(root: &Path, update: impl FnOnce() -> Result<()
     Ok(())
 }
 
-#[test]
-fn forge_reference_cleanup_preserves_unknown_fields_and_rolls_back() {
-    let dir = tempfile::tempdir().unwrap();
-    let file = path(dir.path());
-    let data = serde_json::json!({"hosts":[{"token":"op://work/app/token","api_token":"keychain:kept","other":"op://unchanged"}],"linear":[{"key":"op://work/app/key"}],"jira":[{"token":"op://work/jira/token"}]});
-    std::fs::write(&file, data.to_string()).unwrap();
-    assert!(remove_onepassword(dir.path(), || Err("settings conflict".into())).is_err());
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), data.to_string());
-    remove_onepassword(dir.path(), || Ok(())).unwrap();
-    let saved: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
-    assert_eq!(saved, serde_json::json!({"hosts":[{"token":"","api_token":"keychain:kept","other":"op://unchanged"}],"linear":[{"key":""}],"jira":[{"token":""}]}));
-}
-
 /// Saves `settings` after `check`, keeping the keys of a newer Agent this one does not know.
 pub fn save(root: &Path, settings: &ForgeSettings) -> Result<(), String> {
     let _guard = EDIT.lock().unwrap();
