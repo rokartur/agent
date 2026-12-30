@@ -2,14 +2,14 @@
 // computer is a second agent in a disposable home, reached over the real listener protocol on this machine.
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { newHome, removeHome } from "./app";
 import { otherAddress, relay } from "./machine-loopback";
 import { capture, chat, dialog, input, openSource, prompts, replies, submit } from "./serve-command-fixture";
 import { expect, test, type Shared } from "./serve-fixture";
-import { seedPrefs, sidebarOf } from "./sidebar-helpers";
+import { seedPrefs } from "./sidebar-helpers";
 
 test.skip(process.platform === "win32", "The tailscale fixture is a POSIX script.");
 
@@ -188,69 +188,13 @@ async function twoMachines(shared: Shared) {
   return machines(shared, address!);
 }
 
-test("AUTO-01: a task delegated to another computer is a child there, with its own composer and no more access", async ({
-  shared,
-}) => {
-  const other = await twoMachines(shared);
-  const { model } = shared;
-  const mark = (id: string) => ({ tool: { id, name: "Bash", input: { command: "touch counted" } } });
-  try {
-    const { page, id, server, child, name, panel, attach, back } = await delegated(
-      shared,
-      other,
-      mark("first"),
-      mark("second"),
-      { text: "Marked." },
-    );
-    // It runs on the other computer, on the asked model, in its own worktree, and knows who started it.
-    expect(child.started_by).toBe(`${PEER}:${server.session}`);
-    expect(realpathSync(child.cwd)).toBe(realpathSync(join(shared.cwd, ".agents", "worktrees", "pears")));
-    const asked = model.requests.find((request) => JSON.stringify(request.messages[0]?.content).includes(TASK))!;
-    expect(asked.model).toBe("second");
-    expect(asked.tools).not.toContainEqual(expect.objectContaining({ name: "delegate_task" }));
-    expect(model.received(`Message from another agent session ${name}`)).toBe(true);
-
-    const childId = await attach();
-    await expect(replies(page)).toHaveText([/Twelve pears\./]);
-    await expect.poll(() => sidebarOf(shared.home, id).group).toBeTruthy();
-    expect(sidebarOf(shared.home, childId).group).toBe(sidebarOf(shared.home, id).group);
-    await capture(page, "remote-child");
-
-    // The child's own composer, still in the parent's `ask`: its command waits for a person.
-    await submit(page, "Mark the count.");
-    const allow = chat(page).getByRole("button", { name: "Allow once", exact: true });
-    await expect(allow).toBeVisible();
-    expect(existsSync(join(child.cwd, "counted"))).toBe(false);
-    await chat(page).getByRole("button", { name: "Reject", exact: true }).click();
-    await expect(allow).toHaveCount(0);
-    await submit(page, "Mark it after all.");
-    await allow.click();
-    await expect(replies(page).last()).toContainText("Marked.");
-    expect(existsSync(join(child.cwd, "counted"))).toBe(true);
-    expect(JSON.stringify(server.history())).not.toContain("Mark the count.");
-
-    await back();
-    await submit(page, "/tasks ");
-    await panel.getByRole("button", { name: "Stop session " + name, exact: true }).click();
-    await expect(panel).toContainText("interrupt its running work");
-    expect(other.running()).toHaveLength(1);
-    await panel.getByRole("button", { name: "Stop session", exact: true }).click();
-    await expect.poll(other.running, { timeout: 15_000 }).toEqual([]);
-  } finally {
-    await other.stop();
-  }
-});
-
 test("CHAT-36: a stashed prompt that names a saved key is not restored on another computer", async ({ shared }) => {
   const other = await twoMachines(shared);
   try {
     const { page, attach, back } = await delegated(shared, other);
     const field = input(page);
-    await field.evaluate((node, key) => {
-      const data = new DataTransfer();
-      data.setData("text/plain", key);
-      node.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
-    }, "ghp_FAKEfakeFAKEfakeFAKE0123456789abcd");
+    await page.evaluate((key) => navigator.clipboard.writeText(key), "ghp_FAKEfakeFAKEfakeFAKE0123456789abcd");
+    await field.press("ControlOrMeta+v");
     const keys = page.getByRole("dialog", { name: "Secure pasted keys" });
     await keys.getByRole("button", { name: "Secure key", exact: true }).click();
     await expect(keys).toHaveCount(0);

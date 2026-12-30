@@ -1,25 +1,21 @@
 // What the voice, media and capture specs share. Everything here is made up: the windows are two names in a JSON
 // file, the capture tools are shell scripts that write fixed bytes, the pictures and sounds are generated. The app
-// reads them through ADE_MEDIA_TOOLS and ADE_FAKE_DICTATION (ade/tauri/src/{media,speech}.rs), so no spec looks at
+// reads them through ADE_MEDIA_TOOLS and ADE_FAKE_DICTATION (ade/host/src/{media,speech}.rs), so no spec looks at
 // the real screen, a real device or a microphone, opens another app, or asks the system for a permission.
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deflateSync } from "node:zlib";
 import type { Page } from "@playwright/test";
 import { expect } from "./app";
 
-export const UDID = "0A1B2C3D-0000-4000-8000-000000000001";
+const UDID = "0A1B2C3D-0000-4000-8000-000000000001";
 export const WINDOWS = [
   { id: 41, app: "Fixture Editor", title: "notes.txt" },
   { id: 42, app: "Fixture Terminal" },
 ];
 /** What a fake recorder leaves as its file. */
-export const FAKE_VIDEO = "fake-video";
-export const NEEDS_INTERRUPTS =
-  "SIGINT is ignored in this process, so the fake recorders cannot be told to stop: run the suite in the foreground, not with `&` from a script";
-
+const FAKE_VIDEO = "fake-video";
 const SIMULATORS = {
   devices: {
     "com.apple.CoreSimulator.SimRuntime.iOS-27-0": [{ udid: UDID, name: "iPhone 17", state: "Booted" }],
@@ -28,7 +24,7 @@ const SIMULATORS = {
 };
 
 // A recorder waits in `wait`, where a shell runs a trap at once, and marks `ready` once it listens for its
-// interrupt: one sent earlier would end it without a file. It mirrors the fixtures of ade/tauri/src/media/record.rs.
+// interrupt: one sent earlier would end it without a file. It mirrors the fixtures of ade/host/src/media/record.rs.
 const RECORD = `echo $$ > "$here/recorder.pid"
 trap 'printf ${FAKE_VIDEO} > "$last"; : > "$here/ended"; exit 0' INT
 : > "$here/ready"
@@ -110,6 +106,8 @@ export function fakeTools() {
     asked: () => lines("asked"),
     /** What the app would have opened: a path, `reveal <path>`, or a page of System Settings. */
     opened: () => lines("opened.log"),
+    /** What a capture gave the user, in place of a loudspeaker: `sound <ms> <loudest sample>` and `flight`. */
+    cues: () => lines("cues"),
     /** The names in the fake's Downloads folder. */
     downloads: () => (existsSync(join(dir, "Downloads")) ? readdirSync(join(dir, "Downloads")).sort() : []),
     /** Whether the last recorder was interrupted and ended its file, rather than being ended without one. Asking
@@ -151,13 +149,6 @@ export function fakeTools() {
 export function removeFakeTools() {
   for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
 }
-
-/** Whether an interrupt reaches a child of this process. A process started with `&` from a script ignores SIGINT,
- * and so do its children: a shell cannot trap a signal that was ignored when it started. */
-export function interruptsArrive() {
-  return spawnSync("/bin/sh", ["-c", "trap 'exit 7' INT; kill -INT $$; exit 0"]).status === 7;
-}
-
 function crc32(bytes: Buffer) {
   let crc = 0xffffffff;
   for (const byte of bytes) {
@@ -168,7 +159,7 @@ function crc32(bytes: Buffer) {
 }
 
 /** A PNG of one colour: small, valid, and made here rather than taken from anywhere. */
-export function png(width: number, height: number, [red, green, blue]: [number, number, number]) {
+function png(width: number, height: number, [red, green, blue]: [number, number, number]) {
   const chunk = (type: string, data: Buffer) => {
     const body = Buffer.concat([Buffer.from(type, "latin1"), data]);
     const frame = Buffer.alloc(8 + body.length);
@@ -193,43 +184,8 @@ export function png(width: number, height: number, [red, green, blue]: [number, 
     chunk("IEND", Buffer.alloc(0)),
   ]);
 }
-
-/** The width and height a PNG says it has. */
-export function pngSize(bytes: Buffer) {
-  return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
-}
-
-/** `seconds` of silence as a mono 16-bit WAV at 8 kHz: a spec that plays it makes no sound. */
-export function silentWav(seconds: number) {
-  const rate = 8000;
-  const samples = Math.round(rate * seconds);
-  const bytes = Buffer.alloc(44 + samples * 2);
-  bytes.write("RIFF", 0, "latin1");
-  bytes.writeUInt32LE(36 + samples * 2, 4);
-  bytes.write("WAVEfmt ", 8, "latin1");
-  bytes.writeUInt32LE(16, 16);
-  bytes.writeUInt16LE(1, 20);
-  bytes.writeUInt16LE(1, 22);
-  bytes.writeUInt32LE(rate, 24);
-  bytes.writeUInt32LE(rate * 2, 28);
-  bytes.writeUInt16LE(2, 32);
-  bytes.writeUInt16LE(16, 34);
-  bytes.write("data", 36, "latin1");
-  bytes.writeUInt32LE(samples * 2, 40);
-  return bytes;
-}
-
 /** The folder the app keeps a session's attachments in. */
-export const blobsOf = (home: string) => join(home, ".agents", "app", "blobs");
-
-/** Stores `content` as an attachment of the app under `home` and returns its path, as a sent prompt names it. */
-export function storeBlob(home: string, name: string, content: string | Buffer) {
-  const dir = join(blobsOf(home), "fixture");
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, name), content);
-  return join(dir, name);
-}
-
+const blobsOf = (home: string) => join(home, ".agents", "app", "blobs");
 /** The stored attachments under `home` whose names end in `suffix`, as paths. */
 export function storedBlobs(home: string, suffix: string) {
   const blobs = blobsOf(home);

@@ -61,7 +61,7 @@ pub fn request(anthropic: &Value, cache_key: &str) -> Value {
     }
     // Grok reasons on its own; the effort dial goes only to models that take it, see the retry in `send`.
     let effort = match anthropic["output_config"]["effort"].as_str() {
-        Some("xhigh" | "max") => Some("high"),
+        Some("xhigh" | "max" | "persistent") => Some("high"),
         effort => effort,
     };
     if let Some(effort) = effort {
@@ -88,8 +88,7 @@ pub fn parse_models(body: &Value) -> Vec<Model> {
             accounts: Vec::new(),
             price: None,
             async_tools: false,
-            default_effort: None,
-            efforts: Vec::new(),
+            ..Model::default()
         });
     }
     models

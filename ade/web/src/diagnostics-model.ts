@@ -203,14 +203,14 @@ export function parentPids(processes: readonly ProcessInfo[]): ReadonlySet<numbe
 
 /** What the app started to do its work: agents, terminals and what they run. Its own window helpers are left out. */
 export function backendProcesses(processes: readonly ProcessInfo[]): ProcessInfo[] {
-  return processes.filter((process) => process.category !== "app" && process.category !== "webview");
+  return processes.filter((process) => process.category !== "app" && process.category !== "window");
 }
 
 export function categoryLabel(category: ProcessCategory, t: Translate): string {
   switch (category) {
     case "app":
       return t("App");
-    case "webview":
+    case "window":
       return t("Webview");
     case "agent":
       return t("Agent");
@@ -223,7 +223,7 @@ export function categoryLabel(category: ProcessCategory, t: Translate): string {
 
 export function categoryDot(category: ProcessCategory): string {
   if (category === "app") return "bg-tone-violet";
-  if (category === "webview") return "bg-info";
+  if (category === "window") return "bg-info";
   return "bg-success";
 }
 

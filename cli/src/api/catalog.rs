@@ -80,6 +80,7 @@ impl Client {
                 Err(error) => errors.push(format!("{}: {error}", key(account))),
             }
         }
+        models::pool_as_codex(&mut catalog);
         for (provider, (list, failed)) in custom_providers.iter().zip(custom_listed) {
             errors.extend(failed);
             match list {
@@ -255,8 +256,7 @@ fn custom_models(provider: &CustomProvider, key: &str) -> Result<Vec<Model>, Str
         accounts: Vec::new(),
         price: None,
         async_tools: false,
-        default_effort: None,
-        efforts: Vec::new(),
+        ..Model::default()
     });
     Ok(listed.collect())
 }

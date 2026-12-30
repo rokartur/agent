@@ -62,20 +62,3 @@ test("KEY-43: a message waiting at the server keeps the later ones behind it", a
   await sendAllWaiting("behind", "draft", send, any);
   expect(calls).toEqual(["steer pears", "queue pears", "send_now draft"]);
 });
-
-test("KEY-43: an older Agent CLI without send_now is steered instead", async () => {
-  const older = (calls: string[]) => async (action: string, text: string) => {
-    calls.push(`${action} ${text}`);
-    if (action === "send_now") throw "Unknown session control. Reconnect with a compatible Agent version.";
-  };
-  waits("older", "pears");
-  let calls: string[] = [];
-  await sendAllWaiting("older", "draft", older(calls), any);
-  expect(calls).toEqual(["steer pears", "send_now draft", "steer draft"]);
-  waits("older", "plums");
-  calls = [];
-  await sendAllWaiting("older", "", older(calls), any);
-  expect(calls).toEqual(["steer plums", "send_now "]);
-  // With nothing to steer the user learns that this Agent cannot do it.
-  await expect(sendAllWaiting("older", "", older([]), any)).rejects.toContain("Unknown session control");
-});

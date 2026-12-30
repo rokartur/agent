@@ -35,7 +35,6 @@ plan keeps in scope (SSH, Tailscale/tailnet, LAN, the browser). A row the owner 
     python3 ade/scripts/parity.py --counts        # the registry counts table for the parity file
     python3 ade/scripts/parity.py --json          # errors, rows and keys as JSON
     python3 ade/scripts/parity.py --capture --bin cli/target/debug/agent [--scratch DIR]   # rewrite the cli-*.md evidence
-    python3 ade/scripts/parity_test.py            # the checker's tests
 
 --capture runs the binary on an empty temporary HOME with PATH=/usr/bin:/bin:/usr/sbin:/sbin and no credentials, the
 TUI in a private tmux server, and writes plans/ade-t3-evidence/cli-help.md and cli-tui.md.
@@ -70,8 +69,7 @@ REQUIRED_IDS = ["SES-01", "GIT-01"]
 PLACEHOLDERS = {"", "-", "—", "do uzupełnienia", "todo", "tbd", "brak"}
 ID_RE = re.compile(r"^[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-\d{2,}$")
 # Paths in backticks that must exist: this repository's own top-level directories.
-# ade/src/ and ade/locales/ were the app until 0.1.138: those paths are in tag v0.1.138, not in this tree.
-REPO_PATH_RE = re.compile(r"^(?:cli|ade(?!/(?:src|locales)/)|docs|plugins|plans|site|\.github)/[^\s`]*$")
+REPO_PATH_RE = re.compile(r"^(?:cli|ade|docs|plugins|plans|site|\.github)/[^\s`]*$")
 VERIFIED, EXCLUDED, DECLINED, BLOCKED = "zweryfikowane", "wyłączone ze względu na T3 Connect", "wyłączone decyzją właściciela", "zablokowane"
 # The states a release accepts.
 SETTLED = (VERIFIED, EXCLUDED, DECLINED)

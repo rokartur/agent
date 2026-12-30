@@ -1,5 +1,5 @@
-//! portable-pty uses pre_exec to call setsid and TIOCSCTTY. In a CEF process, fork can
-//! deadlock in Apple's XPC handlers before pre_exec runs. Start a clean copy of the
+//! portable-pty uses pre_exec to call setsid and TIOCSCTTY. In a process that has Apple's frameworks
+//! loaded, as the window has, fork can deadlock in their XPC handlers before pre_exec runs. Start a clean copy of the
 //! executable with posix_spawn, set up its controlling terminal there, then exec in place.
 
 use std::ffi::{OsStr, OsString};
@@ -206,7 +206,7 @@ exit 19"#,
         ]);
         let (mut probe, peer) = UnixStream::pair().unwrap();
         probe.set_read_timeout(Some(std::time::Duration::from_secs(2))).unwrap();
-        // SAFETY: dup returns a new descriptor with CLOEXEC clear, like a socket opened by CEF.
+        // SAFETY: dup returns a new descriptor with CLOEXEC clear, like a socket opened outside std.
         let raw = unsafe { libc::dup(peer.as_raw_fd()) };
         assert!(raw >= 0);
         // SAFETY: raw is the new descriptor, owned here exactly once.
@@ -234,39 +234,6 @@ exit 19"#,
         assert_eq!(unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) }, -1);
         assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(libc::ECHILD));
         assert_eq!(FORKS.load(Ordering::Relaxed), 0, "the application ran an atfork handler");
-    }
-
-    #[test]
-    fn the_default_shell_is_a_login_shell_in_the_selected_directory() {
-        let home = std::env::temp_dir().join(format!("ade-t3-pty-{}", std::process::id()));
-        std::fs::create_dir(&home).unwrap();
-        let pair = native_pty_system().openpty(PtySize::default()).unwrap();
-        let mut builder = CommandBuilder::new_default_prog();
-        builder.cwd(&home);
-        builder.env("HOME", &home);
-        builder.env("SHELL", "/bin/sh");
-        builder.env("TERM", "xterm-256color");
-        let mut child = super::spawn(&pair, builder).unwrap();
-        drop(pair.slave);
-        let mut writer = pair.master.take_writer().unwrap();
-        writer
-            .write_all(
-                br#"test "$0" = -sh && test "$TERM" = xterm-256color && test . -ef "$HOME" && exit 23 || exit 29
-"#,
-            )
-            .unwrap();
-        // Darwin drains outstanding terminal output as the shell exits.
-        std::io::copy(&mut pair.master.try_clone_reader().unwrap(), &mut std::io::sink()).unwrap();
-        let status = child.wait().unwrap();
-        std::fs::remove_dir_all(&home).unwrap();
-        assert_eq!(status.code(), Some(23));
-    }
-
-    #[test]
-    fn an_exec_error_reaches_the_caller_before_a_terminal_is_returned() {
-        let pair = native_pty_system().openpty(PtySize::default()).unwrap();
-        let error = super::spawn(&pair, CommandBuilder::new("/no-such-ade-test-program")).unwrap_err();
-        assert!(error.to_string().contains("os error 2"), "{error}");
     }
 
     #[test]

@@ -143,6 +143,13 @@ pub fn base36(mut n: u64) -> String {
     digits.iter().rev().collect()
 }
 
+/// The file this program runs from. An update may have replaced it since the start, which Linux says by naming it
+/// `<path> (deleted)`; the path itself then holds the new release.
+pub fn own_program() -> Result<std::path::PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|e| format!("Cannot find the agent binary: {e}"))?;
+    Ok(exe.to_str().and_then(|path| path.strip_suffix(" (deleted)")).map_or(exe.clone(), Into::into))
+}
+
 pub fn hash(text: &str) -> String {
     let digest = ring::digest::digest(&ring::digest::SHA256, text.as_bytes());
     let hex: String = digest.as_ref().iter().map(|b| format!("{b:02x}")).collect();

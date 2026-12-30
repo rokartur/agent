@@ -190,7 +190,7 @@ export function primaryAction(state: {
   if (state.cloneReason) return { kind: "unavailable", label: state.cloneReason };
   const runs = state.served && state.command && state.files === 0;
   // A command of the window needs no agent.
-  if (state.missingAgent && !state.command) return { kind: "retry", label: "Retry connecting to Agent CLI" };
+  if (state.missingAgent && !state.command) return { kind: "retry", label: "Retry connecting to Agent" };
   if (state.editing) return { kind: "update", label: "Update queued message" };
   if (!state.content) {
     if (state.working) return { kind: "stop", label: "Stop" };

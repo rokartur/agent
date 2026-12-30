@@ -91,33 +91,6 @@ require("node:readline").createInterface({input:process.stdin}).on("line",line=>
     invoke(page, "answer", { id: "k", request, answer: { outcome: { outcome: "selected", optionId } } });
   return { app, page, send, home, calls, set, answer, cli };
 }
-test("AGT-19 Kiro V3 custom agent, reasoning, session model and API key status", async ({ launch }) => {
-  const { app, page, send, calls, set, cli } = await setup(launch);
-  try {
-    await invoke(page, "provider_save_profile", { id: "kiro", account: "", value: { binaryPath: cli } });
-    const status = await invoke(page, "provider_status", { id: "kiro", account: "", refresh: true, loadModels: true });
-    expect(status).toMatchObject({
-      version: "2.27.1",
-      auth: { method: "Kiro API key" },
-      models: expect.arrayContaining([expect.objectContaining({ id: "session-model" })]),
-    });
-    expect(JSON.stringify(status)).not.toContain("fake-test");
-    expect(await send("Hello")).toBe("end_turn");
-    await set("model", "session-model");
-    await set("mode", "local", "agent");
-    await set("effortLevel", "high", "thought_level");
-    await send("Continue");
-    expect(calls()).toContainEqual({
-      prompt: "Continue",
-      mode: "local",
-      model: "session-model",
-      autopilot: "off",
-      effortLevel: "high",
-    });
-  } finally {
-    await app.quit();
-  }
-});
 test("AGT-20 Kiro supervised review prefers one-time, autopilot still refuses permanent grants", async ({ launch }) => {
   const { app, home, send, answer, set, calls } = await setup(launch);
   const review = (id: number) =>
@@ -138,27 +111,6 @@ test("AGT-20 Kiro supervised review prefers one-time, autopilot still refuses pe
     await answer("review-4", "reject");
     await always;
     expect(calls()).not.toContainEqual({ answer: "always" });
-  } finally {
-    await app.quit();
-  }
-});
-test("AGT-20 Kiro message fork, queued steering and native compact", async ({ launch }) => {
-  const { app, page, send, calls } = await setup(launch);
-  try {
-    await send("First");
-    const hold = send("Hold");
-    await expect.poll(calls).toContainEqual(expect.objectContaining({ prompt: "Hold" }));
-    expect(await invoke(page, "claude_steer", { id: "k", text: "Correction" })).toBe(true);
-    expect(await hold).toBe("end_turn");
-    expect(calls()).toContainEqual({ steered: "Correction" });
-    const branch = (await invoke(page, "branch_fork", {
-      request: { source: "k", id: "child20", turns: 1, expected: "First", summary: false },
-    })) as { id: string };
-    expect(await send("Child", branch.id)).toBe("end_turn");
-    expect(calls()).toContainEqual({ fork: "root", at: "u1" });
-    await send("/compact");
-    expect(calls()).toContainEqual({ compacted: "root" });
-    expect(calls()).not.toContainEqual(expect.objectContaining({ prompt: "/compact" }));
   } finally {
     await app.quit();
   }

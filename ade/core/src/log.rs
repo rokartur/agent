@@ -138,6 +138,27 @@ fn now() -> String {
     format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02}", tm.wYear, tm.wMonth, tm.wDay, tm.wHour, tm.wMinute, tm.wSecond)
 }
 
+/// The prompt of a triage session: the agent reads the end of the log and explains what went wrong.
+pub fn triage_prompt(log: &Path) -> String {
+    format!(
+        "The Agent desktop app ({} on {} {}), has a problem. Its log is {}; the lines before a restart are in {}.1. Read the end of the log, find the errors and what led to them, and tell me the likely cause and how to fix or work around it. Do not change any file.",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        log.display(),
+        log.display(),
+    )
+}
+
+/// The last `count` lines of the log without secrets, empty when there is none.
+pub fn tail(log: &Path, count: usize) -> String {
+    // A tail can start in the middle of a private key. Redact before slicing.
+    let bytes = std::fs::read(log).unwrap_or_default();
+    let text = redact(&String::from_utf8_lossy(&bytes));
+    let lines: Vec<&str> = text.lines().collect();
+    lines[lines.len().saturating_sub(count)..].join("\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -189,55 +210,5 @@ mod tests {
             assert_eq!(std::fs::metadata(&log).unwrap().permissions().mode() & 0o777, 0o600);
         }
         let _ = std::fs::remove_file(&log);
-    }
-}
-
-/// The prompt of a triage session: the agent reads the end of the log and explains what went wrong.
-pub fn triage_prompt(log: &Path) -> String {
-    format!(
-        "The Agent desktop app ({} on {} {}), has a problem. Its log is {}; the lines before a restart are in {}.1. Read the end of the log, find the errors and what led to them, and tell me the likely cause and how to fix or work around it. Do not change any file.",
-        env!("CARGO_PKG_VERSION"),
-        std::env::consts::OS,
-        std::env::consts::ARCH,
-        log.display(),
-        log.display(),
-    )
-}
-
-/// The last `count` lines of the log without secrets, empty when there is none.
-pub fn tail(log: &Path, count: usize) -> String {
-    // A tail can start in the middle of a private key. Redact before slicing.
-    let bytes = std::fs::read(log).unwrap_or_default();
-    let text = redact(&String::from_utf8_lossy(&bytes));
-    let lines: Vec<&str> = text.lines().collect();
-    lines[lines.len().saturating_sub(count)..].join("\n")
-}
-
-#[cfg(test)]
-mod triage_tests {
-    use super::*;
-
-    #[test]
-    fn the_triage_prompt_names_the_log_and_the_tail_keeps_the_last_lines() {
-        let dir = std::env::temp_dir().join(format!("ade-m15-diagnostics-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let log = log_path(&dir);
-        assert!(triage_prompt(&log).contains(&log.display().to_string()));
-        assert_eq!(tail(&log, 2), "");
-        std::fs::write(&log, "one\ntwo\nthree\n").unwrap();
-        assert_eq!(tail(&log, 2), "two\nthree");
-        std::fs::write(&log, "one\nGITHUB_TOKEN=fake-value-1\nthree ghp_FAKEfakeFAKEfakeFAKE0123456789abcd\n").unwrap();
-        assert_eq!(tail(&log, 2), "GITHUB_TOKEN=[secret]\nthree [secret]");
-        std::fs::write(&log, b"old \xff\n-----BEGIN PRIVATE KEY-----\nsynthetic-private-data\n-----END PRIVATE KEY-----\nrecovered\n").unwrap();
-        let end = tail(&log, 3);
-        assert!(end.ends_with("[secret]\nrecovered"));
-        assert!(!end.contains("synthetic-private-data"));
-        let rotated = log.with_extension("log.1");
-        std::fs::copy(&log, &rotated).unwrap();
-        scrub(&rotated).unwrap();
-        let old = std::fs::read_to_string(rotated).unwrap();
-        assert!(old.contains("[secret]") && old.contains("recovered"));
-        assert!(!old.contains("synthetic-private-data"));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

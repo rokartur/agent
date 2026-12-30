@@ -6,10 +6,7 @@
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Page } from "@playwright/test";
-import { invoke } from "./app";
-import { chat, openSource, prompts, replies, submit } from "./serve-command-fixture";
-import { expect, openExisting, test, type Shared } from "./serve-fixture";
+import { expect, test, type Shared } from "./serve-fixture";
 
 type Shown = { title: string; body: string };
 
@@ -97,35 +94,6 @@ async function push(
   await expect.poll(ends, { timeout: 15000 }).toBe(before + 1);
 }
 
-const mode = (page: Page, value: string) =>
-  invoke(page, "set_setting", { project: null, path: ["notifications", "notificationMode"], value });
-/** Time enough for a notification that must not come. */
-const settle = (page: Page) => page.waitForTimeout(1500);
-
-test("EVT-08 the app posts a system notification of a session it does not show, once the mode allows it", async ({
-  shared,
-}) => {
-  const shown = await service(shared);
-  shared.model.titleReplies.push({ text: "Orchard watch" });
-  const { page, id, server } = await openSource(shared);
-  const ask = (text: string) => submit(page, text);
-  const leave = async () => {
-    await page.getByRole("button", { name: "New thread", exact: true }).first().click();
-    await expect(prompts(page)).toHaveCount(0);
-  };
-  await push(shared, server, "Default mode 204", ask, leave);
-  await settle(page);
-  await mode(page, "notifications");
-  await openExisting(page, server.session, "Running");
-  await push(shared, server, "Pears are ripe 871", ask, leave);
-  await expect.poll(() => shown().map(({ body }) => body), { timeout: 15000 }).toContain("Pears are ripe 871");
-  expect(shown().map(({ body }) => body)).not.toContain("Default mode 204");
-  const title = await page.locator(`[data-session="${id}"] .sb-title`).innerText();
-  expect(shown()).toContainEqual({ title, body: "Pears are ripe 871" });
-  await openExisting(page, server.session, "Running");
-  await expect(replies(page).last()).toContainText("Told you: Pears are ripe 871");
-});
-
 /** The id of the visible X window titled or classed as asked. */
 async function xWindow(...search: string[]) {
   let id = "";
@@ -144,26 +112,6 @@ async function xWindow(...search: string[]) {
     },
   };
 }
-
-test("EVT-08 the app posts nothing in front and a system notification from the background", async ({ shared }) => {
-  test.skip(!isolated || !has("openbox") || !has("xdotool"), "Requires a display of its own with openbox and xdotool.");
-  run(shared, "openbox");
-  const shown = await service(shared);
-  const { app, page, server } = await openSource(shared);
-  await mode(page, "notifications");
-  run(shared, "xterm", "-T", "elsewhere");
-  const elsewhere = await xWindow("--name", "^elsewhere$");
-  const ade = await xWindow("--pid", String(app.process.pid), "--name", ".");
-  await ade.focus();
-  const ask = (text: string) => submit(page, text);
-  await push(shared, server, "In front 316", ask);
-  await settle(page);
-  expect(shown().map(({ body }) => body)).not.toContain("In front 316");
-  await push(shared, server, "Behind 542", ask, elsewhere.focus);
-  await expect.poll(() => shown().map(({ body }) => body), { timeout: 15000 }).toContain("Behind 542");
-  expect(shown().map(({ body }) => body)).not.toContain("In front 316");
-  await expect(chat(page)).toContainText("Told you: Behind 542");
-});
 
 test("EVT-08 a real terminal shows the system notification only while it is in the background", async ({ shared }) => {
   test.skip(

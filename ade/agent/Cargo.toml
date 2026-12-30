@@ -1,0 +1,10 @@
+# ADE's own agent: the engine of cli/ as a program inside the app, so a session needs no `agent` installed. It is no copy
+# of the CLI: the app updates it, and an `agent` on PATH is a program of its own.
+[package]
+name = "ade-agent"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+agent = { path = "../../cli" }

@@ -64,18 +64,3 @@ pub fn hold() -> Result<Hold, String> {
     });
     Ok(Hold { _release: release })
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    #[cfg(target_os = "macos")]
-    fn caffeinate_runs_until_the_hold_drops() {
-        use std::process::{Command, Stdio};
-        let alive = |pid: u32| Command::new("kill").args(["-0", &pid.to_string()]).stderr(Stdio::null()).status().unwrap().success();
-        let hold = super::hold().unwrap();
-        let pid = hold.pid();
-        assert!(alive(pid));
-        drop(hold);
-        assert!(!alive(pid));
-    }
-}

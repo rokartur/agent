@@ -277,7 +277,7 @@ export function LimitBanner({
   );
   const waiting = suggestion.type === "wait" || suggestion.type === "stop" ? suggestionText(suggestion, now) : "";
   const lines = [
-    limits.agent_cli ? "Agent CLI moves to another of its accounts itself; /account in the session picks one." : "",
+    limits.agent_cli ? "Agent moves to another of its accounts itself; /account in the session picks one." : "",
     waiting,
     running ? "A switch waits for the turn to end." : "",
     note,

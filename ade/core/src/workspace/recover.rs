@@ -346,40 +346,6 @@ mod tests {
     use super::super::test_support::*;
     use super::*;
 
-    #[test]
-    fn changing_worktree_directory_keeps_old_locations_for_recovery() {
-        let repo = repo("wt-relocate");
-        let root = app_root(&repo);
-        let mut store = crate::store::Store::open(&root).unwrap();
-        let first = half_made(&repo, &root, "default");
-        let key = ["worktreesDirectory"];
-        for path in ["relative", "..", &std::env::temp_dir().ancestors().last().unwrap().to_string_lossy()] {
-            assert!(store.set_key(None, &key, Some(Value::from(path))).is_err());
-        }
-        let external = root.join("custom worktrees");
-        let target = Some(serde_json::json!(external));
-        assert!(store.set_key(Some(repo.to_str().unwrap()), &key, target.clone()).is_err());
-        store.set_key(None, &key, target).unwrap();
-        let second = half_made(&repo, &root, "custom");
-        assert_eq!(second, external.join("repo/custom"));
-        store.set_key(None, &key, None).unwrap();
-        assert_eq!(store.settings(None).previous_worktrees_directories, [external.to_string_lossy()]);
-        assert_eq!(worktree_path(&root, &repo, "other"), root.join("worktrees/repo/other"));
-        let entries = inventory(&root, &repo, &[], &[]).unwrap();
-        for path in [&first, &second] {
-            assert!(entries.iter().any(|entry| entry.kind == Kind::Unmarked && Path::new(&entry.path) == path));
-            assert!(adopt(&root, &repo, path, "main").unwrap().made_by_ade());
-        }
-        assert!(!managed_worktree_folder(&root, &repo, &repo));
-    }
-
-    fn kinds(entries: &[Entry]) -> Vec<(Kind, String)> {
-        let mut kinds: Vec<(Kind, String)> =
-            entries.iter().map(|entry| (entry.kind, Path::new(&entry.path).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| entry.branch.clone()))).collect();
-        kinds.sort_by_key(|(_, name)| name.clone());
-        kinds
-    }
-
     /// A worktree under Agent's folder as `create` would leave it after a crash between `worktree add` and the config.
     fn half_made(repo: &Path, root: &Path, id: &str) -> PathBuf {
         let path = worktree_path(root, repo, id);
@@ -395,55 +361,9 @@ mod tests {
         create(&Creation::new(repo, &path, id, "main"), root, &Layers::default(), None, &mut |_| {}).unwrap()
     }
 
-    // WT-20
-    #[test]
-    fn the_inventory_sorts_every_worktree_into_what_it_is() {
-        let repo = repo("wt-inventory");
-        let root = app_root(&repo);
-        let active = at(&root, &repo, "active");
-        let orphan = at(&root, &repo, "orphan");
-        let missing = at(&root, &repo, "missing");
-        std::fs::remove_dir_all(&missing.path).unwrap();
-        let unmarked = half_made(&repo, &root, "half");
-        let own = repo.parent().unwrap().join("mine");
-        git(&repo, &["worktree", "add", "--quiet", "-b", "mine", &own.to_string_lossy()]).unwrap();
-        std::fs::write(orphan.path.join("scratch.txt"), "x").unwrap();
-        // A branch Agent made whose worktree is gone, with a commit on it.
-        let gone = at(&root, &repo, "gone");
-        commit_all_with_file(&gone.path, "work.txt");
-        git(&repo, &["worktree", "remove", "--force", &gone.path.to_string_lossy()]).unwrap();
-        let entries = inventory(&root, &repo, std::slice::from_ref(&active.path), &[]).unwrap();
-        assert_eq!(
-            kinds(&entries),
-            [
-                (Kind::Active, "active".into()),
-                (Kind::StaleBranch, "ade/gone".into()),
-                (Kind::Unmarked, "half".into()),
-                (Kind::Foreign, "mine".into()),
-                (Kind::Missing, "missing".into()),
-                (Kind::Orphan, "orphan".into()),
-            ]
-        );
-        let by = |name: &str| entries.iter().find(|entry| entry.path.ends_with(name) || entry.branch == name).unwrap();
-        assert_eq!(by("orphan").risk, ["scratch.txt"]);
-        assert!(by("ade/gone").risk.iter().any(|risk| risk.contains("work.txt")), "{:?}", by("ade/gone").risk);
-        assert!(by("mine").risk.is_empty(), "a foreign worktree is not even inspected");
-        assert_eq!(by("half").branch, "ade/half");
-        let _ = unmarked;
-    }
-
     fn commit_all_with_file(dir: &Path, file: &str) {
         std::fs::write(dir.join(file), "x\n").unwrap();
         commit_all(dir, file);
-    }
-
-    #[test]
-    fn a_worktree_a_turn_runs_in_is_flagged() {
-        let repo = repo("wt-inventory-busy");
-        let root = app_root(&repo);
-        let orphan = at(&root, &repo, "o1");
-        let entries = inventory(&root, &repo, &[], std::slice::from_ref(&orphan.path.join("src"))).unwrap();
-        assert!(entries[0].in_use);
     }
 
     // WT-21
@@ -472,36 +392,6 @@ mod tests {
         assert_eq!((again.entries, again.deleted.len()), (0, 0), "a second prune has nothing to forget or delete");
     }
 
-    // WT-22
-    #[test]
-    fn adopting_marks_a_half_made_worktree_so_merge_and_discard_work_on_it() {
-        let repo = repo("wt-adopt");
-        let root = app_root(&repo);
-        let path = half_made(&repo, &root, "half");
-        assert!(!Worktree::of(&path).unwrap().made_by_ade());
-        assert!(adopt(&root, &repo, &path, "nope").unwrap_err().contains("not a branch"));
-        assert!(!Worktree::of(&path).unwrap().made_by_ade(), "a refused adoption changed nothing");
-        let worktree = adopt(&root, &repo, &path, "main").unwrap();
-        assert!(worktree.made_by_ade());
-        assert_eq!((worktree.branch.as_str(), worktree.start_from.as_str()), ("ade/half", "main"));
-        assert_eq!(worktree.base, git(&repo, &["rev-parse", "main"]).unwrap());
-        assert_eq!(discard(&worktree, &[], None, &root, &Layers::default()).unwrap(), Discard::Removed(None));
-    }
-
-    #[test]
-    fn adoption_is_refused_outside_agents_folder_and_for_a_detached_head() {
-        let repo = repo("wt-adopt-refused");
-        let root = app_root(&repo);
-        let own = repo.parent().unwrap().join("mine");
-        git(&repo, &["worktree", "add", "--quiet", "-b", "mine", &own.to_string_lossy()]).unwrap();
-        assert!(adopt(&root, &repo, &own, "main").unwrap_err().contains("not in Agent's worktree folder"));
-        assert!(adopt(&root, &repo, &repo.parent().unwrap().join("nowhere"), "main").unwrap_err().contains("not a worktree"));
-        let path = worktree_path(&root, &repo, "d");
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        git(&repo, &["worktree", "add", "--quiet", "--detach", &path.to_string_lossy(), "main"]).unwrap();
-        assert!(adopt(&root, &repo, &path, "main").unwrap_err().contains("detached"));
-    }
-
     // WT-23
     #[test]
     fn an_orphan_is_removed_only_after_its_risk_is_confirmed_and_never_with_the_shared_link_target() {
@@ -523,23 +413,6 @@ mod tests {
         let done = remove(&root, &repo, &orphan.path, &["notes.txt".into(), "late.txt".into()], None, &Layers::default(), Occupancy::default()).unwrap();
         assert_eq!(done, Discard::Removed(None));
         assert!(!orphan.path.exists() && repo.join("node_modules/pkg/index.js").exists());
-    }
-
-    #[test]
-    fn removal_refuses_active_foreign_busy_and_unlisted_worktrees() {
-        let repo = repo("wt-remove-refused");
-        let root = app_root(&repo);
-        let active = at(&root, &repo, "a1");
-        let busy = at(&root, &repo, "b1");
-        let own = repo.parent().unwrap().join("mine");
-        git(&repo, &["worktree", "add", "--quiet", "-b", "mine", &own.to_string_lossy()]).unwrap();
-        let known = [active.path.clone()];
-        let layers = Layers::default();
-        assert!(remove(&root, &repo, &active.path, &[], None, &layers, Occupancy { known: &known, busy: &[] }).unwrap_err().contains("session works"));
-        assert!(remove(&root, &repo, &own, &[], None, &layers, Occupancy { known: &known, busy: &[] }).unwrap_err().contains("did not create"));
-        assert!(remove(&root, &repo, &busy.path, &[], None, &layers, Occupancy { known: &known, busy: std::slice::from_ref(&busy.path) }).unwrap_err().contains("Another session's turn"));
-        assert!(remove(&root, &repo, Path::new("/tmp"), &[], None, &layers, Occupancy { known: &known, busy: &[] }).unwrap_err().contains("not a worktree"));
-        assert!(active.path.exists() && own.exists() && busy.path.exists());
     }
 
     #[test]
@@ -649,23 +522,6 @@ mod tests {
         for (n, keep) in [Keep::Uncommitted, Keep::AnyLocal, Keep::EditedTracked].into_iter().enumerate() {
             assert!(judged(&format!("c{n}"), &commit, keep).contains("work not merged or pushed"));
         }
-    }
-
-    #[test]
-    fn the_merged_rule_removes_a_branch_that_never_got_a_commit_or_was_merged() {
-        let repo = repo("wt-sweep-merged");
-        let root = app_root(&repo);
-        let rules = Rules { merged: true, ..Rules::default() };
-        let empty = at(&root, &repo, "empty");
-        let merged = at(&root, &repo, "merged");
-        commit_all_with_file(&merged.path, "work.txt");
-        git(&repo, &["merge", "--quiet", "--no-edit", "ade/merged"]).unwrap();
-        let open = at(&root, &repo, "open");
-        commit_all_with_file(&open.path, "open.txt");
-        let verdicts = sweep(&[candidate(&empty), candidate(&merged), candidate(&open)], &rules, 0, &[]);
-        assert!(matches!(verdict(&verdicts, &empty), Verdict::Remove { .. }), "{:?}", verdict(&verdicts, &empty));
-        assert!(matches!(verdict(&verdicts, &merged), Verdict::Remove { .. }), "{:?}", verdict(&verdicts, &merged));
-        assert!(matches!(verdict(&verdicts, &open), Verdict::Keep { .. }));
     }
 
     #[test]

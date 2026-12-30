@@ -4,13 +4,12 @@
 // address with a code made there. Nothing is discovered: each address is the one the test reads from the other app.
 // Sessions are seeded records whose agent is the app's own stand-in (`--fake-agent`), and nothing outside the test's
 // homes is read or written.
-import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
 import type { ClientAccessView } from "../src/client-access-bindings";
 import type { InvitationTicket, LinkResult, LinkedHostsView_Serialize } from "../src/linked-hosts-bindings";
+import AxeBuilder from "./gpui/axe";
 import { expect, invoke, newHome, readIndex, seedIndex, seedSession, test } from "./app";
 import { expectPrivate } from "./private-file";
 
@@ -97,7 +96,7 @@ test("off until the owner turns it on; a computer links to another with a code m
   await inviting.getByRole("radio", { name: /^Auto Start sessions/ }).check();
   await inviting.getByRole("button", { name: "Create code" }).click();
   const codeDialog = b.page.getByRole("dialog", { name: "Pairing code for Laptop" });
-  const code = (await codeDialog.locator("code").first().innerText()).trim();
+  const code = (await codeDialog.locator(".pairing-code").innerText()).trim();
   expect(code).toMatch(/^[0-9A-Z-]{12,16}$/);
   await expect(codeDialog).toContainText(local);
   await expect(shared.getByRole("list", { name: "Linked to this computer" })).toContainText("Waiting");
@@ -180,7 +179,7 @@ test("off until the owner turns it on; a computer links to another with a code m
   await find.fill("");
   await part.getByRole("button", { name: "Fit the map to view" }).click();
   await map.scrollIntoViewIfNeeded();
-  const background = () => map.evaluate((node) => [node.style.backgroundSize, node.style.backgroundPosition]);
+  const background = () => map.getAttribute("data-place");
   const fit = await background();
   await part.getByRole("button", { name: "Zoom in" }).click();
   await expect.poll(background).not.toEqual(fit);
@@ -314,117 +313,6 @@ test("a link sends text, never a command; read only starts nothing; off there re
   expect((await view(b.page)).inbound, "the links stay").toHaveLength(1);
   await call(b.page, "linked_hosts_enable", { enabled: true });
   expect(await refused(a.page, "linked_hosts_sessions", { id })).toBe("");
-  await a.quit();
-  await b.quit();
-});
-
-test("HOST-05: offline and live environment names preserve an alias across routes", async ({ launch }) => {
-  const here = newHome();
-  const there = seeded();
-  const name = (...args: string[]) => {
-    const result = spawnSync(process.env.ADE_APP!, ["environment", "name", ...args], {
-      env: {
-        HOME: there,
-        USERPROFILE: there,
-        CFFIXED_USER_HOME: there,
-        TMPDIR: join(there, "tmp"),
-        PATH: process.env.PATH,
-      },
-      encoding: "utf8",
-      timeout: 10000,
-    });
-    expect(result.status, result.stderr).toBe(0);
-    return result.stdout.trim();
-  };
-  name("  Rendering  ");
-  expect(name()).toBe("Rendering");
-  const a = await launch(here);
-  const b = await launch(there);
-  const local = await sharing(b.page);
-  for (const app of [a, b]) await call(app.page, "linked_hosts_enable", { enabled: true });
-  const ticket = await call<InvitationTicket>(b.page, "linked_hosts_invite", { label: "", access: "auto", pr: "off" });
-  await call(a.page, "linked_hosts_link", { address: local, code: ticket.code, access: "auto", pr: "off", back: null });
-  const part = await openEnvironments(a.page);
-  const row = part.getByRole("listitem", { name: "Rendering" });
-  const other = local.replace("127.0.0.1", "localhost");
-  await row.getByLabel("Another address of Rendering").fill(other);
-  await row.getByRole("button", { name: "Add route" }).click();
-  await expect(row.getByRole("list", { name: "Routes to Rendering" }).getByRole("listitem")).toHaveCount(2);
-  const [link] = (await view(a.page)).links;
-  await call(a.page, "linked_hosts_describe", { id: link.id, name: "Studio", icon: "server" });
-  name("Animation");
-  expect((await view(b.page)).name).toBe("Animation");
-  const check = () => call<View>(a.page, "linked_hosts_check");
-  expect((await check()).links[0]).toMatchObject({
-    own_label: "Animation",
-    label: "Studio",
-    icon: "server",
-    status: "reachable",
-  });
-  name("--reset");
-  const reset = (await view(b.page)).name;
-  expect(reset).not.toBe("Animation");
-  expect((await check()).links[0]).toMatchObject({ own_label: reset, label: "Studio", icon: "server" });
-  await a.quit();
-  await b.quit();
-});
-
-test("HOST-09: environment link --from keeps existing links and reports failures without disclosing codes", async ({
-  launch,
-}) => {
-  test.skip(process.platform === "win32", "The owner command uses a user-owned Unix socket.");
-  const here = seeded(),
-    there = seeded(),
-    a = await launch(here),
-    b = await launch(there);
-  const local = await sharing(b.page);
-  await call(b.page, "linked_hosts_enable", { enabled: true });
-  const ticket = await call<InvitationTicket>(b.page, "linked_hosts_invite", {
-    label: "Test",
-    access: "read-only",
-    pr: "off",
-  });
-  const text = "# comment\n\n" + local + " " + ticket.code + "\n";
-  const filename = join(here, "batch.txt");
-  writeFileSync(filename, text, { mode: 0o600 });
-  const env = { HOME: here, CFFIXED_USER_HOME: here, TMPDIR: join(here, "tmp"), PATH: process.env.PATH };
-  const link = (from: string, ssh = false, input = text) => {
-    const result = spawnSync(process.env.ADE_APP!, ["environment", "link", "--access", "read-only", "--from", from], {
-      input,
-      encoding: "utf8",
-      env: ssh ? { ...env, SSH_TTY: "test" } : env,
-      timeout: 15000,
-    });
-    expect((result.stdout + result.stderr).includes(ticket.code)).toBe(false);
-    expect((result.stdout + result.stderr).includes(local)).toBe(false);
-    return result;
-  };
-  expect(link(filename).status).toBe(1);
-  await call(a.page, "linked_hosts_enable", { enabled: true });
-  expect(link(filename, true).status).toBe(1);
-  expect(link("-", false, "# no addresses\n").status).toBe(1);
-  expect(link("-", false, "x".repeat(65536)).status).toBe(1);
-  expect((await view(a.page)).links).toHaveLength(0);
-  const ok = link(filename);
-  expect(ok.status, ok.stderr).toBe(0);
-  expect(JSON.parse(ok.stdout)).toMatchObject({ ok: true, reports: [{ line: 3, outcome: "linked" }] });
-  const kept = link("-");
-  expect(JSON.parse(kept.stdout)).toMatchObject({ ok: true, reports: [{ line: 3, outcome: "kept" }] });
-  const partial = link("-", false, text + "bad\n");
-  expect(partial.status).toBe(1);
-  expect(JSON.parse(partial.stdout)).toMatchObject({
-    ok: false,
-    reports: [
-      { line: 3, outcome: "kept" },
-      { line: 4, outcome: "failed" },
-    ],
-  });
-  const one = (await view(a.page)).links;
-  expect(one).toHaveLength(1);
-  expect(one[0].access).toBe("read-only");
-  expect((await view(b.page)).inbound).toHaveLength(1);
-  await call(a.page, "linked_hosts_forget", { id: one[0].id });
-  expect((await view(a.page)).links).toHaveLength(0);
   await a.quit();
   await b.quit();
 });

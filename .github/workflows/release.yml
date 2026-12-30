@@ -80,24 +80,24 @@ jobs:
           sha256sum agent-* > SHA256SUMS
           gh release create "$GITHUB_REF_NAME" agent-* SHA256SUMS --repo "$GITHUB_REPOSITORY" --generate-notes $prerelease
 
-  # The app (ADR 0008) for the three OSes, packaged and signed by tauri.yml, attached to the release publish made.
-  tauri:
+  # The desktop app for the three OSes, packaged and signed by ade.yml, attached to the release publish made.
+  app:
     needs: scope
     if: needs.scope.outputs.cli_only != 'true'
-    uses: ./.github/workflows/tauri.yml
+    uses: ./.github/workflows/ade.yml
     with:
       release: true
     secrets: inherit
 
-  tauri-assets:
-    needs: [publish, tauri]
+  app-assets:
+    needs: [publish, app]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v8
         with:
-          pattern: ade-tauri-*
+          pattern: ade-app-*
           merge-multiple: true
       - env:
           GH_TOKEN: ${{ github.token }}

@@ -1,6 +1,7 @@
 // Where everything on an app icon is, on Icon Composer's canvas of 1024 pixels. `scripts/app-icons.ts` renders the bodies
-// in Liquid Glass. The app puts the eyes on them (`eyesPicture`), so a mood costs no picture of its own.
-import { ICON_TONES, type IconDistance, type IconMood, type IconParts, type IconTone } from "./app-icons";
+// in Liquid Glass. The app puts the eyes on them, so a mood costs no picture of its own: `ui/appearance/icon_drawing.rs`
+// has the same numbers.
+import type { IconDistance, IconMood, IconParts, IconTone } from "./app-icons";
 import { eyesOf, MIDDLE, type Drawing } from "./bots-figures";
 
 type Point = [x: number, y: number];
@@ -244,20 +245,4 @@ export function drawEyes(parts: IconParts): { path: string; place: string } {
   };
 }
 
-/** A mood from the front, around 0, on a ball of 100. */
-export const facePath = (mood: IconMood) => onBall(mood, 100, 0, 0, 0);
-
 export const eyeColor = (tone: IconTone) => (tone === "white" ? "#0b0b0d" : "#fff");
-
-/** The eyes for the rendered body, as measured on Icon Composer's glass: a dark rim at the sides and a soft shadow. */
-export function eyesPicture(parts: IconParts): string {
-  const { path, place } = drawEyes(parts);
-  const rim = `color-mix(in srgb, ${ICON_TONES[parts.tone][1]} 75%, #000)`;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-<defs><path id="eyes" transform="${place}" d="${path}"/>
-<filter id="soft" x="-1" y="-1" width="3" height="3"><feGaussianBlur stdDeviation="22.5"/></filter></defs>
-<g opacity=".11" filter="url(#soft)"><use href="#eyes" y="34"/></g>
-<g style="fill:${rim}"><use href="#eyes" x="-4"/><use href="#eyes" x="4"/></g>
-<use href="#eyes" fill="${eyeColor(parts.tone)}"/></svg>`;
-  return `data:image/svg+xml,${encodeURIComponent(svg)}`;
-}

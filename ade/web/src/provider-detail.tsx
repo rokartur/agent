@@ -751,7 +751,7 @@ function AgentCli({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   if (!session?.slashCommands) {
-    return <Section title="Agent CLI" description="Open a thread to see its models, limits and plugins here." />;
+    return <Section title="Agent" description="Open a thread to see its models, limits and plugins here." />;
   }
   const ask = async (kind: CliPanel["kind"], text: string) => {
     setBusy(true);
@@ -780,7 +780,7 @@ function AgentCli({
   const accounts = panel?.kind === "accounts" ? cliAccounts(panel.reply) : [];
   const models = panel?.kind === "models" ? cliModels(panel.reply) : [];
   return (
-    <Section title="Agent CLI" description="Read from this session's CLI with /account, /model and /usage.">
+    <Section title="Agent" description="Read from this session with /account, /model and /usage.">
       <div className="flex flex-wrap gap-2">
         <Button size="sm" variant="secondary" disabled={busy} onClick={() => void ask("accounts", "/account")}>
           Accounts
@@ -854,7 +854,7 @@ function AgentCli({
       )}
       {panel?.kind === "usage" && (
         <pre className="max-h-64 overflow-auto rounded-xl bg-surface-muted p-3 font-mono text-xs whitespace-pre-wrap">
-          {panel.reply.text || "Agent CLI reported no usage."}
+          {panel.reply.text || "Agent reported no usage."}
         </pre>
       )}
     </Section>

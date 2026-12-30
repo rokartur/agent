@@ -29,8 +29,8 @@ pub fn parse_models(body: &Value) -> Vec<Model> {
             accounts: Vec::new(),
             price: None,
             async_tools: false,
-            default_effort: None,
             efforts,
+            ..Model::default()
         });
     }
     models

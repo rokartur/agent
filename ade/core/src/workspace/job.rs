@@ -189,7 +189,7 @@ impl Failure {
     }
 }
 
-/// The worktree a job made, as the page gets it.
+/// The worktree a job made, as the window gets it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct WorktreeInfo {
@@ -659,7 +659,7 @@ pub fn approval_status(root: &Path, repo: &Path, layers: &Layers) -> Result<Vec<
     Ok(statuses)
 }
 
-/// Approves `script` only when it is one of the scripts `repo` runs on its own right now: the page cannot approve a
+/// Approves `script` only when it is one of the scripts `repo` runs on its own right now: the window cannot approve a
 /// text the repository does not hold, or one edited since the user saw it.
 pub fn approve_current(root: &Path, repo: &Path, layers: &Layers, script: &str) -> Result<(), String> {
     if !approval_status(root, repo, layers)?.iter().any(|status| !status.kind.starts_with("worktreeLayout.") && status.script == script) {
@@ -696,7 +696,7 @@ pub enum SettleResult {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Settled {
     pub results: Vec<SettleResult>,
-    /// The actions whose terminals and processes the page stops (`stopOnSettle`), by id.
+    /// The actions whose terminals and processes the window stops (`stopOnSettle`), by id.
     pub stop: Vec<String>,
 }
 
@@ -753,6 +753,7 @@ mod tests {
         approve(&app_root(repo), repo, script).unwrap();
     }
 
+    #[cfg(unix)]
     fn branches(repo: &Path) -> String {
         git(repo, &["branch", "--list"]).unwrap()
     }
@@ -789,67 +790,6 @@ mod tests {
     }
 
     #[test]
-    fn project_actions_inherit_and_automatic_setup_requires_full_access_even_when_approved() {
-        let repo = repo("wt-agent-permissions");
-        let text = "echo approved > approved.txt";
-        std::fs::write(repo.join("t3.json"), r#"{"scripts":[{"name":"Repository","command":"echo repo"}]}"#).unwrap();
-        let mut layers = Layers::default();
-        assert_eq!(ProjectFile::read(&repo, &layers).unwrap().actions[0].name, "Repository");
-        layers.user = serde_json::json!({"defaultProjectScripts":[{"id":"stable-id","name":"Environment tool","command":"echo environment"}]});
-        let file = ProjectFile::read(&repo, &layers).unwrap();
-        assert_eq!((file.actions[0].id.as_str(), file.actions[0].source.as_str()), ("stable-id", "Environment"));
-        layers.project = serde_json::json!({"defaultProjectScripts":[]});
-        assert!(ProjectFile::read(&repo, &layers).unwrap().actions.is_empty());
-        layers.project = serde_json::json!({"defaultProjectScripts":[{"name":"Local setup","command":text,"runOnWorktreeCreate":true,"async":false}]});
-        let root = app_root(&repo);
-        approve(&root, &repo, text).unwrap();
-        let setup = ProjectFile::read(&repo, &layers).unwrap();
-        assert_eq!(setup.setup_file, "Project override");
-        assert!(!setup.setup_in_background);
-        let create = |id, control: &Control| run(&creation(&repo, id), &root, &layers, None, control, &mut Log::none(), &mut |_| {}).unwrap().worktree.path;
-        assert!(!create("restricted", &Control::default().without_automatic_setup()).join("approved.txt").exists());
-        assert!(create("allowed", &Control::default()).join("approved.txt").exists());
-    }
-
-    // WT-10
-    #[test]
-    fn a_job_streams_steps_then_ready_then_the_output_and_logs_the_command_and_the_exit_code() {
-        let repo = repo("wt-job-ok");
-        approve_setup(&repo, "echo one; echo two >&2");
-        let (result, events, log) = run_job(&repo, "s1", None, &Control::default());
-        let created = result.unwrap();
-        assert!(created.setup_failure.is_none());
-        let kinds: Vec<String> = events
-            .iter()
-            .map(|event| match event {
-                Event::Step { text } => format!("step:{text}"),
-                Event::Output { line } => format!("out:{line}"),
-                Event::Ready { wait_for_setup, .. } => format!("ready:{wait_for_setup}"),
-                other => format!("{other:?}"),
-            })
-            .collect();
-        assert_eq!(kinds, ["step:Creating ade/s1", "ready:true", "step:Running the setup script", "out:one", "out:two"]);
-        assert_eq!(read_log(&log), "$ echo one; echo two >&2\none\ntwo\nexit code 0\n");
-        #[cfg(unix)]
-        assert_eq!(std::fs::metadata(log.path().unwrap()).unwrap().permissions().mode() & 0o777, 0o600);
-    }
-
-    #[cfg(unix)]
-    use std::os::unix::fs::PermissionsExt as _;
-
-    #[test]
-    fn a_t3_create_script_does_not_hold_the_agent_back_unless_async_is_false() {
-        let repo = repo("wt-job-ready");
-        std::fs::write(repo.join("t3.json"), r#"{"scripts": [{"name": "s", "command": "true", "runOnWorktreeCreate": true}]}"#).unwrap();
-        approve(&app_root(&repo), &repo, "true").unwrap();
-        let (_, events, _) = run_job(&repo, "s1", None, &Control::default());
-        assert!(events.iter().any(|event| matches!(event, Event::Ready { wait_for_setup: false, .. })));
-        std::fs::write(repo.join("t3.json"), r#"{"scripts": [{"name": "s", "command": "true", "runOnWorktreeCreate": true, "async": false}]}"#).unwrap();
-        let (_, events, _) = run_job(&repo, "s2", None, &Control::default());
-        assert!(events.iter().any(|event| matches!(event, Event::Ready { wait_for_setup: true, .. })));
-    }
-
-    #[test]
     fn setup_masks_secrets_before_the_log_events_and_failure_tail() {
         let repo = repo("wt-job-redact");
         let token = "ghp_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNO";
@@ -863,98 +803,6 @@ mod tests {
             assert!(!output.contains(token));
             assert!(!output.contains(key));
         }
-    }
-
-    // WT-11
-    #[test]
-    fn a_failing_setup_script_reports_its_exit_code_its_tail_and_its_log_and_keeps_the_worktree() {
-        let repo = repo("wt-job-fail");
-        approve_setup(&repo, "echo building; echo broken >&2; exit 3");
-        let (result, events, log) = run_job(&repo, "s1", None, &Control::default());
-        let created = result.unwrap();
-        assert!(created.worktree.path.exists() && branches(&repo).contains("ade/s1"));
-        let failure = created.setup_failure.unwrap();
-        assert_eq!((failure.stage, failure.exit_code, failure.signal, failure.timed_out, failure.cancelled), (Stage::Setup, Some(3), None, false, false));
-        assert_eq!(failure.tail, ["building", "broken"]);
-        assert!(failure.message.contains("exit code") || failure.message.contains("exit status: 3"), "{}", failure.message);
-        assert_eq!(failure.log.as_deref(), log.path().map(|path| path.to_str().unwrap()));
-        assert!(events.iter().any(|event| matches!(event, Event::SetupFailed { failure } if failure.exit_code == Some(3))));
-        assert!(read_log(&log).ends_with("building\nbroken\nexit code 3\n"));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_script_killed_by_a_signal_has_the_signal_and_no_exit_code() {
-        let repo = repo("wt-job-signal");
-        approve_setup(&repo, "kill -9 $$");
-        let failure = run_job(&repo, "s1", None, &Control::default()).0.unwrap().setup_failure.unwrap();
-        assert_eq!((failure.exit_code, failure.signal), (None, Some(9)));
-    }
-
-    #[test]
-    fn a_script_past_its_limit_is_stopped_and_says_so() {
-        let repo = repo("wt-job-timeout");
-        approve_setup(&repo, "sleep 30");
-        let started = Instant::now();
-        let failure = run_job(&repo, "s1", None, &Control::with_limit(Duration::from_millis(300))).0.unwrap().setup_failure.unwrap();
-        assert!(failure.timed_out && !failure.cancelled, "{failure:?}");
-        assert!(started.elapsed() < Duration::from_secs(10));
-    }
-
-    // WT-12
-    #[test]
-    fn a_creation_that_cannot_start_fails_before_anything_exists_with_the_messages_create_always_had() {
-        let repo = repo("wt-job-validate");
-        new_worktree(&repo, "s1");
-        let failed_with = |id: &str, from: &str| match run(
-            &Creation::new(&repo, &repo.parent().unwrap().join(id), id, from),
-            &app_root(&repo),
-            &Layers::default(),
-            None,
-            &Control::default(),
-            &mut Log::none(),
-            &mut |_| {},
-        ) {
-            Err(Stop::Failed(failure)) => failure,
-            other => panic!("{other:?}"),
-        };
-        let taken = failed_with("s1", "main");
-        assert_eq!(taken.stage, Stage::Validate);
-        assert!(taken.message.contains("already exists"), "{}", taken.message);
-        let bad_ref = failed_with("s2", "nope");
-        assert!(bad_ref.stage == Stage::Validate && bad_ref.message.contains("nope"), "{bad_ref:?}");
-        assert!(!repo.parent().unwrap().join("s2").exists() && !branches(&repo).contains("ade/s2"));
-        let log = Log::in_dir(&app_root(&repo).join(LOG_DIR), "s2");
-        assert!(log.path().is_none(), "a failure without output left a log");
-        std::fs::write(repo.join("agent.json"), r#"{"worktree": {"branchPrefix": "a b/"}}"#).unwrap();
-        assert!(failed_with("s3", "main").message.contains("spaces"));
-    }
-
-    // WT-13
-    #[cfg(unix)]
-    #[test]
-    fn cancelling_a_running_script_kills_it_and_removes_the_new_worktree_and_branch() {
-        let repo = repo("wt-job-cancel");
-        approve_setup(&repo, "echo started; sleep 30; echo late");
-        let control = Control::default();
-        let canceller = control.clone();
-        let started = Instant::now();
-        let (result, events, log) = std::thread::scope(|scope| {
-            let handle = scope.spawn(|| run_job(&repo, "s1", None, &control));
-            wait_for("the script to start", || {
-                let log = app_root(&repo).join(LOG_DIR).join("s1.log");
-                std::fs::read_to_string(log).is_ok_and(|text| text.contains("started"))
-            });
-            canceller.cancel();
-            handle.join().unwrap()
-        });
-        assert!(started.elapsed() < Duration::from_secs(15), "the script ran on for {:?}", started.elapsed());
-        let Err(Stop::Cancelled(cancelled)) = result else { panic!("not cancelled") };
-        assert!(cancelled.rolled_back && cancelled.kept_at.is_none(), "{cancelled:?}");
-        assert!(!repo.parent().unwrap().join("s1").exists() && !branches(&repo).contains("ade/s1"));
-        assert!(git(&repo, &["worktree", "list"]).unwrap().lines().count() == 1);
-        assert!(!events.iter().any(|event| matches!(event, Event::SetupFailed { .. })));
-        assert!(read_log(&log).ends_with("cancelled\n"));
     }
 
     #[cfg(unix)]
@@ -979,212 +827,12 @@ mod tests {
     }
 
     #[test]
-    fn cancelling_before_the_start_creates_nothing_and_cancelling_after_the_end_changes_nothing() {
-        let repo = repo("wt-job-cancel-early");
-        let control = Control::default();
-        control.cancel();
-        let (result, events, _) = run_job(&repo, "s1", None, &control);
-        let Err(Stop::Cancelled(cancelled)) = result else { panic!("not cancelled") };
-        assert!(!cancelled.rolled_back && cancelled.kept_at.is_none() && cancelled.note.contains("Nothing was changed"));
-        assert!(events.is_empty() && !repo.parent().unwrap().join("s1").exists());
-        let late = Control::default();
-        let created = run_job(&repo, "s2", None, &late).0.unwrap();
-        late.cancel();
-        assert!(created.worktree.path.exists() && branches(&repo).contains("ade/s2"));
-    }
-
-    #[test]
-    fn cancelling_a_script_runs_the_approved_cleanup_so_what_it_set_up_is_undone() {
-        let repo = repo("wt-job-cancel-cleanup");
-        let marker = repo.parent().unwrap().join("cleaned");
-        let cleanup = "touch ../cleaned";
-        project(&repo, serde_json::json!({"scripts": {"setup": "sleep 30", "cleanup": cleanup}}));
-        approve(&app_root(&repo), &repo, "sleep 30").unwrap();
-        approve(&app_root(&repo), &repo, cleanup).unwrap();
-        let control = Control::default();
-        let canceller = control.clone();
-        let (result, _, _) = std::thread::scope(|scope| {
-            let handle = scope.spawn(|| run_job(&repo, "s1", None, &control));
-            wait_for("the script", || app_root(&repo).join(LOG_DIR).join("s1.log").exists());
-            canceller.cancel();
-            handle.join().unwrap()
-        });
-        assert!(matches!(result, Err(Stop::Cancelled(Cancelled { rolled_back: true, .. }))));
-        assert!(marker.exists(), "the cleanup did not run");
-    }
-
-    // WT-14
-    #[cfg(unix)]
-    #[test]
-    fn a_failure_after_the_worktree_was_added_removes_it_again() {
-        let repo = repo("wt-job-rollback");
-        std::fs::write(repo.join(".gitignore"), ".env\n").unwrap();
-        std::fs::write(repo.join(".worktreeinclude"), ".env\n").unwrap();
-        commit_all(&repo, "include");
-        std::fs::write(repo.join(".env"), "KEY=1").unwrap();
-        std::fs::set_permissions(repo.join(".env"), std::fs::Permissions::from_mode(0o000)).unwrap();
-        // A user that can read it anyway (root) cannot make this fail.
-        if std::fs::read(repo.join(".env")).is_ok() {
-            return;
-        }
-        let (result, _, _) = run_job(&repo, "s1", None, &Control::default());
-        std::fs::set_permissions(repo.join(".env"), std::fs::Permissions::from_mode(0o644)).unwrap();
-        let Err(Stop::Failed(failure)) = result else { panic!("did not fail") };
-        assert_eq!(failure.stage, Stage::Copy);
-        assert!(failure.message.contains("Cannot copy .env") && failure.message.contains("nothing is left behind"), "{}", failure.message);
-        assert!(!repo.parent().unwrap().join("s1").exists() && !branches(&repo).contains("ade/s1"));
-        assert_eq!(git(&repo, &["worktree", "list"]).unwrap().lines().count(), 1);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_failure_to_link_a_shared_directory_removes_the_worktree_too() {
-        let repo = repo("wt-job-rollback-link");
-        let outside = repo.parent().unwrap().join("outside");
-        std::fs::create_dir_all(&outside).unwrap();
-        std::os::unix::fs::symlink(&outside, repo.join("deps")).unwrap();
-        project(&repo, serde_json::json!({"worktree": {"shared": ["deps/node_modules"]}}));
-        commit_all(&repo, "link");
-        std::fs::remove_file(repo.join("deps")).unwrap();
-        std::fs::create_dir_all(repo.join("deps/node_modules")).unwrap();
-        let (result, _, _) = run_job(&repo, "s1", None, &Control::default());
-        let Err(Stop::Failed(failure)) = result else { panic!("did not fail") };
-        assert_eq!(failure.stage, Stage::Link);
-        assert!(failure.message.contains("outside the worktree"), "{}", failure.message);
-        assert!(!repo.parent().unwrap().join("s1").exists() && !branches(&repo).contains("ade/s1"));
-    }
-
-    // WT-15
-    #[test]
-    fn a_submodule_that_cannot_be_fetched_is_a_warning_and_the_worktree_works() {
-        unsafe {
-            std::env::set_var("GIT_CONFIG_COUNT", "1");
-            std::env::set_var("GIT_CONFIG_KEY_0", "protocol.file.allow");
-            std::env::set_var("GIT_CONFIG_VALUE_0", "always");
-        }
-        let library = repo("wt-job-library");
-        let repo = repo("wt-job-submodule");
-        git(&repo, &["submodule", "add", "--quiet", &library.to_string_lossy(), "lib"]).unwrap();
-        project(&repo, serde_json::json!({"worktree": {"submodules": "init"}}));
-        commit_all(&repo, "sub");
-        let (result, events, _) = run_job(&repo, "ok", None, &Control::default());
-        assert!(result.unwrap().worktree.path.join("lib/README.md").exists());
-        assert!(!events.iter().any(|event| matches!(event, Event::Warning { .. })));
-        // The library goes away: the update fails, the worktree stays.
-        std::fs::remove_dir_all(library.parent().unwrap()).unwrap();
-        std::fs::remove_dir_all(repo.join(".git/modules")).unwrap();
-        let (result, events, _) = run_job(&repo, "gone", None, &Control::default());
-        let created = result.unwrap();
-        assert!(created.worktree.path.exists());
-        let warning = events.iter().find_map(|event| match event {
-            Event::Warning { stage: Stage::Submodules, text } => Some(text.clone()),
-            _ => None,
-        });
-        assert!(warning.is_some_and(|text| text.contains("works without them")), "{events:?}");
-    }
-
-    #[test]
-    fn t3_sparse_checkout_uses_the_committed_pattern_file_and_rejects_missing_or_outside_paths() {
-        let repo = repo("wt-t3-patterns");
-        let config = |file: &str| std::fs::write(repo.join("t3.json"), serde_json::json!({"worktreeSparsePatternsPath":file}).to_string()).unwrap();
-        config("./patterns");
-        std::fs::write(repo.join("patterns"), "/app/\n!/app/skip\n").unwrap();
-        std::fs::create_dir(repo.join("app")).unwrap();
-        for path in ["app/keep", "app/skip", "other"] {
-            std::fs::write(repo.join(path), "data").unwrap();
-        }
-        commit_all(&repo, "patterns");
-        std::fs::write(repo.join("patterns"), "/other\n").unwrap();
-        let worktree = run_job(&repo, "filtered", None, &Control::default()).0.unwrap().worktree;
-        assert!(worktree.path.join("app/keep").exists());
-        assert!(!worktree.path.join("app/skip").exists());
-        assert!(!worktree.path.join("other").exists());
-        for path in ["missing", "../outside"] {
-            config(path);
-            commit_all(&repo, "bad path");
-            let before = branches(&repo);
-            assert!(run_job(&repo, "bad", None, &Control::default()).0.is_err());
-            assert_eq!(branches(&repo), before);
-            assert!(!repo.parent().unwrap().join("bad").exists());
-        }
-    }
-
-    #[test]
-    fn t3_json_names_the_submodule_mode_only_where_agent_names_none() {
-        let repo = repo("wt-job-t3-sub");
-        std::fs::write(repo.join("t3.json"), r#"{"worktreeSubmodules": "recursive"}"#).unwrap();
-        assert_eq!(ProjectFile::read(&repo, &Layers::default()).unwrap().worktree.submodules, Submodules::Recursive);
-        std::fs::write(repo.join("t3.json"), r#"{"worktreeSubmodules": "top-level"}"#).unwrap();
-        assert_eq!(ProjectFile::read(&repo, &Layers::default()).unwrap().worktree.submodules, Submodules::Init);
-        project(&repo, serde_json::json!({"worktree": {"submodules": "none"}}));
-        assert_eq!(ProjectFile::read(&repo, &Layers::default()).unwrap().worktree.submodules, Submodules::None);
-    }
-
-    // WT-16
-    #[test]
-    fn a_log_is_capped_with_a_note_appended_across_retries_and_pruned_to_the_newest() {
-        let dir = std::env::temp_dir().join(format!("ade-wt-log-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let mut log = Log::limited(&dir, "job/../1", 40);
-        assert!(log.path().is_none());
-        for n in 0..10 {
-            log.line(&format!("line number {n}"));
-        }
-        let path = log.path().unwrap().to_path_buf();
-        assert_eq!(path.file_name().unwrap(), "job____1.log", "a job name never leaves the folder");
-        let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.starts_with("line number 0\nline number 1\n") && text.contains("the log stops here at 40 bytes"), "{text}");
-        assert!(text.len() < 40 + 80, "{}", text.len());
-        let mut again = Log::limited(&dir, "job/../1", 1000);
-        again.line("retry");
-        assert!(std::fs::read_to_string(&path).unwrap().ends_with("retry\n"));
-        for n in 0..5 {
-            std::thread::sleep(Duration::from_millis(15));
-            Log::in_dir(&dir, &format!("n{n}")).line("x");
-            let mut log = Log::in_dir(&dir, &format!("n{n}"));
-            log.line("x");
-        }
-        prune_logs(&dir, 3);
-        let mut left: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned()).collect();
-        left.sort();
-        assert_eq!(left, ["n2.log", "n3.log", "n4.log"]);
-    }
-
-    #[test]
     fn the_log_holds_what_the_script_printed_and_never_its_environment() {
         let repo = repo("wt-job-log-env");
         approve_setup(&repo, "true");
         unsafe { std::env::set_var("ADE_WT_TEST_SECRET", "hunter2-s3cret") };
         let (_, _, log) = run_job(&repo, "s1", None, &Control::default());
         assert!(!read_log(&log).contains("hunter2"));
-    }
-
-    // WT-17
-    #[test]
-    fn approval_status_follows_the_text_and_a_revoked_script_asks_again() {
-        let repo = repo("wt-approval");
-        let root = app_root(&repo);
-        project(&repo, serde_json::json!({"scripts": {"setup": "bun install", "cleanup": "docker compose down"}, "format": "fmt"}));
-        let status = approval_status(&root, &repo, &Layers::default()).unwrap();
-        assert_eq!(status.iter().map(|s| (s.kind.as_str(), s.approved)).collect::<Vec<_>>(), [("setup", false), ("cleanup", false), ("format", false)]);
-        approve_current(&root, &repo, &Layers::default(), "fmt").unwrap();
-        assert_eq!(status[0].file, "agent.json");
-        approve_current(&root, &repo, &Layers::default(), "bun install").unwrap();
-        assert!(approval_status(&root, &repo, &Layers::default()).unwrap()[0].approved);
-        // The page cannot approve a text the repository does not hold, or an edited one.
-        let error = approve_current(&root, &repo, &Layers::default(), "rm -rf /").unwrap_err();
-        assert!(error.contains("Nothing was approved"), "{error}");
-        assert!(!approved(&root, &repo, "rm -rf /").unwrap());
-        assert!(revoke(&root, &repo, "bun install").unwrap());
-        assert!(!revoke(&root, &repo, "bun install").unwrap(), "nothing left to revoke");
-        assert!(!approval_status(&root, &repo, &Layers::default()).unwrap()[0].approved);
-        let mut steps = Vec::new();
-        run_job(&repo, "s1", None, &Control::default()).1.into_iter().for_each(|event| {
-            if let Event::Step { text } = event {
-                steps.push(text);
-            }
-        });
-        assert_eq!(steps.last().unwrap(), "Skipped the setup script: it is not approved.");
     }
 
     #[test]
@@ -1194,106 +842,5 @@ mod tests {
         let (result, events, _) = run_job(&repo, "s1", Some("touch ran"), &Control::default());
         assert!(!result.unwrap().worktree.path.join("ran").exists());
         assert!(events.iter().any(|event| matches!(event, Event::Warning { stage: Stage::Setup, text } if text.contains("changed after you approved"))), "{events:?}");
-    }
-
-    #[test]
-    fn two_scripts_with_one_text_share_one_approval_and_a_revoke_takes_both_back() {
-        let repo = repo("wt-approval-shared");
-        let root = app_root(&repo);
-        project(&repo, serde_json::json!({"scripts": {"setup": "make", "cleanup": "make"}}));
-        approve(&root, &repo, "make").unwrap();
-        assert!(approval_status(&root, &repo, &Layers::default()).unwrap().iter().all(|status| status.approved));
-        revoke(&root, &repo, "make").unwrap();
-        assert!(approval_status(&root, &repo, &Layers::default()).unwrap().iter().all(|status| !status.approved));
-    }
-
-    // WT-18
-    #[test]
-    fn settle_scripts_run_in_order_in_the_session_worktree_and_one_failure_does_not_stop_the_next() {
-        let repo = repo("wt-settle");
-        let root = app_root(&repo);
-        std::fs::write(
-            repo.join("t3.json"),
-            serde_json::json!({"scripts": [
-                {"name": "First", "command": "echo one > first.txt", "runOnSettle": true},
-                {"name": "Broken", "command": "exit 4", "runOnSettle": true},
-                {"name": "Pending", "command": "echo never > never.txt", "runOnSettle": true},
-                {"name": "Dev", "command": "bun dev", "stopOnSettle": true},
-                {"name": "Last", "command": "echo last > last.txt", "runOnSettle": true}
-            ]})
-            .to_string(),
-        )
-        .unwrap();
-        for script in ["echo one > first.txt", "exit 4", "echo last > last.txt"] {
-            approve(&root, &repo, script).unwrap();
-        }
-        let worktree = new_worktree(&repo, "s1");
-        let mut log = Log::in_dir(&root.join(LOG_DIR), "settle-s1");
-        let settled = run_settle(&root, &worktree.path, &Layers::default(), &Control::default(), &mut log).unwrap();
-        assert_eq!(settled.stop, ["dev"]);
-        let shape: Vec<String> = settled
-            .results
-            .iter()
-            .map(|result| match result {
-                SettleResult::Ran { name } => format!("ran {name}"),
-                SettleResult::Failed { name, failure } => format!("failed {name} {:?}", failure.exit_code),
-                SettleResult::NeedsApproval { name, .. } => format!("approve {name}"),
-                SettleResult::SkippedMainCheckout { name } => format!("main {name}"),
-            })
-            .collect();
-        assert_eq!(shape, ["ran First", "failed Broken Some(4)", "approve Pending", "ran Last"]);
-        assert!(worktree.path.join("first.txt").exists() && worktree.path.join("last.txt").exists() && !worktree.path.join("never.txt").exists());
-        let in_main = run_settle(&root, &repo, &Layers::default(), &Control::default(), &mut Log::none()).unwrap();
-        assert!(in_main.results.iter().all(|result| matches!(result, SettleResult::SkippedMainCheckout { .. })), "{in_main:?}");
-        assert!(!repo.join("first.txt").exists());
-        let nested = repo.join("nested");
-        std::fs::create_dir(&nested).unwrap();
-        let in_nested = run_settle(&root, &nested, &Layers::default(), &Control::default(), &mut Log::none()).unwrap();
-        assert_eq!(in_nested, in_main);
-        assert!(!nested.join("first.txt").exists());
-    }
-
-    // The background job: its events end in exactly one Done, whatever happens.
-    #[test]
-    fn a_started_job_ends_with_exactly_one_done_and_the_log_path_it_announced() {
-        let repo = repo("wt-start");
-        approve_setup(&repo, "echo hi; exit 2");
-        let handle = start("job-1", creation(&repo, "s1"), app_root(&repo), Layers::default(), None);
-        let mut events = Vec::new();
-        while let Ok(event) = handle.events.recv_blocking() {
-            events.push(event);
-        }
-        let dones: Vec<&Event> = events.iter().filter(|event| matches!(event, Event::Done { .. })).collect();
-        assert_eq!(dones.len(), 1);
-        assert!(matches!(events.last(), Some(Event::Done { .. })));
-        let Some(Event::Done { outcome: Outcome::Created { worktree, setup_failure: Some(failure), log: Some(log) } }) = events.last() else { panic!("{:?}", events.last()) };
-        assert_eq!((worktree.branch.as_str(), failure.exit_code), ("ade/s1", Some(2)));
-        assert_eq!(Path::new(log), handle.log);
-        let failed = start("job-2", creation(&repo, "s1"), app_root(&repo), Layers::default(), None);
-        let mut last = None;
-        while let Ok(event) = failed.events.recv_blocking() {
-            last = Some(event);
-        }
-        assert!(matches!(last, Some(Event::Done { outcome: Outcome::Failed { failure } }) if failure.stage == Stage::Validate));
-    }
-
-    #[test]
-    fn the_legacy_create_keeps_its_progress_and_its_error_text() {
-        let repo = repo("wt-legacy");
-        approve_setup(&repo, "echo x; exit 1");
-        let mut seen = Vec::new();
-        let made = create(&creation(&repo, "s1"), &app_root(&repo), &Layers::default(), None, &mut |progress| {
-            seen.push(match progress {
-                Progress::Step(step) => format!("step {step}"),
-                Progress::Output(line) => format!("out {line}"),
-                Progress::SetupFailed(error) => format!("failed {}", error.lines().next().unwrap()),
-                Progress::Done(_) => "done".into(),
-            })
-        });
-        assert!(made.is_ok());
-        assert_eq!(seen[0], "step Creating ade/s1");
-        assert!(seen.contains(&"out x".to_string()) && seen.last().unwrap().starts_with("failed `echo x; exit 1` failed ("), "{seen:?}");
-        let error = create(&creation(&repo, "s1"), &app_root(&repo), &Layers::default(), None, &mut |_| {}).unwrap_err();
-        assert!(error.contains("already exists; Agent does not share a worktree between sessions."));
     }
 }

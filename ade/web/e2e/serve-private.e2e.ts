@@ -28,6 +28,17 @@ const canaries = [
   editorDraft,
 ];
 
+/** What a file holds, or null when it went away since it was listed: the app renames its `window.json.tmp` at any time. */
+function contents(path: string) {
+  try {
+    // Windows refuses to read a lock file while the session holds it, but still tells that it is empty.
+    return statSync(path).size ? readShared(path) : Buffer.alloc(0);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+}
+
 // Inspect the whole temporary store, including earlier records in append-only logs
 // and backups. Never print the contents of a file or of the browser's storage.
 function checkDisk(home: string, ids: string[], texts = canaries, publicSession?: string) {
@@ -37,8 +48,8 @@ function checkDisk(home: string, ids: string[], texts = canaries, publicSession?
       const path = join(directory, entry.name);
       if (entry.isDirectory()) inspect(path);
       if (!entry.isFile()) continue;
-      // Windows refuses to read a lock file while the session holds it, but still tells that it is empty.
-      const bytes = statSync(path).size ? readShared(path) : Buffer.alloc(0);
+      const bytes = contents(path);
+      if (!bytes) continue;
       const label = relative(root, path);
       expect(
         texts.some((value) => bytes.includes(value) || label.includes(value)),

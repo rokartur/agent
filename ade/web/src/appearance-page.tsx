@@ -7,7 +7,7 @@
 import { Button } from "@rokartur/ui/button";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { BackdropCards } from "./appearance-backdrops";
-import { AccentPicker, AppIconPicker } from "./appearance-icons";
+import { AccentPicker } from "./appearance-icons";
 import { Choice, Fold, FontField, Range, Row, Section, Select, Toggle } from "./appearance-controls";
 import { appearanceStore, useAppearance } from "./appearance";
 import { readEnv } from "./appearance-apply";
@@ -15,7 +15,6 @@ import { DEFAULT_SETTINGS, LIMITS, ROWS, resolveEffective, revealOf, type Settin
 import { knownThemes } from "./appearance-store";
 import { ExportDialog, ImportDialog, ThemeCards, ThemeEditor, slotOf } from "./appearance-themes-panel";
 import { supportsMode, type Mode, type Theme } from "./appearance-themes";
-import { platformContext } from "./keys-context";
 
 const SANS = ["Inter", "SF Pro Text", "Segoe UI", "Roboto", "Helvetica Neue", "Arial", "Noto Sans", "Georgia"];
 const MONO = [
@@ -392,18 +391,6 @@ export function AppearancePage({
               }}
             />
           </Section>
-
-          {platformContext().isDesktop && (
-            <Section title="App icon" id={ROWS.appIcon}>
-              <AppIconPicker
-                current={state.settings.appIcon}
-                choose={(appIcon, name) => {
-                  set({ appIcon });
-                  say(`${name} is the app icon.`);
-                }}
-              />
-            </Section>
-          )}
 
           <Section title="Layout and motion">
             <Row id={ROWS.chatWidth} title="Chat width" description="How wide the conversation and the composer are.">

@@ -1,0 +1,234 @@
+//! The profiles a browser tab keeps its cookies, storage and cache in. Each is a directory of its own in the store's
+//! `browser-data`, so what one profile is signed in to never meets another's; an incognito tab has no
+//! directory and keeps nothing past its closing. Which profiles there are and what they are called is the window's to
+//! keep: it names the profile a tab opens in, and this module turns the name into a directory.
+//!
+//! A removed profile's directory is deleted only while no web view holds it: at once when no tab opened in it
+//! during this run of the app, and the next time the app runs otherwise. Until then the name is kept here, and no tab
+//! opens in it again.
+
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::path::{Path, PathBuf};
+
+use ade_core::store;
+use serde::{Deserialize, Serialize};
+
+const FILE: &str = "browser-profiles.json";
+/// The default profile's directory, which it had before there were others.
+const DEFAULT_DIRECTORY: &str = "browser";
+const DIRECTORY_PREFIX: &str = "browser-profile-";
+const DEFAULT_ID: &str = "default";
+const INCOGNITO_ID: &str = "incognito";
+const ID_MAX_LENGTH: usize = 64;
+
+/// Where a tab keeps what its pages store.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Profile {
+    Default,
+    /// In memory, and the tab's alone: gone when the tab closes.
+    Incognito,
+    /// A profile the user made, by the name the window gave it.
+    Named(String),
+}
+
+impl Profile {
+    /// The profile the window names: the default one for none. A name of the user's profile is one the app made, of
+    /// lowercase letters, digits and hyphens: it becomes a directory's name, so anything else is refused.
+    pub fn parse(id: Option<&str>) -> Result<Profile, String> {
+        match id {
+            None | Some(DEFAULT_ID) => Ok(Profile::Default),
+            Some(INCOGNITO_ID) => Ok(Profile::Incognito),
+            Some(id) if is_name(id) => Ok(Profile::Named(id.into())),
+            Some(_) => Err("This is not a browser profile of Agent's.".into()),
+        }
+    }
+
+    /// The name of the profile's directory; none for incognito.
+    pub fn directory(&self) -> Option<String> {
+        match self {
+            Profile::Default => Some(DEFAULT_DIRECTORY.into()),
+            Profile::Incognito => None,
+            Profile::Named(id) => Some(format!("{DIRECTORY_PREFIX}{id}")),
+        }
+    }
+
+    /// The name of a profile the user made.
+    pub fn name(&self) -> Option<&str> {
+        match self {
+            Profile::Named(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// What the file keeps the profile's directory under; nothing for incognito, which has none.
+    fn key(&self) -> Option<&str> {
+        match self {
+            Profile::Default => Some(DEFAULT_ID),
+            Profile::Incognito => None,
+            Profile::Named(id) => Some(id),
+        }
+    }
+}
+
+fn is_name(id: &str) -> bool {
+    let plain = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
+    !id.is_empty() && id.len() <= ID_MAX_LENGTH && id.bytes().all(|byte| plain(byte) || byte == b'-') && plain(id.as_bytes()[0])
+}
+
+/// What the file keeps: where each profile a tab opened in has its directory, and which of the user's were removed since.
+#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+struct Kept {
+    #[serde(default)]
+    directories: BTreeMap<String, PathBuf>,
+    #[serde(default)]
+    removed: BTreeSet<String>,
+}
+
+fn read(root: &Path) -> Result<Kept, String> {
+    Ok(store::read_json(&root.join(FILE))?.unwrap_or_default())
+}
+
+fn write(root: &Path, kept: &Kept) -> Result<(), String> {
+    store::write_json(&root.join(FILE), &serde_json::to_value(kept).map_err(|error| error.to_string())?)
+}
+
+/// Remembers where `profile` has its directory, noted when a tab opens in it.
+pub fn located(root: &Path, profile: &Profile, directory: &Path) -> Result<(), String> {
+    let Some(key) = profile.key() else { return Ok(()) };
+    let mut kept = read(root)?;
+    if kept.directories.get(key).is_some_and(|known| known == directory) {
+        return Ok(());
+    }
+    kept.directories.insert(key.into(), directory.into());
+    write(root, &kept)
+}
+
+/// Where `profile` has its directory, once a tab has opened in it.
+pub fn directory(root: &Path, profile: &Profile) -> Result<Option<PathBuf>, String> {
+    let Some(key) = profile.key() else { return Ok(None) };
+    Ok(read(root)?.directories.get(key).filter(|directory| is_directory_of(directory, profile)).cloned())
+}
+
+/// Whether profile `id` was removed: no tab opens in it again.
+pub fn is_removed(root: &Path, id: &str) -> Result<bool, String> {
+    Ok(read(root)?.removed.contains(id))
+}
+
+/// Removes profile `id`. Its directory goes with the next `sweep` that finds it unused.
+pub fn remove(root: &Path, id: &str) -> Result<(), String> {
+    let mut kept = read(root)?;
+    if !kept.removed.insert(id.into()) {
+        return Ok(());
+    }
+    write(root, &kept)
+}
+
+/// The removed profiles that still have something to delete, but for those in `loaded`.
+pub fn due(root: &Path, loaded: &HashSet<String>) -> Result<Vec<String>, String> {
+    Ok(read(root)?.removed.into_iter().filter(|id| !loaded.contains(id)).collect())
+}
+
+/// Deletes the directories of removed profiles that no tab opened in during this run, `loaded` being those one did,
+/// and forgets them. The names it deleted for.
+pub fn sweep(root: &Path, loaded: &HashSet<String>) -> Result<Vec<String>, String> {
+    let mut kept = read(root)?;
+    let mut swept = Vec::new();
+    for id in due(root, loaded)? {
+        match kept.directories.get(&id) {
+            // Never opened, so never made; or the file names a place that is not this profile's, which is left alone.
+            None => {}
+            Some(directory) if !is_name(&id) || !is_directory_of(directory, &Profile::Named(id.clone())) => {}
+            Some(directory) => match std::fs::remove_dir_all(directory) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                // Kept for the next sweep.
+                Err(error) => {
+                    eprintln!("ade: a removed browser profile's data stays for now: {error}");
+                    continue;
+                }
+            },
+        }
+        kept.directories.remove(&id);
+        kept.removed.remove(&id);
+        swept.push(id);
+    }
+    if !swept.is_empty() {
+        write(root, &kept)?;
+    }
+    Ok(swept)
+}
+
+/// Whether `directory` is the one `profile` has: its own name under some absolute place, and a real directory rather
+/// than a link to one. Nothing else is ever cleared or deleted, whatever the file says.
+fn is_directory_of(directory: &Path, profile: &Profile) -> bool {
+    let Some(name) = profile.directory() else { return false };
+    directory.is_absolute()
+        && directory.file_name().and_then(|found| found.to_str()) == Some(name.as_str())
+        // One that is not there is as good: there is then nothing to delete.
+        && std::fs::symlink_metadata(directory).map(|found| found.is_dir()).unwrap_or(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    const ID: &str = "profile-0f8fad5b-d9cb-469f-a165-70867728950e";
+
+    #[cfg(unix)]
+    fn home(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("ade-t3-6517-browser-profile-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    #[cfg(unix)]
+    fn named(id: &str) -> Profile {
+        Profile::Named(id.into())
+    }
+
+    /// A profile's directory as a web view makes it, with something in it.
+    #[cfg(unix)]
+    fn made(root: &Path, id: &str) -> PathBuf {
+        let directory = root.join("cef").join(format!("{DIRECTORY_PREFIX}{id}"));
+        std::fs::create_dir_all(directory.join("Network")).unwrap();
+        std::fs::write(directory.join("Network").join("Cookies"), "made up").unwrap();
+        directory
+    }
+
+    #[test]
+    fn a_name_that_could_leave_the_cache_is_refused() {
+        let long = "a".repeat(ID_MAX_LENGTH + 1);
+        for id in ["", "..", "../browser", "a/b", "a\\b", "a.b", "Work", "work profile", "-work", "prøve", "a\0b", long.as_str()] {
+            assert!(Profile::parse(Some(id)).is_err(), "{id:?} was taken for a profile");
+        }
+        assert!(Profile::parse(Some(&"a".repeat(ID_MAX_LENGTH))).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_the_profiles_own_directory_is_ever_deleted() {
+        let root = home("stray");
+        let other = "profile-other";
+        let elsewhere = root.join("documents");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::write(elsewhere.join("kept.txt"), "kept").unwrap();
+        // A file that names another place for the profile, a relative one, another profile's, or a link to one.
+        let neighbour = made(&root, other);
+        let link = root.join("cef").join(format!("{DIRECTORY_PREFIX}linked"));
+        std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
+        for (id, directory) in [(ID, elsewhere.clone()), ("relative", PathBuf::from(format!("{DIRECTORY_PREFIX}relative"))), ("mine", neighbour.clone()), ("linked", link.clone())] {
+            located(&root, &named(id), &directory).unwrap();
+            assert_eq!(super::directory(&root, &named(id)).unwrap(), None);
+            remove(&root, id).unwrap();
+        }
+        let mut swept = sweep(&root, &HashSet::new()).unwrap();
+        swept.sort();
+        assert_eq!(swept, ["linked", "mine", ID, "relative"]);
+        assert!(elsewhere.join("kept.txt").exists());
+        assert!(neighbour.join("Network").join("Cookies").exists());
+        assert!(link.exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}

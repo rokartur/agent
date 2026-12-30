@@ -1,5 +1,7 @@
 use serde_json::{Value, json};
 
+use crate::settings::{COMMON_LEVELS, CYBER_ACCESS, THINKING_LEVELS};
+
 /// The Codex model list has no output limit; every Codex model takes this many.
 const CODEX_MAX_TOKENS: u64 = 128_000;
 
@@ -80,6 +82,25 @@ pub struct Model {
     /// Codex's `supported_reasoning_levels`; empty where the list gives none.
     pub efforts: Vec<String>,
     pub default_effort: Option<String>,
+    /// The `SPEEDS` above standard that Codex's list gives the model; empty where the list gives none.
+    pub speeds: Vec<String>,
+    /// The Cyber Access programs Codex's list lets this account choose: `standard`, `daybreak_blue`, `daybreak_red`.
+    pub cyber: Vec<String>,
+}
+
+/// The agent's levels the model lists, `none` as `off`; every common one when the list gives none.
+pub fn levels(model: Option<&Model>) -> Vec<&'static str> {
+    let listed = |level: &&str| model.is_some_and(|model| model.efforts.iter().any(|effort| effort == level || (*level == "off" && effort == "none")));
+    let levels: Vec<_> = THINKING_LEVELS.into_iter().filter(listed).collect();
+    if levels.is_empty() { COMMON_LEVELS.to_vec() } else { levels }
+}
+
+/// The highest of `levels` up to `asked`, else the lowest, like `codex::effort`. What asks for a little reasoning gets
+/// the least there is, not none.
+pub fn nearest(levels: &[&'static str], asked: &str) -> &'static str {
+    let rank = |value: &str| THINKING_LEVELS.iter().position(|level| *level == value);
+    let asked = if asked == "minimal" && !levels.contains(&asked) { "low" } else { asked };
+    levels.iter().rev().copied().find(|level| rank(level) <= rank(asked)).unwrap_or(levels[0])
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -102,7 +123,12 @@ pub struct Rates {
 pub fn merge(catalog: &mut Vec<Model>, listed: Vec<Model>, account: &str) {
     for model in listed {
         match catalog.iter_mut().find(|m| m.provider == model.provider && m.id == model.id) {
-            Some(known) => known.accounts.push(account.into()),
+            Some(known) => {
+                known.accounts.push(account.into());
+                for (kept, more) in [(&mut known.speeds, model.speeds), (&mut known.cyber, model.cyber)] {
+                    kept.extend(more.into_iter().filter(|value| !kept.contains(value)).collect::<Vec<_>>());
+                }
+            }
             None => catalog.push(Model { accounts: vec![account.into()], ..model }),
         }
     }
@@ -121,19 +147,14 @@ pub fn parse_anthropic(body: &Value) -> Vec<Model> {
     for m in body["data"].as_array().into_iter().flatten() {
         let (Some(id), Some(context_window), Some(max_tokens)) = (m["id"].as_str(), m["max_input_tokens"].as_u64(), m["max_tokens"].as_u64()) else { continue };
         let name = m["display_name"].as_str().unwrap_or(id);
-        let async_tools = m["capabilities"]["async_tools"]["supported"] == true;
-        models.push(Model {
-            provider: "anthropic".into(),
-            id: id.into(),
-            name: name.into(),
-            context_window,
-            max_tokens,
-            accounts: Vec::new(),
-            price: None,
-            async_tools,
-            default_effort: None,
-            efforts: Vec::new(),
-        });
+        let capabilities = &m["capabilities"];
+        let async_tools = capabilities["async_tools"]["supported"] == true;
+        let mut efforts: Vec<String> = Vec::new();
+        if capabilities["effort"]["supported"] == true {
+            efforts.extend((capabilities["thinking"]["types"]["disabled"]["supported"] != false).then(|| "none".into()));
+            efforts.extend(["low", "medium", "high", "xhigh", "max"].into_iter().filter(|level| capabilities["effort"][level]["supported"] == true).map(String::from));
+        }
+        models.push(Model { provider: "anthropic".into(), id: id.into(), name: name.into(), context_window, max_tokens, accounts: Vec::new(), price: None, async_tools, efforts, ..Model::default() });
     }
     models
 }
@@ -168,8 +189,7 @@ pub fn parse_pool_openai(body: &Value) -> Vec<Model> {
             accounts: Vec::new(),
             price: None,
             async_tools: false,
-            default_effort: None,
-            efforts: Vec::new(),
+            ..Model::default()
         });
     }
     models
@@ -210,6 +230,11 @@ pub fn parse_codex(body: &Value) -> Vec<Model> {
             continue;
         }
         let name = m["display_name"].as_str().unwrap_or(id);
+        let tiers = m["service_tiers"].as_array().filter(|tiers| !tiers.is_empty()).or(m["additional_speed_tiers"].as_array());
+        let tiers: Vec<&str> = tiers.into_iter().flatten().filter_map(|tier| tier["id"].as_str().or(tier.as_str())).collect();
+        let speeds = [("fast", ["priority", "fast"]), ("ultrafast", ["ultrafast", "ultrafast"])].into_iter().filter(|(_, ids)| ids.iter().any(|id| tiers.contains(id)));
+        let cyber = m["available_access_programs"]["cyber"].as_array().into_iter().flatten().filter_map(Value::as_str);
+        let cyber = CYBER_ACCESS.into_iter().filter(|program| !program.is_empty() && cyber.clone().any(|listed| listed == *program));
         let efforts = m["supported_reasoning_levels"].as_array().into_iter().flatten().filter_map(|level| Some(level["effort"].as_str()?.to_string())).collect();
         models.push(Model {
             provider: "openai-codex".into(),
@@ -222,9 +247,21 @@ pub fn parse_codex(body: &Value) -> Vec<Model> {
             async_tools: false,
             default_effort: m["default_reasoning_level"].as_str().map(String::from),
             efforts,
+            speeds: speeds.map(|(speed, _)| speed.into()).collect(),
+            cyber: cyber.map(String::from).collect(),
         });
     }
     models
+}
+
+/// A pool lists no efforts for its Codex models, which are the ones a ChatGPT login lists.
+pub fn pool_as_codex(catalog: &mut [Model]) {
+    let known: Vec<Model> = catalog.iter().filter(|m| m.provider == "openai-codex").cloned().collect();
+    for model in catalog.iter_mut().filter(|m| m.provider == super::accounts::POOL && m.efforts.is_empty()) {
+        if let Some(twin) = known.iter().find(|m| pool_id(&model.id) == Some(&m.id)) {
+            (model.efforts, model.default_effort, model.speeds) = (twin.efforts.clone(), twin.default_effort.clone(), twin.speeds.clone());
+        }
+    }
 }
 
 /// OpenRouter's `GET /v1/models`, newest first; models without tool calling cannot run the agent.
@@ -246,8 +283,7 @@ pub fn parse_openrouter(body: &Value) -> Vec<Model> {
             accounts: Vec::new(),
             price: openrouter_price(&m["pricing"]),
             async_tools: false,
-            default_effort: None,
-            efforts: Vec::new(),
+            ..Model::default()
         });
     }
     models
@@ -268,8 +304,7 @@ pub fn parse_openai(provider: &str, body: &Value) -> Vec<Model> {
             accounts: Vec::new(),
             price: None,
             async_tools: false,
-            default_effort: None,
-            efforts: Vec::new(),
+            ..Model::default()
         });
     }
     models
@@ -337,18 +372,7 @@ pub fn free_routers(catalog: &[Model]) -> Vec<Model> {
     for (id, name) in FREE_ROUTERS {
         let route = free_route(catalog, id);
         let (Some(context_window), Some(max_tokens)) = (route.iter().map(|m| m.context_window).min(), route.iter().map(|m| m.max_tokens).min()) else { continue };
-        routers.push(Model {
-            provider: "openrouter".into(),
-            id: id.into(),
-            name: name.into(),
-            context_window,
-            max_tokens,
-            accounts: Vec::new(),
-            price: None,
-            async_tools: false,
-            default_effort: None,
-            efforts: Vec::new(),
-        });
+        routers.push(Model { provider: "openrouter".into(), id: id.into(), name: name.into(), context_window, max_tokens, accounts: Vec::new(), price: None, async_tools: false, ..Model::default() });
     }
     routers
 }
@@ -378,7 +402,7 @@ pub fn to_cache(catalog: &[Model]) -> String {
         .iter()
         .map(|m| {
             let price = m.price.as_ref().map(|p| json!({"base": rates(&p.base), "long_prompt": p.long_prompt.iter().map(|(from, r)| json!([from, rates(r)])).collect::<Vec<_>>()}));
-            json!({"provider": m.provider, "id": m.id, "name": m.name, "context_window": m.context_window, "max_tokens": m.max_tokens, "accounts": m.accounts, "price": price, "async_tools": m.async_tools, "default_effort": m.default_effort, "efforts": m.efforts})
+            json!({"provider": m.provider, "id": m.id, "name": m.name, "context_window": m.context_window, "max_tokens": m.max_tokens, "accounts": m.accounts, "price": price, "async_tools": m.async_tools, "default_effort": m.default_effort, "efforts": m.efforts, "speeds": m.speeds, "cyber": m.cyber})
         })
         .collect();
     Value::Array(models).to_string()
@@ -387,6 +411,7 @@ pub fn to_cache(catalog: &[Model]) -> String {
 /// The catalog `to_cache` wrote; None when the file is not one.
 pub fn from_cache(text: &str) -> Option<Vec<Model>> {
     let rates = |v: &Value| Some(Rates { input: v[0].as_f64()?, output: v[1].as_f64()?, cache_read: v[2].as_f64()?, cache_write: v[3].as_f64()? });
+    let words = |value: &Value| value.as_array().into_iter().flatten().filter_map(|word| Some(word.as_str()?.to_string())).collect();
     let mut catalog = Vec::new();
     for m in serde_json::from_str::<Value>(text).ok()?.as_array()? {
         let price = match &m["price"] {
@@ -403,7 +428,9 @@ pub fn from_cache(text: &str) -> Option<Vec<Model>> {
             price,
             async_tools: m["async_tools"] == true,
             default_effort: m["default_effort"].as_str().map(String::from),
-            efforts: m["efforts"].as_array().into_iter().flatten().filter_map(|e| Some(e.as_str()?.to_string())).collect(),
+            efforts: words(&m["efforts"]),
+            speeds: words(&m["speeds"]),
+            cyber: words(&m["cyber"]),
         });
     }
     Some(catalog)
@@ -438,18 +465,7 @@ mod tests {
     use super::*;
 
     fn model(provider: &str, id: &str) -> Model {
-        Model {
-            provider: provider.into(),
-            id: id.into(),
-            name: id.into(),
-            context_window: 1,
-            max_tokens: 1,
-            accounts: Vec::new(),
-            price: None,
-            async_tools: false,
-            default_effort: None,
-            efforts: Vec::new(),
-        }
+        Model { provider: provider.into(), id: id.into(), name: id.into(), context_window: 1, max_tokens: 1, accounts: Vec::new(), price: None, async_tools: false, ..Model::default() }
     }
 
     #[test]
@@ -547,5 +563,44 @@ mod tests {
         ]});
         let listed: Vec<(String, Vec<String>)> = parse_codex(&body).into_iter().map(|m| (m.id, m.efforts)).collect();
         assert_eq!(listed, [("gpt-6-luna".to_string(), vec!["low".to_string(), "max".to_string()])]);
+    }
+
+    #[test]
+    fn codex_lists_the_speeds_and_the_access_of_each_model() {
+        let body = json!({"models": [
+            {"slug": "sol", "context_window": 1, "visibility": "list", "service_tiers": [{"id": "priority"}, {"id": "ultrafast"}], "available_access_programs": {"cyber": ["standard", "daybreak_red", "later"]}},
+            {"slug": "luna", "context_window": 1, "visibility": "list", "additional_speed_tiers": ["fast"], "available_access_programs": {"cyber": ["standard"]}},
+            {"slug": "terra", "context_window": 1, "visibility": "list"},
+        ]});
+        let listed = from_cache(&to_cache(&parse_codex(&body))).unwrap();
+        let of = |at: usize| (listed[at].speeds.join(" "), listed[at].cyber.join(" "));
+        assert_eq!([of(0), of(1), of(2)], [("fast ultrafast", "standard daybreak_red"), ("fast", "standard"), ("", "")].map(|(speeds, cyber)| (speeds.to_string(), cyber.to_string())));
+
+        let mut catalog = listed.clone();
+        let second = Model { cyber: vec!["daybreak_blue".into()], speeds: vec!["fast".into()], ..catalog[1].clone() };
+        merge(&mut catalog, vec![second], "second");
+        assert_eq!((catalog[1].cyber.len(), catalog[1].speeds.len()), (2, 1));
+    }
+
+    #[test]
+    fn claude_lists_the_efforts_it_takes() {
+        let yes = json!({"supported": true});
+        let body = json!({"data": [
+            {"id": "claude-a", "max_input_tokens": 1, "max_tokens": 1, "capabilities": {"effort": {"supported": true, "low": yes, "high": yes, "xhigh": {"supported": false}, "max": yes}, "thinking": {"types": {"disabled": {"supported": false}}}}},
+            {"id": "claude-b", "max_input_tokens": 1, "max_tokens": 1, "capabilities": {"effort": {"supported": true, "low": yes, "medium": yes}}},
+            {"id": "claude-c", "max_input_tokens": 1, "max_tokens": 1},
+        ]});
+        let listed = parse_anthropic(&body);
+        assert_eq!(levels(Some(&listed[0])), ["low", "high", "max"]);
+        assert_eq!(levels(Some(&listed[1])), ["off", "low", "medium"]);
+        assert_eq!(levels(Some(&listed[2])), COMMON_LEVELS);
+        assert_eq!([nearest(&levels(Some(&listed[1])), "minimal"), nearest(&levels(Some(&listed[0])), "persistent"), nearest(&levels(Some(&listed[0])), "off")], ["low", "max", "low"]);
+    }
+
+    #[test]
+    fn a_pools_codex_model_has_the_efforts_a_login_lists() {
+        let mut catalog = vec![Model { efforts: vec!["ultra".into()], ..model("openai-codex", "gpt") }, model("usagefleet", "usagefleet/codex/gpt"), model("usagefleet", "usagefleet/codex/other")];
+        pool_as_codex(&mut catalog);
+        assert_eq!((catalog[1].efforts.as_slice(), catalog[2].efforts.is_empty()), (["ultra".to_string()].as_slice(), true));
     }
 }

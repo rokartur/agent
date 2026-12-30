@@ -1,4 +1,4 @@
-// The sidebar's own commands (`ade/tauri/src/sidebar/views.rs`), typed by `sidebar-bindings.ts`. Without them, as in a
+// The sidebar's own commands (`ade/host/src/sidebar/views.rs`), typed by `sidebar-bindings.ts`. Without them, as in a
 // build that does not register them, the list falls back to what core's `sidebar` command gives and keeps the
 // device's preferences in localStorage, so it never breaks.
 import { invoke } from "@tauri-apps/api/core";

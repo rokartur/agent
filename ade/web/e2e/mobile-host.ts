@@ -1,5 +1,5 @@
 // A fake computer for the paired device's end-to-end tests: it serves the built `dist/` as client access does
-// (ade/tauri/src/client_access, plans/ade-t3-evidence/mobile.md "Kontrakt transportu"), with its headers, pairing,
+// (ade/host/src/client_access, plans/ade-t3-evidence/mobile.md "Kontrakt transportu"), with its headers, pairing,
 // scopes, call table, uploads and event stream, written from the computer's code and not from this device's own
 // table. Sessions, projects and widgets are made up; nothing touches a real home.
 import { randomBytes } from "node:crypto";
@@ -9,13 +9,13 @@ import type { AddressInfo } from "node:net";
 import { extname, join, normalize, sep } from "node:path";
 import type { Event_Serialize, SessionRecord_Serialize } from "../src/bindings";
 
-export const READ = "orchestration:read";
-export const OPERATE = "orchestration:operate";
+const READ = "orchestration:read";
+const OPERATE = "orchestration:operate";
 export const SOURCE_CONTROL = "source-control:write";
 export const DIAGNOSTICS = "diagnostics:read";
 export const FILES = "filesystem:read";
 /** A scope the computer does not offer (scope.rs): only a test that calls `offerMore` grants it. */
-export const TERMINAL = "terminal:operate";
+const TERMINAL = "terminal:operate";
 /** Every scope the computer's pairing dialog offers (scope.rs `Scope::ALL`). */
 export const ALL_SCOPES = [READ, OPERATE, SOURCE_CONTROL, DIAGNOSTICS, FILES];
 
@@ -182,7 +182,7 @@ export type Call = { method: string; args: Record<string, unknown>; client: stri
 
 const PROJECT = "/fake/projects/demo";
 /** A project with no session, whose pull requests can only start one. */
-export const EMPTY_PROJECT = "/fake/projects/empty";
+const EMPTY_PROJECT = "/fake/projects/empty";
 
 export class FakeHost {
   readonly id = `host-${randomBytes(4).toString("hex")}`;

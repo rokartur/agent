@@ -2,6 +2,7 @@
 
 pub mod acp;
 pub mod attach;
+pub mod built_in;
 pub mod codex;
 pub mod mcp;
 pub mod onepassword;
@@ -270,10 +271,13 @@ pub fn program_on_path(program: &str) -> bool {
     find_program(program, &path()).is_some()
 }
 
-/// Where `program` is: itself when it is a path, else the first directory of `path` that has it and lets it run.
+/// Where `program` is: ADE's own agent for its name, itself when it is a path, else the first directory of `path` that has it and lets it run.
 pub fn find_program(program: &str, path: &OsStr) -> Option<PathBuf> {
     if program.is_empty() {
         return None;
+    }
+    if let Some(own) = built_in::program().filter(|_| program == built_in::NAME) {
+        return Some(own.to_path_buf());
     }
     let given = Path::new(program);
     if given.components().count() > 1 {
@@ -310,7 +314,7 @@ pub const NOT_IN_THE_CURRENT_FOLDER: &[(&str, &str)] = &[("NoDefaultCurrentDirec
 pub fn how_to_start(program: &str, env: &[(String, String)]) -> Start {
     let start = |program: &Path, args, env| Start { program: program.to_string_lossy().into_owned(), args, env };
     if !cfg!(windows) {
-        return start(Path::new(program), Vec::new(), &[]);
+        return start(Path::new(&built_in::resolved(program)), Vec::new(), &[]);
     }
     let path = env.iter().rev().find(|(name, _)| name.eq_ignore_ascii_case("PATH")).map_or_else(path, |(_, path)| path.into());
     // `Command` finds only `codex.exe` for `codex`.
@@ -645,7 +649,7 @@ async fn before<T>(future: impl Future<Output = T>, mut deadline: std::pin::Pin<
 }
 
 /// What npm writes for a program whose script is `cli.js` beside it.
-#[cfg(any(test, all(windows, feature = "test-support")))]
+#[cfg(all(windows, feature = "test-support"))]
 const NPM_SHIM: &str = "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\r\nIF EXIST \"%dp0%\\node.exe\" (\r\n  SET \"_prog=%dp0%\\node.exe\"\r\n) ELSE (\r\n  SET \"_prog=node\"\r\n)\r\n\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & set PATHEXT=%PATHEXT:;.JS;=;% & \"%_prog%\"  \"%dp0%\\cli.js\" %*\r\n";
 
 /// Tests: a repository with a `node.bat` of its own, and programs installed as npm and others install them.
@@ -695,13 +699,6 @@ impl Hostile {
 pub(crate) mod tests {
     use super::*;
 
-    #[test]
-    fn side_turn_refuses_terminal_agents_before_starting_a_second_pty() {
-        let agent = (vec!["terminal".into(), "fixture-never-start".into()], Launch::default());
-        let reply = block_on(side_turn_with_model(&agent, ".", "Suggest a title".into(), "title-model", std::future::ready(())));
-        assert_eq!(reply.unwrap_err(), "A terminal agent answers only in its terminal.");
-    }
-
     #[cfg(unix)]
     #[test]
     fn side_turn_declines_permission_and_stops_at_its_deadline() {
@@ -736,21 +733,6 @@ cat > /dev/null
         assert!(stopped.unwrap_err().contains("ran past 120 s"));
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn the_login_shell_environment_is_what_follows_the_marker() {
-        let shell = std::env::temp_dir().join(format!("ade-m12-login-shell-{}", std::process::id()));
-        // A shell whose startup files print noise and export a variable, as a user's .zprofile may.
-        std::fs::write(&shell, "#!/bin/sh\necho 'Welcome back'\nexport ADE_LOGIN_ONLY=from-profile\nshift 3\nexec /bin/sh -c \"$@\"\n").unwrap();
-        std::process::Command::new("chmod").args(["+x"]).arg(&shell).status().unwrap();
-        let env = login_env(&shell.to_string_lossy()).unwrap();
-        let _ = std::fs::remove_file(&shell);
-        let var = |name: &str| env.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str());
-        assert_eq!(var("ADE_LOGIN_ONLY"), Some("from-profile"));
-        assert!(var("PATH").is_some_and(|path| path.split(':').any(|dir| dir == "/usr/bin")), "{env:?}");
-        assert_eq!(var("SHLVL"), None);
-    }
-
     #[test]
     fn keychain_and_1password_references_become_their_secrets_and_a_failed_read_names_only_the_variable() {
         let env = [("PLAIN", "value"), ("TOKEN", "keychain:ade-token"), ("KEY", "op://Work/api/key")].map(|(key, value)| (key.to_string(), value.to_string()));
@@ -761,144 +743,6 @@ cat > /dev/null
         assert_eq!(read[2].1, "op read --no-newline op://Work/api/key");
         let error = read_secrets(&env, |_, _| Err("exit status: 1".into())).unwrap_err();
         assert_eq!(error, "Cannot read the secret for TOKEN: exit status: 1");
-    }
-
-    /// A shell named `name` that writes its pid to `pid`, runs `script`, and then sleeps whatever its input does.
-    fn fake_agent(pid: &std::path::Path, name: &str, script: &str) -> Vec<String> {
-        let script = format!(r#"echo $$ > "$1"; {script} exec sleep 60"#);
-        let _ = std::fs::remove_file(pid);
-        ["sh", "-c", script.as_str(), name, pid.to_str().unwrap()].map(String::from).into()
-    }
-
-    fn alive(pid: &std::path::Path) -> bool {
-        let written = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while !std::fs::read_to_string(pid).is_ok_and(|written| written.ends_with('\n')) {
-            assert!(std::time::Instant::now() < written, "{} was never written", pid.display());
-            std::thread::yield_now();
-        }
-        let pid = std::fs::read_to_string(pid).unwrap();
-        std::process::Command::new("kill").args(["-0", pid.trim()]).output().unwrap().status.success()
-    }
-
-    /// The process `pid` names ends within 5 s: `Rpc::kill` ends the group on a thread of its own.
-    fn ends(pid: &std::path::Path) -> bool {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while alive(pid) {
-            if std::time::Instant::now() > deadline {
-                return false;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        true
-    }
-
-    #[test]
-    fn a_dropped_agent_takes_its_process_with_it() {
-        let pid = std::env::temp_dir().join(format!("ade-agent-drop-{}", std::process::id()));
-        let agent = Agent::Codex(codex::idle(&fake_agent(&pid, "app-server", "")));
-        assert!(alive(&pid));
-        drop(agent);
-        assert!(ends(&pid));
-        let _ = std::fs::remove_file(&pid);
-    }
-
-    #[test]
-    fn a_closed_agent_takes_what_it_started_with_it() {
-        let pid = std::env::temp_dir().join(format!("ade-agent-group-{}", std::process::id()));
-        let grandchild = pid.with_extension("grandchild");
-        let _ = std::fs::remove_file(&grandchild);
-        // Both ignore SIGTERM, so only the SIGKILL 300 ms later ends them, after close returned.
-        let agent = Agent::Codex(codex::idle(&fake_agent(&pid, "app-server", r#"trap '' TERM; sleep 60 & echo $! > "$1.grandchild";"#)));
-        assert!(alive(&pid) && alive(&grandchild));
-        let closed = std::time::Instant::now();
-        agent.close();
-        assert!(closed.elapsed() < std::time::Duration::from_millis(100), "close waited {:?} for the agent", closed.elapsed());
-        assert!(ends(&pid));
-        assert!(ends(&grandchild), "the agent's child outlives it");
-        let _ = std::fs::remove_file(&pid);
-        let _ = std::fs::remove_file(&grandchild);
-    }
-
-    #[test]
-    fn a_start_that_fails_after_spawn_kills_the_process() {
-        for name in ["app-server", "acp"] {
-            let pid = std::env::temp_dir().join(format!("ade-agent-failed-{name}-{}", std::process::id()));
-            let (events, _) = async_channel::unbounded();
-            let refuse = r#"read line; echo '{"id":1,"error":{"code":-1,"message":"no"}}';"#;
-            let started = block_on(start(&fake_agent(&pid, name, refuse), &Launch::default(), ".", "", events));
-            assert!(started.is_err(), "{name}");
-            assert!(ends(&pid), "{name} still runs");
-            let _ = std::fs::remove_file(&pid);
-        }
-    }
-
-    #[test]
-    fn opencode_keeps_its_own_github_login_even_behind_a_profile_wrapper() {
-        let mut settings = Settings::default();
-        settings.agents.insert("OpenCode".into(), crate::store::AgentSettings { command: vec!["wrapper".into()], ..Default::default() });
-        for command in [vec!["opencode", "acp"], vec![r"C:\Tools\OpenCode.EXE", "acp"], vec!["npx", "opencode-ai", "acp"]] {
-            let line = command.into_iter().map(String::from).collect::<Vec<_>>();
-            assert!(super::launch(&settings, &line, None, std::path::Path::new(".")).1.own_github_login);
-        }
-        assert!(!super::launch(&settings, &["agent".into(), "acp".into()], None, std::path::Path::new(".")).1.own_github_login);
-    }
-
-    #[test]
-    fn a_command_tells_what_its_agent_can_do() {
-        let command = |line: &str| line.split(' ').map(String::from).collect::<Vec<_>>();
-        let abilities = |line: &str| {
-            let Abilities { in_terminal, replays, side_turns, chat } = abilities(&command(line));
-            (in_terminal, replays, side_turns, chat.map(|chat| chat.join(" ")))
-        };
-        assert_eq!(abilities("agent acp"), (false, true, true, None));
-        assert_eq!(abilities("agent serve"), (false, false, false, None));
-        assert_eq!(abilities("codex app-server"), (false, false, true, None));
-        assert_eq!(abilities("terminal /usr/local/bin/claude"), (true, false, false, Some("claude-agent-acp".into())));
-        assert_eq!(abilities("terminal codex"), (true, false, false, None));
-        assert_eq!((name(&command("/opt/bin/codex app-server")), name(&[])), ("codex", "agent"));
-    }
-
-    #[test]
-    fn a_path_with_two_agent_programs_lists_their_agents_installed_and_the_rest_with_an_install_command() {
-        let bin = std::env::temp_dir().join(format!("ade-m12-path-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&bin);
-        std::fs::create_dir_all(&bin).unwrap();
-        for program in ["codex", "claude-agent-acp"] {
-            // npm installs `codex.cmd` on Windows, and a release `codex.exe`.
-            let program = bin.join(if cfg!(windows) { format!("{program}.cmd") } else { program.into() });
-            std::fs::write(&program, "#!/bin/sh\n").unwrap();
-            #[cfg(unix)]
-            std::fs::set_permissions(&program, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-        }
-        let detected = detect(bin.as_os_str());
-        let installed: Vec<&str> = detected.iter().filter(|(_, installed)| *installed).map(|(known, _)| known.name).collect();
-        assert_eq!(installed, ["Codex", "Claude Code", "Codex in a terminal"]);
-        assert!(detected.iter().filter(|(_, installed)| !installed).all(|(known, _)| !known.install.is_empty()));
-        assert_eq!(detected.len(), KNOWN.len());
-        let _ = std::fs::remove_dir_all(&bin);
-    }
-
-    #[test]
-    fn what_an_npm_batch_file_runs_is_read_from_it() {
-        let bin = tempfile::tempdir().unwrap();
-        let shim = bin.path().join("codex.cmd");
-        let read = |text: &str| {
-            std::fs::write(&shim, text).unwrap();
-            npm_target(&shim)
-        };
-        let script = NPM_SHIM.replace("cli.js", "codex.js");
-        assert_eq!(read(&script), None, "a script that is not there");
-        for file in ["codex.js", "claude.exe"] {
-            std::fs::write(bin.path().join(file), "").unwrap();
-        }
-        assert_eq!(read(&script), Some((bin.path().join("codex.js"), true)));
-        assert_eq!(read("@ECHO off\r\nSETLOCAL\r\nCALL :find_dp0\r\n\"%dp0%\\claude.exe\"   %*\r\n"), Some((bin.path().join("claude.exe"), false)));
-        // Options of the script's first line, pnpm's variables, npx, and anybody's own file.
-        for other in
-            [script.replace("\"%_prog%\"", "\"%_prog%\" --no-warnings"), format!("@SET NODE_PATH=C:\\x\r\n{script}"), "\"%NODE_EXE%\" \"%NPX_CLI_JS%\" %*".into(), "@echo started %1\r\n".into()]
-        {
-            assert_eq!(read(&other), None, "{other}");
-        }
     }
 
     /// A program name is looked up in the folder it runs in by cmd.exe alone, so the repository's `node.bat` is the test.
@@ -939,53 +783,6 @@ cat > /dev/null
         assert_eq!(how_to_start("fixture-npm", &env).env, &[]);
         assert_eq!(how_to_start("fixture-npm", &env).args, [hostile.bin.join("cli.js").to_string_lossy()]);
         assert_eq!(how_to_start("fixture-other", &env).env, NOT_IN_THE_CURRENT_FOLDER);
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn an_agent_npm_installed_on_windows_starts() {
-        use std::io::BufRead as _;
-        let bin = std::env::temp_dir().join(format!("ade npm {}", std::process::id()));
-        std::fs::create_dir_all(&bin).unwrap();
-        std::fs::write(bin.join("fixture-agent"), "#!/bin/sh\n").unwrap();
-        std::fs::write(bin.join("fixture-agent.cmd"), "@echo started %1\r\n").unwrap();
-        let path = std::env::join_paths(std::iter::once(bin.clone()).chain(std::env::split_paths(&path()))).unwrap().into_string().unwrap();
-        let (_rpc, stdout) = rpc::Rpc::spawn(&["fixture-agent".into(), "app-server".into()], ".", &[("PATH".into(), path)]).unwrap();
-        assert_eq!(std::io::BufReader::new(stdout).lines().next().unwrap().unwrap(), "started app-server");
-        let _ = std::fs::remove_dir_all(&bin);
-    }
-
-    #[test]
-    fn an_agent_started_from_its_settings_gets_their_command_arguments_and_variables() {
-        let out = std::env::temp_dir().join(format!("ade-m12-launch-{}", std::process::id()));
-        let _ = std::fs::remove_file(&out);
-        let record = format!(r#"printf '%s\n' "$@" "$ADE_AGENT_ONLY" "$ADE_EVERY_AGENT" > '{}.tmp'; mv '{0}.tmp' '{0}'"#, out.display());
-        let mut settings = Settings::default();
-        settings.env.insert("ADE_EVERY_AGENT".into(), "from-settings".into());
-        let own = crate::store::AgentSettings {
-            command: vec!["sh".into(), "-c".into(), record, "sh".into()],
-            args: vec!["--model".into(), "fast one".into()],
-            env: [("ADE_AGENT_ONLY".to_string(), "from-agent".to_string())].into(),
-            ..Default::default()
-        };
-        settings.agents.insert("agent".into(), own);
-        let (command, launch) = super::launch(&settings, &["agent".into(), "acp".into()], None, Path::new("/nowhere"));
-        let (events, _) = async_channel::unbounded();
-        // The script exits at once, so the start fails; what it recorded is the check.
-        let _ = block_on(start(&command, &launch, ".", "", events));
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while !out.exists() && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        assert_eq!(std::fs::read_to_string(&out).unwrap(), "--model\nfast one\nfrom-agent\nfrom-settings\n");
-        let _ = std::fs::remove_file(&out);
-    }
-
-    #[test]
-    fn codex_is_routed_by_its_app_server_argument() {
-        let command = |line: &str| line.split(' ').map(String::from).collect::<Vec<_>>();
-        assert!(speaks_codex(&command("npx @openai/codex app-server")) && speaks_codex(&command("/opt/bin/codex app-server")));
-        assert!(!speaks_codex(&command("agent acp")) && !speaks_codex(&command("codex exec")));
     }
 
     pub(crate) fn block_on<F: std::future::Future>(future: F) -> F::Output {

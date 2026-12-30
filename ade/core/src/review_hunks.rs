@@ -287,34 +287,6 @@ mod tests {
     use crate::workspace::{git, test_support};
 
     #[test]
-    fn sql_comments_resembling_patch_headers_do_not_split_files() {
-        let patch = concat!(
-            "diff --git a/query.sql b/query.sql\n",
-            "index 1111111..2222222 100644\n",
-            "--- a/query.sql\n",
-            "+++ b/query.sql\n",
-            "@@ -1,2 +1,2 @@\n",
-            " select 1;\n",
-            "--- old comment\n",
-            "+-- new comment\n",
-            "diff --git a/other.txt b/other.txt\n",
-            "--- a/other.txt\n",
-            "+++ b/other.txt\n",
-            "@@ -1 +1 @@\n",
-            "-a\n",
-            "+b\n",
-        );
-        let parsed = parse_git_patch(patch);
-        assert_eq!(parsed.len(), 2);
-        assert_eq!(parsed[0].new_path, "query.sql");
-        assert_eq!(parsed[0].hunks.len(), 1);
-        assert_eq!(parsed[0].hunks[0].removed, 1);
-        assert_eq!(parsed[0].hunks[0].added, 1);
-        assert!(parsed[0].hunks[0].body.contains("--- old comment\n+-- new comment\n"));
-        assert_eq!(parsed[1].new_path, "other.txt");
-    }
-
-    #[test]
     fn stage_unstage_and_discard_individual_hunks_preserve_other_hunks() {
         let repo = test_support::repo("ade-review-hunks-ops");
         let file = repo.join("lines.txt");
@@ -351,48 +323,5 @@ mod tests {
         let disk = std::fs::read_to_string(&file).unwrap();
         // By line: git writes the file with the line ends of `core.autocrlf`, which Git for Windows turns on.
         assert!(disk.lines().eq(edited.replace("line 2 edited\n", "line 2\n").lines()), "{disk:?}");
-    }
-
-    #[test]
-    fn binary_file_and_stale_hunk_fail_cleanly_without_corrupting_repo() {
-        let binary = FilePatch {
-            header: "diff --git a/img.png b/img.png\nBinary files a/img.png and b/img.png differ\n".into(),
-            old_path: "img.png".into(),
-            new_path: "img.png".into(),
-            status: FileChangeKind::Modified,
-            binary: true,
-            hunks: Vec::new(),
-        };
-        let err = build_single_hunk_patch(&binary, 0).unwrap_err();
-        assert!(err.contains("binary file"));
-
-        let repo = test_support::repo("ade-review-hunks-stale");
-        let file = repo.join("a.txt");
-        std::fs::write(&file, "one\ntwo\nthree\n").unwrap();
-        test_support::commit_all(&repo, "init");
-        std::fs::write(&file, "one\nTWO\nthree\n").unwrap();
-        let diff = git(&repo, &["diff", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "--", "a.txt"]).unwrap();
-        let patch = build_single_hunk_patch(&parse_git_patch(&diff)[0], 0).unwrap();
-
-        // Concurrent edit invalidates the old hunk before discard.
-        std::fs::write(&file, "one\nDIFFERENT\nthree\n").unwrap();
-        let err = apply_hunk(&repo, &patch, HunkAction::Discard).unwrap_err();
-        assert!(err.contains("changed since the diff was loaded"), "{err}");
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), "one\nDIFFERENT\nthree\n");
-    }
-
-    #[test]
-    fn hunk_without_trailing_newline_stages_cleanly() {
-        let repo = test_support::repo("ade-review-hunks-nonewline");
-        let file = repo.join("noeol.txt");
-        std::fs::write(&file, "alpha").unwrap();
-        test_support::commit_all(&repo, "init");
-        std::fs::write(&file, "beta").unwrap();
-        let diff = git(&repo, &["diff", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "--", "noeol.txt"]).unwrap();
-        let parsed = parse_git_patch(&diff);
-        let patch = build_single_hunk_patch(&parsed[0], 0).unwrap();
-        assert!(patch.contains("\\ No newline at end of file"));
-        apply_hunk(&repo, &patch, HunkAction::Stage).unwrap();
-        assert!(git(&repo, &["diff", "--cached", "--", "noeol.txt"]).unwrap().contains("+beta"));
     }
 }

@@ -315,7 +315,7 @@ pub(crate) fn executable() -> Result<PathBuf, String> {
     if let Some(exe) = TEST_AGENT.with(|path| path.get().cloned()) {
         return Ok(exe);
     }
-    std::env::current_exe().map_err(|e| format!("Cannot find the agent binary: {e}"))
+    crate::process::own_program()
 }
 
 fn launch(home: &Path, args: &[String], cwd: &Path, piped: bool, user_device: Option<&str>) -> Result<(u32, local_socket::Stream), String> {

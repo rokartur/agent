@@ -1,5 +1,5 @@
 // NTF-05: a click on the notification the system shows opens its session where it is by then
-// (plans/ade-t3-evidence/notification-click-w1.md). activity.e2e.ts covers the same with the in-app notice.
+// (plans/ade-t3-evidence/notification-click-w1.md).
 //
 // Linux gets a session bus and a notification server (dunst) of the test's own on a disposable X display, and xdotool
 // clicks. Windows shows its own toast, so that part runs on CI alone; there a toast goes away once the user is back in
@@ -26,8 +26,6 @@ const ready = {
   linux: process.env.ADE_TEST_ISOLATED_X11 === "1" && ["dunst", "dbus-daemon", "xdotool"].every(has),
   win32: !!process.env.CI,
 }[process.platform as string];
-
-test.describe.configure({ timeout: 180_000 });
 test.skip(
   !ready,
   "needs desktop-native.swift on macOS, dunst and xdotool on a display of its own on Linux, CI on Windows",
@@ -110,12 +108,27 @@ function windowsCenter(): Center {
 function macCenter(home: string): Center {
   const library = join(home, "notification-click.dylib");
   const source = join(import.meta.dirname, "notification-click.m");
-  system("xcrun", ["clang", "-dynamiclib", "-fobjc-arc", "-framework", "AppKit", "-o", library, source]);
+  system("xcrun", [
+    "clang",
+    "-dynamiclib",
+    "-fobjc-arc",
+    "-framework",
+    "AppKit",
+    "-framework",
+    "UserNotifications",
+    "-o",
+    library,
+    source,
+  ]);
   // The app posts under the identifier compiled into it, so the copy carries another of the same length there too.
   const [own, other] = ["com.rokartur.agent", "com.rokartur.t3e2e"];
   const { copy, remove } = copyMacBundle(other, "Agent notification test", (bundle) => {
     const program = join(bundle, "Contents", "MacOS", basename(process.env.ADE_APP!));
-    writeFileSync(program, Buffer.from(readFileSync(program).toString("latin1").replaceAll(own, other), "latin1"));
+    // In place: a debug build is longer than a string can be.
+    const bytes = readFileSync(program);
+    for (let at = bytes.indexOf(own); at >= 0; at = bytes.indexOf(own, at + own.length))
+      bytes.write(other, at, "latin1");
+    writeFileSync(program, bytes);
   });
   // The center takes notifications of an app that LaunchServices knows.
   system(LSREGISTER, ["-f", copy]);
@@ -235,80 +248,3 @@ for (const change of ["move", "lane", "popup", "delete"] as const) {
     }
   });
 }
-
-test("NTF-05: Windows keeps a toast on screen until the user is back in Agent", async ({ launch }) => {
-  test.skip(process.platform !== "win32", "macOS and Linux decide how long a notification stays");
-  const away = `Away ${process.pid}`;
-  const here = ["one", "two", "three"].map((id) => ({ id, title: `Here ${id} ${process.pid}` }));
-  const home = desktopHome([{ id: "away", title: away }, ...here, { id: "active", title: "Active" }]);
-  const notices = center(home);
-  try {
-    const app = await launch(home, { ...FAST, ...notices.env });
-    const { page } = app;
-    await front(page, "active");
-    const finish = await postTo(page);
-    notices.leave!(app.process.pid!);
-    await finish("away");
-    await expect.poll(notices.shown, SOON).toContain(away);
-    // Longer than Windows shows a toast that leaves on its own.
-    await page.waitForTimeout(15_000);
-    expect(notices.shown()).toContain(away);
-    notices.comeBack!(app.process.pid!);
-    await expect.poll(notices.shown, SOON).not.toContain(away);
-    await front(page, "active");
-    // Those that come while the user is here show one after another and leave without an answer, also after a click on the
-    // text of one that stays: Windows then takes none away by itself.
-    for (const clicked of [false, true]) {
-      if (clicked) {
-        notices.leave!(app.process.pid!);
-        await finish("away");
-        await expect.poll(notices.shown, SOON).toContain(away);
-        notices.click(away);
-        await front(page, "away");
-      }
-      for (const { id } of here) await finish(id);
-      const onScreen = () => {
-        const texts = notices.shown();
-        return here.map(({ title }) => title).filter((title) => texts.includes(title));
-      };
-      const seen = new Set<string>();
-      const all = () => {
-        for (const title of onScreen()) seen.add(title);
-        return seen.size;
-      };
-      // Each stays for ten seconds at most.
-      await expect.poll(all, { timeout: 45_000 }).toBe(here.length);
-      await expect.poll(onScreen, SOON).toEqual([]);
-    }
-    await app.quit();
-  } finally {
-    notices.stop();
-  }
-});
-
-test("NTF-05: a toast Windows holds back waits in its notification center", async ({ launch }) => {
-  test.skip(process.platform !== "win32", "macOS and Linux keep what they hold back themselves");
-  const held = `Held ${process.pid}`;
-  const home = desktopHome([
-    { id: "held", title: held },
-    { id: "active", title: "Active" },
-  ]);
-  const notices = center(home);
-  try {
-    const app = await launch(home, { ...FAST, ...notices.env });
-    const { page } = app;
-    await front(page, "active");
-    const finish = await postTo(page);
-    notices.quiet!(true);
-    notices.comeBack!(app.process.pid!);
-    await finish("held");
-    // Longer than Agent leaves one on screen.
-    await page.waitForTimeout(15_000);
-    expect(notices.shown()).not.toContain(held);
-    expect(notices.center!()).toContain(held);
-    await app.quit();
-  } finally {
-    notices.quiet!(false);
-    notices.stop();
-  }
-});

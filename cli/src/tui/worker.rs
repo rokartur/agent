@@ -407,9 +407,7 @@ fn update_for_reload(home: &Path, channel: &str) -> String {
 }
 
 fn reload_command(agent: &Agent, settings: &Settings, trust_for_run: Option<&Path>, notice: &str) -> Result<std::process::Command, String> {
-    let exe = std::env::current_exe().map_err(|e| format!("Cannot find the agent binary: {e}"))?;
-    // Linux names a binary replaced since start `<path> (deleted)`; the path itself holds the new release.
-    let exe = exe.to_str().and_then(|path| path.strip_suffix(" (deleted)")).map_or(exe.clone(), PathBuf::from);
+    let exe = crate::process::own_program()?;
     #[allow(clippy::disallowed_methods, reason = "exec replaces this server, which keeps its session and stdio, where process::command would setsid it")]
     let mut command = std::process::Command::new(exe);
     command.current_dir(&agent.cwd).args(reload_args(&agent.session.id, settings, &agent.cwd, trust_for_run, agent.started_by.as_deref(), agent.delegated, notice));

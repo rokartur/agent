@@ -3,7 +3,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
-import { expect, newHome, readIndex, seedIndex, test, type Launch } from "./app";
+import { expect, readIndex, test, type Launch } from "./app";
 
 /** An index record of a session in `cwd`; `updated` orders the list, newest first. */
 export const session = (cwd: string, id: string, updated: number, more: Record<string, unknown> = {}) => ({
@@ -21,13 +21,15 @@ export const byAttention = (page: Page) => viewOption(page, "Group by project");
 /** Flips one of the list's switches in the View options menu beside the search; the Changes panel has one too. */
 export async function viewOption(page: Page, name: string) {
   await page
-    .locator(".session-search")
+    .locator(".sidebar-header")
     .getByRole("button", { name: /^View options/ })
     .click();
   const option = page.getByRole("menuitemcheckbox", { name, exact: true });
   await option.click();
   // The menu fades out, and until it is gone `getByRole("menu")` finds two.
   await expect(option).toHaveCount(0);
+  // The menu lay over the first rows, and the pointer would rest on one of them.
+  await page.mouse.move(1, 1);
 }
 
 /** Opens a page from the footer's More pages menu. */
@@ -64,17 +66,6 @@ export function seedPrefs(home: string, prefs: Record<string, unknown>) {
   const saved = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>) : {};
   seedSettings(home, { sidebar: { ...(saved.sidebar as Record<string, unknown> | undefined), ...prefs } });
 }
-
-/** Three idle threads in one folder, `a` the newest and open. */
-export async function threeThreads(launch: Launch, prefs?: Record<string, unknown>, home = newHome()) {
-  seedIndex(home, [session(home, "a", 3), session(home, "b", 2), session(home, "c", 1)]);
-  if (prefs) seedPrefs(home, prefs);
-  const app = await launch(home);
-  const row = (id: string) => app.page.locator(`[data-session="${id}"]`);
-  await expect(row("a")).toBeVisible();
-  return { app, home, row };
-}
-
 /** The sessions the list shows, top to bottom. */
 export const listed = (page: Page) =>
   page.locator("[data-session]").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-session")));
@@ -117,35 +108,17 @@ export async function pick(page: Page, ...path: string[]) {
     else await item.click();
   }
 }
-
-/** What Copy puts on the clipboard, without the system's: the page's `writeText` records it. */
-export async function recordCopies(page: Page) {
-  await page.evaluate(() => {
-    const copied: string[] = [];
-    (window as unknown as { copied: string[] }).copied = copied;
-    navigator.clipboard.writeText = async (text: string) => void copied.push(text);
-  });
-  return () => page.evaluate(() => (window as unknown as { copied: string[] }).copied);
-}
-
-/** An HTML drag of one row onto another, as the list's handlers take it: dragstart, then dragover and drop. */
+/** Drags one row onto the middle of another with the pointer. */
 export async function dragRow(page: Page, from: Locator, to: Locator) {
-  await from.evaluate((source) => {
-    const data = new DataTransfer();
-    (window as unknown as { dragData: DataTransfer }).dragData = data;
-    source.dispatchEvent(new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer: data }));
-  });
-  // The list draws its Pinned and Active boundaries for the drag before anything lands.
-  await page.waitForTimeout(150);
-  await to.evaluate((target) => {
-    const data = (window as unknown as { dragData: DataTransfer }).dragData;
-    const box = target.getBoundingClientRect();
-    const at = { clientX: box.left + box.width / 2, clientY: box.top + box.height / 2 };
-    for (const type of ["dragenter", "dragover", "drop"])
-      target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: data, ...at }));
-  });
-  await from.evaluate((source) => {
-    const data = (window as unknown as { dragData: DataTransfer }).dragData;
-    source.dispatchEvent(new DragEvent("dragend", { bubbles: true, dataTransfer: data }));
-  });
+  await from.hover();
+  await page.mouse.down();
+  const start = (await from.boundingBox())!;
+  await page.mouse.move(start.x + start.width / 2 + 6, start.y + start.height / 2, { steps: 2 });
+  // The list draws its Pinned and Active boundaries for the drag, and a gap over each row on the way: both move `to`.
+  for (let aim = 0; aim < 2; aim++) {
+    await page.waitForTimeout(150);
+    const target = (await to.boundingBox())!;
+    await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 4 });
+  }
+  await page.mouse.up();
 }

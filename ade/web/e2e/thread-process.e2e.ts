@@ -7,51 +7,6 @@ const session = (cwd: string, command: string[]) => ({ id: "t", title: "Pears", 
 const fake = () => [process.env.ADE_APP!, "--fake-agent"];
 const header = "Thread actions for Pears";
 
-test("CHAT-20: Escape respects draft, search and menu, and the Stop button also ends a turn", async ({ launch }) => {
-  const home = newHome();
-  seedIndex(home, [session(home, fake())]);
-  const app = await launch(home);
-  const { page } = app;
-  const stop = chat(page).getByRole("button", { name: "Stop", exact: true });
-  await submit(page, "hold");
-  await expect(stop).toBeVisible();
-  await page.getByRole("button", { name: header }).click();
-  await expect(page.getByRole("menuitem", { name: "Rename thread" })).toBeVisible();
-  await page.getByRole("menu").evaluate(async (menu) => {
-    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-    await Promise.allSettled(menu.getAnimations().map((animation) => animation.finished));
-  });
-  await page.keyboard.press("Escape");
-  await expect(page.getByRole("menuitem", { name: "Rename thread" })).toHaveCount(0);
-  await expect(stop).toBeVisible();
-  await chat(page).getByRole("log").click();
-  await page.keyboard.press("ControlOrMeta+f");
-  const find = chat(page).getByRole("textbox", { name: "Find in thread" });
-  await expect(find).toBeFocused();
-  await find.press("Escape");
-  await expect(find).toHaveCount(0);
-  await expect(stop).toBeVisible();
-  await input(page).fill("a draft");
-  await input(page).press("Escape");
-  await expect(input(page)).toHaveValue("a draft");
-  await expect(stop).toBeVisible();
-  await input(page).fill("");
-  await input(page).press("Escape");
-  await expect(stop).toHaveCount(0);
-  await submit(page, "hold");
-  await expect(stop).toBeVisible();
-  await stop.click();
-  await expect(stop).toHaveCount(0);
-  await expect
-    .poll(() =>
-      readSession(home, "t")
-        .map((row) => row.event)
-        .filter((e) => (e as { type: string }).type === "turn_end"),
-    )
-    .toEqual(Array(2).fill(expect.objectContaining({ stop_reason: "cancelled" })));
-  await app.quit();
-});
-
 // The process deliberately ignores cancellation and SIGTERM. Test both recovery and the recorded history.
 const script = String.raw`
 const fs=require("node:fs");

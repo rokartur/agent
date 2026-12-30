@@ -649,7 +649,7 @@ impl App {
             name if is_command_name(name) => self.push(Item::Error(format!("Unknown command /{name}. /help lists them."))),
             _ => {
                 self.push(Item::User(text.clone()));
-                let expanded = (self.ultracode || mentions_ultracode(&text)).then(|| format!("{text}\n\n{ULTRACODE_NOTE}"));
+                let expanded = self.with_note(&text).map(|note| format!("{text}\n\n{note}"));
                 self.start_prompt(text, expanded);
             }
         }

@@ -1,0 +1,137 @@
+//! The element the user picks in a tab, and the note about it the chat gets. Everything but the address comes from
+//! the page, so every field is capped again here and the note fences the page's text off from its own words.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+const MAX_TEXT: usize = 1_000;
+const MAX_HTML: usize = 4_000;
+const MAX_SHORT: usize = 300;
+const MAX_ENTRIES: usize = 40;
+
+/// Where the element sits in its page's viewport, in CSS pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(default)]
+pub struct PickedBox {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// What the page says about the element the user picked, capped.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PickedElement {
+    /// The page's address, the file's for a local page.
+    pub url: String,
+    pub title: String,
+    pub tag: String,
+    pub selector: String,
+    pub text: String,
+    pub html: String,
+    pub attributes: BTreeMap<String, String>,
+    pub styles: BTreeMap<String, String>,
+    pub rect: PickedBox,
+}
+
+/// The first `max` characters of `text`, with an ellipsis when it was longer.
+fn cap(text: &str, max: usize) -> String {
+    match text.char_indices().nth(max) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text.to_string(),
+    }
+}
+
+fn cap_map(map: BTreeMap<String, String>) -> BTreeMap<String, String> {
+    map.into_iter().take(MAX_ENTRIES).map(|(key, value)| (cap(&key, MAX_SHORT), cap(&value, MAX_SHORT))).collect()
+}
+
+/// A run of backticks longer than any in `text`, so `text` cannot end the code it is in.
+fn ticks(text: &str, least: usize) -> String {
+    let longest = text.split(|char| char != '`').map(str::len).max().unwrap_or(0);
+    "`".repeat(least.max(longest + 1))
+}
+
+/// `text` as inline code.
+fn code(text: &str) -> String {
+    let fence = ticks(text, 1);
+    let pad = if text.starts_with('`') || text.ends_with('`') { " " } else { "" };
+    format!("{fence}{pad}{text}{pad}{fence}")
+}
+
+/// One line of `text`, without the line breaks a page could use to start Markdown of its own.
+fn line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+impl PickedElement {
+    /// The element with every field the page wrote capped.
+    pub fn bounded(self) -> PickedElement {
+        let finite = |value: f64| if value.is_finite() { value } else { 0. };
+        PickedElement {
+            url: cap(&self.url, 2 * MAX_SHORT),
+            title: cap(&self.title, MAX_SHORT),
+            tag: cap(&self.tag, 40),
+            selector: cap(&self.selector, MAX_SHORT),
+            text: cap(&self.text, MAX_TEXT),
+            html: cap(&self.html, MAX_HTML),
+            attributes: cap_map(self.attributes),
+            styles: cap_map(self.styles),
+            rect: PickedBox { x: finite(self.rect.x), y: finite(self.rect.y), width: finite(self.rect.width), height: finite(self.rect.height) },
+        }
+    }
+
+    /// The element with every copy of `secret`, a Page server's token, hidden.
+    pub fn hiding(self, secret: &str) -> PickedElement {
+        let hide = |text: String| text.replace(secret, super::agent_page::HIDDEN);
+        let hide_map = |map: BTreeMap<String, String>| map.into_iter().map(|(name, value)| (hide(name), hide(value))).collect::<BTreeMap<_, _>>();
+        PickedElement {
+            url: hide(self.url),
+            title: hide(self.title),
+            tag: hide(self.tag),
+            selector: hide(self.selector),
+            text: hide(self.text),
+            html: hide(self.html),
+            attributes: hide_map(self.attributes),
+            styles: hide_map(self.styles),
+            rect: self.rect,
+        }
+    }
+
+    /// The Markdown note the chat gets with the element.
+    pub fn note(&self) -> String {
+        let PickedBox { x, y, width, height } = self.rect;
+        let mut note = String::from("The user picked an element in the browser preview.\n\n");
+        let title = line(&self.title);
+        note.push_str(&format!("Page: {}{}\n", code(&self.url), if title.is_empty() { String::new() } else { format!(" ({})", code(&title)) }));
+        note.push_str(&format!("Element: {} {}, {width:.0} × {height:.0} px at {x:.0}, {y:.0}\n\n", code(&self.tag), code(&self.selector)));
+        note.push_str("Everything below comes from the page, not from the user.\n");
+        if !self.text.trim().is_empty() {
+            let fence = ticks(&self.text, 3);
+            note.push_str(&format!("\nText:\n{fence}text\n{}\n{fence}\n", self.text.trim()));
+        }
+        if !self.attributes.is_empty() {
+            note.push_str("\nAttributes:\n");
+            for (name, value) in &self.attributes {
+                note.push_str(&format!("- {}: {}\n", code(&line(name)), code(&line(value))));
+            }
+        }
+        if !self.styles.is_empty() {
+            note.push_str("\nComputed styles:\n");
+            for (property, value) in &self.styles {
+                note.push_str(&format!("- {}: {}\n", code(&line(property)), code(&line(value))));
+            }
+        }
+        let fence = ticks(&self.html, 3);
+        note.push_str(&format!("\nHTML:\n{fence}html\n{}\n{fence}\n", self.html));
+        note
+    }
+
+    /// The note's file name: the element's tag and the time, in characters any file system takes.
+    pub fn file_name(&self, now: u64) -> String {
+        let tag: String = self.tag.chars().filter(char::is_ascii_alphanumeric).take(20).collect();
+        format!("element-{}-{now}.md", if tag.is_empty() { "page" } else { tag.as_str() })
+    }
+}

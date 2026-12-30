@@ -1,0 +1,293 @@
+//! Adding a computer and naming one (`environment-add.tsx`). A computer on the tailnet is added by its Tailscale name
+//! and needs nothing else. A host reached over `ssh`, or a WSL distribution on Windows, is added by its route: it is
+//! checked and set up over that route, and listed as an environment once it has a Tailscale name.
+
+use std::rc::Rc;
+
+use ade_host::environments::{self as host_side, Distro, EnvironmentsView, HostKind, HostView, Route, SshHost};
+use ade_host::shell::AppHandle;
+use gpui_kit::component::input::InputEvent;
+use gpui_kit::prelude::*;
+use gpui_kit::{App, Context, Entity, Role, SharedString, Subscription, Task, Window, div, px};
+
+use super::data::{environments, show};
+use super::model::{name_problem, target_problem};
+use super::naming::{Naming, name};
+use super::parts::{beside, footer, form, note, problem, sm, small, truncated, wide};
+use crate::host;
+use crate::look::look;
+use crate::query::{self, Held};
+use crate::ui::kit::button::{Button, Variant};
+use crate::ui::kit::datalist::{Offer, datalist};
+use crate::ui::kit::dialog::{Dialog, Handle, Header, body};
+use crate::ui::kit::input::{Input, InputState};
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Tailscale,
+    Ssh,
+    Wsl,
+}
+
+/// `check` hears the id of a host just added by its route, which is to be checked next.
+pub fn add(check: impl Fn(String, &mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) {
+    let view = cx.new(|cx| Add::new(Rc::new(check), window, cx));
+    let inside = view.clone();
+    let asked = view.clone();
+    let content = move |dialog: &Handle, _: &mut Window, _: &mut App| div().child(Header::new(dialog).title("Add environment")).child(body().child(inside.clone()));
+    let dialog = wide(Dialog::new(content), 34., window).name("Add environment").on_ask(move |_, _, cx| !asked.read(cx).saving).open(window, cx);
+    view.update(cx, |view, _| view.dialog = Some(dialog));
+}
+
+struct Add {
+    dialog: Option<Handle>,
+    check: Rc<dyn Fn(String, &mut Window, &mut App)>,
+    kind: Kind,
+    environments: Held<EnvironmentsView>,
+    aliases: Option<Held<Vec<SshHost>>>,
+    distros: Option<Held<Vec<Distro>>>,
+    name: Entity<InputState>,
+    target: Entity<InputState>,
+    label: Entity<InputState>,
+    error: SharedString,
+    saving: bool,
+    _hears: Vec<Subscription>,
+}
+
+impl Add {
+    fn new(check: Rc<dyn Fn(String, &mut Window, &mut App)>, window: &mut Window, cx: &mut Context<Add>) -> Add {
+        let mut field = |hint: &'static str| cx.new(|cx| InputState::new(window, cx).placeholder(hint));
+        let (name, target, label) = (field("studio"), field("user@example.com"), field(""));
+        let environments = environments(cx);
+        let mut hears = vec![query::watch(&environments, cx)];
+        for typed in [&name, &target, &label] {
+            hears.push(cx.subscribe_in(typed, window, |this, _, event, window, cx| match event {
+                InputEvent::PressEnter { .. } => this.submit(window, cx),
+                InputEvent::Change => cx.notify(),
+                _ => {}
+            }));
+        }
+        Add { dialog: None, check, kind: Kind::Tailscale, environments, aliases: None, distros: None, name, target, label, error: SharedString::default(), saving: false, _hears: hears }
+    }
+
+    fn turn(&mut self, kind: Kind, window: &mut Window, cx: &mut Context<Add>) {
+        (self.kind, self.error) = (kind, SharedString::default());
+        if kind == Kind::Ssh && self.aliases.is_none() {
+            let aliases = query::blocking("environment-ssh-hosts", |_| host_side::environment_ssh_hosts(), cx);
+            self._hears.push(query::watch(&aliases, cx));
+            self.aliases = Some(aliases);
+        }
+        if kind == Kind::Wsl && self.distros.is_none() {
+            let distros = query::query("environment-wsl-distros", |app| async move { host_side::environment_wsl_distros(app.state()).await }, cx);
+            self._hears.push(query::watch(&distros, cx));
+            self.distros = Some(distros);
+        }
+        match kind {
+            Kind::Tailscale => self.name.update(cx, |name, cx| name.focus(window, cx)),
+            Kind::Ssh => self.target.update(cx, |target, cx| target.focus(window, cx)),
+            Kind::Wsl => {}
+        }
+        cx.notify();
+    }
+
+    fn submit(&mut self, window: &mut Window, cx: &mut Context<Add>) {
+        let typed = |state: &Entity<InputState>, cx: &App| state.read(cx).value().trim().to_string();
+        if self.kind == Kind::Tailscale {
+            let name = typed(&self.name, cx);
+            if !name.is_empty() && name_problem(&name).is_empty() {
+                self.keep(name, window, cx);
+            }
+        } else {
+            let target = typed(&self.target, cx);
+            if !target.is_empty() && target_problem(&target).is_empty() {
+                self.add_route(Route::Ssh { target }, window, cx);
+            }
+        }
+    }
+
+    fn keep(&mut self, name: String, window: &mut Window, cx: &mut Context<Add>) {
+        self.apply(move |app| host_side::environment_save(app.state(), app.state(), name), None, window, cx);
+    }
+
+    fn add_route(&mut self, route: Route, window: &mut Window, cx: &mut Context<Add>) {
+        let id = match &route {
+            Route::Ssh { target } => format!("ssh:{target}"),
+            Route::Wsl { distro } => format!("wsl:{distro}"),
+        };
+        let label = self.label.read(cx).value().to_string();
+        self.apply(move |app| host_side::environment_add_route(app.state(), app.state(), route, label), Some(id), window, cx);
+    }
+
+    fn apply(&mut self, work: impl FnOnce(AppHandle) -> Result<EnvironmentsView, String> + Send + 'static, check: Option<String>, window: &mut Window, cx: &mut Context<Add>) {
+        if std::mem::replace(&mut self.saving, true) {
+            return;
+        }
+        cx.notify();
+        let saved: Task<Result<EnvironmentsView, String>> = host::blocking(work, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let saved = saved.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.saving = false;
+                cx.notify();
+                match saved {
+                    Ok(view) => {
+                        show(view, cx);
+                        this.close(window, cx);
+                        if let Some(id) = check {
+                            let check = this.check.clone();
+                            window.defer(cx, move |window, cx| check(id, window, cx));
+                        }
+                    }
+                    Err(error) => this.error = error.into(),
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn close(&self, window: &mut Window, cx: &mut App) {
+        if let Some(dialog) = &self.dialog {
+            dialog.close(window, cx);
+        }
+    }
+
+    fn cancel(&self, cx: &mut Context<Add>) -> Button {
+        Button::new("cancel").variant(Variant::Ghost).label("Cancel").on_click(cx.listener(|this, _, window, cx| this.close(window, cx)))
+    }
+
+    /// The fields' button; it does what Enter in a field does.
+    fn end(&self, label: &'static str, ready: bool, cx: &mut Context<Add>) -> impl IntoElement {
+        let submit = Button::new("submit").label(label).disabled(self.saving || !ready).on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)));
+        footer().child(self.cancel(cx)).child(submit)
+    }
+
+    fn tailscale(&self, view: &EnvironmentsView, cx: &mut Context<Add>) -> impl IntoElement {
+        let typed = self.name.read(cx).value();
+        let wrong = name_problem(&typed);
+        // The computers the listener here would accept from, not yet in the list: one click adds them.
+        let found: Vec<_> = view.devices.iter().filter(|device| device.admitted && device.desktop && !view.hosts.iter().any(|host| host.id == device.name)).collect();
+        let rows = found.iter().enumerate().map(|(index, device)| {
+            let about = format!("{}{}", device.os, if device.online { "" } else { " · offline" });
+            let name = device.name.clone();
+            sm().flex()
+                .items_center()
+                .gap(px(8.))
+                .child(div().flex_1().min_w_0().flex().child(truncated(device.name.clone())).child(beside(note(about, cx)).ml(px(8.))))
+                .child(small(("add", index), Variant::Ghost, "Add").disabled(self.saving).on_click(cx.listener(move |this, _, window, cx| this.keep(name.clone(), window, cx))))
+        });
+        let rows: Vec<_> = rows.collect();
+        let hint = "A computer signed in to your tailnet as you, running agent's listener. Your online computers are listed by themselves; adding one keeps it in the list while it is offline.";
+        form()
+            .child(note(hint, cx))
+            .when(!rows.is_empty(), |form| form.child(div().id("found").role(Role::List).aria_label("Found on your tailnet").flex().flex_col().gap(px(2.)).children(rows)))
+            .child(Input::new(&self.name, "Tailscale machine name").labelled().error((!wrong.is_empty()).then_some(wrong.clone())))
+            .child(self.end("Add", !typed.trim().is_empty() && wrong.is_empty(), cx))
+    }
+
+    fn ssh(&self, window: &mut Window, cx: &mut Context<Add>) -> impl IntoElement {
+        let typed = self.target.read(cx).value();
+        let wrong = target_problem(&typed);
+        let hosts = self.aliases.as_ref().and_then(|aliases| aliases.data(cx).cloned()).unwrap_or_default();
+        let hint = "ssh is used to check the host and to install agent and its listener there. It forwards no port, and an unknown host key is shown for you to confirm. Sessions then reach the host over your tailnet.";
+        let reaches = |host: &SshHost| {
+            let (user, port) = (if host.user.is_empty() { "" } else { "@" }, if host.port.is_empty() { "" } else { ":" });
+            format!("{}{user}{}{port}{}", host.user, host.hostname, host.port)
+        };
+        let offers: Vec<_> = hosts.iter().map(|host| Offer { value: host.alias.clone().into(), about: reaches(host).into() }).collect();
+        let offers = datalist("Hosts to pick", &self.target, &offers, 60., window, cx);
+        let aliases = hosts.iter().enumerate().map(|(index, host)| {
+            let reaches = reaches(host);
+            let alias = host.alias.clone();
+            let button = small(("alias", index), Variant::Ghost, host.alias.clone());
+            let button = if reaches.is_empty() { button } else { button.tooltip(reaches) };
+            button.on_click(cx.listener(move |this, _, window, cx| this.target.update(cx, |target, cx| target.set_value(alias.clone(), window, cx))))
+        });
+        let aliases: Vec<_> = aliases.collect();
+        form()
+            .child(note(hint, cx))
+            .child(div().relative().child(Input::new(&self.target, "Host or SSH alias").labelled().error((!wrong.is_empty()).then_some(wrong))).children(offers))
+            .when(!aliases.is_empty(), |form| {
+                form.child(div().id("aliases").role(Role::List).aria_label("Hosts in ~/.ssh/config").flex().flex_wrap().gap(px(4.)).max_h(px(112.)).overflow_y_scroll().children(aliases))
+            })
+            .child(Input::new(&self.label, "Name (optional)").labelled())
+            .child(self.end("Add and check", !typed.trim().is_empty() && wrong.is_empty(), cx))
+    }
+
+    fn wsl(&self, cx: &mut Context<Add>) -> impl IntoElement {
+        let hint = "A WSL distribution of this computer. agent and its listener are installed inside it; with Tailscale running in the distribution it becomes an environment like any other computer.";
+        let distros = self.distros.as_ref().and_then(|distros| distros.data(cx).cloned());
+        let failed = self.distros.as_ref().and_then(|distros| distros.error(cx).cloned());
+        let none = distros.as_ref().is_some_and(|distros| distros.is_empty());
+        let rows = distros.iter().flat_map(|distros| distros.iter()).enumerate().map(|(index, distro)| {
+            let two = distro.version == "2";
+            let about = format!("WSL {} · {}{}", distro.version, distro.state, if distro.default { " · default" } else { "" });
+            let name = distro.name.clone();
+            let add = small(("wsl", index), Variant::Ghost, "Add and check").disabled(self.saving || !two);
+            let add = if two { add } else { add.tooltip("Tailscale and systemd need WSL 2.") };
+            sm().id(("distro", index))
+                .role(Role::ListItem)
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(div().flex_1().min_w_0().flex().child(truncated(distro.name.clone())).child(beside(note(about, cx)).ml(px(8.))))
+                .child(add.on_click(cx.listener(move |this, _, window, cx| this.add_route(Route::Wsl { distro: name.clone() }, window, cx))))
+        });
+        let rows: Vec<_> = rows.collect();
+        form()
+            .child(note(hint, cx))
+            .children(failed.map(|error| problem("unread", error, cx)))
+            .when(none, |form| form.child(sm().text_color(look(cx).text_secondary).child("No distribution is installed.")))
+            .child(div().id("distros").role(Role::List).aria_label("WSL distributions").flex().flex_col().gap(px(2.)).children(rows))
+            .child(footer().child(self.cancel(cx)))
+    }
+}
+
+impl Render for Add {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Add>) -> impl IntoElement {
+        let Some(view) = self.environments.data(cx).cloned() else { return form() };
+        let wsl = (view.platform == "windows").then_some((Kind::Wsl, "wsl", "WSL"));
+        let kinds = [(Kind::Tailscale, "tailscale", "Tailscale"), (Kind::Ssh, "ssh", "SSH")].into_iter().chain(wsl).map(|(kind, id, label)| {
+            let variant = if self.kind == kind { Variant::Secondary } else { Variant::Ghost };
+            let picked = self.kind == kind;
+            small(id, variant, label).finish(move |tab| tab.role(Role::Tab).aria_selected(picked)).on_click(cx.listener(move |this, _, window, cx| this.turn(kind, window, cx)))
+        });
+        let kinds = div().id("kinds").role(Role::TabList).aria_label("How to reach it").flex().gap(px(4.)).children(kinds.collect::<Vec<_>>());
+        let fields = match self.kind {
+            Kind::Tailscale => self.tailscale(&view, cx).into_any_element(),
+            Kind::Ssh => self.ssh(window, cx).into_any_element(),
+            Kind::Wsl => self.wsl(cx).into_any_element(),
+        };
+        form().child(kinds).child(fields).children((!self.error.is_empty()).then(|| problem("problem", self.error.clone(), cx)))
+    }
+}
+
+/// The icon a host has when none was picked for it.
+pub fn icon_of(kind: HostKind) -> &'static str {
+    match kind {
+        HostKind::Tailnet => "desktop",
+        HostKind::Ssh => "terminal",
+        HostKind::Wsl => "box",
+    }
+}
+
+/// This device's name and icon for a host.
+pub fn describe(host: &HostView, window: &mut Window, cx: &mut App) {
+    let fallback = host.id.split_once(':').map_or(host.id.as_str(), |(_, name)| name).to_string();
+    let naming = Naming {
+        title: format!("Rename {}", host.label).into(),
+        about: "A name and an icon on this device. The computer keeps its Tailscale name.".into(),
+        hint: None,
+        label: if host.label == fallback { String::new() } else { host.label.clone() },
+        own: fallback.into(),
+        icon: host.icon.clone(),
+        fallback: icon_of(host.kind),
+        width: 28.,
+    };
+    let id = host.id.clone();
+    let save = move |label: String, icon: String, cx: &mut App| {
+        let id = id.clone();
+        let saved = host::blocking(move |app| host_side::environment_describe(app.state(), app.state(), id, label, icon), cx);
+        cx.spawn(async move |cx| saved.await.map(|view| cx.update(|cx| show(view, cx))))
+    };
+    name(naming, save, window, cx);
+}

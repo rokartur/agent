@@ -10,8 +10,6 @@ import { ActivityPill } from "./activity-pill";
 import { dispatchQueue } from "./composer-queue-store";
 import { recoverFolder } from "./sidebar-ipc";
 import { pickFolder, cancelClone, discardClone, retryClone, errorText } from "./project-sources-ipc";
-import { useSidebarPrefs } from "./sidebar-prefs";
-import { GroupMark } from "./sidebar-row";
 import { useSkillVisibility } from "./skill-visibility";
 import { useTurnDetail, type ReaderState } from "./turn-announcements";
 import { runModelCommand } from "./model-picker";
@@ -369,17 +367,8 @@ function Welcome({ session, projects }: { session: SessionInfo; projects?: () =>
   const name = isScratch(session)
     ? "No project"
     : session.project.split(/[\\/]/).filter(Boolean).at(-1) || session.folder;
-  const [prefs, , views] = useSidebarPrefs();
-  const groupId = views?.sessions.find((view) => view.id === session.id)?.sidebar.group;
-  const group = prefs.groupsEnabled ? prefs.groups.find((each) => each.id === groupId) : undefined;
   return (
     <div className="welcome">
-      {group && (
-        <span className="welcome-group">
-          <GroupMark icon={group.icon} color={group.color} />
-          <span className="truncate">{group.name}</span>
-        </span>
-      )}
       <h1>What should we work on?</h1>
       {projects ? (
         <button type="button" className="truncate" onClick={projects} title={session.folder}>

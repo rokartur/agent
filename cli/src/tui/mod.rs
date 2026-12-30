@@ -1087,7 +1087,7 @@ impl App {
             let animated = self.working.is_some()
                 || self.hint.is_some()
                 || self.transcribing.is_some()
-                || (matches!(self.panel, Some(Panel::Effort { level: "max", .. } | Panel::Effort { ultracode: true, .. })) && std::env::var_os("NO_COLOR").is_none())
+                || (matches!(self.panel, Some(Panel::Effort { level: "max" | "ultra", .. } | Panel::Effort { ultracode: true, .. })) && std::env::var_os("NO_COLOR").is_none())
                 || self.turn_ended.is_some_and(|ended| ended.elapsed() < DONE_FLASH)
                 || watching;
             return if animated { ANIMATION_TICK } else { IDLE };
@@ -1608,6 +1608,9 @@ fn unnamed_title(cwd: &Path) -> String {
 }
 
 const ULTRACODE_NOTE: &str = "The user requested Ultracode, a direct request for a workflow: write a Workflow script for this task and run it with the Workflow tool.";
+
+/// What Codex's ultra effort means beyond the most reasoning.
+const ULTRA_NOTE: &str = "The user chose the ultra effort: give parts of this task that can run side by side to subagents without being asked, and check what they bring back.";
 
 /// Only a prompt the user typed counts; the keyword in a file or tool output starts nothing.
 fn mentions_ultracode(text: &str) -> bool {

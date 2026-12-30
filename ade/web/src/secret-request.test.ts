@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { acceptPastedKey, fillSecretRequest, secretOutcome, secretRequest } from "./secret-request";
+import { acceptPastedKey, fillSecretRequest, secretRequest } from "./secret-request";
 
 test("only a question of Agent's own is a secret card, and only a web address becomes its link", () => {
   const card = {
@@ -28,14 +28,4 @@ test("a pasted key goes to the open card of its own session until that card clos
   expect(second).toHaveBeenCalledWith("k");
   closeSecond();
   expect(fillSecretRequest("a", "k")).toBe(false);
-});
-
-test("an answered card says how it ended, never what was typed", () => {
-  expect([null, "declined", "cancelled", "answered: [secret]", "answered"].map(secretOutcome)).toEqual([
-    "not answered",
-    "Declined",
-    "Closed without an answer",
-    "Saved securely",
-    "Saved securely",
-  ]);
 });

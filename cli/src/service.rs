@@ -200,7 +200,7 @@ impl Host {
     fn install(&self) -> Result<(), String> {
         self.refuse_root()?;
         let home = &self.home;
-        let exe = std::env::current_exe().map_err(|e| format!("Cannot find the agent binary: {e}"))?;
+        let exe = crate::process::own_program()?;
         let exe = exe.to_str().ok_or("The agent binary's path is not UTF-8.")?;
         // Sessions get the listener's environment, so they find the same tools as the shell that installs it.
         let path = std::env::var("PATH").map_err(|_| "PATH is not set.")?;

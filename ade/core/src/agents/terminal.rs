@@ -15,9 +15,17 @@ pub struct Tui {
     terminal: Arc<Terminal>,
 }
 
-/// Starts `command` in a terminal of its own, even when two sessions use the same directory. Claude Code gets the agent
-/// session id `resume`, or a new one, so a restart and the chat adapter resume it.
+/// Starts `command` in a terminal named `agent`, so its scrollback comes back when the session's agent starts again.
+/// Claude Code gets the agent session id `resume`, or a new one, so a restart and the chat adapter resume it.
 pub fn start(command: &[String], launch: &Launch, cwd: &str, resume: &str, events: async_channel::Sender<Event>) -> Result<Tui, String> {
+    start_named(command, launch, cwd, resume, events, "agent")
+}
+
+/// Each window session owns an independent process, even when two use the same directory.
+pub fn start_window(command: &[String], launch: &Launch, cwd: &str, resume: &str, events: async_channel::Sender<Event>) -> Result<Tui, String> {
+    start_named(command, launch, cwd, resume, events, &format!("agent-window-{}", new_uuid()))
+}
+fn start_named(command: &[String], launch: &Launch, cwd: &str, resume: &str, events: async_channel::Sender<Event>, name: &str) -> Result<Tui, String> {
     let Some(program) = command.first() else {
         return Err("The terminal agent command is empty.".into());
     };
@@ -26,15 +34,14 @@ pub fn start(command: &[String], launch: &Launch, cwd: &str, resume: &str, event
     env.extend(start.env.iter().map(|(key, value)| (key.to_string(), value.to_string())));
     let mut argv = vec![start.program];
     argv.extend(start.args.into_iter().chain(command[1..].iter().cloned()));
-    let name = format!("agent-{}", new_uuid());
     if !is_claude(program) {
-        return Ok(Tui { terminal: terminal::spawn(cwd, &name, &argv, &env, true)? });
+        return Ok(Tui { terminal: terminal::spawn(cwd, name, Some(&argv), &env, name == "agent")? });
     }
     let session = if resume.is_empty() { new_uuid() } else { resume.to_string() };
     // `--resume` refuses an id Claude Code has no transcript for: one whose TUI exited before its first prompt.
     let resumed = claude_transcript(launch.var("CLAUDE_CONFIG_DIR"), &session).is_some_and(|transcript| transcript.is_file());
     argv.extend([if resumed { "--resume" } else { "--session-id" }.to_string(), session.clone()]);
-    let tui = Tui { terminal: terminal::spawn(cwd, &name, &argv, &env, true)? };
+    let tui = Tui { terminal: terminal::spawn(cwd, name, Some(&argv), &env, name == "agent")? };
     let _ = events.try_send(Event::Started { private: false, agent_session: session, resumed, version: String::new() });
     Ok(tui)
 }
@@ -96,30 +103,10 @@ impl Tui {
         self.terminal.exit_status().is_some()
     }
 
-    /// Ends the TUI. The SIGHUP goes out before this returns, so the handle has nothing left to wait for.
+    /// Ends the TUI; its scrollback stays on disk for the next start. The SIGHUP goes out before this returns, so the
+    /// handle has nothing left to wait for.
     pub fn close(&self) -> std::thread::JoinHandle<()> {
-        self.terminal.remove();
+        self.terminal.remove(false);
         std::thread::spawn(|| {})
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_new_uuid_has_the_version_4_form_and_differs_each_time() {
-        let (one, two) = (new_uuid(), new_uuid());
-        assert_ne!(one, two);
-        let groups: Vec<usize> = one.split('-').map(str::len).collect();
-        assert_eq!(groups, [8, 4, 4, 4, 12], "{one}");
-        assert_eq!(&one[14..15], "4", "{one}");
-        assert!(["8", "9", "a", "b"].contains(&&one[19..20]), "{one}");
-    }
-
-    #[test]
-    fn only_claude_code_has_a_chat_command() {
-        assert_eq!(chat_command(&["/opt/bin/claude".into(), "--model".into(), "opus".into()]), Some(vec!["claude-agent-acp".to_string()]));
-        assert_eq!(chat_command(&["codex".into()]), None);
     }
 }

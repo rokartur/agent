@@ -1020,7 +1020,7 @@ export function Composer({
         throw new Error("Enter shell commands directly in the composer without attachments.");
       if (missingAgent && !isCommand(message)) {
         throw new Error(
-          "Agent CLI is unavailable. Your draft is still here. Choose an installed agent or open provider settings, then retry.",
+          "Agent is unavailable. Your draft is still here. Choose an installed agent or open provider settings, then retry.",
         );
       }
       const goal = providerGoal(message, attached.length);

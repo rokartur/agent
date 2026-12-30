@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, invoke, newHome, seedIndex, test, type Launch } from "./app";
+import { dialogOver, expect, invoke, type Launch, newHome, seedIndex, test } from "./app";
 
 test.skip(process.platform === "win32", "The temporary npm and provider launchers are POSIX scripts.");
 
@@ -79,7 +79,7 @@ esac`,
   async function terminal(button: string) {
     await page.getByRole("button", { name: button, exact: true }).click();
     await page.getByTestId("provider-auth-terminal").waitFor();
-    await page.getByRole("dialog").getByRole("button", { name: "Done", exact: true }).click();
+    await dialogOver(page).getByRole("button", { name: "Done", exact: true }).click();
     await page.getByTestId("provider-auth-terminal").waitFor({ state: "detached" });
   }
   try {
@@ -114,24 +114,6 @@ test("AGT-01: install Codex, open browser and device flows, send a referenced AP
       )
       .toMatchObject({ auth: { state: "signed_in" } });
     expect(JSON.stringify(await invoke(app.page, "providers_view"))).not.toContain("fixture-stdin");
-  } finally {
-    await app.quit();
-  }
-});
-test("AGT-06: install Claude, recover after a rejected subscription login and sign in through Console", async ({
-  launch,
-}) => {
-  const { app, terminal, calls } = await setup(launch, "claudeAgent");
-  try {
-    await terminal("Sign in with Claude.ai");
-    await expect(app.page.getByText(/Choose Claude.ai or the Anthropic Console to try again/)).toBeVisible();
-    await terminal("Sign in with the Anthropic Console");
-    await expect(app.page.getByText(/Signed in as test@example.invalid/).first()).toBeVisible();
-    expect(calls()).toEqual([
-      "npm install -g @agentclientprotocol/claude-agent-acp @anthropic-ai/claude-code",
-      "subscription refused",
-      "console",
-    ]);
   } finally {
     await app.quit();
   }

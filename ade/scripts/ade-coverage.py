@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Verify ADE registry coverage (core, Tauri, web) and window tests.
+"""Verify that plans/ade-t3-parity.md covers every registry of the desktop app (core, host, native window, tests).
 
 Dynamically extracts canonical registries directly from the current repository tree:
-  1.  web_commands          - ade/web/src/keys.ts (COMMANDS)
-  2.  tauri_commands        - ade/tauri/src/**/*.rs (every #[tauri::command] fn)
-  3.  tauri_events          - ade/tauri/src/**/*.rs (every .emit / .emit_to event name)
-  4.  tauri_ipc_actions     - ade/tauri/src/{ipc,forge,os,main}.rs enums (SessionAction, ForgeKind, ForgeAction, Opened, Bench)
+  1.  window_commands       - ade/src/ui/keys/commands.rs (every spec(...) of the keymap)
+  2.  host_functions        - every public function of ade/host/src that the window (ade/src) calls or passes on
+  3.  host_events           - every event name ade/host/src and ade/src give to .emit / .emit_to
+  4.  host_actions          - enums SessionAction, ForgeKind, ForgeAction, Opened (ade/host/src) and Bench (ade/src/bench.rs)
   5.  core_settings         - ade/core/src/store.rs & wake.rs (Settings, nested structs, enums)
   6.  core_events           - ade/core/src/event.rs (Event enum variants)
   7.  core_agents           - ade/core/src/agents/mod.rs (Agent adapters + KNOWN agents)
@@ -15,21 +15,31 @@ Dynamically extracts canonical registries directly from the current repository t
   11. core_review           - ade/core/src/review_git.rs (ReviewMode, DiffScope, CommitMode, CommitErrorKind)
   12. core_worktree         - ade/core/src/workspace/{plan,job,recover}.rs (Mode, Stage, Event, RecoverKind, Keep)
   13. core_policy           - ade/core/src/policy.rs (Policy fields)
-  14. ade_cli_flags         - ade/tauri/src/main.rs CLI flags
-  15. web_routes_and_e2e    - ade/web/src/router.tsx routes + ade/web/e2e/*.e2e.ts suites
-  16. window_tests          - plans/ade-tauri-window-tests.md (every window test entry)
+  14. app_flags             - flags of ade/src/bench.rs (asked) and ade/host/src/lib.rs (command, HARNESS)
+  15. window_places_and_e2e - ade/src/ui/nav.rs (Page, BotPlace, Go) + ade/web/e2e/*.e2e.ts suites
+  16. window_tests          - plans/ade-tauri-window-tests.md (every window test of 0.1.138)
+
+Until the window was rewritten in gpui, registries 1 to 4, 14 and 15 read ade/web/src and ade/tauri. None was dropped;
+these entries went with their subject, and nothing replaces them:
+  - the web page's own marks first_paint, mark and finish_bench: ade/src/bench.rs measures without a page;
+  - pop_out, reveal_pop_out, request_pop_in and return_pop_out with the events return_pop_out and popped_in: a popped
+    out tab is a second window of the same process (ade/src/ui/workspace/popout.rs), so the host has no part in it;
+  - --remote-debugging-port, which was Chromium's: --harness starts the app for the end to end tests;
+  - the router's paths: Page, BotPlace and Go name what the window can show.
+A host function that no window code calls is no entry: a row that still names one fails as stale.
 
 Coverage matching is strictly exact on backticked tokens in the `Źródło` column of valid 6-column
 Markdown tables (with `{a,b}` brace expansion). Prose outside tables or outside backticks never
 counts toward coverage, so adding a new entry to any registry fails the check until explicitly mapped.
 
-Works with `--actions` pointing to either `plans/ade-t3-evidence/ade-actions.md` or any combined
-target table such as `plans/ade-t3-parity.md`.
+Works with any `--actions` table of the same columns. The frozen audit register plans/ade-t3-evidence/ade-actions.md
+names the entries of the old app, so it can no longer pass; the parity table keeps its IDs as aliases.
 """
 
 from __future__ import annotations
 
 import argparse
+import functools
 import glob
 import json
 import os
@@ -60,19 +70,18 @@ VALID_STATES = {
 }
 
 PLACEHOLDERS = {"", "-", "—", "do uzupełnienia", "todo", "tbd", "brak"}
-# ade/src/ and ade/locales/ were the app until 0.1.138: those paths are in tag v0.1.138, not in this tree.
-REPO_PATH_RE = re.compile(r"^(?:cli|ade(?!/(?:src|locales)/)|docs|plugins|plans|site|\.github)/[^\s`#]*")
+REPO_PATH_RE = re.compile(r"^(?:cli|ade|docs|plugins|plans|site|\.github)/[^\s`#]*")
 
 # Prefixes owned by ade-coverage.py so stale/deleted keys in `Źródło` are also caught.
 KNOWN_KEY_PREFIXES = (
-    "ade/web/src/keys.ts#",
-    "TauriCmd.",
-    "TauriEvent.",
+    "ade/src/ui/keys/commands.rs#",
+    "HostFn.",
+    "HostEvent.",
     "SessionAction.",
     "ForgeKind.",
     "ForgeAction.",
     "Opened.",
-    "TauriBench.",
+    "Bench.",
     "Settings.",
     "Notifications.",
     "Scripts.",
@@ -103,6 +112,15 @@ KNOWN_KEY_PREFIXES = (
     "RecoverKind.",
     "RecoverKeep.",
     "Policy.",
+    "Flag.",
+    "Page.",
+    "BotPlace.",
+    "Go.",
+    # The registries of the app before gpui: a row that still names one is stale.
+    "ade/web/src/keys.ts#",
+    "TauriCmd.",
+    "TauriEvent.",
+    "TauriBench.",
     "TauriFlag.",
     "WebRoute.",
     "WinTest.",
@@ -137,7 +155,7 @@ class RegistryReport:
 
 
 # ------------------------------------------------------------------------------------------------
-# Brace-aware Rust and TypeScript comment/test stripping
+# Brace-aware Rust comment/test stripping
 
 
 def read_text(path: Path) -> str:
@@ -246,6 +264,7 @@ def _find_matching_brace(text: str, open_idx: int) -> int:
     return n - 1
 
 
+@functools.lru_cache(maxsize=None)
 def strip_rust_comments_and_tests(text: str) -> str:
     """Remove comments and `#[cfg(test)]` items/modules without truncating code after them."""
     clean = strip_rust_comments(text)
@@ -285,44 +304,6 @@ def strip_rust_comments_and_tests(text: str) -> str:
                 _blank_span(chars, start, end + 1)
                 break
             i += 1
-    return "".join(chars)
-
-
-def strip_ts_comments(text: str) -> str:
-    """Blank out // and /* */ comments in TypeScript while preserving string literals."""
-    chars = list(text)
-    n = len(text)
-    i = 0
-    while i < n:
-        ch = text[i]
-        if ch in ('"', "'", "`"):
-            quote = ch
-            i += 1
-            while i < n:
-                if text[i] == "\\":
-                    i += 2
-                    continue
-                if text[i] == quote:
-                    i += 1
-                    break
-                i += 1
-            continue
-        if ch == "/" and i + 1 < n and text[i + 1] == "/":
-            start = i
-            end = text.find("\n", i)
-            if end == -1:
-                end = n
-            _blank_span(chars, start, end)
-            i = end
-            continue
-        if ch == "/" and i + 1 < n and text[i + 1] == "*":
-            start = i
-            end = text.find("*/", i + 2)
-            end = n if end == -1 else end + 2
-            _blank_span(chars, start, end)
-            i = end
-            continue
-        i += 1
     return "".join(chars)
 
 
@@ -415,84 +396,190 @@ def extract_rust_struct_fields(path: Path, struct_name: str, prefix: str, regist
 
 
 # ------------------------------------------------------------------------------------------------
-# Dynamic registry extractors (core + Tauri + web + window tests)
+# Dynamic registry extractors (window, host, core, tests)
 
 
-def extract_web_commands(root: Path) -> list[RegistryItem]:
-    keys_path = root / "ade/web/src/keys.ts"
-    clean = strip_ts_comments(read_text(keys_path))
-    # A mapped array inside COMMANDS can itself end in "] as const".
-    m = re.search(r"export const COMMANDS\s*=\s*\[(.*?)\]\s*as const\s*(?:satisfies\s+[^;]+)?;", clean, re.S)
-    if not m:
-        raise RuntimeError("Could not locate COMMANDS in ade/web/src/keys.ts")
-    items: list[RegistryItem] = []
-    seen: set[str] = set()
-    body = m.group(1)
-    for spread in re.findall(r"\.\.\.(\w+)\s*,", body):
-        definition = re.search(rf"const\s+{re.escape(spread)}\s*=\s*([^;]+);", clean)
-        if not definition:
-            raise RuntimeError(f"Unresolved COMMANDS spread: {spread}")
-        body += "\n" + definition.group(1)
-    ids = re.findall(r'id:\s*"([^"]+)"', body)
-    mapped = re.compile(
-        r"\(\[([\d,\s]+)\]\s*as const\)\.map\(\((\w+)\)\s*=>\s*\(\{\s*"
-        r"id:\s*`([^`]+)\$\{\2\}`"
-    )
-    for numbers, _, prefix in mapped.findall(body):
-        ids.extend(prefix + n.strip() for n in numbers.split(",") if n.strip())
-    if len(ids) != len(re.findall(r"\bid:\s*", body)) + sum(
-        len([n for n in numbers.split(",") if n.strip()]) - 1 for numbers, _, _ in mapped.findall(body)
-    ):
-        raise RuntimeError("Unrecognized web command id in COMMANDS")
-    for cid in ids:
-        key = f"ade/web/src/keys.ts#{cid}"
-        if key not in seen:
-            seen.add(key)
-            items.append(RegistryItem(key, "web_commands", "ade/web/src/keys.ts"))
-    return items
-
-
-def extract_tauri_commands(root: Path) -> list[RegistryItem]:
-    items: list[RegistryItem] = []
-    seen: set[str] = set()
-    for p in sorted((root / "ade/tauri/src").rglob("*.rs")):
-        raw = read_text(p)
-        if not raw.strip():
+def window_files(root: Path) -> list[tuple[str, str]]:
+    """The window's own source without comments and tests: not the end to end driver or the pieces drawn
+    beside the web page for comparison."""
+    base = root / "ade/src"
+    out = []
+    for p in sorted(base.rglob("*.rs")):
+        rel = p.relative_to(base)
+        if rel.parts[0] in {"e2e", "e2e.rs"} or "pieces" in rel.parts or "tests" in rel.parts or rel.name.endswith("tests.rs"):
             continue
-        clean = strip_rust_comments_and_tests(raw)
-        rel = p.relative_to(root).as_posix()
-        pattern = r"#\[tauri::command[^\]]*\](?:\s*#\[[^\]]*\])*\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([a-z_][a-z0-9_]*)"
-        for fn in re.findall(pattern, clean):
-            key = f"TauriCmd.{fn}"
-            if key not in seen:
-                seen.add(key)
-                items.append(RegistryItem(key, "tauri_commands", rel))
-    return items
+        out.append((p.relative_to(root).as_posix(), strip_rust_comments_and_tests(read_text(p))))
+    return out
 
 
-def extract_tauri_events(root: Path) -> list[RegistryItem]:
+def host_files(root: Path) -> list[tuple[str, str]]:
+    base = root / "ade/host/src"
+    return [
+        (p.relative_to(root).as_posix(), strip_rust_comments_and_tests(read_text(p)))
+        for p in sorted(base.rglob("*.rs"))
+        if "tests" not in p.relative_to(base).with_suffix("").parts and not p.name.endswith("_tests.rs")
+    ]
+
+
+def extract_window_commands(root: Path) -> list[RegistryItem]:
+    rel = "ade/src/ui/keys/commands.rs"
+    clean = strip_rust_comments_and_tests(read_text(root / rel))
+    body = extract_rust_block(clean, r"\bfn\s+commands\s*\([^)]*\)\s*->\s*Vec<Spec>\s*\{")
+    ids = re.findall(r'\bspec\(\s*"([^"]+)"', body)
+    ranges = re.findall(r'\((\d+)\.\.=(\d+)\)\.map\(\|(\w+)\|\s*spec\(\s*&format!\(\s*"([^"{]+)\{(\w+)\}"\s*\)', body)
+    for first, last, _, prefix, _ in ranges:
+        ids.extend(f"{prefix}{n}" for n in range(int(first), int(last) + 1))
+    if not ids or len(re.findall(r"\bspec\(", body)) != len(re.findall(r'\bspec\(\s*"', body)) + len(ranges):
+        raise RuntimeError(f"Unrecognized command id in {rel}")
+    return [RegistryItem(f"{rel}#{cid}", "window_commands", rel) for cid in dict.fromkeys(ids)]
+
+
+def _use_paths(text: str, crate: str) -> dict[str, list[str]]:
+    """Every name that a `use` of `crate` brings in, with its path inside the crate."""
+    names: dict[str, list[str]] = {}
+
+    def walk(tree: str, prefix: list[str]) -> None:
+        tree = tree.strip()
+        brace = tree.find("{")
+        if brace >= 0:
+            inner = prefix + [seg.strip() for seg in tree[:brace].split("::") if seg.strip()]
+            depth, part = 0, ""
+            for ch in tree[brace + 1 : tree.rindex("}")] + ",":
+                depth += {"{": 1, "}": -1}.get(ch, 0)
+                if ch == "," and depth == 0:
+                    if part.strip():
+                        walk(part, inner)
+                    part = ""
+                else:
+                    part += ch
+            return
+        m = re.fullmatch(r"(\w+(?:::\w+)*)(?:\s+as\s+(\w+))?", tree)
+        if not m:
+            return
+        path = prefix + m.group(1).split("::")
+        if path[-1] == "self":
+            path.pop()
+        names[m.group(2) or path[-1]] = path
+
+    for m in re.finditer(r"\buse\s+([^;]+);", text):
+        walk(m.group(1), [])
+    return {name: path[1:] for name, path in names.items() if path[0] == crate}
+
+
+def extract_host_functions(root: Path) -> list[RegistryItem]:
+    """Two functions of one name are told apart by their modules, `HostFn.bots::view`; any other has its name alone."""
+    defined: dict[str, list[str]] = {}
+    where: dict[tuple[str, str], str] = {}
+    passed_on: dict[str, str] = {}
+    files = host_files(root)
+
+    def module_of(rel: str) -> str:
+        return "::".join(seg for seg in Path(rel).with_suffix("").parts[3:] if seg not in {"lib", "mod"})
+
+    placed = {}
+    for rel, text in files:
+        for file, name in re.findall(r'#\[path = "([^"]+)"\]\s*(?:pub(?:\([^)]*\))? )?mod (\w+);', text):
+            placed[(Path(rel).parent / file).as_posix()] = f"{module_of(rel)}::{name}"
+    for rel, text in files:
+        module = placed.get(rel) or module_of(rel)
+        # The code is formatted, so what starts a line is no method.
+        for name in re.findall(r"^pub (?:async )?(?:unsafe )?fn ([a-z_]\w*)", text, re.M):
+            defined.setdefault(name, []).append(module)
+            where[name, module] = rel
+        passed_on[module] = " ".join(re.findall(r"^pub use ([^;]+);", text, re.M))
+    called: dict[str, set[str]] = {}
+    for _, text in window_files(root):
+        imported = _use_paths(text, "ade_host")
+        body = re.sub(r"\buse\s+[^;]+;", "", text)
+        for m in re.finditer(r"(?<![\w.:])((?:[a-z_]\w*::)*)([a-z_]\w*)\b(?!::|!)", body):
+            path = m.group(1).split("::")[:-1] + [m.group(2)]
+            if path[0] == "ade_host":
+                path = path[1:]
+            elif path[0] in imported:
+                path = imported[path[0]] + path[1:]
+            else:
+                continue
+            if not path or path[-1] not in defined:
+                continue
+            modules, asked = defined[path[-1]], "::".join(path[:-1])
+            given = re.findall(r"[\w*]+", passed_on.get(asked, ""))
+            # A module may only pass the function on, by its name or with all of its module.
+            found = [mod for mod in modules if mod == asked] or [
+                mod for mod in modules if path[-1] in given or ("*" in given and mod.rsplit("::", 1)[-1] in given)
+            ]
+            if found:
+                called.setdefault(path[-1], set()).add(found[0])
+    return [
+        RegistryItem(f"HostFn.{name}" if len(mods) == 1 else f"HostFn.{mod}::{name}", "host_functions", where[name, mod])
+        for name, mods in sorted(called.items())
+        for mod in sorted(mods)
+    ]
+
+
+# Calls of .emit whose event name is a variable, by file: the text that gives the name. The names a relay passes on are
+# read where it is called.
+EMIT_RELAYS = {
+    "ade/host/src/shell.rs": None,
+    "ade/host/src/linked_hosts.rs": None,
+    "ade/host/src/linked_hosts/hosts.rs": None,
+    # What the paired devices hear, over HTTP.
+    "ade/host/src/client_access.rs": None,
+    "ade/host/src/desktop/trackpad.rs": r'Some\(\(\s*"([^"]+)"',
+}
+
+
+def extract_host_events(root: Path) -> list[RegistryItem]:
+    files = dict(host_files(root))
+    window = window_files(root)
     found: dict[str, str] = {}
-    for p in sorted((root / "ade/tauri/src").rglob("*.rs")):
-        raw = read_text(p)
-        if not raw.strip():
-            continue
-        clean = strip_rust_comments_and_tests(raw)
-        rel = p.relative_to(root).as_posix()
-        for ev in re.findall(r'\.emit_to\(\s*[^,]+,\s*"([^"]+)"', clean):
-            found.setdefault(f"TauriEvent.{ev}", rel)
-        for ev in re.findall(r'\.emit\(\s*"([^"]+)"', clean):
-            found.setdefault(f"TauriEvent.{ev}", rel)
-    return [RegistryItem(k, "tauri_events", loc) for k, loc in sorted(found.items())]
+
+    def constant(rel: str, path: str) -> str | None:
+        """The string that a constant holds, by its path from this file."""
+        *mods, name = path.split("::")
+        here = Path(rel).with_suffix("")
+        for mod in mods:
+            here = here.parent if mod == "super" else here / mod
+        # A bare name may be imported from a parent.
+        for module in [here] if mods else [here, *here.parents]:
+            m = re.search(rf'\bconst {name}: &str = "([^"]+)";', files.get(f"{module.as_posix()}.rs", ""))
+            if m:
+                return m.group(1)
+        return None
+
+    relays = set()
+    for rel, text in [*files.items(), *window]:
+        for first, second in re.findall(r"\.emit(?:_to\(\s*[^,]+,|\()\s*(?:\"([^\"]+)\"|([\w:]+)\s*,)", text):
+            if first:
+                found.setdefault(first, rel)
+            elif re.search(r"[A-Z]", second):
+                name = constant(rel, second)
+                if name is None:
+                    raise RuntimeError(f"Unresolved event name in {rel}: {second}")
+                found.setdefault(name, rel)
+            else:
+                if rel not in EMIT_RELAYS:
+                    raise RuntimeError(f"Event name in a variable in {rel}: {second}; see EMIT_RELAYS")
+                relays.add(rel)
+                for name in re.findall(EMIT_RELAYS[rel], text) if EMIT_RELAYS[rel] else []:
+                    found.setdefault(name, rel)
+    if set(EMIT_RELAYS) - relays:
+        raise RuntimeError(f"EMIT_RELAYS names files that relay no event: {sorted(set(EMIT_RELAYS) - relays)}")
+    for rel, text in window:
+        for name in re.findall(r"\b(?:host::on(?:_in)?|refresh_on)(?:::<[^(]*>)?\(\s*\"([^\"]+)\"", text):
+            if name not in found:
+                raise RuntimeError(f"{rel} waits for the event {name}, which nothing emits")
+    return [RegistryItem(f"HostEvent.{name}", "host_events", rel) for name, rel in sorted(found.items())]
 
 
-def extract_tauri_ipc_actions(root: Path) -> list[RegistryItem]:
-    items: list[RegistryItem] = []
-    items.extend(extract_rust_enum_variants(root / "ade/tauri/src/ipc.rs", "SessionAction", "SessionAction", "tauri_ipc_actions", root))
-    items.extend(extract_rust_enum_variants(root / "ade/tauri/src/forge.rs", "ForgeKind", "ForgeKind", "tauri_ipc_actions", root))
-    items.extend(extract_rust_enum_variants(root / "ade/tauri/src/forge.rs", "ForgeAction", "ForgeAction", "tauri_ipc_actions", root))
-    items.extend(extract_rust_enum_variants(root / "ade/tauri/src/os.rs", "Opened", "Opened", "tauri_ipc_actions", root))
-    items.extend(extract_rust_enum_variants(root / "ade/tauri/src/main.rs", "Bench", "TauriBench", "tauri_ipc_actions", root))
-    return items
+def extract_host_actions(root: Path) -> list[RegistryItem]:
+    host = root / "ade/host/src"
+    return [
+        *extract_rust_enum_variants(host / "ipc.rs", "SessionAction", "SessionAction", "host_actions", root),
+        *extract_rust_enum_variants(host / "forge.rs", "ForgeKind", "ForgeKind", "host_actions", root),
+        *extract_rust_enum_variants(host / "forge.rs", "ForgeAction", "ForgeAction", "host_actions", root),
+        *extract_rust_enum_variants(host / "os.rs", "Opened", "Opened", "host_actions", root),
+        *extract_rust_enum_variants(root / "ade/src/bench.rs", "Bench", "Bench", "host_actions", root),
+    ]
 
 
 def extract_core_settings(root: Path) -> list[RegistryItem]:
@@ -573,31 +660,32 @@ def extract_core_policy(root: Path) -> list[RegistryItem]:
     return extract_rust_struct_fields(root / "ade/core/src/policy.rs", "Policy", "Policy", "core_policy", root)
 
 
-def extract_ade_cli_flags(root: Path) -> list[RegistryItem]:
-    items: list[RegistryItem] = []
+def extract_app_flags(root: Path) -> list[RegistryItem]:
+    bench, lib = "ade/src/bench.rs", "ade/host/src/lib.rs"
+    asked = extract_rust_block(strip_rust_comments_and_tests(read_text(root / bench)), r"\bfn\s+asked\s*\([^)]*\)[^{]*\{")
+    host = strip_rust_comments_and_tests(read_text(root / lib))
+    command = extract_rust_block(host, r"\bfn\s+command\s*\([^)]*\)[^{]*\{")
+    flags = {flag: bench for flag in re.findall(r'"(--[a-z0-9-]+)"', asked)}
+    flags |= {flag: lib for flag in re.findall(r'"(--[a-z0-9-]+)"', command) + re.findall(r'const HARNESS: &str = "(--[a-z0-9-]+)"', host)}
+    for path in re.findall(r"\b((?:\w+::)+)FLAG\b", command):
+        rel = f"ade/host/src/{path.removesuffix('::').replace('::', '/')}.rs"
+        m = re.search(r'\bconst FLAG: &str = "(--[a-z0-9-]+)"', read_text(root / rel))
+        if not m:
+            raise RuntimeError(f"Could not locate FLAG in {rel}")
+        flags[m.group(1)] = rel
+    return [RegistryItem(f"Flag.{flag}", "app_flags", rel) for flag, rel in sorted(flags.items())]
 
-    tauri_main = strip_rust_comments_and_tests(read_text(root / "ade/tauri/src/main.rs"))
-    tauri_fn = extract_rust_block(tauri_main, r"\bfn\s+main\s*\(\s*\)\s*\{")
-    tauri_flags = sorted(
-        set(
-            re.findall(r'(?:arg|strip_prefix)\(\s*"(--[a-z0-9-]+=?)"\s*\)', tauri_fn)
-            + re.findall(r'"(--[a-z0-9-]+=?)"\s*=>', tauri_fn)
-        )
-    )
-    for fl in tauri_flags:
-        items.append(RegistryItem(f"TauriFlag.{fl}", "ade_cli_flags", "ade/tauri/src/main.rs (fn main)"))
 
-    return items
-
-
-def extract_web_routes_and_e2e(root: Path) -> list[RegistryItem]:
-    items: list[RegistryItem] = []
-    router = strip_ts_comments(read_text(root / "ade/web/src/router.tsx"))
-    for route in re.findall(r'path:\s*"([^"]+)"', router):
-        items.append(RegistryItem(f"WebRoute.{route}", "web_routes_and_e2e", "ade/web/src/router.tsx"))
+def extract_window_places_and_e2e(root: Path) -> list[RegistryItem]:
+    nav = root / "ade/src/ui/nav.rs"
+    items = [
+        item
+        for enum in ("Page", "BotPlace", "Go")
+        for item in extract_rust_enum_variants(nav, enum, enum, "window_places_and_e2e", root)
+    ]
     for p in sorted((root / "ade/web/e2e").glob("*.e2e.ts")):
         rel = p.relative_to(root).as_posix()
-        items.append(RegistryItem(rel, "web_routes_and_e2e", rel))
+        items.append(RegistryItem(rel, "window_places_and_e2e", rel))
     return items
 
 
@@ -611,14 +699,18 @@ def extract_window_tests(root: Path) -> list[RegistryItem]:
         if key not in seen:
             seen.add(key)
             items.append(RegistryItem(key, "window_tests", "plans/ade-tauri-window-tests.md"))
+    # The list says where each behaviour is tested today, so the files it links to in this tree must be there.
+    gone = sorted({link for link in re.findall(r"\]\(\.\./([^)#]+)", text) if not (root / link).exists()})
+    if gone:
+        raise RuntimeError(f"plans/ade-tauri-window-tests.md links to files that are gone: {', '.join(gone)}")
     return items
 
 
 ALL_EXTRACTORS = [
-    ("web_commands", extract_web_commands),
-    ("tauri_commands", extract_tauri_commands),
-    ("tauri_events", extract_tauri_events),
-    ("tauri_ipc_actions", extract_tauri_ipc_actions),
+    ("window_commands", extract_window_commands),
+    ("host_functions", extract_host_functions),
+    ("host_events", extract_host_events),
+    ("host_actions", extract_host_actions),
     ("core_settings", extract_core_settings),
     ("core_events", extract_core_events),
     ("core_agents", extract_core_agents),
@@ -628,8 +720,8 @@ ALL_EXTRACTORS = [
     ("core_review", extract_core_review),
     ("core_worktree", extract_core_worktree),
     ("core_policy", extract_core_policy),
-    ("ade_cli_flags", extract_ade_cli_flags),
-    ("web_routes_and_e2e", extract_web_routes_and_e2e),
+    ("app_flags", extract_app_flags),
+    ("window_places_and_e2e", extract_window_places_and_e2e),
     ("window_tests", extract_window_tests),
 ]
 
@@ -844,7 +936,7 @@ def check_registries(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Verify ADE registry coverage (core, Tauri, web, window tests) against an actions/parity table."
+        description="Verify ADE registry coverage (window, host, core, tests) against an actions/parity table."
     )
     parser.add_argument(
         "--repo-root",

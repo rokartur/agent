@@ -9,7 +9,6 @@ import {
   Fragment,
   useEffect,
   useRef,
-  type CSSProperties,
   type KeyboardEvent,
   type MouseEvent,
   type PointerEvent,
@@ -17,7 +16,7 @@ import {
 } from "react";
 import { Figure } from "./bots-figure";
 import { brands } from "./brands";
-import { groupGlyphs, projectGlyphs } from "./project-glyphs";
+import { projectGlyphs } from "./project-glyphs";
 import { Brand, Icon } from "./icon";
 import type { Status } from "./ipc";
 import {
@@ -219,28 +218,6 @@ export function ProjectMark({
   );
 }
 
-/** A color picked outside the palette, as the variable the palette's names set in sidebar.css. */
-export const customColor = (color: string | null | undefined) =>
-  color && /^#[a-f0-9]{6}$/i.test(color) ? ({ "--sb-color": color } as CSSProperties) : undefined;
-
-/** A thread group's icon in its color: a glyph, an emoji or a monogram. */
-export function GroupMark({ icon, color, className }: Pick<ThreadGroup, "icon" | "color"> & { className?: string }) {
-  const glyph = Object.values(groupGlyphs)
-    .flat()
-    .find((name) => icon === "iconly:" + name);
-  return (
-    <span
-      className={cn("sb-group-icon", className)}
-      data-color={color ?? undefined}
-      data-glyph={glyph}
-      style={customColor(color)}
-      aria-hidden
-    >
-      {icon && !icon.startsWith("iconly:") ? icon : <Icon name={glyph ?? "layers"} className="size-[1.15em]" />}
-    </span>
-  );
-}
-
 function AgentMark({ agent, accent }: { agent: string; accent?: unknown }) {
   const color = typeof accent === "string" && /^#[a-fA-F0-9]{6}$/.test(accent) ? accent : undefined;
   return (
@@ -312,10 +289,6 @@ export type ThreadCardProps = {
   /** The group's color behind an outline row (`sidebarThreadGroupTint`). */
   tint?: string | null;
   lastInGroup?: boolean;
-  /** The group's line leads through this row to the open thread, or ends at it. */
-  trail?: "through" | "end";
-  /** The open thread a folded group keeps, over the others. */
-  stacked?: boolean;
   /** ADE's toggle under a parent: its crew, or its folded children. */
   childToggle?: string | null;
   /** Picked by a settle sweep, or the row a drag lands on. */
@@ -522,10 +495,7 @@ export function ThreadCard(props: ThreadCardProps) {
       className={cn("sb-item", variant === "outline" && "sb-outline-item")}
       data-depth={props.depth ?? 0}
       data-last={props.lastInGroup ? "true" : undefined}
-      data-color={props.tint ?? undefined}
-      data-trail={props.trail}
-      data-stacked={props.stacked ? "true" : undefined}
-      style={customColor(props.tint)}
+      data-tint={props.tint ?? undefined}
     >
       {variant === "outline" && <span aria-hidden className="sb-connector" />}
       {node}
@@ -892,8 +862,6 @@ export function GroupHeader(props: {
   count: number;
   urgency: Status | null;
   tint: boolean;
-  /** Rows follow under the heading. */
-  open?: boolean;
   target?: boolean;
   /** In Pinned and Active a drag of the heading moves the group with its members (BAR-60). */
   draggable?: boolean;
@@ -905,11 +873,8 @@ export function GroupHeader(props: {
     <div
       className="sb-group"
       data-group={group.id}
-      data-color={group.color ?? undefined}
-      data-tint={props.tint && group.color ? "true" : undefined}
-      data-open={props.open ? "true" : undefined}
+      data-color={props.tint && group.color ? group.color : undefined}
       data-drop={props.target ? "true" : undefined}
-      style={customColor(group.color)}
       draggable={props.draggable}
     >
       <button
@@ -922,14 +887,16 @@ export function GroupHeader(props: {
           props.onMenu({ x: event.clientX, y: event.clientY });
         }}
       >
-        <Chevron expanded={!group.collapsed} />
-        <GroupMark icon={group.icon} color={group.color} />
+        <span className="sb-group-icon" aria-hidden>
+          {group.icon ?? <Icon name="layers" className="size-3.5" />}
+        </span>
         <span className="sb-group-name">{group.name}</span>
         {group.collapsed && props.urgency ? (
           <Urgency status={props.urgency} />
         ) : (
           <span className="sb-count">{props.count}</span>
         )}
+        <Chevron expanded={!group.collapsed} />
       </button>
       <button
         type="button"

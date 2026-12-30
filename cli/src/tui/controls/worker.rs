@@ -22,6 +22,7 @@ pub(in crate::tui) enum Choice {
     SaveModel(String),
     Effort(String),
     Speed(String),
+    CyberAccess(String),
     EffortPanel { model: Option<String>, level: String, source: &'static str, ultracode: bool, save: bool, save_model: bool },
     Mode(Mode),
     Plan,
@@ -124,6 +125,10 @@ impl Work {
                     Choice::Speed(speed) => {
                         agent.speed.clone_from(speed);
                         format!("Speed: {speed}")
+                    }
+                    Choice::CyberAccess(program) => {
+                        agent.cyber_access.clone_from(program);
+                        format!("Cyber Access: {program}")
                     }
                     Choice::Mode(mode) => {
                         agent.session.save_options(*mode, &agent.model, &agent.effort, Some(&Plan::Off))?;

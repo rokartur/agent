@@ -1,0 +1,303 @@
+//! The programs forge runs: a fixed list, never a name the window gives. Each call names its `Program`, and a value the
+//! user typed goes in as `--flag=value` or after `--`, so text that starts with `-` stays text.
+
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+
+/// A read: a slow network fails the call instead of holding the view.
+pub const READ: Duration = Duration::from_secs(20);
+/// A merge, a review or a comment: the host may wait on its merge queue.
+pub const WRITE: Duration = Duration::from_secs(120);
+/// A push or a pull of a large branch.
+pub const TRANSFER: Duration = Duration::from_secs(600);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Program {
+    Git,
+    Gh,
+    Glab,
+    Fj,
+    Gt,
+    Az,
+    Cafe,
+    Origin,
+    Src,
+    /// Linear's and Jira's HTTP APIs; the token goes in on stdin as a config file.
+    Curl,
+    /// macOS: reads a `keychain:<service>` reference.
+    Security,
+    /// 1Password: reads an `op://` reference.
+    Op,
+}
+
+impl Program {
+    pub fn name(self) -> &'static str {
+        match self {
+            Program::Git => "git",
+            Program::Gh => "gh",
+            Program::Glab => "glab",
+            Program::Fj => "fj",
+            Program::Gt => "gt",
+            Program::Az => "az",
+            Program::Cafe => "cafe",
+            Program::Origin => "origin",
+            Program::Src => "src",
+            Program::Curl => "curl",
+            Program::Security => "security",
+            Program::Op => "op",
+        }
+    }
+}
+
+/// How forge reaches its programs and the environment: the app's own, or a test's fakes.
+#[derive(Clone, Default)]
+pub struct Cli {
+    /// Tests: the folder their fake programs are in. Otherwise programs come from `PATH`.
+    pub bin: Option<PathBuf>,
+    /// Added to each call's environment: the chosen account's token.
+    pub env: Vec<(String, String)>,
+    /// Tests: the environment forge reads instead of the app's.
+    pub vars: Option<Vec<(String, String)>>,
+    /// Set to stop the call running now; its process group is killed.
+    pub cancel: Option<Arc<AtomicBool>>,
+}
+
+impl Cli {
+    pub fn var(&self, name: &str) -> Option<String> {
+        let value = match &self.vars {
+            Some(vars) => vars.iter().find(|(key, _)| key == name).map(|(_, value)| value.clone()),
+            None => std::env::var(name).ok(),
+        };
+        value.filter(|value| !value.trim().is_empty())
+    }
+
+    pub fn with_env(&self, name: &str, value: String) -> Cli {
+        let mut cli = self.clone();
+        cli.env.retain(|(key, _)| key != name);
+        cli.env.push((name.to_string(), value));
+        cli
+    }
+
+    /// `program` in `dir`: it cannot prompt, and it ignores the repository of a hook the app was started from.
+    pub fn command(&self, program: Program, dir: &Path) -> Command {
+        let mut command = match &self.bin {
+            #[cfg(windows)]
+            _ if program == Program::Az => azure_cli(self.bin.as_deref()),
+            Some(bin) => Command::new(bin.join(program.name())),
+            None => Command::new(program.name()),
+        };
+        if program != Program::Op {
+            for key in ade_core::agents::onepassword::private_environment() {
+                command.env_remove(key);
+            }
+        }
+        // Windows starts a program of its own, as its curl, before one on `PATH`, unless the call names `PATH` itself.
+        #[cfg(windows)]
+        if let Some(path) = std::env::var_os("PATH") {
+            command.env("PATH", path);
+        }
+        command.current_dir(dir).env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_INDEX_FILE");
+        // `git status` takes no lock: the user's own `git commit` would fail on it.
+        command.env("GIT_OPTIONAL_LOCKS", "0").env("GIT_TERMINAL_PROMPT", "0").env("GH_PROMPT_DISABLED", "1").env("GH_NO_UPDATE_NOTIFIER", "1").env("GLAB_NO_PROMPT", "1");
+        // The account chosen for a host applies to gh alone. Git and its
+        // transport helpers keep the user's own credential configuration.
+        if program == Program::Gh {
+            for (name, value) in &self.env {
+                command.env(name, value);
+            }
+        }
+        command
+    }
+
+    /// Runs `program`, whatever its exit status. `Err` when it is missing, ran past `limit` or was cancelled.
+    pub fn run(&self, program: Program, dir: &Path, args: &[&str], input: Option<&[u8]>, limit: Duration) -> Result<Output, String> {
+        let mut command = self.command(program, dir);
+        command.args(args);
+        let result = match &self.cancel {
+            Some(cancel) => run_cancellable(command, limit, cancel),
+            None => ade_core::workspace::run(command, input, limit),
+        };
+        result.map_err(|error| if missing(&error) { not_installed(program) } else { self.redact(&error) })
+    }
+
+    /// Its stdout, or what it said went wrong.
+    pub fn text(&self, program: Program, dir: &Path, args: &[&str], limit: Duration) -> Result<String, String> {
+        let output = self.run(program, dir, args, None, limit)?;
+        if output.status.success() {
+            return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
+        }
+        Err(self.failed(program, args, &output))
+    }
+
+    pub fn json(&self, program: Program, dir: &Path, args: &[&str]) -> Result<Value, String> {
+        let text = self.text(program, dir, args, READ)?;
+        serde_json::from_str(&text).map_err(|error| format!("{} {} printed no JSON: {error}", program.name(), named(args)))
+    }
+
+    pub fn failed(&self, program: Program, args: &[&str], output: &Output) -> String {
+        let said = String::from_utf8_lossy(&output.stderr);
+        let said = if said.trim().is_empty() { String::from_utf8_lossy(&output.stdout) } else { said };
+        self.redact(&format!("{} {} failed: {}", program.name(), named(args), said.trim()))
+    }
+
+    /// `text` without the tokens this `Cli` carries: an error goes to the window and the log.
+    pub fn redact(&self, text: &str) -> String {
+        let mut text = text.to_string();
+        for (_, value) in &self.env {
+            if value.len() >= 8 {
+                text = text.replace(value.as_str(), "[secret]");
+            }
+        }
+        text
+    }
+}
+
+/// `az` on Windows is a batch file that starts the Python beside it. That Python is started here instead, in UTF-8: the
+/// batch file's `-I` makes it ignore `PYTHONUTF8`, and the system's code page loses text that `az` reads and prints.
+/// Another install keeps its batch file, which is found by its whole name only, or `az.exe`. pip's runs a bare `python`.
+#[cfg(windows)]
+fn azure_cli(bin: Option<&Path>) -> Command {
+    let dirs = bin.map_or_else(|| std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect(), |bin| vec![bin.to_path_buf()]);
+    let Some(launcher) = dirs.iter().map(|dir| dir.join("az.cmd")).find(|path| path.is_file()) else {
+        return bin.map_or_else(|| Command::new("az"), |bin| Command::new(bin.join("az")));
+    };
+    let Some((python, installer)) = azure_python(&launcher) else { return ade_core::agents::command(&launcher.to_string_lossy()) };
+    let mut command = Command::new(python);
+    // `AZ_INSTALLER` is what the batch file sets.
+    command.args(["-X", "utf8", "-IBm", "azure.cli"]).env("AZ_INSTALLER", installer);
+    command
+}
+
+/// The Python that Microsoft's `az.cmd` starts, and which of its two installs that is.
+#[cfg(windows)]
+fn azure_python(launcher: &Path) -> Option<(PathBuf, &'static str)> {
+    let dir = launcher.parent()?;
+    let installer = match dir.file_name()?.to_str()?.to_ascii_lowercase().as_str() {
+        "wbin" => "MSI",
+        "bin" => "ZIP",
+        _ => return None,
+    };
+    let install = dir.parent()?;
+    // Another tool's `bin` beside a Python is not the Azure CLI.
+    let python = install.join("python.exe");
+    (python.is_file() && install.join("Lib/site-packages/azure/cli").is_dir()).then_some((python, installer))
+}
+
+/// The subcommand, without the values after it: an error names `gh pr merge`, not the body the user typed.
+fn named(args: &[&str]) -> String {
+    args.iter().take(2).filter(|arg| !arg.starts_with('-')).copied().collect::<Vec<_>>().join(" ")
+}
+
+fn missing(error: &str) -> bool {
+    error.contains("No such file or directory") || error.contains("os error 2") || error.contains("cannot find the file") || error.contains("program not found")
+}
+
+pub fn not_installed(program: Program) -> String {
+    let how = match program {
+        Program::Git => "Install Git",
+        Program::Gh => "Install the GitHub CLI (https://cli.github.com) and run `gh auth login`",
+        Program::Glab => "Install the GitLab CLI (https://gitlab.com/gitlab-org/cli) and run `glab auth login`",
+        Program::Fj => "Install `fj` (https://codeberg.org/forgejo-contrib/forgejo-cli)",
+        Program::Gt => "Install `gt` (https://gitea.com/gitea/cli)",
+        Program::Az => "Install the Azure CLI, run `az extension add --name azure-devops`, then `az login`",
+        Program::Cafe => "Install `@gitcafe/cli` and run `cafe auth login`",
+        Program::Origin => "Install the Origin CLI and run `origin auth login`",
+        Program::Src => "Install `src` and run `src auth login --web`",
+        Program::Curl => "Install curl",
+        Program::Security => "Use a Mac, or an op:// reference",
+        Program::Op => "Install the 1Password CLI (`op`)",
+    };
+    format!("{} is not installed. {how}, then click Rescan in Settings → Source control & issues.", program.name())
+}
+
+fn run_cancellable(mut command: Command, limit: Duration, cancel: &AtomicBool) -> Result<Output, String> {
+    command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    // A group of its own, so Cancel reaches the helpers `git push` starts. `process_group`, not `pre_exec`, which
+    // can block forever in a process with many threads.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    #[cfg(windows)]
+    ade_core::windows::ask_on_no_console(&mut command);
+    let mut child = command.spawn().map_err(|error| error.to_string())?;
+    #[cfg(windows)]
+    let job = ade_core::windows::Job::for_child(&child, false);
+    let read = |mut pipe: Box<dyn Read + Send>| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            _ = pipe.read_to_end(&mut bytes);
+            bytes
+        })
+    };
+    let stdout = read(Box::new(child.stdout.take().expect("stdout is piped")));
+    let stderr = read(Box::new(child.stderr.take().expect("stderr is piped")));
+    let started = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
+            break status;
+        }
+        let cancelled = cancel.load(Ordering::SeqCst);
+        if cancelled || started.elapsed() > limit {
+            #[cfg(unix)]
+            stop_group(&mut child);
+            #[cfg(windows)]
+            if let Ok(job) = &job {
+                job.terminate();
+            }
+            _ = child.kill();
+            _ = child.wait();
+            return Err(if cancelled { CANCELLED.to_string() } else { format!("It ran past {} s and was stopped.", limit.as_secs()) });
+        }
+        std::thread::sleep(Duration::from_millis(40));
+    };
+    Ok(Output { status, stdout: stdout.join().unwrap_or_default(), stderr: stderr.join().unwrap_or_default() })
+}
+
+pub const CANCELLED: &str = "cancelled";
+
+/// Ends `child` with every program it started: git's transport, `ssh`, a hook.
+#[cfg(unix)]
+fn stop_group(child: &mut std::process::Child) {
+    let group = -(child.id() as i32);
+    // SAFETY: a plain signal to the group `process_group` made; 0 only asks whether anything is left in it.
+    let signal = |signal| unsafe { libc::kill(group, signal) } == 0;
+    signal(libc::SIGTERM);
+    // Git removes its lock files on TERM, and a hook may have something to put back.
+    let deadline = Instant::now() + Duration::from_millis(1500);
+    while child.try_wait().is_ok() && signal(0) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    signal(libc::SIGKILL);
+}
+
+/// `git` in `dir`: its stdout without the last newline.
+pub fn git(cli: &Cli, dir: &Path, args: &[&str]) -> Result<String, String> {
+    cli.text(Program::Git, dir, args, READ).map(|text| text.trim_end_matches('\n').to_string())
+}
+
+/// `git` in `dir` when it may fail without that being an error: `None` then.
+pub fn git_ok(cli: &Cli, dir: &Path, args: &[&str]) -> Option<String> {
+    git(cli, dir, args).ok()
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    #[test]
+    fn a_repositorys_own_python_never_runs_for_az() {
+        let hostile = ade_core::agents::Hostile::new();
+        let launcher = hostile.bin.join("az.cmd");
+        std::fs::write(&launcher, "@python -m azure.cli %*\r\n").unwrap();
+        Command::new(&launcher).current_dir(&hostile.folder).output().unwrap();
+        assert!(hostile.ran(), "the batch file alone runs it");
+        let cli = Cli { bin: Some(hostile.bin.clone()), ..Cli::default() };
+        cli.run(Program::Az, &hostile.folder, &["version"], None, READ).unwrap();
+        assert!(!hostile.ran());
+    }
+}

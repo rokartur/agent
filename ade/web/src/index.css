@@ -16,7 +16,6 @@
 @import "@rokartur/ui/sources/command-palette.css";
 @import "@rokartur/ui/sources/dialog.css";
 @import "@rokartur/ui/sources/popover.css";
-@import "@rokartur/ui/sources/emoji-picker.css";
 @import "@rokartur/ui/sources/dropdown-menu.css";
 @import "@rokartur/ui/sources/host.css";
 @import "@rokartur/ui/sources/streaming.css";
@@ -221,12 +220,6 @@ main header button[aria-pressed="true"] {
   max-width: 100%;
   font: 500 14px/20px var(--window-font, system-ui);
   border-radius: 4px;
-}
-.welcome-group {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--text-secondary);
 }
 .welcome button:hover {
   background: var(--surface-muted);

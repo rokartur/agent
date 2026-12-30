@@ -494,7 +494,7 @@ function applyOne(thread: Thread, at: number, event: Event, seq?: number) {
       return;
     case "turn_start": {
       thread.failed = false;
-      // As `turns_of` in ade/tauri/src/diagnostics/feedback.rs counts turns: a prompt since the last turn began this.
+      // As `turns_of` in ade/host/src/diagnostics/feedback.rs counts turns: a prompt since the last turn began this.
       const prompted = thread.prompted ?? false;
       thread.prompted = false;
       return push({
@@ -538,7 +538,12 @@ function applyOne(thread: Thread, at: number, event: Event, seq?: number) {
     case "dispatched":
       return push({ kind: "divider", text: `Crew session started for ${event.task}` });
     case "gate":
-      return push({ kind: "gate", text: event.question });
+      return push({
+        kind: "gate",
+        text: event.options?.length
+          ? `${event.question}\n\n${event.options.map((option) => `- ${option}`).join("\n")}`
+          : event.question,
+      });
     case "report":
       return push({ kind: "report", session: event.session, title: event.title, text: event.text });
     case "woke":

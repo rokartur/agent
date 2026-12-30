@@ -1,0 +1,168 @@
+//! A Mermaid file as its diagram (`file-mermaid.tsx`). It is drawn as a picture: nothing in the file can load or run.
+
+use std::rc::Rc;
+use std::sync::{Arc, LazyLock};
+use std::time::Duration;
+
+use ade_host::file_preview::PreviewStat;
+use gpui_kit::base::ScrollbarAxis;
+use gpui_kit::prelude::*;
+use gpui_kit::{App, Context, Rgba, Role, SharedString, Subscription, SvgRenderer, Task, Window, base, div, px, relative, rgb};
+use onig::Regex;
+
+use super::view::{Load, Preview, Source, limited, load};
+use crate::i18n::tr;
+use crate::look::{Look, look, text};
+use crate::ui::kit::dialog::{Dialog, Header, body};
+use crate::ui::kit::scroll_area::ScrollArea;
+use crate::ui::mermaid::{self, Colors, Picture};
+
+/// The longest source a diagram is made of.
+const MAX: u64 = 65_536;
+const LIMIT: Duration = Duration::from_secs(6);
+const FAILED: &str = "Unable to render the diagram. Show Mermaid source to review or simplify it.";
+const BROKEN: &str = "Unable to display this diagram. Show Mermaid source to inspect it.";
+const UNSAFE: &str = "This diagram includes resources, markup or custom configuration. Show Mermaid source to inspect it safely.";
+
+/// Configuration, markup and addresses: the diagram would look or reach further than its own text says. In
+/// these expressions `^` is the start of any line.
+static UNSUPPORTED: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)%%\s*\{|^\s*---|<[/!a-z?]|@\s*\{|\b(?:img|image)\s*:|url\s*\(|@import|(?:https?|data|file|blob):").expect("the pattern is constant"));
+
+fn unsupported(source: &str) -> bool {
+    UNSUPPORTED.find(source).is_some()
+}
+
+/// The colors of the theme a diagram is drawn in. The web leaves what holds nodes as it is on a light ground.
+fn colors(look: &Look) -> Colors {
+    let [ground, ink, fill, border, accent, muted] = [look.surface, look.foreground, look.surface_muted, look.border, look.accent, look.text_secondary].map(Rgba::from);
+    Colors { inner: if look.dark { fill } else { rgb(0xe6e6e6) }, ground, ink, fill, border, accent, muted }
+}
+
+fn picture(source: &str, colors: &Colors, svg: SvgRenderer) -> Result<Arc<Picture>, &'static str> {
+    let drawing = mermaid::draw(source, colors, None, &svg).inspect_err(|error| eprintln!("a Mermaid diagram was not drawn: {error}")).map_err(|_| FAILED)?;
+    Picture::new(&drawing, &svg).map(Arc::new).ok_or(BROKEN)
+}
+
+pub struct MermaidView {
+    file: Source,
+    source: Load<Arc<str>>,
+    /// The diagram with the colors it has, or why there is none.
+    diagram: Option<Result<Arc<Picture>, SharedString>>,
+    colors: Colors,
+    _loading: Task<()>,
+    _drawing: Task<()>,
+    _look: Subscription,
+}
+
+impl MermaidView {
+    pub fn new(file: Source, cx: &mut Context<MermaidView>) -> MermaidView {
+        cx.on_release(|view, cx| view.forget(cx)).detach();
+        let looks = cx.observe_global::<Look>(|view, cx| {
+            let now = colors(look(cx));
+            if now != view.colors {
+                view.colors = now;
+                view.draw(cx);
+            }
+        });
+        let mut view = MermaidView { file, source: Load::new(cx), diagram: None, colors: colors(look(cx)), _loading: Task::ready(()), _drawing: Task::ready(()), _look: looks };
+        view.start(cx);
+        view
+    }
+
+    fn forget(&mut self, cx: &mut App) {
+        if let Some(Ok(image)) = self.diagram.take() {
+            image.forget(cx);
+        }
+    }
+
+    fn start(&mut self, cx: &mut Context<MermaidView>) {
+        let place = |view: &mut MermaidView, source: Load<Arc<str>>, cx: &mut Context<MermaidView>| {
+            view.source = match source {
+                Load::Failed(error) => Load::Failed(format!("{error} {}", tr("Show Mermaid source to inspect it.", cx)).into()),
+                source => source,
+            };
+            view.forget(cx);
+            view.draw(cx);
+        };
+        self._loading = load(&self.file, MAX, |bytes| Ok(super::markdown::decode(&bytes).into()), place, cx);
+    }
+
+    fn draw(&mut self, cx: &mut Context<MermaidView>) {
+        let Load::Ready(source) = &self.source else { return };
+        if unsupported(source) {
+            self.diagram = Some(Err(tr(UNSAFE, cx)));
+            return cx.notify();
+        }
+        let (source, colors, svg) = (source.clone(), self.colors.clone(), cx.svg_renderer());
+        let place = |view: &mut MermaidView, drawn: Option<Result<Arc<Picture>, &'static str>>, cx: &mut Context<MermaidView>| {
+            view.forget(cx);
+            view.diagram = Some(drawn.unwrap_or(Err(FAILED)).map_err(|error| tr(error, cx)));
+        };
+        self._drawing = limited(LIMIT, move || picture(&source, &colors, svg), place, cx);
+    }
+}
+
+fn expand(image: Arc<Picture>, window: &mut Window, cx: &mut App) {
+    let title = tr("Mermaid diagram", cx);
+    let name = title.clone();
+    let says = title.clone();
+    Dialog::new(move |dialog, window, cx| {
+        let shown =
+            ScrollArea::plain("expanded", ScrollbarAxis::Both).focusable().max_h(window.viewport_size().height * 0.78).child(mermaid::shown(&image, window, cx).aria_label(says.clone()).flex_none());
+        div().child(Header::new(dialog).title(title.clone())).child(body().child(shown))
+    })
+    .name(name)
+    .w_auto()
+    .max_w(relative(0.94))
+    .max_h(relative(0.94))
+    .open(window, cx);
+}
+
+impl Preview for MermaidView {
+    fn reload(&mut self, stat: Rc<PreviewStat>, _: &mut Window, cx: &mut Context<MermaidView>) {
+        self.file.stat = stat;
+        self.start(cx);
+    }
+}
+
+impl Render for MermaidView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<MermaidView>) -> impl IntoElement {
+        let frame = div().id("mermaid").key_context("Preview").track_focus(&self.file.focus).flex().flex_col().size_full();
+        let note = |line: SharedString, role: Role, cx: &App| text(div(), 400, 12., 16.).id("note").role(role).aria_label(line.clone()).p(px(24.)).text_color(look(cx).text_secondary).child(line);
+        if let Err(waits) = self.source.show(cx) {
+            return frame.child(waits);
+        }
+        match &self.diagram {
+            None => frame.child(note(tr("Rendering diagram…", cx), Role::Status, cx)),
+            Some(Err(problem)) => frame.child(note(problem.clone(), Role::Alert, cx)),
+            Some(Ok(image)) => {
+                let shown = image.clone();
+                let button = base::Button::new("expand")
+                    .accessibility_label(tr("Expand diagram", cx))
+                    .max_w_full()
+                    .cursor(gpui_kit::CursorStyle::PointingHand)
+                    .on_click(move |_, window, cx| expand(shown.clone(), window, cx))
+                    .child(mermaid::shown(image, window, cx).aria_label(tr("Mermaid diagram", cx)).max_w_full());
+                frame.child(ScrollArea::plain("scroll", ScrollbarAxis::Both).flex_1().child(div().flex().items_start().p(px(24.)).child(button)))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_source_that_reaches_out_is_refused() {
+        for source in
+            ["%%{init: {}}%%\ngraph TD", "---\ntitle: a\n---\ngraph TD", "graph TD\n A[<b>x</b>]", "graph TD\n click A \"https://a\"", "graph TD\n A@{ shape: x }", "graph TD\n style A fill:url(x)"]
+        {
+            assert!(unsupported(source), "{source}");
+        }
+        for source in ["graph TD\n A[one] --> B{two}\n %% note", "sequenceDiagram\n A->>B: hi", "graph LR\n A --- B"] {
+            assert!(!unsupported(source), "{source}");
+        }
+    }
+}

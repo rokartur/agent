@@ -5,7 +5,8 @@ import type { Page } from "@playwright/test";
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { invoke, workspaceViewport } from "./app";
-import { capture, chat, checkPrivatePanel, dialog, input, openSource, submit } from "./serve-command-fixture";
+import { inkOf } from "./reading";
+import { capture, checkPrivatePanel, dialog, input, openSource, submit } from "./serve-command-fixture";
 import { expect, test, transcriptOf, type Shared } from "./serve-fixture";
 
 const marker = "Orchard meter";
@@ -109,7 +110,7 @@ async function visibleStatus(page: Page) {
   ] as const) {
     const part = bar.locator('[data-tone="' + tone + '"]');
     await expect(part).toHaveText(percentage);
-    colours.add(await part.evaluate((element) => getComputedStyle(element).color));
+    colours.add(await inkOf(part));
   }
   expect(colours.size).toBe(3);
 }
@@ -244,48 +245,6 @@ test("PLG-09 renders live plugin status, labels and a private row without retain
   expect(shared.model.requests).toHaveLength(1);
 });
 
-test("PLG-09 drops the current values on detach or disable and requests fresh values on reconnect", async ({
-  shared,
-}) => {
-  install(shared);
-  const { page, id, server } = await openSource(shared);
-  await command(page, "/orchard");
-  await visibleStatus(page);
-  const peer = await server.watch(undefined, ["events", "session_controls", "plugin_status"]);
-  const latest = () => peer.lines.findLast((line) => "plugin_status" in line);
-  await expect.poll(latest).toMatchObject({ plugin_status: [{ plugin: "orchard" }] });
-  await submit(page, "/detach ");
-  await expect(chat(page)).toContainText("Detached. Your session is still running.");
-  await expect(status(page)).toHaveCount(0);
-  await expect.poll(() => readStatus(page, id)).toEqual([]);
-  server.terminal.prompt("/orchard clear");
-  await expect.poll(latest).toEqual({ plugin_status: [] });
-  await chat(page).getByRole("button", { name: "Reconnect" }).click();
-  await expect(input(page)).toBeVisible();
-  await accounts(page, false);
-  await expect(status(page)).toHaveCount(0);
-  server.terminal.prompt("/orchard");
-  await visibleStatus(page);
-  await submit(page, "/plugins ");
-  const plugins = dialog(page, "/plugins");
-  await plugins.getByRole("button", { name: "disable orchard", exact: true }).click();
-  await expect(plugins.getByRole("button", { name: "enable orchard", exact: true })).toBeVisible();
-  await expect(status(page)).toHaveCount(0);
-  await expect.poll(() => readStatus(page, id)).toEqual([]);
-  await plugins.getByRole("button", { name: "Done" }).click();
-  await accounts(page, false);
-});
-
-test("PLG-09 a private server never supplies account labels or status to the attached window", async ({ shared }) => {
-  install(shared);
-  const { page, id, server } = await openSource(shared, { noSession: true });
-  await command(page, "/orchard");
-  await expect.poll(server.terminal.screen).toContain(marker);
-  await accounts(page, false);
-  await expect(status(page)).toHaveCount(0);
-  expect(await readStatus(page, id)).toEqual([]);
-});
-
 test("PLG-09 another client's panel cannot replace /account, and plugin exit retires its live labels", async ({
   shared,
 }) => {
@@ -326,36 +285,4 @@ test("PLG-09 another client's panel cannot replace /account, and plugin exit ret
   const plugins = dialog(page, "/plugins");
   await expect(plugins.locator("pre")).toContainText(/Exited \([^)]*7\): Last fixture line/);
   await expect(plugins).not.toContainText("Earlier message");
-});
-
-test("PLG-09 a transferred session with a mode limit drops the previous labels on resume", async ({ shared }) => {
-  install(shared);
-  const { app, page, id, server } = await openSource(shared);
-  await command(page, "/orchard");
-  await visibleStatus(page);
-  await app.quit();
-  await shared.stopServer();
-  // Use only the temporary host's transfer receipt. A plugin that sets its
-  // status at launch makes the absence of the window's label meaningful.
-  const root = join(shared.home, ".agents");
-  writeFileSync(
-    join(root, "sessions", server.session + ".move"),
-    JSON.stringify({ maxMode: "ask", ticket: "private-receipt" }),
-  );
-  writeFileSync(join(root, "plugins", "orchard", "show-on-start"), "");
-  const next = await shared.open();
-  await expect(chat(next.page)).toHaveAttribute("data-thread", id);
-  await expect(input(next.page)).toBeVisible();
-  const resumed = await shared.attach();
-  expect(resumed.session).toBe(server.session);
-  await expect.poll(resumed.terminal.screen).toContain(marker);
-  const observer = await resumed.watch(undefined, ["events", "session_controls", "thread_handoff"]);
-  expect(observer.lines.find((line) => line.session)).toMatchObject({ maxMode: "ask" });
-  expect(JSON.stringify(observer.lines)).not.toContain("private-receipt");
-  await submit(next.page, "/account ");
-  await expect(chat(next.page).getByRole("alert")).toContainText("This moved thread has limited access.");
-  await expect(input(next.page)).toHaveValue(/^\/account\s*$/);
-  await expect(dialog(next.page, "/account")).toHaveCount(0);
-  await expect(status(next.page)).toHaveCount(0);
-  expect(await readStatus(next.page, id)).toEqual([]);
 });

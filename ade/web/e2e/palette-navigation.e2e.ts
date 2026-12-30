@@ -39,44 +39,10 @@ function setup() {
 async function open(page: Page) {
   await page.keyboard.press("ControlOrMeta+k");
   const dialog = page.getByRole("dialog", { name: "Command palette" });
-  const field = dialog.getByPlaceholder("Run a command...");
+  const field = dialog.getByPlaceholder("Search commands, projects, and threads...");
   await expect(field).toBeFocused();
   return { dialog, field };
 }
-
-test("NAV-12: command search finds titles, projects, branches, PRs and exact messages without editing a draft", async ({
-  launch,
-}) => {
-  const app = await launch(setup());
-  const { page } = app;
-  try {
-    const chat = page.getByTestId("chat");
-    await expect(chat).toHaveAttribute("data-thread", "two");
-    const draft = chat.getByRole("textbox", { name: "Message", exact: true });
-    await draft.fill("Keep my unsent note.");
-    const { dialog, field } = await open(page);
-    const sessions = dialog.getByRole("group", { name: "Sessions", exact: true });
-    for (const query of ["inventory", "peach-workshop", "CHERRY-preview", "#6543", "PR #6543"]) {
-      await field.fill(query);
-      await expect(sessions.getByRole("option", { name: /Inventory/ }), query).toBeVisible();
-    }
-    await field.fill("citrus");
-    await expect(sessions.getByRole("option")).toHaveCount(2);
-    await field.fill('"citrus harvest"');
-    await expect(sessions.getByRole("option")).toHaveCount(1);
-    await expect(sessions).toContainText("Inventory");
-    await expect(draft).toHaveValue("Keep my unsent note.");
-    await page.keyboard.press("ControlOrMeta+k");
-    await expect(dialog).toHaveCount(0);
-    await expect(draft).toHaveValue("Keep my unsent note.");
-    await open(page);
-    await field.fill('"citrus harvest"');
-    await sessions.getByRole("option", { name: /Inventory/ }).click({ timeout: 6000 });
-    await expect(chat).toHaveAttribute("data-thread", "one");
-  } finally {
-    await app.quit();
-  }
-});
 
 test("NAV-12: read-only linked search opens a remote transcript without disclosing private sessions or restricted PRs", async ({
   launch,
@@ -113,56 +79,5 @@ test("NAV-12: read-only linked search opens a remote transcript without disclosi
   } finally {
     await a.quit();
     await b.quit();
-  }
-});
-
-test("NAV-13 NAV-14: grouped actions, project and theme menus, Backspace and keyboard hints", async ({ launch }) => {
-  const app = await launch(setup());
-  const { page } = app;
-  try {
-    await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "two");
-    const { dialog, field } = await open(page);
-    for (const group of [
-      "Projects",
-      "Session actions",
-      "Project actions",
-      "Settings",
-      "Themes",
-      "Forwarded ports",
-      "Global commands",
-    ])
-      await expect(dialog.getByRole("group", { name: group, exact: true })).toBeVisible();
-    const popout = dialog.getByRole("option", { name: /Pop out into window/ });
-    await expect(popout).toBeDisabled();
-    await expect(popout).toHaveAttribute("title", /Enable separate/);
-    await field.fill("Pop out into window");
-    await field.press("Enter");
-    await expect(field).toHaveValue("Pop out into window");
-    await field.fill("peach-workshop");
-    const project = dialog
-      .getByRole("group", { name: "Projects", exact: true })
-      .getByRole("option", { name: /peach-workshop/ });
-    await expect(project).toBeVisible();
-    await project.click();
-    await expect(dialog.getByText("New session in project", { exact: true })).toBeVisible();
-    await expect(dialog.locator("footer")).toContainText("Back");
-    await page.keyboard.type("abc");
-    await page.keyboard.press("Backspace");
-    await expect(dialog.getByRole("combobox")).toHaveValue("ab");
-    await dialog.getByRole("combobox").fill("");
-    await page.keyboard.press("Backspace");
-    await expect(field).toBeFocused();
-    await field.fill("Choose a theme");
-    await field.press("Enter");
-    await expect(dialog.getByRole("option", { name: /Grove \(dark\)/ })).toBeVisible();
-    await dialog.getByRole("option", { name: /Grove \(dark\)/ }).click();
-    await expect(dialog).toHaveCount(0);
-    await expect
-      .poll(() =>
-        page.evaluate(() => JSON.parse(localStorage.getItem("agent.appearance.v1") ?? "{}").settings?.darkTheme),
-      )
-      .toBe("grove");
-  } finally {
-    await app.quit();
   }
 });

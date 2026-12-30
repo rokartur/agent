@@ -9,13 +9,12 @@
 import { execSync, spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { chromium, type Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { expect, invoke, pageTargets, sandboxEnv, test } from "./app";
 import { added, composer, desktopHome, FAST, front, sent, sessions } from "./desktop-fixtures";
+import { App } from "./gpui/app";
+import { Page as NativePage } from "./gpui/page";
 import { copyMacBundle, macBundle, run } from "./mac-bundle";
-
-test.describe.configure({ timeout: 180_000 });
-
 const SOON = { timeout: 20_000 };
 
 /** What the system runs `agent://` links with. */
@@ -53,8 +52,8 @@ function macSystem(home: string): System {
       const passed = /^(?:HOME|USERPROFILE|CFFIXED_USER_HOME|TMPDIR|TMP|TEMP|PATH|ADE_ONBOARDING|ADE_FAKE_.+)$/;
       const env = Object.entries(sandboxEnv(home, FAST)).filter(([name]) => passed.test(name));
       // --env and --args count only for a start: the running app gets the link alone, as `open-url`.
-      const start = env.flatMap(([name, value]) => ["--env", `${name}=${value}`]);
-      run("open", ["-a", copy, ...start, link, "--args", `--remote-debugging-port=${port}`]);
+      const start = [...env, ["ADE_E2E_LISTEN", port]].flatMap(([name, value]) => ["--env", `${name}=${value}`]);
+      run("open", ["-a", copy, ...start, link, "--args", "--harness"]);
     },
     restore: async () => {
       remove();
@@ -81,9 +80,9 @@ function linuxSystem(home: string): System {
       expect(text).toContain(process.env.ADE_APP!);
     },
     // Not waited for: a generic xdg-open runs the app it starts as its own child.
-    open: (link) =>
+    open: (link, port) =>
       void spawn("xdg-open", [link], {
-        env: sandboxEnv(home, { ...FAST, ...env }),
+        env: sandboxEnv(home, { ...FAST, ...env, ADE_E2E_LISTEN: String(port) }),
         stdio: "inherit",
         detached: true,
       }).unref(),
@@ -105,12 +104,12 @@ function windowsSystem(home: string): System {
   return {
     env,
     ready: async () => {
-      await expect.poll(command, SOON).toContain(`"${process.env.ADE_APP}" --remote-debugging-port=`);
+      await expect.poll(command, SOON).toContain(`"${process.env.ADE_APP}" --harness`);
       expect(command()).toContain('"%1"');
     },
-    open: (link) => {
+    open: (link, port) => {
       execSync(`start "" "${link}"`, {
-        env: sandboxEnv(home, { ...FAST, ...env }),
+        env: sandboxEnv(home, { ...FAST, ...env, ADE_E2E_LISTEN: String(port) }),
         stdio: "ignore",
         timeout: 60_000,
       });
@@ -123,37 +122,25 @@ function windowsSystem(home: string): System {
 
 /** The main window of an app the system started: this process is not its parent, so it is found by its own port. */
 async function attach(port: number) {
-  let found: { page: Page; kill: () => void; quit: () => Promise<void> } | undefined;
-  await expect(async () => {
-    const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 5_000 });
-    const page = browser
-      .contexts()
-      .flatMap((context) => context.pages())
-      .find((page) => /^(?:https?:\/\/tauri\.localhost|tauri:\/\/localhost)\//.test(page.url()));
-    if (!page) {
-      await browser.close();
-      throw new Error("The app has not opened its window yet");
+  const app = await App.connect(port, () => true, 60_000);
+  const pid = await app.request<number>("pid");
+  const page = new NativePage(app) as unknown as Page;
+  const alive = () => {
+    try {
+      return process.kill(pid, 0);
+    } catch {
+      return false;
     }
-    const { processInfo } = await (await browser.newBrowserCDPSession()).send("SystemInfo.getProcessInfo");
-    const pid = processInfo.find((row) => row.type === "browser")!.id;
-    const alive = () => {
-      try {
-        return process.kill(pid, 0);
-      } catch {
-        return false;
-      }
-    };
-    found = {
-      page,
-      kill: () => void (alive() && process.kill(pid, "SIGKILL")),
-      quit: async () => {
-        await invoke(page, "quit").catch(() => {});
-        await browser.close();
-        await expect.poll(alive, { timeout: 30_000, message: "the started app quit" }).toBe(false);
-      },
-    };
-  }).toPass({ timeout: 60_000 });
-  return found!;
+  };
+  return {
+    page,
+    kill: () => void (alive() && process.kill(pid, "SIGKILL")),
+    quit: async () => {
+      await invoke(page, "quit").catch(() => {});
+      app.close();
+      await expect.poll(alive, { timeout: 30_000, message: "the started app quit" }).toBe(false);
+    },
+  };
 }
 
 test("WIN-20: the system opens links in the running app and starts a closed one with its link", async ({ launch }) => {

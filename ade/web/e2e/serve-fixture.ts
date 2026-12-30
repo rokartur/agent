@@ -107,7 +107,7 @@ async function stream(response: ServerResponse, reply: Reply) {
 }
 
 /** A model of the test on loopback: it answers with the scripted `replies`, in order. */
-export async function provider() {
+async function provider() {
   const replies: Reply[] = [];
   const requests: ModelRequest[] = [];
   const titleReplies: Reply[] = [];
@@ -132,7 +132,12 @@ export async function provider() {
       return;
     }
     const chunks: Buffer[] = [];
-    for await (const chunk of req) chunks.push(chunk);
+    try {
+      for await (const chunk of req) chunks.push(chunk);
+    } catch {
+      // The CLI stopped the turn while its request was still on the way.
+      return;
+    }
     const body = Buffer.concat(chunks).toString();
     inputs.push(body);
     const request = JSON.parse(body) as ModelRequest;
@@ -554,7 +559,7 @@ export const test = base.extend<{ shared: Shared }>({
 export async function findExisting(page: Page, session: string, state: "Running" | "Saved") {
   await page.keyboard.press("ControlOrMeta+k");
   const palette = page.getByRole("dialog", { name: "Command palette" });
-  await expect(palette.getByPlaceholder("Run a command...")).toBeFocused();
+  await expect(palette.getByPlaceholder("Search commands, projects, and threads...")).toBeFocused();
   await page.keyboard.type("Open Agent CLI session");
   await expect(palette.getByRole("option", { name: "Open Agent CLI session" })).toBeVisible();
   await page.keyboard.press("Enter");
@@ -574,6 +579,8 @@ export async function openExisting(page: Page, session: string, state: "Running"
   const { dialog, row } = await findExisting(page, session, state);
   await row.click();
   await expect(dialog).toHaveCount(0);
+  // The empty workspace may still stand there for a frame.
+  await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", /./);
 }
 
 export async function transcriptOf(page: Page, id: string) {

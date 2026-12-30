@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- ade-voice loads audio.cpp, which is not signed by this app's team. Only it may: a program with this can be made to
+	load any library, so it never gets the app's microphone (src/speech/engine.rs). -->
+	<key>com.apple.security.cs.disable-library-validation</key><true/>
+</dict>
+</plist>

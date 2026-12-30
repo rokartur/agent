@@ -34,7 +34,6 @@ import type {
   Tokens_Serialize as Tokens,
   Filed_Serialize as Filed,
   Group_Serialize,
-  LaunchInfo_Serialize as LaunchInfo,
   Listing_Serialize as Listing,
   Row_Serialize,
   Section,
@@ -96,6 +95,9 @@ export type {
 export const appVersion = () => invoke<string>("version");
 
 export const deviceName = () => invoke<string | null>("environment_device_name");
+
+/** What the window's page heard of its start. The native window took its place, so no Rust type gives it any more. */
+type LaunchInfo = { bench: "start" | "streams" | "terminal" | null; fake_agent: string[]; phones: boolean };
 export const launchInfo = () => invoke<LaunchInfo>("launch");
 
 export const reportFirstPaint = () => invoke("first_paint", { userAgent: navigator.userAgent });

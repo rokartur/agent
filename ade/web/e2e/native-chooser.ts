@@ -31,14 +31,14 @@ function search(name: string, ...then: string[]) {
   }
 }
 const gtkChoosers = () => search("^Select a Folder$").split("\n").filter(Boolean);
-/** Clicks in GTK's chooser, `right` from its right edge and `y` from its top, or from its bottom below zero. */
-function clickGtk(right: number, y: number) {
+/** Moves the pointer in GTK's chooser, `right` from its right edge and `y` from its top, or from its bottom below zero. */
+function moveGtk(right: number, y: number) {
   const shown = search("^Select a Folder$", "getwindowgeometry", "--shell");
   const [window, width, height] = ["WINDOW", "WIDTH", "HEIGHT"].map((name) =>
     Number(new RegExp(`^${name}=(\\d+)$`, "m").exec(shown)?.[1]),
   );
   if (!window) throw new Error(`GTK's chooser is not on the screen: ${JSON.stringify(shown)}`);
-  xdotool("mousemove", "--window", `${window}`, `${width! - right}`, `${y < 0 ? height! + y : y}`, "click", "1");
+  xdotool("mousemove", "--window", `${window}`, `${width! - right}`, `${y < 0 ? height! + y : y}`);
 }
 
 /** Presses until GTK did what `done` looks for: what comes before the chooser is drawn and has the focus is lost. */
@@ -55,34 +55,37 @@ const linux = {
   open: (): Chooser[] => gtkChoosers().map(() => ({ buttons: [] })),
   choose: () =>
     press(
-      () => clickGtk(34, -24),
+      () => {
+        moveGtk(34, -24);
+        xdotool("click", "1");
+      },
       () => !gtkChoosers().length,
       "GTK's chooser did not take the folder.",
     ),
-  cancel: () => void xdotool("key", "Escape"),
+  cancel: () =>
+    press(
+      () => xdotool("key", "Escape"),
+      () => !gtkChoosers().length,
+      "GTK's chooser did not close.",
+    ),
   newFolder: (name: string) => {
-    // The name is asked in a popover, which GTK puts in an X window of its own, as it does the button's one-line tooltip and
-    // the hidden 1x1 window each comes with.
-    const windows = () =>
-      [...search(".*", "getwindowgeometry", "--shell", "%@").matchAll(/^HEIGHT=(\d+)$/gm)].filter(
-        ([, height]) => Number(height) > 60,
-      ).length;
+    // A chooser that is drawn says what the button under the pointer does, in an X window of its own. The name is asked in a
+    // popover, which is no window of X in some versions of GTK.
+    const windows = () => search(".*").split("\n").filter(Boolean).length;
     const before = windows();
     press(
-      () => clickGtk(26, 23),
-      () => windows() > before,
-      "GTK's chooser did not ask for the new folder's name.",
-    );
-    spawnSync("sleep", ["0.5"]);
-    press(
       () => {
-        xdotool("key", "ctrl+a");
-        xdotool("type", name);
-        xdotool("key", "Return");
+        moveGtk(300, 300);
+        moveGtk(26, 23);
       },
-      () => windows() === before,
-      `GTK's chooser did not take the new folder's name "${name}".`,
+      () => windows() > before,
+      "GTK's chooser did not say what its button does.",
     );
+    xdotool("click", "1");
+    // Nothing tells when the popover has the keyboard, and what is typed before that is lost.
+    spawnSync("sleep", ["3"]);
+    xdotool("type", name);
+    xdotool("key", "Return");
   },
 };
 

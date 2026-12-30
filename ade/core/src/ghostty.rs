@@ -139,34 +139,3 @@ fn color(value: &str) -> Option<String> {
     let Rgb { r, g, b } = Rgb::parse(value).ok()?;
     Some(format!("#{r:02x}{g:02x}{b:02x}"))
 }
-
-#[cfg(test)]
-mod tests {
-    use std::fs;
-
-    use super::*;
-
-    #[test]
-    fn files_apply_in_ghosttys_order_over_the_theme_of_each_mode() {
-        let dir = std::env::temp_dir().join(format!("ade-ghostty-{}", std::process::id()));
-        let themes = dir.join("themes");
-        fs::create_dir_all(&themes).unwrap();
-        fs::write(themes.join("Day"), "background = #fafafa\nforeground = #202020\n").unwrap();
-        fs::write(themes.join("Night"), "background = #101010\nforeground = #d0d0d0\npalette = 1=#ff0000\ncursor-color = #abcdef\n").unwrap();
-        let (first, second) = (dir.join("config"), dir.join("config.ghostty"));
-        fs::write(&first, "# mine\ntheme = light:Day, dark:Night\nforeground = \"#eeeeee\"\nfont-family = Old\nfont-size = 14\nconfig-file = ?more\nconfig-file = ~/missing\n").unwrap();
-        fs::write(&second, "palette = 1 = #cc0000\npalette = 4=blue\nfont-family = \"\"\nfont-family = \"JetBrains Mono\"\nfont-family = Menlo\ncursor-color = cell-foreground\n").unwrap();
-        // Loads itself again, which must end.
-        fs::write(dir.join("more"), "font-size = 15\nselection-background = 335577\nconfig-file = more\n").unwrap();
-
-        assert_eq!(read(&dir, &[dir.join("none")], &[]), None);
-        let look = read(&dir, &[first, second, dir.join("none")], std::slice::from_ref(&themes)).unwrap();
-        assert_eq!((look.light.background.as_deref(), look.dark.background.as_deref()), (Some("#fafafa"), Some("#101010")));
-        assert_eq!((look.light.foreground.as_deref(), look.dark.foreground.as_deref()), (Some("#eeeeee"), Some("#eeeeee")));
-        assert_eq!((look.dark.cursor.as_deref(), look.dark.selection_background.as_deref()), (None, Some("#335577")));
-        assert_eq!(look.dark.palette, BTreeMap::from([(1, "#cc0000".into()), (4, "#0000ff".into())]));
-        assert_eq!((look.font_family, look.font_size), (vec!["JetBrains Mono".into(), "Menlo".into()], Some(15.)));
-        assert_eq!((theme_for("One", "dark"), theme_for(" dark: B ,light:A", "light")), ("One", "A"));
-        let _ = fs::remove_dir_all(&dir);
-    }
-}

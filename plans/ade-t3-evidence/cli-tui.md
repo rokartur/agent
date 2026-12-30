@@ -1,9 +1,9 @@
 # Dowód: /help i /hotkeys w prawdziwym TUI na testowym HOME
 
-- Data: 2026-12-23 16:58 UTC
-- Program: `cli/target/debug/agent` (sha256 `44afb46f48e05bce…`)
-- Rewizja: `b0c2d69a1d7c9caa2ea2642433320adc6a36be10`
-- HOME testowy: `/var/folders/mn/xzbdlcgd5y98plnlr81z4hy40000gn/T/parity-capture-pzqi2m08/home-tui` (pusty na starcie, bez kont i poświadczeń); PATH=/usr/bin:/bin:/usr/sbin:/sbin
+- Data: 2026-12-28 14:57 UTC
+- Program: `cli/target/debug/agent` (sha256 `72997a6aa3ddd99b…`)
+- Rewizja: `fd12a97ce00f9ac5ad7c3c67f5c78b0eb8c75c89` + 4 zmienionych lub nieśledzonych ścieżek w drzewie roboczym
+- HOME testowy: `$TMPDIR/ade-gpui-capture/home-tui` (pusty na starcie, bez kont i poświadczeń); PATH=/usr/bin:/bin:/usr/sbin:/sbin
 - Terminal: tmux 200×150, `TERM=xterm-256color`, macOS (etykiety skrótów w wariancie macOS)
 - Kroki: start `agent` → `/help` → `/clear` → `/hotkeys` → `/quit`
 - Procesy z tym HOME po `/quit`: 0
@@ -11,9 +11,9 @@
 ## Ekran startowy
 
 ```text
- ⣿⣿⣿⣿⣿⣿⣿⣿⣿⣷⣄   agent v0.1.161                                                                                                                                       ╭────────────────────────────────╮
- ⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡷  loading models                                                                                                                                       │ /pri/var/fol/mn/xzb/T/par/work │
- ⣿⣿⣿⣿⣿⣿⣿⣿⣿⡿⠋   /pri/var/fol/mn/xzb/T/par/work                                                                                                                       │ loading models                 │
+ ⣿⣿⣿⣿⣿⣿⣿⣿⣿⣷⣄   agent v0.1.165                                                                                                                                       ╭────────────────────────────────╮
+ ⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡷  loading models                                                                                                                                       │ /pri/var/fol/v9/cn3/T/ade/work │
+ ⣿⣿⣿⣿⣿⣿⣿⣿⣿⡿⠋   /pri/var/fol/v9/cn3/T/ade/work                                                                                                                       │ loading models                 │
                                                                                                                                                                     │ ● high                         │
 ℹ skills: 0 loaded                                                                                                                                                  │ ctx 0%                         │
 ℹ ponytail: loaded, level full                                                                                                                                      │ permission: ask                │
@@ -184,10 +184,10 @@
 .agents/modes
 .agents/modes/ponytail.md
 .agents/peers
-.agents/peers/28247.json
-.agents/peers/28247.sock
+.agents/peers/22993.json
+.agents/peers/22993.sock
 .agents/serve
 .agents/sessions
-.agents/sessions/9bc6b21c.jsonl
-.agents/sessions/df09ecb4.jsonl
+.agents/sessions/92a8ece4.jsonl
+.agents/sessions/c8051a32.jsonl
 ```

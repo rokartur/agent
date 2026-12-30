@@ -1,0 +1,200 @@
+<!doctype html>
+<meta charset="utf-8">
+<script>
+// Makes a WebM of the pictures `recording.rs` hands over: the web's `browser-recording.ts` kept in the engine that has
+// the encoder. It says each step as one line of JSON.
+const say = (message) => window.ipc.postMessage(JSON.stringify(message));
+const canvas = document.createElement("canvas");
+const ctx = canvas.getContext("2d", { alpha: false });
+const FIRST_DATA_MS = 5000;
+const WEBM = "video/webm;codecs=vp8";
+const BITRATE = 4_000_000;
+let recorder, stream, stopped = false, bytes = 0, close = () => {}, told = Promise.resolve(), over = false;
+
+function videoSize(width, height) {
+  const scale = Math.min(1, 1920 / width, 1080 / height);
+  return [Math.max(2, Math.floor((width * scale) / 2) * 2), Math.max(2, Math.floor((height * scale) / 2) * 2)];
+}
+
+function drawOverlay(p, opts, label, w, h) {
+  ctx.save();
+  ctx.translate((canvas.width - w) / 2, (canvas.height - h) / 2);
+  if (opts.clicks && p?.click) {
+    ctx.beginPath();
+    ctx.arc(w * p.click[0], h * p.click[1], 19, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(45,133,255,.35)";
+    ctx.fill();
+    ctx.strokeStyle = "white";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+  if (opts.cursor && p?.point) {
+    ctx.save();
+    ctx.translate(w * p.point[0], h * p.point[1]);
+    const arrow = new Path2D("M0 0 L0 21 L5 16 L9 24 L13 22 L9 14 L16 14 Z");
+    ctx.fillStyle = "#151515";
+    ctx.strokeStyle = "white";
+    ctx.lineWidth = 2;
+    ctx.stroke(arrow);
+    ctx.fill(arrow);
+    ctx.restore();
+  }
+  if (opts.shortcuts && label) {
+    ctx.font = "bold 20px system-ui";
+    const width = ctx.measureText(label).width + 32;
+    ctx.fillStyle = "rgba(0,0,0,.8)";
+    ctx.beginPath();
+    ctx.roundRect((w - width) / 2, h - 68, width, 42, 10);
+    ctx.fill();
+    ctx.fillStyle = "white";
+    ctx.textAlign = "center";
+    ctx.fillText(label, w / 2, h - 40);
+  }
+  ctx.restore();
+}
+
+// Everything heard from the encoder is told in order, and the end after the last of it.
+function tell(blob, kind = "data") {
+  told = told.then(
+    () =>
+      new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          say({ kind, data: reader.result.slice(reader.result.indexOf(",") + 1) });
+          resolve();
+        };
+        reader.onerror = () => {
+          say({ kind: "error", error: "Video encoding failed." });
+          resolve();
+        };
+        reader.readAsDataURL(blob);
+      }),
+  );
+}
+function finish() {
+  if (over) return;
+  over = true;
+  told.then(() => say({ kind: "ended" }));
+}
+
+function heard(blob) {
+  bytes += blob.size;
+  tell(blob);
+  if (stopped) close();
+}
+function failed() {
+  say({ kind: "error", error: "Video encoding failed." });
+}
+
+function recording(fps) {
+  stream = canvas.captureStream(fps);
+  const recorder = new MediaRecorder(stream, { mimeType: WEBM, videoBitsPerSecond: BITRATE });
+  recorder.ondataavailable = (event) => event.data.size && heard(event.data);
+  recorder.onerror = failed;
+  recorder.onstop = finish;
+  recorder.start(500);
+  return recorder;
+}
+
+// WebKitGTK on Ubuntu records MP4 alone but encodes VP8: its pictures are put in a WebM here, each in a cluster of its own.
+function encoding() {
+  let began, pictures = 0;
+  const encoder = new VideoEncoder({ output: (chunk) => heard(cluster(chunk)), error: failed });
+  encoder.configure({ codec: "vp8", width: canvas.width, height: canvas.height, bitrate: BITRATE, latencyMode: "realtime" });
+  heard(webmHead(canvas.width, canvas.height));
+  const self = {
+    state: "recording",
+    picture() {
+      began ??= performance.now();
+      const picture = new VideoFrame(canvas, { timestamp: Math.round((performance.now() - began) * 1000) });
+      encoder.encode(picture, { keyFrame: pictures++ % 50 === 0 });
+      picture.close();
+    },
+    stop() {
+      self.state = "inactive";
+      // The last picture shows until the end.
+      self.picture();
+      const lasts = performance.now() - began;
+      encoder.flush().then(() => {
+        // WebKitGTK stops a film early that does not say how long it is.
+        tell(webmHead(canvas.width, canvas.height, { lasts, bytes }), "head");
+        finish();
+      }, failed);
+    },
+  };
+  return self;
+}
+
+const text = (value) => new TextEncoder().encode(value);
+const number = (value, length) => Uint8Array.from({ length }, (_, at) => Math.floor(value / 256 ** (length - 1 - at)) % 256);
+/** An element of Matroska: its id, its size in four bytes marked as such, and what is in it. */
+function element(id, ...parts) {
+  const body = new Blob(parts);
+  return new Blob([number(id, Math.ceil(id.toString(16).length / 2)), number(0x10000000 + body.size, 4), body]);
+}
+function webmHead(width, height, film) {
+  const kind = [element(0x4286, number(1, 1)), element(0x42f7, number(1, 1)), element(0x42f2, number(4, 1)), element(0x42f3, number(8, 1))];
+  const head = element(0x1a45dfa3, ...kind, element(0x4282, text("webm")), element(0x4287, number(4, 1)), element(0x4285, number(2, 1)));
+  const lasts = new DataView(new ArrayBuffer(8));
+  lasts.setFloat64(0, film?.lasts ?? 0);
+  const info = element(0x1549a966, element(0x2ad7b1, number(1_000_000, 4)), element(0x4489, lasts), element(0x4d80, text("Agent")), element(0x5741, text("Agent")));
+  const size = element(0xe0, element(0xb0, number(width, 2)), element(0xba, number(height, 2)));
+  const track = element(0xae, element(0xd7, number(1, 1)), element(0x73c5, number(1, 1)), element(0x83, number(1, 1)), element(0x86, text("V_VP8")), size);
+  // Until the segment's size is known, ones say so.
+  const inside = film ? number(film.bytes - head.size - 12, 7) : new Uint8Array(7).fill(255);
+  return new Blob([head, number(0x18538067, 4), Uint8Array.of(1), inside, info, element(0x1654ae6b, track)]);
+}
+function cluster(chunk) {
+  const data = new Uint8Array(chunk.byteLength);
+  chunk.copyTo(data);
+  const block = element(0xa3, Uint8Array.of(0x81, 0, 0, chunk.type === "key" ? 0x80 : 0), data);
+  return element(0x1f43b675, element(0xe7, number(Math.round(chunk.timestamp / 1000), 4)), block);
+}
+
+async function frame(data, point, label, opts) {
+  let bitmap;
+  try {
+    bitmap = await createImageBitmap(await (await fetch("data:image/png;base64," + data)).blob());
+    if (stopped) return;
+    if (!recorder) {
+      const records = canvas.captureStream && typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(WEBM);
+      if (!records && typeof VideoEncoder === "undefined")
+        return say({ kind: "error", error: "WebM recording is unavailable in this browser." });
+      [canvas.width, canvas.height] = videoSize(bitmap.width, bitmap.height);
+      recorder = records ? recording(opts.fps) : encoding();
+    }
+    const scale = Math.min(canvas.width / bitmap.width, canvas.height / bitmap.height);
+    const w = bitmap.width * scale, h = bitmap.height * scale;
+    ctx.fillStyle = "black";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(bitmap, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
+    drawOverlay(point, opts, label, w, h);
+    recorder.picture?.();
+    say({ kind: "drawn" });
+  } catch (error) {
+    say({ kind: "failed", error: String(error?.message ?? error) });
+  } finally {
+    bitmap?.close();
+  }
+}
+
+function halt(failed) {
+  if (stopped) return;
+  stopped = true;
+  let repaint, giveUp;
+  close = () => {
+    close = () => {};
+    clearInterval(repaint);
+    clearTimeout(giveUp);
+    if (recorder?.state === "recording") recorder.stop();
+    else finish();
+    stream?.getTracks().forEach((track) => track.stop());
+  };
+  if (bytes || failed || recorder?.state !== "recording") return close();
+  // On a slow computer the first picture is drawn but not encoded yet. The stream takes a picture only when the
+  // canvas is painted, so it is painted again until the encoder has one.
+  repaint = setInterval(() => ctx.drawImage(canvas, 0, 0), 100);
+  giveUp = setTimeout(() => close(), FIRST_DATA_MS);
+}
+say({ kind: "ready" });
+</script>

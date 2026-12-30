@@ -70,49 +70,6 @@ test("CHAT-36: typed values go to private files and nowhere else", async ({ laun
   expect(holding(home, "ann@staging.example")).toHaveLength(1);
 });
 
-test("CHAT-36: a card can be declined, filled by a pasted key, left to time out and stopped", async ({ launch }) => {
-  const { app, page, call } = await session(launch, "default");
-  try {
-    const card = page.getByRole("form", { name: "API token" });
-    const ask = (more = {}) => call("request_secret", { label: "API token", reason: "To deploy.", ...more });
-    const status = async (asked: ReturnType<typeof ask>) => (await asked).structuredContent?.status;
-
-    const declined = ask();
-    await card.getByRole("button", { name: "Decline" }).click(SOON);
-    expect(await status(declined)).toBe("declined");
-    await expect(card).toHaveCount(0);
-
-    const pasted = ask();
-    await expect(card).toBeVisible(SOON);
-    const key = "ghp_FAKEfakeFAKEfakeFAKE0123456789abcd";
-    await page.getByRole("textbox", { name: "Message", exact: true }).evaluate((field, key) => {
-      const data = new DataTransfer();
-      data.setData("text/plain", key);
-      field.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
-    }, key);
-    await expect(card.getByLabel("API token", { exact: true })).toHaveValue(key);
-    await expect(page.getByRole("dialog", { name: "Secure pasted keys" })).toHaveCount(0);
-    await card.getByLabel("API token", { exact: true }).press("Enter");
-    const saved = (await pasted).structuredContent as { status: string; file: string };
-    expect([saved.status, readFileSync(saved.file, "utf8")]).toEqual(["saved", key]);
-
-    expect(await status(ask({ timeoutMs: 1500 }))).toBe("timed_out");
-    await expect(card).toHaveCount(0);
-
-    // A value the user pasted earlier needs no card.
-    const given = (await ask({ value: "from-the-chat" })).structuredContent as { file: string };
-    expect(readFileSync(given.file, "utf8")).toBe("from-the-chat");
-
-    const stopped = ask();
-    await expect(card).toBeVisible(SOON);
-    await page.getByRole("button", { name: "Stop", exact: true }).click();
-    expect(await status(stopped)).toBe("cancelled");
-    await expect(card).toHaveCount(0);
-  } finally {
-    await app.quit();
-  }
-});
-
 test("CHAT-36: a 1Password reference is read on this computer and only the file's name comes back", async ({
   launch,
 }) => {

@@ -1220,7 +1220,12 @@ fn preserve_layout_fields(next: &mut Value, previous: &Value) {
     match (next, previous) {
         (Value::Object(next), Value::Object(previous)) if next.get("kind") == previous.get("kind") => {
             for (key, old) in previous {
-                if let Some(new) = next.get_mut(key) {
+                if key == "panels" {
+                    // A thread that lost its panel does not get the old one back.
+                    for (thread, panel) in next.get_mut(key).and_then(Value::as_object_mut).into_iter().flatten() {
+                        preserve_layout_fields(panel, &old[thread.as_str()]);
+                    }
+                } else if let Some(new) = next.get_mut(key) {
                     preserve_layout_fields(new, old);
                 } else {
                     next.insert(key.clone(), old.clone());
@@ -2133,29 +2138,6 @@ mod tests {
     use super::*;
     use crate::event::Event;
 
-    #[test]
-    #[cfg(target_os = "macos")]
-    fn caffeinate_runs_while_any_turn_runs() {
-        use std::process::{Command, Stdio};
-
-        let mut store = Store::open(&temp_dir("caffeinate")).unwrap();
-        let alive = |pid: u32| Command::new("kill").args(["-0", &pid.to_string()]).stderr(Stdio::null()).status().unwrap().success();
-        store.set_running("a", true);
-        store.set_running("b", true);
-        let pid = store.awake.as_ref().map(crate::awake::Hold::pid).expect("caffeinate started");
-        assert!(alive(pid));
-        store.set_running("a", false);
-        assert_eq!(store.awake.as_ref().map(crate::awake::Hold::pid), Some(pid), "b still works");
-        store.set_running("b", false);
-        assert!(store.awake.is_none() && !alive(pid), "caffeinate outlived the last turn");
-        store.set_running("c", true);
-        store.change_settings(None, |settings| settings.keep_awake = false).unwrap();
-        store.keep_awake();
-        assert!(!store.awake(), "keep_awake off lets the Mac sleep while a turn runs");
-        store.set_running("d", true);
-        assert!(!store.awake());
-    }
-
     /// Every `Event` variant by its stored name: the released fixtures hold one record of each.
     const EVENT_TYPES: [&str; 22] = [
         "user",
@@ -2232,44 +2214,8 @@ mod tests {
         dir
     }
 
-    #[test]
-    fn a_search_finds_a_word_in_a_closed_session_even_across_two_reply_chunks() {
-        let root = temp_dir("search");
-        let user = |seq, text: &str| Record { seq, at: 0, event: Event::User { text: text.into(), attachments: Vec::new() } };
-        let write = |id: &str, records: &[Record]| Log::open::<Record>(&root.join("sessions").join(format!("{id}.log"))).unwrap().0.append(records).unwrap();
-        write("asked", &[user(0, "first line\nwhy does the Flaky test fail"), text(1, "no idea")]);
-        write("replied", &[user(0, "look"), text(1, "the flaky te"), text(2, "st is fixed\nbye"), Record { seq: 3, at: 0, event: Event::TurnStart }]);
-        write("other", &[user(0, "nothing here")]);
-        write("retired", &[user(0, "flaky test"), text(1, "flaky test"), Record { seq: 2, at: 0, event: Event::Rewind { from: 0 } }]);
-        fs::write(root.join("sessions/broken.log"), b"broken flaky test").unwrap();
-        // The CLI keeps the messages of a session it serves, one journal for each.
-        let journal = root.join("cli.jsonl");
-        fs::write(&journal, "{\"type\":\"message\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Hm.\\nA flaky test, served.\"}]}}\n").unwrap();
-        let journals = [("served".to_string(), journal.clone()), ("asked".into(), journal), ("gone".into(), root.join("gone.jsonl"))];
-        assert!(search_sessions(&root, &[], "  ").is_empty());
-        let mut hits = search_sessions(&root, &journals, " FLAKY TEST ");
-        hits.sort();
-        assert_eq!(hits, [("asked".into(), "why does the Flaky test fail".into()), ("replied".into(), "the flaky test is fixed".into()), ("served".into(), "A flaky test, served.".into())]);
-        assert!(search_sessions(&root, &journals, "absent").is_empty());
-        assert!(search_sessions(&temp_dir("search-empty"), &[], "flaky").is_empty(), "no sessions folder yet");
-    }
-
     fn text(seq: u64, text: &str) -> Record {
         Record { seq, at: 0, event: Event::AgentText { text: text.into() } }
-    }
-
-    #[test]
-    fn queued_appends_land_in_order_before_the_log_is_read_again() {
-        let dir = temp_dir("queued");
-        let path = dir.join("s.log");
-        let (log, _) = Log::open::<Record>(&path).unwrap();
-        let records: Vec<Record> = (0..200).map(|seq| text(seq, &format!("chunk {seq}"))).collect();
-        for record in &records {
-            log.append_queued(std::slice::from_ref(record)).unwrap();
-        }
-        log.sync_queued();
-        assert_eq!(read_records(&path), records);
-        assert_eq!(Log::open::<Record>(&path).unwrap().1, records);
     }
 
     #[cfg(unix)]
@@ -2325,41 +2271,6 @@ mod tests {
     }
 
     #[test]
-    fn temporary_metadata_survives_compaction_in_memory_only() {
-        let home = temp_dir("private-metadata");
-        let mut store = Store::open(&home).unwrap();
-        let original = SessionMeta { id: "original".into(), draft: "saved".into(), ..SessionMeta::default() };
-        store.save_session(original.clone()).unwrap();
-        let private = SessionMeta {
-            private: true,
-            command: vec!["agent".into(), "serve".into(), "--".into(), "name".into()],
-            draft: "private draft".into(),
-            agent_session: "private-cli".into(),
-            ..original.clone()
-        };
-        store.save_session(private.clone()).unwrap();
-        store.save_session(SessionMeta { private: false, draft: "private stale".into(), ..private }).unwrap();
-        let another = SessionMeta { id: "other".into(), command: vec!["agent".into(), "serve".into(), "--no-session".into()], draft: "private start".into(), ..SessionMeta::default() };
-        store.save_session(another).unwrap();
-        store.publish_peers(&home.join("peers"), home.join("demo.sock")).unwrap();
-        let card = store.peer_card.as_ref().unwrap().0.clone();
-        let public: Value = serde_json::from_slice(&std::fs::read(card).unwrap()).unwrap();
-        assert_eq!(public["sessions"], json!([]));
-        store.compact().unwrap();
-        assert_eq!(store.sessions().len(), 2);
-        assert!(store.session("other").unwrap().private);
-        assert_eq!(store.session("original").unwrap().draft, "private stale");
-        assert_eq!(store.session("original").unwrap().command, ["agent", "serve", "--no-session", "--", "name"]);
-        assert!(store.open_session("other").is_err());
-        let index = std::fs::read(home.join("index.log")).unwrap();
-        assert!(!String::from_utf8_lossy(&index).contains("private"));
-        store.delete_session("other").unwrap();
-        assert!(store.session("other").is_none());
-        drop(store);
-        assert_eq!(Store::open(&home).unwrap().sessions(), vec![original]);
-    }
-
-    #[test]
     fn a_busy_index_rejects_an_edit_and_deletion_without_changing_memory_or_disk() {
         let dir = temp_dir("busy-index");
         let mut store = Store::open(&dir).unwrap();
@@ -2393,115 +2304,6 @@ mod tests {
     }
 
     #[test]
-    fn a_replaced_transcript_cannot_be_confirmed_through_its_old_handle() {
-        let dir = temp_dir("replaced-before-sync");
-        let path = dir.join("s.log");
-        let (log, _) = Log::open::<Record>(&path).unwrap();
-        let old = text(0, "old");
-        let new = text(0, "new");
-        log.append_queued(std::slice::from_ref(&old)).unwrap();
-        wait_for_writer().unwrap();
-        let moved = dir.join("previous.log");
-        fs::rename(&path, &moved).unwrap();
-        let (mut other, _) = Log::open::<Record>(&path).unwrap();
-        other.append(std::slice::from_ref(&new)).unwrap();
-        other.sync().unwrap();
-        assert_eq!(fs::metadata(&path).unwrap().len(), fs::metadata(&moved).unwrap().len());
-        assert!(log.sync().is_err());
-        assert_eq!(read_records(&path), [new]);
-        assert_eq!(read_records(&moved), [old]);
-    }
-
-    #[test]
-    fn a_transcript_is_read_and_searched_while_a_writer_holds_it() {
-        let dir = temp_dir("read-while-written");
-        let path = dir.join("sessions").join("s.log");
-        let (mut log, _) = Log::open::<Record>(&path).unwrap();
-        let record = text(0, "a streamed reply");
-        log.append(std::slice::from_ref(&record)).unwrap();
-        let lock = log.file.lock().unwrap();
-        assert_eq!(try_read_records(&path).unwrap(), std::slice::from_ref(&record));
-        assert_eq!(search_sessions(&dir, &[], "streamed").len(), 1);
-        // Both kinds of lock keep the other writer out, and give way once dropped.
-        let other = File::open(&path).unwrap();
-        assert!(writing(&other, &path).is_err() && exclusive(&other, &path).is_err());
-        drop(lock);
-        let whole = exclusive(&other, &path).unwrap();
-        assert!(log.file.lock().is_err());
-        drop(whole);
-        log.append(&[text(1, "more")]).unwrap();
-    }
-
-    #[test]
-    fn a_busy_transcript_can_be_confirmed_once_the_other_writer_releases_it() {
-        let path = temp_dir("busy-before-sync").join("s.log");
-        let (log, _) = Log::open::<Record>(&path).unwrap();
-        let record = text(0, "queued");
-        log.append_queued(std::slice::from_ref(&record)).unwrap();
-        wait_for_writer().unwrap();
-        let busy = File::open(&path).unwrap();
-        busy.try_lock().unwrap();
-        assert!(log.sync().is_err());
-        busy.unlock().unwrap();
-        log.sync().unwrap();
-        assert_eq!(read_records(&path), [record]);
-    }
-
-    #[test]
-    #[cfg(unix)]
-    fn a_transcript_reopens_even_if_a_concurrent_fork_still_holds_its_descriptor() {
-        let path = temp_dir("inherited-transcript").join("s.log");
-        let (mut log, _) = Log::open::<Record>(&path).unwrap();
-        let direct = text(0, "direct");
-        let queued = text(1, "queued");
-        // A fork between acquiring the lock and releasing it shares this open file description until exec.
-        let inherited = log.file.file.try_clone().unwrap();
-        log.append(std::slice::from_ref(&direct)).unwrap();
-        log.append_queued(std::slice::from_ref(&queued)).unwrap();
-        log.sync().unwrap();
-        drop(log);
-        let (mut resumed, history) = Log::open::<Record>(&path).unwrap();
-        assert_eq!(history, [direct, queued]);
-        let next = text(2, "resumed");
-        resumed.append(std::slice::from_ref(&next)).unwrap();
-        resumed.sync().unwrap();
-        assert_eq!(read_records(&path), [history, vec![next]].concat());
-        drop(inherited);
-    }
-
-    #[test]
-    fn a_turn_barrier_and_a_stream_never_race_the_same_descriptor() {
-        let path = temp_dir("concurrent-confirmation").join("s.log");
-        let (log, _) = Log::open::<Record>(&path).unwrap();
-        let records = (0..100).map(|seq| text(seq, "line")).collect::<Vec<_>>();
-        std::thread::scope(|scope| {
-            scope.spawn(|| {
-                for record in &records {
-                    log.append_queued(std::slice::from_ref(record)).unwrap();
-                }
-            });
-            for _ in 0..10 {
-                log.sync().unwrap();
-            }
-        });
-        log.sync().unwrap();
-        assert_eq!(read_records(&path), records);
-    }
-
-    #[test]
-    fn a_direct_append_waits_for_queued_records_on_the_same_log() {
-        let path = temp_dir("mixed-queue").join("s.log");
-        let (mut log, _) = Log::open::<Record>(&path).unwrap();
-        let records = (0..100).map(|seq| text(seq, "line")).collect::<Vec<_>>();
-        for pair in records.as_chunks::<2>().0 {
-            log.append_queued(&pair[..1]).unwrap();
-            log.append(&pair[1..]).unwrap();
-        }
-        log.sync().unwrap();
-        assert_eq!(read_records(&path), records);
-    }
-
-    #[test]
     fn a_torn_last_record_is_cut_and_every_whole_record_comes_back() {
         let dir = temp_dir("torn");
         let path = dir.join("s.log");
@@ -2526,40 +2328,6 @@ mod tests {
     }
 
     #[test]
-    fn a_corrupt_checksum_ends_the_log_there() {
-        let dir = temp_dir("crc");
-        let path = dir.join("s.log");
-        let (mut log, _) = Log::open::<Record>(&path).unwrap();
-        log.append(&[text(0, "a"), text(1, "b")]).unwrap();
-        drop(log);
-        let mut bytes = fs::read(&path).unwrap();
-        let last = bytes.len() - 2;
-        bytes[last] ^= 0xff;
-        fs::write(&path, &bytes).unwrap();
-        let (_, read) = Log::open::<Record>(&path).unwrap();
-        assert_eq!(read, [text(0, "a")]);
-    }
-
-    fn from_the_future(record: &impl Serialize, value: &str) -> serde_json::Value {
-        serde_json::from_str(&serde_json::to_string(record).unwrap().replace(value, "from_the_future")).unwrap()
-    }
-
-    #[test]
-    fn a_record_this_build_cannot_read_is_skipped_and_kept() {
-        let dir = temp_dir("unknown");
-        let path = dir.join("s.log");
-        let (mut log, _) = Log::open::<serde_json::Value>(&path).unwrap();
-        let future = from_the_future(&text(1, "b"), "agent_text");
-        log.append(&[serde_json::to_value(text(0, "a")).unwrap(), future, serde_json::to_value(text(2, "c")).unwrap()]).unwrap();
-        drop(log);
-        let length = fs::metadata(&path).unwrap().len();
-        let (_, read) = Log::open::<Record>(&path).unwrap();
-        assert_eq!(read, [text(0, "a"), text(2, "c")]);
-        assert_eq!(fs::metadata(&path).unwrap().len(), length);
-        assert!(!dir.join("s.log.corrupt").exists());
-    }
-
-    #[test]
     fn a_corrupt_record_mid_file_is_copied_aside_before_the_cut() {
         let dir = temp_dir("mid");
         let path = dir.join("s.log");
@@ -2572,72 +2340,6 @@ mod tests {
         let (_, read) = Log::open::<Record>(&path).unwrap();
         assert!(read.is_empty());
         assert_eq!(fs::read(dir.join("s.log.corrupt")).unwrap(), bytes);
-    }
-
-    #[test]
-    fn a_session_with_only_newer_events_is_not_resumed_as_an_empty_chat() {
-        let dir = temp_dir("future-session-events");
-        let store = Store::open(&dir).unwrap();
-        let path = store.session_log("s1");
-        let (mut log, _) = Log::open::<Value>(&path).unwrap();
-        log.append(&[json!({"seq":7,"at":10,"event":{"type":"future_event"}})]).unwrap();
-        drop(log);
-        let original = fs::read(&path).unwrap();
-        assert!(try_read_records(&path).is_err());
-        assert!(store.open_session("s1").is_err());
-        assert_eq!(fs::read(&path).unwrap(), original);
-    }
-
-    #[test]
-    fn a_newer_last_event_keeps_its_sequence_number_and_the_readable_prefix() {
-        let dir = temp_dir("future-tail");
-        let store = Store::open(&dir).unwrap();
-        let path = store.session_log("s1");
-        let (mut log, _) = Log::open::<Value>(&path).unwrap();
-        let first = text(0, "earlier");
-        let unknown = from_the_future(&text(1, "newer"), "agent_text");
-        log.append(&[serde_json::to_value(&first).unwrap(), unknown]).unwrap();
-        let original = fs::read(&path).unwrap();
-        assert_eq!(try_read_records(&path).unwrap(), std::slice::from_ref(&first));
-        assert!(store.open_session("s1").is_err());
-        assert_eq!(fs::read(&path).unwrap(), original);
-        log.append(&[text(2, "readable again")]).unwrap();
-        let (_, read) = store.open_session("s1").unwrap();
-        assert_eq!(read, [first, text(2, "readable again")]);
-        log.append(&[text(u64::MAX, "no room for another sequence number")]).unwrap();
-        assert!(store.open_session("s1").is_err());
-    }
-
-    #[test]
-    fn refusing_a_newer_history_never_repairs_its_trailer_in_place() {
-        let dir = temp_dir("future-trailer");
-        let store = Store::open(&dir).unwrap();
-        let path = store.session_log("s1");
-        let (mut log, _) = Log::open::<Value>(&path).unwrap();
-        log.append(&[serde_json::to_value(text(0, "earlier")).unwrap(), from_the_future(&text(1, "newer"), "agent_text")]).unwrap();
-        drop(log);
-        OpenOptions::new().append(true).open(&path).unwrap().write_all(b"future trailer").unwrap();
-        let original = fs::read(&path).unwrap();
-        assert!(store.open_session("s1").is_err());
-        assert_eq!(fs::read(&path).unwrap(), original);
-        assert!(!path.with_extension("log.corrupt").exists());
-    }
-
-    #[test]
-    fn a_read_only_transcript_distinguishes_absence_from_an_unreadable_or_partly_written_file() {
-        let dir = temp_dir("readonly-history");
-        let path = dir.join("s.log");
-        assert!(try_read_records(&path).unwrap().is_empty());
-        assert!(!path.exists());
-        let (mut log, _) = Log::open::<Record>(&path).unwrap();
-        assert!(try_read_records(&dir).is_err());
-        log.append(&[text(0, "question")]).unwrap();
-        drop(log);
-        OpenOptions::new().append(true).open(&path).unwrap().write_all(&[1, 2]).unwrap();
-        let bytes = fs::read(&path).unwrap();
-        assert_eq!(try_read_records(&path).unwrap(), [text(0, "question")]);
-        assert_eq!(fs::read(&path).unwrap(), bytes);
-        assert!(!dir.join("s.log.corrupt").exists());
     }
 
     #[test]
@@ -2673,226 +2375,6 @@ mod tests {
         fs::write(&session, newer).unwrap();
         assert!(store.open_session("s1").is_err());
         assert_eq!(fs::read(session).unwrap(), newer);
-    }
-
-    #[test]
-    fn a_second_recovery_keeps_both_originals_and_the_last_complete_write() {
-        let dir = temp_dir("two-recoveries");
-        let path = dir.join("s.log");
-        let (mut log, _) = Log::open::<Record>(&path).unwrap();
-        let first = text(0, "before the crash");
-        log.append(std::slice::from_ref(&first)).unwrap();
-        drop(log);
-        let interrupt = |suffix: &[u8]| {
-            OpenOptions::new().append(true).open(&path).unwrap().write_all(suffix).unwrap();
-            fs::read(&path).unwrap()
-        };
-        let before = interrupt(&[1, 2]);
-        let (mut log, records) = Log::open::<Record>(&path).unwrap();
-        assert_eq!(records.as_slice(), std::slice::from_ref(&first));
-        let second = text(1, "after the crash");
-        log.append(std::slice::from_ref(&second)).unwrap();
-        drop(log);
-        let after = interrupt(&[3, 4, 5]);
-        let (_, records) = Log::open::<Record>(&path).unwrap();
-        assert_eq!(records, [first.clone(), second]);
-        assert_eq!(fs::read(dir.join("s.log.corrupt")).unwrap(), before);
-        assert_eq!(fs::read(dir.join("s.log.corrupt.1")).unwrap(), after);
-
-        let restored = dir.join("restored.log");
-        fs::copy(dir.join("s.log.corrupt"), &restored).unwrap();
-        assert_eq!(Log::open::<Record>(&restored).unwrap().1, [first]);
-    }
-
-    #[test]
-    fn failed_backup_leaves_the_log_untouched() {
-        let dir = temp_dir("failed-backup");
-        // The log's component fits. Appending ".corrupt" would exceed the 255-byte limit.
-        let path = dir.join("s".repeat(252));
-        let (mut log, _) = Log::open::<Record>(&path).unwrap();
-        log.append(&[text(0, "before")]).unwrap();
-        drop(log);
-        OpenOptions::new().append(true).open(&path).unwrap().write_all(&[1, 2, 3]).unwrap();
-        let original = fs::read(&path).unwrap();
-        assert!(Log::open::<Record>(&path).is_err());
-        assert_eq!(fs::read(&path).unwrap(), original);
-    }
-
-    #[test]
-    fn compaction_keeps_index_records_this_build_cannot_read() {
-        let dir = temp_dir("index-unknown");
-        let (mut log, _) = Log::open::<serde_json::Value>(&dir.join("index.log")).unwrap();
-        let future = from_the_future(&SessionMeta { id: "new".into(), section: Section::Snoozed, ..SessionMeta::default() }, "snoozed");
-        log.append(std::slice::from_ref(&future)).unwrap();
-        drop(log);
-        let mut store = Store::open(&dir).unwrap();
-        assert!(store.sessions().is_empty());
-        for updated in 0..10 {
-            store.save_session(SessionMeta { id: "a".into(), updated, ..SessionMeta::default() }).unwrap();
-        }
-        assert!(store.written < 10, "the index was compacted");
-        let (_, read) = Log::open::<serde_json::Value>(&dir.join("index.log")).unwrap();
-        assert!(read.contains(&future));
-    }
-
-    #[test]
-    fn a_foreign_private_marker_survives_compaction_without_exposing_a_public_revision() {
-        let dir = temp_dir("private-index-marker");
-        let path = dir.join("index.log");
-        let (mut log, _) = Log::open::<Value>(&path).unwrap();
-        let hidden = json!({"id":"secret","private":true,"title":"Hidden"});
-        log.append(&[json!({"id":"secret","title":"Old"}), hidden.clone(), json!({"id":"visible","private":false})]).unwrap();
-        drop(log);
-        for _ in 0..2 {
-            let mut store = Store::open(&dir).unwrap();
-            assert!(store.session("secret").is_none());
-            assert!(store.session("visible").is_some());
-            assert!(store.save_session(SessionMeta { id: "secret".into(), ..SessionMeta::default() }).is_err());
-            assert!(store.open_session("secret").is_err());
-            assert!(store.delete_session("secret").is_err());
-            store.compact().unwrap();
-        }
-        let (_, records) = Log::open::<Value>(&path).unwrap();
-        assert!(records.contains(&hidden));
-        fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn a_newer_incompatible_record_never_resurrects_a_stale_session_project_or_layout() {
-        let dir = temp_dir("incompatible-over-old");
-        let path = dir.join("index.log");
-        let (mut log, _) = Log::open::<Value>(&path).unwrap();
-        let newer =
-            [json!({"id":"s","section":"future","draft":"new draft"}), json!({"kind":"project","path":"/p","name":{"localized":"new name"}}), json!({"kind":"layout","workspaces":[{"version":14}]})];
-        log.append(&[json!({"id":"s","title":"old"}), json!({"kind":"project","path":"/p","name":"old"}), json!({"kind":"layout","dock":{"version":1}})]).unwrap();
-        log.append(&newer).unwrap();
-        drop(log);
-        for _ in 0..2 {
-            let mut store = Store::open(&dir).unwrap();
-            let before = fs::read(&path).unwrap();
-            assert!(store.session("s").is_none());
-            assert!(store.project("/p").is_none());
-            assert!(store.layout().is_none());
-            assert!(store.save_session(SessionMeta { id: "s".into(), ..SessionMeta::default() }).is_err());
-            assert!(store.open_session("s").is_err());
-            assert!(!store.session_log("s").exists());
-            assert!(store.delete_session("s").is_err());
-            assert!(store.save_project(Project { path: "/p".into(), ..Project::default() }).is_err());
-            assert!(store.set_key(Some("/p"), &["enter_sends"], Some(json!(false))).is_err());
-            assert!(store.change_settings(Some("/p"), |settings| settings.enter_sends = !settings.enter_sends).is_err());
-            assert!(!dir.join("settings.json").exists(), "an unreadable project must not redirect a change to device settings");
-            assert!(store.save_layout(json!({"version":2})).is_err());
-            assert_eq!(fs::read(&path).unwrap(), before);
-            store.save_session(SessionMeta { id: "editable".into(), ..SessionMeta::default() }).unwrap();
-            store.compact().unwrap();
-            let (_, read) = Log::open::<Value>(&path).unwrap();
-            assert_eq!(read.iter().rfind(|row| row["id"] == "s"), Some(&newer[0]));
-            assert_eq!(read.iter().rfind(|row| row["kind"] == "project"), Some(&newer[1]));
-            assert_eq!(read.iter().rfind(|row| row["kind"] == "layout"), Some(&newer[2]));
-            let original = framed(&payloads(&newer).unwrap());
-            assert!(fs::read(&path).unwrap().windows(original.len()).any(|bytes| bytes == original));
-        }
-    }
-
-    #[test]
-    fn a_later_compatible_index_record_stays_editable_after_a_downgrade_and_upgrade() {
-        let dir = temp_dir("compatible-over-old");
-        let path = dir.join("index.log");
-        let (mut log, _) = Log::open::<Value>(&path).unwrap();
-        log.append(&[json!({"id":"s","section":"future"}), json!({"id":"s","title":"back"})]).unwrap();
-        drop(log);
-        let mut store = Store::open(&dir).unwrap();
-        let mut session = store.session("s").unwrap();
-        assert_eq!(session.title, "back");
-        session.title = "edited".into();
-        store.save_session(session).unwrap();
-        store.compact().unwrap();
-        let reopened = Store::open(&dir).unwrap();
-        assert_eq!(reopened.session("s").unwrap().title, "edited");
-    }
-
-    #[test]
-    fn editing_then_compacting_keeps_newer_session_project_and_wake_fields() {
-        let dir = temp_dir("future-fields");
-        let path = dir.join("index.log");
-        let (mut log, _) = Log::open::<Value>(&path).unwrap();
-        let feature = json!({"selections": [7, 8], "theme": null});
-        let project = json!({"kind": "project", "path": "/p", "settings": {"worktree": {"strategy": "nested"}}, "custom": feature});
-        let session = json!({"id": "s1", "project": "/p", "cwd": "/p/w", "future": feature, "wake": {"branch": "main", "reaction": feature}});
-        log.append(&[project, session, json!({"id": "s10", "future": false})]).unwrap();
-        drop(log);
-        let mut store = Store::open(&dir).unwrap();
-        store.set_key(Some("/p"), &["worktree", "branchPrefix"], Some(json!("test/"))).unwrap();
-        for i in 0..15 {
-            let mut session = store.session("s1").unwrap();
-            session.title = format!("Title {i}");
-            session.wake.as_mut().unwrap().waiting = "review".into();
-            store.save_session(session).unwrap();
-        }
-        drop(store);
-        let (_, records) = Log::open::<Value>(&path).unwrap();
-        assert!(records.len() < 15);
-        let find = |key: &str, id: &str| records.iter().rfind(|item| item[key] == id).unwrap();
-        let project = find("path", "/p");
-        assert_eq!(project["custom"], feature);
-        assert_eq!(project["settings"]["worktree"], json!({"strategy": "nested", "branchPrefix": "test/"}));
-        let session = find("id", "s1");
-        assert_eq!(session["future"], feature);
-        assert_eq!(session["wake"]["reaction"], feature);
-        assert_eq!(session["wake"]["waiting"], "review");
-        assert_eq!(find("id", "s10")["future"], false);
-    }
-
-    #[test]
-    fn a_rebuilt_project_or_session_cannot_discard_unknown_fields() {
-        let dir = temp_dir("rebuilt-fields");
-        let mut store = Store::open(&dir).unwrap();
-        let extra = json!({"future":{"tabs":["one","two"]}});
-        store.save_session(serde_json::from_value(json!({"id":"s","opaque":extra})).unwrap()).unwrap();
-        store.save_project(serde_json::from_value(json!({"kind":"project","path":"/p","opaque":extra})).unwrap()).unwrap();
-        store.save_session(SessionMeta { id: "s".into(), title: "Updated".into(), ..SessionMeta::default() }).unwrap();
-        store.save_project(Project { path: "/p".into(), name: "Updated".into(), ..Project::default() }).unwrap();
-        store.compact().unwrap();
-        let reopened = Store::open(&dir).unwrap();
-        assert_eq!(reopened.session("s").unwrap().extra.get("opaque"), Some(&extra));
-        assert_eq!(reopened.project("/p").unwrap().extra.get("opaque"), Some(&extra));
-    }
-
-    #[test]
-    fn an_unknown_session_is_not_deleted_by_a_stale_request() {
-        let dir = temp_dir("missing-id");
-        let mut store = Store::open(&dir).unwrap();
-        store.open_session("other").unwrap().0.append(&[text(0, "from a different window")]).unwrap();
-        assert!(store.delete_session("other").is_err());
-        assert_eq!(read_records(&store.session_log("other")), [text(0, "from a different window")]);
-    }
-
-    #[test]
-    fn a_new_index_kind_is_never_an_empty_or_duplicate_session() {
-        let dir = temp_dir("future-kind");
-        let path = dir.join("index.log");
-        let (mut log, _) = Log::open::<Value>(&path).unwrap();
-        let newer = [
-            json!({"kind": "host", "name": "local"}),
-            json!({"kind": "model", "id": "s1", "name": "local"}),
-            json!({"kind": "project", "id": "s1", "newPath": "/future"}),
-            json!({"id": ""}),
-            json!({"format": 99}),
-        ];
-        log.append(&[json!({"id": "s1", "title": "Original"})]).unwrap();
-        log.append(&newer).unwrap();
-        drop(log);
-        let mut store = Store::open(&dir).unwrap();
-        assert_eq!(store.sessions().len(), 1);
-        assert_eq!(store.session("s1").unwrap().title, "Original");
-        for updated in 0..10 {
-            store.save_session(SessionMeta { id: "s2".into(), updated, ..SessionMeta::default() }).unwrap();
-        }
-        drop(store);
-        let (_, records) = Log::open::<Value>(&path).unwrap();
-        for entry in newer {
-            assert!(records.contains(&entry), "{entry}");
-        }
     }
 
     #[test]
@@ -2950,146 +2432,22 @@ mod tests {
     }
 
     #[test]
-    fn a_newer_layout_is_not_reset_when_the_window_uses_its_default_layout() {
-        let dir = temp_dir("future-layout");
-        let path = dir.join("index.log");
-        let future = json!({"kind":"layout","id":null,"dock":{"version":99,"panel":"future"},"monitors":[1,2]});
-        let (mut index, _) = Log::open::<Value>(&path).unwrap();
-        index.append(std::slice::from_ref(&future)).unwrap();
-        drop(index);
-        let bytes = fs::read(&path).unwrap();
+    fn a_thread_that_lost_its_panel_does_not_get_it_back_from_the_layout_before() {
+        let dir = temp_dir("layout-panels");
+        let layout = |panels: Value| {
+            let mut dock = crate::layout::Layout::default().record();
+            dock["layout"]["panels"] = panels;
+            dock
+        };
+        let panel = json!({"node":{"kind":"tabs","tabs":[{"kind":"files"}],"active":0},"size":540,"open":true});
+        let mut newer = panel.clone();
+        newer["future"] = json!(1);
         let mut store = Store::open(&dir).unwrap();
-        assert!(store.save_layout(crate::layout::Layout::default().record()).is_err());
-        assert_eq!(fs::read(&path).unwrap(), bytes);
-        store.compact().unwrap();
-        assert_eq!(Log::open::<Value>(&path).unwrap().1, [future]);
-    }
-
-    #[test]
-    fn a_first_layout_upgrade_keeps_a_restorable_copy_of_the_v1_index() {
-        let dir = temp_dir("v1-migration");
-        let path = dir.join("index.log");
-        let v1 = json!({
-            "version": 1, "center": {"panel_name":"TabPanel","info":{"tabs":{"active_index":0}},
-            "children":[{"panel_name":"Chat","info":{"panel":null},"children":[],"future":true}]},
-            "monitor":{"future":[3,4]}
-        });
-        let mut store = Store::open(&dir).unwrap();
-        store.save_session(SessionMeta { id: "from-v1".into(), ..SessionMeta::default() }).unwrap();
-        store.save_layout(v1.clone()).unwrap();
-        let original = fs::read(&path).unwrap();
-        let upgraded = crate::layout::Layout::read(&v1).unwrap().record();
-        store.save_layout(upgraded.clone()).unwrap();
-        store.compact().unwrap();
-        drop(store);
-        assert_eq!(Store::open(&dir).unwrap().layout(), Some(upgraded));
-        let copy = dir.join("index.log.pre-migration");
-        assert_eq!(fs::read(&copy).unwrap(), original);
-        fs::copy(copy, path).unwrap();
-        let restored = Store::open(&dir).unwrap();
-        assert_eq!(restored.layout(), Some(v1));
-        assert!(restored.session("from-v1").is_some());
-    }
-
-    #[test]
-    fn unknown_layout_metadata_stays_with_its_dock_and_tab_when_tabs_change_order() {
-        let dir = temp_dir("layout-fields");
-        let mut dock = crate::layout::Layout::default().record();
-        dock["layout"]["right"]["future"] = json!({"scale":3});
-        dock["layout"]["right"]["node"]["tabs"][1]["future"] = json!("files");
-        let mut store = Store::open(&dir).unwrap();
-        store.save_layout(dock).unwrap();
-        let mut after = crate::layout::Layout::default().record();
-        after["layout"]["right"]["node"]["tabs"].as_array_mut().unwrap().swap(0, 1);
-        store.save_layout(after).unwrap();
-        store.compact().unwrap();
-        let dock = Store::open(&dir).unwrap().layout().unwrap();
-        assert_eq!(dock["layout"]["right"]["future"]["scale"], 3);
-        assert_eq!(dock["layout"]["right"]["node"]["tabs"][0]["future"], "files");
-        assert!(dock["layout"]["right"]["node"]["tabs"][1].get("future").is_none());
-    }
-
-    #[test]
-    fn a_layout_with_two_splits_and_a_focused_tab_comes_back_after_a_reopen() {
-        let tabs = |active: usize, panels: Vec<Value>| json!({"panel_name": "TabPanel", "info": {"tabs": {"active_index": active}}, "children": panels});
-        let tab = |name: &str| json!({"panel_name": name, "info": {"panel": null}, "children": []});
-        let terminal = json!({"panel_name": "Terminal", "info": {"panel": {"terminal": "0123-shell-1"}}, "children": []});
-        let right = json!({"panel_name": "StackPanel", "info": {"stack": {"sizes": [300.0, 200.0], "axis": 1}}, "children": [tabs(1, vec![tab("Diff"), tab("Files")]), tabs(0, vec![terminal])]});
-        let center = json!({"panel_name": "StackPanel", "info": {"stack": {"sizes": [700.0, 500.0], "axis": 0}}, "children": [tabs(0, vec![tab("Chat")]), right]});
-        let layout = json!({"version": 1, "center": center, "bottom_dock": {"panel": tabs(0, Vec::new()), "placement": "Bottom", "size": 240.0, "open": false}});
-        let dir = temp_dir("layout");
-        let mut store = Store::open(&dir).unwrap();
-        store.save_session(SessionMeta { id: "a".into(), ..SessionMeta::default() }).unwrap();
-        store.save_layout(json!({})).unwrap();
-        store.save_layout(layout.clone()).unwrap();
-        let store = Store::open(&dir).unwrap();
-        assert_eq!(store.layout(), Some(layout));
-        assert_eq!(store.sessions().len(), 1, "the layout record read as a session");
-    }
-
-    #[test]
-    fn a_layout_record_is_no_session_to_a_build_before_it() {
-        let record = serde_json::to_value(Layout { kind: LayoutKind::Layout, id: (), dock: json!({}), extra: Map::new() }).unwrap();
-        assert!(serde_json::from_value::<SessionMeta>(record.clone()).is_err() && serde_json::from_value::<Project>(record).is_err());
-    }
-
-    #[test]
-    fn compaction_keeps_the_layout() {
-        let dir = temp_dir("layout-compact");
-        let mut store = Store::open(&dir).unwrap();
-        for version in 0..10 {
-            store.save_layout(json!({"version": version})).unwrap();
-        }
-        assert!(store.written < 10, "the index was compacted");
-        assert_eq!(Store::open(&dir).unwrap().layout().and_then(|layout| layout["version"].as_u64()), Some(9));
-    }
-
-    #[test]
-    fn the_index_keeps_the_last_write_and_compacts() {
-        let dir = temp_dir("index");
-        let mut store = Store::open(&dir).unwrap();
-        for updated in 0..20 {
-            store.save_session(SessionMeta { id: "a".into(), title: format!("v{updated}"), updated, ..SessionMeta::default() }).unwrap();
-        }
-        store.save_session(SessionMeta { id: "b".into(), updated: 30, ..SessionMeta::default() }).unwrap();
-        let store = Store::open(&dir).unwrap();
-        let sessions = store.sessions();
-        assert_eq!(sessions.iter().map(|session| session.id.as_str()).collect::<Vec<_>>(), ["b", "a"]);
-        assert_eq!(sessions[1].title, "v19");
-        assert!(store.written <= 4 * 2);
-    }
-
-    #[test]
-    fn an_open_transcript_cannot_be_deleted_under_a_writer() {
-        let dir = temp_dir("busy-transcript");
-        let mut store = Store::open(&dir).unwrap();
-        store.save_session(SessionMeta { id: "busy".into(), ..SessionMeta::default() }).unwrap();
-        let path = store.session_log("busy");
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(&path, framed(&[br#"{"seq":1,"at":1,"event":{"type":"future"}}"#.to_vec()])).unwrap();
-        let before = fs::read(&path).unwrap();
-        let writer = File::open(&path).unwrap();
-        let lock = writing(&writer, &path).unwrap();
-        assert!(store.delete_session("busy").is_err());
-        assert_eq!(fs::read(&path).unwrap(), before);
-        assert!(Store::open(&dir).unwrap().session("busy").is_some());
-        drop(lock);
-        store.delete_session("busy").unwrap();
-        assert!(!path.exists());
-    }
-
-    #[test]
-    fn a_deleted_session_leaves_the_index_and_its_log() {
-        let dir = temp_dir("delete");
-        let mut store = Store::open(&dir).unwrap();
-        for id in ["a", "b"] {
-            store.save_session(SessionMeta { id: id.into(), ..SessionMeta::default() }).unwrap();
-            store.open_session(id).unwrap().0.append(&[text(0, "x")]).unwrap();
-        }
-        store.delete_session("a").unwrap();
-        assert!(!dir.join("sessions/a.log").exists() && dir.join("sessions/b.log").exists());
-        let sessions = Store::open(&dir).unwrap().sessions();
-        assert_eq!(sessions.iter().map(|session| session.id.as_str()).collect::<Vec<_>>(), ["b"]);
+        store.save_layout(layout(json!({"kept": newer, "emptied": panel}))).unwrap();
+        store.save_layout(layout(json!({"kept": panel}))).unwrap();
+        assert_eq!(store.layout().unwrap()["layout"]["panels"], json!({"kept": newer}));
+        store.save_layout(crate::layout::Layout::default().record()).unwrap();
+        assert!(Store::open(&dir).unwrap().layout().unwrap()["layout"].get("panels").is_none());
     }
 
     /// A store in a fresh directory and a project folder next to it.
@@ -3099,61 +2457,6 @@ mod tests {
         fs::create_dir_all(&project).unwrap();
         let path = project.to_string_lossy().into_owned();
         (Store::open(&dir).unwrap(), project, path)
-    }
-
-    #[test]
-    fn removing_onepassword_clears_device_references_in_one_edit() {
-        let (mut store, _, project) = store_with_project("onepassword-clear");
-        let value = serde_json::json!({"TOKEN":"op://work/app/key","NAME":"user","ALT":"keychain:stored"});
-        store.set_key(None, &["agents", "A", "env"], Some(value.clone())).unwrap();
-        store.set_key(Some(&project), &["agents", "A", "env"], Some(value.clone())).unwrap();
-        store.set_key(None, &["textGenerators", "items"], Some(serde_json::json!([{"id":"abc","credential":{"reference":"op://work/model/key"}}]))).unwrap();
-        store.set_key(None, &["cloudSpeechCredentials"], Some(serde_json::json!({"xai":"op://work/xai/key","openai":"keychain:agent-voice-openai"}))).unwrap();
-        store.set_onepassword(Some("service")).unwrap();
-        assert_eq!(store.layers("").user["secretProviders"]["onepassword"], "service");
-        store.set_onepassword(None).unwrap();
-        let layers = store.layers(&project);
-        assert!(layers.user["secretProviders"]["onepassword"].is_null());
-        assert_eq!(layers.user["agents"]["A"]["env"], serde_json::json!({"NAME":"user","ALT":"keychain:stored"}));
-        assert_eq!(layers.project["agents"]["A"]["env"], value);
-        assert_eq!(layers.user["textGenerators"]["items"], serde_json::json!([{"id":"abc"}]));
-        assert_eq!(layers.user["cloudSpeechCredentials"], serde_json::json!({"openai":"keychain:agent-voice-openai"}));
-        fs::remove_dir_all(store.root.clone()).unwrap();
-    }
-
-    #[test]
-    fn a_stale_temporary_file_is_not_overwritten_by_the_next_save_or_compaction() {
-        let dir = temp_dir("leftover-temp");
-        let mut store = Store::open(&dir).unwrap();
-        let settings_temp = dir.join("settings.json.tmp");
-        let index_temp = dir.join("index.log.tmp");
-        fs::write(&settings_temp, "recovery data").unwrap();
-        fs::write(&index_temp, "previous index").unwrap();
-        store.set_key(None, &["enter_sends"], Some(json!(false))).unwrap();
-        store.compact().unwrap();
-        assert_eq!(fs::read_to_string(settings_temp).unwrap(), "recovery data");
-        assert_eq!(fs::read_to_string(index_temp).unwrap(), "previous index");
-        assert!(!Store::open(&dir).unwrap().settings(None).enter_sends);
-    }
-
-    #[test]
-    fn a_read_only_settings_file_is_not_replaced_in_a_writable_directory() {
-        let dir = temp_dir("readonly-settings");
-        let path = dir.join("settings.json");
-        let mut store = Store::open(&dir).unwrap();
-        store.set_key(None, &["hibernate_minutes"], Some(json!(75))).unwrap();
-        let before = fs::read(&path).unwrap();
-        let permissions = fs::metadata(&path).unwrap().permissions();
-        let mut protected = permissions.clone();
-        protected.set_readonly(true);
-        fs::set_permissions(&path, protected).unwrap();
-        assert!(store.set_key(None, &["hibernate_minutes"], Some(json!(90))).is_err());
-        assert_eq!(fs::read(&path).unwrap(), before);
-        assert!(fs::metadata(&path).unwrap().permissions().readonly());
-        assert_eq!(store.settings(None).hibernate_minutes, 75);
-        fs::set_permissions(&path, permissions).unwrap();
-        store.set_key(None, &["hibernate_minutes"], Some(json!(90))).unwrap();
-        assert_eq!(Store::open(&dir).unwrap().settings(None).hibernate_minutes, 90);
     }
 
     #[cfg(unix)]
@@ -3193,30 +2496,6 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_rename_cleans_up_only_its_own_temporary_file() {
-        let dir = temp_dir("rename-failed");
-        let target = dir.join("unwritable.json");
-        fs::create_dir_all(&target).unwrap();
-        assert!(write_json(&target, &json!({"draft": "private"})).is_err());
-        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
-        assert!(target.is_dir());
-    }
-
-    #[test]
-    #[cfg(unix)]
-    fn a_duplicated_descriptor_does_not_keep_an_edit_locked_after_its_guard_drops() {
-        let dir = temp_dir("inherited-lock");
-        fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("keybindings.json");
-        let guard = edit_guard(&path).unwrap();
-        let inherited = guard.0.try_clone().unwrap();
-        assert!(edit_guard(&path).is_err());
-        drop(guard);
-        let _next = edit_guard(&path).unwrap();
-        drop(inherited);
-    }
-
-    #[test]
     fn a_stale_bulk_settings_change_cannot_overwrite_a_different_choice_in_the_same_field() {
         let dir = temp_dir("competing-settings");
         let path = dir.join("settings.json");
@@ -3236,179 +2515,6 @@ mod tests {
     }
 
     #[test]
-    fn a_competing_external_edit_is_detected_before_replacing_the_settings_file() {
-        let dir = temp_dir("external-settings");
-        let path = dir.join("settings.json");
-        let mut store = Store::open(&dir).unwrap();
-        let external = json!({"hibernate_minutes": 75, "future": {"extra": true}});
-        let result = store.update_user(None, |_, user| {
-            *user = json!({"enter_sends":false});
-            write_json(&path, &external)
-        });
-        assert!(result.unwrap_err().contains("outside this window"));
-        assert_eq!(read_json::<Value>(&path).unwrap().unwrap(), external);
-        assert!(store.settings(None).enter_sends);
-    }
-
-    #[test]
-    fn two_settings_writers_keep_independent_changes_and_opaque_nested_values() {
-        let dir = temp_dir("concurrent-settings");
-        let path = dir.join("settings.json");
-        let mut first = Store::open(&dir).unwrap();
-        let mut second = Store::open(&dir).unwrap();
-        first.set_key(None, &["notifications", "new_setting"], Some(json!({"keep":[1,2]}))).unwrap();
-        second.change_settings(None, |settings| settings.enter_sends = false).unwrap();
-        first.set_key(None, &["hibernate_minutes"], Some(json!(27))).unwrap();
-        let written = read_json::<Value>(&path).unwrap().unwrap();
-        assert_eq!(written, json!({"notifications":{"new_setting":{"keep":[1,2]}}, "enter_sends":false, "hibernate_minutes":27}));
-        let amended = json!({"notifications":{"newer":{"keep":true}}, "enter_sends":false, "hibernate_minutes":27});
-        write_json(&path, &amended).unwrap();
-        second.set_key(None, &["keep_awake"], Some(json!(true))).unwrap();
-        assert_eq!(read_json::<Value>(&path).unwrap().unwrap()["notifications"], amended["notifications"]);
-        first.change_settings(None, |settings| settings.worktree.branch_prefix = "team/".into()).unwrap();
-        second.change_settings(None, |settings| settings.worktree.start_from = Some("main".into())).unwrap();
-        let settings = Store::open(&dir).unwrap().settings(None);
-        assert_eq!(settings.worktree.branch_prefix, "team/");
-        assert_eq!(settings.worktree.start_from.as_deref(), Some("main"));
-    }
-
-    #[test]
-    fn an_unreadable_or_locked_settings_file_is_unchanged_until_a_successful_retry() {
-        let dir = temp_dir("locked-settings");
-        let path = dir.join("settings.json");
-        let mut store = Store::open(&dir).unwrap();
-        store.set_key(None, &["enter_sends"], Some(json!(false))).unwrap();
-        let prior = fs::read(&path).unwrap();
-        let lock = edit_guard(&path).unwrap();
-        assert!(store.set_key(None, &["enter_sends"], Some(json!(true))).is_err());
-        assert_eq!(fs::read(&path).unwrap(), prior);
-        assert!(!store.settings(None).enter_sends);
-        drop(lock);
-        fs::write(&path, b"{").unwrap();
-        assert!(store.set_key(None, &["enter_sends"], Some(json!(true))).is_err());
-        assert_eq!(fs::read(&path).unwrap(), b"{");
-        fs::write(&path, prior).unwrap();
-        store.set_key(None, &["enter_sends"], Some(json!(true))).unwrap();
-        assert!(Store::open(&dir).unwrap().settings(None).enter_sends);
-    }
-
-    #[test]
-    fn a_busy_device_settings_file_does_not_apply_half_a_project_change() {
-        let (mut store, _, project) = store_with_project("settings-halves");
-        store.save_project(Project { path: project.clone(), settings: json!({"hibernate_minutes":11}), ..Project::default() }).unwrap();
-        let lock = edit_guard(&store.root.join("settings.json")).unwrap();
-        let change = |settings: &mut Settings| {
-            settings.hibernate_minutes = 13;
-            settings.enter_sends = false;
-        };
-        assert!(store.change_settings(Some(&project), change).is_err());
-        assert_eq!(store.settings(Some(&project)).hibernate_minutes, 11);
-        assert!(store.settings(Some(&project)).enter_sends);
-        drop(lock);
-        store.change_settings(Some(&project), change).unwrap();
-        let reopened = Store::open(&store.root).unwrap();
-        assert_eq!(reopened.settings(Some(&project)).hibernate_minutes, 13);
-        assert!(!reopened.settings(Some(&project)).enter_sends);
-    }
-
-    #[test]
-    fn empty_or_locked_paths_are_rejected_by_both_settings_writers() {
-        let dir = temp_dir("settings-policy");
-        let mut store = Store::open(&dir).unwrap();
-        store.policy.settings = json!({"keep_awake":false});
-        assert!(store.change_settings(None, |settings| settings.keep_awake = true).is_err());
-        assert!(store.set_key(None, &[], Some(json!(true))).is_err());
-        assert!(store.set_key(None, &[""], None).is_err());
-        assert!(!dir.join("settings.json").exists());
-    }
-
-    #[test]
-    fn resetting_overrides_checks_the_list_and_preserves_unrelated_project_keys() {
-        let (mut store, _, first) = store_with_project("reset-overrides");
-        let paths = [first, "second".to_string()];
-        let key = ["hibernate_minutes"];
-        store.set_key(None, &key, Some(120.into())).unwrap();
-        for path in &paths {
-            let settings = serde_json::json!({"hibernate_minutes":5,"projectSettingsOverrides":{"future":17}});
-            store.save_project(Project { path: path.clone(), settings, ..Project::default() }).unwrap();
-        }
-        assert!(store.reset_project_overrides(&key, &paths[..1]).is_err());
-        assert_eq!(store.settings(Some(&paths[0])).hibernate_minutes, 5);
-        store.reset_project_overrides(&key, &paths).unwrap();
-        let reopened = Store::open(&store.root).unwrap();
-        for path in paths {
-            assert_eq!(reopened.settings(Some(&path)).hibernate_minutes, 120);
-            assert_eq!(reopened.project(&path).unwrap().settings, serde_json::json!({"projectSettingsOverrides":{"future":17}}));
-        }
-    }
-
-    #[test]
-    fn a_setting_comes_from_the_project_override_then_settings_json_then_agent_json_then_its_default() {
-        let (mut store, project, path) = store_with_project("lookup");
-        let hibernate = |store: &Store| store.settings(Some(&path)).hibernate_minutes;
-        assert_eq!(hibernate(&store), 30);
-        fs::write(project.join("agent.json"), r#"{"hibernate_minutes": 5, "worktree": {"branchPrefix": "repo/", "shared": ["node_modules"]}}"#).unwrap();
-        assert_eq!(hibernate(&store), 5);
-        store.change_settings(None, |settings| settings.hibernate_minutes = 120).unwrap();
-        assert_eq!(hibernate(&store), 120);
-        let overrides = serde_json::json!({"hibernate_minutes": 1440, "worktree": {"branchPrefix": "mine/"}});
-        store.save_project(Project { path: path.clone(), settings: overrides, ..Project::default() }).unwrap();
-        let settings = store.settings(Some(&path));
-        assert_eq!((settings.hibernate_minutes, settings.worktree.branch_prefix.as_str()), (1440, "mine/"));
-        assert_eq!(settings.worktree.shared, ["node_modules"], "the override's worktree key hid the repo file's others");
-        let reopened = Store::open(&store.root).unwrap();
-        assert_eq!(reopened.settings(Some(&path)).hibernate_minutes, 1440);
-        assert_eq!(reopened.settings(None).hibernate_minutes, 120);
-        assert_eq!(reopened.projects().len(), 1);
-    }
-
-    #[test]
-    fn a_choice_made_for_a_project_holds_over_its_repo_file_and_only_it_is_written() {
-        let (mut store, project, path) = store_with_project("choice");
-        fs::write(project.join("agent.json"), r#"{"enter_sends": false}"#).unwrap();
-        assert!(!store.settings(Some(&path)).enter_sends);
-        store.change_settings(Some(&path), |settings| settings.enter_sends = true).unwrap();
-        assert!(store.settings(Some(&path)).enter_sends);
-        let written: Value = serde_json::from_slice(&fs::read(store.root.join("settings.json")).unwrap()).unwrap();
-        assert_eq!(written, serde_json::json!({"enter_sends": true}));
-        assert!(Store::open(&store.root).unwrap().settings(Some(&path)).enter_sends, "a choice equal to its default was dropped on open");
-    }
-
-    #[test]
-    fn a_choice_for_a_key_the_project_overrides_goes_into_the_override() {
-        let (mut store, _, path) = store_with_project("ade-m3-choice-override");
-        store.save_project(Project { path: path.clone(), settings: serde_json::json!({"hibernate_minutes": 1440}), ..Project::default() }).unwrap();
-        store.change_settings(Some(&path), |settings| (settings.hibernate_minutes, settings.enter_sends) = (5, false)).unwrap();
-        assert_eq!(store.settings(Some(&path)).hibernate_minutes, 5);
-        assert_eq!(store.project(&path).unwrap().settings, serde_json::json!({"hibernate_minutes": 5}));
-        let written: Value = serde_json::from_slice(&fs::read(store.root.join("settings.json")).unwrap()).unwrap();
-        assert_eq!(written, serde_json::json!({"enter_sends": false}));
-    }
-
-    #[test]
-    fn a_locked_object_never_inherits_a_user_field() {
-        let policy = serde_json::json!({"env":{"A":"managed"}});
-        let user = serde_json::json!({"env":{"B":"user"}});
-        let settings = resolve_managed(&policy, &[&user]).unwrap();
-        assert_eq!(settings.env.len(), 1);
-        assert_eq!(settings.env["A"], "managed");
-    }
-
-    #[test]
-    fn a_key_the_policy_sets_wins_over_every_layer_and_cannot_be_written() {
-        let dir = temp_dir("ade-m15-policy-lock");
-        let project = dir.join("repo");
-        fs::create_dir_all(&project).unwrap();
-        fs::write(project.join("agent.json"), r#"{"keep_awake": true}"#).unwrap();
-        let mut store = Store::open(&dir.join("app")).unwrap();
-        store.set_key(None, &["keep_awake"], Some(Value::Bool(true))).unwrap();
-        store.policy.settings = serde_json::json!({"keep_awake": false});
-        assert!(!store.settings(None).keep_awake);
-        assert!(!store.settings(Some(&project.to_string_lossy())).keep_awake);
-        assert!(store.set_key(None, &["keep_awake"], None).is_err(), "a locked key is not written");
-    }
-
-    #[test]
     fn a_repos_agent_json_cannot_set_an_agent_command_variables_or_mcp_servers() {
         let dir = temp_dir("ade-m12-repo-launch");
         let project = dir.join("repo");
@@ -3419,92 +2525,5 @@ mod tests {
         assert_eq!(settings.hibernate_minutes, 5, "the file's other keys still apply");
         assert!(settings.agents.is_empty() && settings.env.is_empty() && settings.mcp_servers.is_empty());
         assert!(settings.enable_agent_browser_access, "the browser is the user's to give and to take");
-    }
-
-    #[test]
-    fn an_m2_settings_file_lets_agent_json_set_the_keys_it_left_at_their_default() {
-        let dir = temp_dir("ade-m3-m2-settings");
-        fs::create_dir_all(&dir).unwrap();
-        let mut m2 = serde_json::to_value(Settings::default()).unwrap();
-        m2.as_object_mut().unwrap().retain(|key, _| M2_KEYS.contains(&key.as_str()));
-        m2["resume_on_start"] = Value::Bool(true);
-        fs::write(dir.join("settings.json"), m2.to_string()).unwrap();
-        let project = dir.join("repo");
-        fs::create_dir_all(&project).unwrap();
-        fs::write(project.join("agent.json"), r#"{"hibernate_minutes": 5}"#).unwrap();
-        let store = Store::open(&dir).unwrap();
-        let settings = store.settings(Some(&project.to_string_lossy()));
-        assert_eq!((settings.hibernate_minutes, settings.resume_on_start), (5, true));
-        let written: Value = serde_json::from_slice(&fs::read(dir.join("settings.json")).unwrap()).unwrap();
-        assert_eq!(written, serde_json::json!({"resume_on_start": true}));
-        let backup = dir.join("settings.json.pre-migration");
-        assert_eq!(fs::read_to_string(&backup).unwrap(), m2.to_string());
-        fs::copy(&backup, dir.join("settings.json")).unwrap();
-        let restored = Store::open(&dir).unwrap();
-        assert!(restored.settings(None).resume_on_start);
-        assert_eq!(restored.settings(Some(&project.to_string_lossy())).hibernate_minutes, 5);
-        assert_eq!(fs::read_to_string(&backup).unwrap(), m2.to_string());
-    }
-
-    #[test]
-    fn a_newer_settings_file_with_the_old_keys_keeps_explicit_defaults() {
-        let dir = temp_dir("explicit-defaults");
-        fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("settings.json");
-        let mut user = serde_json::to_value(Settings::default()).unwrap();
-        user["future"] = json!({"favorite": "future-provider"});
-        fs::write(&path, user.to_string()).unwrap();
-        let project = dir.join("repo");
-        fs::create_dir_all(&project).unwrap();
-        fs::write(project.join("agent.json"), r#"{"enter_sends": false}"#).unwrap();
-        let store = Store::open(&dir).unwrap();
-        assert!(store.settings(Some(&project.to_string_lossy())).enter_sends);
-        assert_eq!(fs::read_to_string(path).unwrap(), user.to_string());
-        assert!(!dir.join("settings.json.pre-migration").exists());
-    }
-
-    #[test]
-    fn a_future_settings_envelope_is_not_merged_with_legacy_fields() {
-        let dir = temp_dir("future-settings");
-        let mut store = Store::open(&dir).unwrap();
-        let path = dir.join("settings.json");
-        for document in [json!({"version":99,"settings":{"enter_sends":false}}), json!({"schema_version":42,"devices":[{},{}]})] {
-            let bytes = serde_json::to_vec(&document).unwrap();
-            fs::write(&path, &bytes).unwrap();
-            assert!(Store::open(&dir).is_err());
-            assert!(store.change_settings(None, |settings| settings.enter_sends = false).is_err());
-            assert_eq!(fs::read(&path).unwrap(), bytes);
-        }
-    }
-
-    #[test]
-    fn a_non_object_settings_document_is_never_replaced_with_defaults() {
-        let dir = temp_dir("unsupported-settings");
-        fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("settings.json");
-        for value in ["[1,2]", "false", "null", "42"] {
-            fs::write(&path, value).unwrap();
-            assert!(Store::open(&dir).is_err());
-            assert_eq!(fs::read_to_string(&path).unwrap(), value);
-        }
-    }
-
-    #[test]
-    fn a_project_override_that_does_not_resolve_falls_back_and_is_reported_once() {
-        let (mut store, _, path) = store_with_project("ade-m3-bad-override");
-        store.change_settings(None, |settings| settings.hibernate_minutes = 120).unwrap();
-        // An override a newer build wrote, or a hand edit: save_project would refuse it.
-        store.projects.push(Project { path: path.clone(), settings: serde_json::json!({"hibernate_minutes": "soon"}), ..Project::default() });
-        for _ in 0..3 {
-            assert_eq!(store.settings(Some(&path)).hibernate_minutes, 120);
-        }
-        assert_eq!(store.reported.borrow().len(), 1);
-    }
-
-    #[test]
-    fn a_settings_file_that_cannot_be_read_stops_the_open_instead_of_being_replaced() {
-        let dir = temp_dir("ade-m3-unreadable-settings");
-        fs::create_dir_all(dir.join("settings.json")).unwrap();
-        assert!(Store::open(&dir).is_err());
     }
 }

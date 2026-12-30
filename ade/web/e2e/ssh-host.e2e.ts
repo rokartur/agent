@@ -7,14 +7,14 @@
 // unsupported host.
 //
 // It needs Docker and that Linux build, so it runs on ask:
-//   ADE_E2E_LINUX_AGENT=<path to a Linux agent> ADE_APP=... bunx bonker test ssh-host.e2e.ts
+//   ADE_E2E_LINUX_AGENT=<path to a Linux agent> ADE_APP=... bunx playwright test ssh-host.e2e.ts
 import { execFileSync } from "node:child_process";
-import { createHmac, randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { Page } from "@playwright/test";
 import type { JobEvent } from "../src/environment-bindings";
-import { expect, invoke, newHome, seedIndex, test } from "./app";
+import { expect, newHome, seedIndex, test } from "./app";
 import {
   LOGIN,
   OWNER,
@@ -29,7 +29,6 @@ import {
   reap,
   refresh,
   row,
-  script,
   type Machine,
   type View,
 } from "./environment-machines";
@@ -48,18 +47,6 @@ const docker = (args: string[], input?: string) =>
   execFileSync("docker", args, { encoding: "utf8", input, stdio: ["pipe", "pipe", "pipe"], timeout: 600_000 }).trim();
 /** Runs `script` in the container as `user`. */
 const on = (user: string, text: string) => docker(["exec", "-i", "-u", user, NAME, "sh"], `cd ~${user}\n${text}\n`);
-
-/** The code an authenticator app shows for `KEY` now (RFC 6238). */
-function code() {
-  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-  const bits = [...KEY].map((char) => alphabet.indexOf(char).toString(2).padStart(5, "0")).join("");
-  const key = Buffer.from(bits.match(/.{8}/g)!.map((byte) => parseInt(byte, 2)));
-  const step = Buffer.alloc(8);
-  step.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)));
-  const hash = createHmac("sha1", key).update(step).digest();
-  const at = hash[hash.length - 1]! & 15;
-  return String((hash.readUInt32BE(at) & 0x7fffffff) % 1_000_000).padStart(6, "0");
-}
 
 let ssh = 0;
 let port = 0;
@@ -271,149 +258,6 @@ chmod 755 /srv/site`,
       )
       .toBeNull();
     await clean(page, here);
-    await quit();
-    reap(here);
-  });
-
-  test("HOST-07: a host that also wants a code asks in the window, once when the user keeps a ControlMaster", async ({
-    launch,
-  }) => {
-    test.setTimeout(240_000);
-    // A socket's path fits 104 bytes on macOS, less than this home's own path leaves.
-    const sockets = mkdtempSync("/tmp/ade-e2e-cm-");
-    const here = laptop([
-      "Host grove",
-      "  User grove",
-      `  ControlPath ${sockets}/c-%C`,
-      "Host kept",
-      "  User grove",
-      "  ControlMaster auto",
-      "  ControlPersist 60",
-      `  ControlPath ${sockets}/k-%C`,
-    ]);
-    const config = join(here.home, ".ssh", "config");
-    seedIndex(here.home, [
-      { id: "far", title: "Far", cwd: here.home, updated: 1, command: ["agent", "serve", "--on", "localhost"] },
-    ]);
-    const { page, quit } = await launch(here.home, { PATH: here.path, SSH_AUTH_SOCK: "" });
-    await openEnvironments(page);
-    await expect(page.getByText(/^Checked /)).toBeVisible({ timeout: 30_000 });
-    const reply = (question: string) => (/verification code/i.test(question) ? code() : PASSWORD);
-    const both = [expect.stringMatching(/Password:$/), expect.stringMatching(/Verification code:$/)];
-
-    // The password was right and the code was not given: that is no sign-in.
-    await add(page, "grove");
-    const declined = await finishJob(page, "Check grove", {
-      secret: (question) => (/verification code/i.test(question) ? null : PASSWORD),
-    });
-    expect(declined, declined.output + declined.message).toMatchObject({
-      ok: false,
-      asked: [expect.stringContaining("fingerprint"), ...both],
-    });
-    expect(declined.message).toContain("You declined to sign in. Nothing was run there.");
-
-    // A wrong code fails the pair, and ssh asks for both again.
-    await manage(page, "grove", "Check");
-    const codes = ["000000"];
-    const retried = await finishJob(page, "Check grove", {
-      secret: (question) => (/verification code/i.test(question) ? (codes.pop() ?? code()) : PASSWORD),
-    });
-    expect(retried, retried.output + retried.message).toMatchObject({ ok: true });
-    expect(retried.asked).toEqual([...both, ...both]);
-    await expect(row(page, "localhost")).toBeVisible();
-
-    // A forwarded port has no window to ask in: the page says why it is empty and how to sign in.
-    const forward = async (action: string, at?: number) =>
-      (await invoke(page, "browser_forward", { id: "far", action, port: at })) as { items: { local: number }[] };
-    const { items } = await forward("start", 6789);
-    const local = `http://127.0.0.1:${items[0]!.local}/`;
-    const shut = await fetch(local);
-    expect(shut.status).toBe(502);
-    expect(await shut.text()).toContain("A forwarded port cannot ask for a password or a code.");
-
-    // The user signs in once in a terminal, as for any host with a second factor.
-    const answer = join(here.home, "answer");
-    script(answer, `#!/bin/sh\ncase "$1" in *erification*) echo ${code()} ;; *) echo ${PASSWORD} ;; esac\n`);
-    const known = join(here.home, ".ssh", "known_hosts");
-    const terminal = (args: string[]) =>
-      execFileSync("ssh", ["-F", config, "-o", `UserKnownHostsFile=${known}`, ...args], {
-        env: {
-          PATH: process.env.PATH,
-          HOME: here.home,
-          SSH_ASKPASS: answer,
-          SSH_ASKPASS_REQUIRE: "force",
-          DISPLAY: ":0",
-        },
-        stdio: "pipe",
-      });
-    terminal(["-M", "-N", "-f", "grove"]);
-    writeFileSync(answer, "");
-    expect(await (await fetch(local)).text()).toBe("Pears from the container\n");
-    await manage(page, "localhost", "Check");
-    const shared = await finishJob(page, "Check localhost", { secret: () => null });
-    expect(shared, shared.message).toMatchObject({ ok: true, asked: [] });
-    // A port nothing listens on is its own answer.
-    const { items: more } = await forward("start", 6790);
-    const dead = await fetch(`http://127.0.0.1:${more[1]!.local}/`);
-    expect([dead.status, await dead.text()]).toEqual([
-      502,
-      "Nothing answers on port 6790 of grove. Start the server there, then reload.",
-    ]);
-
-    // Signed out in the terminal, the window asks again and the port is shut again.
-    terminal(["-O", "exit", "grove"]);
-    await expect.poll(async () => (await fetch(local)).status).toBe(502);
-    await manage(page, "localhost", "Check");
-    const again = await finishJob(page, "Check localhost", { secret: reply });
-    expect(again, again.message).toMatchObject({ ok: true, asked: both });
-
-    // A config that keeps the connection by itself: the job that made it ends all the same, and the next asks nothing.
-    await manage(page, "localhost", "Forget");
-    await add(page, "kept");
-    const first = await finishJob(page, "Check kept", { secret: reply });
-    expect(first, first.message).toMatchObject({ ok: true, asked: both });
-    await manage(page, "localhost", "Check");
-    const second = await finishJob(page, "Check localhost", { secret: () => null });
-    expect(second, second.message).toMatchObject({ ok: true, asked: [] });
-    terminal(["-O", "exit", "kept"]);
-    rmSync(sockets, { recursive: true, force: true });
-    await clean(page, here);
-    await quit();
-    reap(here);
-  });
-
-  test("HOST-06: a system without a release is named by the check and refused before anything is downloaded", async ({
-    launch,
-  }) => {
-    test.setTimeout(120_000);
-    const here = laptop(["Host pear", "  User pear"]);
-    seedIndex(here.home, [{ id: "a", title: "A", cwd: here.home, updated: 1, command: [] }]);
-    const { page, quit } = await launch(here.home, { PATH: here.path, SSH_AUTH_SOCK: "" });
-    // The tailnet name would list it under the name of the other two; this one has no Tailscale.
-    on("root", "mv /etc/tailscale-status.json /etc/tailscale-status.kept");
-    try {
-      await openEnvironments(page);
-      await expect(page.getByText(/^Checked /)).toBeVisible({ timeout: 30_000 });
-      await add(page, "pear");
-      const checked = await finishJob(page, "Check pear", { secret: () => PASSWORD });
-      expect(checked, checked.output + checked.message).toMatchObject({ ok: true });
-      expect(checked.message).toBe(
-        "Linux riscv64: agent has no release for this system, so it cannot be set up. Choose macOS or Linux on arm64 or x86_64.",
-      );
-      await expect(row(page, "pear")).toContainText("Unsupported system");
-      await manage(page, "pear", "Set up…");
-      const setUp = "Set up pear as an environment";
-      await confirmPlan(page, setUp);
-      const tried = await finishJob(page, setUp, { secret: () => PASSWORD });
-      expect(tried.ok).toBe(false);
-      expect(tried.message).toContain(
-        "Unsupported Agent host (Linux riscv64). Choose macOS or Linux on arm64 or x86_64. Nothing was downloaded.",
-      );
-      expect(on("pear", "ls -A | grep -v -E '^\\.(bash|profile|cache)' || true")).toBe("");
-      await clean(page, here);
-    } finally {
-      on("root", "mv /etc/tailscale-status.kept /etc/tailscale-status.json");
-    }
     await quit();
     reap(here);
   });

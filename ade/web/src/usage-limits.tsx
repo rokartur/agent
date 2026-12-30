@@ -299,7 +299,7 @@ function Accounts({ accounts, now }: { accounts: UsageAccountRow[]; now: number 
   return (
     <section aria-labelledby="usage-accounts" className="flex flex-col gap-3">
       <h2 id="usage-accounts" className="text-sm font-medium text-foreground">
-        Agent CLI accounts
+        Agent accounts
       </h2>
       <p className="text-sm text-secondary">
         What each account spent in the 5-hour and 7-day windows the CLI reads limits in. The CLI asks the provider for

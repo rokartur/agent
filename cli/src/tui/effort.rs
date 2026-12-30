@@ -3,20 +3,14 @@ use super::*;
 pub(super) struct Efforts {
     pub levels: Vec<&'static str>,
     pub current: &'static str,
-    default: Option<&'static str>,
+    pub default: Option<&'static str>,
 }
 
 impl Efforts {
     pub fn new(model: Option<&Model>, asked: &str) -> Self {
-        let normalize = |value: &str| THINKING_LEVELS.into_iter().find(|level| *level == value || (*level == "off" && value == "none"));
-        let mut levels: Vec<_> = THINKING_LEVELS.into_iter().filter(|level| model.is_some_and(|m| m.efforts.iter().any(|e| normalize(e) == Some(*level)))).collect();
-        if levels.is_empty() {
-            levels = THINKING_LEVELS.to_vec();
-        }
-        // Like codex::effort, prefer the nearest supported level at or below the request.
-        let rank = |value: &str| THINKING_LEVELS.iter().position(|level| *level == value);
-        let current = levels.iter().rev().copied().find(|level| rank(level) <= rank(asked)).unwrap_or(levels[0]);
-        let default = model.and_then(|m| m.default_effort.as_deref()).and_then(normalize).filter(|level| levels.contains(level));
+        let levels = models::levels(model);
+        let current = models::nearest(&levels, asked);
+        let default = model.and_then(|m| m.default_effort.as_deref()).and_then(|effort| levels.iter().copied().find(|level| *level == effort || (*level == "off" && effort == "none")));
         Self { levels, current, default }
     }
 
@@ -29,6 +23,14 @@ impl Efforts {
 impl App {
     pub(super) fn efforts(&self) -> Efforts {
         Efforts::new(self.model().as_ref(), &self.settings.thinking)
+    }
+
+    /// What the prompt `typed` says to the agent besides the user's words.
+    pub(super) fn with_note(&self, typed: &str) -> Option<&'static str> {
+        if self.ultracode || mentions_ultracode(typed) {
+            return Some(ULTRACODE_NOTE);
+        }
+        (self.efforts().current == "ultra").then_some(ULTRA_NOTE)
     }
 
     pub(super) fn automatic_effort(&self) -> (String, &'static str) {
@@ -214,7 +216,7 @@ impl App {
             }
             if value == selected {
                 pointer = line_width(&labels) + (value.len() - 1) / 2;
-                labels.extend(highlight(value, accent, value == "max"));
+                labels.extend(highlight(value, accent, matches!(value, "max" | "ultra")));
             } else {
                 labels.push(span(value, MUTED));
             }
@@ -246,6 +248,8 @@ impl App {
         }
         lines.push(if ultracode { center(vec![span(if inner >= 42 { "Ultracode: dynamic workflows on every task" } else { "Run a workflow for every task" }, MUTED)]) } else { vec![] });
         let detail = match selected {
+            "ultra" => "The most reasoning, with work given to subagents without being asked. Uses many more tokens.",
+            "persistent" => "Keeps at the task for as long as it takes. Reserve for the hardest tasks.",
             "max" => "May use many more tokens and take longer. Reserve for the hardest tasks.",
             _ if efforts.default == Some(selected) => "The default effort for this model.",
             "off" => "Respond without extra reasoning.",

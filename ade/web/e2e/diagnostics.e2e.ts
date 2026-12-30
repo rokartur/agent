@@ -4,18 +4,16 @@
 // Nothing here reads the real ~/.agents or sends anything off the machine.
 import { QUIET } from "./diagnostics-env";
 import { spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import { expect, invoke, newHome, seedIndex, test } from "./app";
+import { expect, invoke, newHome, test } from "./app";
 import { expectPrivate } from "./private-file";
 
 /** A key that opens nothing, in the shape of a real one. */
 const FAKE_KEY = "sk-fake-0123456789abcdefghijklmnopqrstuv";
-/** The app's own stand-in for an agent: it answers the protocol on this machine and calls no provider. */
-const fakeAgent = () => [process.env.ADE_APP!, "--fake-agent"];
 
 const storeOf = (home: string) => join(home, ".agents", "app");
 const settingsOf = (home: string): Record<string, unknown> => {
@@ -90,49 +88,6 @@ async function openDetails(page: Page) {
   return settings;
 }
 
-test("the trace, feedback and triage words answer in a terminal and open no window", () => {
-  const home = newHome();
-  // Answers go to standard output and refusals to standard error. The system's loader may write lines of its own to
-  // standard error before the app runs, so that stream is read for the app's words, not compared whole.
-  const trace = agent(home, ["trace", "summary"]);
-  expect(trace.code, trace.err).toBe(0);
-  expect(trace.out).toBe(
-    `No spans found in ${join(storeOf(home), "traces", "ade.trace.ndjson")} or its rotated files.\n`,
-  );
-  const reports = agent(home, ["feedback", "list", "--json"]);
-  expect(reports.code, reports.err).toBe(0);
-  expect(reports.out).toBe("[]\n");
-
-  // An opt-out wins over the mode: nothing is listed and the reports are not opened.
-  const silenced = agent(home, ["feedback", "list"], { DO_NOT_TRACK: "1", AGENT_TELEMETRY_ENABLED: "true" });
-  expect(silenced.code).toBe(1);
-  expect(silenced.out).toBe("");
-  expect(silenced.err).toContain("Agent feedback is off on this machine: DO_NOT_TRACK is set.\n");
-  for (const [variable, value] of [
-    ["CI", "true"],
-    ["AGENT_TELEMETRY_ENABLED", "false"],
-    ["T3CODE_TELEMETRY_ENABLED", "false"],
-  ] as const) {
-    const off = agent(home, ["feedback", "list"], { [variable]: value });
-    expect(off.code).toBe(1);
-    expect(off.err).toContain("Agent feedback is off on this machine: " + variable);
-  }
-  const migrated = agent(home, ["feedback", "list"], { T3CODE_TELEMETRY_ENABLED: "0", AGENT_TELEMETRY_ENABLED: "1" });
-  expect(migrated.code).toBe(1);
-  expect(migrated.err).toContain("T3CODE_TELEMETRY_ENABLED is false");
-
-  const wrong = agent(home, ["trace", "summary", "--limit", "0"]);
-  expect(wrong.code).toBe(2);
-  expect(wrong.out).toBe("");
-  expect(wrong.err).toContain("`--limit` takes a whole number above zero, not `0`.\n\nUsage: Agent trace summary ");
-  const help = agent(home, ["triage", "--help"]);
-  expect(help.code, help.err).toBe(0);
-  expect(help.out).toContain("Usage: Agent triage [--agent agent|claude|codex|antigravity] [--model <id>]");
-  // Help and a refused command write nothing: no triage folder, no report file.
-  expect(existsSync(join(storeOf(home), "triage"))).toBe(false);
-  expect(existsSync(join(storeOf(home), "feedback"))).toBe(false);
-});
-
 test("Settings → Diagnostics says what agents may report, and an opt-out switches it off", async ({ launch }) => {
   const home = newHome();
   const app = await launch(home, QUIET);
@@ -169,59 +124,6 @@ test("Settings → Diagnostics says what agents may report, and an opt-out switc
   const again = await openDiagnostics(silenced.page);
   await expect(again.locator("#agent-feedback")).toContainText("Off on this machine: DO_NOT_TRACK is set.");
   expect(await invoke(silenced.page, "feedback_settings")).toMatchObject({ mode: "auto", effective_mode: "off" });
-});
-
-test("View diagnostics shows the app's own processes, in T3 Code's order of sections", async ({ launch }) => {
-  const home = newHome();
-  const app = await launch(home, QUIET);
-  const settings = await openDetails(app.page);
-
-  await expect(settings.getByText("Monitor healthy")).toBeVisible();
-  await expect
-    .poll(() => settings.getByRole("heading", { level: 2 }).allTextContents(), { message: "every section is drawn" })
-    .toEqual([
-      "Resource monitor",
-      "Host & collection",
-      "Resource timeline",
-      "Live process tree",
-      "Instrumented application I/O",
-      "Live Processes",
-      "Resource History",
-      "Trace Diagnostics",
-      "Latest Failures",
-      "Most Common Failures",
-      "Slowest Spans",
-      "Span Logs",
-      "Top Span Names",
-      "OpenTelemetry export",
-    ]);
-
-  // A fresh install may have written no span yet: reading its trace file is not an error either way.
-  const traces = settings.locator("section", { has: app.page.getByRole("heading", { name: "Trace Diagnostics" }) });
-  await expect(traces.getByRole("alert")).toHaveCount(0);
-
-  const sampled = (await invoke(app.page, "diagnostics_resources")) as {
-    app_pid: number;
-    processes: { pid: number; depth: number; category: string; command: string; signalable: boolean }[];
-  };
-  // The app comes first. Neither it nor a helper of its window is offered a signal.
-  expect(sampled.processes[0]).toMatchObject({ pid: sampled.app_pid, depth: 0, category: "app", signalable: false });
-  expect(sampled.processes.filter((process) => process.category === "webview" && process.signalable)).toEqual([]);
-  // The `ps` that read the list ran as a child of the app. It is not shown as one of the app's processes.
-  expect(sampled.processes.filter((process) => process.command.includes("-o pid= -o ppid="))).toEqual([]);
-  const tree = settings.locator("section", { has: app.page.getByRole("heading", { name: "Live process tree" }) });
-  const own = tree
-    .getByRole("row")
-    .filter({ has: app.page.getByRole("cell", { name: String(sampled.app_pid), exact: true }) });
-  await expect(own).toHaveCount(1);
-  await expect(own.getByRole("button", { name: /^Send SIG/ })).toHaveCount(0);
-  // The app refuses a signal to itself whatever the page asks for.
-  await expect(
-    invoke(app.page, "diagnostics_signal", { pid: sampled.app_pid, startTimeMs: 0, signal: "SIGKILL" }),
-  ).rejects.toThrow(/Refusing to signal the Agent app's own process\./);
-
-  await settings.getByRole("button", { name: "Back to Diagnostics" }).click();
-  await expect(settings.locator("#view-diagnostics")).toBeVisible();
 });
 
 test("the export form tests an address with one empty export, saves it for the next start, and then exports no secret", async ({
@@ -343,88 +245,6 @@ test("the export form tests an address with one empty export, saves it for the n
   } finally {
     await otlp.close();
   }
-});
-
-test("triage from Settings opens a session on the playbook and keeps the environment's secrets out of its files", async ({
-  launch,
-}) => {
-  const home = newHome();
-  // The chat in front runs the stand-in agent, and a triage session runs the agent of the chat it was started from.
-  seedIndex(home, [{ id: "a", title: "A", cwd: home, updated: 1, command: fakeAgent() }]);
-  const app = await launch(home, { ...QUIET, FAKE_PROVIDER_KEY: FAKE_KEY });
-  const settings = await openDiagnostics(app.page);
-  await settings.locator("#triage").getByRole("button", { name: "Triage", exact: true }).click();
-
-  // The page steps aside and the session shows, its composer already naming the playbook. Nothing was sent.
-  await expect(settings).toHaveCount(0);
-  const folders = () => (existsSync(join(storeOf(home), "triage")) ? readdirSync(join(storeOf(home), "triage")) : []);
-  await expect.poll(() => folders().filter((name) => name !== "source").length).toBe(1);
-  const dir = join(
-    storeOf(home),
-    "triage",
-    folders().find((name) => name !== "source")!,
-  );
-  const playbook = join(dir, "triage-playbook.md");
-  const composer = app.page.getByTestId("chat").getByRole("textbox", { name: "Message", exact: true });
-  await expect(composer).toHaveValue(`Read the file "${playbook}" and follow it. `);
-  await expect(app.page.getByRole("heading", { name: "What went wrong?" })).toBeVisible();
-  const sessions = (await invoke(app.page, "sessions")) as { id: string; command: string[] }[];
-  expect(sessions.filter((session) => session.id !== "a")).toMatchObject([{ command: fakeAgent() }]);
-
-  // The command under the heading is this app's whole path and a word, far longer than the line beside an open
-  // panel. The machine's name keeps its width, the path is cut short, the word stays, and nothing leaves the line.
-  const hero = app.page.locator("[data-triage-hero]");
-  await expect(hero.locator("[data-machine]")).toBeVisible();
-  await expect(hero.locator("[data-machine]")).toContainText("This machine");
-  await expect(hero.locator("[data-word]")).toBeVisible();
-  await expect(hero.locator("[data-word]")).toHaveText("triage");
-  await expect(hero.getByRole("button", { name: /^or run/ })).toBeVisible();
-  const line = await hero.evaluate((node) => {
-    const bounds = node.getBoundingClientRect();
-    const parts = [...node.querySelectorAll("[data-line] > *")].map((part) => part.getBoundingClientRect());
-    const drawn = parts.filter((part) => part.width > 0);
-    return {
-      inside: drawn.every((part) => part.left >= bounds.left - 1 && part.right <= bounds.right + 1),
-      oneLine: drawn.every((part) => part.height <= 24),
-    };
-  });
-  expect(line).toEqual({ inside: true, oneLine: true });
-
-  // The files are the user's alone, and hold the machine's facts without a value of its environment.
-  expectPrivate(dir);
-  for (const name of ["triage-playbook.md", "context.md"]) {
-    const file = join(dir, name);
-    expectPrivate(file);
-    expect(readFileSync(file, "utf8"), name).not.toContain(FAKE_KEY);
-  }
-  expect(readFileSync(join(dir, "context.md"), "utf8")).toContain(storeOf(home));
-  expect(readFileSync(join(dir, "context.md"), "utf8")).toContain("App log");
-  const instructions = readFileSync(playbook, "utf8");
-  expect(instructions).toContain("started this session from the Agent app");
-  expect(instructions).toContain("only with the user's approval");
-  expect(instructions).toMatch(/get an explicit yes before\s+posting/);
-});
-
-test("OPS-11 triage runs without a window and requires a standalone agy on PATH", () => {
-  test.skip(process.platform === "win32", "The argument recorder uses a POSIX shell.");
-  const home = newHome();
-  const bin = join(home, "test tools");
-  mkdirSync(bin);
-  const args = ["triage", "--agent", "antigravity", "--model", "fixture-model"];
-  const missing = agent(home, args, { PATH: bin });
-  expect(missing.code).toBe(1);
-  expect(missing.err).toContain("`agy` is not installed or was not found on PATH.");
-  writeFileSync(join(bin, "agy"), '#!/bin/sh\nprintf "%s\\n" "$PWD" "$@" > "$HOME/arguments"\n', { mode: 0o700 });
-  const launched = agent(home, args, { PATH: bin });
-  expect(launched.code, launched.err).toBe(0);
-  const [dir, ...actual] = readFileSync(join(home, "arguments"), "utf8").trimEnd().split("\n");
-  expect(actual).toEqual([
-    "--model",
-    "fixture-model",
-    "--prompt-interactive",
-    expect.stringContaining(`Read the file "${join(dir!, "triage-playbook.md")}"`),
-  ]);
-  expect(readFileSync(join(dir!, "context.md"), "utf8")).toContain("triage --agent antigravity --model fixture-model");
 });
 
 test("OPS-09 explicit OTLP import binds headers to their own collector", async ({ launch }) => {

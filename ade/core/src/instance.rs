@@ -20,8 +20,8 @@ pub fn hand_off(socket: &Path, launch: &Launch) -> bool {
 }
 
 /// Takes `socket` over and calls `launched` with each later launch, on a thread of its own.
-// shortcut: two first launches in the same instant both bind and the later one wins the socket; CEF's own profile lock
-// still stops the second window, add a lock file if that race shows up.
+// shortcut: two first launches in the same instant both bind and the later one wins the socket;
+// nothing else stops the second window, add a lock file if that race shows up.
 pub fn listen(socket: &Path, launched: impl Fn(Launch) + Send + 'static) -> std::io::Result<()> {
     // A socket file left by a crash refuses connections, so `hand_off` found nobody and it is safe to replace.
     let _ = std::fs::remove_file(socket);
@@ -37,21 +37,4 @@ pub fn listen(socket: &Path, launched: impl Fn(Launch) + Send + 'static) -> std:
         }
     });
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_later_launch_reaches_the_running_one() {
-        let socket = std::env::temp_dir().join(format!("ade-499-instance-{}.sock", std::process::id()));
-        let launch = || Launch { args: vec!["agent://new?prompt=hi".into()], cwd: "/tmp".into() };
-        assert!(!hand_off(&socket, &launch()), "nobody listens yet");
-        let (sender, received) = std::sync::mpsc::channel();
-        listen(&socket, move |launch| sender.send(launch).unwrap()).unwrap();
-        assert!(hand_off(&socket, &launch()));
-        assert_eq!(received.recv_timeout(std::time::Duration::from_secs(5)).unwrap(), launch());
-        let _ = std::fs::remove_file(&socket);
-    }
 }

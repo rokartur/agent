@@ -220,6 +220,8 @@ pub struct Agent {
     image_model: String,
     /// One of `SPEEDS`; anything but "standard" goes out as the request's `speed`, which `api` maps per provider.
     pub speed: String,
+    /// One of `CYBER_ACCESS`; `api` sends it only where the model's list offers it.
+    pub cyber_access: String,
     pub cache_ttl: String,
     pub auto_compact: bool,
     pub reserve_tokens: u64,
@@ -632,6 +634,7 @@ impl Agent {
             reviewer_model: String::new(),
             image_model: String::new(),
             speed: settings.speed.clone(),
+            cyber_access: settings.cyber_access.clone(),
             cache_ttl: settings.cache_ttl.clone(),
             auto_compact: settings.auto_compact,
             reserve_tokens: settings.reserve_tokens,
@@ -982,6 +985,9 @@ impl Agent {
             if self.speed != "standard" {
                 request["speed"] = json!(self.speed);
             }
+            if !self.cyber_access.is_empty() {
+                request["cyber_access"] = json!(self.cyber_access);
+            }
             let mut cleared_through = None;
             if let Some(edits) = self.advance_clearing(&messages) {
                 request["context_management"] = edits;
@@ -1275,6 +1281,7 @@ impl Agent {
         self.model = settings.model.clone();
         self.effort = settings.thinking.clone();
         self.speed = settings.speed.clone();
+        self.cyber_access = settings.cyber_access.clone();
         self.cache_ttl = settings.cache_ttl.clone();
         self.context_window = settings.context_window(model);
         self.provider_window = model.context_window;

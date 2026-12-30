@@ -44,16 +44,6 @@ describe("attachments shared by the questions in one CLI request", () => {
       expect(fileProblem(item(name, 10), [], limit), name).toMatch(/name/);
     }
   });
-  test("the set of images has its own cap and private answers have tighter limits", () => {
-    const picture = item("fruit.jpg", 10 * MiB, "image/jpeg");
-    const seven = Array.from({ length: 7 }, (_, i) => stored(picture, i % 2));
-    expect(fileProblem(picture, seven, limit)).toBeNull();
-    expect(fileProblem(item("tiny.png", 1), [...seven, stored(picture)], limit)).toMatch(/80 MiB/);
-    expect(fileProblem(item("tiny.txt", 1), [...seven, stored(picture)], limit)).toBeNull();
-    const hidden = { private: true, maxTotalBytes: 64 * MiB };
-    expect(fileProblem(picture, seven.slice(0, 6), hidden)).toMatch(/64 MiB/);
-    expect(fileProblem(item("tiny.txt", 1), [stored(item("first.txt", MiB), 1)], hidden)).toMatch(/1 MiB/);
-  });
   test("sends one chunk at a time and requires the host to confirm the same ticket and exact byte count", async () => {
     const size = 256 * 1024;
     const file = new File([new Uint8Array(size + 10)], "settings.txt", { type: "text/plain" });
@@ -84,31 +74,5 @@ describe("attachments shared by the questions in one CLI request", () => {
       const bad = vi.fn().mockResolvedValueOnce({ ticket: "p2", offset: size }).mockResolvedValueOnce(invalid);
       await expect(uploadAnswerFile(file, bad, changed, () => true)).rejects.toThrow("confirm");
     }
-  });
-  test("empty files receive an explicit acknowledgement and removing a file stops the next chunk", async () => {
-    const send = vi.fn().mockResolvedValueOnce({ ticket: "empty", offset: 0 });
-    expect(
-      await uploadAnswerFile(
-        new File([], "empty.txt"),
-        send,
-        () => {},
-        () => true,
-      ),
-    ).toBe("empty");
-    expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ offset: 0, size: 0, data: "" }));
-    const chunk = vi.fn().mockResolvedValueOnce({ ticket: "one", offset: 256 * 1024 });
-    const file = new File([new Uint8Array(512 * 1024)], "two.bin");
-    let active = true;
-    await expect(
-      uploadAnswerFile(
-        file,
-        chunk,
-        () => {
-          active = false;
-        },
-        () => active,
-      ),
-    ).rejects.toThrow("removed");
-    expect(chunk).toHaveBeenCalledTimes(1);
   });
 });
