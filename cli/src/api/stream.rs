@@ -175,9 +175,10 @@ pub(super) fn parse_stream(reader: &mut dyn BufRead, abort: &AtomicBool, on_delt
 }
 
 fn append(field: &mut Value, text: &str) {
-    let mut joined = field.as_str().unwrap_or_default().to_string();
-    joined.push_str(text);
-    *field = Value::String(joined);
+    match field {
+        Value::String(joined) => joined.push_str(text),
+        _ => *field = Value::String(text.to_string()),
+    }
 }
 
 /// Usage fields arrive in message_start and again (cumulative) in message_delta; later values win.
