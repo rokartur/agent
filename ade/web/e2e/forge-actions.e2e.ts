@@ -724,6 +724,63 @@ test("FORGE-07: replies, threads, reactions, a comment's text and every field of
   await app.quit();
 });
 
+test("FORGE-09: the tab of a linked pull request is named after the layer picked from its stack", async ({
+  launch,
+}) => {
+  const layers = [
+    { ...pr(7, "Part 7"), headRefName: "one" },
+    { ...pr(8, "Part 8"), headRefName: "two", baseRefName: "one" },
+  ];
+  const { home, env } = ghHome([
+    ["pr list", layers],
+    ["pr view 7", layers[0]],
+    ["pr view 8", layers[1]],
+    ["pr diff", DIFF],
+    ["api graphql", THREADS],
+  ]);
+  const app = await launch(home, env);
+  const { page } = app;
+  await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "a");
+  await page.keyboard.press("ControlOrMeta+t");
+  await page.getByRole("menuitem", { name: "Pull request", exact: true }).click();
+  const forge = page.getByRole("region", { name: "Pull requests and issues" });
+  await forge.getByRole("button", { name: /#7 Part 7/ }).click();
+  await pick(page, forge, "Link to this session");
+  await offers(page, forge, "Unlink from this session");
+  await page.keyboard.press("ControlOrMeta+t");
+  await page.getByRole("menuitem", { name: "Linked items", exact: true }).click();
+  const links = page.locator('[data-tab-content="linked_items:a"]');
+  await links.getByRole("button", { name: /PR #7 Part 7/ }).click();
+  const tab = page.locator('[data-tab="linked_items:a"]');
+  await expect(tab).toContainText("#7");
+  await links.getByRole("button", { name: "1/2", exact: true }).click();
+  await page.getByRole("button", { name: /^#8 Part 8/ }).click();
+  await expect(links.getByRole("article", { name: "#8" })).toBeVisible();
+  await expect(tab).toContainText("#8");
+  await links.getByRole("button", { name: "Back to the list" }).click();
+  await expect(tab).toContainText("Linked items");
+  await app.quit();
+});
+
+test("each press of Show more adds to a long timeline", async ({ launch }) => {
+  const comments = Array.from({ length: 45 }, (_, at) => ({
+    id: `IC_${at}`,
+    author: { login: "bob" },
+    body: `Note ${at}`,
+    createdAt: new Date(Date.UTC(2026, 0, 1, 0, at)).toISOString(),
+  }));
+  const { home, env } = ghHome([["pr view 7", { ...pr(7, "Add API"), comments }], ...ANSWERS]);
+  const app = await launch(home, env);
+  const region = await openPage(app);
+  await region.getByRole("button", { name: /#7 Add API/ }).click();
+  await region.getByRole("tab", { name: "Timeline", exact: true }).click();
+  const rows = region.getByRole("list", { name: "Timeline", exact: true }).getByRole("listitem");
+  await expect(rows).toHaveCount(30);
+  await region.getByRole("button", { name: "Show 10 more", exact: true }).click();
+  await expect(rows).toHaveCount(40);
+  await app.quit();
+});
+
 test("FORGE-08: a merge or an approval after a push is refused until the new commits are loaded", async ({
   launch,
 }) => {
@@ -752,8 +809,13 @@ test("FORGE-08: a merge or an approval after a push is refused until the new com
   await expect(region.getByRole("alert").filter({ hasText: "send the review" })).toContainText("Load new commits");
   expect(approvals()).toEqual([]);
   await app.page.keyboard.press("Escape");
-  await button("Load new commits").click();
+  // The keyboard leaves a merge pressed once waiting for its second press, which was meant for the old commits.
+  await button("Merge").click();
+  await expect(button("Confirm merge?")).toBeVisible();
+  await button("Load new commits").focus();
+  await app.page.keyboard.press("Enter");
   await expect(button("Load new commits")).toHaveCount(0);
+  expect(await button("Confirm merge?").count(), "it is not left to run out").toBe(0);
   await openReview(app.page, detail);
   await submitReview(app.page, "approve");
   await expect(region.getByRole("status", { name: "Result" })).toHaveText("Sent the review.");

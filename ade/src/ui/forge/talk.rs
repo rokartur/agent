@@ -196,7 +196,7 @@ impl Detail {
         if self.newest {
             entries.reverse();
         }
-        let shows = self.many.max(3 * PAGE);
+        let shows = self.many + 2 * PAGE;
         let left = entries.len().saturating_sub(shows);
         let mut rows = Vec::new();
         for entry in entries.iter().take(shows) {

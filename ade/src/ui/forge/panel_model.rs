@@ -54,7 +54,7 @@ pub fn methods(shown: &ForgeItem) -> Vec<(&'static str, &'static str)> {
 /// `owner/name` of a pull request's address, whichever host it is on.
 pub fn repository(url: &str) -> Option<&str> {
     let path = url.split_once("://")?.1.split_once('/')?.1;
-    let end = ["/-/merge_requests/", "/pull-requests/", "/pullrequest/", "/pulls/", "/pull/"].iter().find_map(|mark| path.find(mark))?;
+    let end = ["/-/merge_requests/", "/pull-requests/", "/pullrequest/", "/pulls/", "/pull/"].iter().filter_map(|mark| path.rfind(mark)).max()?;
     Some(&path[..end])
 }
 
@@ -232,6 +232,8 @@ mod tests {
         assert_eq!(of("https://gitlab.com/me/group/api/-/merge_requests/7"), "me/group/api");
         assert_eq!(of("https://bitbucket.org/me/api/pull-requests/7"), "me/api");
         assert_eq!(of("https://codeberg.org/me/api/pulls/7"), "me/api");
+        assert_eq!(of("https://github.com/me/pull/pull/7"), "me/pull");
+        assert_eq!(of("https://github.com/me/pull-requests/pull/7"), "me/pull-requests");
         assert_eq!(repository("https://example.com/7"), None);
     }
 

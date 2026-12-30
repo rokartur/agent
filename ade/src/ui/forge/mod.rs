@@ -79,15 +79,7 @@ impl PullRequestPanel {
         })
         .detach();
         let items = cx.new(|cx| Items::new(session, project, kind, number, close, window, cx));
-        let named = cx.observe(&items, |panel, items, cx| {
-            let status = items.read(cx).alone_with().map_or_else(Status::default, |(kind, number)| named(kind, number));
-            panel.status.update(cx, |now, cx| {
-                if now.title != status.title {
-                    *now = status;
-                    cx.notify();
-                }
-            });
-        });
+        let named = cx.observe(&items, |panel, items, cx| name_after(&panel.status, items.read(cx).alone_with(), cx));
         PullRequestPanel { items, status: cx.new(|_| Status::default()), _named: named }
     }
 }
@@ -109,10 +101,18 @@ impl TabContent for PullRequestPanel {
     }
 }
 
-/// The title and icon of the tab of one item.
-fn named(kind: Forge, number: u64) -> Status {
-    let icon = if kind == Forge::PullRequests { "git-pull-request" } else { "circle-dot" };
-    Status { title: Some(format!("#{number}").into()), icon: Some(icon), ..Status::default() }
+/// Names a tab after the item that has it to itself.
+fn name_after(status: &Entity<Status>, shown: Option<(Forge, u64)>, cx: &mut App) {
+    let named = shown.map_or_else(Status::default, |(kind, number)| {
+        let icon = if kind == Forge::PullRequests { "git-pull-request" } else { "circle-dot" };
+        Status { title: Some(format!("#{number}").into()), icon: Some(icon), ..Status::default() }
+    });
+    status.update(cx, |now, cx| {
+        if now.title != named.title {
+            *now = named;
+            cx.notify();
+        }
+    });
 }
 
 fn project_of(session: &str, cx: &mut App) -> String {
@@ -123,7 +123,7 @@ fn project_of(session: &str, cx: &mut App) -> String {
 pub struct LinkedItems {
     session: String,
     list: Entity<LinkedList>,
-    detail: Option<Entity<Items>>,
+    detail: Option<(Entity<Items>, Subscription)>,
     status: Entity<Status>,
     focus: FocusHandle,
 }
@@ -143,19 +143,15 @@ impl LinkedItems {
         let close: Close = Rc::new(move |_, cx| {
             let _ = panel.update(cx, |panel, cx| {
                 panel.detail = None;
-                panel.status.update(cx, |status, cx| {
-                    *status = Status::default();
-                    cx.notify();
-                });
+                name_after(&panel.status, None, cx);
                 cx.notify();
             });
         });
         let (session, project) = (self.session.clone(), project_of(&self.session, cx));
-        self.detail = Some(cx.new(|cx| Items::single(session, project, kind, number, close, window, cx)));
-        self.status.update(cx, |status, cx| {
-            *status = named(kind, number);
-            cx.notify();
-        });
+        let items = cx.new(|cx| Items::single(session, project, kind, number, close, window, cx));
+        let named = cx.observe(&items, |panel, items, cx| name_after(&panel.status, items.read(cx).alone_with(), cx));
+        name_after(&self.status, Some((kind, number)), cx);
+        self.detail = Some((items, named));
         cx.notify();
     }
 }
@@ -174,14 +170,14 @@ impl TabContent for LinkedItems {
 
 impl Focusable for LinkedItems {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
-        self.detail.as_ref().map_or_else(|| self.focus.clone(), |detail| detail.focus_handle(cx))
+        self.detail.as_ref().map_or_else(|| self.focus.clone(), |(detail, _)| detail.focus_handle(cx))
     }
 }
 
 impl Render for LinkedItems {
     fn render(&mut self, _: &mut Window, cx: &mut Context<LinkedItems>) -> impl IntoElement {
         let shown = match &self.detail {
-            Some(detail) => detail.clone().into_any_element(),
+            Some((detail, _)) => detail.clone().into_any_element(),
             None => ScrollArea::plain("linked-items", ScrollbarAxis::Vertical).name(tr("Linked items", cx)).size_full().child(div().p(px(16.)).child(self.list.clone())).into_any_element(),
         };
         div().size_full().flex().flex_col().track_focus(&self.focus).child(shown)

@@ -227,6 +227,10 @@ impl Detail {
         if let Some(read) = self.read.data(cx).cloned()
             && (newer || self.shown.as_ref().is_none_or(|shown| shown.head == read.head))
         {
+            // A merge pressed once was meant for the commit that showed then.
+            if self.shown.as_ref().is_some_and(|shown| shown.head != read.head) {
+                self.armed = None;
+            }
             self.renaming &= self.shown.as_ref().is_some_and(|shown| shown.item["title"] == read.item["title"]);
             self.shown = Some(read);
             self.follow_draft(window, cx);
