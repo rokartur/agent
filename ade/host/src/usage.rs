@@ -12,6 +12,7 @@ mod claude;
 pub(crate) mod cli;
 mod codex;
 mod files;
+mod kept;
 pub(crate) use files::rfc3339_ms;
 pub mod credits;
 pub mod quota;
@@ -19,9 +20,8 @@ pub mod quota;
 pub use access::{UsageAccess, UsageAccessAgent, UsageAccessChoice, UsageAccessInput, UsageAccessState, UsageAgent};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
 use std::time::Instant;
 
 use crate::shell::State;
@@ -39,6 +39,8 @@ const MAX_SESSIONS: usize = 500;
 const LIMIT_AGE_MS: u64 = 7 * DAY_MS;
 /// The sessions whose logs are read for limits, newest first.
 const LIMIT_SESSIONS: usize = 300;
+
+static KEPT: LazyLock<Mutex<kept::Kept>> = LazyLock::new(Default::default);
 
 #[derive(Debug, Clone, Deserialize, specta::Type)]
 pub struct UsageSummaryInput {
@@ -297,6 +299,7 @@ pub struct Paths {
     pub claude: PathBuf,
     pub codex: PathBuf,
     pub access: UsageAccess,
+    kept: kept::Kept,
     /// Codex accounts on their ChatGPT connection.
     pub chatgpt: BTreeSet<String>,
 }
@@ -412,7 +415,7 @@ struct Rec {
     billed: Option<f64>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Journal {
     id: String,
     started: u64,
@@ -445,9 +448,8 @@ fn kind(line: &str) -> Option<Kind> {
     None
 }
 
-/// The `usage` records of one journal inside `[from, to)`. A last line without its newline is a write in progress and
-/// waits for the next read. Lines that name a type this reads but do not parse are counted in `malformed`.
-fn read_journal(path: &Path, from: u64, to: u64, malformed: &mut u32) -> std::io::Result<Journal> {
+/// The `usage` records of one journal. Lines that name a type this reads but do not parse are counted in `malformed`.
+fn read_journal(path: &Path) -> std::io::Result<kept::Parsed> {
     let mut journal = Journal {
         id: path.file_stem().and_then(|stem| stem.to_str()).unwrap_or_default().to_string(),
         started: u64::MAX,
@@ -457,19 +459,13 @@ fn read_journal(path: &Path, from: u64, to: u64, malformed: &mut u32) -> std::io
         recs: Vec::new(),
         origin: UsageOrigin::AgentCli,
     };
-    let mut reader = BufReader::new(std::fs::File::open(path)?);
-    let mut bytes = Vec::new();
-    loop {
-        bytes.clear();
-        if reader.read_until(b'\n', &mut bytes)? == 0 || bytes.last() != Some(&b'\n') {
-            break;
-        }
-        // Foreign bytes cost their own characters, not the rest of the file.
-        let line = String::from_utf8_lossy(&bytes);
-        let Some(kind) = kind(&line) else { continue };
-        let Ok(entry) = serde_json::from_str::<Value>(&line) else {
-            *malformed += 1;
-            continue;
+    let mut recs = Vec::new();
+    let mut malformed = 0;
+    files::lines(path, &["\"usage\"", "\"session\"", "\"session_info\"", "\"parent\""], |line| {
+        let Some(kind) = kind(line) else { return };
+        let Ok(entry) = serde_json::from_str::<Value>(line) else {
+            malformed += 1;
+            return;
         };
         let text = |key: &str| entry[key].as_str().unwrap_or_default().to_string();
         match (kind, entry["type"].as_str()) {
@@ -482,10 +478,10 @@ fn read_journal(path: &Path, from: u64, to: u64, malformed: &mut u32) -> std::io
             (Kind::Usage, Some("usage")) => {
                 let at = entry["timestamp"].as_u64().unwrap_or(0);
                 if at == 0 {
-                    *malformed += 1;
-                } else if (from..to).contains(&at) {
+                    malformed += 1;
+                } else {
                     let count = |key: &str| entry[key].as_u64().unwrap_or(0);
-                    journal.recs.push(Rec {
+                    recs.push(Rec {
                         at,
                         provider: entry["provider"].as_str().filter(|provider| !provider.is_empty()).unwrap_or("unknown").to_string(),
                         model: entry["model"].as_str().filter(|model| !model.is_empty()).unwrap_or("unknown").to_string(),
@@ -503,12 +499,12 @@ fn read_journal(path: &Path, from: u64, to: u64, malformed: &mut u32) -> std::io
             }
             _ => {}
         }
-    }
-    Ok(journal)
+    })?;
+    Ok(kept::Parsed { journal, recs, malformed, duplicates: 0, observed: None })
 }
 
 /// The journals of `dir` with their records inside `[from, to)`, oldest first, and how the read went.
-fn scan_cli(dir: &Path, from: u64, to: u64) -> (Vec<Journal>, UsageSource) {
+fn scan_cli(dir: &Path, kept: &kept::Files, from: u64, to: u64) -> (Vec<Journal>, UsageSource) {
     let mut source =
         UsageSource { kind: "agent_cli".into(), status: UsageStatus::Ok, scanned_files: 0, skipped_files: 0, malformed_records: 0, duplicate_records: 0, distinct_sessions: 0, message: None };
     let entries = match std::fs::read_dir(dir) {
@@ -526,7 +522,9 @@ fn scan_cli(dir: &Path, from: u64, to: u64) -> (Vec<Journal>, UsageSource) {
     };
     let mut journals = Vec::new();
     let mut unreadable = 0;
-    for path in entries.flatten().map(|entry| entry.path()).filter(|path| path.extension().is_some_and(|ext| ext == "jsonl")) {
+    let paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).filter(|path| path.extension().is_some_and(|ext| ext == "jsonl")).collect();
+    kept.fill(&paths, from, read_journal);
+    for path in paths {
         let Ok(metadata) = path.metadata() else {
             unreadable += 1;
             source.skipped_files += 1;
@@ -538,10 +536,11 @@ fn scan_cli(dir: &Path, from: u64, to: u64) -> (Vec<Journal>, UsageSource) {
             source.skipped_files += 1;
             continue;
         }
-        match read_journal(&path, from, to, &mut source.malformed_records) {
-            Ok(journal) => {
+        match kept.read(&path, read_journal) {
+            Ok(parsed) => {
                 source.scanned_files += 1;
-                journals.push(journal);
+                source.malformed_records += parsed.malformed;
+                journals.push(parsed.within(from, to));
             }
             Err(_) => {
                 unreadable += 1;
@@ -606,13 +605,13 @@ fn scan_outside(paths: &Paths, from: u64, to: u64) -> Outside {
     for agent in access::AGENTS {
         match agent {
             UsageAgent::Claude if paths.access.allows(agent) => {
-                let (mut journals, mut source) = claude::scan(&paths.claude, from, to);
+                let (mut journals, mut source) = claude::scan(&paths.claude, &paths.kept.claude, from, to);
                 source.duplicate_records += dedup(&mut journals);
                 outside.journals.append(&mut journals);
                 outside.sources.push(source);
             }
             UsageAgent::Codex if paths.access.allows(agent) => {
-                let mut scan = codex::scan(&paths.codex, from, to);
+                let mut scan = codex::scan(&paths.codex, &paths.kept.codex, from, to);
                 scan.source.duplicate_records += dedup(&mut scan.journals);
                 outside.journals.append(&mut scan.journals);
                 outside.sources.push(scan.source);
@@ -771,9 +770,11 @@ fn report(paths: &Paths, input: &UsageSummaryInput, now: u64) -> UsageSummary {
     let prices: HashMap<_, _> = input.prices.iter().flatten().filter_map(|(id, rates)| Some((id.as_str(), rates.price()?))).collect();
     let started = Instant::now();
     let to = edges[edges.len() - 1];
-    let from = history_start(&settings, now).clamp(edges[0], to);
+    let kept_since = history_start(&settings, now);
+    let from = kept_since.clamp(edges[0], to);
+    paths.kept.prune(kept_since);
     let catalog = load_catalog(&paths.catalog);
-    let (mut journals, mut cli) = scan_cli(&paths.cli_sessions, from, to);
+    let (mut journals, mut cli) = scan_cli(&paths.cli_sessions, &paths.kept.cli, from, to);
     cli.duplicate_records = dedup(&mut journals);
     // Another agent's history only for an agent the user allowed. A session this window ran for that agent is covered
     // by the agent's own history like it is by the CLI's journal, so its replies count once.
@@ -1073,8 +1074,10 @@ pub fn limits(paths: &Paths, now: u64) -> Result<UsageLimits, String> {
         );
     }
 
-    let (from, to) = (now.saturating_sub(LIMIT_AGE_MS).max(history_start(&usage_settings(paths), now)), now.saturating_add(1));
-    let (mut journals, cli) = scan_cli(&paths.cli_sessions, from, to);
+    let kept_since = history_start(&usage_settings(paths), now);
+    let (from, to) = (now.saturating_sub(LIMIT_AGE_MS).max(kept_since), now.saturating_add(1));
+    paths.kept.prune(kept_since);
+    let (mut journals, cli) = scan_cli(&paths.cli_sessions, &paths.kept.cli, from, to);
     dedup(&mut journals);
     let mut accounts: BTreeMap<(String, String), UsageAccountRow> = BTreeMap::new();
     for rec in journals.iter().flat_map(|journal| &journal.recs).filter(|rec| !rec.account.is_empty()) {
@@ -1152,8 +1155,11 @@ fn paths(store: &Mutex<Store>) -> Result<Paths, String> {
         (store.root.clone(), store.sessions(), crate::providers::chatgpt::connected(&store))
     };
     let (claude, codex) = outside_dirs(&home, |name| std::env::var(name).ok());
+    // Taken before the answers are read: maps of a permission that is withdrawn after this are no longer the shared ones.
+    let kept = KEPT.lock().unwrap().clone();
     let access = access::read(&root);
-    Ok(Paths { cli_sessions: home.join(".agents/sessions"), catalog: home.join(".agents/cache/models.json"), root, metas, claude, codex, access, chatgpt })
+    KEPT.lock().unwrap().forget_denied(&access);
+    Ok(Paths { cli_sessions: home.join(".agents/sessions"), catalog: home.join(".agents/cache/models.json"), root, metas, claude, codex, access, kept, chatgpt })
 }
 
 /// Where the agents keep their history: their own variables when set to an absolute folder, else under the home folder.
@@ -1192,6 +1198,7 @@ pub async fn usage_access_set(store: State<'_, Mutex<Store>>, input: UsageAccess
     let root = root(&store);
     crate::shell::task::spawn_blocking(move || {
         let result = access::write(&root, &input.choices, store::now_ms())?;
+        KEPT.lock().unwrap().forget_denied(&result);
         if !result.allows(UsageAgent::Claude) {
             credits::clear_claude();
         }
@@ -1210,11 +1217,12 @@ mod tests {
 
     struct Home {
         dir: tempfile::TempDir,
+        kept: kept::Kept,
     }
 
     impl Home {
         fn new() -> Self {
-            let home = Self { dir: tempfile::tempdir().unwrap() };
+            let home = Self { dir: tempfile::tempdir().unwrap(), kept: kept::Kept::default() };
             std::fs::create_dir_all(home.dir.path().join("cli")).unwrap();
             home
         }
@@ -1228,6 +1236,7 @@ mod tests {
                 claude: self.dir.path().join("claude"),
                 codex: self.dir.path().join("codex"),
                 access,
+                kept: self.kept.clone(),
                 root,
                 metas,
                 chatgpt: BTreeSet::new(),
@@ -1273,6 +1282,72 @@ mod tests {
             assert!(!text.contains(secret), "{secret} leaked: {text}");
         }
         assert!(text.contains("\"project\":\"client\""));
+    }
+
+    #[test]
+    fn a_refresh_parses_only_the_files_that_changed_and_forgets_the_deleted() {
+        use std::io::Write;
+        let home = Home::new();
+        let input = |edges: &[u64]| total(&summarize(&home.paths(vec![]), edges));
+        home.journal("a", &[header(1, "/p"), usage("m", 10, 4, 0, json!({})), usage("m", 2000, 100, 0, json!({}))]);
+        home.journal("b", &[header(2, "/p"), usage("m", 20, 8, 0, json!({}))]);
+        let [a, b] = ["a", "b"].map(|id| home.dir.path().join(format!("cli/{id}.jsonl")));
+        assert_eq!(input(&[0, 1000]), 12);
+        assert_eq!(input(&[0, 5000]), 112, "a wider window sees the replies the first one left out");
+        for path in [&a, &b] {
+            assert!(home.kept.cli.read(path, |_| panic!("parsed again")).is_ok());
+        }
+
+        let mut open = std::fs::File::options().append(true).open(&b).unwrap();
+        write!(open, "{}", usage("m", 30, 1000, 0, json!({}))).unwrap();
+        assert_eq!(input(&[0, 5000]), 112, "a line without its end is still being written");
+        writeln!(open).unwrap();
+        assert_eq!(input(&[0, 5000]), 1112);
+
+        #[cfg(unix)]
+        {
+            let before = b.metadata().unwrap();
+            let other = home.dir.path().join("other");
+            std::fs::write(&other, std::fs::read_to_string(&b).unwrap().replace("1000", "3000")).unwrap();
+            std::fs::File::options().write(true).open(&other).unwrap().set_modified(before.modified().unwrap()).unwrap();
+            std::fs::rename(&other, &b).unwrap();
+            let after = b.metadata().unwrap();
+            assert_eq!((before.len(), before.modified().unwrap()), (after.len(), after.modified().unwrap()));
+            assert_eq!(input(&[0, 5000]), 3112, "another file of the same size and time");
+        }
+
+        std::fs::remove_file(&b).unwrap();
+        assert_eq!(input(&[0, 5000]), 104);
+        assert!(home.kept.cli.read(&b, |_| panic!("the file is gone")).is_err());
+        assert_eq!(home.kept.cli.len(), 1, "nothing of a deleted file stays");
+    }
+
+    #[test]
+    fn withdrawing_the_permission_drops_what_was_read_with_it() {
+        let home = Home::new();
+        seed_outside(&home);
+        let root = home.dir.path().join("app");
+        let (app, _requests) = crate::shell::app();
+        app.manage(Mutex::new(Store::open(&root).unwrap()));
+        let answer = |claude, codex| {
+            let choices = [(UsageAgent::Claude, claude), (UsageAgent::Codex, codex)].map(|(agent, allowed)| UsageAccessChoice { agent, allowed }).to_vec();
+            crate::shell::task::block_on(usage_access_set(app.state(), UsageAccessInput { choices })).unwrap();
+        };
+        let held = || {
+            let kept = KEPT.lock().unwrap();
+            [kept.claude.len(), kept.codex.len()]
+        };
+        answer(true, true);
+        let paths = Paths { kept: KEPT.lock().unwrap().clone(), ..home.paths(vec![]) };
+        assert_eq!(total(&summarize(&paths, &[NOW - DAY_MS, NOW])), 4100);
+        assert_eq!(held(), [1, 1]);
+        answer(false, true);
+        assert_eq!(held(), [0, 1]);
+        // A read that was allowed when it began ends after the answer.
+        summarize(&paths, &[NOW - DAY_MS, NOW]);
+        assert_eq!(held(), [0, 1]);
+        answer(false, false);
+        assert_eq!(held(), [0, 0]);
     }
 
     // --- Another agent's history: consent, counting once, limits ---

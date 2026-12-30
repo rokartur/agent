@@ -4,6 +4,8 @@
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
+use memchr::memmem;
+
 /// The `.jsonl` files under `root`, at most `depth` folders down. A link is neither followed nor listed: a link in a
 /// history folder could lead anywhere, and this reads only what lies inside the folder it was allowed.
 /// `Err` is the root itself being unreadable; a folder further down that cannot be read is counted in the second value.
@@ -51,16 +53,17 @@ pub fn touched(path: &Path) -> Option<u64> {
 /// Calls `each` with every complete line of `path` that contains one of `markers`. A last line without its newline is a
 /// write in progress and is left for the next read. Bytes that are not UTF-8 cost their own characters, not the file.
 pub fn lines(path: &Path, markers: &[&str], mut each: impl FnMut(&str)) -> std::io::Result<()> {
-    let mut reader = BufReader::new(std::fs::File::open(path)?);
+    let markers: Vec<_> = markers.iter().map(memmem::Finder::new).collect();
+    let mut reader = BufReader::with_capacity(1 << 20, std::fs::File::open(path)?);
     let mut bytes = Vec::new();
     loop {
         bytes.clear();
         if reader.read_until(b'\n', &mut bytes)? == 0 || bytes.last() != Some(&b'\n') {
             return Ok(());
         }
-        let line = String::from_utf8_lossy(&bytes);
-        if markers.iter().any(|marker| line.contains(marker)) {
-            each(&line);
+        // Searched before the conversion to text: nearly all the bytes are messages that no reader wants.
+        if markers.iter().any(|marker| marker.find(&bytes).is_some()) {
+            each(&String::from_utf8_lossy(&bytes));
         }
     }
 }

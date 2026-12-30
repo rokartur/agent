@@ -7,7 +7,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::{Journal, Rec, UsageOrigin, UsageSource, UsageStatus, files};
+use super::{Journal, Rec, UsageOrigin, UsageSource, UsageStatus, files, kept};
 
 /// Claude Code's placeholder for a reply that never reached the API.
 const SYNTHETIC: &str = "<synthetic>";
@@ -19,7 +19,7 @@ fn source() -> UsageSource {
 }
 
 /// The journals of `dir` with their replies inside `[from, to)`, oldest first, and how the read went.
-pub fn scan(dir: &Path, from: u64, to: u64) -> (Vec<Journal>, UsageSource) {
+pub fn scan(dir: &Path, kept: &kept::Files, from: u64, to: u64) -> (Vec<Journal>, UsageSource) {
     let mut source = source();
     let (paths, unreadable_dirs) = match files::jsonl_files(dir, DEPTH) {
         Ok(found) => found,
@@ -36,6 +36,7 @@ pub fn scan(dir: &Path, from: u64, to: u64) -> (Vec<Journal>, UsageSource) {
     };
     let mut journals: Vec<(u64, Journal)> = Vec::new();
     let mut unreadable = unreadable_dirs;
+    kept.fill(&paths, from, read);
     for path in paths {
         let touched = files::touched(&path);
         // A history is only appended to, so a file untouched since the window opened holds nothing inside it.
@@ -43,10 +44,11 @@ pub fn scan(dir: &Path, from: u64, to: u64) -> (Vec<Journal>, UsageSource) {
             source.skipped_files += 1;
             continue;
         }
-        match read(&path, from, to, &mut source.malformed_records) {
-            Ok(journal) => {
+        match kept.read(&path, read) {
+            Ok(parsed) => {
                 source.scanned_files += 1;
-                journals.push((touched.unwrap_or(u64::MAX), journal));
+                source.malformed_records += parsed.malformed;
+                journals.push((touched.unwrap_or(u64::MAX), parsed.within(from, to)));
             }
             Err(_) => {
                 unreadable += 1;
@@ -101,10 +103,11 @@ fn merge(into: &mut Rec, more: &Rec) {
     into.billed = into.billed.or(more.billed);
 }
 
-fn read(path: &Path, from: u64, to: u64, malformed: &mut u32) -> std::io::Result<Journal> {
+fn read(path: &Path) -> std::io::Result<kept::Parsed> {
     let id = path.file_stem().and_then(|stem| stem.to_str()).unwrap_or_default().to_string();
     let mut journal = Journal { id, started: u64::MAX, cwd: String::new(), name: String::new(), parent: String::new(), recs: Vec::new(), origin: UsageOrigin::Outside };
     let subagent = path.components().any(|part| part.as_os_str() == "subagents");
+    let mut malformed = 0;
     let mut all: Vec<Rec> = Vec::new();
     let mut at_key: HashMap<String, usize> = HashMap::new();
     files::lines(path, &["\"usage\""], |line| {
@@ -112,7 +115,7 @@ fn read(path: &Path, from: u64, to: u64, malformed: &mut u32) -> std::io::Result
             return;
         }
         let Ok(entry) = serde_json::from_str::<Value>(line) else {
-            *malformed += 1;
+            malformed += 1;
             return;
         };
         let message = &entry["message"];
@@ -125,7 +128,7 @@ fn read(path: &Path, from: u64, to: u64, malformed: &mut u32) -> std::io::Result
             return;
         }
         let Some(at) = entry["timestamp"].as_str().and_then(files::rfc3339_ms) else {
-            *malformed += 1;
+            malformed += 1;
             return;
         };
         if journal.cwd.is_empty() {
@@ -160,6 +163,5 @@ fn read(path: &Path, from: u64, to: u64, malformed: &mut u32) -> std::io::Result
             }
         }
     })?;
-    journal.recs = all.into_iter().filter(|rec| (from..to).contains(&rec.at)).collect();
-    Ok(journal)
+    Ok(kept::Parsed { journal, recs: all, malformed, duplicates: 0, observed: None })
 }

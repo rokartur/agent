@@ -7,7 +7,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::{Journal, Rec, UsageOrigin, UsageSource, UsageStatus, files};
+use super::{Journal, Rec, UsageOrigin, UsageSource, UsageStatus, files, kept};
 
 /// `sessions/<year>/<month>/<day>/rollout-*.jsonl` is the deepest a history goes.
 const DEPTH: usize = 4;
@@ -37,7 +37,7 @@ fn source() -> UsageSource {
 
 /// The journals of `dir` with their requests inside `[from, to)`, oldest first, the newest limit report, and how the
 /// read went.
-pub fn scan(dir: &Path, from: u64, to: u64) -> Scan {
+pub fn scan(dir: &Path, kept: &kept::Files, from: u64, to: u64) -> Scan {
     let mut source = source();
     let mut result = Scan { journals: Vec::new(), source: source.clone(), observed: None };
     let (paths, unreadable_dirs) = match files::jsonl_files(dir, DEPTH) {
@@ -57,6 +57,7 @@ pub fn scan(dir: &Path, from: u64, to: u64) -> Scan {
     };
     let mut journals: Vec<(u64, Journal)> = Vec::new();
     let mut unreadable = unreadable_dirs;
+    kept.fill(&paths, from, read);
     for path in paths {
         let touched = files::touched(&path);
         // A history is only appended to, so a file untouched since the window opened holds nothing inside it.
@@ -64,13 +65,15 @@ pub fn scan(dir: &Path, from: u64, to: u64) -> Scan {
             source.skipped_files += 1;
             continue;
         }
-        match read(&path, from, to, &mut source) {
-            Ok((journal, observed)) => {
+        match kept.read(&path, read) {
+            Ok(parsed) => {
                 source.scanned_files += 1;
-                if observed.as_ref().is_some_and(|new| result.observed.as_ref().is_none_or(|best| new.at >= best.at)) {
-                    result.observed = observed;
+                source.malformed_records += parsed.malformed;
+                source.duplicate_records += parsed.duplicates;
+                if parsed.observed.as_ref().is_some_and(|new| result.observed.as_ref().is_none_or(|best| new.at >= best.at)) {
+                    result.observed = parsed.observed.clone();
                 }
-                journals.push((touched.unwrap_or(u64::MAX), journal));
+                journals.push((touched.unwrap_or(u64::MAX), parsed.within(from, to)));
             }
             Err(_) => {
                 unreadable += 1;
@@ -158,9 +161,10 @@ fn windows(limits: &Value, at: u64) -> Vec<(String, f64, u64)> {
         .collect()
 }
 
-fn read(path: &Path, from: u64, to: u64, source: &mut UsageSource) -> std::io::Result<(Journal, Option<Observed>)> {
+fn read(path: &Path) -> std::io::Result<kept::Parsed> {
     let id = path.file_stem().and_then(|stem| stem.to_str()).unwrap_or_default().to_string();
     let mut journal = Journal { id, started: u64::MAX, cwd: String::new(), name: String::new(), parent: String::new(), recs: Vec::new(), origin: UsageOrigin::Outside };
+    let (mut malformed, mut duplicates) = (0, 0);
     let mut observed: Option<Observed> = None;
     let mut all: Vec<Rec> = Vec::new();
     let mut model = String::new();
@@ -171,7 +175,7 @@ fn read(path: &Path, from: u64, to: u64, source: &mut UsageSource) -> std::io::R
     let mut last_before: Option<Counts> = None;
     files::lines(path, &["\"token_count\"", "\"turn_context\"", "\"session_meta\""], |line| {
         let Ok(entry) = serde_json::from_str::<Value>(line) else {
-            source.malformed_records += 1;
+            malformed += 1;
             return;
         };
         let payload = &entry["payload"];
@@ -204,7 +208,7 @@ fn read(path: &Path, from: u64, to: u64, source: &mut UsageSource) -> std::io::R
             }
             _ if payload["type"] == "token_count" => {
                 let Some(at) = at else {
-                    source.malformed_records += 1;
+                    malformed += 1;
                     return;
                 };
                 let found = windows(&payload["rate_limits"], at);
@@ -229,18 +233,18 @@ fn read(path: &Path, from: u64, to: u64, source: &mut UsageSource) -> std::io::R
                             total_before = Some(total);
                         }
                         last_before = last;
-                        source.duplicate_records += 1;
+                        duplicates += 1;
                         return;
                     }
                     copying = false;
                     last_before = None;
                 }
                 let Some(last) = last else {
-                    source.malformed_records += 1;
+                    malformed += 1;
                     return;
                 };
                 if total == Some(None) {
-                    source.malformed_records += 1;
+                    malformed += 1;
                     return;
                 }
                 let total = total.flatten();
@@ -256,12 +260,12 @@ fn read(path: &Path, from: u64, to: u64, source: &mut UsageSource) -> std::io::R
                     Some(total) => {
                         if total_before == Some(total) {
                             // Codex writes the counters again when the limits arrive.
-                            source.duplicate_records += 1;
+                            duplicates += 1;
                             return;
                         }
                         // Counters that fell without restarting at this request are an older snapshot written again.
                         if total_before.is_some_and(|before| total.lower_than(&before)) && !total.is(&last) {
-                            source.duplicate_records += 1;
+                            duplicates += 1;
                             total_before = Some(total);
                             return;
                         }
@@ -269,7 +273,7 @@ fn read(path: &Path, from: u64, to: u64, source: &mut UsageSource) -> std::io::R
                     }
                     None => {
                         if last_before == Some(last) {
-                            source.duplicate_records += 1;
+                            duplicates += 1;
                             return;
                         }
                     }
@@ -292,6 +296,5 @@ fn read(path: &Path, from: u64, to: u64, source: &mut UsageSource) -> std::io::R
             _ => {}
         }
     })?;
-    journal.recs = all.into_iter().filter(|rec| (from..to).contains(&rec.at)).collect();
-    Ok((journal, observed))
+    Ok(kept::Parsed { journal, recs: all, malformed, duplicates, observed })
 }
