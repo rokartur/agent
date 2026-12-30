@@ -224,7 +224,9 @@ impl Add {
             let name = distro.name.clone();
             let add = small(("wsl", index), Variant::Ghost, "Add and check").disabled(self.saving || !two);
             let add = if two { add } else { add.tooltip("Tailscale and systemd need WSL 2.") };
-            sm().flex()
+            sm().id(("distro", index))
+                .role(Role::ListItem)
+                .flex()
                 .items_center()
                 .gap(px(8.))
                 .child(div().flex_1().min_w_0().flex().child(truncated(distro.name.clone())).child(beside(note(about, cx)).ml(px(8.))))
