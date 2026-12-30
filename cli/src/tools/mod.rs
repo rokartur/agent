@@ -1159,7 +1159,8 @@ mod tests {
 
     #[test]
     fn a_command_faster_than_its_reader_waits_and_loses_nothing() {
-        let child = process::Shell::Bash.command("head -c 2000000 /dev/zero", false).unwrap().stdout(Stdio::piped()).spawn().unwrap();
+        let script = "head -c 1000000 /dev/zero >&2 & head -c 1000000 /dev/zero; wait";
+        let child = process::Shell::Bash.command(script, false).unwrap().stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         let mut read = 0;
         wait_streaming(child, &AtomicBool::new(false), None, |chunk| {
             read += chunk.len();
