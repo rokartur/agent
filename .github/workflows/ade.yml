@@ -385,11 +385,11 @@ jobs:
       - *node
       - *bun
       # The window's own libraries, and for the tests: xclip fills the primary selection, gsettings turns its paste off,
-      # xdg-utils opens links, dunst shows the notifications xdotool clicks, rg answers the agent's Glob and Grep, and
-      # fonts-liberation has the fonts the settings are given.
+      # xdg-utils opens links, dunst shows the notifications xdotool clicks, WebKitGTK records and plays films with
+      # GStreamer's plugins, rg answers the agent's Glob and Grep, and fonts-liberation has the fonts the settings are given.
       - *linux_packages
       - if: runner.os == 'Linux'
-        run: sudo apt-get install -y --no-install-recommends xclip dunst ripgrep ffmpeg poppler-utils pulseaudio pulseaudio-utils xdotool gsettings-desktop-schemas libglib2.0-bin xdg-utils desktop-file-utils fonts-liberation
+        run: sudo apt-get install -y --no-install-recommends xclip dunst ripgrep gstreamer1.0-plugins-bad gstreamer1.0-libav ffmpeg poppler-utils pulseaudio pulseaudio-utils xdotool gsettings-desktop-schemas libglib2.0-bin xdg-utils desktop-file-utils fonts-liberation
       # The agent's Glob and Grep run rg, which the macOS and Windows images do not promise. Pinned as in cli.yml.
       - if: runner.os == 'macOS'
         working-directory: ${{ runner.temp }}
