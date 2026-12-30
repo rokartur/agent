@@ -90,7 +90,7 @@ struct Watched {
     engine: Weak<Webkit>,
     allows: Allows,
     /// A load that has not committed.
-    under_way: Cell<bool>,
+    under_way: RefCell<Option<Url>>,
     committed: RefCell<String>,
 }
 
@@ -138,6 +138,13 @@ fn failure(error: glib::Error) -> Failed {
     if error.matches(JavascriptError::ScriptFailed) { Failed::Script(text) } else { Failed::Other(text) }
 }
 
+/// Says that the load of `url` failed.
+fn lost(engine: &Webkit, url: Url, reason: &str) {
+    engine.protocol("Network.loadingFailed", json!({ "requestId": "", "type": "Document", "errorText": reason }));
+    engine.hear(Heard::Frame(Frame::NavigationFailed { url }));
+    engine.hear(Heard::Frame(Frame::LoadingStateChanged { is_loading: false }));
+}
+
 impl Watched {
     fn hear(&self, heard: Heard) {
         if let Some(engine) = self.engine.upgrade() {
@@ -170,24 +177,30 @@ impl Watched {
         let url = address(view);
         match event {
             LoadEvent::Started | LoadEvent::Redirected => {
-                self.under_way.set(true);
+                *self.under_way.borrow_mut() = url.clone();
                 if let Some(url) = url {
                     self.hear(Heard::Frame(Frame::NavigationStarted { url }));
                 }
             }
             LoadEvent::Committed => {
-                self.under_way.set(false);
+                let asked = self.under_way.take();
                 let (Some(url), Some(engine)) = (url, self.engine.upgrade()) else { return };
+                // WebKitGTK 2.52 puts a blank page in the place of one at a port it refuses, without an error.
+                if url.as_str() == "about:blank"
+                    && let Some(asked) = asked.filter(|asked| *asked != url)
+                {
+                    return lost(&engine, asked, "net::ERR_UNSAFE_PORT");
+                }
                 *self.committed.borrow_mut() = url.to_string();
                 engine.committed(url.as_str());
                 engine.hear(Heard::Frame(Frame::DocumentCommitted { url }));
             }
-            _ => self.under_way.set(false),
+            _ => *self.under_way.borrow_mut() = None,
         }
     }
 
     fn moved(&self, view: &WebView) {
-        let Some(url) = address(view).filter(|_| !self.under_way.get() && !view.is_loading()) else { return };
+        let Some(url) = address(view).filter(|_| self.under_way.borrow().is_none() && !view.is_loading()) else { return };
         let moved = {
             let known = self.committed.borrow();
             !known.is_empty() && *known != url.as_str()
@@ -201,18 +214,15 @@ impl Watched {
 
     fn failed(&self, at: LoadEvent, url: &str, error: &glib::Error) {
         // A port WebKit refuses fails without a start.
-        let unsaid = !self.under_way.replace(false) && at == LoadEvent::Started;
+        let unsaid = self.under_way.take().is_none() && at == LoadEvent::Started;
         let Some(engine) = self.engine.upgrade() else { return };
-        if !is_cancelled(error) {
-            engine.protocol("Network.loadingFailed", json!({ "requestId": "", "type": "Document", "errorText": reason(error) }));
-            if let Ok(url) = Url::parse(url) {
-                if unsaid {
-                    engine.hear(Heard::Frame(Frame::NavigationStarted { url: url.clone() }));
-                }
-                engine.hear(Heard::Frame(Frame::NavigationFailed { url }));
-            }
+        let Some(url) = Url::parse(url).ok().filter(|_| !is_cancelled(error)) else {
+            return engine.hear(Heard::Frame(Frame::LoadingStateChanged { is_loading: false }));
+        };
+        if unsaid {
+            engine.hear(Heard::Frame(Frame::NavigationStarted { url: url.clone() }));
         }
-        engine.hear(Heard::Frame(Frame::LoadingStateChanged { is_loading: false }));
+        lost(&engine, url, &reason(error));
     }
 
     /// Whether the dialog waits for the host; WebKit shows it itself otherwise.
@@ -243,7 +253,7 @@ impl Watched {
 
 impl Linux {
     pub fn new(view: WebView, allows: Allows, engine: Weak<Webkit>) -> Linux {
-        let watched = Rc::new(Watched { engine: engine.clone(), allows, under_way: Cell::new(false), committed: RefCell::default() });
+        let watched = Rc::new(Watched { engine: engine.clone(), allows, under_way: RefCell::default(), committed: RefCell::default() });
         if let Some(settings) = webkit2gtk::WebViewExt::settings(&view) {
             settings.set_enable_developer_extras(true);
         }
@@ -270,7 +280,7 @@ impl Linux {
         let on = watched.clone();
         view.connect_is_loading_notify(move |view| {
             // A load that ends before it committed failed, which `failed` says after what failed.
-            if view.is_loading() || !on.under_way.get() {
+            if view.is_loading() || on.under_way.borrow().is_none() {
                 on.hear(Heard::Frame(Frame::LoadingStateChanged { is_loading: view.is_loading() }));
             }
         });
@@ -317,7 +327,7 @@ impl Linux {
         });
         let on = watched.clone();
         view.connect_web_process_terminated(move |_, _| {
-            on.under_way.set(false);
+            *on.under_way.borrow_mut() = None;
             if let Some(engine) = on.engine.upgrade() {
                 engine.let_go();
                 engine.protocol("Inspector.targetCrashed", json!({}));
