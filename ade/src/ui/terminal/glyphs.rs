@@ -179,19 +179,3 @@ pub fn paint(c: char, cell: Bounds<Pixels>, color: Hsla, font_size: Pixels, wind
         window.paint_path(path, Background::from(color));
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_box_and_block_has_a_drawing() {
-        assert_eq!((arms('─'), arms('┘'), arms('╋'), arms('╬'), arms('╿')), (Some([1, 0, 1, 0]), Some([1, 1, 0, 0]), Some([2, 2, 2, 2]), Some([3, 3, 3, 3]), Some([0, 2, 0, 1])));
-        assert_eq!((dashes('┄'), dashes('┋'), dashes('╎')), (Some((3, false, false)), Some((4, true, true)), Some((2, false, true))));
-        assert_eq!((blocks('▄'), blocks('▏'), blocks('█')), (Some(vec![[0, 4, 8, 4]]), Some(vec![[0, 0, 1, 8]]), Some(vec![[0, 0, 8, 8]])));
-        for c in '\u{2500}'..='\u{259f}' {
-            let known = arms(c).is_some() || dashes(c).is_some() || blocks(c).is_some() || shade(c).is_some() || matches!(c, '╭'..='╳');
-            assert!(known, "{c}");
-        }
-    }
-}

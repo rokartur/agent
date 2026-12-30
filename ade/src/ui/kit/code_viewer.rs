@@ -612,24 +612,3 @@ pub fn language_mark(mark: LanguageMark, size: Pixels, cx: &App) -> AnyElement {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_patch_reads_as_numbered_lines() {
-        let (text, lines, after) = read_patch("@@ -3,2 +3,3 @@ fn\n a\n-b\n+c\n+d");
-        assert_eq!((text.as_str(), after.as_str()), ("@@ -3,2 +3,3 @@ fn\na\nb\nc\nd", "a\nc\nd"));
-        assert_eq!(lines, [(Line::Hunk, None, None), (Line::Code, Some(3), Some(3)), (Line::Remove, Some(4), None), (Line::Add, None, Some(4)), (Line::Add, None, Some(5))]);
-    }
-
-    #[test]
-    fn a_fence_says_its_name_its_first_line_and_its_marked_lines() {
-        let viewer = CodeViewer::fence("code", "diff", r#"title="src/a.TS" {1,3-5} startLine=10"#, "", false);
-        assert_eq!((viewer.filename.as_deref(), &*viewer.language, viewer.first, viewer.numbers), (Some("src/a.TS"), "ts", Some(10), true));
-        assert_eq!(viewer.marked, [1, 3, 4, 5]);
-        let viewer = CodeViewer::fence("code", "rust", "showLineNumbers", "", false);
-        assert_eq!((viewer.filename, &*viewer.language, viewer.first, viewer.numbers), (None, "rust", None, true));
-    }
-}

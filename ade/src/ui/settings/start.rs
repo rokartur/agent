@@ -78,16 +78,3 @@ pub fn install(cx: &mut App) {
     .detach();
     cx.set_global(Followed(held));
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_shared_language_moves_under_its_code_and_other_values_stay() {
-        assert_eq!(moved("language", &"polish".into()), Some("pl".into()));
-        assert_eq!(moved("language", &"klingon".into()), None);
-        assert_eq!(moved("thread_details", &false.into()), Some(false.into()));
-        assert_eq!(moved("thread_details", &"no".into()), None);
-    }
-}

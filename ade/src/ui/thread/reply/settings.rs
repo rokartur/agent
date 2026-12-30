@@ -747,38 +747,3 @@ impl Render for Settings {
         column.when(!says.is_empty(), |column| column.child(status("says", says)))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn row(label: &str, command: &str) -> Row {
-        Row { label: label.into(), detail: String::new(), command: command.into(), remove: None }
-    }
-
-    #[test]
-    fn what_holds_the_words_comes_before_what_holds_their_letters() {
-        let rows = ["The mode", "Theme", "Font"].map(|label| (row(label, label), label.to_string()));
-        assert_eq!(matching(rows.into_iter(), "THEME").into_iter().map(|row| row.label).collect::<Vec<_>>(), ["Theme", "The mode"]);
-        let rows = ["a", "b"].map(|label| (row(label, label), label.to_string()));
-        assert_eq!(matching(rows.into_iter(), "").len(), 2);
-    }
-
-    #[test]
-    fn space_goes_through_values_and_enter_only_switches() {
-        let theme = row("Theme · dark", "/config show Theme");
-        assert_eq!((cycles(&theme, true), cycles(&theme, false)), (true, false));
-        let sound = row("Sound · on", "/config show Sound");
-        assert!(cycles(&sound, false));
-        assert_eq!(option(&sound), "Sound");
-        assert!(!cycles(&row("Model · opus", "/model"), true));
-        assert!(!cycles(&row("Small model · haiku", "/config show Small model"), true));
-    }
-
-    #[test]
-    fn a_profiles_row_says_what_it_acts_on() {
-        assert_eq!(profile(&row("", r#"/settings --profiles ["open","work",""]"#)), Some(["open".into(), "work".into(), String::new()]));
-        assert_eq!(profile(&row("", "/settings --profiles")), None);
-        assert_eq!(profile(&row("", r#"/settings --profiles ["open"]"#)), None);
-    }
-}

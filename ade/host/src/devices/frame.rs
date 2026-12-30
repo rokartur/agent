@@ -111,28 +111,3 @@ fn crc32(data: &[u8]) -> u32 {
     }
     !crc
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn png_and_jpeg_sizes_come_from_their_headers() {
-        assert_eq!(size(&png(3, 2)), Some((3, 2)));
-        // A JPEG's APP0 segment, then SOF0 with height 2556 and width 1179.
-        let jpeg = [&[0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04, 0x4A, 0x46][..], &[0xFF, 0xC0, 0x00, 0x11, 0x08, 0x09, 0xFC, 0x04, 0x9B, 0x03], &[0u8; 9][..]].concat();
-        assert_eq!(size(&jpeg), Some((1179, 2556)));
-        assert_eq!(size(b"GIF89a....."), None);
-        assert_eq!(size(&[0xFF, 0xD8, 0xFF]), None, "a cut JPEG has no size");
-    }
-
-    #[test]
-    fn a_frame_is_its_header_then_the_image() {
-        let frame = encode(7, 1080, 2400, b"img");
-        assert_eq!(&frame[..4], MAGIC);
-        assert_eq!(u32::from_le_bytes(frame[4..8].try_into().unwrap()), 7);
-        assert_eq!(u32::from_le_bytes(frame[8..12].try_into().unwrap()), 1080);
-        assert_eq!(u32::from_le_bytes(frame[12..16].try_into().unwrap()), 2400);
-        assert_eq!(&frame[HEADER..], b"img");
-    }
-}

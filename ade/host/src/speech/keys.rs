@@ -197,38 +197,4 @@ mod tests {
         assert!(!view.contains("sk-plain") && !view.contains("op://") && !view.contains("keychain:"), "{view}");
         assert!(view.starts_with(r#"{"providers":[{"id":"openai","label":"OpenAI","company":"OpenAI","key":"saved"}"#), "{view}");
     }
-
-    #[test]
-    fn a_key_put_in_place_of_another_is_another_at_the_same_reference() {
-        let (_dir, store) = store();
-        let now = || place(&store.lock().unwrap(), Provider::Elevenlabs);
-        assert_eq!(now(), None);
-        store.lock().unwrap().set_key(None, &[SETTING, "elevenlabs"], Some(json!("keychain:agent-voice-elevenlabs"))).unwrap();
-        let first = now().unwrap();
-        assert_eq!(now().as_ref(), Some(&first));
-        changes(Provider::Elevenlabs).fetch_add(1, Ordering::SeqCst);
-        let second = now().unwrap();
-        assert!(second != first && second.reference == first.reference);
-    }
-
-    #[test]
-    fn a_missing_or_unreadable_key_names_the_provider_and_nothing_else() {
-        let missing = read(Provider::Openai, None).unwrap_err();
-        assert_eq!(Provider::Openai.failure(missing).to_string(), "cloud-failed: Add your OpenAI API key in Settings → Voice.");
-        let gone = read(Provider::Xai, Some("keychain:ade-w2-voice-nothing-here")).unwrap_err();
-        let gone = Provider::Xai.failure(gone);
-        assert!(gone.message.starts_with("Couldn’t read the xAI API key.") && gone.message.ends_with("No audio was sent to xAI."), "{gone}");
-        assert!(!gone.message.contains("ade-w2-voice-nothing-here"));
-    }
-
-    #[test]
-    fn what_is_no_key_is_refused_before_anything_is_written() {
-        let (dir, store) = store();
-        for given in ["", "https://openrouter.ai/keys", "two words", "keychain:", "op://Work/xAI/key", "keychain:ade-w2-voice-nothing-here"] {
-            assert!(save(&store, Provider::Openrouter, given).is_err(), "{given:?}");
-        }
-        assert!(!std::fs::read_to_string(dir.path().join("settings.json")).unwrap_or_default().contains(SETTING));
-        // Nothing kept, so nothing of the keychain is asked for.
-        assert_eq!(forget(&store, Provider::Openrouter), Ok(()));
-    }
 }

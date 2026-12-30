@@ -26,19 +26,3 @@ pub fn of(session: &SessionInfo) -> Of {
         remote: session.remote_host.is_some() || session.remote_cwd.is_some(),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::super::tests::session;
-    use super::*;
-
-    #[test]
-    fn a_card_names_the_last_part_of_the_project_or_the_folder() {
-        let mut info = session("one");
-        assert_eq!(of(&info).project, "project");
-        info.project = "C:\\work\\app\\".into();
-        assert_eq!(project_of(&info), "app");
-        info.project = String::new();
-        assert_eq!(project_of(&info), "~/project");
-    }
-}

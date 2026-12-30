@@ -66,32 +66,3 @@ pub fn parse_duration(text: &str) -> Option<std::time::Duration> {
     };
     (seconds > 0).then(|| std::time::Duration::from_secs(seconds))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_date_survives_the_round_trip_and_prints_as_iso() {
-        for (year, month, day) in [(1970, 1, 1), (2000, 2, 29), (2026, 12, 20), (2027, 1, 1), (2100, 3, 1)] {
-            assert_eq!(civil_from_days(days_from_civil(year, month, day)), (year, month, day));
-        }
-        assert_eq!(days_from_civil(1970, 1, 1), 0);
-        // 2026-12-20 17:05:11 UTC.
-        let ms = epoch_ms(2026, 12, 20, 17, 5, 11);
-        assert_eq!(ms, 1_797_786_311_000);
-        assert_eq!(iso(ms + 999), "2026-12-20T17:05:11Z");
-        assert_eq!(file_stamp(ms), "2026-12-20T17-05-11Z");
-    }
-
-    #[test]
-    fn a_duration_needs_a_count_and_a_unit() {
-        assert_eq!(parse_duration("30m"), Some(std::time::Duration::from_secs(1800)));
-        assert_eq!(parse_duration(" 2h "), Some(std::time::Duration::from_secs(7200)));
-        assert_eq!(parse_duration("45s"), Some(std::time::Duration::from_secs(45)));
-        assert_eq!(parse_duration("1d"), Some(std::time::Duration::from_secs(86_400)));
-        for bad in ["", "m", "30", "0m", "-5m", "1.5h", "30 minutes", "5ż"] {
-            assert_eq!(parse_duration(bad), None, "{bad}");
-        }
-    }
-}

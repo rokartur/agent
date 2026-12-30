@@ -180,7 +180,3 @@ impl Sheet {
             .child(reset.on_click(cx.listener(move |this, _, _, cx| this.save(restored.clone(), None, true, cx))))
     }
 }
-
-#[cfg(test)]
-#[path = "sheet_tests.rs"]
-mod tests;

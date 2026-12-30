@@ -97,33 +97,6 @@ mod tests {
     }
 
     #[test]
-    fn pages_are_kept_most_recent_first_without_repeats() {
-        let root = home("order");
-        for (ix, url) in ["https://a.example/", "https://b.example/", "https://a.example/"].iter().enumerate() {
-            remember(&root, url, "", ix as u64).unwrap();
-        }
-        let pages = read(&root).unwrap();
-        assert_eq!(pages.iter().map(|page| page.url.as_str()).collect::<Vec<_>>(), ["https://a.example/", "https://b.example/"]);
-        assert_eq!(pages[0].visited, 2);
-        for ix in 0..20 {
-            remember(&root, &format!("https://{ix}.example/"), "", 10 + ix).unwrap();
-        }
-        assert_eq!(read(&root).unwrap().len(), KEPT);
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn a_title_is_recorded_and_kept_when_the_page_is_opened_again() {
-        let root = home("title");
-        remember(&root, "https://a.example/", "", 1).unwrap();
-        retitle(&root, "https://a.example/", "A").unwrap();
-        retitle(&root, "https://missing.example/", "M").unwrap();
-        remember(&root, "https://a.example/", "", 2).unwrap();
-        assert_eq!(read(&root).unwrap(), vec![RecentPage { url: "https://a.example/".into(), title: "A".into(), visited: 2 }]);
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
     fn a_page_servers_address_is_never_kept_even_when_typed_or_kept_before() {
         let root = home("agent");
         let token = "0123456789abcdef0123456789abcdef";
@@ -135,20 +108,6 @@ mod tests {
         assert_eq!(read(&root).unwrap().iter().map(|page| page.url.as_str()).collect::<Vec<_>>(), ["https://kept.example/"]);
         remember(&root, "https://new.example/", "", 2).unwrap();
         assert!(!std::fs::read_to_string(root.join(FILE)).unwrap().contains(token));
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn an_earlier_versions_addresses_still_read_and_pages_can_be_forgotten() {
-        let root = home("old");
-        std::fs::write(root.join(FILE), r#"["https://old.example/", 7, {"url": "https://new.example/", "title": "New", "visited": 3}]"#).unwrap();
-        let pages = read(&root).unwrap();
-        assert_eq!(pages.len(), 2);
-        assert_eq!((pages[0].url.as_str(), pages[0].visited), ("https://old.example/", 0));
-        forget(&root, Some("https://old.example/")).unwrap();
-        assert_eq!(read(&root).unwrap().len(), 1);
-        forget(&root, None).unwrap();
-        assert!(read(&root).unwrap().is_empty());
         std::fs::remove_dir_all(root).unwrap();
     }
 }

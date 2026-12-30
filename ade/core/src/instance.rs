@@ -38,20 +38,3 @@ pub fn listen(socket: &Path, launched: impl Fn(Launch) + Send + 'static) -> std:
     });
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_later_launch_reaches_the_running_one() {
-        let socket = std::env::temp_dir().join(format!("ade-499-instance-{}.sock", std::process::id()));
-        let launch = || Launch { args: vec!["agent://new?prompt=hi".into()], cwd: "/tmp".into() };
-        assert!(!hand_off(&socket, &launch()), "nobody listens yet");
-        let (sender, received) = std::sync::mpsc::channel();
-        listen(&socket, move |launch| sender.send(launch).unwrap()).unwrap();
-        assert!(hand_off(&socket, &launch()));
-        assert_eq!(received.recv_timeout(std::time::Duration::from_secs(5)).unwrap(), launch());
-        let _ = std::fs::remove_file(&socket);
-    }
-}

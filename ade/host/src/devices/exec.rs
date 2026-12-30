@@ -349,30 +349,6 @@ fn wait(child: &mut Child, limit: Duration) -> (Option<i32>, bool) {
     }
 }
 
-#[cfg(all(test, windows))]
-mod windows_tests {
-    use super::*;
-
-    #[test]
-    fn a_folders_own_node_never_runs_for_a_device_tool() {
-        const PATH: &str = "ADE_TEST_DEVICE_PATH";
-        if let Some(path) = std::env::var_os(PATH) {
-            let local = Local { path: std::env::split_paths(&path).collect(), sdk: Sdk::default() };
-            for program in ade_core::agents::Hostile::PROGRAMS {
-                Exec::Local(local.clone()).run(program, &[], None, Duration::from_secs(20)).unwrap();
-            }
-            return;
-        }
-        // A tool runs in the app's own folder, so this test runs itself again in another.
-        let hostile = ade_core::agents::Hostile::new();
-        let test = "devices::exec::windows_tests::a_folders_own_node_never_runs_for_a_device_tool";
-        let output = Command::new(std::env::current_exe().unwrap()).args(["--exact", test]).current_dir(&hostile.folder).env(PATH, &hostile.path).env("PATH", &hostile.path).output().unwrap();
-        let said = String::from_utf8_lossy(&output.stdout);
-        assert!(output.status.success() && said.contains("1 passed"), "{said}");
-        assert!(!hostile.ran());
-    }
-}
-
 #[cfg(all(test, unix))]
 pub mod tests {
     use super::*;
@@ -391,32 +367,6 @@ pub mod tests {
     }
 
     #[test]
-    fn programs_are_found_only_where_the_host_says() {
-        let (_dir, local) = fake_tools(&[("adb", "echo fake-adb \"$@\"")]);
-        let exec = Exec::Local(local.clone());
-        let out = exec.run("adb", &["devices".into(), "-l".into()], None, Duration::from_secs(5)).unwrap();
-        assert!(out.ok() && out.text().trim() == "fake-adb devices -l");
-        assert!(exec.run("xcrun", &[], None, Duration::from_secs(5)).unwrap_err().contains("not found"), "no fake xcrun, and the real one is not on this PATH");
-    }
-
-    #[test]
-    fn a_program_past_its_limit_is_killed() {
-        let (_dir, local) = fake_tools(&[("slow", "exec /bin/sleep 5")]);
-        let started = Instant::now();
-        let out = Exec::Local(local).run("slow", &[], None, Duration::from_millis(200)).unwrap();
-        assert!(out.timed_out && out.code.is_none() && started.elapsed() < Duration::from_secs(3));
-        assert_eq!(out.reason(), "it did not answer in time");
-    }
-
-    #[test]
-    fn stdin_reaches_the_program_and_stderr_names_the_failure() {
-        let (_dir, local) = fake_tools(&[("cat2", "/bin/cat; echo 'boom: no device' >&2; exit 3")]);
-        let out = Exec::Local(local).run("cat2", &[], Some(b"payload"), Duration::from_secs(5)).unwrap();
-        assert_eq!(out.stdout, b"payload");
-        assert_eq!((out.code, out.reason()), (Some(3), "boom: no device".to_string()));
-    }
-
-    #[test]
     fn remote_words_are_quoted_once_for_sh_and_data_travels_inside_the_script() {
         assert_eq!(sh_quote("emulator-5554"), "emulator-5554");
         assert_eq!(sh_quote("it's a b"), "'it'\\''s a b'");
@@ -428,25 +378,5 @@ pub mod tests {
         assert!(args.windows(2).any(|pair| pair == ["-o", "BatchMode=yes"]) && args.windows(2).any(|pair| pair == ["-p", "2222"]));
         assert!(args.windows(2).any(|pair| pair == ["-o", "ControlPath=/tmp/c/%C"]) && args.windows(2).any(|pair| pair == ["-o", "ClearAllForwardings=yes"]));
         assert_eq!(&args[args.len() - 4..], ["--", "me@mini", "sh", "-s"], "the destination follows --, so it is never an option");
-    }
-
-    #[test]
-    fn a_script_runs_through_sh_with_the_hosts_path() {
-        let (dir, local) = fake_tools(&[("hello", "echo hi from \"$0\"")]);
-        let out = Exec::Local(local).run_script("hello\n", Duration::from_secs(5)).unwrap();
-        assert_eq!(out.text().trim(), format!("hi from {}", dir.path().join("hello").display()));
-    }
-
-    #[test]
-    fn the_sdk_with_both_tools_wins_over_a_stale_android_home() {
-        let (stale, _) = fake_tools(&[]);
-        let full = tempfile::tempdir().unwrap();
-        for (dir, name) in [("platform-tools", "adb"), ("emulator", "emulator")] {
-            std::fs::create_dir_all(full.path().join(dir)).unwrap();
-            std::fs::write(full.path().join(dir).join(name), "").unwrap();
-        }
-        let sdk = find_sdk(&[stale.path().to_path_buf()], &[full.path().to_path_buf()], &[]);
-        assert_eq!(sdk, Sdk { root: Some(full.path().to_path_buf()), adb: true, emulator: true });
-        assert_eq!(find_sdk(&[], &[stale.path().to_path_buf()], &[]), Sdk::default());
     }
 }

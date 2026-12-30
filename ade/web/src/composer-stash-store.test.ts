@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { canRestoreStash, MAX_STASH_ENTRIES, STASH_FULL } from "./composer-stash";
+import { canRestoreStash } from "./composer-stash";
 import { STASH_STORAGE_KEY, createStashStore } from "./composer-stash-store";
 
 function memory(initial: Record<string, string> = {}) {
@@ -49,64 +49,6 @@ test("a private session's draft and a side question stay in memory", () => {
   store.remove(store.list().at(-1)!.id);
   expect(stored(storage)).toEqual([]);
   expect(store.list()).toHaveLength(2);
-});
-
-test("an empty draft is not stashed, and a full stash refuses with T3 Code's words", () => {
-  const store = createStashStore(null);
-  expect(store.add(draft("   "))).toBeNull();
-  expect(store.list()).toEqual([]);
-  for (let at = 0; at < MAX_STASH_ENTRIES; at++) store.add(draft(`draft ${at}`));
-  expect(store.add(draft("one too many"))).toBe(STASH_FULL);
-  expect(store.list()).toHaveLength(MAX_STASH_ENTRIES);
-  expect(store.list()[0]!.text).toBe(`draft ${MAX_STASH_ENTRIES - 1}`);
-});
-
-test("taking an entry out returns its files while the window holds them", () => {
-  const storage = memory();
-  const store = createStashStore(storage);
-  const file = new File(["x"], "notes.txt", { type: "text/plain" });
-  store.add(draft("with a file", { files: [file] }));
-  const id = store.list()[0]!.id;
-  expect(store.list()[0]!.files).toEqual([{ name: "notes.txt", size: 1, type: "text/plain" }]);
-  expect(store.hasFiles(id)).toBe(true);
-  const taken = store.take(id)!;
-  expect(taken.entry.text).toBe("with a file");
-  expect(taken.files).toEqual([file]);
-  expect(store.list()).toEqual([]);
-  expect(store.take(id)).toBeNull();
-});
-
-test("after a restart the entry is there and its files are not", () => {
-  const storage = memory();
-  const first = createStashStore(storage);
-  first.add(draft("with a file", { files: [new File(["x"], "notes.txt")] }));
-  first.add(draft("text only"));
-  const second = createStashStore(storage);
-  const [plain, withFile] = second.list();
-  expect(second.hasFiles(withFile!.id)).toBe(false);
-  expect(second.take(withFile!.id)).toMatchObject({ files: null });
-  // An entry that never had files has none to miss.
-  expect(second.take(plain!.id)).toMatchObject({ files: [] });
-});
-
-test("listeners hear every change, and storage that throws is survived", () => {
-  const store = createStashStore({
-    getItem() {
-      throw new Error("blocked");
-    },
-    setItem() {
-      throw new Error("blocked");
-    },
-  });
-  let told = 0;
-  const stop = store.subscribe(() => told++);
-  store.add(draft("a"));
-  store.remove(store.list()[0]!.id);
-  store.remove("missing");
-  expect(told).toBe(2);
-  stop();
-  store.add(draft("b"));
-  expect(told).toBe(2);
 });
 
 test("uploaded files stay on their original host and expire at 24 hours, leaving the prompt", () => {

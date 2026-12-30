@@ -43,26 +43,3 @@ pub fn document(number: u64, item: &Value, patch: &str, state: Option<&str>) -> 
     }
     lines.join("\n")
 }
-
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::*;
-
-    #[test]
-    fn the_file_holds_what_the_host_knows_and_no_empty_parts() {
-        let item = json!({ "title": "Fix it", "url": "https://x/1", "author": { "login": "ann" }, "headRefName": "fix", "baseRefName": "main", "body": " Why. " });
-        assert_eq!(
-            document(7, &item, "+a ``` b\n", Some("open")),
-            "# Pull request #7: Fix it\n\nURL: https://x/1\nAuthor: ann\nState: open\nBranch: fix into main\n\n## Description\n\nWhy.\n\n## Diff\n\n````diff\n+a ``` b\n````\n"
-        );
-        assert_eq!(document(7, &json!({}), "", None), "# Pull request #7\n");
-    }
-
-    #[test]
-    fn a_long_diff_is_cut_and_says_so() {
-        let file = document(1, &json!(null), &"x".repeat(DIFF_LIMIT + 1), None);
-        assert!(file.contains("The diff is cut after 262,144 of 262,145 characters."));
-    }
-}

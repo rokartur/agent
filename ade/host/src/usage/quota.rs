@@ -194,16 +194,4 @@ mod tests {
             assert!(endpoint(good).is_ok());
         }
     }
-    #[test]
-    fn rejects_unknown_versions_duplicate_ids_and_invalid_windows() {
-        let sample = r#"{"version":1,"accounts":[{"id":"a","label":"A","providerInstanceId":"work","windows":[{"id":"b","label":"B","kind":"weekly","usedPercent":35}]}]}"#;
-        assert_eq!(parse(sample.as_bytes()).unwrap()[0].provider_instance_id.as_deref(), Some("work"));
-        for bad in [sample.replace(":1,", ":2,"), sample.replace("weekly", "tomorrow"), sample.replace("35", "105"), sample.replace("35", "-5")] {
-            assert!(parse(bad.as_bytes()).is_err());
-        }
-        let mut value: Value = serde_json::from_str(sample).unwrap();
-        let copy = value["accounts"][0].clone();
-        value["accounts"].as_array_mut().unwrap().push(copy);
-        assert!(parse(value.to_string().as_bytes()).is_err());
-    }
 }

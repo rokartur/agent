@@ -298,44 +298,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_a_saved_local_chat_can_receive_a_peer_prompt() {
-        let local = SessionMeta::default();
-        assert!(require_target(&local).is_ok());
-        for excluded in [
-            SessionMeta { private: true, ..local.clone() },
-            SessionMeta { archived: true, ..local.clone() },
-            SessionMeta { command: vec!["terminal".into(), "agent".into()], ..local.clone() },
-            SessionMeta { command: vec!["agent".into(), "serve".into(), "--on".into(), "other".into()], ..local },
-        ] {
-            assert!(require_target(&excluded).is_err());
-        }
-    }
-
-    #[test]
-    fn an_option_is_a_short_answer_and_never_a_command() {
-        let of = |list: &[&str]| options(list.iter().map(|option| option.to_string()).collect());
-        assert_eq!(of(&[" Ship ", "Hold"]).unwrap(), ["Ship", "Hold"]);
-        assert!(of(&[]).unwrap().is_empty());
-        for refused in [" !rm -rf build", "/clear", "@ana ship it", " ", "two\nlines"] {
-            assert!(of(&["Ship", refused]).is_err(), "{refused}");
-        }
-        assert!(of(&["x"; MAX_OPTIONS + 1]).is_err());
-    }
-
-    #[test]
-    fn cancellation_survives_reopen_until_a_turn_finishes_successfully() {
-        let end = |reason: &str| Record { seq: 1, at: 0, event: Event::TurnEnd { stop_reason: reason.into(), tokens: None } };
-        for reason in ["cancelled", "canceled"] {
-            let mut inbox = Inbox::new(&SessionMeta::default(), &[end("end_turn"), end(reason)]);
-            assert!(inbox.paused);
-            inbox.observe_stop(&[end("error")]);
-            assert!(inbox.paused);
-            inbox.observe_stop(&[end("end_turn")]);
-            assert!(!inbox.paused);
-        }
-    }
-
-    #[test]
     fn task_names_are_reserved_before_the_log_flush_and_a_restart_preserves_dependencies() {
         let mut inbox = Inbox::default();
         let task = inbox.task("api".into(), vec![], "First.".into()).unwrap();

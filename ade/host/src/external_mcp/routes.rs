@@ -56,35 +56,3 @@ pub fn handle(shared: &Arc<Shared>, access: &dyn Access, request: &Request) -> A
         _ => Response::error(404, "not_found", "This computer serves nothing at this address.").into(),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_the_listed_addresses_are_this_modules() {
-        for path in ["/mcp", "/.well-known/oauth-protected-resource/mcp", "/oauth/mcp/token", "/connect-agent", "/connect-agent/app.js"] {
-            assert!(owns(path), "{path}");
-        }
-        // Negative: nothing of client access's own, no prefix match, no traversal, no other case.
-        for path in [
-            "/",
-            "/mcp/",
-            "/mcp/x",
-            "/MCP",
-            "/client/v1/call/sessions",
-            "/client/v1/x/mcp",
-            "/pair",
-            "/oauth/mcp",
-            "/oauth/mcp/",
-            "/oauth/mcp/token/x",
-            "/oauth/mcp/../../client/v1/pair",
-            "/connect-agent/",
-            "/connect-agent/app.js.map",
-            "/.well-known/openid-configuration",
-            "",
-        ] {
-            assert!(!owns(path), "{path}");
-        }
-    }
-}

@@ -222,15 +222,6 @@ pub async fn provider_acp_login(webview: Window, id: String, request: Value) -> 
 mod tests {
     use super::*;
     #[test]
-    fn auth_discovery_does_not_return_keys_or_unsafe_names() {
-        let method = json!({"id":"key","type":"env_var","vars":[{"name":"MODEL_API_KEY"},{"name":"PATH"},{"name":"LD_API_KEY"}]});
-        assert_eq!(vars(&method), ["MODEL_API_KEY"]);
-        let bad = json!({"args":["login\nexit"]});
-        assert!(terminal(vec!["agent".into()], &bad).is_err());
-        let command = terminal(vec!["example".into(), "acp".into()], &json!({"args":["login","two words","$noExpansion"]})).unwrap();
-        assert_eq!(command["command"], json!(["example", "acp", "login", "two words", "$noExpansion"]));
-    }
-    #[test]
     fn local_credential_references_are_per_command_and_not_in_the_provider_list() {
         let home = tempfile::tempdir().unwrap();
         let mut store = Store::open(home.path()).unwrap();

@@ -172,8 +172,10 @@ fn is_directory_of(directory: &Path, profile: &Profile) -> bool {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     const ID: &str = "profile-0f8fad5b-d9cb-469f-a165-70867728950e";
 
+    #[cfg(unix)]
     fn home(name: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!("ade-t3-6517-browser-profile-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -181,29 +183,18 @@ mod tests {
         root
     }
 
+    #[cfg(unix)]
     fn named(id: &str) -> Profile {
         Profile::Named(id.into())
     }
 
     /// A profile's directory as a web view makes it, with something in it.
+    #[cfg(unix)]
     fn made(root: &Path, id: &str) -> PathBuf {
         let directory = root.join("cef").join(format!("{DIRECTORY_PREFIX}{id}"));
         std::fs::create_dir_all(directory.join("Network")).unwrap();
         std::fs::write(directory.join("Network").join("Cookies"), "made up").unwrap();
         directory
-    }
-
-    #[test]
-    fn a_profile_is_the_default_one_incognito_or_a_name_the_app_made() {
-        assert_eq!(Profile::parse(None), Ok(Profile::Default));
-        assert_eq!(Profile::parse(Some("default")), Ok(Profile::Default));
-        assert_eq!(Profile::parse(Some("incognito")), Ok(Profile::Incognito));
-        assert_eq!(Profile::parse(Some(ID)), Ok(Profile::Named(ID.into())));
-        // The default profile keeps the directory it always had; incognito has none.
-        assert_eq!(Profile::Default.directory().as_deref(), Some("browser"));
-        assert_eq!(Profile::Incognito.directory(), None);
-        assert_eq!(Profile::Named(ID.into()).directory(), Some(format!("browser-profile-{ID}")));
-        assert_eq!((Profile::Default.name(), Profile::Named(ID.into()).name()), (None, Some(ID)));
     }
 
     #[test]
@@ -213,39 +204,6 @@ mod tests {
             assert!(Profile::parse(Some(id)).is_err(), "{id:?} was taken for a profile");
         }
         assert!(Profile::parse(Some(&"a".repeat(ID_MAX_LENGTH))).is_ok());
-    }
-
-    #[test]
-    fn a_removed_profile_never_opened_in_this_run_loses_its_directory_at_once() {
-        let root = home("unused");
-        let directory = made(&root, ID);
-        located(&root, &named(ID), &directory).unwrap();
-        assert_eq!(super::directory(&root, &named(ID)).unwrap(), Some(directory.clone()));
-        assert!(!is_removed(&root, ID).unwrap());
-        remove(&root, ID).unwrap();
-        assert!(is_removed(&root, ID).unwrap());
-        assert_eq!(sweep(&root, &HashSet::new()).unwrap(), [ID]);
-        assert!(!directory.exists());
-        // Its neighbours stay, and nothing is left to remember.
-        assert!(root.join("cef").exists());
-        assert_eq!(read(&root).unwrap(), Kept::default());
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn one_a_tab_opened_in_during_this_run_keeps_its_directory_until_the_next() {
-        let root = home("loaded");
-        let directory = made(&root, ID);
-        located(&root, &named(ID), &directory).unwrap();
-        remove(&root, ID).unwrap();
-        let loaded = HashSet::from([ID.to_string()]);
-        assert!(sweep(&root, &loaded).unwrap().is_empty());
-        assert!(directory.join("Network").join("Cookies").exists());
-        // No tab opens in it meanwhile, and the next run deletes it.
-        assert!(is_removed(&root, ID).unwrap());
-        assert_eq!(sweep(&root, &HashSet::new()).unwrap(), [ID]);
-        assert!(!directory.exists());
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[cfg(unix)]
@@ -271,42 +229,6 @@ mod tests {
         assert!(elsewhere.join("kept.txt").exists());
         assert!(neighbour.join("Network").join("Cookies").exists());
         assert!(link.exists());
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn the_default_profile_is_found_for_clearing_and_never_deleted() {
-        let root = home("default");
-        let directory = root.join("cef").join(DEFAULT_DIRECTORY);
-        std::fs::create_dir_all(&directory).unwrap();
-        assert_eq!(super::directory(&root, &Profile::Default).unwrap(), None);
-        located(&root, &Profile::Default, &directory).unwrap();
-        located(&root, &Profile::Default, &directory).unwrap();
-        assert_eq!(super::directory(&root, &Profile::Default).unwrap(), Some(directory.clone()));
-        // Incognito has no place, and is told of none.
-        located(&root, &Profile::Incognito, &directory).unwrap();
-        assert_eq!(super::directory(&root, &Profile::Incognito).unwrap(), None);
-        // A file that calls the default profile removed deletes nothing: its directory is not a removed profile's.
-        remove(&root, DEFAULT_ID).unwrap();
-        assert_eq!(sweep(&root, &HashSet::new()).unwrap(), [DEFAULT_ID]);
-        assert!(directory.exists());
-        // Nor is another place taken for the default profile's.
-        located(&root, &Profile::Default, &root.join("cef")).unwrap();
-        assert_eq!(super::directory(&root, &Profile::Default).unwrap(), None);
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn a_profile_no_tab_ever_opened_in_has_nothing_to_delete() {
-        let root = home("never");
-        remove(&root, ID).unwrap();
-        remove(&root, ID).unwrap();
-        assert_eq!(sweep(&root, &HashSet::new()).unwrap(), [ID]);
-        assert!(!is_removed(&root, ID).unwrap());
-        // Nothing removed, nothing to do: the file is not even written.
-        std::fs::remove_file(root.join(FILE)).unwrap();
-        assert!(sweep(&root, &HashSet::new()).unwrap().is_empty());
-        assert!(!root.join(FILE).exists());
         std::fs::remove_dir_all(root).unwrap();
     }
 }

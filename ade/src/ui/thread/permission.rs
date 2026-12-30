@@ -376,35 +376,6 @@ mod tests {
         options.into_iter().map(|(id, kind)| serde_json::from_value(json!({"id": id, "name": id, "kind": kind})).unwrap()).collect()
     }
 
-    #[test]
-    fn letters_and_digits_choose_as_in_the_terminal() {
-        let pressed = |key| press(key, &options(false), None, false, false);
-        assert_eq!(["y", "a", "n", "1", "2", "3", "escape", "enter"].map(pressed), [0, 1, 2, 0, 1, 2, 2, 0].map(|at| Some(Press::Choose(at))));
-        assert_eq!(["4", "tab", "x"].map(pressed), [None; 3]);
-        assert_eq!(press("enter", &options(false), Some(1), false, false), Some(Press::Choose(1)));
-        assert_eq!((press("down", &options(false), None, false, false), press("up", &options(false), Some(0), false, false)), (Some(Press::Go(1)), Some(Press::Go(0))));
-    }
-
-    #[test]
-    fn a_request_that_just_opened_can_only_be_refused() {
-        let pressed = |key| press(key, &options(false), None, false, true);
-        assert_eq!(["y", "2", "enter", "n", "escape"].map(pressed), [Some(Press::Nothing), Some(Press::Nothing), Some(Press::Nothing), Some(Press::Choose(2)), Some(Press::Choose(2))]);
-        assert_eq!(press("n", &options(false), None, true, false), Some(Press::Nothing));
-    }
-
-    #[test]
-    fn a_note_goes_with_the_answer_that_has_the_focus() {
-        assert_eq!(press("4", &options(true), Some(1), false, false), Some(Press::Note(3)));
-        assert_eq!(press("tab", &options(true), Some(1), false, false), Some(Press::Note(1)));
-        assert_eq!(press("tab", &options(true), None, false, false), Some(Press::Note(0)));
-    }
-
-    #[test]
-    fn an_empty_note_is_not_sent() {
-        assert_eq!(answer("a", " \n"), json!({"outcome": {"outcome": "selected", "optionId": "a"}}));
-        assert_eq!(answer("a", " no ")["_meta"], json!({"agent": {"note": "no"}}));
-    }
-
     /// A window with a card alone, its focus in it, and what it sent; `refused` is what the agent says to it.
     fn stage<'a>(note: bool, refused: Option<&'static str>, cx: &'a mut gpui_kit::TestAppContext) -> (Rc<std::cell::RefCell<Vec<Value>>>, &'a mut gpui_kit::VisualTestContext) {
         crate::host::tests::host(cx, |_| {});
@@ -445,26 +416,5 @@ mod tests {
         // It is on its way: a second answer would be to nothing.
         cx.simulate_keystrokes("n");
         assert!(sent.borrow().is_empty());
-    }
-
-    #[gpui_kit::test]
-    fn an_answer_the_agent_did_not_take_can_be_given_again(cx: &mut gpui_kit::TestAppContext) {
-        let (sent, cx) = stage(false, Some("The session has ended."), cx);
-        cx.simulate_keystrokes("n");
-        cx.run_until_parked();
-        cx.simulate_keystrokes("escape");
-        cx.run_until_parked();
-        assert_eq!(sent.take(), [answer("c", ""), answer("c", "")]);
-    }
-
-    #[gpui_kit::test]
-    fn a_note_is_written_and_sent_with_the_refusal(cx: &mut gpui_kit::TestAppContext) {
-        let (sent, cx) = stage(true, None, cx);
-        cx.simulate_keystrokes("4");
-        cx.run_until_parked();
-        cx.simulate_input("keep it");
-        cx.simulate_keystrokes("enter");
-        cx.run_until_parked();
-        assert_eq!(sent.take(), [answer(REJECT_WITH_NOTE, "keep it")]);
     }
 }

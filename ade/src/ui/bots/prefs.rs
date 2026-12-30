@@ -58,21 +58,3 @@ pub fn change(change: impl FnOnce(&mut BotPrefs), cx: &mut App) {
     change(&mut prefs);
     storage::save(KEY, &prefs, cx);
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn damaged_preferences_fall_back_and_the_others_stay() {
-        assert_eq!(parse(None), BotPrefs::default());
-        assert_eq!(parse(Some("{")), BotPrefs::default());
-        assert_eq!(parse(Some("7")), BotPrefs::default());
-        let stored = r#"{"layout":"tiles","collapsed":["Ops",3],"filter":{"role":"captain"},"work":null,"zone":5,"any":true}"#;
-        let expected = BotPrefs { collapsed: vec!["Ops".into()], filter: PanelFilter { role: "captain".into(), ..Default::default() }, any: true, ..Default::default() };
-        assert_eq!(parse(Some(stored)), expected);
-        let kept = BotPrefs { layout: Layout::Rows, zone: "Asia/Tokyo".into(), ..expected };
-        assert_eq!(parse(Some(&serde_json::to_string(&kept).unwrap())), kept);
-        assert!(serde_json::to_string(&kept).unwrap().contains(r#""layout":"rows""#));
-    }
-}

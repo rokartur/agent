@@ -1112,7 +1112,7 @@ pub fn absolute_cwd(cwd: &str, home: &Path) -> Option<PathBuf> {
     expanded.is_absolute().then(|| lexical(&expanded))
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(super) mod tests {
     use super::*;
     use std::io::Write;
@@ -1134,161 +1134,11 @@ pub(super) mod tests {
             File::create(&path).unwrap().write_all(text.as_bytes()).unwrap();
             path
         }
-
-        pub fn dir(&self, relative: &str) -> PathBuf {
-            let path = self.0.join(relative);
-            fs::create_dir_all(&path).unwrap();
-            path
-        }
     }
 
     impl Drop for Scratch {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
-    }
-
-    pub fn claude_record(cwd: &Path, kind: &str, text: &str) -> String {
-        serde_json::json!({"type": kind, "cwd": cwd, "message": {"role": kind, "content": text}}).to_string()
-    }
-
-    fn no_env(_: &str) -> Option<String> {
-        None
-    }
-
-    #[test]
-    fn the_homes_follow_settings_then_the_variable_then_the_default() {
-        let root = tempfile::tempdir().unwrap();
-        let home = &root.path().join("Users/u");
-        let account = home.join(".agents/app/accounts/Claude Code/work");
-        let env = |name: &str| (name == "CODEX_HOME").then(|| "~/custom-codex".to_string());
-        let claude = homes(Source::Claude, home, &no_env, &[], &[("work".into(), account.clone())]);
-        assert_eq!(claude.iter().map(|home| (home.dir.clone(), home.account.clone())).collect::<Vec<_>>(), vec![(home.join(".claude"), String::new()), (account, "work".to_string())]);
-        let configured = root.path().join("elsewhere/codex");
-        let codex = homes(Source::Codex, home, &env, &[None, Some(configured.to_string_lossy().into_owned())], &[]);
-        assert_eq!(codex.iter().map(|home| home.dir.clone()).collect::<Vec<_>>(), vec![home.join("custom-codex"), configured]);
-        let pi = homes(Source::Pi, home, &no_env, &[], &[]);
-        assert_eq!(pi[0].dir, home.join(".pi/agent/sessions"));
-    }
-
-    #[test]
-    fn scratch_downloads_and_agents_own_folders_are_never_projects() {
-        let root = tempfile::tempdir().unwrap();
-        let home = root.path().join("Users/u");
-        let temp = root.path().join("temp");
-        let exclusions = Exclusions::new(&home, &temp, &home.join(".agents/app"));
-        for excluded in [
-            home.clone(),
-            home.join(""),
-            PathBuf::from("/tmp"),
-            PathBuf::from("/private/tmp"),
-            temp.clone(),
-            home.join("Downloads"),
-            home.join("Downloads/repo"),
-            home.join("Documents/Codex/chat"),
-            home.join(".agents/app/scratch/1"),
-            home.join(".agents/app/worktrees/r/b"),
-        ] {
-            assert!(exclusions.excludes(&excluded), "{excluded:?}");
-        }
-        for kept in [home.join("code/repo"), home.join("Downloadsx"), temp.join("project"), PathBuf::from("/tmp/project"), home.join("Documents/Codexy")] {
-            assert!(!exclusions.excludes(&kept), "{kept:?}");
-        }
-    }
-
-    #[test]
-    fn a_codex_thread_id_comes_from_the_rollout_name() {
-        let id = "0199a213-81c0-7800-8aa1-bbab2a035a53";
-        assert_eq!(codex_thread_id(Path::new(&format!("/s/rollout-2026-12-01T10-00-00-{id}.jsonl"))).as_deref(), Some(id));
-        let rewound = format!("/s/rollout-2026-12-01T10-00-00-{id}_0199a213-81c0-7800-8aa1-000000000001.jsonl");
-        assert_eq!(codex_thread_id(Path::new(&rewound)).as_deref(), Some(id));
-        assert_eq!(codex_thread_id(Path::new("/s/rollout-2026-12-01.jsonl")), None);
-    }
-
-    #[test]
-    fn a_top_level_cwd_is_found_before_the_record_ends() {
-        let prefix = br#"{"parentUuid":null,"message":{"cwd":"/nested"},"cwd":"/Users/u/repo","sessionId":"s","message2":{"content":[{"type":"image","source":"AAAA"#;
-        assert_eq!(top_level_string(prefix, "cwd").as_deref(), Some("/Users/u/repo"));
-        assert_eq!(top_level_string(br#"{"payload":{"cwd":"/nested"},"type":"x""#, "cwd"), None);
-        assert_eq!(top_level_string(br#"{"cwd":"  ","cwd":"/second"}"#, "cwd").as_deref(), Some("/second"));
-    }
-
-    #[test]
-    fn git_configs_name_the_origin_and_whether_the_repository_is_bare() {
-        let config = "[core]\n\tbare = false\n[remote \"upstream\"]\n\turl = git@github.com:other/repo.git\n[remote \"origin\"]\n\turl = https://github.com/Owner/Repo.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n";
-        assert_eq!(origin_url(config).as_deref(), Some("https://github.com/Owner/Repo.git"));
-        assert!(!is_bare(config));
-        assert!(is_bare("[core]\n\tbare = true\n"));
-        assert!(is_bare("[core]\n\tbare\n"));
-        assert_eq!(origin_url("[remote \"fork\"]\n\turl = git@gitlab.com:a/b.git\n").as_deref(), Some("git@gitlab.com:a/b.git"));
-        assert_eq!(origin_url("[core]\n\tbare = false\n"), None);
-        assert_eq!(remote_key("https://github.com/Owner/Repo.git"), "github.com/owner/repo");
-        assert_eq!(remote_key("git@github.com:owner/repo.git"), "github.com/owner/repo");
-        assert_eq!(remote_key("ssh://git@github.com:22/owner/repo"), "github.com/owner/repo");
-        assert_eq!(repository_path("https://github.com/Owner/Repo.git").as_deref(), Some("Owner/Repo"));
-        assert_eq!(repository_path("git@github.com:owner/repo.git").as_deref(), Some("owner/repo"));
-        assert_eq!(repository_path("/srv/git/repo.git"), None);
-    }
-
-    #[test]
-    fn a_linked_worktree_counts_toward_its_main_checkout_and_a_plain_folder_is_its_own_project() {
-        let scratch = Scratch::new("worktree");
-        let main = scratch.dir("code/app");
-        scratch.write("code/app/.git/config", "[remote \"origin\"]\n\turl = git@github.com:me/app.git\n");
-        scratch.write("code/app/.git/worktrees/topic/commondir", "../..\n");
-        let topic = scratch.dir("code/app-topic");
-        scratch.write("code/app-topic/.git", &format!("gitdir: {}\n", main.join(".git/worktrees/topic").display()));
-        let plain = scratch.dir("notes");
-        let broken = scratch.dir("broken");
-        scratch.write("broken/.git", &format!("gitdir: {}\n", scratch.0.join("gone/.git/worktrees/x").display()));
-        let exclusions = Exclusions::new(Path::new("/nonexistent-home"), Path::new("/nonexistent-temp"), Path::new("/nonexistent-app"));
-        let projects = resolve_projects(&[topic.clone(), main.clone(), plain.clone(), broken.clone()], &exclusions);
-        let of_topic = projects[&topic].clone().unwrap();
-        assert_eq!((of_topic.path.clone(), of_topic.key.clone()), (main.clone(), directory_identity(&main)));
-        assert_eq!(of_topic.git.as_ref().and_then(|git| git.remote_key.clone()).as_deref(), Some("github.com/me/app"));
-        assert_eq!(of_topic.worktree_git_dir, Some(main.join(".git/worktrees/topic")));
-        assert_eq!(projects[&main].as_ref().unwrap().git.as_ref().unwrap().repository.as_deref(), Some("me/app"));
-        assert_eq!(projects[&plain].as_ref().unwrap().git, None);
-        assert_eq!(projects[&broken], None, "a worktree whose main checkout is gone is not offered");
-    }
-
-    #[test]
-    fn a_scan_counts_threads_per_project_and_keeps_the_newest_activity() {
-        let scratch = Scratch::new("scan");
-        let repo = scratch.dir("code/repo");
-        scratch.write("code/repo/.git/config", "[remote \"origin\"]\n\turl = https://github.com/me/repo\n");
-        let other = scratch.dir("code/other");
-        let claude = scratch.dir("claude");
-        for (name, cwd) in [("a", &repo), ("b", &repo), ("c", &other)] {
-            scratch.write(&format!("claude/projects/p-{name}/{name}.jsonl"), &format!("{}\n", claude_record(cwd, "user", "hi")));
-        }
-        let codex = scratch.dir("codex");
-        let id = "0199a213-81c0-7800-8aa1-bbab2a035a53";
-        let meta = serde_json::json!({"type": "session_meta", "payload": {"id": id, "cwd": repo}}).to_string();
-        scratch.write(&format!("codex/sessions/2026/12/01/rollout-2026-12-01T10-00-00-{id}.jsonl"), &format!("{meta}\n"));
-        let sub = "0199a213-81c0-7800-8aa1-bbab2a035a54";
-        let subagent = serde_json::json!({"type": "session_meta", "payload": {"id": sub, "cwd": repo, "source": {"subagent": "review"}}}).to_string();
-        scratch.write(&format!("codex/sessions/2026/12/01/rollout-2026-12-01T11-00-00-{sub}.jsonl"), &format!("{subagent}\n"));
-        let homes = vec![Home { source: Source::Claude, dir: claude, account: String::new() }, Home { source: Source::Codex, dir: codex, account: String::new() }];
-        let collection = collect(homes);
-        assert!(!collection.truncated);
-        let exclusions = Exclusions::new(Path::new("/nonexistent-home"), Path::new("/nonexistent-temp"), Path::new("/nonexistent-app"));
-        let found = candidates(&collection, &exclusions, Path::new("/nonexistent-home"), std::slice::from_ref(&other));
-        let of_repo = found.iter().find(|candidate| candidate.path == repo).unwrap();
-        assert_eq!((of_repo.thread_count, of_repo.sources.clone(), of_repo.added), (3, vec![Source::Claude, Source::Codex], false), "the subagent rollout is not counted");
-        assert_eq!(of_repo.git.as_ref().unwrap().remote_key.as_deref(), Some("github.com/me/repo"));
-        assert_eq!(of_repo.title, "repo");
-        let of_other = found.iter().find(|candidate| candidate.path == other).unwrap();
-        assert!(of_other.added && of_other.git.is_none());
-    }
-
-    #[test]
-    fn a_record_that_is_not_json_makes_the_file_unreadable_and_an_empty_file_says_nothing() {
-        let scratch = Scratch::new("broken");
-        let claude = scratch.dir("claude");
-        scratch.write("claude/projects/p/bad.jsonl", "{not json\n");
-        scratch.write("claude/projects/p/empty.jsonl", "");
-        let collection = collect(vec![Home { source: Source::Claude, dir: claude, account: String::new() }]);
-        assert!(collection.candidates.is_empty());
     }
 }

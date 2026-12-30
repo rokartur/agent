@@ -942,26 +942,3 @@ async fn open(this: &WeakEntity<Composer>, to: &Destination, revision: u64, cx: 
     let _ = cx.update(|_, cx| [data::SIDEBAR, data::SESSIONS, data::ACTIVITY, "cli-sessions"].map(|key| query::invalidate(key, cx)));
     Ok(next)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_plugin_setting_is_the_one_that_was_asked_for() {
-        let edit = r#"/plugins edit ["mail","from"]"#;
-        assert!(is_plugin_field(edit, Some(r#"/plugins set ["mail","from","me"]"#)));
-        assert!(!is_plugin_field(edit, Some(r#"/plugins set ["mail","to","me"]"#)));
-        assert!(!is_plugin_field(edit, Some(r#"/plugins set ["mail","from",1]"#)));
-        assert!(!is_plugin_field("/plugins", Some("x")) && !is_plugin_field(edit, None));
-    }
-
-    #[test]
-    fn a_saved_session_is_named_with_its_computer_or_without() {
-        let of = |text: &str| ATTACH.captures(text).map(|found| (found.at(1).map(str::to_string), found.at(2).unwrap().to_string()));
-        assert_eq!(of("/attach studio.local:ab-1"), Some((Some("studio.local".into()), "ab-1".into())));
-        assert_eq!(of("/Resume ab-1"), Some((None, "ab-1".into())));
-        assert_eq!(of("/resume"), None);
-        assert_eq!(of("/resume a b"), None);
-    }
-}

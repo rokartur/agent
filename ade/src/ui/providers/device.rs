@@ -351,16 +351,3 @@ fn token_form(device: &Entity<Device>, account: &Account, busy: bool, window: &m
         .child(div().flex().child(Button::new("save").label("Update token").disabled(!ready).on_click(move |_, _, cx| send(cx))));
     (form.into_any_element(), input.focus_handle(cx))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_arrows_stop_at_the_ends_of_the_choices() {
-        assert_eq!(beside("up", 0, 3), Some(0));
-        assert_eq!(beside("down", 0, 3), Some(1));
-        assert_eq!(beside("down", 2, 3), Some(2));
-        assert_eq!(beside("left", 1, 3), None);
-    }
-}

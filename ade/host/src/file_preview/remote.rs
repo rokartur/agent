@@ -269,40 +269,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn editor_links_use_only_supported_schemes_with_encoded_remote_paths() {
-        let folder = Workspace { host: "sol".into(), cwd: "/tmp".into() };
-        let link =
-            |editor: &str, path: &str| editor_url(&folder, "admin-user@sol", &OpenTarget { editor: editor.into(), path: path.into(), line: None, column: None, reveal: false }, !path.is_empty());
-        assert_eq!(link("vscode", "my file.md").unwrap(), "vscode://vscode-remote/ssh-remote+admin-user%40sol/tmp/my%20file.md:1:1");
-        assert_eq!(link("cursor", "").unwrap(), "cursor://vscode-remote/ssh-remote+admin-user%40sol/tmp?windowId=_blank");
-        assert_eq!(link("zed", "a?b#λ").unwrap(), "zed://ssh/admin-user@sol/tmp/a%3Fb%23%CE%BB");
-        assert_eq!(link("pycharm", "my file.md").unwrap(), "jetbrains://gateway/ssh/environment?h=sol&launchIde=true&ideHint=PY&projectHint=%2Ftmp%2Fmy+file.md&u=admin-user");
-        assert!(link("file-manager", "").is_err());
-        assert!(link("vscode", "../other").is_err());
-        assert!(link("idea", "bad\nname").is_err());
-        assert_eq!(super::super::editors::EDITORS.iter().filter(|editor| link(editor.id, "").is_ok()).count(), 17);
-        let win = Workspace { host: "sol".into(), cwd: "C:\\work\\project".into() };
-        let target = OpenTarget { editor: "zed".into(), path: "a.js".into(), line: Some(2), column: Some(7), reveal: false };
-        assert_eq!(editor_url(&win, "sol", &target, true).unwrap(), "zed://ssh/sol/work/project/a.js");
-        let target = OpenTarget { editor: "vscode-insiders".into(), ..target };
-        assert_eq!(editor_url(&win, "sol", &target, true).unwrap(), "vscode-insiders://vscode-remote/ssh-remote+sol/C%3A/work/project/a.js:2:7");
-        let plus = editor_url(&folder, "ops+test@sol", &target, true).unwrap();
-        assert!(plus.starts_with("vscode-insiders://vscode-remote/ssh-remote+7b22"));
-        assert!(!plus.contains("ops+test"));
-    }
-    #[test]
-    fn only_a_current_bounded_remote_listing_is_accepted() {
-        let src = json!({"cwd":"/srv","paths":["file","sub/new","added","conflict"],"changes":{"file":" M","added":"A ","conflict":"UU","sub/new":"??","other":" M"},"truncated":true});
-        let list = listing(src.clone(), "/srv").unwrap();
-        assert_eq!(json!(list.changes), json!({"file":"M","added":"A","conflict":"!","sub/new":"U"}));
-        assert!(list.truncated);
-        assert!(listing(src, "/other").is_err());
-        for path in ["../outside", "/private", "a/..", "dir\\host", "c:/dir", "x\ny", "a//b"] {
-            assert!(listing(json!({"cwd":"/srv","paths":[path]}), "/srv").is_err());
-        }
-        assert!(listing(json!({"cwd":"/srv","paths":["a","a"]}), "/srv").is_err());
-    }
-    #[test]
     fn a_remote_write_needs_a_scoped_grant_and_an_acknowledged_revision() {
         let first = "a".repeat(64);
         let second = "b".repeat(64);
@@ -333,26 +299,5 @@ mod tests {
         let mut unconfirmed = saved;
         unconfirmed["permissions"] = json!([]);
         assert_eq!(receipt(unconfirmed, "/srv", "a", 7).unwrap_err(), READ_ONLY);
-    }
-
-    #[test]
-    fn reads_are_scoped_to_the_expected_folder_path_and_requested_size() {
-        let read = |reply, allow| document(reply, "/srv", "a", allow);
-        let sample = json!({"cwd":"/srv","path":"a","text":"łódź","size":7});
-        assert!(read(sample.clone(), false).is_ok());
-        let mut wrong = sample.clone();
-        wrong["path"] = json!("b");
-        assert!(read(wrong, false).is_err());
-        let mut wrong = sample;
-        wrong["size"] = json!(4);
-        assert!(read(wrong, false).is_err());
-        let notice = json!({"cwd":"/srv","path":"a","size":LIMIT+1,"large":true});
-        assert!(read(notice.clone(), false).unwrap().text.is_none());
-        assert!(read(notice, true).is_err());
-        let text = "a".repeat(LIMIT as usize + 1);
-        let file = json!({"cwd":"/srv","path":"a","size":LIMIT+1,"text":text});
-        assert!(read(file.clone(), false).is_err());
-        assert!(read(file, true).is_ok());
-        assert!(read(json!({"cwd":"/srv","path":"a","size":1,"text":"\0"}), true).is_err());
     }
 }

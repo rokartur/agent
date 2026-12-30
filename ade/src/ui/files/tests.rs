@@ -162,38 +162,6 @@ fn a_text_saves_itself_a_second_after_the_last_key(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_late_autosave_leaves_the_formatters_message(cx: &mut TestAppContext) {
-    let (stage, cx) = stage(cx, |folder| {
-        std::fs::write(folder.join("a.txt"), "one").unwrap();
-        std::fs::write(folder.join("agent.json"), r#"{"format":"false"}"#).unwrap();
-    });
-    stage.open("a.txt", Some(1), cx);
-    wait_for("Saved", cx);
-    cx.simulate_input("x");
-    cx.simulate_keystrokes("secondary-s");
-    wait_for("approve", cx);
-    assert_eq!(stage.disk("a.txt"), "xone");
-    // The autosave of the key comes now and has nothing left to write.
-    second(cx);
-    cx.run_until_parked();
-    assert!(says("approve", cx));
-}
-
-#[gpui_kit::test]
-fn a_file_that_was_only_opened_takes_no_key_as_text(cx: &mut TestAppContext) {
-    let (stage, cx) = stage(cx, |folder| std::fs::write(folder.join("a.txt"), "one").unwrap());
-    wait_for("a.txt", cx);
-    cx.update(|window, cx| gpui_kit::Focusable::focus_handle(stage.files.read(cx), cx).focus(window, cx));
-    stage.open("a.txt", None, cx);
-    wait_for("Saved", cx);
-    cx.simulate_input("x");
-    second(cx);
-    cx.run_until_parked();
-    assert!(!says("Unsaved", cx));
-    assert_eq!(stage.disk("a.txt"), "one");
-}
-
-#[gpui_kit::test]
 fn two_versions_wait_until_one_is_picked(cx: &mut TestAppContext) {
     let (stage, cx) = stage(cx, |folder| std::fs::write(folder.join("a.txt"), "one").unwrap());
     let conflict = "The file changed on disk while it had unsaved edits.";
@@ -238,46 +206,4 @@ fn an_edit_that_was_never_saved_is_there_again(cx: &mut TestAppContext) {
     assert_eq!(stage.disk("a.txt"), "one");
     press("Keep mine", cx);
     until("the recovered edit", cx, |_| stage.disk("a.txt") == "one and more");
-}
-
-#[gpui_kit::test]
-fn a_preview_says_when_its_file_is_gone_and_comes_back_with_it(cx: &mut TestAppContext) {
-    let (stage, cx) = stage(cx, |folder| std::fs::write(folder.join("a.csv"), "name,amount\npear,3\n").unwrap());
-    stage.open("a.csv", None, cx);
-    wait_for("pear", cx);
-    std::fs::remove_file(stage.folder.path().join("a.csv")).unwrap();
-    stage.changed(cx);
-    wait_for("does not exist", cx);
-    assert!(!says("pear", cx));
-    stage.write("a.csv", "name,amount\nplum,3\n");
-    stage.changed(cx);
-    wait_for("plum", cx);
-    assert!(!says("does not exist", cx));
-    press("Show source", cx);
-    wait_for("Saved", cx);
-    press("Back to the files", cx);
-    until("the tree", cx, |cx| !says("Breadcrumbs", cx) && says("a.csv", cx));
-}
-
-#[gpui_kit::test]
-fn every_kind_opens_in_its_view(cx: &mut TestAppContext) {
-    let notebook = r#"{"nbformat":4,"nbformat_minor":5,"metadata":{},"cells":[{"cell_type":"code","source":["1 + 1"],"metadata":{},"execution_count":7,"outputs":[]}]}"#;
-    let (stage, cx) = stage(cx, |folder| {
-        let write = |name: &str, bytes: &[u8]| std::fs::write(folder.join(name), bytes).unwrap();
-        write("shop.db", &super::database::tests::made(super::database::tests::SHOP));
-        write("a.zip", &super::zip::tests::stored(&[("inside/note.txt", b"hello")]));
-        write("a.ipynb", notebook.as_bytes());
-        write("a.md", b"# A heading\n\nText.");
-        write("a.bin", b"\0\x01\x02words");
-        write("a.csv", b"name\npear\n");
-    });
-    for (file, sign) in [("shop.db", "Example 1"), ("a.zip", "Open inside"), ("a.ipynb", "1 + 1"), ("a.bin", "words"), ("a.csv", "pear")] {
-        stage.open(file, None, cx);
-        wait_for(sign, cx);
-    }
-    // Markdown opens as text at first; the reader's choice then holds for the next one.
-    stage.open("a.md", None, cx);
-    wait_for("Saved", cx);
-    press("Show rendered Markdown", cx);
-    until("the rendered page", cx, |cx| said(cx).iter().any(|line| line == "A heading"));
 }

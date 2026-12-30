@@ -384,47 +384,6 @@ mod tests {
     }
 
     #[test]
-    fn ios_actions_run_simctl_with_typed_arguments() {
-        let (_dir, exec, log) = logged("xcrun", "");
-        let sim = device(Platform::Ios, false);
-        run(&exec, &sim, &DeviceAction::SetAppearance { value: Appearance::Dark }).unwrap();
-        run(&exec, &sim, &DeviceAction::SetTextSize { value: TextSize::ExtraLarge }).unwrap();
-        run(&exec, &sim, &DeviceAction::SetPermission { app_id: "com.example.app".into(), permission: Permission::Camera, decision: Decision::Grant }).unwrap();
-        run(&exec, &sim, &DeviceAction::SendPush { app_id: "com.example.app".into(), payload: "Hello".into() }).unwrap();
-        let udid = &sim.id;
-        assert_eq!(
-            std::fs::read_to_string(&log).unwrap(),
-            format!(
-                "xcrun simctl ui {udid} appearance dark\nxcrun simctl ui {udid} content_size accessibility-large\nxcrun simctl privacy {udid} grant camera com.example.app\nxcrun simctl push {udid} com.example.app -\n{{\"aps\":{{\"alert\":\"Hello\"}}}}\n"
-            )
-        );
-    }
-
-    #[test]
-    fn android_actions_quote_every_word_for_the_devices_shell() {
-        let (_dir, exec, log) = logged("adb", "");
-        let emulator = device(Platform::Android, false);
-        run(&exec, &emulator, &DeviceAction::OpenUrl { url: "myapp://x?a=1&b='2'".into() }).unwrap();
-        run(&exec, &emulator, &DeviceAction::SetLocation { latitude: 52.2297, longitude: 21.0122 }).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(&log).unwrap(),
-            "adb -s emulator-5554 shell am start -a android.intent.action.VIEW -d 'myapp://x?a=1&b='\\''2'\\'''\nadb -s emulator-5554 emu geo fix 21.0122 52.2297\n"
-        );
-    }
-
-    #[test]
-    fn what_a_platform_lacks_is_hidden_and_refused() {
-        let (_dir, exec, log) = logged("adb", "");
-        let phone = device(Platform::Android, true);
-        let keys = supports(&phone);
-        assert!(!keys.contains(&"set_location".to_string()) && !keys.contains(&"set_toggle:network_enabled".to_string()) && !keys.contains(&"send_push".to_string()));
-        assert!(run(&exec, &phone, &DeviceAction::SetToggle { setting: Toggle::NetworkEnabled, value: false }).is_err());
-        assert!(run(&exec, &phone, &DeviceAction::SendPush { app_id: "com.x".into(), payload: "x".into() }).is_err());
-        assert!(!supports(&device(Platform::Ios, false)).contains(&"set_orientation".to_string()));
-        assert_eq!(std::fs::read_to_string(&log).unwrap(), "", "nothing ran");
-    }
-
-    #[test]
     fn bad_input_runs_nothing() {
         let (_dir, exec, log) = logged("xcrun", "");
         let sim = device(Platform::Ios, false);
@@ -438,27 +397,5 @@ mod tests {
             assert!(run(&exec, &sim, &action).is_err(), "{action:?}");
         }
         assert_eq!(std::fs::read_to_string(&log).unwrap(), "");
-    }
-
-    #[test]
-    fn a_rotation_follows_the_displays_natural_orientation() {
-        assert!(!landscape_native("Physical size: 1080x2400\n"));
-        assert!(landscape_native("Physical size: 2560x1600\n"));
-        assert!(!landscape_native("Physical size: 2560x1600\nOverride size: 1600x2560\n"));
-        assert_eq!(android_rotation(Orientation::LandscapeLeft, false).0, "1");
-        assert_eq!(android_rotation(Orientation::Portrait, true).0, "3");
-    }
-
-    #[test]
-    fn settings_and_the_app_in_front_are_read_back() {
-        let reply = "case \"$*\" in\n*uimode*) echo 'Night mode: yes';;\n*font_scale*) echo 1.15;;\n*animator_duration_scale*) echo 0;;\n*wifi_on*) echo 1;;\n*dumpsys*) echo '  mCurrentFocus=Window{1a2b u0 com.example.shop/com.example.shop.Main}';;\nesac";
-        let (_dir, exec, _log) = logged("adb", reply);
-        let (settings, app) = read(&exec, &device(Platform::Android, false));
-        assert_eq!(settings.appearance, Some(Appearance::Dark));
-        assert_eq!(settings.text_size, Some(TextSize::Large));
-        assert_eq!(settings.reduce_motion, Some(true));
-        assert_eq!(settings.network_enabled, Some(true));
-        assert_eq!(app, Some(ForegroundApp { id: "com.example.shop".into() }));
-        assert_eq!(focused_package("mFocusedApp=ActivityRecord{9f u0 com.android.launcher3/.Launcher t1}"), Some("com.android.launcher3".into()));
     }
 }

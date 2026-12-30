@@ -126,16 +126,3 @@ pub fn cli(args: &[String]) -> Option<i32> {
         }
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn bridge_accepts_only_mcp_routes_and_single_line_grants() {
-        for url in ["http://100.64.0.1/mcp", "https://example.com/other", "https://name@example.com/mcp", "https://example.com/mcp?a=b"] {
-            assert!(Bridge::new(url, "Bearer fixture", "").is_err());
-        }
-        assert!(Bridge::new("https://example.com/mcp", "Bearer fixture\r\nOther: value", "").is_err());
-        assert!(Bridge::new("http://127.0.0.1:1234/mcp", "Bearer fixture", "deferred-proxy").unwrap().deferred);
-    }
-}

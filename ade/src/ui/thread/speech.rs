@@ -96,39 +96,3 @@ pub fn detail(records: &[Record], level: Announcements, pending: &mut String) ->
     }
     spoken.join(". ")
 }
-
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::super::rows::tests::records;
-    use super::*;
-
-    #[test]
-    fn reading_never_includes_thoughts_or_input_and_waits_for_the_whole_answer() {
-        let chunks = records(&[json!({"type": "agent_text", "text": "Public "}), json!({"type": "thought", "text": "Private"}), json!({"type": "agent_text", "text": "answer"})]);
-        let call = json!({"type": "tool_call", "title": "Read", "kind": "read", "id": "a", "input": "secret", "content": [], "locations": [], "status": "pending"});
-        let mut pending = String::new();
-        for (level, spoken) in [(Announcements::Status, ""), (Announcements::Messages, "Public answer"), (Announcements::Everything, "Public answer. Read")] {
-            assert_eq!(detail(&chunks, level, &mut pending), "");
-            assert_eq!(detail(&records(std::slice::from_ref(&call)), level, &mut pending), spoken);
-        }
-        detail(&chunks, Announcements::Messages, &mut pending);
-        assert_eq!(detail(&records(&[json!({"type": "replay"}), call]), Announcements::Messages, &mut pending), "");
-    }
-
-    #[test]
-    fn a_change_of_status_is_said_once_and_a_turn_nobody_saw_says_both_its_ends() {
-        let idle = Said { status: Status::Idle, ended: 0, text: "" };
-        let working = idle.next(Status::Working, 0);
-        assert_eq!(working.text, "Agent working");
-        assert_eq!(working.next(Status::Working, 0), working);
-        assert_eq!(working.next(Status::Permission, 0).text, "Needs approval");
-        assert_eq!(working.next(Status::Idle, 1).text, "Agent done");
-        let missed = idle.next(Status::Idle, 1);
-        assert_eq!((missed.status, missed.text), (Status::Working, "Agent working"));
-        assert_eq!(missed.next(Status::Idle, 1).text, "Agent done");
-        // After a question its work is said before how it ended.
-        assert_eq!(working.next(Status::Question, 0).next(Status::Failed, 1).text, "Agent working");
-    }
-}

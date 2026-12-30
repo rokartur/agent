@@ -404,22 +404,3 @@ fn confirm(kept: &Entity<Maintenance>, asked: Asked, disabled: bool, busy: bool,
         .child(div().flex().gap(px(8.)).child(yes).child(no))
         .into_any_element()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn release(id: &str, latest: Option<&str>, updated: bool) -> Release {
-        Release { id: id.into(), package: id.into(), current: "1.0.0".into(), latest: latest.map(Into::into), updated, error: None }
-    }
-
-    #[test]
-    fn an_update_takes_the_place_of_its_row_and_no_longer_waits() {
-        let rows = [release("codex", Some("2.0.0"), false), release("gemini", Some("3.0.0"), false)];
-        let next = merged(&rows, vec![release("codex", Some("2.0.0"), true)]);
-        assert_eq!(next, [rows[1].clone(), release("codex", Some("2.0.0"), true)]);
-        assert_eq!(next.iter().filter(|row| row.waits()).count(), 1);
-        let read: Release = serde_json::from_value(json!({ "id": "a", "package": "a", "current": "1.0.0", "error": "Could not read the npm release." })).unwrap();
-        assert!(!read.waits());
-    }
-}

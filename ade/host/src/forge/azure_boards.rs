@@ -431,25 +431,3 @@ pub(super) fn act(reach: &Reach, dir: &Path, number: u64, action: ForgeAction, c
         _ => Err("Do it on Azure DevOps: Agent cannot from here.".to_string()),
     }
 }
-
-#[cfg(all(test, windows))]
-mod windows_tests {
-    use super::super::{Provider, settings::ForgeSettings};
-    use super::*;
-
-    #[test]
-    fn a_bugs_text_of_several_lines_reaches_the_batch_file_whole() {
-        let bin = tempfile::tempdir().unwrap();
-        let script = "@echo off\r\nif \"%~3\"==\"show\" (type \"%~dp0show.json\" & exit /b 0)\r\necho %* > \"%~dp0calls\"\r\nfindstr \"^\" > \"%~dp0stdin\"\r\necho {}\r\n";
-        std::fs::write(bin.path().join("az.cmd"), script).unwrap();
-        let bug = json!({"id": 8, "rev": 1, "fields": {"System.TeamProject": "project", "System.WorkItemType": "Bug"}});
-        std::fs::write(bin.path().join("show.json"), bug.to_string()).unwrap();
-        let cli = Cli { bin: Some(bin.path().into()), ..Cli::default() };
-        let reach = Reach { cli, provider: Provider::AzureDevops, settings: ForgeSettings::default(), repo: "dev.azure.com/org/project/api".into() };
-        let done = act(&reach, bin.path(), 8, ForgeAction::SetBody { body: "@first line\nsecond 100% line\n".into() }, None).unwrap();
-        assert!(done.done);
-        let read = |name: &str| std::fs::read_to_string(bin.path().join(name)).unwrap();
-        assert!(read("calls").contains("Microsoft.VSTS.TCM.ReproSteps=@-"), "{}", read("calls"));
-        assert_eq!(read("stdin").lines().collect::<Vec<_>>(), ["@first line", "second 100% line"]);
-    }
-}

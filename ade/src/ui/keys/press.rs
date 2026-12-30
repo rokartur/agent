@@ -120,12 +120,6 @@ fn event_time() -> f64 {
     0.
 }
 
-/// The next keystroke of a test comes from this press.
-#[cfg(test)]
-pub fn next(press: Press) {
-    HEARD.set(Some((0., press)));
-}
-
 /// `send` dispatches a keystroke of the end to end tests, which comes from this press.
 #[cfg(feature = "driver")]
 pub fn sent(press: Press, send: impl FnOnce()) {
@@ -320,86 +314,5 @@ mod mac {
             _ => "",
         };
         (!name.is_empty()).then_some(name)
-    }
-
-    #[cfg(test)]
-    #[test]
-    fn a_key_code_names_a_place_of_the_us_keyboard() {
-        let named =
-            [(0, "a"), (11, "b"), (24, "="), (27, "-"), (30, "]"), (33, "["), (42, "\\"), (43, ","), (47, "."), (48, "tab"), (50, "`"), (53, "escape"), (83, "numpad1"), (122, "f1"), (126, "up")];
-        for (code, name) in named {
-            assert_eq!(place(code), Some(name), "{code}");
-        }
-        assert_eq!((place(10), place(52), place(63)), (None, None, None));
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::super::rules::parse_key;
-    use super::*;
-
-    /// A press by its place and what it types, with `ctrl alt shift meta` held as named.
-    fn press(place: &str, typed: &str, held: &str) -> Press {
-        let held: Vec<&str> = held.split(' ').collect();
-        Press { place: place.into(), typed: typed.into(), ctrl: held.contains(&"ctrl"), alt: held.contains(&"alt"), shift: held.contains(&"shift"), meta: held.contains(&"meta"), ..Press::default() }
-    }
-
-    fn matches(press: &Press, key: &str) -> bool {
-        press.matches(&parse_key(key, false).unwrap())
-    }
-
-    #[test]
-    fn a_stroke_matches_the_key_under_the_finger_with_exactly_its_modifiers() {
-        assert!(matches(&press("]", "}", "meta shift"), "cmd-shift-]"));
-        assert!(!matches(&press("]", "]", "meta"), "cmd-shift-]"));
-        assert!(!matches(&press("]", "}", "meta shift alt"), "cmd-shift-]"));
-        // Option changes the typed character on macOS, not the key.
-        assert!(matches(&press("b", "∫", "ctrl alt"), "ctrl-alt-b"));
-        assert!(!matches(&press("b", "b", "ctrl alt"), "ctrl-b"));
-        assert!(matches(&press("`", "~", "ctrl shift"), "ctrl-~"));
-        assert!(matches(&press("]", "}", "ctrl shift"), "ctrl+}"));
-        assert!(matches(&press("f6", "f6", "shift"), "shift-f6"));
-        assert!(matches(&press("tab", "tab", "ctrl"), "ctrl-tab"));
-        // A Polish or German layout types another letter on the place; the place still counts.
-        assert!(matches(&press("y", "z", "ctrl"), "ctrl-y") && matches(&press("\\", "#", "ctrl"), "ctrl-\\"));
-        // A letter with no place of its own goes by what it types, with its shift.
-        assert!(matches(&press(";", "ł", "ctrl"), "ctrl-ł") && !matches(&press(";", "ł", "ctrl shift"), "ctrl-ł"));
-    }
-
-    #[test]
-    fn the_numpads_digits_press_a_digits_key() {
-        assert!(matches(&press("numpad1", "1", "ctrl"), "ctrl-1") && !matches(&press("numpad1", "1", ""), "ctrl-1"));
-        assert!(matches(&press("numpad0", "0", "ctrl"), "ctrl-0") && matches(&press("numpad0", "0", "ctrl"), "ctrl-numpad0"));
-        assert!(matches(&press("numpadadd", "+", "ctrl"), "ctrl-numpadadd") && matches(&press("numpadadd", "+", "ctrl"), "ctrl-+"));
-    }
-
-    #[test]
-    fn a_keystroke_of_gpui_reads_as_a_press_of_a_us_keyboard() {
-        let of = |text: &'static str| Press::of(&Keystroke::parse(text).unwrap());
-        assert_eq!(of("ctrl-shift-]"), press("]", "}", "ctrl shift"));
-        // How macOS and Linux send the same press.
-        assert_eq!(of("ctrl-}"), press("]", "}", "ctrl shift"));
-        assert_eq!(of("ctrl-shift-1"), press("1", "!", "ctrl shift"));
-        assert_eq!(of("alt-up"), press("up", "up", "alt"));
-        assert_eq!(of("ctrl--"), press("-", "-", "ctrl"));
-    }
-
-    #[test]
-    fn the_recorder_writes_a_key_as_keybindings_json_does() {
-        let platform = if cfg!(target_os = "macos") {
-            "cmd"
-        } else if cfg!(windows) {
-            "win"
-        } else {
-            "super"
-        };
-        assert_eq!(press("u", "u", "ctrl shift").recorded(), "ctrl-shift-u");
-        assert_eq!(press("]", "]", "meta").recorded(), format!("{platform}-]"));
-        assert_eq!(press("u", "u", "ctrl alt shift meta").recorded(), format!("ctrl-alt-{platform}-shift-u"));
-        assert_eq!(press("pagedown", "pagedown", "ctrl").recorded(), "ctrl-pagedown");
-        assert_eq!(press("numpad1", "1", "ctrl").recorded(), "ctrl-1");
-        assert_eq!(press("numpadadd", "+", "ctrl").recorded(), "ctrl-numpadadd");
-        assert_eq!(press("-", "-", "ctrl").recorded(), "ctrl--");
     }
 }

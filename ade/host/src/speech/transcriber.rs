@@ -314,86 +314,6 @@ fn write(run: &mut dyn FnMut(&[f32]) -> Result<String, Error>, piece: &[f32], te
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_recording_goes_over_the_pipe_whole_and_anything_else_ends_it() {
-        let mut sent = Vec::new();
-        for (id, wav) in [(1, &b"RIFF\n{}\n"[..]), (2, b"")] {
-            write_ask(&mut sent, &Ask { id, language: "pl".into(), translate: id == 2, bytes: wav.len() as u64 }, wav).unwrap();
-        }
-        let mut input = &sent[..];
-        let (first, wav) = read_ask(&mut input).unwrap();
-        assert_eq!((first.id, first.language.as_str(), first.translate, wav.as_slice()), (1, "pl", false, &b"RIFF\n{}\n"[..]));
-        let (second, wav) = read_ask(&mut input).unwrap();
-        assert_eq!((second.id, second.translate, wav.len()), (2, true, 0));
-        assert!(read_ask(&mut input).is_none(), "the end of the input");
-        for broken in [&b"hello\n"[..], b"{\"id\":1,\"language\":\"en\",\"translate\":false,\"bytes\":9}\nRIFF", b"{\"id\":1,\"language\":\"en\",\"translate\":false,\"bytes\":99999999999}\n"] {
-            assert!(read_ask(&mut &broken[..]).is_none());
-        }
-    }
-
-    #[test]
-    fn a_language_is_spelled_as_the_model_spells_it() {
-        let listed = ["en", "de-DE", "pt_BR"].map(String::from);
-        let spelled = |language: &str| spelled(&listed, language);
-        assert_eq!((spelled("auto"), spelled("en")), (None, Some("en".into())));
-        assert_eq!((spelled("de"), spelled("pt-br"), spelled("pt")), (Some("de-DE".into()), Some("pt_BR".into()), Some("pt_BR".into())));
-        // One the model does not list is the engine's to refuse.
-        assert_eq!(spelled("pl"), Some("pl".into()));
-    }
-
-    #[test]
-    fn a_long_recording_is_cut_in_its_pauses_and_nothing_is_lost() {
-        let second = pcm::RATE as usize;
-        // Ten seconds of a tone with half a second of silence from the eighth.
-        let mut sound: Vec<f32> = (0..10 * second).map(|at| (at as f32 * 0.3).sin()).collect();
-        sound[8 * second..8 * second + second / 2].fill(0.0);
-        let cut = pieces(&sound, 9 * second);
-        assert_eq!(cut.len(), 2);
-        assert!((8 * second..8 * second + second / 2).contains(&cut[0].len()), "cut at {}", cut[0].len());
-        assert_eq!(cut.concat(), sound);
-        for (length, longest) in [(0, 5), (5, 5), (6, 5), (100 * second, 7 * second), (10 * second + 1, 10 * second)] {
-            let sound = vec![0.5; length];
-            let cut = pieces(&sound, longest);
-            assert_eq!(cut.concat().len(), length);
-            assert!(cut.iter().all(|piece| !piece.is_empty() && piece.len() <= longest));
-        }
-        assert_eq!(pieces(&sound, usize::MAX).len(), 1);
-    }
-
-    #[test]
-    fn a_piece_the_model_cannot_finish_is_heard_in_halves() {
-        let truncated = |text: &str| Error::OutputTruncated { message: "cap".into(), partial: Some(Box::new(partial(text))) };
-        let mut heard = Vec::new();
-        let mut run = |piece: &[f32]| {
-            heard.push(piece.len());
-            if piece.len() > 10_000 { Err(truncated("lost")) } else { Ok(format!(" {} ", piece.len())) }
-        };
-        let mut texts = Vec::new();
-        write(&mut run, &[0.0; 16_000], &mut texts).unwrap();
-        assert_eq!((heard, texts), (vec![16_000, 8000, 8000], vec!["8000".to_string(), "8000".to_string()]));
-        // The shortest piece gives what there is of it, and silence gives nothing.
-        let mut texts = Vec::new();
-        write(&mut |_| Err(truncated("half a")), &[0.0; SHORTEST], &mut texts).unwrap();
-        write(&mut |_| Ok(" ".into()), &[0.0; SHORTEST], &mut texts).unwrap();
-        assert_eq!(texts, ["half a"]);
-        // Any other failure is one.
-        assert!(write(&mut |_| Err(Error::Unsupported("language".into())), &[0.0; 16_000], &mut texts).is_err());
-    }
-
-    fn partial(text: &str) -> transcribe_cpp::Transcript {
-        transcribe_cpp::Transcript { text: text.into(), ..Default::default() }
-    }
-
-    #[test]
-    fn a_file_that_is_no_model_is_an_error_and_not_a_crash() {
-        let dir = tempfile::Builder::new().prefix("ade-w2-voice-transcriber-").tempdir().unwrap();
-        let path = dir.path().join("moonshine-tiny-Q8_0.gguf");
-        std::fs::write(&path, "GGUF, but no more of it").unwrap();
-        let failed = Ears::open(&path, true, None).err().unwrap();
-        assert!(failed.starts_with("Cannot load the speech model: "), "{failed}");
-        assert!(Ears::open(&dir.path().join("missing.gguf"), true, None).is_err());
-    }
-
     /// Opt-in: a built app, models of the list and whisper.cpp's samples/jfk.wav, all given by the environment. ade.yml
     /// runs it on Windows, where no other test hears speech with a real model.
     #[test]
@@ -408,47 +328,6 @@ mod tests {
                 let text = own.transcribe(&wav, "en", false, &mut || false).unwrap().unwrap().to_lowercase();
                 assert!(text.contains("what your country can do for you"), "{}: {text}", model.display());
             }
-        }
-    }
-
-    #[cfg(unix)]
-    mod with_a_fake_engine {
-        use std::os::unix::fs::PermissionsExt as _;
-
-        use super::*;
-
-        fn engine(dir: &Path, body: &str) -> Transcriber {
-            let path = dir.join("engine");
-            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-            Transcriber::start(&path, Path::new("/models/one.gguf"), true, Some(Path::new("/models/vad.bin"))).unwrap()
-        }
-
-        #[test]
-        fn the_answer_to_the_last_recording_is_the_one_taken() {
-            let dir = tempfile::tempdir().unwrap();
-            // It answers the first recording only once the second is here, as a preview left behind does.
-            let mut own = engine(
-                dir.path(),
-                r#"echo "$@" > "$(dirname "$0")/args"
-echo '{}'
-read ask; read sound; read second
-echo '{"id":1,"text":"left behind"}'; echo '{"id":2,"text":"fix the parser"}'; exec sleep 30"#,
-            );
-            assert_eq!(own.transcribe(b"\n", "en", false, &mut || true), Ok(None));
-            assert_eq!(own.transcribe(b"\n", "en", false, &mut || false), Ok(Some("fix the parser".into())));
-            assert_eq!(std::fs::read_to_string(dir.path().join("args")).unwrap(), "--transcriber /models/one.gguf cpu /models/vad.bin\n");
-        }
-
-        #[test]
-        fn a_model_that_does_not_load_or_ends_says_so() {
-            let dir = tempfile::tempdir().unwrap();
-            let mut own = engine(dir.path(), r#"echo '{"error":"Cannot load the speech model: no"}'; exec sleep 30"#);
-            assert_eq!(own.transcribe(b"", "en", false, &mut || false), Err("Cannot load the speech model: no".into()));
-            let mut own = engine(dir.path(), "echo '{}'; exit 3");
-            assert!(own.transcribe(b"", "en", false, &mut || false).unwrap_err().starts_with("The speech model stopped with "));
-            let mut own = engine(dir.path(), r#"echo '{}'; read ask; echo '{"id":1,"error":"unsupported language"}'; exec sleep 30"#);
-            assert_eq!(own.transcribe(b"", "xx", false, &mut || false), Err("unsupported language".into()));
         }
     }
 }

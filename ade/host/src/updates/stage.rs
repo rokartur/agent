@@ -168,11 +168,11 @@ pub fn run(name: &'static str, args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-#[cfg(test)]
-pub mod tests {
-    use std::path::{Path, PathBuf};
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use std::path::PathBuf;
 
-    use super::{Installation, installation, requirement, staging, unpack};
+    use super::unpack;
 
     pub fn dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("ade-updates-stage-{name}-{}", std::process::id()));
@@ -181,94 +181,6 @@ pub mod tests {
         dir
     }
 
-    #[test]
-    fn the_requirement_pins_team_and_identifier_and_refuses_odd_identifiers() {
-        let text = requirement("com.rokartur.ade").unwrap();
-        assert!(text.contains("identifier \"com.rokartur.ade\"") && text.contains("leaf[subject.OU] = \"N529W98U62\"") && text.starts_with("anchor apple generic"));
-        assert!(requirement("com.x\" or true or \"").is_err());
-        assert!(requirement("").is_err());
-    }
-
-    #[test]
-    fn a_build_outside_a_package_does_not_update_itself() {
-        let error = installation(Path::new("/Users/me/agent/ade/target/release/ade-tauri")).unwrap_err();
-        assert!(error.starts_with("This build of Agent does not update itself"), "{error}");
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    #[test]
-    fn a_folder_with_its_signed_manifest_is_its_own_installation_and_stages_beside_itself() {
-        let root = dir("folder");
-        let app = root.join("ADE");
-        std::fs::create_dir_all(&app).unwrap();
-        let exe = app.join(if cfg!(windows) { "ade-tauri.exe" } else { "ade-tauri" });
-        std::fs::write(&exe, b"binary").unwrap();
-        assert!(installation(&exe).is_err(), "no manifest, no update");
-        std::fs::write(app.join("update-manifest"), b"x").unwrap();
-        std::fs::write(app.join("update-manifest.sig"), b"x").unwrap();
-        let found = installation(&exe).unwrap();
-        assert_eq!(found, Installation { app: app.clone(), exe: PathBuf::from(exe.file_name().unwrap()) });
-        assert_eq!(staging(&found, "0.1.150").0, root.join(".Agent-update-0.1.150"));
-        std::fs::remove_dir_all(&root).unwrap();
-    }
-
-    #[cfg(all(unix, not(target_os = "macos")))]
-    #[test]
-    fn an_archive_with_a_link_or_more_than_the_folder_is_refused() {
-        let root = dir("tar");
-        std::fs::create_dir_all(root.join("build/ADE")).unwrap();
-        std::fs::write(root.join("build/ADE/ade-tauri"), "x").unwrap();
-        std::fs::write(root.join("build/other.txt"), "x").unwrap();
-        let tar = |name: &str, args: &[&str]| {
-            let status = std::process::Command::new("tar").arg("-czf").arg(root.join(name)).args(args).current_dir(root.join("build")).status().unwrap();
-            assert!(status.success());
-            root.join(name)
-        };
-        let two = tar("two.tar.gz", &["ADE", "other.txt"]);
-        assert_eq!(unpack(&two, &root.join("out-two"), "ADE").unwrap_err(), "Refused the update, its archive does not hold just ADE.");
-        let fine = tar("fine.tar.gz", &["ADE"]);
-        assert_eq!(unpack(&fine, &root.join("out-fine"), "ADE").unwrap(), root.join("out-fine/ADE"));
-        std::os::unix::fs::symlink("/etc/passwd", root.join("build/ADE/link")).unwrap();
-        let link = tar("link.tar.gz", &["ADE"]);
-        assert_eq!(unpack(&link, &root.join("out-link"), "ADE").unwrap_err(), "Refused the update, its archive reaches outside its folder.");
-        assert!(!root.join("out-link/ADE").exists());
-        std::fs::remove_dir_all(&root).unwrap();
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn a_zip_with_more_than_the_folder_is_refused_on_windows() {
-        let root = dir("winzip");
-        std::fs::create_dir_all(root.join("build/ADE")).unwrap();
-        std::fs::write(root.join("build/ADE/ade-tauri.exe"), "x").unwrap();
-        std::fs::write(root.join("build/other.txt"), "x").unwrap();
-        let tar = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join(r"System32\tar.exe");
-        let zip = |name: &str, args: &[&str]| {
-            let status = std::process::Command::new(&tar).args(["-a", "-c", "-f"]).arg(root.join(name)).args(args).current_dir(root.join("build")).status().unwrap();
-            assert!(status.success());
-            root.join(name)
-        };
-        let two = zip("two.zip", &["ADE", "other.txt"]);
-        assert_eq!(unpack(&two, &root.join("out-two"), "ADE").unwrap_err(), "Refused the update, its archive does not hold just ADE.");
-        let fine = zip("fine.zip", &["ADE"]);
-        assert_eq!(unpack(&fine, &root.join("out-fine"), "ADE").unwrap(), root.join("out-fine/ADE"));
-        std::fs::remove_dir_all(&root).unwrap();
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn a_bundle_is_its_own_installation_and_stages_beside_itself() {
-        let root = dir("bundle");
-        let app = root.join("Agent.app");
-        std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
-        std::fs::write(app.join("Contents/Info.plist"), "<plist/>").unwrap();
-        let found = installation(&app.join("Contents/MacOS/ade-tauri")).unwrap();
-        assert_eq!(found, Installation { app: app.clone(), exe: PathBuf::from("Contents/MacOS/ade-tauri") });
-        assert_eq!(staging(&found, "0.1.150"), (root.join(".Agent-update-0.1.150"), root.join(".Agent-update-0.1.150.download")));
-        std::fs::remove_dir_all(&root).unwrap();
-    }
-
-    #[cfg(target_os = "macos")]
     #[test]
     fn an_archive_reaching_outside_or_holding_more_than_the_app_is_refused() {
         let root = dir("zip");

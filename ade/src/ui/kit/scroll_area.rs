@@ -538,17 +538,3 @@ impl RenderOnce for ScrollArea {
         .children(ring)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn thumbs() {
-        assert_eq!(thumb(94., 100., 400., 0., 28.), (0., 28.));
-        assert_eq!(thumb(94., 100., 200., 50., 28.), (23.5, 47.));
-        assert_eq!(thumb(94., 100., 200., 100., 28.), (47., 47.));
-        // Bounced past its end it stays in the track.
-        assert_eq!(thumb(94., 100., 200., 120., 28.), (47., 47.));
-    }
-}

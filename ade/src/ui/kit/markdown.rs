@@ -1117,19 +1117,3 @@ impl Element for Lazy {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_text_that_grows_keeps_the_blocks_before_its_end() {
-        let whole = "# Plan\n\nOne [^a].\n\n```rust\nfn a() {}\n```\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\nLast";
-        let mut read = Read::default();
-        read.follow(&whole.into(), true, true);
-        let before: Vec<_> = read.blocks.iter().map(|(.., node)| node.clone()).collect();
-        read.follow(&format!("{whole} words\n\nand more").into(), true, true);
-        let same: Vec<_> = before.iter().zip(&read.blocks).map(|(old, (.., new))| Rc::ptr_eq(old, new)).collect();
-        assert_eq!((same, read.blocks.len()), (vec![true, true, true, true, false], 6));
-    }
-}

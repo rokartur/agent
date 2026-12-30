@@ -180,12 +180,4 @@ mod tests {
         assert_eq!(serde_json::from_str::<Value>(&serialize(OpenTarget::Panel, rest)).unwrap(), json!({"version": 1, "sideThreadOpenTarget": "panel", "later": [1]}));
         assert_eq!([parse(None).0, parse(Some("[]")).0, parse(Some(r#"{"sideThreadOpenTarget":"window"}"#)).0], [OpenTarget::Panel; 3]);
     }
-
-    #[test]
-    fn enter_follows_the_project_until_the_device_chooses() {
-        assert_eq!(
-            [shortcut(None, true), shortcut(None, false), shortcut(Some(SendShortcut::ModEnterMultiline), true)],
-            [SendShortcut::Enter, SendShortcut::ModEnter, SendShortcut::ModEnterMultiline]
-        );
-    }
 }

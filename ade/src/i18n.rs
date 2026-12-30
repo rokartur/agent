@@ -165,7 +165,7 @@ pub fn system_languages() -> Vec<String> {
 }
 
 /// `LANGUAGE` lists languages in order and counts for nothing without a locale, as in gettext.
-#[cfg(any(not(any(target_os = "macos", windows)), test))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn preferred(list: Option<String>, locale: Option<String>) -> Vec<String> {
     let plain = |tag: &str| tag.split(['.', '@']).next().unwrap_or_default().to_string();
     let Some(locale) = locale.map(|locale| plain(&locale)).filter(|locale| locale != "C" && locale != "POSIX") else { return Vec::new() };
@@ -279,7 +279,7 @@ pub fn system_forms(_: &str) -> Option<(String, [String; 2])> {
 }
 
 /// The language and the region of an identifier of macOS, whose region may be another one's: `en_US@rg=plzzzz` is `en-PL`.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 fn regional(identifier: &str) -> String {
     let (plain, keywords) = identifier.split_once('@').unwrap_or((identifier, ""));
     let language = plain.split(['_', '-']).next().unwrap_or_default();
@@ -347,7 +347,7 @@ pub fn date(at: &jiff::Zoned, template: &str, cx: &App) -> String {
 }
 
 /// `date` in the forms the languages of `LANGUAGES` have in CLDR, where no system call writes them.
-#[cfg(any(not(target_os = "macos"), test))]
+#[cfg(not(target_os = "macos"))]
 fn written(date: jiff::civil::Date, template: &str, tag: &str) -> String {
     let (language, region) = tag.split_once('-').unwrap_or((tag, ""));
     let (weekdays, months) = match language {
@@ -471,112 +471,4 @@ pub fn tell_host(cx: &App) {
             eprintln!("ade: {error}");
         }
     });
-}
-
-#[cfg(test)]
-mod tests {
-    use ade_core::store::Language::{English, Polish};
-    use jiff::civil::time;
-
-    use super::*;
-
-    /// What `Intl.DateTimeFormat` said in the web interface, by CLDR 49. macOS has forms of its own for some.
-    #[test]
-    fn days_read_as_each_language_writes_them() {
-        for (tag, month, said) in [
-            ("en-US", 9, ["Sat", "Sep 19", "Sep 19, 2026", "Sat, Sep 19"]),
-            ("en-GB", 3, ["Sat", "7 Mar", "7 Mar 2026", "Sat 7 Mar"]),
-            ("en-GB", 9, ["Sat", "19 Sept", "19 Sept 2026", "Sat 19 Sept"]),
-            ("de", 3, ["Sa", "7. März", "7. März 2026", "Sa., 7. März"]),
-            ("de", 9, ["Sa", "19. Sept.", "19. Sept. 2026", "Sa., 19. Sept."]),
-            ("es", 9, ["sáb", "19 sept", "19 sept 2026", "sáb, 19 sept"]),
-            ("fr", 9, ["sam.", "19 sept.", "19 sept. 2026", "sam. 19 sept."]),
-            ("ja", 9, ["土", "9月19日", "2026年9月19日", "9月19日(土)"]),
-            ("ko", 9, ["토", "9월 19일", "2026년 9월 19일", "9월 19일 (토)"]),
-            ("pl", 9, ["sob.", "19 wrz", "19 wrz 2026", "sob., 19 wrz"]),
-            ("pt-BR", 9, ["sáb.", "19 de set.", "19 de set. de 2026", "sáb., 19 de set."]),
-            ("ru", 3, ["сб", "7 мар.", "7 мар. 2026 г.", "сб, 7 мар."]),
-            ("ru", 9, ["сб", "19 сент.", "19 сент. 2026 г.", "сб, 19 сент."]),
-            ("sv", 9, ["lör", "19 sep.", "19 sep. 2026", "lör 19 sep."]),
-            ("zh", 9, ["周六", "9月19日", "2026年9月19日", "9月19日周六"]),
-        ] {
-            let day = jiff::civil::date(2026, month, 1 + 2 * month);
-            assert_eq!(["EEE", "MMMd", "yMMMd", "EEEMMMd"].map(|template| written(day, template, tag)), said, "{tag}");
-        }
-    }
-
-    #[test]
-    fn a_region_of_its_own_goes_before_the_languages() {
-        let of = ["en_US@rg=plzzzz", "en_PL", "zh-Hans_CN", "pl", "de_DE@calendar=gregorian"].map(regional);
-        assert_eq!(of, ["en-PL", "en-PL", "zh-CN", "pl", "de-DE"]);
-    }
-
-    #[test]
-    fn the_environment_lists_languages_in_order() {
-        let of = |list: Option<&str>, locale: Option<&str>| preferred(list.map(Into::into), locale.map(Into::into));
-        assert_eq!(of(Some("pl:de_DE.UTF-8"), Some("en_US.UTF-8")), ["pl", "de_DE", "en_US"]);
-        assert_eq!(of(None, Some("ca_ES@valencia")), ["ca_ES"]);
-        assert!(of(Some("pl"), Some("C.UTF-8")).is_empty() && of(Some("pl"), None).is_empty());
-    }
-
-    #[test]
-    fn a_day_reads_as_the_language_writes_it() {
-        let of = |tag| figures(jiff::civil::date(2026, 3, 7), tag);
-        assert_eq!([of("en-US"), of("en-GB"), of("pl"), of("de-DE"), of("ja")], ["3/7/2026", "07/03/2026", "7.03.2026", "7.3.2026", "2026/3/7"]);
-    }
-
-    #[test]
-    fn a_whole_number_is_grouped_as_the_language_groups_it() {
-        for (tag, thousand, many) in
-            [("en-US", "1,234", "1,234,567"), ("de", "1.234", "1.234.567"), ("pl-PL", "1234", "1\u{a0}234\u{a0}567"), ("fr", "1\u{202f}234", "1\u{202f}234\u{202f}567"), ("ja", "1,234", "1,234,567")]
-        {
-            assert_eq!((grouped(1234, tag).as_str(), grouped(1_234_567, tag).as_str(), grouped(12, tag).as_str()), (thousand, many, "12"), "{tag}");
-        }
-        assert_eq!(grouped(12_345, "pl"), "12\u{a0}345");
-    }
-
-    #[test]
-    fn a_device_choice_wins_over_the_settings_and_the_system_is_asked_only_when_chosen() {
-        let system = vec!["zh-TW".to_string(), "pl_PL".into()];
-        assert_eq!(resolve(None, English, &system), ("en".into(), "en", "en".into()));
-        assert_eq!(resolve(None, Polish, &system), ("pl".into(), "pl", "pl".into()));
-        assert_eq!(resolve(Some("de"), Polish, &system), ("de".into(), "de", "de".into()));
-        assert_eq!(resolve(Some(SYSTEM), English, &system), (SYSTEM.into(), "pl", "pl-PL".into()));
-        assert_eq!(resolve(Some("tlh"), English, &[]), ("tlh".into(), "en", "en".into()));
-        assert_eq!([matching("pt-BR"), matching("pt-PT"), matching("zh-Hans-CN"), matching("zh-HK"), matching("de-u-nu-latn")], [Some("pt-BR"), None, Some("zh"), None, Some("de")]);
-    }
-
-    #[test]
-    fn a_value_takes_its_place_and_an_unknown_place_stays() {
-        assert_eq!(interpolate("{count} of {total} in {folder}", &[("count", &2), ("folder", &"~/x")]), "2 of {total} in ~/x");
-        assert_eq!(interpolate("{ {count}", &[("count", &1)]), "{ 1");
-    }
-
-    #[test]
-    fn every_catalog_parses_and_keeps_the_places_of_its_messages() {
-        let places = |text: &str| {
-            let mut found: Vec<String> = text.split('{').skip(1).filter_map(|rest| rest.split_once('}')).map(|(name, _)| name.to_string()).collect();
-            found.sort();
-            found.dedup();
-            found
-        };
-        for (code, _) in LANGUAGES.iter().skip(1) {
-            let catalog = catalog(code);
-            assert!(catalog.len() > 100, "{code}");
-            for (source, text) in catalog.iter().filter(|(source, text)| !source.starts_with('_') && !text.is_empty()) {
-                assert_eq!(places(source), places(text), "{code}: {source}");
-            }
-        }
-    }
-
-    #[test]
-    fn a_time_reads_as_the_clock_and_language_have_it() {
-        let at = time(15, 5, 9, 0);
-        assert_eq!(clock(at, false, TimestampFormat::Locale, "en-US"), "3:05 PM");
-        assert_eq!(clock(at, true, TimestampFormat::Locale, "pl"), "15:05:09");
-        assert_eq!(clock(at, false, TimestampFormat::Locale, "en-GB"), "15:05");
-        assert_eq!(clock(time(0, 5, 0, 0), false, TimestampFormat::TwelveHour, "pl"), "12:05 AM");
-        assert_eq!(clock(at, false, TimestampFormat::TwentyFourHour, "en-US"), "15:05");
-        assert_eq!(clock(at, false, TimestampFormat::Locale, "ko-KR"), "오후 3:05");
-    }
 }

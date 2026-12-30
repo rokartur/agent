@@ -30,7 +30,7 @@ let nextPort = firstPort;
 const live = new Map<string, number>();
 const previous = new Map<string, number>();
 // Every fake agent session streams this many chunks.
-export const FAKE_CHUNKS = 200;
+const FAKE_CHUNKS = 200;
 
 /** A font with serifs and one of fixed width that the system has; the app names only fonts it finds. */
 export const [SERIF, MONO] =
@@ -233,7 +233,7 @@ export function sandboxEnv(home: string, env: Record<string, string>, options?: 
     // These profiles begin after setup. The first-run suite opts into
     // onboarding explicitly. Agent reads this override only in a build with the driver.
     ADE_ONBOARDING: "off",
-    // Most suites drive other agents through the same pages. agent-accounts.e2e.ts reads what a release offers.
+    // Most suites drive other agents through the same pages.
     ADE_ALL_PROVIDERS: "on",
     // The agents of the tests are on PATH; without this the app takes its own.
     ADE_BUILT_IN_AGENT: "off",
@@ -385,12 +385,6 @@ export async function closeWindow(page: Page, pid: number) {
   if (process.platform === "win32") expect(mainWindow(pid, "$app.CloseMainWindow()")).toBe("True");
   else await invoke(page, "desktop_menu_action", { action: "close-window" });
 }
-
-/** What an input method does in the focused place: shows `text` while it is composed, or with `commit` writes it. */
-export function compose(page: Page, text: string, commit = false) {
-  return native(page).keyboard.compose(text, commit);
-}
-
 /** Calls an app command, by the name and with the arguments the paired phone's page has for it. */
 /** The dialogs over the page: the settings and the usage page are dialogs of their own. */
 export const dialogOver = (page: Page) =>
@@ -537,13 +531,9 @@ export async function withPopup(port: number, id: string, run: (page: Page) => P
 }
 
 /** Closes a window the way its close button does. */
-export async function closeTarget(port: number, id: string) {
+async function closeTarget(port: number, id: string) {
   return windowsOn(port).window(id).press();
 }
-
-/** The pieces of text Broadcast mode paints over in a window. */
-export const maskedText = (page: Page) => native(page).request<string[]>("covered");
-
 /** Simulate a change from the Labs panel in another window of this disposable profile. */
 export async function enableThreadWindows(page: Page, enabled = true) {
   const key = "agent.settings.device.v1";

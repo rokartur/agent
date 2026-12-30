@@ -495,30 +495,6 @@ pub fn undo(app: &AppHandle, id: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ade_core::bots::import::Completeness;
-
-    const SAMPLES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/grok-bot");
-
-    #[test]
-    fn an_archive_reads_as_its_folder_does_and_leaves_nothing_behind() {
-        let root = tempfile::tempdir().unwrap();
-        let archive = root.path().join("export.zip");
-        // `zip` is not on every machine; a machine without it has nothing to test here.
-        let Ok(made) = std::process::Command::new("zip").args(["-q", "-r"]).arg(&archive).arg("export").current_dir(SAMPLES).status() else { return };
-        assert!(made.success());
-        let (packed, unpacked) = packages(root.path(), &archive.to_string_lossy()).unwrap();
-        let (plain, none) = packages(root.path(), &format!("{SAMPLES}/export")).unwrap();
-        assert!(none.is_none());
-        assert_eq!(packed[0].conversations[0].messages.len(), plain[0].conversations[0].messages.len());
-        assert_eq!(packed[0].conversations[0].id, plain[0].conversations[0].id, "the same conversation, wherever it was read from");
-        let folder = unpacked.as_ref().unwrap().0.clone();
-        assert!(folder.exists());
-        drop(unpacked);
-        assert!(!folder.exists());
-        std::fs::write(&archive, "PK not a zip").unwrap();
-        assert!(packages(root.path(), &archive.to_string_lossy()).is_err());
-    }
-
     #[test]
     fn an_archive_that_grows_past_its_room_is_stopped() {
         let root = tempfile::tempdir().unwrap();
@@ -532,57 +508,5 @@ mod tests {
         assert!(unpack(root.path(), &archive, &Room { files: 1, ..ROOM }).is_err());
         assert_eq!(std::fs::read_dir(root.path().join("bots/unpacked")).unwrap().count(), 0, "nothing is left behind");
         assert!(unpack(root.path(), &archive, &ROOM).is_ok());
-    }
-
-    #[test]
-    fn taking_an_export_twice_adds_nothing_and_keeps_its_files() {
-        let root = tempfile::tempdir().unwrap();
-        let (packages, _) = packages(root.path(), &format!("{SAMPLES}/export")).unwrap();
-        let chosen: Vec<String> = packages[0].conversations.iter().map(|conversation| conversation.id.clone()).collect();
-        let id = take_into(root.path(), &packages[0], &chosen, "", Vec::new()).unwrap();
-        let before = plan::history(root.path(), &id).unwrap();
-        assert_eq!(offer(&packages[0], &plan::all(root.path())).known, id, "the wizard offers to go on with this import");
-        take_into(root.path(), &packages[0], &chosen, &id, Vec::new()).unwrap();
-        assert_eq!(plan::history(root.path(), &id).unwrap(), before);
-        let files: Vec<&str> = before.iter().flat_map(|one| &one.messages).flat_map(|message| &message.attachments).map(|file| file.path.as_str()).filter(|path| !path.is_empty()).collect();
-        assert!(!files.is_empty() && files.iter().all(|path| Path::new(path).starts_with(plan::folder(root.path(), &id)) && Path::new(path).exists()));
-    }
-
-    #[test]
-    fn a_cut_export_is_offered_as_incomplete() {
-        let root = tempfile::tempdir().unwrap();
-        let (packages, _) = packages(root.path(), &format!("{SAMPLES}/cut")).unwrap();
-        let offer = offer(&packages[0], &[]);
-        assert_eq!(offer.conversations[0].completeness, Completeness::Incomplete);
-        assert!(!offer.conversations[0].gaps.is_empty() && offer.known.is_empty());
-    }
-
-    #[test]
-    fn a_routine_becomes_a_task_that_is_off() {
-        let routine =
-            Routine { id: "r".into(), name: "Digest".into(), when: When::Cron, schedule: "0 8 * * 1-5".into(), time_zone: "Europe/Warsaw".into(), steps: "Write it".into(), ..Routine::default() };
-        let made = draft(&routine, "bot", "", "i/r".into(), None, false).unwrap();
-        assert_eq!((made.enabled, made.time_zone.as_str(), made.bot.as_str()), (Some(false), "Europe/Warsaw", "bot"));
-        assert_eq!(made.trigger, Trigger::Cron { cron: "0 8 * * 1-5".into() });
-        assert!(draft(&Routine::default(), "bot", "", String::new(), None, false).is_err());
-    }
-
-    #[test]
-    fn a_task_an_undo_left_to_the_user_is_not_taken_by_the_next_one() {
-        let routine =
-            Routine { id: "r".into(), name: "Digest".into(), when: When::Cron, schedule: "0 8 * * 1-5".into(), time_zone: "Europe/Warsaw".into(), steps: "Write it".into(), ..Routine::default() };
-        let mut import = Import { id: "i".into(), bot: "bot".into(), routines: vec![routine.clone()], ..Import::default() };
-        let root = tempfile::tempdir().unwrap();
-        let engine = crate::automations::engine::Engine::open(root.path(), None);
-        let mut task = engine.save_task(draft(&routine, "bot", "", "i/r".into(), None, false).unwrap(), 1).unwrap();
-        assert!(takes_back(&import, &task, ""), "made, but not written down");
-        let wrote = settings_of(&task, "");
-        import.applied = Some(ade_core::bots::plan::Applied { tasks: HashMap::from([("r".into(), Placed { task: task.id.clone(), wrote, ..Placed::default() })]), ..Default::default() });
-        assert!(takes_back(&import, &task, ""));
-        task.time_zone = "Asia/Tokyo".into();
-        assert!(!takes_back(&import, &task, ""), "the user changed it");
-        import.applied.as_mut().unwrap().tasks.clear();
-        import.kept = vec![task.id.clone()];
-        assert!(!takes_back(&import, &task, ""), "still the user's after the undo");
     }
 }

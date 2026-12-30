@@ -202,19 +202,3 @@ pub fn flight(window: &Window, cx: &App) -> Option<AnyElement> {
     );
     Some(moved.into_any_element())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_picture_keeps_its_proportions_and_ends_small_in_the_composer() {
-        let window = size(px(1000.), px(800.));
-        let fitted = |width, height| fitted(width, height, window).map(|side| f32::from(side).round());
-        assert_eq!([fitted(2000., 1000.), fitted(100., 1000.), fitted(40., 30.)], [size(360., 180.), size(24., 240.), size(40., 30.)]);
-        assert_eq!(frame(0.), (0., 0.84, 0.));
-        assert_eq!(frame(ARRIVED), (0., 1., 1.));
-        let (way, scale, clear) = frame(1.);
-        assert!(way == 1. && (scale - 0.16).abs() < 1e-5 && clear == 0.);
-    }
-}

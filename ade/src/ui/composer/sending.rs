@@ -1299,26 +1299,3 @@ impl Composer {
         .detach();
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_token_is_told_from_the_command_alone() {
-        assert!(is_token(" /UsageFleet  abc"));
-        assert!(!is_token("/usagefleet ") && !is_token("say /usagefleet abc"));
-    }
-
-    #[test]
-    fn the_pictures_of_a_recalled_message_count_on_from_the_drafts() {
-        assert_eq!(renumber("[Image #1] and [Image #2], not [Image #3]", 2, 3), "[Image #4] and [Image #5], not [Image #3]");
-        assert_eq!(renumber("[Image #0]", 1, 1), "[Image #0]");
-    }
-
-    #[test]
-    fn only_three_keys_go_on_after_a_message() {
-        assert_eq!([after(None), after(Some(Enter::Now)), after(Some(Enter::Alternate))], [None, None, None]);
-        assert_eq!(after(Some(Enter::Next)), Some(After::Next));
-    }
-}

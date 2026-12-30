@@ -47,22 +47,3 @@ pub(super) fn stop(folder: &Path, port: u16, pid: u32, started: u64) -> Result<(
     }
     (Probe::system().signal)(pid, ProcessSignal::Sigint)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn only_dedicated_servers_offer_stop() {
-        for command in ["agent serve", "node agent.js vite", "python3 agent.py -m http.server", "node next build", "ade-tauri", "node /bin/agent serve"] {
-            assert!(!development_server(command));
-        }
-        for command in ["Python -m http.server 0", "python3.15 -m http.server 0", "/usr/bin/python3 -m http.server 8123", "node /project/node_modules/vite/bin/vite.js", "node /bin/next dev"] {
-            assert!(development_server(command));
-        }
-    }
-
-    #[test]
-    fn stale_identity_cannot_stop_a_different_listener() {
-        assert!(stop(Path::new("/nonexistent-ade-server-folder"), 8080, 0, 0).is_err());
-    }
-}

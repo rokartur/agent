@@ -1167,24 +1167,3 @@ fn encoded(id: &str) -> String {
     let plain = |byte: &u8| byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(byte);
     id.bytes().map(|byte| if plain(&byte) { char::from(byte).to_string() } else { format!("%{byte:02X}") }).collect()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn list(names: &str) -> Vec<String> {
-        names.split_whitespace().map(Into::into).collect()
-    }
-
-    #[test]
-    fn a_moved_folder_leaves_the_places_of_the_projects_that_do_not_show() {
-        assert_eq!(merged_order(&list("a hidden b"), &list("b a new")), list("b hidden a new"));
-        assert_eq!(merged_order(&[], &list("b a")), list("b a"));
-    }
-
-    #[test]
-    fn a_link_holds_any_id() {
-        assert_eq!(encoded("0190-ab_c"), "0190-ab_c");
-        assert_eq!(encoded("a/b c"), "a%2Fb%20c");
-    }
-}

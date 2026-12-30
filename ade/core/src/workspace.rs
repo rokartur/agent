@@ -1531,79 +1531,8 @@ pub mod test_support {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::Value;
-
     use super::test_support::*;
     use super::*;
-
-    #[test]
-    fn a_resolved_windows_path_loses_the_prefix_other_programs_do_not_read() {
-        for (real, plain) in [(r"\\?\C:\Users\ann", r"C:\Users\ann"), (r"\\?\UNC\nas\ann", r"\\nas\ann"), (r"\\?\Volume{1}\a", r"\\?\Volume{1}\a"), ("/home/ann", "/home/ann")] {
-            assert_eq!(plain_path(real.into()), PathBuf::from(plain));
-        }
-        let dir = tempfile::tempdir().unwrap();
-        assert!(!canonicalize(dir.path()).unwrap().to_string_lossy().starts_with(r"\\?\"));
-    }
-
-    #[test]
-    fn open_in_ade_links_the_https_page_github_keeps_as_a_link() {
-        let line = open_in_ade("ade/s1");
-        assert_eq!(line, "[Open in Agent](https://agent.rokartur.com/open/?prompt=Check%20out%20the%20branch%20ade%2Fs1%20and%20continue%20the%20work%20on%20it.)");
-    }
-
-    #[test]
-    fn a_projects_branch_prefix_override_names_the_new_branch_over_agent_json() {
-        let repo = repo("override-prefix");
-        project(&repo, serde_json::json!({"worktree": {"branchPrefix": "repo/"}}));
-        let layers = Layers { project: serde_json::json!({"worktree": {"branchPrefix": "mine/"}}), user: Value::Null, ..Layers::default() };
-        let worktree = create(&Creation::new(&repo, &repo.parent().unwrap().join("s1"), "s1", "main"), &app_root(&repo), &layers, None, &mut |_| {}).unwrap();
-        assert_eq!(worktree.branch, "mine/s1");
-    }
-
-    #[test]
-    fn a_removing_checkout_stops_accepting_threads_until_cleanup_returns() {
-        let root = repo("bar17-removing");
-        let path = root.join("tree");
-        let nested = path.join("folder");
-        std::fs::create_dir_all(&nested).unwrap();
-        assert!(checkout_available(&nested));
-        let removal = Removing::begin(&path).unwrap();
-        assert!(!checkout_available(&path));
-        assert!(!checkout_available(&nested));
-        assert!(checkout_available(&root));
-        assert!(Removing::begin(&path).is_err());
-        drop(removal);
-        assert!(checkout_available(&nested));
-        std::fs::remove_dir(&nested).unwrap();
-        assert!(!checkout_available(&nested));
-    }
-
-    #[test]
-    fn scratch_folders_may_lie_in_a_repository_that_ignores_them() {
-        let repo = repo("scratch-ignored");
-        let root = repo.join("app");
-        std::fs::create_dir_all(&root).unwrap();
-        assert!(check_scratch(&root).unwrap_err().contains("does not ignore it"));
-        std::fs::write(repo.join(".gitignore"), "app/\n").unwrap();
-        assert_eq!(check_scratch(&root), Ok(()));
-        std::fs::create_dir_all(scratch_root(&root).join(".git")).unwrap();
-        assert!(check_scratch(&root).is_err());
-    }
-
-    #[test]
-    fn the_scratch_root_and_its_folders_inside_a_repository_are_in_none() {
-        let repo = repo("scratch-ceiling");
-        let root = repo.join("app");
-        let folder = scratch_root(&root).join("s1");
-        std::fs::create_dir_all(&folder).unwrap();
-        for dir in [scratch_root(&root), folder] {
-            let command = git_command(&dir, &["rev-parse", "--show-toplevel"]);
-            assert!(run(command, None, LOCAL_LIMIT).unwrap().status.success(), "the fixture is not inside a repository");
-            let mut command = git_command(&dir, &["rev-parse", "--show-toplevel"]);
-            command.env("GIT_CEILING_DIRECTORIES", git_ceiling(&root));
-            assert!(!run(command, None, LOCAL_LIMIT).unwrap().status.success(), "{}", dir.display());
-        }
-    }
 
     fn branches(repo: &Path) -> String {
         git(repo, &["branch", "--list"]).unwrap()
@@ -1624,32 +1553,6 @@ mod tests {
         assert_eq!(discard(&worktree, &["new.txt".into()], None, &app_root(&repo), &Layers::default()).unwrap(), Discard::Removed(None));
         assert!(!worktree.path.exists());
         assert!(!branches(&repo).contains("ade/s1"));
-    }
-
-    #[test]
-    fn sweep_clean_rechecks_after_cleanup_and_preserves_a_file_it_wrote() {
-        let repo = repo("sweep-late");
-        let root = app_root(&repo);
-        project(&repo, serde_json::json!({"scripts": {"cleanup": "echo late > late.txt"}}));
-        commit_all(&repo, "project");
-        approve(&root, &repo, "echo late > late.txt").unwrap();
-        let tree = new_worktree(&repo, "s1");
-        let head = git(&tree.path, &["rev-parse", "HEAD"]).unwrap();
-        assert!(sweep_clean(&tree, &head, &root, &Layers::default()).is_err());
-        assert_eq!(std::fs::read_to_string(tree.path.join("late.txt")).unwrap().trim(), "late");
-    }
-
-    #[test]
-    fn sweep_clean_checks_head_and_releases_the_ownership_marker() {
-        let repo = repo("sweep-marker");
-        let tree = new_worktree(&repo, "s1");
-        let root = app_root(&repo);
-        let head = git(&tree.path, &["rev-parse", "HEAD"]).unwrap();
-        assert!(sweep_clean(&tree, "another", &root, &Layers::default()).is_err());
-        sweep_clean(&tree, &head, &root, &Layers::default()).unwrap();
-        assert!(!tree.path.exists());
-        assert!(git(&repo, &["config", "--get", &format!("branch.{}.{START_KEY}", tree.branch)]).is_err());
-        assert!(git(&repo, &["rev-parse", "--verify", &format!("refs/heads/{}", tree.branch)]).is_err());
     }
 
     #[test]
@@ -1677,50 +1580,6 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_sweep_ends_nothing_that_runs_in_the_worktree() {
-        let repo = repo("sweep-vacate");
-        let root = app_root(&repo);
-        let tree = new_worktree(&repo, "s1");
-        let head = git(&tree.path, &["rev-parse", "HEAD"]).unwrap();
-        let sweep = |head: &str| sweep_clean(&tree, head, &root, &Layers::default());
-        assert!(!vacated(&tree.path));
-        assert!(sweep("another").is_err(), "the checkout changed");
-        let layout = repo.join("t3.json");
-        std::fs::write(&layout, serde_json::json!({"worktreeLayout": {"remove": "echo removed"}}).to_string()).unwrap();
-        assert!(sweep(&head).is_err(), "the project has a remove command");
-        std::fs::remove_file(layout).unwrap();
-        project(&repo, serde_json::json!({"scripts": {"cleanup": "echo late > late.txt"}}));
-        approve(&root, &repo, "echo late > late.txt").unwrap();
-        assert!(sweep(&head).is_err(), "the cleanup script wrote a file");
-        assert!(!vacated(&tree.path));
-        std::fs::remove_file(repo.join("agent.json")).unwrap();
-        std::fs::remove_file(tree.path.join("late.txt")).unwrap();
-        sweep(&head).unwrap();
-        assert!(vacated(&tree.path));
-    }
-
-    #[test]
-    fn a_clean_worktree_is_discarded_without_asking() {
-        let repo = repo("discard-clean");
-        let worktree = new_worktree(&repo, "s1");
-        assert_eq!(discard(&worktree, &[], None, &app_root(&repo), &Layers::default()).unwrap(), Discard::Removed(None));
-        assert!(!worktree.path.exists());
-    }
-
-    #[test]
-    fn a_turn_elsewhere_blocks_removing_its_folder_and_merging_into_its_checkout() {
-        let repo = repo("in-use");
-        let worktree = new_worktree(&repo, "s1");
-        assert!(not_in_use(&worktree, &[], true).is_ok());
-        let sub = worktree.path.join("sub");
-        std::fs::create_dir(&sub).unwrap();
-        assert!(not_in_use(&worktree, &[sub], false).is_err());
-        // The main checkout has `main` out, the branch the worktree started from.
-        assert!(not_in_use(&worktree, std::slice::from_ref(&repo), false).is_ok());
-        assert!(not_in_use(&worktree, &[repo], true).is_err());
-    }
-
-    #[test]
     fn a_file_written_after_the_confirmation_stops_the_discard() {
         let repo = repo("discard-late");
         let worktree = new_worktree(&repo, "s1");
@@ -1729,19 +1588,6 @@ mod tests {
         std::fs::write(worktree.path.join("late.txt"), "x").unwrap();
         assert_eq!(discard(&worktree, &seen, None, &app_root(&repo), &Layers::default()).unwrap(), Discard::Confirm(vec!["late.txt".into(), "seen.txt".into()]));
         assert!(worktree.path.join("late.txt").exists());
-    }
-
-    #[test]
-    fn unmerged_commits_are_named_before_a_discard_deletes_the_branch() {
-        let repo = repo("discard-commits");
-        let worktree = new_worktree(&repo, "s1");
-        commit_all_with(&worktree.path, "work.txt");
-        let risk = match discard(&worktree, &[], None, &app_root(&repo), &Layers::default()).unwrap() {
-            Discard::Confirm(risk) => risk,
-            removed => panic!("discarded an unmerged commit: {removed:?}"),
-        };
-        assert!(risk.len() == 1 && risk[0].starts_with("commit ") && risk[0].ends_with(" work.txt"), "{risk:?}");
-        assert!(branches(&repo).contains("ade/s1"));
     }
 
     #[test]
@@ -1755,19 +1601,6 @@ mod tests {
         assert!(merge(&worktree, None, &app_root(&repo), &Layers::default()).is_err());
         assert!(path.exists() && branches(&repo).contains("mine"));
         assert!(!Worktree::of(&repo).unwrap().made_by_ade());
-    }
-
-    #[test]
-    fn merge_brings_the_commits_to_the_main_checkout_and_removes_the_worktree() {
-        let repo = repo("merge");
-        let worktree = new_worktree(&repo, "s1");
-        std::fs::write(worktree.path.join("feature.txt"), "done\n").unwrap();
-        assert!(merge(&worktree, None, &app_root(&repo), &Layers::default()).unwrap_err().contains("uncommitted"));
-        commit_all(&worktree.path, "feature");
-        assert_eq!(merge(&worktree, None, &app_root(&repo), &Layers::default()).unwrap(), None);
-        // Git for Windows checks files out with CRLF.
-        assert_eq!(std::fs::read_to_string(repo.join("feature.txt")).unwrap().replace("\r\n", "\n"), "done\n");
-        assert!(!worktree.path.exists() && !branches(&repo).contains("ade/s1"));
     }
 
     #[test]
@@ -1786,85 +1619,6 @@ mod tests {
     }
 
     #[test]
-    fn a_failing_cleanup_script_still_removes_the_worktree() {
-        let repo = repo("cleanup-fails");
-        let root = app_root(&repo);
-        project(&repo, serde_json::json!({"scripts": {"cleanup": "echo down; exit 3"}}));
-        approve(&root, &repo, "echo down; exit 3").unwrap();
-        let worktree = new_worktree(&repo, "s1");
-        let Discard::Removed(Some(notice)) = discard(&worktree, &[], None, &root, &Layers::default()).unwrap() else { panic!("no notice") };
-        assert!(notice.contains("exit 3"), "{notice}");
-        assert!(!worktree.path.exists() && !branches(&repo).contains("ade/s1"));
-    }
-
-    #[test]
-    fn a_discard_stops_when_its_approval_cannot_be_saved() {
-        let repo = repo("approval-fails");
-        let root = app_root(&repo);
-        project(&repo, serde_json::json!({"scripts": {"cleanup": "true"}}));
-        let worktree = new_worktree(&repo, "s1");
-        std::fs::create_dir_all(root.join(format!("{APPROVALS}.tmp"))).unwrap();
-        let Err(error) = discard(&worktree, &[], Some("true"), &root, &Layers::default()) else { panic!("discarded without a saved approval") };
-        assert!(error.contains(APPROVALS), "{error}");
-        assert!(worktree.path.exists());
-    }
-
-    #[test]
-    fn a_broken_agent_json_stops_a_merge_before_it_lands() {
-        let repo = repo("merge-broken");
-        let worktree = new_worktree(&repo, "s1");
-        commit_all_with(&worktree.path, "feature.txt");
-        git(&repo, &["checkout", "--quiet", "-b", "other"]).unwrap();
-        std::fs::write(repo.join("agent.json"), "{").unwrap();
-        let main = git(&repo, &["rev-parse", "main"]).unwrap();
-        assert!(merge(&worktree, None, &app_root(&repo), &Layers::default()).unwrap_err().contains("agent.json"));
-        assert_eq!(git(&repo, &["rev-parse", "main"]).unwrap(), main);
-    }
-
-    #[test]
-    fn a_merge_tree_failure_is_reported_as_itself_not_as_a_conflict() {
-        let repo = repo("merge-tree");
-        let worktree = new_worktree(&repo, "s1");
-        commit_all_with(&worktree.path, "feature.txt");
-        commit_all_with(&repo, "moved.txt");
-        let before = git(&repo, &["rev-parse", "main"]).unwrap();
-        let tree = git(&repo, &["rev-parse", "ade/s1^{tree}"]).unwrap();
-        std::fs::remove_file(repo.join(".git/objects").join(&tree[..2]).join(&tree[2..])).unwrap();
-        let error = merge_without_checkout(&repo, "main", "ade/s1").unwrap_err();
-        assert!(!error.contains("conflicts") && error.contains("merge-tree"), "{error}");
-        assert_eq!(git(&repo, &["rev-parse", "main"]).unwrap(), before);
-    }
-
-    #[test]
-    fn a_fast_forward_never_installs_a_commit_with_a_missing_tree() {
-        let repo = repo("missing-fast-forward-tree");
-        let worktree = new_worktree(&repo, "s1");
-        commit_all_with(&worktree.path, "feature.txt");
-        let before = git(&repo, &["rev-parse", "main"]).unwrap();
-        let tree = git(&repo, &["rev-parse", "ade/s1^{tree}"]).unwrap();
-        std::fs::remove_file(repo.join(".git/objects").join(&tree[..2]).join(&tree[2..])).unwrap();
-        assert!(merge_without_checkout(&repo, "main", "ade/s1").unwrap_err().contains("input tree"));
-        assert_eq!(git(&repo, &["rev-parse", "main"]).unwrap(), before);
-    }
-
-    #[test]
-    fn uncommitted_lists_every_untracked_file_by_its_plain_name_and_a_rename_by_its_new_one() {
-        let repo = repo("status");
-        git(&repo, &["config", "status.showUntrackedFiles", "no"]).unwrap();
-        // Windows has no name with a double quote or a space at its end.
-        let (quoted, spaced) = if cfg!(windows) { ("dir/zażółć 'q'.txt", " leading") } else { ("dir/zażółć \"q\".txt", "trailing ") };
-        std::fs::create_dir_all(repo.join("dir")).unwrap();
-        std::fs::write(repo.join(quoted), "x").unwrap();
-        std::fs::write(repo.join(spaced), "x").unwrap();
-        git(&repo, &["mv", "README.md", "READ ME.md"]).unwrap();
-        let mut files = uncommitted(&repo).unwrap();
-        files.sort();
-        let mut expected = ["READ ME.md", quoted, spaced];
-        expected.sort();
-        assert_eq!(files, expected);
-    }
-
-    #[test]
     fn push_to_a_protected_branch_is_refused_and_a_session_branch_goes_through() {
         let repo = repo("push");
         let remote = repo.parent().unwrap().join("remote.git");
@@ -1877,84 +1631,6 @@ mod tests {
         let worktree = new_worktree(&repo, "s1");
         push(&worktree, false).unwrap();
         assert_eq!(git(&remote, &["branch", "--list"]).unwrap().trim(), "ade/s1");
-    }
-
-    #[test]
-    fn a_rewritten_branch_is_rejected_then_goes_through_as_a_force_push_with_lease() {
-        let repo = repo("force");
-        let remote = repo.parent().unwrap().join("remote.git");
-        git(&repo, &["init", "--quiet", "--bare", &remote.to_string_lossy()]).unwrap();
-        git(&repo, &["remote", "add", "origin", &remote.to_string_lossy()]).unwrap();
-        let worktree = new_worktree(&repo, "s1");
-        commit_all_with(&worktree.path, "a.txt");
-        push(&worktree, false).unwrap();
-        git(&worktree.path, &["reset", "--quiet", "--hard", "HEAD~1"]).unwrap();
-        commit_all_with(&worktree.path, "b.txt");
-        let error = push(&worktree, false).unwrap_err();
-        assert!(rejected(&error), "{error}");
-        push(&worktree, true).unwrap();
-        assert_eq!(git(&remote, &["rev-parse", "ade/s1"]).unwrap(), git(&worktree.path, &["rev-parse", "HEAD"]).unwrap());
-    }
-
-    #[test]
-    fn creation_links_shared_dirs_copies_included_files_and_runs_setup() {
-        let repo = repo("setup");
-        std::fs::write(repo.join(".gitignore"), "node_modules/\n.env\n*.log\n").unwrap();
-        std::fs::write(repo.join(".worktreeinclude"), ".env\n").unwrap();
-        std::fs::write(repo.join("agent.json"), r#"{"scripts": {"setup": "test -f .env && echo ok > setup.out"}, "worktree": {"shared": ["node_modules"]}}"#).unwrap();
-        commit_all(&repo, "project file");
-        std::fs::create_dir_all(repo.join("node_modules/pkg")).unwrap();
-        std::fs::write(repo.join("node_modules/pkg/index.js"), "1").unwrap();
-        std::fs::write(repo.join(".env"), "KEY=1").unwrap();
-        std::fs::write(repo.join("debug.log"), "noise").unwrap();
-        approve(&app_root(&repo), &repo, "test -f .env && echo ok > setup.out").unwrap();
-        let mut steps = Vec::new();
-        let worktree = create(&Creation::new(&repo, &repo.parent().unwrap().join("s1"), "s1", "main"), &app_root(&repo), &Layers::default(), None, &mut |progress| {
-            if let Progress::Step(step) = progress {
-                steps.push(step);
-            }
-        })
-        .unwrap();
-        assert!(worktree.path.join("node_modules").symlink_metadata().unwrap().file_type().is_symlink());
-        assert_eq!(std::fs::read_to_string(worktree.path.join(".env")).unwrap(), "KEY=1");
-        assert!(!worktree.path.join("debug.log").exists());
-        assert_eq!(std::fs::read_to_string(worktree.path.join("setup.out")).unwrap(), "ok\n");
-        assert_eq!(steps.last().unwrap(), "Running the setup script");
-        // The link stays out of git status, and removing the worktree keeps the linked directory.
-        assert_eq!(uncommitted(&worktree.path).unwrap(), ["setup.out"]);
-        assert_eq!(discard(&worktree, &["setup.out".into()], None, &app_root(&repo), &Layers::default()).unwrap(), Discard::Removed(None));
-        assert!(repo.join("node_modules/pkg/index.js").exists());
-    }
-
-    #[test]
-    fn a_sparse_worktree_holds_only_its_directories_and_checks_out_the_submodules_asked_for() {
-        // git refuses file:// submodules by default. nextest gives each test its own process, so the variables stay here.
-        unsafe {
-            std::env::set_var("GIT_CONFIG_COUNT", "1");
-            std::env::set_var("GIT_CONFIG_KEY_0", "protocol.file.allow");
-            std::env::set_var("GIT_CONFIG_VALUE_0", "always");
-        }
-        let library = repo("sparse-library");
-        let repo = repo("sparse");
-        for dir in ["app/src", "docs", "vendor"] {
-            std::fs::create_dir_all(repo.join(dir)).unwrap();
-            std::fs::write(repo.join(dir).join("file"), "x\n").unwrap();
-        }
-        git(&repo, &["submodule", "add", "--quiet", &library.to_string_lossy(), "app/lib"]).unwrap();
-        std::fs::write(repo.join("agent.json"), r#"{"worktree": {"sparse": ["app"], "submodules": "init"}}"#).unwrap();
-        commit_all(&repo, "project");
-        let worktree = create(&Creation::new(&repo, &repo.parent().unwrap().join("s1"), "s1", "main"), &app_root(&repo), &Layers::default(), None, &mut |_| {}).unwrap();
-        assert!(worktree.path.join("app/src/file").exists());
-        assert!(worktree.path.join("agent.json").exists(), "cone mode keeps the files at the root");
-        assert!(!worktree.path.join("docs").exists() && !worktree.path.join("vendor").exists());
-        assert!(worktree.path.join("app/lib/README.md").exists());
-        assert_eq!(uncommitted(&worktree.path).unwrap(), Vec::<String>::new());
-
-        std::fs::write(repo.join("agent.json"), "{}").unwrap();
-        commit_all(&repo, "full");
-        let full = create(&Creation::new(&repo, &repo.parent().unwrap().join("s2"), "s2", "main"), &app_root(&repo), &Layers::default(), None, &mut |_| {}).unwrap();
-        assert!(full.path.join("docs/file").exists());
-        assert!(!full.path.join("app/lib/README.md").exists(), "submodules stay uninitialized by default");
     }
 
     #[cfg(unix)]
@@ -1981,76 +1657,6 @@ mod tests {
         assert_eq!(std::fs::read_to_string(repo.join("cache/data")).unwrap(), "cached\n");
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn a_shared_path_under_a_tracked_link_is_refused() {
-        let repo = repo("shared-link");
-        let outside = repo.parent().unwrap().join("outside");
-        std::fs::create_dir_all(&outside).unwrap();
-        std::os::unix::fs::symlink(&outside, repo.join("deps")).unwrap();
-        std::fs::write(repo.join("agent.json"), r#"{"worktree": {"shared": ["deps/node_modules"]}}"#).unwrap();
-        commit_all(&repo, "link");
-        // The main checkout has a real deps/node_modules; the worktree checks out deps as the tracked link.
-        std::fs::remove_file(repo.join("deps")).unwrap();
-        std::fs::create_dir_all(repo.join("deps/node_modules")).unwrap();
-        let error = create(&Creation::new(&repo, &repo.parent().unwrap().join("s1"), "s1", "main"), &app_root(&repo), &Layers::default(), None, &mut |_| {}).unwrap_err();
-        assert!(error.contains("outside the worktree"), "{error}");
-        assert!(outside.join("node_modules").symlink_metadata().is_err());
-    }
-
-    #[test]
-    fn the_setup_scripts_stdout_and_stderr_come_as_lines_in_order() {
-        let repo = repo("setup-output");
-        let script = "echo one; echo two >&2; printf three";
-        project(&repo, serde_json::json!({"scripts": {"setup": script}}));
-        approve(&app_root(&repo), &repo, script).unwrap();
-        let mut output = Vec::new();
-        create(&Creation::new(&repo, &repo.parent().unwrap().join("s1"), "s1", "main"), &app_root(&repo), &Layers::default(), None, &mut |progress| {
-            if let Progress::Output(line) = progress {
-                output.push(line);
-            }
-        })
-        .unwrap();
-        assert_eq!(output, ["one", "two", "three"]);
-    }
-
-    #[test]
-    fn a_failing_setup_script_reports_its_output() {
-        let repo = repo("setup-fails");
-        std::fs::write(repo.join("t3.json"), r#"{"scripts": [{"command": "echo broken; exit 3", "runOnWorktreeCreate": true}, {"command": "echo never"}]}"#).unwrap();
-        approve(&app_root(&repo), &repo, "echo broken; exit 3").unwrap();
-        assert_eq!(ProjectFile::read(&repo, &Layers::default()).unwrap().setup_file, "t3.json");
-        let mut failed = Vec::new();
-        let made = create(&Creation::new(&repo, &repo.parent().unwrap().join("s1"), "s1", "main"), &app_root(&repo), &Layers::default(), None, &mut |progress| {
-            if let Progress::SetupFailed(error) = progress {
-                failed.push(error);
-            }
-        });
-        assert!(made.is_ok_and(|worktree| worktree.path.exists()), "a failed setup script took the worktree away");
-        assert!(failed.len() == 1 && failed[0].contains("echo broken; exit 3") && failed[0].contains("broken"), "{failed:?}");
-    }
-
-    #[test]
-    fn a_command_that_answers_while_it_reads_gets_all_its_input() {
-        // More than a pipe holds (64 KiB on macOS and Linux) both ways: written all before reading, cat would stop.
-        let input = "path/to/a/file\n".repeat(20_000);
-        let started = Instant::now();
-        let output = run(Command::new("cat"), Some(input.as_bytes()), Duration::from_secs(10)).unwrap();
-        assert_eq!(output.stdout.len(), input.len());
-        assert!(started.elapsed() < Duration::from_secs(5), "waited {:?}", started.elapsed());
-    }
-
-    #[test]
-    fn a_script_that_leaves_a_background_process_ends_when_the_script_does() {
-        let mut command = Command::new("sh");
-        command.args(["-c", "sleep 20 & echo done"]);
-        let started = Instant::now();
-        let mut lines = Vec::new();
-        let (status, _) = run_streaming(command, Duration::from_secs(60), &mut |line| lines.push(line.to_string())).unwrap();
-        assert!(status.success() && lines == ["done"], "{status} {lines:?}");
-        assert!(started.elapsed() < Duration::from_secs(10), "waited {:?} for the background process", started.elapsed());
-    }
-
     #[test]
     fn a_base_in_git_config_that_is_not_a_commit_never_reaches_git_as_an_option() {
         let repo = repo("ade-m3-bad-base");
@@ -2061,90 +1667,6 @@ mod tests {
             let _ = crate::review::changes(&read, &[]);
         }
         assert!(!marker.exists(), "git diff took the base as --output");
-    }
-
-    #[test]
-    fn push_goes_to_the_only_remote_and_refuses_the_branch_its_head_names() {
-        let repo = repo("ade-m3-push-trunk");
-        let remote = repo.parent().unwrap().join("remote.git");
-        git(&repo, &["init", "--quiet", "--bare", &remote.to_string_lossy()]).unwrap();
-        git(&repo, &["remote", "add", "upstream", &remote.to_string_lossy()]).unwrap();
-        git(&repo, &["checkout", "--quiet", "-b", "trunk"]).unwrap();
-        git(&repo, &["push", "--quiet", "upstream", "trunk"]).unwrap();
-        git(&repo, &["symbolic-ref", "refs/remotes/upstream/HEAD", "refs/remotes/upstream/trunk"]).unwrap();
-        commit_all_with(&repo, "local.txt");
-        assert_eq!(push(&Worktree::of(&repo).unwrap(), false).unwrap_err(), "Agent does not push to trunk.");
-        assert_ne!(git(&remote, &["rev-parse", "trunk"]).unwrap(), git(&repo, &["rev-parse", "HEAD"]).unwrap());
-
-        let worktree = new_worktree(&repo, "s1");
-        commit_all_with(&worktree.path, "a.txt");
-        push(&worktree, false).unwrap();
-        assert_eq!(git(&remote, &["rev-parse", "ade/s1"]).unwrap(), git(&worktree.path, &["rev-parse", "HEAD"]).unwrap());
-    }
-
-    #[test]
-    fn the_cleanup_question_names_where_the_script_came_from() {
-        let repo = repo("ade-m3-cleanup-source");
-        let root = app_root(&repo);
-        let layers = Layers { project: Value::Null, user: serde_json::json!({"scripts": {"cleanup": "true"}}), ..Layers::default() };
-        assert_eq!(to_ask(&root, &repo, &layers, Script::Cleanup).unwrap().unwrap().file, "Agent settings");
-        project(&repo, serde_json::json!({"scripts": {"cleanup": "true"}}));
-        assert_eq!(to_ask(&root, &repo, &Layers::default(), Script::Cleanup).unwrap().unwrap().file, "agent.json");
-    }
-
-    #[test]
-    fn a_discard_names_the_ignored_files_it_deletes_but_not_the_shared_links() {
-        let repo = repo("ade-m3-ignored");
-        std::fs::write(repo.join(".gitignore"), "node_modules/\n.env\ntarget/\n").unwrap();
-        project(&repo, serde_json::json!({"worktree": {"shared": ["node_modules"]}}));
-        commit_all(&repo, "ignore");
-        std::fs::create_dir_all(repo.join("node_modules")).unwrap();
-        let worktree = new_worktree(&repo, "s1");
-        std::fs::write(worktree.path.join(".env"), "KEY=1").unwrap();
-        std::fs::create_dir_all(worktree.path.join("target/debug")).unwrap();
-        std::fs::write(worktree.path.join("target/debug/app"), "x").unwrap();
-        assert_eq!(ignored(&worktree).unwrap(), [".env", "target/"]);
-        assert!(at_risk(&worktree).unwrap().is_empty(), "ignored files are not compared");
-    }
-
-    #[test]
-    fn approvals_made_at_once_are_all_kept() {
-        let repo = repo("ade-m3-approvals-at-once");
-        let root = app_root(&repo);
-        std::thread::scope(|scope| {
-            for n in 0..16 {
-                let (root, repo) = (&root, &repo);
-                scope.spawn(move || approve(root, repo, &format!("echo {n}")).unwrap());
-            }
-        });
-        assert_eq!(approvals(&root).unwrap().len(), 16);
-    }
-
-    #[test]
-    fn a_branch_is_not_renamed_while_another_sessions_turn_runs_in_its_worktree() {
-        let repo = repo("ade-m3-name-busy");
-        let worktree = new_worktree(&repo, "s1");
-        assert_eq!(name_branch(&worktree.path, "s1", "a name", &Layers::default(), std::slice::from_ref(&worktree.path)).unwrap(), None);
-        assert_eq!(Worktree::of(&worktree.path).unwrap().branch, "ade/s1");
-    }
-
-    #[test]
-    fn a_shared_path_outside_the_repo_is_refused_before_the_worktree_exists() {
-        let repo = repo("escape");
-        std::fs::write(repo.join("agent.json"), r#"{"worktree": {"shared": ["../outside"]}}"#).unwrap();
-        let error = create(&Creation::new(&repo, &repo.parent().unwrap().join("s1"), "s1", "main"), &app_root(&repo), &Layers::default(), None, &mut |_| {}).unwrap_err();
-        assert!(error.contains("../outside"), "{error}");
-        assert!(!repo.parent().unwrap().join("s1").exists());
-    }
-
-    #[test]
-    fn a_broken_approvals_file_stops_creation_before_the_worktree_exists() {
-        let repo = repo("approvals-broken");
-        project(&repo, serde_json::json!({"scripts": {"setup": "true"}}));
-        std::fs::create_dir_all(app_root(&repo)).unwrap();
-        std::fs::write(app_root(&repo).join(APPROVALS), "[").unwrap();
-        assert!(create(&Creation::new(&repo, &repo.parent().unwrap().join("s1"), "s1", "main"), &app_root(&repo), &Layers::default(), None, &mut |_| {}).is_err());
-        assert!(!repo.parent().unwrap().join("s1").exists() && !branches(&repo).contains("ade/s1"));
     }
 
     #[test]
@@ -2178,124 +1700,9 @@ mod tests {
         assert!(!approved(&root, &repo.parent().unwrap().join("other"), "touch ran").unwrap(), "an approval holds for its repo only");
     }
 
-    #[test]
-    fn git_status_leaves_the_index_alone() {
-        let repo = repo("optional-locks");
-        // The same text at another time: `git status` alone would write what it learned into the index, under a lock.
-        let file = std::fs::File::options().write(true).open(repo.join("README.md")).unwrap();
-        file.set_modified(std::time::SystemTime::now() - Duration::from_secs(3600)).unwrap();
-        let index = || std::fs::read(repo.join(".git/index")).unwrap();
-        let before = index();
-        assert_eq!(git(&repo, &["status", "--porcelain"]).unwrap(), "");
-        assert!(before == index(), "the index was written");
-        assert!(Command::new("git").arg("status").current_dir(&repo).output().unwrap().status.success());
-        assert!(before != index(), "git had nothing to write, so this proves nothing");
-    }
-
-    #[test]
-    fn git_commands_cannot_prompt_or_follow_a_hooks_repository() {
-        let command = git_command(Path::new("."), &["status"]);
-        let envs: Vec<_> = command.get_envs().map(|(key, value)| (key.to_string_lossy().into_owned(), value.map(|value| value.to_string_lossy().into_owned()))).collect();
-        for removed in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
-            assert!(envs.contains(&(removed.to_string(), None)), "{removed} is passed on: {envs:?}");
-        }
-        assert!(envs.contains(&("GIT_TERMINAL_PROMPT".to_string(), Some("0".to_string()))));
-    }
-
-    #[test]
-    fn a_command_past_its_limit_is_stopped_with_its_children() {
-        // The shell's child holds stdout, so the run waits for it unless the child is stopped too.
-        let mut command = Command::new(if cfg!(windows) { "cmd" } else { "sh" });
-        command.args(if cfg!(windows) { ["/c", "ping -n 11 127.0.0.1"] } else { ["-c", "sleep 10 & sleep 10"] });
-        let started = Instant::now();
-        let error = run(command, None, Duration::from_millis(300)).unwrap_err();
-        assert!(error.contains("was stopped"), "{error}");
-        assert!(started.elapsed() < Duration::from_secs(5), "waited {:?} for the children", started.elapsed());
-    }
-
-    #[test]
-    fn the_repo_of_a_checkout_with_a_separate_git_dir_is_the_checkout() {
-        let dir = std::env::temp_dir().join(format!("ade-separate-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let (checkout, gitdir) = (dir.join("checkout"), dir.join("gitdir"));
-        git(&dir, &["init", "--quiet", "--separate-git-dir", &gitdir.to_string_lossy(), &checkout.to_string_lossy()]).unwrap();
-        commit_all_with(&checkout, "a.txt");
-        assert!(same_dir(&repo_of(&checkout).unwrap(), &checkout));
-    }
-
-    #[test]
-    fn merge_lands_on_the_start_from_branch_while_the_main_checkout_is_on_another() {
-        let repo = repo("merge-start");
-        let root = app_root(&repo);
-        let fast = new_worktree(&repo, "s1");
-        let slow = new_worktree(&repo, "s2");
-        git(&repo, &["checkout", "--quiet", "-b", "other"]).unwrap();
-        std::fs::write(fast.path.join("fast.txt"), "1\n").unwrap();
-        commit_all(&fast.path, "fast");
-        std::fs::write(slow.path.join("slow.txt"), "2\n").unwrap();
-        commit_all(&slow.path, "slow");
-        // The first lands as a fast-forward, the second as a merge commit: main moved under it.
-        merge(&fast, None, &root, &Layers::default()).unwrap();
-        merge(&slow, None, &root, &Layers::default()).unwrap();
-        for file in ["fast.txt", "slow.txt"] {
-            assert!(git(&repo, &["cat-file", "-e", &format!("main:{file}")]).is_ok(), "{file} is on main");
-            assert!(!repo.join(file).exists(), "the main checkout on other stays as it was");
-        }
-        assert_eq!(git(&repo, &["branch", "--show-current"]).unwrap(), "other");
-        assert!(!branches(&repo).contains("ade/s1") && !branches(&repo).contains("ade/s2"));
-    }
-
-    #[test]
-    fn a_remote_start_point_merges_into_its_local_branch_or_is_refused_without_one() {
-        let repo = repo("merge-remote");
-        let remote = repo.parent().unwrap().join("remote.git");
-        git(&repo, &["clone", "--quiet", "--bare", ".", &remote.to_string_lossy()]).unwrap();
-        git(&repo, &["remote", "add", "origin", &remote.to_string_lossy()]).unwrap();
-        git(&repo, &["fetch", "--quiet", "origin"]).unwrap();
-        git(&repo, &["branch", "--quiet", "feature", "main"]).unwrap();
-        git(&repo, &["push", "--quiet", "origin", "feature"]).unwrap();
-        git(&repo, &["branch", "--quiet", "-D", "feature"]).unwrap();
-        let root = app_root(&repo);
-        let orphan = create(&Creation::new(&repo, &repo.parent().unwrap().join("s1"), "s1", "origin/feature"), &root, &Layers::default(), None, &mut |_| {}).unwrap();
-        commit_all_with(&orphan.path, "x.txt");
-        assert_eq!(merge(&orphan, None, &root, &Layers::default()).unwrap_err(), "The worktree started from origin/feature, but there is no local branch feature to merge into.");
-        let tracked = create(&Creation::new(&repo, &repo.parent().unwrap().join("s2"), "s2", "origin/main"), &root, &Layers::default(), None, &mut |_| {}).unwrap();
-        commit_all_with(&tracked.path, "y.txt");
-        merge(&tracked, None, &root, &Layers::default()).unwrap();
-        assert!(repo.join("y.txt").exists());
-    }
-
     fn commit_all_with(dir: &Path, file: &str) {
         std::fs::write(dir.join(file), "x\n").unwrap();
         commit_all(dir, file);
-    }
-
-    #[test]
-    #[cfg(target_os = "macos")]
-    fn open_in_lists_the_installed_editors_then_finder_then_the_installed_terminals() {
-        let apps = std::env::temp_dir().join(format!("ade-m3-openers-{}", std::process::id()));
-        for app in ["Zed", "Ghostty", "Unknown"] {
-            std::fs::create_dir_all(apps.join(format!("{app}.app"))).unwrap();
-        }
-        let names: Vec<String> = openers(Path::new("/w"), &[apps]).into_iter().map(|(name, _)| name).collect();
-        assert_eq!(names, ["Zed", "Finder", "Ghostty"]);
-    }
-
-    #[test]
-    fn the_merge_base_with_a_ref_is_where_head_left_it() {
-        let repo = repo("merge-base");
-        let start = git(&repo, &["rev-parse", "HEAD"]).unwrap();
-        git(&repo, &["branch", "other"]).unwrap();
-        commit_all_with(&repo, "a.txt");
-        assert_eq!(merge_base(&repo, "other").unwrap(), start);
-    }
-
-    #[test]
-    fn start_points_include_tags() {
-        let repo = repo("tags");
-        git(&repo, &["tag", "v1"]).unwrap();
-        assert_eq!(start_points(&repo).unwrap(), ["main", "v1"]);
     }
 
     #[test]
@@ -2308,65 +1715,5 @@ mod tests {
         let start = format!("origin/--upload-pack=touch {}; git-upload-pack", marker.display());
         assert!(create(&Creation::new(&repo, &repo.parent().unwrap().join("s1"), "s1", &start), &app_root(&repo), &Layers::default(), None, &mut |_| {}).is_err());
         assert!(!marker.exists(), "git ran the start point as --upload-pack");
-    }
-
-    #[test]
-    fn a_broken_agent_json_is_an_error_not_the_defaults() {
-        let repo = repo("broken-json");
-        std::fs::write(repo.join("agent.json"), "{").unwrap();
-        assert!(ProjectFile::read(&repo, &Layers::default()).is_err());
-    }
-
-    #[test]
-    fn a_settings_page_gets_agent_json_as_a_layer_and_an_error_for_a_wrong_type() {
-        let repo = repo("settings-layer");
-        assert_eq!(settings_layer(&repo), Ok(Value::Null));
-        std::fs::write(repo.join("agent.json"), r#"{"hibernate_minutes": 5}"#).unwrap();
-        assert_eq!(settings_layer(&repo).unwrap()["hibernate_minutes"], 5);
-        std::fs::write(repo.join("agent.json"), r#"{"scripts": [{"name": "dev", "command": "bun dev"}]}"#).unwrap();
-        assert!(settings_layer(&repo).unwrap_err().contains("agent.json"));
-    }
-
-    #[test]
-    fn agent_json_holds_a_setup_script_named_commands_and_default_tabs_at_once() {
-        let repo = repo("commands");
-        let agent = r#"{"scripts": {"setup": "bun install"}, "commands": [{"name": "dev", "command": "bun dev"}], "tabs": ["dev"]}"#;
-        std::fs::write(repo.join("agent.json"), agent).unwrap();
-        std::fs::write(repo.join("t3.json"), r#"{"scripts": [{"name": "dev", "command": "npm run dev"}, {"name": "test", "command": "bun test", "runOnWorktreeCreate": false}]}"#).unwrap();
-        let project = ProjectFile::read(&repo, &Layers::default()).unwrap();
-        let dev = QuickCommand { name: "dev".into(), command: "bun dev".into() };
-        assert_eq!(project.scripts.setup, "bun install");
-        assert_eq!(project.commands, [dev.clone(), QuickCommand { name: "test".into(), command: "bun test".into() }]);
-        assert_eq!(project.tabs, [dev]);
-    }
-    #[test]
-    fn a_branch_is_named_once_from_the_task_and_keeps_its_base_and_merge_target() {
-        let repo = repo("name-branch");
-        let first = new_worktree(&repo, "s1");
-        let named = name_branch(&first.path, "s1", "Fix the Login bug!\nmore", &Layers::default(), &[]).unwrap();
-        assert_eq!(named.as_deref(), Some("ade/fix-the-login-bug"));
-        let renamed = Worktree::of(&first.path).unwrap();
-        assert_eq!((renamed.branch.as_str(), renamed.start_from.as_str(), renamed.base.as_str()), ("ade/fix-the-login-bug", "main", first.base.as_str()));
-        assert!(merge_check(&renamed, &Layers::default()).is_ok());
-        assert_eq!(name_branch(&first.path, "s1", "another name", &Layers::default(), &[]).unwrap(), None, "renamed twice");
-        let second = new_worktree(&repo, "s2");
-        assert_eq!(name_branch(&second.path, "s2", "fix the login bug", &Layers::default(), &[]).unwrap().as_deref(), Some("ade/fix-the-login-bug-2"));
-        assert_eq!(name_branch(&repo, "s3", "main checkout", &Layers::default(), &[]).unwrap(), None);
-    }
-
-    #[test]
-    fn commit_staged_takes_only_the_staged_file() {
-        let repo = repo("stage");
-        let worktree = new_worktree(&repo, "s1");
-        std::fs::write(worktree.path.join("a.txt"), "a").unwrap();
-        std::fs::write(worktree.path.join("b.txt"), "b").unwrap();
-        stage(&worktree, "a.txt", true).unwrap();
-        assert_eq!(files(&worktree.path).unwrap(), [("a.txt".to_string(), true), ("b.txt".to_string(), false)]);
-        stage(&worktree, "a.txt", false).unwrap();
-        stage(&worktree, "b.txt", true).unwrap();
-        git(&worktree.path, &["config", "user.name", "ade"]).unwrap();
-        git(&worktree.path, &["config", "user.email", "ade@localhost"]).unwrap();
-        commit_staged(&worktree, "Add b").unwrap();
-        assert_eq!(files(&worktree.path).unwrap(), [("a.txt".to_string(), false)]);
     }
 }

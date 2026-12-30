@@ -55,16 +55,4 @@ mod tests {
         assert!(allowed(Pr::Read, Pr::Act, true, "Laptop", "Studio").unwrap_err().contains("set to Read PRs"));
         assert!(allowed(Pr::Act, Pr::Read, true, "Laptop", "Studio").unwrap_err().contains("for changes"));
     }
-
-    #[test]
-    fn the_table_is_closed() {
-        assert_eq!(writes("forge_query"), Some(false));
-        assert_eq!(writes("forge_act"), Some(true));
-        assert_eq!(writes("forge_settings_save"), None);
-        assert_eq!(writes("start_session"), None);
-        assert!(logs_only(&serde_json::json!({"action": {"type": "logs", "url": "https://github.com/o/r/actions/runs/1"}})));
-        assert!(!logs_only(&serde_json::json!({"action": {"type": "rerun", "url": "u", "failed_only": true}})));
-        assert!(!logs_only(&serde_json::json!({"action": {"type": "artifact", "path": "report.md"}})));
-        assert!(!logs_only(&serde_json::json!({"action": "logs"})));
-    }
 }

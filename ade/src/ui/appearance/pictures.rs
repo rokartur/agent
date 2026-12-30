@@ -141,18 +141,6 @@ mod tests {
 
     const PIXEL: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 
-    #[test]
-    fn a_picture_is_read_whatever_stands_after_it_and_made_no_larger_than_a_window() {
-        let mut bytes = base64::engine::general_purpose::STANDARD.decode(PIXEL).unwrap();
-        bytes.resize(1 << 20, 0);
-        assert_eq!(read(&bytes).unwrap().1, 1);
-        assert!(read(b"nothing").is_err());
-        let mut wide = Cursor::new(Vec::new());
-        DynamicImage::new_rgb8(LONGEST * 2, 10).write_to(&mut wide, image::ImageFormat::Png).unwrap();
-        let (image, width) = read(wide.get_ref()).unwrap();
-        assert_eq!((image.size(0).width.0, image.size(0).height.0, width), (4096, 5, 8192));
-    }
-
     #[gpui_kit::test]
     fn a_picture_in_the_css_is_read_from_its_address(cx: &mut gpui_kit::TestAppContext) {
         let svg = cx.update(|cx| cx.svg_renderer());

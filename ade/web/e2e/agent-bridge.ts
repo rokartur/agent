@@ -29,7 +29,7 @@ export const PR = {
   autoMergeRequest: null,
 };
 // The first matching prefix wins.
-export const ANSWERS: [string, unknown][] = [
+const ANSWERS: [string, unknown][] = [
   ["pr list", []],
   ["pr view 9", PR],
   ["pr create", URL + "\n"],

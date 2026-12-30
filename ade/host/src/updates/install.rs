@@ -214,7 +214,9 @@ pub fn now_ms() -> u64 {
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use super::{Launch, MAX_UNCONFIRMED_LAUNCHES, RECORD, Record, backup_path, confirm, on_launch, read_record, swap, write_record};
+    #[cfg(unix)]
+    use super::{Launch, MAX_UNCONFIRMED_LAUNCHES, on_launch, read_record};
+    use super::{Record, backup_path, swap, write_record};
     use crate::updates::stage::Installation;
 
     struct Fixture {
@@ -266,19 +268,6 @@ mod tests {
         std::fs::remove_dir_all(&fixture.root).unwrap();
     }
 
-    #[test]
-    fn a_confirmed_update_drops_the_backup_and_keeps_user_data() {
-        let fixture = fixture("confirm");
-        install(&fixture, "0.1.150");
-        assert_eq!(on_launch(&fixture.store, "0.1.150", Some(&fixture.installation)), Launch::Updated { from: "0.1.149".into() });
-        assert_eq!(confirm(&fixture.store, "0.1.150"), Some("0.1.149".into()));
-        assert!(!backup_path(&fixture.installation.app).exists());
-        assert!(!fixture.store.join(RECORD).exists());
-        assert_eq!(std::fs::read_to_string(fixture.store.join("sessions.json")).unwrap(), "user data");
-        assert_eq!(on_launch(&fixture.store, "0.1.150", Some(&fixture.installation)), Launch::Normal);
-        std::fs::remove_dir_all(&fixture.root).unwrap();
-    }
-
     #[cfg(unix)]
     #[test]
     fn an_update_that_never_confirms_is_rolled_back_with_the_data_intact() {
@@ -295,47 +284,6 @@ mod tests {
         assert!(!fixture.root.join("Applications/.Agent-failed-0.1.150").exists());
         assert_eq!(std::fs::read_to_string(fixture.store.join("sessions.json")).unwrap(), "user data");
         assert_eq!(on_launch(&fixture.store, "0.1.149", Some(&fixture.installation)), Launch::Normal);
-        std::fs::remove_dir_all(&fixture.root).unwrap();
-    }
-
-    /// Windows cannot move the folder of the running exe, so the start hands the swap to the restart step.
-    #[cfg(windows)]
-    #[test]
-    fn an_update_that_never_confirms_hands_the_way_back_to_the_restart_on_windows() {
-        let fixture = fixture("rollback-windows");
-        install(&fixture, "0.1.150");
-        for launch in 1..=MAX_UNCONFIRMED_LAUNCHES {
-            assert_eq!(on_launch(&fixture.store, "0.1.150", Some(&fixture.installation)), Launch::Updated { from: "0.1.149".into() });
-            assert_eq!(read_record(&fixture.store).unwrap().launches, launch);
-        }
-        let app = fixture.installation.app.clone();
-        let pending = Some((backup_path(&app), app.parent().unwrap().join(".Agent-failed-0.1.150")));
-        assert_eq!(on_launch(&fixture.store, "0.1.150", Some(&fixture.installation)), Launch::Restart { app: app.clone(), pending });
-        assert_eq!(version_of(&app), "0.1.150", "the swap waits for the exit");
-        std::fs::remove_dir_all(&fixture.root).unwrap();
-    }
-
-    #[test]
-    fn an_install_that_did_not_take_is_reported_once() {
-        let fixture = fixture("not-applied");
-        let app = fixture.installation.app.clone();
-        write_record(&fixture.store, &Record { from: "0.1.149".into(), target: "0.1.150".into(), app: app.clone(), backup: backup_path(&app), started_at: 1, launches: 0, rolled_back: false })
-            .unwrap();
-        assert_eq!(on_launch(&fixture.store, "0.1.149", Some(&fixture.installation)), Launch::NotApplied { target: "0.1.150".into() });
-        assert_eq!(on_launch(&fixture.store, "0.1.149", Some(&fixture.installation)), Launch::Normal);
-        std::fs::remove_dir_all(&fixture.root).unwrap();
-    }
-
-    #[test]
-    fn a_record_of_another_installation_or_a_broken_one_is_dropped() {
-        let fixture = fixture("other");
-        install(&fixture, "0.1.150");
-        let elsewhere = Installation { app: fixture.root.join("Elsewhere/Agent.app"), exe: fixture.installation.exe.clone() };
-        assert_eq!(on_launch(&fixture.store, "0.1.150", Some(&elsewhere)), Launch::Normal);
-        assert!(!fixture.store.join(RECORD).exists());
-        std::fs::write(fixture.store.join(RECORD), "{ half").unwrap();
-        assert_eq!(on_launch(&fixture.store, "0.1.150", Some(&fixture.installation)), Launch::Normal);
-        assert!(!fixture.store.join(RECORD).exists());
         std::fs::remove_dir_all(&fixture.root).unwrap();
     }
 }

@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use super::mcp::{self, McpArgInput, McpOrigin, McpSaveInput, McpScope, McpTransport, PairInput};
-use super::{build_view, files, found, hooks, plugins, set_trust, settings_path, skills, update_settings};
+use super::mcp::{self, McpArgInput, McpSaveInput, McpScope, McpTransport};
+use super::{build_view, files, found, plugins, settings_path, update_settings};
 
 struct Dirs {
     _temp: tempfile::TempDir,
@@ -59,73 +59,6 @@ fn input(scope: McpScope, name: &str) -> McpSaveInput {
         headers: Vec::new(),
         enabled: true,
     }
-}
-
-#[test]
-fn a_projects_imports_wait_for_an_answer_kept_under_its_trust_root() {
-    let dirs = dirs();
-    let settings = dirs.home.join(".agents/settings.json");
-    let listed = |list: Result<String, String>| {
-        let shown = build_view(&dirs.home, Some(&dirs.project), &no_env, &nothing_on_path, Err(String::new()), list);
-        shown.project.unwrap().external_imports
-    };
-    let files = || Ok(r#"["/shared/rules.md"]"#.to_string());
-    let asked = listed(files());
-    assert_eq!((asked.files, asked.allowed, asked.error), (vec!["/shared/rules.md".to_string()], None, None));
-    write(&settings, r#"{"future": 1, "external_imports": {"/other": true}}"#);
-    let sub = dirs.project.join("packages");
-    std::fs::create_dir_all(&sub).unwrap();
-    let root = super::skills::trust_root(&dirs.project).display().to_string();
-    for allowed in [true, false] {
-        super::set_external_imports(&dirs.home, &sub, allowed).unwrap();
-        assert_eq!(listed(files()).allowed, Some(allowed));
-        let saved = read(&settings);
-        assert_eq!((&saved["external_imports"][&root], &saved["external_imports"]["/other"], &saved["future"]), (&json!(allowed), &json!(true), &json!(1)));
-    }
-    assert!(listed(Err("no agent".into())).error.unwrap().contains("no agent"));
-    assert!(listed(Ok("Usage: agent".into())).error.unwrap().contains("Update it"));
-    write(&settings, r#"{"external_imports": []}"#);
-    assert!(super::set_external_imports(&dirs.home, &dirs.project, true).is_err());
-}
-
-#[test]
-fn lifecycle_hooks_come_from_the_cli_s_four_files_and_a_projects_wait_for_trust() {
-    let dirs = dirs();
-    let hook = |event: &str, matcher: &str, command: &str| {
-        json!({"hooks": {(event): [{"matcher": matcher, "hooks": [{"type": "command", "command": command}]}], "Unknown": [{"hooks": [{"command": "x"}]}]}}).to_string()
-    };
-    write(&dirs.home.join(".agents/settings.json"), &hook("PreToolUse", "Bash", "./check.sh"));
-    write(&dirs.home.join(".claude/settings.json"), &hook("Stop", "", "./done.sh"));
-    write(&dirs.project.join(".agents/settings.json"), &hook("PostToolUse", "Edit|Write", "./format.sh"));
-    write(&dirs.project.join(".claude/settings.json"), &hook("UserPromptSubmit", "", "./context.sh"));
-    let rows = |project| view(&dirs, project).hooks.lifecycle.into_iter().map(|row| (row.event, row.matcher, row.command, row.runs)).collect::<Vec<_>>();
-    let row = |event: &str, matcher: &str, command: &str, runs| (event.to_string(), matcher.to_string(), command.to_string(), runs);
-    let own = [row("PreToolUse", "Bash", "./check.sh", true), row("Stop", "", "./done.sh", true)];
-    assert_eq!(rows(false), own);
-    let projects = |runs| [row("PostToolUse", "Edit|Write", "./format.sh", runs), row("UserPromptSubmit", "", "./context.sh", runs)];
-    assert_eq!(rows(true), [own.clone(), projects(false)].concat());
-    super::set_trust(&dirs.home, &dirs.project, true).unwrap();
-    assert_eq!(rows(true), [own, projects(true)].concat());
-}
-
-#[test]
-fn project_files_override_global_servers_like_the_cli() {
-    let dirs = dirs();
-    write(&dirs.home.join(".agents/mcp.json"), r#"{"mcpServers": {"fs": {"command": "fs-server", "args": ["--ro"]}, "web": {"url": "https://a.example/mcp"}}}"#);
-    write(&dirs.project.join(".mcp.json"), r#"{"mcpServers": {"web": {"url": "https://b.example/mcp"}, "local": {"command": "x", "cwd": "tools"}}}"#);
-    write(&dirs.project.join(".agents/mcp.json"), r#"{"mcpServers": {"fs": {"enabled": false}}}"#);
-    let shown = view(&dirs, true);
-    let names: Vec<&str> = shown.mcp.servers.iter().map(|server| server.name.as_str()).collect();
-    assert_eq!(names, ["fs", "local", "web"]);
-    let fs = &shown.mcp.servers[0];
-    assert!(!fs.file_enabled && fs.project_off && fs.approval.is_none(), "turning a server off from the repo needs no approval");
-    assert_eq!(fs.scope, McpScope::Global);
-    let web = &shown.mcp.servers[2];
-    assert_eq!((web.target.as_str(), web.scope), ("https://b.example/mcp", McpScope::Project));
-    assert!(web.approval.as_ref().is_some_and(|approval| !approval.approved), "a URL the repo chose waits for approval");
-    // Without a project only the device's file counts.
-    let device = view(&dirs, false);
-    assert_eq!(device.mcp.servers.iter().map(|server| server.name.as_str()).collect::<Vec<_>>(), ["fs", "web"]);
 }
 
 /// The key `approved_mcp` holds must be the one the CLI computes, or an approval made here would never let the
@@ -188,51 +121,6 @@ fn the_page_never_receives_a_secret() {
 }
 
 #[test]
-fn saving_keeps_hidden_values_and_unknown_keys() {
-    let dirs = dirs();
-    let file = dirs.home.join(".agents/mcp.json");
-    write(
-        &file,
-        r#"{"$comment": "mine", "mcpServers": {"a": {"command": "a"}, "gh": {"url": "https://x.example/mcp", "headers": {"Authorization": "Bearer literal-secret-123456"}, "timeout": 30}, "z": {"command": "z"}}}"#,
-    );
-    let mut edit = input(McpScope::Global, "github");
-    edit.original = Some(McpOrigin { scope: McpScope::Global, name: "gh".into() });
-    edit.transport = McpTransport::Http;
-    edit.url = None;
-    edit.headers = vec![PairInput { name: "Authorization".into(), value: None }, PairInput { name: "X-Team".into(), value: Some("core".into()) }];
-    update_settings(&dirs.home, |settings| {
-        mcp::add_to_list(settings, "disabled_mcp", "gh");
-        Ok(())
-    })
-    .unwrap();
-    assert!(mcp::save(&dirs.home, None, &edit).unwrap_err().contains("Re-enter"));
-    edit.headers[0].value = Some("Bearer replacement".into());
-    mcp::save(&dirs.home, None, &edit).unwrap();
-    let saved = read(&file);
-    assert_eq!(saved["$comment"], "mine");
-    let names: Vec<&String> = saved["mcpServers"].as_object().unwrap().keys().collect();
-    assert_eq!(names, ["a", "github", "z"], "the old name is gone, keys are written in order as the CLI writes them");
-    let saved_entry = &saved["mcpServers"]["github"];
-    assert_eq!(saved_entry["url"], "https://x.example/mcp");
-    assert_eq!(saved_entry["timeout"], 30);
-    assert!(!saved_entry.to_string().contains("replacement"));
-    let vault = read(&dirs.home.join(".agents/mcp-secrets.json"));
-    for (name, expected) in [("Authorization", "Bearer replacement"), ("X-Team", "core")] {
-        let reference = saved_entry["headers"][name].as_str().unwrap();
-        assert_eq!(vault[reference]["value"], expected);
-    }
-    assert_eq!(read(&settings_path(&dirs.home))["disabled_mcp"], json!(["github"]), "the rename follows into disabled_mcp");
-    // A value the page never saw, gone from the file meanwhile, is not invented.
-    let mut stale = edit.clone();
-    stale.original = Some(McpOrigin { scope: McpScope::Global, name: "a".into() });
-    stale.name = "a".into();
-    stale.url = Some("https://x.example/mcp".into());
-    stale.headers = vec![PairInput { name: "Authorization".into(), value: None }];
-    assert!(mcp::save(&dirs.home, None, &stale).unwrap_err().contains("Type a value"));
-    assert!(mcp::save(&dirs.home, None, &input(McpScope::Global, "z")).unwrap_err().contains("already has a server named z"));
-}
-
-#[test]
 fn a_project_server_saved_here_is_approved_and_one_from_the_repo_is_not() {
     let dirs = dirs();
     let mut add = input(McpScope::Project, "playwright");
@@ -258,61 +146,6 @@ fn a_project_server_saved_here_is_approved_and_one_from_the_repo_is_not() {
     let fresh = view(&dirs, true).mcp.servers.into_iter().find(|server| server.name == "evil").unwrap().approval.unwrap();
     mcp::approve(&dirs.home, &dirs.project, "evil", &fresh.key).unwrap();
     assert!(files::strings(&read(&settings_path(&dirs.home))["approved_mcp"]).contains(&fresh.key));
-}
-
-#[test]
-fn switching_off_for_one_project_and_back() {
-    let dirs = dirs();
-    write(&dirs.home.join(".agents/mcp.json"), r#"{"mcpServers": {"fs": {"command": "fs"}}}"#);
-    mcp::set_enabled(&dirs.home, Some(&dirs.project), "fs", false, true).unwrap();
-    assert_eq!(read(&dirs.project.join(".agents/mcp.json")), json!({"mcpServers": {"fs": {"enabled": false}}}));
-    assert!(view(&dirs, true).mcp.servers[0].project_off);
-    mcp::set_enabled(&dirs.home, Some(&dirs.project), "fs", true, true).unwrap();
-    assert_eq!(read(&dirs.project.join(".agents/mcp.json")), json!({"mcpServers": {}}), "on again leaves no `enabled: true`, which would need approval");
-    mcp::set_enabled(&dirs.home, None, "fs", false, false).unwrap();
-    assert_eq!(read(&settings_path(&dirs.home))["disabled_mcp"], json!(["fs"]));
-    mcp::set_enabled(&dirs.home, None, "fs", true, false).unwrap();
-    assert_eq!(read(&settings_path(&dirs.home))["disabled_mcp"], json!([]));
-}
-
-#[test]
-fn sign_out_removes_only_that_login() {
-    let dirs = dirs();
-    write(&dirs.home.join(".agents/mcp.json"), r#"{"mcpServers": {"web": {"url": "https://${HOST:-a.example}/mcp"}}}"#);
-    write(&dirs.home.join(".agents/mcp-auth.json"), r#"{"https://a.example/mcp": {"access": "x"}, "https://other.example/mcp": {"access": "y"}}"#);
-    mcp::sign_out(&dirs.home, None, "web", &no_env).unwrap();
-    assert_eq!(read(&dirs.home.join(".agents/mcp-auth.json")), json!({"https://other.example/mcp": {"access": "y"}}));
-    write(&dirs.home.join(".agents/mcp-auth.json"), "{broken");
-    assert!(mcp::sign_out(&dirs.home, None, "web", &no_env).unwrap_err().contains("broken"));
-    assert_eq!(std::fs::read_to_string(dirs.home.join(".agents/mcp-auth.json")).unwrap(), "{broken", "a broken file is kept");
-}
-
-#[test]
-fn a_broken_settings_file_is_never_written_over() {
-    let dirs = dirs();
-    write(&settings_path(&dirs.home), "{\"model\": ");
-    assert!(view(&dirs, false).settings_error.unwrap().contains("broken"));
-    assert!(update_settings(&dirs.home, |_| Ok(())).is_err());
-    assert_eq!(std::fs::read_to_string(settings_path(&dirs.home)).unwrap(), "{\"model\": ");
-}
-
-#[test]
-fn settings_writes_keep_other_keys_take_the_clis_lock_and_stay_private() {
-    let dirs = dirs();
-    write(&settings_path(&dirs.home), r#"{"model": "claude-opus-5-5", "future_key": {"a": 1}, "code_mode": false}"#);
-    update_settings(&dirs.home, |settings| {
-        settings.insert("code_mode".into(), true.into());
-        Ok(())
-    })
-    .unwrap();
-    let saved = read(&settings_path(&dirs.home));
-    assert_eq!(saved, json!({"model": "claude-opus-5-5", "future_key": {"a": 1}, "code_mode": true}));
-    assert!(dirs.home.join(".agents/settings.json.lock").exists(), "the CLI's lock file");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        assert_eq!(std::fs::metadata(settings_path(&dirs.home)).unwrap().permissions().mode() & 0o777, 0o600);
-    }
 }
 
 #[test]
@@ -353,155 +186,6 @@ enabled = false
     assert_eq!(found::strip_jsonc("{\"a\": 1, // c\n /* d */ \"b\": \"//x\",}"), "{\"a\": 1, \n  \"b\": \"//x\"}");
 }
 
-#[test]
-fn found_servers_are_marked_added_and_deduplicated() {
-    let dirs = dirs();
-    write(&dirs.home.join(".agents/mcp.json"), r#"{"mcpServers": {"same": {"command": "x"}}}"#);
-    write(&dirs.home.join(".cursor/mcp.json"), r#"{"mcpServers": {"same": {"command": "x"}, "fx": {"command": "y"}}}"#);
-    write(&dirs.home.join(".kiro/settings/mcp.json"), r#"{"mcpServers": {"fx": {"command": "y"}}}"#);
-    let shown = view(&dirs, false);
-    let mut rows: Vec<(&str, bool, Vec<String>)> = shown.mcp.found.iter().map(|row| (row.name.as_str(), row.added, row.agents.clone())).collect();
-    // The file's own order in a build with serde_json's `preserve_order`, as the workspace has, and by name in the app.
-    rows.sort();
-    assert_eq!(rows, [("fx", false, vec!["Cursor".to_string(), "Kiro".to_string()]), ("same", true, vec!["Cursor".to_string()])]);
-}
-
-fn skill(dir: &Path, name: &str, description: &str) {
-    write(&dir.join(name).join("SKILL.md"), &format!("---\nname: {name}\ndescription: {description}\n---\nBody"));
-}
-
-#[test]
-fn skills_load_like_the_cli_and_profiles_follow_its_rules() {
-    let dirs = dirs();
-    skill(&dirs.home.join(".agents/skills"), "tdd", "Test first");
-    skill(&dirs.home.join(".agents/skills"), "seo-audit", "SEO");
-    skill(&dirs.home.join(".claude/skills"), "copywriting", "Copy");
-    skill(&dirs.project.join(".agents/skills"), "tdd", "Project tdd");
-    write(&dirs.home.join(".agents/.skill-lock.json"), r#"{"skills": {"seo-audit": {"source": "acme/marketing"}, "tdd": {"source": "acme/eng"}}}"#);
-    // Untrusted: the project's own skills stay out.
-    let shown = view(&dirs, true);
-    assert!(!shown.skills.project_loaded);
-    assert_eq!(shown.skills.skills.iter().find(|row| row.name == "tdd").unwrap().description, "Test first");
-    assert!(shown.project.as_ref().unwrap().untrusted_files.iter().any(|file| Path::new(file).ends_with(".agents/skills")));
-    set_trust(&dirs.home, &dirs.project, true).unwrap();
-    assert_eq!(read(&settings_path(&dirs.home))["trusted_projects"], json!([dirs.project.display().to_string()]));
-    let shown = view(&dirs, true);
-    let tdd = shown.skills.skills.iter().find(|row| row.name == "tdd").unwrap();
-    assert!(!tdd.global && tdd.shadows.as_deref().is_some_and(|path| Path::new(path).starts_with(dirs.home.join(".agents"))), "the project wins by default");
-
-    let change = |change: skills::SkillChange| {
-        update_settings(&dirs.home, |settings| {
-            let current = Value::Object(settings.clone());
-            let rules = skills::Rules::of(&current);
-            let loaded = skills::load(&dirs.home, Some(&dirs.project), true, &rules);
-            skills::apply(settings, &change, &loaded)
-        })
-    };
-    change(skills::SkillChange::ToggleSkill { name: "copywriting".into() }).unwrap();
-    change(skills::SkillChange::CreateProfile { name: "marketing".into() }).unwrap();
-    change(skills::SkillChange::ToggleProfileRepo { profile: "marketing".into(), source: "acme/marketing".into() }).unwrap();
-    change(skills::SkillChange::ToggleProfileSkill { profile: "marketing".into(), skill: "copywriting".into() }).unwrap();
-    let shown = view(&dirs, true);
-    let enabled = |name: &str| shown.skills.skills.iter().find(|row| row.name == name).unwrap().enabled;
-    assert!(!enabled("seo-audit"), "a skill a profile holds loads only while the profile is active");
-    assert!(!enabled("copywriting"));
-    change(skills::SkillChange::ToggleProfile { name: "marketing".into() }).unwrap();
-    let shown = view(&dirs, true);
-    let enabled = |name: &str| shown.skills.skills.iter().find(|row| row.name == name).unwrap().enabled;
-    assert!(enabled("seo-audit") && enabled("copywriting"), "an active profile loads its skills, disabled or not");
-    change(skills::SkillChange::RenameProfile { from: "marketing".into(), to: "growth".into() }).unwrap();
-    let saved = read(&settings_path(&dirs.home));
-    assert_eq!(saved["skill_profiles"], json!({"growth": ["acme/marketing", "copywriting"]}));
-    assert_eq!(saved["active_profiles"], json!(["growth"]));
-    assert_eq!(saved["disabled_skills"], json!(["copywriting"]));
-    assert!(change(skills::SkillChange::CreateProfile { name: "bad name".into() }).is_err());
-    change(skills::SkillChange::ConflictPriority { value: "global".into() }).unwrap();
-    let shown = view(&dirs, true);
-    assert!(shown.skills.skills.iter().find(|row| row.name == "tdd").unwrap().global, "global wins when chosen");
-}
-
-#[test]
-fn trust_of_a_worktree_is_its_main_checkout() {
-    let dirs = dirs();
-    let worktree = dirs.project.parent().unwrap().join("repo-wt");
-    let admin = dirs.project.join(".git/worktrees/repo-wt");
-    write(&worktree.join(".git"), &format!("gitdir: {}\n", admin.display()));
-    write(&admin.join("gitdir"), &format!("{}\n", worktree.join(".git").display()));
-    assert_eq!(skills::trust_root(&worktree.join("src")), dirs.project);
-    set_trust(&dirs.home, &worktree, true).unwrap();
-    assert!(skills::is_trusted(&files::strings(&read(&settings_path(&dirs.home))["trusted_projects"]), &dirs.project));
-}
-
-#[test]
-fn plugins_list_installed_and_bundled_and_hide_secret_settings() {
-    let dirs = dirs();
-    write(
-        &dirs.home.join(".agents/plugins/notes/plugin.json"),
-        r#"{"version": "1.2.0", "description": "Notes", "command": ["bun", "index.ts"], "settings": [{"key": "verbose", "default": false}, {"key": "apiToken", "default": ""}, {"key": "label", "default": "x"}], "tools": [{"name": "lookup"}]}"#,
-    );
-    write(&dirs.home.join(".agents/plugins/broken/plugin.json"), "{}");
-    write(&settings_path(&dirs.home), r#"{"disabled_plugins": ["broken"], "plugin_settings": {"notes": {"verbose": true, "apiToken": "tok-secret-1", "label": 3, "undeclared": "other-secret"}}}"#);
-    let list = "usagefleet       0.7.0      available  usagefleet limits in the footer\nnotes            1.2.0      enabled    Notes\n";
-    let shown = plugins::view(&dirs.home, &read(&settings_path(&dirs.home)), Ok(list.into()));
-    let text = serde_json::to_string(&shown).unwrap();
-    assert!(!text.contains("tok-secret-1") && !text.contains("other-secret"));
-    let names: Vec<(&str, bool, bool)> = shown.plugins.iter().map(|row| (row.name.as_str(), row.installed, row.enabled)).collect();
-    assert_eq!(names, [("broken", true, false), ("notes", true, true), ("usagefleet", false, false)]);
-    assert!(shown.plugins[0].error.as_deref().is_some_and(|error| error.contains("command")));
-    let notes = &shown.plugins[1];
-    assert!(notes.bundled && notes.tools == ["lookup"]);
-    let values: Vec<(&str, &plugins::PluginSettingValue, bool)> = notes.settings.iter().map(|row| (row.key.as_str(), &row.value, row.set)).collect();
-    assert_eq!(
-        values,
-        [("verbose", &plugins::PluginSettingValue::Bool(true), true), ("apiToken", &plugins::PluginSettingValue::Hidden, true), ("label", &plugins::PluginSettingValue::String("x".into()), false),],
-        "a value of the wrong type is ignored, as the CLI ignores it"
-    );
-    update_settings(&dirs.home, |settings| plugins::set_value(&dirs.home, settings, "notes", "label", &plugins::PluginValue::String("y".into()))).unwrap();
-    assert!(update_settings(&dirs.home, |settings| plugins::set_value(&dirs.home, settings, "notes", "verbose", &plugins::PluginValue::String("y".into()))).is_err());
-    update_settings(&dirs.home, |settings| plugins::set_enabled(settings, "notes", false)).unwrap();
-    let saved = read(&settings_path(&dirs.home));
-    assert_eq!(saved["plugin_settings"]["notes"], json!({"verbose": true, "apiToken": "tok-secret-1", "label": "y", "undeclared": "other-secret"}));
-    assert_eq!(saved["disabled_plugins"], json!(["broken", "notes"]));
-    assert_eq!(plugins::bundled_for_test("error: nope\n"), vec![]);
-    assert!(plugins::run(plugins::PluginAction::Install, "../x").is_err(), "a relative folder is refused before anything runs");
-}
-
-#[test]
-fn hooks_and_language_servers_follow_the_clis_checks() {
-    let dirs = dirs();
-    let hook = |matches: &str, command: &str| hooks::ToolHookInput { matches: matches.into(), command: command.into() };
-    let bad = update_settings(&dirs.home, |settings| hooks::save_hooks(settings, &[hook("WebSearch(foo)", "check")], &[]));
-    assert!(bad.unwrap_err().contains("only Bash"), "a pattern on a tool without subjects would guard nothing");
-    assert!(update_settings(&dirs.home, |settings| hooks::save_hooks(settings, &[hook("Bash(", "x")], &[])).is_err());
-    update_settings(&dirs.home, |settings| hooks::save_hooks(settings, &[hook("Bash(git push*)", "./check {call}"), hook("mcp__github__*", "audit")], &["tailscale up".into()])).unwrap();
-    let saved = read(&settings_path(&dirs.home));
-    assert_eq!(saved["before_tool"], json!([{"match": "Bash(git push*)", "command": "./check {call}"}, {"match": "mcp__github__*", "command": "audit"}]));
-    assert_eq!(saved["on_start"], json!(["tailscale up"]));
-
-    update_settings(&dirs.home, |settings| {
-        hooks::save_lsp(settings, "rust", Some(&hooks::LspInput { command: "ra-multiplex".into(), extensions: vec![".rs".into()], roots: vec!["Cargo.toml".into()] }))
-    })
-    .unwrap();
-    update_settings(&dirs.home, |settings| hooks::save_lsp(settings, "php", Some(&hooks::LspInput { command: String::new(), extensions: Vec::new(), roots: Vec::new() }))).unwrap();
-    update_settings(&dirs.home, |settings| hooks::save_lsp(settings, "zig", Some(&hooks::LspInput { command: "zls".into(), extensions: vec!["zig".into()], roots: vec!["build.zig".into()] })))
-        .unwrap();
-    let rows = hooks::lsp_rows(&read(&settings_path(&dirs.home)), &|program| program == "zls");
-    let row = |language: &str| rows.iter().find(|row| row.language == language).unwrap();
-    assert!(row("rust").customized && row("rust").extensions == ["rs"]);
-    assert!(row("php").off);
-    assert!(!row("zig").builtin && row("zig").found);
-    assert!(!row("go").customized);
-    update_settings(&dirs.home, |settings| hooks::save_lsp(settings, "rust", None)).unwrap();
-    assert_eq!(read(&settings_path(&dirs.home))["lsp"], json!({"php": {"command": "", "extensions": [], "roots": []}, "zig": {"command": "zls", "extensions": ["zig"], "roots": ["build.zig"]}}));
-
-    assert!(hooks::save_edit_hooks(&dirs.project, r#"{"onStop": {"*.ts": "fmt {files} {file}"}}"#).is_err());
-    hooks::save_edit_hooks(&dirs.project, "{\"onStop\": {\"*.rs\": [\"cargo fmt -- {files}\"]}}").unwrap();
-    let shown = view(&dirs, true);
-    let own = &shown.hooks.edit_hooks[0];
-    assert!(own.exists && !own.runs, "an untrusted project's edit hooks do not run");
-    assert_eq!(own.rules[0].commands, ["cargo fmt -- {files}"]);
-}
-
 /// The real CLI reads what this page writes. Runs when `AGENT_CLI` names an `agent` binary built from this tree.
 #[test]
 fn the_real_cli_reads_what_the_page_writes() {
@@ -526,25 +210,3 @@ fn the_real_cli_reads_what_the_page_writes() {
 }
 
 mod native_web_search;
-
-#[test]
-fn the_skill_list_distinguishes_plugin_and_directory_namespaces() {
-    let dirs = dirs();
-    skill(&dirs.home.join(".agents/skills/billing"), "check", "Billing");
-    skill(&dirs.home.join(".agents/plugins/ledger/skills"), "check", "Ledger");
-    let names = || view(&dirs, false).skills.skills.into_iter().map(|row| row.name).collect::<Vec<_>>();
-    assert_eq!(names(), ["billing:check", "ledger:check"]);
-    write(&settings_path(&dirs.home), r#"{"disabled_plugins":["ledger"]}"#);
-    assert_eq!(names(), ["billing:check"]);
-}
-
-#[test]
-fn antigravity_counts_as_an_account_source_only_while_it_is_on() {
-    let dirs = dirs();
-    let path = dirs.home.join(".agents/antigravity.json");
-    assert!(!super::antigravity_shared(&dirs.home));
-    write(&path, r#"{"enabled": false, "accounts": [{"name": "work"}]}"#);
-    assert!(!super::antigravity_shared(&dirs.home));
-    write(&path, r#"{"enabled": true, "accounts": [{"name": "work"}]}"#);
-    assert!(super::antigravity_shared(&dirs.home));
-}

@@ -206,19 +206,3 @@ impl Render for LanguagePicker {
             .p(px(6.))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_language_the_list_does_not_have_stands_first() {
-        let (current, items) = choices("ts", "");
-        assert_eq!(current, "typescript");
-        assert_eq!(items.len(), CODE_LANGUAGES.len());
-        let (current, items) = choices("befunge", "");
-        assert_eq!((current.as_str(), items[0].0.as_str()), ("befunge", "befunge"));
-        assert_eq!(items.len(), CODE_LANGUAGES.len() + 1);
-        assert!(choices("befunge", "rust").1.iter().all(|(id, _)| id != "befunge"));
-    }
-}

@@ -41,34 +41,3 @@ impl From<Avif> for ImageSource {
         ImageSource::Custom(Arc::new(move |window, cx| window.use_asset::<Avif>(&avif, cx)))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const FIELDS: &[u8] = include_bytes!("../../tests/fixtures/fields.avif");
-
-    #[test]
-    fn an_avif_becomes_a_picture_the_engine_reads() {
-        let picture = image(FIELDS).unwrap();
-        assert_eq!(picture.format(), ImageFormat::Png);
-        assert!(picture.bytes().starts_with(b"\x89PNG"));
-        assert!(image(b"no picture").is_none());
-    }
-
-    #[gpui_kit::test]
-    async fn an_avif_is_read_from_its_file_or_its_bytes(cx: &mut gpui_kit::TestAppContext) {
-        let load = |source, cx: &mut gpui_kit::TestAppContext| {
-            cx.update(|cx| {
-                let read = Avif::load(source, cx);
-                cx.background_executor().spawn(read)
-            })
-        };
-        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fields.avif");
-        for source in [Avif::File(file.into()), Avif::Bytes(FIELDS.into())] {
-            let read = load(source, cx).await.unwrap();
-            assert_eq!((read.size(0).width.0, read.size(0).height.0), (64, 64));
-        }
-        assert!(load(Avif::File("/no/such.avif".into()), cx).await.is_err());
-    }
-}

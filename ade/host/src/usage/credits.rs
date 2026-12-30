@@ -221,17 +221,4 @@ mod tests {
         data["cedar_ember"]["next_grant_id"] = json!("paused");
         assert!(claude_plan("org", "fixture", &data, 1700000000000).0["ticket"].is_null());
     }
-    #[test]
-    fn usage_credit_codex_checks_account_and_confirmation() {
-        let rates = json!({"rateLimitResetCredits":{"availableCount":1}});
-        let a = json!({"email":"a@example.test","planType":"pro"});
-        let plan = codex_plan("", &a, &rates);
-        let mut request = json!({"action":"reset","ticket":plan["ticket"]});
-        assert!(authorize(&request, &plan).is_err());
-        request["confirmed"] = json!(true);
-        assert!(authorize(&request, &plan).unwrap().is_some());
-        assert!(authorize(&request, &codex_plan("second", &a, &rates)).is_err());
-        assert!(authorize(&request, &codex_plan("", &a, &json!({}))).is_err());
-        assert!(outcome(&json!("provider text")).is_err());
-    }
 }

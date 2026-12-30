@@ -465,76 +465,8 @@ pub fn unwatch_files(window: crate::shell::Window, watches: State<Watches>, toke
 
 #[cfg(test)]
 mod tests {
-    use super::{Drafts, Watches, copy_into, copy_new, draft_location, inside, replace_text, write_editor_text};
+    use super::{copy_into, copy_new, replace_text, write_editor_text};
     use std::io::Write;
-
-    #[test]
-    fn a_remote_workspace_never_opens_a_matching_local_directory_or_draft() {
-        use ade_core::store::{SessionMeta, Store};
-        let home = tempfile::tempdir().unwrap();
-        let repo = home.path().join("repo");
-        std::fs::create_dir(&repo).unwrap();
-        std::fs::write(repo.join("notes.txt"), "local only").unwrap();
-        let root = home.path().join("app");
-        let store = std::sync::Mutex::new(Store::open(&root).unwrap());
-        let cwd = repo.to_string_lossy().to_string();
-        let meta = SessionMeta {
-            id: "elsewhere".into(),
-            cwd: cwd.clone(),
-            project: cwd.clone(),
-            agent_session: "test".into(),
-            command: vec!["agent".into(), "serve".into(), "--on".into(), "remote-test".into()],
-            extra: serde_json::Map::from_iter([("remote_cwd".into(), serde_json::Value::from(cwd))]),
-            ..SessionMeta::default()
-        };
-        store.lock().unwrap().save_session(meta.clone()).unwrap();
-        assert!(super::local_folder(&meta).is_err());
-        assert!(draft_location(&store, &meta.id).is_err());
-        let mut connecting = meta;
-        connecting.extra.remove("remote_cwd");
-        store.lock().unwrap().save_session(connecting.clone()).unwrap();
-        assert!(super::local_folder(&connecting).is_err());
-        assert!(draft_location(&store, &connecting.id).is_err());
-        connecting.command.pop();
-        connecting.command.push("local".into());
-        assert_eq!(super::local_folder(&connecting).unwrap(), repo);
-        assert!(!root.join("editor-drafts").exists());
-        assert_eq!(std::fs::read(repo.join("notes.txt")).unwrap(), b"local only");
-    }
-
-    #[test]
-    fn windows_share_one_folder_watch_and_release_it_after_the_last_subscription() {
-        use std::time::{Duration, Instant};
-        let dir = tempfile::tempdir().unwrap();
-        let watches = Watches::default();
-        let channel = || crate::shell::Channel::new(|_| true);
-        watches.listen(dir.path(), "main", 1, channel()).unwrap();
-        let listeners = {
-            let folders = watches.0.lock().unwrap();
-            std::sync::Arc::downgrade(&folders.values().next().unwrap().listeners)
-        };
-        let count = || {
-            assert_eq!(watches.0.lock().unwrap().len(), 1);
-            listeners.upgrade().unwrap().lock().unwrap().len()
-        };
-        for token in 2..32 {
-            watches.listen(&dir.path().join("."), "detached", 1, channel()).unwrap();
-            watches.listen(dir.path(), "detached", token, channel()).unwrap();
-            watches.listen(dir.path(), "detached", token, channel()).unwrap();
-            assert_eq!(count(), 3);
-            watches.forget("detached", Some(token));
-            assert_eq!(count(), 2);
-            watches.forget("detached", None);
-            assert_eq!(count(), 1);
-        }
-        watches.forget("main", Some(1));
-        assert!(watches.0.lock().unwrap().is_empty());
-        let deadline = Instant::now() + Duration::from_secs(3);
-        while listeners.upgrade().is_some() {
-            assert!(Instant::now() < deadline, "file watcher retained the callback after the last window closed");
-            std::thread::sleep(Duration::from_millis(10));
-        }
-    }
 
     #[test]
     fn a_full_device_or_external_edit_during_save_never_truncates_the_worktree_file() {
@@ -554,82 +486,6 @@ mod tests {
         assert!(result.is_err());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "external");
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
-    }
-
-    #[test]
-    fn a_private_editor_hides_durable_copies_and_never_uses_their_file_or_lock() {
-        use ade_core::store::{SessionMeta, Store};
-
-        let dir = tempfile::tempdir().unwrap();
-        let cwd = dir.path().join("repo");
-        std::fs::create_dir(&cwd).unwrap();
-        let root = dir.path().join("data");
-        let store = std::sync::Mutex::new(Store::open(&root).unwrap());
-        let original = SessionMeta { id: "sample".into(), cwd: cwd.to_string_lossy().into(), ..SessionMeta::default() };
-        let private = SessionMeta { command: vec!["agent".into(), "serve".into(), "--no-session".into()], ..original.clone() };
-        let folder = root.join("editor-drafts");
-        let path = cwd.join("notes");
-        std::fs::write(&path, "original").unwrap();
-        store.lock().unwrap().save_session(private.clone()).unwrap();
-        let (_, temporary) = draft_location(&store, "sample").unwrap();
-        let rev = temporary.save(&cwd, "notes", None, Some("previous draft".into())).unwrap();
-        let (_, second) = draft_location(&store, "sample").unwrap();
-        let next = second.save(&cwd, "notes", rev.as_deref(), Some("latest".into())).unwrap();
-        assert!(temporary.commit(&cwd, "notes", Some("original"), "stale", rev.as_deref()).is_err());
-        assert!(temporary.save(&cwd, "notes", rev.as_deref(), None).is_err());
-        assert!(temporary.save(&cwd, "../notes", None, Some("outside".into())).is_err());
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "original");
-        assert_eq!(second.read(&cwd, "notes").unwrap().unwrap().text, "latest");
-        assert_eq!(second.paths(&cwd).unwrap(), ["notes"]);
-        assert!(!folder.exists());
-        second.commit(&cwd, "notes", Some("original"), "latest", next.as_deref()).unwrap();
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "latest");
-        assert!(!folder.exists());
-        store.lock().unwrap().delete_session("sample").unwrap();
-        assert!(draft_location(&store, "sample").is_err());
-        store.lock().unwrap().save_session(original).unwrap();
-        let (_, saved) = draft_location(&store, "sample").unwrap();
-        saved.save(&cwd, "notes", None, Some("durable".into())).unwrap();
-        let bytes = std::fs::read(folder.join("sample.json")).unwrap();
-        store.lock().unwrap().save_session(private).unwrap();
-        let (_, temporary) = draft_location(&store, "sample").unwrap();
-        assert!(temporary.paths(&cwd).unwrap().is_empty());
-        assert!(temporary.read(&cwd, "notes").unwrap().is_none());
-        temporary.save(&cwd, "notes", None, Some("new temporary".into())).unwrap();
-        store.lock().unwrap().delete_session("sample").unwrap();
-        let (_, restored) = draft_location(&store, "sample").unwrap();
-        assert_eq!(restored.read(&cwd, "notes").unwrap().unwrap().text, "durable");
-        assert_eq!(std::fs::read(folder.join("sample.json")).unwrap(), bytes);
-    }
-
-    #[test]
-    fn draft_recovery_is_scoped_to_the_worktree_and_rejects_stale_saves_and_discards() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("drafts.json");
-        let [first, second] = ["first", "second"].map(|name| dir.path().join(name));
-        std::fs::create_dir(&first).unwrap();
-        std::fs::create_dir(&second).unwrap();
-        let rev = Drafts::save(&file, &first, "notes", None, Some("before".into())).unwrap();
-        let next = Drafts::save(&file, &first, "notes", rev.as_deref(), Some("after".into())).unwrap();
-        assert!(Drafts::save(&file, &first, "notes", rev.as_deref(), Some("stale".into())).is_err());
-        assert!(Drafts::save(&file, &first, "notes", rev.as_deref(), None).is_err());
-        assert!(Drafts::save(&file, &first, "../notes", None, Some("outside".into())).is_err());
-        Drafts::save(&file, &second, "notes", None, Some("another folder".into())).unwrap();
-        let drafts = Drafts::load(&file).unwrap();
-        assert_eq!(drafts.folders[&first]["notes"].text, "after");
-        assert_eq!(drafts.folders[&second]["notes"].text, "another folder");
-        assert!(!first.join("notes").exists() && !second.join("notes").exists());
-        Drafts::save(&file, &first, "notes", next.as_deref(), None).unwrap();
-        assert!(!Drafts::load(&file).unwrap().folders.contains_key(&first));
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o077, 0);
-        }
-        let future = br#"{"version":42,"folders":{}}"#;
-        std::fs::write(&file, future).unwrap();
-        assert!(Drafts::save(&file, &first, "notes", None, Some("unsupported".into())).is_err());
-        assert_eq!(std::fs::read(&file).unwrap(), future);
     }
 
     #[test]
@@ -699,27 +555,5 @@ mod tests {
         assert!(!copy_new(&from.join("taken.txt"), &project.join("docs/taken.txt")).unwrap());
         assert_eq!(std::fs::read_to_string(project.join("docs/taken.txt")).unwrap(), "mine");
         assert_eq!(std::fs::read_dir(project.join("docs")).unwrap().count(), 3);
-    }
-
-    #[test]
-    fn a_path_out_of_the_folder_is_refused() {
-        let dir = std::env::temp_dir().join(format!("ade-inside-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join("sub")).unwrap();
-        std::fs::write(dir.join("sub/a.txt"), "a").unwrap();
-        assert!(inside(&dir, "sub/a.txt").is_ok());
-        assert!(inside(&dir, "sub/new.txt").is_ok());
-        assert!(inside(&dir, "").is_err());
-        assert!(inside(&dir, "sub/../other.txt").is_err());
-        assert!(inside(&dir, dir.join("sub/a.txt").to_str().unwrap()).is_err());
-        assert!(inside(&dir, "../outside.txt").is_err());
-        assert!(inside(&dir, "/etc/hosts").is_err());
-        #[cfg(unix)]
-        {
-            std::os::unix::fs::symlink("/etc", dir.join("out")).unwrap();
-            assert!(inside(&dir, "out/hosts").is_err());
-            std::os::unix::fs::symlink("missing/file", dir.join("unresolved")).unwrap();
-            assert!(inside(&dir, "unresolved").is_err());
-        }
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

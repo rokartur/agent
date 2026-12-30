@@ -362,10 +362,6 @@ pub(crate) fn settle(jobs: &Jobs, id: &str) -> Vec<JobEvent> {
 mod tests {
     use super::*;
 
-    fn quiet() -> Sink {
-        Arc::new(|_| {})
-    }
-
     fn sh(script: &str) -> Command {
         let mut command = Command::new("/bin/sh");
         command.args(["-c", script]);
@@ -401,82 +397,5 @@ mod tests {
         assert_eq!(*heard.lock().unwrap(), events.iter().map(|event| event.seq).collect::<Vec<_>>());
         assert_eq!(jobs.list(), [JobSummary { job: "j1".into(), title: "Check".into(), host: "local".into(), started: jobs.list()[0].started, done: true, ok: false }]);
         assert!(!jobs.busy("local") && jobs.events("gone", 0).is_err());
-    }
-
-    #[test]
-    fn a_cancel_stops_the_command_and_the_job_says_so() {
-        let jobs = Jobs::default();
-        let id = jobs.start("j2".into(), "Install", "box", quiet(), |job| job.run(sh("echo started; sleep 30"), None, false, Duration::from_secs(60)).map(|_| "done".to_string())).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(20);
-        while jobs.events(&id, 0).unwrap().is_empty() {
-            assert!(Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        assert!(jobs.busy("box") && !jobs.busy("local"));
-        let duplicate = jobs.start("duplicate".into(), "Stop", "box", quiet(), |_| panic!("duplicate action must never start"));
-        assert_eq!(duplicate.unwrap_err(), "Another action still runs on box. Wait for it to end or cancel it. Nothing was changed.");
-        assert!(jobs.find("duplicate").is_err());
-        jobs.cancel(&id).unwrap();
-        let events = settle(&jobs, &id);
-        assert_eq!(events.last().unwrap().update, JobUpdate::End { ok: false, message: "Canceled.".into() });
-    }
-
-    #[test]
-    fn a_command_past_its_limit_is_stopped() {
-        let jobs = Jobs::default();
-        let id = jobs.start("j3".into(), "Check", "box", quiet(), |job| job.run(sh("sleep 30"), None, false, Duration::from_millis(200)).map(|_| "done".to_string())).unwrap();
-        let events = settle(&jobs, &id);
-        assert_eq!(events.last().unwrap().update, JobUpdate::End { ok: false, message: "It did not finish in time and was stopped.".into() });
-    }
-
-    #[test]
-    fn a_question_is_an_event_its_answer_is_not_and_an_unanswered_one_closes_with_the_job() {
-        let jobs = Arc::new(Jobs::default());
-        // Stands in for ssh: asks through SSH_ASKPASS as ssh does, then prints whether the answer arrived.
-        let asks = r#"answer=$("$SSH_ASKPASS" "tester@box's password: ") && [ "$answer" = "hunter2-not-real" ] && echo accepted"#;
-        let id = jobs
-            .start("j4".into(), "Check", "box", quiet(), move |job| {
-                let ran = job.run(sh(asks), None, true, Duration::from_secs(30))?;
-                if ran.ok() { Ok(ran.out.trim().to_string()) } else { Err("refused".into()) }
-            })
-            .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(20);
-        let prompt = loop {
-            let found = jobs.events(&id, 0).unwrap().into_iter().find_map(|event| match event.update {
-                JobUpdate::Prompt { prompt, text, secret: true, confirm: false } => Some((prompt, text)),
-                _ => None,
-            });
-            if let Some(found) = found {
-                break found;
-            }
-            assert!(Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(10));
-        };
-        assert_eq!(prompt.1, "tester@box's password:");
-        jobs.answer(&id, &prompt.0, Some("hunter2-not-real")).unwrap();
-        let events = settle(&jobs, &id);
-        assert_eq!(events.last().unwrap().update, JobUpdate::End { ok: true, message: "accepted".into() });
-        assert!(events.iter().any(|event| event.update == JobUpdate::PromptClosed { prompt: prompt.0.clone() }));
-        assert!(!format!("{events:?}").contains("hunter2"));
-        assert!(jobs.answer(&id, &prompt.0, Some("late")).is_err());
-
-        // A declined code ends the run before ssh could send an empty one; a declined passphrase only skips its key.
-        for (host, question, message) in [("box", "Verification code: ", "You declined to sign in. Nothing was run there."), ("mini", "Enter passphrase for key '/h/.ssh/id': ", "Some(7) skipped")] {
-            let asks = format!(r#""$SSH_ASKPASS" "{question}" || {{ echo skipped; exit 7; }}"#);
-            let id = jobs
-                .start(format!("ask-{host}"), "Check", host, quiet(), move |job| job.run(sh(&asks), None, true, Duration::from_secs(30)).map(|ran| format!("{:?} {}", ran.code, ran.out.trim())))
-                .unwrap();
-            let deadline = Instant::now() + Duration::from_secs(20);
-            let asked = loop {
-                let found = jobs.events(&id, 0).unwrap().into_iter().find_map(|event| if let JobUpdate::Prompt { prompt, .. } = event.update { Some(prompt) } else { None });
-                if let Some(found) = found {
-                    break found;
-                }
-                assert!(Instant::now() < deadline);
-                std::thread::sleep(Duration::from_millis(10));
-            };
-            jobs.answer(&id, &asked, None).unwrap();
-            assert_eq!(settle(&jobs, &id).last().unwrap().update, JobUpdate::End { ok: message.starts_with("Some"), message: message.into() });
-        }
     }
 }

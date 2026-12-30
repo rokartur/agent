@@ -13,8 +13,6 @@ mod settings;
 
 pub use call::LinkedCall;
 pub use data::view;
-#[cfg(test)]
-pub use model::tests as fixtures;
 pub use model::{Kind, plural, read_sessions, read_transcript};
 pub use requests::LinkRequests;
 pub use session::watch;

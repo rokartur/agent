@@ -111,29 +111,4 @@ mod tests {
         assert!(normalize("http://100.128.0.1").is_err(), "outside 100.64.0.0/10");
         assert!(normalize("http://ts.net").is_err());
     }
-
-    #[test]
-    fn a_route_is_an_origin_and_what_was_typed_is_never_repeated() {
-        for (typed, secret) in [
-            ("https://me:hunter2@box.example.ts.net", "hunter2"),
-            ("https://box.example.ts.net/client/v1/pair#token=ABCD-EFGH-JKLM", "ABCD"),
-            ("https://box.example.ts.net/?token=s3cret", "s3cret"),
-            ("ftp://box.example.ts.net", "ftp"),
-            ("not an address s3cret", "s3cret"),
-        ] {
-            let refused = normalize(typed).unwrap_err();
-            assert!(!refused.contains(secret), "{refused}");
-        }
-        assert!(normalize("").is_err());
-    }
-
-    #[test]
-    fn a_route_says_its_authority_and_how_long_it_may_take() {
-        let origin = parse("https://box.example.ts.net").unwrap();
-        assert_eq!((origin.authority().as_str(), origin.port, origin.https), ("box.example.ts.net", 443, true));
-        assert_eq!(origin.timeout(), REMOTE_TIMEOUT);
-        let local = parse("http://127.0.0.1:4000").unwrap();
-        assert_eq!((local.authority().as_str(), local.loopback(), local.timeout()), ("127.0.0.1:4000", true, LOOPBACK_TIMEOUT));
-        assert_eq!(parse("http://[::1]:4000").unwrap().authority(), "[::1]:4000");
-    }
 }

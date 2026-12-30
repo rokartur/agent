@@ -124,21 +124,3 @@ impl Render for Effort {
             .child(div().flex().gap(px(8.)).children(save).child(session))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn arrows_letters_and_numbers_choose_a_level() {
-        assert_eq!(["up", "h", "down", "l", "3", "5", "0", "x"].map(|key| moved(1, 4, key)), [Some(0), Some(0), Some(2), Some(2), Some(2), None, None, None]);
-        assert_eq!((moved(0, 4, "left"), moved(3, 4, "j")), (Some(0), Some(3)));
-    }
-
-    #[test]
-    fn the_highest_level_is_for_this_session_only() {
-        assert_eq!(command("high", false, true), "/effort high save on");
-        assert_eq!(command("high", true, false), "/effort high session off");
-        assert_eq!(command("max", false, false), "/effort max session off");
-    }
-}

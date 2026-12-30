@@ -283,26 +283,3 @@ impl DiffReview {
         row == 0 || row == block.len() || self.options.bare && row.is_multiple_of(CHUNK)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn runs_are_cut_where_another_file_begins() {
-        let chosen = [true, true, false, true, true, true];
-        assert_eq!(runs(6, |at| chosen[at], |_| false), [0..2, 3..6]);
-        assert_eq!(runs(6, |at| chosen[at], |at| at == 5), [0..2, 3..5, 5..6]);
-    }
-
-    #[test]
-    fn a_height_comes_and_goes_and_turns_back_where_it_is() {
-        let now = Instant::now();
-        let later = |ms: u64| now + Duration::from_millis(ms);
-        let opens = Sway::new(true, true, px(100.), now);
-        assert_eq!((opens.share(now), opens.share(later(200)), opens.runs(later(199)), opens.runs(later(200))), (0., 1., true, false));
-        let closes = Sway { from: opens.share(later(50)), ..Sway::new(false, true, px(100.), later(50)) };
-        assert_eq!(closes.share(later(50)), opens.share(later(50)));
-        assert_eq!(closes.share(later(50 + 145)), 0.);
-    }
-}

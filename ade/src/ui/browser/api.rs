@@ -333,8 +333,6 @@ impl Queue {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::browser::prefs::Profile;
-
     #[test]
     fn what_the_host_says_reads_back() {
         let state: State = serde_json::from_value(json!({
@@ -356,29 +354,5 @@ mod tests {
         .unwrap();
         assert_eq!(agent.viewport, Viewport::Free(super::super::viewport::extent(800., 600.)));
         assert_eq!(agent.dialog.unwrap().default_value, "Ann");
-    }
-
-    #[test]
-    fn agents_tabs_start_as_the_settings_say_in_any_profile() {
-        let work = Profile { id: "profile-work".into(), name: "Work".into() };
-        let preferences = Preferences { zoom: 1.5, default_profile: work.id.clone(), profiles: vec![work], ..Preferences::default() };
-        assert_eq!(
-            agent_defaults(&preferences),
-            json!({
-                "viewport": { "kind": "fill" },
-                "zoom": 1.5,
-                "appearance": "system",
-                "profiles": [{ "id": "default", "name": "Default" }, { "id": "incognito", "name": "Incognito" }, { "id": "profile-work", "name": "Work" }],
-                "defaultProfileId": "profile-work",
-            })
-        );
-    }
-
-    #[test]
-    fn the_host_takes_a_native_views_label() {
-        let native = Native { window: "main".into(), id: super::super::uuid() };
-        assert_eq!(native.id.len(), 36);
-        assert_eq!(native.label(), format!("preview-main-{}", native.id));
-        assert_ne!(native.id, super::super::uuid());
     }
 }

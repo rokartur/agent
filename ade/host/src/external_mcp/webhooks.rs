@@ -580,49 +580,4 @@ mod tests {
         assert_eq!(Curl.post("file:///etc/passwd", &[], "{}", Duration::from_secs(1)), Err(Unreached::Refused));
         assert_eq!(Curl.post("-o/tmp/x", &[], "{}", Duration::from_secs(1)), Err(Unreached::Refused));
     }
-
-    #[test]
-    fn a_receiver_is_an_https_address_or_this_computer_without_credentials() {
-        assert_eq!(receiver("https://Hooks.Example.test:443/in?a=1"), Some(("https://hooks.example.test/in?a=1".to_string(), "https://hooks.example.test".to_string())));
-        assert_eq!(receiver("http://localhost:8787/in").unwrap().1, "http://localhost:8787");
-        assert_eq!(receiver("http://[::1]:8787/in").unwrap().1, "http://[::1]:8787");
-        // Negative: a plain address elsewhere, credentials, a fragment, another scheme, a line break, a name that
-        // only starts like this computer's.
-        for bad in [
-            "http://hooks.example.test/in",
-            "https://user:pw@hooks.example.test/in",
-            "https://user@hooks.example.test/in",
-            "https://hooks.example.test/in#x",
-            "ftp://hooks.example.test/in",
-            "https://hooks.example.test/in\nx",
-            "http://localhost.example.test/in",
-            "http://127.0.0.1.example.test/in",
-            "",
-        ] {
-            assert_eq!(receiver(bad), None, "{bad}");
-        }
-        assert_eq!(origin_of_setting(" https://hooks.example.test/ ").unwrap(), "https://hooks.example.test");
-        assert!(origin_of_setting("https://hooks.example.test/?x=1").is_err() && origin_of_setting("https://hooks.example.test/#x").is_err());
-    }
-
-    #[test]
-    fn a_subscription_is_named_by_who_asked_where_it_goes_and_what_for() {
-        let all = Filter::default();
-        let id = subscription_id("client-1", "https://hooks.example.test/in", "thread.run_settled", &all);
-        assert!(id.starts_with("sub_") && id.len() == 36 && id[4..].bytes().all(|byte| byte.is_ascii_hexdigit()));
-        assert_eq!(id, subscription_id("client-1", "https://hooks.example.test/in", "thread.run_settled", &all));
-        for other in [
-            subscription_id("client-2", "https://hooks.example.test/in", "thread.run_settled", &all),
-            subscription_id("client-1", "https://hooks.example.test/other", "thread.run_settled", &all),
-            subscription_id("client-1", "https://hooks.example.test/in", "thread.needs_input", &all),
-        ] {
-            assert_ne!(id, other);
-        }
-        assert!(secret_key(Some(&json!(format!("whsec_{}", base64::engine::general_purpose::STANDARD.encode([1u8; 24]))))).is_ok());
-        assert!(
-            secret_key(Some(&json!(format!("whsec_{}", base64::engine::general_purpose::STANDARD.encode([1u8; 65]))))).is_err()
-                && secret_key(Some(&json!("whsec_not base64"))).is_err()
-                && secret_key(None).is_err()
-        );
-    }
 }

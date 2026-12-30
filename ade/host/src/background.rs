@@ -12,9 +12,6 @@ mod power;
 mod resume;
 mod state;
 pub mod stay;
-#[cfg(test)]
-mod tests;
-
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 

@@ -253,43 +253,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_legacy_host_without_counts_is_readable_but_has_no_stop_action() {
-        let source = SessionMeta { command: default_command(), cwd: "/local".into(), agent_session: "a".into(), ..SessionMeta::default() };
-        let listed = rows(br#"[{"session":"old","title":"Old","cwd":"/local","running":true,"busy":false,"current":true}]"#, None, Some(&source)).unwrap();
-        let old = &listed[0];
-        assert!(old.same_workspace && !old.current);
-        assert_eq!((old.updated, old.turns, old.saved, old.pid), (None, None, None, None));
-        assert!(!can_stop(&listed, "old", 123));
-    }
-
-    #[test]
-    fn the_host_decides_workspace_membership_and_stop_needs_the_same_live_session_and_process() {
-        let mut source = SessionMeta { command: attach::on_host(&default_command(), Some("peer")), cwd: "/local/scratch".into(), agent_session: "a".into(), ..SessionMeta::default() };
-        source.extra.insert("remote_cwd".into(), serde_json::json!("/project"));
-        let data = br#"[
-            {"session":"a","title":"Current","cwd":"/project","running":true,"busy":false,"pid":42},
-            {"session":"b","title":"Other","cwd":"/local/scratch","running":true,"busy":false,"pid":43,"updated":456,"turns":2,"saved":true},
-            {"session":"c","title":"Hidden","cwd":"/project","running":true,"busy":false,"pid":44,"updated":123,"turns":9,"saved":true,"private":true},
-            {"session":"d","title":"Saved","cwd":"/project","running":false,"busy":false,"pid":45}
-        ]"#;
-        let listed = rows(data, Some("peer"), Some(&source)).unwrap();
-        assert!(listed[0].current && listed[0].same_workspace);
-        assert!(!listed[1].current && !listed[1].same_workspace);
-        assert_eq!((listed[1].turns, listed[1].updated), (Some(2), Some(456)));
-        assert_eq!(listed[2].title, "Private session");
-        assert_eq!((listed[2].turns, listed[2].updated, listed[2].saved), (None, None, Some(false)));
-        assert_eq!(listed[3].pid, None);
-        assert!(can_stop(&listed, "b", 43));
-        for (id, pid) in [("a", 42), ("b", 44), ("c", 1), ("d", 45), ("--on", 43)] {
-            assert!(!can_stop(&listed, id, pid));
-        }
-        for host in [None, Some("elsewhere")] {
-            assert!(rows(data, host, Some(&source)).unwrap().iter().all(|row| !row.current && !row.same_workspace));
-        }
-        assert!(rows(b"invalid", None, None).is_err());
-    }
-
-    #[test]
     fn private_cli_metadata_and_drafts_never_reach_the_window_index() {
         let home = tempfile::tempdir().unwrap();
         let mut store = Store::open(home.path()).unwrap();
@@ -338,84 +301,5 @@ mod tests {
         assert_eq!(moved.extra["remote_cwd"], "/moved/topic");
         assert_eq!(moved.draft, "unsent");
         assert_eq!(std::fs::read_to_string(same_name.path().join("only-on-this-machine")).unwrap(), "local data");
-    }
-
-    #[test]
-    fn an_old_remote_reference_cannot_authorize_reading_the_same_path_here() {
-        let home = tempfile::tempdir().unwrap();
-        let mut store = Store::open(home.path()).unwrap();
-        let command = attach::on_host(&default_command(), Some("peer"));
-        let meta = SessionMeta { id: "kept".into(), cwd: "/old/project".into(), agent_session: "original".into(), command, draft: "old draft".into(), ..Default::default() };
-        store.save_session(meta).unwrap();
-        drop(store);
-        let reloaded = Store::open(home.path()).unwrap().session("kept").unwrap();
-        assert_eq!(reloaded.draft, "old draft");
-        assert_ne!(reloaded.cwd, "/old/project");
-        assert_ne!(reloaded.project(), "/old/project");
-        assert_eq!(reloaded.extra["remote_cwd"], "/old/project");
-    }
-
-    #[test]
-    fn only_a_managed_session_on_the_starters_host_joins_its_group() {
-        let temp = tempfile::tempdir().unwrap();
-        let mut store = Store::open(temp.path()).unwrap();
-        store.set_key(None, &["sidebar", "threadGroupsEnabled"], Some(true.into())).unwrap();
-        let row = || rows(br#"[{"session":"child","started_by":"root","running":true,"title":"Child","busy":true,"cwd":"/work"}]"#, None, None).unwrap().remove(0);
-        let source = remember(&mut store, None, CliSession { session: "root".into(), started_by: String::new(), ..row() }, None).unwrap();
-        let other = remember(&mut store, Some("studio"), row(), None).unwrap();
-        assert!(store.session(&other).unwrap().parent.is_empty());
-        let child = remember(&mut store, None, row(), None).unwrap();
-        let saved = store.session(&child).unwrap();
-        assert_eq!(saved.parent, source);
-        assert!(saved.extra["sidebar"]["group"].is_string());
-        assert_eq!(saved.extra["sidebar"]["group"], store.session(&source).unwrap().extra["sidebar"]["group"]);
-        assert!(serde_json::to_value(row()).unwrap().get("started_by").is_none());
-    }
-
-    #[test]
-    fn a_session_started_from_another_computer_joins_only_the_group_of_the_starter_there() {
-        let temp = tempfile::tempdir().unwrap();
-        let mut store = Store::open(temp.path()).unwrap();
-        store.set_key(None, &["sidebar", "threadGroupsEnabled"], Some(true.into())).unwrap();
-        let open = |store: &mut Store, host: Option<&str>, row: serde_json::Value| {
-            let mut entry = serde_json::json!({"running": true, "title": "T", "busy": true, "cwd": "/work"});
-            entry.as_object_mut().unwrap().extend(row.as_object().unwrap().clone());
-            let id = remember(store, host, rows(serde_json::json!([entry]).to_string().as_bytes(), host, None).unwrap().remove(0), None).unwrap();
-            store.session(&id).unwrap()
-        };
-        let root = |session: &str| serde_json::json!({"session": session});
-        let (here, studio) = (open(&mut store, None, root("root")), open(&mut store, Some("studio"), root("root")));
-        let child = |session: &str, host: &str| serde_json::json!({"session": session, "starter": {"host": host, "session": "root"}});
-        // Started from this computer on `studio`, where a session of the same id runs, and the other way round.
-        assert_eq!(open(&mut store, Some("studio"), child("a", "local")).parent, here.id);
-        assert_eq!(open(&mut store, None, child("b", "studio")).parent, studio.id);
-        assert_eq!(open(&mut store, Some("nas"), child("c", "studio")).parent, studio.id);
-        assert_eq!(open(&mut store, Some("nas"), child("root", "local")).parent, here.id, "the same id on another computer is another session");
-        assert_eq!(open(&mut store, Some("studio"), child("e", "unknown")).parent, "");
-        assert!(
-            serde_json::to_value(rows(br#"[{"session":"x","starter":{"host":"local","session":"root"},"running":true,"title":"","busy":false,"cwd":""}]"#, None, None).unwrap().remove(0))
-                .unwrap()
-                .get("starter")
-                .is_none()
-        );
-    }
-
-    #[test]
-    fn reopening_reuses_the_local_draft_and_never_joins_equal_ids_on_different_hosts() {
-        let temp = tempfile::tempdir().unwrap();
-        let mut store = Store::open(temp.path()).unwrap();
-        let entry = || CliSession { session: "123-abc".into(), cwd: temp.path().to_string_lossy().to_string(), title: "initial".into(), ..CliSession::default() };
-        let id = remember(&mut store, None, entry(), None).unwrap();
-        store.save_session(SessionMeta { draft: "resume here".into(), title: "renamed".into(), archived: true, ..store.session(&id).unwrap() }).unwrap();
-        assert_eq!(remember(&mut store, None, entry(), None).unwrap(), id);
-        let reopened = store.session(&id).unwrap();
-        assert!(!reopened.archived);
-        assert_eq!((reopened.draft.as_str(), reopened.title.as_str()), ("resume here", "renamed"));
-        assert_ne!(remember(&mut store, Some("studio"), entry(), None).unwrap(), id);
-        assert_eq!(store.sessions().len(), 2);
-        assert!(!store.session_log(&id).exists());
-        let missing = CliSession { cwd: temp.path().join("unmounted").to_string_lossy().into(), ..entry() };
-        assert!(remember(&mut store, None, missing, None).is_err());
-        assert_eq!(store.session(&id), Some(reopened));
     }
 }

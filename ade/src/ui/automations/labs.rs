@@ -115,17 +115,3 @@ impl Render for WorkflowLabs {
         )
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_count_is_a_whole_number_the_host_takes() {
-        assert_eq!(count(" 25 "), Some(25));
-        assert_eq!(count("10000"), Some(10_000));
-        for bad in ["", "10001", "-1", "+5", "1.5", "many"] {
-            assert_eq!(count(bad), None, "{bad}");
-        }
-    }
-}

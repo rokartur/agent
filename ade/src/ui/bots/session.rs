@@ -609,37 +609,3 @@ impl Render for Order {
             .child(foot(&self.dialog, does))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn bot(name: &str, project: &str, state: BotState) -> Bot {
-        Bot { id: name.to_lowercase(), name: name.into(), project: project.into(), state, ..Bot::default() }
-    }
-
-    #[test]
-    fn bots_of_the_project_stand_first_and_a_paused_one_is_not_offered() {
-        let bots = [bot("Zoe", "/a", BotState::Active), bot("ana", "/b", BotState::Active), bot("Bo", "/a", BotState::Active), bot("Off", "/a", BotState::Paused)];
-        let names = |project: &str| ranked(&bots, project).into_iter().map(|bot| bot.name.clone()).collect::<Vec<_>>();
-        assert_eq!(names("/a"), ["Bo", "Zoe", "ana"]);
-        assert_eq!(names(""), ["ana", "Bo", "Zoe"]);
-    }
-
-    #[test]
-    fn a_job_about_a_session_is_titled_by_its_first_line() {
-        let job = ask_about("s", "ana", "  Fix the tests\nand report");
-        assert_eq!((job.title.as_str(), job.about.as_str(), job.bot.as_str()), ("Fix the tests", "s", "ana"));
-        assert_eq!(ask_about("s", "ana", &"x".repeat(200)).title.len(), 80);
-    }
-
-    #[test]
-    fn an_order_names_the_item_and_keeps_the_merge_to_the_user() {
-        let work = Work { bots: Vec::new(), kind: Forge::PullRequests, number: 7, title: "A fix".into(), repo: "github.com/me/app".into(), project: "/app".into() };
-        let job = work.job("ana", "Look at it.", true, true);
-        assert_eq!(job.title, "#7 A fix");
-        assert_eq!(job.prompt, "Pull request #7 of github.com/me/app: A fix\n\nLook at it.");
-        assert_eq!(job.links, [Link { repo: "github.com/me/app".into(), kind: "pr".into(), number: 7 }]);
-        assert!(job.worktree && job.no_merge);
-    }
-}

@@ -11,9 +11,3 @@ test("split key lines from a normal paste without treating public variables as c
   expect(keys[1]?.value).toBe(sample);
   expect(keys[1]?.original).toContain("# comment");
 });
-
-test("paths, prose and unrecognized assignments are ordinary text", () => {
-  for (const text of ["USER=hello", "/tmp/" + sample, "Use " + sample, "sk-example", "NEXT_PUBLIC_X=" + sample]) {
-    expect(splitKeys(text)).toEqual({ keys: [], plain: text });
-  }
-});

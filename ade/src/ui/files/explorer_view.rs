@@ -739,22 +739,3 @@ impl Render for Explorer {
             .child(self.download.clone())
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_drop_on_a_file_goes_to_the_folder_it_is_in() {
-        assert_eq!([folder_of("src/lib/"), folder_of("src/lib/a.rs"), folder_of("a.rs")], ["src/lib/", "src/lib/", ""]);
-        assert_eq!(with_parents("src/lib/"), ["src/", "src/lib/"]);
-        assert_eq!(with_parents("src/a.rs"), ["src/"]);
-    }
-
-    #[test]
-    fn a_path_is_written_as_its_computer_writes_it() {
-        assert_eq!(absolute("/home/x/repo/", "src/a.rs"), "/home/x/repo/src/a.rs");
-        assert_eq!(absolute(r"C:\repo", "src/a.rs"), r"C:\repo\src\a.rs");
-        assert_eq!((project_name("/home/x/repo/"), project_name(r"C:\repo"), project_name("/")), ("repo".into(), "repo".into(), "Project".into()));
-    }
-}

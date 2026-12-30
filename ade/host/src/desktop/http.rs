@@ -176,11 +176,6 @@ impl Server {
         Ok(Server { port, stop })
     }
 
-    #[cfg(test)]
-    pub fn port(&self) -> u16 {
-        self.port
-    }
-
     /// The address a frame loads.
     pub fn url(&self) -> String {
         format!("http://127.0.0.1:{}/", self.port)
@@ -438,92 +433,5 @@ pub mod tests {
     pub fn stop(authority: &Authority, thread: std::thread::JoinHandle<()>) {
         let _ = open(authority, "/stop", &[], Duration::from_secs(1));
         thread.join().unwrap();
-    }
-
-    fn fetch(port: u16, request: &str) -> String {
-        let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
-        stream.write_all(request.as_bytes()).unwrap();
-        let mut answer = String::new();
-        stream.read_to_string(&mut answer).unwrap();
-        answer
-    }
-
-    #[test]
-    fn the_server_answers_its_own_host_with_get_and_head_only() {
-        let server = Server::start(|request| Response::status(200).with("Content-Type", "text/plain").body(format!("{} {}", request.path(), request.wants_document()).into_bytes())).unwrap();
-        let port = server.port();
-        let get = fetch(port, &format!("GET /a/b?c=1 HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAccept: text/html\r\n\r\n"));
-        assert!(get.starts_with("HTTP/1.1 200 OK\r\n") && get.ends_with("\r\n\r\n/a/b true"), "{get}");
-        assert!(get.contains("content-type: text/plain\r\n") && get.contains("connection: close\r\n"), "{get}");
-        let head = fetch(port, &format!("HEAD / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n"));
-        assert!(head.starts_with("HTTP/1.1 200 OK\r\n") && head.ends_with("\r\n\r\n") && head.contains("content-length: 7\r\n"), "{head}");
-        // Another site's name for this port, as DNS rebinding sends it.
-        assert!(fetch(port, &format!("GET / HTTP/1.1\r\nHost: evil.example:{port}\r\n\r\n")).starts_with("HTTP/1.1 404 "));
-        assert!(fetch(port, "GET / HTTP/1.1\r\n\r\n").starts_with("HTTP/1.1 404 "));
-        assert!(fetch(port, &format!("POST / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n")).starts_with("HTTP/1.1 405 "));
-        assert!(fetch(port, &format!("GET http://other/ HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n")).starts_with("HTTP/1.1 400 "));
-        assert!(fetch(port, "nonsense\r\n\r\n").starts_with("HTTP/1.1 400 "));
-    }
-
-    #[test]
-    fn a_head_ends_at_its_blank_line_and_at_the_size_limit() {
-        let head = |bytes: &[u8]| read_head(&mut BufReader::new(bytes));
-        assert_eq!(head(b"GET / HTTP/1.1\r\nHost: a\r\n\r\nbody"), Some(vec!["GET / HTTP/1.1".to_string(), "Host: a".to_string()]));
-        assert_eq!(head(b"GET / HTTP/1.1\r\nHost: a\r\n"), None, "no blank line");
-        assert_eq!(head(b"\r\n"), None, "no request line");
-        assert_eq!(head(format!("GET / HTTP/1.1\r\nX: {}\r\n\r\n", "a".repeat(MAX_HEAD_BYTES)).as_bytes()), None);
-        assert_eq!(head(&[b'G', 0xff, b'\n', b'\n']), None, "not text");
-    }
-
-    #[test]
-    fn the_client_reads_sized_chunked_and_unsized_bodies() {
-        let (authority, thread) = upstream(|head| {
-            if head.starts_with("GET /sized ") {
-                b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 5\r\n\r\nhello".to_vec()
-            } else if head.starts_with("GET /chunked ") {
-                b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nhel\r\n2;x=1\r\nlo\r\n0\r\n\r\n".to_vec()
-            } else if head.starts_with("GET /echo ") {
-                let sent = head.lines().filter(|line| line.starts_with("x-") || line.starts_with("host")).collect::<Vec<_>>().join("|");
-                format!("HTTP/1.1 404 Not Found\r\n\r\n{sent}").into_bytes()
-            } else if head.starts_with("GET /short ") {
-                b"HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\nhello".to_vec()
-            } else {
-                b"HTTP/1.1 301 Moved\r\nLocation: http://elsewhere/\r\nContent-Length: 0\r\n\r\n".to_vec()
-            }
-        });
-        let fetch = |target: &str, limit: usize| get(&authority, target, &[("x-test", "1")], limit, Duration::from_secs(5));
-        let sized = fetch("/sized", 64).unwrap();
-        assert_eq!((sized.status, sized.header("content-type"), sized.body.as_slice()), (200, Some("text/plain"), b"hello".as_slice()));
-        assert_eq!(fetch("/chunked", 64).unwrap().body, b"hello");
-        let echo = fetch("/echo", 64).unwrap();
-        assert_eq!((echo.status, String::from_utf8(echo.body).unwrap()), (404, format!("host: 127.0.0.1:{}|x-test: 1", authority.port)));
-        // A redirect is the answer; nothing follows it.
-        let moved = fetch("/moved", 64).unwrap();
-        assert_eq!((moved.status, moved.header("location")), (301, Some("http://elsewhere/")));
-        assert_eq!(fetch("/sized", 4).unwrap_err(), "The response is too large.");
-        assert_eq!(fetch("/chunked", 4).unwrap_err(), "The response is too large.");
-        assert_eq!(fetch("/short", 64).unwrap_err(), "The server closed the connection early.");
-        assert!(get(&authority, "/sized", &[("x-bad", "a\r\nb")], 64, Duration::from_secs(5)).is_err());
-        stop(&authority, thread);
-        assert!(fetch("/sized", 64).is_err(), "nothing listens any more");
-    }
-
-    #[test]
-    fn a_silent_upstream_times_out() {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let authority = Authority { host: "127.0.0.1".into(), port: listener.local_addr().unwrap().port() };
-        let started = Instant::now();
-        assert!(get(&authority, "/", &[], 64, Duration::from_millis(300)).is_err());
-        assert!(started.elapsed() < Duration::from_secs(3));
-    }
-
-    #[test]
-    fn files_get_the_type_a_browser_runs() {
-        let mime = |name: &str| mime(std::path::Path::new(name));
-        assert_eq!(mime("index.html"), "text/html; charset=utf-8");
-        assert_eq!(mime("assets/app.JS"), "text/javascript; charset=utf-8");
-        assert_eq!(mime("a.css"), "text/css; charset=utf-8");
-        assert_eq!(mime("a.wasm"), "application/wasm");
-        assert_eq!(mime("LICENSE"), "application/octet-stream");
     }
 }

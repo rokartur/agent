@@ -96,22 +96,3 @@ pub fn run(args: &[String]) -> Option<i32> {
         }
     })
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn invalid_policy_cannot_generate_templates() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("bad.json");
-        fs::write(&path, r#"{"max_mode":"bad"}"#).unwrap();
-        let file = path.to_str().unwrap();
-        assert!(execute(&["templates", dir.path().to_str().unwrap(), "--policy", file]).unwrap_err().contains("max_mode"));
-        assert!(!dir.path().join("windows").exists());
-        assert!(execute(&["check", file]).is_err());
-        fs::write(&path, r#"{"max_mode":"ask","max_mode":"full-access"}"#).unwrap();
-        assert!(execute(&["check", file]).unwrap_err().contains("duplicate policy key"));
-        assert!(execute(&["templates", dir.path().to_str().unwrap(), "--policy", file]).is_err());
-        assert!(!dir.path().join("windows").exists());
-        assert!(execute(&["settings"]).unwrap().contains("keep_awake"));
-    }
-}

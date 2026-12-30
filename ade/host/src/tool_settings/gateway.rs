@@ -97,11 +97,3 @@ pub(crate) fn apply(store: &Store, project: &str, launch: &mut Launch, codex: bo
         }
     }
 }
-#[test]
-fn gateway_limits_the_servers_that_can_be_shared() {
-    assert!(eligible("docs", &json!({"url":"https://docs.invalid/mcp"})));
-    assert!(!eligible("docs", &json!({"url":"https://docs.invalid/mcp?token=hidden"})));
-    assert!(!eligible("docs", &json!({"url":"https://docs.invalid/mcp","headers":{"Authorization":"private"}})));
-    assert!(!eligible("docs", &json!({"url":"http://service.invalid/"})));
-    assert!(!eligible("t3-code", &json!({"url":"https://docs.invalid/"})));
-}

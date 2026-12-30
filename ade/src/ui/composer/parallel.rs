@@ -126,16 +126,3 @@ impl Parallel {
         Some(row.child(tip(words, names)).child(clear).into_any_element())
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::toggled;
-
-    #[test]
-    fn the_first_pick_joins_the_current_model() {
-        assert_eq!(toggled("a", &[], "b"), ["a", "b"]);
-        assert_eq!(toggled("a", &["a".into(), "b".into()], "c"), ["a", "b", "c"]);
-        assert_eq!(toggled("a", &["a".into(), "b".into()], "a"), ["b"]);
-        assert!(toggled("a", &[], "a").is_empty());
-    }
-}

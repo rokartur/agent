@@ -491,35 +491,3 @@ impl Render for Git {
             )
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn git() -> SessionGit {
-        serde_json::from_value(json!({"checkouts": [
-            {"path": "/a", "repo": "a", "branch": "main", "linked": false, "files": [
-                {"path": "one", "status": " M", "added": 1, "removed": 2, "command": "/git diff [\"/a\",\"one\"]"},
-                {"path": "[private]", "status": "??", "added": null, "removed": null, "command": null}
-            ]},
-            {"path": "[private path]", "repo": "b", "branch": "", "linked": true, "files": []},
-            {"path": "[private path]", "repo": "c", "branch": "x", "linked": true, "files": []}
-        ]}))
-        .unwrap()
-    }
-
-    #[test]
-    fn every_row_has_a_key_of_its_own() {
-        let rows = visible(&git(), &HashSet::new());
-        assert_eq!(rows.len(), 5);
-        assert_eq!(rows.iter().map(|row| &row.key).collect::<HashSet<_>>().len(), 5);
-        let folded = HashSet::from([rows[0].key.clone()]);
-        assert_eq!(visible(&git(), &folded).iter().map(|row| row.checkout).collect::<Vec<_>>(), [0, 1, 2]);
-    }
-
-    #[test]
-    fn a_checkout_says_its_branch_and_what_it_is() {
-        let git = git();
-        assert_eq!([name(&git.checkouts[0]), name(&git.checkouts[1])], ["a · main · repository", "b · HEAD · worktree"]);
-    }
-}

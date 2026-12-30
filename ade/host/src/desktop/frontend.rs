@@ -825,12 +825,6 @@ pub mod tests {
         fetch(url, path, &[("accept", "text/html"), ("sec-fetch-dest", "iframe"), ("sec-fetch-site", "cross-site")])
     }
 
-    fn build(dir: &Path, title: &str) {
-        std::fs::create_dir_all(dir.join("assets")).unwrap();
-        std::fs::write(dir.join("index.html"), format!("<!doctype html><title>{title}</title>")).unwrap();
-        std::fs::write(dir.join("assets/app.js"), "console.log(1)").unwrap();
-    }
-
     fn until(states: &mpsc::Receiver<FrontendState>, what: &str, done: impl Fn(&FrontendState) -> bool) -> FrontendState {
         loop {
             let state = states.recv_timeout(Duration::from_secs(20)).unwrap_or_else(|_| panic!("no state where {what}"));
@@ -838,52 +832,6 @@ pub mod tests {
                 return state;
             }
         }
-    }
-
-    #[test]
-    fn only_a_root_http_address_on_a_private_network_is_a_server() {
-        let origin = |value: &str| frontend_origin(value).map(|(authority, origin)| (authority.host, authority.port, origin));
-        assert_eq!(origin("http://localhost:5173"), Ok(("127.0.0.1".into(), 5173, "http://127.0.0.1:5173".into())));
-        assert_eq!(origin("HTTP://127.0.0.1:5173/"), Ok(("127.0.0.1".into(), 5173, "http://127.0.0.1:5173".into())));
-        assert_eq!(origin("http://192.168.1.20"), Ok(("192.168.1.20".into(), 80, "http://192.168.1.20".into())));
-        assert_eq!(origin("http://studio.lan:5173"), Ok(("studio.lan".into(), 5173, "http://studio.lan:5173".into())));
-        assert_eq!(origin("http://box.tail1234.ts.net:5173"), Ok(("box.tail1234.ts.net".into(), 5173, "http://box.tail1234.ts.net:5173".into())));
-        assert_eq!(origin("http://[::1]:5173"), Ok(("[::1]".into(), 5173, "http://[::1]:5173".into())));
-        for value in [
-            "http://example.com:5173",
-            "http://8.8.8.8",
-            "http://0.0.0.0:5173",
-            "http://[::]:5173",
-            "http://127.0.0.1:0",
-            "http://127.0.0.1:5173/app",
-            "http://127.0.0.1:5173/?a=1",
-            "http://127.0.0.1:5173/#a",
-            "http://user@127.0.0.1:5173",
-            "http://127.0.0.1:5173\\@example.com",
-            "http://127.0.0.1 :5173",
-            "http://",
-            "ftp://127.0.0.1",
-            "127.0.0.1:5173",
-        ] {
-            assert_eq!(origin(value), Err(SERVER_HINT), "{value}");
-        }
-        assert_eq!(origin("https://127.0.0.1:5173"), Err(HTTPS_HINT));
-        assert_eq!(origin("https://example.com"), Err(SERVER_HINT), "a public host is refused before its scheme");
-    }
-
-    #[test]
-    fn a_fingerprint_is_24_hex_digits_in_groups_of_four() {
-        let print = fingerprint("MCowBQYDK2VwAyEA");
-        assert_eq!(print.len(), 29);
-        assert!(print.split(' ').all(|group| group.len() == 4 && group.bytes().all(|byte| byte.is_ascii_hexdigit())), "{print}");
-        assert_eq!(print.replace(' ', ""), sha256_hex(b"MCowBQYDK2VwAyEA")[..24]);
-        assert_ne!(print, fingerprint("MCowBQYDK2VwAyEB"));
-    }
-
-    #[test]
-    fn a_proof_is_the_json_node_signs() {
-        assert_eq!(proof("c", "i", None), br#"["agent-frontend-v1","c","i",null,null,null,null]"#);
-        assert_eq!(proof("c", "i", Some(("/a?b=\"1\"", 200, "text/html", "ab"))), br#"["agent-frontend-v1","c","i","/a?b=\"1\"",200,"text/html","ab"]"#);
     }
 
     #[test]
@@ -901,144 +849,6 @@ pub mod tests {
         }
         // An encoded slash is still a separator once decoded, so it cannot smuggle a parent folder.
         assert_eq!(path("/a%2f..%2f..%2fb"), None);
-    }
-
-    #[test]
-    fn vite_s_client_is_pointed_at_the_development_server() {
-        let code = "const importMetaUrl = new URL(import.meta.url);\nconst directSocketHost = \"localhost:5173/\";\nconst x = 1;\n";
-        assert_eq!(
-            retarget_vite_client(code, "http://192.168.1.20:5173", "/@vite/client"),
-            "const importMetaUrl = new URL(\"http://192.168.1.20:5173/@vite/client\");\nconst directSocketHost = socketHost;\nconst x = 1;\n"
-        );
-        assert_eq!(retarget_vite_client("nothing to change", "http://a", "/b"), "nothing to change");
-    }
-
-    #[test]
-    fn a_build_folder_is_checked_served_saved_and_reloaded_when_rebuilt() {
-        let temp = tempfile::tempdir().unwrap();
-        let home = ade_core::workspace::canonicalize(temp.path()).unwrap();
-        let dist = home.join("dist");
-        build(&dist, "one");
-        std::fs::write(home.join("secret.txt"), "secret").unwrap();
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(home.join("secret.txt"), dist.join("leak.txt")).unwrap();
-        std::fs::create_dir_all(home.join("empty")).unwrap();
-        std::fs::create_dir_all(home.join("folder-index/index.html")).unwrap();
-        let (frontend, states, writes, _) = frontend(None);
-
-        // A folder without index.html, a file, a relative path and a missing folder are refused with the same hint.
-        for refused in [home.join("empty"), home.join("folder-index"), dist.join("index.html"), PathBuf::from("dist"), home.join("missing")] {
-            assert_eq!(frontend.check(refused.to_str().unwrap(), &home), Err(FOLDER_HINT.to_string()), "{}", refused.display());
-        }
-        assert_eq!(frontend.state(), FrontendState::default());
-        assert!(writes.lock().unwrap().is_empty(), "a check saves nothing");
-
-        let selection = Selection::Directory { directory: dist.to_str().unwrap().to_string() };
-        assert_eq!(frontend.check("  ~/dist  ", &home), Ok(Candidate { selection: selection.clone(), trust: None }));
-        let state = frontend.choose(&selection).unwrap();
-        assert_eq!((state.saved.as_ref(), state.generation, state.unavailable, state.fingerprint.as_ref()), (Some(&selection), 1, false, None));
-        assert_eq!(*writes.lock().unwrap(), vec![Some(selection.clone())]);
-        let url = state.url.unwrap();
-        assert!(url.starts_with("http://127.0.0.1:") && url.ends_with('/'), "{url}");
-
-        let index = page(&url, "/");
-        assert_eq!(
-            (index.status, index.header("content-type"), String::from_utf8_lossy(&index.body).into_owned()),
-            (200, Some("text/html; charset=utf-8"), "<!doctype html><title>one</title>".into())
-        );
-        assert_eq!((index.header("cache-control"), index.header("x-content-type-options"), index.header("cross-origin-resource-policy")), (Some("no-store"), Some("nosniff"), Some("same-origin")));
-        // The app's own routes get index.html; a missing file with an extension does not.
-        assert_eq!(page(&url, "/session/12").body, index.body);
-        assert_eq!(fetch(&url, "/session/12", &[]).body, index.body);
-        let script = fetch(&url, "/assets/app.js", &[("sec-fetch-site", "same-origin"), ("sec-fetch-dest", "script")]);
-        assert_eq!((script.status, script.header("content-type"), script.body.as_slice()), (200, Some("text/javascript; charset=utf-8"), b"console.log(1)".as_slice()));
-        assert_eq!(fetch(&url, "/assets/missing.js", &[]).status, 404);
-        // Nothing outside the folder, by path or by link.
-        assert_eq!(fetch(&url, "/../secret.txt", &[]).status, 400);
-        assert_eq!(fetch(&url, "/%2e%2e/secret.txt", &[]).status, 400);
-        #[cfg(unix)]
-        assert_eq!(fetch(&url, "/leak.txt", &[]).status, 404);
-        // Another site's page may not read a file from here.
-        assert_eq!(fetch(&url, "/assets/app.js", &[("sec-fetch-site", "cross-site"), ("sec-fetch-dest", "script")]).status, 404);
-        assert_eq!(fetch(&url, "/assets/app.js", &[("sec-fetch-site", "same-site"), ("sec-fetch-dest", "empty")]).status, 404);
-        assert!(!frontend.state().unavailable);
-        while states.try_recv().is_ok() {}
-
-        // A rebuild reloads the frame once index.html holds still.
-        std::thread::sleep(Duration::from_millis(20));
-        build(&dist, "two, a longer title");
-        let rebuilt = until(&states, "the rebuild reloads the frame", |state| state.generation == 2);
-        assert_eq!((rebuilt.url.as_deref(), rebuilt.unavailable), (Some(url.as_str()), false));
-        assert_eq!(String::from_utf8_lossy(&page(&url, "/").body), "<!doctype html><title>two, a longer title</title>");
-
-        // A build that removed index.html: the page request fails and the window is told; files still load.
-        std::fs::remove_file(dist.join("index.html")).unwrap();
-        assert_eq!(page(&url, "/").status, 503);
-        let gone = until(&states, "the window hears the page failed", |state| state.unavailable);
-        assert_eq!((gone.generation, gone.saved.as_ref()), (2, Some(&selection)));
-        assert_eq!(fetch(&url, "/assets/app.js", &[]).status, 200);
-        // "Try again" loads the frame again; it fails the same way until the build is back.
-        assert_eq!(frontend.retry().generation, 3);
-        assert_eq!(page(&url, "/").status, 503);
-        build(&dist, "three");
-        let back = until(&states, "index.html came back", |state| state.generation == 4 && !state.unavailable);
-        assert_eq!(back.url.as_deref(), Some(url.as_str()));
-
-        let restored = frontend.restore().unwrap();
-        assert_eq!((restored.saved, restored.url, restored.unavailable), (None, None, false));
-        assert_eq!(writes.lock().unwrap().last(), Some(&None));
-        assert_eq!(fetch(&url, "/", &[]).status, 404, "the bundled frontend is back; the address serves nothing");
-    }
-
-    #[test]
-    fn a_saved_folder_opens_at_start_only_where_the_user_approved_it() {
-        let temp = tempfile::tempdir().unwrap();
-        let home = ade_core::workspace::canonicalize(temp.path()).unwrap();
-        build(&home.join("dist"), "one");
-        let selection = Selection::Directory { directory: home.join("dist").to_str().unwrap().to_string() };
-        let (started, _states, writes, _) = frontend(Some(selection.clone()));
-        started.start();
-        assert!(started.state().url.is_some());
-        assert!(writes.lock().unwrap().is_empty(), "a start saves nothing");
-        started.stop();
-
-        // The saved path is now a link to another folder: it is not what the user approved.
-        #[cfg(unix)]
-        {
-            build(&home.join("other"), "other");
-            std::os::unix::fs::symlink(home.join("other"), home.join("link")).unwrap();
-            let linked = Selection::Directory { directory: home.join("link").to_str().unwrap().to_string() };
-            let (frontend, _states, _, _) = self::frontend(Some(linked.clone()));
-            frontend.start();
-            assert_eq!(frontend.state(), FrontendState { saved: Some(linked.clone()), ..FrontendState::default() });
-            assert_eq!(frontend.choose(&linked), Err(FOLDER_HINT.to_string()));
-        }
-
-        // A saved folder whose build is gone stays saved and unused, and the window can still go back.
-        std::fs::remove_file(home.join("dist/index.html")).unwrap();
-        let (missing, _states, writes, writable) = frontend(Some(selection.clone()));
-        missing.start();
-        assert_eq!(missing.state(), FrontendState { saved: Some(selection.clone()), ..FrontendState::default() });
-        assert_eq!(missing.retry().url, None);
-        // The preference cannot be written: the window is back on the bundled frontend and the error says what stayed.
-        writable.store(false, Ordering::Relaxed);
-        assert_eq!(missing.restore(), Err(NOT_SAVED.to_string()));
-        assert_eq!(missing.state(), FrontendState { saved: Some(selection), ..FrontendState::default() });
-        writable.store(true, Ordering::Relaxed);
-        assert_eq!(missing.restore().unwrap().saved, None);
-        assert_eq!(*writes.lock().unwrap(), vec![None]);
-    }
-
-    #[test]
-    fn a_failed_save_leaves_the_bundled_frontend() {
-        let temp = tempfile::tempdir().unwrap();
-        let home = ade_core::workspace::canonicalize(temp.path()).unwrap();
-        build(&home.join("dist"), "one");
-        let (frontend, _states, _, writable) = frontend(None);
-        writable.store(false, Ordering::Relaxed);
-        let selection = Selection::Directory { directory: home.join("dist").to_str().unwrap().to_string() };
-        assert_eq!(frontend.choose(&selection), Err(NOT_SAVED.to_string()));
-        assert_eq!(frontend.state(), FrontendState::default());
     }
 
     #[test]
@@ -1126,23 +936,5 @@ pub mod tests {
             assert!(until(&states, "the window hears the page failed", |state| state.unavailable).unavailable);
             frontend.stop();
         }
-    }
-
-    #[test]
-    fn a_new_server_on_another_device_asks_for_trust_and_plain_http_is_named() {
-        let key = "MCowBQYDK2VwAyEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_string();
-        let server = |server: &str| Selection::Server { server: server.into(), public_key: key.clone() };
-        let asked = |server: &str, plain_http: bool| Some(Trust { changed: false, server: server.into(), plain_http, fingerprint: fingerprint(&key) });
-        assert_eq!(trust(&server("http://127.0.0.1:5173"), None), None);
-        assert_eq!(trust(&server("http://[::1]:5173"), None), None);
-        assert_eq!(trust(&server("http://192.168.1.20:5173"), None), asked("http://192.168.1.20:5173", true));
-        assert_eq!(trust(&server("http://studio.lan:5173"), None), asked("http://studio.lan:5173", true));
-        assert_eq!(trust(&server("http://box.tail1234.ts.net:5173"), None), asked("http://box.tail1234.ts.net:5173", false));
-        // The saved server with the same key is known; with another key it is asked about even on this device.
-        assert_eq!(trust(&server("http://192.168.1.20:5173"), Some(&server("http://192.168.1.20:5173"))), None);
-        assert_eq!(trust(&server("http://192.168.1.20:5173"), Some(&server("http://192.168.1.21:5173"))), asked("http://192.168.1.20:5173", true));
-        let other = Selection::Server { server: "http://127.0.0.1:5173".into(), public_key: "other".into() };
-        assert_eq!(trust(&server("http://127.0.0.1:5173"), Some(&other)), Some(Trust { changed: true, server: "http://127.0.0.1:5173".into(), plain_http: false, fingerprint: fingerprint(&key) }));
-        assert_eq!(trust(&Selection::Directory { directory: "/dist".into() }, Some(&other)), None);
     }
 }

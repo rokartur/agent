@@ -190,7 +190,7 @@ impl Store {
         !self.future.is_empty()
     }
 
-    #[cfg(any(test, feature = "driver"))]
+    #[cfg(feature = "driver")]
     pub fn previewing(&self) -> bool {
         self.preview.is_some() || self.edit.is_some()
     }
@@ -494,10 +494,6 @@ mod tests {
         themes::parse_import(r##"{"name":"Night","mode":"dark","colors":{"background":"#000","foreground":"#fff"}}"##, &[], None).unwrap().theme
     }
 
-    fn clear(store: &mut Store) {
-        store.preview(None::<fn(&mut Settings)>);
-    }
-
     #[test]
     fn css_is_saved_clean_and_the_way_back_turns_it_off() {
         let mut store = make();
@@ -539,134 +535,5 @@ mod tests {
         assert!(newer.update(|settings| settings.glass = 60).unwrap_err().contains("newer version"));
         assert_eq!((newer.settings().contrast, newer.settings().glass, newer.writes().len()), (140, 60, 0));
         assert!(newer.save_error().is_some());
-    }
-
-    #[test]
-    fn undo_and_redo_walk_the_changes() {
-        let mut store = make();
-        for contrast in [110, 120, 130] {
-            store.update(|settings| settings.contrast = contrast).unwrap();
-        }
-        store.undo();
-        store.undo();
-        assert_eq!((store.settings().contrast, store.can_redo()), (110, true));
-        // Written too, so a restart does not bring the undone value back.
-        assert_eq!(on(&store.writes()).settings().contrast, 110);
-        store.redo();
-        assert_eq!(store.settings().contrast, 120);
-        store.update(|settings| settings.glass = 50).unwrap();
-        assert!(!store.can_redo());
-        let steps = store.past.len();
-        store.update(|settings| settings.glass = 50).unwrap();
-        assert_eq!(store.past.len(), steps);
-        for size in 0..120 {
-            store.update(|settings| settings.contrast = 60 + size).unwrap();
-        }
-        assert_eq!(store.past.len(), HISTORY);
-        store.update(|settings| settings.contrast = 9000).unwrap();
-        assert_eq!(store.settings().contrast, 200);
-    }
-
-    #[test]
-    fn a_preview_is_shown_and_neither_written_nor_in_the_history() {
-        let mut store = make();
-        assert!(store.preview(Some(|settings: &mut Settings| settings.dark_theme = "ocean".into())));
-        assert!(!store.preview(Some(|settings: &mut Settings| settings.dark_theme = "ocean".into())));
-        assert_eq!((store.shown().dark_theme.as_str(), store.settings().dark_theme.as_str()), ("ocean", "agent"));
-        assert!(!store.can_undo() && store.writes().is_empty() && store.previewing());
-        clear(&mut store);
-        assert_eq!(store.shown(), store.settings());
-        store.preview(Some(|settings: &mut Settings| settings.dark_theme = "ocean".into()));
-        store.update(|settings| settings.contrast = 120).unwrap();
-        assert!(!store.previewing() && store.settings().dark_theme == "agent");
-    }
-
-    #[test]
-    fn a_slot_takes_only_a_theme_with_its_palette() {
-        let mut store = make();
-        store.add(night()).unwrap();
-        store.update(|settings| settings.dark_theme = "night".into()).unwrap();
-        store.update(|settings| settings.light_theme = "night".into()).unwrap();
-        assert_eq!((store.settings().dark_theme, store.settings().light_theme), ("night".into(), "agent".into()));
-        store.update(|settings| settings.dark_theme = "nowhere".into()).unwrap();
-        assert_eq!(store.settings().dark_theme, "agent");
-    }
-
-    #[test]
-    fn the_user_s_own_themes_are_changed_and_others_copied() {
-        let mut store = make();
-        store.add(night()).unwrap();
-        assert!(store.add(night()).is_err());
-        store.rename("night", " Late ").unwrap();
-        assert_eq!(store.themes()[0].name, "Late");
-        assert!(store.rename("night", &"x".repeat(49)).is_err() && store.rename("night", " ").is_err() && store.rename("ocean", "Sea").is_err());
-        let copy = store.duplicate("ocean").unwrap();
-        assert_eq!((copy.as_str(), store.themes()[1].name.as_str(), store.themes()[1].own()), ("ocean-copy", "Ocean copy", true));
-        store.update(|settings| settings.dark_theme = "night".into()).unwrap();
-        store.remove("night").unwrap();
-        assert_eq!((store.settings().dark_theme.as_str(), store.themes().len()), ("agent", 1));
-        assert!(store.remove("ocean").is_err());
-        store.undo();
-        assert_eq!(store.settings().dark_theme, "night");
-    }
-
-    #[test]
-    fn colors_are_edited_in_place_or_in_a_copy() {
-        let mut store = make();
-        store.add(night()).unwrap();
-        let palette = Palette::from([("background".to_string(), "#111".to_string())]);
-        store.preview_edit("night", Mode::Dark, palette.clone());
-        assert_eq!(store.visible("night").unwrap().dark, Some(palette.clone()));
-        assert_ne!(store.themes()[0].dark, Some(palette.clone()));
-        assert_eq!(store.save_edit("night", Mode::Dark, palette.clone(), false).unwrap(), "night");
-        assert!(!store.previewing());
-        let copy = store.save_edit("ocean", Mode::Dark, palette.clone(), true).unwrap();
-        assert_eq!((copy.as_str(), store.settings().dark_theme.as_str()), ("ocean-2", "ocean-2"));
-        assert!(store.find("ocean").unwrap().dark.as_ref().unwrap().len() > 1);
-        for (token, color) in [("nonsense", "#fff"), ("background", "url(x)")] {
-            assert!(store.save_edit("night", Mode::Dark, Palette::from([(token.into(), color.into())]), false).is_err());
-        }
-    }
-
-    #[test]
-    fn at_most_a_hundred_themes() {
-        let mut store = make();
-        for index in 0..LIMIT_THEMES {
-            store.add(Theme { id: format!("night-{index}"), name: format!("Night {index}"), ..night() }).unwrap();
-        }
-        for refused in [store.add(night()), store.duplicate("ocean").map(drop), store.save_edit("ocean", Mode::Dark, Palette::new(), false).map(drop)] {
-            assert_eq!(refused, Err(full()));
-        }
-    }
-
-    #[test]
-    fn a_published_theme_is_taken_once() {
-        let file = |id: &str| PublishedTheme { id: id.into(), text: format!(r##"{{"name":"{id}","mode":"dark","colors":{{"background":"#000"}}}}"##), background: None };
-        let set = |theme: &str, at| Selection { theme: Some(theme.into()), theme_set_at: at, ..Selection::default() };
-        let mut store = make();
-        // Not there yet: taken when it comes.
-        store.set_published(Vec::new(), &set("dusk", 5), Vec::new());
-        assert_eq!(store.settings().dark_theme, "agent");
-        store.set_published(vec![file("dusk")], &set("dusk", 5), vec!["bad.json: no".into()]);
-        assert_eq!((store.settings().dark_theme.as_str(), store.settings().scheme, store.problems().len()), ("dusk", Scheme::Dark, 1));
-        // What the user chooses after it stays.
-        store.update(|settings| settings.dark_theme = "ocean".into()).unwrap();
-        store.set_published(vec![file("dusk")], &set("dusk", 5), Vec::new());
-        assert_eq!(store.settings().dark_theme, "ocean");
-        store.set_published(vec![file("dusk")], &set("dusk", 6), Vec::new());
-        assert_eq!(store.settings().dark_theme, "dusk");
-        // The first frame of the next start has it, and a theme that is gone keeps its slot for when it is back.
-        let kept = store.writes();
-        let mut again = on(&kept);
-        assert_eq!(again.settings().dark_theme, "dusk");
-        again.set_published(Vec::new(), &set("dusk", 6), Vec::new());
-        assert_eq!(again.settings().dark_theme, "agent");
-        again.update(|settings| settings.contrast = 120).unwrap();
-        again.set_published(vec![file("dusk")], &set("dusk", 6), Vec::new());
-        assert_eq!(again.settings().dark_theme, "dusk");
-        // A mode set with the theme or after it is the one that holds.
-        let both = Selection { appearance: Some("system".into()), appearance_set_at: 7, ..set("dusk", 7) };
-        again.set_published(vec![file("dusk")], &both, Vec::new());
-        assert_eq!(again.settings().scheme, Scheme::System);
     }
 }

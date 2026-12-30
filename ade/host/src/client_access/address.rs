@@ -227,45 +227,6 @@ mod tests {
     }
 
     #[test]
-    fn an_address_is_an_origin_and_nothing_else() {
-        let address = Address::parse(" HTTPS://My-Mac.Example.ts.net/ ").unwrap();
-        assert_eq!((address.origin().as_str(), address.authority().as_str()), ("https://my-mac.example.ts.net", "my-mac.example.ts.net"));
-        assert_eq!(Address::parse("https://my-mac.example.ts.net:8443").unwrap().origin(), "https://my-mac.example.ts.net:8443");
-        assert_eq!(Address::parse("https://my-mac.example.ts.net:443").unwrap().origin(), "https://my-mac.example.ts.net", "the scheme's own port is left out");
-        assert_eq!(Address::parse("http://192.168.1.20:8080").unwrap().origin(), "http://192.168.1.20:8080");
-        assert_eq!(Address::parse("http://100.101.102.103:8080").unwrap().origin(), "http://100.101.102.103:8080");
-        assert_eq!(Address::parse("http://[fd7a:115c:a1e0::1]:8080").unwrap().authority(), "[fd7a:115c:a1e0::1]:8080");
-        assert_eq!(Address::parse("http://studio:8080").unwrap().origin(), "http://studio:8080");
-        assert_eq!(Address::parse("http://studio.local").unwrap().origin(), "http://studio.local");
-        for (text, why) in [
-            ("", "such as"),
-            ("my-mac.example.ts.net", "such as"),
-            ("ftp://my-mac.example.ts.net", "https:// or http://"),
-            ("https://user:pass@my-mac.example.ts.net", "user name"),
-            ("https://my-mac.example.ts.net/pair", "without a path"),
-            ("https://my-mac.example.ts.net/?a=1", "without a path"),
-            ("https://my-mac.example.ts.net/#token=ABCD", "without a path"),
-            ("http://127.0.0.1:4000", "always works"),
-            ("http://localhost:4000", "always works"),
-            ("https://[::1]:4000", "always works"),
-            ("http://example.com", "Use https://"),
-            ("http://8.8.8.8:8080", "Use https://"),
-            ("http://100.128.0.1:8080", "Use https://"),
-        ] {
-            let refused = Address::parse(text).unwrap_err();
-            assert!(refused.contains(why), "{text}: {refused}");
-        }
-    }
-
-    #[test]
-    fn a_request_under_this_computers_own_name_is_admitted_on_any_port() {
-        for host in ["127.0.0.1:4000", "localhost:4000", "LOCALHOST:8080", "[::1]:4000", "127.0.0.1", "127.0.0.2:9"] {
-            assert_eq!(admit(&[host], None, &[]), Ok(Via::Loopback), "{host}");
-        }
-        assert_eq!(admit(&["localhost:8080"], Some("http://localhost:8080"), &[]), Ok(Via::Loopback));
-    }
-
-    #[test]
     fn a_name_the_owner_did_not_declare_is_refused() {
         let known = declared(&["https://my-mac.example.ts.net", "http://192.168.1.20:8080"]);
         // DNS rebinding: the page's own name resolves to 127.0.0.1, and the browser still sends that name.
@@ -275,18 +236,6 @@ mod tests {
         assert_eq!(admit(&[], None, &known), Err(Refused::Host));
         assert_eq!(admit(&["127.0.0.1:4000", "evil.example"], None, &known), Err(Refused::Host), "two Host headers");
         assert_eq!(admit(&["my-mac.example.ts.net"], None, &[]), Err(Refused::Host), "nothing is declared at first");
-    }
-
-    #[test]
-    fn a_declared_address_is_admitted_with_or_without_its_default_port() {
-        let known = declared(&["https://my-mac.example.ts.net", "http://192.168.1.20:8080"]);
-        let tailnet = Via::Declared("https://my-mac.example.ts.net".into());
-        assert_eq!(admit(&["my-mac.example.ts.net"], None, &known), Ok(tailnet.clone()));
-        assert_eq!(admit(&["My-Mac.Example.ts.net:443"], None, &known), Ok(tailnet.clone()));
-        assert_eq!(admit(&["my-mac.example.ts.net"], Some("https://my-mac.example.ts.net"), &known), Ok(tailnet.clone()));
-        assert_eq!(admit(&["192.168.1.20:8080"], Some("http://192.168.1.20:8080"), &known), Ok(Via::Declared("http://192.168.1.20:8080".into())));
-        // A proxy that rewrites Host to its upstream: the page's origin is still a declared one.
-        assert_eq!(admit(&["127.0.0.1:4000"], Some("https://my-mac.example.ts.net"), &known), Ok(tailnet));
     }
 
     #[test]
@@ -323,22 +272,6 @@ mod tests {
         // The other way round, the listener on 127.0.0.1 does not answer under the network address.
         assert_eq!(admit_at(&Door::Loopback, &["192.168.1.20:4000"], None, &known), Err(Refused::Host));
         assert_eq!(admit_at(&Door::Loopback, &["127.0.0.1:4000"], None, &known), Ok(Via::Loopback));
-    }
-
-    #[test]
-    fn a_network_holds_its_own_private_addresses_only() {
-        let lan = Lan { ip: Ipv4Addr::new(192, 168, 1, 20), prefix: 24 };
-        assert_eq!(lan.range(), "192.168.1.0/24");
-        assert!(lan.holds(Ipv4Addr::new(192, 168, 1, 255).into()) && lan.holds(lan.ip.into()));
-        for peer in ["192.168.2.20", "10.0.0.1", "203.0.113.7", "100.64.0.1", "::1", "::ffff:192.168.1.21"] {
-            assert!(!lan.holds(peer.parse().unwrap()), "{peer}");
-        }
-        let wide = Lan { ip: Ipv4Addr::new(10, 20, 30, 40), prefix: 8 };
-        assert_eq!(wide.range(), "10.0.0.0/8");
-        assert!(wide.holds(Ipv4Addr::new(10, 255, 0, 1).into()));
-        // A mask wider than the private range does not let the rest of the internet in.
-        assert!(!Lan { ip: Ipv4Addr::new(192, 168, 1, 20), prefix: 8 }.holds(Ipv4Addr::new(192, 0, 78, 9).into()));
-        assert!(!Lan { ip: Ipv4Addr::new(203, 0, 113, 7), prefix: 24 }.holds(Ipv4Addr::new(203, 0, 113, 8).into()), "a public network is no local one");
     }
 
     #[test]

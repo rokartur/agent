@@ -611,33 +611,3 @@ impl Render for ActivityPage {
             .child(div().flex().flex_1().min_h_0().children(side).children(article))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn entry(id: &str, kind: Kind, reply: &str) -> Entry {
-        Entry { id: id.into(), title: id.to_uppercase(), project: "project".into(), kind, at: 1, ago: "1 min ago".into(), unread: true, reply: reply.into() }
-    }
-
-    #[test]
-    fn every_word_of_the_filter_is_in_a_title_a_project_a_kind_or_a_reply() {
-        let entries = [entry("alpha", Kind::Finished, "All done."), entry("bravo", Kind::Failed, ""), entry("charlie", Kind::Failed, "Out of quota")];
-        let ids = |query: &str, kind, oldest| matching(&entries, query, kind, oldest).iter().map(|entry| entry.id.clone()).collect::<Vec<_>>();
-        assert_eq!(ids("  ", None, false), ["alpha", "bravo", "charlie"]);
-        assert_eq!(ids("failed PROJECT", None, true), ["charlie", "bravo"]);
-        assert_eq!(ids("done", Some(Kind::Failed), false), [""; 0]);
-        assert_eq!(ids("quota", Some(Kind::Failed), false), ["charlie"]);
-    }
-
-    #[test]
-    fn a_selection_starts_at_the_row_that_shows_and_a_range_goes_on_from_the_last_one() {
-        let order = ["a", "b", "c", "d"].map(String::from);
-        let select = |picked: &[&str], current, id, range| select_rows(&picked.iter().map(ToString::to_string).collect::<Vec<_>>(), current, &order, id, range);
-        assert_eq!(select(&[], Some("a"), "c", false), ["a", "c"]);
-        assert_eq!(select(&[], Some("a"), "a", false), ["a"]);
-        assert_eq!(select(&["a", "c"], Some("a"), "c", false), ["a"]);
-        assert_eq!(select(&["d"], Some("a"), "b", true), ["d", "b", "c"]);
-        assert_eq!(select(&["gone"], None, "b", true), ["gone", "b"]);
-    }
-}

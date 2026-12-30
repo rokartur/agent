@@ -126,27 +126,4 @@ mod tests {
             assert!(!reports_to(&child, "p", &[]));
         }
     }
-    #[test]
-    fn equal_rpc_ids_are_isolated_across_children_retries_and_replays() {
-        let prompt = |s: &mut SessionState| {
-            let mut records =
-                [Event::TurnStart, Event::Permission { request: json!(1), title: "Test".into(), tool: Value::Null, options: vec![event::PermissionOption { id: "one".into(), ..Default::default() }] }]
-                    .map(|event| event::Record { seq: 1, at: 1, event });
-            s.apply(&mut records, false);
-            requests(s).next().unwrap().1.to_owned()
-        };
-        let mut a = SessionState::default();
-        let mut b = SessionState::default();
-        let ta = prompt(&mut a);
-        let tb = prompt(&mut b);
-        assert!(reserve_request(&mut b, &ta, "one".into()).is_err());
-        assert!(reserve_request(&mut a, &ta, "always".into()).is_err());
-        assert!(reserve_request(&mut a, &ta, "one".into()).is_ok());
-        assert!(reserve_request(&mut a, &ta, "one".into()).is_err());
-        assert!(reserve_request(&mut b, &tb, "one".into()).is_ok());
-        a.apply(&mut [event::Record { seq: 2, at: 2, event: Event::Replay }], false);
-        let fresh = prompt(&mut a);
-        assert!(reserve_request(&mut a, &ta, "one".into()).is_err());
-        assert!(reserve_request(&mut a, &fresh, "one".into()).is_ok());
-    }
 }

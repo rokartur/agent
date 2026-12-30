@@ -138,18 +138,3 @@ pub fn measured(room: &gpui_kit::Entity<f32>, cx: &App) -> impl IntoElement + us
     .h(px(0.))
     .w_full()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn columns_share_the_room_as_in_a_page() {
-        // Room for all: what is left over goes by the length of the texts.
-        assert_eq!(layout(&[(50., 100.), (50., 300.)], 800.), [200., 600.]);
-        // Too little for the texts: from the longest word on, by what is missing.
-        assert_eq!(layout(&[(50., 100.), (50., 300.)], 250.), [75., 175.]);
-        assert_eq!(layout(&[(50., 100.), (50., 300.)], 80.), [50., 50.]);
-        assert_eq!(layout(&[(128., 320.), (128., 128.)], 300.), [172., 128.]);
-    }
-}

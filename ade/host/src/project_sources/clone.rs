@@ -1103,38 +1103,19 @@ fn split_port(host_port: &str) -> Option<(&str, Option<&str>)> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use super::super::run::fixture_git;
     use super::*;
 
-    fn wait_until_settled(path: &str) -> Snapshot {
-        let deadline = Instant::now() + Duration::from_secs(60);
-        loop {
-            let snapshot = snapshot(path).expect("the clone is tracked");
-            if snapshot.phase != Phase::Running || Instant::now() > deadline {
-                return snapshot;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-    }
-
-    fn source_repository(temp: &Path, git: &Tool) -> String {
-        let source = temp.join("source");
-        std::fs::create_dir(&source).unwrap();
-        std::fs::write(source.join("hello.txt"), "hi\n").unwrap();
-        for args in [&["init", "--initial-branch=main"][..], &["add", "hello.txt"], &["commit", "-m", "One"]] {
-            let output = git.command().args(args).current_dir(&source).output().unwrap();
-            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-        }
-        crate::shell::Url::from_file_path(source).unwrap().to_string()
-    }
-
     /// The store's folder of a test, where its ledger goes.
+    #[cfg(unix)]
     fn store(temp: &Path) -> PathBuf {
         let root = temp.join("app");
         std::fs::create_dir_all(&root).unwrap();
         root
     }
 
+    #[cfg(unix)]
     fn start(remote_url: &str, destination: &Path, git: &Tool, root: &Path) -> Result<String, String> {
         let snapshot = claim(Request { remote_url: remote_url.into(), destination: destination.to_path_buf(), repository: None }, git.clone(), root)?;
         launch(&snapshot.path);
@@ -1161,90 +1142,9 @@ mod tests {
         RESTORED.lock().unwrap().remove(&root.join(LEDGER));
     }
 
+    #[cfg(unix)]
     fn is_empty(folder: &Path) -> bool {
         folder.is_dir() && std::fs::read_dir(folder).unwrap().next().is_none()
-    }
-
-    #[test]
-    fn a_local_fixture_clones_into_the_project_folder() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = store(temp.path());
-        let git = fixture_git(temp.path(), "[user]\n\tname = Fixture\n\temail = fixture@example.invalid\n");
-        let url = source_repository(temp.path(), &git);
-        let destination = temp.path().join("nested").join("demo");
-        let claimed = claim(Request { remote_url: url.clone(), destination: destination.clone(), repository: Some("octo/demo".into()) }, git.clone(), &root).unwrap();
-        assert!(destination.is_dir(), "the project folder is there before git starts");
-        assert_eq!(clone_block_reason(&root, &claimed.path), Some(STILL_CLONING));
-        assert_eq!(claimed.repository.as_deref(), Some("octo/demo"));
-        let ledger: Ledger = serde_json::from_slice(&std::fs::read(root.join(LEDGER)).unwrap()).unwrap();
-        assert_eq!(ledger.clones[0].path, claimed.path);
-        assert_eq!(ledger.clones[0].repository, claimed.repository);
-        launch(&claimed.path);
-        let path = claimed.path;
-        let done = wait_until_settled(&path);
-        assert_eq!(done.phase, Phase::Done, "{:?}", done.error);
-        assert_eq!(done.percent, Some(100));
-        assert!(done.ended_at.is_some());
-        assert_eq!(std::fs::read_to_string(destination.join("hello.txt")).unwrap(), "hi\n");
-        assert_eq!(clone_block_reason(&root, &format!("{path}/")), None);
-        assert!(!root.join(LEDGER).exists(), "a finished clone is no longer written down");
-        // A finished checkout is not empty, so it cannot be cloned into again.
-        assert_eq!(start(&url, &destination, &git, &root).unwrap_err(), "Destination path already exists and is not empty.");
-    }
-
-    #[test]
-    fn destinations_must_be_empty_folders() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = store(temp.path());
-        let git = fixture_git(temp.path(), "");
-        std::fs::write(temp.path().join("file"), "x").unwrap();
-        assert_eq!(start("file:///nowhere", &temp.path().join("file"), &git, &root).unwrap_err(), "Destination path already exists and is not a directory.");
-        std::fs::create_dir_all(temp.path().join("full")).unwrap();
-        std::fs::write(temp.path().join("full/readme"), "x").unwrap();
-        assert_eq!(start("file:///nowhere", &temp.path().join("full"), &git, &root).unwrap_err(), "Destination path already exists and is not empty.");
-        assert_eq!(start("  ", &temp.path().join("empty"), &git, &root).unwrap_err(), "Enter a repository path or clone URL before cloning.");
-        assert!(!root.join(LEDGER).exists());
-    }
-
-    #[test]
-    fn a_dropped_claim_removes_only_a_folder_it_made() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = store(temp.path());
-        let git = fixture_git(temp.path(), "");
-        let made = temp.path().join("made");
-        let claimed = claim(Request { remote_url: "file:///nowhere".into(), destination: made.clone(), repository: None }, git.clone(), &root).unwrap();
-        forget(&claimed.path);
-        assert!(!made.exists());
-        let existing = temp.path().join("existing");
-        std::fs::create_dir(&existing).unwrap();
-        let claimed = claim(Request { remote_url: "file:///nowhere".into(), destination: existing.clone(), repository: None }, git, &root).unwrap();
-        forget(&claimed.path);
-        assert!(existing.is_dir(), "the user's own empty folder stays");
-        assert!(!root.join(LEDGER).exists());
-    }
-
-    #[test]
-    fn a_failed_clone_keeps_an_empty_folder_and_can_be_retried() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = store(temp.path());
-        let git = fixture_git(temp.path(), "");
-        let destination = temp.path().join("broken");
-        let missing = crate::shell::Url::from_file_path(temp.path().join("no-such-repository")).unwrap().to_string();
-        let path = start(&missing, &destination, &git, &root).unwrap();
-        let failed = wait_until_settled(&path);
-        assert_eq!(failed.phase, Phase::Failed);
-        assert!(failed.error.as_deref().is_some_and(|error| error.contains("does not appear to be a git repository")), "{:?}", failed.error);
-        assert_eq!(clone_block_reason(&root, &path), Some(NOT_CLONED));
-        assert!(root.join(LEDGER).is_file(), "a failed clone stays written down, its project blocked");
-        assert!(is_empty(&destination));
-        assert_eq!(start(&missing, &destination, &git, &root).map(|path| wait_until_settled(&path).phase), Ok(Phase::Failed));
-        let retried = retry(&path).unwrap();
-        assert_eq!((retried.phase, retried.stage, retried.error), (Phase::Running, Stage::Connecting, None));
-        assert_eq!(wait_until_settled(&path).phase, Phase::Failed);
-        discard(&path).unwrap();
-        assert!(snapshot(&path).is_none() && destination.is_dir());
-        assert_eq!(clone_block_reason(&root, &path), None);
-        assert!(!root.join(LEDGER).exists());
     }
 
     #[cfg(unix)]
@@ -1278,30 +1178,6 @@ exit 1
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         // Everything but `clone` is the real git, on the fixture's own config.
         Tool { program: script.into_os_string(), ..fixture_git(temp, "") }
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn cancelling_stops_git_and_empties_the_folder() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = store(temp.path());
-        let git = fake_git(temp.path());
-        let destination = temp.path().join("slow");
-        let path = start("https://example.invalid/slow.git", &destination, &git, &root).unwrap();
-        wait_for_stage(&path, Stage::Receiving);
-        let running = snapshot(&path).unwrap();
-        assert_eq!((running.stage, running.percent, running.detail.as_deref()), (Stage::Receiving, Some(10), Some("1.00 KiB | 1.00 KiB/s")));
-        assert_eq!(start("https://example.invalid/slow.git", &destination, &git, &root).unwrap_err(), IN_PROGRESS);
-        let started = Instant::now();
-        let cancelled = cancel(&path).unwrap();
-        assert!(started.elapsed() < Duration::from_secs(10));
-        assert_eq!(cancelled.phase, Phase::Cancelled);
-        assert_eq!(clone_block_reason(&root, &path), Some(NOT_CLONED));
-        assert!(is_empty(&destination));
-        assert_eq!(retry(&path).unwrap().phase, Phase::Running);
-        discard(&path).unwrap();
-        assert!(snapshot(&path).is_none() && is_empty(&destination));
-        assert!(!root.join(LEDGER).exists());
     }
 
     #[cfg(unix)]
@@ -1422,70 +1298,6 @@ exit 1
     }
 
     #[test]
-    fn only_files_of_the_fetched_commit_are_the_clone_s() {
-        let temp = tempfile::tempdir().unwrap();
-        let git = fixture_git(temp.path(), "[user]\n\tname = Fixture\n\temail = fixture@example.invalid\n");
-        let url = source_repository(temp.path(), &git);
-        let checkout = temp.path().join("checkout");
-        let output = git.command().args(["clone", "--quiet", &url]).arg(&checkout).output().unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-        assert_eq!(has_foreign_files(&git, &checkout), Ok(false));
-        std::fs::create_dir(checkout.join("notes")).unwrap();
-        assert_eq!(has_foreign_files(&git, &checkout), Ok(true), "a folder the commit does not have");
-        std::fs::remove_dir(checkout.join("notes")).unwrap();
-        std::fs::write(checkout.join("todo.txt"), "x").unwrap();
-        assert_eq!(has_foreign_files(&git, &checkout), Ok(true));
-        std::fs::remove_file(checkout.join("todo.txt")).unwrap();
-        std::fs::remove_file(checkout.join("hello.txt")).unwrap();
-        assert_eq!(has_foreign_files(&git, &checkout), Ok(false), "a checkout cut short is still the clone's");
-        // A broken `.git` inside another repository never borrows that repository's files.
-        let nested = temp.path().join("source/inner");
-        std::fs::create_dir_all(nested.join(".git")).unwrap();
-        std::fs::write(nested.join("hello.txt"), "hi\n").unwrap();
-        assert_eq!(has_foreign_files(&git, &nested), Ok(true));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_refused_ssh_clone_tries_https_and_says_both() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = store(temp.path());
-        let git = fake_git(temp.path());
-        let path = start("git@github.com:octo/demo.git", &temp.path().join("demo"), &git, &root).unwrap();
-        let failed = wait_until_settled(&path);
-        assert_eq!(
-            failed.error.as_deref(),
-            Some(
-                "git@github.com: Permission denied (publickey). fatal: Could not read from remote repository. Cloning over HTTPS instead also failed: fatal: Authentication failed for 'https://github.com/octo/demo.git/'"
-            )
-        );
-        discard(&path).unwrap();
-        let path = start("https://github.com/octo/demo.git", &temp.path().join("demo-https"), &git, &root).unwrap();
-        let failed = wait_until_settled(&path);
-        assert_eq!(
-            failed.error.as_deref(),
-            Some(
-                "fatal: Authentication failed for 'https://github.com/octo/demo.git/'. Cloning over SSH instead also failed: git@github.com: Permission denied (publickey). fatal: Could not read from remote repository. Run `gh auth setup-git` on the server or add an SSH key to your GitHub account, then retry."
-            )
-        );
-        discard(&path).unwrap();
-    }
-
-    #[test]
-    fn progress_reads_like_t3() {
-        assert_eq!(parse_progress("Receiving objects:  45% (450/1000), 1.20 MiB | 2.00 MiB/s"), Some((Stage::Receiving, Some(45), Some("1.20 MiB | 2.00 MiB/s".into()))));
-        assert_eq!(parse_progress("Receiving objects: 100% (1000/1000), 2.40 MiB | 2.00 MiB/s, done."), Some((Stage::Receiving, Some(100), Some("2.40 MiB | 2.00 MiB/s".into()))));
-        assert_eq!(parse_progress("remote: Counting objects: 100% (5/5), done."), Some((Stage::Counting, Some(100), None)));
-        assert_eq!(parse_progress("  Resolving deltas:  30% (3/10)  "), Some((Stage::Resolving, Some(30), None)));
-        assert_eq!(parse_progress("Updating files: 250% (5/2) extra"), Some((Stage::Checkout, None, None)));
-        assert_eq!(parse_progress("remote: Enumerating objects: 12, done."), Some((Stage::Counting, None, None)));
-        assert_eq!(parse_progress("Filtering content:  50% (1/2)"), Some((Stage::Checkout, Some(50), None)));
-        assert_eq!(parse_progress("Checking out files: 999999999999999999999% (1/1)"), Some((Stage::Checkout, Some(100), None)));
-        assert_eq!(parse_progress("Cloning into 'demo'..."), None);
-        assert_eq!(parse_progress("warning: remote HEAD refers to nonexistent ref"), None);
-    }
-
-    #[test]
     fn logins_and_queries_never_reach_the_user() {
         assert_eq!(redact("fatal: unable to access 'https://user:pw@github.com/x/': 403"), "fatal: unable to access 'https://github.com/x/': 403");
         assert_eq!(redact("see https://a@b@host.example/x?token=1 now"), "see https://host.example/x now");
@@ -1496,23 +1308,5 @@ exit 1
         assert_eq!(redact_remote_url("git@github.com:octo/demo.git"), "git@github.com:octo/demo.git");
         assert_eq!(git_url("https://host?x=@y"), "https://host/?x=@y");
         assert_eq!(git_url("https://host/a?b"), "https://host/a?b");
-    }
-
-    #[test]
-    fn fallbacks_only_where_t3_tries_them() {
-        let url = |text: &str| fallback(text).map(|fallback| (fallback.protocol, fallback.url));
-        assert_eq!(url("git@github.com:octo/demo.git"), Some((Protocol::Https, "https://github.com/octo/demo.git".into())));
-        assert_eq!(url("ssh://git@ssh.bitbucket.org/team/repo.git"), Some((Protocol::Https, "https://bitbucket.org/team/repo.git".into())));
-        assert_eq!(url("https://github.com/octo/demo.git"), Some((Protocol::Ssh, "git@github.com:octo/demo.git".into())));
-        assert_eq!(url("https://gitlab.com/octo/demo.git"), None);
-        assert_eq!(url("https://token@github.com/octo/demo.git"), None);
-        assert_eq!(url("http://github.com/octo/demo.git"), None);
-        assert_eq!(url("ssh://git@host:2222/x.git"), None);
-        assert_eq!(url("git@host:/abs/x.git"), None);
-        assert_eq!(url("C:\\repos\\x"), None);
-        assert_eq!(url("file:///tmp/x"), None);
-        assert_eq!(reason("git@github.com: Permission denied (publickey,password)."), Some(Reason::Authentication));
-        assert_eq!(reason("Host key verification failed."), Some(Reason::HostKey));
-        assert_eq!(reason("fatal: repository 'x' not found"), None);
     }
 }

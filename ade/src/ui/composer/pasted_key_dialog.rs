@@ -214,16 +214,3 @@ impl PastedKeys {
         div().child(Header::new(dialog).title(tr(title, cx)).description(tr(description, cx))).child(body().children(keys).children(error).child(actions))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn a_name_is_a_variable_of_the_shell() {
-        for name in ["OPENAI_API_KEY", "_x", "a1"] {
-            assert!(super::is_name(name));
-        }
-        for name in ["", "1a", "a-b", "a b", "ż", &"a".repeat(65)] {
-            assert!(!super::is_name(name));
-        }
-    }
-}

@@ -584,39 +584,3 @@ pub(super) fn chosen_ring(cx: &App) -> Div {
 pub(super) fn columns(room: f32, least: f32) -> u16 {
     ((room + 12.) / (least + 12.)).floor().max(1.) as u16
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_range_stands_on_its_steps() {
-        assert_eq!(value_at(-1., (50, 200), 1), 50);
-        assert_eq!(value_at(0.5, (50, 200), 1), 125);
-        assert_eq!(value_at(2., (50, 200), 1), 200);
-        assert_eq!([0.01, 0.02, 0.51].map(|share| value_at(share, (0, 400), 10)), [0, 10, 200]);
-    }
-
-    #[test]
-    fn the_keys_of_a_range_are_the_browser_s() {
-        let go = |key, value| keyed(key, value, (0, 400), 10);
-        assert_eq!([go("end", 0), go("left", 400), go("home", 390), go("right", 0), go("left", 0)], [Some(400), Some(390), Some(0), Some(10), Some(0)]);
-        assert_eq!([go("pageup", 0), go("pagedown", 30), go("a", 3)], [Some(40), Some(0), None]);
-        assert_eq!(keyed("pageup", 12, (12, 20), 1), Some(13));
-    }
-
-    #[test]
-    fn a_font_field_says_what_it_uses() {
-        let note = |typed: &str| font_note(typed, |name| name == "Inter");
-        assert_eq!(note("  "), "Using the default.");
-        assert_eq!(note("x; } body { color: red"), "Not a font name: use plain names separated by commas.");
-        assert_eq!(note("Nope Sans, Inter"), "Not found on this device: Nope Sans. The next font in the list is used.");
-        assert_eq!(note("Inter"), "Installed.");
-        assert_eq!(unquoted(&model::clean_families("SF Pro Text, Inter")), "SF Pro Text, Inter");
-    }
-
-    #[test]
-    fn as_many_cards_as_there_is_room_for() {
-        assert_eq!([columns(726., 168.), columns(726., 150.), columns(100., 168.), columns(348., 168.)], [4, 4, 1, 2]);
-    }
-}

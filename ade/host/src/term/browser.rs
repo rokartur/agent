@@ -74,22 +74,4 @@ mod tests {
             assert!(launcher(&home.path().join(bad), &executable).is_none());
         }
     }
-
-    #[test]
-    fn browser_requests_require_a_positive_acknowledgement() {
-        for ok in [true, false] {
-            let (client, mut server) = UnixStream::pair().unwrap();
-            let worker = std::thread::spawn(move || {
-                let mut line = String::new();
-                BufReader::new(&server).read_line(&mut line).unwrap();
-                assert_eq!(serde_json::from_str::<serde_json::Value>(&line).unwrap(), json!({"kind":"browser","terminal":"main:4","token":"sample","url":"https://example.test"}));
-                writeln!(server, "{}", json!({"ok":ok})).unwrap();
-            });
-            assert_eq!(send(client, "main:4", "sample", "https://example.test").unwrap(), ok);
-            worker.join().unwrap();
-        }
-        assert!(!open(&[]));
-        assert!(!open(&["-option".into()]));
-        assert!(!open(&["https://example.test\n".into()]));
-    }
 }

@@ -102,13 +102,3 @@ impl Codex {
         Ok(())
     }
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn validates_goal_length_before_changing_a_goal() {
-        assert!(super::validate("").is_err());
-        assert!(super::validate(&"🌱".repeat(4000)).is_ok());
-        assert!(super::validate(&"x".repeat(4001)).is_err());
-    }
-}

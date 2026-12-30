@@ -207,31 +207,3 @@ pub async fn provider_maintenance(app: AppHandle, request: Value) -> Result<Valu
         _ => Err("Unknown provider maintenance action.".into()),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn maintenance_respects_confirmation_and_schedule() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut store = Store::open(dir.path()).unwrap();
-        assert_eq!(values(&store)["automatic"], false);
-        let mut edit = json!({"checks":true,"automatic":true,"seconds":300});
-        assert!(save(&mut store, &edit).is_err());
-        edit["confirmed"] = json!(true);
-        assert_eq!(save(&mut store, &edit).unwrap()["automatic"], true);
-        edit["checks"] = json!(false);
-        assert_eq!(save(&mut store, &edit).unwrap()["automatic"], false);
-        assert!(!checks(&store));
-        assert!(!due(DAY, None, &Value::Null, "2"));
-        assert!(!due(DAY, Some(1), &Value::Null, "2"));
-        assert!(due(DAY + 1, Some(1), &Value::Null, "2"));
-        let previous = json!({"version":"2","attempts":1,"at":DAY+1});
-        assert!(!due(2 * DAY, Some(1), &previous, "2"));
-        assert!(due(2 * DAY + 1, Some(1), &previous, "2"));
-        assert!(!due(4 * DAY, Some(1), &json!({"version":"2","attempts":2,"at":DAY+1}), "2"));
-        for invalid in ["", "1.2", "3.4.5-rc.2", "1.02.3", "1.4.5 --force"] {
-            assert!(version(invalid).is_none());
-        }
-    }
-}

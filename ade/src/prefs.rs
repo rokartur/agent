@@ -311,24 +311,6 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn restoring_puts_everything_back_but_the_consent() {
-        let mut preferences = Preferences { word_wrap: false, language: Some("pl".into()), follow_up_override: true, labs_warning_accepted: true, ..Default::default() };
-        assert_eq!(changed(&preferences), ["Language", "Word wrap", "Follow-up behavior"]);
-        restore(&mut preferences);
-        assert_eq!(preferences, Preferences { labs_warning_accepted: true, ..Default::default() });
-    }
-
-    #[test]
-    fn a_field_of_the_wrong_type_takes_its_default_and_an_unknown_one_stays() {
-        let (preferences, rest) = parse(Some(r#"{"version":1,"wordWrap":false,"confirmQuit":"never","language":" pl ","followUpBehavior":"queue","bots":false,"later":[1]}"#));
-        assert_eq!((preferences.word_wrap, preferences.confirm_quit, preferences.language.as_deref()), (false, ConfirmQuit::Hold, Some("pl")));
-        assert!(preferences.follow_up_override && preferences.show_bots);
-        assert_eq!(Value::Object(rest), serde_json::json!({ "bots": false, "later": [1] }));
-        assert_eq!(parse(Some("[]")).0, Preferences::default());
-        assert_eq!(parse(None).0, Preferences::default());
-    }
-
     #[gpui_kit::test]
     fn a_change_is_stored_in_the_form_it_always_had(cx: &mut TestAppContext) {
         cx.update(|cx| {

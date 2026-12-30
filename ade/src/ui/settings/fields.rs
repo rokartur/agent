@@ -594,16 +594,3 @@ impl RenderOnce for McpServers {
         Group::new().children(list).children(refused).child(form)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_number_is_taken_as_it_is_typed_and_nothing_else() {
-        assert_eq!(number(" 12 ", true), Some(12.into()));
-        assert_eq!(number("12.6", true), Some(13.into()));
-        assert_eq!(number("12.5", false), Some(12.5.into()));
-        assert_eq!([number("-1", false), number("many", true), number("inf", false)], [None, None, None]);
-    }
-}

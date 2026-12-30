@@ -85,28 +85,3 @@ pub fn archived(id: &str, records: std::rc::Rc<ade_host::thread::Transcript>, wi
     let any = !shown.read(cx).conversation.read(cx).rows().is_empty();
     any.then(|| shown.into_any_element())
 }
-
-#[cfg(test)]
-mod tests {
-    use ade_host::window::SessionInfo;
-
-    /// A session of this computer that has said something.
-    pub fn session(id: &str) -> SessionInfo {
-        SessionInfo {
-            id: id.into(),
-            title: "Fix the card".into(),
-            project: "/tmp/project".into(),
-            cwd: "/tmp/project".into(),
-            remote_cwd: None,
-            remote_host: None,
-            transfer: None,
-            side_parent: None,
-            private: None,
-            folder: "~/project".into(),
-            branch: Some("main".into()),
-            pull_requests: None,
-            pristine: false,
-            command: Vec::new(),
-        }
-    }
-}

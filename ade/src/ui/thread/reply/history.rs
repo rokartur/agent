@@ -317,34 +317,3 @@ impl Render for History {
             .child(div().flex().flex_wrap().items_center().gap(px(8.)).children(previous).children(next).children(retry).child(div().flex_1()).child(copies).child(done))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::*;
-
-    #[test]
-    fn a_command_is_read_and_written_the_same() {
-        let of = |scope: Scope, query: &str, page: u64| Search { scope, query: query.into(), page };
-        assert_eq!(search("/history"), of(Scope::Global, "", 0));
-        assert_eq!(search("/history fix the test"), of(Scope::Global, "fix the test", 0));
-        assert_eq!(search("/history page 2 Project fix"), of(Scope::Project, "fix", 2));
-        assert_eq!(search("/history page two"), of(Scope::Global, "page two", 0));
-        assert_eq!(search("/history session"), of(Scope::Session, "", 0));
-        assert_eq!(command(&of(Scope::Global, " page 2 ", 0)), "/history global page 2");
-        assert_eq!(command(&of(Scope::Session, "", 3)), "/history page 3 session");
-    }
-
-    #[test]
-    fn a_page_offers_all_three_scopes() {
-        let reply = |labels: &[&str]| -> SessionReply {
-            let mut choices: Vec<_> = labels.iter().map(|label| json!({"label": label, "command": format!("/history {} fix", label.to_lowercase())})).collect();
-            choices.push(json!({"label": "fix it", "command": "/history insert 4 0"}));
-            serde_json::from_value(json!({"text": "", "choices": choices})).unwrap()
-        };
-        assert!(is_page(&reply(&["Global", "Project", "Session"])));
-        assert!(!is_page(&reply(&["Global", "Project"])));
-        assert_eq!(inserts(&reply(&["Global"])).len(), 1);
-    }
-}

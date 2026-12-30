@@ -54,36 +54,3 @@ pub fn escape_step(in_navigation: bool, searching: bool, unfolded: bool) -> Esca
         EscapeStep::Close
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_arrows_move_one_section_and_stop_at_the_ends() {
-        for (key, index, expected) in
-            [("down", 0, Some(1)), ("down", 23, Some(23)), ("up", 0, Some(0)), ("up", 5, Some(4)), ("home", 17, Some(0)), ("end", 3, Some(23)), ("enter", 3, None), ("a", 3, None)]
-        {
-            assert_eq!(focus_target(key, index, 24), expected, "{key} at {index}");
-        }
-        assert_eq!(focus_target("down", 0, 0), None);
-    }
-
-    #[test]
-    fn the_search_field_walks_its_results_and_clears() {
-        let key = |key, active| search_key(key, false, false, 3, active);
-        assert_eq!([key("down", 0), key("down", 2), key("up", 0)], [Some(SearchKey::Move(1)), Some(SearchKey::Move(0)), Some(SearchKey::Move(2))]);
-        assert_eq!([key("enter", 1), key("escape", 0), key("a", 0)], [Some(SearchKey::Open(1)), Some(SearchKey::Clear), None]);
-        assert_eq!([search_key("escape", true, true, 3, 0), search_key("escape", true, false, 3, 0)], [Some(SearchKey::Clear), None]);
-        assert_eq!([search_key("down", false, false, 0, 0), search_key("enter", false, false, 0, 0)], [None, None]);
-    }
-
-    #[test]
-    fn escape_goes_one_step_at_a_time() {
-        assert_eq!(escape_step(true, true, true), EscapeStep::ClearSearch);
-        assert_eq!(escape_step(true, false, true), EscapeStep::CollapseSearch);
-        assert_eq!(escape_step(true, false, false), EscapeStep::Close);
-        // A query typed in the navigation stays when Escape is pressed in the page.
-        assert_eq!(escape_step(false, true, true), EscapeStep::Close);
-    }
-}

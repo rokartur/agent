@@ -15,9 +15,6 @@ import { added, composer, desktopHome, FAST, front, sent, sessions } from "./des
 import { App } from "./gpui/app";
 import { Page as NativePage } from "./gpui/page";
 import { copyMacBundle, macBundle, run } from "./mac-bundle";
-
-test.describe.configure({ timeout: 180_000 });
-
 const SOON = { timeout: 20_000 };
 
 /** What the system runs `agent://` links with. */

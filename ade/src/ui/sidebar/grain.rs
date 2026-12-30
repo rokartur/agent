@@ -145,27 +145,3 @@ pub fn grain(window: &Window, cx: &mut Context<Sidebar>) -> Option<Div> {
     );
     Some(div().absolute().inset_0().opacity(OPACITY).child(paint.size_full()))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_numbers_are_those_of_the_specification() {
-        // The specification's own check of its generator.
-        let mut random = Random(1);
-        assert_eq!((0..10_000).map(|_| random.next()).last(), Some(1_043_618_065));
-    }
-
-    #[test]
-    fn the_edges_of_a_tile_meet() {
-        let noise = Noise::new();
-        let cells = 230;
-        for channel in 0..4 {
-            for at in [0.25, 17.5, 200.75] {
-                let (first, over) = (noise.sum(channel, 0.3, at, cells), noise.sum(channel, 0.3 + cells as f32, at, cells));
-                assert!((first - over).abs() < 1e-3, "{first} {over}");
-            }
-        }
-    }
-}

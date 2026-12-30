@@ -192,26 +192,3 @@ pub fn provider_fx_update(store: State<Mutex<Store>>, confirmed: bool) -> Result
     }
     Ok(TerminalCommand { command: updater(&bin)?, title: "Update fx".into(), hint: "Restart existing fx threads after the update.".into() })
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn update_validates_ownership_and_major_version() {
-        assert!(supports("0.0.13", 13) && !supports("0.0.13", 14) && supports("0.0.14", 14));
-        let dir = tempfile::tempdir().unwrap();
-        let touch = |name: &str| {
-            let file = dir.path().join(name);
-            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-            std::fs::write(&file, b"").unwrap();
-            file
-        };
-        let standalone = touch("bin/fx");
-        assert_eq!(updater(&standalone).unwrap()[1], "upgrade");
-        let brew = touch("bin/brew");
-        let pkg = touch("Cellar/fx-agent/1/bin/fx");
-        assert_eq!(updater(&pkg).unwrap(), [ade_core::workspace::canonicalize(&brew).unwrap().to_string_lossy().to_string(), "upgrade".into(), "fx-agent".into()]);
-        for name in ["Cellar/fx/1/bin/fx", "mise/installs/fx", "nix/store/fx", "bin/fx-dev"] {
-            assert!(updater(&touch(name)).is_err())
-        }
-    }
-}

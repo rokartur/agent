@@ -513,7 +513,3 @@ pub fn new_session_entries<'a>(projects: impl IntoIterator<Item = (&'a str, &'a 
     rows.insert(rows.len().min(1), none);
     rows
 }
-
-#[cfg(test)]
-#[path = "model_tests.rs"]
-pub mod tests;

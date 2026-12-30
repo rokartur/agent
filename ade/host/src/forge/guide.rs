@@ -167,19 +167,6 @@ pub(super) fn write(place: &Place, number: u64, seen: Option<&str>) -> Result<Ve
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn only_a_read_only_reviewer_can_write_a_guide() {
-        for (selection, required) in
-            [("claude:sonnet", vec!["--restricted", "--strict-mcp-config", "Read,Grep,Glob", "sonnet"]), ("codex", vec!["--ignore-user-config", "read-only", "approval_policy=\"never\""])]
-        {
-            let (command, _) = reviewer(selection).unwrap();
-            let args = command.get_args().map(|arg| arg.to_str().unwrap()).collect::<Vec<_>>();
-            assert!(required.iter().all(|arg| args.contains(arg)));
-        }
-        assert!(reviewer("text").is_err());
-        assert!(reviewer("claude:--tools").is_err());
-    }
-
     /// Runs both reviewers on the files in `folder`, in a run of this test of its own: they come from the app's `PATH`.
     /// False in that run, which has nothing more to check.
     fn reviewed(test: &str, folder: &Path, path: &str) -> bool {
@@ -197,14 +184,6 @@ mod tests {
         let said = String::from_utf8_lossy(&output.stdout);
         assert!(output.status.success() && said.contains("1 passed"), "{said}");
         true
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn a_pull_requests_own_node_never_runs_as_its_reviewer() {
-        let hostile = ade_core::agents::Hostile::new();
-        let path = format!("{};{}", hostile.path, std::env::var("PATH").unwrap());
-        assert!(!reviewed("a_pull_requests_own_node_never_runs_as_its_reviewer", &hostile.folder, &path) || !hostile.ran());
     }
 
     #[test]

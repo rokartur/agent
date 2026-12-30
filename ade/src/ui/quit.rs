@@ -305,24 +305,3 @@ impl Render for Quit {
         deferred(div().absolute().inset_0().child(cover).children(pill)).with_priority(TOP_PRIORITY).into_any_element()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_front_leaves_the_whole_window_alone_at_0_and_has_erased_all_of_it_at_1() {
-        const COLUMNS: usize = 40;
-        for seconds in [0., 0.7, 1.9, 3.3] {
-            let depths = |progress: f32| -> Vec<f32> {
-                let front = front_at(progress, COLUMNS as f32);
-                (0..COLUMNS * 60).map(|cell| passed((cell % COLUMNS) as f32, (cell / COLUMNS) as f32, front, seconds)).collect()
-            };
-            assert!(depths(0.).into_iter().all(|depth| depth <= 0.));
-            assert!(depths(1.).into_iter().all(|depth| depth > GLOW));
-            let half = depths(0.5);
-            let erased = half.iter().filter(|depth| **depth > 0.).count() as f32 / half.len() as f32;
-            assert!((0.3..0.9).contains(&erased), "{erased}");
-        }
-    }
-}

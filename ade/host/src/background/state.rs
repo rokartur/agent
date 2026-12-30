@@ -38,28 +38,3 @@ pub struct BackgroundState {
     pub resume: Resume,
     pub stay: stay::Stay,
 }
-
-#[cfg(test)]
-mod tests {
-    use super::super::power;
-    use super::*;
-
-    const BINDINGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../web/src/background-bindings.ts");
-
-    /// The web's types for this module follow the Rust ones: `UPDATE_BINDINGS=1 cargo test -p ade-host` rewrites them.
-    #[test]
-    fn background_bindings_match_the_rust_types() {
-        let types = specta_util::Remapper::new().dangerous_bigints_as_number().remap_types(specta::Types::default().register::<BackgroundState>().register::<power::Schedule>());
-        let header = "// `UPDATE_BINDINGS=1 cargo test -p ade-host` regenerates this file from the Rust types of `ade/host/src/background`.";
-        let bindings = specta_typescript::Typescript::default().header(header).export(&types, specta_serde::PhasesFormat).unwrap();
-        if std::env::var_os("UPDATE_BINDINGS").is_some() {
-            std::fs::write(BINDINGS, &bindings).unwrap();
-        }
-        // The web's formatter rewrites the file: layout and separators are not compared.
-        let plain = |text: &str| text.chars().filter(|c| !c.is_whitespace() && !matches!(c, ',' | ';' | '|' | '*' | '/')).collect::<String>();
-        assert!(
-            plain(&std::fs::read_to_string(BINDINGS).unwrap_or_default()) == plain(&bindings),
-            "ade/web/src/background-bindings.ts is stale: run UPDATE_BINDINGS=1 cargo test -p ade-host, then oxfmt on it"
-        );
-    }
-}

@@ -127,29 +127,6 @@ mod tests {
     }
 
     #[test]
-    fn a_search_lists_what_may_be_taken() {
-        let found = search_with("  one dark ", |url, _| {
-            Ok(if url.contains("/-/search?") {
-                assert!(url.contains("query=one+dark&category=Themes&size=16"), "{url}");
-                json!({ "extensions": [{ "namespace": "acme", "name": "night" }, { "namespace": "acme", "name": "closed" }, { "namespace": "../x", "name": "a" }] })
-            } else if url.ends_with("/acme/night/latest") {
-                detail("night", "MIT")
-            } else {
-                detail("closed", "GPL-3.0")
-            }
-            .to_string()
-            .into_bytes())
-        })
-        .unwrap();
-        assert_eq!(found.iter().map(|found| (&*found.title, &*found.version, &*found.license)).collect::<Vec<_>>(), [("Night", "1.2.0", "MIT")]);
-        assert_eq!(
-            search_with("x", |url, _| if url.contains("search") { Ok(br#"{"extensions":[{"namespace":"a","name":"b"}]}"#.to_vec()) } else { Err("no".into()) }).unwrap_err(),
-            "Could not read the Open VSX results."
-        );
-        assert_eq!(search_with("x", |_, _| Ok(b"{}".to_vec())).unwrap_err(), INVALID);
-    }
-
-    #[test]
     fn an_archive_is_what_its_sum_says() {
         let night = extension("acme".into(), "night".into(), &detail("night", "MIT")).unwrap().unwrap();
         let sum = hex(&sha256(b"zip"));

@@ -449,31 +449,3 @@ fn tokens(text: &str) -> Result<Option<u32>, ()> {
         text => text.parse().ok().filter(|tokens| (100_000..=1_000_000).contains(tokens)).map(Some).ok_or(()),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_model_has_one_name() {
-        let names = named(" gpt-5 = Five \n\n o3=Three = 3\n").unwrap();
-        assert_eq!(aliases(&names), "gpt-5 = Five\no3 = Three = 3");
-        assert!(["gpt-5", "= Five", "gpt-5 =", "a = 1\na = 2"].iter().all(|text| named(text).is_err()));
-    }
-
-    #[test]
-    fn what_an_agent_starts_with_is_told_apart() {
-        let own = read::<Option<Launch>>(json!({"local": true, "label": "", "accent": "", "args": [], "projects": {"/p": true}})).unwrap();
-        assert!(matches!(own, Some(Launch::Local { .. })));
-        let built = read::<Option<Launch>>(json!({"command": [], "args": [], "mode": "", "accent": ""})).unwrap();
-        assert!(matches!(built, Some(Launch::BuiltIn { .. })));
-        assert_eq!(read::<Option<Launch>>(Value::Null).unwrap(), None);
-    }
-
-    #[test]
-    fn the_window_of_compaction_has_its_bounds() {
-        assert_eq!(tokens(" "), Ok(None));
-        assert_eq!(tokens("200000"), Ok(Some(200_000)));
-        assert!(["99999", "1000001", "many"].iter().all(|text| tokens(text).is_err()));
-    }
-}

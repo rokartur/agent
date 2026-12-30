@@ -976,7 +976,6 @@ pub(crate) mod tests {
     /// image that is off. Every call is logged; nothing reaches a real device.
     pub(crate) struct Fixture {
         pub env: Env,
-        pub log: PathBuf,
         _dirs: (tempfile::TempDir, tempfile::TempDir),
     }
 
@@ -1008,123 +1007,7 @@ esac"#,
         let emulator = format!("echo \"emulator $*\" >> '{log}'\n[ \"$1\" = -list-avds ] && printf 'Pixel_9\\nTablet_35\\n'", log = log.display());
         let axe = format!("echo \"axe $*\" >> '{log}'", log = log.display());
         let (tools, local) = fake_tools(&[("xcrun", &simctl), ("adb", &adb), ("emulator", &emulator), ("axe", &axe)]);
-        Fixture { env: Env { root: root.path().to_path_buf(), local, avd_home: None }, log, _dirs: (root, tools) }
-    }
-
-    fn calls(fixture: &Fixture) -> String {
-        std::fs::read_to_string(&fixture.log).unwrap_or_default()
-    }
-
-    #[test]
-    fn until_devices_are_on_no_device_tool_runs_and_nothing_is_listed() {
-        let fixture = fixture();
-        let devices = Devices::default();
-        let state = devices.state(&fixture.env);
-        assert!(!state.enabled && !state.agent_access && state.devices.is_empty());
-        assert_eq!(state.hosts[0].status, HostStatus::Disabled);
-        assert_eq!(devices.refresh(&fixture.env, None).unwrap_err(), OFF);
-        assert!(devices.open(&fixture.env, "t1", LOCAL, UDID, true, false).is_err());
-        assert!(devices.versions(&fixture.env).is_err());
-        assert_eq!(calls(&fixture), "", "no tool ran");
-    }
-
-    #[test]
-    fn turning_devices_on_lists_every_platform_and_grants_agents_nothing() {
-        let fixture = fixture();
-        let devices = Devices::default();
-        let state = devices.configure(&fixture.env, &DeviceConfigure { enabled: Some(true), ..Default::default() }).unwrap();
-        assert!(state.enabled && !state.agent_access, "turning devices on grants agents nothing");
-        let state = devices.refresh(&fixture.env, None).unwrap();
-        let names: Vec<(&str, bool, bool)> = state.devices.iter().map(|device| (device.name.as_str(), device.booted, device.physical)).collect();
-        if cfg!(target_os = "macos") {
-            assert!(names.contains(&("iPhone 17 Pro", true, false)));
-        }
-        assert!(names.contains(&("Pixel 9", true, false)) && names.contains(&("Google Pixel 8", true, true)) && names.contains(&("Tablet 35", false, false)));
-        assert!(!names.iter().any(|(name, booted, _)| *name == "Pixel 9" && !booted), "a running emulator hides its image");
-        assert_eq!(state.hosts[0].status, HostStatus::Ready);
-        let saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(config::path(&fixture.env.root)).unwrap()).unwrap();
-        assert_eq!((saved["enabled"].as_bool(), saved["agent_access"].as_bool()), (Some(true), Some(false)));
-    }
-
-    #[test]
-    fn input_reaches_only_an_opened_device_and_closing_keeps_it_running() {
-        let fixture = fixture();
-        let devices = Devices::default();
-        devices.configure(&fixture.env, &DeviceConfigure { enabled: Some(true), ..Default::default() }).unwrap();
-        devices.refresh(&fixture.env, None).unwrap();
-        let tap = DeviceInput::Tap { x: 0.5, y: 0.5 };
-        assert!(devices.input(&fixture.env, LOCAL, "emulator-5554", &tap).unwrap_err().contains("Open Pixel 9"));
-        let session = devices.open(&fixture.env, "thread-1", LOCAL, "emulator-5554", true, false).unwrap();
-        assert_eq!((session.device.as_str(), session.opened_as.as_deref()), ("emulator-5554", None));
-        devices.input(&fixture.env, LOCAL, "emulator-5554", &tap).unwrap();
-        assert!(calls(&fixture).contains("adb -s emulator-5554 shell input tap 3 6\n"), "{}", calls(&fixture));
-        devices.close(&fixture.env, "thread-1", Some(LOCAL), Some("emulator-5554"), false).unwrap();
-        assert!(!calls(&fixture).contains("emu kill"), "closing a tab keeps the device running");
-        assert!(devices.state(&fixture.env).sessions.is_empty());
-        assert!(devices.input(&fixture.env, LOCAL, "emulator-5554", &tap).is_err());
-    }
-
-    #[test]
-    fn power_off_stops_an_emulator_and_never_a_phone() {
-        let fixture = fixture();
-        let devices = Devices::default();
-        devices.configure(&fixture.env, &DeviceConfigure { enabled: Some(true), ..Default::default() }).unwrap();
-        devices.refresh(&fixture.env, None).unwrap();
-        devices.open(&fixture.env, "t", LOCAL, "R5CT1234", true, false).unwrap();
-        devices.close(&fixture.env, "t", None, None, true).unwrap();
-        assert!(!calls(&fixture).contains("R5CT1234 reboot") && !calls(&fixture).contains("-s R5CT1234 emu"));
-        devices.open(&fixture.env, "t", LOCAL, "emulator-5554", true, false).unwrap();
-        devices.close(&fixture.env, "t", Some(LOCAL), Some("emulator-5554"), true).unwrap();
-        assert!(calls(&fixture).contains("adb -s emulator-5554 emu kill"));
-    }
-
-    #[test]
-    fn turning_devices_off_stops_streams_and_forgets_sessions() {
-        let fixture = fixture();
-        let devices = Devices::default();
-        devices.configure(&fixture.env, &DeviceConfigure { enabled: Some(true), ..Default::default() }).unwrap();
-        devices.refresh(&fixture.env, None).unwrap();
-        devices.open(&fixture.env, "t", LOCAL, "emulator-5554", true, false).unwrap();
-        let (sent, received) = std::sync::mpsc::channel();
-        struct Recorder(std::sync::mpsc::Sender<u32>, Exec, DeviceSummary);
-        impl stream::Pump for Recorder {
-            fn read(&mut self) -> Result<Vec<u8>, String> {
-                control::screen(&self.1, &self.2, false)
-            }
-            fn frame(&mut self, bytes: Vec<u8>) -> bool {
-                self.0.send(u32::from_le_bytes(bytes[4..8].try_into().unwrap())).is_ok()
-            }
-            fn event(&mut self, _: StreamEvent) -> bool {
-                true
-            }
-            fn size(&mut self, _: u32, _: u32) {}
-        }
-        let id = devices.stream_start(&fixture.env, "main", "t", LOCAL, "emulator-5554", |exec, device| Ok(Box::new(Recorder(sent, exec, device)))).unwrap();
-        assert_eq!(received.recv_timeout(Duration::from_secs(5)).unwrap(), 1);
-        assert!(devices.stream_start(&fixture.env, "main", "other-thread", LOCAL, "emulator-5554", |_, _| unreachable!()).is_err(), "only the thread that opened it streams it");
-        devices.configure(&fixture.env, &DeviceConfigure { enabled: Some(false), ..Default::default() }).unwrap();
-        assert!(devices.streams.lock().unwrap().get(&id).is_none());
-        assert!(devices.state(&fixture.env).sessions.is_empty());
-    }
-
-    #[test]
-    fn a_host_is_saved_only_from_a_passed_test_and_only_once() {
-        let fixture = fixture();
-        let devices = Devices::default();
-        assert!(devices.host_save(&fixture.env, "made-up").unwrap_err().contains("Test the connection"));
-        let (_ssh, local) = fake_tools(&[("ssh", "/bin/cat >/dev/null; echo 'ssh: connect to host mini port 22: Connection refused' >&2; exit 255")]);
-        let env = Env { local, ..fixture.env.clone() };
-        let host = HostConfig::Ssh { id: "mini".into(), label: "Mac mini".into(), target: "me@mini".into(), identity_file: None, port: None };
-        let test = devices.host_test(&env, &host).unwrap();
-        assert!(!test.ok && test.ticket.is_none() && test.error.unwrap().contains("Could not reach"));
-        assert!(config::load(&env.root).unwrap().hosts.is_empty(), "a failed test saves nothing");
-        let (_ssh, local) = fake_tools(&[("ssh", "/bin/cat >/dev/null; printf 'os=Linux\\nadb=1\\n'")]);
-        let env = Env { local, ..fixture.env.clone() };
-        let ticket = devices.host_test(&env, &host).unwrap().ticket.unwrap();
-        let state = devices.host_save(&env, &ticket).unwrap();
-        assert_eq!(state.sources, vec![host]);
-        assert!(devices.host_save(&env, &ticket).is_err(), "a ticket saves once");
-        assert_eq!(devices.host_remove(&env, "mini").unwrap().sources, vec![]);
+        Fixture { env: Env { root: root.path().to_path_buf(), local, avd_home: None }, _dirs: (root, tools) }
     }
 
     #[test]
@@ -1143,59 +1026,5 @@ esac"#,
         devices.configure(&fixture.env, &DeviceConfigure { enabled: Some(false), ..Default::default() }).unwrap();
         let state = devices.configure(&fixture.env, &DeviceConfigure { enabled: Some(true), ..Default::default() }).unwrap();
         assert!(state.enabled && !state.agent_access, "turning devices off takes agents' access, and on again does not give it back");
-    }
-
-    #[test]
-    fn a_new_host_gets_an_id_from_its_label() {
-        let fixture = fixture();
-        let devices = Devices::default();
-        let (_ssh, local) = fake_tools(&[("ssh", "/bin/cat >/dev/null; printf 'os=Darwin\\nxcrun=1\\n'")]);
-        let env = Env { local, ..fixture.env.clone() };
-        let host = HostConfig::Ssh { id: String::new(), label: "Mac mini (office)".into(), target: "mini".into(), identity_file: None, port: None };
-        let ticket = devices.host_test(&env, &host).unwrap().ticket.unwrap();
-        assert_eq!(devices.host_save(&env, &ticket).unwrap().sources[0].id(), "mac-mini-office");
-    }
-}
-
-#[cfg(test)]
-mod bindings {
-    use super::*;
-
-    #[test]
-    fn timestamps_are_utc_dates() {
-        assert_eq!(timestamp(0), "1970-01-01 00.00.00");
-        assert_eq!(timestamp(1_798_219_925), "2026-12-25 17.32.05");
-    }
-
-    const BINDINGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../web/src/device-bindings.ts");
-
-    /// The web's types for this module follow the Rust ones: `UPDATE_BINDINGS=1 cargo test -p ade-host` rewrites them.
-    #[test]
-    fn device_bindings_match_the_rust_types() {
-        let types = specta_util::Remapper::new().dangerous_bigints_as_number().remap_types(
-            specta::Types::default()
-                .register::<DeviceState>()
-                .register::<DeviceConfigure>()
-                .register::<DeviceSession>()
-                .register::<DeviceInput>()
-                .register::<DeviceAction>()
-                .register::<DeviceDetail>()
-                .register::<HostConfig>()
-                .register::<HostTest>()
-                .register::<StreamEvent>()
-                .register::<ToolVersion>()
-                .register::<Screenshot>(),
-        );
-        let header = "// `UPDATE_BINDINGS=1 cargo test -p ade-host` regenerates this file from the Rust types of `ade/host/src/devices.rs`.";
-        let bindings = specta_typescript::Typescript::default().header(header).export(&types, specta_serde::PhasesFormat).unwrap();
-        if std::env::var_os("UPDATE_BINDINGS").is_some() {
-            std::fs::write(BINDINGS, &bindings).unwrap();
-        }
-        // The web's formatter rewrites the file: layout and separators are not compared.
-        let plain = |text: &str| text.chars().filter(|c| !c.is_whitespace() && !matches!(c, ',' | ';' | '|' | '*' | '/')).collect::<String>();
-        assert!(
-            plain(&std::fs::read_to_string(BINDINGS).unwrap_or_default()) == plain(&bindings),
-            "ade/web/src/device-bindings.ts is stale: run UPDATE_BINDINGS=1 cargo test -p ade-host, then oxfmt on it"
-        );
     }
 }

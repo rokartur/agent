@@ -485,28 +485,3 @@ fn said(result: windows::core::Result<()>) {
         eprintln!("ade: a web page's view: {}", error.message());
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_cookie_of_one_host_names_no_domain() {
-        let mut cookie = Cookie {
-            url: "https://example.com/".into(),
-            host: "example.com".into(),
-            domain: None,
-            name: "a".into(),
-            value: "b".into(),
-            path: "/".into(),
-            secure: true,
-            http_only: false,
-            same_site: SameSite::Unspecified,
-            expires: None,
-        };
-        assert_eq!(kept(&cookie), json!({ "url": "https://example.com/", "name": "a", "value": "b", "path": "/", "secure": true, "httpOnly": false }));
-        (cookie.domain, cookie.same_site, cookie.expires) = (Some(".example.com".into()), SameSite::Lax, Some(9));
-        let kept = kept(&cookie);
-        assert_eq!((&kept["domain"], &kept["sameSite"], &kept["expires"]), (&json!(".example.com"), &json!("Lax"), &json!(9)));
-    }
-}

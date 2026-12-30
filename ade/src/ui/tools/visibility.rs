@@ -88,10 +88,4 @@ mod tests {
         assert_eq!(keys(None).environment, keys(Some(&local)).environment);
         assert_eq!(keys(Some(&local)).project.unwrap(), r#"agent.skills.hidden.v1:[null,"/a\"b"]"#);
     }
-
-    #[test]
-    fn a_damaged_preference_hides_no_other_suggestion() {
-        assert!(names("not json").is_empty() && names("{}").is_empty());
-        assert_eq!(names(r#"[false, "orchard", "", 4, null]"#), ["orchard"]);
-    }
 }

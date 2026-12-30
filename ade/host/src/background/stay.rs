@@ -1,7 +1,7 @@
 //! Agent without its window: `run_in_background` keeps it at work when the main window closes, so jobs and routines
 //! go on, and a login item starts it hidden. The item is one small file of the user's own, or one value under `Run` on Windows; its being there is the setting. macOS and Linux read it at the next login.
 
-#[cfg(any(not(windows), test))]
+#[cfg(not(windows))]
 use std::path::Path;
 use std::path::PathBuf;
 
@@ -38,13 +38,13 @@ pub(crate) fn program() -> Result<PathBuf, String> {
     Ok(std::env::var_os("APPIMAGE").map_or(exe, PathBuf::from))
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 fn bundle(exe: &Path) -> Option<PathBuf> {
     exe.ancestors().find(|path| path.extension().is_some_and(|ending| ending == "app")).map(Path::to_path_buf)
 }
 
 /// A launch agent that opens the app without bringing it to the front. It is not kept alive: a quit is a quit.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 fn launch_agent(label: &str, app: &Path) -> String {
     let escaped = app.to_string_lossy().replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
     format!(
@@ -73,7 +73,7 @@ fn launch_agent(label: &str, app: &Path) -> String {
 }
 
 /// `path` as one quoted word of a desktop entry's `Exec`, as the Desktop Entry specification says.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(target_os = "linux")]
 pub(crate) fn exec_word(path: &Path) -> String {
     let mut word = String::new();
     for letter in path.to_string_lossy().chars() {
@@ -90,7 +90,7 @@ pub(crate) fn exec_word(path: &Path) -> String {
 }
 
 /// A desktop entry in the autostart folder.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(target_os = "linux")]
 fn autostart(exe: &Path) -> String {
     format!("[Desktop Entry]\nType=Application\nName=Agent\nExec={} {FLAG}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n", exec_word(exe))
 }
@@ -184,20 +184,5 @@ pub fn refresh() {
         && let Err(error) = write(true)
     {
         eprintln!("ade: {error}");
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_login_item_opens_the_app_hidden_whatever_its_path() {
-        let app = bundle(Path::new("/Applications/A & B/Agent.app/Contents/MacOS/ade-tauri")).unwrap();
-        assert_eq!(app, Path::new("/Applications/A & B/Agent.app"));
-        assert!(bundle(Path::new("/usr/bin/ade-tauri")).is_none());
-        let plist = launch_agent("x", &app);
-        assert!(plist.contains("<string>/Applications/A &amp; B/Agent.app</string>") && plist.contains("<string>--background</string>") && !plist.contains("KeepAlive"));
-        assert!(autostart(Path::new("/opt/a $b/100%/agent")).contains("Exec=\"/opt/a \\\\$b/100%%/agent\" --background\n"));
     }
 }

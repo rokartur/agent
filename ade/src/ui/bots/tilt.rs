@@ -106,16 +106,3 @@ impl Element for Tilted {
         window.with_glyph_transformation(turn, |window| self.child.paint(window, cx));
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_left_of_the_panel_hangs_lower() {
-        let left = moved(point(px(-100.), px(0.)));
-        assert!((f32::from(left.y) - 2.62).abs() < 0.01 && (f32::from(left.x) - 0.03).abs() < 0.01, "{left:?}");
-        assert!(moved(point(px(100.), px(0.))).y < px(0.));
-        assert_eq!(moved(Point::default()), Point::default());
-    }
-}

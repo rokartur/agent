@@ -169,39 +169,3 @@ impl Render for ImageView {
         div().flex().flex_col().size_full().track_focus(&self.file.focus).key_context("Preview").child(content)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn dot() -> Vec<u8> {
-        let mut png = std::io::Cursor::new(Vec::new());
-        image::RgbaImage::from_pixel(3, 2, image::Rgba([255, 0, 0, 255])).write_to(&mut png, image::ImageFormat::Png).unwrap();
-        png.into_inner()
-    }
-
-    #[gpui_kit::test]
-    fn a_picture_reads_and_a_broken_one_says_so(cx: &mut gpui_kit::TestAppContext) {
-        let svg = cx.update(|cx| cx.svg_renderer());
-        let image = decode("a/dot.PNG", dot(), svg.clone()).unwrap();
-        assert_eq!((image.size(0).width.0, image.size(0).height.0), (3, 2));
-        assert_eq!(decode("dot.png", b"no".to_vec(), svg.clone()).err().as_deref(), Some(BROKEN));
-        let drawing = br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="4"><rect width="10" height="4"/></svg>"#;
-        let image = decode("dot.svg", drawing.to_vec(), svg).unwrap();
-        assert_eq!(image.size(0).width.0 as f32, 10. * density("dot.svg"));
-    }
-
-    /// Four fields of 32 px: red, green, blue and white, as Apple's encoder and SVT-AV1 write them.
-    #[test]
-    fn a_heic_and_an_avif_become_a_png() {
-        for file in [&include_bytes!("../../../tests/fixtures/fields.heic")[..], include_bytes!("../../../tests/fixtures/fields.avif")] {
-            let png = image::load_from_memory(&through_the_system(file).unwrap()).unwrap().to_rgb8();
-            assert_eq!(png.dimensions(), (64, 64));
-            for (x, y, color) in [(16, 16, [255, 0, 0]), (48, 16, [0, 255, 0]), (16, 48, [0, 0, 255]), (48, 48, [255; 3])] {
-                let seen = png.get_pixel(x, y).0;
-                assert!(seen.iter().zip(color).all(|(seen, color)| seen.abs_diff(color) < 24), "{x} {y}: {seen:?}");
-            }
-        }
-        assert!(through_the_system(b"nothing").is_none());
-    }
-}

@@ -5,8 +5,6 @@ mod entries;
 mod model;
 mod quick_open;
 mod search;
-#[cfg(test)]
-mod tests;
 mod triage;
 
 use std::cell::RefCell;

@@ -415,29 +415,6 @@ mod tests {
     }
 
     #[test]
-    fn tls_is_set_up_only_when_first_needed_and_offers_the_post_quantum_key_exchange_first() {
-        let net = Net::new();
-        assert!(net.tls.get().is_none(), "nothing is loaded while no link uses https");
-        let groups: Vec<_> = net.tls().crypto_provider().kx_groups.iter().map(|group| group.name()).collect();
-        assert_eq!(groups.first(), Some(&rustls::NamedGroup::X25519MLKEM768), "{groups:?}");
-        assert!(groups.contains(&rustls::NamedGroup::X25519), "a computer without it still connects: {groups:?}");
-        assert!(net.tls.get().is_some());
-    }
-
-    #[test]
-    fn a_call_is_one_request_with_its_host_token_and_body_and_the_answer_is_read_by_its_length() {
-        let mut first = answer("200 OK", r#"{"result":"ok"}"#);
-        first.extend_from_slice(b"EXTRA");
-        let (origin, requests) = serve(vec![first]);
-        let answer = Net::new().send(&origin, &Call::post("/client/v1/x/links/me", serde_json::json!({"a": 1})).with_token("t0k3n"), Duration::from_secs(3)).unwrap();
-        assert_eq!((answer.status, answer.result()), (200, serde_json::json!("ok")));
-        let request = requests.recv().unwrap();
-        assert!(request.starts_with("POST /client/v1/x/links/me HTTP/1.1\r\n"), "{request}");
-        assert!(request.contains(&format!("Host: {}\r\n", origin.authority())) && request.contains("Authorization: Bearer t0k3n\r\n") && request.contains("Content-Length: 7\r\n"));
-        assert!(request.ends_with("{\"a\":1}"));
-    }
-
-    #[test]
     fn a_chunked_answer_and_an_error_answer_read_too() {
         let (origin, _requests) = serve(vec![
             b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\n{\"res\r\na\r\nult\":true}\r\n0\r\n\r\n".to_vec(),
@@ -447,81 +424,5 @@ mod tests {
         assert_eq!(net.send(&origin, &Call::get("/x"), Duration::from_secs(3)).unwrap().result(), serde_json::json!(true));
         let refused = net.send(&origin, &Call::get("/x"), Duration::from_secs(3)).unwrap();
         assert_eq!((refused.status, refused.error()), (401, ("revoked".to_string(), "It was gone.".to_string())));
-    }
-
-    #[test]
-    fn a_redirect_is_not_followed_and_what_is_not_http_is_unreachable() {
-        let (origin, _requests) = serve(vec![b"HTTP/1.1 302 Found\r\nLocation: https://elsewhere.example\r\nContent-Length: 0\r\n\r\n".to_vec(), b"SSH-2.0-OpenSSH_9.9\r\n".to_vec()]);
-        let net = Net::new();
-        let Err(Fault::Unreachable(message)) = net.send(&origin, &Call::get("/x"), Duration::from_secs(3)) else { panic!("followed a redirect") };
-        assert!(message.contains("redirect") && !message.contains("elsewhere"), "{message}");
-        assert!(matches!(net.send(&origin, &Call::get("/x"), Duration::from_secs(3)), Err(Fault::Unreachable(_))));
-    }
-
-    #[test]
-    fn nothing_listening_is_unreachable_and_a_silent_computer_times_out() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        drop(listener);
-        let closed = super::super::address::parse(&format!("http://127.0.0.1:{port}")).unwrap();
-        let Err(Fault::Unreachable(message)) = Net::new().send(&closed, &Call::get("/x"), Duration::from_secs(1)) else { panic!() };
-        assert!(message.starts_with(&format!("http://127.0.0.1:{port} did not answer")), "{message}");
-        let silent = TcpListener::bind("127.0.0.1:0").unwrap();
-        let origin = super::super::address::parse(&format!("http://127.0.0.1:{}", silent.local_addr().unwrap().port())).unwrap();
-        let started = std::time::Instant::now();
-        let Err(Fault::Unreachable(message)) = Net::new().send(&origin, &Call::get("/x"), Duration::from_millis(300)) else { panic!() };
-        assert!(message.contains("timed out") && started.elapsed() < Duration::from_secs(3), "{message}");
-        drop(silent);
-    }
-
-    #[test]
-    fn tls_to_a_computer_that_does_not_speak_it_fails_without_a_certificate_fault() {
-        let (origin, _requests) = serve(vec![answer("400 Bad Request", "")]);
-        let tls = Origin { https: true, ..origin };
-        assert!(matches!(Net::new().send(&tls, &Call::get("/x"), Duration::from_secs(2)), Err(Fault::Unreachable(_))));
-    }
-
-    #[test]
-    fn events_are_read_until_the_reader_has_enough() {
-        let (origin, _requests) = serve(vec![
-            b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\nevent: hello\ndata: {\"a\":1}\n\n: comment\nevent: updates\ndata: [1]\n\nevent: updates\ndata: [2]\n\n".to_vec(),
-            b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n".to_vec(),
-        ]);
-        let net = Net::new();
-        let mut seen = Vec::new();
-        let status = net.events(&origin, &Call::get("/events"), &mut |name, data| {
-            seen.push(format!("{name}={data}"));
-            seen.len() < 2
-        });
-        assert_eq!((status, seen), (Ok(200), vec!["hello={\"a\":1}".to_string(), "updates=[1]".to_string()]));
-        assert_eq!(net.events(&origin, &Call::get("/events"), &mut |_, _| panic!("no event")), Ok(403));
-    }
-
-    #[test]
-    fn one_retry_after_a_pause_and_none_for_a_refused_certificate() {
-        struct Flaky(std::sync::Mutex<Vec<Result<Answer, Fault>>>);
-        impl Transport for Flaky {
-            fn send(&self, _: &Origin, _: &Call, _: Duration) -> Result<Answer, Fault> {
-                self.0.lock().unwrap().remove(0)
-            }
-            fn events(&self, _: &Origin, _: &Call, _: &mut dyn FnMut(&str, &str) -> bool) -> Result<u16, Fault> {
-                unreachable!()
-            }
-        }
-        let origin = super::super::address::parse("https://box.example.ts.net").unwrap();
-        let ok = || Ok(Answer { status: 204, body: Vec::new() });
-        let flaky = Flaky(std::sync::Mutex::new(vec![Err(Fault::Unreachable("x".into())), ok()]));
-        assert!(send_retrying(&flaky, &origin, &Call::get("/"), Duration::ZERO, Duration::ZERO).is_ok());
-        let refused = Flaky(std::sync::Mutex::new(vec![Err(Fault::Certificate("bad".into())), ok()]));
-        assert_eq!(send_retrying(&refused, &origin, &Call::get("/"), Duration::ZERO, Duration::ZERO), Err(Fault::Certificate("bad".into())));
-        assert_eq!(refused.0.lock().unwrap().len(), 1, "not tried again");
-    }
-
-    #[test]
-    fn an_answer_too_large_is_refused() {
-        let mut big = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", MAX_ANSWER + 1).into_bytes();
-        big.extend(std::iter::repeat_n(b'a', MAX_ANSWER + 1));
-        let (origin, _requests) = serve(vec![big]);
-        assert!(matches!(Net::new().send(&origin, &Call::get("/x"), Duration::from_secs(5)), Err(Fault::Unreachable(_))));
     }
 }

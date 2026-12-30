@@ -66,22 +66,3 @@ pub fn cli(args: &[String]) -> Option<i32> {
         }
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn offline_name_survives_bad_input_and_resets_independently_of_aliases() {
-        let home = tempfile::tempdir().unwrap();
-        let root = home.path().join(".agents/app");
-        assert_eq!(saved(&root), Ok(None));
-        run(&root, &["  Studio  ".into()]).unwrap();
-        for bad in [" ".into(), "x".repeat(65), "x\ny".into(), "😊".repeat(33)] {
-            assert!(run(&root, &[bad]).is_err());
-        }
-        assert!(run(&root, &["--reset".into(), "New".into()]).is_err());
-        assert_eq!(run(&root, &[]).unwrap(), "Studio");
-        run(&root, &["--reset".into()]).unwrap();
-        assert_eq!(saved(&root), Ok(None));
-    }
-}

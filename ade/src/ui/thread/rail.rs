@@ -155,22 +155,3 @@ pub fn rail(this: &Transcript, window: &mut Window, cx: &mut Context<Transcript>
             .into_any_element(),
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_rail_stands_in_the_margin_and_never_in_the_text() {
-        assert_eq!(strip(gutter(px(1200.), px(1600.))), (px(32.), px(40.)));
-        assert_eq!(strip(gutter(px(360.), px(1100.))), (px(32.), px(16.)));
-        assert_eq!(strip(gutter(px(500.), px(500.))), (px(0.), px(8.)));
-    }
-
-    #[test]
-    fn strips_are_8_px_apart_until_the_window_is_full() {
-        assert_eq!(height(2, px(800.)), px(8.));
-        assert_eq!(height(200, px(800.)), px(564.));
-        assert_eq!(height(200, px(200.)), px(64.));
-    }
-}

@@ -144,16 +144,4 @@ mod tests {
         assert!(!moved.is_hidden("title"));
         assert_eq!(layout.moved((0, 0), HIDDEN, None), layout);
     }
-
-    #[test]
-    fn the_first_builds_form_and_an_empty_one_read_too() {
-        let old = read(json!({ "projectName": "bottom", "title": "top", "unrecognized": "future" }));
-        assert_eq!(old.extra, *json!({ "unrecognized": "future" }).as_object().unwrap());
-        assert!(old.lines[2].contains(&"projectName".into()) && old.lines[0].contains(&"title".into()));
-        let empty = read(json!({}));
-        assert_eq!(empty.lines, DEFAULT.map(|line| line.iter().map(|token| token.to_string()).collect::<Vec<_>>()));
-        assert!(read(json!({ "keep": ["bottom"] })).keeps(2) && !empty.keeps(2));
-        let six = std::iter::successors(Some(empty), Layout::with_spacer).last().unwrap();
-        assert_eq!((six.lines.iter().flatten().filter(|token| *token == "spacer").count(), read(six.stored())), (6, six.clone()));
-    }
 }

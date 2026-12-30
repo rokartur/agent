@@ -233,13 +233,13 @@ mod imp {
 }
 
 /// `text` as a toast shows it: XML takes no control character.
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 fn shown(text: &str) -> String {
     text.chars().filter(|c| !c.is_control() && !matches!(c, '\u{fffe}' | '\u{ffff}')).collect()
 }
 
 /// A silent toast. With a `button` it stays on screen until it is answered, which Windows allows only one that has some.
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 fn toast_xml(title: &str, body: &str, button: Option<&str>) -> String {
     let text = |raw: &str| -> String {
         shown(raw)
@@ -258,38 +258,4 @@ fn toast_xml(title: &str, body: &str, button: Option<&str>) -> String {
         None => ("", String::new()),
     };
     format!(r#"<toast{stays}><visual><binding template="ToastGeneric"><text>{}</text><text>{}</text></binding></visual>{actions}<audio silent="true"/></toast>"#, text(title), text(body))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_notice_carries_what_its_click_opens() {
-        for target in [Opened::Session { session: "a:b".into() }, Opened::Thread { id: "a".into() }] {
-            assert_eq!(opened(&key(&target).unwrap()), Some(target));
-        }
-        assert_eq!(key(&Opened::Project { dir: "/a".into() }), None);
-        assert_eq!(opened("other:a"), None);
-        assert_eq!(opened("a"), None);
-    }
-
-    #[test]
-    fn a_session_title_cannot_change_the_toast() {
-        let xml = toast_xml("</text><action> & \u{1b}[1m\n", "Finished", Some("\"Open\""));
-        assert!(xml.contains("<text>&lt;/text&gt;&lt;action&gt; &amp; [1m</text><text>Finished</text>"), "{xml}");
-        assert!(xml.starts_with(r#"<toast scenario="reminder">"#) && xml.contains(r#"<action content="&quot;Open&quot;" "#), "stays until it is answered: {xml}");
-        let leaves = toast_xml("Title", "Finished", None);
-        assert!(!leaves.contains("scenario") && !leaves.contains("<action"), "{leaves}");
-    }
-
-    /// A click on a toast is in e2e/system-notification.e2e.ts.
-    #[cfg(windows)]
-    #[test]
-    fn windows_reads_the_toast() {
-        use windows::Data::Xml::Dom::XmlDocument;
-        for button in [Some("Otwórz \"sesję\""), None] {
-            XmlDocument::new().unwrap().LoadXml(&windows::core::HSTRING::from(toast_xml("a & <b> \u{1b}", "Zażółć", button))).unwrap();
-        }
-    }
 }

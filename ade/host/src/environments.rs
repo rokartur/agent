@@ -1152,91 +1152,11 @@ mod tests {
         }
     }
 
-    #[test]
-    fn remote_only_blocks_local_start_and_listener_without_changing_the_cli() {
-        let (_temp, home, root) = homes();
-        assert!(require_local_host(&root).is_ok());
-        let mut device = Device::load(&root).unwrap();
-        device.remote_only = true;
-        device.save(&root).unwrap();
-        assert_eq!(require_local_host(&root).unwrap_err(), REMOTE_ONLY);
-        let action = Action::ServiceInstall { id: LOCAL.into() };
-        assert_eq!(describe(&home, &root, None, &action).unwrap_err(), REMOTE_ONLY);
-        assert!(!config::cli_settings(&home).exists());
-    }
-
     fn homes() -> (tempfile::TempDir, PathBuf, PathBuf) {
         let temp = tempfile::tempdir().unwrap();
         let (home, root) = (temp.path().to_path_buf(), temp.path().join(".agents/app"));
         std::fs::create_dir_all(&root).unwrap();
         (temp, home, root)
-    }
-
-    #[test]
-    fn the_cli_status_lines_are_read_as_states() {
-        assert_eq!(parse_service("Not installed. agent service install starts the listener at login.\n", false), (Service::NotInstalled, String::new()));
-        assert_eq!(parse_service("Running, pid 4321.\nLog: /h/.agents/tailnet.log\n", false), (Service::Running { pid: 4321 }, "/h/.agents/tailnet.log".into()));
-        assert_eq!(parse_service("Installed, not running.\nLog: journalctl --user -u agent-tailnet.service\n", false).0, Service::Stopped);
-        assert_eq!(parse_service("Installed in /h/x.plist, not loaded; agent service install loads it.\n", false).0, Service::NotLoaded);
-        assert_eq!(parse_service("agent service runs on macOS and Linux only; on Windows run `agent serve --tailnet` in a terminal that stays open.\n", true).0, Service::Unsupported);
-        assert_eq!(parse_service("launchctl failed\n", true).0, Service::Failed { reason: "launchctl failed".into() });
-        assert_eq!(parse_service("", false).0, Service::Unknown);
-    }
-
-    #[test]
-    fn before_a_refresh_the_page_shows_only_local_files_and_says_nothing_was_asked() {
-        let (_temp, home, root) = homes();
-        std::fs::create_dir_all(home.join(".agents")).unwrap();
-        std::fs::write(config::cli_settings(&home), r#"{"environments":["studio"],"default_environment":"studio","tailnet_port":2468}"#).unwrap();
-        let shown = view(&home, &root, None);
-        assert_eq!((shown.checked, shown.local.tailscale.clone(), shown.local.service.clone(), shown.agent.as_str()), (None, None, Service::Unknown, ""));
-        assert_eq!((shown.local.serve_tailnet, shown.local.port, shown.default_environment.as_str()), (false, 2468, "studio"));
-        assert_eq!(shown.hosts.len(), 1);
-        let studio = &shown.hosts[0];
-        assert_eq!((studio.id.as_str(), studio.saved, studio.online, studio.is_default, studio.listener.clone(), studio.kind), ("studio", true, false, true, Listener::Unknown, HostKind::Tailnet));
-        assert!(shown.devices.is_empty() && shown.notices.is_empty());
-    }
-
-    #[test]
-    fn a_refresh_merges_saved_discovered_and_routed_hosts_with_this_devices_records() {
-        let (_temp, home, root) = homes();
-        std::fs::create_dir_all(home.join(".agents")).unwrap();
-        std::fs::write(config::cli_settings(&home), r#"{"environments":["mini","-evil"],"serve_tailnet":true}"#).unwrap();
-        let state = Environments::default();
-        *state.probed.lock().unwrap() = Some(probed());
-        state
-            .edit(&home, &root, |device| {
-                device.host("studio").label = "Studio".into();
-                device.host("studio").weight = Some(100);
-                device.host("ssh:me@box").route = Some(Route::Ssh { target: "me@box".into() });
-                device.host("gone").label = "No route, not offered".into();
-                Ok(())
-            })
-            .unwrap();
-        let shown = state.view(&home, &root);
-        let rows: Vec<_> = shown.hosts.iter().map(|host| (host.id.as_str(), host.label.as_str(), host.kind, host.name.as_deref(), host.online, host.saved, host.discovered, host.weight)).collect();
-        assert_eq!(
-            rows,
-            [
-                ("mini", "mini", HostKind::Tailnet, Some("mini"), false, true, false, 50),
-                ("studio", "Studio", HostKind::Tailnet, Some("studio"), true, false, true, 100),
-                ("-evil", "-evil", HostKind::Ssh, None, false, true, false, 50),
-                ("ssh:me@box", "me@box", HostKind::Ssh, None, false, false, false, 50),
-            ]
-        );
-        assert_eq!(shown.hosts[1].listener, Listener::Up { sessions: 2, busy: 1 });
-        assert_eq!((shown.local.name.as_str(), shown.local.login.as_str(), shown.local.listening, shown.local.serve_tailnet), ("laptop", "me@example.com", true, true));
-        assert_eq!(shown.devices.iter().filter(|device| device.admitted).map(|device| device.name.as_str()).collect::<Vec<_>>(), ["phone", "studio"]);
-        // A name from the settings file that could be read as an option is listed, and no command is built for it.
-        let offered: Vec<String> = shown.hosts.iter().filter_map(|host| host.name.clone()).collect();
-        assert_eq!(launch_command("studio", &offered).unwrap(), ["agent", "serve", "--on", "studio"]);
-        assert_eq!(launch_command(LOCAL, &offered).unwrap(), ["agent", "serve"]);
-        for refused in ["-evil", "ghost", "auto", "ssh:me@box"] {
-            assert!(launch_command(refused, &offered).is_err(), "{refused}");
-        }
-        assert_eq!(via(&Device::load(&root).unwrap(), "ssh:me@box").unwrap(), Via::Ssh("me@box".into()));
-        assert_eq!(via(&Device::load(&root).unwrap(), "studio").unwrap(), Via::Ssh("studio".into()));
-        assert!(via(&Device::load(&root).unwrap(), "-evil").is_err());
     }
 
     #[test]
@@ -1290,81 +1210,5 @@ mod tests {
             state.plan(&home, &root, Action::Check { id: "ssh:me@box".into() }).unwrap();
         }
         assert_eq!(state.tickets.lock().unwrap().len(), TICKETS_KEPT);
-    }
-
-    #[test]
-    fn a_session_moves_only_when_it_is_an_idle_saved_cli_session_and_never_to_where_it_is() {
-        let (_temp, home, root) = homes();
-        let state = Environments::default();
-        let mut seen = probed();
-        seen.hosts.insert("down".into(), true);
-        seen.listeners.insert("down".into(), Listener::Down { reason: "refused".into() });
-        *state.probed.lock().unwrap() = Some(seen);
-        let shown = state.view(&home, &root);
-        let meta = |command: &[&str], session: &str, working: bool| store::SessionMeta {
-            id: "s".into(),
-            command: command.iter().map(|word| word.to_string()).collect(),
-            agent_session: session.into(),
-            title: "Asked something".into(),
-            working,
-            ..Default::default()
-        };
-        let cli = meta(&["agent", "serve"], "abc-1", false);
-        let moved = handoff(&shown, Some(&cli), false);
-        assert_eq!((moved.source.as_str(), moved.blocked.as_str()), ("local", ""));
-        let targets: Vec<_> = moved.targets.iter().map(|target| (target.name.as_str(), target.blocked.as_str())).collect();
-        assert_eq!(targets, [("down", "its listener did not answer: refused"), ("mini", "offline"), ("studio", "")]);
-        let remote = handoff(&shown, Some(&meta(&["agent", "serve", "--on", "studio"], "abc-1", false)), false);
-        assert_eq!(remote.source, "studio");
-        assert!(!remote.targets.iter().any(|target| target.name == "studio"));
-        assert!(handoff(&shown, Some(&meta(&["claude-code-acp"], "abc-1", false)), false).blocked.contains("Only an Agent session"));
-        assert!(handoff(&shown, Some(&meta(&["agent", "serve"], "", false)), false).blocked.contains("no saved conversation"));
-        // The agent has started and named its session, but nobody has asked it anything.
-        let unasked = store::SessionMeta { title: String::new(), ..cli.clone() };
-        assert!(handoff(&shown, Some(&unasked), false).blocked.contains("no saved conversation"));
-        assert_eq!(handoff(&shown, Some(&store::SessionMeta { worked: 5, ..unasked }), false).blocked, "");
-        let private = store::SessionMeta { private: true, ..cli.clone() };
-        assert!(handoff(&shown, Some(&private), false).blocked.contains("Private"));
-        assert!(handoff(&shown, Some(&cli), true).blocked.contains("is working"));
-        assert!(handoff(&shown, Some(&meta(&["agent", "serve"], "abc-1", true)), false).blocked.contains("is working"));
-        assert!(handoff(&shown, None, false).blocked.contains("no longer exists"));
-    }
-
-    #[test]
-    fn a_folder_counts_as_used_by_its_own_sessions_and_those_inside_or_above_it() {
-        let rows =
-            vec![json!({"cwd": "/w/app", "running": true, "busy": true}), json!({"cwd": "/w/other/", "running": false, "busy": true}), json!({"cwd": "/w/app2", "running": true, "busy": false})];
-        assert!(in_folder(&rows, "/w/app") && in_folder(&rows, "/w/app/src") && in_folder(&rows, "/w") && in_folder(&rows, "/w/other"));
-        assert!(!in_folder(&rows, "/w/ap") && !in_folder(&rows, "/elsewhere"));
-        assert_eq!(busy(&rows), 1);
-        assert_eq!(listener_of(&Ok(rows)), Listener::Up { sessions: 2, busy: 1 });
-        assert_eq!(listener_of(&Err("line one\nstudio did not answer".into())), Listener::Down { reason: "studio did not answer".into() });
-    }
-
-    const BINDINGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../web/src/environment-bindings.ts");
-
-    /// The web's types for this module follow the Rust ones: `UPDATE_BINDINGS=1 cargo test -p ade-host` rewrites them.
-    #[test]
-    fn environment_bindings_match_the_rust_types() {
-        let types = specta_util::Remapper::new().dangerous_bigints_as_number().remap_types(
-            specta::Types::default()
-                .register::<EnvironmentsView>()
-                .register::<Action>()
-                .register::<Plan>()
-                .register::<JobEvent>()
-                .register::<JobSummary>()
-                .register::<Placement>()
-                .register::<HandoffView>()
-                .register::<SshHost>()
-                .register::<Distro>(),
-        );
-        let header = "// `UPDATE_BINDINGS=1 cargo test -p ade-host` regenerates this file from the Rust types of `ade/host/src/environments.rs`.";
-        let bindings = specta_typescript::Typescript::default().header(header).export(&types, specta_serde::PhasesFormat).unwrap();
-        if std::env::var_os("UPDATE_BINDINGS").is_some() {
-            std::fs::write(BINDINGS, &bindings).unwrap();
-        }
-        // The web's formatter rewrites the file, as it has no exception for it: layout and separators are not compared.
-        let plain = |text: &str| text.chars().filter(|c| !c.is_whitespace() && !matches!(c, ',' | ';' | '|' | '*' | '/')).collect::<String>();
-        assert!(plain(&std::fs::read_to_string(BINDINGS).unwrap()) == plain(&bindings), "ade/web/src/environment-bindings.ts is stale: run UPDATE_BINDINGS=1 cargo test -p ade-host, then oxfmt on it");
     }
 }

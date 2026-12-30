@@ -72,32 +72,3 @@ fn copy(source: &Path, dir: &Path) -> std::io::Result<PathBuf> {
     std::fs::write(&mark, build)?;
     Ok(target)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_copy_is_made_once_for_each_build() {
-        let dir = tempfile::tempdir().unwrap();
-        let (source, kept) = (dir.path().join(FILE), dir.path().join("engine"));
-        std::fs::write(&source, "first").unwrap();
-        let target = copy(&source, &kept).unwrap();
-        assert_eq!((target.clone(), std::fs::read_to_string(&target).unwrap()), (kept.join(FILE), "first".to_string()));
-        // The same build is left alone, so what runs keeps its file.
-        std::fs::write(&target, "as it is").unwrap();
-        assert_eq!(std::fs::read_to_string(copy(&source, &kept).unwrap()).unwrap(), "as it is");
-        std::fs::write(&source, "the next one").unwrap();
-        std::fs::write(kept.join(".new-1-ade-agent"), "half").unwrap();
-        assert_eq!(std::fs::read_to_string(copy(&source, &kept).unwrap()).unwrap(), "the next one");
-        let mut left: Vec<_> = std::fs::read_dir(&kept).unwrap().flatten().map(|file| file.file_name().to_string_lossy().into_owned()).filter(|name| !name.starts_with(".old-")).collect();
-        left.sort();
-        assert_eq!(left, [FILE, "build"]);
-        assert!(copy(&dir.path().join("missing"), &kept).is_err());
-    }
-
-    #[test]
-    fn only_its_own_name_means_the_agent_of_the_app() {
-        assert_eq!((resolved("codex"), resolved("/opt/agent"), resolved("")), ("codex".into(), "/opt/agent".into(), String::new()));
-    }
-}

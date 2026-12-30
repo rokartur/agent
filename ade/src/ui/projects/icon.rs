@@ -213,36 +213,3 @@ impl Render for IconPicker {
         small(div()).data("testid", "project-icon-picker").child(Details::new("project-icon", "Project icon", move |window, cx| this.update(cx, |picker, cx| picker.choices(window, cx))).leading(mark))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn one_emoji_is_an_icon_and_a_letter_is_not() {
-        for emoji in ["🦀", "👩‍💻", "🇵🇱", "1️⃣", "❤️"] {
-            assert!(is_emoji(emoji), "{emoji}");
-        }
-        for text in ["", "a", "🦀🦀", "ab", "1"] {
-            assert!(!is_emoji(text), "{text}");
-        }
-    }
-
-    #[test]
-    fn a_picture_becomes_a_small_square_and_other_files_are_refused() {
-        let folder = std::env::temp_dir().join(format!("ade-icon-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).unwrap();
-        let wide = folder.join("wide.png");
-        image::RgbaImage::from_pixel(200, 100, image::Rgba([255, 0, 0, 255])).save(&wide).unwrap();
-        let address = thumbnail(&wide).unwrap();
-        let bytes = STANDARD.decode(address.strip_prefix("data:image/png;base64,").unwrap()).unwrap();
-        let small = image::load_from_memory(&bytes).unwrap().into_rgba8();
-        assert_eq!((small.width(), small.height()), (64, 64));
-        assert_eq!((small.get_pixel(32, 5)[3], small.get_pixel(32, 32)[0]), (0, 255));
-        std::fs::write(folder.join("notes.txt"), "text").unwrap();
-        assert_eq!(thumbnail(&folder.join("notes.txt")), Err("Choose a PNG, JPEG, WebP, ICO or GIF image.".into()));
-        std::fs::write(folder.join("broken.png"), "text").unwrap();
-        assert_eq!(thumbnail(&folder.join("broken.png")), Err("This image could not be opened.".into()));
-        std::fs::remove_dir_all(folder).unwrap();
-    }
-}

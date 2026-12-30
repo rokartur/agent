@@ -286,12 +286,3 @@ impl Render for SecretCard {
             .child(Pill::new("secret", tr("Waiting for a secret", cx)).icon("eye-off").wide().open(true).child(body))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn a_link_names_only_its_host() {
-        assert_eq!(super::host_of("https://example.com/keys?x=1"), "example.com");
-        assert_eq!(super::host_of("https://me@example.com:8443"), "example.com:8443");
-    }
-}

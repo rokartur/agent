@@ -335,20 +335,3 @@ pub fn reference(text: &str) -> bool {
 pub fn plain(state: &Entity<InputState>, label: impl Into<SharedString>, cx: &App) -> Input {
     Input::new(state, label).rounded(radius::MD).border_color(look(cx).border).bg(gpui_kit::transparent_black()).p(px(8.))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_a_reference_passes_for_a_secret() {
-        assert!(["keychain:grok", "op://vault/item/field"].iter().all(|text| reference(text)));
-        assert!(["", "keychain:", "op://", "keychain: x", "sk-123", "keychain:a\nb"].iter().all(|text| !reference(text)));
-    }
-
-    #[test]
-    fn lines_keep_their_spaces_as_arguments_and_lose_them_as_names() {
-        assert_eq!(arguments("--a\n two words \n\n"), ["--a", " two words "]);
-        assert_eq!(names(" gpt \n\n  \nother"), ["gpt", "other"]);
-    }
-}

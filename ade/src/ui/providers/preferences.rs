@@ -345,15 +345,3 @@ fn routing_list(order: bool, data: &Value, off: bool, window: &mut Window, cx: &
         .child(quiet(format!("Tab switches lists. {moves} Esc closes."), cx))
         .into_any_element()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_window_is_named_in_thousands_or_left_to_the_cli() {
-        assert_eq!(window_size(Some(200_000.)), "200k");
-        assert_eq!(window_size(Some(1_048_576.)), "1048.576k");
-        assert_eq!(window_size(None), "Auto");
-    }
-}

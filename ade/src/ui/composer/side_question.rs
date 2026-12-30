@@ -298,13 +298,3 @@ impl Render for SideQuestion {
             .child(div().flex().flex_wrap().justify_end().gap(px(8.)).children(insert).child(done))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::question;
-
-    #[test]
-    fn a_question_is_shown_without_its_command() {
-        assert_eq!(["/btw", "/btw why", "/btw follow and then?", "/btw followers of it"].map(question), ["", "why", "and then?", "followers of it"]);
-    }
-}

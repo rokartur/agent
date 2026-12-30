@@ -9,8 +9,6 @@ mod destination;
 mod microphone;
 pub mod parts;
 mod reading;
-#[cfg(test)]
-mod tests;
 mod words;
 
 use std::collections::HashMap;

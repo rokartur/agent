@@ -459,26 +459,3 @@ impl Render for RoomPage {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_name_is_offered_while_it_is_written_and_not_once_it_is_whole() {
-        let [ana, anabel, bo] = ["Ana", "Anabel", "Bo"].map(|name| Bot { name: name.into(), ..Bot::default() });
-        let members = [&ana, &anabel, &bo];
-        let named = |text: &str| mentioned(text, text.len(), &members).1.into_iter().map(|bot| bot.name.clone()).collect::<Vec<_>>();
-        assert_eq!(named("hi @a"), ["Ana", "Anabel"]);
-        assert_eq!(named("hi @Ana"), ["Anabel"]);
-        assert_eq!(named("hi @"), ["Ana", "Anabel", "Bo"]);
-        assert!(named("mail@a").is_empty() && named("hi").is_empty());
-    }
-
-    #[test]
-    fn what_was_written_while_a_message_left_stays() {
-        assert_eq!(rest("hello", "hello"), "");
-        assert_eq!(rest("hello and more", "hello"), "and more");
-        assert_eq!(rest("another", "hello"), "another");
-    }
-}

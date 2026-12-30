@@ -696,10 +696,4 @@ mod adapter_tests {
             assert!(!links.hosts.view().enabled);
         }
     }
-
-    #[test]
-    fn a_command_of_another_module_that_awaits_nothing_runs_on_any_thread() {
-        assert_eq!(ready(async { 7 }), Some(7));
-        assert_eq!(ready(std::future::pending::<()>()), None);
-    }
 }

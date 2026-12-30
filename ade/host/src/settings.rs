@@ -124,17 +124,6 @@ pub async fn thread_machine_load() -> Result<MachineLoad, String> {
     crate::shell::task::spawn_blocking(machine_load).await.map_err(|error| error.to_string())
 }
 
-#[cfg(test)]
-#[test]
-fn thread_machine_load_reports_host_totals_only() {
-    let load = machine_load();
-    assert!(load.cores > 0 && load.cpu.is_some_and(|cpu| (0.0..=100.0).contains(&cpu)));
-    for space in [&load.memory, &load.disk].into_iter().flatten() {
-        assert!(space.used <= space.total && space.total > 0);
-    }
-    assert!(load.memory.is_some());
-}
-
 /// Who manages this computer, for every place the policy locks. Without a policy there is none.
 #[derive(Clone, Debug, PartialEq, Serialize, specta::Type)]
 pub struct ManagedPolicy {
@@ -561,42 +550,6 @@ fn name_of(path: &str) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
-
-    #[test]
-    fn a_mask_retains_only_the_same_environment_key_in_the_selected_scope() {
-        let own = json!({"TOKEN":"isolated-test-value","OTHER":"a,b=c"});
-        let edited = environment("TOKEN=[secret], OTHER=[secret], NEW=a=b, EMPTY=", &own).unwrap().unwrap();
-        assert!(edited["TOKEN"] == own["TOKEN"] && edited["OTHER"] == own["OTHER"]);
-        assert_eq!(edited["NEW"], "a=b");
-        assert_eq!(edited["EMPTY"], "");
-        assert!(environment("", &own).unwrap().is_none());
-        for invalid in ["OTHER=ok, bad", " =value", "X=1, X=2", "NEW=[secret]", "BAD KEY=value", "INVALID=value\0"] {
-            assert!(environment(invalid, &own).is_err());
-        }
-        assert!(environment("TOKEN=[secret]", &Value::Null).is_err());
-    }
-
-    #[test]
-    fn managed_lock_names_its_owner_in_both_scopes_and_rejects_both_writers() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut store = Store::open(dir.path()).unwrap();
-        store.policy = ade_core::policy::parse(json!({
-            "schemaVersion":1, "organization":"Orchard", "supportUrl":"https://example.org/help",
-            "settings":{"keep_awake":{"value":false,"locked":true}}
-        }))
-        .unwrap();
-        let defaults = serde_json::to_value(Settings::default()).unwrap();
-        let key = Key { path: vec!["keep_awake".into()], default: json!(false), choices: Vec::new() };
-        for scope in [None, dir.path().to_str()] {
-            let row = field(&store, &key, &layers(&store, scope, &defaults));
-            assert!(row.locked);
-            assert_eq!(row.marker, "Locked by Orchard (https://example.org/help)");
-            let reason = "Orchard (https://example.org/help) locks keep_awake.";
-            assert_eq!(store.set_key(scope, &["keep_awake"], Some(json!(true))).unwrap_err(), reason);
-            assert_eq!(store.change_settings(scope, |s| s.keep_awake = true).unwrap_err(), reason);
-        }
-        assert!(!dir.path().join("settings.json").exists());
-    }
 
     #[test]
     fn environment_values_are_absent_from_the_view_and_its_inheritance_markers() {

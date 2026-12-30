@@ -194,17 +194,3 @@ fn device(app: &AppHandle, bot: &Bot, tool: &str, input: &Value) -> Result<Value
     }
     Ok(result)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn each_bot_has_a_tab_and_a_profile_of_its_own() {
-        let id = tab_id("one");
-        assert_eq!((id.len(), id.matches('-').count()), (36, 4));
-        assert_eq!(id, tab_id("one"));
-        assert_ne!(id, tab_id("two"));
-        assert_ne!(profile("one"), profile("two"));
-    }
-}

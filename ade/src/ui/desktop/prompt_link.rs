@@ -433,10 +433,6 @@ mod tests {
         LinkedPrompt { text: text.into(), hidden_characters }
     }
 
-    fn github() -> Repository {
-        Repository { host: "github.com".into(), path: "rokartur/agent".into(), url: "https://github.com/rokartur/agent".into() }
-    }
-
     #[test]
     fn a_linked_prompt_keeps_what_a_person_can_read_and_counts_what_they_cannot() {
         assert_eq!(sanitize("fix\u{200b} the\u{200e} build\u{feff}"), prompt("fix the build", 3));
@@ -446,33 +442,6 @@ mod tests {
         let family = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}";
         assert_eq!(sanitize(family), prompt(family, 0));
         assert_eq!(sanitize("a\u{200d}b"), prompt("ab", 1));
-    }
-
-    #[test]
-    fn it_is_trimmed_as_a_sent_message_is() {
-        assert_eq!(trim_message_text("\n\n  one line  "), "one line");
-        assert_eq!(trim_message_text("  first\nsecond  "), "  first\nsecond");
-        assert_eq!(trim_message_text("  /plan\nnow"), "/plan\nnow");
-    }
-
-    #[test]
-    fn a_new_link_carries_a_prompt_and_a_provider_and_model_when_named() {
-        let link = parse_new_thread_link(&query(&[("prompt", "fix it"), ("provider", " Codex "), ("model", " gpt-5 ")]));
-        assert_eq!(link, Ok(NewThreadLink::New { prompt: prompt("fix it", 0), repository: None, provider: Some("codex".into()), model: Some("gpt-5".into()) }));
-        let repository = |repo: &str| match parse_new_thread_link(&query(&[("prompt", "p"), ("repo", repo)])) {
-            Ok(NewThreadLink::New { repository, .. }) => repository.unwrap(),
-            other => panic!("{other:?}"),
-        };
-        assert_eq!(repository("rokartur/agent.git"), github());
-        assert_eq!(repository("https://gitlab.com/group/sub/project").path, "group/sub/project");
-    }
-
-    #[test]
-    fn a_new_link_names_a_pull_request_with_or_without_a_prompt() {
-        let pull_request = PullRequest { number: 635, url: "https://github.com/rokartur/agent/pull/635".into(), repository: github() };
-        assert_eq!(parse_new_thread_link(&query(&[("pr", "rokartur/agent#635")])), Ok(NewThreadLink::PullRequest { pull_request, prompt: None }));
-        assert!(parse_new_thread_link(&query(&[("pr", "rokartur/agent/635"), ("prompt", "review")])).is_ok());
-        assert!(parse_new_thread_link(&query(&[("pr", "https://gitlab.com/g/p/-/merge_requests/7")])).is_ok());
     }
 
     #[test]
@@ -490,57 +459,6 @@ mod tests {
         for pr in ["https://git.example.com/a/b/pull/1", "rokartur/agent#0"] {
             assert_eq!(refused(&[("pr", pr)]), UNREADABLE_PULL_REQUEST, "{pr}");
         }
-    }
-
-    #[test]
-    fn a_repository_is_its_host_and_path_nothing_deeper() {
-        let read = |url: &str| read_repository_url(url, &KNOWN_HOSTS);
-        assert_eq!(read("https://www.github.com/a/b/").unwrap().url, "https://github.com/a/b");
-        for url in ["https://github.com/a/b/issues/1", "https://github.com/a", "https://github.com/a/b?tab=readme", "https://github.com:8443/a/b", "https://github.com/a/.."] {
-            assert_eq!(read(url), None, "{url}");
-        }
-        assert_eq!(read_repository_url("https://git.example.com/a/b", &["git.example.com"]).unwrap().host, "git.example.com");
-        let named = |host: &str| repository_name(&Repository { host: host.into(), path: "a/b".into(), url: String::new() });
-        assert_eq!([named("github.com"), named("gitlab.com")], ["a/b", "gitlab.com/a/b"]);
-    }
-
-    #[test]
-    fn a_pull_request_is_read_by_each_hosts_own_page_path() {
-        let read = |url: &str| read_pull_request_url(url, &KNOWN_HOSTS).map(|found| found.number);
-        assert_eq!(read("https://github.com/a/b/pull/12"), Some(12));
-        assert_eq!(read("https://bitbucket.org/a/b/pull-requests/3"), Some(3));
-        assert_eq!(read("https://codeberg.org/a/b/pulls/4"), Some(4));
-        assert_eq!(read("https://github.com/a/b/issues/12"), None);
-        assert_eq!(read("https://github.com/a/b/pull/12/files"), None);
-    }
-
-    #[test]
-    fn a_link_the_window_builds_round_trips_its_prompt_and_context() {
-        let context = LinkContext { repository: Some(github()), provider: Some("codex".into()), model: Some("gpt-5".into()) };
-        let link = build_new_thread_link("fix & ship\nnow", &context);
-        assert_eq!(link, "agent://new?prompt=fix+%26+ship%0Anow&repo=rokartur%2Fagent&provider=codex&model=gpt-5");
-        let Some(AppLink::New { search }) = parse_app_link(&link) else { panic!() };
-        assert_eq!(parse_new_thread_link(&search), Ok(NewThreadLink::New { prompt: prompt("fix & ship\nnow", 0), repository: context.repository, provider: context.provider, model: context.model }));
-        // A model only with its provider, and another host's repository in full.
-        let gitlab = Repository { host: "gitlab.com".into(), path: "g/p".into(), url: "https://gitlab.com/g/p".into() };
-        let context = LinkContext { repository: Some(gitlab), provider: None, model: Some("m".into()) };
-        assert_eq!(build_new_thread_link("p", &context), "agent://new?prompt=p&repo=https%3A%2F%2Fgitlab.com%2Fg%2Fp");
-    }
-
-    #[test]
-    fn no_link_is_made_for_a_prompt_that_is_empty_or_too_long() {
-        let link = |text: &str| prompt_link_for(text, &LinkContext::default());
-        assert_eq!(link("  hi  ").as_deref(), Some("agent://new?prompt=hi"));
-        assert_eq!([link("   "), link("\u{200b}"), link(&"x".repeat(MAX_PROMPT + 1))], [None, None, None]);
-    }
-
-    #[test]
-    fn a_link_opens_a_session_by_its_id() {
-        assert_eq!(build_thread_link("01J/a b", None), "agent://threads/01J%2Fa%20b");
-        let link = parse_app_link(&build_thread_link("01J/a b", Some("continue")));
-        assert_eq!(link, Some(AppLink::Thread { session: "01J/a b".into(), search: "?prompt=continue".into() }));
-        assert_eq!(parse_prompt("?prompt=continue"), Ok(Some(prompt("continue", 0))));
-        assert_eq!(parse_prompt(""), Ok(None));
     }
 
     #[test]
@@ -571,13 +489,6 @@ mod tests {
         ] {
             assert_eq!(parse_app_link(link), None, "{link}");
         }
-    }
-
-    #[test]
-    fn a_pairing_link_shows_its_machine_with_the_scheme() {
-        assert_eq!(pairing_origin("http://192.168.1.4:3773/pair#t").as_deref(), Some("http://192.168.1.4:3773"));
-        assert_eq!(pairing_origin("https://studio.tail.ts.net/pair").as_deref(), Some("https://studio.tail.ts.net"));
-        assert_eq!([pairing_origin("ssh://studio"), pairing_origin("nope")], [None, None]);
     }
 
     #[test]

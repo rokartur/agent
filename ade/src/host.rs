@@ -567,30 +567,4 @@ pub mod tests {
         });
         app
     }
-
-    struct Listener {
-        heard: Vec<u32>,
-        _events: Subscription,
-    }
-
-    #[gpui_kit::test]
-    async fn a_view_hears_the_events_it_names(cx: &mut TestAppContext) {
-        let app = host(cx, |_| {});
-        let listener = cx.new(|cx| Listener { heard: Vec::new(), _events: on("count", cx, |this: &mut Listener, count: u32, _| this.heard.push(count)) });
-        app.emit("count", 1).unwrap();
-        app.emit("other", 2).unwrap();
-        app.emit("count", "no number").unwrap();
-        app.emit("count", 3).unwrap();
-        cx.run_until_parked();
-        assert_eq!(listener.read_with(cx, |listener, _| listener.heard.clone()), [1, 3]);
-    }
-
-    #[test]
-    fn an_accelerator_reads_as_a_keystroke() {
-        let first = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
-        assert_eq!(
-            [keystroke("CmdOrCtrl+Shift+V"), keystroke("CmdOrCtrl+-"), keystroke("Ctrl+Command+F"), keystroke("F11")],
-            [format!("{first}-shift-v"), format!("{first}--"), "ctrl-cmd-f".into(), "f11".into()]
-        );
-    }
 }

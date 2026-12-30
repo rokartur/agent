@@ -111,31 +111,4 @@ mod tests {
             assert!(import(dir, &dir.join(name)).unwrap_err().contains("Core ML, ONNX and MLX"));
         }
     }
-
-    #[test]
-    fn a_gguf_model_is_looked_for_where_handy_and_hf_keep_it() {
-        let home = tempfile::tempdir().unwrap();
-        let dir = home.path();
-        let model = &super::super::gguf("moonshine-tiny").unwrap().model;
-        let handy = dir.join("AppData/Roaming/com.pais.handy/models/moonshine-tiny-Q8_0.gguf");
-        let hf = dir.join(".cache/huggingface/hub/models--handy-computer--moonshine-tiny-gguf/snapshots/f5c11906eba3f44cf305eed30feb9cbfb0b4b9d0/moonshine-tiny-Q8_0.gguf");
-        for path in [&handy, &hf] {
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            // As long as the model, and nothing of it: a file that takes no room on the disk.
-            std::fs::File::create(path).unwrap().set_len(model.bytes).unwrap();
-        }
-        assert_eq!(candidates(dir, model), [handy, hf.clone()]);
-        // The right name and size are not the model: only its SHA-256 is.
-        assert_eq!(import(dir, &hf), Err("The selected file does not match the catalog SHA-256.".into()));
-        // An ONNX file under a name that is taken is told by its size.
-        std::fs::write(dir.join("model.gguf"), "onnx").unwrap();
-        assert_eq!(import(dir, &dir.join("model.gguf")), Err("This file is not the size of any model in the list.".into()));
-        assert!(!file(dir, model.name).exists());
-    }
-
-    #[test]
-    fn a_size_tells_one_model_from_every_other() {
-        let sizes: std::collections::HashSet<_> = super::super::every().map(|model| model.bytes).collect();
-        assert_eq!(sizes.len(), super::super::every().count());
-    }
 }

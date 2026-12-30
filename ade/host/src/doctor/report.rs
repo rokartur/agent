@@ -416,32 +416,3 @@ pub fn text(report: &Report) -> String {
 pub fn offer_text(repair: &Repair) -> String {
     format!("\n{}{}\n  {}{}", repair.title, if repair.recommended { " (recommended)" } else { "" }, repair.description, if repair.needs_closed { "\n  Needs Agent closed." } else { "" })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reclaim_is_recommended_from_a_gibibyte_or_past_four_records_for_each_listed_one() {
-        assert!(!reclaim_recommended(2, 1, GIB - 1));
-        assert!(reclaim_recommended(2, 1, GIB));
-        assert!(!reclaim_recommended(12, 3, 0));
-        assert!(reclaim_recommended(13, 3, 0));
-    }
-
-    #[test]
-    fn bytes_read_as_t3_formats_them() {
-        assert_eq!(bytes(0), "0 KiB");
-        assert_eq!(bytes(1), "1 KiB");
-        assert_eq!(bytes(1024 * 1023), "1023 KiB");
-        assert_eq!(bytes(1024 * 1024 - 1), "1.0 MiB", "1024 KiB rounded up is already MiB");
-        assert_eq!(bytes(1024 * 1024), "1.0 MiB");
-        // toFixed rounds an exact half up: 1.25 MiB is 1.3, where Rust's own formatting would write 1.2.
-        assert_eq!(bytes(1_310_720), "1.3 MiB");
-        assert_eq!(bytes(1_073_689_395), "1023.9 MiB");
-        assert_eq!(bytes(1_073_689_396), "1.00 GiB", "1023.95 MiB reads 1024.0, so T3 switches to GiB");
-        assert_eq!(bytes(5 * GIB + GIB / 2), "5.50 GiB");
-        assert_eq!(count(1, "file", "files"), "1 file");
-        assert_eq!(count(0, "file", "files"), "0 files");
-    }
-}

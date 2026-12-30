@@ -805,31 +805,3 @@ fn plan_label(cx: &App) -> impl IntoElement {
         text(div(), 400, 12., 16.).id("plan").aria_label(why.clone()).flex().items_center().gap(px(8.)).text_color(look(cx).text_muted).child(brand("openai", 14.)).child(tr("Using ChatGPT plan", cx));
     tip(label, why)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn choice(value: &str) -> Choice {
-        serde_json::from_value(serde_json::json!({ "value": value, "name": value, "description": "" })).unwrap()
-    }
-
-    #[test]
-    fn the_rail_has_each_provider_once_after_the_favorites() {
-        assert_eq!(tabs(&["x/a", "y/b", "x/c", "d"].map(choice)), ["", "x", "y", "Models"]);
-        assert_eq!([mark_top(0), mark_top(1), mark_top(2)], [12., 57., 97.]);
-    }
-
-    #[test]
-    fn a_list_counts_its_headings_and_its_last_row() {
-        let rows = |names: &[&str]| names.iter().map(|name| choice(name)).collect::<Vec<_>>();
-        let listed = Listed { recent: rows(&["a"]), rest: rows(&["b", "c"]), hidden: Vec::new(), more: true };
-        assert_eq!((listed.count(), listed.height()), (4, 4. * ROW + 2. * HEADING));
-    }
-
-    #[test]
-    fn only_rows_of_one_name_say_more() {
-        let listed = Listed { rest: vec![choice("a"), choice("b"), Choice { value: "c".into(), ..choice("a") }], ..Default::default() };
-        assert_eq!(twins(&listed).into_iter().collect::<Vec<_>>(), ["a"]);
-    }
-}

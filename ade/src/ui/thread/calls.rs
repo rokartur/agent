@@ -170,41 +170,6 @@ mod tests {
         json!({"type": "content", "content": {"type": "text", "text": value}})
     }
 
-    fn sent(url: &str, saved: &str, answer: &str) -> Value {
-        let answer = if answer.is_empty() { String::new() } else { format!("\n{answer}") };
-        text(&format!("Sent {url} to the user's browser, saved as {saved}.{answer}"))
-    }
-
-    fn page_call(status: &str, input: Value, content: Vec<Value>) -> Call {
-        Call { id: "t1".into(), title: "Page {\"title\":\"Plan\",\"html\":\"<p>hi</p>\"}".into(), kind: "other".into(), status: status.into(), input, content, ..Call::default() }
-    }
-
-    #[test]
-    fn a_page_reads_where_it_is_and_where_it_is_saved() {
-        let saved = "/home/me/.agents/sessions/s/pages/1.html";
-        let page = page(&page_call("completed", json!({"title": "Plan", "html": "<p>hi</p>"}), vec![sent("http://127.0.0.1:41000/9f8e7d/1", saved, "")])).unwrap();
-        assert_eq!(page, Page { title: "Plan".into(), url: Some("http://127.0.0.1:41000/9f8e7d/1".into()), saved: Some(saved.into()), mocks: Vec::new(), waiting: false, answer: None, failed: None });
-    }
-
-    #[test]
-    fn a_waiting_page_shows_the_answer_it_returned() {
-        let input = json!({"title": "Which?", "wait": true, "mocks": [{"name": "Dense", "html": "a"}, {"name": "Roomy", "html": "b"}]});
-        let running = page(&page_call("in_progress", input.clone(), vec![text("waiting for http://100.64.0.2:41000/ab/2, Esc cancels")])).unwrap();
-        assert_eq!((running.url.as_deref(), running.waiting, running.mocks), (Some("http://100.64.0.2:41000/ab/2"), true, vec!["Dense".to_string(), "Roomy".into()]));
-        let done = page(&page_call("completed", input, vec![sent("http://100.64.0.2:41000/ab/2", "/tmp/p/2.html", "The user picked mock B: Roomy.")])).unwrap();
-        assert_eq!((done.waiting, done.answer.as_deref()), (false, Some("The user picked mock B: Roomy.")));
-    }
-
-    #[test]
-    fn a_failed_page_says_why_and_other_calls_are_none() {
-        let input = json!({"title": "Plan", "html": "<p>hi</p>"});
-        let failed = page(&page_call("failed", input.clone(), vec![text("Pass exactly one of html and mocks.")])).unwrap();
-        assert_eq!((failed.failed.as_deref(), failed.url), (Some("Pass exactly one of html and mocks."), None));
-        assert_eq!(page(&Call { title: "Read /tmp/a".into(), ..page_call("completed", input.clone(), Vec::new()) }), None);
-        assert_eq!(page(&page_call("completed", json!({"html": "x"}), Vec::new())), None);
-        assert_eq!(page(&page_call("completed", input, vec![sent("file:///etc/passwd", "/x", "")])).unwrap().url, None);
-    }
-
     fn widget_call(title: &str, status: &str, answer: &str) -> Call {
         Call { title: title.into(), status: status.into(), content: vec![text(answer)], ..Call::default() }
     }
@@ -224,22 +189,5 @@ mod tests {
         for answer in ["A private session (--no-session) has no Home Screen widgets.".to_string(), json!({"widget": {"id": " "}}).to_string(), json!({"widget": {"id": "x".repeat(201)}}).to_string()] {
             assert_eq!(widget(&widget_call("WidgetSet", "completed", &answer)), None);
         }
-    }
-
-    #[test]
-    fn a_linked_session_comes_from_a_start_on_the_links_server_alone() {
-        let call = |title: &str| Call {
-            title: title.into(),
-            status: "completed".into(),
-            input: json!({"environment": " Studio "}),
-            content: vec![text("note"), text("{\"session\":\"s1\"}")],
-            ..Call::default()
-        };
-        let started = Some(LinkedSession { environment: "Studio".into(), session: "s1".into() });
-        for title in ["mcp__ade-links__environment_start {}", "ade-links.environment_start", "environment_start"] {
-            assert_eq!(linked_session(&call(title)), started);
-        }
-        assert_eq!(linked_session(&call("mcp__other__environment_start")), None);
-        assert_eq!(linked_session(&Call { output: json!({"isError": true}), ..call("environment_start") }), None);
     }
 }

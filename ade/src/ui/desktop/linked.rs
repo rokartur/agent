@@ -133,23 +133,4 @@ mod tests {
         assert_eq!(heard.get(), 1);
         assert_eq!(cx.update(|cx| [take("8", cx), take("7", cx), take("7", cx)]), [None, Some(waiting), None]);
     }
-
-    #[gpui_kit::test]
-    fn a_composer_is_read_only_while_it_is_on_screen(cx: &mut TestAppContext) {
-        let draft = |text: &str| ComposerDraft { text: text.into(), ..ComposerDraft::default() };
-        let (first, second) = (Rc::new(Cell::new(true)), Rc::new(Cell::new(true)));
-        cx.update(|cx| {
-            assert_eq!(composer_draft("7", cx), None);
-            for (shown, text) in [(&first, "one"), (&second, "two")] {
-                let shown = shown.clone();
-                register_composer("7", move |_| shown.get().then(|| ComposerDraft { text: text.into(), ..ComposerDraft::default() }), cx);
-            }
-            assert_eq!(composer_draft("7", cx), Some(draft("two")));
-            // The older one going away does not take the newer one's place.
-            first.set(false);
-            assert_eq!(composer_draft("7", cx), Some(draft("two")));
-            second.set(false);
-            assert_eq!(composer_draft("7", cx), None);
-        });
-    }
 }

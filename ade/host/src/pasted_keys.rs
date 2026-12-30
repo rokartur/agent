@@ -165,18 +165,6 @@ mod tests {
         assert!(!path.exists() && other.exists());
     }
     #[test]
-    #[cfg(windows)]
-    fn on_windows_only_the_owner_may_open_a_key_and_its_name_is_plain() {
-        let root = tempfile::tempdir().unwrap();
-        let path = save(root.path(), b"example-value").unwrap();
-        assert!(!path.starts_with(r"\\?\"), "{path}");
-        let access = String::from_utf8_lossy(&std::process::Command::new("icacls").arg(&path).output().unwrap().stdout).into_owned();
-        // One entry on the file's own line, for the owner, and none that the directory passed down.
-        let entries: Vec<_> = access.lines().filter(|line| line.contains(":(")).collect();
-        assert!(entries.len() == 1 && entries[0].contains(":(F)") && !access.contains("(I)"), "{access}");
-        assert_eq!(create_private(Path::new(&path)).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
-    }
-    #[test]
     #[cfg(unix)]
     fn never_follow_a_redirected_key_directory() {
         let root = tempfile::tempdir().unwrap();

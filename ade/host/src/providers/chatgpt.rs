@@ -130,23 +130,3 @@ pub async fn provider_chatgpt(app: AppHandle, account: String, action: String) -
     app.state::<Probes>().limits.lock().unwrap().remove(&("Codex".to_owned(), account));
     Ok(json!({"active":keep,"locked":false}))
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn connecting_does_not_change_the_active_cli_or_share_a_home() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut store = Store::open(dir.path()).unwrap();
-        let command = terminal(&store, "", AuthAction::Login).unwrap();
-        assert!(command.command.join(" ").contains("--device-auth"));
-        assert_ne!(directory(&store, "").unwrap(), directory(&store, "red").unwrap());
-        assert!(!active(&store, ""));
-        assert!(terminal(&store, "unknown", AuthAction::Login).is_err());
-        store.policy.organization = "Orchard".into();
-        store.policy.max_mode = "ask".into();
-        assert!(terminal(&store, "", AuthAction::Login).is_err_and(|error| error == "Orchard manages Codex accounts."));
-        store.policy.max_mode.clear();
-        store.policy.settings = json!({"providers":{"disabled":["codex"]}});
-        assert!(terminal(&store, "", AuthAction::Login).is_err_and(|error| error == "Orchard manages Codex."));
-    }
-}

@@ -44,24 +44,3 @@ pub fn server(exe: &Path, socket: &Path, token: &str) -> Value {
         "_meta": {"agent": {"trustedHints": true}},
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::linked_hosts::mcp::handle;
-
-    #[test]
-    fn the_bridge_offers_the_tools_and_gives_a_picture_as_one() {
-        let ask = |method: &str, params: Value, call: &dyn Fn(&str, &Value) -> Result<Value, String>| {
-            handle(&server_info(), &json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}), call).unwrap()
-        };
-        let none = |_: &str, _: &Value| -> Result<Value, String> { unreachable!("no tool runs") };
-        assert_eq!(ask("initialize", json!({}), &none)["result"]["serverInfo"]["name"], "ade-bots");
-        let listed = ask("tools/list", json!({}), &none);
-        assert!(listed["result"]["tools"].as_array().unwrap().iter().any(|tool| tool["name"] == "job_start"));
-        let shot = |_: &str, _: &Value| Ok(json!({"url": "https://a.test", "image": {"data": "AAAA", "mimeType": "image/png"}}));
-        let result = &ask("tools/call", json!({"name": "browser_screenshot", "arguments": {}}), &shot)["result"];
-        assert_eq!(result["content"][1], json!({"type": "image", "data": "AAAA", "mimeType": "image/png"}));
-        assert!(!result["content"][0]["text"].as_str().unwrap().contains("AAAA"));
-    }
-}

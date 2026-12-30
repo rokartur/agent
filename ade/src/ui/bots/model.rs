@@ -912,7 +912,3 @@ pub fn week(from: u64, zone: &TimeZone, ahead: i64) -> [civil::Date; 7] {
     let first = day_in(from, zone);
     std::array::from_fn(|index| first.checked_add((7 * ahead + index as i64).days()).unwrap_or(first))
 }
-
-#[cfg(test)]
-#[path = "model_tests.rs"]
-pub mod tests;

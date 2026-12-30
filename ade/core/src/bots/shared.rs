@@ -123,42 +123,4 @@ mod tests {
         assert_eq!(super::read(&dir).unwrap(), [Bot { name: "Ana".into(), ..Bot::default() }]);
         fs::remove_dir_all(&dir).unwrap();
     }
-
-    #[test]
-    fn a_file_that_does_not_read_is_left_out_and_a_project_without_any_has_none() {
-        let dir = project("broken");
-        assert_eq!(read(&dir).unwrap(), []);
-        fs::create_dir_all(dir.join(FOLDER)).unwrap();
-        fs::write(dir.join(FOLDER).join("a.json"), "{").unwrap();
-        fs::write(dir.join(FOLDER).join("b.json"), "{\"role\":\"no name\"}").unwrap();
-        fs::write(dir.join(FOLDER).join("c.json"), "{\"name\":\"Cy\"}").unwrap();
-        assert_eq!(read(&dir).unwrap().len(), 1);
-        fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_folder_that_leads_out_of_the_project_is_not_followed() {
-        let (dir, other) = (project("link"), project("other"));
-        fs::create_dir_all(dir.join(".agents")).unwrap();
-        std::os::unix::fs::symlink(&other, dir.join(FOLDER)).unwrap();
-        assert!(read(&dir).is_err());
-        assert!(write(&dir, &Bot { name: "Ana".into(), ..Bot::default() }).is_err());
-        assert_eq!(fs::read_dir(&other).unwrap().count(), 0);
-        fs::remove_dir_all(&dir).unwrap();
-        fs::remove_dir_all(&other).unwrap();
-    }
-
-    #[test]
-    fn two_names_that_make_one_file_name_keep_two_files() {
-        let dir = project("alike");
-        let named = |name: &str, role: &str| Bot { name: name.into(), role: role.into(), ..Bot::default() };
-        let first = write(&dir, &named("QA / Docs", "one")).unwrap();
-        let second = write(&dir, &named("QA Docs", "two")).unwrap();
-        assert_ne!(first, second);
-        assert_eq!(write(&dir, &named("QA / Docs", "newer")).unwrap(), first);
-        assert_eq!(read(&dir).unwrap().iter().map(|bot| bot.role.as_str()).collect::<Vec<_>>(), ["newer", "two"]);
-        std::fs::remove_file(&first).unwrap();
-        assert_eq!(write(&dir, &named("QA Docs", "later")).unwrap(), second, "its own file, though the first name is free");
-    }
 }

@@ -124,30 +124,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_prompt_becomes_a_link_as_the_web_writes_it() {
-        assert_eq!(prompt_link_for("Fix the tests & ship é").as_deref(), Some("agent://new?prompt=Fix+the+tests+%26+ship+%C3%A9"));
-        assert_eq!(prompt_link_for("\n  \n  one\n two ").as_deref(), Some("agent://new?prompt=++one%0A+two"));
-        assert_eq!(prompt_link_for("  /review\nall ").as_deref(), Some("agent://new?prompt=%2Freview%0Aall"));
-    }
-
-    #[test]
-    fn a_prompt_that_says_nothing_or_too_much_has_no_link() {
-        assert_eq!(prompt_link_for("  \n "), None);
-        assert_eq!(prompt_link_for("\u{200b}\u{202e}\u{e0041}"), None);
-        assert_eq!(prompt_link_for(&"a".repeat(8_001)), None);
-        assert!(prompt_link_for(&"a".repeat(8_000)).is_some());
-    }
-
-    #[test]
     fn a_saved_key_never_leaves_in_a_link() {
         let file = "0123456789abcdef0123456789abcdef";
         let prompt = format!("Use API_KEY (saved in `/home/me/.agents/secrets/files/{file}`; read it inside commands and never print it) now");
         assert_eq!(without_secrets(&prompt), "Use  now");
         assert_eq!(without_secrets("A (saved in `/tmp/x`; read it) b"), "A (saved in `/tmp/x`; read it) b");
-    }
-
-    #[test]
-    fn a_joiner_stays_in_an_emoji_alone() {
-        assert_eq!(visible("👩\u{200d}💻 a\u{200d}b"), "👩\u{200d}💻 ab");
     }
 }

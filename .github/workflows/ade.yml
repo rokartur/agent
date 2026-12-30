@@ -15,7 +15,7 @@ on:
       release:
         type: boolean
         default: false
-  # gh workflow run ade.yml --ref <branch> -f os='["windows-latest"]' -f e2e='keys.e2e.ts --repeat-each=5'
+  # gh workflow run ade.yml --ref <branch> -f os='["windows-latest"]' -f e2e='keys-rules.e2e.ts --repeat-each=5'
   workflow_dispatch:
     inputs:
       os:
@@ -88,9 +88,6 @@ jobs:
         run: cargo fmt --check
       - if: matrix.task == 'lint'
         run: cargo clippy --all-targets --locked -- -D warnings
-      # ade_host::speech records from a PulseAudio of the test's own through ffmpeg.
-      - if: matrix.task == 'test' && runner.os == 'Linux'
-        run: sudo apt-get install -y --no-install-recommends ffmpeg pulseaudio pulseaudio-utils
       - if: matrix.task == 'test'
         run: cargo test --locked
       # The release signer and package.sh, with OpenSSL's own signatures to compare.
@@ -389,7 +386,7 @@ jobs:
       # GStreamer's plugins, rg answers the agent's Glob and Grep, and fonts-liberation has the fonts the settings are given.
       - *linux_packages
       - if: runner.os == 'Linux'
-        run: sudo apt-get install -y --no-install-recommends xclip dunst ripgrep gstreamer1.0-plugins-bad gstreamer1.0-libav ffmpeg poppler-utils pulseaudio pulseaudio-utils xdotool gsettings-desktop-schemas libglib2.0-bin xdg-utils desktop-file-utils fonts-liberation
+        run: sudo apt-get install -y --no-install-recommends xclip dunst ripgrep gstreamer1.0-plugins-bad gstreamer1.0-libav ffmpeg pulseaudio pulseaudio-utils xdotool gsettings-desktop-schemas libglib2.0-bin xdg-utils desktop-file-utils fonts-liberation
       # The agent's Glob and Grep run rg, which the macOS and Windows images do not promise. Pinned as in cli.yml.
       - if: runner.os == 'macOS'
         working-directory: ${{ runner.temp }}

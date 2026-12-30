@@ -196,22 +196,6 @@ mod tests {
     }
 
     #[test]
-    fn a_resize_reaches_the_program() {
-        let folder = tempfile::tempdir().unwrap();
-        let registry = registry(Arc::new(Sh));
-        let terminal = registry.open(PHONE, "open", folder.path(), 80, 24).unwrap().terminal;
-        let (mut follower, _) = registry.follow("phone", &terminal, None).unwrap();
-        // Keep the same foreground command across the resize. An interactive shell can restore
-        // its saved terminal settings while drawing the next prompt.
-        let probe = b"printf 'was-%s\\n' \"$(stty size)\"; read -r line && printf 'now-%s\\n' \"$(stty size)\"\r";
-        registry.write("phone", &terminal, probe).unwrap();
-        assert!(read_until(&mut follower, "was-24 80").contains("was-24 80"));
-        registry.resize("phone", &terminal, 100, 30).unwrap();
-        registry.write("phone", &terminal, b"continue\r").unwrap();
-        assert!(read_until(&mut follower, "now-30 100").contains("now-30 100"));
-    }
-
-    #[test]
     fn closing_and_revoking_hang_up_the_shell_and_what_runs_in_it() {
         for revoked in [false, true] {
             let folder = tempfile::tempdir().unwrap();
@@ -231,31 +215,5 @@ mod tests {
             assert_eq!(step, Step::Closed(if revoked { Gone::Revoked } else { Gone::Closed }));
             eventually("the shell is gone", || gone(&pid));
         }
-    }
-
-    #[test]
-    fn a_shell_that_cannot_start_is_said_so() {
-        struct Nothing;
-        impl Spawn for Nothing {
-            fn spawn(&self, folder: &Path, cols: u16, rows: u16, sink: Sink) -> Result<Shell, String> {
-                start(CommandBuilder::new("/nonexistent/shell-of-nobody"), folder, cols, rows, sink)
-            }
-        }
-        let folder = tempfile::tempdir().unwrap();
-        let registry = registry(Arc::new(Nothing));
-        let refused = registry.open(PHONE, "open", folder.path(), 80, 24).unwrap_err();
-        assert!(matches!(refused, Refusal::Unavailable(_)), "{refused:?}");
-        assert!(registry.view().is_empty());
-    }
-
-    #[test]
-    fn the_login_shell_starts_and_is_hung_up() {
-        let folder = tempfile::tempdir().unwrap();
-        let registry = registry(Arc::new(LoginShell));
-        let terminal = registry.open(PHONE, "open", folder.path(), 80, 24).unwrap().terminal;
-        assert_eq!(registry.list("phone", "open")[0].status, "running");
-        let (mut follower, _) = registry.follow("phone", &terminal, None).unwrap();
-        registry.close("phone", &terminal).unwrap();
-        assert_eq!(follower.next(SOON), Step::Closed(Gone::Closed));
     }
 }

@@ -8,7 +8,7 @@ import { appearanceAgent } from "./appearance-agent";
 
 export const STORAGE_KEY = "agent.appearance.v1";
 
-export type Session = {
+type Session = {
   /** The window. The fixture leaves it with Settings open on Appearance. */
   page: Page;
   /** The home of the app; what the scripted agent was answered is under it. */
@@ -71,28 +71,10 @@ export const test = appTest.extend<Fixtures>({
 });
 
 export { expect };
-
-/** The settings as saved, or null. */
-export const saved = (page: Page) =>
-  page.evaluate((key) => {
-    const text = localStorage.getItem(key);
-    return text
-      ? (JSON.parse(text) as {
-          version: number;
-          settings: Record<string, unknown>;
-          themes: Array<Record<string, unknown>>;
-        })
-      : null;
-  }, STORAGE_KEY);
-
-/** A color or a size of the appearance in use, by the name of the CSS variable the web interface had for it. */
-export const rootVar = (page: Page, name: string) =>
-  page.evaluate((property) => document.documentElement.style.getPropertyValue(property).trim(), name);
-
 export const appearance = (page: Page) => page.getByRole("region", { name: "Appearance" });
 
 /** Waits for the page to be quiet: two frames with no running transition. */
-export async function settled(page: Page) {
+async function settled(page: Page) {
   await page.evaluate(async () => {
     const frame = () => new Promise(requestAnimationFrame);
     await frame();

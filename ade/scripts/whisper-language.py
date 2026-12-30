@@ -5,8 +5,7 @@
 
 Speaks each sentence below with `say` (macOS, voices Zosia and Samantha) into the directory and sends it with the
 arguments and the form ade uses (ade/host/src/speech/whisper.rs), once with `auto` and once with the language set.
-pl1.wav and pl10.wav are the clips ADE_E2E_LANGUAGE takes in ade/web/e2e/voice.e2e.ts. Needs ffmpeg and whisper-server
-in PATH; keep the directory's path short, a socket's may have about a hundred bytes."""
+Needs ffmpeg and whisper-server in PATH; keep the directory's path short, a socket's may have about a hundred bytes."""
 
 import json
 import os

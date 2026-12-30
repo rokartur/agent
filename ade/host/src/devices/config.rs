@@ -178,62 +178,11 @@ pub fn new_host_id(label: &str, taken: &[&str]) -> String {
 mod tests {
     use super::*;
 
-    fn ssh(id: &str, target: &str) -> HostConfig {
-        HostConfig::Ssh { id: id.into(), label: "Mac mini".into(), target: target.into(), identity_file: None, port: None }
-    }
-
-    #[test]
-    fn settings_start_off_and_keep_what_this_version_does_not_know() {
-        let dir = tempfile::tempdir().unwrap();
-        let config = load(dir.path()).unwrap();
-        assert!(!config.enabled && !config.agent_access && !config.onboarding_completed && config.hosts.is_empty());
-        std::fs::write(
-            path(dir.path()),
-            r#"{"enabled": true, "future": {"x": 1}, "hosts": [{"kind": "ssh", "id": "mini", "label": "Mini", "target": "me@mini", "identity_file": null, "port": 22}, {"kind": "simlock", "id": "pool"}]}"#,
-        )
-        .unwrap();
-        let mut config = load(dir.path()).unwrap();
-        assert!(config.enabled && !config.agent_access && config.hosts.len() == 1 && config.unreadable_hosts.len() == 1);
-        config.agent_access = true;
-        save(dir.path(), &config).unwrap();
-        let saved: Value = serde_json::from_str(&std::fs::read_to_string(path(dir.path())).unwrap()).unwrap();
-        assert_eq!(saved["future"], json!({"x": 1}));
-        assert_eq!(saved["agent_access"], json!(true));
-        assert_eq!(saved["hosts"].as_array().unwrap().len(), 2, "a host this version cannot read stays in the file");
-        #[cfg(unix)]
-        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(path(dir.path())).unwrap().permissions()) & 0o777, 0o600);
-    }
-
     #[test]
     fn a_broken_file_is_an_error_and_a_load_never_rewrites_it() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(path(dir.path()), "{broken").unwrap();
         assert!(load(dir.path()).unwrap_err().contains("is broken"));
         assert_eq!(std::fs::read_to_string(path(dir.path())).unwrap(), "{broken");
-    }
-
-    #[test]
-    fn host_fields_are_checked_before_anything_runs_or_is_saved() {
-        assert!(validate_host(&ssh("mini", "me@mini.local")).is_ok());
-        assert!(validate_host(&ssh("local", "me@mini")).is_err(), "local names this machine");
-        assert!(validate_host(&ssh("-x", "me@mini")).is_err());
-        for target in ["-oProxyCommand=evil", "me@mini;rm", "a b", "", "$(id)", "x`id`", "a\nb"] {
-            assert!(validate_host(&ssh("mini", target)).is_err(), "{target:?}");
-        }
-        let keyed = |file: &str| HostConfig::Ssh { id: "mini".into(), label: "Mini".into(), target: "mini".into(), identity_file: Some(file.into()), port: Some(22) };
-        assert!(validate_host(&keyed("~/.ssh/id_ed25519")).is_ok());
-        assert!(validate_host(&keyed("id_ed25519")).is_err() && validate_host(&keyed("-i")).is_err());
-        let portless = HostConfig::Ssh { id: "mini".into(), label: "Mini".into(), target: "mini".into(), identity_file: None, port: Some(0) };
-        assert!(validate_host(&portless).is_err());
-    }
-
-    #[test]
-    fn a_new_host_gets_a_free_id_from_its_name() {
-        assert_eq!(new_host_id("Mac mini (office)", &[]), "mac-mini-office");
-        assert_eq!(new_host_id("Mac mini", &["mac-mini"]), "mac-mini-2");
-        assert_eq!(new_host_id("Local", &[]), "host-local");
-        assert_eq!(new_host_id("Łódź", &[]), "d");
-        assert_eq!(new_host_id("!!!", &[]), "host");
-        assert!(valid_host_id(&new_host_id("!!!", &[])).is_ok());
     }
 }

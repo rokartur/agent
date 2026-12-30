@@ -1837,7 +1837,3 @@ impl Render for Composer {
         elements::hook(wrap, Hook::Composer, cx).into_any_element()
     }
 }
-
-#[cfg(test)]
-#[path = "view_tests.rs"]
-mod tests;

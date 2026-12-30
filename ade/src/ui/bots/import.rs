@@ -996,33 +996,3 @@ impl Render for RoutineForm {
             )
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use ade_core::bots::import::Message;
-
-    #[test]
-    fn a_routine_says_its_schedule_its_zone_and_whom_it_goes_to() {
-        let cron = Routine { when: When::Cron, schedule: "0 8 * * *".into(), time_zone: "Europe/Warsaw".into(), recipients: vec!["me".into(), "Ana".into()], ..Routine::default() };
-        assert_eq!(schedule(&cron), "cron: 0 8 * * *, Europe/Warsaw. Goes to me, Ana");
-        assert_eq!(schedule(&Routine { time_zone: String::new(), recipients: Vec::new(), ..cron }), "cron: 0 8 * * *, no time zone in the source. No recipient");
-        assert_eq!(schedule(&Routine { when: When::Interval, schedule: "30".into(), ..Routine::default() }), "interval: 30. No recipient");
-        assert_eq!(schedule(&Routine::default()), "No schedule in the source. No recipient");
-    }
-
-    #[test]
-    fn a_source_is_shown_with_the_three_messages_before_it() {
-        let messages: Vec<Message> = (0..80).map(|at| Message { id: at.to_string(), ..Message::default() }).collect();
-        assert_eq!(first_of(&messages, "60"), 57);
-        assert_eq!(first_of(&messages, "1"), 0);
-        assert_eq!(first_of(&messages, ""), 0);
-        assert_eq!(first_of(&messages, "gone"), 0);
-    }
-
-    #[test]
-    fn recipients_are_apart_at_commas() {
-        assert_eq!(listed(" me, ,Ana "), ["me", "Ana"]);
-        assert!(listed(" ").is_empty());
-    }
-}

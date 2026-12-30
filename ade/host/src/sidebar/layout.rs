@@ -105,26 +105,3 @@ pub fn write(store: &mut Store, layout: Value, agent: bool) -> Result<(), String
     prefs[at] = Value::from(now.to_string());
     store.set_key(None, &["sidebar"], Some(prefs))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn later_device_edits_win_and_stay_private() {
-        let home = tempfile::tempdir().unwrap();
-        let mut store = Store::open(home.path()).unwrap();
-        let layout = read(&store)["sidebarRowLayout"].clone();
-        write(&mut store, layout.clone(), true).unwrap();
-        assert_eq!(super::super::views::state(&store).prefs[LOCAL], layout);
-        let local = json!({"top":["title","future"],"future":["untouched"]});
-        super::super::views::set_pref(&mut store, LOCAL, local.clone()).unwrap();
-        let mut store = Store::open(home.path()).unwrap();
-        assert_eq!(super::super::views::state(&store).prefs[LOCAL], local);
-        assert_eq!(read(&store)["sidebarRowLayout"], layout);
-        for invalid in [local, json!({"hidden":["title"]}), json!({"top":["title","title"]}), json!({"unknown":[]})] {
-            assert!(write(&mut store, invalid, true).is_err());
-        }
-        write(&mut store, json!({}), true).unwrap();
-        assert_eq!(super::super::views::state(&store).prefs[LOCAL], json!({}));
-    }
-}

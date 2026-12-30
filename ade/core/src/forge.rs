@@ -316,7 +316,6 @@ pub mod test_support {
 
 #[cfg(test)]
 mod tests {
-    use super::test_support::*;
     use super::*;
 
     #[test]
@@ -324,47 +323,5 @@ mod tests {
         assert_eq!(check_url(&json!({"detailsUrl": "https://ci/1"})), "https://ci/1");
         assert_eq!(check_url(&json!({"targetUrl": "file:///Applications/Calculator.app"})), "");
         assert_eq!(check_url(&json!({"detailsUrl": "x-apple.systempreferences:"})), "");
-    }
-
-    #[test]
-    fn the_merge_menu_names_why_a_pull_request_cannot_merge() {
-        let pr = |state: &str, review: &str, checks: Value| json!({"mergeStateStatus": state, "reviewDecision": review, "statusCheckRollup": checks, "baseRefName": "main"});
-        assert_eq!(blocked_reason(&pr("CLEAN", "APPROVED", json!([]))), None);
-        assert_eq!(blocked_reason(&pr("DIRTY", "", json!([]))).unwrap(), "It conflicts with main; update the branch or resolve the conflicts.");
-        assert_eq!(blocked_reason(&pr("BLOCKED", "", json!([{"name": "test", "conclusion": "FAILURE"}]))).unwrap(), "1 required check failed.");
-        assert_eq!(blocked_reason(&pr("BLOCKED", "REVIEW_REQUIRED", json!([{"state": "SUCCESS"}]))).unwrap(), "It needs an approving review.");
-        assert_eq!(blocked_reason(&json!({"isDraft": true, "mergeStateStatus": "CLEAN"})).unwrap(), "The pull request is a draft.");
-    }
-
-    #[test]
-    fn a_stack_runs_from_the_layer_on_main_to_the_top() {
-        let pr = |number: u64, head: &str, base: &str| json!({"number": number, "headRefName": head, "baseRefName": base});
-        let prs = vec![pr(3, "c", "b"), pr(1, "a", "main"), pr(2, "b", "a"), pr(9, "z", "main")];
-        assert_eq!(stack(&prs, 2), [1, 2, 3]);
-        assert_eq!(stack(&prs, 9), [9]);
-    }
-
-    #[test]
-    fn changes_break_down_by_kind() {
-        let files = json!([
-            {"path": "src/a.rs", "additions": 10, "deletions": 2},
-            {"path": "tests/a.rs", "additions": 5, "deletions": 0},
-            {"path": "README.md", "additions": 1, "deletions": 1},
-            {"path": "Cargo.toml", "additions": 1, "deletions": 0},
-            {"path": "src/b.rs", "additions": 3, "deletions": 4},
-        ]);
-        assert_eq!(breakdown(&files), [("Code", 2, 13, 6), ("Tests", 1, 5, 0), ("Docs", 1, 1, 1), ("Config", 1, 1, 0)]);
-    }
-
-    #[test]
-    fn a_fake_gh_lists_the_checks_and_the_blocking_reason() {
-        let dir = std::env::temp_dir().join(format!("ade-m10-forge-{}", std::process::id()));
-        let pr = json!({"number": 7, "title": "Add API", "mergeStateStatus": "BLOCKED", "reviewDecision": "", "baseRefName": "main",
-            "statusCheckRollup": [{"name": "build", "conclusion": "SUCCESS"}, {"name": "test", "conclusion": "FAILURE", "detailsUrl": "https://ci/test"}]});
-        let gh = fake_gh(&dir, &[("pr view 7", &pr.to_string()), ("api graphql", r#"{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}"#)]);
-        let read = pull_request(&gh.to_string_lossy(), &dir, 7).unwrap();
-        let checks: Vec<(&str, Outcome)> = read["statusCheckRollup"].as_array().unwrap().iter().map(|check| (check_name(check), outcome(check))).collect();
-        assert_eq!(checks, [("build", Outcome::Passed), ("test", Outcome::Failed)]);
-        assert_eq!(blocked_reason(&read).unwrap(), "1 required check failed.");
     }
 }

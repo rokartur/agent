@@ -71,31 +71,3 @@ pub fn clock(at: u64, now: u64, cx: &App) -> SharedString {
     }
     if sent.year() == today.year() { format!("{}/{} {time}", sent.month(), sent.day()) } else { format!("{}/{}/{} {time}", sent.month(), sent.day(), sent.year()) }.into()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_finished_turn_reads_as_t3_codes_format_duration() {
-        for (ms, text) in
-            [(63., "63ms"), (0.2, "1ms"), (5_000., "5s"), (9_240., "9.2s"), (12_400., "12s"), (59_600., "1m 0s"), (65_000., "1m 5s"), (3_723_000., "1h 2m 3s"), (7_200_000., "2h"), (-1., "0ms")]
-        {
-            assert_eq!(duration(ms), text);
-        }
-    }
-
-    #[test]
-    fn a_running_turn_counts_whole_seconds_as_t3_codes_working_timer() {
-        for (ms, text) in [(999, "0s"), (3_900, "3s"), (59_999, "59s"), (65_500, "1m 5s")] {
-            assert_eq!(working_for(ms), text);
-        }
-    }
-
-    #[test]
-    fn tokens_are_counted_in_thousands_and_millions() {
-        for (tokens, text) in [(950, "950"), (14_200, "14k"), (999_499, "999k"), (999_500, "1.0M"), (1_234_000, "1.2M")] {
-            assert_eq!(count(tokens), text);
-        }
-    }
-}

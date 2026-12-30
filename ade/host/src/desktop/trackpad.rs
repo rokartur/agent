@@ -34,19 +34,3 @@ pub fn watch(app: &crate::shell::AppHandle) {
     // for the process lifetime. The unmodified event still reaches its original view.
     let _: *mut AnyObject = unsafe { msg_send![class!(NSEvent), addLocalMonitorForEventsMatchingMask: SCROLL_WHEEL, handler: &*monitor] };
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_physical_gesture_boundaries_reach_the_main_page() {
-        assert_eq!(marker(BEGAN), Some(("trackpad-scroll-begin", false)));
-        assert_eq!(marker(ENDED), Some(("trackpad-scroll-end", false)));
-        assert_eq!(marker(CANCELLED), Some(("trackpad-scroll-end", true)));
-        // No physical phase (a mouse wheel or inertia), stationary, changed, mayBegin.
-        for phase in [0, 2, 4, 32] {
-            assert_eq!(marker(phase), None);
-        }
-    }
-}

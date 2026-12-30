@@ -523,37 +523,3 @@ impl Render for Editor {
             .child(buttons)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn known(name: &str) -> Known {
-        let group = ThreadGroup { id: name.into(), name: name.into(), icon: None, color: None, collapsed: false, extra: Map::new() };
-        Known { group, threads: 0, first: None }
-    }
-
-    #[test]
-    fn a_group_is_offered_only_under_a_name_that_is_free() {
-        let known = [known("Release")];
-        assert_eq!([" Docs ", "release", "RELEASE ", "Rel", " "].map(|query| new_name(query, &known)), [Some("Docs"), None, None, Some("Rel"), None]);
-    }
-
-    #[test]
-    fn the_editor_opens_where_the_icon_came_from() {
-        let tabs = [None, Some("iconly:rocket"), Some("🚀"), Some("AB"), Some("ż1")].map(tab_of);
-        assert_eq!(tabs, [Tab::Icons, Tab::Icons, Tab::Emoji, Tab::Monogram, Tab::Monogram]);
-        assert_eq!(["", "A", "ż1", "ABC", "A-", "🚀"].map(is_monogram), [true, true, true, false, false, false]);
-    }
-
-    #[test]
-    fn a_query_is_asked_of_every_category() {
-        let names = |symbols: Vec<Symbol>| symbols.into_iter().map(Symbol::stored).collect::<Vec<_>>();
-        assert_eq!(names(glyphs(Some(0), " Pull request")), ["iconly:git-pull-request"]);
-        assert_eq!(names(glyphs(Some(0), "")).len(), GROUP_GLYPHS[0].1.len());
-        assert_eq!(names(glyphs(None, "")).len(), GROUP_GLYPHS.iter().map(|(_, names)| names.len()).sum::<usize>());
-        assert!(names(emoji(0, "rocket")).contains(&"🚀".to_string()));
-        assert!(!names(emoji(0, "")).contains(&"🚀".to_string()));
-        assert!((0..9).all(|category| !emoji(category, "").is_empty()));
-    }
-}

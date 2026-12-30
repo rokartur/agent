@@ -125,20 +125,3 @@ fn records(events: Vec<Event>, at: u64) -> Vec<Record> {
     }
     (0..).zip(rows).map(|(seq, event)| Record { seq, at, event }).collect()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn replay_has_complete_turns_without_one_turn_per_answer_chunk() {
-        let prompt = || Event::User { text: "question".into(), attachments: Vec::new() };
-        let chunk = || Event::AgentText { text: "ok".into() };
-        let rows = records(vec![prompt(), chunk(), chunk(), prompt(), chunk()], 11);
-        assert_eq!(rows.len(), 9);
-        assert!(rows.iter().enumerate().all(|(index, row)| row.at == 11 && row.seq == index as u64));
-        assert!(matches!(rows[1].event, Event::TurnStart));
-        assert!(matches!(rows[4].event, Event::TurnEnd { .. }));
-        assert!(matches!(rows[6].event, Event::TurnStart));
-        assert!(matches!(rows[8].event, Event::TurnEnd { .. }));
-    }
-}

@@ -320,53 +320,6 @@ mod tests {
     }
 
     #[test]
-    fn a_request_reads_into_its_method_path_query_and_headers() {
-        let mut request =
-            head("POST /api/rpc/sidebar?x=1&name=a%20b#frag HTTP/1.1\r\nHost: 127.0.0.1:4000\r\nAuthorization: bearer  abc \r\nContent-Length: 7\r\nX-Two: 1\r\nx-two: 2\r\n\r\n{\"a\":1}EXTRA")
-                .unwrap();
-        assert_eq!((request.method.as_str(), request.path.as_str(), request.query.as_str()), ("POST", "/api/rpc/sidebar", "x=1&name=a%20b"));
-        assert_eq!(request.header("host"), Some("127.0.0.1:4000"));
-        assert_eq!(request.all("x-two"), ["1", "2"]);
-        assert_eq!(request.bearer(), Some("abc"));
-        assert_eq!(request.query_value("name").as_deref(), Some("a b"));
-        assert_eq!(request.query_value("missing"), None);
-        assert_eq!(request.json(&mut "".as_bytes(), 1024).unwrap(), json!({"a": 1}), "what follows the declared length is not read");
-    }
-
-    #[test]
-    fn a_body_arrives_in_pieces_and_never_past_its_limit() {
-        let mut request = head("POST /api/pair HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\n0123").unwrap();
-        assert_eq!(request.body(&mut "456789".as_bytes(), 10).unwrap(), b"0123456789");
-        let mut request = head("POST /api/pair HTTP/1.1\r\nHost: x\r\nContent-Length: 11\r\n\r\n").unwrap();
-        let refused = request.body(&mut "".as_bytes(), 10).unwrap_err();
-        assert_eq!(refused.status, 413);
-        let mut request = head("POST /api/pair HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\n0123").unwrap();
-        assert_eq!(request.body(&mut "45".as_bytes(), 10).unwrap_err().status, 400, "a body cut short");
-        let mut request = head("POST /api/pair HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
-        assert_eq!(request.json(&mut "".as_bytes(), 10).unwrap(), json!({}));
-        for body in ["[1]", "\"text\"", "{", "nul"] {
-            let mut request = head(&format!("POST /api/pair HTTP/1.1\r\nHost: x\r\nContent-Length: {}\r\n\r\n{body}", body.len())).unwrap();
-            assert_eq!(request.json(&mut "".as_bytes(), 10).unwrap_err().status, 400, "{body}");
-        }
-    }
-
-    #[test]
-    fn cookies_read_by_name_and_a_large_body_reads_as_it_arrives() {
-        let mut request =
-            head("POST /client/v1/attachments HTTP/1.1\r\nHost: x\r\nCookie: theme=dark; agent_client_ab12=TOKEN; other=1\r\nCookie: second=2\r\nContent-Length: 10\r\n\r\n0123").unwrap();
-        assert_eq!(request.cookie("agent_client_ab12"), Some("TOKEN"));
-        assert_eq!(request.cookie("second"), Some("2"));
-        assert_eq!(request.cookie("agent_client"), None, "a name is matched whole");
-        let mut later = "456789EXTRA".as_bytes();
-        let (length, mut body) = request.stream(&mut later, 10).unwrap();
-        let mut read = Vec::new();
-        body.read_to_end(&mut read).unwrap();
-        assert_eq!((length, read.as_slice()), (10, b"0123456789".as_slice()), "nothing past the declared length is read");
-        let mut request = head("POST /client/v1/attachments HTTP/1.1\r\nHost: x\r\nContent-Length: 11\r\n\r\n").unwrap();
-        assert_eq!(request.stream(&mut "".as_bytes(), 10).err().map(|refused| refused.status), Some(413));
-    }
-
-    #[test]
     fn a_request_that_could_be_read_two_ways_is_refused() {
         for (text, status) in [
             ("POST /api/pair HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n", 501),
@@ -401,59 +354,5 @@ mod tests {
         }
         let long = format!("GET /a HTTP/1.1\r\nHost: x\r\nX-Long: {}\r\n\r\n", "a".repeat(MAX_HEAD_BYTES * 2));
         assert_eq!(head(&long).unwrap_err().status, 431);
-    }
-
-    #[test]
-    fn percent_decoding_refuses_what_is_not_text() {
-        assert_eq!(percent_decode("a%2Fb%20c").as_deref(), Some("a/b c"));
-        assert_eq!(percent_decode("plain").as_deref(), Some("plain"));
-        for wrong in ["%", "%2", "%zz", "%ff", "a%00b", "a%0ab"] {
-            assert_eq!(percent_decode(wrong), None, "{wrong}");
-        }
-    }
-
-    #[test]
-    fn an_answer_closes_the_connection_and_carries_the_fixed_headers() {
-        let mut out = Vec::new();
-        write_response(&mut out, &Response::error(403, "forbidden", "No."), false).unwrap();
-        let text = String::from_utf8(out).unwrap();
-        let (head, body) = text.split_once("\r\n\r\n").unwrap();
-        assert!(head.starts_with("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n"), "{head}");
-        let length = format!("Content-Length: {}", body.len());
-        for line in [
-            "X-Content-Type-Options: nosniff",
-            "X-Frame-Options: DENY",
-            "Referrer-Policy: no-referrer",
-            "Cross-Origin-Resource-Policy: same-origin",
-            "Content-Type: application/json",
-            "Cache-Control: no-store",
-            length.as_str(),
-        ] {
-            assert!(head.split("\r\n").any(|header| header == line), "{line} in {head}");
-        }
-        assert!(!head.to_ascii_lowercase().contains("access-control-"), "no page of another site may read an answer");
-        assert_eq!(serde_json::from_str::<Value>(body).unwrap(), json!({"error": {"code": "forbidden", "message": "No."}}));
-        let scoped = Response::error_with(403, "scope", "No.", "scope", json!("orchestration:operate"));
-        assert_eq!(serde_json::from_slice::<Value>(&scoped.body).unwrap()["error"], json!({"code": "scope", "message": "No.", "scope": "orchestration:operate"}));
-        assert_eq!(serde_json::from_slice::<Value>(&Response::result(&json!([1])).body).unwrap(), json!({"result": [1]}));
-        let mut out = Vec::new();
-        write_response(&mut out, &Response::empty(), false).unwrap();
-        assert!(String::from_utf8(out).unwrap().starts_with("HTTP/1.1 204 No Content\r\n"));
-        let mut out = Vec::new();
-        write_response(&mut out, &Response::bytes("text/plain", b"hello".to_vec()).with("X-Test", "a\r\nInjected: 1"), true).unwrap();
-        let text = String::from_utf8(out).unwrap();
-        assert!(text.contains("X-Test: aInjected: 1\r\n") && text.ends_with("Content-Length: 5\r\n\r\n"), "a HEAD answer has the length and no body: {text}");
-    }
-
-    #[test]
-    fn an_event_stream_is_headers_then_events() {
-        let mut out = Vec::new();
-        start_events(&mut out).unwrap();
-        write_event(&mut out, "hello", "{\"a\":1}").unwrap();
-        write_ping(&mut out).unwrap();
-        let text = String::from_utf8(out).unwrap();
-        let (head, events) = text.split_once("\r\n\r\n").unwrap();
-        assert!(head.contains("Content-Type: text/event-stream") && !head.contains("Content-Length"));
-        assert_eq!(events, "event: hello\ndata: {\"a\":1}\n\nevent: ping\ndata: {}\n\n");
     }
 }

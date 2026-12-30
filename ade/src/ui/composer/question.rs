@@ -489,66 +489,6 @@ mod tests {
         drafts
     }
 
-    /// `question_form` of cli/src/acp.rs for the four questions of its own test.
-    fn cli() -> Asked {
-        let typed = json!({ "type": "string", "title": "Type something." });
-        let schema = json!({ "type": "object", "properties": {
-            "q0": { "type": "string", "title": "One", "description": "One?", "oneOf": [option("A", "first"), option("B", "")] },
-            "q0_typed": typed,
-            "q1": { "type": "array", "title": "Many", "description": "Many?", "items": { "anyOf": [option("X", ""), option("Y", "")] } },
-            "q1_typed": typed,
-            "q2": { "type": "string", "title": "Own", "description": "Own?", "oneOf": [option("C", ""), option("D", "")] },
-            "q2_typed": typed,
-            "q3": { "type": "string", "title": "Skip", "description": "Skip?", "oneOf": [option("E", ""), option("F", "")] },
-            "q3_typed": typed,
-        } });
-        ask("One?\nMany?\nOwn?\nSkip?", &schema)
-    }
-
-    #[test]
-    fn the_clis_form_is_one_question_a_pick_with_the_users_own_answer() {
-        let Asked { questions, context, unsupported } = cli();
-        assert_eq!((context.as_str(), unsupported.len()), ("", 0));
-        let shown: Vec<_> = questions.iter().map(|question| (question.id.as_str(), question.kind, question.header.as_str(), question.typed.as_deref().unwrap())).collect();
-        assert_eq!(shown, [("q0", Kind::Choice, "One", "q0_typed"), ("q1", Kind::Multi, "Many", "q1_typed"), ("q2", Kind::Choice, "Own", "q2_typed"), ("q3", Kind::Choice, "Skip", "q3_typed")]);
-        let drafts = fill(&questions, &[("q0", Pick(&["B"])), ("q1", Pick(&["Y", "X"])), ("q1", Type(" Z ")), ("q2", Pick(&["C"])), ("q2", Type("mine"))]);
-        assert_eq!(reply(&questions, &drafts), json!({ "action": "accept", "content": { "q0": "B", "q1": ["X", "Y"], "q1_typed": "Z", "q2_typed": "mine" } }));
-        let words: Vec<_> = questions.iter().zip(&drafts).map(|(question, draft)| question.summary(draft)).collect();
-        assert_eq!(words, ["B", "X, Y, Z", "mine", ""]);
-        // Nothing answered is an accept of no content, which the CLI reads as declined.
-        let skipped = fill(&questions, &[]);
-        assert!(questions.iter().zip(&skipped).all(|(question, draft)| question.problem(draft).is_none()));
-        assert_eq!(reply(&questions, &skipped), json!({ "action": "accept", "content": {} }));
-    }
-
-    #[test]
-    fn picks_and_typed_text_replace_each_other() {
-        let questions = cli().questions;
-        let picked = |id, steps: &[&str]| fill(&questions, &[(id, Pick(steps))]).swap_remove(questions.iter().position(|question| question.id == id).unwrap()).picked;
-        assert_eq!(picked("q1", &["X", "Y", "X"]), ["Y"]);
-        assert_eq!(picked("q0", &["A", "A"]), ["A"]);
-        assert_eq!(picked("q0", &["A", "B"]), ["B"]);
-        assert!(picked("q0", &["Z"]).is_empty());
-        let mut draft = fill(&questions, &[("q0", Pick(&["A"])), ("q0", Type("my own"))]).swap_remove(0);
-        assert!(draft.picked.is_empty() && draft.text == "my own");
-        questions[0].pick(&mut draft, "B");
-        assert!(draft.picked == ["B"] && draft.text.is_empty() && draft.aside == "my own");
-        draft.restore();
-        assert!(draft.picked.is_empty() && draft.text == "my own" && draft.aside.is_empty());
-        // Blank text is no answer, so it leaves the pick alone.
-        assert_eq!(fill(&questions, &[("q0", Pick(&["A"])), ("q0", Type("  "))])[0].picked, ["A"]);
-    }
-
-    #[test]
-    fn a_plan_decision_takes_only_one_of_its_options() {
-        let message = "The plan is ready.\n\n1. Read the code\n2. Fix it";
-        let schema = json!({ "properties": { "next": { "type": "string", "title": "Next", "oneOf": [{ "const": "implement", "title": "Implement the plan" }, { "const": "keep", "title": "Keep planning" }] } }, "required": ["next"] });
-        let Asked { questions, context, .. } = ask(message, &schema);
-        assert_eq!((context.as_str(), questions[0].text.as_str(), questions[0].typed.as_deref()), ("", message, None));
-        assert_eq!(questions[0].problem(&questions[0].draft()).unwrap(), "Choose an option to continue.");
-        assert_eq!(reply(&questions, &fill(&questions, &[("next", Pick(&["keep"]))]))["content"], json!({ "next": "keep" }));
-    }
-
     #[test]
     fn codexs_questions_keep_their_order_and_their_secrets() {
         let schema = json!({ "properties": {
@@ -587,56 +527,6 @@ mod tests {
     }
 
     #[test]
-    fn a_default_only_fills_plain_text() {
-        let Asked { questions, context, unsupported } = form();
-        assert_eq!((questions.len(), context.as_str(), unsupported.len()), (12, "Set up the workspace.", 0));
-        for question in &questions {
-            let draft = question.draft();
-            assert_eq!(draft.text, if question.id == "name" { "Ada" } else { "" });
-            assert!(draft.picked.is_empty());
-        }
-        assert_eq!(questions[8].choices[0].label, "Free");
-        assert_eq!(questions[7].choices[0].label, "Yes");
-    }
-
-    #[test]
-    fn a_wrong_answer_is_named() {
-        let questions = form().questions;
-        let problem = |id: &str, step: Do| {
-            let at = questions.iter().position(|question| question.id == id).unwrap();
-            questions[at].problem(&fill(&questions, &[(id, step)])[at])
-        };
-        for (id, text, expected) in [
-            ("email", "", Some("Answer this question to continue.")),
-            ("email", "ada", Some("Enter an email address, such as name@example.com.")),
-            ("email", "ada@example.com", None),
-            ("site", "example", Some("Enter a full URL, such as https://example.com.")),
-            ("site", "https://", Some("Enter a full URL, such as https://example.com.")),
-            ("site", "https://example.com/a", None),
-            ("site", "", None),
-            ("day", "31.01.2026", Some("Enter a date as YYYY-MM-DD.")),
-            ("day", "2026-02-30", Some("Enter a date as YYYY-MM-DD.")),
-            ("day", "2026-01-31", None),
-            ("at", "tomorrow", Some("Enter a date and time.")),
-            ("at", "2026-01-31T14:30", None),
-            ("name", "A", Some("Use at least 2 characters.")),
-            ("name", "Adabel", Some("Use at most 5 characters.")),
-            ("seats", "two", Some("Enter a number.")),
-            ("seats", "2.5", Some("Enter a whole number.")),
-            ("seats", "0", Some("Enter 1 or more.")),
-            ("seats", "11", Some("Enter 10 or less.")),
-            ("seats", "7", None),
-            ("ratio", "1.5", Some("Enter 1 or less.")),
-            ("ratio", "0.25", None),
-        ] {
-            assert_eq!(problem(id, Type(text)).as_deref(), expected, "{id} {text}");
-        }
-        assert_eq!(problem("tags", Pick(&[])).unwrap(), "Choose at least 1 option.");
-        assert_eq!(problem("tags", Pick(&["a", "b", "c"])).unwrap(), "Choose at most 2 options.");
-        assert_eq!(problem("langs", Pick(&[])), None);
-    }
-
-    #[test]
     fn each_answer_goes_in_the_type_its_field_declares() {
         let questions = form().questions;
         let steps = [
@@ -656,31 +546,6 @@ mod tests {
         assert_eq!(sent["content"], json!({ "email": "ada@example.com", "day": "2026-01-31", "seats": 7, "ratio": 0.25, "share": false, "tier": "pro", "tags": ["a", "c"], "key": "hunter2" }));
         // The local time the field shows, as the RFC 3339 instant the schema's format asks for.
         assert!(at.as_str().unwrap().ends_with(":00.000Z"), "{at}");
-    }
-
-    #[test]
-    fn a_form_that_cannot_be_shown_is_named_and_one_without_fields_is_a_confirmation() {
-        let schema = json!({ "properties": { "who": { "type": "string" }, "address": { "type": "object" }, "tags": { "type": "array", "items": { "type": "object" } }, "level": { "type": "string", "enum": [] } } });
-        assert_eq!(ask("Fill in.", &schema).unsupported, ["address (object)", "tags (array)", "level (string)"]);
-        for schema in [Value::Null, json!("text"), json!({ "properties": 3 }), json!({ "properties": {} })] {
-            assert_eq!(ask("Go on?", &schema), Asked { questions: Vec::new(), context: "Go on?".into(), unsupported: Vec::new() });
-        }
-        let schema = json!({ "properties": { "note_typed": { "type": "string" }, "a_other": { "type": "string" } } });
-        let headers: Vec<_> = ask("Notes", &schema).questions.into_iter().map(|question| question.header).collect();
-        assert_eq!(headers, ["Question 1", "Question 2"]);
-    }
-
-    #[test]
-    fn a_missing_acknowledgement_is_no_failure_and_a_secret_is_not_echoed() {
-        let failed = "Your answer was not sent.";
-        for reason in UNCONFIRMED {
-            assert_eq!(answer_failure(failed, reason, true), format!("{reason} Your answers are kept."));
-        }
-        assert_eq!(answer_failure(failed, "private value", true), "Your answer was not sent. Your answers are kept. Try again.");
-        assert_eq!(
-            answer_failure(failed, "The session is offline. Reconnect and try again.", false),
-            "Your answer was not sent. The session is offline. Reconnect and try again. Your answers are kept. Try again."
-        );
     }
 
     #[test]

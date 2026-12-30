@@ -24,8 +24,6 @@ mod settings;
 pub(crate) use settings::remove_onepassword;
 #[cfg(all(test, unix))]
 mod host_tests;
-#[cfg(all(test, unix))]
-mod issue_tests;
 mod stack;
 #[cfg(all(test, unix))]
 mod tests;

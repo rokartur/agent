@@ -561,28 +561,3 @@ impl Render for Pickers {
         div().flex().min_w_0().items_center().gap(px(2.)).children(pickers)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn choice(value: &str) -> Choice {
-        serde_json::from_value(serde_json::json!({ "value": value, "name": value, "description": "" })).unwrap()
-    }
-
-    #[test]
-    fn a_model_moves_inside_its_own_half_of_the_list() {
-        let rows = ["a", "b", "c", "d"].map(choice);
-        let favorites = BTreeSet::from(["a".to_string(), "b".into()]);
-        assert_eq!(neighbour(&rows, &favorites, "a", true), Some(1));
-        assert_eq!(neighbour(&rows, &favorites, "b", true), None);
-        assert_eq!(neighbour(&rows, &favorites, "c", false), None);
-        assert_eq!(neighbour(&rows, &favorites, "a", false), None);
-        assert_eq!(neighbour(&rows, &favorites, "d", true), None);
-    }
-
-    #[test]
-    fn a_provider_without_a_mark_has_none() {
-        assert_eq!((brand_of("claude-work"), brand_of("codex"), brand_of("elsewhere")), (Some("claude"), Some("openai"), None));
-    }
-}

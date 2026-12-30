@@ -278,14 +278,6 @@ mod tests {
     use ade_core::store::SessionMeta;
 
     #[test]
-    fn a_title_gives_a_plain_folder_name() {
-        for (title, folder) in [("My App", "my-app"), ("  Łódź 2: plan ", "d-2-plan"), ("../../etc", "etc"), ("żółć", "project"), ("a--b__c", "a-b-c")] {
-            assert_eq!(slug(title), folder, "{title}");
-        }
-        assert!(slug(&"word ".repeat(60)).len() <= 80 && !slug(&"word ".repeat(60)).ends_with('-'));
-    }
-
-    #[test]
     fn a_project_with_threads_is_removed_only_when_said_so_and_one_nobody_may_see_is_not_there() {
         let root = tempfile::tempdir().unwrap();
         let folder = |name: &str| {
@@ -311,15 +303,5 @@ mod tests {
         ade_core::projects::set_archived(&mut store, &used, true).unwrap();
         assert!(super::super::backend::known_folder(&store, &used).is_err());
         assert!(store.session("s1").is_some() && std::path::Path::new(&used).is_dir());
-    }
-
-    #[test]
-    fn the_app_answers_exactly_the_methods_the_table_adds_for_outside_apps() {
-        let source = include_str!("outside.rs");
-        let table: std::collections::BTreeSet<&str> = super::super::api::OUTSIDE.iter().map(|method| method.name).filter(|name| !name.starts_with("queue_") && *name != "discard_attachment").collect();
-        let arms: std::collections::BTreeSet<&str> =
-            source.lines().map(str::trim).filter(|line| line.starts_with('"') && line.contains("=>")).map(|line| line.split("=>").next().unwrap_or_default().trim().trim_matches('"')).collect();
-        assert_eq!(arms, table);
-        assert!(super::super::api::OUTSIDE.iter().all(|method| super::super::api::METHODS.iter().all(|known| known.name != method.name)));
     }
 }

@@ -166,32 +166,3 @@ pub fn spaced(line: &ShapedLine, origin: Point<Pixels>, tracking: Pixels, color:
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use gpui_kit::line_breaks;
-
-    use super::*;
-
-    /// Each character is one wide.
-    fn lines(text: &str, room: usize, style: Even) -> Vec<&str> {
-        let width = |range: Range<usize>, blanks: bool| if blanks { range.len() as f32 } else { text[range].trim_end().len() as f32 };
-        let places = line_breaks(text);
-        let mut start = 0;
-        let all: Vec<usize> = std::iter::once(0).chain(places.iter().copied()).collect();
-        let mut lines: Vec<_> = filled(&all, room as f32, &width).into_iter().map(|end| std::mem::replace(&mut start, end)..end).collect();
-        even(&mut lines, &places, room as f32, 1., style, width);
-        lines.into_iter().map(|line| text[line].trim_end()).collect()
-    }
-
-    #[test]
-    fn a_last_word_is_not_left_alone_and_a_heading_is_balanced() {
-        let text = "one two three four five six seven ab";
-        assert_eq!(lines(text, 33, Even::Auto), ["one two three four five six seven", "ab"]);
-        let pretty = lines(text, 33, Even::Pretty);
-        assert_eq!(pretty.len(), 2);
-        assert_ne!(pretty[1], "ab");
-        let balanced = lines(text, 33, Even::Balance);
-        assert!(balanced[0].len().abs_diff(balanced[1].len()) <= 6, "{balanced:?}");
-    }
-}

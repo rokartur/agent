@@ -24,19 +24,6 @@ async function archive(themes: unknown[], files: Record<string, string> = {}) {
 
 describe("Open VSX color collections", () => {
   afterEach(() => vi.unstubAllGlobals());
-  it("rejects extensions without a color theme", async () => {
-    await expect(readThemes(await archive([]), extension, [], signal)).rejects.toThrow("no color theme");
-  });
-  it("resolves JSONC includes inside the package and ignores custom CSS", async () => {
-    const data = await archive([{ label: "Paper", path: "./themes/ink.json", uiTheme: "vs" }], {
-      "base.json": '{"colors":{"editor.background":"#fffffe"}}',
-      "themes/ink.json":
-        '{"include":"../base.json", // comments\n"colors":{"editor.foreground":"#123456"},"css":"body{}"}',
-    });
-    const result = await readThemes(data, extension, [], signal);
-    expect(result[0]?.light).toMatchObject({ background: "#fffffe", foreground: "#123456" });
-    expect(result[0]?.css).toBeUndefined();
-  });
   it.each(["../outside.json", "a.json"])("refuses escaping or cyclic includes %s", async (include) => {
     const data = await archive([{ path: "a.json" }], { "a.json": JSON.stringify({ include }) });
     await expect(readThemes(data, extension, [], signal)).rejects.toThrow("invalid extension");

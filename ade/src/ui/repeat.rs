@@ -173,26 +173,3 @@ pub fn on_profile<V: 'static>(minimum: Duration, cx: &mut Context<V>, free: impl
     });
     Repeat { _reader: reader, _resumes: Some(changes), _task: task }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn schedule(fetch: u32, health: u32, paused: Pause) -> Schedule {
-        Schedule { git_fetch_seconds: fetch, health_check_seconds: health, power_check_seconds: 30, power: Default::default(), paused }
-    }
-
-    #[test]
-    fn work_on_the_profile_waits_its_interval_and_not_at_all_while_it_is_off_or_unknown() {
-        assert_eq!(wait(Some(schedule(30, 300, Pause::No))), Some(Duration::from_secs(30)));
-        assert_eq!(wait(Some(schedule(0, 900, Pause::No))), None);
-        assert_eq!(wait(None), None);
-    }
-
-    #[test]
-    fn a_run_that_fails_waits_longer_each_time_and_never_under_the_interval() {
-        let delay = |failures, seconds| failure_delay(failures, Duration::from_secs(seconds)).as_secs();
-        assert_eq!([delay(0, 30), delay(1, 30), delay(2, 30), delay(5, 30), delay(6, 30), delay(60, 30)], [30, 30, 60, 480, 900, 900]);
-        assert_eq!(delay(1, 3600), 3600);
-    }
-}

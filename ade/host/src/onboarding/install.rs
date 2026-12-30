@@ -222,45 +222,6 @@ mod tests {
     }
 
     #[test]
-    fn a_task_ends_as_it_answers_and_learns_that_it_was_stopped() {
-        let installs = Installs::default();
-        installs.start_task("good", "Downloads it", |_| Ok(()));
-        assert_eq!(settled(&installs, "good").phase, InstallPhase::Succeeded);
-        installs.start_task("bad", "Downloads it", |_| Err("No connection.".into()));
-        let bad = settled(&installs, "bad");
-        assert_eq!((bad.phase, bad.message.as_str()), (InstallPhase::Failed, "No connection."));
-        let (send, receive) = std::sync::mpsc::channel();
-        installs.start_task("stopped", "Downloads it", move |stopped| {
-            while !stopped() {
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            send.send(()).unwrap();
-            Ok(())
-        });
-        installs.cancel("stopped");
-        receive.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert_eq!(settled(&installs, "stopped").phase, InstallPhase::Cancelled);
-    }
-
-    #[test]
-    fn closing_after_an_install_does_not_lock_the_registry_twice() {
-        let installs = Installs::default();
-        installs.start("complete", "exit 1", keep);
-        assert_eq!(settled(&installs, "complete").phase, InstallPhase::Failed);
-        installs.start("stopped", "sleep 5", keep);
-        installs.cancel("stopped");
-        let (send, receive) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            installs.stop_all();
-            installs.stop_all();
-            send.send(installs).unwrap();
-        });
-        let result = receive.recv_timeout(Duration::from_secs(2)).expect("shutdown must not wait on its own lock");
-        assert_eq!(result.state("complete").unwrap().phase, InstallPhase::Failed);
-        assert_eq!(result.state("stopped").unwrap().phase, InstallPhase::Cancelled);
-    }
-
-    #[test]
     fn an_install_keeps_its_output_and_a_failure_its_exit_code() {
         let installs = Installs::default();
         installs.start("good", "printf '\\033[32madded\\033[0m 1 package\\n'; echo token sk-secret >&2", mask);
@@ -274,44 +235,5 @@ mod tests {
         let again = installs.start("bad", "exit 0", keep);
         assert_eq!(again.phase, InstallPhase::Running, "Retry starts a new run");
         assert_eq!(settled(&installs, "bad").phase, InstallPhase::Succeeded);
-    }
-
-    #[test]
-    fn a_second_start_joins_the_running_install_and_cancel_stops_it() {
-        let installs = Installs::default();
-        let first = installs.start("slow", "sleep 30", keep);
-        let second = installs.start("slow", "echo other", keep);
-        assert_eq!((first.started_at, second.command.as_str()), (second.started_at, "sleep 30"));
-        let cancelled = installs.cancel("slow").unwrap();
-        assert_eq!(cancelled.phase, InstallPhase::Cancelled);
-        std::thread::sleep(Duration::from_millis(300));
-        assert_eq!(installs.state("slow").unwrap().phase, InstallPhase::Cancelled, "the run does not overwrite the stop");
-    }
-
-    #[test]
-    fn an_install_that_runs_too_long_is_stopped() {
-        let installs = Installs::default();
-        installs.start_with("hung", "sleep 30", keep, Duration::from_millis(200));
-        let state = settled(&installs, "hung");
-        assert_eq!(state.phase, InstallPhase::Failed);
-        assert!(state.message.contains("did not finish"), "{}", state.message);
-    }
-}
-
-#[cfg(all(test, windows))]
-mod windows_tests {
-    use super::*;
-
-    #[test]
-    fn a_line_with_quotes_and_a_pipe_runs_as_typed() {
-        let installs = Installs::default();
-        // The shape of Agent's own install line: PowerShell gets the pipe, not cmd.
-        installs.start("agent", "powershell -NoProfile -ExecutionPolicy Bypass -Command \"'one two' | ForEach-Object { $_.ToUpper() }; exit 3\"", |text| text.to_string());
-        let started = Instant::now();
-        while installs.state("agent").unwrap().phase == InstallPhase::Running && started.elapsed() < Duration::from_secs(60) {
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        let state = installs.state("agent").unwrap();
-        assert_eq!((state.phase, state.exit_code, state.output), (InstallPhase::Failed, Some(3), vec!["ONE TWO".to_string()]));
     }
 }

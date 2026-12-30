@@ -349,8 +349,3 @@ pub fn set_value(home: &Path, settings: &mut Map<String, Value>, name: &str, key
     own.as_object_mut().expect("made an object").insert(key.to_string(), value);
     Ok(())
 }
-
-#[cfg(test)]
-pub(super) fn bundled_for_test(output: &str) -> Vec<(String, String, String)> {
-    bundled(output)
-}

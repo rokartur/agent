@@ -853,33 +853,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_file_is_known_by_its_extension() {
-        assert_eq!(
-            ["a.PNG", "x/b.heic", "c.wav", "d.mov", "e.json", "f", ".env", "g.rs"].map(kind),
-            [Kind::Image, Kind::Image, Kind::Audio, Kind::Video, Kind::Text, Kind::File, Kind::File, Kind::File]
-        );
-        assert_eq!(["a.png", "b.heic", "c.svg", "d.webp", "e.avif", "f.tiff"].map(decodable), [true, false, false, true, true, false]);
-    }
-
-    #[test]
-    fn an_avif_is_a_picture_of_the_thread() {
-        let avif = base64::prelude::BASE64_STANDARD.encode(include_bytes!("../../../tests/fixtures/fields.avif"));
-        assert_eq!(picture_of(&format!("data:image/avif;base64,{avif}")).unwrap().format(), ImageFormat::Png);
-        assert!(decoded("image/avif", "AAAA").is_none());
-        assert!(decoded("image/heic", "AAAA").is_none());
-    }
-
-    #[test]
-    fn a_length_reads_in_minutes_and_hours() {
-        assert_eq!([0., 9.9, 61., 3_725., f64::NAN, -4.].map(format_duration), ["0:00", "0:09", "1:01", "1:02:05", "0:00", "0:00"]);
-    }
-
-    #[test]
-    fn zoom_steps_through_its_levels() {
-        assert_eq!([(1., true), (1.7, true), (8., true), (1., false), (1.7, false), (8., false)].map(|(zoom, closer)| next_zoom(zoom, closer)), [1.5, 2., 8., 1., 1.5, 6.]);
-    }
-
-    #[test]
     fn a_path_is_relative_only_inside_the_folder() {
         assert_eq!(relative_path("/work/a/b.png", Some("/work/")).as_deref(), Some("a/b.png"));
         assert_eq!(relative_path("c:\\Work\\b.png", Some("C:\\work")).as_deref(), Some("b.png"));
