@@ -65,7 +65,7 @@ pub struct ExistingWorktree {
     pub path: String,
     /// Empty on a detached HEAD.
     pub branch: String,
-    /// Agent made it: only these are ever merged or removed.
+    /// Agent made its branch. Only a label: a merge or a removal asks `Worktree::of`.
     pub made_by_agent: bool,
     /// Files with uncommitted changes.
     pub dirty: u32,
@@ -301,74 +301,32 @@ pub fn list_worktrees(repo: &Path) -> Result<Vec<Listed>, String> {
     Ok(listed)
 }
 
-/// Agent's marks on branches, by full config key, as `git config --get` in `dir` answers each: the last value wins. The
-/// conditional includes come with them, since those can hold marks for one worktree alone.
-fn branch_marks(dir: &Path) -> HashMap<String, String> {
-    let marks = git(dir, &["config", "-z", "--get-regexp", r"^(branch\..*\.ade(base|startfrom)|includeif\..*)$"]).unwrap_or_default();
-    // A key without a value comes without the newline.
-    marks.split('\0').map(|mark| mark.split_once('\n').unwrap_or((mark, ""))).map(|(key, value)| (key.to_string(), value.trim_end_matches('\n').to_string())).collect()
-}
-
-/// `Worktree::made_by_ade` for each of `listed` from two git processes, one more for each worktree whose config can differ;
-/// `None` where only `Worktree::of` can tell.
-fn made_by_agent(repo: &Path, listed: &[Listed]) -> Vec<Option<bool>> {
-    let common = repo.join(".git");
-    if listed.is_empty() || !common.symlink_metadata().is_ok_and(|info| info.is_dir()) {
-        return vec![None; listed.len()];
-    }
-    let shared = branch_marks(repo);
-    let own_config = |git_dir: &Path| git_dir.join("config.worktree").exists();
-    let differ = own_config(&common) || shared.keys().any(|key| key.starts_with("includeif."));
-    // The commit the branch started from; empty when Agent did not make the branch.
-    let base_of = |entry: &Listed| -> Option<String> {
-        let link = std::fs::read_to_string(entry.path.join(".git")).ok()?;
-        let git_dir = entry.path.join(git_path(link.strip_prefix("gitdir: ")?.trim_end_matches(['\r', '\n'])));
-        // A folder moved here or a repository copied with `cp` makes the folder's own answer differ from the list's.
-        let listed_as = std::fs::read_to_string(git_dir.join("gitdir")).ok()?;
-        if !same_dir(&git_dir.join("../.."), &common) || !same_dir(&git_dir.join(git_path(listed_as.trim_end_matches(['\r', '\n']))), &entry.path.join(".git")) {
-            return None;
-        }
-        let own = (differ || own_config(&git_dir)).then(|| branch_marks(&entry.path));
-        let mark = |key: &str| own.as_ref().unwrap_or(&shared).get(&format!("branch.{}.{}", entry.branch, key.to_lowercase()));
-        if mark(START_KEY).is_none_or(String::is_empty) {
-            return Some(String::new());
-        }
-        mark(BASE_KEY).filter(|base| base.len() >= 40 && base.chars().all(|c| c.is_ascii_hexdigit())).cloned()
-    };
-    let bases: Vec<Option<String>> = listed.iter().map(base_of).collect();
-    let asked: Vec<&str> = bases.iter().flatten().map(String::as_str).filter(|base| !base.is_empty()).collect();
-    let commits = if asked.is_empty() { String::new() } else { git(repo, &[&["rev-list", "--no-walk", "--ignore-missing"], &asked[..]].concat()).unwrap_or_default() };
-    let answer = |base: &Option<String>| match base.as_deref()? {
-        "" => Some(false),
-        base => commits.lines().any(|commit| commit == base).then_some(true),
-    };
-    bases.iter().map(answer).collect()
-}
-
 fn list_existing(root: &Path, repo: &Path, busy: &[PathBuf]) -> Vec<ExistingWorktree> {
     let canonical = |path: &Path| crate::workspace::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let mut listed = list_worktrees(repo).unwrap_or_default();
     listed.truncate(EXISTING_SHOWN);
-    let made = made_by_agent(repo, &listed);
-    let read = &|(entry, made): (Listed, Option<bool>)| {
+    if listed.is_empty() {
+        return Vec::new();
+    }
+    let marks = git(repo, &["config", "-z", "--get-regexp", r"^branch\..*\.adestartfrom$"]).unwrap_or_default();
+    // The last of several values wins, as in `git config --get`; a key without a value has no newline.
+    let start_of: HashMap<&str, &str> = marks.split('\0').map(|mark| mark.split_once('\n').unwrap_or((mark, ""))).collect();
+    let read = |entry: &Listed| {
         let modified =
             std::fs::metadata(&entry.path).and_then(|meta| meta.modified()).ok().and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |since| since.as_millis() as u64);
         let (made_by_agent, dirty) = if entry.prunable || !entry.path.is_dir() {
             (false, 0)
         } else {
-            match (made, uncommitted(&entry.path)) {
-                (Some(made), Ok(files)) => (made, files.len() as u32),
-                (_, files) => (Worktree::of(&entry.path).is_ok_and(|worktree| worktree.made_by_ade()), files.map_or(0, |files| files.len() as u32)),
-            }
+            let start = start_of.get(format!("branch.{}.adestartfrom", entry.branch).as_str());
+            (start.is_some_and(|start| !start.is_empty()), uncommitted(&entry.path).map_or(0, |files| files.len() as u32))
         };
         let in_use = busy.iter().any(|dir| canonical(dir).starts_with(canonical(&entry.path)));
-        ExistingWorktree { path: entry.path.to_string_lossy().into_owned(), branch: entry.branch, made_by_agent, dirty, in_use, prunable: entry.prunable || !entry.path.exists(), modified }
+        ExistingWorktree { path: entry.path.to_string_lossy().into_owned(), branch: entry.branch.clone(), made_by_agent, dirty, in_use, prunable: entry.prunable || !entry.path.exists(), modified }
     };
-    let mut entries = listed.into_iter().zip(made).peekable();
     let mut worktrees: Vec<ExistingWorktree> = Vec::new();
-    while entries.peek().is_some() {
+    for batch in listed.chunks(STATUS_AT_ONCE) {
         std::thread::scope(|scope| {
-            let running: Vec<_> = entries.by_ref().take(STATUS_AT_ONCE).map(|entry| scope.spawn(move || read(entry))).collect();
+            let running: Vec<_> = batch.iter().map(|entry| scope.spawn(move || read(entry))).collect();
             worktrees.extend(running.into_iter().map(|one| one.join().expect("reading a worktree does not panic")));
         });
     }
@@ -994,7 +952,6 @@ mod tests {
                 .args(["--exact", "workspace::plan::tests::the_new_worktree_page_asks_git_once_more_for_each_worktree"])
                 .env("ADE_TEST_OPTIONS_REPO", &repo)
                 .env("GIT_TRACE2_EVENT", &trace)
-                .env("GIT_CONFIG_GLOBAL", repo.join("no-global-config"))
                 .output()
                 .unwrap();
             assert!(page.status.success(), "{}", String::from_utf8_lossy(&page.stdout));
@@ -1006,53 +963,23 @@ mod tests {
     }
 
     #[test]
-    fn a_listed_worktree_is_agents_only_when_its_own_checkout_says_so() {
+    fn a_listed_worktree_is_agents_when_its_branch_has_a_start_point() {
         let repo = repo("wt-page-marks");
-        let head = git(&repo, &["rev-parse", "HEAD"]).unwrap();
         let tree = |name: &str| repo.parent().unwrap().join(name);
-        let add = |name: &str, branch: &str| git(&repo, &["worktree", "add", "--quiet", "-b", branch, &tree(name).to_string_lossy(), "main"]).unwrap();
-        let set = |branch: &str, key: &str, value: &str| git(&repo, &["config", "--add", &format!("branch.{branch}.{key}"), value]).unwrap();
-        let marked = |name: &str, branch: &str, start: &str, base: &str| {
-            add(name, branch);
-            set(branch, START_KEY, start);
-            set(branch, BASE_KEY, base);
-        };
+        let add = |name: &str, branch: &str| git(&repo, &["worktree", "add", "--quiet", "-b", branch, &tree(name).to_string_lossy()]).unwrap();
+        let mark = |branch: &str, start: &str| git(&repo, &["config", "--add", &format!("branch.{branch}.{START_KEY}"), start]).unwrap();
         add("mine", "mine");
-        marked("plain", "Feat/v1.2'é", "main", &head);
-        marked("newline", "newline", "\n", &head);
-        marked("gone-base", "gone-base", "main", &"12".repeat(20));
-        marked("no-id", "no-id", "main", "HEAD");
-        marked("last-empty", "last-empty", "main", &head);
-        set("last-empty", START_KEY, "");
-        marked("last-set", "last-set", "", "nope");
-        set("last-set", START_KEY, "main");
-        set("last-set", BASE_KEY, &head);
-        marked("detached", "left", "main", &head);
+        add("marked", "Feat/v1.2'é");
+        mark("Feat/v1.2'é", "main");
+        add("emptied", "emptied");
+        mark("emptied", "main");
+        mark("emptied", "");
+        add("detached", "left");
+        mark("left", "main");
         git(&tree("detached"), &["checkout", "--quiet", "--detach"]).unwrap();
-        marked("replaced", "replaced", "main", &head);
-        std::fs::remove_dir_all(tree("replaced")).unwrap();
-        add("moved", "moved");
-        std::fs::rename(tree("moved"), tree("replaced")).unwrap();
-        marked("own-config", "own-config", "main", &head);
 
-        let agents = || {
-            let shown = list_existing(Path::new("/none"), &repo, &[]);
-            for worktree in &shown {
-                assert_eq!(worktree.made_by_agent, Worktree::of(Path::new(&worktree.path)).is_ok_and(|worktree| worktree.made_by_ade()), "{}", worktree.path);
-            }
-            let mut agents: Vec<String> = shown.into_iter().filter(|worktree| worktree.made_by_agent).map(|worktree| worktree.branch).collect();
-            agents.sort();
-            agents
-        };
-        assert_eq!(agents(), ["Feat/v1.2'é", "last-set", "no-id", "own-config"]);
-
-        git(&repo, &["config", "extensions.worktreeConfig", "true"]).unwrap();
-        git(&tree("own-config"), &["config", "--worktree", &format!("branch.own-config.{START_KEY}"), ""]).unwrap();
-        assert_eq!(agents(), ["Feat/v1.2'é", "last-set", "no-id"]);
-
-        let include = repo.parent().unwrap().join("mine.config");
-        std::fs::write(&include, format!("[branch \"mine\"]\n\t{START_KEY} = main\n\t{BASE_KEY} = {head}\n")).unwrap();
-        git(&repo, &["config", "includeIf.onbranch:mine.path", &include.to_string_lossy()]).unwrap();
-        assert_eq!(agents(), ["Feat/v1.2'é", "last-set", "mine", "no-id"]);
+        let mut shown: Vec<_> = list_existing(Path::new("/none"), &repo, &[]).into_iter().map(|worktree| (worktree.branch, worktree.made_by_agent)).collect();
+        shown.sort();
+        assert_eq!(shown, [("".into(), false), ("Feat/v1.2'é".into(), true), ("emptied".into(), false), ("mine".into(), false)]);
     }
 }
