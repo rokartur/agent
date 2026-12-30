@@ -302,11 +302,16 @@ impl Linux {
             }
             glib::Propagation::Stop
         });
-        // WebKit gives back a key the page left alone, which gpui-webview would hand to the window.
-        view.connect_event(|_, event| {
-            let key = matches!(event.event_type(), EventType::KeyPress | EventType::KeyRelease);
-            if key && event.as_ref().send_event != 0 { glib::Propagation::Stop } else { glib::Propagation::Proceed }
-        });
+        if let Some(window) = view.toplevel() {
+            // WebKit sends a key the page left alone once more, and takes the next one for it unless it comes back.
+            let page = view.downgrade();
+            window.connect_event(move |_, event| {
+                let Some(page) = page.upgrade().filter(|_| event.event_type() == EventType::KeyPress && event.as_ref().send_event != 0) else { return glib::Propagation::Proceed };
+                // SAFETY: the event GTK hands around, which outlives the call.
+                unsafe { press_key(&page, std::ptr::from_ref::<gdk::GdkEventAny>(event.as_ref()).cast_mut().cast()) };
+                glib::Propagation::Stop
+            });
+        }
         view.connect_permission_request(|_, request| {
             request.deny();
             true
@@ -388,6 +393,23 @@ impl Linux {
     }
 }
 
+/// Hands the view a key past its signals: gpui-webview has one that gives the window the keys of a page without the X
+/// input focus.
+///
+/// # Safety
+/// `event` is a live key event.
+unsafe fn press_key(view: &WebView, event: *mut gdk::GdkEvent) {
+    let widget: *mut gtk::ffi::GtkWidget = view.upcast_ref::<gtk::Widget>().to_glib_none().0;
+    // SAFETY: every widget starts with its class, and the caller vouches for the event.
+    unsafe {
+        let class = &*(*widget.cast::<glib::gobject_ffi::GTypeInstance>()).g_class.cast::<gtk::ffi::GtkWidgetClass>();
+        let take = if (*event).type_ == gdk::GDK_KEY_PRESS { class.key_press_event } else { class.key_release_event };
+        if let Some(take) = take {
+            take(widget, event.cast());
+        }
+    }
+}
+
 /// Hands the view an event as if GDK had sent it: `fill` completes one of its kind.
 fn event(view: &WebView, kind: gdk::GdkEventType, fill: impl FnOnce(*mut gdk::GdkEvent, *mut gdk::GdkDevice)) {
     let (Some(window), Some(seat)) = (view.window(), view.display().default_seat()) else { return };
@@ -401,18 +423,11 @@ fn event(view: &WebView, kind: gdk::GdkEventType, fill: impl FnOnce(*mut gdk::Gd
         (*event).any.send_event = 1;
         fill(event, device);
         gdk::gdk_event_set_device(event, device);
-        let widget: *mut gtk::ffi::GtkWidget = view.upcast_ref::<gtk::Widget>().to_glib_none().0;
-        let class = &*(*widget.cast::<glib::gobject_ffi::GTypeInstance>()).g_class.cast::<gtk::ffi::GtkWidgetClass>();
-        // Past the signal: gpui-webview hands the keys of a page without the X input focus to the window.
-        let key = match kind {
-            gdk::GDK_KEY_PRESS => class.key_press_event,
-            gdk::GDK_KEY_RELEASE => class.key_release_event,
-            _ => None,
-        };
-        match key {
-            Some(take) => take(widget, event.cast()),
-            None => gtk::ffi::gtk_widget_event(widget, event),
-        };
+        if matches!(kind, gdk::GDK_KEY_PRESS | gdk::GDK_KEY_RELEASE) {
+            press_key(view, event);
+        } else {
+            gtk::ffi::gtk_widget_event(view.upcast_ref::<gtk::Widget>().to_glib_none().0, event);
+        }
         gdk::gdk_event_free(event);
     }
 }
