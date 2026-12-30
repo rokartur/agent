@@ -367,15 +367,11 @@ fn list_existing(root: &Path, repo: &Path, busy: &[PathBuf]) -> Vec<ExistingWork
         let in_use = busy.iter().any(|dir| canonical(dir).starts_with(canonical(&entry.path)));
         ExistingWorktree { path: entry.path.to_string_lossy().into_owned(), branch: entry.branch, made_by_agent, dirty, in_use, prunable: entry.prunable || !entry.path.exists(), modified }
     };
-    let mut entries = listed.into_iter().zip(made);
+    let mut entries = listed.into_iter().zip(made).peekable();
     let mut worktrees: Vec<ExistingWorktree> = Vec::new();
-    loop {
-        let batch: Vec<_> = entries.by_ref().take(STATUS_AT_ONCE).collect();
-        if batch.is_empty() {
-            break;
-        }
+    while entries.peek().is_some() {
         std::thread::scope(|scope| {
-            let running: Vec<_> = batch.into_iter().map(|entry| scope.spawn(move || read(entry))).collect();
+            let running: Vec<_> = entries.by_ref().take(STATUS_AT_ONCE).map(|entry| scope.spawn(move || read(entry))).collect();
             worktrees.extend(running.into_iter().map(|one| one.join().expect("reading a worktree does not panic")));
         });
     }
