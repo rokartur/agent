@@ -53,7 +53,7 @@ typography:
     lineHeight: 1.45
   command:
     fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
-    fontSize: "14.5px"
+    fontSize: "0.88em"
     fontWeight: 400
     lineHeight: 1.45
 rounded:
@@ -76,11 +76,14 @@ components:
     backgroundColor: "{colors.glass}"
     textColor: "{colors.white}"
     rounded: "{rounded.stadium}"
-    padding: "78px 9.5% 84px"
+    padding: "44px 9.5%"
+  install-eye:
+    backgroundColor: "{colors.white}"
+    textColor: "{colors.ink}"
+    rounded: "{rounded.stadium}"
+    height: "clamp(340px, 29vw, 420px)"
   link:
     textColor: "{colors.ink}"
-  link-on-glass:
-    textColor: "{colors.white}"
   cost-bar:
     backgroundColor: "{colors.pill}"
     textColor: "{colors.ink}"
@@ -134,7 +137,7 @@ The five bots, in the colours of the app (`ade/web/src/bots-figures.ts`). `data-
 - **Soft** (#55555e): the footer.
 - **Pill** (#cfcfd8): the bars of the other products in the chart.
 - **Glass** (#17171b): the near-black surface. It falls to Glass Deep (#050506) at the bottom, and starts from Glass Hover (#33333b) when the pointer is on an eye. It is solid: no blur, and nothing shows through.
-- **On-glass** (#d6d6dc): commands and notes on glass.
+- **On-glass** (#d6d6dc): the systems that are not picked in the install panel.
 
 ### Named Rules
 **The One Bot Rule.** Outside a capture every colour belongs to a bot. A figure always has its own, and only one bot at a time tints the page: the ground and the shadow under glass are mixed from `--bot`, never from a fixed colour. Glass, text, the mark and the icons stay black, white and grey.
@@ -152,17 +155,17 @@ One family sets the page. It replaced Familjen Grotesk, whose t and l end in fee
 
 ### Hierarchy
 - **Display** (600, 58 to 132 px, 0.96): the first headline. The size follows the width and the height of the window, so that it stays on the first screen. It breaks only at its own `<br>` (`white-space: nowrap`), because a 17 px Windows scrollbar pushed it to three lines.
-- **Headline** (600, 46 to 78 px, 1.06): one for each section. In the install panel it is 42 to 62 px.
-- **Title** (600, 26 px, 1.1): the two lists in the install panel, and the prices in the chart.
+- **Headline** (600, 46 to 78 px, 1.06): one for each section.
+- **Title** (600, 26 px, 1.1): the systems in the install panel (21 px on a phone), and the prices in the chart.
 - **Lead** (400, 22 to 30 px, 1.62): the paragraph beside a headline.
 - **Body** (400, 19 px, 1.45, no wider than 30em): paragraphs. On a phone 17 px, under the first headline 21 px.
-- **Label** (400, 17 px, 1.45): the footer. The nav is 18 px, a note in the install panel 16 px.
-- **Command** (400, 14.5 px, 1.45): the commands in the install panel. On a phone 13 px.
+- **Label** (400, 17 px, 1.45): the footer. The nav is 18 px.
+- **Command** (400, 0.88em): the name of a command in a sentence.
 
 ### Named Rules
 **The Full Stop Rule.** A headline is one short sentence in sentence case with a full stop, on one or two lines. Text under a capture or the chart opens with a few bold words and a full stop (a plain `<b>`, 700), not with a heading of its own.
 
-**The Typed Text Rule.** Monospace is only for what a person types: the install commands, and `agent` as the name of a command.
+**The Typed Text Rule.** Monospace is only for what a person types: `agent` as the name of a command.
 
 ## Layout
 
@@ -170,7 +173,7 @@ Each section is as wide as the window. Its content is at most 1360 px wide, with
 
 Sections are 110 to 150 px apart, and the blocks in one 64 to 72 px. On a phone that is 84 to 120 px and 40 to 48 px.
 
-Four widths change the page: 1080 px (the install panel has one column, and the lead goes under its headline), 860 px (one column everywhere, the eyes under the headline), 760 px (a phone: 20 px on each side) and 520 px (the eyes fill the width).
+Four widths change the page: 1080 px (in the install panel the eyes go under the systems, and the lead goes under its headline), 860 px (one column everywhere, the eyes under the headline), 760 px (a phone: 20 px on each side) and 520 px (the eyes fill the width).
 
 ## Elevation & Depth
 
@@ -201,16 +204,18 @@ Every control has the same focus ring: 3 px, 5 px away from it, Ink on the groun
 
 ### Eyes
 The signature (`.eye`), and the only large buttons. One length, `--h` (370 to 760 px, from the size of the window), sets them: Desktop is `--h` high and 0.45 of it wide, Terminal 0.94 high and 0.39 wide, the gap 0.17. Their text grows with them. At 800 px the first headline would push them 21 px past the right edge of the content.
-- **Content:** a name in the Title style, then the systems or the command, and at the bottom an icon over the action. When the page knows the visitor's system, it names it ("Download for Mac") and shows the command for it.
+- **Content:** a name in the Title style, and at the bottom an icon over the action. Nothing stands between them: the owner took out the systems and the command. When the page knows the visitor's system, it names it ("Download for Mac") and copies the command for it. The command stays in the button for a screen reader (`.unseen`).
 - **Gaze:** an eye moves up to 14 px sideways and 12 px up or down towards the pointer, in 0.5 s. The eyes in the mark and in the bots turn the same way. A finger does not move them.
 - **Hover and press:** the glass gets lighter in 0.3 s and the eye grows to 1.025. It shrinks to 0.97 while pressed, and blinks once after the click (0.42 s).
 - **Copied:** the icon becomes a check and the label says "Copied" for 1.5 s. If the browser refuses the clipboard, the command is selected and the label says "Selected". A hidden status line says the same to a screen reader, for every copy button.
 
 ### Install Panel
-A lying glass shape (`.lid`) as wide as the content: a centred headline, then one list for Desktop and one for Terminal. A row has the system on the left, with a note or a command in On-glass, and the action on the right. In one column a full stadium would cut into the text, so the corners are 220 px, and 175 px on a phone.
+The head of the mark: a lying glass shape (`.lid`) as wide as the content, with the headline and the systems (Mac, Windows, Linux) on the left and two White eyes on the right. They are the Eyes from the first screen, smaller and without a shadow, and they stay White under the pointer. In one column everything is centred, and on a phone the panel stands upright.
+- **Systems:** radio buttons without a box. The visitor's own system is picked at the start, Mac when the page does not know it. A light (White at 15%) slides to the picked one in 0.55 s.
+- **Pick:** both eyes blink once, and open with the download and the command of that system.
 
 ### Links and Actions
-Outside the eyes an action is an underlined word, not a box: a 1 px line 0.18em below it, 2 px under the pointer. On the ground it keeps the colour and the weight of the text around it, on glass it is White at 600. A link to a place on the page scrolls there smoothly.
+Outside the eyes an action is an underlined word, not a box: a 1 px line 0.18em below it, 2 px under the pointer. On the ground it keeps the colour and the weight of the text around it. A link to a place on the page scrolls there smoothly.
 
 ### Navigation
 The mark, 26 px high, with `agent` beside it (600, 25 px, -0.02em), and two links on the right that are underlined only under the pointer. It scrolls away with the page, and is the same on a phone.
@@ -229,8 +234,8 @@ Pictures of the app, exported at 2x or more, as wide as the content (`.app`) or 
 ## Do's and Don'ts
 
 ### Do:
-- **Do** keep text in the pairs the page uses: Ink or Soft on the ground, Ink on Pill, White or On-glass on glass. The weakest of them, Soft on the Shade of Tilly, is 4.89:1.
-- **Do** set `text-wrap: balance` on section headlines and `pretty` on paragraphs, and put a `<wbr>` where a command may break.
+- **Do** keep text in the pairs the page uses: Ink or Soft on the ground, Ink on Pill, White or On-glass on glass, Ink on the White eyes of the install panel. The weakest of them, Soft on the Shade of Tilly, is 4.89:1.
+- **Do** set `text-wrap: balance` on section headlines and `pretty` on paragraphs.
 - **Do** say in the caption or the alt text that the data in a capture is an example.
 
 ### Don't:

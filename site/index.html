@@ -81,8 +81,6 @@
   .eye + .eye { width: calc(var(--h) * .39); height: calc(var(--h) * .94); }
   .eye:hover { background-color: #33333b; }
   .eye b { font-weight: 600; font-size: 2.1em; letter-spacing: -.01em; line-height: 1.1; }
-  .eye span { margin-top: calc(var(--h) * .1); color: var(--on-glass); font-size: 1.1em; }
-  .eye code { max-width: 19.5ch; margin-top: calc(var(--h) * .1); color: var(--on-glass); font-size: min(.94em, var(--h) / 33); line-height: 1.75; }
   .eye strong { max-width: 85%; margin-top: auto; font-weight: 600; font-size: 1.25em; text-wrap: balance; }
   .eye .icon { display: block; width: 1.7em; height: 1.7em; margin: 0 auto .5em; }
   .check, .done .copy { display: none; }
@@ -97,6 +95,7 @@
     .cast .on svg { scale: 1.22; rotate: -5deg; animation: blink .32s ease-in-out .08s; }
     .gaze { translate: calc(var(--x) * 1.7px) calc(var(--y) * 1.5px); scale: 1 var(--lid); transform-box: fill-box; transform-origin: center; }
     #mark .gaze { translate: calc(var(--x) * 16px) calc(var(--y) * 20px); }
+    .thumb { transition: translate .55s var(--out), width .55s var(--out); }
     .spot { transition: left .6s var(--out), top .6s var(--out), opacity .4s; }
     @keyframes wake { from { scale: 1 .02; } }
     @keyframes blink { 50% { --lid: .08; } }
@@ -129,24 +128,27 @@
   .accounts { height: auto; border-radius: 18px; box-shadow: 0 40px 70px -34px rgb(11 11 13 / .42), 0 6px 24px rgb(11 11 13 / .1); }
 
   .install { margin-top: 130px; padding: 0 var(--edge) 48px; background: linear-gradient(#fff, var(--shade)); }
-  .lid { padding: 78px 9.5% 84px; display: grid; grid-template-columns: 1fr 1.45fr; gap: 44px 72px; border-radius: 999px; background: var(--glass); color: #fff; box-shadow: var(--lift), inset 0 1px 1px rgb(255 255 255 / .22); }
-  .lid h2 { grid-column: 1 / -1; text-align: center; font-size: clamp(42px, 4.4vw, 62px); }
-  .lid h3 { font-weight: 600; font-size: 26px; letter-spacing: -.01em; line-height: 1.1; }
-  .lid ul { margin-top: 16px; padding: 0; list-style: none; }
-  .lid li { padding: 9px 0; display: flex; align-items: baseline; justify-content: space-between; gap: 18px; }
-  .lid small { font-size: 16px; color: var(--on-glass); }
-  .lid code { display: block; margin-top: 3px; font-size: 14.5px; color: var(--on-glass); }
-  .lid button, .lid a { flex: none; font-weight: 600; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .18em; }
-  .lid button:hover, .lid a:hover { text-decoration-thickness: 2px; }
-  .lid :focus-visible { outline-color: #fff; border-radius: 4px; }
-  .eye ::selection, .lid ::selection { background: #fff; color: var(--ink); }
-  .spoken { position: fixed; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .lid { padding: 44px 9.5%; display: flex; align-items: center; justify-content: space-between; gap: 48px; border-radius: 999px; background: var(--glass); color: #fff; box-shadow: var(--lift), inset 0 1px 1px rgb(255 255 255 / .22); }
+  .systems { position: relative; width: max-content; margin: 30px 0 0 -24px; padding: 0; border: 0; display: flex; font-weight: 600; font-size: 26px; letter-spacing: -.01em; line-height: 1.2; }
+  .systems label { position: relative; padding: 9px 24px 11px; border-radius: 999px; color: var(--on-glass); cursor: pointer; transition: color .3s; }
+  .systems label:hover, .systems :has(:checked) { color: #fff; }
+  .systems :has(:focus-visible) { outline: 3px solid #fff; }
+  .systems input { position: absolute; opacity: 0; }
+  .thumb { position: absolute; inset: 0 auto 0 0; border-radius: 999px; background: rgb(255 255 255 / .15); }
+  .lid .eyes { --h: clamp(340px, 29vw, 420px); align-self: center; padding: 0; }
+  .lid .eye { background: #fff; color: var(--ink); box-shadow: none; font-size: max(13px, var(--h) / 27); }
+  .lid .eye:focus-visible { outline-color: #fff; }
+  .lid .eye strong { max-width: 75%; }
+  .hero .eye ::selection, .lid ::selection { background: #fff; color: var(--ink); }
+  .lid .eye ::selection { background: var(--ink); color: #fff; }
+  .unseen { position: fixed; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   footer { margin-top: 56px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px 28px; font-size: 17px; color: var(--soft); }
 
   @media (max-width: 1080px) {
     .bots header { grid-template-columns: 1fr; gap: 30px; }
     .plan { column-gap: 56px; }
-    .lid { grid-template-columns: 1fr; padding-inline: 11%; border-radius: 220px; }
+    .lid { padding: 84px 5% 76px; flex-direction: column; gap: 40px; text-align: center; }
+    .systems { margin-inline: auto; }
   }
   @media (max-width: 860px) {
     .hero { grid-template: auto auto 1fr / 1fr; }
@@ -178,15 +180,14 @@
     .cost b { padding-top: 34px; font-size: 21px; }
     .cost li { font-size: 15px; }
     .install { margin-top: 110px; padding-bottom: 32px; }
-    .lid { padding: 84px 28px 96px; gap: 40px; border-radius: 175px; }
-    .lid code { font-size: 13px; }
   }
   @media (max-width: 520px) {
     .eyes { --h: clamp(370px, 49.5svh, 460px); gap: 16px; padding: 34px 0; }
     .eye { width: 53%; }
     .eye + .eye { width: 47%; }
-    .eye code { font-size: min(.94em, 3.05vw); }
-    .lid code { max-width: 19.5ch; }
+    .systems { font-size: 21px; }
+    .systems label { padding-inline: 14px; }
+    .lid .eyes { --h: 320px; width: 100%; gap: 14px; }
   }
 </style>
 </head>
@@ -211,8 +212,8 @@
     <p>Hand bugs, reviews and chores to coding bots. They work side by side in one window, on the Claude, ChatGPT and Copilot plans you already pay for.</p>
   </div>
   <div class="eyes">
-    <a class="eye" id="desktop" href="#install"><b>Desktop</b><span>Mac with<br>Apple silicon,<br>Windows, Linux</span><strong><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12m-5-5 5 5 5-5M5 20h14"/></svg><i>Download</i></strong></a>
-    <button class="eye" id="terminal" type="button"><b>Terminal</b><code>curl -fsSL https://<wbr>agent.rokartur.com<wbr>/install.sh | sh</code><strong><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><g class="copy"><rect x="8" y="8" width="12" height="12" rx="3"/><path d="M16 8V7a3 3 0 0 0-3-3H7a3 3 0 0 0-3 3v6a3 3 0 0 0 3 3h1"/></g><path class="check" d="m5 12.5 4.5 4.5L19 7.5"/></svg><i>Copy</i></strong></button>
+    <a class="eye" href="#install"><b>Desktop</b><strong><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12m-5-5 5 5 5-5M5 20h14"/></svg><i>Download</i></strong></a>
+    <button class="eye" type="button"><b>Terminal</b><code class="unseen">curl -fsSL https://agent.rokartur.com/install.sh | sh</code><strong><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><g class="copy"><rect x="8" y="8" width="12" height="12" rx="3"/><path d="M16 8V7a3 3 0 0 0-3-3H7a3 3 0 0 0-3 3v6a3 3 0 0 0 3 3h1"/></g><path class="check" d="m5 12.5 4.5 4.5L19 7.5"/></svg><i>Copy</i></strong></button>
   </div>
 </div>
 
@@ -257,21 +258,18 @@
 
   <section class="install" id="install" aria-labelledby="install-title">
     <div class="lid">
-      <h2 id="install-title">Pick yours.</h2>
       <div>
-        <h3>Desktop</h3>
-        <ul>
-          <li><span>Mac <small>Apple&nbsp;silicon, macOS&nbsp;13 or later</small></span><a href="/releases/latest/download/ADE-macos-arm64.zip" aria-label="Download for Mac">Download</a></li>
-          <li><span>Windows</span><a href="/releases/latest/download/ADE-windows-x86_64.zip" aria-label="Download for Windows">Download</a></li>
-          <li><span>Linux <small>x86_64</small></span><a href="/releases/latest/download/ADE-linux-x86_64.tar.gz" aria-label="Download for Linux">Download</a></li>
-        </ul>
+        <h2 id="install-title">Pick yours.</h2>
+        <fieldset class="systems" aria-label="System">
+          <div class="thumb"></div>
+          <label><input type="radio" name="system" value="Mac" autocomplete="off" checked>Mac</label>
+          <label><input type="radio" name="system" value="Windows" autocomplete="off">Windows</label>
+          <label><input type="radio" name="system" value="Linux" autocomplete="off">Linux</label>
+        </fieldset>
       </div>
-      <div>
-        <h3>Terminal</h3>
-        <ul>
-          <li><span>macOS and Linux<code>curl -fsSL https://<wbr>agent.rokartur.com<wbr>/install.sh | sh</code></span><button type="button" aria-label="Copy the command for macOS and Linux"><i>Copy</i></button></li>
-          <li><span>Windows<code>irm https://<wbr>agent.rokartur.com<wbr>/install.ps1 | iex</code></span><button type="button" aria-label="Copy the command for Windows"><i>Copy</i></button></li>
-        </ul>
+      <div class="eyes">
+        <a class="eye" href="/releases/latest/download/ADE-macos-arm64.zip"><b>Desktop</b><strong><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12m-5-5 5 5 5-5M5 20h14"/></svg><i>Download for Mac</i></strong></a>
+        <button class="eye" type="button"><b>Terminal</b><code class="unseen">curl -fsSL https://agent.rokartur.com/install.sh | sh</code><strong><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><g class="copy"><rect x="8" y="8" width="12" height="12" rx="3"/><path d="M16 8V7a3 3 0 0 0-3-3H7a3 3 0 0 0-3 3v6a3 3 0 0 0 3 3h1"/></g><path class="check" d="m5 12.5 4.5 4.5L19 7.5"/></svg><i>Copy</i></strong></button>
       </div>
     </div>
     <footer>
@@ -280,30 +278,58 @@
     </footer>
   </section>
 </main>
-<p class="spoken" role="status"></p>
+<p class="unseen" role="status"></p>
 
 <script>
-  const desktop = document.getElementById("desktop");
-  const terminal = document.getElementById("terminal");
-  const system = navigator.userAgent;
+  const systems = {
+    Mac: ["ADE-macos-arm64.zip", "curl -fsSL https://agent.rokartur.com/install.sh | sh"],
+    Windows: ["ADE-windows-x86_64.zip", "irm https://agent.rokartur.com/install.ps1 | iex"],
+    Linux: ["ADE-linux-x86_64.tar.gz", "curl -fsSL https://agent.rokartur.com/install.sh | sh"],
+  };
+  const browser = navigator.userAgent;
 
   // An iPad calls itself a Macintosh.
-  const app = /Macintosh/.test(system) && navigator.maxTouchPoints < 2 ? ["Mac", "ADE-macos-arm64.zip"]
-    : /Windows/.test(system) ? ["Windows", "ADE-windows-x86_64.zip"]
-    : /X11; Linux x86_64/.test(system) ? ["Linux", "ADE-linux-x86_64.tar.gz"]
+  const own = /Macintosh/.test(browser) && navigator.maxTouchPoints < 2 ? "Mac"
+    : /Windows/.test(browser) ? "Windows"
+    : /X11; Linux x86_64/.test(browser) ? "Linux"
     : null;
-  if (app) {
-    desktop.href = "/releases/latest/download/" + app[1];
-    desktop.querySelector("i").textContent = "Download for " + app[0];
+
+  function offer(eyes, system) {
+    const [desktop, terminal] = eyes.children;
+    const [file, command] = systems[system];
+    desktop.href = "/releases/latest/download/" + file;
+    desktop.querySelector("i").textContent = "Download for " + system;
+    terminal.querySelector("code").textContent = command;
   }
-  if (/Windows/.test(system)) terminal.querySelector("code").innerHTML = "irm https://<wbr>agent.rokartur.com<wbr>/install.ps1 | iex";
+
+  const picker = document.querySelector(".systems");
+  const panelEyes = document.querySelector(".lid .eyes");
+  if (own) {
+    offer(document.querySelector(".hero .eyes"), own);
+    offer(panelEyes, own);
+    picker.querySelector(`[value=${own}]`).checked = true;
+  }
+
+  function moveThumb() {
+    const label = picker.querySelector(":checked").parentElement;
+    const thumb = picker.querySelector(".thumb");
+    thumb.style.width = label.offsetWidth + "px";
+    thumb.style.translate = label.offsetLeft + "px";
+  }
+  new ResizeObserver(moveThumb).observe(picker);
+
+  picker.addEventListener("change", (event) => {
+    moveThumb();
+    for (const eye of panelEyes.children) wink(eye);
+    // Half of the blink: the label changes while the eye is shut.
+    setTimeout(() => offer(panelEyes, event.target.value), 210);
+  });
 
   function wink(eye) {
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     eye.animate([{ scale: "1 .03", offset: .5 }], { duration: 420, easing: "cubic-bezier(.5, 0, .2, 1)" });
   }
-  desktop.addEventListener("click", () => wink(desktop));
-  terminal.addEventListener("click", () => wink(terminal));
+  for (const eye of document.querySelectorAll(".eye")) eye.addEventListener("click", () => wink(eye));
 
   const eyes = [...document.querySelectorAll(".brand svg, .eye, .cast svg")];
   addEventListener("pointermove", (event) => {
@@ -331,9 +357,9 @@
   }
 
   // A screen reader skips a live region inside a button.
-  const spoken = document.querySelector(".spoken");
+  const spoken = document.querySelector("[role=status]");
   for (const button of document.querySelectorAll("button")) {
-    const code = button.closest("li, .eye").querySelector("code");
+    const code = button.querySelector("code");
     const label = button.querySelector("i");
     button.addEventListener("click", async () => {
       try {
