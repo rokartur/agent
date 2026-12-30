@@ -1,7 +1,7 @@
 //! WebKitGTK as `Webkit` drives it. wry makes the view, gpui-webview places it and turns GTK's loop.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
@@ -98,6 +98,8 @@ pub struct Linux {
     engine: Weak<Webkit>,
     /// The scripts' handlers, by world and name.
     names: RefCell<Vec<(String, &'static str)>>,
+    /// The worlds a script of ours keeps: WebKitGTK drops a world, with all it holds, after a call into it.
+    worlds: RefCell<HashSet<String>>,
     downloads: Option<(webkit2gtk::WebContext, SignalHandlerId)>,
     /// The file chooser on screen, which GTK does not hold itself.
     chooser: Rc<RefCell<Option<gtk::FileChooserNative>>>,
@@ -224,6 +226,14 @@ impl Linux {
         if let Some(settings) = webkit2gtk::WebViewExt::settings(&view) {
             settings.set_enable_developer_extras(true);
         }
+        if let Some(inspector) = view.inspector() {
+            // Beside the page there is no room for it. WebKitGTK loses one that is let go of before it was attached.
+            inspector.connect_attach(|inspector| {
+                let inspector = inspector.clone();
+                glib::idle_add_local_once(move || inspector.detach());
+                false
+            });
+        }
         let on = watched.clone();
         view.connect_decide_policy(move |_, decision, kind| on.decided(decision, kind));
         let on = watched.clone();
@@ -302,7 +312,16 @@ impl Linux {
             });
             (context, id)
         });
-        Linux { view, engine, names: RefCell::default(), downloads, chooser: Rc::default() }
+        Linux { view, engine, names: RefCell::default(), worlds: RefCell::default(), downloads, chooser: Rc::default() }
+    }
+
+    fn keep(&self, world: &str) {
+        if !self.worlds.borrow_mut().insert(world.into()) {
+            return;
+        }
+        if let Some(scripts) = self.scripts() {
+            scripts.add_script(&UserScript::for_world("", UserContentInjectedFrames::TopFrame, UserScriptInjectionTime::Start, world, &[], &[]));
+        }
     }
 
     fn scripts(&self) -> Option<UserContentManager> {
@@ -470,8 +489,15 @@ impl Native for Linux {
     }
 
     #[cfg(feature = "driver")]
-    fn facts(&self) -> (i32, bool, f64) {
-        (0, self.view.inspector().is_some_and(|inspector| inspector.web_view().is_some()), self.view.zoom_level())
+    fn facts(&self) -> (i32, bool) {
+        // `web_view` would take the reference nobody holds yet, and close the inspector with it.
+        // SAFETY: a getter of the view's inspector, on the main thread.
+        let inspected = self.view.inspector().is_some_and(|inspector| unsafe { !webkit2gtk::ffi::webkit_web_inspector_get_web_view(inspector.to_glib_none().0).is_null() });
+        (0, inspected)
+    }
+
+    fn zoom(&self) -> f64 {
+        self.view.zoom_level()
     }
 
     fn mute(&self, muted: bool) -> Result<bool, String> {
@@ -482,8 +508,6 @@ impl Native for Linux {
     fn inspect(&self) {
         if let Some(inspector) = self.view.inspector() {
             inspector.show();
-            // Beside the page there is no room for it.
-            inspector.detach();
         }
     }
 
@@ -524,6 +548,9 @@ impl Native for Linux {
 
     fn run(&self, world: &str, body: &str, answer: Answer<String>) {
         let world = (!world.is_empty()).then_some(world);
+        if let Some(world) = world {
+            self.keep(world);
+        }
         self.view.call_async_javascript_function(body, None, world, None, NEVER, move |result| {
             answer(result.map(|value| if value.is_string() { value.to_str().into() } else { String::new() }).map_err(failure));
         });
