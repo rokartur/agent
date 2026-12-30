@@ -183,25 +183,24 @@ pub fn with_tools(mut cmd: Command, blood: bool) -> Command {
 
 pub fn path_with_tools(path: &std::ffi::OsStr, blood: bool) -> Option<std::ffi::OsString> {
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-    tool_path(own_tools().as_deref(), home.as_deref(), path, blood)
+    tool_path(&own_tools()?, home.as_deref(), path, blood)
 }
 
 /// ADE has its tools in `tools`, in Agent.app among the resources: codesign takes a script beside the program for code.
-/// The CLI's installer puts them beside the program.
+/// The CLI's installer puts them beside the program, where Windows looks first unless the child gets a PATH of its own.
 fn own_tools() -> Option<std::path::PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let beside = exe.parent()?;
     let packaged = [beside.join("tools"), beside.with_file_name("Resources").join("tools")];
-    Some(packaged.into_iter().find(|dir| dir.is_dir()).unwrap_or_else(|| beside.into()))
+    packaged.into_iter().find(|dir| dir.is_dir()).or_else(|| cfg!(unix).then(|| beside.into()))
 }
 
-fn tool_path(own: Option<&std::path::Path>, home: Option<&std::path::Path>, path: &std::ffi::OsStr, blood: bool) -> Option<std::ffi::OsString> {
+fn tool_path(own: &std::path::Path, home: Option<&std::path::Path>, path: &std::ffi::OsStr, blood: bool) -> Option<std::ffi::OsString> {
     let mut paths = Vec::new();
-    if let Some(root) = own.map(|dir| dir.join(".agent-blood")) {
-        for dir in [root.join("shims"), root.join("bin")] {
-            if dir.is_dir() {
-                paths.push(dir);
-            }
+    let root = own.join(".agent-blood");
+    for dir in [root.join("shims"), root.join("bin")] {
+        if dir.is_dir() {
+            paths.push(dir);
         }
     }
     if let Some(home) = home {
@@ -227,10 +226,8 @@ fn tool_path(own: Option<&std::path::Path>, home: Option<&std::path::Path>, path
         }
     }
     // Last, so the user's own rg or fd comes first.
-    if let Some(own) = own.map(std::path::Path::to_path_buf)
-        && !paths.contains(&own)
-    {
-        paths.push(own);
+    if !paths.iter().any(|dir| dir == own) {
+        paths.push(own.into());
     }
     std::env::join_paths(paths).ok()
 }
@@ -361,11 +358,11 @@ mod tests {
         std::fs::create_dir_all(&shims).unwrap();
         std::fs::create_dir_all(&bin).unwrap();
         let split = |path: &std::ffi::OsStr| std::env::split_paths(path).collect::<Vec<_>>();
-        let path = tool_path(Some(&own), None, users.as_os_str(), true).unwrap();
+        let path = tool_path(&own, None, users.as_os_str(), true).unwrap();
         let paths = split(&path);
         assert_eq!((&paths[..3], paths.last()), (&[shims, bin, users.clone()][..], Some(&own)));
-        assert_eq!(tool_path(Some(&own), None, &path, true).unwrap(), path);
-        let off = split(&tool_path(Some(&own), None, &path, false).unwrap());
+        assert_eq!(tool_path(&own, None, &path, true).unwrap(), path);
+        let off = split(&tool_path(&own, None, &path, false).unwrap());
         assert_eq!((off.first(), off.last()), (Some(&users), Some(&own)));
         std::fs::remove_dir_all(own).unwrap();
     }
