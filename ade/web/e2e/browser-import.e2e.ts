@@ -17,8 +17,8 @@ import { makeDatabase } from "./database-fixture";
 const { platform } = process;
 /** What no file of Agent's and no line it prints may hold. */
 const SECRET = "made-up-secret-9f27c1";
-/** WebKit sends a secure cookie to an http://localhost page since macOS 27. */
-const SECURE = platform === "darwin" && Number.parseInt(release()) < 27 ? 0 : 1;
+/** WebKit sends a secure cookie to an http://localhost page since macOS 27, and WebKitGTK does not. */
+const SECURE = platform === "linux" || (platform === "darwin" && Number.parseInt(release()) < 27) ? 0 : 1;
 const soon = Math.floor(Date.now() / 1000) + 30 * 86_400;
 
 /** A home with one session, and the app's answer to where this system keeps things: inside that home. */
@@ -115,8 +115,18 @@ function holding(folder: string, text: string, except: readonly string[]): strin
     const path = join(folder, entry.name);
     if (except.includes(path) || entry.isSymbolicLink()) return [];
     if (entry.isDirectory()) return holding(path, text, except);
-    return entry.isFile() && readFileSync(path).includes(text) ? [path] : [];
+    return entry.isFile() && contents(path).includes(text) ? [path] : [];
   });
+}
+
+/** What the file holds; the web view may have deleted one of its own since the folder was read. */
+function contents(path: string) {
+  try {
+    return readFileSync(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    return Buffer.alloc(0);
+  }
 }
 
 test("cookies come from Firefox into a new profile, without the partitioned ones, and into one there is", async ({

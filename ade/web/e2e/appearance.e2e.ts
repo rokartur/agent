@@ -790,6 +790,11 @@ test.describe("layout", () => {
     const brightest = (locator: Locator) =>
       read(locator, (drawn, box) => Math.max(...drawn.colors(strip(box)).map(([color]) => color[1])));
     const seeThrough = async (locator: Locator, name: string, least = 10) => {
+      // Only the renderer of macOS blurs what is under an element, so elsewhere glass is solid.
+      if (process.platform !== "darwin") {
+        await expect.poll(() => blueness(locator), { message: `the ${name} is its own red` }).toBe(0x20 - 0x60);
+        return;
+      }
       await expect
         .poll(() => blueness(locator), { message: `the blue page shows through the red ${name}` })
         .toBeGreaterThan(least);

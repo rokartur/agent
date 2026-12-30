@@ -80,7 +80,7 @@ send({id,result:{}});
     await expect.poll(() => decided("call-2")).toMatchObject({ success: true });
     await expect.poll(() => decided("call-external")).toMatchObject({ success: false });
     const frames = page.locator('iframe[title="Agent frame"]');
-    // The page asked is the one made last, so before the first one is made again.
+    // The page asked is the lowest one.
     const drawn = pageCalled(page, "Agent frame");
     await expect.poll(() => drawn.attribute("sandbox").catch(() => null)).toBe("");
     await expect.poll(async () => (await drawn.source("p")).map(({ text }) => text)).toEqual(["Visual 2"]);

@@ -28,9 +28,10 @@ pub fn keep(name: impl Into<SharedString>, view: &Entity<WebView>, cx: &mut App)
     shown.push((name.into(), view.downgrade()));
 }
 
-/// The last page called `name`.
+/// The lowest page called `name`: one above it in the thread may be made again after it.
 fn view(name: &str, cx: &mut App) -> Option<Entity<WebView>> {
-    cx.default_global::<Shown>().0.iter().rev().filter(|(own, _)| own == name).find_map(|(_, view)| view.upgrade())
+    let named: Vec<_> = cx.default_global::<Shown>().0.iter().filter(|(own, _)| own == name).filter_map(|(_, view)| view.upgrade()).collect();
+    named.into_iter().max_by(|one, other| f32::from(one.read(cx).bounds().top()).total_cmp(&other.read(cx).bounds().top().into()))
 }
 
 /// The value of `script` as JSON, `inside` in the first frame of the page.

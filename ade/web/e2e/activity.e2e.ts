@@ -536,21 +536,28 @@ test("BAR-26 the same result glyph appears on the row, hover card and bell", asy
     const icon = target.locator(`.sb-glyph[data-status="${status}"]`);
     await expect(icon).toBeVisible();
     const { width, height } = (await icon.boundingBox())!;
-    return [await icon.getAttribute("aria-label"), width, height, await inkOf(icon)];
+    const ink = (await inkOf(icon)).split(", ").map(Number);
+    return { shape: [await icon.getAttribute("aria-label"), width, height], ink };
   };
-  const expected = new Map<string, unknown[]>();
+  type Glyph = Awaited<ReturnType<typeof glyph>>;
+  const alike = (seen: Glyph, wanted: Glyph) => {
+    expect(seen.shape).toEqual(wanted.shape);
+    // Windows blends the same red a step apart on the two grounds.
+    for (const [i, part] of seen.ink.entries()) expect(Math.abs(part - wanted.ink[i]!)).toBeLessThanOrEqual(2);
+  };
+  const expected = new Map<string, Glyph>();
   for (const id of ["idle", "failed", "done"]) {
     const row = page.locator(`[data-session="${id}"]`);
     const value = await glyph(row, id);
     expected.set(id, value);
     await row.locator(".sb-title").hover();
-    expect(await glyph(page.locator(`[data-card="${id}"]`), id)).toEqual(value);
+    alike(await glyph(page.locator(`[data-card="${id}"]`), id), value);
   }
   await page.getByRole("button", { name: "Notifications, 2 waiting" }).click();
   const waiting = page.getByRole("list", { name: "Waiting sessions" });
   for (const id of ["failed", "done"]) {
     const entry = waiting.getByRole("button").filter({ hasText: id.toUpperCase() });
-    expect(await glyph(entry, id)).toEqual(expected.get(id));
+    alike(await glyph(entry, id), expected.get(id)!);
     await expect(entry).toContainText(id === "failed" ? "Failed" : "Finished");
   }
   await app.quit();
