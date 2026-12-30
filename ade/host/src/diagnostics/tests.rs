@@ -54,3 +54,32 @@ fn an_address_saved_in_the_page_runs_only_after_a_restart() {
     assert_eq!(names, ["otlp.save", "otlp.save"]);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// The TypeScript side of the diagnostics commands, as `ipc.rs` writes `bindings.ts`: `UPDATE_BINDINGS=1` rewrites it.
+#[test]
+fn diagnostics_bindings_match_the_rust_types() {
+    const BINDINGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../web/src/diagnostics-bindings.ts");
+    let types = specta_util::Remapper::new().dangerous_bigints_as_number().remap_types(
+        specta::Types::default()
+            .register::<DiagnosticsAbout>()
+            .register::<LogView>()
+            .register::<pressure::HostPressure>()
+            .register::<ResourceSnapshot>()
+            .register::<ResourceHistory>()
+            .register::<SignalResult>()
+            .register::<TraceDiagnostics>()
+            .register::<OtlpState>()
+            .register::<OtlpCheck>()
+            .register::<FeedbackSettings>()
+            .register::<FeedbackRequest>()
+            .register::<FeedbackReport>()
+            .register::<FeedbackAnswer>()
+            .register::<TriageSession>(),
+    );
+    let header = "// `UPDATE_BINDINGS=1 cargo test -p ade-host` regenerates this file from the Rust types in ade/host/src/diagnostics.";
+    let bindings = specta_typescript::Typescript::default().header(header).export(&types, specta_serde::PhasesFormat).unwrap();
+    if std::env::var_os("UPDATE_BINDINGS").is_some() {
+        std::fs::write(BINDINGS, &bindings).unwrap();
+    }
+    assert!(std::fs::read_to_string(BINDINGS).unwrap_or_default() == bindings, "ade/web/src/diagnostics-bindings.ts is stale: run UPDATE_BINDINGS=1 cargo test -p ade-host");
+}

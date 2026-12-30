@@ -970,6 +970,38 @@ pub(crate) mod tests {
     use super::*;
     use exec::tests::fake_tools;
 
+    const BINDINGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../web/src/device-bindings.ts");
+
+    /// The web's types for this module follow the Rust ones: `UPDATE_BINDINGS=1 cargo test -p ade-host` rewrites them.
+    #[test]
+    fn device_bindings_match_the_rust_types() {
+        let types = specta_util::Remapper::new().dangerous_bigints_as_number().remap_types(
+            specta::Types::default()
+                .register::<DeviceState>()
+                .register::<DeviceConfigure>()
+                .register::<DeviceSession>()
+                .register::<DeviceInput>()
+                .register::<DeviceAction>()
+                .register::<DeviceDetail>()
+                .register::<HostConfig>()
+                .register::<HostTest>()
+                .register::<StreamEvent>()
+                .register::<ToolVersion>()
+                .register::<Screenshot>(),
+        );
+        let header = "// `UPDATE_BINDINGS=1 cargo test -p ade-host` regenerates this file from the Rust types of `ade/host/src/devices.rs`.";
+        let bindings = specta_typescript::Typescript::default().header(header).export(&types, specta_serde::PhasesFormat).unwrap();
+        if std::env::var_os("UPDATE_BINDINGS").is_some() {
+            std::fs::write(BINDINGS, &bindings).unwrap();
+        }
+        // The web's formatter rewrites the file: layout and separators are not compared.
+        let plain = |text: &str| text.chars().filter(|c| !c.is_whitespace() && !matches!(c, ',' | ';' | '|' | '*' | '/')).collect::<String>();
+        assert!(
+            plain(&std::fs::read_to_string(BINDINGS).unwrap_or_default()) == plain(&bindings),
+            "ade/web/src/device-bindings.ts is stale: run UPDATE_BINDINGS=1 cargo test -p ade-host, then oxfmt on it"
+        );
+    }
+
     const UDID: &str = "6F1E2B5C-0A6B-4E2D-9C8B-1D2E3F4A5B6C";
 
     /// A store and fake device tools: a booted iPhone simulator, a running emulator and a phone, and one emulator

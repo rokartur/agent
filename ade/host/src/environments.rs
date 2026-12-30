@@ -1138,6 +1138,33 @@ pub fn environment_handoff(state: State<Environments>, store: State<Mutex<Store>
 mod tests {
     use super::*;
 
+    const BINDINGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../web/src/environment-bindings.ts");
+
+    /// The web's types for this module follow the Rust ones: `UPDATE_BINDINGS=1 cargo test -p ade-host` rewrites them.
+    #[test]
+    fn environment_bindings_match_the_rust_types() {
+        let types = specta_util::Remapper::new().dangerous_bigints_as_number().remap_types(
+            specta::Types::default()
+                .register::<EnvironmentsView>()
+                .register::<Action>()
+                .register::<Plan>()
+                .register::<JobEvent>()
+                .register::<JobSummary>()
+                .register::<Placement>()
+                .register::<HandoffView>()
+                .register::<SshHost>()
+                .register::<Distro>(),
+        );
+        let header = "// `UPDATE_BINDINGS=1 cargo test -p ade-host` regenerates this file from the Rust types of `ade/host/src/environments.rs`.";
+        let bindings = specta_typescript::Typescript::default().header(header).export(&types, specta_serde::PhasesFormat).unwrap();
+        if std::env::var_os("UPDATE_BINDINGS").is_some() {
+            std::fs::write(BINDINGS, &bindings).unwrap();
+        }
+        // The web's formatter rewrites the file, as it has no exception for it: layout and separators are not compared.
+        let plain = |text: &str| text.chars().filter(|c| !c.is_whitespace() && !matches!(c, ',' | ';' | '|' | '*' | '/')).collect::<String>();
+        assert!(plain(&std::fs::read_to_string(BINDINGS).unwrap()) == plain(&bindings), "ade/web/src/environment-bindings.ts is stale: run UPDATE_BINDINGS=1 cargo test -p ade-host, then oxfmt on it");
+    }
+
     fn probed() -> Probed {
         let tailscale = tailscale::parse(&tailscale::sample());
         Probed {
