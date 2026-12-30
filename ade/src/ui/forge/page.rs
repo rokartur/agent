@@ -17,7 +17,7 @@ use super::detail::{Detail, PullRequestRef};
 use super::links::{LinkedList, Open};
 use super::model::{Filter, GROUPS, Grouping, Sorting, drag_selection, filter_rows, group_rows, is_web, opens_in_app, parse_item_url, restore_view, sort_rows, view_of};
 use super::new_issue::{Done, NewIssue};
-use super::parts::{Confirmed, alert, beside, confirm_bar, input, kind_tab, named, pick, plain, sm, status};
+use super::parts::{Confirmed, alert, confirm_bar, input, kind_tab, named, pick, plain, sm, status};
 use super::tracker::{TrackerPage, list_row, trackers};
 use super::tracker_model::Tracker;
 use crate::host;
@@ -25,7 +25,7 @@ use crate::i18n::tr;
 use crate::look::look;
 use crate::query::{self, Held};
 use crate::ui::data as shared;
-use crate::ui::kit::button::{Button, Variant};
+use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::input::{Input, InputState};
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::select::{Choice, Select};
@@ -168,6 +168,24 @@ impl Items {
         page.single = true;
         page.tell_detail(cx);
         page
+    }
+
+    /// Whether text is being written that nothing keeps once the page is gone. A review's draft is kept.
+    pub fn is_unsaved(&self, cx: &App) -> bool {
+        let edits = self.detail.as_ref().is_some_and(|(.., detail)| {
+            let detail = detail.read(cx);
+            detail.renaming || detail.description.is_some() || !detail.comments.is_empty()
+        });
+        edits || self.filing.as_ref().is_some_and(|issue| issue.read(cx).has_text(cx)) || self.tracker.as_ref().is_some_and(|tracker| tracker.read(cx).has_text(cx))
+    }
+
+    /// Whether Escape has something to take back here, before it may close the page.
+    pub fn takes_escape(&self, cx: &App) -> bool {
+        let detail = self.detail.as_ref().is_some_and(|(.., detail)| {
+            let detail = detail.read(cx);
+            detail.armed.is_some() || detail.state.read(cx).asks() || detail.stack.read(cx).asks()
+        });
+        !self.picked.is_empty() || self.bulk.read(cx).asks() || detail
     }
 
     fn alone(&self) -> bool {
@@ -624,23 +642,34 @@ impl Items {
         }
         let files = self.kind == Forge::Issues && self.repo.data(cx).is_some_and(|repo| repo.can.iter().any(|can| can == "issue_write"));
         let close = self.close.clone();
+        let new = (hosts && files)
+            .then(|| Button::new("new-issue").variant(Variant::Ghost).size_of(Size::Sm).label(tr("New issue", cx)).on_click(cx.listener(|page, _, window, cx| page.toggle_filing(window, cx))));
+        let refresh = hosts.then(|| {
+            let refetch = cx.listener(|page, _, _, cx| page.list.update(cx, |list, cx| list.refetch(cx)));
+            Button::new("refresh").variant(Variant::Ghost).size_of(Size::Sm).label(tr("Refresh", cx)).on_click(refetch)
+        });
+        let done = tr("Done", cx);
+        let done = Button::new("done").variant(Variant::Ghost).size_of(Size::Sm).name(done.clone()).tooltip(done).icon("x", 16.).on_click(move |_, window, cx| close(window, cx));
+        let filters = hosts.then(|| {
+            let search = div().flex_1().min_w(px(192.)).child(Input::new(&self.search, tr("Filter", cx)));
+            div().flex().flex_wrap().items_center().gap(px(8.)).children(self.filters(all, cx)).child(search)
+        });
         div()
             .flex()
             .flex_none()
-            .flex_wrap()
-            .items_center()
-            .gap(px(8.))
-            .child(div().id("kinds").role(Role::TabList).aria_label(tr("Kind", cx)).flex().gap(px(4.)).children(tabs))
-            .when(hosts, |header| {
-                header
-                    .children(self.filters(all, cx))
-                    .child(div().flex_1().min_w(px(192.)).child(beside(Input::new(&self.search, tr("Filter", cx)))))
-                    .when(files, |header| {
-                        header.child(Button::new("new-issue").variant(Variant::Ghost).label(tr("New issue", cx)).on_click(cx.listener(|page, _, window, cx| page.toggle_filing(window, cx))))
-                    })
-                    .child(Button::new("refresh").variant(Variant::Ghost).label(tr("Refresh", cx)).on_click(cx.listener(|page, _, _, cx| page.list.update(cx, |list, cx| list.refetch(cx)))))
-            })
-            .child(Button::new("done").variant(Variant::Ghost).label(tr("Done", cx)).on_click(move |_, window, cx| close(window, cx)))
+            .flex_col()
+            .gap(px(12.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .child(div().id("kinds").role(Role::TabList).aria_label(tr("Kind", cx)).flex().flex_wrap().flex_1().min_w_0().gap(px(4.)).children(tabs))
+                    .children(new)
+                    .children(refresh)
+                    .child(done),
+            )
+            .children(filters)
             .into_any_element()
     }
 
@@ -693,7 +722,7 @@ impl Items {
             .items_center()
             .gap(px(8.))
             .children(choose)
-            .child(beside(Input::new(&self.view_name, tr("View name", cx))))
+            .child(div().w(px(182.)).flex_none().child(Input::new(&self.view_name, tr("View name", cx))))
             .child(
                 Button::new("save-view")
                     .variant(Variant::Ghost)

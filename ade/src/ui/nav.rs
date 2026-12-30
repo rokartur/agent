@@ -29,11 +29,11 @@ impl Page {
     /// Whether it opens over what the window shows. Of the bots, only a bot and a group conversation are places to stay in.
     pub fn is_modal(&self) -> bool {
         match self {
-            Page::Settings(_) | Page::Usage => true,
+            Page::Settings(_) | Page::Usage | Page::Forge(..) => true,
             Page::Bots(BotPlace::Bot(..)) => false,
             Page::Bots(BotPlace::Room(id)) => id.is_empty(),
             Page::Bots(_) => true,
-            Page::Projects | Page::Activity | Page::Workflows | Page::Forge(..) => false,
+            Page::Projects | Page::Activity | Page::Workflows => false,
         }
     }
 }

@@ -7,7 +7,7 @@ use ade_host::forge::{self, ForgeIssueInput, ForgeIssueTemplate, ForgeScope};
 use ade_host::shell::AppHandle;
 use gpui_kit::component::input::TextareaState;
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Entity, Role, SharedString, Subscription, Task, Window, div, px};
+use gpui_kit::{App, Context, Entity, Role, SharedString, Subscription, Task, Window, div, px};
 
 use super::data;
 use super::model::is_web;
@@ -64,6 +64,10 @@ impl NewIssue {
             filing: None,
             _seen: seen,
         }
+    }
+
+    pub fn has_text(&self, cx: &App) -> bool {
+        !self.title.read(cx).value().is_empty() || !self.body.read(cx).value().is_empty()
     }
 
     fn take_template(&mut self, name: &SharedString, window: &mut Window, cx: &mut Context<NewIssue>) {

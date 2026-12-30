@@ -28,7 +28,7 @@ use std::rc::Rc;
 
 use ade_core::layout::Tab;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, FocusHandle, Focusable, Global, Subscription, Window, div};
+use gpui_kit::{App, Context, Entity, FocusHandle, Focusable, Global, KeyDownEvent, Subscription, Window, div};
 
 pub use self::git_actions::GitActions;
 use self::linked_items::LinkedSurface;
@@ -37,6 +37,7 @@ use self::page::{Close, Items};
 pub use self::settings::{Extras, SourceControl};
 pub use self::thread_links::{HandOff, ThreadLinks};
 use super::data as shared;
+use super::kit::overlay;
 use super::nav::{self, Forge, Go, PullRequest};
 use super::tabs::{Ask, Status, TabContent};
 
@@ -47,6 +48,10 @@ impl ForgePage {
     pub fn new(kind: Forge, session: String, project: String, at: Option<PullRequest>, window: &mut Window, cx: &mut Context<ForgePage>) -> ForgePage {
         let close: Close = Rc::new(|window, cx| nav::go(Go::Panes, window, cx));
         ForgePage(cx.new(|cx| Items::new(session, project, kind, at.map(|at| at.number), close, window, cx)))
+    }
+
+    pub fn is_unsaved(&self, cx: &App) -> bool {
+        self.0.read(cx).is_unsaved(cx)
     }
 }
 
@@ -182,6 +187,26 @@ impl Render for LinkedItems {
     }
 }
 
+impl Focusable for ForgePage {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.0.focus_handle(cx)
+    }
+}
+
+impl Render for ForgePage {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<ForgePage>) -> impl IntoElement {
+        let escapes = cx.listener(|page, event: &KeyDownEvent, window, cx| {
+            let typing = window.context_stack().iter().any(|context| context.contains("Input"));
+            let taken = typing || event.is_held || overlay::any_open(window, cx) || page.is_unsaved(cx) || page.0.read(cx).takes_escape(cx);
+            if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() && !taken {
+                cx.stop_propagation();
+                nav::go(Go::Panes, window, cx);
+            }
+        });
+        div().size_full().flex().flex_col().on_key_down(escapes).child(self.0.clone())
+    }
+}
+
 macro_rules! holds_items {
     ($view:ident, $items:tt) => {
         impl Focusable for $view {
@@ -198,7 +223,6 @@ macro_rules! holds_items {
     };
 }
 
-holds_items!(ForgePage, 0);
 holds_items!(PullRequestPanel, items);
 
 #[cfg(test)]

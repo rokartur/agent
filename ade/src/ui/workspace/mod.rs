@@ -84,7 +84,7 @@ struct OpenPage {
     focus: FocusHandle,
 }
 
-/// The settings or the usage in a modal over the window.
+/// A page in a modal over the window.
 struct Modal {
     page: OpenPage,
     /// Holds the keyboard inside it.
@@ -696,7 +696,8 @@ impl Workspace {
     /// Says to the keymap what only the window knows, and which commands it has no use for now.
     fn tell_keys(&self, window: &mut Window, cx: &mut Context<Self>) {
         let page = self.open_modal().map(|modal| &modal.page.page);
-        let (settings, usage, bots) = (matches!(page, Some(Page::Settings(_))), matches!(page, Some(Page::Usage)), matches!(page, Some(Page::Bots(_))));
+        let usage = matches!(page, Some(Page::Usage));
+        let no_find = matches!(page, Some(Page::Settings(_) | Page::Bots(_) | Page::Forge(..)));
         let terminal = self.panes.as_ref().is_some_and(|panes| panes.shown_groups().iter().any(|group| matches!(group.shown(), Some(Tab::Terminal { .. }))));
         let values = [
             ("usagePageOpen", usage),
@@ -708,7 +709,7 @@ impl Workspace {
         ];
         keys::values(window, values, cx);
         let pops_out = self.chat().is_some_and(|chat| Self::thread_windows(cx) || self.away.iter().any(|away| away.owner.as_ref() == Some(&chat.id)));
-        let skipped = [("ade::Quit", true), ("ade::PopOutTab", !pops_out), ("ade::FindInThread", settings || bots), ("ade::UndoThreadChange", page.is_some())];
+        let skipped = [("ade::Quit", true), ("ade::PopOutTab", !pops_out), ("ade::FindInThread", no_find), ("ade::UndoThreadChange", page.is_some())];
         keys::skip(window, skipped.into_iter().filter(|(_, skipped)| *skipped).map(|(command, _)| command), cx);
     }
 
@@ -1063,7 +1064,7 @@ impl Workspace {
                 let of = at.as_ref().map(|at| (at.session.clone(), at.project.clone())).or_else(|| self.chat().map(|chat| (chat.id.clone(), chat.project.clone())));
                 match of {
                     Some((session, project)) => view!(|cx| forge::ForgePage::new(*kind, session, project, at.clone(), window, cx)),
-                    None => view!(|cx| projects::ProjectsPage::new(window, cx)),
+                    None => return self.open_page(Page::Projects, window, cx),
                 }
             }
         };

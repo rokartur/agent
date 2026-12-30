@@ -74,6 +74,30 @@ async function openPage(app: { page: Page }) {
   return app.page.getByRole("region", { name: "Pull requests and issues" });
 }
 
+test("the pull requests open in a modal, which Escape and a press beside it close", async ({ launch }) => {
+  const { home, env } = ghHome(ANSWERS);
+  const app = await launch(home, env);
+  const page = await openPage(app);
+  const modal = app.page.getByRole("dialog", { name: "Pull requests and issues" });
+  await expect(modal.getByRole("button", { name: /#7 Add API/ })).toBeVisible();
+  await expect(app.page.getByTestId("chat"), "the session stays below it").toBeVisible();
+  await app.page.keyboard.press("Escape");
+  await expect(modal).toHaveCount(0);
+  await openPage(app);
+  await expect(modal).toBeVisible();
+  await app.page.mouse.click(8, 300);
+  await expect(page).toHaveCount(0);
+  await openPage(app);
+  await page.getByRole("button", { name: /#7 Add API/ }).click();
+  await page.getByRole("button", { name: "Edit description", exact: true }).first().click();
+  await app.page.mouse.click(8, 300);
+  await app.page.waitForTimeout(500);
+  await expect(modal, "an edit under way keeps it open").toBeVisible();
+  await modal.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(modal).toHaveCount(0);
+  await app.quit();
+});
+
 test("a merge asks first: Escape, a press elsewhere and time send nothing, a second press merges", async ({
   launch,
 }) => {

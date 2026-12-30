@@ -60,6 +60,12 @@ impl TrackerPage {
         TrackerPage { session, tracker, project, search, list, detail: None, filing: None, _seen: seen }
     }
 
+    /// Whether an issue or a comment is being written.
+    pub fn has_text(&self, cx: &App) -> bool {
+        let filing = self.filing.as_ref().is_some_and(|filing| !filing.title.read(cx).value().is_empty() || !filing.body.read(cx).value().is_empty());
+        filing || self.detail.as_ref().is_some_and(|(_, issue)| !issue.read(cx).comment.read(cx).value().is_empty())
+    }
+
     fn key(tracker: &Tracker, project: &str) -> String {
         format!("forge-tracker/{}/{}/{project}", tracker.id(), tracker.name())
     }
@@ -193,6 +199,7 @@ impl Render for TrackerPage {
             .child(
                 div()
                     .flex()
+                    .items_end()
                     .gap(px(8.))
                     .child(beside(Input::new(&self.search, tr("Search issues", cx))))
                     .child(Button::new("search").variant(Variant::Secondary).label(tr("Search", cx)).on_click(cx.listener(|page, _, _, cx| page.look_for(cx))))

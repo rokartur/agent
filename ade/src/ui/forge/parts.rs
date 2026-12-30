@@ -71,6 +71,10 @@ impl Confirmed {
         self.perform(token, window, cx);
     }
 
+    pub fn asks(&self) -> bool {
+        self.ask.is_some()
+    }
+
     pub fn cancel(&mut self, cx: &mut Context<Self>) {
         (self.pending, self.ask, self.escape) = (None, None, None);
         cx.notify();
@@ -395,7 +399,7 @@ pub fn pressable(
     (button, focus)
 }
 
-/// A `<select>` as the page's filters are: its text and an arrow, without a box.
+/// A select as wide as its value, as the page's filters are.
 pub fn pick(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -403,7 +407,7 @@ pub fn pick(
     choices: impl IntoIterator<Item = Choice>,
     change: impl Fn(&SharedString, &mut Window, &mut App) + 'static,
 ) -> Select {
-    Select::new(id, label, value).options(choices).on_change(change).bare().h(px(21.)).min_h(px(21.)).rounded(px(0.)).text_size(px(16.)).line_height(px(21.))
+    Select::new(id, label, value).options(choices).on_change(change).w_auto()
 }
 
 /// Choices whose value is their label.

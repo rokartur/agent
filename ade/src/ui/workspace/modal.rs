@@ -1,4 +1,4 @@
-//! The settings, the usage and the bots' lists and forms in a modal over the window (`AppRouteModal.tsx` of T3 Code).
+//! The settings, the usage, the pull requests and issues, and the bots' lists and forms in a modal over the window (`AppRouteModal.tsx` of T3 Code).
 //! Closed, they give the keyboard back to what opened them.
 
 use gpui_kit::prelude::*;
@@ -7,6 +7,7 @@ use gpui_kit::{AnyElement, Context, FocusHandle, StyleRefinement, Window};
 use super::{Modal, OpenPage, Workspace};
 use crate::i18n::tr;
 use crate::ui::bots;
+use crate::ui::forge;
 use crate::ui::kit::modal::modal;
 use crate::ui::nav::Page;
 
@@ -52,13 +53,21 @@ impl Workspace {
         let shown = self.modal.as_ref()?;
         let name = match &shown.page.page {
             Page::Usage => tr("Usage", cx),
+            Page::Forge(..) => tr("Pull requests and issues", cx),
             Page::Bots(place) => bots::place_name(place, cx),
             _ => tr("Settings", cx),
         };
         let (open, turn, this) = (shown.open, shown.turn, cx.weak_entity());
         let page = shown.page.view.clone().cached(StyleRefinement::default().size_full());
         let ground = shown.ground.clone();
-        let close = move |window: &mut Window, cx: &mut gpui_kit::App| drop(this.update(cx, |workspace, cx| workspace.close_modal(window, cx)));
+        let forge = shown.page.view.clone().downcast::<forge::ForgePage>().ok();
+        let close = move |window: &mut Window, cx: &mut gpui_kit::App| {
+            // A press that missed the panel would lose an issue or an edit half written.
+            if forge.as_ref().is_some_and(|page| page.read(cx).is_unsaved(cx)) {
+                return;
+            }
+            let _ = this.update(cx, |workspace, cx| workspace.close_modal(window, cx));
+        };
         let view = modal(("modal", turn), name, open, &ground, page, close, window, cx);
         if view.is_none() {
             // After this frame, so that its fields still hear that the keyboard left them.
