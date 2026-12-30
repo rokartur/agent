@@ -1372,6 +1372,13 @@ pub struct Store {
     peer_card: Option<(PathBuf, PathBuf)>,
     schedules: Vec<crate::wake::Schedule>,
     pub policy: crate::policy::Policy,
+    on_list_change: Option<Box<dyn Fn() + Send>>,
+}
+
+/// `meta` without what no session list shows, so typing a draft or reading on is no change of the list.
+fn as_listed(meta: &SessionMeta) -> SessionMeta {
+    let draft = if meta.draft.is_empty() { "" } else { "draft" };
+    SessionMeta { draft: draft.into(), draft_attachments: Vec::new(), stash: Vec::new(), seen: None, said: String::new(), worktree_setup: Vec::new(), ..meta.clone() }
 }
 
 impl Store {
@@ -1440,6 +1447,7 @@ impl Store {
             peer_card: None,
             schedules,
             policy,
+            on_list_change: None,
         })
     }
 
@@ -1681,6 +1689,8 @@ impl Store {
             None => save()?,
         }
         self.user = user;
+        // Hidden projects and the sidebar's groups are settings.
+        self.list_changed();
         Ok(())
     }
 
@@ -1777,6 +1787,17 @@ impl Store {
         Ok(self.private_editor_drafts.entry(id.to_owned()).or_default().clone())
     }
 
+    /// `changed` runs after each change to what the session list shows, with the store still locked.
+    pub fn on_list_change(&mut self, changed: impl Fn() + Send + 'static) {
+        self.on_list_change = Some(Box::new(changed));
+    }
+
+    fn list_changed(&self) {
+        if let Some(changed) = &self.on_list_change {
+            changed();
+        }
+    }
+
     /// Drops the session from the index and unlinks its log.
     pub fn delete_session(&mut self, id: &str) -> Result<(), String> {
         if self.temporary.remove(id).is_some() {
@@ -1809,6 +1830,7 @@ impl Store {
         }
         self.note_deleted_checkout(&removed);
         self.write_peer_card();
+        self.list_changed();
         Ok(())
     }
 
@@ -1895,6 +1917,9 @@ impl Store {
             self.running.remove(id);
         }
         self.write_peer_card();
+        if !self.temporary.contains_key(id) {
+            self.list_changed();
+        }
         self.keep_awake();
     }
 
@@ -1947,6 +1972,7 @@ impl Store {
             let first = self.temporary.insert(meta.id.clone(), meta).is_none();
             if first {
                 self.write_peer_card();
+                self.list_changed();
             }
             return Ok(());
         }
@@ -1956,6 +1982,7 @@ impl Store {
             keep_extensions(&mut meta.extra, &saved.extra);
             self.return_from_working(saved, &mut meta);
         }
+        let listed = previous.is_none_or(|saved| as_listed(saved) != as_listed(&meta));
         if let Some((parent, groups)) = self.group_new_thread(&mut meta, previous) {
             self.incompatible.check_session(&parent.id)?;
             let index = self.sessions.iter().position(|session| session.id == parent.id).ok_or("The source session is no longer available.")?;
@@ -1972,6 +1999,9 @@ impl Store {
             None => self.sessions.push(meta),
         }
         self.write_peer_card();
+        if listed {
+            self.list_changed();
+        }
         self.compact_when_grown()
     }
 
@@ -2019,6 +2049,7 @@ impl Store {
             return Err(error);
         }
         self.write_peer_card();
+        self.list_changed();
         Ok(())
     }
 
@@ -2405,6 +2436,51 @@ mod tests {
         assert_eq!(Store::open(&root).unwrap().session("s1").unwrap().title, "before");
         store.save_session(edit).unwrap();
         assert_eq!(Store::open(&root).unwrap().session("s1").unwrap().title, "after");
+    }
+
+    /// A paired phone reads its list again only when told: each change a row shows says so, typing and reading do not.
+    #[test]
+    fn a_change_the_session_list_shows_is_told_and_a_draft_is_not() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = Store::open(root.path()).unwrap();
+        let told = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = told.clone();
+        store.on_list_change(move || {
+            count.fetch_add(1, Ordering::Relaxed);
+        });
+        let mut tells = |what: &str, change: &dyn Fn(&mut Store)| {
+            told.store(0, Ordering::Relaxed);
+            change(&mut store);
+            assert!(told.load(Ordering::Relaxed) > 0, "{what}");
+        };
+        let edit = |change: fn(&mut SessionMeta)| {
+            move |store: &mut Store| {
+                let mut meta = store.session("s1").unwrap_or(SessionMeta { id: "s1".into(), ..SessionMeta::default() });
+                change(&mut meta);
+                store.save_session(meta).unwrap();
+            }
+        };
+        tells("a new session", &edit(|_| {}));
+        tells("its first draft", &edit(|meta| meta.draft = "a".into()));
+        tells("title", &edit(|meta| meta.title = "Named".into()));
+        tells("unread", &edit(|meta| meta.unread = true));
+        tells("failed", &edit(|meta| meta.failed = true));
+        tells("asleep", &edit(|meta| meta.asleep = true));
+        tells("snoozed", &edit(|meta| meta.section = Section::Snoozed));
+        tells("archived", &edit(|meta| meta.archived = true));
+        tells("moved by hand", &edit(|meta| meta.order = Some(3)));
+        tells("folder", &edit(|meta| meta.cwd = "/elsewhere".into()));
+        tells("agent", &edit(|meta| meta.command = vec!["codex-acp".into()]));
+        tells("last activity", &edit(|meta| meta.updated = 9));
+        tells("a turn", &|store| store.set_running("s1", true));
+        tells("a hidden project", &|store| store.change_settings(None, |settings| settings.hidden_projects.push("/elsewhere".into())).unwrap());
+        told.store(0, Ordering::Relaxed);
+        edit(|meta| meta.draft = "a longer draft".into())(&mut store);
+        edit(|meta| meta.seen = Some(7))(&mut store);
+        edit(|_| {})(&mut store);
+        assert_eq!(told.load(Ordering::Relaxed), 0, "nothing the list shows changed");
+        store.delete_session("s1").unwrap();
+        assert!(told.load(Ordering::Relaxed) > 0, "a deleted session");
     }
 
     #[test]

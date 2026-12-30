@@ -27,9 +27,9 @@ import {
 import { neighbours, PENDING, PENDING_HINT, useFiling, useMove } from "./mobile-filing";
 import { prefs, usePrefs } from "./mobile-prefs";
 import { go } from "./mobile-routes";
-import { useConnection, useFilings, useKnown, useOutbox, useStaleAt } from "./mobile-runtime";
+import { aged, useConnection, useFilings, useKnown, useOutbox, useStaleAt } from "./mobile-runtime";
 import { canOperate, offers, TERMINAL } from "./mobile-transport";
-import { copyText, ScreenTitle, StaleNote } from "./mobile-ui";
+import { copyText, ScreenTitle, StaleNote, useMinute } from "./mobile-ui";
 import { HomeWidgets } from "./mobile-widget-view";
 
 /** As the desktop's sidebar names them (sidebar.tsx). */
@@ -100,6 +100,7 @@ export function HomeScreen({ compact = false, create }: { compact?: boolean; cre
   }, [typed]);
   const args = homeView(state);
   const listing = useQuery({ queryKey: ["sidebar", state], queryFn: () => sidebar(args) });
+  const minutes = Math.max(0, Math.floor((useMinute() - listing.dataUpdatedAt) / 60_000));
   const stale = useStaleAt("sidebar", { view: args });
   const known = useKnown();
   const outbox = useOutbox(known?.host.id);
@@ -202,7 +203,7 @@ export function HomeScreen({ compact = false, create }: { compact?: boolean; cre
                 {group.rows.map((row) => (
                   <SessionRow
                     key={row.id}
-                    row={row}
+                    row={{ ...row, ago: aged(row.ago, minutes) }}
                     pending={pending.has(row.id)}
                     beside={neighbours(listing.data, row)}
                   />

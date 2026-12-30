@@ -369,6 +369,11 @@ export class FakeHost {
     this.broadcast("updates", [{ session: id, record }]);
   }
 
+  /** What the list shows changed: every stream hears it. */
+  listChanged() {
+    this.broadcast("sessions", {});
+  }
+
   callsOf(method: string) {
     return this.calls.filter((call) => call.method === method);
   }
@@ -794,8 +799,7 @@ export class FakeHost {
         setTimeout(() => {
           this.record(id, { type: "agent_text", text: `Echo: ${text}` });
           this.record(id, { type: "turn_end", stop_reason: "end_turn", tokens: null });
-          // What the list shows changed: every stream hears it.
-          this.broadcast("sessions", {});
+          this.listChanged();
         }, 150);
         return null;
       }

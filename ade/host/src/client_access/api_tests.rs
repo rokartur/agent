@@ -464,6 +464,30 @@ fn every_method_needs_its_scope_before_its_body_is_read_or_the_app_is_asked() {
     assert_eq!(lab.app.turns.lock().unwrap().len(), 1);
 }
 
+/// The page reads its list again only on this word, so streamed text must not say it and a changed row must.
+#[test]
+fn a_record_tells_the_list_changed_only_when_a_row_did() {
+    let lab = Lab::new();
+    let stream = lab.context.hub.open("phone", hub::Follow::Sessions(HashSet::new()), true).unwrap();
+    let hears = |session: &str, event: Event| {
+        lab.context.record(&crate::ipc::Update { session: session.into(), record: ade_core::event::Record { seq: 1, at: NOW, event } });
+        let items: Vec<hub::Item> = stream.items.try_iter().collect();
+        stream.listed();
+        items.iter().map(|item| if matches!(item, hub::Item::Sessions) { "list" } else { "record" }).collect::<Vec<_>>()
+    };
+    assert!(hears("open", Event::AgentText { text: "word".into() }).is_empty());
+    assert!(hears("open", Event::Thought { text: "word".into() }).is_empty());
+    for event in [Event::TurnStart, Event::TurnEnd { stop_reason: "end_turn".into(), tokens: None }, Event::Title { title: "Named".into() }] {
+        assert_eq!(hears("open", event), ["record", "list"]);
+    }
+    // The list, and not the record, which this stream does not follow.
+    let gate = Event::Gate { question: "Which?".into(), options: Vec::new() };
+    for event in [gate.clone(), Event::Decided, Event::Link { up: false }, Event::Notice { text: "Installing".into() }] {
+        assert_eq!(hears("open", event), ["list"]);
+    }
+    assert!(hears("secret", gate).is_empty());
+}
+
 #[test]
 fn a_private_session_does_not_exist_for_a_client() {
     let lab = Lab::new();

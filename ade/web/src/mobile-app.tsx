@@ -141,22 +141,15 @@ function useLiveQueries() {
         void sendAllTaps().then(() => client.invalidateQueries({ queryKey: ["widgets"] }));
       }),
       transport.on("widgets", () => void client.invalidateQueries({ queryKey: ["widgets"] })),
-      // A turn that starts or ends changes the list's statuses: read it again, at most every two seconds.
-      transport.on("updates", () => listChanged(false)),
-      // The computer's own word that what the lists show changed.
-      transport.on("sessions", () => listChanged(true)),
+      // The computer's own word that what the lists show changed: read them again, at most every two seconds.
+      transport.on("sessions", () => {
+        timer ??= setTimeout(() => {
+          timer = undefined;
+          void client.invalidateQueries({ queryKey: ["sidebar"] });
+          void client.invalidateQueries({ queryKey: ["sessions"] });
+        }, 2000);
+      }),
     ];
-    let sessionsToo = false;
-    function listChanged(sessions: boolean) {
-      sessionsToo ||= sessions;
-      if (timer) return;
-      timer = setTimeout(() => {
-        timer = undefined;
-        void client.invalidateQueries({ queryKey: ["sidebar"] });
-        if (sessionsToo) void client.invalidateQueries({ queryKey: ["sessions"] });
-        sessionsToo = false;
-      }, 2000);
-    }
     return () => {
       clearTimeout(timer);
       for (const stop of stops) stop();
