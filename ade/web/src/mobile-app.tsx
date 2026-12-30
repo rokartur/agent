@@ -132,6 +132,18 @@ function useLiveQueries() {
   useEffect(() => void client.invalidateQueries({ queryKey: ["sidebar"] }), [client, filings]);
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let readAt = -Infinity;
+    const readLists = () => {
+      // A list still on its way may miss the change, and on a slow link a second one would only queue behind it.
+      if (client.isFetching({ queryKey: ["sidebar"] })) {
+        timer = setTimeout(readLists, 100);
+        return;
+      }
+      timer = undefined;
+      readAt = performance.now();
+      void client.invalidateQueries({ queryKey: ["sidebar"] });
+      void client.invalidateQueries({ queryKey: ["sessions"] });
+    };
     const stops = [
       transport.on("hello", () => {
         for (const key of ["records", "sidebar", "warm", "widgets", "sessions", "activity"]) {
@@ -141,13 +153,9 @@ function useLiveQueries() {
         void sendAllTaps().then(() => client.invalidateQueries({ queryKey: ["widgets"] }));
       }),
       transport.on("widgets", () => void client.invalidateQueries({ queryKey: ["widgets"] })),
-      // The computer's own word that what the lists show changed: read them again, at most every two seconds.
+      // The computer's own word that what the lists show changed: read them at once, but at most every two seconds.
       transport.on("sessions", () => {
-        timer ??= setTimeout(() => {
-          timer = undefined;
-          void client.invalidateQueries({ queryKey: ["sidebar"] });
-          void client.invalidateQueries({ queryKey: ["sessions"] });
-        }, 2000);
+        timer ??= setTimeout(readLists, Math.max(0, readAt + 2000 - performance.now()));
       }),
     ];
     return () => {

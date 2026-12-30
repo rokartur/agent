@@ -164,6 +164,7 @@ export type FakeSession = {
   project: string;
   private: boolean;
   archived: boolean;
+  settled?: boolean;
   records: Record_[];
   draft: string;
   draftAttachments: string[];
@@ -199,6 +200,8 @@ export class FakeHost {
   pieces: { offset: number; size: number; dropped: boolean }[] = [];
   /** The next piece whose connection drops before the computer answers (1 = the next one). */
   dropPiece = 0;
+  /** How long the answer to `sidebar` is on its way, in ms, as on a slow link. */
+  listDelay = 0;
   /** Offers the calls of `MORE` too, as a computer with terminals and widgets would. */
   more = false;
   sessions: FakeSession[] = [];
@@ -577,7 +580,9 @@ export class FakeHost {
       const args = JSON.parse((await this.body(request)).toString() || "{}") as Record<string, unknown>;
       this.calls.push({ method: call, args, client: client.id });
       try {
-        return this.send(response, 200, { result: this.answer(call, args, client) ?? null });
+        const result = this.answer(call, args, client) ?? null;
+        if (call === "sidebar") await new Promise((resolve) => setTimeout(resolve, this.listDelay));
+        return this.send(response, 200, { result });
       } catch (error) {
         const failure = error as { code?: string; message?: string; status?: number };
         return this.fail(response, failure.status ?? 400, failure.code ?? "failed", failure.message ?? String(error));
@@ -718,7 +723,7 @@ export class FakeHost {
       status: session.working ? "working" : "idle",
       state: "",
       agent: "Agent",
-      section: "active",
+      section: session.settled ? "settled" : "active",
       archived: session.archived,
       coordinator: false,
       nested: false,
@@ -756,7 +761,12 @@ export class FakeHost {
             {
               title: PROJECT,
               kind: { kind: "project", label: "demo", monogram: "D", pinned: false, hidden: false },
-              rows,
+              rows: rows.filter((row) => row.section === "active"),
+            },
+            {
+              title: "Settled",
+              kind: { kind: "section", section: "settled" },
+              rows: rows.filter((row) => row.section === "settled"),
             },
           ],
           notices: [],

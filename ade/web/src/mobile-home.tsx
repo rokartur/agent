@@ -106,6 +106,9 @@ export function HomeScreen({ compact = false, create }: { compact?: boolean; cre
   const outbox = useOutbox(known?.host.id);
   const pending = new Set(useFilings(known?.host.id).map((filing) => filing.session));
   const groups = listing.data?.groups ?? [];
+  // Kept here and not in the row: a row that a new list puts in another section mounts again, and its sheet would close.
+  const [menu, setMenu] = useState<string | null>(null);
+  if (menu && !rowsOf(listing.data).some((row) => row.id === menu)) setMenu(null);
   const empty = listing.isSuccess && groups.every((group) => !group.rows.length);
   return (
     <section className="m-screen m-home" aria-labelledby="m-home-title">
@@ -206,6 +209,8 @@ export function HomeScreen({ compact = false, create }: { compact?: boolean; cre
                     row={{ ...row, ago: aged(row.ago, minutes) }}
                     pending={pending.has(row.id)}
                     beside={neighbours(listing.data, row)}
+                    menu={menu === row.id}
+                    setMenu={(open) => setMenu(open ? row.id : null)}
                   />
                 ))}
               </ul>
@@ -243,13 +248,24 @@ export function PendingBadge() {
   );
 }
 
-function SessionRow({ row, pending, beside }: { row: Row; pending: boolean; beside: ReturnType<typeof neighbours> }) {
+function SessionRow({
+  row,
+  pending,
+  beside,
+  menu,
+  setMenu,
+}: {
+  row: Row;
+  pending: boolean;
+  beside: ReturnType<typeof neighbours>;
+  menu: boolean;
+  setMenu: (open: boolean) => void;
+}) {
   const known = useKnown();
   const canFile = canOperate(known, "file_sessions");
   const client = useQueryClient();
   const { toast } = useToastStack();
   const [dx, setDx] = useState(0);
-  const [menu, setMenu] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const drag = useRef<{ x: number; y: number; id: number; horizontal: boolean | null } | null>(null);
   const refresh = () => client.invalidateQueries({ queryKey: ["sidebar"] });
