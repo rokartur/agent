@@ -117,13 +117,17 @@ Open `/effort` or `/thinking` to see the current level and the model's default w
 
 In `/model`, use Left and Right to adjust the highlighted model's effort before pressing Enter.
 
-`/effort high` sets a level directly. Tab completion lists the model's supported levels. When the model supplies no list, the choices are `off`, `minimal`, `low`, `medium`, `high`, `xhigh` and `max`. Switching models uses the closest supported level at or below your choice, or the lowest available level. Alt+T (Option+T on macOS) cycles through the available levels.
+`/effort high` sets a level directly. Tab completion lists the model's supported levels. When the model supplies no list, the choices are `off`, `minimal`, `low`, `medium`, `high`, `xhigh` and `max`. Switching models uses the closest supported level at or below your choice, or the lowest available level. Alt+T (Option+T on macOS) cycles through the available levels. Shift+Up and Shift+Down step one level up or down; in a draft of several rows they move the cursor. Terminal.app sends them as plain arrows, so Ctrl+X then `=` or `-` does the same there. `chat:effortUp` and `chat:effortDown` in `~/.agents/keybindings.json` rebind them, and `null` turns one off.
 
 Shift+Tab cycles the permission mode: ask, accept edits, plan, auto, and back to ask. Full access joins the cycle only when the session started in it (`--yolo`). The modes row under the editor shows any mode other than ask. The change lasts for this session; `/permissions <mode>` saves one. A change during a turn applies from the next tool call. Where a terminal does not report Shift+Tab, Alt+M does the same. Alt+P opens the model picker and Alt+O steps the speed like `/fast`. On macOS with Option not sent as Meta, Option+T and Option+P type `†` and `π` on a US layout, and agent reads those characters as the shortcuts. Option+O and Option+M type letters other languages use (`ø`, `µ`), so they need Option as Meta.
 
 `/effort status` shows the effective level and its source. `/effort auto` uses the model's default for this session, falling back to the saved or launch level. Neither command changes the file. With `default_thinking` configured, Enter and `/effort high` update it, while Alt+T, `/model` and `/settings` changes last only until `/clear`. Changes during a turn take effect on the next turn.
 
 Launch with `agent --effort low` or `agent --thinking low` to override the initial level for this run.
+
+## Move between conversations
+
+Alt+Shift+Left or Alt+H goes back through the conversations and subagents this session has shown, and Alt+Shift+Right or Alt+L goes forward, up to 100 places. Opening another conversation after going back drops what was ahead. The draft stays in the prompt. Panels are not places, and `/attach` moves the terminal to another session, which has its own history. Rebind the keys with `nav:back` and `nav:forward` in `~/.agents/keybindings.json`: Windows Terminal profiles can keep Alt+Shift+arrows for resizing panes, and on macOS Option+H and Option+L type letters unless the terminal sends Option as Meta.
 
 ## Paths that ask before a sandboxed command opens them
 

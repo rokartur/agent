@@ -286,6 +286,7 @@ impl App {
     }
 
     pub(super) fn key(&mut self, key: KeyEvent) {
+        let key = self.keymap.latin(key);
         self.user_active_for_suggestion = true;
         if self.writing_past_question() {
             self.key_past_question(key);
@@ -474,6 +475,11 @@ impl App {
             self.run_key_action(action, alt);
             return;
         }
+        for (action, back) in [(keybindings::Action::NavBack, true), (keybindings::Action::NavForward, false)] {
+            if self.keymap.is_bound(action, key) {
+                return self.step_place(back);
+            }
+        }
         match key.code {
             KeyCode::Enter if shift || (alt && self.working.is_none()) => {
                 if !self.keymap.is_overridden(keybindings::Action::ChatNewline) {
@@ -535,7 +541,8 @@ impl App {
             KeyCode::Char('g') if ctrl && !alt => self.open_external_editor(),
             KeyCode::Char('b') if ctrl && !alt && self.working.is_some() => _ = self.move_to_background(),
             KeyCode::Char('t') if ctrl && !alt => self.enter_transcript_nav(),
-            KeyCode::Up if shift && self.editor.is_empty() => self.enter_transcript_nav(),
+            KeyCode::Up if key.modifiers == KeyModifiers::SHIFT && self.steps_effort(keybindings::Action::ChatEffortUp) => self.step_effort(true),
+            KeyCode::Down if key.modifiers == KeyModifiers::SHIFT && self.steps_effort(keybindings::Action::ChatEffortDown) => self.step_effort(false),
             KeyCode::Char('s') if ctrl && !alt => self.toggle_stash_draft(),
             KeyCode::Char('r') if ctrl => self.open_history(),
             KeyCode::BackTab => self.cycle_permission_mode(),
@@ -630,6 +637,8 @@ impl App {
             Action::ChatStashDraft => self.toggle_stash_draft(),
             Action::ChatCycleMode => self.cycle_permission_mode(),
             Action::ChatCycleThinking => self.cycle_thinking(),
+            Action::ChatEffortUp => self.step_effort(true),
+            Action::ChatEffortDown => self.step_effort(false),
             Action::ChatOpenModels => self.open_models(Setting::Model, "", ModelsBack::Close),
             Action::ChatCyclePinnedModel => self.cycle_model(),
             Action::ChatFast => self.submit("/fast".into(), false),
@@ -643,6 +652,9 @@ impl App {
                 #[cfg(unix)]
                 self.ask_terminal(json!({"suspend": true}));
             }
+            Action::GitReveal => self.reveal_git_row(),
+            Action::NavBack => self.step_place(true),
+            Action::NavForward => self.step_place(false),
             Action::ChatBackground => {
                 if self.working.is_some() {
                     self.move_to_background();
@@ -1022,6 +1034,15 @@ impl App {
     pub(super) fn cycle_thinking(&mut self) {
         let efforts = self.efforts();
         self.pick_effort(step(&efforts.levels, &efforts.current, true), false, None);
+    }
+
+    /// Whether Shift with an arrow still means `action`: in a draft of several rows it moves the cursor.
+    fn steps_effort(&self, action: keybindings::Action) -> bool {
+        !self.keymap.is_overridden(action) && self.editor.render(self.layout.width).0.len() == 1
+    }
+
+    fn step_effort(&mut self, up: bool) {
+        self.pick_effort(self.efforts().moved(up), false, None);
     }
 
     /// Switches to the next pinned model, skipping pins missing from the catalog.

@@ -24,6 +24,7 @@ mod login;
 mod markdown;
 mod memory;
 mod motion;
+mod nav;
 mod notify;
 mod palette;
 mod panels;
@@ -452,6 +453,9 @@ const HOTKEYS: [(&str, &[(&str, &str)]); 5] = [
             ("Ctrl+L", "redraw the screen"),
             ("Shift+Tab", "cycle ask, accept edits, plan and auto (also Alt+M)"),
             (if cfg!(target_os = "macos") { "Option+T" } else { "Alt+T" }, "cycle thinking / effort level"),
+            ("Shift+Up/Down, Ctrl+X = / -", "step the effort level up or down"),
+            ("Ctrl+T", "read and select the transcript with the keyboard"),
+            (if cfg!(target_os = "macos") { "Option+Shift+Left/Right, Option+H/L" } else { "Alt+Shift+Left/Right, Alt+H/L" }, "back / forward through the conversations and subagents shown"),
             (if cfg!(target_os = "macos") { "Option+P" } else { "Alt+P" }, "open the model picker"),
             (if cfg!(target_os = "macos") { "Option+Shift+P" } else { "Alt+Shift+P" }, "cycle models pinned with Tab in /model"),
             (if cfg!(target_os = "macos") { "Option+O" } else { "Alt+O" }, "step speed, as /fast"),
@@ -467,7 +471,7 @@ const HOTKEYS: [(&str, &[(&str, &str)]); 5] = [
             ("/effort", "Left/Right adjust · Enter set default · s session only · Tab toggle Ultracode"),
             ("/model", "Tab pin · Left/Right adjust effort"),
             ("/config", "Up/Down across tabs, search and settings · Left/Right tabs"),
-            ("/git", "Enter open diff · Left/Right fold checkout · q close sidebar"),
+            ("/git", "Enter open diff · Left/Right fold checkout · f show in the file manager · q close sidebar"),
             ("/voice", "Enter stop and transcribe · Esc or Ctrl+C cancel"),
             ("Ctrl+X O / Y", "inspect or approve last auto-mode denial"),
         ],
@@ -580,7 +584,7 @@ struct StashedDraft {
     images: Vec<Value>,
 }
 
-/// Keyboard transcript navigation / selection state (`Ctrl+T` or `Shift+Up` on empty prompt).
+/// Keyboard transcript navigation / selection state (`Ctrl+T`).
 #[derive(Default)]
 struct TranscriptNav {
     active: bool,
@@ -666,6 +670,7 @@ struct App {
     /// When the next background git read starts; None while one runs.
     git_due: Option<Instant>,
     git_sidebar: git_sidebar::GitSidebar,
+    nav: nav::Nav,
     /// Columns the git sidebar took in the last frame, its separator included.
     git_sidebar_shown: usize,
     plugins: crate::plugins::Plugins,
@@ -703,13 +708,13 @@ struct App {
     show_shortcuts: bool,
     /// Last mouse hover screen coordinates `(row, column)` in the fullscreen TUI.
     hover: Option<(usize, usize)>,
+    /// The option of a question or permission the left button went down on.
+    pressed_choice: Option<usize>,
     /// Whether the hovered cell is a clickable link or button (drives OSC 22 pointer).
     pointer_hover: bool,
     /// Shown once the terminal confirms the copy, so a clipboard that failed never reads as copied.
     pending_copy: Option<Copied>,
     /// The number of the clipboard read an empty paste is waiting for and the draft (`Editor::drafts`) it is meant for.
-    /// The option of a question or permission the left button went down on.
-    pressed_choice: Option<usize>,
     silent_paste: Option<(u64, u64)>,
     /// How many of those reads were asked for; the last one's number.
     silent_pastes: u64,
@@ -975,6 +980,7 @@ fn event_loop(app: &mut App, inbox: &Receiver<Msg>) -> Result<(), String> {
             started_read = Some(Instant::now());
             app.started_sessions = crate::serve::live(&app.home).into_iter().filter(|peer| peer.started_by == app.first_session).collect();
         }
+        app.record_place();
         app.publish_agents();
         app.publish_shown();
         if app.stream.waiting.is_some() && !matches!(app.panel, Some(Panel::Permission { .. } | Panel::Ask(_))) {
@@ -1159,6 +1165,7 @@ impl App {
             git: Git::default(),
             git_due: Some(Instant::now()),
             git_sidebar: git_sidebar::GitSidebar::default(),
+            nav: nav::Nav::default(),
             git_sidebar_shown: 0,
             plugins: agent.plugins.clone(),
             instructions: agent.instructions.clone(),
@@ -1188,6 +1195,7 @@ impl App {
             show_shortcuts: false,
             hover: None,
             pointer_hover: false,
+            pressed_choice: None,
             pending_copy: None,
             silent_paste: None,
             silent_pastes: 0,
@@ -1195,7 +1203,6 @@ impl App {
             attached_images: HashMap::new(),
             video_frames: HashMap::new(),
             kitty_placements: Vec::new(),
-            pressed_choice: None,
             stashed_draft: None,
             editing_answer: false,
             panel_scroll: None,

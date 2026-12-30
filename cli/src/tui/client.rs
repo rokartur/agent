@@ -129,6 +129,21 @@ pub fn attach(reader: impl Read, sender: impl Write + Send + 'static, place: &wi
             dump_to_scrollback(&paused, &key_lock, text)
         } else if let Some(uri) = request["open_file"].as_str() {
             open_local_file(&paused, &key_lock, uri)
+        } else if let Some(path) = request["reveal"].as_str() {
+            if place.environment != crate::tailnet::LOCAL {
+                json!({"failed": format!("{path} is on {}", place.environment)})
+            } else {
+                // Off this thread: xdg-open can last as long as the file manager's window.
+                let (path, select, answers) = (path.to_string(), request["select"] == true, Arc::downgrade(&sender));
+                std::thread::spawn(move || {
+                    if let Err(error) = reveal(&path, select)
+                        && let Some(sender) = answers.upgrade()
+                    {
+                        let _ = writeln!(sender.lock().unwrap(), "{}", json!({"failed": error}));
+                    }
+                });
+                return;
+            }
         } else if let Some(name) = request["forget"].as_str() {
             crate::home().and_then(|home| forget_environment(&home, name, &place.environment)).unwrap_or_else(|error| json!({"failed": error}))
         } else if request["paste_image"] == true && !request["silent"].is_null() {
@@ -220,39 +235,100 @@ fn open_local_file(paused: &AtomicBool, key_lock: &Mutex<()>, uri: &str) -> Valu
                 Err(e) => json!({"failed": e}),
             }
         }
-        FileRoute::Desktop(path) => match open_desktop_path(&path, false) {
+        FileRoute::Desktop(path) => match open_desktop_path(&path) {
             Ok(()) => json!({"redraw": true}),
             Err(e) => json!({"failed": e}),
         },
-        FileRoute::Reveal(path) => match open_desktop_path(&path, true) {
+        FileRoute::Reveal(path) => match reveal(&path.display().to_string(), true) {
             Ok(()) => json!({"redraw": true}),
             Err(e) => json!({"failed": e}),
         },
     }
 }
 
-fn open_desktop_path(path: &Path, reveal: bool) -> Result<(), String> {
+fn open_desktop_path(path: &Path) -> Result<(), String> {
     #[cfg(target_os = "macos")]
-    let status = {
-        let mut cmd = crate::process::command("open");
-        if reveal {
-            cmd.arg("-R");
-        }
-        cmd.arg(path).status()
-    };
+    let status = crate::process::command("open").arg(path).status();
     #[cfg(windows)]
-    let status =
-        { if reveal { crate::process::command("explorer").arg(format!("/select,{}", path.display())).status() } else { crate::process::command("cmd").args(["/c", "start", ""]).arg(path).status() } };
+    let status = crate::process::command("cmd").args(["/c", "start", ""]).arg(path).status();
     #[cfg(all(unix, not(target_os = "macos")))]
-    let status = {
-        let target = if reveal { path.parent().unwrap_or(path) } else { path };
-        crate::process::command("xdg-open").arg(target).status()
-    };
+    let status = crate::process::command("xdg-open").arg(path).status();
     match status {
         Ok(s) if s.success() => Ok(()),
         Ok(s) => Err(format!("Cannot open {}: opener exited with {s}.", path.display())),
         Err(e) => Err(format!("Cannot open {}: {e}", path.display())),
     }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Desktop {
+    Mac,
+    Windows,
+    Wsl,
+    Linux,
+}
+
+/// The programs that open `path` in the file manager, tried in this order; with `select`, in its folder with `path` selected.
+fn reveal_commands(desktop: Desktop, path: &str, select: bool) -> Vec<(&'static str, Vec<String>)> {
+    // `open` starts a folder named X.app.
+    let select = select || desktop == Desktop::Mac && Path::new(path).extension().is_some();
+    match (desktop, select) {
+        (Desktop::Mac, true) => vec![("open", vec!["-R".into(), path.into()])],
+        (Desktop::Mac, false) => vec![("open", vec![path.into()])],
+        (Desktop::Windows, _) => {
+            // git writes its paths with slashes, which explorer reads as options.
+            let path = path.replace('/', r"\");
+            vec![("explorer.exe", vec![format!(r#"{}"{path}""#, if select { "/select," } else { "" })])]
+        }
+        (Desktop::Wsl, true) => vec![("explorer.exe", vec![format!("/select,{path}")])],
+        (Desktop::Wsl, false) => vec![("explorer.exe", vec![path.into()])],
+        (Desktop::Linux, true) => {
+            let folder = Path::new(path).parent().map_or(path.into(), |folder| folder.display().to_string());
+            let mut commands = vec![("xdg-open", vec![folder])];
+            if let Some(uri) = super::file_links::path_to_file_uri(path, None, None) {
+                let call = ["--session", "--print-reply", "--reply-timeout=3000", "--dest=org.freedesktop.FileManager1", "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1.ShowItems"];
+                commands.insert(0, ("dbus-send", call.into_iter().map(String::from).chain([format!("array:string:{uri}"), "string:".into()]).collect()));
+            }
+            commands
+        }
+        (Desktop::Linux, false) => vec![("xdg-open", vec![path.into()])],
+    }
+}
+
+fn reveal(path: &str, select: bool) -> Result<(), String> {
+    let desktop = if cfg!(target_os = "macos") {
+        Desktop::Mac
+    } else if cfg!(windows) {
+        Desktop::Windows
+    } else if std::env::var_os("WSL_DISTRO_NAME").is_some() {
+        Desktop::Wsl
+    } else {
+        Desktop::Linux
+    };
+    let headless = if desktop == Desktop::Linux { std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() } else { over_ssh() };
+    if headless {
+        return Err(format!("No desktop to show {path} on"));
+    }
+    let mut path = path.to_string();
+    if desktop == Desktop::Wsl {
+        let output = crate::process::command("wslpath").args(["-w", &path]).output().map_err(|e| format!("Cannot run wslpath: {e}"))?;
+        path = String::from_utf8_lossy(&output.stdout).trim_end().to_string();
+    }
+    let mut failure = String::new();
+    for (program, args) in reveal_commands(desktop, &path, select) {
+        let mut command = crate::process::command(program);
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::raw_arg(&mut command, args.join(" "));
+        #[cfg(not(windows))]
+        command.args(args);
+        match command.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status() {
+            // explorer exits with 1 also when its window opened.
+            Ok(status) if status.success() || program == "explorer.exe" => return Ok(()),
+            Ok(status) => failure = format!("{program} exited with {status}"),
+            Err(error) => failure = format!("{program}: {error}"),
+        }
+    }
+    Err(format!("Cannot show {path}: {failure}"))
 }
 
 /// Opens either a prompt text (via a private 0600 temp `.md` file) or an existing file path in `$VISUAL`/`$EDITOR`.
@@ -784,6 +860,21 @@ mod tests {
                 assert_eq!(left, after, "{question} {before:?}");
             }
         }
+    }
+
+    #[test]
+    fn each_desktop_opens_a_folder_and_selects_a_file() {
+        let commands = |desktop, path, select| reveal_commands(desktop, path, select).into_iter().map(|(program, args)| format!("{program} {}", args.join(" "))).collect::<Vec<_>>();
+        assert_eq!(commands(Desktop::Mac, "/w/mój plik", true), ["open -R /w/mój plik"]);
+        assert_eq!(commands(Desktop::Mac, "/w", false), ["open /w"]);
+        assert_eq!(commands(Desktop::Mac, "/w.app", false), ["open -R /w.app"]);
+        assert_eq!(commands(Desktop::Windows, "C:/w/mój plik.rs", true), [r#"explorer.exe /select,"C:\w\mój plik.rs""#]);
+        assert_eq!(commands(Desktop::Windows, "C:/w", false), [r#"explorer.exe "C:\w""#]);
+        assert_eq!(commands(Desktop::Wsl, r"\\wsl.localhost\u\w", false), [r"explorer.exe \\wsl.localhost\u\w"]);
+        assert_eq!(commands(Desktop::Linux, "/w", false), ["xdg-open /w"]);
+        let linux = commands(Desktop::Linux, "/w/a, b", true);
+        assert!(linux[0].starts_with("dbus-send ") && linux[0].ends_with("ShowItems array:string:file:///w/a%2C%20b string:"), "{linux:?}");
+        assert_eq!(linux[1], "xdg-open /w");
     }
 
     #[test]

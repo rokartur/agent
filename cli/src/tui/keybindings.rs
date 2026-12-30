@@ -10,6 +10,13 @@ use serde_json::Value;
 /// Two-step chords like `ctrl+x ctrl+e` expire after this duration.
 pub const CHORD_TIMEOUT: Duration = Duration::from_secs(1);
 
+const QWERTY: &[u8; 26] = b"qwertyuiopasdfghjklzxcvbnm";
+/// The letters on the `QWERTY` keys in Russian, Ukrainian, Belarusian, Greek, Hebrew and Arabic; a space where a key has none.
+/// shortcut: a phonetic layout (Bulgarian, Serbian) gets the Russian key; read the kitty protocol's base-layout key once
+/// crossterm reports it, 0.29 drops it.
+const LAYOUTS: [&str; 6] =
+    ["йцукенгшщзфывапролдячсмить", "йцукенгшщзфівапролдячсмить", "йцукенгшўзфывапролдячсміть", " ςερτυθιοπασδφγηξκλζχψωβνμ", "  קראטוןםפשדגכעיחלךזסבהנמצ", "ضصثقفغعهخحشسيبلاتنمئءؤر ىة"];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Action {
     ChatSubmit,
@@ -19,6 +26,8 @@ pub enum Action {
     ChatStashDraft,
     ChatCycleMode,
     ChatCycleThinking,
+    ChatEffortUp,
+    ChatEffortDown,
     ChatOpenModels,
     ChatCyclePinnedModel,
     ChatFast,
@@ -30,6 +39,10 @@ pub enum Action {
     AppRedraw,
     AppSuspend,
     ChatBackground,
+    /// Works while the git sidebar has the keys, so its key stays free to type in the prompt.
+    GitReveal,
+    NavBack,
+    NavForward,
 }
 
 impl Action {
@@ -42,6 +55,8 @@ impl Action {
             "chat:stashDraft" => Some(Self::ChatStashDraft),
             "chat:cycleMode" => Some(Self::ChatCycleMode),
             "chat:cycleThinking" => Some(Self::ChatCycleThinking),
+            "chat:effortUp" => Some(Self::ChatEffortUp),
+            "chat:effortDown" => Some(Self::ChatEffortDown),
             "chat:openModels" => Some(Self::ChatOpenModels),
             "chat:cyclePinnedModel" => Some(Self::ChatCyclePinnedModel),
             "chat:fast" => Some(Self::ChatFast),
@@ -53,6 +68,9 @@ impl Action {
             "app:redraw" => Some(Self::AppRedraw),
             "app:suspend" => Some(Self::AppSuspend),
             "chat:background" => Some(Self::ChatBackground),
+            "git:reveal" => Some(Self::GitReveal),
+            "nav:back" => Some(Self::NavBack),
+            "nav:forward" => Some(Self::NavForward),
             _ => None,
         }
     }
@@ -66,6 +84,8 @@ impl Action {
             Self::ChatStashDraft => "chat:stashDraft",
             Self::ChatCycleMode => "chat:cycleMode",
             Self::ChatCycleThinking => "chat:cycleThinking",
+            Self::ChatEffortUp => "chat:effortUp",
+            Self::ChatEffortDown => "chat:effortDown",
             Self::ChatOpenModels => "chat:openModels",
             Self::ChatCyclePinnedModel => "chat:cyclePinnedModel",
             Self::ChatFast => "chat:fast",
@@ -77,6 +97,9 @@ impl Action {
             Self::AppRedraw => "app:redraw",
             Self::AppSuspend => "app:suspend",
             Self::ChatBackground => "chat:background",
+            Self::GitReveal => "git:reveal",
+            Self::NavBack => "nav:back",
+            Self::NavForward => "nav:forward",
         }
     }
 }
@@ -234,6 +257,9 @@ impl Default for Keymap {
         bind(Action::ChatStashDraft, &["ctrl+s"]);
         bind(Action::ChatCycleMode, &["shift+tab", "alt+m"]);
         bind(Action::ChatCycleThinking, &["alt+t"]);
+        // Terminal.app sends Shift+Up and Shift+Down as plain arrows.
+        bind(Action::ChatEffortUp, &["shift+up", "ctrl+x ="]);
+        bind(Action::ChatEffortDown, &["shift+down", "ctrl+x -"]);
         bind(Action::ChatOpenModels, &["alt+p"]);
         bind(Action::ChatCyclePinnedModel, &["alt+shift+p"]);
         bind(Action::ChatFast, &["alt+o"]);
@@ -246,6 +272,9 @@ impl Default for Keymap {
         #[cfg(unix)]
         bind(Action::AppSuspend, &["ctrl+z"]);
         bind(Action::ChatBackground, &["ctrl+b"]);
+        bind(Action::GitReveal, &["f"]);
+        bind(Action::NavBack, &["alt+shift+left", "alt+h"]);
+        bind(Action::NavForward, &["alt+shift+right", "alt+l"]);
         Self { bindings, overridden: HashMap::new() }
     }
 }
@@ -352,7 +381,36 @@ impl Keymap {
     /// Resolves a single-stroke action from the user's overrides (or full map when `all` is true).
     pub fn resolve_override_single(&self, key: KeyEvent) -> Option<Action> {
         let stroke = KeyStroke::from_event(key);
-        self.overridden.iter().find_map(|(&action, chords)| chords.iter().any(|c| c.0.len() == 1 && c.0[0] == stroke).then_some(action))
+        self.overridden.iter().filter(|(action, _)| **action != Action::GitReveal).find_map(|(&action, chords)| chords.iter().any(|c| c.0.len() == 1 && c.0[0] == stroke).then_some(action))
+    }
+
+    /// A shortcut typed on a layout without Latin letters, as the Latin key in the same place: Ctrl+С is Ctrl+C.
+    /// A binding with the layout's own letter goes first.
+    pub fn latin(&self, mut key: KeyEvent) -> KeyEvent {
+        let KeyCode::Char(typed) = key.code else { return key };
+        if !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER) {
+            return key;
+        }
+        let stroke = KeyStroke::from_event(key);
+        if self.overridden.values().flatten().any(|chord| chord.0.contains(&stroke)) {
+            return key;
+        }
+        let small = typed.to_lowercase().next().unwrap_or(typed);
+        for layout in LAYOUTS {
+            if let Some(at) = layout.chars().position(|ch| ch == small && ch != ' ') {
+                if small != typed {
+                    key.modifiers |= KeyModifiers::SHIFT;
+                }
+                key.code = KeyCode::Char(char::from(QWERTY[at]));
+                return key;
+            }
+        }
+        key
+    }
+
+    pub fn is_bound(&self, action: Action, key: KeyEvent) -> bool {
+        let stroke = KeyStroke::from_event(key);
+        self.bindings[&action].iter().any(|chord| chord.0 == [stroke])
     }
 
     /// Resolves a two-stroke chord from the full keymap.
@@ -408,6 +466,24 @@ mod tests {
         assert_eq!(map.resolve_override_single(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)), Some(Action::ChatNewline));
         assert_eq!(map.keys_label(Action::ChatStashDraft), "(unbound)");
         assert!(map.is_overridden(Action::ChatStashDraft));
+    }
+
+    #[test]
+    fn a_shortcut_on_a_layout_without_latin_letters_is_the_key_in_that_place() {
+        assert!(LAYOUTS.iter().all(|layout| layout.chars().count() == QWERTY.len()));
+        let (map, _) = Keymap::parse(r#"{"chat:fast": "ctrl+shift+b", "chat:stashDraft": "ctrl+ы"}"#);
+        let latin = |ch, modifiers| map.latin(KeyEvent::new(KeyCode::Char(ch), modifiers));
+        for ch in ['с', 'ψ', 'ב', 'ؤ'] {
+            assert_eq!(latin(ch, KeyModifiers::SUPER), KeyEvent::new(KeyCode::Char('c'), KeyModifiers::SUPER), "{ch}");
+            assert_eq!(latin(ch, KeyModifiers::NONE).code, KeyCode::Char(ch), "typing stays as it is");
+        }
+        for (ch, modifiers) in [('и', KeyModifiers::CONTROL | KeyModifiers::SHIFT), ('И', KeyModifiers::CONTROL)] {
+            assert_eq!(map.resolve_override_single(latin(ch, modifiers)), Some(Action::ChatFast));
+        }
+        assert_eq!(map.resolve_override_single(latin('ы', KeyModifiers::CONTROL)), Some(Action::ChatStashDraft), "its own binding goes first");
+        for ch in ['c', 'ą', 'ø', 'ü'] {
+            assert_eq!(latin(ch, KeyModifiers::ALT).code, KeyCode::Char(ch));
+        }
     }
 
     #[test]
