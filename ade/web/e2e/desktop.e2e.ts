@@ -225,7 +225,7 @@ test("WIN-05, WIN-06: zoom steps the window by half a level, is kept for the nex
     await menuAction(app.page, "zoom-in");
     await expect.poll(shown).toBe(at(2));
     expect(await zoom()).toBe(1);
-    expect(await inner(), "the nested page is not zoomed by the window's zoom").toBe(innerActual);
+    await expect.poll(inner, "the nested page is not zoomed by the window's zoom").toBe(innerActual);
     // The tab's own zoom key, pressed in its page, zooms the tab and not the window.
     await pages.press(url, "=", "Equal");
     await expect(tab.getByRole("button", { name: "Reset zoom (110%)" })).toBeVisible();

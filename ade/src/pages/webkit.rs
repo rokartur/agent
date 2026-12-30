@@ -135,9 +135,11 @@ pub trait Native {
     /// Ends the page's process, for the end to end tests.
     #[cfg(feature = "driver")]
     fn crash(&self);
-    /// Its process, whether the inspector shows and the zoom the view gives it, for the end to end tests.
+    /// Its process and whether the inspector shows, for the end to end tests.
     #[cfg(feature = "driver")]
-    fn facts(&self) -> (i32, bool, f64);
+    fn facts(&self) -> (i32, bool);
+    /// How many of its view's pixels one of the page's is.
+    fn zoom(&self) -> f64;
     /// Turns the page's sound off or on, and says what it then is.
     fn mute(&self, muted: bool) -> Result<bool, String>;
     /// Shows the inspector.
@@ -225,12 +227,8 @@ pub struct Webkit {
     heard: Listener,
     outside: Box<dyn Fn(Outside)>,
     state: RefCell<State>,
-    /// The page's zoom without the part that makes an emulated size fit.
-    pub zoom: Cell<f64>,
     /// How much smaller than laid out an emulated size is drawn.
     pub fit: Cell<f64>,
-    /// The same with the size of the interface.
-    pub drawn: Cell<f64>,
     cx: AsyncApp,
     this: Weak<Webkit>,
 }
@@ -251,17 +249,8 @@ impl Deref for Webkit {
 
 impl Webkit {
     pub fn new(heard: Listener, cx: AsyncApp, outside: impl Fn(Outside) + 'static, native: impl FnOnce(Weak<Webkit>) -> Box<dyn Native>) -> Rc<Webkit> {
-        let engine = Rc::new_cyclic(|this: &Weak<Webkit>| Webkit {
-            native: native(this.clone()),
-            heard,
-            outside: Box::new(outside),
-            state: RefCell::default(),
-            zoom: Cell::new(1.),
-            fit: Cell::new(1.),
-            drawn: Cell::new(1.),
-            cx,
-            this: this.clone(),
-        });
+        let engine =
+            Rc::new_cyclic(|this: &Weak<Webkit>| Webkit { native: native(this.clone()), heard, outside: Box::new(outside), state: RefCell::default(), fit: Cell::new(1.), cx, this: this.clone() });
         engine.listen(OWN, TELL);
         for source in [PICK_SCRIPT, DRAG_SCRIPT] {
             engine.native.script(OWN, source, true);
@@ -470,7 +459,7 @@ impl Webkit {
             }
             "Page.captureScreenshot" => {
                 let clip = params.get("clip").map(|clip| {
-                    let side = |name: &str| clip[name].as_f64().unwrap_or_default() * self.zoom.get() * self.drawn.get();
+                    let side = |name: &str| clip[name].as_f64().unwrap_or_default() * self.zoom();
                     Clip { x: side("x"), y: side("y"), width: side("width"), height: side("height"), scale: clip["scale"].as_f64().unwrap_or(1.) }
                 });
                 let answer = move |png: Result<Vec<u8>, Failed>| {
@@ -611,7 +600,7 @@ impl Webkit {
         };
         // A script counts in the page's own pixels; the host counted in how much smaller an emulated size is drawn.
         let within = |side: &str| params[side].as_f64().unwrap_or_default() / self.fit.get();
-        let place = |side: &str| within(side) * self.zoom.get() * self.drawn.get();
+        let place = |side: &str| within(side) * self.zoom();
         let pointer = Pointer { kind, x: place("x"), y: place("y"), button: button(params["button"].as_str().unwrap_or_default()), held, clicks: params["clickCount"].as_i64().unwrap_or_default() };
         // A press takes the pointer along as well: what it was over before hears that it left.
         if (kind == Press::Down || (kind == Press::Move && held == Button::None)) && !self.native.hovers() {

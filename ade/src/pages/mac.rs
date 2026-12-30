@@ -721,7 +721,7 @@ impl Native for Mac {
     #[cfg(feature = "driver")]
     fn crash(&self) {
         // As a crash ends it: WebKit's own way to end the process is no crash to its delegate.
-        let (process, ..) = self.facts();
+        let (process, _) = self.facts();
         if process > 0 {
             // SAFETY: a signal to the page's process.
             unsafe { libc::kill(process, libc::SIGKILL) };
@@ -729,13 +729,18 @@ impl Native for Mac {
     }
 
     #[cfg(feature = "driver")]
-    fn facts(&self) -> (i32, bool, f64) {
+    fn facts(&self) -> (i32, bool) {
         // SAFETY: getters of the view and of its inspector.
         unsafe {
             let inspector: Option<Retained<AnyObject>> = msg_send![&*self.view, _inspector];
             let inspected = inspector.is_some_and(|inspector| msg_send![&*inspector, isVisible]);
-            (msg_send![&*self.view, _webProcessIdentifier], inspected, self.view.pageZoom())
+            (msg_send![&*self.view, _webProcessIdentifier], inspected)
         }
+    }
+
+    fn zoom(&self) -> f64 {
+        // SAFETY: on the main thread.
+        unsafe { self.view.pageZoom() }
     }
 
     fn store_cookies(&self, cookies: Vec<Cookie>, answer: async_channel::Sender<Result<Vec<String>, String>>) {
