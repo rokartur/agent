@@ -44,7 +44,8 @@ jobs:
       fail-fast: false
       matrix:
         task: [lint, test]
-        os: ${{ fromJSON(inputs.os || '["macos-latest", "windows-latest", "ubuntu-24.04"]') }}
+        # main skips macOS, as in cli.yml.
+        os: ${{ fromJSON(inputs.os || github.ref == 'refs/heads/main' && '["windows-latest", "ubuntu-24.04"]' || '["macos-latest", "windows-latest", "ubuntu-24.04"]') }}
     name: ${{ matrix.task }}-${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     env:
@@ -84,7 +85,7 @@ jobs:
         with:
           workspaces: ade
           key: ${{ matrix.task }}
-      - if: matrix.task == 'lint' && runner.os == 'macOS'
+      - if: matrix.task == 'lint' && runner.os == 'Linux'
         run: cargo fmt --check
       - if: matrix.task == 'lint'
         run: cargo clippy --all-targets --locked -- -D warnings
