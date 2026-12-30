@@ -2,6 +2,7 @@
 //! the protocol does not: refused addresses, new windows, downloads, permissions, dialogs, sound and lost pages.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
@@ -12,10 +13,11 @@ use gpui_kit::AsyncApp;
 use serde_json::{Value, json};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
-    CallDevToolsProtocolMethodCompletedHandler, ContentLoadingEventHandler, DevToolsProtocolEventReceivedEventHandler, DocumentTitleChangedEventHandler, DownloadStartingEventHandler,
-    HistoryChangedEventHandler, NavigationCompletedEventHandler, NavigationStartingEventHandler, NewWindowRequestedEventHandler, PermissionRequestedEventHandler, ProcessFailedEventHandler,
-    ScriptDialogOpeningEventHandler, SourceChangedEventHandler, take_pwstr,
+    CallDevToolsProtocolMethodCompletedHandler, ContentLoadingEventHandler, CreateCoreWebView2ControllerCompletedHandler, DevToolsProtocolEventReceivedEventHandler, DocumentTitleChangedEventHandler,
+    DownloadStartingEventHandler, HistoryChangedEventHandler, NavigationCompletedEventHandler, NavigationStartingEventHandler, NewWindowRequestedEventHandler, PermissionRequestedEventHandler,
+    ProcessFailedEventHandler, ScriptDialogOpeningEventHandler, SourceChangedEventHandler, take_pwstr,
 };
+use windows::Win32::UI::WindowsAndMessaging::HWND_MESSAGE;
 use windows::core::{BOOL, HSTRING, Interface as _, PWSTR};
 use wry::{WebContext, WebViewBuilder, WebViewBuilderExtWindows as _, WebViewExtWindows as _};
 
@@ -67,8 +69,36 @@ pub fn builder<'a>(profile: Option<&Path>) -> Result<WebViewBuilder<'a>, String>
     Ok(WebViewBuilder::new_with_web_context(context).with_incognito(profile.is_none()).with_browser_accelerator_keys(false).with_focused(false))
 }
 
+thread_local! {
+    /// A view out of sight for each profile that had a page: WebView2 drops the session cookies with a profile's last view.
+    static KEPT: RefCell<HashMap<PathBuf, Option<ICoreWebView2Controller>>> = RefCell::default();
+}
+
+/// Keeps `profile`, which `view` is in, until the app quits or forgets it.
+pub fn keep(profile: &Path, view: &wry::WebView) {
+    let profile = profile.to_path_buf();
+    if KEPT.with_borrow(|kept| kept.contains_key(&profile)) {
+        return;
+    }
+    KEPT.with_borrow_mut(|kept| kept.insert(profile.clone(), None));
+    let made = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(move |_, controller| {
+        KEPT.with_borrow_mut(|kept| {
+            if let Some(held) = kept.get_mut(&profile) {
+                *held = controller;
+            }
+        });
+        Ok(())
+    }));
+    // SAFETY: on the main thread, which the views belong to.
+    said(unsafe { view.environment().CreateCoreWebView2Controller(HWND_MESSAGE, &made) });
+}
+
 /// Deletes the data of a profile no page is open in. Its processes hold the files a while longer.
 pub fn forget(profile: &Path) {
+    if let Some(held) = KEPT.with_borrow_mut(|kept| kept.remove(profile)).flatten() {
+        // SAFETY: as in `keep`.
+        said(unsafe { held.Close() });
+    }
     let folder = folder(Some(profile));
     std::thread::spawn(move || {
         for _ in 0..20 {
@@ -122,6 +152,8 @@ pub fn engine(view: &wry::WebView, allows: Allows, heard: Listener, _: AsyncApp,
         _receivers: RefCell::default(),
     });
     engine.follow().map_err(|error| error.message())?;
+    // Chromium runs the scripts for new documents, which report the page's keys and sound, only with this domain on.
+    engine.protocol("Page.enable", &json!({}), |_| {});
     Ok(engine)
 }
 
@@ -396,6 +428,27 @@ fn press(view: &ICoreWebView2, button: &str, x: f64, y: f64) {
         let button = if kind == "mouseMoved" { "none" } else { button };
         protocol(view, "Input.dispatchMouseEvent", &json!({ "type": kind, "x": x, "y": y, "button": button, "clickCount": 1 }), |_| {});
     }
+}
+
+/// Whether a DevTools window inspects the page at `address`: only its title says so.
+#[cfg(feature = "driver")]
+pub fn inspected(address: &str) -> bool {
+    use windows::Win32::Foundation::{HWND, LPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowTextW};
+    unsafe extern "system" fn read(window: HWND, titles: LPARAM) -> BOOL {
+        let mut title = [0; 512];
+        // SAFETY: `titles` is the vector below, which outlives the call.
+        unsafe {
+            let length = GetWindowTextW(window, &mut title) as usize;
+            (*(titles.0 as *mut Vec<String>)).push(String::from_utf16_lossy(&title[..length]));
+        }
+        true.into()
+    }
+    let mut titles: Vec<String> = Vec::new();
+    // SAFETY: the callback runs only during the call.
+    let _ = unsafe { EnumWindows(Some(read), LPARAM(&raw mut titles as isize)) };
+    let page = address.split_once("://").map_or(address, |(_, page)| page).trim_end_matches('/');
+    titles.iter().any(|title| title.starts_with("DevTools") && title.contains(page))
 }
 
 #[cfg(feature = "driver")]

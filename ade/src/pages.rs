@@ -66,28 +66,32 @@ impl Page {
     }
 
     fn lay_out(&self, cx: &App) {
-        // A page is as large as the interface around it, and so are its pixels.
-        let fit = self.metrics.map_or(1., |metrics| metrics.scale);
-        let drawn = fit * f64::from(crate::look::scale(cx));
         // WebView2 counts what its protocol says in the page's own pixels by itself.
         #[cfg(not(windows))]
-        {
-            self.engine.zoom.set(self.zoom);
-            self.engine.fit.set(fit);
-            self.engine.drawn.set(drawn);
-        }
+        self.engine.fit.set(self.metrics.map_or(1., |metrics| metrics.scale));
         // The page's own size is what its view's counts at the zoom, cut off: a hair less keeps a whole one whole.
-        let zoom = self.zoom * drawn;
-        said(self.view.read(cx).set_zoom(if self.metrics.is_some() && zoom != 1. { zoom * (1. - 1e-6) } else { zoom }));
+        let zoom = self.zoom * self.drawn(cx);
+        said(self.view.read(cx).set_zoom(told(if self.metrics.is_some() && zoom != 1. { zoom * (1. - 1e-6) } else { zoom }, cx)));
         if !self.shown {
             said(self.view.read(cx).set_bounds(rect(self.bounds())));
         }
+    }
+
+    /// How much larger than laid out the page is drawn, its zoom aside. Its pixels stay the screen's while the interface
+    /// grows; a size it is told to have grows with its place.
+    fn drawn(&self, cx: &App) -> f64 {
+        self.metrics.map_or(1., |metrics| metrics.scale * f64::from(crate::look::scale(cx)))
     }
 
     fn paint(&self, cx: &App) {
         let dark = self.scheme.unwrap_or(crate::look::look(cx).dark);
         said(self.view.read(cx).set_theme(if dark { wry::Theme::Dark } else { wry::Theme::Light }));
     }
+}
+
+/// `zoom` as a web view is told it: on Linux GPUI's own adds the size of the interface.
+fn told(zoom: f64, cx: &App) -> f64 {
+    if cfg!(target_os = "linux") { zoom / f64::from(crate::look::scale(cx)) } else { zoom }
 }
 
 fn said(result: wry::Result<()>) {
@@ -123,6 +127,10 @@ fn opened(spec: Spec, cx: &mut App) -> Result<(), String> {
             cx.borrow().spawn(async move |cx| cx.update(|cx| changed(&label, change, cx))).detach();
         }
     };
+    #[cfg(windows)]
+    if let Some(profile) = &profile {
+        platform::keep(profile, view.read(cx).raw());
+    }
     let engine = platform::engine(view.read(cx).raw(), allows, heard, cx.to_async(), outside)?;
     let page = Page { view, window, engine, bounds, zoom: 1., metrics: None, scheme: None, shown: false };
     if hidden {
@@ -159,14 +167,15 @@ pub fn view(label: &str, cx: &App) -> Option<Entity<WebView>> {
 /// Holds `view`, a page the interface shows as a part of itself, and draws it as large as the interface.
 pub fn part(view: WebView, cx: &mut App) -> Entity<WebView> {
     cx.new(|cx| {
-        let mut drawn = crate::look::scale(cx);
+        let as_drawn = |cx: &App| told(crate::look::scale(cx).into(), cx);
+        let mut drawn = as_drawn(cx);
         if drawn != 1. {
-            said(view.set_zoom(drawn.into()));
+            said(view.set_zoom(drawn));
         }
         cx.observe_global::<crate::look::Look>(move |view: &mut WebView, cx| {
-            let now = crate::look::scale(cx);
+            let now = as_drawn(cx);
             if std::mem::replace(&mut drawn, now) != now {
-                said(view.set_zoom(now.into()));
+                said(view.set_zoom(now));
             }
         })
         .detach();
@@ -264,14 +273,15 @@ pub fn list(cx: &App) -> Vec<serde_json::Value> {
     pages
         .map(|(label, page)| {
             let view = page.view.read(cx);
-            let drawn = page.metrics.map_or(1., |metrics| metrics.scale) * f64::from(crate::look::scale(cx));
+            let drawn = page.drawn(cx);
             #[cfg(not(windows))]
-            let (process, inspected, zoom) = page.engine.facts();
+            let ((process, inspected), zoom) = (page.engine.facts(), page.engine.zoom());
+            let url = view.raw().url().unwrap_or_default();
             #[cfg(windows)]
-            let (process, inspected, zoom) = (0, false, page.zoom * drawn);
+            let (process, inspected, zoom) = (0, platform::inspected(&url), page.zoom * drawn);
             serde_json::json!({
                 "label": label,
-                "url": view.raw().url().unwrap_or_default(),
+                "url": url,
                 "shown": page.shown && view.visible(),
                 "process": process,
                 "inspected": inspected,

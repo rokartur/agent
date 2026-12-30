@@ -87,7 +87,8 @@ impl<'a> Page<'a> {
         // A click's navigation starts a moment after it.
         std::thread::sleep(Duration::from_millis(300));
         while Instant::now() < until {
-            if self.run("function () { return document.readyState; }", &[]).is_ok_and(|state| state == "complete") {
+            // WebView2 stands at a blank page, which is complete, until the first one comes.
+            if !super::loading(self.app, &self.id) && self.run("function () { return document.readyState; }", &[]).is_ok_and(|state| state == "complete") {
                 return;
             }
             std::thread::sleep(Duration::from_millis(250));
