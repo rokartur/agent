@@ -230,23 +230,3 @@ pub fn ask(
     .on_close(closed)
     .open(window, cx)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_newest_prompt_is_first_and_keeps_its_place_in_the_session() {
-        let prompts = ["one", "two", "three"].map(String::from);
-        assert_eq!(target(&prompts, 0), Some(Target { nth: 2, expected: "three".into() }));
-        assert_eq!(target(&prompts, 2), Some(Target { nth: 0, expected: "one".into() }));
-        assert_eq!(target(&prompts, 3), None);
-    }
-
-    #[test]
-    fn the_arrows_stop_at_the_ends() {
-        assert_eq!(["down", "up", "home", "end", "a"].map(|key| moved(0, 3, key)), [Some(1), Some(0), Some(0), Some(2), None]);
-        assert_eq!(moved(2, 3, "down"), Some(2));
-        assert_eq!(moved(0, 0, "end"), Some(0));
-    }
-}

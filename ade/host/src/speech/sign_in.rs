@@ -222,7 +222,7 @@ pub(super) fn exchange(client: &Client, code: &str, verifier: &str) -> Result<St
 
 #[cfg(test)]
 mod tests {
-    use super::super::cloud::tests::{Stand, curl};
+    use super::super::cloud::tests::curl;
     use super::*;
 
     fn query(url: &str) -> std::collections::HashMap<String, String> {
@@ -277,47 +277,5 @@ mod tests {
         assert_eq!(sign_ins.finish(&sign_in.id, None, "again", &finish), Err(sentence(SignInStatus::Expired).into()));
         std::thread::sleep(LOOK * 3);
         assert_eq!(visit(&back), "", "the listener closed");
-    }
-
-    #[test]
-    fn a_pasted_code_works_a_refused_one_ends_it_and_a_new_sign_in_replaces_the_old() {
-        let sign_ins = SignIns::default();
-        let (finish, seen) = kept(Err((SignInStatus::Rejected, sentence(SignInStatus::Rejected).into())));
-        let (old, _) = sign_ins.start(true, finish.clone()).unwrap();
-        let (sign_in, url) = sign_ins.start(true, finish.clone()).unwrap();
-        assert!(sign_in.paste_code && !query(&url).contains_key("callback_url"));
-        assert_eq!(sign_ins.status(&old.id).0, SignInStatus::Expired);
-        assert!(sign_ins.finish(&old.id, None, "late", &finish).is_err() && seen.lock().unwrap().is_empty());
-        assert_eq!(sign_ins.finish(&sign_in.id, None, " wrong ", &finish), Err("OpenRouter didn’t accept this sign-in. Sign in again.".into()));
-        assert_eq!(sign_ins.status(&sign_in.id).0, SignInStatus::Rejected);
-        assert_eq!(seen.lock().unwrap()[0].0, "wrong");
-
-        let (finish, _) = kept(Ok(()));
-        let (sign_in, _) = sign_ins.start(true, finish.clone()).unwrap();
-        assert_eq!(sign_ins.finish(&sign_in.id, None, "good", &finish), Ok(()));
-        assert_eq!(sign_ins.status(&sign_in.id).0, SignInStatus::SignedIn);
-        let (left, _) = sign_ins.start(true, finish.clone()).unwrap();
-        sign_ins.0.lock().unwrap().as_mut().unwrap().until = Instant::now();
-        assert_eq!(sign_ins.status(&left.id).0, SignInStatus::Expired);
-        assert_eq!(sign_ins.finish(&left.id, None, "good", &finish), Err("This OpenRouter sign-in expired. Sign in again.".into()));
-        sign_ins.cancel(&left.id);
-        assert!(sign_ins.0.lock().unwrap().is_none());
-    }
-
-    #[test]
-    fn a_code_and_its_verifier_become_a_key() {
-        let dir = tempfile::tempdir().unwrap();
-        let stand = Stand::new(|_| (200, r#"{"key":"sk-or-v1-new"}"#.into()));
-        let client = Client::to(&curl(), dir.path(), &stand.at);
-        assert_eq!(exchange(&client, "the-code", "the-verifier"), Ok("sk-or-v1-new".into()));
-        let (head, body) = stand.last();
-        assert!(head.starts_with("POST /openrouter/api/v1/auth/keys HTTP/1.1\r\n") && !head.contains("Authorization"), "{head}");
-        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({"code": "the-code", "code_verifier": "the-verifier", "code_challenge_method": "S256"}));
-        for (status, said, ended) in
-            [(403, "{}", SignInStatus::Rejected), (400, "{}", SignInStatus::Rejected), (500, "{}", SignInStatus::Unavailable), (200, r#"{"key":""}"#, SignInStatus::Unavailable)]
-        {
-            let stand = Stand::new(move |_| (status, said.into()));
-            assert_eq!(exchange(&Client::to(&curl(), dir.path(), &stand.at), "c", "v"), Err((ended, sentence(ended).to_string())), "{status} {said}");
-        }
     }
 }

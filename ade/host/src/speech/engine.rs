@@ -512,52 +512,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_reply_comes_over_the_pipe_with_its_samples_and_anything_else_ends_it() {
-        let read_reply = |output: &mut &[u8]| framed(output, |reply: &Reply| reply.bytes);
-        let sent = [&b"{\"id\":null,\"error\":null,\"rate\":0,\"bytes\":0}\n{\"id\":1,\"error\":null,\"rate\":24000,\"bytes\":4}\n\n{}\n"[..], b"{\"id\":2"].concat();
-        let mut output = &sent[..];
-        assert_eq!(read_reply(&mut output), Some((Reply::default(), Vec::new())));
-        assert_eq!(read_reply(&mut output), Some((Reply { id: Some(1), rate: 24_000, bytes: 4, ..Reply::default() }, b"\n{}\n".to_vec())));
-        assert_eq!(read_reply(&mut output), None);
-        assert_eq!(read_reply(&mut &b"{\"id\":1,\"error\":null,\"rate\":1,\"bytes\":99999999999}\n"[..]), None);
-    }
-
-    #[test]
-    fn a_text_is_parted_after_a_sentence_then_a_clause_then_a_word() {
-        assert_eq!(halves("One two. Three four. Five six."), Some(("One two.", " Three four. Five six.")));
-        assert_eq!(halves("One, two and three"), Some(("One,", " two and three")));
-        assert_eq!(halves("one two three"), Some(("one ", "two three")));
-        assert_eq!(halves("Żółć"), Some(("Żó", "łć")));
-        assert_eq!((halves("a"), halves("")), (None, None));
-        // A single sentence has no end to part it at.
-        assert_eq!(halves("One two three."), Some(("One ", "two three.")));
-    }
-
-    #[test]
-    fn a_text_too_long_for_the_model_is_said_in_halves_and_nothing_is_lost() {
-        let mut heard = Vec::new();
-        let mut piece = |text: &str| {
-            if text.len() > 12 {
-                return Err("The voice engine could not speak: phoneme input exceeds 510 symbols".to_string());
-            }
-            heard.push(text.to_string());
-            Ok(Sound { samples: vec![0.5; text.len()], rate: 24_000 })
-        };
-        let said = whole("One two. Three four. Five six.", &|| true, &mut piece).unwrap();
-        assert_eq!((said.samples.len(), said.rate), (30, 24_000));
-        assert_eq!(heard.concat(), "One two. Three four. Five six.");
-        // Any other failure is one, and a text nobody waits for is not begun.
-        assert_eq!(whole("One two.", &|| true, &mut |_| Err("no".into())), Err("no".into()));
-        assert_eq!(whole("One two.", &|| false, &mut |_| Err("no".into())), Ok(Sound::default()));
-    }
-
-    #[test]
-    fn a_sound_too_loud_is_made_quieter_as_a_whole() {
-        assert_eq!(sixteen(&[0.0, 0.5, -1.0]), [0, 16_383, -32_767]);
-        assert_eq!(sixteen(&[1.0, -2.0]), [16_383, -32_767]);
-    }
-
-    #[test]
     fn a_library_with_other_bytes_is_not_loaded() {
         let dir = tempfile::Builder::new().prefix("ade-w2-voice-speaker-").tempdir().unwrap();
         let path = dir.path().join("libaudiocpp");

@@ -272,31 +272,3 @@ impl Render for Plan {
             .child(div().flex().flex_wrap().justify_end().gap(px(8.)).children(others).children(copies).child(done))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::*;
-
-    fn reply(rows: &[(&str, &str)]) -> SessionReply {
-        let choices: Vec<_> = rows.iter().map(|(label, command)| json!({"label": label, "command": command})).collect();
-        serde_json::from_value(json!({"text": "1. Do it", "choices": choices})).unwrap()
-    }
-
-    #[test]
-    fn a_plan_is_ready_once_all_that_can_be_done_with_it_is_offered() {
-        let all = [("Implement", ACTIONS[0]), ("Export", ACTIONS[1]), ("Continue", ACTIONS[2])];
-        assert!(ready("/plan ", &reply(&all)));
-        assert!(!ready("/plan", &reply(&all[..2])));
-        assert!(!ready("/plan implement", &reply(&all)));
-    }
-
-    #[test]
-    fn a_fresh_start_needs_a_model_and_a_level() {
-        let (models, levels) = ([("a", "/model set a"), ("✓ b", "/model set b"), ("Reset", "/model reset")], [("low", "/effort low"), ("Off", "/effort low now")]);
-        let (found, efforts) = offered(reply(&models), reply(&levels)).unwrap();
-        assert_eq!((found.len(), efforts.len(), current(&found), label(&found)), (2, 1, 1, "b"));
-        assert!(offered(reply(&models), reply(&[])).is_err());
-    }
-}

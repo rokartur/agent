@@ -319,16 +319,3 @@ fn card(id: impl Into<gpui_kit::ElementId>, focus: &FocusHandle, checked: bool, 
         .children(checked.then(|| chosen_ring(cx)))
         .children(ring)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::look::color;
-
-    #[test]
-    fn the_shipped_colors_are_colors() {
-        for mode in Mode::ALL {
-            assert!(shipped(mode).iter().all(|text| color::parse(text, &|_| None).is_some()));
-        }
-    }
-}

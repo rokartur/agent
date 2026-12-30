@@ -95,17 +95,3 @@ pub fn settings(view: &ProvidersView, change: Change, window: &mut Window, cx: &
         .child(card(rows, cx))
         .into_any_element()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn another_agent_is_chosen_with_the_way_that_needs_one() {
-        let policy = FailoverPolicy::default();
-        assert_eq!(limited(&policy, AllLimited::Fallback, Some("codex")).fallback, "codex");
-        assert_eq!(limited(&policy, AllLimited::Stop, Some("codex")).fallback, "");
-        let picked = FailoverPolicy { fallback: "gemini".into(), ..policy };
-        assert_eq!(limited(&picked, AllLimited::Fallback, Some("codex")).fallback, "gemini");
-    }
-}

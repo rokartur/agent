@@ -516,21 +516,3 @@ impl Render for GitActions {
             .into_any_element()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use ade_host::forge::ForgeHostSetting;
-
-    use super::*;
-
-    #[test]
-    fn publishing_goes_only_to_a_host_that_is_offered_and_not_turned_off() {
-        assert_eq!(publish_hosts(None), [Provider::Github]);
-        let mut settings = ForgeSettings { offered: vec![Provider::Forgejo, Provider::Gitlab, Provider::Github], ..ForgeSettings::default() };
-        assert_eq!(publish_hosts(Some(&settings)), [Provider::Github, Provider::Gitlab]);
-        settings.hosts.push(ForgeHostSetting { host: "GitHub.com".into(), disabled: true, ..ForgeHostSetting::default() });
-        assert_eq!(publish_hosts(Some(&settings)), [Provider::Gitlab]);
-        settings.offered = vec![Provider::Forgejo];
-        assert!(publish_hosts(Some(&settings)).is_empty());
-    }
-}

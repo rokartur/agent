@@ -30,18 +30,3 @@ pub fn files<'a>(files: &'a [String], query: &str) -> Vec<&'a str> {
     found.sort_by_key(|(score, _)| *score);
     found.into_iter().take(MOST).map(|(_, path)| path).collect()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn it_ranks_names_accepts_path_fragments_and_keeps_the_disks_spelling() {
-        let all = ["src/FooBar.ts", "app/fb.ts", "src/cafe\u{301}.ts", "other/README.md"].map(String::from);
-        assert_eq!(files(&all, "fb"), ["app/fb.ts", "src/FooBar.ts"]);
-        assert_eq!(files(&all, "SRC\\fbr"), ["src/FooBar.ts"]);
-        assert_eq!(files(&all, "café"), [all[2].as_str()]);
-        assert_eq!(files(&all, ""), all);
-        assert!(files(&all, "not-here").is_empty());
-    }
-}

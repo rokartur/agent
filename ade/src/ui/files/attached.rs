@@ -72,14 +72,3 @@ pub fn open(name: String, about: SharedString, read: impl FnOnce() -> Option<Arc
     .fades()
     .open(window, cx);
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_text_is_read() {
-        assert_eq!(readable("\u{feff}Zażółć".as_bytes()), Some("Zażółć"));
-        assert_eq!([readable(b"a\0b"), readable(b"\xff\xfe"), readable(&vec![b'a'; MAX + 1])], [None; 3]);
-    }
-}

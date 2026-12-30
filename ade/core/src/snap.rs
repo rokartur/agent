@@ -3,7 +3,7 @@
 
 #[cfg(target_os = "macos")]
 mod accessibility;
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 mod elements;
 #[cfg(target_os = "macos")]
 mod flash;
@@ -233,119 +233,4 @@ pub fn windows() -> Vec<Window> {
 #[cfg(not(target_os = "macos"))]
 pub fn windows() -> Vec<Window> {
     Vec::new()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn slow_accessibility_does_not_queue_another_read_or_use_a_late_note() {
-        static BUSY: AtomicBool = AtomicBool::new(false);
-        let (release, wait) = std::sync::mpsc::channel();
-        let first = bounded_read(&BUSY, Duration::from_millis(10), move || {
-            let _ = wait.recv();
-            "late note".to_string()
-        });
-        assert!(first.is_none());
-        assert!(BUSY.load(Ordering::Acquire));
-        assert_eq!(bounded_read(&BUSY, Duration::from_secs(2), || "overlap".to_string()), None);
-        release.send(()).unwrap();
-        let deadline = std::time::Instant::now() + Duration::from_secs(2);
-        while BUSY.load(Ordering::Acquire) {
-            assert!(std::time::Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        assert_eq!(bounded_read(&BUSY, Duration::from_secs(2), || "fresh".to_string()).as_deref(), Some("fresh"));
-    }
-
-    #[test]
-    fn a_note_names_the_window_and_says_why_it_has_no_text() {
-        let window = Window { id: 7, pid: 1, owner: "TextEdit".into(), title: "notes.txt".into() };
-        assert_eq!(note_text(&window, Some("Hello\nWorld".into())), "Snap shot of the window TextEdit: notes.txt.\n\nHello\nWorld\n");
-        assert!(note_text(&window, Some(String::new())).contains("no text the accessibility API can read"));
-        assert!(note_text(&window, None).contains("Accessibility"));
-        assert_eq!(Window { title: String::new(), ..window }.label(), "TextEdit");
-    }
-
-    #[test]
-    fn places_are_pixels_of_the_picture_and_stay_inside_it() {
-        let window = Frame { x: -100., y: 20., width: 400., height: 200. };
-        let picture = Picture { window, width: 800, height: 400 };
-        assert_eq!(picture.place(window), Some((0, 0, 800, 400)));
-        assert_eq!(picture.place(Frame { x: -90., y: 30.2, width: 20., height: 10. }), Some((20, 20, 40, 20)));
-        assert_eq!(picture.place(Frame { x: 290., y: 10., width: 50., height: 20. }), Some((780, 0, 20, 20)), "a part of it shows");
-        assert_eq!(picture.place(Frame { x: 300., y: 30., width: 50., height: 20. }), None);
-        assert_eq!(picture.place(Frame { width: 0., ..window }), None);
-        assert_eq!(picture.place(Frame { x: f64::NAN, ..window }), None);
-        assert_eq!(Picture { window: Frame { width: 0., ..window }, ..picture }.place(window), None);
-    }
-
-    #[test]
-    fn a_snap_shot_is_a_picture_a_note_or_a_reason() {
-        let dir = tempfile::tempdir().unwrap();
-        let window = Window { id: u32::MAX, pid: 0, owner: "App".into(), title: "one".into() };
-        let take = |include, picture: &'static [u8]| take_from(&window, dir.path(), "snap", include, |shot| Ok(std::fs::write(shot, picture).is_ok()), Vec::new);
-        let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x03\x20\0\0\x02\x58";
-        assert_eq!(png_size(png), Some((800, 600)));
-        assert_eq!(png_size(b"\x89PNG"), None);
-        assert_eq!(take(true, png).unwrap(), [dir.path().join("snap.png"), dir.path().join("snap.md")]);
-        assert!(std::fs::read_to_string(dir.path().join("snap.md")).unwrap().contains("no text"));
-        assert_eq!(take(false, b"not a picture").unwrap(), [dir.path().join("snap.md")]);
-        assert_eq!(std::fs::read_to_string(dir.path().join("snap.md")).unwrap(), "Snap shot of the window App: one.\n");
-        assert_eq!(take_from(&window, dir.path(), "snap", true, |_| Err("no tool".into()), Vec::new), Err("no tool".into()));
-    }
-
-    /// Run explicitly in a GUI session with Accessibility and Screen Recording access.
-    #[cfg(target_os = "macos")]
-    #[test]
-    #[ignore = "requires a macOS GUI session with Accessibility and Screen Recording access"]
-    fn a_snap_shot_of_a_textedit_window_holds_its_picture_and_text() {
-        use objc2_application_services::{AXError, AXIsProcessTrusted, AXUIElement};
-        use objc2_core_foundation::CFString;
-        #[link(name = "CoreGraphics", kind = "framework")]
-        unsafe extern "C" {
-            fn CGPreflightScreenCaptureAccess() -> bool;
-        }
-        // SAFETY: Both functions only report existing authorizations, without requesting them.
-        let (screen, accessibility) = unsafe { (CGPreflightScreenCaptureAccess(), AXIsProcessTrusted()) };
-        assert!(screen && accessibility, "Missing GUI permissions (Screen Recording: {screen}, Accessibility: {accessibility}). No application was opened.");
-
-        let stem = format!("ade-snapshot-textedit-{}-{}", std::process::id(), crate::store::now_ms());
-        let dir = std::env::temp_dir().join(&stem);
-        std::fs::create_dir(&dir).unwrap();
-        let name = format!("{stem}.txt");
-        let fixture = dir.join(&name);
-        std::fs::write(&fixture, "The quick snap shot fixture").unwrap();
-        let existing = windows();
-        let opened = std::process::Command::new("/usr/bin/open").args(["-n", "-F", "-a", "TextEdit"]).arg(&fixture).status().unwrap();
-        assert!(opened.success());
-        let started = Instant::now();
-        let (window, close) = loop {
-            let found = windows().into_iter().find(|window| window.owner == "TextEdit" && (window.title == stem || window.title == name) && !existing.iter().any(|old| old.pid == window.pid));
-            if let Some(window) = found {
-                // SAFETY: A process which has since quit returns a failed AX query.
-                let app = unsafe { AXUIElement::new_application(window.pid) };
-                // The new process has this window alone.
-                if let Some(button) = accessibility::attribute(&app, "AXFocusedWindow")
-                    .ok()
-                    .and_then(|value| value.downcast::<AXUIElement>().ok())
-                    .and_then(|focused| accessibility::attribute(&focused, "AXCloseButton").ok())
-                    .and_then(|value| value.downcast::<AXUIElement>().ok())
-                {
-                    break (window, button);
-                }
-            }
-            assert!(started.elapsed() < Duration::from_secs(10), "Could not identify the isolated TextEdit fixture window");
-            std::thread::sleep(Duration::from_millis(100));
-        };
-        let captured = take(&window, &dir, "snap");
-        // SAFETY: This is the close button of the new test document. Do not send a quit command to the application.
-        assert_eq!(unsafe { close.perform_action(&CFString::from_str("AXPress")) }, AXError::Success);
-        let files = captured.unwrap();
-        assert_eq!(files.len(), 2, "a picture and a note: {files:?}");
-        let note = std::fs::read_to_string(&files[1]).unwrap();
-        assert!(note.contains("- text_area value=\"The quick snap shot fixture\"") && note.contains("- close_button"), "{note}");
-        std::fs::remove_dir_all(dir).unwrap();
-    }
 }

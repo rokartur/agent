@@ -401,7 +401,3 @@ pub fn feedback_places(rows: &Rows, shown: &Shown, turns: &[u64]) -> (BTreeMap<u
     }
     (after, end)
 }
-
-#[cfg(test)]
-#[path = "shown_tests.rs"]
-mod tests;

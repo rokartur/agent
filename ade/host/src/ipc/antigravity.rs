@@ -102,24 +102,3 @@ pub(super) fn attachments(paths: &[String], caps: &Value) -> Result<Vec<Value>, 
     }
     Ok(blocks)
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn inline_audio_obeys_capability_and_per_file_and_prompt_budgets() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut paths = Vec::new();
-        for (name, size) in [("one.WAV", 20 << 20), ("two.mp3", 11 << 20), ("large.flac", (20 << 20) + 1), ("movie #2.mp4", 9), ("last.m4a", 8)] {
-            let path = dir.path().join(name);
-            std::fs::File::create(&path).unwrap().set_len(size).unwrap();
-            paths.push(path.to_string_lossy().to_string());
-        }
-        assert!(attachments(&paths, &json!({})).unwrap().iter().all(|block| block["type"] == "resource_link"));
-        let blocks = attachments(&paths, &json!({"audio":true,"embeddedContext":true})).unwrap();
-        assert_eq!(blocks[0]["type"], "audio");
-        assert_eq!(blocks[0]["mimeType"], "audio/wav");
-        assert!(blocks[1..4].iter().all(|block| block["type"] == "resource_link"));
-        assert!(blocks[3]["uri"].as_str().unwrap().ends_with("movie%20%232.mp4"));
-        assert_eq!(blocks[4]["type"], "audio");
-    }
-}

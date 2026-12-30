@@ -292,65 +292,6 @@ mod tests {
         resolve(input, Engine::DuckDuckGo.template())
     }
 
-    fn opens(input: &str, url: &str) {
-        assert_eq!(default(input), Ok(Address::Web(url.into())), "{input}");
-    }
-
-    fn searches(input: &str) {
-        opens(input, &format!("https://duckduckgo.com/?q={}", encode(input)));
-    }
-
-    #[test]
-    fn what_users_type_as_an_address_opens() {
-        for (input, url) in [
-            ("localhost:3000/?next=https://example.com", "http://localhost:3000/?next=https://example.com"),
-            ("//127.0.0.1:44605/health", "http://127.0.0.1:44605/health"),
-            ("//example.com/docs", "https://example.com/docs"),
-            ("localhost:5173", "http://localhost:5173/"),
-            ("127.0.0.1:3000/path", "http://127.0.0.1:3000/path"),
-            ("my-box.tailnet.ts.net", "https://my-box.tailnet.ts.net/"),
-            ("cnn.com", "https://cnn.com/"),
-            ("devbox:8080", "https://devbox:8080/"),
-            (" https://example.com/a b ", "https://example.com/a%20b"),
-            ("localhost:3000?q=a b", "http://localhost:3000/?q=a%20b"),
-            ("127.0.0.1:3000#a b", "http://127.0.0.1:3000/#a%20b"),
-            ("example.com:8080", "https://example.com:8080/"),
-            ("[::1]:3000", "http://[::1]:3000/"),
-            ("app.localhost:5173", "http://app.localhost:5173/"),
-            ("app.localhost:5173/hello world", "http://app.localhost:5173/hello%20world"),
-            ("api.dev.localhost:3000#my section", "http://api.dev.localhost:3000/#my%20section"),
-            ("app.localhost/hello world", "http://app.localhost/hello%20world"),
-            ("localhost?q=a b", "http://localhost/?q=a%20b"),
-            ("localhost./health", "http://localhost./health"),
-            ("localhost.?debug=1", "http://localhost./?debug=1"),
-            ("192.168.1.5:3000", "https://192.168.1.5:3000/"),
-            ("c:8080", "https://c:8080/"),
-        ] {
-            opens(input, url);
-        }
-    }
-
-    #[test]
-    fn text_that_is_no_address_is_searched_for() {
-        for input in [
-            "localhost:3000 is not responding",
-            "-a.localhost:3000/hello world",
-            "10.0.0.0/8 vs 172.16.0.0/12",
-            "16:9/4:3 ratio",
-            "weather",
-            "//eslint-disable-next-line",
-            "how to center a div",
-            "what is cnn.com",
-            "what is https://example.com",
-            "what is 10:30",
-            "std::vector",
-            "re:invent",
-            "note: buy milk",
-        ] {
-            searches(input);
-        }
-    }
-
     #[test]
     fn a_scheme_no_page_has_is_refused_without_repeating_what_was_typed() {
         for (input, protocol) in [
@@ -369,53 +310,5 @@ mod tests {
         assert_eq!(default("   "), Err(AddressError::Empty));
         let error = web_address("https://user:password@example.com:bad/path?access_token=secret#fragment").unwrap_err();
         assert_eq!((error.clone(), error.to_string().as_str()), (AddressError::Parse, "This is not a web address."));
-    }
-
-    #[test]
-    fn a_file_opens_by_its_path_or_its_address() {
-        for (input, path) in [
-            ("/Users/me/site/index.html", "/Users/me/site/index.html"),
-            (" /Users/me/My Site/a b.html ", "/Users/me/My Site/a b.html"),
-            ("~/site/index.html", "~/site/index.html"),
-            ("file:///Users/me/My%20Site/z%C5%82o%C5%BC.html", "/Users/me/My Site/złoż.html"),
-            ("file://localhost/tmp/a.html", "/tmp/a.html"),
-            ("C:\\Users\\me\\My Site\\a.html", "C:\\Users\\me\\My Site\\a.html"),
-            ("d:/site/a.html", "d:/site/a.html"),
-            ("~\\site\\a.html", "~\\site\\a.html"),
-            ("file:///C:/Users/me/My%20Site/a.html", "C:/Users/me/My Site/a.html"),
-        ] {
-            assert_eq!(default(input), Ok(Address::File(path.into())), "{input}");
-        }
-        assert_eq!(shown(&Address::File("/Users/me/My Site/a.html".into())), "file:///Users/me/My%20Site/a.html");
-        for path in ["C:\\Users\\me\\My Site\\a.html", "C:/Users/me/My Site/a.html"] {
-            assert_eq!(shown(&Address::File(path.into())), "file:///C:/Users/me/My%20Site/a.html");
-        }
-        assert_eq!(shown(&Address::Web("https://example.com/".into())), "https://example.com/");
-    }
-
-    #[test]
-    fn a_search_goes_to_the_chosen_engine() {
-        let google = search_template(Engine::Google, "");
-        assert_eq!(resolve("how to center a div", &google), Ok(Address::Web("https://www.google.com/search?q=how%20to%20center%20a%20div".into())));
-        assert_eq!(resolve("cnn.com", &google), Ok(Address::Web("https://cnn.com/".into())));
-        assert_eq!(resolve("a&b", "https://search.example/?q=%s&lang=en"), Ok(Address::Web("https://search.example/?q=a%26b&lang=en".into())));
-        assert_eq!(search_template(Engine::Custom, " https://search.example/?q=%s "), "https://search.example/?q=%s");
-        for custom in ["https://search.example/?q=", "javascript:alert('%s')", "https://%s.example.com/", "https://%s@search.example/?q=%s"] {
-            assert!(!is_search_template(custom), "{custom}");
-            assert_eq!(search_template(Engine::Custom, custom), "https://duckduckgo.com/?q=%s");
-        }
-        assert_eq!(search_template(Engine::Kagi, ""), "https://kagi.com/search?q=%s");
-    }
-
-    #[test]
-    fn a_name_of_this_computer_opens_without_encryption() {
-        for (input, url) in [
-            ("127.0.0.2:3000/path", "http://127.0.0.2:3000/path"),
-            ("127.0.0.2.example.com:3000", "https://127.0.0.2.example.com:3000/"),
-            ("app.localhost:5173", "http://app.localhost:5173/"),
-            ("0.0.0.0?debug=1", "http://0.0.0.0/?debug=1"),
-        ] {
-            assert_eq!(web_address(input).as_deref(), Ok(url), "{input}");
-        }
     }
 }

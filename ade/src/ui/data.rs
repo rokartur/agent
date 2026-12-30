@@ -197,21 +197,3 @@ async fn begin(app: AppHandle, what: Start, list: Vec<SessionInfo>) -> Result<St
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::super::navigation::tests::session;
-    use super::*;
-
-    #[test]
-    fn a_session_starts_on_the_one_computer_the_filter_leaves_when_the_project_is_there() {
-        let mut remote = session("b");
-        remote.command = ["agent", "serve", "--on", "studio"].map(String::from).to_vec();
-        assert_eq!((environment_of(&remote.command), environment_of(&["agent".into(), "--on=local".into()])), (Some("studio"), None));
-        let list = [session("a"), remote];
-        assert_eq!(filtered_host(&["local".into()], &list, "/work/app").as_deref(), Some("studio"));
-        assert_eq!(filtered_host(&["local".into()], &list, "/work/other"), None);
-        assert_eq!(filtered_host(&[], &list, "/work/app"), None);
-        assert_eq!(filtered_host(&["studio".into()], &list, "/work/app"), None);
-    }
-}

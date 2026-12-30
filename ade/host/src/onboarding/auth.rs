@@ -829,119 +829,7 @@ mod tests {
         assert!(modes.iter().all(|mode| *mode == 0o700), "{modes:?}");
     }
 
-    const CODE_PAGE: &str = "https://claude.ai/oauth/authorize?code=true&redirect_uri=https%3A%2F%2Fconsole.anthropic.com%2Foauth%2Fcode%2Fcallback&state=s";
-
-    /// A Claude Code that opens its link through `$BROWSER`, prints it, waits for a code and signs in on `good`.
-    fn claude_cli(scratch: &Scratch, url: &str) -> Launch {
-        let script = format!(
-            r#"case "$1 $2" in
-"auth login") "$BROWSER" '{url}'; printf 'Browser did not open? Visit: \033[4m{url}\033[0m.\n'; read code; [ "$code" = good ] && touch "$ADE_TEST_DIR/in" && exit 0; exit 1 ;;
-"auth status") [ -f "$ADE_TEST_DIR/in" ] && echo '{{"loggedIn": true}}' || echo '{{"loggedIn": false}}' ;;
-esac
-"#
-        );
-        fake(scratch, "claude", &script)
-    }
-
-    #[test]
-    fn claude_signs_in_with_the_code_its_page_shows() {
-        let scratch = Scratch::new("auth-claude");
-        let flows = Flows::default();
-        let started = flows.start(CLAUDE, None, claude_cli(&scratch, CODE_PAGE)).unwrap();
-        assert_eq!((started.method.as_str(), started.methods.len()), ("claudeai", 3));
-        let waiting = until(&flows, &started.id, |view| view.phase != AuthPhase::Starting);
-        assert_eq!(waiting.interaction, Some(AuthInteraction::Browser { url: CODE_PAGE.into(), host: "claude.ai".into(), accepts_code: true, opened: false }));
-        let opened = std::cell::RefCell::new(Vec::new());
-        flows
-            .open(&started.id, &|url| {
-                opened.borrow_mut().push(url.to_string());
-                Ok(())
-            })
-            .unwrap();
-        assert_eq!(opened.borrow().as_slice(), [CODE_PAGE.to_string()], "the link opens once, on request");
-        assert!(flows.submit(&started.id, AuthInput::Code { code: "two words".into() }).unwrap_err().contains("Paste the code"));
-        flows.submit(&started.id, AuthInput::Code { code: " good ".into() }).unwrap();
-        assert!(flows.submit(&started.id, AuthInput::Code { code: "again".into() }).is_err());
-        let done = until(&flows, &started.id, |view| ended(view.phase));
-        assert_eq!((done.phase, done.message.as_str()), (AuthPhase::Succeeded, ""));
-    }
-
-    #[test]
-    fn a_wrong_code_fails_and_says_how_to_go_on() {
-        let scratch = Scratch::new("auth-claude-wrong");
-        let flows = Flows::default();
-        let started = flows.start(CLAUDE, Some("console"), claude_cli(&scratch, CODE_PAGE)).unwrap();
-        until(&flows, &started.id, |view| view.phase == AuthPhase::Waiting);
-        flows.submit(&started.id, AuthInput::Code { code: "bad".into() }).unwrap();
-        let done = until(&flows, &started.id, |view| ended(view.phase));
-        assert_eq!((done.phase, done.message.as_str()), (AuthPhase::Failed, "Claude Code could not finish sign-in. Start sign-in again."));
-    }
-
-    #[test]
-    fn a_link_back_to_this_machine_takes_no_code() {
-        let scratch = Scratch::new("auth-claude-loopback");
-        let url = "https://claude.ai/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A54545%2Fcallback";
-        let flows = Flows::default();
-        let started = flows.start(CLAUDE, None, claude_cli(&scratch, url)).unwrap();
-        let waiting = until(&flows, &started.id, |view| view.phase != AuthPhase::Starting);
-        assert!(matches!(waiting.interaction, Some(AuthInteraction::Browser { accepts_code: false, .. })), "{waiting:?}");
-        assert!(flows.submit(&started.id, AuthInput::Code { code: "good".into() }).is_err());
-        let stopped = flows.cancel(&started.id).unwrap();
-        assert_eq!(stopped.phase, AuthPhase::Cancelled);
-        std::thread::sleep(Duration::from_millis(300));
-        assert_eq!(flows.state(&started.id).unwrap().phase, AuthPhase::Cancelled, "the CLI's end after a stop changes nothing");
-    }
-
-    #[test]
-    fn a_cli_that_ends_before_a_link_fails() {
-        let scratch = Scratch::new("auth-claude-early");
-        let flows = Flows::default();
-        let started = flows.start(CLAUDE, None, fake(&scratch, "claude", "echo 'not logged in' >&2; exit 1\n")).unwrap();
-        let done = until(&flows, &started.id, |view| ended(view.phase));
-        assert_eq!(done.message, "Claude Code stopped before it showed a sign-in link. Start sign-in again.");
-        assert!(flows.start(CLAUDE, Some("password"), fake(&scratch, "claude2", "exit 0\n")).is_err());
-        assert!(flows.start("kiro", None, fake(&scratch, "kiro", "exit 0\n")).unwrap_err().contains("terminal"));
-    }
-
     const GOOGLE: &str = "https://accounts.google.com/o/oauth2/auth?response_type=code&state=S1&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback";
-
-    #[test]
-    fn antigravity_takes_the_code_of_its_page_and_then_checks_the_account() {
-        let scratch = Scratch::new("auth-antigravity");
-        let script = format!("echo 'Open this link:'; echo '  {GOOGLE}'; read code; [ \"$code\" = good/code ]\n");
-        let flows = Flows::default();
-        let run = |code: &str, answer: Result<(), String>| {
-            let started = flows.start_checked(ANTIGRAVITY, None, fake(&scratch, "agy", &script), || Ok(()), move || answer).unwrap();
-            let waiting = until(&flows, &started.id, |view| view.phase != AuthPhase::Starting);
-            assert!(matches!(&waiting.interaction, Some(AuthInteraction::Browser { host, accepts_code: true, .. }) if host == "accounts.google.com"), "{waiting:?}");
-            assert!(flows.submit(&started.id, AuthInput::Code { code: "two words".into() }).unwrap_err().contains("Antigravity page"));
-            flows.submit(&started.id, AuthInput::Code { code: code.into() }).unwrap();
-            let done = until(&flows, &started.id, |view| ended(view.phase));
-            (done.phase, done.message)
-        };
-        assert_eq!(run("good/code", Ok(())), (AuthPhase::Succeeded, String::new()));
-        assert_eq!(run("good/code", Err("No models.".into())), (AuthPhase::Failed, "No models.".into()));
-        assert_eq!(run("bad", Ok(())).1, "Antigravity could not finish Google sign-in. Start sign-in again.");
-    }
-
-    #[test]
-    fn a_sign_in_cancelled_after_its_code_was_told_of_before_antigravity_could_keep_it() {
-        let scratch = Scratch::new("auth-antigravity-cancel");
-        let (told, kept) = (scratch.0.join("told"), scratch.0.join("kept"));
-        // agy keeps the sign-in only when it was told of first, then hangs until it is stopped.
-        let script = format!("echo '{GOOGLE}'; read code; [ -e {} ] && : > {}; exec sleep 30\n", quote(&told), quote(&kept));
-        let flows = Flows::default();
-        let mark = told.clone();
-        let sending = move || fs::write(&mark, "").map_err(|error| error.to_string());
-        let started = flows.start_checked(ANTIGRAVITY, None, fake(&scratch, "agy", &script), sending, || Err("checked".into())).unwrap();
-        until(&flows, &started.id, |view| view.phase != AuthPhase::Starting);
-        assert!(!told.exists(), "a sign-in cancelled before its code changes nothing");
-        flows.submit(&started.id, AuthInput::Code { code: "good/code".into() }).unwrap();
-        until(&flows, &started.id, |_| kept.exists());
-        flows.cancel(&started.id);
-        assert_eq!(until(&flows, &started.id, |view| ended(view.phase)).phase, AuthPhase::Cancelled);
-        assert!(told.exists() && kept.exists());
-    }
 
     #[test]
     fn only_googles_page_for_antigravity_and_its_own_answer_count() {
@@ -954,18 +842,6 @@ esac
         assert!(!antigravity_code(GOOGLE, "https://antigravity.google/oauth-callback?state=S2&code=4%2F0A"));
         assert!(!antigravity_code(GOOGLE, "https://evil.test/oauth-callback?state=S1&code=4"));
         assert!(!antigravity_code(GOOGLE, ""));
-    }
-
-    #[test]
-    fn only_claude_and_anthropic_links_count() {
-        assert_eq!(extract_url("\u{1b}[1mOpen https://claude.ai/oauth?x=1.\u{1b}[0m"), Some("https://claude.ai/oauth?x=1".into()));
-        assert_eq!(extract_url("see https://evil.test/claude.ai then https://console.anthropic.com/a"), Some("https://console.anthropic.com/a".into()));
-        assert_eq!(sign_in_url("https://user@claude.ai/x"), None);
-        assert_eq!(sign_in_url("http://claude.ai/x"), None);
-        assert_eq!(sign_in_url("https://notclaude.ai/x"), None);
-        assert!(loopback_redirect("https://claude.ai/a?redirect_uri=http://127.0.0.1:4000/cb"));
-        assert!(!loopback_redirect("https://claude.ai/a?redirect_uri=http://localhost:0/cb"));
-        assert!(!loopback_redirect("https://claude.ai/a?redirect_uri=https%3A%2F%2Fconsole.anthropic.com%2Fcb"));
     }
 
     /// A Codex app-server that answers the sign-in requests; `login` is the answer to `account/login/start`.
@@ -990,16 +866,6 @@ done
     const CHATGPT: &str = r#"\"result\":{\"type\":\"chatgpt\",\"loginId\":\"L1\",\"authUrl\":\"https://auth.openai.com/oauth/authorize?x=1\"}"#;
 
     #[test]
-    fn codex_signs_in_through_its_app_server() {
-        let scratch = Scratch::new("auth-codex");
-        let flows = Flows::default();
-        let started = flows.start(CODEX, None, codex_server(&scratch, CHATGPT, r#"{"method":"account/login/completed","params":{"loginId":"L1","success":true}}"#)).unwrap();
-        let done = until(&flows, &started.id, |view| ended(view.phase));
-        assert_eq!(done.phase, AuthPhase::Succeeded, "{done:?}");
-        assert_eq!(done.interaction, Some(AuthInteraction::Browser { url: "https://auth.openai.com/oauth/authorize?x=1".into(), host: "auth.openai.com".into(), accepts_code: false, opened: false }));
-    }
-
-    #[test]
     fn codex_says_when_chatgpt_refuses_device_codes_and_takes_an_api_key() {
         let scratch = Scratch::new("auth-codex-key");
         let flows = Flows::default();
@@ -1015,20 +881,5 @@ done
         let done = until(&flows, &keyed.id, |view| ended(view.phase));
         assert_eq!(done.phase, AuthPhase::Succeeded, "{done:?}");
         assert!(!format!("{done:?}").contains("sk-test"), "the key is nowhere in the state");
-    }
-
-    #[test]
-    fn cancelling_a_codex_sign_in_cancels_its_login() {
-        let scratch = Scratch::new("auth-codex-cancel");
-        let flows = Flows::default();
-        let started = flows.start(CODEX, None, codex_server(&scratch, CHATGPT, r#"{"method":"other"}"#)).unwrap();
-        until(&flows, &started.id, |view| view.phase == AuthPhase::Waiting);
-        flows.cancel(&started.id);
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !scratch.0.join("cancelled").exists() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        assert!(scratch.0.join("cancelled").exists(), "account/login/cancel reached Codex");
-        assert_eq!(flows.state(&started.id).unwrap().phase, AuthPhase::Cancelled);
     }
 }

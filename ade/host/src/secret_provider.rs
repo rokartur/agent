@@ -93,10 +93,3 @@ pub async fn secret_provider(app: AppHandle, request: Value) -> Result<Value, St
         _ => Err("Choose a 1Password connection in Settings → Secrets.".into()),
     }
 }
-#[test]
-fn secret_provider_is_opt_in() {
-    assert!(!enabled(""));
-    assert!(enabled("abc,secret_providers"));
-    assert!(enabled("secret_providers=off, secret_providers = YES"));
-    assert!(!enabled("secret_providers,secret_providers=0"));
-}

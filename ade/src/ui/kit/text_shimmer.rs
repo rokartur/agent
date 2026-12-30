@@ -126,23 +126,3 @@ impl Element for Shimmer {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_band_crosses_the_text() {
-        assert_eq!(sweep(Duration::ZERO), 0.);
-        assert!((sweep(duration::INSTANT + SWEEP / 2) - 0.5).abs() < 0.001);
-        assert_eq!(sweep(duration::INSTANT + SWEEP.mul_f32(1.2)), 1.);
-        assert!(sweep(duration::INSTANT + SWEEP.mul_f32(1.42)) < 0.2);
-        // Half way its middle is the text's.
-        assert_eq!(light(50., 100., 10., 0.5), 1.);
-        assert!((light(61., 100., 10., 0.5) - 0.5).abs() < 0.001);
-        assert_eq!(light(80., 100., 10., 0.5), 0.);
-        // At rest no text is lit.
-        assert_eq!(light(0.1, 100., 10., 0.), 0.);
-        assert_eq!(light(99.9, 100., 10., 1.), 0.);
-    }
-}

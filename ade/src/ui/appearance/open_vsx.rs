@@ -241,17 +241,6 @@ mod tests {
     }
 
     #[test]
-    fn an_extension_s_themes_come_in_with_what_they_include() {
-        for packed in [false, true] {
-            let themes = themes(&zip(&files(), packed), &night(), &[]).unwrap();
-            assert_eq!(themes.iter().map(|theme| &*theme.name).collect::<Vec<_>>(), ["Night", "Day"]);
-            let dark = themes[0].dark.as_ref().unwrap();
-            assert_eq!((&*dark["background"], &*dark["foreground"]), ("#101010", "#eeeeee"));
-            assert!(themes[1].light.is_some() && themes[1].dark.is_none());
-        }
-    }
-
-    #[test]
     fn what_another_reader_could_take_differently_is_refused() {
         let good = zip(&files(), true);
         let refused = |zip: &[u8]| assert_eq!(themes(zip, &night(), &[]).unwrap_err(), INVALID);

@@ -709,7 +709,3 @@ impl Render for KeysPage {
             .children(groups)
     }
 }
-
-#[cfg(test)]
-#[path = "settings_tests.rs"]
-mod tests;

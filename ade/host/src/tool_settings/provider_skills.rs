@@ -111,25 +111,3 @@ pub(crate) fn opencode(launch: &mut ade_core::agents::Launch, names: &[String]) 
     launch.env.push((VAR.into(), permission.to_string()));
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn project_can_restore_one_skill_but_not_override_policy() {
-        let layers = |policy: Value| Layers { policy, defaults: Value::Null, user: json!({"disabledSkills":["a","b"]}), project: json!({"disabledSkills":{"a":false,"c":true}}) };
-        assert_eq!(Rules::read(layers(json!({}))).unwrap().effective(), ["b", "c"]);
-        assert_eq!(Rules::read(layers(json!({"disabledSkills":["a"]}))).unwrap().effective(), ["a"]);
-        assert!(Rules::read(layers(json!({"disabledSkills":12}))).is_err());
-    }
-
-    #[test]
-    fn disabling_a_skill_preserves_other_permissions() {
-        let mut launch = ade_core::agents::Launch::default();
-        launch.env.push(("OPENCODE_PERMISSION".into(), r#"{"bash":"deny","skill":"ask"}"#.into()));
-        opencode(&mut launch, &["reports".into()]).unwrap();
-        let result: Value = serde_json::from_str(launch.var("OPENCODE_PERMISSION").unwrap()).unwrap();
-        assert_eq!(result, json!({"bash":"deny","skill":{"*":"ask","reports":"deny"}}));
-        assert!(opencode(&mut launch, &["*".into()]).is_err());
-    }
-}

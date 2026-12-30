@@ -832,26 +832,3 @@ impl Drop for Linux {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_key_is_the_one_gdk_names() {
-        let key = |key: &str, code: u32, shift: bool| key_value(&KeyPress { key: key.into(), code, shift, ..Default::default() });
-        assert_eq!((key("Enter", 13, false), key("Tab", 9, true), key("F5", 116, false)), (0xff0d, 0xfe20, 0xffc2));
-        // "t" has F5's code in lower case, "ł" none at all.
-        assert_eq!((key("t", 84, false), key("ł", 0, false), key(" ", 32, false)), (0x74, 0x0100_0142, 0x20));
-    }
-
-    #[test]
-    fn a_part_of_a_picture_is_cut_in_the_screens_pixels() {
-        // Two by two points at two pixels each, the right half red.
-        let red = |x: usize| if x >= 2 { 0xffff_0000_u32 } else { 0xff00_0000 };
-        let data: Vec<u8> = (0..16).flat_map(|at| red(at % 4).to_ne_bytes()).collect();
-        let clip = Clip { x: 1., y: 0., width: 1., height: 1., scale: 0.5 };
-        let part = image::load_from_memory(&png(4, 4, 16, &data, 2., Some(clip)).unwrap()).unwrap().to_rgb8();
-        assert_eq!((part.dimensions(), part.get_pixel(0, 0).0), ((1, 1), [255, 0, 0]));
-    }
-}

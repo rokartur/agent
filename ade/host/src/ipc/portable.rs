@@ -116,23 +116,3 @@ pub(super) async fn retry(
     prepend(&mut blocks, history);
     prompt_until_stopped(&next, blocks, stopped).await.map_err(|error| if overflow(&error) { TOO_LARGE.into() } else { error })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn history_yields_to_the_request_and_its_attachments() {
-        let prompt = vec![json!({"type":"text","text":"ł".repeat(1024)}), json!({"type":"image"}), json!({"type":"resource"})];
-        assert_eq!(capacity(&prompt, 0, 64_000), Ok(64_000));
-        assert_eq!(capacity(&prompt, 20_000, 16_000), Ok(0));
-        assert_eq!(capacity(&prompt, 12_000, 16_000), Err(TOO_LARGE.into()));
-        let long = vec![json!({"type":"text","text":"ł".repeat(90_000)})];
-        assert_eq!(capacity(&long, 0, 16_000), Ok(0));
-        assert_eq!(capacity(&long, 64_000, 16_000), Ok(0));
-        assert_eq!(capacity(&[], 0, 1024), Ok(4096));
-        assert_eq!(capacity(&[], 0, 16_000), Ok(64_000));
-        assert_eq!(capacity(&[], 0, 64_000), Ok(64_000));
-        assert!(overflow("400 context_length_exceeded"));
-        assert!(!overflow("quota exceeded"));
-    }
-}

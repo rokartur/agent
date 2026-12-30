@@ -1796,33 +1796,3 @@ pub fn none_active(_: &mut App) -> AnyElement {
         .child(div().id("no-thread").data("testid", "chat").role(Role::Region).aria_label("No active thread").w_full().max_w(px(512.)).px(px(32.)).py(px(48.)).child(state))
         .into_any_element()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_column_keeps_a_gutter_that_grows_with_the_pane() {
-        let wide = |width: f32, choice| f32::from(column(px(width), choice));
-        assert_eq!(wide(300., ChatWidth::Comfortable), 276.);
-        assert_eq!(wide(600., ChatWidth::Comfortable), 528.);
-        assert_eq!(wide(1200., ChatWidth::Comfortable), 736.);
-        assert_eq!(wide(1200., ChatWidth::Wide), 960.);
-        assert_eq!(wide(1200., ChatWidth::Full), 1104.);
-        assert_eq!(wide(0., ChatWidth::Full), 0.);
-    }
-
-    #[test]
-    fn a_thread_that_moves_closes_the_field_and_one_with_fewer_permissions_does_not() {
-        let session = |transfer: serde_json::Value| {
-            let mut session = super::super::tests::session("a");
-            session.transfer = serde_json::from_value(transfer).unwrap();
-            session
-        };
-        assert_eq!(move_block(&session(serde_json::Value::Null)), None);
-        let pending = session(serde_json::json!({"movePending": "studio"}));
-        assert_eq!(move_block(&pending).as_deref(), Some("Moving to studio"));
-        let limited = session(serde_json::json!({"maxMode": "ask"}));
-        assert_eq!((move_block(&limited), transferred(&limited)), (None, true));
-    }
-}

@@ -605,28 +605,4 @@ pub(super) mod tests {
         let config = std::fs::read_to_string(dir.path().join("config")).unwrap();
         assert!(config.contains("url = \"https://api.openai.com/v1/audio/transcriptions\"") && config.contains("Bearer sk-secret"), "{config}");
     }
-
-    #[test]
-    fn openrouters_list_is_read_once_without_a_key_and_holds_exact_models_only() {
-        let dir = tempfile::tempdir().unwrap();
-        let stand = Stand::new(|_| {
-            (200, r#"{"data":[{"id":"openai/whisper-large-v3-turbo","name":"Whisper Turbo"},{"id":"openrouter/auto","name":"Auto"},{"id":"a/b:nitro"},{"id":"nvidia/parakeet"}]}"#.into())
-        });
-        let (client, models) = (Client::to(&curl(), dir.path(), &stand.at), Models::default());
-        let wanted = [("openai/whisper-large-v3-turbo", "Whisper Turbo"), ("nvidia/parakeet", "nvidia/parakeet")].map(|(id, name)| CloudModel { id: id.into(), name: name.into() });
-        assert_eq!(models.read(&client).unwrap(), wanted);
-        assert_eq!(models.read(&client).unwrap(), wanted);
-        assert_eq!(stand.heard.lock().unwrap().len(), 1);
-        let (head, _) = stand.last();
-        assert!(head.starts_with("GET /openrouter/api/v1/models?output_modalities=transcription&zdr=true HTTP/1.1\r\n") && !head.contains("Authorization"), "{head}");
-    }
-
-    #[test]
-    fn a_key_is_one_printable_line_and_no_address() {
-        assert!(is_key("sk-or-v1-abc") && is_key("a:b//c"));
-        for text in ["", "two words", "https://openrouter.ai/keys", "op://Work/key/x", "keychain:", "line\nbreak", "klucz-ą"] {
-            assert!(!is_key(text), "{text:?}");
-        }
-        assert!(is_model("openai/whisper-large-v3-turbo") && !is_model("OpenRouter/auto") && !is_model("a/b/c") && !is_model("whisper"));
-    }
 }

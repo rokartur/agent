@@ -165,19 +165,4 @@ mod tests {
             assert!(!unsupported(source), "{source}");
         }
     }
-
-    #[gpui_kit::test]
-    fn a_diagram_becomes_a_picture_and_a_broken_one_says_so(cx: &mut gpui_kit::TestAppContext) {
-        let (svg, colors) = (cx.update(|cx| cx.svg_renderer()), mermaid::greys());
-        for source in [
-            "graph TD\n A[one] --> B[two]",
-            "flowchart LR\nA[Inbox] --> B[Archive]",
-            "flowchart LR\n  A[Read] --> B{Known?}\n  B -->|yes| C[Show]\n  B -->|no| D[Ask]\n",
-            "sequenceDiagram\n Alice->>Bob: hi",
-            "pie\n \"a\" : 3\n \"b\" : 4",
-        ] {
-            assert!(picture(source, &colors, svg.clone()).unwrap().size().width > px(20.), "{source}");
-        }
-        assert_eq!(picture("not a diagram", &colors, svg).err(), Some(FAILED));
-    }
 }

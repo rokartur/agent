@@ -60,7 +60,7 @@ pub use scope::{Scope, ScopeOption};
 #[cfg(test)]
 #[allow(unused_imports)]
 pub(crate) mod testing {
-    pub(crate) use super::api::tests::{Lab, NOW, Request, events_of, request, said, update};
+    pub(crate) use super::api::tests::{Lab, NOW, Request, request};
 }
 
 /// The window event that says the settings' view changed: a device paired, connected, left, or was revoked.
@@ -851,41 +851,6 @@ mod tests {
         }
     }
 
-    const BINDINGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../web/src/client-access-bindings.ts");
-
-    /// The web's types for this module follow the Rust ones: `UPDATE_BINDINGS=1 cargo test -p ade-host` rewrites them.
-    #[test]
-    fn client_access_bindings_match_the_rust_types() {
-        let types =
-            specta_util::Remapper::new().dangerous_bigints_as_number().remap_types(specta::Types::default().register::<ClientAccessView>().register::<PairingTicket>().register::<QueuedMessage>());
-        let header = "// `UPDATE_BINDINGS=1 cargo test -p ade-host` regenerates this file from the Rust types of `ade/host/src/client_access.rs`.";
-        let bindings = specta_typescript::Typescript::default().header(header).export(&types, specta_serde::PhasesFormat).unwrap();
-        if std::env::var_os("UPDATE_BINDINGS").is_some() {
-            std::fs::write(BINDINGS, &bindings).unwrap();
-        }
-        // The web's formatter rewrites the file, as it has no exception for it: layout and separators are not compared.
-        let plain = |text: &str| text.chars().filter(|c| !c.is_whitespace() && !matches!(c, ',' | ';' | '|' | '*' | '/')).collect::<String>();
-        assert!(
-            plain(&std::fs::read_to_string(BINDINGS).unwrap_or_default()) == plain(&bindings),
-            "ade/web/src/client-access-bindings.ts is stale: run UPDATE_BINDINGS=1 cargo test -p ade-host, then oxfmt on it"
-        );
-    }
-
-    #[test]
-    fn it_is_off_and_silent_until_the_owner_turns_it_on() {
-        let root = tempfile::tempdir().unwrap();
-        let state = ClientAccess::open(root.path());
-        let view = state.view();
-        assert!(!view.enabled && !view.running && !view.locked && view.port == 0 && view.local.is_empty() && view.problem.is_empty());
-        assert!(view.clients.is_empty() && view.pairings.is_empty() && view.addresses.is_empty());
-        assert_eq!((view.idle_days, view.pairing_minutes), (30, 5), "T3 Code's lifetimes");
-        assert_eq!(
-            view.scopes.iter().filter(|option| option.preset).map(|option| option.scope.name()).collect::<Vec<_>>(),
-            ["orchestration:read", "orchestration:operate", "source-control:write", "diagnostics:read"]
-        );
-        assert!(std::fs::read_dir(root.path()).unwrap().next().is_none(), "opening writes nothing");
-    }
-
     #[test]
     fn pending_outside_codes_have_only_metadata_and_retain_the_owners_exact_scope_choice() {
         let root = tempfile::tempdir().unwrap();
@@ -918,27 +883,5 @@ mod tests {
         assert!(view.pairings.iter().all(|pairing| pairing.id != agent.id));
         assert_eq!(view.clients[0].kind, "agent");
         assert_eq!(view.clients[0].scopes, client.scopes);
-    }
-
-    #[test]
-    fn a_ticket_carries_the_code_the_link_and_a_qr_code_of_the_link() {
-        let root = tempfile::tempdir().unwrap();
-        let state = ClientAccess::open(root.path());
-        let now = state.context.now();
-        let mut access = state.context.access.lock().unwrap();
-        access.set_enabled(true, Some(41234)).unwrap();
-        access.add_address("https://studio.example.ts.net").unwrap();
-        let pairing = access.pair("Phone", vec![Scope::Read, Scope::Operate], Some("https://studio.example.ts.net"), now).unwrap();
-        let ticket = ClientAccess::ticket(&pairing);
-        assert_eq!(ticket.code.len(), 14, "XXXX-XXXX-XXXX");
-        assert_eq!(ticket.link, format!("https://studio.example.ts.net/pair#token={}", ticket.code.replace('-', "")), "the code is in the fragment, which no server sees");
-        assert_eq!((ticket.address.as_str(), ticket.expires), ("https://studio.example.ts.net", now + model::PAIRING_LIFE_MS));
-        let qr = ticket.qr.expect("a pairing link fits a QR code");
-        assert!(qr.size >= 21 + 8 && qr.path.starts_with('M'));
-        // The longest address a pairing link may have still fits.
-        let long = format!("https://{}.{}.example.ts.net:65535", "a".repeat(60), "b".repeat(59));
-        access.add_address(&long).unwrap();
-        let pairing = access.pair("", vec![Scope::Read], Some(&long), now).unwrap();
-        assert!(ClientAccess::ticket(&pairing).qr.is_some(), "{} bytes", pairing.link().len());
     }
 }

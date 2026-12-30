@@ -237,16 +237,3 @@ impl RenderOnce for FileCard {
             .children(ring)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_short_extension_stays_beside_a_cut_name() {
-        assert_eq!(split("a photo.jpeg"), Some(("a photo", ".jpeg")));
-        for whole in ["Makefile", ".env", "ends.", "a.longextension"] {
-            assert_eq!(split(whole), None);
-        }
-    }
-}

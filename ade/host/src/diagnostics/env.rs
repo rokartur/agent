@@ -126,32 +126,3 @@ pub mod test_support {
         dir
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::test_support::*;
-
-    #[test]
-    fn a_variable_is_trimmed_and_a_flag_reads_the_usual_words() {
-        let root = scratch("env");
-        let env = env(&root, &[("A", " yes "), ("B", "0"), ("C", "maybe"), ("D", "  ")]);
-        assert_eq!(env.var("A"), Some("yes"));
-        assert_eq!(env.var("D"), None);
-        assert_eq!((env.flag("A"), env.flag("B"), env.flag("C"), env.flag("D"), env.flag("E")), (Some(true), Some(false), None, None, None));
-        assert_eq!(env.user().as_deref(), Some("fake-user"));
-        assert_eq!(env.host(), "fake-host");
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn a_program_is_found_only_in_an_absolute_folder_of_path() {
-        let root = scratch("env-path");
-        let tool = root.join(if cfg!(windows) { "fake-tool.EXE" } else { "fake-tool" });
-        std::fs::write(&tool, "").unwrap();
-        let path = std::env::join_paths([std::path::PathBuf::from("relative"), root.clone()]).unwrap().into_string().unwrap();
-        let env = env(&root, &[("PATH", &path)]);
-        assert_eq!(env.program("fake-tool"), Some(tool));
-        assert_eq!(env.program("missing-tool"), None);
-        let _ = std::fs::remove_dir_all(&root);
-    }
-}

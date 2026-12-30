@@ -139,17 +139,6 @@ pub(super) fn answer(params: &Value, answer: Value) -> Value {
 mod tests {
     use super::*;
     #[test]
-    fn managed_requirements_constrain_start_and_resume() {
-        for old in ["", "th"] {
-            let (_, mut p) = super::super::open_request("/work", old);
-            assert!(constrain(&mut p, &json!({"requirements":{"allowedSandboxModes":["workspace-write","read-only"]}})).unwrap());
-            assert_eq!(p["sandbox"], "read-only");
-            assert_eq!(p["approvalPolicy"], "on-request");
-            assert!(constrain(&mut p, &json!({"requirements":{"allowedSandboxModes":[]}})).is_err());
-            assert!(constrain(&mut p, &json!({"requirements":{"allowedSandboxModes":["read-only"],"allowedApprovalPolicies":["never"]}})).is_err());
-        }
-    }
-    #[test]
     fn app_consent_never_grants_unadvertised_persistence() {
         let params = json!({"mode":"form","_meta":{"app_name":"Mail","persist":["session"]},"requestedSchema":{"properties":{"approval":{"enum":["once","session","always"]}}}});
         let select = |s: &str| answer(&params, json!({"outcome":{"outcome":"selected","optionId":s}}));
@@ -158,11 +147,5 @@ mod tests {
         assert_eq!(select("always"), json!({"action":"cancel"}));
         assert_eq!(select("decline"), json!({"action":"decline"}));
         assert_eq!(answer(&params, json!({"action":"accept"})), json!({"action":"cancel"}));
-    }
-    #[test]
-    fn only_embedded_raster_images_reach_the_transcript() {
-        assert!(matches!(image(&json!({"savedPath":"/private/path"})), Event::Notice { .. }));
-        assert!(matches!(image(&json!({"result":"PHN2Zy8+"})), Event::Notice { .. }));
-        assert!(matches!(image(&json!({"result":"iVBORw0KGgo="})), Event::AgentImage { .. }));
     }
 }

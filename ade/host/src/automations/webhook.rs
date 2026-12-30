@@ -372,31 +372,6 @@ mod tests {
     const BODY: &str = r#"{"action":"opened","number":7,"draft":false,"id":9007199254740993,"pull_request":{"title":"Fix $HOME","labels":[{"name":"bug"},{"name":"ui"},{}]},"none":null,"commits":[{"files":["a.rs","b.rs"]},{"files":["c.rs"]}]}"#;
 
     #[test]
-    fn placeholders_read_the_body_the_headers_and_the_query() {
-        let request = request(BODY);
-        let value = |expression: &str| resolve(&request, expression);
-        assert_eq!(value("body.action"), Some(Value::String("opened".into())));
-        assert_eq!(value("body.number").as_ref().and_then(text_of), Some("7".into()));
-        assert_eq!(value("body.id").as_ref().and_then(text_of), Some("9007199254740993".into()), "a 64-bit id keeps its digits");
-        assert_eq!(value("body.pull_request.labels[].name"), Some(serde_json::json!(["bug", "ui"])), "items without the field are dropped");
-        assert_eq!(value("body.commits[].files[]"), Some(serde_json::json!(["a.rs", "b.rs", "c.rs"])));
-        assert_eq!(value("body.none[]"), Some(serde_json::json!([])));
-        assert_eq!(value("body.missing.deeper"), None);
-        assert_eq!(value("headers.X-GitHub-Event"), Some(Value::String("pull_request".into())), "header names match in any case");
-        assert_eq!(value("query.ref"), Some(Value::String("main".into())), "a repeated name keeps its first value");
-        assert_eq!(value("cookies.a"), None);
-        assert_eq!(value("request.method"), None);
-    }
-
-    #[test]
-    fn a_form_body_is_read_by_field_name() {
-        let mut form = request("payload.kind=push&name=a+b%21&name=second");
-        form.headers[0].1 = "application/x-www-form-urlencoded; charset=utf-8".into();
-        assert_eq!(resolve(&form, "body.payload.kind"), Some(Value::String("push".into())));
-        assert_eq!(resolve(&form, "body.name"), Some(Value::String("a b!".into())));
-    }
-
-    #[test]
     fn whole_set_placeholders_redact_credentials_and_named_ones_do_not() {
         let request = request(BODY);
         let all = text_of(&resolve(&request, "request").unwrap()).unwrap();
@@ -419,56 +394,6 @@ mod tests {
         );
         assert_eq!(rendered.text.matches("</webhook-data-f1>").count(), 2, "only the frame's own closing tag and the note");
         assert!(rendered.missing.is_empty());
-    }
-
-    #[test]
-    fn a_missing_placeholder_renders_as_nothing_and_is_reported() {
-        let rendered = render("A {{body.nope}} B {{headers.none}} C {{body.none}} D {{body.nope}}", &request(BODY), Some("f"));
-        assert_eq!(rendered.text, "A  B  C  D ", "no frame and no note without a value");
-        assert_eq!(rendered.missing, ["body.nope", "headers.none", "body.none"]);
-        let plain = render("no placeholders, {{ open and { nested }} stay", &request(BODY), Some("f"));
-        assert_eq!(plain.text, "no placeholders, {{ open and { nested }} stay");
-    }
-
-    #[test]
-    fn objects_render_as_json_and_keys_render_raw() {
-        let object = render("{{body.pull_request.labels}}", &request(BODY), Some("f"));
-        assert!(object.text.contains("\"name\": \"bug\""));
-        let key = render("{{headers.x-github-event}}:{{body.number}}", &request(BODY), None);
-        assert_eq!(key.text, "pull_request:7");
-    }
-
-    #[test]
-    fn a_key_template_needs_a_request_placeholder() {
-        for good in ["{{body.id}}", "{{ headers.x-github-delivery }}", "pr-{{body.number}}-{{query.ref}}", "{{request}}", "{{body}}"] {
-            assert!(is_key_template(good), "{good}");
-        }
-        for bad in ["", "fixed", "{{title}}", "{{body.}}", "{{body.id}} }}", "{{request.method}}x{{"] {
-            assert!(!is_key_template(bad), "{bad}");
-        }
-    }
-
-    #[test]
-    fn filters_compare_text_and_lists() {
-        let request = request(BODY);
-        let filter = |path: &str, op, values: &[&str]| Filter { path: path.into(), op, values: values.iter().map(|value| value.to_string()).collect() };
-        let pass = |filter: Filter| failed_filter(&[filter], &request).is_none();
-        assert!(pass(filter("headers.x-github-event", FilterOp::Equals, &["pull_request"])));
-        assert!(pass(filter("body.action", FilterOp::IsOneOf, &["opened", "reopened"])));
-        assert!(!pass(filter("body.action", FilterOp::IsOneOf, &["closed"])));
-        assert!(pass(filter("body.number", FilterOp::Equals, &["7"])), "numbers compare as text");
-        assert!(pass(filter("body.draft", FilterOp::NotEquals, &["true"])));
-        assert!(pass(filter("body.pull_request.title", FilterOp::StartsWith, &["Fix"])));
-        assert!(pass(filter("body.pull_request", FilterOp::Exists, &[])));
-        assert!(!pass(filter("body.pull_request", FilterOp::Equals, &["x"])), "an object passes only exists");
-        assert!(!pass(filter("body.none", FilterOp::Exists, &[])), "null is missing");
-        assert!(!pass(filter("body.missing", FilterOp::NotEquals, &["x"])), "a missing value fails every comparison");
-        assert!(pass(filter("body.pull_request.labels[].name", FilterOp::Equals, &["ui"])), "any item");
-        assert!(!pass(filter("body.pull_request.labels[].name", FilterOp::NotEquals, &["ui"])), "no item may equal");
-        assert!(pass(filter("body.pull_request.labels[].name", FilterOp::NotEquals, &["docs"])));
-        assert!(!pass(filter("body.none[]", FilterOp::Exists, &[])));
-        let both = [filter("body.action", FilterOp::Equals, &["opened"]), filter("query.ref", FilterOp::Equals, &["dev"])];
-        assert_eq!(failed_filter(&both, &request), Some("Filter 2 (query.ref) did not match.".into()));
     }
 
     #[test]

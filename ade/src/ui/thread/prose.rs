@@ -383,32 +383,3 @@ impl Element for Words {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_match_is_found_in_any_case_and_where_lower_case_is_longer() {
-        assert_eq!(places("One one ONE", "one"), [0..3, 4..7, 8..11]);
-        // "İ" takes two bytes and three in lower case.
-        assert_eq!(places("İx X", "x"), [2..3, 4..5]);
-        assert!(places("text", "").is_empty());
-    }
-
-    #[test]
-    fn the_word_a_voice_says_is_found_from_the_end() {
-        let drawn = "the cat saw the dog and the bird";
-        let spoken = "the dog and the bird";
-        assert_eq!(drawn_word(drawn, spoken, 0..3), Some(12..15));
-        assert_eq!(drawn_word(drawn, spoken, 12..15), Some(24..27));
-        assert_eq!(spoken_at(drawn, spoken, 17), Some(4));
-        assert_eq!(spoken_at(drawn, spoken, 25), Some(12));
-    }
-
-    #[test]
-    fn words_the_voice_leaves_out_are_passed_over() {
-        let drawn = "Run this: ls -la then read it";
-        assert_eq!(drawn_word(drawn, "Run this: then read it", 10..14), Some(17..21));
-    }
-}

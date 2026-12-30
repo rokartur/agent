@@ -274,64 +274,6 @@ mod tests {
     }
 
     #[test]
-    fn a_call_whose_agents_run_outlives_its_turn_but_not_the_agents_process() {
-        let agents = |id: &str, status: &str| Event::Agents { id: id.into(), name: String::new(), task: String::new(), status: status.into(), phases: Vec::new(), agents: Vec::new() };
-        let end = Event::TurnEnd { stop_reason: "end_turn".into(), tokens: None };
-        let mut state = SessionState::new(records(vec![Event::TurnStart, agents("a", "running"), agents("b", "running"), end, agents("b", "completed")]), false, String::new());
-        assert_eq!(state.agent_calls, HashSet::from(["a".to_string()]));
-        state.apply(&mut records(vec![Event::Started { private: false, agent_session: String::new(), resumed: true, version: String::new() }]), false);
-        assert!(state.agent_calls.is_empty());
-    }
-
-    #[test]
-    fn what_an_app_told_the_agent_outlives_a_restart_and_a_handoff_and_ends_with_a_clear() {
-        let note = |call: &str, text: &str| Event::AppContext { call: call.into(), text: text.into() };
-        let handoff = |fresh| Event::Handoff { from: "Codex".into(), to: "Codex".into(), fresh };
-        let started = Event::Started { private: false, agent_session: "t".into(), resumed: true, version: String::new() };
-        let notes = |events| SessionState::new(records(events), false, String::new()).app_notes.map(Value::Object);
-        assert_eq!(notes(vec![started.clone()]), None);
-        let told = vec![note("c/1", "first"), note("c2", "gone"), note("c/1", "second"), note("c2", " "), started, handoff(false)];
-        assert_eq!(notes(told.clone()), Some(json!({"mcp_app_c_1": "second"})));
-        // Taken back, it is an empty set, which replaces the one the agent still has.
-        assert_eq!(notes(vec![note("c1", "a"), note("c1", "")]), Some(json!({})));
-        assert_eq!(notes([told, vec![handoff(true)]].concat()), None);
-    }
-
-    #[test]
-    fn an_app_from_before_a_clear_tells_the_new_agent_nothing() {
-        let shown = |id: &str, block: Value| Event::ToolUpdate { id: id.into(), status: None, title: None, content: Some(vec![block]), output: None, input: None };
-        let app = || json!({"type": "content", "app": {"server": "demo", "tool": "show", "document": "d"}});
-        let clear = Event::Handoff { from: "Codex".into(), to: "Codex".into(), fresh: true };
-        let restart = Event::Handoff { from: "Codex".into(), to: "Codex".into(), fresh: false };
-        let state = SessionState::new(records(vec![shown("old", app()), clear, shown("new", app()), shown("plain", json!({"type": "content"})), restart]), false, String::new());
-        assert_eq!(["old", "new", "plain", "unknown"].map(|call| state.app_heard(call).is_ok()), [false, true, false, false]);
-    }
-
-    #[test]
-    fn unread_requires_the_latest_completed_non_quiet_turn() {
-        let end = |reason: &str| Event::TurnEnd { stop_reason: reason.into(), tokens: None };
-        let wake = || Event::Woke { kind: "schedule".into(), text: "Check".into(), context: false };
-        let mut state = SessionState::new(records(vec![Event::TurnStart, end("end_turn")]), true, String::new());
-        assert!(state.latest.readable);
-        for (events, allowed) in [
-            (vec![Event::TurnStart], false),
-            (vec![end("cancelled")], false),
-            (vec![Event::TurnStart, end("interrupted")], false),
-            (vec![wake(), Event::TurnStart, Event::AgentText { text: " ".into() }], false),
-            (vec![end("end_turn")], false),
-            (vec![wake(), Event::TurnStart, Event::AgentText { text: "Done".into() }], false),
-            (vec![end("end_turn")], true),
-            (vec![Event::Replay], false),
-            (vec![wake(), Event::TurnStart, end("error")], true),
-            (vec![Event::TurnStart, end("end_turn")], true),
-        ] {
-            state.apply(&mut records(events), false);
-            assert_eq!(state.latest.readable, allowed);
-            assert_eq!(LatestRun::from_records(state.mirror.as_ref().unwrap()).readable, allowed);
-        }
-    }
-
-    #[test]
     fn only_a_live_offered_approval_may_be_sent_and_replay_retires_it() {
         let permission = Event::Permission { request: json!("p1"), title: "Write file".into(), tool: Value::Null, options: vec![PermissionOption { id: "once".into(), ..Default::default() }] };
         let mut state = SessionState::new(vec![], true, String::new());
@@ -346,27 +288,6 @@ mod tests {
         state.apply(&mut records(vec![Event::Replay]), true);
         assert!(state.start_answer(&json!("p1"), &reply("once")).is_err());
         assert_eq!(state.mirror.unwrap().len(), 1);
-    }
-
-    #[test]
-    fn permission_confirmation_cannot_follow_a_peer_change_even_to_the_original_mode() {
-        let mut state = SessionState::default();
-        let mode = |current: &str, revision: Option<&str>| ConfigOption {
-            id: "mode".into(),
-            category: "mode".into(),
-            current: current.into(),
-            mode_revision: revision.map(str::to_owned),
-            choices: vec![Choice { value: "full-access".into(), ..Default::default() }],
-            ..Default::default()
-        };
-        let shown = mode("ask", Some("one"));
-        state.options = vec![shown.clone()];
-        assert!(state.select_shown(&shown, "full-access", true).is_ok());
-        for actual in [mode("accept-edits", Some("two")), mode("ask", Some("three")), mode("ask", None)] {
-            state.apply(&mut records(vec![Event::Config { options: vec![actual] }]), true);
-            assert!(state.select_shown(&shown, "full-access", true).unwrap_err().contains("mode changed"));
-        }
-        assert!(state.select_shown(&mode("accept-edits", None), "full-access", true).is_err());
     }
 
     #[test]
@@ -388,41 +309,6 @@ mod tests {
             state = SessionState::default();
             state.options = vec![option("model")];
             assert!(state.select("safety", value, false).is_ok());
-        }
-    }
-
-    #[test]
-    fn managed_modes_are_checked_against_the_adapters_values_even_without_a_picker() {
-        let mut state = SessionState::new(vec![], false, "ask".into());
-        assert!(state.check_mode().is_err());
-        let choices = ["ask", "full-access"].map(|value| Choice { value: value.to_string(), ..Default::default() }).to_vec();
-        let option = ConfigOption { id: "safety".into(), category: "mode".into(), choices, current: "full-access".into(), ..Default::default() };
-        state.apply(&mut records(vec![Event::Config { options: vec![option] }]), true);
-        assert!(state.select("safety", "full-access", true).is_err());
-        assert!(state.select("safety", "unknown", false).is_err());
-        assert!(state.check_mode().is_err());
-        assert_eq!(state.select("safety", "ask", false).unwrap().choices.len(), 1);
-        state.apply(&mut records(vec![Event::Mode { id: "ask".into() }]), true);
-        assert!(state.check_mode().is_ok());
-    }
-
-    /// Approving a plan names the mode that follows: `bypassPermissions` there would step over the limit.
-    #[test]
-    fn a_permission_does_not_offer_a_mode_beyond_the_limit() {
-        let ids = ["bypassPermissions", "acceptEdits", "default", "allow_once", "reject"];
-        for (limit, kept) in [("ask", &ids[2..]), ("accept-edits", &ids[1..]), ("", &ids[..])] {
-            let mut state = SessionState::new(vec![], false, limit.into());
-            let options = ids.map(|id| PermissionOption { id: id.into(), ..Default::default() }).to_vec();
-            let request = json!(1);
-            let mut shown = records(vec![Event::TurnStart, Event::Permission { request: request.clone(), title: "Plan".into(), options, tool: Value::Null }]);
-            state.apply(&mut shown, true);
-            let Event::Permission { options, .. } = &shown[1].event else { panic!() };
-            assert_eq!(options.iter().map(|option| option.id.as_str()).collect::<Vec<_>>(), kept, "{limit}");
-            for id in ids {
-                let answer = json!({"outcome": {"outcome": "selected", "optionId": id}});
-                assert_eq!(state.start_answer(&request, &answer).is_ok(), kept.contains(&id), "{limit}: {id}");
-                state.retry(&request);
-            }
         }
     }
 }

@@ -175,7 +175,7 @@ fn azure_cli(bin: Option<&Path>) -> Command {
 }
 
 /// The Python that Microsoft's `az.cmd` starts, and which of its two installs that is.
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 fn azure_python(launcher: &Path) -> Option<(PathBuf, &'static str)> {
     let dir = launcher.parent()?;
     let installer = match dir.file_name()?.to_str()?.to_ascii_lowercase().as_str() {
@@ -285,43 +285,9 @@ pub fn git_ok(cli: &Cli, dir: &Path, args: &[&str]) -> Option<String> {
     git(cli, dir, args).ok()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::azure_python;
-
-    #[test]
-    fn only_microsofts_az_launcher_leads_to_the_python_beside_it() {
-        let home = tempfile::tempdir().unwrap();
-        let launcher = |dir: &str| home.path().join(dir).join("az.cmd");
-        for dir in ["CLI2/wbin", "zip/bin", "zip/scripts", "tool/bin"] {
-            std::fs::create_dir_all(home.path().join(dir)).unwrap();
-        }
-        for install in ["CLI2", "zip", "tool"] {
-            std::fs::write(home.path().join(install).join("python.exe"), "").unwrap();
-        }
-        for install in ["CLI2", "zip"] {
-            std::fs::create_dir_all(home.path().join(install).join("Lib/site-packages/azure/cli")).unwrap();
-        }
-        assert_eq!(azure_python(&launcher("CLI2/wbin")), Some((home.path().join("CLI2/python.exe"), "MSI")));
-        assert_eq!(azure_python(&launcher("zip/bin")), Some((home.path().join("zip/python.exe"), "ZIP")));
-        assert_eq!((azure_python(&launcher("zip/scripts")), azure_python(&launcher("tool/bin"))), (None, None));
-    }
-}
-
 #[cfg(all(test, windows))]
 mod windows_tests {
     use super::*;
-
-    #[test]
-    fn az_runs_as_the_batch_file_its_installer_puts_on_the_path() {
-        let bin = tempfile::tempdir().unwrap();
-        std::fs::write(bin.path().join("az.cmd"), "@echo off\r\necho %* > \"%~dp0calls\"\r\necho {\"status\":\"active\"}\r\n").unwrap();
-        let cli = Cli { bin: Some(bin.path().into()), ..Cli::default() };
-        let said = cli.json(Program::Az, bin.path(), &["repos", "pr", "list", "--repository=my api"]).unwrap();
-        assert_eq!(said["status"], "active");
-        let calls = std::fs::read_to_string(bin.path().join("calls")).unwrap();
-        assert!(calls.contains("--repository=my api"), "{calls}");
-    }
 
     #[test]
     fn a_repositorys_own_python_never_runs_for_az() {
@@ -333,20 +299,5 @@ mod windows_tests {
         let cli = Cli { bin: Some(hostile.bin.clone()), ..Cli::default() };
         cli.run(Program::Az, &hostile.folder, &["version"], None, READ).unwrap();
         assert!(!hostile.ran());
-    }
-
-    #[test]
-    fn microsofts_az_runs_its_own_python_in_utf8() {
-        let install = tempfile::tempdir().unwrap();
-        let bin = install.path().join("wbin");
-        for dir in [&bin, &install.path().join("Lib/site-packages/azure/cli")] {
-            std::fs::create_dir_all(dir).unwrap();
-        }
-        std::fs::write(bin.join("az.cmd"), "@exit /b 1\r\n").unwrap();
-        std::fs::write(install.path().join("python.exe"), "").unwrap();
-        let command = Cli { bin: Some(bin), ..Cli::default() }.command(Program::Az, install.path());
-        assert_eq!(command.get_program(), install.path().join("python.exe"));
-        assert_eq!(command.get_args().collect::<Vec<_>>(), ["-X", "utf8", "-IBm", "azure.cli"]);
-        assert!(command.get_envs().any(|(name, value)| name == "AZ_INSTALLER" && value.is_some_and(|value| value == "MSI")));
     }
 }

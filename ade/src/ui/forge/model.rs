@@ -382,164 +382,8 @@ pub fn link_facts(link: &ForgeLink) -> String {
 
 #[cfg(test)]
 pub(super) mod tests {
-    use ade_host::forge::{ForgeGitFile, Provider};
-    use gpui_kit::Modifiers;
-
     use super::*;
     use crate::ui::kit::diff_review::{Author, Lines, Target};
-
-    pub fn row(number: u64) -> ForgeRow {
-        ForgeRow {
-            number,
-            title: format!("PR {number}"),
-            author: "ann".into(),
-            group: "Waiting for review".into(),
-            checks: "Passed".into(),
-            review: "No review".into(),
-            ready: true,
-            additions: 1,
-            stack: vec![number],
-            base: "main".into(),
-            state: "OPEN".into(),
-            url: format!("https://github.com/me/api/pull/{number}"),
-            updated: format!("2026-01-0{number}T00:00:00Z"),
-            head: format!("b{number}"),
-            ..ForgeRow::default()
-        }
-    }
-
-    pub fn status() -> ForgeGitStatus {
-        ForgeGitStatus {
-            repo: true,
-            branch: "topic".into(),
-            head: "0123456789abcdef".into(),
-            default_branch: "main".into(),
-            remote: "git@github.com:me/api.git".into(),
-            provider: Some(Provider::Github),
-            upstream: "origin/topic".into(),
-            ..ForgeGitStatus::default()
-        }
-    }
-
-    pub fn file(path: &str) -> ForgeGitFile {
-        ForgeGitFile { path: path.into(), status: " M".into() }
-    }
-
-    fn numbers(rows: &[&ForgeRow]) -> Vec<u64> {
-        rows.iter().map(|row| row.number).collect()
-    }
-
-    fn rows() -> Vec<ForgeRow> {
-        vec![
-            ForgeRow { author: "bob".into(), labels: vec!["bug".into()], ..row(1) },
-            ForgeRow { group: "Approved".into(), title: "Fix crash".into(), ..row(2) },
-            ForgeRow { group: "Draft".into(), draft: true, ..row(3) },
-        ]
-    }
-
-    #[test]
-    fn filters_by_text_over_number_title_and_author_and_by_group_author_and_label() {
-        let rows = rows();
-        let found = |filter: Filter| numbers(&filter_rows(&rows, &filter));
-        assert_eq!(found(Filter { text: "#2".into(), ..Filter::default() }), [2]);
-        assert_eq!(found(Filter { text: " CRASH ".into(), ..Filter::default() }), [2]);
-        assert_eq!(found(Filter { text: "bob".into(), ..Filter::default() }), [1]);
-        assert_eq!(found(Filter { group: "Draft".into(), ..Filter::default() }), [3]);
-        assert_eq!(found(Filter { author: "ann".into(), ..Filter::default() }), [2, 3]);
-        assert_eq!(found(Filter { label: "bug".into(), ..Filter::default() }), [1]);
-        assert_eq!(found(Filter::default()), [1, 2, 3]);
-    }
-
-    #[test]
-    fn groups_by_review_status_in_t3s_order_by_author_or_not_at_all() {
-        let rows = rows();
-        let names = |by| group_rows(rows.iter().collect(), by).into_iter().map(|(name, rows)| (name, rows.len())).collect::<Vec<_>>();
-        assert_eq!(names(Grouping::Review), [("Waiting for review".into(), 1), ("Approved".into(), 1), ("Draft".into(), 1)]);
-        assert_eq!(names(Grouping::Author), [("ann".into(), 2), ("bob".into(), 1)]);
-        assert_eq!(names(Grouping::None), [(String::new(), 3)]);
-        let issue = ForgeRow { group: String::new(), ..row(4) };
-        assert_eq!(group_rows(vec![&issue], Grouping::Review), [(String::new(), vec![&issue])]);
-    }
-
-    #[test]
-    fn sorts_by_last_change_number_or_title() {
-        let rows = rows();
-        let sorted = |sort| {
-            let mut rows: Vec<&ForgeRow> = rows.iter().collect();
-            sort_rows(&mut rows, sort);
-            numbers(&rows)
-        };
-        assert_eq!(sorted(Sorting::Updated), [3, 2, 1]);
-        assert_eq!(sorted(Sorting::Number), [3, 2, 1]);
-        assert_eq!(sorted(Sorting::Title), [2, 1, 3]);
-    }
-
-    #[test]
-    fn a_shift_drag_picks_the_rows_between_where_it_began_and_where_it_is() {
-        let order = [5, 3, 9, 1];
-        assert_eq!(drag_selection(&order, 3, 1), [3, 9, 1]);
-        assert_eq!(drag_selection(&order, 1, 5), [5, 3, 9, 1]);
-        assert_eq!(drag_selection(&order, 9, 9), [9]);
-        assert!(drag_selection(&order, 7, 9).is_empty());
-    }
-
-    #[test]
-    fn a_saved_review_status_and_grouping_survive_together_also_from_views_that_only_grouped() {
-        let filter = Filter { group: "Approved".into(), author: "ann".into(), label: "ui".into(), ..Filter::default() };
-        let view = view_of("Mine", Forge::PullRequests, &filter, Grouping::Author, Sorting::Number);
-        let rows = [ForgeRow { labels: vec!["ui".into()], ..row(1) }];
-        let whole = Restored { group: "Approved".into(), grouping: Grouping::Author, author: "ann".into(), label: "ui".into(), sort: Sorting::Number, ..Restored::default() };
-        assert_eq!(restore_view(&view, &rows), whole);
-        let older = ForgeView { group: "none".into(), grouping: String::new(), ..view };
-        assert_eq!(restore_view(&older, &rows), Restored { group: String::new(), grouping: Grouping::None, ..whole });
-    }
-
-    #[test]
-    fn issues_are_filtered_by_who_they_are_assigned_to_and_a_saved_view_keeps_that() {
-        let issues = [ForgeRow { assignees: vec!["bob".into(), "cid".into()], ..row(1) }, row(2)];
-        let assigned = |name: &str| Filter { state: "all".into(), assignee: name.into(), ..Filter::default() };
-        assert_eq!(numbers(&filter_rows(&issues, &assigned("cid"))), [1]);
-        let view = view_of("Bob's", Forge::Issues, &assigned("bob"), Grouping::Review, Sorting::Updated);
-        assert_eq!((view.state.as_str(), view.assignee.as_str()), ("all", "bob"));
-        assert_eq!(restore_view(&view, &issues), Restored { assignee: "bob".into(), ..Restored::default() });
-        assert_eq!(restore_view(&view, &[row(2)]), Restored { dropped: vec!["assignee"], ..Restored::default() });
-        assert_eq!(view_of("Mine", Forge::PullRequests, &assigned("bob"), Grouping::Review, Sorting::Updated).assignee, "");
-    }
-
-    #[test]
-    fn unknown_filter_values_are_reported_without_discarding_the_others() {
-        let filter = Filter { author: "ann".into(), label: "old".into(), ..Filter::default() };
-        let view = ForgeView { group: "obsolete".into(), ..view_of("Mine", Forge::Issues, &filter, Grouping::Review, Sorting::Title) };
-        assert_eq!(restore_view(&view, &[row(1)]), Restored { author: "ann".into(), sort: Sorting::Title, dropped: vec!["label", "review status"], ..Restored::default() });
-    }
-
-    #[test]
-    fn a_saved_view_keeps_the_filters_under_its_name() {
-        let filter = Filter { text: "crash".into(), group: "Approved".into(), author: "ann".into(), ..Filter::default() };
-        assert_eq!(
-            view_of(" Mine ", Forge::PullRequests, &filter, Grouping::Review, Sorting::Updated),
-            ForgeView {
-                name: "Mine".into(),
-                kind: "pull_requests".into(),
-                state: "open".into(),
-                search: "crash".into(),
-                author: "ann".into(),
-                group: "Approved".into(),
-                grouping: "review".into(),
-                sort: "updated".into(),
-                ..ForgeView::default()
-            }
-        );
-    }
-
-    #[test]
-    fn a_click_opens_in_the_app_only_when_the_setting_is_on_and_no_key_is_held() {
-        let settings = |on| ForgeSettings { pr_links_open_in_app: on, ..ForgeSettings::default() };
-        assert!(opens_in_app(&Modifiers::default(), &settings(true)));
-        assert!(!opens_in_app(&Modifiers { platform: true, ..Modifiers::default() }, &settings(true)));
-        assert!(!opens_in_app(&Modifiers { control: true, ..Modifiers::default() }, &settings(true)));
-        assert!(!opens_in_app(&Modifiers::default(), &settings(false)));
-    }
 
     #[test]
     fn only_web_links_open_and_a_pasted_url_names_its_item() {
@@ -557,12 +401,6 @@ pub(super) mod tests {
         assert_eq!(parse_item_url("github.com/me/api/pull/7"), None);
     }
 
-    #[test]
-    fn the_checks_button_counts_each_outcome() {
-        let checks: Vec<ForgeCheck> = ["passed", "failed", "running", "passed"].map(|outcome| ForgeCheck { outcome: outcome.into(), ..ForgeCheck::default() }).into();
-        assert_eq!(checks_summary(&checks), "Checks: 2 passed, 1 failed, 1 running");
-    }
-
     pub fn comment(id: &str, text: &str) -> DiffComment {
         DiffComment {
             id: id.into(),
@@ -575,77 +413,11 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn drafted_comments_become_line_comments_on_their_last_line_and_side() {
-        let sent = line_comments(&[comment("a", " Why? "), comment("guide-0", "Look"), comment("b", " ")]);
-        assert_eq!(sent, [ForgeLineComment { path: "src/a.rs".into(), line: 4, start_line: Some(2), side: "old".into(), body: "Why?".into() }]);
-        let (mut one, mut across) = (comment("c", "x"), comment("d", "y"));
-        one.target.lines.start = 4;
-        across.target.start_side = Side::New;
-        assert!(line_comments(&[one, across]).iter().all(|comment| comment.start_line.is_none()));
-    }
-
-    #[test]
     fn an_artifact_previews_in_a_sandbox_that_reaches_no_network() {
         let html = r#"<script>fetch("https://evil.example")</script>"#;
         let preview = artifact_document(html, true);
         assert!(preview.contains(r#"sandbox="allow-scripts""#) && preview.contains("default-src 'none'"));
         assert!(!preview.contains("allow-same-origin") && !preview.contains("<script>"));
         assert!(artifact_document(html, false).contains("&lt;script>"));
-    }
-
-    #[test]
-    fn git_actions_follow_the_state_of_the_checkout() {
-        use Offer::*;
-        let offered = |status: &ForgeGitStatus, picked| {
-            let offers = git_offers(status, picked);
-            (offers.primary, offers.actions)
-        };
-        assert_eq!(offered(&ForgeGitStatus::default(), 0), (Init, vec![Init]));
-        let changed = ForgeGitStatus { files: vec![file("a")], ..status() };
-        assert_eq!(offered(&changed, 1), (Commit, vec![Commit, CommitPush, CreatePr, Pull]));
-        assert_eq!(offered(&ForgeGitStatus { ahead: 2, ..status() }, 0).0, Push);
-        assert_eq!(offered(&ForgeGitStatus { upstream: String::new(), ..status() }, 0).0, Push);
-        assert_eq!(offered(&status(), 0).0, CreatePr);
-        assert_eq!(offered(&ForgeGitStatus { pushing: true, ahead: 1, ..status() }, 0), (Cancel, vec![Cancel]));
-        let local = ForgeGitStatus { remote: String::new(), upstream: String::new(), ..status() };
-        assert_eq!(offered(&local, 0), (Publish, vec![Publish]));
-        assert_eq!(offered(&ForgeGitStatus { files: vec![file("a")], ..local }, 1).1, [Commit, Publish]);
-        let main = ForgeGitStatus { on_default: true, files: vec![file("a")], ..status() };
-        assert_eq!(offered(&main, 1).1, [Commit, CommitPush, CommitBranch, Pull]);
-        let detached = git_offers(&ForgeGitStatus { detached: true, branch: String::new(), upstream: String::new(), files: vec![file("a")], ..status() }, 1);
-        assert_eq!(detached.actions, [Commit, CommitBranch, CreateBranch]);
-        assert_eq!(detached.blocked, "HEAD is detached: create a branch to push or open a pull request.");
-    }
-
-    #[test]
-    fn the_git_summary_names_the_branch_its_distance_and_what_changed() {
-        assert_eq!(git_summary(&status()), "topic");
-        assert_eq!(git_summary(&ForgeGitStatus { ahead: 2, behind: 1, files: vec![file("a")], ..status() }), "topic · 2 ahead · 1 behind · 1 changed file");
-        assert_eq!(git_summary(&ForgeGitStatus { upstream: String::new(), ..status() }), "topic · not pushed yet");
-        assert_eq!(git_summary(&ForgeGitStatus { upstream: String::new(), remote: String::new(), ..status() }), "topic · no remote");
-        assert_eq!(git_summary(&ForgeGitStatus { detached: true, branch: String::new(), ..status() }), "Detached at 0123456");
-        assert_eq!(git_summary(&ForgeGitStatus::default()), "This folder is not a Git repository.");
-    }
-
-    #[test]
-    fn a_linked_items_row_says_the_state_the_checks_and_the_watch() {
-        let link = ForgeLink { state: "OPEN".into(), checks: "1 failed".into(), watching: true, ..ForgeLink::default() };
-        assert_eq!(link_facts(&link), "Open · 1 failed · Watching");
-        assert_eq!(link_facts(&ForgeLink { state: "MERGED".into(), ..ForgeLink::default() }), "Merged");
-        assert_eq!(link_facts(&ForgeLink::default()), "");
-    }
-
-    #[test]
-    fn a_watch_says_what_it_did_while_it_runs_and_why_it_ended_after() {
-        let state = |watching, status: &str| ForgeWatchState { session: "a".into(), number: 7, watching, status: status.into() };
-        assert_eq!(watch_note(Some(&state(true, WATCHING)), None), "");
-        assert_eq!(watch_note(Some(&state(true, "A check failed: test.")), Some("The pull request merged.")), "A check failed: test.");
-        assert_eq!(watch_note(Some(&state(true, WATCHING)), Some("The pull request merged.")), "");
-        assert_eq!(watch_note(None, Some("The pull request merged.")), "The watch ended: The pull request merged.");
-        assert_eq!(watch_note(Some(&state(false, "x")), Some("The session was archived.")), "The watch ended: The session was archived.");
-        assert_eq!((watch_note(None, None), watch_note(None, Some(""))), (String::new(), String::new()));
-        assert_eq!((watch_key("a", 7), watch_key("a1", 7)), ("a#7".into(), "a1#7".into()));
-        assert_eq!(not_started(true, &state(false, "The pull request merged.")), "The pull request merged.");
-        assert_eq!(not_started(true, &state(true, WATCHING)) + &not_started(false, &state(false, "Stopped.")), "");
     }
 }

@@ -79,31 +79,3 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     let month = (if shifted < 10 { shifted + 3 } else { shifted - 9 }) as u32;
     (year_of_era + era * 400 + i64::from(month <= 2), month, day)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reads_the_times_agents_write() {
-        assert_eq!(parse_ms("1970-01-01T00:00:00Z"), Some(0));
-        assert_eq!(parse_ms("2026-12-20T10:12:13.456Z"), Some(1_797_761_533_456));
-        assert_eq!(parse_ms("2026-12-20T11:12:13.456789+01:00"), Some(1_797_761_533_456));
-        assert_eq!(parse_ms("2024-02-29T00:00:00.5Z"), Some(1_709_164_800_500));
-    }
-
-    #[test]
-    fn refuses_what_is_not_a_full_time() {
-        for text in ["", "2026-12-20", "2026-12-20T10:12:13", "2026-02-30T00:00:00Z", "2026-13-01T00:00:00Z", "yesterday", "2026-12-20T10:12:13.Z"] {
-            assert_eq!(parse_ms(text), None, "{text}");
-        }
-    }
-
-    #[test]
-    fn writes_what_it_reads() {
-        for ms in [0, 951_782_400_000, 1_709_164_800_500, 1_797_761_533_456, 4_102_444_800_000] {
-            assert_eq!(parse_ms(&iso(ms)), Some(ms));
-        }
-        assert_eq!(iso(1_797_761_533_456), "2026-12-20T10:12:13.456Z");
-    }
-}

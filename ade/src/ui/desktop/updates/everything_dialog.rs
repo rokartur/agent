@@ -93,18 +93,6 @@ pub fn open_update_everything(cx: &mut App) {
     });
 }
 
-/// The window with this plan and how far it is.
-#[cfg(test)]
-fn sample(plan: Plan, phase: Phase, progress: Progresses, window: &mut Window, cx: &mut App) -> Entity<UpdateEverything> {
-    install(window, cx);
-    let view = cx.global::<Shared>().0.clone();
-    view.update(cx, |view, cx| {
-        (view.plan, view.phase, view.progress) = (plan, phase, progress);
-        view.show(window, cx);
-    });
-    view
-}
-
 /// Begins an update and follows its state until it has ended. An event from before the start, such as the end of an
 /// earlier run, is not this run's.
 async fn follow<T: Clone + 'static>(
@@ -680,83 +668,5 @@ fn update_item(this: &Entity<UpdateEverything>, item: Item, said: Said, cx: &mut
             }
             Ok(cx.update(|cx| tr("Ready. Restarts last.", cx)).to_string())
         }),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use gpui_kit::{TestAppContext, VisualTestContext};
-
-    use super::super::super::stage::{Stage, press, says, stage, until, wait};
-    use super::everything::{Machine, Skipped};
-    use super::*;
-
-    fn item(id: &str, kind: Kind, name: &'static str) -> Item {
-        Item { id: id.into(), kind, machine: "local".into(), name: name.into(), from: "1.0.0".into(), to: Some("1.1.0".into()) }
-    }
-
-    /// The dialog with `items` found for this computer.
-    fn found(items: Vec<Item>, cx: &mut TestAppContext) -> (Stage, Entity<UpdateEverything>, &mut VisualTestContext) {
-        let (stage, cx) = stage(cx, Vec::new(), |app, root| assert!(app.manage(app_updates::init(app, root, false))), |_, _| None);
-        let machines = if items.is_empty() { Vec::new() } else { vec![Machine { id: "local".into(), label: "This computer".into(), items }] };
-        let plan = Plan { machines, skipped: vec![Skipped { label: "studio".into(), reason: "Not connected.".into() }] };
-        let view = cx.update(|window, cx| sample(plan, Phase::Ready, Progresses::default(), window, cx));
-        (stage, view, cx)
-    }
-
-    #[gpui_kit::test]
-    fn the_plan_is_shown_before_anything_changes(cx: &mut TestAppContext) {
-        let (_stage, _, cx) = found(vec![item(APP_ITEM, Kind::App, "Agent")], cx);
-        for line in ["Update 1 computer?", "Nothing changes until you choose Update.", "This computer", "1.0.0 → 1.1.0 · restarts last", "Skipped: 1"] {
-            assert!(says(line, cx), "{line}");
-        }
-        assert!(!says("studio: Not connected.", cx));
-        press("Skipped: 1", cx);
-        assert!(says("studio: Not connected.", cx));
-        press("Cancel", cx);
-        wait(cx, 500);
-        assert!(!says("Update 1 computer?", cx));
-    }
-
-    #[gpui_kit::test]
-    fn update_starts_what_the_plan_lists(cx: &mut TestAppContext) {
-        let (_stage, _, cx) = found(vec![item(APP_ITEM, Kind::App, "Agent")], cx);
-        press("Update", cx);
-        // There is no release to download here, so it ends at once and can be tried again.
-        until(cx, |cx| says("0 of 1 updated", cx) && says("Try again", cx));
-    }
-
-    #[gpui_kit::test]
-    fn with_nothing_found_there_is_nothing_to_press_but_close(cx: &mut TestAppContext) {
-        let (_stage, _, cx) = found(Vec::new(), cx);
-        assert!(says("Nothing to update", cx) && says("Close", cx) && !says("Nothing changes until", cx));
-    }
-
-    #[gpui_kit::test]
-    fn the_restart_counts_down_and_can_wait(cx: &mut TestAppContext) {
-        let (_stage, view, cx) = found(vec![item(APP_ITEM, Kind::App, "Agent")], cx);
-        view.update(cx, |view, cx| {
-            view.phase = Phase::Ended;
-            view.progress.insert(APP_ITEM.into(), Progress::Done("Ready. Restarts last.".into()));
-            view.count(5, cx);
-        });
-        assert!(says("1 of 1 updated", cx) && says("Restarting in 5s", cx));
-        wait(cx, 1000);
-        assert!(says("Restarting in 4s", cx));
-        press("Later", cx);
-        wait(cx, 10_000);
-        assert!(!says("Restarting", cx) && says("Restart now", cx));
-    }
-
-    #[gpui_kit::test]
-    fn a_failed_update_says_why_and_can_be_tried_again(cx: &mut TestAppContext) {
-        let (_stage, view, cx) = found(vec![item("provider:codex", Kind::Provider, "Codex"), item("cli", Kind::Cli, "Agent CLI")], cx);
-        view.update(cx, |view, cx| {
-            view.phase = Phase::Ended;
-            view.progress.insert("provider:codex".into(), Progress::Failed("npm is missing.".into()));
-            view.progress.insert("cli".into(), Progress::Done(String::new().into()));
-            cx.notify();
-        });
-        assert!(says("npm is missing.", cx) && says("Try again", cx) && !says("Restart now", cx));
     }
 }

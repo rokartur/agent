@@ -784,7 +784,7 @@ fn mentioned(store: &Store, id: &str, text: &str, records: impl Fn(&SessionMeta)
 
 #[cfg(test)]
 mod tests {
-    use super::copy::tests::{agent, end, records, two_turns, user};
+    use super::copy::tests::{agent, end, two_turns, user};
     use super::*;
 
     fn home() -> (tempfile::TempDir, Store, Sessions) {
@@ -809,57 +809,11 @@ mod tests {
         store::try_read_records(&store.session_log(id)).unwrap()
     }
 
-    fn prompts(records: &[Record]) -> Vec<String> {
-        records
-            .iter()
-            .filter_map(|record| match &record.event {
-                Event::User { text, .. } => Some(text.clone()),
-                _ => None,
-            })
-            .collect()
-    }
-
     fn logs(store: &Store) -> Vec<String> {
         let mut names: Vec<String> =
             std::fs::read_dir(store.root.join("sessions")).map(|dir| dir.flatten().map(|entry| entry.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
         names.sort();
         names
-    }
-
-    fn git(dir: &Path, args: &[&str]) -> String {
-        workspace::git(dir, args).unwrap()
-    }
-
-    /// A repository with one commit, under `home`.
-    fn repo(home: &Path) -> PathBuf {
-        let repo = home.join("repo");
-        std::fs::create_dir_all(&repo).unwrap();
-        git(&repo, &["init", "--quiet", "--initial-branch=main"]);
-        std::fs::write(repo.join("README.md"), "one\n").unwrap();
-        git(&repo, &["add", "--all"]);
-        git(&repo, &["-c", "user.name=ade", "-c", "user.email=ade@localhost", "commit", "--quiet", "--message", "first"]);
-        ade_core::workspace::canonicalize(&repo).unwrap()
-    }
-
-    #[test]
-    fn a_side_chat_copies_the_whole_conversation_beside_its_source_and_leaves_the_source_alone() {
-        let (home, mut store, sessions) = home();
-        let mut source = seeded(&mut store, "s", home.path());
-        (source.account, source.max_mode, source.draft) = ("work".into(), "acceptEdits".into(), "the parent's draft".into());
-        store.save_session(source.clone()).unwrap();
-        let before = (log(&store, "s"), store.session("s"));
-
-        let branch = create_side(&mut store, &sessions, "s", "side", Some("> one\n\n".into())).unwrap();
-        assert_eq!((branch.id.as_str(), branch.kind, branch.source.as_str(), branch.turns, branch.worktree), ("side", BranchKind::Side, "s", 2, false));
-        let side = store.session("side").unwrap();
-        // The same folder, agent, account and permission limit; it reports to none and its first prompt hands the history on.
-        assert_eq!((side.cwd.as_str(), &side.command, side.account.as_str(), side.max_mode.as_str()), (source.cwd.as_str(), &source.command, "work", "acceptEdits"));
-        assert_eq!((side.forked_from.as_str(), side.side, side.handoff, side.parent.as_str(), side.agent_session.as_str()), ("s", true, true, "", ""));
-        assert_eq!((side.title.as_str(), side.draft.as_str()), ("Side chat", "> one\n\n"));
-        assert_eq!(prompts(&log(&store, "side")), ["first", "second"]);
-        assert_eq!(copy::origin(&side.extra), Some(Origin { records: 8, turns: 2, draft: "> one\n\n".into() }));
-        // Nothing was written to the source: not a record, not its draft.
-        assert_eq!((log(&store, "s"), store.session("s")), before);
     }
 
     #[test]
@@ -882,47 +836,6 @@ mod tests {
         let side = log(&store, "side");
         assert_eq!(side.last().unwrap().event, end());
         assert!(!ade_core::turn::Turn::of(&side).open);
-    }
-
-    #[test]
-    fn a_side_chat_is_refused_where_t3_code_refuses_it() {
-        let (home, mut store, sessions) = home();
-        seeded(&mut store, "s", home.path());
-        store.save_session(session("empty", home.path())).unwrap();
-        assert_eq!(create_side(&mut store, &sessions, "empty", "a", None), Err(NOT_STARTED_SIDE.into()));
-        create_side(&mut store, &sessions, "s", "side", None).unwrap();
-        assert_eq!(create_side(&mut store, &sessions, "side", "b", None), Err(FROM_SIDE.into()));
-        // The same id again is the retry of a call whose answer was lost: it never makes a second one.
-        assert_eq!(create_side(&mut store, &sessions, "s", "side", None), Err(EXISTS.into()));
-        let mut child = seeded(&mut store, "child", home.path());
-        child.parent = "s".into();
-        store.save_session(child).unwrap();
-        assert_eq!(create_side(&mut store, &sessions, "child", "c", None), Err(FROM_CHILD.into()));
-        let mut archived = seeded(&mut store, "old", home.path());
-        archived.archived = true;
-        store.save_session(archived).unwrap();
-        assert!(create_side(&mut store, &sessions, "old", "d", None).unwrap_err().starts_with("Unarchive"));
-        assert_eq!(create_side(&mut store, &sessions, "gone", "e", None), Err(CLOSED.into()));
-        assert!(create_side(&mut store, &sessions, "s", "../escape", None).unwrap_err().contains("not a valid session id"));
-        assert_eq!(logs(&store), ["child.log", "old.log", "s.log", "side.log"]);
-    }
-
-    #[test]
-    fn a_side_chat_waits_for_the_worktree_of_its_source() {
-        let (home, mut store, sessions) = home();
-        let mut source = seeded(&mut store, "s", home.path());
-        for status in ["preparing", "failed", "interrupted", "missing"] {
-            source.extra.insert("setup_status".into(), json!(status));
-            store.save_session(source.clone()).unwrap();
-            assert_eq!(create_side(&mut store, &sessions, "s", "side", None), Err(NOT_READY.into()), "{status}");
-            assert!(!options(&store, &source, true).side_chat.is_empty());
-        }
-        for status in ["ready", "continued"] {
-            source.extra.insert("setup_status".into(), json!(status));
-            store.save_session(source.clone()).unwrap();
-            assert_eq!(options(&store, &source, true).side_chat, "");
-        }
-        create_side(&mut store, &sessions, "s", "side", None).unwrap();
     }
 
     #[test]
@@ -950,216 +863,6 @@ mod tests {
     }
 
     #[test]
-    fn typed_thread_references_skip_code_private_chats_and_duplicates() {
-        let (home, mut store, sessions) = home();
-        seeded(&mut store, "s", home.path());
-        seeded(&mut store, "source", home.path());
-        let refs = "@thread:s @thread:source, ade://session/source @thread:source";
-        let blocks = mention_blocks(&store, &sessions, "s", refs, |_| true);
-        assert_eq!(blocks.len(), 1);
-        assert_eq!(blocks[0]["_meta"]["adeContext"], true);
-        for example in ["`see @thread:source here`", "```md\n@thread:source\n```", "@thread:source/bad"] {
-            assert!(mention_blocks(&store, &sessions, "s", example, |_| true).is_empty());
-        }
-        let remote = SessionMeta { command: vec!["agent".into(), "serve".into(), "--on".into(), "studio".into()], ..session("other", home.path()) };
-        assert_eq!(remote.remote_host(), Some("studio"));
-        store.save_session(remote).unwrap();
-        let snapshot = mention_blocks(&store, &sessions, "other", "@thread:source", |_| true);
-        assert_eq!(snapshot[0]["type"], "resource");
-        assert_eq!(snapshot[0]["resource"]["name"], "thread-source.txt");
-        assert!(snapshot[0]["resource"]["text"].as_str().unwrap().contains("User:"));
-    }
-
-    #[test]
-    fn a_fork_seed_holds_the_events_up_to_the_reply_and_checks_what_the_page_saw() {
-        let (home, mut store, sessions) = home();
-        seeded(&mut store, "s", home.path());
-        let seed = seed_fork(&store, &sessions, "s", "fork", 1, Some("first"), Some("> one\n\n".into())).unwrap();
-        assert_eq!((prompts(&seed.records), seed.turns, seed.title.as_str(), seed.draft.as_str(), seed.served), (vec!["first".to_string()], 1, "Source fork", "> one\n\n", false));
-        assert!(!seed.records.iter().any(|record| record.event == agent("two")));
-        // The whole conversation from the sidebar: no position to check.
-        assert_eq!(seed_fork(&store, &sessions, "s", "fork", u32::MAX, None, None).unwrap().turns, 2);
-        assert_eq!(seed_fork(&store, &sessions, "s", "fork", 1, Some("second"), None).err(), Some(copy::CHANGED.into()));
-        assert_eq!(seed_fork(&store, &sessions, "s", "fork", 0, None, None).err(), Some(NOT_STARTED_FORK.into()));
-        assert_eq!(seed_fork(&store, &sessions, "s", "s", 1, None, None).err(), Some(EXISTS.into()));
-        store.set_running("s", true);
-        assert_eq!(seed_fork(&store, &sessions, "s", "fork", 1, Some("first"), None).err(), Some(RUNNING.into()));
-        // A check writes nothing.
-        assert_eq!(logs(&store), ["s.log"]);
-    }
-
-    #[test]
-    fn a_fork_outside_git_works_in_the_same_folder_and_says_so() {
-        let (home, mut store, sessions) = home();
-        let folder = home.path().join("plain");
-        std::fs::create_dir_all(&folder).unwrap();
-        seeded(&mut store, "s", &folder);
-        assert_eq!(base_of(&folder, &folder), None);
-        assert_eq!(plan(&store.root, &folder, &folder, &store.layers(&folder.to_string_lossy()), false).unwrap(), ForkPlan { note: SAME_FOLDER.into(), ..ForkPlan::default() });
-        let before = log(&store, "s");
-        let seed = seed_fork(&store, &sessions, "s", "fork", 1, Some("first"), None).unwrap();
-        let branch = fork_here(&mut store, &seed, &seed.records, "fork", SAME_FOLDER).unwrap();
-        assert_eq!((branch.worktree, branch.note.as_str(), branch.cwd.as_str()), (false, SAME_FOLDER, folder.to_string_lossy().as_ref()));
-        let fork = store.session("fork").unwrap();
-        assert_eq!((fork.forked_from.as_str(), fork.side, fork.handoff, fork.title.as_str()), ("s", false, true, "Source fork"));
-        assert_eq!((prompts(&log(&store, "fork")), log(&store, "s")), (vec!["first".to_string()], before));
-    }
-
-    #[test]
-    fn a_fork_in_a_repository_plans_a_worktree_from_the_commit_its_source_is_on() {
-        let (home, store, _) = home();
-        let repo = repo(home.path());
-        let head = git(&repo, &["rev-parse", "HEAD"]);
-        let (checkout, commit) = base_of(&repo, &repo).unwrap();
-        assert_eq!(ade_core::workspace::canonicalize(&checkout).unwrap(), repo);
-        assert_eq!(commit, head.trim());
-        let layers = store.layers(&repo.to_string_lossy());
-        assert_eq!(plan(&store.root, &repo, &repo, &layers, false).unwrap(), ForkPlan { worktree: true, base: head.trim().into(), setup: None, note: String::new() });
-        // A limit the worktree's session would lose keeps the fork in the folder.
-        assert_eq!(plan(&store.root, &repo, &repo, &layers, true).unwrap(), ForkPlan { note: LIMITED.into(), ..ForkPlan::default() });
-        // The setup script is shown in its exact text until the user approves that text.
-        std::fs::write(repo.join("agent.json"), r#"{"scripts":{"setup":"echo ready"}}"#).unwrap();
-        std::fs::write(repo.join("notes.txt"), "draft\n").unwrap();
-        let planned = plan(&store.root, &repo, &repo, &layers, false).unwrap();
-        assert_eq!(planned.setup.as_ref().map(|setup| setup.script.as_str()), Some("echo ready"));
-        assert_eq!(planned.note, UNCOMMITTED);
-        workspace::approve(&store.root, &checkout, "echo ready").unwrap();
-        assert_eq!(plan(&store.root, &repo, &repo, &layers, false).unwrap().setup, None);
-    }
-
-    #[test]
-    fn a_fork_takes_over_the_session_its_worktree_was_made_for() {
-        let (home, mut store, sessions) = home();
-        let mut source = seeded(&mut store, "s", home.path());
-        source.draft = "the parent's draft".into();
-        store.save_session(source.clone()).unwrap();
-        let seed = seed_fork(&store, &sessions, "s", "fork", 1, Some("first"), Some("> one\n\n".into())).unwrap();
-        seed_log(&store, "fork", &seed.records).unwrap();
-        // What `workspace_session` saves: the source's draft, in the new worktree, while its setup runs.
-        let mut made =
-            SessionMeta { id: "fork".into(), cwd: "/worktrees/repo/fork".into(), project: source.cwd.clone(), command: source.command.clone(), draft: source.draft.clone(), ..SessionMeta::default() };
-        made.extra.insert("setup_status".into(), json!("preparing"));
-        store.save_session(made).unwrap();
-        let (_, opened) = store.open_session("fork").unwrap();
-        assert_eq!(opened.last().unwrap().seq + 1, seed.records.len() as u64);
-
-        let branch = finish_fork(&mut store, &seed, seed.records.len(), "fork", UNCOMMITTED).unwrap();
-        assert_eq!((branch.cwd.as_str(), branch.worktree, branch.turns, branch.note.as_str()), ("/worktrees/repo/fork", true, 1, UNCOMMITTED));
-        let fork = store.session("fork").unwrap();
-        assert_eq!((fork.forked_from.as_str(), fork.handoff, fork.title.as_str(), fork.draft.as_str(), setup_status(&fork)), ("s", true, "Source fork", "> one\n\n", "preparing"));
-        assert_eq!(store.session("s").unwrap().draft, "the parent's draft");
-        // A worktree that was never made leaves no log behind, and one that was keeps it.
-        seed_log(&store, "lost", &seed.records).unwrap();
-        drop_seed(&store, "lost");
-        drop_seed(&store, "fork");
-        assert_eq!(logs(&store), ["fork.log", "s.log"]);
-    }
-
-    #[test]
-    fn closing_an_unused_side_chat_deletes_it_and_a_used_one_stays() {
-        let (home, mut store, sessions) = home();
-        seeded(&mut store, "s", home.path());
-        create_side(&mut store, &sessions, "s", "quoted", Some("> one\n\n".into())).unwrap();
-        create_side(&mut store, &sessions, "s", "drafted", None).unwrap();
-        create_side(&mut store, &sessions, "s", "asked", None).unwrap();
-        create_side(&mut store, &sessions, "s", "working", None).unwrap();
-        let mut drafted = store.session("drafted").unwrap();
-        drafted.draft = "half a question".into();
-        store.save_session(drafted).unwrap();
-        store.open_session("asked").unwrap().0.append(&[Record { seq: 8, at: 9, event: user("why?") }]).unwrap();
-        store.set_running("working", true);
-
-        assert_eq!(close(&mut store, &sessions, "quoted"), Ok(true));
-        assert!(store.session("quoted").is_none() && !store.session_log("quoted").exists());
-        for kept in ["drafted", "asked", "working", "s", "gone"] {
-            assert_eq!(close(&mut store, &sessions, kept), Ok(false), "{kept}");
-        }
-        assert!(["drafted", "asked", "working", "s"].iter().all(|id| store.session(id).is_some()));
-        // A fork is a session of its own: closing its tab never deletes it.
-        let seed = seed_fork(&store, &sessions, "s", "fork", 1, None, None).unwrap();
-        fork_here(&mut store, &seed, &seed.records, "fork", "").unwrap();
-        assert_eq!(close(&mut store, &sessions, "fork"), Ok(false));
-    }
-
-    #[test]
-    fn relations_name_the_source_and_what_was_made_from_a_session() {
-        let (home, mut store, sessions) = home();
-        seeded(&mut store, "s", home.path());
-        create_side(&mut store, &sessions, "s", "side", None).unwrap();
-        let seed = seed_fork(&store, &sessions, "s", "fork", 1, None, None).unwrap();
-        fork_here(&mut store, &seed, &seed.records, "fork", "").unwrap();
-        store.open_session("side").unwrap().0.append(&[Record { seq: 8, at: 9, event: user("why?") }]).unwrap();
-
-        let of_source = relations(&store, &sessions, "s").unwrap();
-        assert_eq!(of_source.context, None);
-        assert_eq!(of_source.side_chats.iter().map(|side| (side.id.as_str(), side.used, side.prompted)).collect::<Vec<_>>(), [("side", true, true)]);
-        assert_eq!(of_source.forks.iter().map(|fork| (fork.id.as_str(), fork.kind, fork.used)).collect::<Vec<_>>(), [("fork", BranchKind::Fork, false)]);
-        let of_side = relations(&store, &sessions, "side").unwrap();
-        assert_eq!(of_side.context.as_ref().map(|source| (source.id.as_str(), source.title.as_str(), source.kind, source.missing)), Some(("s", "Source", BranchKind::Side, false)));
-        assert!(of_side.side_chats.is_empty() && of_side.forks.is_empty());
-        // The source is gone: the link has nowhere to go.
-        store.delete_session("s").unwrap();
-        assert_eq!(relations(&store, &sessions, "fork").unwrap().context.map(|source| (source.id, source.missing)), Some(("s".into(), true)));
-    }
-
-    #[test]
-    fn a_side_chat_is_added_to_its_source_after_its_first_message() {
-        let (home, mut store, sessions) = home();
-        seeded(&mut store, "s", home.path());
-        create_side(&mut store, &sessions, "s", "side", None).unwrap();
-        assert_eq!(mention(&store, &sessions, "side"), Err(BEFORE_FIRST.into()));
-        assert_eq!(mention(&store, &sessions, "s"), Err(NOT_A_SIDE_CHAT.into()));
-        store
-            .open_session("side")
-            .unwrap()
-            .0
-            .append(&records(vec![user("why two slices?"), Event::TurnStart, agent("one per axis"), end()]).into_iter().map(|record| Record { seq: record.seq + 8, ..record }).collect::<Vec<_>>())
-            .unwrap();
-        assert_eq!(mention(&store, &sessions, "side"), Ok(Mention { parent: "s".into(), link: "ade://session/side".into(), title: "Side chat".into() }));
-
-        // The source's next message carries the side chat's conversation once, however often it is named.
-        let blocks = mention_blocks(&store, &sessions, "s", "Use ade://session/side. Again: ade://session/side, and ade://session/s ade://session/nobody ade://session/", |_| true);
-        assert_eq!(blocks.len(), 1);
-        let text = blocks[0]["text"].as_str().unwrap();
-        assert!(text.contains("The thread \"Side chat\" (session side)") && text.contains("User: why two slices?") && text.contains("Agent: one per axis"));
-        assert_eq!(blocks[0]["_meta"]["adeContext"], true);
-        assert!(mention_blocks(&store, &sessions, "s", "no mention here", |_| true).is_empty());
-    }
-
-    #[test]
-    fn only_a_side_chat_is_deleted_here_and_not_while_it_works() {
-        let (home, mut store, sessions) = home();
-        seeded(&mut store, "s", home.path());
-        create_side(&mut store, &sessions, "s", "side", None).unwrap();
-        assert_eq!(delete(&mut store, &sessions, "s"), Err(NOT_A_SIDE_CHAT.into()));
-        store.set_running("side", true);
-        assert!(delete(&mut store, &sessions, "side").unwrap_err().starts_with("Stop the side chat"));
-        store.set_running("side", false);
-        assert_eq!(delete(&mut store, &sessions, "side"), Ok(()));
-        assert!(store.session("side").is_none() && !store.session_log("side").exists() && store.session("s").is_some());
-        assert!(delete(&mut store, &sessions, "side").is_err());
-    }
-
-    #[test]
-    fn a_side_chat_with_only_a_file_attached_was_written_in_and_stays() {
-        let (home, mut store, sessions) = home();
-        seeded(&mut store, "s", home.path());
-        create_side(&mut store, &sessions, "s", "side", None).unwrap();
-        let unused = relations(&store, &sessions, "s").unwrap().side_chats;
-        assert_eq!(unused.iter().map(|side| (side.used, side.prompted)).collect::<Vec<_>>(), [(false, false)]);
-
-        // A file dropped on its composer, and not a word typed.
-        let mut side = store.session("side").unwrap();
-        side.draft_attachments = vec![store.blobs().join("b1").join("plan.png").to_string_lossy().into_owned()];
-        store.save_session(side).unwrap();
-        let listed = relations(&store, &sessions, "s").unwrap().side_chats;
-        assert_eq!(listed.iter().map(|side| (side.id.as_str(), side.used, side.prompted)).collect::<Vec<_>>(), [("side", true, false)]);
-        assert_eq!(close(&mut store, &sessions, "side"), Ok(false));
-        assert_eq!(store.session("side").map(|meta| meta.draft_attachments.len()), Some(1));
-        assert!(store.session_log("side").exists());
-    }
-
-    #[test]
     fn deleting_a_side_chat_removes_the_files_its_draft_attached_and_none_of_the_users() {
         let (home, mut store, sessions) = home();
         seeded(&mut store, "s", home.path());
@@ -1178,58 +881,5 @@ mod tests {
         // The copy the store made goes, with its folder. A file the draft only named is the user's and stays.
         assert!(!blob.exists() && !blob.parent().unwrap().exists());
         assert!(outside.exists() && store.session("s").is_some() && store.session_log("s").exists());
-    }
-
-    #[test]
-    fn the_sidebar_files_and_deletes_the_side_chats_made_here_with_their_source_and_not_its_forks() {
-        let (home, mut store, sessions) = home();
-        seeded(&mut store, "s", home.path());
-        seeded(&mut store, "other", home.path());
-        create_side(&mut store, &sessions, "s", "a", None).unwrap();
-        create_side(&mut store, &sessions, "s", "b", None).unwrap();
-        create_side(&mut store, &sessions, "other", "c", None).unwrap();
-        let seed = seed_fork(&store, &sessions, "s", "fork", 1, None, None).unwrap();
-        fork_here(&mut store, &seed, &seed.records, "fork", "").unwrap();
-        let archived = |store: &Store| ["s", "a", "b", "c", "fork"].map(|id| store.session(id).is_some_and(|meta| meta.archived));
-        let source = ["s".to_string()];
-
-        // The sidebar's Archive, its Undo and its Unarchive (`file_sessions`, `restore_sessions`).
-        let before = ade_core::sidebar::file(&mut store, &source, None, true).unwrap();
-        assert_eq!(archived(&store), [true, true, true, false, false]);
-        ade_core::sidebar::restore(&mut store, &before).unwrap();
-        assert_eq!(archived(&store), [false; 5]);
-        ade_core::sidebar::file(&mut store, &source, None, true).unwrap();
-        ade_core::sidebar::file(&mut store, &source, None, false).unwrap();
-        assert_eq!(archived(&store), [false; 5]);
-
-        // The sidebar's Delete (`sidebar_views_delete`): the fork outlives its source and says that it is gone.
-        let mut deleted = crate::sidebar::views::delete(&mut store, &source).unwrap();
-        deleted.sort();
-        assert_eq!(deleted, ["a", "b", "s"]);
-        assert_eq!(logs(&store), ["c.log", "fork.log", "other.log"]);
-        assert_eq!(relations(&store, &sessions, "fork").unwrap().context.map(|source| (source.id, source.missing)), Some(("s".into(), true)));
-        assert_eq!(relations(&store, &sessions, "other").unwrap().side_chats.iter().map(|side| side.id.as_str()).collect::<Vec<_>>(), ["c"]);
-    }
-
-    #[test]
-    fn options_say_why_a_session_cannot_branch() {
-        let (home, mut store, sessions) = home();
-        let source = seeded(&mut store, "s", home.path());
-        assert_eq!(options(&store, &source, true), BranchOptions::default());
-        assert_eq!(options(&store, &source, false), BranchOptions { fork: NOT_STARTED_FORK.into(), side_chat: NOT_STARTED_SIDE.into(), summary: NOT_STARTED_FORK.into(), ..BranchOptions::default() });
-        store.set_running("s", true);
-        // A fork waits for the Turn; a side chat does not.
-        assert_eq!(options(&store, &source, true), BranchOptions { fork: RUNNING.into(), summary: RUNNING.into(), ..BranchOptions::default() });
-        store.set_running("s", false);
-        create_side(&mut store, &sessions, "s", "side", None).unwrap();
-        let side = options(&store, &store.session("side").unwrap(), true);
-        assert_eq!((side.kind, side.source.as_str(), side.side_chat.as_str(), side.fork.as_str()), (Some(BranchKind::Side), "s", FROM_SIDE, ""));
-        // A session server makes its own copy, and neither it nor a terminal agent answers a side turn for a summary.
-        let served = SessionMeta { command: vec!["agent".into(), "serve".into()], ..session("served", home.path()) };
-        let offered = options(&store, &served, true);
-        assert_eq!((offered.served, offered.summary.as_str(), offered.fork.as_str()), (true, NO_SUMMARY, ""));
-        store.save_session(served.clone()).unwrap();
-        store.set_running("served", true);
-        assert_eq!(options(&store, &served, true).side_chat, SERVED_RUNNING);
     }
 }

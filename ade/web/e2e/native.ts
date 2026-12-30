@@ -11,10 +11,6 @@ import type { Page as NativePage } from "./gpui/page";
 export { PNG };
 
 const native = (page: Page) => page as unknown as NativePage;
-
-/** The files whose previews are in a system web view now. */
-export const previews = (page: Page) => native(page).request<string[]>("previews");
-
 /** The value of `script` in the web view that shows `name`. */
 export async function inPreview<T>(page: Page, name: string, script: string) {
   // The page writes its own answer: the system's writer ends the app at a NaN. A page not ready yet answers null.
@@ -28,20 +24,6 @@ export async function inPreview<T>(page: Page, name: string, script: string) {
     });
   return (value ? JSON.parse(JSON.parse(value) as string) : null) as T;
 }
-
-/** Two fingers on the trackpad at a point: 0.25 is a quarter larger. */
-export const pinch = (page: Page, x: number, y: number, by: number) =>
-  native(page).request("pinch", { at: [x, y, by] });
-
-/** For a poll that looks at the window's picture: one look takes seconds while the computer builds. */
-export const LOOKING = { timeout: 20_000 };
-
-/** The colors the window draws: red, green and blue at a point of it. */
-export async function painted(page: Page) {
-  const picture = await native(page).picture();
-  return (x: number, y: number) => picture.at(x, y);
-}
-
 /** An address of this computer that a preview must never fetch, and what was fetched from it. */
 export async function bait() {
   const fetched: string[] = [];

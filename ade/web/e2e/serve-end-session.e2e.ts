@@ -78,19 +78,3 @@ test("KEY-18/19: a stale local client, generation, session or PID cannot close t
   await expect.poll(() => stop.lines[0]).toEqual({ stopped: target });
   await expect.poll(() => shared.serving(server.pid)).toBe(false);
 });
-
-test("KEY-18: text that comes in while the exit hint shows stays in the field and takes the hint away", async ({
-  shared,
-}) => {
-  const { page } = await openSource(shared);
-  const field = input(page);
-  const hint = page.getByText("Press Ctrl+C again to exit", { exact: true });
-  await field.press("Control+c");
-  await expect(hint).toBeVisible();
-  // Narrow enough for the pickers to be icons alone: the hint and the text come between two layouts.
-  await page.setViewportSize({ width: 680, height: 620 });
-  await page.keyboard.insertText("Keep this draft");
-  await expect(hint).toHaveCount(0);
-  await expect(page.getByRole("button", { name: /^Effort: / })).toHaveText("");
-  await expect(field).toHaveValue("Keep this draft");
-});

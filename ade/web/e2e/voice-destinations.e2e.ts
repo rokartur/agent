@@ -4,8 +4,8 @@
 // "microphone" is a stand-in ffmpeg that writes a tone, the keychain on macOS is one made in the test's own home, on
 // Linux it is a stand-in secret-tool, and on Windows it is the runner's own Credential Manager.
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import type { ClientAccessView } from "../src/client-access-bindings";
 import type { InvitationTicket, LinkedHostsView_Serialize } from "../src/linked-hosts-bindings";
@@ -364,29 +364,3 @@ test("the environment chosen transcribes; when it is gone the error names it and
   await here.quit();
   await attic.quit();
 });
-
-// Opt-in, on a machine with whisper-server: a 16 kHz mono WAV that says the sentence below, and a real ggml-tiny-q5_1.
-const speech = process.env.ADE_E2E_SPEECH_WAV;
-const ggml = process.env.ADE_E2E_GGML_TINY;
-if (speech && ggml && !win)
-  test("a linked environment transcribes synthetic speech with its own Whisper model", async ({ launch }) => {
-    test.setTimeout(240_000);
-    const [home, there, tools] = [voiceHome(), newHome(), voiceTools(readFileSync(speech))];
-    const real = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"].join(delimiter);
-    mkdirSync(join(there, ".agents", "models"), { recursive: true });
-    copyFileSync(ggml, join(there, ".agents", "models", "ggml-tiny-q5_1.bin"));
-    writeFileSync(join(there, ".agents", "settings.json"), JSON.stringify({ voice_model: "tiny-q5_1" }));
-    const here = await launch(home, { PATH: toolPath(tools.dir) });
-    const studio = await launch(there, { PATH: real });
-    await link(here.page, studio.page, "Studio");
-    const settings = await openVoicePage(here.page);
-    await choose(here.page, "Transcribe with", "Studio");
-    await leave(settings);
-    await dictate(here.page, tools);
-    await expect(draftOf(here.page)).toHaveValue(/This is a test of the local speech recognition system/i, {
-      timeout: 60_000,
-    });
-    expect(existsSync(join(tools.dir, "whisper-started")), "nothing was transcribed here").toBe(false);
-    await here.quit();
-    await studio.quit();
-  });

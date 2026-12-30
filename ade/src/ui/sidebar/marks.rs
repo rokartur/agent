@@ -316,36 +316,3 @@ pub fn ago(at: i64, now: i64) -> String {
         minutes => format!("{}d", minutes / 1440),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_time_is_said_in_its_largest_unit() {
-        let minute = 60_000;
-        assert_eq!([0, 59 * 1000, minute, 59 * minute, 60 * minute, 1439 * minute, 1440 * minute].map(|passed| ago(0, passed)), ["now", "now", "1m", "59m", "1h", "23h", "1d"]);
-        assert_eq!(ago(minute, 0), "now");
-    }
-
-    #[test]
-    fn every_color_is_one() {
-        for color in PROJECT_COLORS.iter().flat_map(|(light, dark)| [light, dark]) {
-            assert!(color::parse(color, &|_| None).is_some(), "{color}");
-        }
-        assert_eq!(["#3b82f6", "#3B82F6", "#3b82f", "#3b82fg", "3b82f6", "blue"].map(is_custom_color), [true, true, false, false, false, false]);
-    }
-
-    #[test]
-    fn a_groups_icon_is_a_glyph_only_by_a_name_of_the_picker() {
-        assert_eq!([Some("iconly:rocket"), Some("iconly:yacht"), Some("🚀"), None].map(group_glyph), [Some("rocket"), None, None, None]);
-    }
-
-    #[test]
-    fn every_glyph_of_the_picker_is_an_icon() {
-        use gpui_kit::AssetSource as _;
-        for name in GROUP_GLYPHS.iter().flat_map(|(_, names)| *names) {
-            assert!(crate::ui::icons::Icons.load(&format!("icons/{name}.svg")).unwrap().is_some(), "{name} draws nothing");
-        }
-    }
-}

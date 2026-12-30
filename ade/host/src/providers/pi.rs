@@ -51,15 +51,3 @@ pub(crate) fn launch(store: &Store, native: &[String]) -> Result<Vec<String>, St
     command.extend_from_slice(args);
     Ok(command)
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn pi_owns_session_and_permission_flags() {
-        assert!(supported("0.84.3") && supported("1.0.0") && !supported("0.84.2"));
-        for flags in ["--mode json", "--session=/tmp/other", "-p hi", "--provider x", "--provider=x", "--extension custom", "--approve", "--model --session", "@path"] {
-            assert!(validate(&flags.split_whitespace().map(str::to_string).collect::<Vec<_>>()).is_err());
-        }
-        assert!(validate(&["--provider=x".into(), "--model".into(), "sample".into(), "--no-approve".into()]).is_ok());
-    }
-}

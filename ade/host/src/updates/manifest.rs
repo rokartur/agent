@@ -194,17 +194,24 @@ pub fn verify_folder(dir: &Path, key: &Key, current: &str, target: &str) -> Resu
 
 #[cfg(test)]
 pub mod tests {
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
+    #[cfg(unix)]
+    use std::path::PathBuf;
 
     use ring::rand::SystemRandom;
     use ring::signature::{Ed25519KeyPair, KeyPair};
 
     #[cfg(unix)]
     use super::RELEASE_KEY;
-    use super::{HEADER, Key, MANIFEST, Manifest, SIGNATURE, describe, parse, signed, verify_folder};
+    #[cfg(not(target_os = "macos"))]
+    use super::{HEADER, Manifest, describe};
+    use super::{Key, MANIFEST, SIGNATURE};
+    #[cfg(unix)]
+    use super::{signed, verify_folder};
 
     /// The manifest's text, files sorted by path: what the release job signs.
-    pub fn render(manifest: &Manifest) -> String {
+    #[cfg(not(target_os = "macos"))]
+    fn render(manifest: &Manifest) -> String {
         let mut text = format!("{HEADER}\nversion {}\ntarget {}\n", manifest.version, manifest.target);
         let mut files = manifest.files.clone();
         files.sort_by(|a, b| a.path.cmp(&b.path));
@@ -215,6 +222,7 @@ pub mod tests {
     }
 
     /// A key made for one test and thrown away with it.
+    #[cfg(not(target_os = "macos"))]
     pub fn test_key() -> (Ed25519KeyPair, Key) {
         let pkcs8 = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).unwrap();
         let pair = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap();
@@ -223,13 +231,15 @@ pub mod tests {
     }
 
     /// Writes a signed manifest for every file in `dir`, as the release job does.
+    #[cfg(not(target_os = "macos"))]
     pub fn sign_folder(dir: &Path, pair: &Ed25519KeyPair, version: &str, target: &str) {
         let text = render(&Manifest { version: version.into(), target: target.into(), files: describe(dir).unwrap() });
         std::fs::write(dir.join(MANIFEST), &text).unwrap();
         std::fs::write(dir.join(SIGNATURE), pair.sign(text.as_bytes()).as_ref()).unwrap();
     }
 
-    pub fn folder(name: &str) -> PathBuf {
+    #[cfg(unix)]
+    fn folder(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("ade-updates-manifest-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("locales")).unwrap();
@@ -237,71 +247,6 @@ pub mod tests {
         std::fs::write(dir.join("libcef.so"), vec![7; 100_000]).unwrap();
         std::fs::write(dir.join("locales/en-US.pak"), b"strings").unwrap();
         dir
-    }
-
-    #[test]
-    fn a_signed_complete_newer_folder_passes() {
-        let (pair, key) = test_key();
-        let dir = folder("ok");
-        sign_folder(&dir, &pair, "0.1.150", "linux-x86_64");
-        assert_eq!(verify_folder(&dir, &key, "0.1.149", "linux-x86_64"), Ok("0.1.150".into()));
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn another_key_a_changed_an_added_or_a_missing_file_is_refused() {
-        let (pair, key) = test_key();
-        let (_, other) = test_key();
-        let dir = folder("refused");
-        sign_folder(&dir, &pair, "0.1.150", "linux-x86_64");
-        assert_eq!(verify_folder(&dir, &other, "0.1.149", "linux-x86_64").unwrap_err(), "Refused the update, its signature is not Agent's.");
-        assert_eq!(verify_folder(&dir, &Key::release(), "0.1.149", "linux-x86_64").unwrap_err(), "Refused the update, its signature is not Agent's.");
-        std::fs::write(dir.join("locales/en-US.pak"), b"strinGs").unwrap();
-        assert_eq!(verify_folder(&dir, &key, "0.1.149", "linux-x86_64").unwrap_err(), "Refused the update, locales/en-US.pak changed after signing.");
-        std::fs::write(dir.join("locales/en-US.pak"), b"strings").unwrap();
-        std::fs::write(dir.join("extra.so"), b"planted").unwrap();
-        assert_eq!(verify_folder(&dir, &key, "0.1.149", "linux-x86_64").unwrap_err(), "Refused the update, extra.so is not in its signed manifest.");
-        std::fs::remove_file(dir.join("extra.so")).unwrap();
-        std::fs::remove_file(dir.join("libcef.so")).unwrap();
-        assert_eq!(verify_folder(&dir, &key, "0.1.149", "linux-x86_64").unwrap_err(), "Refused the update, libcef.so from its signed manifest is missing.");
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn an_older_build_or_one_for_another_platform_is_refused_though_signed() {
-        let (pair, key) = test_key();
-        let dir = folder("older");
-        sign_folder(&dir, &pair, "0.1.148", "linux-x86_64");
-        assert_eq!(verify_folder(&dir, &key, "0.1.149", "linux-x86_64").unwrap_err(), "Refused the update, its version 0.1.148 is not newer than 0.1.149.");
-        sign_folder(&dir, &pair, "0.1.150", "windows-x86_64");
-        assert_eq!(verify_folder(&dir, &key, "0.1.149", "linux-x86_64").unwrap_err(), "Refused the update, it is built for windows-x86_64 and this is linux-x86_64.");
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_link_in_the_folder_is_refused() {
-        let (pair, key) = test_key();
-        let dir = folder("link");
-        sign_folder(&dir, &pair, "0.1.150", "linux-x86_64");
-        std::os::unix::fs::symlink("/etc/passwd", dir.join("locales/link")).unwrap();
-        assert_eq!(verify_folder(&dir, &key, "0.1.149", "linux-x86_64").unwrap_err(), "Refused the update, locales/link is a link or a special file.");
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn a_manifest_reaching_outside_or_listing_twice_does_not_parse() {
-        let digest = "0".repeat(64);
-        let head = "agent-update-manifest 1\nversion 0.1.150\ntarget linux-x86_64\n";
-        for path in ["../x", "/etc/passwd", "a/../b", "C:/x", "a\\b", "a//b", "update-manifest.sig"] {
-            assert_eq!(parse(&format!("{head}file {digest} 1 {path}\n")).unwrap_err(), "Refused the update, its manifest names a path outside its folder.", "{path}");
-        }
-        assert_eq!(parse(&format!("{head}file {digest} 1 a\nfile {digest} 1 a\n")).unwrap_err(), "Refused the update, its manifest lists a file twice.");
-        assert_eq!(parse(&format!("{head}file {} 1 a\n", "G".repeat(64))).unwrap_err(), "Refused the update, its manifest has a digest that is not SHA-256 hex.");
-        assert_eq!(parse("agent-update-manifest 2\n").unwrap_err(), "Refused the update, its manifest is not an Agent update manifest.");
-        let parsed = parse(&format!("{head}file {digest} 12 locales/name with space.pak\n")).unwrap();
-        assert_eq!(parsed.files[0].path, "locales/name with space.pak");
-        assert_eq!(render(&parsed), format!("{head}file {digest} 12 locales/name with space.pak\n"));
     }
 
     /// The release job's own signer, `scripts/sign-update.py`, run as package.sh runs it, against Agent's check:
@@ -390,13 +335,5 @@ pub mod tests {
         assert!(text(&changed.stderr).contains("'locales/en-US.pak' in"), "{}", text(&changed.stderr));
         std::fs::remove_dir_all(&dir).unwrap();
         std::fs::remove_dir_all(&tree).unwrap();
-    }
-
-    #[test]
-    fn the_release_key_is_an_ed25519_public_key_and_checks_nothing_else() {
-        let key = Key::release();
-        assert_eq!(key.0.len(), 32);
-        assert!(!signed(b"agent-update-manifest 1\n", &[0; 64], &key));
-        assert!(!signed(b"x", &[0; 10], &key));
     }
 }

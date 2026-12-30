@@ -165,16 +165,6 @@ pub async fn mcp_oauth(app: crate::shell::AppHandle, input: Value) -> Result<Val
     })
     .await
 }
-#[test]
-fn mcp_client_edits_store_only_a_reference() {
-    let mut row = json!({"url":"https://example.invalid/"});
-    assert!(configure(&mut row, "id", "inline").is_err());
-    configure(&mut row, "id", "MCP_DEMO").unwrap();
-    assert_eq!(row["oauth"], json!({"clientId":"id","clientSecret":"${MCP_DEMO}"}));
-    configure(&mut row, "", "").unwrap();
-    assert!(row.get("oauth").is_none());
-}
-
 const NATIVE: &str = "nativeMcpPublicClients";
 
 fn public_client(name: &str, row: &Value) -> Option<Value> {

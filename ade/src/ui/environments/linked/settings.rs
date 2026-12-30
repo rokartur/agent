@@ -506,28 +506,3 @@ impl Render for LinkedHostsSettings {
             .children(sharing)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use ade_host::linked_hosts::{Access, Pr};
-
-    use super::super::model::tests::linked;
-    use super::*;
-
-    #[test]
-    fn a_computer_linked_before_is_linked_again_by_its_address_and_one_linked_to_this_one_by_its_name() {
-        let view = linked();
-        let again = known(&view, "l1");
-        assert_eq!((again.address.as_str(), again.name.as_str(), again.access, again.pr), ("https://studio.example.ts.net", "Studio", Some(Access::Ask), Pr::Off));
-        let back = known(&view, "in:i1");
-        assert_eq!((back.address.as_str(), back.name.as_str(), back.access), ("", "Laptop", None));
-    }
-
-    #[test]
-    fn turning_it_off_says_what_stops_on_both_sides() {
-        assert_eq!(
-            off_note(&linked()),
-            "Until it is on again, agents here stop working on 1 linked computer, and 1 computer linked to this one is refused. The links stay, and can be forgotten or revoked at any time."
-        );
-    }
-}

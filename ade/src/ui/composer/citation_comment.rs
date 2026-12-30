@@ -40,11 +40,6 @@ pub(super) struct Comment {
 }
 
 impl Comment {
-    #[cfg(test)]
-    pub(super) fn asks(&self) -> bool {
-        self.asks
-    }
-
     fn changed(&self, cx: &App) -> bool {
         self.text.read(cx).value().trim() != self.was.as_deref().unwrap_or_default().trim()
     }

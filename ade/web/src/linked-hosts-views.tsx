@@ -1,7 +1,7 @@
 // The parts of Settings → Linked environments, each drawn from what it is given: the switch, the computers this one
 // links to with their routes, names and pull request sharing, the computers linked to it, the invitations that wait,
 // the forms that link and invite, "Link several…", load balancing and an agent's request to link a computer.
-// `linked-hosts-settings.tsx` holds their state and calls the app; `linked-hosts-views.test.tsx` reads them. What another
+// `linked-hosts-settings.tsx` holds their state and calls the app. What another
 // computer sent (its name, its routes' answers) is drawn as text, never as markup.
 import { AlertContent, AlertDescription, AlertIcon, AlertRoot, AlertTitle } from "@rokartur/ui/alert";
 import { Badge } from "@rokartur/ui/badge";

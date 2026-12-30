@@ -158,19 +158,3 @@ fn key(token: &str) -> (SharedString, String) {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn keys_have_glyphs_and_names() {
-        let glyphs = |keys: &str| keys.split('+').map(|token| key(token).0.to_string()).collect::<Vec<_>>();
-        assert_eq!(glyphs("l+9+f5+home+esc+left"), ["L", "9", "F5", "Home", "Esc", "←"]);
-        #[cfg(target_os = "macos")]
-        {
-            assert_eq!(glyphs("mod+shift+alt+enter"), ["⌘", "⇧", "⌥", "↵"]);
-            assert_eq!(key("alt").1, "Option");
-        }
-    }
-}

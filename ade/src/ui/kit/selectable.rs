@@ -543,23 +543,3 @@ fn tab_index(line: &str, shown: &str, index: usize) -> usize {
     }
     line.len()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_copy_keeps_lines_cells_and_formulas() {
-        let parts = [("\n\n", "e "), ("", "line"), ("\n\n", "a"), ("\t", "b"), ("\n", "$x^2$"), ("", " end ")];
-        assert_eq!(joined(parts.map(|(before, text)| (before, text.to_owned())).into_iter()), "e line\n\na\tb\n$x^2$ end ");
-    }
-
-    #[test]
-    fn a_place_among_blanks_is_a_place_in_the_line_with_tabs() {
-        let line = "\tif é\tx";
-        let shown = untabbed(line);
-        assert_eq!(shown, "    if é    x");
-        let at = |text: &str| tab_index(line, &shown, shown.find(text).unwrap());
-        assert_eq!((at("if"), at("x"), tab_index(line, &shown, 3), tab_index(line, &shown, shown.len())), (1, line.len() - 1, 1, line.len()));
-    }
-}

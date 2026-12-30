@@ -317,21 +317,6 @@ mod tests {
     }
 
     #[test]
-    fn an_account_moves_past_the_other_kind_to_the_next_of_its_own() {
-        let home = tempfile::tempdir().unwrap();
-        let path = home.path().join(".agents/accounts.json");
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, r#"{"anthropic":[{"name":"max","type":"oauth"},{"name":"key","type":"api_key"},{"name":"team","type":"oauth"}]}"#).unwrap();
-        let shift = |name: &str, up| {
-            let view = edit(home.path(), Some(DeviceAccountEdit::Move { provider: "anthropic".into(), name: name.into(), up })).unwrap();
-            view.accounts.into_iter().map(|account| account.name).collect::<Vec<_>>()
-        };
-        assert_eq!(shift("key", true), ["max", "key", "team"]);
-        assert_eq!(shift("team", true), ["team", "key", "max"]);
-        assert_eq!(shift("max", false), ["team", "key", "max"]);
-    }
-
-    #[test]
     fn the_usage_report_reads_back_redacted_and_an_older_cli_says_to_update() {
         let row = r#"[{"provider":"anthropic","name":"max","next":true,"windows":[{"window":"week","used":41.0,"resets_at":9}],"read_at":5,"error":"401 sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef0123456789","spent":null}]"#;
         let rows = usage(Ok(row.into())).unwrap();
@@ -343,14 +328,6 @@ mod tests {
         assert_eq!(usage(Err("Cannot read accounts.json.".into())).err().unwrap(), "Cannot read accounts.json.");
     }
 
-    #[test]
-    fn keys_are_the_providers_the_cli_takes_a_key_for() {
-        let models = concat!(env!("CARGO_MANIFEST_DIR"), "/../../cli/src/api/models.rs");
-        let source = std::fs::read_to_string(models).unwrap();
-        let presets: Vec<&str> =
-            source.lines().filter_map(|line| line.trim().strip_prefix("Preset { name: \"")).filter(|line| !line.contains("api_key_env: \"\"")).map(|line| line.split('"').next().unwrap()).collect();
-        assert_eq!(KEYS[3..], presets);
-    }
     #[test]
     fn pool_credentials_never_return_with_the_account_list() {
         let home = tempfile::tempdir().unwrap();

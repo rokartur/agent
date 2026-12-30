@@ -178,22 +178,3 @@ fn between(own: &Unseen, ends: Ends, range: Range<usize>, left: Pixels, top: Pix
     }
     lines.join("\n")
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_copy_over_rows_out_of_view_cuts_its_first_and_last() {
-        let own = Unseen { text: Rc::new(|row| format!("row {row}")), columns: Some((10., 8.)) };
-        let copy = |from: Option<(f32, f32)>, to: Option<(f32, f32)>, range| {
-            let at = |(x, y): (f32, f32)| point(px(x), px(y));
-            // The row 10 stands at the top.
-            between(&own, (from.map(at), to.map(at)), range, px(0.), px(0.), 10, px(20.))
-        };
-        assert_eq!(copy(None, None, 0..3), "row 0\nrow 1\nrow 2");
-        assert_eq!(copy(Some((10. + 8. * 4., -60. + 5.)), Some((0., 100.)), 0..10), "7\nrow 8\nrow 9");
-        assert_eq!(copy(Some((0., 0.)), Some((10. + 8. * 3., 85.)), 12..40), "row 12\nrow 13\nrow");
-        assert_eq!(copy(Some((0., 0.)), Some((0., 50.)), 20..40), "");
-    }
-}

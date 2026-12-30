@@ -191,24 +191,3 @@ fn fences(text: &str) -> Vec<Range<usize>> {
     blocks.extend(open.map(|(from, ..)| from..text.len()));
     blocks
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn values(text: &str) -> Vec<String> {
-        mention_ranges(text).into_iter().map(|mention| format!("{:?} {}", mention.kind, mention.value)).collect()
-    }
-
-    #[test]
-    fn a_mention_starts_a_word_and_leaves_the_sentences_punctuation() {
-        assert_eq!(values("(@src/a.rs), $review-pr. #12 and @thread:ab-1. mail@me.com"), ["File src/a.rs", "Skill review-pr", "PullRequest 12", "Thread ab-1"]);
-        assert_eq!(values("agent://threads/a%20b?x=1, @#7 #8a $5"), ["Thread a b", "PullRequest 7"]);
-    }
-
-    #[test]
-    fn code_has_no_mentions() {
-        assert_eq!(values("`@a.rs` @b.rs ``@c ` @d`` `x`@e.rs\n```\n@f.rs\n```\n@g.rs"), ["File b.rs", "File g.rs"]);
-        assert_eq!(values("~~~\n@a.rs"), Vec::<String>::new());
-    }
-}

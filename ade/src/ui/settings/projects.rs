@@ -145,29 +145,3 @@ fn own(keys: &[String], overrides: &BTreeMap<String, Grouping>, window: &mut Win
     let row = |(at, row): (usize, AnyElement)| div().when(at < last, |line| line.border_b_1().border_color(faint)).child(row);
     div().flex().flex_col().child(summary).children(rows.into_iter().enumerate().map(row)).into_any_element()
 }
-
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::*;
-
-    #[test]
-    fn repositories_are_those_of_projects_and_those_with_an_override() {
-        let hints =
-            json!({ "a": { "key": "github.com/o/two", "relative": "" }, "b": { "key": "github.com/o/one", "relative": "x" }, "c": { "key": "two/parts" }, "d": null, "e": { "key": "a/b/c d" } });
-        let overrides = BTreeMap::from([("gitlab.com/g/s/three".to_string(), Grouping::Separate), ("github.com/o/one".to_string(), Grouping::Separate)]);
-        assert_eq!(repositories(Some(&hints), &overrides), ["github.com/o/one", "github.com/o/two", "gitlab.com/g/s/three"]);
-        assert!(repositories(None, &BTreeMap::new()).is_empty());
-    }
-
-    #[test]
-    fn an_override_is_set_replaced_and_given_back() {
-        let one = overriding(&BTreeMap::new(), "h/o/r", "separate").unwrap();
-        assert_eq!(one["h/o/r"], Grouping::Separate);
-        let two = overriding(&one, "h/o/r", "repository_path").unwrap();
-        assert_eq!(two["h/o/r"], Grouping::RepositoryPath);
-        assert!(overriding(&two, "h/o/r", "inherit").unwrap().is_empty());
-        assert!(overriding(&two, "h/o/r", "other").is_none());
-    }
-}

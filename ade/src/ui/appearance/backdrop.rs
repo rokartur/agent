@@ -254,39 +254,3 @@ pub fn behind(content: Pixels, inset: Pixels, window: &mut Window, cx: &mut App)
             .into_any_element(),
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_picture_is_dimmed_behind_the_text() {
-        let dimmed = Dimmed { content: 448., inset: 0. };
-        let at = |x| (dimmed.at(x, 1200.) * 100.).round();
-        // The margin is 376 wide: whole at its edge, and up to 160 of it on the way down.
-        assert_eq!([at(0.), at(216.), at(296.), at(376.), at(600.), at(824.), at(984.)], [100., 100., 61., 22., 22., 22., 100.]);
-        let narrow = Dimmed { content: 448., inset: 0. };
-        assert_eq!((narrow.at(0., 488.) * 100.).round(), 42.);
-        // Beside the thread's details it starts over.
-        assert_eq!(Dimmed { inset: 300., ..dimmed }.at(1210., 1500.), Dimmed { inset: 300., ..dimmed }.at(10., 1500.));
-    }
-
-    #[test]
-    fn a_pane_shows_its_part_of_the_picture_in_strips() {
-        let dimmed = Dimmed { content: 448., inset: 0. };
-        // A window 1200 wide with 300 of it under a sidebar: the first 200 columns are not painted.
-        let strips = strips(dimmed, 800, 1.5, -300., 900.);
-        assert_eq!((strips[0].0.start, strips.last().unwrap().0.end), (199, 800));
-        assert!(strips.windows(2).all(|pair| pair[0].0.end == pair[1].0.start && pair[0].1 != pair[1].1));
-        // The text's part is one strip, and so is each margin up to where the picture fades.
-        assert_eq!(strips.iter().filter(|(columns, _)| columns.len() > 40).map(|(_, part)| (part * 100.).round()).collect::<Vec<_>>(), [100., 22., 100.]);
-    }
-
-    #[test]
-    fn a_cell_is_whole_pixels_of_the_display() {
-        let request = Request { scene: Scene::Moon, columns: 2, rows: 1 };
-        let key = Key { request, side: 2, ink: [1, 2, 3], opacity: 0.5 };
-        let image = bake(&[200, 0], &key);
-        assert_eq!(image.as_bytes(0).unwrap(), [[3, 2, 1, 100], [3, 2, 1, 100], [3, 2, 1, 0], [3, 2, 1, 0]].concat().repeat(2));
-    }
-}

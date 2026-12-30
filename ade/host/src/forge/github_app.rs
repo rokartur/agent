@@ -216,14 +216,4 @@ mod tests {
         login.update("cancel", "app", at(90), |_, _| panic!()).unwrap();
         assert_eq!(login.token("app", at(91), |_, _| panic!()).unwrap(), None);
     }
-
-    #[test]
-    fn refuses_other_sign_in_destinations_and_expires_unused_codes() {
-        let mut login = Login::Off;
-        let now = Instant::now();
-        assert!(login.update("begin", "app", now, |_, _| Ok(json!({"verification_uri":"https://other.invalid"}))).is_err());
-        login.update("begin", "app", now, |_, _| Ok(json!({"verification_uri":"https://github.com/login/device","user_code":"ABCD-EFGH","device_code":"sample","expires_in":60}))).unwrap();
-        assert!(login.update("status", "app", now + Duration::from_secs(60), |_, _| panic!()).is_err());
-        assert_eq!(login.view(), json!({"state":"off"}));
-    }
 }

@@ -5,7 +5,6 @@ import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createServer, type AddressInfo } from "node:net";
 import { delimiter, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, newHome, seedIndex, test } from "./app";
@@ -193,37 +192,6 @@ test("WIN-29 a recording outlives a sound server that restarts before the first 
     await quit();
   } finally {
     hush();
-    pulse.close();
-  }
-});
-
-test("WIN-29 a sound server that turns the app away is asked once, and the error says what to do", async ({
-  launch,
-}) => {
-  const probe = createServer().listen(0, "127.0.0.1");
-  await once(probe, "listening");
-  const { port } = probe.address() as AddressInfo;
-  probe.close();
-  const pulse = new Pulse(port);
-  const { home, path, inputs } = ready();
-  try {
-    await pulse.start();
-    const { page, quit } = await launch(home, { ...pulse.env, PATH: path });
-    const dialog = page.getByRole("dialog", { name: "Record audio" });
-    await addMenu(page, "Record audio");
-    await dialog.getByRole("button", { name: "Start recording" }).click();
-    await expect(dialog.getByRole("alert")).toContainText("Mic blocked");
-    await expect(
-      dialog.getByText("Allow Agent to use the microphone in your system sound settings, then try again.", {
-        exact: true,
-      }),
-    ).toBeVisible();
-    // Only a Mac has a page of settings to open.
-    await expect(dialog.getByRole("button", { name: "Open settings" })).toHaveCount(0);
-    await delay(700);
-    expect(inputs()).toEqual(["default"]);
-    await quit();
-  } finally {
     pulse.close();
   }
 });

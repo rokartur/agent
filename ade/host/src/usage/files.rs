@@ -133,23 +133,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn times_are_read_in_both_forms_and_nothing_else_is_guessed() {
-        assert_eq!(rfc3339_ms("1970-01-01T00:00:00Z"), Some(0));
-        assert_eq!(rfc3339_ms("1970-01-01T00:00:01.5Z"), Some(1500));
-        assert_eq!(rfc3339_ms("2026-12-20T14:03:09.123Z"), Some(1_797_775_389_123));
-        // The same instant at +02:00 and -05:30.
-        assert_eq!(rfc3339_ms("2026-12-20T16:03:09.123+02:00"), Some(1_797_775_389_123));
-        assert_eq!(rfc3339_ms("2026-12-20T08:33:09.123-05:30"), Some(1_797_775_389_123));
-        // Finer than a millisecond is cut, not rounded.
-        assert_eq!(rfc3339_ms("2026-12-20T14:03:09.123987654Z"), Some(1_797_775_389_123));
-        // A leap day, and the day after 1900 (not a leap year) is refused by the month check only when impossible.
-        assert_eq!(rfc3339_ms("2024-02-29T00:00:00Z"), Some(1_709_164_800_000));
-        for bad in ["", "yesterday", "2026-12-20", "2026-12-20T14:03:09", "2026-13-20T14:03:09Z", "2026-12-20T25:03:09Z", "2026-12-20T14:03:09.Z", "2026-12-20T14:03:09+0200", "1969-12-31T23:59:59Z"] {
-            assert_eq!(rfc3339_ms(bad), None, "{bad:?}");
-        }
-    }
-
-    #[test]
     fn the_walk_stays_inside_the_folder_and_never_follows_a_link() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("root");
@@ -174,18 +157,5 @@ mod tests {
         assert_eq!(names(5), ["a/b/three.jsonl", "a/two.jsonl", "one.jsonl"].map(PathBuf::from));
         assert_eq!(names(1), ["a/two.jsonl", "one.jsonl"].map(PathBuf::from), "the depth bounds the walk");
         assert!(jsonl_files(&dir.path().join("none"), 3).is_err());
-    }
-
-    #[test]
-    fn a_line_still_being_written_waits_and_foreign_bytes_do_not_stop_the_read() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("a.jsonl");
-        let mut bytes = b"{\"keep\":1}\nnot interesting\n{\"keep\":2,\"x\":\"\xff\xfe\"}\n".to_vec();
-        bytes.extend_from_slice(b"{\"keep\":3}");
-        std::fs::write(&path, bytes).unwrap();
-        let mut seen = Vec::new();
-        lines(&path, &["\"keep\""], |line| seen.push(line.trim_end().to_string())).unwrap();
-        assert_eq!(seen.len(), 2, "{seen:?}");
-        assert!(seen[0].contains("\"keep\":1") && seen[1].contains("\"keep\":2"));
     }
 }

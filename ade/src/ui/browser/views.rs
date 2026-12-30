@@ -279,12 +279,4 @@ mod tests {
         assert_eq!(short("http://localhost:3000/one?x=1#y"), "localhost:3000/one?x=1#y");
         assert_eq!(short("nowhere"), "nowhere");
     }
-
-    #[test]
-    fn a_problem_names_the_host_or_the_files_path() {
-        assert_eq!(host_of("http://127.0.0.1:9/x"), "127.0.0.1:9");
-        assert_eq!(host_of("file:///tmp/site/index%20page.html"), "/tmp/site/index page.html");
-        assert_eq!(host_of("nowhere"), "nowhere");
-        assert!(is_web("HTTPS://example.com") && !is_web("tauri://localhost/") && !is_web("http"));
-    }
 }

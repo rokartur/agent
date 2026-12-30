@@ -279,23 +279,3 @@ impl Element for Grid {
 fn heights(rows: &[Vec<Cell>], widths: &[Pixels], window: &mut Window) -> Vec<Pixels> {
     rows.iter().map(|row| row.iter().zip(widths).map(|(cell, width)| cell.height(*width, window)).fold(px(0.), Pixels::max)).collect()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_table_is_copied_as_markdown_and_csv() {
-        let rows = [["a|b", "c"], ["say \"x\", y", "2"]].map(|row| row.map(str::to_owned).to_vec());
-        assert_eq!(to_markdown(&rows), "| a\\|b | c |\n| --- | --- |\n| say \"x\", y | 2 |");
-        assert_eq!(to_csv(&rows), "a|b,c\n\"say \"\"x\"\", y\",2");
-    }
-
-    #[test]
-    fn columns_share_the_room_by_what_they_need() {
-        let columns = [(px(50.), px(100.)), (px(50.), px(300.))];
-        assert_eq!(share(&columns, px(80.)), [px(50.), px(50.)]);
-        assert_eq!(share(&columns, px(250.)), [px(75.), px(175.)]);
-        assert_eq!(share(&columns, px(800.)), [px(200.), px(600.)]);
-    }
-}

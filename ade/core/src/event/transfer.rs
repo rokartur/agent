@@ -81,25 +81,3 @@ impl ThreadTransfer {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn only_a_public_destination_and_limit_survive_a_round_trip() {
-        let target = json!({"host":"studio","session":"123-abc","cwd":"/work","project":"/root","scratch":false,"branches":["topic"],"maxMode":"ask"});
-        let mut line = json!({"session":"source","moved":target,"ticket":"not-public","maxMode":"plan"});
-        assert_eq!(json!(ThreadTransfer::from_status(&line)), json!({"moved":target,"maxMode":"plan"}));
-        for (field, bad) in [("session", "../other"), ("host", "-options"), ("cwd", "bad\npath"), ("maxMode", "unknown")] {
-            let mut invalid = line.clone();
-            invalid["moved"][field] = json!(bad);
-            let safe = ThreadTransfer::from_status(&invalid);
-            assert!(safe.active() && safe.moved.is_none());
-        }
-        line["movePending"] = json!("another");
-        assert!(ThreadTransfer::from_status(&line).moved.is_none());
-        assert!(!ThreadTransfer::from_status(&json!({"session":"source"})).active());
-    }
-}

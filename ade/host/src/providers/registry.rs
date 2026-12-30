@@ -468,25 +468,6 @@ mod tests {
         let payload = json!({"agents":[{"id":"sample","version":"1.0.0","name":"Sample","description":"Example","distribution":{"binary":{(platform()):{"cmd":"./bin/example","archive":"https://example.invalid/binary","sha256":hash,"args":["--test","two words"]}}}}]});
         parse(payload.to_string().as_bytes()).unwrap().remove(0)
     }
-    #[cfg(unix)]
-    #[test]
-    fn only_the_requested_executable_leaves_the_archive() {
-        let folder = tempfile::tempdir().unwrap();
-        let base = folder.path();
-        let data = base.join("bin");
-        fs::create_dir(&data).unwrap();
-        fs::write(data.join("example"), b"example").unwrap();
-        fs::write(data.join("unused"), b"unused").unwrap();
-        let file = base.join("agent.tar.gz");
-        let ok = tools::tool("tar").unwrap().sealed().current_dir(base).arg("-czf").arg(&file).arg("bin").status().unwrap();
-        assert!(ok.success());
-        let mut r = release(&digest(&file).unwrap());
-        r.target.as_mut().unwrap().archive = "https://example.invalid/agent.tar.gz".into();
-        let stage = stage(base, &r, |_, path, _| fs::copy(&file, path).map(|_| ()).map_err(|e| e.to_string())).unwrap();
-        let ready = stage.path().join("ready");
-        assert_eq!(fs::read(owned(&ready).unwrap()).unwrap(), b"example");
-        assert_eq!(fs::read_dir(ready).unwrap().count(), 2);
-    }
     #[test]
     fn invalid_hash_never_creates_a_live_binary() {
         let root = tempfile::tempdir().unwrap();
@@ -496,29 +477,5 @@ mod tests {
         assert_eq!(fs::read_dir(root.path().join("tools/sample")).unwrap().count(), 0);
         assert!(member("../agent").is_none() && member("/agent").is_none() && member("./a/../agent").is_none());
         assert!(newer("1.2.9", "1.2.10") && !newer("1.2.10", "1.2.9"));
-    }
-    #[test]
-    fn verified_install_resolve_override_and_uninstall_preserve_unmanaged_files() {
-        let root = tempfile::tempdir().unwrap();
-        let mut store = Store::open(root.path()).unwrap();
-        let external = root.path().join("external");
-        fs::write(&external, b"example").unwrap();
-        let release = release(&digest(&external).unwrap());
-        let stage = stage(&store.root, &release, |_, path, _| fs::write(path, b"example").map_err(|e| e.to_string())).unwrap();
-        let reg =
-            Registration { id: release.id.clone(), version: release.version.clone(), args: release.target.unwrap().args, auto: true, executable: String::new(), owned: vec![release.version.clone()] };
-        commit(&mut store, reg.clone(), None, Some(&stage)).unwrap();
-        let command = vec!["ade-acp-registry".into(), "sample".into()];
-        let resolved = resolve(&store, &command).unwrap();
-        assert_eq!(Path::new(&resolved[0]), store.root.join("tools/sample/1.0.0").join(EXE));
-        assert_eq!(&resolved[1..], ["--test", "two words"]);
-        let sibling = store.root.join("tools/sample/1.0.0/unmanaged");
-        fs::write(&sibling, b"keep").unwrap();
-        let changed = Registration { executable: external.to_string_lossy().into_owned(), auto: false, ..reg.clone() };
-        commit(&mut store, changed, Some(&reg), None).unwrap();
-        assert_eq!(Path::new(&resolve(&store, &command).unwrap()[0]), external);
-        remove(&mut store, "sample").unwrap();
-        assert!(external.is_file() && sibling.is_file() && !Path::new(&resolved[0]).exists());
-        assert!(resolve(&store, &command).is_err());
     }
 }

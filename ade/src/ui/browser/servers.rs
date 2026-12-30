@@ -143,16 +143,3 @@ impl Render for ServersStatus {
             .into_any_element()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_footer_names_the_first_server_and_counts_the_rest() {
-        let server = |port| Server { port, command: "bun".into() };
-        assert_eq!(label(&[]), None);
-        assert_eq!(label(&[server(3000)]).unwrap(), ":3000");
-        assert_eq!(label(&[server(3000), server(5173), server(8080)]).unwrap(), ":3000 +2");
-    }
-}

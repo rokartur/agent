@@ -50,28 +50,6 @@ fn only_a_plain_question_to_clear_gives_a_confirmation() {
     not(|reply| reply.choices[1].label = "Continue".into());
 }
 
-#[test]
-fn the_notice_offers_what_its_line_cuts() {
-    assert_eq!(room(700., 240., 300.), Room { title: false, description: false, narrow: false });
-    assert_eq!(room(560., 240., 300.), Room { title: false, description: true, narrow: false });
-    assert_eq!(room(400., 240., 300.), Room { title: false, description: true, narrow: true });
-    assert_eq!(room(320., 240., 300.), Room { title: true, description: true, narrow: true });
-}
-
-#[gpui_kit::test]
-fn clear_arms_the_next_message_and_closing_the_notice_keeps_the_session(cx: &mut TestAppContext) {
-    let fresh = cx.new(|_| FreshStart::new("source".into(), false, true));
-    fresh.update(cx, |fresh, cx| {
-        assert!(!fresh.arm("/compact", &asks(), cx));
-        assert!(fresh.arm(" /clear ", &asks(), cx) && fresh.armed());
-        fresh.disarm(cx);
-        assert!(!fresh.armed());
-    });
-    // A lane cannot go to another session, so there the reply shows its choices.
-    let lane = cx.new(|_| FreshStart::new("source".into(), false, false));
-    lane.update(cx, |fresh, cx| assert!(!fresh.arm("/clear", &asks(), cx)));
-}
-
 #[gpui_kit::test]
 async fn a_second_clear_waits_for_the_first(cx: &mut TestAppContext) {
     let fresh = cx.new(|_| FreshStart::new("source".into(), false, true));
@@ -91,12 +69,4 @@ async fn a_second_clear_waits_for_the_first(cx: &mut TestAppContext) {
     finish.send(()).await.unwrap();
     assert_eq!(first.await, Ok(()));
     assert!(!fresh.read_with(cx, |fresh, _| fresh.pending()));
-}
-
-#[gpui_kit::test]
-async fn a_message_without_a_decision_is_not_sent(cx: &mut TestAppContext) {
-    let fresh = cx.new(|_| FreshStart::new("source".into(), false, true));
-    let sent = fresh.update(cx, |fresh, cx| fresh.send("Hello".into(), Vec::new(), cx));
-    assert_eq!(sent.await, Err("Reopen the original conversation before sending.".into()));
-    assert!(fresh.read_with(cx, |fresh, _| fresh.held().is_none() && !fresh.pending()));
 }

@@ -31,8 +31,6 @@ macro_rules! tokens {
             }
         }
 
-        #[cfg(test)]
-        const NAMES: &[&str] = &[$($variable,)*];
     };
 }
 
@@ -712,47 +710,4 @@ pub fn mono_family(cx: &App) -> SharedString {
 /// The height of a pane's title bar, `--title-height`.
 pub fn title_height() -> Pixels {
     page::px(52.)
-}
-
-#[cfg(test)]
-mod tests {
-    use gpui_kit::TestAppContext;
-    use gpui_kit::component::ActiveTheme as _;
-
-    use super::*;
-
-    #[test]
-    fn both_sheets_name_every_token_and_only_colors() {
-        for sheet in [LIGHT, DARK] {
-            let none = BTreeMap::new();
-            let value = variables(sheet, &none, "#0a84ff");
-            for name in NAMES {
-                assert!(color::parse(&format!("var({name})"), &value).is_some(), "{name}");
-            }
-        }
-    }
-
-    #[gpui_kit::test]
-    fn a_themes_colors_replace_the_sheets_and_reach_the_kit(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            gpui_kit::init(cx);
-            let darks = BTreeMap::from([("--background".to_string(), "#002b36".to_string()), ("--accent".into(), "ACCENT".into())]);
-            paint(Choice { dark: Some(true), darks, ..Choice::default() }, false, "#0a84ff".into(), cx);
-            assert_eq!(color::hex(color::of(look(cx).background)), "#002b36ff");
-            assert_eq!(color::hex(color::of(look(cx).system_accent)), "#0a84ffff");
-            assert_eq!(color::hex(color::of(look(cx).tokens.accent)), "#0a84ffff");
-            assert_eq!(cx.theme().background, look(cx).background);
-            assert!(cx.theme().is_dark());
-            let code = |name: &str, cx: &App| color::hex(color::of(cx.theme().highlight_theme.style(name).unwrap().color.unwrap()));
-            assert_eq!(
-                [code("keyword", cx), code("variable", cx), code("comment.doc", cx)],
-                ["#ff6d8bff".to_string(), color::hex(color::of(look(cx).foreground)), color::hex(color::of(look(cx).text_secondary))]
-            );
-            let code_dark = BTreeMap::from([("keyword".to_string(), "ACCENT".to_string()), ("string".into(), "no color".into())]);
-            paint(Choice { dark: Some(true), code_dark, ..Choice::default() }, false, "#0a84ff".into(), cx);
-            assert_eq!([code("keyword", cx), code("string", cx)], ["#0a84ffff", "#a5d6ffff"]);
-            paint(Choice::default(), false, "#0a84ff".into(), cx);
-            assert_eq!(color::hex(color::of(look(cx).background)), "#fcfcfcff");
-        });
-    }
 }

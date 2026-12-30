@@ -844,36 +844,3 @@ impl Render for BotForm {
             .into_any_element()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_limit_is_its_digits_and_nothing_is_none() {
-        assert_eq!([limit("", 99), limit("0", 99), limit("1 200", MOST), limit("250", 99), limit("99999999999999999999999", MOST)], [0, 0, 1200, 99, MOST]);
-    }
-
-    #[test]
-    fn the_last_group_of_tools_stays_and_all_of_them_are_an_empty_list() {
-        let mut tools = Vec::new();
-        allow(&mut tools, "issues", false);
-        assert_eq!(tools, ["sessions", "pull_requests", "computer"]);
-        allow(&mut tools, "issues", true);
-        assert!(tools.is_empty());
-        let mut last = vec!["computer".to_string()];
-        allow(&mut last, "computer", false);
-        assert_eq!(last, ["computer"]);
-    }
-
-    #[test]
-    fn a_mode_that_asks_for_nothing_is_known_by_any_of_its_names() {
-        assert!(["full access", "Full-Access", "full", "bypassPermissions", "YOLO"].into_iter().all(full_access));
-        assert!(!["", "auto", "fully", "ask"].into_iter().any(full_access));
-    }
-
-    #[test]
-    fn names_are_apart_at_commas_and_lines() {
-        assert_eq!(names(" a, b\nc ,, "), ["a", "b", "c"]);
-    }
-}

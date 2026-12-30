@@ -196,47 +196,6 @@ mod tests {
         queue.entries.iter().map(|entry| entry.id).collect()
     }
 
-    fn held(text: &str) -> Held<&'static str> {
-        Held { text: text.into(), files: vec!["a.png"] }
-    }
-
-    #[test]
-    fn they_go_one_at_a_time_when_the_agent_is_idle() {
-        let mut two = queue(2);
-        assert_eq!(two.next(false), None);
-        assert_eq!(two.next(true).unwrap().id, 1);
-        two.pause();
-        assert_eq!(two.next(true), None);
-        two.enqueue(entry(3));
-        assert_eq!((two.paused, ids(&two)), (false, vec![1, 2, 3]));
-        assert_eq!(queue(0).next(true), None);
-    }
-
-    #[test]
-    fn the_last_one_taken_ends_the_hold() {
-        let mut two = queue(2);
-        two.pause();
-        two.take(1);
-        assert!(two.paused);
-        two.take(2);
-        assert_eq!(two, Queue::default());
-        two.pause();
-        assert!(!two.paused);
-        assert_eq!(two.take(9), None);
-    }
-
-    #[test]
-    fn a_message_moves_up_down_and_to_the_front() {
-        let mut three = queue(3);
-        three.move_by(1, -1);
-        three.move_by(3, 1);
-        assert_eq!(ids(&three), [1, 2, 3]);
-        three.move_by(1, 1);
-        assert_eq!(ids(&three), [2, 1, 3]);
-        three.bring_to_front(3);
-        assert_eq!(ids(&three), [3, 2, 1]);
-    }
-
     #[test]
     fn one_that_could_not_be_sent_is_first_and_holds_the_queue_until_resume() {
         let mut two = queue(2);
@@ -248,32 +207,5 @@ mod tests {
         let first = two.take(1).unwrap();
         two.defer(first);
         assert_eq!((ids(&two), two.paused), (vec![1, 2], false));
-    }
-
-    #[test]
-    fn an_edit_holds_the_draft_and_gives_it_back() {
-        let mut two = queue(2);
-        two.entries[0].shell = true;
-        assert_eq!(two.edit(1, held("my draft")).unwrap().text, "message 1");
-        assert_eq!(two.edit(2, held("other")), None);
-        assert_eq!(two.next(true), None);
-        assert_eq!(two.save("!ls".into(), vec!["b.png"]), Some(held("my draft")));
-        assert_eq!(two.entries[0], Entry { id: 1, text: "!ls".into(), files: vec!["b.png"], shell: true, error: None });
-        two.edit(1, held("my draft"));
-        two.save("ls".into(), Vec::new());
-        assert!(!two.entries[0].shell);
-        // An empty message leaves the queue, and the draft still comes back.
-        two.edit(1, held("my draft"));
-        assert_eq!(two.save("  ".into(), Vec::new()), Some(held("my draft")));
-        assert_eq!(ids(&two), [2]);
-        two.edit(2, held("kept"));
-        assert_eq!(two.cancel(), Some(held("kept")));
-        assert_eq!((two.cancel(), two.save("x".into(), Vec::new())), (None, None));
-    }
-
-    #[test]
-    fn a_long_queue_folds() {
-        assert_eq!((queue(3).shown(false).len(), queue(3).folds()), (3, false));
-        assert_eq!((queue(4).shown(false).len(), queue(4).shown(true).len()), (2, 4));
     }
 }

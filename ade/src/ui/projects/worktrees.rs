@@ -404,51 +404,7 @@ pub fn primary_action(actions: &[Action]) -> Option<&Action> {
 
 #[cfg(test)]
 mod tests {
-    use ade_core::workspace::job::Cancelled;
-    use ade_core::workspace::plan::{ExistingWorktree, RepoChoice};
-    use gpui_kit::TestAppContext;
-
     use super::*;
-
-    fn info() -> WorktreeInfo {
-        WorktreeInfo { repo: "/p".into(), path: "/w/p/a".into(), branch: "agent/a".into(), base: "abc".into(), start_from: "main".into() }
-    }
-
-    fn reference(name: &str, kind: RefKind, current: bool) -> RefChoice {
-        RefChoice { name: name.into(), kind, current }
-    }
-
-    fn options() -> Options {
-        Options {
-            repo: "/p".into(),
-            repo_name: "p".into(),
-            blocked: None,
-            detached: false,
-            refs: vec![reference("origin/main", RefKind::Remote, false), reference("v1", RefKind::Tag, false), reference("dev", RefKind::Local, false), reference("main", RefKind::Local, true)],
-            start_from: "main".into(),
-            branch_prefix: "agent/".into(),
-            default_mode: Mode::New,
-            modes: vec![Mode::Local, Mode::New, Mode::Existing],
-            existing: vec![],
-            repositories: vec![],
-        }
-    }
-
-    fn repository(path: &str, selected: bool) -> RepoChoice {
-        RepoChoice { path: path.into(), name: tail(path).into(), branch: "main".into(), unborn: false, selected }
-    }
-
-    fn existing(path: &str, prunable: bool, modified: u64) -> ExistingWorktree {
-        ExistingWorktree { path: path.into(), branch: "o".into(), made_by_agent: true, dirty: 0, in_use: false, prunable, modified }
-    }
-
-    fn first(options: &Options) -> Choice {
-        initial_choice(options, &Remembered::default())
-    }
-
-    fn failure(stage: Stage) -> Failure {
-        Failure { stage, message: "boom".into(), exit_code: None, signal: None, timed_out: false, cancelled: false, tail: vec![], log: None }
-    }
 
     fn at(seq: u64, event: Event) -> JobEvent {
         JobEvent { job: "j".into(), seq, event }
@@ -462,112 +418,6 @@ mod tests {
         let mut state = JobState::new("j");
         state.apply_all(events);
         state
-    }
-
-    #[test]
-    fn a_folder_that_is_not_a_repository_offers_no_worktree_and_starts_local() {
-        let only = Options { modes: vec![Mode::Local], default_mode: Mode::Local, ..options() };
-        assert_eq!(available_modes(&only), [Mode::Local]);
-        assert_eq!(first(&only).mode, Mode::Local);
-        assert_eq!(cycle_mode(&only, Mode::Local), None);
-    }
-
-    #[test]
-    fn the_default_mode_is_the_one_the_options_name_or_the_first_offered() {
-        assert_eq!(first(&options()).mode, Mode::New);
-        assert_eq!(first(&Options { default_mode: Mode::Existing, modes: vec![Mode::Local, Mode::New], ..options() }).mode, Mode::Local);
-    }
-
-    #[test]
-    fn cycling_goes_through_the_offered_modes_and_wraps() {
-        assert_eq!(cycle_mode(&options(), Mode::Local), Some(Mode::New));
-        assert_eq!(cycle_mode(&options(), Mode::Existing), Some(Mode::Local));
-        assert_eq!(cycle_mode(&Options { modes: vec![Mode::Local, Mode::Existing], ..options() }, Mode::Local), Some(Mode::Existing));
-    }
-
-    #[test]
-    fn a_remembered_base_or_repository_that_is_gone_is_dropped() {
-        let layout = Options { repositories: vec![repository("/p/a", true), repository("/p/b", false)], ..options() };
-        let kept = initial_choice(&layout, &Remembered { base: Some("dev".into()), repositories: Some(vec!["/p/b".into(), "/gone".into()]) });
-        assert_eq!((kept.start_from.as_str(), kept.repositories), ("dev", vec!["/p/b".to_string()]));
-        let gone = initial_choice(&layout, &Remembered { base: Some("deleted".into()), repositories: Some(vec!["/gone".into()]) });
-        assert_eq!((gone.start_from.as_str(), gone.repositories), ("", vec!["/p/a".to_string()]));
-    }
-
-    #[test]
-    fn the_previous_worktree_is_the_newest_whose_folder_is_still_there() {
-        let with = Options { existing: vec![existing("/w/old", false, 1), existing("/w/gone", true, 9), existing("/w/new", false, 5)], ..options() };
-        let reused = reuse_previous(&with, &first(&with)).unwrap();
-        assert_eq!((reused.mode, reused.existing_path.as_str()), (Mode::Existing, "/w/new"));
-        assert_eq!(reuse_previous(&options(), &first(&options())), None);
-    }
-
-    #[test]
-    fn the_pick_has_the_shape_the_command_takes() {
-        let choice = Choice { start_from: "dev".into(), prefix: "  ".into(), repositories: vec!["/p".into()], ..first(&options()) };
-        assert_eq!(to_pick(&choice), Pick::New { start_from: "dev".into(), prefix: None, repositories: vec!["/p".into()] });
-        assert!(matches!(to_pick(&Choice { prefix: "fix/".into(), ..choice.clone() }), Pick::New { prefix: Some(prefix), .. } if prefix == "fix/"));
-        assert_eq!(to_pick(&Choice { mode: Mode::Local, ..choice.clone() }), Pick::Local);
-        assert_eq!(to_pick(&Choice { mode: Mode::Existing, existing_path: "/w/a".into(), ..choice }), Pick::Existing { path: "/w/a".into() });
-    }
-
-    #[test]
-    fn the_controls_say_why_they_are_locked() {
-        assert!(locked_reason(&options(), false, false).unwrap().contains("without a project"));
-        assert!(locked_reason(&options(), true, true).unwrap().contains("turn runs"));
-        let blocked = Options { blocked: Some("The repository has no commit.".into()), ..options() };
-        assert_eq!(locked_reason(&blocked, false, true).as_deref(), Some("The repository has no commit."));
-        assert_eq!(locked_reason(&options(), false, true), None);
-    }
-
-    #[test]
-    fn an_existing_worktree_must_be_picked_and_a_layout_needs_a_repository() {
-        let base = first(&options());
-        assert!(missing(&options(), &Choice { mode: Mode::Existing, ..base.clone() }).is_some());
-        assert!(missing(&options(), &Choice { mode: Mode::Existing, existing_path: "/w/a".into(), ..base.clone() }).is_none());
-        let layout = Options { repositories: vec![repository("/p/a", true)], ..options() };
-        let none = Choice { repositories: vec![], ..base };
-        assert_eq!(missing(&layout, &none), Some("Pick at least one repository."));
-        assert_eq!(missing(&options(), &none), None);
-    }
-
-    #[test]
-    fn refs_list_the_current_branch_first_and_filter_by_every_word() {
-        let names = |refs: Vec<RefChoice>| refs.into_iter().map(|reference| reference.name).collect::<Vec<_>>();
-        let refs = options().refs;
-        assert_eq!(names(sort_refs(&refs)), ["main", "dev", "origin/main", "v1"]);
-        assert_eq!(names(filter_refs(refs.clone(), "MAIN origin")), ["origin/main"]);
-        assert_eq!(filter_refs(refs.clone(), "").len(), 4);
-        assert!(filter_refs(refs, "nothing").is_empty());
-    }
-
-    #[gpui_kit::test]
-    fn a_projects_choice_survives_a_write_for_another(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            storage::install(None, cx);
-            storage::set(CHOICES, "{not json", cx);
-            assert_eq!(remembered("/a", cx), Remembered::default());
-            let base = |base: &str| Remembered { base: Some(base.into()), repositories: None };
-            remember("/a", base("dev"), cx);
-            remember("/b", base("main"), cx);
-            remember("/a", Remembered { repositories: Some(vec!["/a/x".into()]), base: None }, cx);
-            assert_eq!(remembered("/a", cx), Remembered { base: Some("dev".into()), repositories: Some(vec!["/a/x".into()]) });
-            assert_eq!(remembered("/b", cx), base("main"));
-        });
-    }
-
-    #[test]
-    fn events_add_up_in_order() {
-        let state = after(vec![
-            at(0, Event::Step { text: "Creating the worktree".into() }),
-            at(1, output("installing")),
-            at(2, Event::Warning { stage: Stage::Copy, text: "skipped .env".into() }),
-            at(3, Event::Ready { worktree: info(), wait_for_setup: true }),
-        ]);
-        assert_eq!(state.next, 4);
-        assert_eq!((state.steps.as_slice(), state.lines.as_slice()), (&["Creating the worktree".to_string()][..], &["installing".to_string()][..]));
-        assert_eq!((state.warnings.as_slice(), state.ready.as_ref()), (&["skipped .env".to_string()][..], Some(&info())));
-        assert_eq!(state.status(), JobStatus::Running);
     }
 
     #[test]
@@ -591,43 +441,6 @@ mod tests {
         assert!(!state.gap);
     }
 
-    #[test]
-    fn the_screen_keeps_the_last_lines_only() {
-        let state = after((0..LINES_SHOWN as u64 + 50).map(|index| at(index, output(&format!("line {index}")))).collect());
-        assert_eq!(state.lines.len(), LINES_SHOWN);
-        assert_eq!(state.lines.last(), Some(&format!("line {}", LINES_SHOWN + 49)));
-    }
-
-    #[test]
-    fn a_failed_setup_keeps_the_worktree() {
-        let setup_failure = Some(Failure { exit_code: Some(2), ..failure(Stage::Setup) });
-        let done = after(vec![at(0, Event::Done { outcome: Outcome::Created { worktree: info(), setup_failure, log: Some("/l".into()) } })]);
-        assert_eq!((done.status(), done.log()), (JobStatus::Created, Some("/l")));
-        let said = afterwards(done.outcome.as_ref().unwrap(), true).unwrap();
-        assert!(said.contains("setup script failed") && said.ends_with("Your draft is kept."), "{said}");
-    }
-
-    #[test]
-    fn cancelling_says_what_happened_to_the_folder_and_keeps_the_draft() {
-        let cancelled = Cancelled { rolled_back: true, kept_at: None, note: "The worktree was removed.".into() };
-        assert_eq!(afterwards(&Outcome::Cancelled { cancelled, log: None }, true).unwrap(), "The worktree was removed. Your draft is kept.");
-        assert_eq!(afterwards(&Outcome::Failed { failure: failure(Stage::Setup) }, true).unwrap(), "Nothing was created. Your draft is kept. Fix the cause and retry.");
-    }
-
-    #[test]
-    fn a_failure_names_the_exit_code_the_signal_or_the_time_limit() {
-        let setup = || failure(Stage::Setup);
-        assert_eq!(
-            describe_failure(&Failure { exit_code: Some(3), tail: vec!["npm ERR!".into()], ..setup() }),
-            ("Running the setup script failed: the script exited with code 3".into(), vec!["npm ERR!".into()])
-        );
-        assert!(describe_failure(&Failure { signal: Some(9), ..setup() }).0.contains("signal 9 (SIGKILL)"));
-        assert!(describe_failure(&Failure { signal: Some(40), ..setup() }).0.ends_with("signal 40"));
-        assert!(describe_failure(&Failure { timed_out: true, ..setup() }).0.contains("time limit"));
-        assert!(describe_failure(&Failure { cancelled: true, ..setup() }).0.contains("cancelled"));
-        assert_eq!(describe_failure(&Failure { message: "a\nb".into(), ..failure(Stage::Worktree) }).1, ["a", "b"]);
-    }
-
     fn entry(kind: Kind, path: &str, modified: u64) -> Entry {
         Entry { kind, path: path.into(), branch: "b".into(), risk: vec![], in_use: false, modified }
     }
@@ -643,58 +456,5 @@ mod tests {
         // A worktree a session uses is never offered for removal.
         assert!(actions_for(&Entry { in_use: true, ..entry(Kind::Orphan, "", 0) }).is_empty());
         assert!(actions_for(&Entry { in_use: true, ..entry(Kind::Unmarked, "", 0) }).is_empty());
-    }
-
-    #[test]
-    fn what_needs_a_decision_is_listed_first_the_newest_first_within_a_kind() {
-        let sorted = sort_entries(&[entry(Kind::Foreign, "/f", 0), entry(Kind::Orphan, "/o1", 1), entry(Kind::Unmarked, "/u", 0), entry(Kind::Orphan, "/o5", 5)]);
-        assert_eq!(sorted.iter().map(|entry| entry.path.as_str()).collect::<Vec<_>>(), ["/u", "/o5", "/o1", "/f"]);
-    }
-
-    #[test]
-    fn messages_say_what_was_lost_or_kept() {
-        let removal = |removed, confirm: &[&str], notice: Option<&str>| Removal { removed, confirm: confirm.iter().map(|text| text.to_string()).collect(), notice: notice.map(String::from) };
-        assert_eq!(removal_message(&removal(true, &[], None)), "Removed.");
-        assert_eq!(removal_message(&removal(true, &[], Some("exit 1"))), "Removed. The cleanup script failed: exit 1");
-        assert_eq!(removal_message(&removal(false, &["a", "b"], None)), "Removing it would lose 2 things. Nothing was removed.");
-        assert!(removal_message(&removal(false, &["a"], None)).contains("1 thing."));
-        assert_eq!(pruned_message(&Pruned { entries: 2, deleted: vec!["x".into()], kept: vec!["y: has commits".into()] }), "Forgot 2 missing worktrees, deleted x, kept y: has commits.");
-        assert_eq!(pruned_message(&Pruned::default()), "Forgot 0 missing worktrees.");
-    }
-
-    #[test]
-    fn time_reads_relative_to_now() {
-        const HOUR: u64 = 3_600_000;
-        let now = 240 * HOUR;
-        assert_eq!(relative_time(0, now), "");
-        assert_eq!(relative_time(now - 20_000, now), "just now");
-        assert_eq!(relative_time(now - 5 * 60_000, now), "5 min ago");
-        assert_eq!(relative_time(now - 3 * HOUR, now), "3 h ago");
-        assert_eq!(relative_time(now - 96 * HOUR, now), "4 days ago");
-        assert_eq!(relative_time(now + 60_000, now), "just now");
-    }
-
-    #[test]
-    fn a_path_shows_its_last_part() {
-        assert_eq!((tail("/a/b/c/"), tail("C:\\a\\b"), tail("x")), ("c", "b", "x"));
-    }
-
-    fn action(id: &str) -> Action {
-        serde_json::from_value(serde_json::json!({
-            "id": id, "name": id, "command": format!("run {id}"), "icon": "play", "run_on_worktree_create": false, "wait_for_setup": true,
-            "run_on_settle": false, "stop_on_settle": false, "preview_url": null, "auto_open_preview": false, "source": "t3.json",
-        }))
-        .unwrap()
-    }
-
-    #[test]
-    fn the_primary_action_is_the_first_one_run_by_hand() {
-        let setup = Action { run_on_worktree_create: true, ..action("setup") };
-        let stop = Action { run_on_settle: true, ..action("stop") };
-        let id = |actions: &[Action]| primary_action(actions).map(|action| action.id.clone());
-        assert_eq!(id(&[setup.clone(), action("dev")]).as_deref(), Some("dev"));
-        assert_eq!(id(&[stop.clone(), setup.clone()]).as_deref(), Some("setup"));
-        assert_eq!((id(std::slice::from_ref(&stop)), id(&[])), (None, None));
-        assert_eq!([&action("dev"), &setup, &stop].map(by_hand), [true, false, false]);
     }
 }

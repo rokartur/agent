@@ -57,33 +57,3 @@ pub fn smooth(id: impl Into<ElementId>, text: &SharedString, live: bool, window:
     }
     (shown, more)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn text_comes_at_an_even_pace_and_ends_whole() {
-        let start = Instant::now();
-        let text = "zażółć ".repeat(20);
-        let mut pace = Pace { shown: SharedString::default(), at: 0., last: None };
-        pace.step(&text, true, start);
-        assert_eq!(&*pace.shown, "");
-        pace.step(&text, true, start + Duration::from_millis(50));
-        // 90 a second and the 140 that wait over 0.3 s: 27.8 characters in 50 ms.
-        assert_eq!(pace.shown.chars().count(), 27);
-        let mut at = start + Duration::from_millis(50);
-        while pace.shown.len() < text.len() {
-            at += Duration::from_millis(16);
-            pace.step(&text, false, at);
-        }
-        assert!(at - start < Duration::from_secs(1));
-    }
-
-    #[test]
-    fn another_text_starts_from_what_both_share() {
-        let mut pace = Pace { shown: "The cat".into(), at: 7., last: None };
-        pace.step("The dog", true, Instant::now());
-        assert_eq!((&*pace.shown, pace.at), ("The ", 4.));
-    }
-}

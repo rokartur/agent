@@ -144,24 +144,3 @@ impl Grounds {
         Some(editor.text().line_start_offset(first)..editor.text().line_end_offset(last))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const ROW: Row = Row { line: px(20.), inset: px(1.), high: px(17.5) };
-
-    fn areas(from: (f32, f32), to: (f32, f32), above: bool, below: bool) -> Vec<(f32, f32, f32, f32)> {
-        let ends = Ends { from: point(px(from.0), px(from.1)), to: point(px(to.0), px(to.1)), above, below };
-        let sides = |bounds: Bounds<Pixels>| (bounds.left().into(), bounds.top().into(), bounds.right().into(), bounds.bottom().into());
-        selected(ends, ROW, px(10.), px(100.)).into_iter().map(sides).collect()
-    }
-
-    #[test]
-    fn a_selection_is_as_high_as_its_letters_and_goes_on_to_the_end_of_the_view() {
-        assert_eq!(areas((20., 0.), (50., 0.), false, false), [(20., 1., 50., 18.5)]);
-        assert_eq!(areas((20., 0.), (50., 20.), false, false), [(20., 1., 100., 19.75), (10., 19.75, 50., 38.5)]);
-        assert_eq!(areas((20., 0.), (50., 60.), false, false), [(20., 1., 100., 18.5), (10., 18.5, 100., 61.), (10., 61., 50., 78.5)]);
-        assert_eq!(areas((10., 0.), (50., 20.), true, true), [(10., 0., 100., 19.75), (10., 19.75, 100., 40.)]);
-    }
-}

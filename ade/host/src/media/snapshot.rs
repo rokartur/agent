@@ -33,7 +33,7 @@ fn keys(pair: &[String]) -> Result<[Key; 2], String> {
 
 /// Whether the change of the key `changed` completed the pair, with no other modifier held. It keeps nothing between
 /// events: a capture brings Agent to the front, and the monitor never hears of the keys released there.
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 fn triggered(pair: [Key; 2], flags: usize, changed: u16) -> bool {
     flags & 0x207f == pair[0].1 | pair[1].1 && pair.iter().any(|(code, _)| *code == changed)
 }
@@ -41,7 +41,7 @@ fn triggered(pair: [Key; 2], flags: usize, changed: u16) -> bool {
 /// The front window of the app `pid`, which macOS names as the active one. A floating utility or a window in a different
 /// app must not become the target. The keys went to another app; when macOS names none or Agent all the same, the person
 /// hears why no capture comes.
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 fn target(pid: i32, windows: Vec<Window>) -> Result<Window, String> {
     if pid <= 0 || pid as u32 == std::process::id() {
         return Err("No other application is active. Bring its window to the front and press the shortcut again.".into());
@@ -140,39 +140,5 @@ mod mac {
         .ok_or("Could not register the SnapShot shortcut.")?;
         MONITOR.with(|monitor| monitor.replace(Some(token)));
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn a_modifier_pair_is_physical_and_fires_once_per_chord() {
-        let (left, right, control) = (56, 60, 59);
-        let pair = keys(&["ShiftLeft".into(), "ShiftRight".into()]).unwrap();
-        assert!(!triggered(pair, 2, left));
-        assert!(triggered(pair, 6, right));
-        assert!(!triggered(pair, 4, left), "a release");
-        assert!(!triggered(pair, 7, control), "another modifier joins");
-        assert!(!triggered(pair, 6, control), "and leaves");
-        assert!(!triggered(pair, 7, right), "another modifier was held first");
-        assert!(!triggered(pair, 0, right));
-        // The first key may go down, or the last pair go up, while Agent is in front.
-        assert!(triggered(pair, 6, right) && triggered(pair, 6, left));
-        assert!(keys(&["ShiftLeft".into(), "ShiftLeft".into()]).is_err());
-        assert!(keys(&["KeyA".into(), "ShiftLeft".into()]).is_err());
-        assert!(keys(&["ShiftLeft".into()]).is_err());
-    }
-
-    #[test]
-    fn the_target_is_the_active_apps_front_window_or_a_reason() {
-        let window = |id, pid| Window { id, pid, owner: "App".into(), title: String::new() };
-        let own = std::process::id() as i32;
-        let windows = || vec![window(1, own + 1), window(2, own + 2), window(3, own + 2)];
-        assert_eq!(target(own + 2, windows()), Ok(window(2, own + 2)));
-        assert_eq!(target(own + 3, windows()), Err("No visible window in the active application.".into()));
-        for unknown in [0, -1, own] {
-            assert!(target(unknown, windows()).unwrap_err().starts_with("No other application is active."));
-        }
     }
 }

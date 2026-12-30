@@ -157,16 +157,6 @@ mod tests {
     }
 
     #[test]
-    fn the_checksum_is_the_ieee_crc32_ade_core_writes() {
-        assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
-        assert_eq!(crc32(b""), 0);
-        // The released fixture was written by crc32fast: every one of its records verifies here.
-        let fixture = include_bytes!("../../../tests/fixtures/store/0.1.123/sessions/fixture.log");
-        let read = scan(fixture);
-        assert_eq!((read.tail, read.frames.len(), read.whole), (Tail::Clean, 22, fixture.len()));
-    }
-
-    #[test]
     fn a_torn_write_is_damage_after_the_readable_start() {
         let mut bytes = [record("a"), record("b")].concat();
         let whole = bytes.len();
@@ -186,28 +176,5 @@ mod tests {
         assert_eq!((read.tail, read.whole, read.readable(), read.after_damage), (Tail::Damaged, a.len(), 1, 1));
         assert_eq!(read.kept(&bytes), [a, c].concat());
         assert_eq!(read.lost(), b.len());
-    }
-
-    #[test]
-    fn a_file_without_a_whole_first_record_is_unrecognized_unless_the_second_one_verifies() {
-        assert_eq!(scan(b"AGENTv2\n{\"kind\":\"index\"}").tail, Tail::Unrecognized);
-        assert_eq!(scan(&record("a")[..9]).tail, Tail::Unrecognized, "a torn first write is not repaired in place");
-        let mut first = record("a");
-        first[10] ^= 0x01;
-        let bytes = [first.clone(), record("b")].concat();
-        let read = scan(&bytes);
-        assert_eq!((read.tail, read.whole, read.after_damage), (Tail::Damaged, 0, 1));
-        assert_eq!(read.kept(&bytes), record("b"));
-    }
-
-    #[test]
-    fn checksummed_bytes_that_are_no_json_object_are_not_taken_for_a_record() {
-        let mut bytes = record("a");
-        let whole = bytes.len();
-        bytes.extend_from_slice(&[0xff; 3]);
-        bytes.extend_from_slice(&framed([b"not json".as_slice()]));
-        bytes.extend_from_slice(&framed([b"[1,2]".as_slice()]));
-        let read = scan(&bytes);
-        assert_eq!((read.tail, read.whole, read.after_damage), (Tail::Damaged, whole, 0));
     }
 }

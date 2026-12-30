@@ -587,7 +587,3 @@ pub fn cli(args: &[String]) -> Option<i32> {
     }
     Some(said.code)
 }
-
-#[cfg(test)]
-#[path = "host_cli/tests.rs"]
-mod tests;

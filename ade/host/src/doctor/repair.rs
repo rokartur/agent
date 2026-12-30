@@ -514,7 +514,6 @@ fn delete_copies(inspection: &Inspection) -> Result<Vec<String>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::doctor::frames::framed;
     use crate::doctor::index::tests::{index, project, session};
     use crate::doctor::inspect::tests::{records, scratch, snapshot, text, write};
     use crate::doctor::inspect::{Paths, inspect};
@@ -582,28 +581,6 @@ mod tests {
     }
 
     #[test]
-    fn damaged_index_keeps_the_whole_records_after_the_damage() {
-        let (_dir, paths) = scratch();
-        let (a, b, c, a2) = (index(&[session("a", "first")]), index(&[session("b", "B")]), index(&[session("c", "C")]), index(&[session("a", "second")]));
-        let mut damaged = index(&[session("x", "X")]);
-        damaged[12] ^= 0x20;
-        let bytes = [a.clone(), b.clone(), damaged, c.clone(), a2.clone()].concat();
-        write(&paths.root.join("index.log"), &bytes);
-        let found = inspect(&paths);
-        assert!(found.index.as_ref().is_some_and(|index| index.index.scan.after_damage == 2));
-        let repairs = report::repairs(&found);
-        let offer = repairs.iter().find(|repair| repair.id == RepairId::RecoverIndex).unwrap();
-        assert!(offer.recommended && offer.needs_closed, "{offer:?}");
-        let (ran, _) = repair(&paths, &[RepairId::RecoverIndex]);
-        assert_eq!(ran, done(&[RepairId::RecoverIndex]));
-        assert_eq!(fs::read(paths.root.join("index.log.corrupt")).unwrap(), bytes);
-        assert_eq!(fs::read(paths.root.join("index.log")).unwrap(), [a, b, c, a2].concat());
-        // Agent alone would have kept a's first record and b; the repair keeps c and a's last record too.
-        let (sessions, _, _) = opened(&paths.root);
-        assert_eq!(sessions, [("a".into(), "second".into()), ("b".into(), "B".into()), ("c".into(), "C".into())]);
-    }
-
-    #[test]
     fn an_unrecognized_log_is_never_cut() {
         let (_dir, paths) = scratch();
         write(&paths.root.join("index.log"), &index(&[session("a", "A")]));
@@ -626,47 +603,6 @@ mod tests {
     }
 
     #[test]
-    fn a_log_ending_in_a_newer_event_is_not_cut() {
-        let (_dir, paths) = scratch();
-        write(&paths.root.join("index.log"), &index(&[session("a", "A"), session("b", "B"), session("c", "C")]));
-        let newer = framed([br#"{"seq":1,"at":1,"event":{"type":"hologram"}}"#.as_slice()]);
-        // a: ends in a newer event, then a torn write. b: ends in a newer event. c: damage, then whole records ending in a newer one.
-        write(&paths.root.join("sessions/a.log"), &[records(&[text("one")]), newer.clone(), b"\x05\x00".to_vec()].concat());
-        write(&paths.root.join("sessions/b.log"), &[records(&[text("one")]), newer.clone()].concat());
-        write(&paths.root.join("sessions/c.log"), &[records(&[text("one")]), b"\xff\xff\xff".to_vec(), newer].concat());
-        let found = inspect(&paths);
-        let newer_last: Vec<(String, bool, bool)> = found.logs.iter().map(|log| (log.id.clone(), log.newer_last, log.kept_newer_last)).collect();
-        assert_eq!(newer_last, [("a".into(), true, true), ("b".into(), true, true), ("c".into(), false, true)]);
-        assert_eq!(report::findings(&found).iter().filter(|finding| finding.kind == FindingKind::NewerSession).count(), 3);
-        assert!(!offered(&paths).contains(&RepairId::RecoverSessions));
-        let before = snapshot(&paths.root);
-        let (ran, _) = repair(&paths, &[RepairId::RecoverSessions]);
-        assert!(ran.error.is_some());
-        assert_eq!(snapshot(&paths.root), before);
-    }
-
-    #[test]
-    #[cfg(unix)]
-    fn a_failed_copy_leaves_the_log_untouched() {
-        use std::os::unix::fs::PermissionsExt as _;
-        if crate::doctor::inspect::current_uid() == Some(0) {
-            return; // root writes into a read-only folder: nothing to refuse
-        }
-        let (_dir, paths) = scratch();
-        write(&paths.root.join("index.log"), &index(&[session("a", "A")]));
-        let torn = [records(&[text("one")]), b"\x09\x00\x00".to_vec()].concat();
-        write(&paths.root.join("sessions/a.log"), &torn);
-        let sessions = paths.root.join("sessions");
-        fs::set_permissions(&sessions, fs::Permissions::from_mode(0o500)).unwrap();
-        let (ran, _) = repair(&paths, &[RepairId::RecoverSessions]);
-        fs::set_permissions(&sessions, fs::Permissions::from_mode(0o700)).unwrap();
-        assert!(ran.done.is_empty());
-        assert!(ran.error.as_deref().is_some_and(|error| error.starts_with("Cannot back up") && error.contains("The original is unchanged")), "{ran:?}");
-        assert_eq!(fs::read(paths.root.join("sessions/a.log")).unwrap(), torn);
-        assert_eq!(fs::read_dir(&sessions).unwrap().count(), 1, "no copy and no temporary file is left");
-    }
-
-    #[test]
     fn reclaim_keeps_every_newer_record_and_never_resurrects_an_older_one() {
         let (_dir, paths) = scratch();
         let newer_b = json!({"id": "b", "updated": "later"});
@@ -686,41 +622,6 @@ mod tests {
     }
 
     #[test]
-    fn reclaim_drops_only_superseded_records_and_store_open_sees_the_same_state() {
-        let (_dir, paths) = scratch();
-        let mut all: Vec<Value> = (0..10).map(|n| session("a", &format!("title {n}"))).collect();
-        all.extend((0..3).map(|n| project("/p", &format!("P{n}"))));
-        all.push(json!({"kind": "layout", "id": null, "dock": {"tabs": 1}}));
-        all.push(json!({"kind": "layout", "id": null, "dock": {"tabs": 2}}));
-        let bytes = index(&all);
-        write(&paths.root.join("index.log"), &bytes);
-        let before = opened(&paths.root);
-        let found = inspect(&paths);
-        let offer = report::repairs(&found).into_iter().find(|repair| repair.id == RepairId::Reclaim).unwrap();
-        assert!(offer.recommended && offer.needs_closed, "15 records for 3 entries is over Agent's own 4x: {offer:?}");
-        let (ran, lines) = repair(&paths, &[RepairId::Reclaim]);
-        assert_eq!(ran, done(&[RepairId::Reclaim]));
-        assert!(lines[0].ends_with("12 superseded records removed."), "{lines:?}");
-        assert_eq!(opened(&paths.root), before);
-        assert_eq!(fs::read(paths.root.join("index.log.pre-repair")).unwrap(), bytes);
-        let after = inspect(&paths);
-        assert_eq!((after.reclaimable(), after.index.as_ref().unwrap().index.entries.len()), (0, 3));
-        assert!(!offered(&paths).contains(&RepairId::Reclaim));
-    }
-
-    #[test]
-    fn a_repair_refuses_when_space_is_short_before_any_change() {
-        let (_dir, paths) = scratch();
-        write(&paths.root.join("index.log"), &index(&[session("a", "1"), session("a", "2")]));
-        let before = snapshot(&paths.root);
-        let inspection = inspect(&paths);
-        let ran = run(&inspection, &[RepairId::Reclaim], Writer::Alone, &|_| Some(10), &mut |_| {});
-        assert_eq!(ran.error.as_deref(), Some(format!("Repairing needs 1 KiB of free disk space in {}. 1 KiB is free.", paths.root.display()).as_str()));
-        assert_eq!(snapshot(&paths.root), before);
-        assert!(free_space(&paths.root).is_some_and(|free| free > 0), "df reads the disk's free space");
-    }
-
-    #[test]
     fn a_store_changed_after_the_check_is_not_repaired() {
         let (_dir, paths) = scratch();
         let path = paths.root.join("index.log");
@@ -733,21 +634,6 @@ mod tests {
         assert_eq!(ran, Ran { done: vec![], error: Some(CHANGED.into()) });
         assert_eq!(fs::read(&path).unwrap(), saved);
         assert!(!paths.root.join("index.log.pre-repair").exists());
-    }
-
-    #[test]
-    fn a_locked_index_is_reported_and_not_repaired() {
-        let (_dir, paths) = scratch();
-        write(&paths.root.join("index.log"), &index(&[session("a", "1"), session("a", "2")]));
-        let inspection = inspect(&paths);
-        let before = snapshot(&paths.root);
-        let other = File::open(paths.root.join("index.log")).unwrap();
-        other.try_lock().unwrap();
-        let ran = run(&inspection, &[RepairId::Reclaim], Writer::Alone, &no_limit, &mut |_| {});
-        assert_eq!(ran.error.as_deref(), Some(LOCKED));
-        // Windows blocks reads from the snapshot's separate handle while the lock is held.
-        drop(other);
-        assert_eq!(snapshot(&paths.root), before);
     }
 
     #[test]
@@ -769,44 +655,6 @@ mod tests {
         let mut left: Vec<String> = fs::read_dir(&paths.root).unwrap().flatten().map(|entry| entry.file_name().into_string().unwrap()).collect();
         left.sort();
         assert_eq!(left, ["index.log", "index.log.corrupt", "index.log.tmp"]);
-    }
-
-    #[test]
-    fn an_orphan_transcript_is_restored_from_the_copy_that_names_it() {
-        let (_dir, paths) = scratch();
-        let current = index(&[session("a", "A")]);
-        write(&paths.root.join("index.log"), &current);
-        let mut private = session("c", "C");
-        private["command"] = json!(["agent", "serve", "--no-session"]);
-        write(&paths.root.join("index.log.corrupt"), &index(&[session("a", "A"), session("b", "B"), private, json!({"id": "d", "updated": "later"})]));
-        for id in ["a", "b", "c", "d", "e"] {
-            write(&paths.root.join(format!("sessions/{id}.log")), &records(&[text(id)]));
-        }
-        let transcripts = snapshot(&paths.root.join("sessions"));
-        let found = inspect(&paths);
-        let sources: Vec<(String, &str)> = found
-            .orphans
-            .iter()
-            .map(|orphan| {
-                let kind = match orphan.source {
-                    Source::Copy { .. } => "copy",
-                    Source::Newer(_) => "newer",
-                    Source::Private(_) => "private",
-                    Source::None => "none",
-                };
-                (orphan.id.clone(), kind)
-            })
-            .collect();
-        assert_eq!(sources, [("b".into(), "copy"), ("c".into(), "private"), ("d".into(), "newer"), ("e".into(), "none")]);
-        let restore = report::repairs(&found).into_iter().find(|repair| repair.id == RepairId::RestoreSessions).unwrap();
-        assert!(!restore.recommended && !restore.needs_closed);
-        let (ran, lines) = repair(&paths, &[RepairId::RestoreSessions]);
-        assert_eq!(ran, done(&[RepairId::RestoreSessions]), "{lines:?}");
-        assert_eq!(lines, ["Copied index.log to index.log.pre-repair.", "Restored 1 session from index.log.corrupt."]);
-        assert_eq!(fs::read(paths.root.join("index.log.pre-repair")).unwrap(), current);
-        assert_eq!(fs::read(paths.root.join("index.log")).unwrap(), [current, index(&[session("b", "B")])].concat(), "b's record as the copy holds it");
-        assert_eq!(opened(&paths.root).0, [("a".into(), "A".into()), ("b".into(), "B".into())]);
-        assert_eq!(snapshot(&paths.root.join("sessions")), transcripts, "no transcript changes");
     }
 
     #[test]

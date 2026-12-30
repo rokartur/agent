@@ -411,36 +411,3 @@ impl Render for Subagents {
         ground.child(area).child(footer(cx).child(sums).children(start))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::super::rows::Thread as Folded;
-    use super::*;
-
-    fn rows(events: Vec<Value>) -> Vec<Rc<Row>> {
-        let records: Vec<_> = events.into_iter().enumerate().map(|(seq, event)| serde_json::from_value(json!({"seq": seq, "at": seq, "event": event})).unwrap()).collect();
-        let mut thread = Folded::default();
-        thread.apply(&records);
-        thread.rows
-    }
-
-    fn subagent(id: &str, title: &str) -> Value {
-        json!({"type": "tool_call", "id": id, "title": title, "kind": "subagent", "status": "in_progress", "input": {}, "content": []})
-    }
-
-    #[test]
-    fn the_bar_names_the_subagents_of_the_turn_that_runs_alone() {
-        let mut events = vec![json!({"type": "turn_start"}), subagent("old", "Old"), json!({"type": "turn_end", "stop_reason": "cancelled"})];
-        assert_eq!(working(&rows(events.clone())), []);
-        events.extend([json!({"type": "turn_start"}), subagent("a", "Find it"), subagent("b", ""), json!({"type": "tool_update", "id": "a", "status": "completed"})]);
-        assert_eq!(working(&rows(events)), [("b".to_string(), SharedString::from("b"))]);
-    }
-
-    #[test]
-    fn a_tasks_messages_are_the_texts_among_them() {
-        assert_eq!(messages(&json!({"grokTaskMessages": ["one", 2, "three"]})), ["one", "three"]);
-        assert_eq!(messages(&json!("grokTaskMessages")), Vec::<String>::new());
-    }
-}

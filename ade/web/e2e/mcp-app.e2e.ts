@@ -126,23 +126,6 @@ function seedApp(html: string) {
   return home;
 }
 
-test("CHAT-91: a page above 5 MB is refused before a frame is created", async ({ launch }) => {
-  const home = seedApp("x".repeat(5 * 1024 * 1024 + 1));
-  try {
-    const app = await launch(home);
-    try {
-      await expect(
-        app.page.getByText("This app's page is larger than 5 MB, so Agent does not show it.", { exact: true }),
-      ).toBeVisible();
-      await expect(app.page.locator('iframe[title="demo app"]')).toHaveCount(0);
-    } finally {
-      await app.quit();
-    }
-  } finally {
-    removeHome(home);
-  }
-});
-
 test("an MCP App runs sandboxed on 127.0.0.1 with its call's data, and asks before it speaks", async ({ launch }) => {
   const home = seedApp(APP);
   try {

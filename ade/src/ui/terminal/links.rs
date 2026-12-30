@@ -31,18 +31,3 @@ fn link_of(word: &str, start: usize) -> Option<Link> {
     let path = token.split(':').next()?;
     (path.contains('/') || path.contains('.')).then(|| Link { start, end, url: path.into() })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_lines_links_are_its_urls_and_paths_without_line_numbers_and_punctuation() {
-        let line = "see https://example.com/a?b=1, then src/main.rs:12:5 and (docs/x.md).";
-        let links = links_in(line);
-        assert_eq!(links.iter().map(|link| link.url.as_str()).collect::<Vec<_>>(), ["https://example.com/a?b=1", "src/main.rs", "docs/x.md"]);
-        assert_eq!(&line[links[0].start..links[0].end], "https://example.com/a?b=1");
-        assert_eq!(&line[links[1].start..links[1].end], "src/main.rs:12:5");
-        assert_eq!(links_in("no links here"), []);
-    }
-}

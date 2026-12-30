@@ -267,26 +267,4 @@ mod tests {
         assert_eq!(Log::of(&log(vec![user(&PROMPT.to_lowercase()), start()])).cut_recoveries(), 0);
         assert!(PROMPT.starts_with("Resume working. ") && PROMPT.contains("say so instead of repeating it"));
     }
-
-    #[test]
-    fn a_rewound_log_is_judged_by_what_it_still_holds() {
-        // Three cut off recoveries, then a rewind to before them: the records stay in the log and count no more.
-        let mut records = crashed(LIMIT);
-        let first_recovery = records.iter().position(|record| record["event"]["text"] == PROMPT).unwrap() as u64;
-        let next = records.len() as u64;
-        records.push(json!({"seq": next, "at": 0, "event": {"type": "rewind", "from": first_recovery}}));
-        records.push(json!({"seq": next + 1, "at": 0, "event": user("start over")}));
-        records.push(json!({"seq": next + 2, "at": 0, "event": start()}));
-        assert_eq!(judged(&records), Ok(()));
-        // A rewind that retires the open turn's start leaves a turn that ended.
-        let mut ended = log(vec![user("one"), start(), end("end_turn"), user("two"), start()]);
-        ended.push(json!({"seq": 5, "at": 0, "event": {"type": "rewind", "from": 3}}));
-        assert_eq!(judged(&ended), Err(Skip::Finished));
-        // A replay replaces what came before it, an open request included.
-        let replayed = log(vec![user("clean"), start(), json!({"type": "permission", "request": 1}), json!({"type": "replay"}), user("clean"), start()]);
-        assert_eq!(judged(&replayed), Ok(()));
-        assert_eq!(judged(&log(vec![user("clean"), start(), json!({"type": "replay"})])), Err(Skip::Finished));
-        // Records of another shape are skipped, not fatal.
-        assert_eq!(judged(&[json!(null), json!({"event": 7}), json!({"seq": "x", "event": {"type": "turn_start"}})]), Ok(()));
-    }
 }

@@ -8,8 +8,8 @@
 
 #[cfg(unix)]
 mod unix;
-// Its tests run everywhere; only Windows, which has no FIFO and starts no script, answers through it.
-#[cfg(any(windows, test))]
+// Windows has no FIFO and starts no script.
+#[cfg(windows)]
 mod windows;
 
 #[cfg(unix)]

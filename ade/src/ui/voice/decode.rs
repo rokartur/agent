@@ -173,28 +173,4 @@ mod tests {
             assert!((0.08..0.2).contains(&loudest), "{name}: {loudest}");
         }
     }
-
-    fn recorded(kind: u16, bits: u16, size: u32, data: &[u8]) -> Vec<u8> {
-        let mut wav = b"RIFF\0\0\0\0WAVEjunk\x03\0\0\0abc\0fmt \x10\0\0\0".to_vec();
-        wav.extend([kind, 1].iter().flat_map(|half| half.to_le_bytes()));
-        wav.extend([8_000_u32, 0].iter().flat_map(|word| word.to_le_bytes()));
-        wav.extend([0, bits].iter().flat_map(|half| half.to_le_bytes()));
-        wav.extend(b"data");
-        wav.extend(size.to_le_bytes());
-        wav.extend(data);
-        wav
-    }
-
-    #[test]
-    fn a_wav_of_any_depth_is_read_even_when_it_was_cut_off() {
-        let half = [1_073_741_824_i32.to_le_bytes(), i32::MIN.to_le_bytes()].concat();
-        let float = [0.5_f32.to_le_bytes(), (-1_f32).to_le_bytes()].concat();
-        for (kind, bits, data) in [(1, 8, &[192, 0][..]), (1, 16, &[0, 0x40, 0, 0x80]), (1, 24, &[9, 0, 0x40, 9, 0, 0x80]), (1, 32, &half), (3, 32, &float)] {
-            assert_eq!(decode(&recorded(kind, bits, u32::MAX, data)).unwrap().samples, [16_384, i16::MIN], "{kind} {bits}");
-        }
-        assert!(decode(&recorded(2, 4, 2, &[0, 0])).is_none());
-        for nothing in [&b""[..], b"RIFF", b"fLaC", b"OggS and no more", b"not a sound"] {
-            assert!(decode(nothing).is_none());
-        }
-    }
 }

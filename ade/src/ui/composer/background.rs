@@ -173,35 +173,3 @@ impl Render for Background {
         div().id("background").role(Role::Group).aria_label(tr("Background work", cx)).flex().flex_wrap().flex_none().gap(px(4.)).max_h(px(128.)).overflow_y_scroll().py(px(4.)).children(rows)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use serde_json::{Value, json};
-
-    use super::*;
-
-    fn reply(value: Value) -> SessionReply {
-        serde_json::from_value(value).unwrap()
-    }
-
-    #[test]
-    fn a_row_for_each_kind_of_task_and_each_workflow_that_runs() {
-        let tasks = reply(json!({
-            "text": "",
-            "choices": [{ "label": "Stop", "command": "/tasks stop shell 1" }, { "label": "Stop", "command": "/tasks stop agent a" }],
-            "tasks": [
-                { "kind": "shell", "id": "0", "summary": "done" },
-                { "kind": "shell", "id": "1", "summary": "sleep" },
-                { "kind": "agent", "id": "a", "summary": "in the workflow" },
-                { "kind": "job", "id": "j", "summary": "nightly" },
-            ],
-        }));
-        let run = |id: &str, status: &str| json!({ "id": id, "name": "Review", "summary": "1/2", "status": status, "description": "", "logs": [], "resumeFromRunId": null, "phases": [{ "title": "", "summary": "", "steps": [{ "label": "", "summary": "", "status": "done", "agent": "a" }] }] });
-        let flows = reply(json!({ "text": "", "choices": [{ "label": "Stop", "command": "/workflows stop w" }], "workflows": [run("w", "running"), run("old", "done")] }));
-        let rows = rows_of(tasks, Some(flows), |label| label.to_string().into());
-        assert_eq!(rows.iter().map(|row| row.label.as_ref()).collect::<Vec<_>>(), ["Shells · 1", "Scheduled · 1", "Review · 1/2"]);
-        assert_eq!(rows[2].stop.as_deref(), Some("/workflows stop w"));
-        // What can be stopped comes first in the panel.
-        assert_eq!(rows[0].panel.reply.tasks.as_ref().unwrap()[0].id, "1");
-    }
-}

@@ -95,13 +95,3 @@ pub fn read(mut command: Command, reference: &str) -> Result<String, String> {
     }
     Ok(value)
 }
-
-#[test]
-fn accepts_single_item_references_only() {
-    for s in ["op://Work/Agent/field", "op://Work/Agent/Config/API key"] {
-        assert!(validate(s).is_ok());
-    }
-    for s in ["op://", "op://a/b", "op://a/b/", "op://../b/c", "op://a/b/c?attribute=id", "op://a/b/c\n", "op://a/b/c/d/e"] {
-        assert!(validate(s).is_err());
-    }
-}

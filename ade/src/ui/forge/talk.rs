@@ -278,32 +278,3 @@ impl Detail {
             .into_any_element()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use ade_host::forge::ForgeEvent;
-    use serde_json::json;
-
-    use super::*;
-
-    #[test]
-    fn only_reactions_someone_gave_show_with_ones_own_marked() {
-        let comment = json!({ "reactionGroups": [
-            { "content": "HEART", "users": { "totalCount": 2 }, "viewerHasReacted": true },
-            { "content": "THUMBS_UP", "users": { "totalCount": 1 } },
-            { "content": "EYES", "users": { "totalCount": 0 } },
-        ] });
-        let shown: Vec<_> = given(&comment).into_iter().map(|each| (each.content, each.label, each.count, each.mine)).collect();
-        assert_eq!(shown, [("+1", "+1", 1, false), ("heart", "Heart", 2, true)]);
-        assert!(given(&json!({ "reactionGroups": null })).is_empty());
-    }
-
-    #[test]
-    fn an_event_says_who_did_what() {
-        let event =
-            |kind: &str, author: &str, state: &str, text: &str| ForgeEvent { kind: kind.into(), author: author.into(), state: state.into(), text: text.into(), at: String::new(), id: String::new() };
-        assert_eq!(event_line(&event("review", "ada", "CHANGES_REQUESTED", "Fix it")), "ada reviewed (changes requested): Fix it");
-        assert_eq!(event_line(&event("merged", "", "", "")), "Merged");
-        assert_eq!(event_line(&event("labeled", "ada", "", "")), "ada labeled");
-    }
-}

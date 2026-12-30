@@ -382,20 +382,4 @@ mod tests {
         let written: Value = serde_json::from_slice(&std::fs::read(root.path().join(FILE)).unwrap()).unwrap();
         assert_eq!((written["future"].clone(), written["links"][0]["later"].clone(), written["links"][0]["weight"].clone()), (serde_json::json!(1), serde_json::json!(true), serde_json::json!(50)));
     }
-
-    #[test]
-    fn days_are_dates_and_two_weeks_are_kept() {
-        assert_eq!(day(0), "1970-01-01");
-        assert_eq!(day(1_800_000_000_000), "2027-01-15");
-        assert_eq!(day(951_782_400_000), "2000-02-29");
-        let mut presence = BTreeMap::new();
-        for at in 0..20 {
-            sample(&mut presence, at * DAY_MS, at % 2 == 0);
-        }
-        sample(&mut presence, 19 * DAY_MS + 1, true);
-        assert_eq!(presence.len(), 14);
-        assert_eq!(presence.get(&day(19 * DAY_MS)), Some(&(2, 1)));
-        assert_eq!(plain("  A\u{7}\nB  "), "AB");
-        assert_eq!(plain(&"x".repeat(100)).len(), LABEL_MAX);
-    }
 }

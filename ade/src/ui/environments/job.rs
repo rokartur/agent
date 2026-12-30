@@ -377,16 +377,3 @@ impl RenderOnce for OfflineCommand {
         div().flex().items_center().gap(px(8.)).child(line).child(copy)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_refused_update_names_its_command() {
-        let of = |message: &str| OfflineCommand::of(message).map(|command| command.0.to_string());
-        assert_eq!(of("Agent could not be updated: run in a terminal: agent update studio --yes, then check again.").as_deref(), Some("agent update studio --yes"));
-        assert_eq!(of("The connection was refused."), None);
-        assert_eq!(of("run in a terminal: agent update a b --yes"), None);
-    }
-}

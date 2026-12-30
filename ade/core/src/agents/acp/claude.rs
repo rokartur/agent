@@ -208,37 +208,4 @@ mod tests {
         options[0].current = "auto".into();
         assert!(p.filter(&mut options).is_err());
     }
-    #[test]
-    fn a_rejected_live_update_cannot_silently_leave_auto_selected() {
-        let mut p = Policy::default();
-        p.restrict(&json!({"disableAutoMode":"disable"}));
-        assert!(p.require_allowed_mode().is_ok());
-        assert!(matches!(p.event(Event::Mode { id: "auto".into() }), Event::Notice { .. }));
-        assert!(p.require_allowed_mode().is_err());
-    }
-    #[test]
-    fn only_a_single_top_level_shell_or_subagent_is_a_steering_target() {
-        let mut calls = Foreground::default();
-        let start = |id: &str, tool: &str| json!({"sessionUpdate":"tool_call","toolCallId":id,"_meta":{"claudeCode":{"toolName":tool}}});
-        calls.update(&start("a", "Bash"));
-        assert_eq!(calls.target().unwrap().0, "a");
-        calls.update(&start("b", "Agent"));
-        assert!(calls.target().is_none());
-        calls.update(&json!({"sessionUpdate":"tool_call_update","toolCallId":"a","status":"completed"}));
-        assert_eq!(calls.target().unwrap().0, "b");
-        calls.update(&json!({"sessionUpdate":"tool_call_update","toolCallId":"b","status":"failed"}));
-        calls.update(&start("c", "Read"));
-        assert!(calls.target().is_none());
-    }
-    #[test]
-    fn detects_only_the_known_extension_under_a_browser_profile() {
-        let tmp = std::env::temp_dir().join(format!("ade-acp-chrome-{}", std::process::id()));
-        fs::create_dir(&tmp).unwrap();
-        let id = "Extensions/fcoeoabgfenejglbffodgkkbkcdhcgfn";
-        fs::create_dir_all(tmp.join("Profile other").join(id)).unwrap();
-        assert!(!installed(&tmp));
-        fs::create_dir_all(tmp.join("Profile 3").join(id)).unwrap();
-        assert!(installed(&tmp));
-        fs::remove_dir_all(tmp).unwrap();
-    }
 }

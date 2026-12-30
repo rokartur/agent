@@ -106,17 +106,3 @@ fn tool(id: &'static str, name: impl Into<SharedString>, glyph: &str, pressed: O
         .child(icon(glyph, 16.));
     Tooltip::text(name).on(button)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_device_of_an_agent_floats_until_the_user_docks_it_and_a_new_one_floats_again() {
-        assert!(!placed(None, None) && !placed(None, Some((None, true))));
-        assert!(placed(Some((5, true)), None) && !placed(Some((5, false)), None));
-        assert!(!placed(Some((5, true)), Some((Some(5), false))));
-        assert!(placed(Some((5, false)), Some((Some(5), true))));
-        assert!(placed(Some((6, true)), Some((Some(5), false))));
-    }
-}

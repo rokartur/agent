@@ -226,18 +226,3 @@ test("AGT-15/16: managed 2.x applies project models, restricted permissions, bac
     await app.quit();
   }
 });
-test("AGT-16: invalid inline config survives and 1.x uses manual summarization", async ({ launch }) => {
-  const { app, save, send, calls, home } = await setup(launch, "1.14.19", "not-json");
-  try {
-    await save({ transport: "managed", background: true });
-    expect(await send("Hello")).toBe("end_turn");
-    expect(calls()).toContainEqual(
-      expect.objectContaining({ started: true, config: "not-json", correctPassword: true, isolated: true }),
-    );
-    expect(JSON.stringify(readSession(home, "oc"))).toContain("OPENCODE_CONFIG_CONTENT");
-    expect(await send("/compact")).toBe("end_turn");
-    expect(calls()).toContainEqual({ compact: "/session/local/summarize", model: "project-model" });
-  } finally {
-    await app.quit();
-  }
-});

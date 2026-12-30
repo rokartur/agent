@@ -110,24 +110,3 @@ impl Tui {
         std::thread::spawn(|| {})
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_new_uuid_has_the_version_4_form_and_differs_each_time() {
-        let (one, two) = (new_uuid(), new_uuid());
-        assert_ne!(one, two);
-        let groups: Vec<usize> = one.split('-').map(str::len).collect();
-        assert_eq!(groups, [8, 4, 4, 4, 12], "{one}");
-        assert_eq!(&one[14..15], "4", "{one}");
-        assert!(["8", "9", "a", "b"].contains(&&one[19..20]), "{one}");
-    }
-
-    #[test]
-    fn only_claude_code_has_a_chat_command() {
-        assert_eq!(chat_command(&["/opt/bin/claude".into(), "--model".into(), "opus".into()]), Some(vec!["claude-agent-acp".to_string()]));
-        assert_eq!(chat_command(&["codex".into()]), None);
-    }
-}

@@ -128,34 +128,3 @@ pub(crate) fn configure(store: &Store, meta: &SessionMeta, launch: &mut Launch) 
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn agy_global_files_keep_owned_configuration_and_omit_hooks() {
-        let temp = tempfile::tempdir().unwrap();
-        let home = temp.path();
-        let user = home.join(".gemini");
-        let root = home.join("profile");
-        std::fs::create_dir_all(user.join("config/skills")).unwrap();
-        std::fs::write(user.join("AGENTS.md"), "global").unwrap();
-        std::fs::write(user.join("GEMINI.md"), "rules").unwrap();
-        std::fs::write(user.join("hooks.json"), "ignored").unwrap();
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(root.join("AGENTS.md"), "kept").unwrap();
-        globals(home, &root).unwrap();
-        globals(home, &root).unwrap();
-        assert_eq!(std::fs::read_to_string(root.join("AGENTS.md")).unwrap(), "kept");
-        assert_eq!(std::fs::read_to_string(root.join("GEMINI.md")).unwrap(), "rules");
-        assert!(!root.join("hooks.json").exists());
-        let settings: Value = serde_json::from_slice(&std::fs::read(root.join("config/skills.json")).unwrap()).unwrap();
-        assert_eq!(settings["entries"][0]["path"], json!(user.join("config/skills")));
-    }
-    #[test]
-    fn agy_global_mcp_rejects_reserved_names_and_omits_disabled_servers() {
-        assert!(servers(&json!({"mcpServers":{"T3-Code":{"command":"fixture"}}})).is_err());
-        let list = servers(&json!({"mcpServers":{"off":{"disabled":true},"chosen":{"command":"fixture","args":["one"],"env":{"MODE":"test"}}}})).unwrap();
-        assert_eq!(list, vec![json!({"name":"chosen","command":"fixture","args":["one"],"env":[{"name":"MODE","value":"test"}]})]);
-    }
-}

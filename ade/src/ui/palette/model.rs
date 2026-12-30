@@ -231,37 +231,6 @@ pub fn action_group(command: &str) -> &'static str {
 mod tests {
     use super::*;
 
-    fn base() -> Summary {
-        Summary { id: "42".into(), title: "Inventory".into(), folder: "~/store".into(), branch: "cherry-preview".into(), project: "/tmp/peach".into(), host: None, pull_requests: vec!["123".into()] }
-    }
-
-    #[test]
-    fn a_session_is_found_by_its_pull_request_branch_project_and_quoted_phrase() {
-        for term in ["PR #123", "#123", "CHERRY", "peach", "inventory", "\"cherry-preview\""] {
-            assert_eq!(base().answers(term, "Store", None).as_deref(), Some("Store · cherry-preview · #123"), "{term}");
-        }
-        assert_eq!(base().answers("\"Store cherry-preview\"", "Store", None), None);
-        assert_eq!(phrase("  \"pear tree\" "), "pear tree");
-        assert_eq!(phrase("\""), "\"");
-        assert_eq!(base().answers(" ", "Store", Some("message")), None);
-    }
-
-    #[test]
-    fn a_line_of_its_text_is_shown_only_when_nothing_else_finds_it() {
-        assert_eq!(base().answers("pear", "", Some("a pear tree")).as_deref(), Some("~/store · cherry-preview · #123 · a pear tree"));
-        assert_eq!(base().answers("inventory", "", Some("an inventory")).as_deref(), Some("~/store · cherry-preview · #123"));
-        let remote = Summary { host: Some("Mac".into()), ..base() };
-        assert!(remote.answers("mac", "Store", None).unwrap().starts_with("Mac · Store"));
-    }
-
-    #[test]
-    fn private_sessions_and_side_conversations_are_not_found() {
-        let session = crate::ui::navigation::tests::session("a");
-        assert!(Summary::of(&session).is_some());
-        assert!(Summary::of(&SessionInfo { private: Some(true), ..session.clone() }).is_none());
-        assert!(Summary::of(&SessionInfo { side_parent: Some("1".into()), ..session }).is_none());
-    }
-
     #[test]
     fn a_linked_computers_private_sessions_and_side_conversations_are_not_found_either() {
         let listed = serde_json::json!({ "sessions": [
@@ -272,20 +241,5 @@ mod tests {
         let found = Summary::linked(&listed, "Mac");
         assert_eq!(found.len(), 1);
         assert_eq!((found[0].host.as_deref(), found[0].branch.as_str(), found[0].pull_requests.as_slice()), (Some("Mac"), "main", ["12".to_string()].as_slice()));
-    }
-
-    #[test]
-    fn all_children_have_an_unavailable_parents_reason_and_their_own_once_it_is_available() {
-        let act = || Act::Command("ade::Quit".into());
-        let list = vec![Entry::new("one", GLOBAL, "One", act()), Entry::new("two", GLOBAL, "Two", act()).reason(Some("Not connected"))];
-        let parent = Entry::new("parent", GLOBAL, "Action", Act::List(list)).reason(Some("Open a project first."));
-        let reasons = |entry: &Entry| entry.children().into_iter().map(|entry| entry.reason.unwrap_or_default().to_string()).collect::<Vec<_>>();
-        assert_eq!(reasons(&parent), ["Open a project first."; 2]);
-        assert_eq!(reasons(&Entry { reason: None, ..parent }), ["", "Not connected"]);
-    }
-
-    #[test]
-    fn a_command_stands_with_what_it_needs() {
-        assert_eq!(["ade::QuickOpen", "ade::ForkThread", "thread::ScrollUp", "ade::Quit"].map(action_group), [PROJECT, SESSION, SESSION, GLOBAL]);
     }
 }

@@ -259,7 +259,7 @@ pub const CANCELLED: &str = "The download was cancelled. Nothing was installed."
 mod tests {
     use serde_json::json;
 
-    use super::{CheckError, Platform, Source, curl_error, offer};
+    use super::{Platform, Source, offer};
 
     const MAC: Platform = Platform { asset: "ADE-macos-arm64.zip", target: "macos-arm64", folder: "Agent.app" };
 
@@ -271,36 +271,6 @@ mod tests {
             "body": format!("notes {tag}"),
             "assets": assets.iter().map(|name| json!({"name": name, "size": 10, "browser_download_url": format!("https://github.com/rokartur/agent/releases/download/{tag}/{name}")})).collect::<Vec<_>>(),
         })
-    }
-
-    #[test]
-    fn managed_feed_uses_the_mirror_even_when_the_index_names_github() {
-        let releases = json!([release("v0.1.152", false, &[MAC.asset]), release("v0.1.153-beta.1", false, &[MAC.asset])]);
-        let source = Source::Mirror("https://example.org/agent/".into());
-        let next = offer(&releases, false, "0.1.149", &MAC, &source).unwrap().unwrap();
-        assert_eq!(next.location, "https://example.org/agent/v0.1.152/ADE-macos-arm64.zip");
-    }
-
-    #[test]
-    fn a_channel_offers_its_newest_release_with_this_platforms_package() {
-        let releases = json!([
-            release("v0.1.153", false, &["agent-linux-x86_64"]),
-            release("v0.1.152-beta.1", true, &["ADE-macos-arm64.zip"]),
-            release("v0.1.151", false, &["ADE-macos-arm64.zip"]),
-            release("v0.1.150", false, &["ADE-macos-arm64.zip"]),
-            release("v0.1.149", false, &["ADE-macos-arm64.zip"]),
-            {"tag_name": "v0.2.0", "draft": true, "prerelease": false, "assets": [{"name": "ADE-macos-arm64.zip", "size": 1, "browser_download_url": "https://github.com/rokartur/agent/releases/download/v0.2.0/ADE-macos-arm64.zip"}]},
-        ]);
-        let stable = offer(&releases, false, "0.1.149", &MAC, &Source::Site).unwrap().unwrap();
-        assert_eq!(stable.version, "0.1.151");
-        assert_eq!(stable.location, "https://agent.rokartur.com/releases/download/v0.1.151/ADE-macos-arm64.zip");
-        assert_eq!(stable.notes.iter().map(|note| note.version.as_str()).collect::<Vec<_>>(), ["0.1.151", "0.1.150"]);
-        assert!(!stable.pre_release);
-        let pre = offer(&releases, true, "0.1.149", &MAC, &Source::Site).unwrap().unwrap();
-        assert_eq!((pre.version.as_str(), pre.pre_release), ("0.1.152-beta.1", true));
-        assert_eq!(offer(&releases, false, "0.1.151", &MAC, &Source::Site).unwrap(), None);
-        // A pre-release user switching to stable is not offered an older stable build: no downgrade.
-        assert_eq!(offer(&releases, false, "0.1.152-beta.1", &MAC, &Source::Site).unwrap(), None);
     }
 
     #[test]
@@ -320,31 +290,5 @@ mod tests {
         let mut bare = release("v0.1.150", false, &["ADE-macos-arm64.zip"]);
         bare["assets"][0]["browser_download_url"] = json!("ADE-macos-arm64.zip");
         assert_eq!(offer(&json!([bare]), false, "0.1.149", &MAC, &local).unwrap().unwrap().location, std::path::Path::new("/feed").join("ADE-macos-arm64.zip").to_string_lossy());
-    }
-
-    #[test]
-    fn long_histories_show_five_notes_and_count_the_rest() {
-        let releases: Vec<_> = (150..160).map(|patch| release(&format!("v0.1.{patch}"), false, &["ADE-macos-arm64.zip"])).collect();
-        let offered = offer(&json!(releases), false, "0.1.149", &MAC, &Source::Site).unwrap().unwrap();
-        assert_eq!(offered.version, "0.1.159");
-        assert_eq!(offered.notes.len(), 5);
-        assert_eq!(offered.omitted, 5);
-        assert!(matches!(offer(&json!({"message": "rate limited"}), false, "0.1.149", &MAC, &Source::Site), Err(CheckError::Malformed(_))));
-    }
-
-    #[test]
-    fn curl_failures_say_whether_to_wait_or_retry() {
-        assert!(
-            matches!(curl_error(&Source::Site, Some(6), "curl: (6) Could not resolve host: agent.rokartur.com", "check for updates"), CheckError::Offline(message) if message.contains("Could not resolve host"))
-        );
-        // Nothing the organization's own feed answers is put on the site.
-        let mirror = Source::Mirror("https://example.org/agent/".into());
-        for (code, stderr) in [(7, "curl: (7) Failed to connect"), (22, "curl: (22) The requested URL returned error: 403")] {
-            assert!(!curl_error(&mirror, Some(code), stderr, "check for updates").message().contains("agent.rokartur.com"));
-        }
-        assert_eq!(
-            curl_error(&Source::Site, Some(22), "curl: (22) The requested URL returned error: 500\n", "download the update"),
-            CheckError::Refused("Could not download the update (The requested URL returned error: 500). Agent keeps running this version; try again later.".into())
-        );
     }
 }

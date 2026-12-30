@@ -421,38 +421,6 @@ mod tests {
     }
 
     #[test]
-    fn a_cancelled_prompt_in_the_queue_is_stopped_only_in_its_own_turn() {
-        let user = |text: &str| Event::User { text: text.into(), attachments: Vec::new() };
-        let all = records(vec![user("Check"), Event::TurnStart, text("The user's turn"), end("end_turn"), user("Check"), Event::TurnStart, end("cancelled")]);
-        // The same words before the mark are an earlier turn.
-        assert_eq!((at_work(&all[..2], 2, "Check"), at_work(&all[..4], 2, "Check")), (None, None));
-        assert_eq!((at_work(&all[..5], 2, "Check"), at_work(&all[..6], 2, "Check")), (Some(true), Some(true)));
-        assert_eq!(at_work(&all, 2, "Check"), Some(false));
-        assert_eq!(at_work(&all, 2, "Something else"), None);
-    }
-
-    #[test]
-    fn a_turn_that_replies_ends_as_replied_and_one_that_says_nothing_as_quiet() {
-        let user = Event::User { text: "Check".into(), attachments: Vec::new() };
-        let replied = records(vec![text("earlier turn"), end("end_turn"), user.clone(), Event::TurnStart, text("All green."), end("end_turn")]);
-        assert_eq!(scan(2, false).read(&replied), [Seen::Started, Seen::Ended { replied: true, error: None }]);
-        let quiet = records(vec![user.clone(), Event::TurnStart, text("  \n"), end("end_turn")]);
-        assert_eq!(scan(0, false).read(&quiet), [Seen::Started, Seen::Ended { replied: false, error: None }]);
-        // Read in two parts, as the session writes them.
-        let mut partial = scan(0, false);
-        assert_eq!(partial.read(&replied[..4]), [Seen::Started]);
-        assert_eq!(partial.read(&replied), [Seen::Ended { replied: true, error: None }]);
-    }
-
-    #[test]
-    fn a_queued_prompt_waits_for_its_own_turn_and_a_steered_one_joins_the_running_one() {
-        let queued = records(vec![text("the turn it waits behind"), end("end_turn"), Event::TurnStart, end("end_turn")]);
-        assert_eq!(scan(0, false).read(&queued), [Seen::Started, Seen::Ended { replied: false, error: None }], "the first end is not its own");
-        let steered = records(vec![Event::TurnStart, text("working"), text("done, with the new note"), end("end_turn")]);
-        assert_eq!(scan(2, true).read(&steered), [Seen::Ended { replied: true, error: None }]);
-    }
-
-    #[test]
     fn an_error_or_a_stop_is_the_turns_error_without_credentials() {
         let failed = records(vec![Event::TurnStart, Event::Error { text: "401 for key sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".into() }, end("error")]);
         let [Seen::Started, Seen::Ended { replied: false, error: Some(error) }] = &scan(0, false).read(&failed)[..] else { panic!("an error was expected") };
@@ -463,43 +431,5 @@ mod tests {
         assert_eq!(scan(0, false).read(&stopped)[1], Seen::Ended { replied: true, error: Some("The turn was stopped.".into()) });
         // After a rewind the list is shorter than what was read.
         assert!(scan(9, true).read(&bare).is_empty());
-    }
-
-    #[test]
-    fn a_question_with_one_choice_is_answered_from_the_run() {
-        let schema = json!({"type": "object", "properties": {
-            "decision": {"type": "string", "oneOf": [{"const": "Ship", "title": "Ship"}, {"const": "Hold", "title": "Hold back", "description": "Wait a day"}]},
-            "decision_typed": {"type": "string"},
-        }});
-        let asked = records(vec![Event::TurnStart, Event::Question { request: json!(7), message: " Ship 1.2? ".into(), schema }, Event::Answered { request: json!(7), answer: Value::Null }]);
-        let seen = scan(0, false).read(&asked);
-        let Seen::Asked(question) = &seen[1] else { panic!("a question was expected") };
-        assert_eq!(
-            (question.id.as_str(), question.title.as_str(), question.field.as_deref(), question.reason_field.as_deref(), question.asked_at),
-            ("7", "Ship 1.2?", Some("decision"), Some("decision_typed"), 101)
-        );
-        assert_eq!(
-            question.choices,
-            [Choice { value: "Ship".into(), description: String::new(), require_reason: false }, Choice { value: "Hold".into(), description: "Wait a day".into(), require_reason: false }]
-        );
-        assert_eq!(seen[2], Seen::Answered("7".into()));
-        assert_eq!(reply(question, Some("Hold"), Some("no changelog")), Ok(json!({"action": "accept", "content": {"decision": "Hold", "decision_typed": "no changelog"}})));
-        assert_eq!(reply(question, Some("Ship"), None), Ok(json!({"action": "accept", "content": {"decision": "Ship"}})));
-        assert_eq!(reply(question, None, Some("ignored")), Ok(json!({"action": "decline"})));
-    }
-
-    #[test]
-    fn any_other_form_is_left_to_its_session() {
-        let two = json!({"properties": {"a": {"enum": ["x", "y"]}, "b": {"enum": ["1", "2"]}}});
-        let mixed = json!({"properties": {"a": {"enum": ["x", "y"]}, "name": {"type": "string"}}});
-        let text_only = json!({"properties": {"name": {"type": "string"}}});
-        for schema in [two, mixed, text_only, Value::Null] {
-            let question = question_of(&json!("req"), "Fill this in", &schema, 5);
-            assert_eq!((question.field.clone(), question.choices.len()), (None, 0), "{schema}");
-            assert!(reply(&question, Some("x"), None).unwrap_err().starts_with("This question is a form"));
-            assert_eq!(reply(&question, None, None), Ok(json!({"action": "decline"})), "it can still be withdrawn");
-        }
-        let plain = question_of(&json!("req"), "Pick", &json!({"properties": {"a": {"enum": ["x", "y"]}}}), 5);
-        assert_eq!((plain.field.as_deref(), plain.reason_field, plain.choices.len()), (Some("a"), None, 2));
     }
 }

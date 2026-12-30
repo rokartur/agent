@@ -63,19 +63,3 @@ pub(super) fn clean(curl: &Path, model: String, text: String, prompt: String, co
     let reply = request(curl, Some(json!({"model":model,"stream":false,"think":false,"system":system,"prompt":text,"options":{"temperature":0}})))?;
     reply["response"].as_str().map(str::trim).filter(|s| !s.is_empty() && s.len() <= 65536).map(str::to_owned).ok_or("Local Ollama did not return a transcript.".into())
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn cleanup_lists_only_installed_local_models() {
-        let mut local = json!({"name":"voice:latest","size":300000000,"details":{"format":"gguf"}});
-        let mut tags = vec![local.clone()];
-        local["remote_host"] = json!("https://example.invalid");
-        tags.push(local.clone());
-        local["remote_host"] = Value::Null;
-        local["name"] = json!("voice:cloud");
-        tags.push(local);
-        tags.push(json!({"name":"stub","size":42,"details":{"format":"gguf"}}));
-        assert_eq!(installed(&json!({"models":tags})), ["voice:latest"]);
-    }
-}

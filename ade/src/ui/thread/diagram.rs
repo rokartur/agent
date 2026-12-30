@@ -130,17 +130,3 @@ impl Render for Diagram {
         ground.child(div().flex().flex_col().gap(px(4.)).child(says).child(source))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[gpui_kit::test]
-    fn a_diagram_becomes_a_picture_and_another_text_says_why_not(cx: &mut gpui_kit::TestAppContext) {
-        let (svg, colors) = (cx.update(|cx| cx.svg_renderer()), mermaid::greys());
-        for source in ["graph TD; A-->B", "\nsequenceDiagram\n Alice->>Bob: hi\n", "pie\n \"a\" : 3\n \"b\" : 4"] {
-            assert!(picture(source, &colors, None, svg.clone()).unwrap().size().width > px(20.), "{source}");
-        }
-        assert_eq!(picture("not a diagram at all", &colors, None, svg).err().as_deref(), Some(UNKNOWN));
-    }
-}

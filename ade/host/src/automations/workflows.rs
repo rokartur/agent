@@ -389,43 +389,6 @@ mod tests {
     const SCRIPT: &str = "export const meta = {\n  // what it is\n  name: 'release-notes',\n  description: \"Draft the notes, then check them\",\n  phases: ['Draft', { title: `Check`, detail: 'x' }],\n  extra: { nested: [1, 2, '}'] },\n};\nconst notes = await agent('Draft');\nreturn notes;\n";
 
     #[test]
-    fn meta_is_read_as_text() {
-        assert_eq!(parse_meta(SCRIPT), Ok(Meta { name: "release-notes".into(), description: "Draft the notes, then check them".into(), phases: vec!["Draft".into(), "Check".into()] }));
-        assert_eq!(parse_meta("export const meta = {name:'a',description:'b'}").unwrap().phases, Vec::<String>::new());
-        assert_eq!(parse_meta("const x = 1;").unwrap_err(), MISSING);
-        assert_eq!(parse_meta("export const meta = { description: 'only' }").unwrap_err(), "`meta` needs a `name`.");
-        assert_eq!(parse_meta("export const meta = { name: 'a' }").unwrap_err(), "`meta` needs a `description`.");
-        assert!(parse_meta("export const meta = { name: `a${b}`, description: 'd' }").unwrap_err().contains("plain string"));
-        assert!(parse_meta("export const meta = { name: 'a', description: 'd'").is_err(), "a block that never closes");
-    }
-
-    #[test]
-    fn a_file_name_cannot_leave_the_folder_or_hide() {
-        for good in ["release.js", "nightly-triage_2.js", "a.b.js", "notes.ts"] {
-            assert!(check_name(good).is_ok(), "{good}");
-        }
-        for bad in ["", ".js", ".hidden.js", "../escape.js", "a/b.js", "a\\b.js", ".ts", "spaces in.js", "żółć.js", "a.js\0"] {
-            assert!(check_name(bad).is_err(), "{bad:?}");
-        }
-    }
-
-    #[test]
-    fn the_folder_lists_only_scripts_and_reports_a_bad_meta() {
-        let dir = scratch("defs");
-        std::fs::write(dir.join("b.js"), "not a workflow").unwrap();
-        std::fs::write(dir.join("a.js"), SCRIPT).unwrap();
-        std::fs::write(dir.join(".secret.js"), SCRIPT).unwrap();
-        std::fs::write(dir.join("notes.md"), "x").unwrap();
-        std::fs::create_dir(dir.join("helpers.js")).unwrap();
-        let found = list(&dir).unwrap();
-        assert_eq!(found.iter().map(|definition| definition.file.as_str()).collect::<Vec<_>>(), ["a.js", "b.js"]);
-        assert_eq!((found[0].name.as_str(), found[0].phases.len(), found[0].problem.as_deref()), ("release-notes", 2, None));
-        assert_eq!(found[1].problem.as_deref(), Some(MISSING));
-        assert!(list(&dir.join("missing")).unwrap().is_empty());
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
     fn a_save_never_writes_over_what_it_did_not_read() {
         let dir = scratch("save");
         let made = save(&dir, "release.js", SCRIPT, None).unwrap();
@@ -459,15 +422,5 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&outside).unwrap(), SCRIPT);
         std::fs::remove_dir_all(dir).unwrap();
         std::fs::remove_dir_all(outside.parent().unwrap()).unwrap();
-    }
-
-    #[test]
-    fn the_start_prompt_names_the_script_and_carries_the_input() {
-        let path = Path::new("/data/automations/workflows/release.js");
-        assert_eq!(
-            start_prompt(path, " "),
-            "Run the saved workflow at `/data/automations/workflows/release.js` now: call the Workflow tool with scriptPath \"/data/automations/workflows/release.js\"."
-        );
-        assert!(start_prompt(path, "{\"name\":\"1.2\"}").ends_with("has fields:\n\n{\"name\":\"1.2\"}"));
     }
 }

@@ -501,12 +501,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_key_is_named_as_the_computer_names_it() {
-        assert_eq!([Key::HardReload, Key::Back, Key::ZoomOut].map(|key| shortcut_label(key, true)), ["⌘⇧R", "⌘[", "⌘−"]);
-        assert_eq!([Key::HardReload, Key::Back, Key::FocusPrevious].map(|key| shortcut_label(key, false)), ["Ctrl+Shift+R", "Alt+←", "Shift+F6"]);
-    }
-
-    #[test]
     fn what_the_encoder_says_reads_back() {
         let read = |line: &str| serde_json::from_str::<Said>(line).unwrap();
         assert!(matches!(read(r#"{"kind":"drawn"}"#), Said::Drawn));

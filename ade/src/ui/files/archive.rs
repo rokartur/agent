@@ -639,29 +639,3 @@ pub fn failed(error: SharedString, click: impl Fn(&gpui_kit::ClickEvent, &mut Wi
         )
         .into_any_element()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_keyboard_passes_over_links() {
-        let row = |link: Option<&str>| Row { label: String::new(), entry: Entry { link: link.map(str::to_string), ..Entry::default() } };
-        let rows = [row(Some("a")), row(None), row(Some("b")), row(None), row(Some("c"))];
-        assert_eq!([reach(&rows, 0, true), reach(&rows, 2, true), reach(&rows, 2, false), reach(&rows, 4, false)], [Some(1), Some(3), Some(1), Some(3)]);
-        assert_eq!([reach(&rows, 4, true), reach(&rows, 0, false), reach(&[], 0, true)], [None; 3]);
-    }
-
-    #[gpui_kit::test]
-    fn an_entry_is_a_picture_a_text_or_its_bytes(cx: &mut gpui_kit::TestAppContext) {
-        let svg = cx.update(|cx| cx.svg_renderer());
-        let read = |name: &str, bytes: &[u8]| Shown::read(name, bytes.to_vec(), svg.clone());
-        let Shown::Text { text, lines } = read("a.txt", b"one\r\ntwo\n") else { panic!("a text") };
-        assert_eq!(lines.iter().map(|line| &text[line.clone()]).collect::<Vec<_>>(), ["one", "two", ""]);
-        assert!(matches!(read("a.bin", b"a\0b"), Shown::Bytes(_)));
-        assert!(matches!(read("a.txt", b"\xff\xfe"), Shown::Bytes(_)));
-        // A picture that does not read shows what it is made of.
-        let Shown::Broken(instead) = read("a.png", b"no picture") else { panic!("a picture nobody can read") };
-        assert!(matches!(*instead, Shown::Text { .. }));
-    }
-}

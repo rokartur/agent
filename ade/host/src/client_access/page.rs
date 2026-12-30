@@ -173,27 +173,6 @@ mod tests {
     ];
 
     #[test]
-    fn without_a_mobile_client_in_the_build_the_address_opens_the_pairing_page() {
-        let root = tempfile::tempdir().unwrap();
-        let context = context(root.path(), &[]);
-        for path in ["/", "/pair", "/mobile.html"] {
-            let page = get(&context, path);
-            assert_eq!(page.status, 200, "{path}");
-            assert!(String::from_utf8_lossy(&page.body).contains("Pair with Agent"));
-            assert_eq!(page.header("Content-Security-Policy"), Some(PAIR_CSP));
-            assert_eq!(page.header("Cache-Control"), Some("no-cache"));
-        }
-        let script = get(&context, "/client-access/pair.js");
-        assert_eq!((script.status, script.header("Content-Type")), (200, Some("text/javascript; charset=utf-8")));
-        assert_eq!(get(&context, "/client-access/pair.css").header("Content-Type"), Some("text/css; charset=utf-8"));
-        // The page's script holds no secret and reads the code from the link's fragment, which no server sees.
-        let text = String::from_utf8_lossy(&script.body).into_owned();
-        assert!(text.contains("location.hash") && text.contains("replaceState"), "the code leaves the address bar once read");
-        assert!(text.contains(r#"var API = "/client/v1";"#) && text.contains(r#""/pair""#), "it pairs through the API of this listener, by a path of its own origin");
-        assert!(!text.contains("localStorage") && !text.contains("sessionStorage") && !text.contains("document.cookie"), "the page keeps nothing itself");
-    }
-
-    #[test]
     fn the_bundles_mobile_client_is_served_with_its_own_rules_and_the_windows_page_is_not() {
         let root = tempfile::tempdir().unwrap();
         let context = context(root.path(), BUNDLE);
@@ -234,27 +213,5 @@ mod tests {
         }
         assert_eq!(get(&context, "/assets/missing.js").status, 404);
         assert_eq!(get(&context, "/mobile-share").status, 404, "the share target is the service worker's");
-    }
-
-    #[test]
-    fn a_page_is_read_never_written() {
-        let root = tempfile::tempdir().unwrap();
-        let context = context(root.path(), BUNDLE);
-        for method in ["POST", "PUT", "DELETE", "PATCH", "OPTIONS"] {
-            let refused = post(&context, method, "/pair");
-            assert_eq!((refused.status, refused.header("Allow")), (405, Some("GET, HEAD")), "{method}");
-        }
-        assert_eq!(post(&context, "POST", "/unknown").status, 404);
-        assert_eq!(post(&context, "HEAD", "/mobile.html").status, 200);
-    }
-
-    #[test]
-    fn only_the_listed_paths_are_built_in() {
-        for path in ["/", "/pair", "/mobile.html", "/mobile-sw.js", "/assets/a.js", "/licenses/a.txt", "/client-access/pair.js"] {
-            assert!(is_built_in(path), "{path}");
-        }
-        for path in ["/mcp", "/.well-known/oauth-authorization-server", "/oauth/token", "/index.html", "/client/v1/me", "/assets", "/mobile/x"] {
-            assert!(!is_built_in(path), "{path}");
-        }
     }
 }

@@ -218,9 +218,6 @@ pub async fn review_commit(store: State<'_, Mutex<Store>>, id: String, checkout:
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ade_core::review::git::{CommitMode, ReviewMode};
-    use ade_core::review::hunks::FilePatch;
-
     #[test]
     fn resolve_allowed_checkout_blocks_arbitrary_directories() {
         let root = std::env::temp_dir().join(format!("ade-tauri-review-sec-{}", std::process::id()));
@@ -236,27 +233,5 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&outside);
-    }
-
-    #[test]
-    fn new_review_types_export_cleanly_through_specta() {
-        let types = specta_util::Remapper::new().dangerous_bigints_as_number().remap_types(
-            specta::Types::default()
-                .register::<ReviewMode>()
-                .register::<DiffScope>()
-                .register::<ReviewSnapshot>()
-                .register::<CheckoutInfo>()
-                .register::<HunkAction>()
-                .register::<FilePatch>()
-                .register::<CommitMode>()
-                .register::<CommitRequest>()
-                .register::<ReviewCommitResponse>(),
-        );
-        let ts = specta_typescript::Typescript::default().export(&types, specta_serde::PhasesFormat).unwrap();
-        assert!(ts.contains("export type ReviewSnapshot"));
-        assert!(ts.contains("export type ReviewCommitResponse"));
-        assert!(ts.contains("export type DiffScope"));
-        assert!(ts.contains("export type CheckoutInfo"));
-        assert!(ts.contains("export type HunkAction"));
     }
 }

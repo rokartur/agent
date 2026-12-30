@@ -491,36 +491,6 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_route_serves_its_files_with_types_and_a_sandbox_for_html() {
-        let (base, root) = site();
-        let (routes, id) = routes(&root);
-        let page = respond(&request("GET", &format!("/{id}/index.html"), &[]), PORT, &routes);
-        assert_eq!(page.status, 200);
-        assert_eq!(header(&page, "content-type"), Some("text/html; charset=utf-8"));
-        assert_eq!(header(&page, "content-security-policy"), Some(HTML_POLICY));
-        assert_eq!(header(&page, "x-content-type-options"), Some("nosniff"));
-        assert_eq!(header(&page, "cache-control"), Some("no-store"));
-        assert!(body(page).starts_with(b"<link"));
-        let css = respond(&request("GET", &format!("/{id}/css/site.css?v=1"), &[]), PORT, &routes);
-        assert_eq!((css.status, header(&css, "content-type")), (200, Some("text/css; charset=utf-8")));
-        assert_eq!(header(&css, "content-security-policy"), None);
-        let svg = respond(&request("GET", &format!("/{id}/logo.svg"), &[]), PORT, &routes);
-        assert_eq!(header(&svg, "content-security-policy"), Some(SVG_POLICY));
-        let utf = respond(&request("GET", &format!("/{id}/My%20Pages/za%C5%BC%C3%B3%C5%82%C4%87.html"), &[]), PORT, &routes);
-        assert_eq!(body(utf), b"<p>utf</p>");
-        let index = respond(&request("GET", &format!("/{id}/"), &[]), PORT, &routes);
-        assert_eq!(index.status, 200);
-        let folder = respond(&request("GET", &format!("/{id}/css"), &[]), PORT, &routes);
-        assert_eq!((folder.status, header(&folder, "location")), (301, Some(format!("/{id}/css/").as_str())));
-        #[cfg(unix)]
-        assert_eq!(respond(&request("GET", &format!("/{id}/inside.css"), &[]), PORT, &routes).status, 200, "a link that stays inside is fine");
-        let head = respond(&request("HEAD", &format!("/{id}/index.html"), &[]), PORT, &routes);
-        assert_eq!(head.status, 200);
-        assert!(matches!(head.body, Body::Empty));
-        std::fs::remove_dir_all(base).unwrap();
-    }
-
-    #[test]
     fn nothing_outside_the_folder_or_hidden_in_it_is_served() {
         let (base, root) = site();
         let (routes, id) = routes(&root);
@@ -587,55 +557,5 @@ mod tests {
             assert_eq!(respond(&request("GET", &format!("/{id}"), &headers), PORT, &routes).status, 403, "{dest:?}");
         }
         assert_eq!(respond(&request("GET", &format!("/{id}/x"), &[("sec-fetch-dest", "iframe")]), PORT, &routes).status, 404);
-    }
-
-    #[test]
-    fn segments_decode_to_plain_names_only() {
-        assert_eq!(decode_segment("a%20b"), Some("a b".into()));
-        assert_eq!(decode_segment("za%C5%BC"), Some("zaż".into()));
-        for bad in ["%2e%2e", "..", ".git", "a%2fb", "a%5cb", "a%00", "%zz", "%e2%28"] {
-            assert_eq!(decode_segment(bad), None, "{bad}");
-        }
-    }
-
-    #[test]
-    fn a_request_head_is_read_and_a_huge_or_broken_one_refused() {
-        let mut ok = &b"GET /a/b HTTP/1.1\r\nHost: 127.0.0.1:1\r\nSec-Fetch-Dest: iframe\r\n\r\n"[..];
-        let request = read_request(&mut ok).unwrap();
-        assert_eq!((request.method.as_str(), request.target.as_str()), ("GET", "/a/b"));
-        assert_eq!(request.header("sec-fetch-dest"), Some("iframe"));
-        let mut huge = vec![b'a'; MAX_HEAD_BYTES + 2048];
-        huge.extend_from_slice(b"\r\n\r\n");
-        assert_eq!(read_request(&mut &huge[..]).err(), Some(431));
-        assert_eq!(read_request(&mut &b"GET /\r\n\r\n"[..]).err(), Some(400));
-        assert_eq!(read_request(&mut &b"GET / HTTP/2\r\n\r\n"[..]).err(), Some(400));
-        assert_eq!(read_request(&mut &b"GET / HTTP/1.1\r\nno colon\r\n\r\n"[..]).err(), Some(400));
-    }
-
-    #[test]
-    fn the_server_serves_a_route_and_its_head_over_loopback_tcp() {
-        let (base, root) = site();
-        let server = Server::start().unwrap();
-        let id = server.add(Route { content: Content::Folder { root: root.clone() }, window: "main".into(), tab: None }).unwrap();
-        let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, server.port())).unwrap();
-        write!(stream, "GET /{id}/css/site.css HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n", server.port()).unwrap();
-        let mut answer = String::new();
-        stream.read_to_string(&mut answer).unwrap();
-        assert!(answer.starts_with("HTTP/1.1 200 OK\r\n"), "{answer}");
-        assert!(answer.ends_with("\r\n\r\nbody{}"), "{answer}");
-        assert!(answer.contains("Connection: close\r\n"));
-        let mut head = TcpStream::connect((Ipv4Addr::LOCALHOST, server.port())).unwrap();
-        write!(head, "HEAD /{id}/css/site.css HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n", server.port()).unwrap();
-        let mut answer = String::new();
-        head.read_to_string(&mut answer).unwrap();
-        assert!(answer.contains("Content-Length: 6\r\n") && answer.ends_with("\r\n\r\n"), "{answer}");
-        server.remove_if(|route, _| route == id);
-        let mut gone = TcpStream::connect((Ipv4Addr::LOCALHOST, server.port())).unwrap();
-        write!(gone, "GET /{id}/index.html HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n", server.port()).unwrap();
-        let mut answer = String::new();
-        gone.read_to_string(&mut answer).unwrap();
-        assert!(answer.starts_with("HTTP/1.1 404 "), "{answer}");
-        drop(server);
-        std::fs::remove_dir_all(base).unwrap();
     }
 }

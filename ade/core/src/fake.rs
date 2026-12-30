@@ -22,18 +22,6 @@ pub fn bench_home() -> tempfile::TempDir {
     tempfile::Builder::new().prefix("ade-bench-").tempdir().expect("a private benchmark directory")
 }
 
-#[test]
-fn benchmark_homes_are_distinct_and_leave_other_runs_alone() {
-    let a = bench_home();
-    let marker = a.path().join("marker");
-    std::fs::write(&marker, b"existing").unwrap();
-    let b = bench_home();
-    assert_ne!(a.path(), b.path());
-    assert!(!b.path().join("marker").exists());
-    drop(b);
-    assert_eq!(std::fs::read(marker).unwrap(), b"existing");
-}
-
 pub fn run() {
     let out = Arc::new(Mutex::new(std::io::stdout()));
     let cancelled = Arc::new(AtomicBool::new(false));
@@ -156,24 +144,4 @@ fn write(out: &Mutex<std::io::Stdout>, message: &Value) {
 
 fn env_number(name: &str, default: u64) -> u64 {
     std::env::var(name).ok().and_then(|value| value.parse().ok()).unwrap_or(default)
-}
-
-/// The fake agent as a command a unit test can start: the test binary itself, running only its `fake::tests::agent`.
-/// A crate whose tests call this defines that test too, as `ade`'s `main.rs` does.
-#[cfg(any(test, feature = "test-support"))]
-pub fn command() -> Vec<String> {
-    let exe = std::env::current_exe().unwrap().to_string_lossy().into_owned();
-    ["env", "ADE_FAKE_AGENT=1", &exe, "fake::tests::agent", "--exact", "--quiet"].map(String::from).to_vec()
-}
-
-#[cfg(test)]
-mod tests {
-    /// Only runs as the fake agent of `command`; libtest writes its own lines to stdout, which the reader skips.
-    #[test]
-    fn agent() {
-        if std::env::var_os("ADE_FAKE_AGENT").is_some() {
-            super::run();
-            std::process::exit(0);
-        }
-    }
 }

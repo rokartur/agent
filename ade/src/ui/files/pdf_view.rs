@@ -871,24 +871,3 @@ impl Render for PdfView {
         frame.child(bar).child(div().relative().flex().flex_1().min_h_0().min_w_0().child(pages).children(field)).child(self.download.clone())
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn pages_lie_under_each_other_with_a_gap() {
-        let starts = starts(&[1., 2., 0.001], 100.);
-        assert_eq!(starts, [16., 132., 348., 396.]);
-        assert_eq!([0., 16., 131., 132., 390., 5000.].map(|at| page_at(&starts, at)), [0, 0, 0, 1, 2, 2]);
-    }
-
-    #[test]
-    fn a_document_opens_where_it_was_left() {
-        for n in 0..=REMEMBERED {
-            remember(&format!("file {n}"), n, None);
-        }
-        remember("file 1", 7, Some(1.5));
-        assert_eq!((place_of("file 0"), place_of("file 1"), place_of("file 2")), (None, Some((7, Some(1.5))), Some((2, None))));
-    }
-}

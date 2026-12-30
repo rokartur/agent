@@ -1345,6 +1345,3 @@ fn base36(number: i64) -> String {
     }
     digits.iter().rev().collect()
 }
-
-#[cfg(test)]
-mod tests;

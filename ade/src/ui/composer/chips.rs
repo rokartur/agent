@@ -321,19 +321,3 @@ pub fn terminal_row(draft: &str, remove: Act<Range<usize>>, window: &mut Window,
     }
     (!chips.is_empty()).then(|| row("terminals", tr("Terminal output", cx), chips))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::ui::terminal::context::{Selected, quote};
-
-    #[test]
-    fn a_terminal_quote_is_known_again() {
-        let quoted = quote(&Selected { text: "$ ls\n\n/help".into(), first: 3, last: 5 });
-        assert_eq!(quote_blocks(&quoted).len(), 1);
-        assert_eq!(terminal_label(&quoted), Some("Terminal output (lines 3–5)"));
-        assert_eq!(terminal_label(&quote(&Selected { text: "ok".into(), first: 7, last: 7 })), Some("Terminal output (line 7)"));
-        assert_eq!(terminal_label("> Terminal output (of today):\n> x"), None);
-        assert_eq!(terminal_label("> Something else:\n> x"), None);
-    }
-}

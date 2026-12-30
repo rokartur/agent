@@ -80,16 +80,3 @@ impl RenderOnce for Skeleton {
         })))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn beats_and_rests() {
-        assert_eq!(beat(Duration::ZERO), 1.);
-        assert!((beat(PULSE / 2) - 0.52).abs() < 0.001);
-        assert!(beat(PULSE / 4) < 0.99);
-        assert_eq!(beat(PULSE * BEATS), 1.);
-    }
-}

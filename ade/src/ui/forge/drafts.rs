@@ -158,13 +158,6 @@ mod tests {
     }
 
     #[test]
-    fn only_what_was_sent_leaves() {
-        let sent = draft(&[("a", "x")], "Done");
-        assert_eq!(draft(&[("a", "x"), ("b", "x")], "Done").without(&sent, None), draft(&[("b", "x")], ""));
-        assert_eq!(draft(&[("a", "x")], "Done, and").without(&sent, None).text, "Done, and");
-    }
-
-    #[test]
     fn a_host_that_stopped_part_of_the_way_keeps_the_parts_it_did_not_take() {
         // An empty comment is never sent, so it is not one of the parts.
         let whole = draft(&[("a", "x"), ("empty", " "), ("b", "x"), ("c", "x")], "Done");

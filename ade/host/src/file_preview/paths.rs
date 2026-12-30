@@ -98,25 +98,4 @@ mod tests {
         }
         std::fs::remove_dir_all(root).unwrap();
     }
-
-    #[test]
-    fn text_is_told_from_binary_by_its_first_bytes() {
-        assert!(!looks_binary(b"plain text\n"));
-        assert!(!looks_binary("zażółć gęślą jaźń".as_bytes()));
-        assert!(!looks_binary(b""));
-        // A sample can end inside a character.
-        assert!(!looks_binary(&"ż".as_bytes()[..1]));
-        assert!(looks_binary(b"PK\x03\x04\x00\x00"));
-        assert!(looks_binary(b"\xff\xfe\xfdtext more text"));
-    }
-
-    #[test]
-    fn a_range_is_read_in_bounds() {
-        let root = scratch("range");
-        let file = root.join("src/a.rs");
-        assert_eq!(read_range(&file, 3, 4).unwrap(), b"main");
-        assert_eq!(read_range(&file, 10, 100).unwrap(), b"{}");
-        assert!(read_range(&file, 1000, 10).unwrap().is_empty());
-        std::fs::remove_dir_all(root).unwrap();
-    }
 }

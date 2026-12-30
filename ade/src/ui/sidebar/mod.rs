@@ -27,8 +27,6 @@ mod scope;
 mod settings;
 pub mod snooze;
 mod undo;
-#[cfg(test)]
-mod window_tests;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;

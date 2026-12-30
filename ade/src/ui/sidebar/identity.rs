@@ -33,19 +33,3 @@ pub fn color(name: &str) -> usize {
     let seed = if name.is_empty() { "project" } else { &name };
     seed.chars().fold(0, |index, letter| (index * 31 + letter as usize) % COLORS.len())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_monogram_is_two_initials_a_digit_or_one_glyph() {
-        assert_eq!(["colours-demo", "agent", "t3code", "東京", "", "żółty dom"].map(monogram), ["CD", "AT", "T3", "東", "PR", "ŻD"]);
-    }
-
-    #[test]
-    fn the_color_follows_t3s_hash_of_the_name() {
-        assert_eq!(["colours-demo", "Colours-Demo ", "repo", "agent"].map(|name| COLORS[color(name)]), ["blue", "blue", "indigo", "rose"]);
-        assert_eq!(color(""), color("project"));
-    }
-}

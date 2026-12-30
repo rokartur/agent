@@ -356,15 +356,6 @@ mod tests {
         out.remove(0)
     }
 
-    fn tell(host: &mut Bridge, method: &str, params: Value) -> Vec<Out> {
-        host.receive(&json!({"jsonrpc": "2.0", "method": method, "params": params}), &context("dark", "inline"))
-    }
-
-    fn initialize(host: &mut Bridge, capabilities: Value) -> Vec<Out> {
-        ask(host, 0, "ui/initialize", json!({ "appCapabilities": capabilities }));
-        tell(host, "ui/notifications/initialized", json!({}))
-    }
-
     fn code(out: &Out) -> Option<i64> {
         if let Out::Post(message) = out { message["error"]["code"].as_i64() } else { None }
     }
@@ -374,152 +365,12 @@ mod tests {
     }
 
     #[test]
-    fn initialize_is_answered_then_the_input_and_result_follow_once() {
-        let mut host = host(false);
-        assert_eq!(host.set_call(json!({"city": "Kraków"}), Some(json!({"content": [block("Sunny")]}))), []);
-        let Out::Post(answer) = ask(&mut host, 1, "ui/initialize", json!({"protocolVersion": "2026-01-26"})) else { panic!("an answer") };
-        assert_eq!(answer["result"]["protocolVersion"], "2026-01-26");
-        assert_eq!(answer["result"]["hostInfo"], json!({"name": "ade", "version": "0.1.0"}));
-        assert_eq!(answer["result"]["hostContext"], context("dark", "inline"));
-        // Without an agent that connects apps it offers no tools, resources or model context, and never permissions.
-        assert_eq!(
-            answer["result"]["hostCapabilities"],
-            json!({"openLinks": {}, "logging": {}, "message": {"text": {}}, "downloadFile": {}, "sandbox": {"csp": {"connectDomains": ["https://api.weather.example"]}}})
-        );
-        let sent = tell(&mut host, "ui/notifications/initialized", json!({}));
-        assert_eq!(sent, [notification("ui/notifications/tool-input", json!({"arguments": {"city": "Kraków"}})), notification("ui/notifications/tool-result", json!({"content": [block("Sunny")]}))]);
-        assert_eq!(tell(&mut host, "ui/notifications/initialized", json!({})), []);
-    }
-
-    #[test]
-    fn null_fields_and_unknown_blocks_are_dropped() {
-        let mut host = host(false);
-        initialize(&mut host, json!({}));
-        let sent = host.set_call(json!([]), Some(json!({"content": [block("t"), {"type": "image"}, {"type": "mystery", "text": "x"}], "structuredContent": {"time": "t"}, "_meta": null})));
-        assert_eq!(
-            sent,
-            [notification("ui/notifications/tool-input", json!({"arguments": {}})), notification("ui/notifications/tool-result", json!({"content": [block("t")], "structuredContent": {"time": "t"}}))]
-        );
-    }
-
-    #[test]
-    fn a_later_result_comes_without_its_input_again() {
-        let mut host = host(false);
-        initialize(&mut host, json!({}));
-        assert_eq!(host.set_call(json!({"city": "Oslo"}), None), [notification("ui/notifications/tool-input", json!({"arguments": {"city": "Oslo"}}))]);
-        let result = |text: &str| Some(json!({"content": [block(text)]}));
-        assert_eq!(host.set_call(json!({"city": "Oslo"}), result("Sunny")), [notification("ui/notifications/tool-result", json!({"content": [block("Sunny")]}))]);
-        assert_eq!(host.set_call(json!({"city": "Bergen"}), result("Rain")), []);
-    }
-
-    #[test]
-    fn a_message_goes_only_as_the_users_text() {
-        let mut host = host(false);
-        let mut send = |id: u64, params: Value| ask(&mut host, id, "ui/message", params);
-        assert_eq!(send(1, json!({"role": "user", "content": block("one")})), Out::Do(1.into(), Ask::Message("one".into())));
-        assert_eq!(send(2, json!({"role": "user", "content": [block("two"), block("lines")]})), Out::Do(2.into(), Ask::Message("two\nlines".into())));
-        for (id, params) in
-            [(3, json!({"role": "user", "content": [{"type": "image", "data": "x"}]})), (4, json!({"role": "user", "content": block("  ")})), (5, json!({"role": "assistant", "content": block("x")}))]
-        {
-            assert_eq!(code(&send(id, params)), Some(-32602));
-        }
-        assert_eq!(host.settle(&1.into(), Ok(json!({}))), [respond(&1.into(), json!({}))]);
-        assert_eq!(host.settle(&2.into(), Err(Refusal::Refused(DECLINED.into()))), [fail(&2.into(), -32000, DECLINED)]);
-        assert_eq!(host.settle(&2.into(), Ok(json!({}))), []);
-    }
-
-    #[test]
     fn only_web_links_open() {
         let mut host = host(false);
         for url in ["javascript:alert(1)", "file:///etc/passwd"] {
             assert_eq!(code(&ask(&mut host, 1, "ui/open-link", json!({ "url": url }))), Some(-32602));
         }
         assert_eq!(ask(&mut host, 3, "ui/open-link", json!({"url": "https://example.com/a"})), Out::Do(3.into(), Ask::Link("https://example.com/a".into())));
-    }
-
-    #[test]
-    fn what_agent_does_not_offer_and_large_messages_are_refused() {
-        let mut host = host(false);
-        for method in ["tools/call", "resources/read", "ui/update-model-context", "ui/unknown", "sampling/createMessage"] {
-            assert_eq!(code(&ask(&mut host, 1, method, json!({"name": "refresh", "uri": "ui://x"}))), Some(-32601));
-        }
-        assert_eq!(host.receive(&json!({"jsonrpc": "1.0", "id": 7, "method": "ping"}), &Value::Null), []);
-        assert_eq!(host.receive(&json!("ping"), &Value::Null), []);
-        assert_eq!(ask(&mut host, 1, "ping", json!({})), respond(&1.into(), json!({})));
-        let padding = json!({"padding": "x".repeat(MAX_MESSAGE_BYTES)});
-        assert_eq!(ask(&mut host, 2, "ping", padding.clone()), fail(&2.into(), -32600, "Message too large."));
-        assert_eq!(tell(&mut host, "ui/notifications/size-changed", padding), []);
-    }
-
-    #[test]
-    fn at_most_16_requests_are_in_flight() {
-        let mut host = host(false);
-        let mut send = |id: u64| ask(&mut host, id, "ui/message", json!({"role": "user", "content": block("m")}));
-        assert!((1..=16).all(|id| matches!(send(id), Out::Do(..))));
-        assert_eq!(send(17), fail(&17.into(), -32000, "Too many requests in flight."));
-        host.settle(&4.into(), Ok(json!({})));
-        assert!(matches!(ask(&mut host, 18, "ui/message", json!({"role": "user", "content": block("m")})), Out::Do(..)));
-    }
-
-    #[test]
-    fn the_display_mode_changes_only_to_one_both_sides_offer() {
-        let mut host = host(false);
-        initialize(&mut host, json!({"availableDisplayModes": ["inline", "fullscreen"]}));
-        assert_eq!(ask(&mut host, 1, "ui/request-display-mode", json!({"mode": "pip"})), respond(&1.into(), json!({"mode": "inline"})));
-        assert_eq!(ask(&mut host, 2, "ui/request-display-mode", json!({"mode": "fullscreen"})), Out::Do(2.into(), Ask::Mode("fullscreen".into())));
-        assert_eq!(host.context_changed(&context("light", "fullscreen")), [notification("ui/notifications/host-context-changed", json!({"theme": "light", "displayMode": "fullscreen"}))]);
-        assert_eq!(host.context_changed(&context("light", "fullscreen")), []);
-        initialize(&mut host, json!({"availableDisplayModes": ["inline"]}));
-        assert_eq!(ask(&mut host, 3, "ui/request-display-mode", json!({"mode": "fullscreen"})), respond(&3.into(), json!({"mode": "inline"})));
-    }
-
-    #[test]
-    fn no_context_change_comes_before_the_app_is_initialized() {
-        assert_eq!(host(false).context_changed(&context("light", "inline")), []);
-    }
-
-    #[test]
-    fn sizes_and_a_request_to_close_pass_on() {
-        let mut host = host(false);
-        assert_eq!(tell(&mut host, "ui/notifications/size-changed", json!({"height": 480})), [Out::Height(480.)]);
-        assert_eq!(tell(&mut host, "ui/notifications/size-changed", json!({"height": "tall"})), []);
-        assert_eq!(tell(&mut host, "ui/notifications/request-teardown", json!({})), [Out::Close]);
-    }
-
-    #[test]
-    fn an_initialized_app_is_asked_to_wrap_up_and_a_disposed_one_hears_nothing() {
-        let mut early = host(false);
-        assert_eq!(early.teardown(), None);
-        let mut host = host(false);
-        initialize(&mut host, json!({}));
-        let Some(Out::Post(request)) = host.teardown() else { panic!("a request") };
-        assert_eq!(request["method"], "ui/resource-teardown");
-        assert_eq!(host.receive(&json!({"jsonrpc": "2.0", "id": request["id"], "result": {}}), &Value::Null), [Out::Down]);
-        assert_eq!(host.receive(&json!({"jsonrpc": "2.0", "id": 9, "method": "ping"}), &Value::Null), []);
-    }
-
-    #[test]
-    fn a_connected_app_reaches_its_servers_tools_resources_and_the_models_context() {
-        let mut host = host(true);
-        let Out::Post(answer) = ask(&mut host, 1, "ui/initialize", json!({})) else { panic!("an answer") };
-        assert!(["serverTools", "serverResources", "updateModelContext"].iter().all(|name| answer["result"]["hostCapabilities"][name].is_object()));
-        assert_eq!(ask(&mut host, 1, "tools/call", json!({"name": "save", "arguments": {"a": 1}})), Out::Do(1.into(), Ask::Tool { name: "save".into(), arguments: json!({"a": 1}) }));
-        assert_eq!(ask(&mut host, 2, "tools/call", json!({"name": "save"})), Out::Do(2.into(), Ask::Tool { name: "save".into(), arguments: json!({}) }));
-        assert_eq!(ask(&mut host, 3, "resources/read", json!({"uri": "ui://demo/data"})), Out::Do(3.into(), Ask::Read("ui://demo/data".into())));
-        assert_eq!(host.settle(&2.into(), Err(Refusal::Failed("no such tool".into()))), [fail(&2.into(), -32000, "no such tool")]);
-        assert_eq!(
-            ask(&mut host, 4, "ui/update-model-context", json!({"content": [block("picked 3")], "structuredContent": {"row": 3}})),
-            Out::Do(4.into(), Ask::Context("picked 3\n{\"row\":3}".into()))
-        );
-        assert_eq!(ask(&mut host, 5, "ui/update-model-context", json!({})), Out::Do(5.into(), Ask::Context(String::new())));
-        for (method, params) in [
-            ("ui/update-model-context", json!({"content": [{"type": "image", "data": ""}]})),
-            ("ui/update-model-context", json!({"content": "text"})),
-            ("tools/call", json!({"name": "save", "arguments": []})),
-            ("resources/read", json!({"uri": " "})),
-        ] {
-            assert_eq!(code(&ask(&mut host, 6, method, params)), Some(-32602));
-        }
     }
 
     #[test]

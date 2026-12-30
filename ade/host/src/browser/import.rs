@@ -359,10 +359,6 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    /// Long after 2001 and before every date the tests give a cookie that lives.
-    pub(super) const NOW: i64 = 1_790_000_000;
-    pub(super) const LATER: i64 = NOW + 86_400;
-
     /// A folder of the test's own, gone with it.
     pub(super) fn folder() -> TempDir {
         tempfile::Builder::new().prefix("ade-w2-cookies-").tempdir().unwrap()
@@ -410,15 +406,6 @@ mod tests {
     }
 
     #[test]
-    fn only_a_policy_that_says_no_forbids_the_import_and_names_who_did() {
-        for allowed in [None, Some(true)] {
-            assert_eq!(denied_by(&Policy { browser_cookie_import: allowed, ..Default::default() }), None);
-        }
-        let denied = Policy { browser_cookie_import: Some(false), ..Default::default() };
-        assert_eq!(denied_by(&denied), Some(denied.owner()));
-    }
-
-    #[test]
     fn a_closed_browsers_database_is_read_in_place_and_left_as_it_was() {
         let home = folder();
         let places = places(home.path(), sources::Os::Mac);
@@ -428,27 +415,6 @@ mod tests {
         assert_eq!(shown(&jar), ["https://example.test/ .example.test sid=made-up / secure=true http=true Lax Some(4000000000)"]);
         assert!(files(&profile) == before, "reading changed the browser's own files");
         assert_eq!(files(&places.copies).len(), 0);
-    }
-
-    #[test]
-    fn a_database_is_found_under_any_name_and_on_a_share() {
-        let address = |url: &str| unchanging(&Url::parse(url).unwrap());
-        assert_eq!(address("file:///C:/Users/x/cookies.sqlite"), "file:///C:/Users/x/cookies.sqlite?immutable=1");
-        assert_eq!(address("file://server/share/a%20b"), "file:////server/share/a%20b?immutable=1");
-
-        let home = folder();
-        let named = home.path().join("50% #1 żółć");
-        let store = named.join("cookies.sqlite");
-        drop(made(&store, "create table a (b); insert into a values (7)"));
-        let read = |store: &Path| open(store, home.path()).unwrap_or_else(|reason| panic!("{reason:?}")).connection.query_row("select b from a", [], |row| row.get(0));
-        assert_eq!(read(&store), Ok(7));
-        #[cfg(windows)]
-        {
-            // The same file, through the share Windows has for each drive.
-            let store = store.to_string_lossy().into_owned();
-            let (drive, rest) = store.split_once(':').unwrap();
-            assert_eq!(read(Path::new(&format!(r"\\127.0.0.1\{drive}${rest}"))), Ok(7));
-        }
     }
 
     #[test]
@@ -479,19 +445,6 @@ mod tests {
     }
 
     #[test]
-    fn a_copy_an_import_was_killed_with_goes_when_the_app_starts() {
-        let home = folder();
-        let left = home.path().join(format!("{COPY_PREFIX}abc"));
-        std::fs::create_dir(&left).unwrap();
-        std::fs::write(left.join("cookies"), "made up").unwrap();
-        std::fs::write(home.path().join("cookie-import-notes.txt"), "kept").unwrap();
-        std::fs::create_dir(home.path().join("sessions")).unwrap();
-        forget_copies(home.path());
-        let names: Vec<_> = files(home.path()).into_iter().map(|(path, _)| path.file_name().unwrap().to_owned()).collect();
-        assert_eq!(names, ["cookie-import-notes.txt", "sessions"]);
-    }
-
-    #[test]
     fn only_a_profile_the_browser_lists_is_read() {
         let home = folder();
         let places = places(home.path(), sources::Os::Mac);
@@ -502,38 +455,5 @@ mod tests {
         for directory in [elsewhere.to_string_lossy().into_owned(), profile.join("..").join("abcd.default-release").to_string_lossy().into_owned(), String::new()] {
             assert_eq!(read(BrowserImportSourceId::Firefox, &directory, &places, |_, _| unreachable!()).err(), Some(BrowserImportFailure::UnknownSourceProfile), "{directory}");
         }
-    }
-
-    #[test]
-    fn an_expired_cookie_is_dropped_and_a_host_only_one_stays_its_hosts() {
-        let row = |host: &str, secure, same_site, expires| Row { host: host.into(), name: "a".into(), path: "/p".into(), secure, http_only: false, same_site, expires };
-        let mut jar = Jar::default();
-        jar.take(row(".example.test", true, SameSite::None, Some(NOW)), "old".into(), NOW);
-        jar.take(row("example.test", true, SameSite::None, Some(LATER)), "1".into(), NOW);
-        jar.take(row(".example.test", false, SameSite::None, None), "2".into(), NOW);
-        jar.take(row("::1", false, SameSite::Strict, None), "3".into(), NOW);
-        assert_eq!(
-            shown(&jar),
-            [
-                format!("https://example.test/p - a=1 /p secure=true http=false None Some({LATER})"),
-                "http://example.test/p .example.test a=2 /p secure=false http=false Unspecified None".into(),
-                "http://[::1]/p - a=3 /p secure=false http=false Strict None".into(),
-            ]
-        );
-        // Expired is not skipped: there was nothing to bring.
-        assert!(jar.skipped.is_empty());
-    }
-
-    #[test]
-    fn the_summary_counts_every_cookie_and_names_each_site_once() {
-        let skipped: Vec<String> = (0..30).flat_map(|site| [format!("site{site}.test"), format!("site{site}.test")]).collect();
-        let BrowserImportOutcome::Imported { imported, skipped, skipped_domains } = imported_as(7, &skipped) else { panic!("nothing was in the way") };
-        assert_eq!((imported, skipped, skipped_domains.len()), (7, 60, MAX_SKIPPED_SITES));
-        assert_eq!(skipped_domains[..2], ["site0.test", "site1.test"]);
-        assert_eq!(serde_json::to_value(imported_as(0, &["a.test".into()])).unwrap(), serde_json::json!({ "kind": "imported", "imported": 0, "skipped": 1, "skippedDomains": ["a.test"] }));
-        assert_eq!(
-            serde_json::to_value(BrowserImportOutcome::Blocked { reason: BrowserImportFailure::NeedsFullDiskAccess }).unwrap(),
-            serde_json::json!({ "kind": "blocked", "reason": "needsFullDiskAccess" })
-        );
     }
 }

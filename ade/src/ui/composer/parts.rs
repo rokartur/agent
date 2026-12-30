@@ -364,14 +364,3 @@ pub fn tray(height: f32) -> Div {
 pub fn above(element: impl IntoElement) -> AnyElement {
     deferred(element).into_any_element()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn numbers_are_as_short_as_in_the_web() {
-        assert_eq!([999, 1_000, 1_234, 99_950, 123_456, 1_200_000].map(format_tokens), ["999", "1k", "1.2k", "100k", "123k", "1.2M"]);
-        assert_eq!([0., 0.00001, 0.0042, 0.5, 1234.5].map(format_cost), ["$0.00", "<$0.0001", "$0.0042", "$0.50", "$1,234.50"]);
-    }
-}

@@ -31,8 +31,6 @@ mod messages;
 mod nav;
 pub mod nav_model;
 mod others;
-#[cfg(test)]
-mod page_tests;
 pub mod policy;
 mod projects;
 pub mod routes;

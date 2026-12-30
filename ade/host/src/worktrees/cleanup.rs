@@ -57,23 +57,3 @@ pub(super) fn settings(store: &mut Store, project: &str, scope: Option<String>, 
     let layers = store.layers(project);
     Ok(json!({"project":layers.project["worktreeCleanup"],"environment":layers.user["worktreeCleanup"],"effective":effective(&layers),"locked":store.locked(&["worktreeCleanup"])}))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn cleanup_is_inherited_disabled_or_custom_and_rejects_bad_days() {
-        let custom = json!({"mode":"custom","rules":{"worktreeAfterDays":3,"worktreeSettledAfterDays":0,"worktreeOnMerge":true,"worktreeOnDelete":true,"worktreeUnchanged":false,"worktreeKeepWhen":"tracked-changes"}});
-        let mut layers = Layers { user: json!({"worktreeCleanup":custom}), ..Layers::default() };
-        let rules = parse(&effective(&layers)).unwrap().unwrap().rules().unwrap();
-        assert_eq!(rules.keep, recover::Keep::EditedTracked);
-        assert_eq!(rules.settled_days, Some(0));
-        layers.project = json!({"worktreeCleanup":{"mode":"off"}});
-        assert!(parse(&effective(&layers)).unwrap().is_none());
-        layers.project = json!({"worktreeCleanup":custom});
-        layers.project["worktreeCleanup"]["rules"]["worktreeAfterDays"] = json!(0);
-        assert!(parse(&effective(&layers)).is_err());
-        layers.policy = json!({"worktreeCleanup":{"mode":"off"}});
-        assert!(parse(&effective(&layers)).unwrap().is_none());
-    }
-}

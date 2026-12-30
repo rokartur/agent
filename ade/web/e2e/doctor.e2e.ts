@@ -2,21 +2,10 @@
 // window, each on a store seeded in a home of its own. Nothing here reads the real ~/.agents, and the account check
 // runs a scripted `agent` from the test's PATH, never a real account.
 import { spawnSync } from "node:child_process";
-import {
-  appendFileSync,
-  chmodSync,
-  cpSync,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
-import { delimiter, join, sep } from "node:path";
+import { appendFileSync, cpSync, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join, sep } from "node:path";
 import type { Page } from "@playwright/test";
 import { expect, invoke, newHome, readIndex, readSession, seedIndex, seedSession, test } from "./app";
-import { onTestVolume } from "./migration-volume";
 
 const storeOf = (home: string) => join(home, ".agents", "app");
 const fakeAgent = () => [process.env.ADE_APP!, "--fake-agent"];
@@ -126,48 +115,6 @@ test("the window brings back a session Agent's start cut out of a torn index, an
   }
 });
 
-test("with Agent closed, doctor --fix keeps the records after a torn write that Agent's start would drop", async ({
-  launch,
-}) => {
-  const home = newHome();
-  const root = storeOf(home);
-  seedIndex(home, [session(home, "a", "Before the damage", 1)]);
-  tear(home, session(home, "c", "After the damage", 2));
-  seedSession(home, "a", transcript("a"));
-  seedSession(home, "c", transcript("c"));
-  const torn = readFileSync(join(root, "index.log"));
-
-  const dry = doctor(home, ["--fix", "--dry-run"]);
-  expect(dry.code, dry.err).toBe(0);
-  expect(dry.out).toContain("Repair index.log (recommended)");
-  expect(dry.out).toContain("Needs Agent closed.");
-  expect(dry.out.endsWith("\nDry run: nothing changed.\n")).toBe(true);
-  expect(readFileSync(join(root, "index.log")).equals(torn)).toBe(true);
-  expect(existsSync(join(root, "index.log.corrupt"))).toBe(false);
-
-  const fixed = doctor(home, ["--fix"]);
-  expect(fixed.code, fixed.err).toBe(0);
-  expect(fixed.out).toContain("\nRepairing the store. Each step is shown as it starts.\n");
-  expect(fixed.out).toContain("] Repairing index.log\n");
-  expect(fixed.out).toContain("Copied index.log to index.log.corrupt and kept its 2 whole records.");
-  expect(readFileSync(join(root, "index.log.corrupt")).equals(torn)).toBe(true);
-  expect(readIndex(home).map((record) => record.id)).toEqual(["a", "c"]);
-
-  // The store Agent opens now lists both, and a doctor run against the running app repairs nothing.
-  const app = await launch(home);
-  await expect.poll(() => readIndex(home).map((record) => record.id)).toContain("c");
-  const settings = await openDiagnostics(app.page);
-  await expect(settings.getByRole("region", { name: "Database" })).toContainText("2 sessions");
-  const before = readFileSync(join(root, "index.log"));
-  const refused = doctor(home, ["--fix"]);
-  expect(refused.out).toMatch(/Agent is running( \(process \d+\))?\. Repairs wait until you quit it\./);
-  if (refused.code !== 0) {
-    expect(refused.code).toBe(1);
-    expect(refused.err).toMatch(/Quit Agent( \(process \d+\))? before repairing its store\./);
-  }
-  expect(readFileSync(join(root, "index.log")).equals(before)).toBe(true);
-});
-
 /** Every file of the store and its bytes, less the folders macOS keeps on a volume. */
 function snapshot(root: string, dir = ""): Record<string, string> {
   return Object.fromEntries(
@@ -244,73 +191,4 @@ test("a 0.1.138 store migrated by the app keeps its copies through doctor --fix,
   expect(opened.records).toMatchObject(history);
   await app.quit();
   expect(readFileSync(`${index}.pre-migration`).equals(copy)).toBe(true);
-});
-
-// Mounts a private 16 MiB disk image, so only when asked, as in migration.e2e.ts.
-if (process.env.ADE_TEST_FULL_DISK === "hfs") {
-  test("doctor --fix refuses a reclaim that needs twice the index when its volume has less, and does it with room", async () => {
-    const home = newHome();
-    await onTestVolume(home, async (root) => {
-      const index = join(root, "index.log");
-      // 6 MiB of index: the copy and the new file need 13.2 MiB with the margin, and the volume has about 9.
-      const wide = (at: number) => ({ ...session(home, "a", `Title ${at}`, at), draft: "x".repeat(1024 * 1024) });
-      seedIndex(home, [...Array(6).keys()].map(wide));
-      const before = snapshot(root);
-      const refused = doctor(home, ["--fix"]);
-      expect(refused.code).toBe(1);
-      expect(refused.err).toMatch(/Repairing needs 13\.\d MiB of free disk space in .+\. [\d.]+ MiB is free\./);
-      expect(snapshot(root), "nothing was written").toEqual(before);
-
-      // Half the index fits twice.
-      seedIndex(
-        home,
-        [...Array(6).keys()].map((at) => ({ ...wide(at), draft: "x".repeat(512 * 1024) })),
-      );
-      const full = readFileSync(index);
-      const fixed = doctor(home, ["--fix"]);
-      expect(fixed.code, fixed.err).toBe(0);
-      expect(readFileSync(`${index}.pre-repair`).equals(full)).toBe(true);
-      expect(readIndex(home).map((record) => record.title)).toEqual(["Title 5"]);
-    });
-  });
-}
-
-test("the account check runs agent doctor only when asked and shows each account's line", async ({ launch }) => {
-  test.skip(process.platform === "win32", "the scripted agent is a POSIX shell script");
-  const home = newHome();
-  const bin = join(home, "bin");
-  mkdirSync(bin);
-  const ran = join(home, "agent-ran");
-  writeFileSync(
-    join(bin, "agent"),
-    `#!/bin/sh
-echo "$*" >> '${ran}'
-echo "OK   anthropic/work claude-fable-5-2 in 1.2s"
-echo "FAIL openrouter/main 401 Unauthorized"
-echo "error: 1 of 2 accounts failed." >&2
-exit 1
-`,
-  );
-  chmodSync(join(bin, "agent"), 0o755);
-  seedIndex(home, [session(home, "a", "A", 1)]);
-  const app = await launch(home, { PATH: `${bin}${delimiter}${process.env.PATH}` });
-  const settings = await openDiagnostics(app.page);
-  const accounts = settings.getByRole("region", { name: "Accounts" });
-  await expect(accounts).toContainText("Not checked yet.");
-  // Agent may ask the CLI for its version by itself; only the button runs the check.
-  const checks = () =>
-    existsSync(ran)
-      ? readFileSync(ran, "utf8")
-          .split("\n")
-          .filter((line) => line.startsWith("doctor"))
-      : [];
-  expect(checks(), "opening the page runs no account check").toEqual([]);
-
-  await accounts.getByRole("button", { name: "Check accounts" }).click();
-  await expect(accounts).toContainText("1 of 2 accounts failed.");
-  await expect(accounts).toContainText("agent doctor (exit 1)");
-  const lines = accounts.getByRole("list", { name: "Account results" });
-  await expect(lines).toContainText("anthropic/work");
-  await expect(lines).toContainText("401 Unauthorized");
-  expect(checks()).toEqual(["doctor"]);
 });

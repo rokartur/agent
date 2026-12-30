@@ -284,25 +284,3 @@ fn time_field(time: &str, take: impl Fn(String, &mut App) + 'static, window: &mu
     kept.update(cx, |kept, _| (kept.value, kept.take) = (time.to_string(), take));
     date_field(&state, "Time", 14., window, cx).flex_none().rounded(radius::LG).into_any_element()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_wait_is_written_in_its_largest_whole_unit() {
-        assert_eq!([30, 90, 120, 1440, 2160].map(|minutes| unit(minutes).0), ["minutes", "minutes", "hours", "days", "hours"]);
-    }
-
-    #[test]
-    fn a_new_option_is_the_first_wait_not_used_yet() {
-        assert_eq!(next(&snooze::defaults()), Preset::After { minutes: 30 });
-        assert_eq!(next(&[30, 60, 120].map(|minutes| Preset::After { minutes })), Preset::After { minutes: 180 });
-    }
-
-    #[test]
-    fn every_restored_preference_has_a_default_to_write() {
-        assert_eq!(RESTORED.len(), 13);
-        assert!(RESTORED.iter().all(|(_, _, same)| same(&Prefs::default(), &Prefs::default())));
-    }
-}

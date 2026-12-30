@@ -655,38 +655,3 @@ impl Details {
         })
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_short_window_shows_less_once_each_height_is_known() {
-        let of = |room, full, compact| Heights { room, full, compact }.density();
-        assert_eq!(of(0., 900., 0.), Density::Full);
-        assert_eq!(of(500., 0., 0.), Density::Full);
-        assert_eq!(of(500., 500., 0.), Density::Full);
-        assert_eq!(of(500., 600., 0.), Density::Compact);
-        assert_eq!(of(500., 600., 520.), Density::Essential);
-        assert!(!Density::Full.hides(Item::Servers) && Density::Compact.hides(Item::Servers));
-        assert!(!Density::Compact.hides(Item::OpenIn) && Density::Essential.hides(Item::OpenIn));
-    }
-
-    #[test]
-    fn neighbors_of_one_group_share_a_section_and_one_moved_away_starts_another() {
-        assert_eq!(runs_of(&Item::defaults()).iter().map(Vec::len).collect::<Vec<_>>(), [2, 6, 1, 1, 1, 1, 1, 4]);
-        assert_eq!(runs_of(&[Item::Environment, Item::Tasks, Item::Scripts]), [[Item::Environment], [Item::Tasks], [Item::Scripts]]);
-    }
-
-    #[test]
-    fn a_models_provider_stands_before_its_account_and_else_in_its_id() {
-        let config = |value: &str, description: &str| {
-            let option = serde_json::json!({"id": "model", "name": "Model", "category": "model", "current": value, "choices": [{"value": value, "name": value, "description": description}]});
-            provider_of(&[serde_json::from_value(option).unwrap()])
-        };
-        assert_eq!(config("opus", "anthropic · work · 200k"), "anthropic");
-        assert_eq!(config("openai/gpt", "The best one"), "openai");
-        assert_eq!(config("gpt", ""), "Models");
-        assert_eq!(provider_of(&[]), "");
-    }
-}

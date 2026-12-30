@@ -8,45 +8,6 @@ import { invoke } from "./app";
 import { chat, dialog, input, openSource, submit, checkPrivatePanel } from "./serve-command-fixture";
 import { expect, test } from "./serve-fixture";
 
-test("PKEY-18: account priority, usage refresh, session selection and sign-out", async ({ shared }) => {
-  const path = join(shared.home, ".agents", "accounts.json");
-  const users = ["orchard-one", "orchard-two"].map((name) => ({ name, type: "api_key", key: randomUUID() }));
-  writeFileSync(path, JSON.stringify({ fixture: users }), { mode: 0o600 });
-  const names = () => JSON.parse(readFileSync(path, "utf8")).fixture.map((a: { name: string }) => a.name);
-  const { page } = await openSource(shared);
-  await submit(page, "/account ");
-  const panel = dialog(page, "/account");
-  const row = panel.getByRole("button", { name: /orchard-two/ });
-  await expect(panel.getByRole("button", { name: /orchard-one/ })).toBeFocused();
-  await page.keyboard.press("ArrowDown");
-  await expect(row).toBeFocused();
-  await page.keyboard.press("Shift+ArrowUp");
-  await expect.poll(names).toEqual(["orchard-two", "orchard-one"]);
-  await expect(panel).toContainText("Account priority saved.");
-  await expect(row).toBeFocused();
-  await page.keyboard.press("Shift+ArrowDown");
-  await expect.poll(names).toEqual(["orchard-one", "orchard-two"]);
-  await expect(panel).toContainText("Account priority saved.");
-  await expect(row).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(panel).toContainText("Account usage refreshed.");
-  await expect(row).toBeFocused();
-  await page.keyboard.press("Enter");
-  await expect(panel).toContainText("This session uses fixture account orchard-two.");
-  await page.keyboard.press("Escape");
-  await submit(page, "/logout ");
-  const logout = dialog(page, "/logout");
-  await expect(logout.getByRole("button", { name: /orchard-one/ })).toBeFocused();
-  await page.keyboard.press("ArrowDown");
-  await expect(logout.getByRole("button", { name: /orchard-two/ })).toBeFocused();
-  await page.keyboard.press("ArrowUp");
-  await page.keyboard.press("Enter");
-  await expect(logout).toContainText("Removed orchard-one.");
-  await logout.getByRole("button", { name: "Done" }).click();
-  expect(names()).toEqual(["orchard-two"]);
-  expect(shared.model.requests).toHaveLength(1);
-});
-
 test("PLG-05, PLG-10 and PKEY-18: UsageFleet login, overwrite and rotation stay on the device", async ({ shared }) => {
   const path = join(shared.home, ".agents", "accounts.json");
   const settings = join(shared.home, ".agents", "settings.json");

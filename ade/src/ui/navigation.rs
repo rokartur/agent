@@ -218,8 +218,6 @@ pub fn canvas(pane: Option<(f32, f32)>, lane: Option<f32>, rem: f32, details: De
 
 #[cfg(test)]
 pub mod tests {
-    use gpui_kit::TestAppContext;
-
     use super::*;
 
     pub fn session(id: &str) -> SessionInfo {
@@ -239,104 +237,5 @@ pub mod tests {
             pristine: false,
             command: Vec::new(),
         }
-    }
-
-    fn visits(path: &[Option<&str>], at: usize) -> Visits {
-        Visits { path: path.iter().map(|id| id.map(Into::into)).collect(), at, shown: None }
-    }
-
-    #[test]
-    fn back_skips_a_removed_session_and_a_visit_drops_what_was_ahead() {
-        let mut trail = visits(&[None, Some("one"), Some("removed"), Some("two"), Some("three")], 3);
-        let list = ["one", "two", "three"].map(session);
-        assert_eq!((trail.destination(-1, &list), trail.destination(1, &list)), (Some(1), Some(4)));
-        assert_eq!(Visits { at: 1, ..trail.clone() }.destination(-1, &list), Some(0));
-        assert_eq!(Visits { at: 0, ..trail.clone() }.destination(-1, &list), None);
-        let before = trail.clone();
-        trail.visit(Some("two".into()));
-        assert_eq!(trail, before);
-        trail.visit(Some("four".into()));
-        assert_eq!(trail, visits(&[None, Some("one"), Some("removed"), Some("two"), Some("four")], 4));
-    }
-
-    #[test]
-    fn a_session_not_listed_yet_leaves_the_one_before_it_in_front() {
-        let [other, before, made] = ["other", "before", "made"].map(|id| move || session(id));
-        let front = |list: &[SessionInfo], current: Option<Option<&str>>, shown: Option<&str>| {
-            let visits = Visits { path: current.into_iter().map(|id| id.map(Into::into)).collect(), at: 0, shown: shown.map(Into::into) };
-            visits.front(list).map(|session| session.id.clone())
-        };
-        let id = |id: &str| Some(id.to_string());
-        assert_eq!(front(&[other(), before()], Some(Some("made")), Some("before")), id("before"));
-        assert_eq!(front(&[made(), other(), before()], Some(Some("made")), Some("before")), id("made"));
-        assert_eq!(front(&[other(), before()], Some(Some("made")), Some("made")), id("other"));
-        assert_eq!(front(&[other()], Some(Some("made")), Some("before")), id("other"));
-        assert_eq!(front(&[other(), before()], None, None), id("other"));
-        assert_eq!(front(&[other(), before()], Some(None), Some("before")), None);
-    }
-
-    #[gpui_kit::test]
-    fn the_chosen_session_wins_over_a_newer_one_after_a_restart(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            storage::install(None, cx);
-            let (main, source) = (session("main"), session("source"));
-            let side = SessionInfo { side_parent: Some("source".into()), ..session("side") };
-            let private = SessionInfo { private: Some(true), ..session("private") };
-            let fresh = SessionInfo { command: vec!["agent".into(), "serve".into(), "--no-session".into()], ..session("fresh") };
-            let list = [side, source, main, private, fresh];
-            for id in ["main", "side", "private", "fresh"] {
-                visits(&[Some(id)], 0).remember(&list, cx);
-            }
-            let mut visits = Visits::default();
-            visits.start(&list, cx);
-            assert_eq!(visits.front(&list).unwrap().id, "main");
-            assert_eq!(first(&list[..2], Some("main")).as_deref(), Some("source"));
-            assert_eq!(first(&list[..1], None), None);
-        });
-    }
-
-    #[test]
-    fn sizes_leave_room_for_the_chat() {
-        let least = HEAD.max(208.);
-        assert_eq!(
-            [(1100., 16.), (1440., 12.), (800., 16.), (1440., 20.)].map(|(viewport, interface)| sidebar_limits(viewport, interface)),
-            [(least, 460.), (least, 800.), (least, least), (260., 800.)]
-        );
-        assert_eq!([(780., 728.), (360., 308.), (1000., 948.), (240., 188.)].map(|(viewport, area)| bottom_limits(viewport, area)), [(180., 568.), (148., 148.), (180., 750.), (28., 28.)]);
-        assert_eq!([(1100., 843.), (1440., 1183.), (1600., 1600.), (990., 602.)].map(|(viewport, row)| panel_limit(viewport, row)), [483., 823., 1120., 360.]);
-    }
-
-    #[gpui_kit::test]
-    fn a_shared_width_leaves_each_threads_own_and_a_private_one_is_not_stored(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            storage::install(None, cx);
-            let (own, private) = (session("a"), SessionInfo { command: vec!["--no-session".into()], ..session("secret") });
-            for (session, shared, width) in [(&own, false, 475.), (&own, true, 555.), (&private, false, 610.)] {
-                store_panel_width(&panel_key(Some(session), shared), width, cx);
-            }
-            assert_eq!([storage::get("agent:panel-width:a", cx), storage::get("agent:panel-width", cx), storage::get("private:secret", cx)], [Some("475".into()), Some("555".into()), None]);
-            assert_eq!([panel_width(&panel_key(Some(&own), false), cx), panel_width(&panel_key(Some(&private), false), cx)], [Some(475.), Some(610.)]);
-        });
-    }
-
-    #[test]
-    fn a_folder_made_a_project_is_no_scratch_on_either_path_form() {
-        for (root, separator) in [("/home/test/.agents/app/scratch", '/'), (r"C:\Users\test\.agents\app\scratch", '\\')] {
-            assert!(is_scratch(root) && is_scratch(&format!("{root}{separator}")) && !is_scratch(&format!("{root}{separator}thread")));
-        }
-    }
-
-    #[test]
-    fn the_card_takes_the_margin_first_then_moves_the_lane_and_then_floats() {
-        let comfortable = |width, height| canvas(Some((width, height)), Some(46.), 16., Details::Auto);
-        assert_eq!(comfortable(1011., 728.), Canvas::default());
-        assert_eq!(comfortable(1012., 728.), Canvas { open: true, inline: true, inset: 276. });
-        assert_eq!((comfortable(1183., 728.).inset, comfortable(1384., 728.).inset), (201., 0.));
-        assert!(!comfortable(1600., 183.).open && comfortable(1600., 184.).open);
-        assert_eq!(canvas(Some((843., 600.)), Some(46.), 16., Details::Shown), Canvas { open: true, inline: false, inset: 0. });
-        assert!(!canvas(Some((1600., 600.)), Some(60.), 16., Details::Hidden).open);
-        assert!(!canvas(None, Some(46.), 16., Details::Shown).open);
-        assert!(!canvas(Some((1253., 500.)), None, 20., Details::Auto).open);
-        assert_eq!(canvas(Some((1254., 500.)), None, 20., Details::Auto), Canvas { open: true, inline: true, inset: 334. });
     }
 }

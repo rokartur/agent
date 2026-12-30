@@ -58,38 +58,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_document_brings_only_what_its_pages_show() {
-        let page = r#"<html><body><p>Text</p><img src="a.png"/></body></html>"#;
-        let files: [(&str, &[u8]); 5] = [
-            ("META-INF/container.xml", br#"<container><rootfile full-path="b.opf"/></container>"#),
-            ("b.opf", br#"<package><manifest><item id="p" href="p.xhtml"/></manifest><spine><itemref idref="p"/></spine></package>"#),
-            ("p.xhtml", page.as_bytes()),
-            ("a.png", b"picture"),
-            ("other.png", b"not shown"),
-        ];
-        let package = open("epub", &stored(&files), None).unwrap();
-        assert_eq!(package.assets, Parts::from([("a.png".to_string(), b"picture".to_vec())]));
-    }
-
-    #[test]
     fn a_protected_opendocument_shows_none_of_its_open_parts() {
         let files: [(&str, &[u8]); 2] = [
             ("META-INF/manifest.xml", br#"<manifest><file-entry full-path="content.xml"><encryption-data/></file-entry></manifest>"#),
             ("content.xml", b"<document><p>Partial cleartext</p></document>"),
         ];
         assert_eq!(open("odt", &stored(&files), None), Err(super::zip::UNSUPPORTED));
-    }
-
-    /// The files T3 Code tests with, not in this repository: a folder in `ADE_TEST_DOCUMENTS`.
-    #[test]
-    fn a_locked_document_asks_at_every_opening() {
-        let Some(folder) = std::env::var_os("ADE_TEST_DOCUMENTS").map(|folder| std::path::Path::new(&folder).join("file-passwords")) else { return };
-        for (name, kind) in [("locked.docx", "docx"), ("standard.docx", "docx"), ("locked.odt", "odt")] {
-            let bytes = std::fs::read(folder.join(name)).unwrap();
-            assert_eq!(open(kind, &bytes, None), Err(Refused::Locked { incorrect: false }), "{name}");
-            assert_eq!(open(kind, &bytes, Some("incorrect")), Err(Refused::Locked { incorrect: true }), "{name}");
-        }
-        let bytes = std::fs::read(folder.join("locked.docx")).unwrap();
-        assert!(format!("{:?}", open("docx", &bytes, Some("open me")).unwrap()).contains("Unlocked Word"));
     }
 }

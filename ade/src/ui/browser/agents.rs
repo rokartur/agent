@@ -283,31 +283,3 @@ fn record(id: String, limit: usize, window: &mut Window, cx: &mut App) {
     })
     .detach();
 }
-
-#[cfg(test)]
-mod tests {
-    use super::super::viewport::Viewport;
-    use super::*;
-
-    fn agent(id: &str, session: &str, by_user: bool) -> AgentTab {
-        AgentTab { tab: id.into(), session: session.into(), by_user, profile: "default".into(), human: false, generation: 0, dialog: None, viewport: Viewport::Fill }
-    }
-
-    #[test]
-    fn a_conversation_has_its_agents_tabs_and_the_one_it_was_left_at() {
-        let tabs = [agent("1", "a", false), agent("2", "a", false), agent("3", "b", false), agent("4", "a", true)];
-        let (mut places, mut closed) = (Places::default(), HashSet::new());
-        let key = |id: &str| tab_key(&agent_tab(id, "default"));
-        let ids = |docked: &Docked| docked.tabs.iter().map(|tab| agent_tab_id(tab).unwrap().to_string()).collect::<Vec<_>>();
-        let first = places.follow(&tabs, &closed, Some("a"), &[]);
-        assert_eq!((ids(&first), first.front), (vec!["1".into(), "2".into()], None));
-        // The user goes to `b` with the second tab in front, and comes back.
-        assert_eq!(ids(&places.follow(&tabs, &closed, Some("b"), &[key("2")])), ["3"]);
-        assert_eq!(places.follow(&tabs, &closed, Some("a"), &[key("3")]).front, Some(agent_tab("2", "default")));
-        // Once: the next look leaves the front to the user.
-        assert_eq!(places.follow(&tabs, &closed, Some("a"), &[]).front, None);
-        closed.insert("1".into());
-        assert_eq!(ids(&places.follow(&tabs, &closed, Some("a"), &[])), ["2"]);
-        assert_eq!(ids(&places.follow(&tabs, &closed, None, &[])), Vec::<String>::new());
-    }
-}

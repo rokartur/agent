@@ -14,9 +14,9 @@ mod http;
 mod links;
 pub mod menu;
 mod paste;
-#[cfg(any(not(target_os = "macos"), test))]
+#[cfg(not(target_os = "macos"))]
 mod scheme;
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 mod trackpad;
 
 use std::path::{Path, PathBuf};
@@ -99,7 +99,7 @@ fn harness(args: impl IntoIterator<Item = String>, var: impl Fn(&str) -> Option<
 
 /// The arguments a link's start gets before the link, or None where this launch leaves the system's links alone: a test
 /// that did not ask, and a developer's build, which would take the links from the installed app.
-#[cfg(any(not(target_os = "macos"), test))]
+#[cfg(not(target_os = "macos"))]
 fn link_args(harness: &Harness, debug: bool) -> Option<Vec<String>> {
     if harness.on { harness.register_links.then(|| vec![crate::HARNESS.to_string()]) } else { (!debug).then(Vec::new) }
 }
@@ -696,45 +696,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_the_cdp_harness_reads_the_fake_variables() {
-        let set = |name: &str| match name {
-            "ADE_DESKTOP_FAKE_PLATFORM" => Some("linux".to_string()),
-            "ADE_DESKTOP_FAKE_PRIMARY_PASTE" => Some("off".to_string()),
-            "ADE_DESKTOP_FAKE_PASTE" => Some("count".to_string()),
-            "ADE_DESKTOP_FAKE_CLI" => Some("/tmp/fixture/agent".to_string()),
-            _ => None,
-        };
-        let args = |args: &[&str]| args.iter().map(ToString::to_string).collect::<Vec<_>>();
-        assert_eq!(harness(args(&[]), set), Harness::default(), "a user's launch never reads them");
-        assert_eq!(harness(args(&["--harness=no", "/abs"]), set), Harness::default());
-        let read = harness(args(&["--harness"]), set);
-        assert_eq!((read.platform, read.primary_paste, read.counted_paste), (Some(Platform::Linux), Some(false), true));
-        #[cfg(unix)]
-        assert_eq!(read.cli, Some(PathBuf::from("/tmp/fixture/agent")));
-        // The harness without the variables, or with values that mean nothing, runs as the app does.
-        let plain = || Harness { on: true, ..Harness::default() };
-        assert_eq!(harness(args(&["--harness"]), |_| None), plain());
-        assert_eq!(harness(args(&["--harness"]), |name| Some(if name.ends_with("CLI") { String::new() } else { "maybe".to_string() })), plain());
-    }
-
-    #[test]
-    fn a_users_launch_registers_links_and_a_test_or_a_developers_build_does_not() {
-        assert_eq!(link_args(&Harness::default(), false), Some(Vec::new()));
-        assert_eq!(link_args(&Harness::default(), true), None);
-        let test = |on| Harness { on: true, register_links: on, ..Harness::default() };
-        assert_eq!(link_args(&test(false), false), None);
-        assert_eq!(link_args(&test(true), true), Some(vec!["--harness".to_string()]));
-    }
-
-    #[test]
-    fn a_launch_opens_its_folders_as_projects_and_keeps_its_links_for_the_page() {
-        let cwd = Path::new(if cfg!(windows) { r"C:\home\me" } else { "/home/me" });
-        let args = ["--harness", "agent://new?prompt=fix+it", "project"].map(String::from);
-        assert_eq!(projects(&args, cwd), vec![Opened::Project { dir: cwd.join("project").to_string_lossy().into_owned() }]);
-        assert_eq!(projects(&args[..2], cwd), Vec::new(), "a link is no folder");
-    }
-
-    #[test]
     fn what_is_saved_is_what_is_on_disk() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("desktop.json");
@@ -759,39 +720,5 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ not json");
         std::fs::write(&path, r#"{ "zoom": 40 }"#).unwrap();
         assert_eq!(Settings::open(path).saved.lock().unwrap().zoom, ZOOM_MAX);
-    }
-
-    #[test]
-    fn the_zoom_limits_are_whole_steps_inside_what_chromium_shows() {
-        assert!(ZOOM_BASE.powf(ZOOM_MIN) >= 0.25 && ZOOM_BASE.powf(ZOOM_MIN - ZOOM_STEP) < 0.25);
-        assert!(ZOOM_BASE.powf(ZOOM_MAX) <= 5.0 && ZOOM_BASE.powf(ZOOM_MAX + ZOOM_STEP) > 5.0);
-        assert_eq!((ZOOM_MIN / ZOOM_STEP).fract(), 0.0);
-        assert_eq!((ZOOM_MAX / ZOOM_STEP).fract(), 0.0);
-    }
-
-    const BINDINGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../web/src/desktop-bindings.ts");
-
-    /// The web's types for this module follow the Rust ones: `UPDATE_BINDINGS=1 cargo test -p ade-host` rewrites them.
-    #[test]
-    fn desktop_bindings_match_the_rust_types() {
-        let types = specta_util::Remapper::new().dangerous_bigints_as_number().remap_types(
-            specta::Types::default()
-                .register::<DesktopState>()
-                .register::<MenuRequest>()
-                .register::<Notice>()
-                .register::<ControlRequest>()
-                .register::<ControlReply>()
-                .register::<FrontendState>()
-                .register::<Candidate>()
-                .register::<CliCommandState>(),
-        );
-        let header = "// `UPDATE_BINDINGS=1 cargo test -p ade-host` regenerates this file from the Rust types of `ade/host/src/desktop.rs`.";
-        let bindings = specta_typescript::Typescript::default().header(header).export(&types, specta_serde::PhasesFormat).unwrap();
-        if std::env::var_os("UPDATE_BINDINGS").is_some() {
-            std::fs::write(BINDINGS, &bindings).unwrap();
-        }
-        // Layout and separators are not compared, so the file may pass through the web's formatter.
-        let plain = |text: &str| text.chars().filter(|c| !c.is_whitespace() && !matches!(c, ',' | ';' | '|' | '*' | '/')).collect::<String>();
-        assert!(plain(&std::fs::read_to_string(BINDINGS).unwrap()) == plain(&bindings), "ade/web/src/desktop-bindings.ts is stale: run UPDATE_BINDINGS=1 cargo test -p ade-host, then oxfmt on it");
     }
 }

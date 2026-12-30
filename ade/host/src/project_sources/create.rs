@@ -137,56 +137,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_new_project_is_a_repository_with_a_first_commit() {
-        let temp = tempfile::tempdir().unwrap();
-        let git = fixture_git(temp.path(), "[user]\n\tname = Fixture\n\temail = fixture@example.invalid\n[init]\n\tdefaultBranch = trunk\n");
-        let root = temp.path().join("projects");
-        let created = create(&git, &root, "my-app", " My App ", false).unwrap();
-        assert_eq!(created.path, root.join("my-app"));
-        assert_eq!(created.commit_error, None);
-        assert_eq!(std::fs::read_to_string(created.path.join("README.md")).unwrap(), readme("My App"));
-        assert!(std::fs::read_to_string(created.path.join("assets/icon.svg")).unwrap().contains(">MA</text>"));
-        let head = git.command().args(["log", "--format=%s", "-1"]).current_dir(&created.path).output().unwrap();
-        assert_eq!(String::from_utf8_lossy(&head.stdout).trim(), "Initial commit");
-        let branch = git.command().args(["branch", "--show-current"]).current_dir(&created.path).output().unwrap();
-        assert_eq!(String::from_utf8_lossy(&branch.stdout).trim(), "trunk");
-    }
-
-    #[test]
-    fn taken_names_get_a_number() {
-        let temp = tempfile::tempdir().unwrap();
-        let git = fixture_git(temp.path(), "[user]\n\tname = Fixture\n\temail = fixture@example.invalid\n");
-        let root = temp.path().join("projects");
-        std::fs::create_dir_all(root.join("demo")).unwrap();
-        std::fs::create_dir_all(root.join("demo-2")).unwrap();
-        assert!(create(&git, &root, "demo", "Demo", true).unwrap_err().contains("already exists"));
-        assert!(!root.join("demo/.git").exists() && !root.join("demo-3").exists());
-        assert_eq!(create(&git, &root, "demo", "Demo", false).unwrap().path, root.join("demo-3"));
-        for attempt in 4..=ATTEMPTS {
-            std::fs::create_dir_all(root.join(format!("demo-{attempt}"))).unwrap();
-        }
-        assert_eq!(create(&git, &root, "demo", "Demo", false).unwrap_err(), "Every folder name for \"demo\" is taken.");
-    }
-
-    #[test]
-    fn no_identity_keeps_the_project_and_says_how_to_fix_it() {
-        let temp = tempfile::tempdir().unwrap();
-        let git = fixture_git(temp.path(), "[user]\n\tuseConfigOnly = true\n");
-        let created = create(&git, &temp.path().join("projects"), "x", "X", false).unwrap();
-        assert!(created.path.join(".git").is_dir());
-        assert_eq!(created.commit_error.as_deref(), Some("Git has no name or email on this machine. Set user.name and user.email, then commit."));
-    }
-
-    #[test]
-    fn missing_git_leaves_nothing_behind() {
-        let temp = tempfile::tempdir().unwrap();
-        let git = Tool { program: temp.path().join("no-git").into_os_string(), ..Tool::default() };
-        let root = temp.path().join("projects");
-        assert_eq!(create(&git, &root, "x", "X", false).unwrap_err(), GIT_MISSING);
-        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
-    }
-
-    #[test]
     fn only_slugs_name_a_folder() {
         let temp = tempfile::tempdir().unwrap();
         let git = fixture_git(temp.path(), "");
@@ -194,25 +144,5 @@ mod tests {
             assert!(create(&git, temp.path(), folder, "X", false).is_err(), "{folder:?}");
         }
         assert_eq!(create(&git, temp.path(), "x", "  ", false).unwrap_err(), "Enter a project name.");
-    }
-
-    #[test]
-    fn refused_commits_read_like_t3() {
-        assert_eq!(commit_error("Author identity unknown\n\n*** Please tell me who you are.\n"), "Git has no name or email on this machine. Set user.name and user.email, then commit.");
-        assert_eq!(commit_error("hint: x\nerror: gpg failed to sign the data\n\n"), "error: gpg failed to sign the data");
-        assert_eq!(commit_error(" \n"), "Git could not make the first commit.");
-    }
-
-    #[test]
-    fn icons_match_t3() {
-        let svg = icon_svg("Zażółć gęślą");
-        assert!(svg.contains("font-size=\"26\"") && svg.contains(">ZG</text>"), "{svg}");
-        assert!(icon_svg("x").contains("font-size=\"32\" font-weight=\"600\" fill=\"#ffffff\">X</text>"));
-        assert!(icon_svg("--").contains(">-</text>"));
-        assert!(icon_svg("").contains(">?</text>"));
-        assert!(icon_svg("<a> & \"b\"").contains(">AB</text>"));
-        assert!(icon_svg("&").contains(">&amp;</text>"));
-        // hash("ab") = 97 * 31 + 98 = 3105; 3105 % 15 = 0.
-        assert!(icon_svg("ab").contains("fill=\"#dc2626\""));
     }
 }

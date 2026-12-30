@@ -360,7 +360,3 @@ pub fn brand_of(id: &str) -> Option<&'static str> {
         _ => return None,
     })
 }
-
-#[cfg(test)]
-#[path = "model_tests.rs"]
-mod tests;

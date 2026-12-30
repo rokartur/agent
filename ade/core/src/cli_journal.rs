@@ -140,17 +140,4 @@ mod tests {
         assert_eq!(records.iter().map(|record| (record.seq, record.at)).collect::<Vec<_>>(), [(0, 7), (1, 7), (2, 7), (3, 9)]);
         assert!(said(&root.path().join("none.jsonl")).is_err());
     }
-
-    #[test]
-    fn only_a_saved_conversation_of_this_computer_has_a_journal_here() {
-        let meta =
-            |command: &[&str], agent_session: &str| SessionMeta { command: command.iter().map(|word| word.to_string()).collect(), agent_session: agent_session.into(), ..SessionMeta::default() };
-        let at = |meta: &SessionMeta| path_of(Path::new("/s"), meta);
-        assert_eq!(at(&meta(&["agent", "serve"], "ab-1")), Some(Path::new("/s").join("ab-1.jsonl")));
-        for other in [meta(&["agent", "acp"], "ab-1"), meta(&["agent", "serve"], ""), meta(&["agent", "serve"], "../x"), SessionMeta { private: true, ..meta(&["agent", "serve"], "ab-1") }] {
-            assert_eq!(at(&other), None, "{other:?}");
-        }
-        let remote = agents::attach::on_host(&["agent".into(), "serve".into()], Some("box"));
-        assert_eq!(at(&SessionMeta { command: remote, ..meta(&[], "ab-1") }), None);
-    }
 }

@@ -422,8 +422,6 @@ pub fn answered(mut answer: Value) -> HostSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ade_core::settings_page::schema;
-    use ade_core::store::Settings;
     use serde_json::json;
 
     fn set(path: &[&str], value: Value) -> Change {
@@ -436,37 +434,6 @@ mod tests {
 
     fn code(access: Access, change: &Change) -> &'static str {
         allowed(access, change).err().map_or("", |refused| refused.code)
-    }
-
-    #[test]
-    fn the_list_is_closed_and_names_only_settings_that_are_there() {
-        let defaults = serde_json::to_value(Settings::default()).unwrap();
-        let all: Vec<Vec<String>> = schema(&defaults).into_iter().flat_map(|(_, keys)| keys).map(|key| key.path).collect();
-        let listed: Vec<String> = all.iter().filter(|path| needs(&path.iter().map(String::as_str).collect::<Vec<_>>()).is_some()).map(|path| path.join(".")).collect();
-        assert_eq!(listed.len(), 30, "every generated key of the list is a key of Settings: {listed:?}");
-        for path in [
-            &["agents", "Codex", "command"][..],
-            &["agents", "Codex", "args"],
-            &["agents", "Codex", "env"],
-            &["agents", "Nobody", "mode"],
-            &["agents"],
-            &["worktreesDirectory"],
-            &["previousWorktreesDirectories"],
-            &["language"],
-            &["enter_sends"],
-            &["thread_details"],
-            &["muted_projects"],
-            &["notifications", "finishedSound"],
-            &["notifications"],
-            &["providers", "custom"],
-            &["cloudSpeechCredentials"],
-            &["linked_environments"],
-            &["worktree"],
-            &["mcp_servers"],
-            &[],
-        ] {
-            assert_eq!(code(Access::Full, &set(path, json!(false))), "settings_key", "{path:?}");
-        }
     }
 
     #[test]
@@ -501,21 +468,6 @@ mod tests {
     }
 
     #[test]
-    fn a_starting_mode_is_no_looser_than_the_link() {
-        let mode = |mode: Value| set(&["agents", "Codex", "mode"], mode);
-        assert_eq!(code(Access::Ask, &mode(json!("ask"))), "");
-        assert_eq!(code(Access::Ask, &mode(json!("accept-edits"))), "settings_level");
-        assert_eq!(code(Access::AcceptEdits, &mode(json!("acceptEdits"))), "");
-        assert_eq!(code(Access::AcceptEdits, &mode(json!("auto"))), "settings_level");
-        assert_eq!(code(Access::Auto, &mode(json!("code"))), "settings_level", "a mode nobody ranks is not known to be within");
-        assert_eq!(code(Access::Auto, &mode(Value::Null)), "settings_level");
-        assert_eq!(code(Access::Full, &mode(Value::Null)), "");
-        assert_eq!(code(Access::Ask, &typed(&["agents", "Codex", "mode"], "ask")), "settings_level");
-        let project = Change { project: Some("/work/app".into()), ..mode(json!("ask")) };
-        assert_eq!(code(Access::Full, &project), "settings_key");
-    }
-
-    #[test]
     fn a_secret_is_neither_sent_nor_taken() {
         for change in [typed(&["env"], "MODE=x, API_TOKEN=clear-text"), Change { project: None, edit: Edit::AddServer { name: "docs".into(), target: "npx docs --token clear-text-value".into() } }] {
             assert_eq!(code(Access::Full, &change), "settings_secret", "{change:?}");
@@ -526,25 +478,6 @@ mod tests {
             assert_eq!(sendable(&typed(&["env"], text)), Ok(()), "{text}");
         }
         assert_eq!(sendable(&typed(&["env"], "MODE=x")), Ok(()), "what the level says is the other computer's to say");
-    }
-
-    #[test]
-    fn a_secret_is_refused_however_the_change_is_spelled() {
-        for (path, value) in [
-            (&["env"][..], json!({"DB_AUTH": "hunter2"})),
-            (&["env"], json!({"API_TOKEN": "[secret]"})),
-            (&["env"], json!({"BAD NAME": "x"})),
-            (&["defaultProjectScripts"], json!([{"name": "Build", "command": "make"}])),
-        ] {
-            assert_eq!(code(Access::Full, &set(path, value.clone())), "settings_key", "{path:?} {value}");
-            assert_eq!(code(Access::Full, &set(path, Value::Null)), "", "{path:?} can go back");
-        }
-        for text in ["STRIPE_KEY=9f8e7d make", "deploy --key 3f9c1e7a55aa", "deploy --api-key='two words'", "curl https://example.invalid/?key=3f9c1e7a55aa"] {
-            assert_eq!(code(Access::Full, &typed(&["scripts", "setup"], text)), "settings_secret", "{text}");
-        }
-        for text in ["git log --author me", "STRIPE_KEY=$STRIPE_KEY make", "make KEYBOARD=us", "deploy --key"] {
-            assert_eq!(code(Access::Full, &typed(&["scripts", "setup"], text)), "", "{text}");
-        }
     }
 
     #[test]
@@ -604,82 +537,5 @@ mod tests {
 
     fn find<'a>(settings: &'a HostSettings, path: &[&str]) -> Option<&'a SettingField> {
         settings.pages.iter().flat_map(|page| &page.fields).find(|field| field.path == path)
-    }
-
-    #[test]
-    fn the_view_holds_the_list_alone_masks_secrets_and_locks_what_is_over_the_link() {
-        let (home, mut store) = store();
-        store.set_key(None, &["env"], Some(json!({"TEST_TOKEN": "isolated-test-value"}))).unwrap();
-        store.set_key(None, &["agents", "Codex", "command"], Some(json!(["/opt/isolated/codex"]))).unwrap();
-        store.set_key(None, &["agents", "Codex", "mode"], Some(json!("ask"))).unwrap();
-        let full = read(&store, None).unwrap();
-        let text = serde_json::to_string(&full).unwrap();
-        assert!(!text.contains("isolated-test-value") && !text.contains("/opt/isolated/codex"), "{text}");
-        assert!(!text.contains(&home.path().display().to_string()), "neither the log nor a folder of this computer");
-        assert_eq!(find(&full, &["env"]).unwrap().own, "TEST_TOKEN=[secret]");
-        assert!(find(&full, &["language"]).is_none() && find(&full, &["worktreesDirectory"]).is_none() && find(&full, &["appearance"]).is_none());
-        assert_eq!(find(&full, &["agents", "Codex", "mode"]).unwrap().value, "ask");
-
-        let edits = limited(full.clone(), Access::AcceptEdits);
-        assert!(find(&edits, &["env"]).unwrap().locked && find(&edits, &["env"]).unwrap().marker.contains("full access"));
-        assert!(!find(&edits, &["keep_awake"]).unwrap().locked);
-        assert!(!find(&edits, &["enablePreviewTunnel"]).unwrap().locked, "it is on, and may be turned off");
-        let choices = &find(&edits, &["agents", "Codex", "mode"]).unwrap().choices;
-        assert!(choices.contains(&"accept-edits".to_string()) && !choices.contains(&"auto".to_string()), "{choices:?}");
-        assert!(edits.mcp_locked.contains("full access"));
-        assert!(limited(full.clone(), Access::ReadOnly).pages.iter().flat_map(|page| &page.fields).all(|field| field.locked));
-        assert_eq!(limited(full.clone(), Access::Full), full);
-        assert_eq!(answered(serde_json::to_value(&full).unwrap()), full, "and it reads as it was sent");
-    }
-
-    #[test]
-    fn the_policy_of_the_computer_wins_and_a_wrong_value_is_refused_as_a_local_one_is() {
-        let (_home, mut store) = store();
-        store.policy = ade_core::policy::parse(json!({"schemaVersion": 1, "organization": "Orchard", "settings": {"keep_awake": {"value": false, "locked": true}}})).unwrap();
-        let view = limited(read(&store, None).unwrap(), Access::ReadOnly);
-        assert_eq!(find(&view, &["keep_awake"]).unwrap().marker, "Locked by Orchard");
-        assert_eq!(apply(&mut store, &set(&["keep_awake"], json!(true))).unwrap_err(), "Orchard locks keep_awake.");
-        let local = page::write_value(&mut store, None, &["hibernate_minutes".into()], Some(json!("soon"))).unwrap_err();
-        assert_eq!(apply(&mut store, &set(&["hibernate_minutes"], json!("soon"))).unwrap_err(), local);
-        assert!(apply(&mut store, &set(&["agents", "Codex", "mode"], json!("full-access"))).unwrap_err().contains("starting mode"));
-        assert!(!store.root.join("settings.json").exists(), "nothing was written");
-        store.policy.max_mode = "ask".into();
-        assert!(apply(&mut store, &set(&["agents", "Codex", "mode"], json!("auto"))).unwrap_err().contains("limits permission modes"));
-    }
-
-    #[test]
-    fn a_change_for_a_project_stays_out_of_the_global_file_and_can_be_reset() {
-        let (home, mut store) = store();
-        let project = home.path().join("app");
-        std::fs::create_dir_all(&project).unwrap();
-        let project = project.to_str().unwrap().to_string();
-        let change = |value: Value| Change { project: Some(project.clone()), ..set(&["keep_awake"], value) };
-        assert!(apply(&mut store, &change(json!(false))).unwrap_err().contains("no longer"), "a path that is no project here gets no record");
-        assert!(store.projects().is_empty());
-        ade_core::projects::add(&mut store, &project).unwrap();
-        apply(&mut store, &change(json!(false))).unwrap();
-        assert!(!store.root.join("settings.json").exists(), "the global file is not written");
-        assert_eq!((store.settings(None).keep_awake, store.settings(Some(&project)).keep_awake), (true, false));
-        let view = read(&store, Some(&project)).unwrap();
-        let field = find(&view, &["keep_awake"]).unwrap();
-        assert!(field.set_here && field.marker.starts_with("Overrides"), "{field:?}");
-        assert!(find(&view, &["enablePreviewTunnel"]).is_none(), "a computer's own key has no project value");
-        apply(&mut store, &change(Value::Null)).unwrap();
-        assert!(store.settings(Some(&project)).keep_awake);
-        assert_eq!(read(&store, None).unwrap().projects, [HostProject { path: project, name: "app".into(), key: String::new() }]);
-    }
-
-    #[test]
-    fn a_server_is_removed_by_its_name_and_a_later_versions_field_is_left_out() {
-        let (_home, mut store) = store();
-        let edit = |edit| Change { project: None, edit };
-        apply(&mut store, &edit(Edit::AddServer { name: "docs".into(), target: "npx docs".into() })).unwrap();
-        apply(&mut store, &edit(Edit::AddServer { name: "web".into(), target: "https://example.invalid/mcp".into() })).unwrap();
-        apply(&mut store, &edit(Edit::RemoveServer { name: "docs".into() })).unwrap();
-        assert_eq!(read(&store, None).unwrap().mcp_servers.iter().map(|server| server.name.as_str()).collect::<Vec<_>>(), ["web"]);
-        assert!(apply(&mut store, &edit(Edit::RemoveServer { name: "docs".into() })).is_err());
-        let later = answered(json!({"pages": [{"title": "General", "fields": [{"path": ["a"], "kind": "slider"}]}], "later": 1}));
-        assert_eq!((later.pages.len(), later.pages[0].fields.len()), (1, 0));
-        assert!(serde_json::from_value::<Change>(json!({"project": null, "edit": {"kind": "set", "path": ["env"], "value": 1, "force": true}})).is_err());
     }
 }

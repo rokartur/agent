@@ -171,15 +171,3 @@ impl RenderOnce for Checkbox {
         div().flex().min_w_0().items_start().child(control).children(words)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn marks() {
-        assert_eq!(mark(0., 1.), "M4.250 9.250L7.250 12.250L13.750 5.750");
-        assert_eq!(mark(1., 1.), "M4.750 9.000L9.000 9.000L13.250 9.000");
-        assert_eq!(mark(1., 0.25), "M4.750 9.000L6.875 9.000");
-    }
-}

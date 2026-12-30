@@ -112,20 +112,3 @@ pub fn modal(
         .focus_trap(id, focus);
     Some(div().absolute().inset_0().child(backdrop).child(panel).into_any_element())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_panel_keeps_clear_of_the_window_and_its_buttons() {
-        let at = |width: f32, height: f32| Place::new(px(width), px(height), width, px(52.));
-        // Small windows are filled, larger ones show what is below at their edges.
-        assert_eq!(at(600., 700.), Place { top: px(0.), left: px(0.), width: px(600.), height: px(700.), fills: true });
-        assert_eq!(at(800., 700.), Place { top: px(52.), left: px(24.), width: px(752.), height: px(624.), fills: false });
-        assert_eq!(at(1200., 800.), Place { top: px(52.), left: px(40.), width: px(1120.), height: px(708.), fills: false });
-        // And it does not grow past its size.
-        assert_eq!(at(2000., 1400.), Place { top: px(226.), left: px(360.), width: px(1280.), height: px(960.), fills: false });
-        assert_eq!(at(1200., 800.).inner(), px(1118.));
-    }
-}

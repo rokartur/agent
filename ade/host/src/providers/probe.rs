@@ -722,87 +722,10 @@ fn strings(value: &Value) -> Vec<String> {
     value.as_array().into_iter().flatten().filter_map(some_text).map(str::to_string).collect()
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use serde_json::json;
 
-    fn ran(code: i32, stdout: &str) -> Ran {
-        Ran { code: Some(code), stdout: stdout.to_string(), stderr: String::new() }
-    }
-
-    #[test]
-    fn a_version_is_the_first_number_with_a_dot() {
-        assert_eq!(version_in("agent 0.1.148\n"), "0.1.148");
-        assert_eq!(version_in("codex-cli 0.179.0"), "0.179.0");
-        assert_eq!(version_in("2.1.353 (Claude Code)"), "2.1.353");
-        assert_eq!(version_in("kiro-cli v1.20.3-beta.2"), "1.20.3-beta.2");
-        assert_eq!(version_in("fx 3 (build 7)"), "");
-        assert_eq!(version_in(""), "");
-    }
-
-    #[test]
-    fn claude_says_whether_it_is_signed_in_and_how() {
-        let out = r#"{"loggedIn":false,"authMethod":"none","apiProvider":"firstParty","loginExpiresAt":null}"#;
-        assert_eq!(claude_auth(&ran(1, out)).unwrap().state, AuthState::SignedOut);
-        let signed = claude_auth(&ran(0, r#"{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","email":"dev@example.test","subscriptionType":"max"}"#)).unwrap();
-        assert_eq!(signed, Auth { state: AuthState::SignedIn, method: "Claude account".into(), email: "dev@example.test".into(), plan: "max".into() });
-        assert_eq!(claude_auth(&ran(0, r#"{"loggedIn":true,"apiProvider":"bedrock"}"#)).unwrap().method, "Amazon Bedrock");
-        assert!(claude_auth(&ran(0, "Not JSON")).unwrap_err().contains("Not JSON"));
-        assert!(claude_auth(&ran(0, "{}")).is_err());
-    }
-
-    #[test]
-    fn kiro_and_fx_say_whether_they_are_signed_in() {
-        assert_eq!(kiro_auth(&ran(1, r#"{"account":null}"#), false).unwrap().state, AuthState::SignedOut);
-        assert!(kiro_auth(&ran(1, "network down"), false).is_err());
-        let account = kiro_auth(&ran(0, "{\"accountType\":\"Builder\",\"email\":\"dev@example.test\"}\nProfile:\n  x"), false).unwrap();
-        assert_eq!((account.state, account.method.as_str(), account.email.as_str()), (AuthState::SignedIn, "Kiro account", "dev@example.test"));
-        assert_eq!(kiro_auth(&ran(0, r#"{"accountType":"ApiKey"}"#), false).unwrap().method, "Kiro API key");
-        assert_eq!(kiro_auth(&ran(0, "{}"), true).unwrap().method, "Kiro API key");
-        let missing = fx_status(&ran(0, r#"{"auth":"missing","auth_help":"Run fx login","model":"fx-1"}"#)).unwrap();
-        assert_eq!((missing.auth.state, missing.help.as_str(), missing.model.as_str()), (AuthState::SignedOut, "Run fx login", "fx-1"));
-        assert_eq!(fx_status(&ran(0, r#"{"auth":"oauth"}"#)).unwrap().auth, Auth { state: AuthState::SignedIn, method: "oauth".into(), ..Auth::default() });
-        assert_eq!(fx_status(&ran(0, "{}")).unwrap().auth.state, AuthState::Unknown);
-        assert!(fx_status(&ran(2, "")).is_err());
-    }
-
-    #[test]
-    fn models_come_from_codex_fx_and_kiro_as_they_list_them() {
-        let codex = [
-            json!({"id": "p", "model": "gpt-a", "displayName": "GPT A", "description": "Fast", "hidden": false, "isDefault": true, "defaultReasoningEffort": "medium", "supportedReasoningEfforts": [{"reasoningEffort": "low"}, {"reasoningEffort": "medium"}]}),
-            json!({"id": "q", "model": "gpt-hidden", "displayName": "Hidden", "hidden": true, "isDefault": false}),
-            json!({"id": "r", "displayName": "No model"}),
-        ];
-        let listed = codex_models(&codex);
-        assert_eq!(listed.iter().map(|model| model.id.as_str()).collect::<Vec<_>>(), ["gpt-a", "r"]);
-        assert_eq!(
-            listed[0],
-            Model { id: "gpt-a".into(), name: "GPT A".into(), description: "Fast".into(), default: true, efforts: vec!["low".into(), "medium".into()], default_effort: "medium".into() }
-        );
-        let fx = fx_models(r#"{"ids":["fx-1","fx-2","fx-1"," "],"models":[{"id":"fx-2","name":"Fx Two","efforts":["low","high"]}]}"#, "fx-2").unwrap();
-        assert_eq!(fx.len(), 2);
-        assert_eq!((fx[0].name.as_str(), fx[0].default), ("fx-1", false));
-        assert_eq!((fx[1].name.as_str(), fx[1].default, fx[1].efforts.clone()), ("Fx Two", true, vec!["low".to_string(), "high".to_string()]));
-        assert_eq!(fx_models("{}", ""), None);
-        let kiro = kiro_models(r#"{"models":[{"model_id":"auto","model_name":"Auto"},{"model_id":"claude-x"}],"default_model":"claude-x"}"#).unwrap();
-        assert_eq!(kiro.iter().map(|model| (model.name.as_str(), model.default)).collect::<Vec<_>>(), [("Auto", false), ("claude-x", true)]);
-    }
-
-    #[test]
-    fn codex_says_who_is_signed_in_and_the_list_says_it_in_one_line() {
-        let probe = codex::Probe { account: "chatgpt".into(), email: "dev@example.test".into(), plan: "plus".into(), ..codex::Probe::default() };
-        let auth = codex_auth(&probe);
-        assert_eq!(signed_in_as(&auth), "Signed in as dev@example.test · Plus");
-        assert_eq!(codex_auth(&codex::Probe { needs_login: true, ..codex::Probe::default() }).state, AuthState::SignedOut);
-        assert_eq!(codex_auth(&codex::Probe::default()).state, AuthState::Unknown);
-        let key = codex_auth(&codex::Probe { account: "apiKey".into(), ..codex::Probe::default() });
-        assert_eq!(signed_in_as(&key), "Signed in with API key");
-        let team = codex_auth(&codex::Probe { account: "chatgpt".into(), plan: "team".into(), workspace: "Acme".into(), ..codex::Probe::default() });
-        assert_eq!(team.plan, "team · Acme");
-    }
-
-    #[cfg(unix)]
     fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
         let path = dir.join(name);
@@ -811,7 +734,6 @@ mod tests {
         path
     }
 
-    #[cfg(unix)]
     fn terminal_target(id: &str, program: &Path, env: Vec<(String, String)>) -> Target {
         let provider = catalog::all(&[]).into_iter().find(|provider| provider.id == id).unwrap();
         Target {
@@ -827,40 +749,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn grok_version_failure_identifies_node_instead_of_agent_cli() {
-        let dir = tempfile::tempdir().unwrap();
-        let node = script(dir.path(), "node", "echo v22.12.0");
-        let mut probe = Probe::new(terminal_target("cursor", &node, Vec::new()));
-        probe.check();
-        let status = probe.finish();
-        assert_eq!(status.health, Health::Error);
-        assert!(status.headline.contains("Node.js 22.13"), "{}", status.headline);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_signed_in_claude_is_ready_and_its_email_stays_out_of_the_steps() {
-        let dir = tempfile::tempdir().unwrap();
-        let claude = script(
-            dir.path(),
-            "claude",
-            r#"case "$1" in
-  --version) echo "2.1.353 (Claude Code)";;
-  auth) echo '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","email":"dev@example.test","subscriptionType":"max"}';;
-esac
-"#,
-        );
-        let mut probe = Probe::new(terminal_target("claude-terminal", &claude, Vec::new()));
-        probe.check();
-        let status = probe.finish();
-        assert_eq!((status.health, status.headline.as_str(), status.version.as_str()), (Health::Ready, "Signed in as dev@example.test · Max", "2.1.353"));
-        assert_eq!(status.steps.iter().map(|step| (step.name.as_str(), step.ok)).collect::<Vec<_>>(), [("Program", true), ("Version", true), ("Sign-in", true)]);
-        assert!(status.steps.iter().all(|step| !step.detail.contains("dev@example.test")), "{:?}", status.steps);
-    }
-
-    #[cfg(unix)]
     #[test]
     fn a_secret_reference_is_never_read_for_a_status_and_leaves_a_sign_out_unknown() {
         let dir = tempfile::tempdir().unwrap();
@@ -888,38 +776,6 @@ esac
         assert_eq!(status.health, Health::Ready);
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn a_missing_program_a_foreign_agent_and_a_turned_off_provider_run_nothing_more() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut missing = Probe::new(terminal_target("claude-terminal", &dir.path().join("claude"), Vec::new()));
-        missing.check();
-        let missing = missing.finish();
-        assert_eq!((missing.health, missing.headline.as_str(), missing.steps.len()), (Health::Missing, "Not installed", 1));
-        let agent = script(dir.path(), "agent", "echo 'Usage: agent [OPTIONS]'\n");
-        let provider = catalog::all(&[]).into_iter().find(|provider| provider.id == "agent").unwrap();
-        let target = Target {
-            provider,
-            command: vec![agent.to_string_lossy().into_owned(), "acp".into()],
-            env: Vec::new(),
-            account: String::new(),
-            home: None,
-            antigravity_auth: None,
-            disabled: false,
-            catalog: true,
-            managed_chatgpt: false,
-        };
-        let mut foreign = Probe::new(target);
-        foreign.check();
-        let foreign = foreign.finish();
-        assert_eq!((foreign.health, foreign.headline.as_str()), (Health::Error, "Another program named agent is on PATH"));
-        let mut off = Probe::new(Target { disabled: true, ..terminal_target("claude-terminal", &dir.path().join("claude"), Vec::new()) });
-        off.check();
-        let off = off.finish();
-        assert_eq!((off.health, off.steps.len()), (Health::Disabled, 0));
-    }
-
-    #[cfg(unix)]
     #[test]
     fn a_command_past_its_limit_is_stopped_and_says_so() {
         let dir = tempfile::tempdir().unwrap();

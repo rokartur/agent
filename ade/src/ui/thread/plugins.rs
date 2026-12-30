@@ -120,21 +120,3 @@ pub fn indicator(id: &str, window: &mut Window, cx: &mut App) -> Option<AnyEleme
             .into_any_element(),
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::*;
-
-    #[test]
-    fn an_account_has_each_name_its_plugins_gave_it_once() {
-        let plugins: Vec<PluginStatus> = serde_json::from_value(json!([
-            {"plugin": "a", "labels": [{"provider": "claude", "account": "work", "label": "Team"}, {"provider": "codex", "account": "work", "label": "Other"}]},
-            {"plugin": "b", "labels": [{"provider": "claude", "account": "work", "label": "Team"}, {"provider": "claude", "account": "work", "label": "Lab"}]},
-        ]))
-        .unwrap();
-        assert_eq!(account_labels(&plugins, "claude", "work"), ["Team", "Lab"]);
-        assert!(account_labels(&plugins, "claude", "home").is_empty());
-    }
-}

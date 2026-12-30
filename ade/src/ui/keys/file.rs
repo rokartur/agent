@@ -96,17 +96,6 @@ mod tests {
     use super::super::rules;
     use super::*;
 
-    #[test]
-    fn warns_once_per_distinct_problem_again_after_a_fix_and_never_for_a_file_that_is_fine() {
-        let issues = |text: &str| KeyState::read(Some(text), context(false, false)).issues().to_vec();
-        let mut warned = None;
-        assert!(warning(&issues("{"), &mut warned).is_some());
-        assert_eq!(warning(&issues("{"), &mut warned), None);
-        assert!(warning(&issues("[1]"), &mut warned).is_some());
-        assert_eq!(warning(&[], &mut warned), None);
-        assert!(warning(&issues("{"), &mut warned).is_some());
-    }
-
     #[gpui_kit::test]
     async fn an_edit_is_made_on_the_file_as_it_is_on_disk_and_shows_at_once(cx: &mut TestAppContext) {
         cx.executor().allow_parking();

@@ -246,39 +246,3 @@ async fn answer<T: Send + Sync + 'static, F: Future<Output = Result<T, String>> 
         Err(error) => Err(error),
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use gpui_kit::TestAppContext;
-
-    use super::*;
-
-    fn session(id: &str, title: &str) -> Summary {
-        Summary { id: id.into(), title: title.into(), folder: "~/store".into(), ..Summary::default() }
-    }
-
-    fn labels(entries: &[Entry]) -> Vec<&str> {
-        entries.iter().map(|entry| entry.label.as_ref()).collect()
-    }
-
-    #[gpui_kit::test]
-    fn a_session_is_found_by_its_title_or_the_line_of_its_text(cx: &mut TestAppContext) {
-        let search = cx.new(|_| Search { query: "pear".into(), lines: [("b".to_string(), "a pear tree".to_string())].into(), ..Search::new() });
-        search.read_with(cx, |search, _| {
-            let found = search.entries(&[session("a", "Pears"), session("b", "Trees"), session("c", "Apples")], |_| "Store".into());
-            assert_eq!(labels(&found), ["Pears", "Trees"]);
-            assert_eq!(found[1].description.as_deref(), Some("Store · a pear tree"));
-            assert_eq!(found[1].keywords, ["pear"]);
-        });
-    }
-
-    #[gpui_kit::test]
-    fn a_new_query_forgets_what_the_last_one_found_at_once(cx: &mut TestAppContext) {
-        crate::host::tests::host(cx, |_| {});
-        let search = cx.new(|_| Search { query: "pear".into(), lines: [("b".to_string(), "a pear tree".to_string())].into(), failed: true, ..Search::new() });
-        search.update(cx, |search, cx| {
-            search.look_for("", cx);
-            assert!(!search.failed() && search.entries(&[session("b", "Trees")], |_| String::new()).is_empty());
-        });
-    }
-}

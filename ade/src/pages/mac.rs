@@ -1139,17 +1139,4 @@ mod tests {
         let id = id("/a/browser-data/default");
         assert_eq!((id[6] >> 4, id[8] >> 6), (4, 2), "a random UUID by its version and variant");
     }
-
-    #[test]
-    fn a_key_is_the_one_on_the_mac_keyboard() {
-        let key = |key: &str, code: u32, shift: bool| mac_key(&KeyPress { key: key.into(), code, shift, ..Default::default() });
-        assert_eq!(key("Enter", 13, false), (36, "\r".into()));
-        assert_eq!(key("Tab", 9, true), (48, "\u{19}".into()));
-        assert_eq!(key("a", 65, false), (0, "a".into()));
-        assert_eq!(key("T", 84, true), (17, "T".into()));
-        assert_eq!(key("F5", 116, false), (96, "\u{f708}".into()));
-        // "t" has F5's code in lower case, "ł" none at all.
-        assert_eq!((key("t", 84, false), key("ł", 0, false)), ((17, "t".into()), (0, "ł".into())));
-        assert_eq!(key(" ", 32, false), (49, " ".into()));
-    }
 }

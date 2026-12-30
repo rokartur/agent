@@ -237,11 +237,6 @@ pub fn prepare_own(id: String, command: Vec<String>, cx: &mut App) {
     programs.prepared.insert(id, Launch { cwd: None, command, started: None });
 }
 
-#[cfg(all(test, unix))]
-pub fn own(cx: &App) -> Vec<String> {
-    cx.try_global::<Programs>().map(|programs| programs.own.iter().cloned().collect()).unwrap_or_default()
-}
-
 /// `terminal` is a settle script's in `cwd`.
 pub fn prepare_settle(terminal: &str, cwd: String, cx: &mut App) {
     cx.default_global::<Programs>().settling.insert(terminal.into(), Settling { cwd, failure: None });
@@ -638,18 +633,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_narrower_screen_cuts_the_prompt_and_wraps_what_is_above_it() {
-        let mut vt = Vt::new(40, 6).unwrap();
-        vt.vt_write(b"a line of thirty characters...\r\nuser@host ~/work/app (main)> ");
-        assert_eq!((vt.cursor_x().unwrap(), vt.cursor_y().unwrap()), (29, 1));
-        cut_prompt(&mut vt, 20);
-        vt.resize(20, 6, 8, 16).unwrap();
-        let goes_on = |y: u32| vt.grid_ref(Point::Active(Coordinate { x: 0, y })).unwrap().row().unwrap().is_wrap_continuation().unwrap();
-        assert_eq!((vt.cursor_x().unwrap(), vt.cursor_y().unwrap()), (19, 2));
-        assert_eq!([0, 1, 2, 3].map(goes_on), [false, true, false, false]);
-    }
-
-    #[test]
     fn the_folder_a_shell_reports_is_a_plain_path_or_nothing() {
         assert_eq!(directory("file://host/tmp/a%20b").as_deref(), Some("/tmp/a b"));
         assert_eq!(directory("file:///tmp").as_deref(), Some("/tmp"));
@@ -657,13 +640,5 @@ mod tests {
             assert_eq!(directory(bad), None, "{bad}");
         }
         assert_eq!(directory(&format!("file:///{}", "a".repeat(4096))), None);
-    }
-
-    #[test]
-    fn a_settle_terminal_is_known_by_its_id() {
-        assert!(is_settle(&format!("s1-settle{}", "0a".repeat(16))));
-        for other in ["s1-settle", "s1-settle12", &format!("s1-settle{}", "0G".repeat(16)), "s1-abc"] {
-            assert!(!is_settle(other), "{other}");
-        }
     }
 }

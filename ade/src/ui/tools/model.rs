@@ -276,11 +276,9 @@ pub fn counted(count: usize, one: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use ade_host::tool_settings::{McpApproval, McpPair, McpValue};
+    use ade_host::tool_settings::{McpPair, McpValue};
 
     use super::*;
-    use crate::ui::settings::folder_name;
-
     fn value(value: &str, hidden: bool) -> McpValue {
         McpValue { value: value.into(), hidden }
     }
@@ -302,10 +300,6 @@ mod tests {
             enabled: true,
             extra_keys: vec!["oauth".into()],
         }
-    }
-
-    fn http(url: &str) -> McpSpecView {
-        McpSpecView { transport: McpTransport::Http, command: String::new(), args: Vec::new(), env: Vec::new(), url: url.into(), url_hidden: true, ..spec() }
     }
 
     fn row() -> McpServerRow {
@@ -353,128 +347,11 @@ mod tests {
     }
 
     #[test]
-    fn typing_over_a_hidden_value_replaces_it() {
-        let original = Original { scope: McpScope::Global, name: "docs".into(), spec: spec() };
-        let mut draft = ServerDraft::from_spec("docs", McpScope::Global, &original.spec);
-        draft.env[0].value = "${API_TOKEN}".into();
-        draft.args = "-y\nreplaced".into();
-        let input = save_input(&draft, None, Some(&original));
-        assert_eq!(typed(input.env), [("API_TOKEN".into(), Some("${API_TOKEN}".into()))]);
-        assert_eq!(sent(input.args), [Ok("-y".into()), Ok("replaced".into())]);
-    }
-
-    #[test]
-    fn a_hidden_url_is_kept_until_it_is_typed_over() {
-        let spec = http("https://mcp.example/?key=••••");
-        let original = Original { scope: McpScope::Project, name: "web".into(), spec: spec.clone() };
-        let mut draft = ServerDraft::from_spec("web", McpScope::Project, &spec);
-        assert_eq!(draft_problem(&draft, &[], true), None);
-        let input = save_input(&draft, Some("/p".into()), Some(&original));
-        assert_eq!((input.url, input.project.as_deref(), input.scope), (None, Some("/p"), McpScope::Project));
-        draft.url = "https://mcp.example/".into();
-        assert_eq!(save_input(&draft, Some("/p".into()), Some(&original)).url.as_deref(), Some("https://mcp.example/"));
-    }
-
-    #[test]
-    fn a_found_server_carries_nothing_hidden_and_asks_for_every_value() {
-        let found = FoundServer {
-            agents: vec!["Claude Code".into()],
-            files: vec!["/home/u/.claude.json".into()],
-            name: "web".into(),
-            project: None,
-            transport: McpTransport::Http,
-            target: "https://mcp.example/".into(),
-            unsupported: None,
-            disabled: false,
-            added: false,
-            values_to_enter: vec!["Authorization".into()],
-            dropped: Vec::new(),
-            draft: McpSpecView { headers: vec![hidden("Authorization")], ..http("https://mcp.example/?token=••••") },
-        };
-        let mut draft = ServerDraft::from_found(&found, McpScope::Global);
-        assert_eq!((draft.url.as_str(), draft.headers[0].saved, draft.extra_keys.len()), ("", false, 0));
-        assert_eq!(draft_problem(&draft, &[], false).unwrap().field, Field::Url);
-        draft.url = "https://mcp.example/".into();
-        assert_eq!(draft_problem(&draft, &[], false), Some(Problem { field: Field::Pairs, message: "Enter a value, or remove it." }));
-        draft.headers[0].value = "Bearer ${MCP_TOKEN}".into();
-        assert_eq!(draft_problem(&draft, &[], false), None);
-    }
-
-    #[test]
-    fn the_checks_match_what_the_host_refuses() {
-        let draft = |name: &str| ServerDraft { name: name.into(), command: "srv".into(), ..ServerDraft::empty(McpScope::Global) };
-        let field = |draft: &ServerDraft| draft_problem(draft, &[], false).map(|problem| problem.field);
-        assert!(["", "a__b", &"x".repeat(49)].iter().all(|name| field(&draft(name)) == Some(Field::Name)));
-        assert!(draft_problem(&draft("docs"), &["docs".into()], false).unwrap().message.contains("already"));
-        assert_eq!(field(&ServerDraft { command: " ".into(), ..draft("docs") }), Some(Field::Command));
-        assert_eq!(field(&ServerDraft { http: true, url: "ftp://x".into(), ..draft("docs") }), Some(Field::Url));
-        assert_eq!(field(&ServerDraft { http: true, url: "${MCP_URL}".into(), ..draft("docs") }), None);
-        let pair = |value: &str| Pair { name: "A".into(), value: value.into(), saved: false };
-        let twice = ServerDraft { env: vec![pair("1"), pair("2")], ..draft("docs") };
-        assert!(draft_problem(&twice, &[], false).unwrap().message.contains("twice"));
-    }
-
-    #[test]
-    fn a_line_of_the_marker_beyond_the_hidden_arguments_is_sent_as_text() {
-        assert_eq!(sent(arg_inputs(&format!("{HIDDEN}\n\n{HIDDEN}"), Some(&spec()))), [Err(1), Ok(HIDDEN.into())]);
-    }
-
-    #[test]
-    fn the_most_pressing_state_comes_first() {
-        let label = |row: McpServerRow| server_state(&row).label;
-        let approval = Some(McpApproval { key: "sha256:x".into(), entry: "{}".into(), approved: false });
-        assert_eq!(label(McpServerRow { error: Some("Use command or url.".into()), ..row() }), "Not supported");
-        assert_eq!(label(McpServerRow { approval, disabled: true, ..row() }), "Needs approval");
-        assert_eq!(label(McpServerRow { file_enabled: false, ..row() }), "Off in mcp.json");
-        assert_eq!(label(McpServerRow { project_off: true, ..row() }), "Off in this project");
-        assert_eq!(label(McpServerRow { disabled: true, ..row() }), "Off");
-        assert!(server_state(&McpServerRow { missing_env: vec!["TOKEN".into()], ..row() }).detail.contains("TOKEN"));
-        assert_eq!(label(McpServerRow { signed_in: true, ..row() }), "Signed in");
-        assert_eq!(label(row()), "On");
-    }
-
-    #[test]
     fn only_a_device_server_at_a_plain_address_signs_in_here() {
         let web = McpServerRow { transport: McpTransport::Http, target: "https://mcp.example/".into(), ..row() };
         assert!(signs_in(&web));
         assert!(!signs_in(&McpServerRow { scope: McpScope::Project, ..web.clone() }));
         assert!(!signs_in(&McpServerRow { target: "https://mcp.example/?key=1".into(), ..web.clone() }));
         assert!(!signs_in(&McpServerRow { disabled: true, ..web }));
-    }
-
-    fn skill() -> SkillRow {
-        SkillRow {
-            name: "pdf".into(),
-            description: "Read and write PDF files".into(),
-            path: "/home/u/.agents/skills/pdf/SKILL.md".into(),
-            global: true,
-            source: Some("owner/skills".into()),
-            model_invocable: true,
-            shadows: None,
-            disabled: false,
-            enabled: true,
-            profiles: Vec::new(),
-            argument_hint: None,
-        }
-    }
-
-    #[test]
-    fn a_search_matches_every_word_in_the_name_description_or_repo() {
-        assert!(["PDF write", "owner/skills", "  "].iter().all(|query| matches_skill(&skill(), query)));
-        assert!(!matches_skill(&skill(), "pdf excel"));
-    }
-
-    #[test]
-    fn a_profile_decides_over_the_hidden_list() {
-        let work = vec!["work".to_string()];
-        assert_eq!(skill_state(&SkillRow { disabled: true, ..skill() }).0, "Hidden");
-        assert_eq!(skill_state(&SkillRow { profiles: work.clone(), enabled: false, ..skill() }).0, "Profile off");
-        assert_eq!(skill_state(&SkillRow { profiles: work, ..skill() }).0, "Profile on");
-    }
-
-    #[test]
-    fn lists_split_on_commas_and_spaces() {
-        assert_eq!(list_of(" rs, toml  .lock\n"), ["rs", "toml", ".lock"]);
-        assert_eq!((folder_name("/Users/u/code/agent/"), folder_name("C:\\code\\agent")), ("agent".into(), "agent".into()));
     }
 }

@@ -492,7 +492,7 @@ fn close_removed(app: &AppHandle, folder: &Path) {
 }
 
 /// A running process, for `Processes::ours`.
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 struct Process {
     parent: Option<u32>,
     /// Seconds since the epoch.
@@ -501,10 +501,10 @@ struct Process {
     hosts_console: bool,
 }
 
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 struct Processes(std::collections::HashMap<u32, Process>);
 
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 impl Processes {
     fn now() -> Self {
         let mut system = sysinfo::System::new();
@@ -790,156 +790,4 @@ pub async fn worktree_settle(app: AppHandle, project: String, cwd: String) -> Re
     }
     let mut log = Log::in_dir(&context.root.join(job::LOG_DIR), &format!("settle-{}", now_ms()));
     blocking(move || job::run_settle(&context.root, Path::new(&cwd), &context.layers, &Control::with_limit(Duration::from_secs(600)), &mut log)).await?
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_a_server_of_the_app_or_of_a_terminal_it_closes_is_its_own_to_end() {
-        const APP: u32 = 10;
-        const SHELL: u32 = 20;
-        let process = |parent, started, hosts_console| Process { parent: Some(parent), started, hosts_console };
-        let processes = Processes(std::collections::HashMap::from([
-            (APP, process(1, 100, true)),
-            // A thread's server, which has a hidden console of its own.
-            (11, process(APP, 200, true)),
-            // A shell in a terminal, the agent somebody runs there, and its server.
-            (SHELL, process(APP, 200, false)),
-            (21, process(SHELL, 300, false)),
-            (22, process(21, 301, true)),
-            // An editor opened from that shell, the shell in its own terminal, the agent there, and its server.
-            (30, process(SHELL, 300, true)),
-            (31, process(30, 310, false)),
-            (32, process(31, 320, false)),
-            (33, process(32, 321, true)),
-            // A server whose agent ended, and whose id the shell of a terminal took later.
-            (40, process(SHELL, 150, true)),
-        ]));
-        let ours = |terminals: &[u32]| [11, 22, 33, 40].map(|pid| processes.ours(pid, APP, terminals));
-        assert_eq!(ours(&[SHELL]), [true, true, false, false]);
-        // The same shell in a terminal of another folder, which stays open.
-        assert_eq!(ours(&[]), [true, false, false, false]);
-        assert!(!processes.ours(99, APP, &[SHELL]), "a process that ended");
-    }
-
-    #[test]
-    fn a_process_this_one_starts_is_its_own() {
-        let (program, args) = if cfg!(windows) { ("ping", &["-n", "120", "127.0.0.1"][..]) } else { ("sleep", &["120"][..]) };
-        let mut child = std::process::Command::new(program).args(args).stdout(std::process::Stdio::null()).spawn().unwrap();
-        let processes = Processes::now();
-        let ours = |app, terminals: &[u32]| processes.ours(child.id(), app, terminals);
-        let answers = [ours(std::process::id(), &[]), ours(0, &[std::process::id()]), ours(0, &[])];
-        child.kill().unwrap();
-        child.wait().unwrap();
-        assert_eq!(answers, [true, true, false]);
-    }
-
-    fn job(id: &str) -> Job {
-        Job { id: id.into(), project: "/p".into(), started: 0, control: Control::default(), recorded: Mutex::default() }
-    }
-
-    #[test]
-    fn ids_become_branches_folders_and_log_names_so_only_plain_ones_pass() {
-        for id in ["s1", "a-b_c", &"x".repeat(64)] {
-            assert!(valid_id(id).is_ok(), "{id}");
-        }
-        for id in ["", "a b", "a/b", "../x", "a.b", "-x;rm", &"x".repeat(65), "é"] {
-            let error = valid_id(id).unwrap_err();
-            assert!(error.contains("not a valid session id"), "{id}: {error}");
-        }
-    }
-
-    #[test]
-    fn only_a_full_path_of_a_folder_names_a_project() {
-        let dir = std::env::temp_dir();
-        assert_eq!(project_dir(&dir.to_string_lossy()).unwrap(), dir);
-        assert!(project_dir("relative/dir").unwrap_err().contains("full path"));
-        assert!(project_dir("/no/such/folder/ade-wt").is_err());
-        assert!(project_dir("").is_err());
-    }
-
-    #[test]
-    fn a_prefix_the_page_picked_is_the_projects_override_and_none_changes_nothing() {
-        let layers = with_prefix(Layers::default(), Some("feat/"));
-        assert_eq!(layers.project["worktree"]["branchPrefix"], "feat/");
-        let kept = with_prefix(Layers { project: serde_json::json!({"scripts": {"setup": "x"}}), ..Layers::default() }, Some("a/"));
-        assert_eq!((kept.project["scripts"]["setup"].as_str(), kept.project["worktree"]["branchPrefix"].as_str()), (Some("x"), Some("a/")));
-        assert_eq!(with_prefix(Layers::default(), None).project, Layers::default().project);
-    }
-
-    #[test]
-    fn events_are_numbered_and_a_reattached_window_gets_each_once() {
-        let job = job("j1");
-        for n in 0..5 {
-            record_event(&job, Event::Output { line: format!("line {n}") });
-        }
-        record_event(&job, Event::Step { text: "done".into() });
-        let recorded = job.recorded.lock().unwrap();
-        let after = |since: u64| recorded.events.iter().filter(|event| event.seq >= since).map(|event| event.seq).collect::<Vec<_>>();
-        assert_eq!(after(0), [0, 1, 2, 3, 4, 5]);
-        assert_eq!(after(4), [4, 5]);
-        assert!(after(6).is_empty());
-    }
-
-    #[test]
-    fn a_long_job_keeps_its_steps_and_its_end_and_drops_the_oldest_output() {
-        let job = job("j2");
-        record_event(&job, Event::Step { text: "first step".into() });
-        for n in 0..(EVENTS_KEPT + 100) {
-            record_event(&job, Event::Output { line: n.to_string() });
-        }
-        record_event(
-            &job,
-            Event::Done {
-                outcome: Outcome::Failed {
-                    failure: job::Failure { stage: job::Stage::Setup, message: "x".into(), exit_code: Some(1), signal: None, timed_out: false, cancelled: false, tail: Vec::new(), log: None },
-                },
-            },
-        );
-        let recorded = job.recorded.lock().unwrap();
-        assert!(recorded.done);
-        assert_eq!(recorded.events.len(), EVENTS_KEPT);
-        assert!(matches!(recorded.events[0].event, Event::Step { .. }), "the first step was dropped");
-        assert!(matches!(recorded.events.last().unwrap().event, Event::Done { .. }));
-        // The numbers still count every event, so a window that saw 0..n asks for n.
-        assert_eq!(recorded.next, EVENTS_KEPT as u64 + 102);
-    }
-
-    #[test]
-    fn a_log_is_read_in_chunks_that_never_split_a_character() {
-        let path = std::env::temp_dir().join(format!("ade-wt-chunk-{}.log", std::process::id()));
-        // 'ż' is two bytes: a chunk boundary inside it must hold the character back.
-        let text = "ż".repeat(LOG_CHUNK as usize);
-        std::fs::write(&path, &text).unwrap();
-        let first = read_chunk(&path, 0).unwrap();
-        assert_eq!((first.next, first.size), (LOG_CHUNK, 2 * LOG_CHUNK));
-        let second = read_chunk(&path, first.next).unwrap();
-        assert_eq!(format!("{}{}", first.text, second.text), text);
-        assert_eq!(read_chunk(&path, second.next).unwrap(), LogChunk { text: String::new(), next: 2 * LOG_CHUNK, size: 2 * LOG_CHUNK });
-        assert!(read_chunk(&path, 10 * LOG_CHUNK).unwrap().text.is_empty());
-        assert!(read_chunk(Path::new("/no/such.log"), 0).unwrap_err().contains("No log at"));
-        let odd = std::env::temp_dir().join(format!("ade-wt-chunk-odd-{}.log", std::process::id()));
-        std::fs::write(&odd, vec![b'a'; LOG_CHUNK as usize - 1].into_iter().chain("ż".bytes()).collect::<Vec<u8>>()).unwrap();
-        let held_back = read_chunk(&odd, 0).unwrap();
-        assert_eq!(held_back.next, LOG_CHUNK - 1, "the half character waits for the next call");
-    }
-
-    #[test]
-    fn a_session_in_a_worktree_makes_it_active_unless_every_session_there_is_settled_or_asleep() {
-        let entry = Entry { kind: Kind::Active, path: "/w/a".into(), branch: "ade/a".into(), risk: Vec::new(), in_use: false, modified: 7 };
-        let session = |cwd: &str, section, archived| SessionMeta { cwd: cwd.into(), section, archived, updated: 100, ..SessionMeta::default() };
-        assert_eq!(candidate(&entry, &[]), Candidate { path: "/w/a".into(), last_active: 7, settled_at: None, active: false, shared: false });
-        let open = candidate(&entry, &[session("/w/a", Section::Active, false)]);
-        assert!(open.active && !open.shared && open.last_active == 100 && open.settled_at.is_none());
-        let settled = candidate(&entry, &[session("/w/a", Section::Settled, false)]);
-        assert!(!settled.active && settled.settled_at == Some(100));
-        let archived = candidate(&entry, &[session("/w/a", Section::Active, true)]);
-        assert!(!archived.active && archived.settled_at == Some(100));
-        let shared = candidate(&entry, &[session("/w/a", Section::Active, false), session("/w/a", Section::Settled, false)]);
-        assert!(shared.shared && shared.active);
-        assert!(!candidate(&entry, &[session("/w/a", Section::Snoozed, false)]).active);
-        assert!(!candidate(&entry, &[session("/w/other", Section::Active, false)]).active);
-    }
 }

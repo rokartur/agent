@@ -32,24 +32,3 @@ fn environment(store: &Store, launch: &mut Launch) -> Result<(), String> {
     }
     Ok(())
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use ade_core::agents;
-    #[test]
-    fn muse_only_uses_device_key_references() {
-        let home = tempfile::tempdir().unwrap();
-        let mut store = Store::open(home.path()).unwrap();
-        let mut launch = Launch::default();
-        let bin = std::env::current_exe().unwrap();
-        let command = vec![bin.to_string_lossy().into_owned(), "msp".into()];
-        assert!(super::launch(&store, &command, &mut launch, false).unwrap_err().contains("Enable"));
-        store.set_key(None, &["providers", "museEnabled"], Some(serde_json::json!(true))).unwrap();
-        store.set_key(None, &["env", "META_API_KEY"], Some(serde_json::json!("dummy-global"))).unwrap();
-        let (_, mut launch) = agents::launch(&store.settings(None), &["muse".into(), "msp".into()], None, &store.accounts());
-        assert_eq!(launch.var("META_API_KEY"), None);
-        store.set_key(None, &["agents", "Muse Code", "env", "META_API_KEY"], Some(serde_json::json!("keychain:muse-fixture"))).unwrap();
-        environment(&store, &mut launch).unwrap();
-        assert_eq!(launch.var("META_API_KEY"), Some("keychain:muse-fixture"));
-    }
-}

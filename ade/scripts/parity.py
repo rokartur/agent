@@ -35,7 +35,6 @@ plan keeps in scope (SSH, Tailscale/tailnet, LAN, the browser). A row the owner 
     python3 ade/scripts/parity.py --counts        # the registry counts table for the parity file
     python3 ade/scripts/parity.py --json          # errors, rows and keys as JSON
     python3 ade/scripts/parity.py --capture --bin cli/target/debug/agent [--scratch DIR]   # rewrite the cli-*.md evidence
-    python3 ade/scripts/parity_test.py            # the checker's tests
 
 --capture runs the binary on an empty temporary HOME with PATH=/usr/bin:/bin:/usr/sbin:/sbin and no credentials, the
 TUI in a private tmux server, and writes plans/ade-t3-evidence/cli-help.md and cli-tui.md.

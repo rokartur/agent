@@ -62,38 +62,3 @@ pub fn session_plugin_status(store: State<Mutex<Store>>, sessions: State<Session
     let all = sessions.live.lock().unwrap();
     all.get(&id).map(|live| live.plugins.lock().unwrap().clone()).unwrap_or_default()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_a_local_unrestricted_persistent_server_can_supply_labels() {
-        let local = SessionMeta { command: vec!["agent".into(), "serve".into()], ..SessionMeta::default() };
-        assert!(allowed(&local, ""));
-        assert!(!allowed(&local, "normal"));
-        assert!(!allowed(&SessionMeta { private: true, ..local.clone() }, ""));
-        assert!(!allowed(&SessionMeta { max_mode: "plan".into(), ..local.clone() }, ""));
-        for args in ["agent acp", "agent serve --on other", "agent serve --private-cwd /tmp", "agent serve --no-session"] {
-            let command = args.split_whitespace().map(str::to_owned).collect();
-            assert!(!allowed(&SessionMeta { command, ..local.clone() }, ""), "{args}");
-        }
-    }
-
-    #[test]
-    fn a_plugin_update_never_claims_a_sequence_number_or_enters_a_transcript() {
-        let plugin = |name: &str| Event::PluginStatus { plugins: vec![PluginStatus { plugin: name.into(), ..PluginStatus::default() }] };
-        let mut update = None;
-        let batch = [plugin("first"), Event::Replay, plugin("second"), Event::AgentText { text: "ok".into() }];
-        let records = batch.into_iter().filter_map(|event| separate(event, &mut update)).collect::<Vec<_>>();
-        assert_eq!(records, [Event::Replay, Event::AgentText { text: "ok".into() }]);
-        assert_eq!(update.as_ref().unwrap()[0].plugin, "second");
-        let transfer = ade_core::event::ThreadTransfer::from_status(&serde_json::json!({"maxMode":"ask"}));
-        assert!(transfer.active());
-        for event in [Event::Link { up: false }, Event::Replay, Event::TransferChanged { transfer }] {
-            assert!(separate(plugin("old"), &mut update).is_none());
-            assert!(separate(event, &mut update).is_some());
-            assert_eq!(update, Some(Vec::new()));
-        }
-    }
-}

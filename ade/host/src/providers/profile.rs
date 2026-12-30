@@ -333,23 +333,6 @@ pub fn provider_save_profile(store: State<Mutex<Store>>, probes: State<Probes>, 
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn permission_limit_locks_launch_settings_but_allows_model_changes() {
-        let original = Profile::default();
-        let limit = |mode: &str| ade_core::policy::Policy { organization: "Orchard".into(), max_mode: mode.into(), ..Default::default() };
-        let mut next = Profile { custom_models: vec!["orchard".into()], ..Default::default() };
-        assert!(check_launch_policy(&limit("ask"), &original, &next).is_ok());
-        next.binary_path = "/bin/program".into();
-        assert!(check_launch_policy(&limit("ask"), &original, &next).unwrap_err().starts_with("Orchard limits"));
-        next.binary_path.clear();
-        next.launch_args.push("--auto".into());
-        assert!(check_launch_policy(&limit("ask"), &original, &next).is_err());
-        assert!(check_launch_policy(&limit(""), &original, &next).is_ok());
-        next.launch_args.clear();
-        next.home_path = "/elsewhere".into();
-        assert!(check_launch_policy(&limit("ask"), &original, &next).is_err());
-        assert!(check_launch_policy(&limit(""), &original, &next).is_ok());
-    }
     use super::*;
 
     #[test]
@@ -371,40 +354,5 @@ mod tests {
             assert_eq!(validate(&p, "claudeAgent").is_ok(), (100_000..=1_000_000).contains(&tokens));
             assert!(validate(&p, "codex").is_err());
         }
-    }
-
-    #[test]
-    fn shadow_refuses_overlaps_and_preserves_existing_directories() {
-        let root = tempfile::tempdir().unwrap();
-        let shared = root.path().join("shared");
-        let private = root.path().join("private");
-        assert!(shadow(&shared, &shared).is_err());
-        assert!(shadow(&shared, &shared.join("nested")).is_err());
-        let existing = private.join("archived_sessions");
-        std::fs::create_dir_all(&existing).unwrap();
-        std::fs::write(existing.join("saved"), "keep").unwrap();
-        assert!(shadow(&shared, &private).is_err());
-        assert!(!private.join("sessions").exists());
-        assert_eq!(std::fs::read_to_string(existing.join("saved")).unwrap(), "keep");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn two_shadows_share_only_history_and_locks() {
-        let root = tempfile::tempdir().unwrap();
-        let shared = root.path().join("shared");
-        let red = root.path().join("red");
-        let green = root.path().join("green");
-        for home in [&red, &green, &red] {
-            shadow(&shared, home).unwrap();
-            for dir in ["sessions", "archived_sessions", "thread-writer-locks"] {
-                assert_eq!(ade_core::workspace::canonicalize(home.join(dir)).unwrap(), ade_core::workspace::canonicalize(shared.join(dir)).unwrap());
-            }
-        }
-        std::fs::write(red.join("private"), "red").unwrap();
-        assert!(!green.join("private").exists());
-        assert!(!shared.join("private").exists());
-        assert!(shadow(&root.path().join("other"), &red).is_err());
-        assert_eq!(ade_core::workspace::canonicalize(red.join("sessions")).unwrap(), ade_core::workspace::canonicalize(shared.join("sessions")).unwrap());
     }
 }

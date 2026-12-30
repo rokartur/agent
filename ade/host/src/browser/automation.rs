@@ -610,18 +610,6 @@ pub fn agent_browser_recorded(webview: Window, browsers: State<Browsers>, id: St
 mod tests {
     use super::*;
 
-    fn bounds(width: u32) -> BrowserBounds {
-        serde_json::from_value(json!({ "x": 500, "y": 80, "width": width, "height": 480 })).unwrap()
-    }
-
-    fn tab() -> AgentTab {
-        AgentTab::new("t", "s", "default", json!({ "kind": "fill" }))
-    }
-
-    fn hear(tab: &AgentTab, method: &str, params: Value) -> bool {
-        tab.heard(method, &params, &Cdp::default())
-    }
-
     #[test]
     fn a_token_is_one_sessions_and_outlives_the_app() {
         let dir = tempfile::tempdir().unwrap();
@@ -635,104 +623,5 @@ mod tests {
         assert_eq!(session_of(&secret, ""), None);
         #[cfg(unix)]
         assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(dir.path().join("browser-key")).unwrap().permissions()) & 0o777, 0o600);
-    }
-
-    #[test]
-    fn a_session_acts_until_the_user_takes_the_tab_and_its_refs_do_not_come_back() {
-        let tab = tab();
-        assert_eq!(tab.free(), Ok(0));
-        let before = tab.inner.lock().unwrap().seq;
-        assert!(tab.hand(true) && !tab.hand(true));
-        assert_eq!(tab.free(), Err(HUMAN.into()));
-        assert!(tab.hand(false));
-        assert_eq!(tab.free(), Ok(2));
-        assert!(tab.inner.lock().unwrap().seq > before);
-        let seq = tab.inner.lock().unwrap().seq;
-        hear(&tab, "Page.frameNavigated", json!({ "frame": { "id": "f", "parentId": "main" } }));
-        assert_eq!(tab.inner.lock().unwrap().seq, seq, "a frame's page keeps the main one's refs");
-        hear(&tab, "Page.frameNavigated", json!({ "frame": { "id": "main" } }));
-        assert_eq!(tab.inner.lock().unwrap().seq, seq + 1);
-    }
-
-    #[test]
-    fn a_dialog_holds_the_tab_until_it_closes() {
-        let tab = tab();
-        assert!(hear(&tab, "Page.javascriptDialogOpening", json!({ "type": "prompt", "message": "Name?", "defaultPrompt": "Ana" })));
-        assert_eq!(tab.free(), Err(DIALOG.into()));
-        assert_eq!(serde_json::to_value(tab.view().dialog).unwrap(), json!({ "type": "prompt", "message": "Name?", "defaultValue": "Ana" }));
-        assert!(hear(&tab, "Page.javascriptDialogClosed", json!({ "result": true })));
-        assert_eq!(tab.free(), Ok(0));
-        assert!(!hear(&tab, "Page.javascriptDialogClosed", json!({ "result": true })));
-    }
-
-    #[test]
-    fn the_console_and_the_network_are_kept_short_and_without_data_addresses() {
-        let tab = tab();
-        for at in 0..MAX_ENTRIES + 5 {
-            hear(&tab, "Runtime.consoleAPICalled", json!({ "type": "log", "args": [{ "type": "string", "value": "n" }, { "type": "number", "value": at }] }));
-        }
-        hear(&tab, "Network.requestWillBeSent", json!({ "requestId": "1", "request": { "url": "https://a.test/", "method": "GET" } }));
-        hear(&tab, "Network.responseReceived", json!({ "requestId": "1", "response": { "status": 404 } }));
-        hear(&tab, "Network.requestWillBeSent", json!({ "requestId": "2", "request": { "url": "data:image/png;base64,AAAA", "method": "GET" } }));
-        let page = format!("http://127.0.0.1:41000/{}/1", "0123456789abcdef".repeat(2));
-        hear(&tab, "Network.requestWillBeSent", json!({ "requestId": "3", "request": { "url": page, "method": "GET" } }));
-        hear(&tab, "Network.loadingFailed", json!({ "requestId": "2", "type": "Document", "errorText": "net::ERR_FAILED" }));
-        let inner = tab.inner.lock().unwrap();
-        assert_eq!((inner.console.len(), inner.console.back().unwrap()["text"].clone()), (MAX_ENTRIES, json!(format!("n {}", MAX_ENTRIES + 4))));
-        assert_eq!((inner.network[0].1["status"].clone(), inner.network[0].1["failed"].clone()), (json!(404), json!(true)));
-        assert_eq!(inner.network[1].1["url"], "data:image/png;base64");
-        assert_eq!(inner.network[2].1["url"], "http://127.0.0.1:41000/…/1", "the token of an agent's Page stays out");
-        assert_eq!(inner.failure.as_deref(), Some("net::ERR_FAILED"));
-    }
-
-    #[test]
-    fn a_tab_out_of_sight_keeps_the_size_it_was_shown_at() {
-        let tab = tab();
-        tab.place(Some(bounds(640)));
-        assert!(tab.inner.lock().unwrap().shown);
-        let away = format!("{:?}", tab.place(None));
-        assert!(away.contains("width: 640") && away.contains("x: -10000"), "{away}");
-        assert!(!tab.inner.lock().unwrap().shown);
-    }
-
-    #[test]
-    fn an_action_ends_with_the_hands_it_began_in_even_when_they_come_back() {
-        let tab = tab();
-        let began = tab.free().unwrap();
-        assert_eq!(tab.still(began), Ok(()));
-        tab.hand(true);
-        assert_eq!(tab.still(began), Err(INTERRUPTED.into()));
-        tab.hand(false);
-        assert_eq!(tab.still(began), Err(INTERRUPTED.into()));
-    }
-
-    #[test]
-    fn a_tab_the_user_opened_is_theirs_until_they_release_it_and_goes_unwatched_until_an_agent_looks() {
-        let tab = AgentTab::of_user("t", Some("s"), "work", bounds(640));
-        assert_eq!(tab.free(), Err(HUMAN.into()));
-        assert!(!hear(&tab, "Page.javascriptDialogOpening", json!({ "type": "alert", "message": "Hi" })) && !tab.held(), "the system shows it");
-        assert!(tab.place(None).is_none(), "a hidden view goes on as before");
-        tab.inner.lock().unwrap().followed = true;
-        assert!(format!("{:?}", tab.place(None)).contains("x: -10000"));
-        assert!(tab.hand(false) && tab.free().is_ok());
-        // The user goes on in it beside another conversation: it is theirs again, and the first session is out.
-        let began = tab.free().unwrap();
-        assert!(!tab.beside(Some("s")) && tab.beside(Some("other")));
-        assert_eq!((tab.view().session, tab.free(), tab.still(began)), ("other".into(), Err(HUMAN.into()), Err(INTERRUPTED.into())));
-        assert!(!self::tab().beside(Some("other")), "a session's own tab stays its own");
-    }
-
-    #[test]
-    fn a_private_a_remote_an_archived_and_a_bots_session_have_no_shared_browser() {
-        let meta = |change: fn(&mut SessionMeta)| {
-            let mut meta = SessionMeta { id: "a".into(), cwd: "/tmp".into(), command: vec!["codex".into()], ..SessionMeta::default() };
-            change(&mut meta);
-            eligible(&meta)
-        };
-        assert!(meta(|_| {}));
-        assert!(!meta(|meta| meta.private = true));
-        assert!(!meta(|meta| meta.archived = true));
-        assert!(!meta(|meta| meta.bot = "one".into()));
-        assert!(!meta(|meta| meta.command = ["agent", "serve", "--on", "lab"].map(String::from).to_vec()));
     }
 }

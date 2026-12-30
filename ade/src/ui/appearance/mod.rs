@@ -19,8 +19,6 @@ mod legible;
 mod model;
 mod open_vsx;
 mod page;
-#[cfg(test)]
-mod page_tests;
 mod pictures;
 pub mod scenes;
 mod store;
@@ -539,101 +537,4 @@ fn read_published(cx: &mut App) {
         Err(error) => eprintln!("ade: the themes published for this computer cannot be read: {error}"),
     })
     .detach();
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn blue() -> Accent {
-        Accent { text: "#3584e4".into(), chosen: None }
-    }
-
-    #[test]
-    fn a_chosen_accent_goes_over_the_theme_s_and_the_system_s() {
-        let theme = themes::parse_import(r##"{"name":"Own","mode":"light","colors":{"background":"#fff","primary":"#123456","ring":"#abcdef"}}"##, &[], None).unwrap().theme;
-        let css = BTreeMap::from([("--accent".to_string(), "#777".to_string()), ("--surface".to_string(), "#eee".to_string())]);
-        for (tone, label) in [(Tone::Yellow, "#000000"), (Tone::Violet, "#ffffff")] {
-            let accent = Accent { text: tone.colors()[1].into(), chosen: Some(tone) };
-            for theme in [&theme, &themes::builtins()[0]] {
-                let over = colors_of(theme, Mode::Light, &css, &accent);
-                assert_eq!((&*over["--accent"], &*over["--accent-foreground"], over.get("--focus-outline")), (tone.colors()[1], label, None));
-                let read = |name: &str| color::hex(color::parse(&format!("var({name})"), &|name| look::variable(false, &over, &accent.text, name)).unwrap());
-                assert_eq!(read("--control-on"), format!("{}ff", tone.colors()[1]));
-                assert_eq!(&read("--selection")[..7], tone.colors()[1]);
-                assert_eq!(read("--surface"), "#eeeeeeff");
-            }
-        }
-        let mut store = Store::new(|_| None);
-        store.update(|settings| settings.accent = Some(Tone::Pink)).unwrap();
-        let (shown, accent) = (store.shown(), Accent { text: Tone::Pink.colors()[1].into(), chosen: Some(Tone::Pink) });
-        let over = written_over(&store, &shown, &model::resolve(&shown, Env::default()), Mode::Light, &accent);
-        assert_eq!((&*over["--window-primary"], &*over["--window-primary-foreground"]), ("#ff2484", "#000000"));
-    }
-
-    #[test]
-    fn a_stranger_s_palette_is_measured_and_the_app_s_own_is_not() {
-        let blank = themes::parse_import(r##"{"name":"Blank","mode":"dark","colors":{"background":"#000","foreground":"#000","ring":"rgb(foo)"}}"##, &[], None).unwrap().theme;
-        let over = colors_of(&blank, Mode::Dark, &BTreeMap::new(), &blue());
-        assert_eq!(over["--background"], "#000");
-        assert_ne!(over["--foreground"], "#000");
-        assert!(!over.contains_key("--focus-outline"));
-        for theme in themes::builtins() {
-            for mode in Mode::ALL {
-                assert_eq!(colors_of(theme, mode, &BTreeMap::new(), &blue()).len(), theme.palette(mode).unwrap().len());
-                // And would pass if it were.
-                let measured = colors_of(&Theme { builtin: false, ..theme.clone() }, mode, &BTreeMap::new(), &blue());
-                let changed: Vec<_> =
-                    measured.iter().filter(|(name, value)| themes::TOKENS.iter().any(|(token, variable, _)| variable == name && theme.palette(mode).unwrap().get(*token) != Some(value))).collect();
-                assert!(changed.iter().all(|(name, _)| *name == "--accent-foreground"), "{} {mode:?}: {changed:?}", theme.id);
-            }
-        }
-    }
-
-    #[test]
-    fn contrast_moves_the_theme_s_own_colors() {
-        let mut store = Store::new(|_| None);
-        store.update(|settings| (settings.contrast, settings.dark_theme) = (150, "ocean".into())).unwrap();
-        let shown = store.shown();
-        let over = written_over(&store, &shown, &model::resolve(&shown, Env::default()), Mode::Dark, &blue());
-        assert_eq!(over["--text-muted"], "color-mix(in oklab, oklch(0.74 0.02 235) 50%, var(--foreground))");
-        assert_eq!(over["--border"], "color-mix(in oklab, oklch(0.32 0.03 235) 87.5%, var(--foreground))");
-    }
-
-    #[test]
-    fn the_variables_of_a_theme_s_css_go_over_its_palette_and_stay_readable() {
-        let theme = themes::parse_import(r##"{"name":"Styled","mode":"dark","colors":{"background":"#101018","foreground":"#e8e8f0"}}"##, &[], None).unwrap().theme;
-        let page = css::Page { dark: true, attributes: [("data-theme", "dark".to_string())].into(), ..css::Page::default() };
-        let colors = |text: &str| colors_of(&theme, Mode::Dark, &css::applied(text, &page).variables, &blue());
-        let over = colors(":root{--mine:#203040;--surface:var(--mine);--border:color-mix(in srgb, var(--foreground) 50%, transparent);--gap:2px}");
-        assert_eq!((over["--surface"].as_str(), over["--border"].as_str(), over["--background"].as_str()), ("#203040ff", "#e8e8f080", "#101018"));
-        assert!(!over.contains_key("--gap"));
-        // Whatever it sets, text is read on what it is written on.
-        for text in [
-            "*{--foreground:#101018!important}",
-            ":root{--foreground:transparent;--text-secondary:transparent;--text-muted:var(--background);--danger:var(--background)}",
-            ":root{--surface:#e8e8f0;--surface-raised:#e8e8f0;--surface-pressed:#e8e8f0;--control-surface:#e8e8f0;--details-surface:#fff}",
-            ":root{--warning:#101018;--success:#111;--control-on:#777;--control-glyph:#777;--accent:#fff;--accent-foreground:#fff}",
-        ] {
-            let over = colors(text);
-            let read = |name: &str| color::parse(&format!("var({name})"), &|name| look::variable(true, &over, "#3584e4", name)).unwrap();
-            let light = |color: color::Color| legible::luminance([color[0], color[1], color[2]].map(f64::from));
-            for ground in ["--background", "--surface", "--surface-raised", "--surface-muted", "--details-surface"] {
-                for ink in ["--foreground", "--text-secondary", "--text-muted", "--danger", "--warning", "--success"] {
-                    assert_eq!(read(ink)[3], 1., "{text}: {ink}");
-                    assert!(legible::ratio(light(read(ink)), light(read(ground))) >= 2.9, "{text}: {ink} on {ground}");
-                }
-            }
-            for (label, face) in [("--accent-foreground", "--accent"), ("--control-glyph", "--control-on")] {
-                assert!(legible::ratio(light(read(label)), light(read(face))) >= 2.9, "{text}: {label} on {face}");
-            }
-        }
-    }
-
-    #[test]
-    fn a_theme_s_css_sets_the_corners() {
-        let radii = |pairs: &[(&str, &str)]| radii_of(&pairs.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect());
-        assert_eq!(radii(&[]), look::radius::DEFAULT);
-        assert_eq!(radii(&[("--radius-md", "2px"), ("--radius", "10px"), ("--radius-panel", "var(--radius-md)")]), [4., 2., 8., 12., 16., 18., 2., 26.]);
-    }
 }

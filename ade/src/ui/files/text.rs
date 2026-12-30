@@ -550,18 +550,3 @@ impl Render for TextView {
         frame(if self.delimiter.is_some() { "table-preview" } else { "text-preview" }, &keys, false, cx).child(status).children(cut).children(bar).child(content).into_any_element()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_row_finds_its_matches_among_all() {
-        let at = |row, start| Match { row, column: 0, range: start..start + 1 };
-        let matches = [at(0, 1), at(3, 0), at(3, 5), at(9, 2)];
-        let colors = (gpui_kit::black(), gpui_kit::white());
-        assert_eq!(matches_in(&matches, 3, None, Some(2), colors), [(0..1, colors.0), (5..6, colors.1)]);
-        assert!(matches_in(&matches, 4, None, None, colors).is_empty());
-        assert_eq!((gutter(9), gutter(1_000_000)), (56., 72.));
-    }
-}

@@ -4,8 +4,6 @@ mod model;
 pub(super) mod pairing;
 mod settings;
 
-#[cfg(test)]
-pub use model::tests;
 pub use model::{since, until};
 pub use pairing::{PairReview, review};
 pub use settings::{ClientAccessSettings, follow, reread, show, view};

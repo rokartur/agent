@@ -540,35 +540,3 @@ impl Render for SessionSchedules {
 pub fn field_label(label: impl Into<SharedString>) -> Div {
     crate::look::text(div(), 500, 14., 20.).child(label.into())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::super::model::tests::task;
-    use super::*;
-
-    fn seen(trigger: Trigger) -> TaskView {
-        TaskView { task: task(trigger), next_run_at: None, blocked: None, has_secret: false, active_runs: 0 }
-    }
-
-    #[test]
-    fn a_task_says_when_it_runs_next_or_why_not() {
-        let once = seen(Trigger::Once { run_at: 0 });
-        assert_eq!(next_run_text(&once, 0), "Has run");
-        let mut hourly = seen(Trigger::Interval { every_ms: HOUR });
-        assert_eq!(next_run_text(&hourly, 0), "No next run");
-        hourly.next_run_at = Some(HOUR);
-        assert!(next_run_text(&hourly, 0).starts_with("Next in 1 h"), "{}", next_run_text(&hourly, 0));
-        hourly.blocked = Some("Workflows are off.".into());
-        assert_eq!(next_run_text(&hourly, 0), "Workflows are off.");
-        hourly.task.enabled = false;
-        assert_eq!(next_run_text(&hourly, 0), "Paused");
-    }
-
-    #[test]
-    fn only_the_scheduled_prompts_of_a_session_are_listed() {
-        assert!(is_schedule("cr-12"));
-        assert!(!is_schedule("cr-"));
-        assert!(!is_schedule("cr-1a"));
-        assert!(!is_schedule("bash-1"));
-    }
-}

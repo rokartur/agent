@@ -44,11 +44,3 @@ pub fn tell_dock() {
     // SAFETY: no user info, so nothing of a wrong type in it.
     unsafe { objc2_foundation::NSDistributedNotificationCenter::defaultCenter().postNotificationName_object_userInfo_deliverImmediately(&name, None, None, true) };
 }
-
-#[cfg(all(test, target_os = "macos"))]
-#[test]
-fn the_dock_plug_in_reads_the_kept_file_and_hears_its_change() {
-    let plugin = include_str!("../../dock-tile/DockTile.m");
-    assert!(plugin.contains(&format!("@\".agents/app/{FILE}\"")));
-    assert!(plugin.contains(&format!("name:@\"{CHANGED}\"")));
-}

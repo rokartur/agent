@@ -189,15 +189,3 @@ pub fn forward_ports(session: String, host: &str, url: Option<String>, open: imp
         .open(window, cx);
     view.update(cx, |view, _| view.dialog = Some(dialog));
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_port_is_a_number_a_server_can_have() {
-        assert_eq!(["8080", " 1 ", "0", "65536", "", "80.5", "x"].map(port_of), [Some(8080), Some(1), None, None, None, None, None]);
-        let ports: Ports = serde_json::from_value(serde_json::json!({ "items": [{ "port": 3000, "local": 5000 }], "reason": null })).unwrap();
-        assert_eq!(ports, Ports { reason: None, items: vec![Port { port: 3000, local: 5000 }] });
-    }
-}

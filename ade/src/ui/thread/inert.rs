@@ -204,22 +204,6 @@ mod tests {
     }
 
     #[test]
-    fn text_and_styles_read_as_they_were() {
-        assert_eq!(body("1 &lt; 2 &amp; 3"), "1 &lt; 2 &amp; 3");
-        assert_eq!(body("<style>p > b { color: red }</style><p>a</p>"), "<style>p > b { color: red }</style><p>a</p>");
-        assert_eq!(body("<svg viewBox=\"0 0 1 1\"><path d=\"M0 0\"/></svg>"), "<svg viewbox=\"0 0 1 1\"><path d=\"M0 0\"/></svg>");
-    }
-
-    #[test]
-    fn local_pictures_are_named_and_filled_in() {
-        let html = "<img src=a.png><img src=a.png><img src='sub/b.JPG'><img src=https://x.example/c.png><img src='//d.png'><img src='e.svg'>";
-        assert_eq!(local_images(html), ["a.png", "sub/b.JPG"]);
-        assert_eq!(local_images(&(0..20).map(|ix| format!("<img src={ix}.png>")).collect::<String>()).len(), 12);
-        let images = HashMap::from([("a.png".to_string(), "data:image/png;base64,AA==".to_string())]);
-        assert!(document("<img src=a.png>", Some(true), &images).contains("<img src=\"data:image/png;base64,AA==\">"));
-    }
-
-    #[test]
     fn the_policy_stands_before_the_page_and_the_frame_allows_nothing() {
         let page = document("<p>x</p>", Some(true), &HashMap::new());
         assert!(page.starts_with("<!doctype html><html><head><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'"));

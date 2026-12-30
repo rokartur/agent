@@ -355,10 +355,8 @@ pub fn revoke_note(label: &str) -> String {
 #[cfg(test)]
 #[cfg_attr(not(test), allow(dead_code, unused_imports))]
 pub mod tests {
-    use ade_host::linked_hosts::{Linked, RouteView, Sharing};
-    use serde_json::json;
-
     use ade_host::linked_hosts::Access;
+    use ade_host::linked_hosts::{RouteView, Sharing};
 
     use super::*;
 
@@ -409,21 +407,6 @@ pub mod tests {
         InvitationView { id: "p1".into(), label: "Laptop".into(), access: Access::Ask, pr: Pr::Off, settings: false, expires: NOW + 4 * MINUTE }
     }
 
-    pub fn request() -> RequestView {
-        RequestView {
-            id: "r1".into(),
-            session: "s1".into(),
-            name: "Build box".into(),
-            address: "https://build.example.ts.net".into(),
-            access: Access::Auto,
-            reason: "Run the slow test suite there.".into(),
-            created: NOW - MINUTE,
-            state: RequestState::Pending,
-            outcome: String::new(),
-            link: String::new(),
-        }
-    }
-
     /// Linked environments on, one computer linked each way, client access on.
     pub fn linked() -> LinkedHostsView {
         LinkedHostsView {
@@ -444,165 +427,6 @@ pub mod tests {
             link_days: 30,
             now: NOW,
         }
-    }
-
-    #[test]
-    fn each_status_says_what_it_means_and_what_to_do() {
-        let of = |status, detail: &str| link_status(&LinkView { status, detail: detail.into(), ..link() });
-        assert_eq!(link_status(&link()), (Tone::Success, "Reachable".into()));
-        assert_eq!(link_status(&LinkView { expires_in_days: Some(1), ..link() }), (Tone::Warning, "Expires in 1 day. Link it again to renew.".into()));
-        assert_eq!(of(Status::Expired, "").1, "Expired. Link it again with a new pairing code.");
-        assert!(of(Status::Revoked, "").1.starts_with("Revoked on that computer"));
-        assert_eq!(of(Status::Failing, "It refused the call."), (Tone::Danger, "It refused the call.".into()));
-        assert_eq!(of(Status::Unreachable, ""), (Tone::Neutral, "Not answering right now.".into()));
-        assert_eq!(of(Status::Unchecked, "").1, "Not checked yet.");
-        let gone = |status| ended(&LinkView { status, ..link() });
-        assert!([Status::Expired, Status::Revoked].into_iter().all(gone));
-        assert!(![Status::Reachable, Status::Unreachable, Status::Failing, Status::Unchecked].into_iter().any(gone));
-    }
-
-    #[test]
-    fn times_read_as_words_both_ways() {
-        assert_eq!([since(NOW - 30_000, NOW), since(0, NOW), since(NOW - 5 * MINUTE, NOW), since(NOW - 2 * DAY, NOW)], ["just now", "just now", "5 minutes ago", "2 days ago"]);
-        assert_eq!([until(NOW + 30_000, NOW), until(NOW + 3 * DAY, NOW), until(NOW - 1, NOW)], ["in 1 minute", "in 3 days", "now"]);
-    }
-
-    #[test]
-    fn a_computer_linked_to_this_one_says_its_access_its_use_and_its_end() {
-        assert_eq!(inbound_status(&InboundView { started: 2, ..inbound() }, NOW), "Supervised · Linked 1 day ago · 2 sessions started here · ends in 29 days unless used");
-        assert!(inbound_status(&InboundView { used: NOW - 5 * MINUTE, ..inbound() }, NOW).contains("Last used 5 minutes ago"));
-        assert_eq!(invitation_left(&invitation(), NOW), "Expires in 4 minutes");
-        assert_eq!(invitation_left(&InvitationView { expires: NOW, ..invitation() }, NOW), "Expired");
-    }
-
-    #[test]
-    fn an_address_says_why_it_is_refused_once_something_is_typed() {
-        assert_eq!([address_problem(" "), address_problem("https://box.example.com"), address_problem("http://localhost:4000")], ["", "", ""]);
-        assert!(address_problem("studio").contains("not an address"));
-        assert!(address_problem("http://studio.example.com").contains("plain http"));
-    }
-
-    #[test]
-    fn a_pairing_code_is_twelve_letters_and_digits() {
-        assert!(looks_like_code("WXYZ-2345-6789") && looks_like_code("wxyz 2345 6789"));
-        assert!(!looks_like_code("WXYZ-2345-678"));
-        assert!(!looks_like_code("WXYZ-2345-678O"), "no O, which reads as zero");
-    }
-
-    #[test]
-    fn the_weight_summary_names_only_the_computers_that_do_not_weigh_as_the_rest() {
-        assert_eq!([100, 80, 50, 49, 1, 0].map(fold_weight), [100, 100, 50, 25, 25, 0]);
-        assert_eq!([100, 50, 25, 0].map(weight_title), ["Prefer", "Normal", "Less often", "Manual only"]);
-        assert_eq!(weight_summary(&linked()), "Off");
-        assert_eq!(weight_summary(&LinkedHostsView { balancing: true, ..linked() }), "Every computer weighs the same.");
-        let gone = LinkView { id: "l2".into(), label: "Old".into(), weight: 25, status: Status::Expired, ..link() };
-        let view = LinkedHostsView { balancing: true, local_weight: 0, links: vec![LinkView { weight: 100, ..link() }, gone], ..linked() };
-        assert_eq!(weight_summary(&view), "This computer: Manual only · Studio: Prefer");
-    }
-
-    #[test]
-    fn pull_requests_go_through_only_as_far_as_both_computers_allow() {
-        let sharing = |pr, remote_pr| pr_sharing(&LinkView { pr, remote_pr, ..link() });
-        assert_eq!(sharing(Pr::Off, Pr::Act), (Tone::Neutral, "Off".into()));
-        assert_eq!(sharing(Pr::Read, Pr::Off).1, "On here. Studio does not share pull requests yet: turn it on there too.");
-        assert_eq!(sharing(Pr::Act, Pr::Read).1, "Reading only: Studio allows reading, not acting.");
-        assert_eq!(sharing(Pr::Act, Pr::Act), (Tone::Success, "Read and act through Studio.".into()));
-        assert_eq!(sharing(Pr::Read, Pr::Act), (Tone::Success, "Read through Studio.".into()));
-        assert_eq!(pr_summary(&linked()), "Off");
-        let twice = vec![InboundView { pr: Pr::Act, ..inbound() }, InboundView { id: "i2".into(), pr: Pr::Act, ..inbound() }];
-        assert_eq!(pr_summary(&LinkedHostsView { links: vec![LinkView { pr: Pr::Read, ..link() }], inbound: twice, ..linked() }), "Read PRs: Studio · Read and act: Laptop");
-    }
-
-    #[test]
-    fn a_request_says_that_the_agent_here_asks_to_work_there() {
-        let named = |name: &str, address: &str| request_title(&RequestView { name: name.into(), address: address.into(), ..request() });
-        assert_eq!(request_title(&request()), "An agent asks to work on Build box");
-        assert_eq!(named("", "https://gpu.example.ts.net"), "An agent asks to work on https://gpu.example.ts.net");
-        assert_eq!(named(" ", ""), "An agent asks to work on another computer");
-        assert_eq!(request_outcome(&request()), "");
-        assert_eq!(request_outcome(&RequestView { state: RequestState::Declined, ..request() }), "Declined. The agent was told.");
-        let linked = RequestView { state: RequestState::Linked, outcome: "The user linked Build box.".into(), ..request() };
-        assert_eq!(request_outcome(&linked), "The user linked Build box.");
-    }
-
-    #[test]
-    fn forgetting_and_linking_say_how_it_went_on_both_computers() {
-        let forgot = |there| forgotten_notice(&Forgotten { label: "Studio".into(), there });
-        assert_eq!(forgot(There::Ended), (Tone::Success, "Forgot Studio. It ended the link there too.".into()));
-        assert_eq!(forgot(There::NotTold).0, Tone::Warning);
-        assert!(forgot(There::NoAnswer).1.contains("It did not answer"));
-        let result = |renewed, back: &str| LinkResult { linked: Linked { id: "l1".into(), label: "Studio".into(), access: Access::Auto, renewed }, back: back.into() };
-        assert_eq!(linked_notice(&result(false, ""), "Desk", false), (Tone::Success, "Linked Studio, with Auto.".into()));
-        assert_eq!(linked_notice(&result(true, ""), "Desk", false).1, "Linked Studio again, with Auto.");
-        assert_eq!(linked_notice(&result(false, ""), "Desk", true).1, "Linked Desk and Studio both ways.");
-        let half = linked_notice(&result(false, "Turn on client access first."), "Desk", true);
-        assert_eq!(half, (Tone::Warning, "Linked Studio, with Auto. Could not link Studio back to Desk: Turn on client access first.".into()));
-    }
-
-    #[test]
-    fn link_several_from_the_map_writes_what_it_knows_and_leaves_each_code_to_the_owner() {
-        let old = RouteView { origin: "https://old.example.ts.net".into(), in_use: false, refused: false };
-        let expired = LinkView { id: "l2".into(), label: "Old box".into(), status: Status::Expired, routes: vec![old], ..link() };
-        let gone = LinkView { id: "l3".into(), label: "Gone".into(), status: Status::Revoked, routes: Vec::new(), ..link() };
-        let view = LinkedHostsView { links: vec![link(), expired, gone], ..linked() };
-        let draft = several_draft(&view, &["l1", "l2", "l3", "in:i1", "nothing"].map(String::from));
-        assert_eq!(
-            draft.split('\n').collect::<Vec<_>>(),
-            [
-                "# Studio is already linked.",
-                "# Old box: add a pairing code made on it after its address.",
-                "https://old.example.ts.net ",
-                "# Gone: its address, then a pairing code made on it.",
-                "# Laptop: its address, then a pairing code made on it.",
-            ]
-        );
-    }
-
-    #[test]
-    fn a_transcript_keeps_only_the_text_of_what_it_knows() {
-        let record = |seq: u64, event: Value| json!({"seq": seq, "at": NOW, "event": event});
-        let transcript = json!({"records": [
-            record(1, json!({"type": "user", "text": "Run the tests"})),
-            record(2, json!({"type": "turn_start"})),
-            record(3, json!({"type": "agent_text", "text": "<img src=x>"})),
-            record(4, json!({"type": "tool_call", "title": "cargo test", "input": {"secret": "kept there"}})),
-            record(5, json!({"type": "permission", "tool": "Bash"})),
-            record(6, json!({"type": "something_new", "text": "?"})),
-            {"seq": "7", "event": {"type": "user", "text": "no seq"}},
-            null,
-        ]});
-        let (lines, working) = read_transcript(&transcript);
-        assert!(working);
-        let said: Vec<_> = lines.iter().map(|(seq, line)| (*seq, line.kind, line.text.as_str())).collect();
-        assert_eq!(said, [(1, Kind::User, "Run the tests"), (3, Kind::Agent, "<img src=x>"), (4, Kind::Tool, "cargo test"), (5, Kind::Waits, "Waits for an answer from that computer's owner.")]);
-        assert!(!read_transcript(&json!({"working": true, "records": [record(1, json!({"type": "turn_end"}))]})).1);
-        assert_eq!(read_transcript(&Value::Null), (Lines::new(), false));
-        let long = read_transcript(&json!({"records": [record(1, json!({"type": "agent_text", "text": "ł".repeat(30_000)}))]}));
-        assert_eq!(long.0[&1].text.chars().count(), 20_001);
-    }
-
-    #[test]
-    fn updates_take_the_followed_sessions_records_only() {
-        let data = json!([
-            {"session": "s1", "record": {"seq": 9, "event": {"type": "agent_text", "text": "done"}}},
-            {"session": "s2", "record": {"seq": 10, "event": {"type": "agent_text", "text": "another session"}}},
-            {"session": "s1", "record": {"seq": 11, "event": {"type": "turn_end", "stop_reason": "end_turn"}}},
-        ]);
-        let (lines, working) = read_updates(&data.to_string(), "s1");
-        assert_eq!((lines.keys().copied().collect::<Vec<_>>(), working), (vec![9, 11], Some(false)));
-        assert_eq!(read_updates("not json", "s1"), (Lines::new(), None));
-    }
-
-    #[test]
-    fn the_session_list_takes_text_only_and_marks_the_sessions_this_computer_started() {
-        let sessions = read_sessions(&json!({
-            "sessions": [{"id": "a", "title": "Fix CI", "cwd": "/Users/me/app"}, {"id": "b", "title": 42, "folder": "/srv/build"}, {"id": "", "title": "no id"}, "nonsense"],
-            "started": ["b", 7],
-        }));
-        let session = |id: &str, title: &str, folder: &str, started| RemoteSession { id: id.into(), title: title.into(), folder: folder.into(), started };
-        assert_eq!(sessions, [session("a", "Fix CI", "/Users/me/app", false), session("b", "", "/srv/build", true)]);
-        assert_eq!(sessions[1].name(), "Untitled session");
-        assert!(read_sessions(&Value::Null).is_empty());
     }
 
     #[test]

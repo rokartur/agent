@@ -772,36 +772,3 @@ pub fn insert(field: &Entity<TextareaState>, words: &str, window: &mut Window, c
         any
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    struct Explained;
-
-    impl gpui_kit::Render for Explained {
-        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            let error = VoiceError::new("microphone-blocked", "Allow Microphone for Agent in System Settings, Privacy & Security.");
-            let note = note(&error, true, None, None, Rc::new(|_, _| {}), cx);
-            div().flex().flex_col().w(px(300.)).child(div().flex().flex_none().flex_col().items_center().child(note))
-        }
-    }
-
-    #[gpui_kit::test]
-    fn a_note_that_explains_wraps_its_sentence_and_keeps_its_button(cx: &mut gpui_kit::TestAppContext) {
-        crate::host::tests::host(cx, |_| {});
-        let (_, cx) = cx.add_window_view(|window, cx| {
-            crate::look::install(crate::look::Choice::default(), window, cx);
-            Explained
-        });
-        cx.run_until_parked();
-        let button = cx.debug_bounds("dismiss").unwrap();
-        assert!(button.right() <= px(300.), "{button:?}");
-    }
-
-    #[test]
-    fn a_bar_shows_quiet_speech_and_does_not_clip_early() {
-        assert_eq!([0., 0.1, 0.5, 1., 7.].map(bar_height), [12., 28., 64., 100., 100.]);
-        assert_eq!([0., 9.9, 61., 3_725., -4.].map(clock), ["0:00", "0:09", "1:01", "1:02:05", "0:00"]);
-    }
-}

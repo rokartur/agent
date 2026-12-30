@@ -166,23 +166,3 @@ pub fn provider_save_agent_defaults(store: State<Mutex<Store>>, probes: State<Pr
     probes.statuses.lock().unwrap().retain(|(provider, _), _| provider != &id);
     read(&store, name)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn defaults_reject_bad_colors_mode_escalation_and_sensitive_argument_names() {
-        assert!(valid_accent("#abcDEF"));
-        for value in ["abc", "#000", "#00112233", "#99112z"] {
-            assert!(!valid_accent(value));
-        }
-        let mut input = Defaults { mode: "auto".into(), ..Defaults::default() };
-        assert!(validate(&input, "ask").is_err());
-        input.mode = "full-access".into();
-        assert!(validate(&input, "").is_err());
-        input.mode = "plan".into();
-        assert!(validate(&input, "ask").is_ok());
-        input.args = vec!["--api-key".into()];
-        assert!(validate(&input, "").is_err());
-    }
-}

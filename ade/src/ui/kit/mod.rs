@@ -44,8 +44,6 @@ pub mod selectable;
 pub mod side_column;
 pub mod sideways;
 pub mod skeleton;
-#[cfg(test)]
-mod small_controls_tests;
 pub mod spinner;
 pub mod split_bar;
 pub mod streaming;

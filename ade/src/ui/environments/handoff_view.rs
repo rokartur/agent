@@ -684,11 +684,6 @@ impl MoveProposal {
         MoveProposal { session, stage: None, ready: false, accepted: None, round: 0, review: None, queue, _hears: [signals, records, waits] }
     }
 
-    #[cfg(test)]
-    pub fn offered(session: &str, window: &mut Window, cx: &mut Context<MoveProposal>) -> MoveProposal {
-        MoveProposal { stage: Some(Stage::Offer), ..MoveProposal::new(session.into(), window, cx) }
-    }
-
     fn queued(&self, cx: &App) -> bool {
         let queue = self.queue.read(cx);
         !queue.entries.is_empty() || queue.editing.is_some()

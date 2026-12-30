@@ -1,6 +1,6 @@
 // Drives one app, by its process id, the way a person at the Mac does: a key that goes through AppKit, so the
 // application menu's accelerators and the page's own keys meet as they do for a person, or a click on an item of its
-// menu bar. `desktop-native.e2e.ts` compiles and runs this on macOS, where the menu is in the menu bar. Everything
+// menu bar. The tests compile and run this on macOS, where the menu is in the menu bar. Everything
 // goes to that process alone (`CGEvent.postToPid`, the app's own accessibility tree), never to the session's keyboard
 // or pointer, so no other app on the machine is touched.
 //

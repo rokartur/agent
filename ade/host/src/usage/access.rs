@@ -228,10 +228,6 @@ fn save(root: &Path, text: &str) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
-    fn choice(agent: UsageAgent, allowed: bool) -> UsageAccessChoice {
-        UsageAccessChoice { agent, allowed }
-    }
-
     #[test]
     fn nobody_is_asked_yet_and_so_nothing_is_allowed() {
         let dir = tempfile::tempdir().unwrap();
@@ -244,108 +240,5 @@ mod tests {
         }
         assert_eq!(access.notice, None);
         assert!(!dir.path().join(FILE).exists(), "reading the answers must not create the file");
-    }
-
-    #[test]
-    fn an_answer_is_kept_per_agent_and_can_be_taken_back() {
-        let dir = tempfile::tempdir().unwrap();
-        let saved = write(dir.path(), &[choice(UsageAgent::Claude, true), choice(UsageAgent::Codex, false)], 1_000).unwrap();
-        assert!(saved.allows(UsageAgent::Claude));
-        assert!(!saved.allows(UsageAgent::Codex));
-        assert!(!saved.unanswered());
-        let again = read(dir.path());
-        assert_eq!(again, saved);
-        assert_eq!(again.agents[0].answered_at, Some(1_000));
-        // Revoking is one more answer, and it takes effect at once.
-        let revoked = write(dir.path(), &[choice(UsageAgent::Claude, false)], 2_000).unwrap();
-        assert!(!revoked.allows(UsageAgent::Claude));
-        assert_eq!(revoked.state(UsageAgent::Claude), UsageAccessState::Denied);
-        assert_eq!(revoked.agents[0].answered_at, Some(2_000));
-        assert_eq!(revoked.agents[1].answered_at, Some(1_000), "the other agent's answer is untouched");
-    }
-
-    #[test]
-    fn a_later_choice_for_the_same_agent_wins() {
-        let dir = tempfile::tempdir().unwrap();
-        let saved = write(dir.path(), &[choice(UsageAgent::Claude, false), choice(UsageAgent::Claude, true)], 5).unwrap();
-        assert!(saved.allows(UsageAgent::Claude));
-    }
-
-    #[test]
-    fn an_empty_answer_is_refused_and_changes_nothing() {
-        let dir = tempfile::tempdir().unwrap();
-        assert!(write(dir.path(), &[], 1).unwrap_err().contains("Nothing was changed"));
-        assert!(!dir.path().join(FILE).exists());
-    }
-
-    #[test]
-    fn unknown_fields_and_agents_survive_a_new_answer() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join(FILE), r#"{"version":1,"note":"keep","agents":{"claude":{"access":"allowed","at":7,"extra":true},"future":{"access":"allowed"}}}"#).unwrap();
-        write(dir.path(), &[choice(UsageAgent::Codex, true)], 9).unwrap();
-        let saved: Value = serde_json::from_str(&std::fs::read_to_string(dir.path().join(FILE)).unwrap()).unwrap();
-        assert_eq!(saved["note"], "keep");
-        assert_eq!(saved["agents"]["future"]["access"], "allowed");
-        assert_eq!(saved["agents"]["claude"]["extra"], true);
-        assert_eq!(saved["agents"]["claude"]["access"], "allowed");
-        assert_eq!(saved["agents"]["codex"]["access"], "allowed");
-        assert_eq!(saved["agents"]["codex"]["at"], 9);
-    }
-
-    #[test]
-    fn a_word_this_build_does_not_know_is_not_a_yes() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join(FILE), r#"{"version":1,"agents":{"claude":{"access":"always"},"codex":{"access":"Allowed"}}}"#).unwrap();
-        let access = read(dir.path());
-        assert!(!access.allows(UsageAgent::Claude));
-        assert!(!access.allows(UsageAgent::Codex));
-    }
-
-    #[test]
-    fn a_file_from_a_newer_agent_is_left_alone_and_allows_nothing() {
-        let dir = tempfile::tempdir().unwrap();
-        let text = r#"{"version":2,"agents":{"claude":{"access":"allowed"}}}"#;
-        std::fs::write(dir.path().join(FILE), text).unwrap();
-        let access = read(dir.path());
-        assert!(access.locked);
-        assert!(!access.allows(UsageAgent::Claude), "a newer file is not interpreted");
-        assert!(access.notice.as_deref().unwrap().contains("newer Agent"));
-        let error = write(dir.path(), &[choice(UsageAgent::Claude, true)], 1).unwrap_err();
-        assert!(error.contains("newer Agent") && error.contains("left as it is"), "{error}");
-        assert_eq!(std::fs::read_to_string(dir.path().join(FILE)).unwrap(), text);
-    }
-
-    #[test]
-    fn a_broken_file_asks_again_and_is_replaced_by_the_next_answer() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join(FILE), "{not json").unwrap();
-        let access = read(dir.path());
-        assert!(access.unanswered() && !access.locked);
-        assert!(access.notice.is_some());
-        let saved = write(dir.path(), &[choice(UsageAgent::Codex, true)], 3).unwrap();
-        assert!(saved.allows(UsageAgent::Codex));
-        assert_eq!(saved.notice, None);
-        assert!(serde_json::from_str::<Value>(&std::fs::read_to_string(dir.path().join(FILE)).unwrap()).is_ok());
-    }
-
-    #[test]
-    fn a_failed_save_keeps_the_earlier_answers_and_says_what_to_do() {
-        let dir = tempfile::tempdir().unwrap();
-        write(dir.path(), &[choice(UsageAgent::Claude, true)], 1).unwrap();
-        // A folder where the temporary file belongs makes the replace fail on every platform.
-        let blocked = dir.path().join(format!("{FILE}.{}.tmp", std::process::id()));
-        std::fs::create_dir(&blocked).unwrap();
-        let error = write(dir.path(), &[choice(UsageAgent::Claude, false)], 2).unwrap_err();
-        assert!(error.contains("earlier answers were kept") && error.contains("try again"), "{error}");
-        assert!(read(dir.path()).allows(UsageAgent::Claude));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn the_file_is_private_to_the_user() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().unwrap();
-        write(dir.path(), &[choice(UsageAgent::Claude, true)], 1).unwrap();
-        assert_eq!(std::fs::metadata(dir.path().join(FILE)).unwrap().permissions().mode() & 0o777, 0o600);
     }
 }

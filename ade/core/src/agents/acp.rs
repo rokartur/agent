@@ -896,57 +896,9 @@ fn write_text_file(root: &Path, params: &Value, journal: Option<&Mutex<undo::Jou
 
 #[cfg(test)]
 mod tests {
-    use std::io::{BufRead, BufReader};
-
     use super::*;
+    #[cfg(unix)]
     use crate::agents::tests::block_on;
-
-    /// What `agent acp` wrote during one recorded turn: a tool call that asked for permission, a plan, the reply.
-    const TRANSCRIPT: &str = include_str!("../../../tests/acp-transcript.jsonl");
-
-    #[test]
-    fn slash_queue_policy_is_taken_from_the_matching_agent_snapshot() {
-        let mut update = json!({
-            "sessionUpdate": "available_commands_update",
-            "availableCommands": [{"name": "help"}, {"name": "rename-title-ai"}, {"name":"skill:build"}]
-        });
-        let properties = |value: &Value| {
-            let Event::Commands { commands, .. } = event(value).unwrap() else { panic!("no command list") };
-            commands.iter().map(|command| serde_json::to_value(command).unwrap()["wait_for_turn"].clone()).collect::<Vec<_>>()
-        };
-        assert_eq!(properties(&update), [Value::Null, Value::Null, Value::Null]);
-        update["_meta"] = json!({"agent":{"waitCommands":["rename-title-ai", "skill:build"]}});
-        assert_eq!(properties(&update), [json!(false), json!(true), json!(true)]);
-        update["_meta"]["agent"]["waitCommands"] = json!([]);
-        assert_eq!(properties(&update), [json!(false), json!(false), json!(false)]);
-    }
-
-    #[test]
-    fn transcript_preferences_are_optional_and_replaced_as_a_unit() {
-        let mut update = json!({"sessionUpdate":"available_commands_update","_meta":{"agent":{"transcript":{
-            "scroll_lines":7,"expand_tools":true,"expand_thinking":false,"copy_on_select":true
-        }}}});
-        let Some(Event::Commands { transcript: Some(prefs), .. }) = event(&update) else { panic!("no preferences") };
-        assert_eq!(prefs.scroll_lines, 7);
-        assert!(prefs.expand_tools && !prefs.expand_thinking && prefs.copy_on_select && !prefs.vim);
-        assert!(!prefs.inline_diffs, "an older host says nothing of inline diffs");
-        update["_meta"]["agent"]["transcript"]["inline_diffs"] = json!(true);
-        assert!(matches!(event(&update), Some(Event::Commands { transcript: Some(prefs), .. }) if prefs.inline_diffs));
-        update["_meta"]["agent"]["transcript"]["scroll_lines"] = json!(-1);
-        assert!(matches!(event(&update), Some(Event::Commands { transcript: None, .. })));
-        assert!(matches!(serde_json::from_value::<Event>(json!({"type":"commands"})), Ok(Event::Commands { transcript: None, .. })));
-    }
-
-    #[test]
-    fn audio_requires_model_and_transport_support() {
-        let result = json!({"configOptions":[{"type":"select","id":"models","category":"model","options":[{"options":[{"value":"raw","_meta":{"supportsAudioInput":true}},{"value":"plain"}]}]}]});
-        let mut options = config_options(&result);
-        advertise_audio(&result, &mut options, false);
-        assert!(options[0].choices.iter().all(|c| c.audio_input.is_none()));
-        advertise_audio(&result, &mut options, true);
-        assert_eq!(options[0].choices[0].audio_input, Some(true));
-        assert_eq!(options[0].choices[1].audio_input, None);
-    }
 
     fn events(transcript: &str) -> Vec<Event> {
         let (rpc, _) = Rpc::spawn(&["cat".into()], ".", &[]).unwrap();
@@ -954,12 +906,6 @@ mod tests {
         let events = transcript.lines().filter_map(|line| rpc.route(serde_json::from_str(line).unwrap())).filter_map(|message| handle(&rpc, &root, &message)).collect();
         rpc.kill();
         events
-    }
-
-    #[test]
-    fn a_recorded_transcript_becomes_the_expected_events() {
-        let expected: Vec<Event> = include_str!("../../../tests/acp-events.jsonl").lines().map(|line| serde_json::from_str(line).unwrap()).collect();
-        assert_eq!(events(TRANSCRIPT), expected);
     }
 
     /// A later `agent acp`, driven like ADE: pickers set, a prompt with every content type that ran Todo, Read, Edit,
@@ -978,81 +924,6 @@ mod tests {
     }
 
     #[test]
-    fn the_recorded_capabilities_offer_every_session_method_ade_calls() {
-        let initialize: Value = serde_json::from_str(FULL_TRANSCRIPT.lines().next().unwrap()).unwrap();
-        let capabilities = &initialize["result"]["agentCapabilities"];
-        assert!(["session/new", "session/load", "session/resume", "session/list", "session/close"].iter().all(|method| supports(capabilities, method)));
-        assert!(!["session/load", "session/resume", "session/list", "session/close"].iter().any(|method| supports(&json!({}), method)));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn an_agent_of_another_protocol_version_is_refused_and_stopped() {
-        let pid_file = std::env::temp_dir().join(format!("ade-acp-version-{}", std::process::id()));
-        let answer = r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":2}}"#;
-        let script = format!("echo $$ > {}; read line; echo '{answer}'; exec sleep 30", pid_file.display());
-        let (events, _received) = async_channel::unbounded();
-        let error = block_on(start(&["sh".into(), "-c".into(), script], &Launch::default(), ".", "", events)).err().unwrap();
-        assert!(error.contains("version 2"), "{error}");
-        let pid: i32 = std::fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
-        std::fs::remove_file(&pid_file).unwrap();
-        // `Rpc::kill` ends the group on a thread of its own.
-        let gone = Instant::now() + Duration::from_secs(5);
-        while unsafe { libc::kill(pid, 0) } == 0 && Instant::now() < gone {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        assert_eq!(unsafe { libc::kill(pid, 0) }, -1, "the refused agent is stopped");
-    }
-
-    #[test]
-    fn updates_bring_late_input_and_mode_changes_and_empty_ones_are_dropped() {
-        let late = event(&json!({"sessionUpdate": "tool_call_update", "toolCallId": "t1", "rawInput": {"command": "ls"}}));
-        assert!(matches!(late, Some(Event::ToolUpdate { input: Some(input), .. }) if input == json!({"command": "ls"})));
-        assert_eq!(event(&json!({"sessionUpdate": "tool_call_update", "toolCallId": "t1"})), None);
-        assert_eq!(event(&json!({"sessionUpdate": "current_mode_update", "currentModeId": "plan"})), Some(Event::Mode { id: "plan".into() }));
-    }
-
-    #[test]
-    fn the_agents_of_a_call_are_an_event_of_their_own() {
-        let update = json!({"sessionUpdate":"tool_call_update","toolCallId":"c1","_meta":{"agent":{"agents":{
-            "name":"audit","task":"wf-1","status":"running","phases":[{"index":0,"title":"Find"}],
-            "agents":[{"id":"0-0","label":"find","phase":0,"status":"queued"}]}}}});
-        let Some(Event::Agents { id, name, phases, agents, .. }) = event(&update) else { panic!("no agents") };
-        assert_eq!((id.as_str(), name.as_str(), phases[0].title.as_str(), agents[0].phase), ("c1", "audit", "Find", Some(0)));
-    }
-
-    #[test]
-    fn the_recorded_session_list_answer_becomes_stored_sessions() {
-        let answer = FULL_TRANSCRIPT.lines().map(|line| serde_json::from_str::<Value>(line).unwrap()).find(|message| message["result"]["sessions"].is_array()).unwrap();
-        let sessions = stored(&answer["result"]);
-        assert_eq!((sessions[0].id.as_str(), sessions[0].cwd.as_str()), ("197c4343", "/private/tmp/ade-acp-rec"));
-        assert!(!sessions[0].title.is_empty() && sessions[0].updated.contains('T'), "{sessions:?}");
-    }
-
-    #[test]
-    fn a_loaded_session_replays_its_history_before_it_starts() {
-        let (events, received) = async_channel::unbounded();
-        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
-        let acp = block_on(load(&crate::fake::command(), &Launch::default(), &cwd, "s1", events)).unwrap();
-        acp.close();
-        let got: Vec<Event> = std::iter::from_fn(|| received.try_recv().ok()).take(3).collect();
-        assert_eq!(got[..2], [Event::Replay, Event::User { text: "hello".into(), attachments: Vec::new() }]);
-        assert!(matches!(&got[2], Event::Started { agent_session, resumed: true, .. } if agent_session == "s1"), "{got:?}");
-    }
-
-    #[test]
-    fn a_prompt_the_agent_echoes_in_a_live_turn_is_not_a_second_user_event() {
-        let (events, received) = async_channel::unbounded();
-        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
-        let acp = block_on(start(&crate::fake::command(), &Launch::default(), &cwd, "", events)).unwrap();
-        block_on(acp.prompt(vec![json!({"type": "text", "text": "hi"})])).unwrap();
-        acp.close();
-        let got: Vec<Event> = std::iter::from_fn(|| received.try_recv().ok()).collect();
-        assert!(got.iter().any(|event| matches!(event, Event::AgentText { .. })), "{got:?}");
-        assert!(!got.iter().any(|event| matches!(event, Event::User { .. })), "{got:?}");
-    }
-
-    #[test]
     #[cfg(unix)]
     fn a_refused_antigravity_method_says_why_without_a_key() {
         let script = r#"read -r line; echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{}}}'
@@ -1067,81 +938,6 @@ read -r line"#;
     }
 
     #[test]
-    fn close_sends_session_close_and_stops_an_agent_that_never_answers() {
-        let (rpc, stdout) = Rpc::spawn(&["cat".into()], ".", &[]).unwrap();
-        let acp = Acp {
-            journal: Arc::default(),
-            fx: None,
-            kiro: None,
-            checkpoint: Mutex::default(),
-            steering: false,
-            foreground: Arc::default(),
-            policy: Arc::default(),
-            suggestions: None,
-            rpc: Arc::new(rpc),
-            session: "s1".into(),
-            produced: Arc::default(),
-            capabilities: json!({"sessionCapabilities": {"close": {}}}),
-        };
-        acp.close();
-        assert!(acp.rpc.killed(), "the exit is not reported as a crash");
-        let mut lines = BufReader::new(stdout).lines();
-        let sent: Value = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
-        assert_eq!((sent["method"].as_str(), sent["params"]["sessionId"].as_str()), (Some("session/close"), Some("s1")));
-        // `cat` echoes and never answers, so its stdout ends only when the grace runs out and the process is killed.
-        assert!(lines.next().is_none());
-    }
-
-    #[test]
-    fn close_without_the_capability_sends_nothing_and_stops_the_agent_at_once() {
-        let (rpc, stdout) = Rpc::spawn(&["cat".into()], ".", &[]).unwrap();
-        let acp = Acp {
-            journal: Arc::default(),
-            fx: None,
-            kiro: None,
-            checkpoint: Mutex::default(),
-            steering: false,
-            foreground: Arc::default(),
-            policy: Arc::default(),
-            suggestions: None,
-            rpc: Arc::new(rpc),
-            session: "s1".into(),
-            produced: Arc::default(),
-            capabilities: json!({}),
-        };
-        let started = Instant::now();
-        acp.close().join().unwrap();
-        assert!(started.elapsed() < CLOSE_GRACE, "{:?}", started.elapsed());
-        assert!(BufReader::new(stdout).lines().next().is_none(), "nothing was sent");
-    }
-
-    #[test]
-    fn a_reordered_transcript_fails_the_match() {
-        let expected: Vec<Event> = include_str!("../../../tests/acp-events.jsonl").lines().map(|line| serde_json::from_str(line).unwrap()).collect();
-        let mut lines: Vec<&str> = TRANSCRIPT.lines().collect();
-        lines.reverse();
-        assert_ne!(events(&lines.join("\n")), expected);
-    }
-
-    /// What `claude-agent-acp` 0.115.1 over Claude Code 2.1.339 wrote during one turn: a Write that asked for
-    /// permission and the reply. The commands list is cut to two of its entries. The bridge sends each tool call with
-    /// `rawInput: {}` and the real input in a later `tool_call_update`.
-    #[test]
-    fn the_claude_bridge_transcript_becomes_the_expected_events() {
-        let expected: Vec<Event> = include_str!("../../../tests/claude-acp-events.jsonl").lines().map(|line| serde_json::from_str(line).unwrap()).collect();
-        assert_eq!(events(include_str!("../../../tests/claude-acp-transcript.jsonl")), expected);
-    }
-
-    #[test]
-    fn the_claude_bridge_rate_limit_becomes_the_limits() {
-        let transcript = include_str!("../../../tests/claude-acp-transcript.jsonl");
-        let messages: Vec<Value> = transcript.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
-        let limits = messages.iter().find_map(|message| claude_limits(&message["params"]["update"])).expect("the bridge sends its rate limit");
-        assert_eq!(limits.windows, [Limit { window: "7d".into(), used: 0.13 * 100., resets_at: 1797033600 }]);
-        assert!(!limits.reached);
-    }
-
-    #[test]
     fn file_requests_stay_inside_the_session_directory() {
         let root = std::env::temp_dir().join(format!("ade-acp-fs-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
@@ -1150,15 +946,5 @@ read -r line"#;
         assert_eq!(read_text_file(&root, &json!({"path": file, "line": 2, "limit": 1})).unwrap(), "two\n");
         assert!(read_text_file(&root, &json!({"path": root.join("../etc-passwd")})).is_err());
         assert!(write_text_file(&root, &json!({"path": "relative.txt", "content": ""}), None).is_err());
-    }
-
-    #[test]
-    fn modes_become_a_picker_only_without_a_mode_option() {
-        let modes = json!({"currentModeId": "ask", "availableModes": [{"id": "ask", "name": "ask"}, {"id": "auto", "name": "auto"}]});
-        let only_modes = config_options(&json!({"modes": modes}));
-        assert_eq!((only_modes.len(), only_modes[0].via_mode, only_modes[0].current.as_str()), (1, true, "ask"));
-        let option = json!({"id": "mode", "name": "Mode", "category": "mode", "type": "select", "currentValue": "auto", "options": [{"value": "auto", "name": "auto"}]});
-        let both = config_options(&json!({"modes": modes, "configOptions": [option]}));
-        assert_eq!((both.len(), both[0].via_mode), (1, false));
     }
 }

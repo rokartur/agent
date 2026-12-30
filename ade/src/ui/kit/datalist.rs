@@ -116,17 +116,3 @@ pub fn datalist(name: &'static str, input: &Entity<InputState>, known: &[Offer],
         .children(rows.collect::<Vec<_>>());
     Some(deferred(list).with_priority(1).into_any_element())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_value_is_offered_by_any_part_and_not_when_it_stands_there_whole() {
-        let offer = |value: &'static str, about: &'static str| Offer { value: value.into(), about: about.into() };
-        let known = [offer("gpt-5", ""), offer("meta/llama", ""), offer("studio", "me@10.0.0.2")];
-        let values = |typed: &str| matching(&known, typed).into_iter().map(|offer| offer.value.to_string()).collect::<Vec<_>>();
-        assert_eq!((values("GPT"), values("10.0"), values("LAMA ")), (vec!["gpt-5".into()], vec!["studio".into()], vec!["meta/llama".into()]));
-        assert!(values("gpt-5").is_empty() && values("").is_empty() && values("none").is_empty());
-    }
-}

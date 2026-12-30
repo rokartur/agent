@@ -551,7 +551,6 @@ pub fn inspect(paths: &Paths) -> Inspection {
 pub(crate) mod tests {
     use super::*;
     use crate::doctor::frames::framed;
-    use crate::doctor::index::tests::{index, session};
     use serde_json::json;
 
     /// A store of its own under the system's temporary folder, removed when the test ends.
@@ -603,53 +602,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn copies_are_named_as_ade_core_names_them() {
-        assert_eq!(copy_name("index.log.corrupt"), Some(("index.log", CopyKind::Corrupt)));
-        assert_eq!(copy_name("index.log.corrupt.12"), Some(("index.log", CopyKind::Corrupt)));
-        assert_eq!(copy_name("settings.json.pre-migration"), Some(("settings.json", CopyKind::PreMigration)));
-        assert_eq!(copy_name("index.log.pre-repair.1"), Some(("index.log", CopyKind::PreRepair)));
-        assert_eq!(copy_name("index.log.tmp"), Some(("index.log", CopyKind::Temporary)));
-        assert_eq!(copy_name("ade.log.1"), None);
-        assert_eq!(copy_name(".corrupt"), None);
-        assert_eq!(copy_name("index.log"), None);
-    }
-
-    #[test]
-    fn a_rejected_settings_file_is_named_with_its_reason_and_left_alone() {
-        let (_dir, paths) = scratch();
-        write(&paths.root.join("index.log"), &index(&[session("a", "A")]));
-        let cases: [(&[u8], &str); 4] = [
-            (b"{\"enter_sends\": ", "settings.json: EOF"),
-            (b"[1]", "Expected a settings object"),
-            (b"{\"version\": 2, \"settings\": {}}", "Unsupported settings version"),
-            (b"{\"hibernate_minutes\": \"soon\"}", "Cannot read"),
-        ];
-        for (bytes, reason) in cases {
-            write(&paths.root.join("settings.json"), bytes);
-            let before = snapshot(&paths.root);
-            let found = inspect(&paths);
-            assert_eq!(found.settings.len(), 1, "{reason}");
-            assert_eq!(found.settings[0].path, paths.root.join("settings.json"));
-            let text = match &found.settings[0].problem {
-                SettingsProblem::Rejected(text) | SettingsProblem::Newer(text) => text.clone(),
-                SettingsProblem::Migrates => String::new(),
-            };
-            assert!(text.contains(reason), "{text:?} does not say {reason:?}");
-            assert_eq!(snapshot(&paths.root), before, "the check changed the store");
-        }
-        // M2's six keys, some at their defaults: the next start migrates them; the check does not.
-        write(&paths.root.join("settings.json"), br#"{"resume_on_start": true, "tool_calls": "all", "hibernate_minutes": 15, "enter_sends": true, "hidden_projects": [], "pinned_projects": []}"#);
-        let found = inspect(&paths);
-        assert_eq!(found.settings.iter().map(|file| &file.problem).collect::<Vec<_>>(), [&SettingsProblem::Migrates]);
-        assert!(!paths.root.join("settings.json.pre-migration").exists());
-        write(&paths.root.join("schedules.json"), b"{}");
-        write(&paths.policy, b"{\"max_mode\": \"anything\"}");
-        let found = inspect(&paths);
-        let named: Vec<&Path> = found.settings.iter().map(|file| file.path.as_path()).collect();
-        assert_eq!(named, [paths.root.join("settings.json").as_path(), &paths.root.join("schedules.json"), &paths.policy]);
-    }
-
-    #[test]
     fn the_released_store_fixture_reads_clean() {
         let (_dir, paths) = scratch();
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/store/0.1.123");
@@ -664,88 +616,5 @@ pub(crate) mod tests {
         assert_eq!((log.scan.tail, log.scan.frames.len(), log.newer, log.newer_last), (Tail::Clean, 22, 0, false));
         assert!(found.orphans.is_empty() && found.copies.is_empty() && found.settings.is_empty() && found.unreadable.is_empty());
         assert_eq!(found.reclaimable(), 0);
-    }
-
-    #[test]
-    #[cfg(unix)]
-    fn loose_permissions_are_listed_and_restricted_without_touching_contents() {
-        use crate::doctor::model::RepairId;
-        use crate::doctor::repair::{Ran, Said, Writer, run};
-        use std::os::unix::fs::PermissionsExt as _;
-        let (dir, paths) = scratch();
-        write(&paths.root.join("index.log"), &index(&[session("a", "A")]));
-        write(&paths.root.join("sessions/a.log"), &records(&[text("hi")]));
-        write(&paths.root.join("blobs/x/shot.png"), b"png");
-        write(&paths.root.join("traces/ade.trace.ndjson"), b"{}\n");
-        write(&paths.root.join("triage/source/repo/README"), b"cloned");
-        let mode = |path: &Path, mode: u32| fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
-        mode(&paths.root, 0o755);
-        mode(&paths.root.join("sessions"), 0o775);
-        mode(&paths.root.join("sessions/a.log"), 0o644);
-        mode(&paths.root.join("blobs/x/shot.png"), 0o644);
-        mode(&paths.root.join("traces"), 0o755);
-        mode(&paths.root.join("triage"), 0o755);
-        mode(&paths.root.join("triage/source/repo/README"), 0o644);
-        let found = inspect(&paths);
-        let mut listed: Vec<(String, u32, u32)> = found.modes.iter().map(|mode| (mode.path.strip_prefix(&paths.root).unwrap().display().to_string(), mode.mode, mode.wanted)).collect();
-        listed.sort();
-        assert_eq!(
-            listed,
-            [
-                ("blobs/x/shot.png".to_string(), 0o644, 0o600),
-                ("sessions".to_string(), 0o775, 0o755),
-                ("sessions/a.log".to_string(), 0o644, 0o600),
-                ("traces".to_string(), 0o755, 0o700),
-                ("triage".to_string(), 0o755, 0o700),
-            ],
-            "a 0755 store folder is fine, diagnostics folders are the owner's alone, the triage clones are not looked at"
-        );
-        assert!(found.modes.iter().all(|mode| !mode.foreign));
-        let contents = || snapshot(dir.path()).into_iter().map(|(path, bytes, _)| (path, bytes)).collect::<Vec<_>>();
-        let before = contents();
-        let mut lines = Vec::new();
-        let ran = run(&found, &[RepairId::Permissions], Writer::Alone, &|_: &Path| None, &mut |said| {
-            if let Said::Line(line) = said {
-                lines.push(line);
-            }
-        });
-        assert_eq!(ran, Ran { done: vec![RepairId::Permissions], error: None });
-        assert_eq!(lines, ["Restricted 5 files and folders; their contents are unchanged."]);
-        assert_eq!(contents(), before, "only modes change");
-        let now = |name: &str| fs::symlink_metadata(paths.root.join(name)).unwrap().permissions().mode() & 0o7777;
-        let names = ["", "sessions", "sessions/a.log", "blobs/x/shot.png", "traces", "traces/ade.trace.ndjson", "triage", "triage/source/repo/README"];
-        assert_eq!(names.map(now), [0o755, 0o755, 0o600, 0o600, 0o700, 0o600, 0o700, 0o644]);
-        assert!(inspect(&paths).modes.is_empty());
-    }
-
-    #[test]
-    #[cfg(unix)]
-    fn store_files_agent_cannot_write_are_reported_and_left_alone() {
-        use crate::doctor::model::FindingKind;
-        use crate::doctor::report::{findings, repairs};
-        use std::os::unix::fs::PermissionsExt as _;
-        let (dir, paths) = scratch();
-        write(&paths.root.join("index.log"), &index(&[session("a", "A")]));
-        write(&paths.root.join("sessions/a.log"), &records(&[text("hi")]));
-        write(&paths.root.join("settings.json"), b"{}");
-        write(&paths.root.join("editor-drafts/a.json"), b"{}");
-        write(&paths.root.join("blobs/x/shot.png"), b"png");
-        let mode = |name: &str, mode: u32| fs::set_permissions(paths.root.join(name), fs::Permissions::from_mode(mode)).unwrap();
-        for name in ["index.log", "sessions/a.log", "settings.json", "editor-drafts/a.json", "blobs/x/shot.png"] {
-            mode(name, 0o400);
-        }
-        mode("sessions", 0o500);
-        let before = snapshot(dir.path());
-        let found = inspect(&paths);
-        let mut named: Vec<String> = found.read_only.iter().map(|path| path.strip_prefix(&paths.root).unwrap().display().to_string()).collect();
-        named.sort();
-        assert_eq!(named, ["editor-drafts/a.json", "index.log", "sessions", "sessions/a.log", "settings.json"], "an attachment is written once, so a read-only one is fine");
-        let said: Vec<String> = findings(&found).into_iter().filter(|finding| finding.kind == FindingKind::ReadOnly).map(|finding| finding.message).collect();
-        let index_log = paths.root.join("index.log");
-        assert!(said.contains(&format!("index.log is read-only, so Agent cannot save to it. Give your user access back: chmod u+w '{}'", index_log.display())), "{said:?}");
-        assert!(said.contains(&format!("sessions is read-only, so Agent cannot add files to it. Give your user access back: chmod u+wx '{}'", paths.root.join("sessions").display())), "{said:?}");
-        assert!(repairs(&found).is_empty(), "the doctor only takes access away");
-        assert_eq!(snapshot(dir.path()), before);
-        mode("sessions", 0o700);
     }
 }

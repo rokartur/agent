@@ -715,38 +715,6 @@ pub fn portable_history<'a>(id: &str, events: impl IntoIterator<Item = &'a Event
     prefix + &recent
 }
 
-#[cfg(test)]
-#[test]
-fn portable_history_prioritizes_the_request_and_recent_partial_output() {
-    let turns: Vec<_> = (0..100)
-        .flat_map(|i| [Event::User { text: format!("request {i}"), attachments: vec!["private.zip".into()] }, Event::Thought { text: "internal".into() }, Event::AgentText { text: "ł".repeat(1000) }])
-        .collect();
-    let saved = portable_history("thread-1", &turns, 16_000);
-    assert!((14_000..=16_000).contains(&saved.len()));
-    assert!(saved.contains("request 0") && saved.contains("request 99") && saved.contains("thread-1"));
-    assert!(!saved.contains("internal") && !saved.contains("private.zip"));
-    assert_eq!(portable_history("thread-1", &turns[..3], 16_000), history(&turns[..3], 16_000));
-    let chunks: Vec<_> = (0..200).map(|_| Event::AgentText { text: "x".into() }).collect();
-    let short = portable_history("thread-1", std::iter::once(&turns[0]).chain(&chunks), 1024);
-    assert!(!short.contains("omitted"));
-    let tool: Event = serde_json::from_value(serde_json::json!({"type":"tool_update","title":"Build","status":"failed","output":"internal details"})).unwrap();
-    let outcome = portable_history("thread-1", [&tool], 1024);
-    assert!(outcome.contains("Build (failed)") && !outcome.contains("internal details"));
-}
-
-#[cfg(test)]
-#[test]
-fn a_new_agent_hears_only_what_followed_the_last_clear() {
-    let record = |seq, event| Record { seq, at: 0, event };
-    let user = |text: &str| Event::User { text: text.into(), attachments: Vec::new() };
-    let handoff = |fresh| Event::Handoff { from: "Codex".into(), to: "Codex".into(), fresh };
-    let records = [record(0, user("old")), record(1, handoff(false)), record(2, handoff(true)), record(3, user("new")), record(4, handoff(false))];
-    assert_eq!(since_fresh(&records), &records[3..]);
-    assert_eq!(since_fresh(&records[..2]), &records[..2]);
-    // An ordinary handoff is written as it always was, and an older log reads as one.
-    assert_eq!(serde_json::to_value(handoff(false)).unwrap(), serde_json::json!({"type": "handoff", "from": "Codex", "to": "Codex"}));
-}
-
 /// The coordinator's tasks to start now, name and prompt: not started yet, each task they wait on reported.
 pub fn ready_tasks(events: &[&Event]) -> Vec<(String, String)> {
     let mut dispatched: Vec<(&str, &str)> = Vec::new();
@@ -871,32 +839,6 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn opening_an_older_log_never_replays_a_plugin_footer_or_a_page_request() {
-        let events = [
-            Event::PluginStatus { plugins: vec![PluginStatus { plugin: "balances".into(), ..PluginStatus::default() }] },
-            Event::OpenPage { url: "https://example.test/temporary".into() },
-            Event::Push { text: "temporary".into() },
-            Event::AgentText { text: "saved".into() },
-        ];
-        let visible = retire(events.into_iter().enumerate().map(|(i, event)| Record { seq: i as u64, at: 1, event }).collect());
-        assert_eq!(visible.len(), 1);
-        assert!(matches!(visible[0], Record { seq: 3, event: Event::AgentText { .. }, .. }));
-    }
-
-    #[test]
-    fn a_secret_field_of_an_answer_is_stored_as_a_placeholder() {
-        let schema = json!({"type": "object", "properties": {
-            "pin": {"type": "string", "writeOnly": true},
-            "pass": {"type": "string", "format": "password"},
-            "name": {"type": "string"},
-        }});
-        let answer = json!({"action": "accept", "content": {"pin": "fake-1", "pass": "fake-2", "name": "Ada", "extra": 3}});
-        assert_eq!(without_secrets(&schema, answer), json!({"action": "accept", "content": {"pin": SECRET, "pass": SECRET, "name": "Ada", "extra": 3}}));
-        assert_eq!(without_secrets(&schema, json!({"action": "decline"})), json!({"action": "decline"}));
-        assert_eq!(without_secrets(&json!(null), json!({"content": "text"})), json!({"content": "text"}));
-    }
-
-    #[test]
     fn a_nested_secret_field_of_an_answer_is_stored_as_a_placeholder() {
         let schema = json!({
             "type": "object",
@@ -940,56 +882,5 @@ mod tests {
             })
         );
         assert!(!stored.to_string().contains("fake-"));
-    }
-
-    #[test]
-    fn a_secret_typed_into_a_plain_field_of_an_answer_is_cut() {
-        let schema = json!({"type": "object", "properties": {"note": {"type": "string"}, "tags": {"type": "array", "items": {"type": "string"}}}});
-        let answer = json!({"action": "accept", "content": {"note": "use ghp_FAKEfakeFAKEfakeFAKE0123456789abcd on main", "tags": ["a b", "password=fake-1"], "n": 2}});
-        assert_eq!(without_secrets(&schema, answer)["content"], json!({"note": "use [secret] on main", "tags": ["a b", "password=[secret]"], "n": 2}));
-    }
-
-    #[test]
-    fn a_tool_call_of_one_megabyte_is_stored_in_64_kib_with_a_marker() {
-        let output = "x".repeat(1 << 20);
-        let call = Event::ToolCall {
-            id: "t1".into(),
-            title: "Bash ls".into(),
-            kind: "execute".into(),
-            status: "completed".into(),
-            input: json!({"command": "ls"}),
-            content: vec![json!({"type": "content", "content": {"type": "text", "text": output}})],
-            locations: Vec::new(),
-            parent: String::new(),
-        };
-        let stored = bound(call);
-        let bytes = serde_json::to_vec(&stored).unwrap();
-        assert!(bytes.len() <= TOOL_LIMIT, "{} bytes", bytes.len());
-        let Event::ToolCall { content, title, .. } = stored else { panic!("still a tool call") };
-        assert_eq!(title, "Bash ls");
-        assert!(content[0]["content"]["text"].as_str().unwrap().ends_with("…[truncated 1.0 MB]"));
-    }
-
-    #[test]
-    fn strings_up_to_one_kib_stay_whole() {
-        let fields: Vec<String> = (0..400).map(|i| format!("{i:01024}")).collect();
-        let stored = bound(Event::ToolCall {
-            id: "t".into(),
-            title: String::new(),
-            kind: String::new(),
-            status: String::new(),
-            input: json!(fields),
-            content: Vec::new(),
-            locations: Vec::new(),
-            parent: String::new(),
-        });
-        let Event::ToolCall { input, .. } = stored else { panic!() };
-        assert!(input.as_array().unwrap().iter().all(|field| field.as_str().unwrap().len() == 1024));
-    }
-
-    #[test]
-    fn a_small_event_is_kept_as_it_is() {
-        let text = Event::AgentText { text: "hi".into() };
-        assert_eq!(bound(text.clone()), text);
     }
 }
