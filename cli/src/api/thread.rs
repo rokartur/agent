@@ -10,7 +10,7 @@ pub struct MessageThread {
     pub(super) last: Option<(String, Instant)>,
     /// `key` of the account that created it: the API answers another account's continue with 404.
     account: String,
-    /// The last request without its messages: a continue sends no system or tools, and the API refuses another model or thinking.
+    /// The last request without its messages and `max_tokens`: a continue sends no system or tools, and the API refuses another model or thinking.
     fixed: Value,
     /// What the API holds: the messages sent so far, without the breakpoint `request` puts on the last one, then the reply.
     held: Vec<Value>,
@@ -34,13 +34,14 @@ impl MessageThread {
         let held = self.held.len();
         // A reply after `held` came from a turn sent outside the thread, which the API does not hold.
         let appended = messages.len() > held && messages[..held] == self.held[..] && messages[held..].iter().all(|message| message["role"] == "user");
-        let mut continued = without_messages(request);
+        let mut continued = fixed_fields(request);
         if stored_at.elapsed() >= THREAD_IDLE || self.account != account || !appended || continued != self.fixed {
             return None;
         }
         let fields = continued.as_object_mut().expect("a request is an object");
         fields.remove("system");
         fields.remove("tools");
+        fields.insert("max_tokens".into(), request["max_tokens"].clone());
         fields.insert("messages".into(), json!(messages[held..]));
         fields.insert("thread".into(), json!({"type": "continue", "previous_message_id": last_id}));
         Some(continued)
@@ -62,13 +63,14 @@ impl MessageThread {
         held.push(reply.message.clone());
         self.last = Some((reply.id.clone(), Instant::now()));
         self.account = account;
-        self.fixed = without_messages(request);
+        self.fixed = fixed_fields(request);
         self.held = held;
         self.replayed = false;
     }
 }
 
-fn without_messages(request: &Value) -> Value {
+/// The API lets `max_tokens` change between the turns of a thread, and `context::output_tokens` lowers it as the context fills.
+fn fixed_fields(request: &Value) -> Value {
     let fields = request.as_object().expect("a request is an object");
-    Value::Object(fields.iter().filter(|(name, _)| name.as_str() != "messages").map(|(name, value)| (name.clone(), value.clone())).collect())
+    Value::Object(fields.iter().filter(|(name, _)| !matches!(name.as_str(), "messages" | "max_tokens")).map(|(name, value)| (name.clone(), value.clone())).collect())
 }
