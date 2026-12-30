@@ -1,6 +1,5 @@
 // The move of a thread to another computer, as the window drives it: what it reads from the session's answers and
-// which `/move` commands it sends in which order. The session is a script here; e2e/environment-handoff.e2e.ts
-// drives the real CLI. Expected results: plans/ade-t3-evidence/handoff-window.md (E-, B- and S- rows).
+// which `/move` commands it sends in which order. The session is a script here. Expected results: plans/ade-t3-evidence/handoff-window.md (E-, B- and S- rows).
 import { describe, expect, test } from "vitest";
 import {
   PATH_PROBLEM,

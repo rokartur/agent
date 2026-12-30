@@ -318,8 +318,6 @@ impl Reader {
                 // Some voices give no length: the word then goes on to the next blank.
                 let length = if word.is_empty() { reading::word_length(&self.text, from) } else { word.len() };
                 self.word = from..from + length;
-                #[cfg(feature = "driver")]
-                sound::heard::word(&self.said());
             }
             Event::Ended => match next {
                 Some(next) => self.speak(next.start, true, cx),
@@ -853,8 +851,6 @@ impl Sounds {
         let at = starts(piece, player.duration()).iter().rposition(|start| *start <= place);
         if at.is_some() && at != turn.told {
             turn.told = at;
-            #[cfg(feature = "driver")]
-            sound::heard::place(place);
             let word = piece.words[at.unwrap_or_default()].range.clone();
             cx.defer(move |cx| tell(Event::Word(word), cx));
         }

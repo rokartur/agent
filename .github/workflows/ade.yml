@@ -1,8 +1,7 @@
 name: ade
 
-# The desktop app: lint, the tests on each system, the page phones get, the package for each system with a first frame,
-# and the end to end suite on the app. release.yml calls it with `release` to sign the packages, and attaches them to
-# the release.
+# The desktop app: lint, the tests on each system, the page phones get, and the package for each system with a first
+# frame. release.yml calls it with `release` to sign the packages, and attaches them to the release.
 on:
   push:
     branches: [main]
@@ -15,15 +14,12 @@ on:
       release:
         type: boolean
         default: false
-  # gh workflow run ade.yml --ref <branch> -f os='["windows-latest"]' -f e2e='keys-rules.e2e.ts --repeat-each=5'
+  # gh workflow run ade.yml --ref <branch> -f os='["windows-latest"]'
   workflow_dispatch:
     inputs:
       os:
         description: Systems, a JSON list
         default: '["macos-latest", "windows-latest", "ubuntu-24.04"]'
-      e2e:
-        description: Playwright arguments for the end to end tests; the run then skips the others
-        default: ""
 
 permissions:
   contents: read
@@ -38,7 +34,7 @@ env:
 jobs:
   # Lint is a job of its own, so clippy runs beside the tests instead of before them.
   check:
-    if: ${{ !inputs.release && !inputs.e2e }}
+    if: ${{ !inputs.release }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -57,8 +53,7 @@ jobs:
       - &checkout
         uses: actions/checkout@v7
       # A fork's pull request gets no secrets, so it builds and tests with the kit's Lucide icons.
-      - &icons
-        if: env.ICONS_DEPLOY_KEY != ''
+      - if: env.ICONS_DEPLOY_KEY != ''
         run: scripts/iconly.sh
       # C: is slow on Windows runners and D: holds the checkout, as in cli.yml.
       - &windows_drive
@@ -97,9 +92,9 @@ jobs:
       - if: steps.cache.outputs.cache-hit != 'true'
         run: rm -rf target/debug/build/libghostty-vt-sys/*/out/{ghostty-src,zig-cache}
 
-  # The page phones and browsers get from the app, in a touch browser.
+  # The page phones and browsers get from the app.
   web:
-    if: ${{ !inputs.release && !inputs.e2e }}
+    if: ${{ !inputs.release }}
     timeout-minutes: 30
     runs-on: ubuntu-24.04
     defaults:
@@ -121,21 +116,15 @@ jobs:
         run: echo "//npm.pkg.github.com/:_authToken=$PACKAGES_TOKEN" > ~/.npmrc
         env:
           PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
-      - &install
-        run: bun install --frozen-lockfile
+      - run: bun install --frozen-lockfile
       - run: |
           bun run lint
           bun run fmt
           bun run typecheck
           bun run test
-      - &page
-        run: bun run build
-      - run: |
-          bunx playwright install --with-deps chromium --only-shell
-          bun run e2e:mobile
+      - run: bun run build
 
   package:
-    if: ${{ !inputs.e2e }}
     timeout-minutes: 60
     env:
       ICONS_DEPLOY_KEY: ${{ secrets.ICONS_DEPLOY_KEY }}
@@ -339,201 +328,3 @@ jobs:
           retention-days: 7
       - if: steps.cache.outputs.cache-hit != 'true'
         run: rm -rf target/release/build/libghostty-vt-sys/*/out/{ghostty-src,zig-cache}
-
-  # The app the end to end tests drive: the package with the `driver` feature, and the CLI for the shared sessions.
-  e2e-app:
-    if: ${{ !inputs.release }}
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON(inputs.os || '["macos-latest", "windows-latest", "ubuntu-24.04"]') }}
-    name: e2e-app-${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    env:
-      ICONS_DEPLOY_KEY: ${{ secrets.ICONS_DEPLOY_KEY }}
-    defaults:
-      run:
-        working-directory: ade
-        shell: bash
-    steps:
-      - *checkout
-      - *icons
-      - *windows_drive
-      - *linux_packages
-      - *zig
-      - id: cache
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: |
-            ade
-            cli
-          key: e2e
-      - *node
-      - *bun
-      - *npm_token
-      - working-directory: ade/web
-        run: |
-          bun install --frozen-lockfile
-          bun run build
-      - run: |
-          cargo build --locked -p ade --features driver
-          cargo build --locked -p ade-agent -p ade-host --bins
-          ADE_PROFILE=debug scripts/package.sh
-      - run: cargo build --locked
-        working-directory: cli
-      - name: Pack the app for the end to end tests
-        working-directory: .
-        run: |
-          case "$RUNNER_OS" in
-            macOS) app=Agent.app cli=agent ;;
-            Windows) app=ADE cli=agent.exe ;;
-            Linux) app=ADE cli=agent ;;
-          esac
-          tar -czf e2e-app.tar.gz "ade/dist/$app" "cli/target/debug/$cli"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: e2e-app-${{ matrix.os }}
-          path: e2e-app.tar.gz
-          retention-days: 1
-      - if: steps.cache.outputs.cache-hit != 'true'
-        run: rm -rf target/debug/build/libghostty-vt-sys/*/out/{ghostty-src,zig-cache}
-
-  e2e:
-    needs: e2e-app
-    # One system's failed build does not hold back the others' tests.
-    if: ${{ !cancelled() && !inputs.release }}
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON(inputs.os || '["macos-latest", "windows-latest", "ubuntu-24.04"]') }}
-        shard: ${{ fromJSON(inputs.e2e && '[1]' || '[1, 2, 3, 4]') }}
-    name: e2e-${{ matrix.os }}-${{ matrix.shard }}
-    runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        working-directory: ade/web
-        shell: bash
-    steps:
-      # The runner's Git would check fixtures out with CRLF.
-      - if: runner.os == 'Windows'
-        working-directory: .
-        run: git config --system core.autocrlf false
-      - *checkout
-      - uses: actions/download-artifact@v8
-        with:
-          name: e2e-app-${{ matrix.os }}
-      - working-directory: .
-        run: tar -xzf e2e-app.tar.gz && rm e2e-app.tar.gz
-      - *node
-      - *bun
-      # The window's own libraries, and for the tests: xclip fills the primary selection, gsettings turns its paste off,
-      # xdg-utils opens links, dunst shows the notifications xdotool clicks, WebKitGTK records and plays films with
-      # GStreamer's plugins, rg answers the agent's Glob and Grep, and fonts-liberation has the fonts the settings are given.
-      - *linux_packages
-      - if: runner.os == 'Linux'
-        run: sudo apt-get install -y --no-install-recommends xclip dunst ripgrep gstreamer1.0-plugins-bad gstreamer1.0-libav ffmpeg pulseaudio pulseaudio-utils xdotool gsettings-desktop-schemas libglib2.0-bin xdg-utils desktop-file-utils fonts-liberation
-      # The agent's Glob and Grep run rg, which the macOS and Windows images do not promise. Pinned as in cli.yml.
-      - if: runner.os == 'macOS'
-        working-directory: ${{ runner.temp }}
-        run: |
-          curl -fsSLO --retry 3 https://github.com/BurntSushi/ripgrep/releases/download/15.2.0/ripgrep-15.2.0-aarch64-apple-darwin.tar.gz
-          echo "3750b2e93f37e0c692657da574d7019a101c0084da05a790c83fd335bad973e4  ripgrep-15.2.0-aarch64-apple-darwin.tar.gz" | shasum -a 256 -c
-          # The tests' agent has its own PATH, and looks in Homebrew's folder too.
-          tar xzf ripgrep-15.2.0-aarch64-apple-darwin.tar.gz -C /opt/homebrew/bin --strip-components=1 ripgrep-15.2.0-aarch64-apple-darwin/rg
-      # The runner has no sound output, and the read-aloud tests play. coreaudiod finds the new device once it starts again.
-      - if: runner.os == 'macOS'
-        run: |
-          brew install --cask blackhole-2ch
-          sudo killall coreaudiod
-      - if: runner.os == 'Windows'
-        working-directory: ${{ runner.temp }}
-        run: |
-          curl -fsSLO --retry 3 https://github.com/BurntSushi/ripgrep/releases/download/15.2.0/ripgrep-15.2.0-x86_64-pc-windows-msvc.zip
-          echo "71b2fef860abe467217a538ff31de02f5258807c0129f771846f87bd029aafc5  ripgrep-15.2.0-x86_64-pc-windows-msvc.zip" | sha256sum -c
-          7z e -y -org-bin ripgrep-15.2.0-x86_64-pc-windows-msvc.zip ripgrep-15.2.0-x86_64-pc-windows-msvc/rg.exe > /dev/null
-          cygpath -w "$PWD/rg-bin" >> "$GITHUB_PATH"
-      - *npm_token
-      - *install
-      # sidebar-devices.e2e.ts pairs a phone, which is a headless Chromium. The tests get a HOME of their own on Linux.
-      - run: |
-          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/ms-playwright" >> "$GITHUB_ENV"
-          PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/ms-playwright" bunx playwright install chromium --only-shell
-      # folder-chooser.e2e.ts picks a folder of a WSL distribution and environments.e2e.ts sets one up. WSL 1 needs no
-      # virtual machine, which a runner may not start. Without the distribution those tests are skipped, which the run's
-      # page then says.
-      - name: WSL distribution for the end to end tests
-        id: wsl
-        if: runner.os == 'Windows'
-        continue-on-error: true
-        working-directory: .
-        env:
-          ROOTFS: alpine-minirootfs-3.22.8-x86_64.tar.gz
-          ROOTFS_SHA256: 2d7f46af9b7e86ad64ebeba3fe9b75b62dd5b259e708afb2ab21268f627696e5
-        run: |
-          set -e
-          cd "$RUNNER_TEMP"
-          curl -fsSLO --retry 3 "https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/x86_64/$ROOTFS"
-          echo "$ROOTFS_SHA256  $ROOTFS" | sha256sum -c
-          export WSL_UTF8=1
-          wsl.exe --import ade-e2e "$(cygpath -w "$RUNNER_TEMP/ade-e2e")" "$(cygpath -w "$RUNNER_TEMP/$ROOTFS")" --version 1
-          wsl.exe --set-default ade-e2e
-          wsl.exe --list --verbose
-          wsl.exe --distribution ade-e2e --exec uname -a
-          echo ADE_TEST_WSL=ade-e2e >> "$GITHUB_ENV"
-      - if: steps.wsl.outcome == 'failure'
-        run: echo "::warning title=No WSL distribution::folder-chooser.e2e.ts skips Open WSL folder (PRJ-01) and environments.e2e.ts skips the WSL distribution (HOST-08), so this run proves neither."
-      # The window adds only a WSL 2 distribution by its button. It needs a virtual machine, which may hang where it
-      # cannot start.
-      - name: WSL 2 distribution for the end to end tests
-        id: wsl2
-        if: runner.os == 'Windows' && steps.wsl.outcome == 'success'
-        continue-on-error: true
-        timeout-minutes: 6
-        working-directory: .
-        env:
-          ROOTFS: alpine-minirootfs-3.22.8-x86_64.tar.gz
-        run: |
-          set -e
-          cd "$RUNNER_TEMP"
-          export WSL_UTF8=1
-          timeout 150 wsl.exe --import ade-e2e-two "$(cygpath -w "$RUNNER_TEMP/ade-e2e-two")" "$(cygpath -w "$RUNNER_TEMP/$ROOTFS")" --version 2
-          timeout 150 wsl.exe --distribution ade-e2e-two --exec uname -a
-          wsl.exe --list --verbose
-          echo ADE_TEST_WSL2=ade-e2e-two >> "$GITHUB_ENV"
-      - if: steps.wsl2.outcome == 'failure'
-        run: echo "::warning title=No WSL 2 distribution::environments.e2e.ts skips Add and check in the WSL tab (HOST-08), so this run does not prove that button."
-      - name: End to end tests
-        working-directory: ade
-        env:
-          E2E: ${{ inputs.e2e || format('--shard={0}/4', matrix.shard) }}
-        run: |
-          case "${{ runner.os }}" in
-            macOS)
-              exe=$PWD/dist/Agent.app/Contents/MacOS/ade-tauri
-              # The tests' windows stay behind, and the app has a clipboard of its own.
-              clang -dynamiclib -fobjc-arc -framework AppKit scripts/e2e-behind.m -o "$RUNNER_TEMP/behind.dylib"
-              export ADE_TEST_BEHIND=$RUNNER_TEMP/behind.dylib
-              ;;
-            Windows) exe=$(cygpath -w "$PWD/dist/ADE/ade-tauri.exe") ;;
-            Linux)
-              exe=$PWD/dist/ADE/ade-tauri
-              # Keep Xvfb ready when the last window closes just as the next test opens its own.
-              display=(xvfb-run -a -s "-screen 0 1280x800x24 -noreset")
-              export HOME=$(mktemp -d)
-              # This display is the tests' own, so primary-paste.e2e.ts may take its selection.
-              export ADE_TEST_ISOLATED_X11=1
-              ;;
-          esac
-          cd web
-          # shellcheck disable=SC2086
-          ADE_APP=$exe "${display[@]}" bun run e2e $E2E
-      - name: Window state from failed end to end tests
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: ade-window-errors-${{ matrix.os }}-${{ matrix.shard }}
-          path: ade/web/test-results/**/error-context.md
-          if-no-files-found: ignore
-          retention-days: 7

@@ -1,5 +1,5 @@
 //! The page of the usage in a window, before anybody was asked about other agents: nothing outside the home of the test
-//! is read, and the keys work all the same. The figures are in `web/e2e/usage.e2e.ts`, with journals of its own.
+//! is read, and the keys work all the same.
 
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};

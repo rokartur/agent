@@ -255,22 +255,6 @@ pub fn install(choice: Choice, window: &mut Window, cx: &mut App) {
         // A caret that blinks forever draws the composer twice a second, which alone breaks the idle CPU budget.
         Theme::update(cx, |theme| theme.cursor_blink = CursorBlink::blinking(Duration::from_millis(500)).with_idle_timeout(Duration::from_secs(10)));
         paint(choice, is_dark(window.appearance()), FALLBACK_ACCENT.into(), cx);
-        // The driver's `appearance` switches the kit's theme alone.
-        #[cfg(feature = "driver")]
-        cx.observe_global::<Theme>(|cx| {
-            let (dark, look) = (Theme::global(cx).is_dark(), look(cx));
-            if dark != look.dark {
-                paint(look.choice.clone(), dark, look.accent_text.clone(), cx);
-                // What else follows the system goes with it.
-                let mut system = cx.try_global::<Emulated>().copied().unwrap_or_default();
-                system.dark = Some(dark);
-                cx.set_global(system);
-                if cx.has_global::<crate::ui::appearance::Appearance>() {
-                    crate::ui::appearance::refresh(cx);
-                }
-            }
-        })
-        .detach();
     }
     window.set_interface_scale(scale(cx), cx);
     read_accent(cx);
@@ -308,31 +292,7 @@ fn read_accent(cx: &mut App) {
 }
 
 pub fn system_dark(cx: &App) -> bool {
-    #[cfg(feature = "driver")]
-    if let Some(dark) = cx.try_global::<Emulated>().and_then(|system| system.dark) {
-        return dark;
-    }
     is_dark(cx.window_appearance())
-}
-
-/// What an end to end test says the system asks for, in place of what it does.
-#[cfg(feature = "driver")]
-#[derive(Clone, Copy, Default)]
-pub struct Emulated {
-    pub dark: Option<bool>,
-    pub more_contrast: Option<bool>,
-}
-
-#[cfg(feature = "driver")]
-impl Global for Emulated {}
-
-/// Every variable of the sheet as the windows are painted with it.
-#[cfg(feature = "driver")]
-pub fn painted(cx: &App) -> BTreeMap<String, String> {
-    let look = look(cx);
-    let (sheet, over) = if look.dark { (DARK, &look.choice.darks) } else { (LIGHT, &look.choice.light) };
-    let names = sheet.lines().filter_map(|line| Some(line.split_once(": ")?.0)).chain(over.keys().map(String::as_str)).chain(["--system-accent"]);
-    names.filter_map(|name| Some((name.to_string(), variable(look.dark, over, look.accent_text(), name)?))).collect()
 }
 
 /// Whether a window has been painted: the settings are read before the first.

@@ -24,39 +24,9 @@ const SCHEME: &str = "adepreview";
 /// A web view that is made when it first shows, and hidden while no frame draws it: a native view stays on the screen
 /// by itself.
 pub struct Page {
-    /// What the end to end tests call it: the file it shows.
-    #[cfg(feature = "driver")]
-    name: SharedString,
     builder: Option<Box<dyn FnOnce() -> wry::WebViewBuilder<'static>>>,
     view: Option<Result<Entity<WebView>, SharedString>>,
     _messages: Task<()>,
-}
-
-/// The web views of the previews, by the file they show, for the end to end tests.
-#[cfg(feature = "driver")]
-#[derive(Default)]
-pub struct Pages(Vec<(SharedString, gpui_kit::WeakEntity<WebView>)>);
-
-#[cfg(feature = "driver")]
-impl gpui_kit::Global for Pages {}
-
-#[cfg(feature = "driver")]
-impl Pages {
-    /// The names of the views there are.
-    pub fn names(cx: &mut App) -> Vec<SharedString> {
-        let pages = &mut cx.default_global::<Pages>().0;
-        pages.retain(|(_, view)| view.upgrade().is_some());
-        pages.iter().map(|(name, _)| name.clone()).collect()
-    }
-
-    /// Runs `script` in the last view of `name`; its value comes as JSON.
-    pub fn run(name: &str, script: &str, cx: &mut App) -> Option<async_channel::Receiver<String>> {
-        let pages = &cx.default_global::<Pages>().0;
-        let view = pages.iter().rev().filter(|(own, _)| own == name).find_map(|(_, view)| view.upgrade())?;
-        let (said, result) = async_channel::bounded(1);
-        view.read(cx).raw().evaluate_script_with_callback(script, move |value| drop(said.try_send(value))).ok()?;
-        Some(result)
-    }
 }
 
 /// What a page posted.
@@ -65,7 +35,7 @@ pub struct Said(pub String);
 impl EventEmitter<Said> for Page {}
 
 impl Page {
-    fn new(_name: &str, build: impl FnOnce(async_channel::Sender<String>) -> wry::WebViewBuilder<'static> + 'static, cx: &mut Context<Page>) -> Page {
+    fn new(build: impl FnOnce(async_channel::Sender<String>) -> wry::WebViewBuilder<'static> + 'static, cx: &mut Context<Page>) -> Page {
         let (send, messages) = async_channel::unbounded();
         let listening = cx.spawn(async move |this, cx| {
             while let Ok(message) = messages.recv().await {
@@ -74,19 +44,12 @@ impl Page {
                 }
             }
         });
-        Page {
-            #[cfg(feature = "driver")]
-            name: _name.to_string().into(),
-            builder: Some(Box::new(move || build(send))),
-            view: None,
-            _messages: listening,
-        }
+        Page { builder: Some(Box::new(move || build(send))), view: None, _messages: listening }
     }
 
     /// Shows a page made by `inert`, without scripts, storage or a way to any address.
-    pub fn html(name: &str, html: String, cx: &mut Context<Page>) -> Page {
+    pub fn html(html: String, cx: &mut Context<Page>) -> Page {
         Page::new(
-            name,
             |_| {
                 wry::WebViewBuilder::new()
                     .with_javascript_disabled()
@@ -103,9 +66,8 @@ impl Page {
     }
 
     /// A page of ours with the files `media`, `/0` and on by their place.
-    fn player(name: &str, html: String, media: Vec<(&'static str, Arc<Vec<u8>>)>, cx: &mut Context<Page>) -> Page {
+    fn player(html: String, media: Vec<(&'static str, Arc<Vec<u8>>)>, cx: &mut Context<Page>) -> Page {
         Page::new(
-            name,
             move |said| {
                 let own = if cfg!(target_os = "windows") { format!("http://{SCHEME}.localhost/") } else { format!("{SCHEME}://localhost/") };
                 let start = own.clone();
@@ -178,12 +140,6 @@ impl Render for Page {
         if let Some(builder) = self.builder.take() {
             let made = WebView::build(builder(), window, cx);
             self.view = Some(made.map(|view| crate::pages::part(view, cx)).map_err(|error| SharedString::from(format!("Cannot open a web view: {error}"))));
-            #[cfg(feature = "driver")]
-            if let Some(Ok(view)) = &self.view {
-                #[cfg(target_os = "linux")]
-                crate::pages::answers(view.read(cx).raw());
-                cx.default_global::<Pages>().0.push((self.name.clone(), view.downgrade()));
-            }
         }
         match &self.view {
             Some(Ok(view)) => {
@@ -262,7 +218,7 @@ impl Player {
             r#"<!doctype html><meta charset="utf-8"><style>:root{{color-scheme:{scheme}}}html,body{{height:100%;margin:0;background:transparent;overflow:hidden}}body{{display:grid;place-items:center}}audio{{width:100%}}video{{max-width:100%;max-height:100%}}{style}</style><{kind} controls preload="metadata"{source} aria-label="{}"></{kind}><script>{ADDRESSES}const m=document.querySelector("{kind}"),say=t=>window.ipc.postMessage(t);m.onerror=()=>say("failed");m.onplay=()=>say("play");m.onpause=()=>say("pause");m.onloadedmetadata=()=>say("size "+(m.videoWidth||0)+" "+(m.videoHeight||0));{script}{read}</script>"#,
             escape(label)
         );
-        let page = cx.new(|cx| Page::player(label, html, vec![(mime, bytes)], cx));
+        let page = cx.new(|cx| Page::player(html, vec![(mime, bytes)], cx));
         let said = cx.subscribe(&page, |player: &mut Player, _, Said(message), cx| {
             if let Some(heard) = heard(message) {
                 player.failed |= heard == Heard::Failed;
@@ -326,7 +282,7 @@ m.onended=next;m.onerror=()=>stop("failed");say("ready");{read}
 </script>"#,
             serde_json::json!(cues)
         );
-        let page = cx.new(|cx| Page::player("Read aloud", html, media, cx));
+        let page = cx.new(|cx| Page::player(html, media, cx));
         let said = cx.subscribe(&page, |this: &mut Narration, _, Said(message), cx| {
             match message.split_once(' ') {
                 Some(("cue", cue)) => this.cue = cue.parse().ok(),
@@ -450,10 +406,7 @@ impl HtmlView {
     fn start(&mut self, cx: &mut Context<HtmlView>) {
         let place = |view: &mut HtmlView, read: Load<String>, cx: &mut Context<HtmlView>| {
             view.page = match read {
-                Load::Ready(html) => {
-                    let name = view.file.path().to_string();
-                    Load::Ready(cx.new(|cx| Page::html(&name, html, cx)))
-                }
+                Load::Ready(html) => Load::Ready(cx.new(|cx| Page::html(html, cx))),
                 Load::Failed(error) => Load::Failed(error),
                 Load::Wait(line) => Load::Wait(line),
             };

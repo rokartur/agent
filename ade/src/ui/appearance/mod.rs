@@ -253,51 +253,7 @@ fn radii_of(variables: &BTreeMap<String, String>) -> [f32; 8] {
 
 fn env(cx: &App) -> Env {
     let more_contrast = a11y::more_contrast();
-    #[cfg(feature = "driver")]
-    let more_contrast = cx.try_global::<look::Emulated>().and_then(|system| system.more_contrast).unwrap_or(more_contrast);
     Env { dark: look::system_dark(cx), reduced_motion: cx.reduce_motion(), more_contrast }
-}
-
-/// What the end to end tests ask the appearance for, by the attributes and variables the page had on its root element.
-#[cfg(feature = "driver")]
-pub fn told(cx: &App) -> (BTreeMap<&'static str, String>, BTreeMap<String, String>) {
-    let (Appearance { store, shown, effective, .. }, look) = (appearance(cx), look(cx));
-    let (choice, mut marks) = (&look.choice, attributes(shown, effective, if look.dark { Mode::Dark } else { Mode::Light }));
-    if store.previewing() {
-        marks.insert("data-appearance-preview", "true".into());
-    }
-    let corrected = corrected(cx);
-    if !corrected.is_empty() {
-        marks.insert("data-appearance-legibility", corrected.into_keys().collect::<Vec<_>>().join(" "));
-    }
-    let mut variables = look::painted(cx);
-    // What the accent comes to: `computed --accent-ink`.
-    let accents = ["--accent", "--accent-foreground", "--accent-ink", "--focus-outline", "--selection", "--system-accent", "--window-primary"];
-    let computed = accents.map(|name| (format!("computed {name}"), color::hex(color::parse(&format!("var({name})"), &|name| variables.get(name).cloned()).unwrap_or_default())));
-    variables.extend(computed);
-    let families = |font: &gpui_kit::Font| std::iter::once(font.family.to_string()).chain(font.fallbacks.iter().flat_map(|more| more.fallback_list().to_vec())).collect::<Vec<_>>().join(", ");
-    variables.extend(
-        [
-            ("font-size", format!("{}px", choice.interface_size)),
-            ("--appearance-font-size-ui", format!("{}px", choice.interface_size)),
-            ("--appearance-font-size-prompt", format!("{}px", choice.prompt_size)),
-            ("--appearance-font-size-code", format!("{}px", choice.code_size)),
-            ("--appearance-font-size-terminal", format!("{}px", choice.terminal_size)),
-            ("--appearance-font-sans", families(&look.sans)),
-            ("--appearance-font-code", families(&look.mono)),
-            ("--appearance-font-composer", families(&look.composer)),
-            ("--appearance-font-terminal", families(&look.terminal)),
-            ("--appearance-panel-duration", format!("{}ms", choice.panel_animation.as_millis())),
-            ("--appearance-glass", format!("{}%", (choice.glass * 100.).round())),
-        ]
-        .map(|(name, value)| (name.to_string(), value)),
-    );
-    if !store.css(if look.dark { Mode::Dark } else { Mode::Light }).is_empty() {
-        variables.insert("--appearance-custom-css".into(), if look::elements::paused(cx) { "paused" } else { "on" }.into());
-    }
-    variables.extend(pictures::width(cx).map(|width| (css::elements::THEME_VARIABLE.to_string(), format!("{width}px wide"))));
-    variables.extend(look::radius::VARIABLES.iter().zip(choice.radii).map(|((name, _), px)| (name.to_string(), format!("{px}px"))));
-    (marks, variables)
 }
 
 /// What the windows are painted with. Its colors stand on the system's accent, which `refresh` hears of later.

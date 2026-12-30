@@ -1,5 +1,4 @@
-// The MCP App frame's pure parts and its notices rendered to a string. The frame, the served document and the bridge
-// over a real origin run in the app, where mcp-app.e2e.ts drives them.
+// The MCP App frame's pure parts and its notices rendered to a string.
 import { describe, expect, test } from "vitest";
 import { newProof } from "./mcp-app-frame.tsx";
 

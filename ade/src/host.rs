@@ -181,14 +181,6 @@ pub fn caller(window: &Window, cx: &App) -> ade_host::shell::Window {
     app(cx).caller(&label(window, cx))
 }
 
-/// The labels of the open windows, the main one first.
-#[cfg(feature = "driver")]
-pub fn labels(cx: &App) -> Vec<String> {
-    let mut labels: Vec<String> = cx.global::<Shared>().0.read(cx).windows.keys().cloned().collect();
-    labels.sort_by_key(|label| (label != "main", label.clone()));
-    labels
-}
-
 pub fn window(label: &str, cx: &App) -> Option<AnyWindowHandle> {
     cx.global::<Shared>().0.read(cx).windows.get(label).copied()
 }
@@ -197,8 +189,6 @@ fn serve(request: Request, cx: &mut App) {
     match request {
         Request::Run(run) => run(),
         Request::Event(event) => {
-            #[cfg(feature = "driver")]
-            crate::e2e::served(&event);
             crate::query::heard(&event, cx);
             let shell = cx.global::<Shared>().0.clone();
             shell.update(cx, |_, cx| cx.emit(event));
@@ -221,11 +211,6 @@ fn serve(request: Request, cx: &mut App) {
         }
         Request::Menu => set_menu(cx),
         Request::Pick { window: label, folder, start, answer } => {
-            #[cfg(feature = "driver")]
-            if let Some(chosen) = cx.default_global::<Chosen>().0.take() {
-                let _ = answer.try_send(Ok(chosen.into_iter().next()));
-                return;
-            }
             let Some(handle) = window(&label, cx) else { return };
             // In the next turn: the window may be the one that asked.
             cx.defer(move |cx| {
@@ -246,20 +231,8 @@ fn serve(request: Request, cx: &mut App) {
     }
 }
 
-/// The files the end to end tests choose next, in place of the system's chooser.
-#[cfg(feature = "driver")]
-#[derive(Default)]
-pub struct Chosen(pub Option<Vec<std::path::PathBuf>>);
-
-#[cfg(feature = "driver")]
-impl Global for Chosen {}
-
 /// What was picked in the system's chooser of files or folders; nothing when it was cancelled.
 pub fn choose(options: PathPromptOptions, cx: &mut App) -> Task<Result<Vec<std::path::PathBuf>, String>> {
-    #[cfg(feature = "driver")]
-    if let Some(chosen) = cx.default_global::<Chosen>().0.take() {
-        return Task::ready(Ok(chosen));
-    }
     let picked = cx.prompt_for_paths(options);
     cx.background_spawn(async move {
         match picked.await {

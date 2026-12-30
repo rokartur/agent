@@ -781,7 +781,7 @@ impl Terminal {
         let (copy, paste, all) = (on(Own::Copy), on(Own::Paste), on(Own::SelectAll));
         // The end to end tests know a terminal's parts by xterm's names for them.
         let class = format!("xterm xterm-screen xterm-rows xterm-helper-textarea xterm-scrollable-element{}", if self.tracks(cx) { " enable-mouse-events" } else { "" });
-        let lines = (window.is_a11y_active() || cfg!(feature = "driver")).then(|| self.grid.rows.iter().map(|row| row.text.trim_end()).collect::<Vec<_>>().join("\n"));
+        let lines = window.is_a11y_active().then(|| self.grid.rows.iter().map(|row| row.text.trim_end()).collect::<Vec<_>>().join("\n"));
         div()
             .id("screen")
             .data("class", class)

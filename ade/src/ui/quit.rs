@@ -248,11 +248,6 @@ fn paint(bounds: Bounds<Pixels>, erased: f32, seconds: f32, background: Hsla, ac
 /// Whether a key that is no modifier is down. macOS sends no key-up while command is held, so it is asked.
 #[cfg(target_os = "macos")]
 fn held() -> bool {
-    // An end to end test holds its keys in the driver; the keyboard of whoever is at this Mac is not its business.
-    #[cfg(feature = "driver")]
-    if ade_host::harness() {
-        return crate::e2e::HOLDING.load(std::sync::atomic::Ordering::Relaxed);
-    }
     #[link(name = "CoreGraphics", kind = "framework")]
     unsafe extern "C" {
         fn CGEventSourceKeyState(state: i32, key: u16) -> bool;

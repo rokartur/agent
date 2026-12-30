@@ -54,8 +54,6 @@ use gpui_kit::{AnyWindowHandle, App, Entity, FocusHandle, Global, Keystroke, Key
 
 use self::dispatch::{Decision, Focus, Keyboard, Undo, backs_out};
 pub use self::press::Press;
-#[cfg(feature = "driver")]
-pub use self::press::sent;
 use self::rules::{Context, KeyState};
 pub use self::rules::{Spec, Stroke};
 use super::kit::toast_stack::{self, Toast};

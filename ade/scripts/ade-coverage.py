@@ -16,7 +16,7 @@ Dynamically extracts canonical registries directly from the current repository t
   12. core_worktree         - ade/core/src/workspace/{plan,job,recover}.rs (Mode, Stage, Event, RecoverKind, Keep)
   13. core_policy           - ade/core/src/policy.rs (Policy fields)
   14. app_flags             - flags of ade/src/bench.rs (asked) and ade/host/src/lib.rs (command, HARNESS)
-  15. window_places_and_e2e - ade/src/ui/nav.rs (Page, BotPlace, Go) + ade/web/e2e/*.e2e.ts suites
+  15. window_places         - ade/src/ui/nav.rs (Page, BotPlace, Go)
   16. window_tests          - plans/ade-tauri-window-tests.md (every window test of 0.1.138)
 
 Until the window was rewritten in gpui, registries 1 to 4, 14 and 15 read ade/web/src and ade/tauri. None was dropped;
@@ -400,13 +400,12 @@ def extract_rust_struct_fields(path: Path, struct_name: str, prefix: str, regist
 
 
 def window_files(root: Path) -> list[tuple[str, str]]:
-    """The window's own source without comments and tests: not the end to end driver or the pieces drawn
-    beside the web page for comparison."""
+    """The window's own source without comments and tests: not the gallery of the controls."""
     base = root / "ade/src"
     out = []
     for p in sorted(base.rglob("*.rs")):
         rel = p.relative_to(base)
-        if rel.parts[0] in {"e2e", "e2e.rs"} or "pieces" in rel.parts or "tests" in rel.parts or rel.name.endswith("tests.rs"):
+        if "pieces" in rel.parts or "tests" in rel.parts or rel.name.endswith("tests.rs"):
             continue
         out.append((p.relative_to(root).as_posix(), strip_rust_comments_and_tests(read_text(p))))
     return out
@@ -676,17 +675,13 @@ def extract_app_flags(root: Path) -> list[RegistryItem]:
     return [RegistryItem(f"Flag.{flag}", "app_flags", rel) for flag, rel in sorted(flags.items())]
 
 
-def extract_window_places_and_e2e(root: Path) -> list[RegistryItem]:
+def extract_window_places(root: Path) -> list[RegistryItem]:
     nav = root / "ade/src/ui/nav.rs"
-    items = [
+    return [
         item
         for enum in ("Page", "BotPlace", "Go")
-        for item in extract_rust_enum_variants(nav, enum, enum, "window_places_and_e2e", root)
+        for item in extract_rust_enum_variants(nav, enum, enum, "window_places", root)
     ]
-    for p in sorted((root / "ade/web/e2e").glob("*.e2e.ts")):
-        rel = p.relative_to(root).as_posix()
-        items.append(RegistryItem(rel, "window_places_and_e2e", rel))
-    return items
 
 
 def extract_window_tests(root: Path) -> list[RegistryItem]:
@@ -721,7 +716,7 @@ ALL_EXTRACTORS = [
     ("core_worktree", extract_core_worktree),
     ("core_policy", extract_core_policy),
     ("app_flags", extract_app_flags),
-    ("window_places_and_e2e", extract_window_places_and_e2e),
+    ("window_places", extract_window_places),
     ("window_tests", extract_window_tests),
 ]
 
@@ -842,11 +837,7 @@ def extract_claimed_tokens(rows: list[TableRow]) -> tuple[set[str], list[tuple[T
 
 
 def is_ade_registry_key(token: str) -> bool:
-    if token.startswith(KNOWN_KEY_PREFIXES):
-        return True
-    if re.fullmatch(r"ade/web/e2e/[^/\s]+\.e2e\.ts", token):
-        return True
-    return False
+    return token.startswith(KNOWN_KEY_PREFIXES)
 
 
 def validate_rows(

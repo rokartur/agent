@@ -273,11 +273,6 @@ impl Workspace {
                 cx.notify();
             }),
             cx.observe_window_activation(window, |workspace, window, cx| {
-                // Every other app that starts beside one under test takes the front from it, also in the middle of a drag.
-                #[cfg(feature = "driver")]
-                if std::env::var_os("ADE_E2E_LISTEN").is_some() {
-                    return;
-                }
                 if window.is_window_active() {
                     query::returned(cx);
                     i18n::returned(cx);

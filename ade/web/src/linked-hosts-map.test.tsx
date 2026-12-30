@@ -1,7 +1,6 @@
 // The map of linked environments, rendered to a string: each computer once, as a button named for what it is to this
 // one, a line for each link, thicker for more access and dashed when it does not answer, the selection, and what a
-// map that cannot link withholds. Zoom, pan, the rectangle and the arrow keys are the model's (`linked-hosts-model`),
-// and e2e/linked-hosts.e2e.ts drives them in the page.
+// map that cannot link withholds. Zoom, pan, the rectangle and the arrow keys are the model's (`linked-hosts-model`).
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, test } from "vitest";
 import { link, linked } from "./linked-hosts-fixtures";

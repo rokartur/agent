@@ -703,50 +703,6 @@ impl Native for Mac {
         unsafe { self.view.reload() };
     }
 
-    #[cfg(feature = "driver")]
-    fn thumb(&self, back: bool, x: f64, y: f64) {
-        use objc2_core_graphics::{CGEvent, CGEventField};
-        for kind in [NSEventType::OtherMouseDown, NSEventType::OtherMouseUp] {
-            let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
-                kind,
-                self.in_window(x, y),
-                NSEventModifierFlags::empty(),
-                NSProcessInfo::processInfo().systemUptime(),
-                self.window_number(),
-                None,
-                0,
-                1,
-                1.,
-            );
-            // AppKit makes an event without the number of its button.
-            let Some(numbered) = event.and_then(|event| event.CGEvent()).and_then(|event| CGEvent::new_copy(Some(&event))) else { return };
-            CGEvent::set_integer_value_field(Some(&numbered), CGEventField::MouseEventButtonNumber, if back { 3 } else { 4 });
-            if let Some(event) = NSEvent::eventWithCGEvent(&numbered) {
-                objc2_app_kit::NSApplication::sharedApplication(main_thread()).sendEvent(&event);
-            }
-        }
-    }
-
-    #[cfg(feature = "driver")]
-    fn crash(&self) {
-        // As a crash ends it: WebKit's own way to end the process is no crash to its delegate.
-        let (process, _) = self.facts();
-        if process > 0 {
-            // SAFETY: a signal to the page's process.
-            unsafe { libc::kill(process, libc::SIGKILL) };
-        }
-    }
-
-    #[cfg(feature = "driver")]
-    fn facts(&self) -> (i32, bool) {
-        // SAFETY: getters of the view and of its inspector.
-        unsafe {
-            let inspector: Option<Retained<AnyObject>> = msg_send![&*self.view, _inspector];
-            let inspected = inspector.is_some_and(|inspector| msg_send![&*inspector, isVisible]);
-            (msg_send![&*self.view, _webProcessIdentifier], inspected)
-        }
-    }
-
     fn zoom(&self) -> f64 {
         // SAFETY: on the main thread.
         unsafe { self.view.pageZoom() }

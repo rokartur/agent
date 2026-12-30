@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { makeDocument, epub, odf } from "../e2e/document-fixture";
+import { makeDocument, epub, odf } from "./document-fixture";
 import { readPackage } from "./file-package";
 import { readDocument, resolvePart } from "./file-documents";
 

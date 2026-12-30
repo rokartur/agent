@@ -12,9 +12,6 @@ use cpal::{ErrorKind, FromSample, SampleFormat, SizedSample, Stream, StreamConfi
 use super::super::decode::{Pcm, decode};
 use super::{Sound, Told};
 
-/// The end to end tests really play and speak, unheard by whoever sits at that computer.
-const QUIET: bool = cfg!(feature = "driver");
-
 /// The sound decoded last for its waveform, which plays next.
 static DECODED: Mutex<Option<(u64, Arc<Pcm>)>> = Mutex::new(None);
 
@@ -40,12 +37,7 @@ pub fn samples(path: &Path) -> Option<Vec<f32>> {
 pub fn open(bytes: &[u8]) -> Option<Box<dyn Sound>> {
     let decoded = held(&DECODED).take().filter(|(of, _)| *of == mark(bytes));
     let pcm = decoded.map_or_else(|| decode(bytes).map(Arc::new), |(_, pcm)| Some(pcm))?;
-    Some(Box::new(Player {
-        play: Arc::new(Mutex::new(Play { tape: Tape::new(pcm), playing: false, silent: 0 })),
-        output: None,
-        #[cfg(feature = "driver")]
-        level: super::heard::level(bytes),
-    }))
+    Some(Box::new(Player { play: Arc::new(Mutex::new(Play { tape: Tape::new(pcm), playing: false, silent: 0 })), output: None }))
 }
 
 /// What the output reads from.
@@ -60,8 +52,6 @@ struct Player {
     play: Arc<Mutex<Play>>,
     /// The open output, and whether it broke.
     output: Option<(Stream, Arc<AtomicBool>)>,
-    #[cfg(feature = "driver")]
-    level: f64,
 }
 
 impl Player {
@@ -85,14 +75,6 @@ impl Sound for Player {
     }
 
     fn play(&mut self, from: f64) -> bool {
-        #[cfg(feature = "driver")]
-        {
-            let speed = held(&self.play).tape.speed as f32;
-            super::heard::played(speed, self.duration(), self.level);
-            if super::heard::hangs() {
-                return true;
-            }
-        }
         {
             let mut play = held(&self.play);
             play.tape.seek(from);
@@ -116,10 +98,6 @@ impl Sound for Player {
     }
 
     fn is_playing(&self) -> bool {
-        #[cfg(feature = "driver")]
-        if super::heard::hangs() {
-            return true;
-        }
         held(&self.play).playing
     }
 }
@@ -150,7 +128,7 @@ fn stream<T: SizedSample + FromSample<f32>>(device: &cpal::Device, config: Strea
                 play.silent += 1;
                 play.playing = play.silent < rate / 10;
             }
-            let [left, right] = next.filter(|_| !QUIET).unwrap_or_default();
+            let [left, right] = next.unwrap_or_default();
             for (channel, sample) in frame.iter_mut().enumerate() {
                 *sample = T::from_sample(match (channels, channel) {
                     (1, _) => (left + right) / 2.,
@@ -279,7 +257,7 @@ mod windows_voice {
     use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize};
     use windows::core::{HSTRING, PCWSTR, PWSTR, w};
 
-    use super::{QUIET, Told};
+    use super::Told;
 
     enum Order {
         Pause,
@@ -325,8 +303,6 @@ mod windows_voice {
 
     fn say(text: &str, wanted: Option<&str>, rate: f32, ready: &mpsc::Sender<()>, orders: &mpsc::Receiver<Order>, tell: &async_channel::Sender<Told>) -> Option<()> {
         let tell = |told: Told| {
-            #[cfg(feature = "driver")]
-            super::super::heard::told(told);
             let _ = tell.try_send(told);
         };
         // SAFETY: plain calls on the thread that made the voice; the text outlives its reading, as the voice goes first.
@@ -338,15 +314,10 @@ mod windows_voice {
             }
             // Chromium's scale: three times as fast is 10.
             speaker.SetRate((10. * rate.ln() / 3_f32.ln()).round().clamp(-10., 10.) as i32).ok()?;
-            if QUIET {
-                speaker.SetVolume(0).ok()?;
-            }
             // SPFEI: the events asked for, with the two flags that must always be there.
             let events = [SPEI_START_INPUT_STREAM, SPEI_WORD_BOUNDARY, SPEI_END_INPUT_STREAM].iter().fold(1 << 30 | 1 << 33, |events: u64, event| events | 1 << event.0);
             speaker.SetNotifyWin32Event().ok()?;
             speaker.SetInterest(events, events).ok()?;
-            #[cfg(feature = "driver")]
-            super::super::heard::utterance(text, wanted, 0.);
             speaker.Speak(&HSTRING::from(text), (SPF_ASYNC.0 | SPF_IS_NOT_XML.0) as u32, None).ok()?;
             ready.send(()).ok()?;
             loop {

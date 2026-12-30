@@ -1,5 +1,5 @@
-//! The gallery of the controls, for a look at them by themselves: `ADE_PIECE=button cargo run --features driver` shows
-//! one's variants in a window. Only a build with the driver has it.
+//! The gallery of the controls, for a look at them by themselves: `ADE_PIECE=button cargo run --features pieces` shows
+//! one's variants in a window. Only a build with the `pieces` feature has it.
 
 mod alert;
 mod badge;

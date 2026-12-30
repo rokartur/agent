@@ -1,5 +1,5 @@
 // The parts of Settings → Client access, rendered to a string: what each state tells the owner and which controls
-// it offers or withholds. The container that calls the app is exercised by e2e/client-access.e2e.ts.
+// it offers or withholds.
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, test } from "vitest";
 import { access } from "./client-access-fixtures";

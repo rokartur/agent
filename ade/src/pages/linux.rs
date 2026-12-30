@@ -48,15 +48,6 @@ pub fn start_gtk() -> Result<(), String> {
     gtk::init().map_err(|error| error.to_string())
 }
 
-/// Lets a page without scripts answer the end to end tests: its own markup still runs none.
-#[cfg(feature = "driver")]
-pub fn answers(view: &wry::WebView) {
-    if let Some(settings) = webkit2gtk::WebViewExt::settings(&view.webview()).filter(|settings| !settings.enables_javascript()) {
-        settings.set_enable_javascript_markup(false);
-        settings.set_enable_javascript(true);
-    }
-}
-
 pub fn builder<'a>(profile: Option<&Path>) -> Result<WebViewBuilder<'a>, String> {
     let builder = match profile {
         Some(profile) => {
@@ -432,37 +423,6 @@ fn event(view: &WebView, kind: gdk::GdkEventType, fill: impl FnOnce(*mut gdk::Gd
     }
 }
 
-#[cfg(feature = "driver")]
-fn press(view: &WebView, button: u32, x: f64, y: f64) {
-    event(view, gdk::GDK_MOTION_NOTIFY, |event, device| {
-        // SAFETY: an event of this kind has these fields.
-        let motion = unsafe { &mut (*event).motion };
-        (motion.x, motion.y, motion.device) = (x, y, device);
-    });
-    for kind in [gdk::GDK_BUTTON_PRESS, gdk::GDK_BUTTON_RELEASE] {
-        event(view, kind, |event, device| {
-            // SAFETY: an event of this kind has these fields.
-            let pressed = unsafe { &mut (*event).button };
-            (pressed.x, pressed.y, pressed.button, pressed.device) = (x, y, button, device);
-        });
-    }
-}
-
-#[cfg(feature = "driver")]
-pub fn click(view: &wry::WebView, x: f64, y: f64) {
-    press(&view.webview(), 1, x, y);
-}
-
-#[cfg(feature = "driver")]
-pub fn wheel(view: &wry::WebView, x: f64, y: f64, by: i32) {
-    event(&view.webview(), gdk::GDK_SCROLL, |event, device| {
-        // SAFETY: an event of this kind has these fields.
-        let scroll = unsafe { &mut (*event).scroll };
-        // WebKitGTK goes 40 px for a step of the wheel.
-        (scroll.x, scroll.y, scroll.direction, scroll.delta_y, scroll.device) = (x, y, gdk::GDK_SCROLL_SMOOTH, f64::from(by) / 40., device);
-    });
-}
-
 fn held(key: &KeyPress) -> gdk::GdkModifierType {
     let flags = [(key.shift, gdk::GDK_SHIFT_MASK), (key.control, gdk::GDK_CONTROL_MASK), (key.alt, gdk::GDK_MOD1_MASK), (key.meta, gdk::GDK_SUPER_MASK)];
     flags.into_iter().filter(|(on, _)| *on).fold(0, |held, (_, flag)| held | flag)
@@ -538,24 +498,6 @@ impl Native for Linux {
 
     fn reload(&self) {
         self.view.reload();
-    }
-
-    #[cfg(feature = "driver")]
-    fn thumb(&self, back: bool, x: f64, y: f64) {
-        press(&self.view, if back { 8 } else { 9 }, x, y);
-    }
-
-    #[cfg(feature = "driver")]
-    fn crash(&self) {
-        self.view.terminate_web_process();
-    }
-
-    #[cfg(feature = "driver")]
-    fn facts(&self) -> (i32, bool) {
-        // `web_view` would take the reference nobody holds yet, and close the inspector with it.
-        // SAFETY: a getter of the view's inspector, on the main thread.
-        let inspected = self.view.inspector().is_some_and(|inspector| unsafe { !webkit2gtk::ffi::webkit_web_inspector_get_web_view(inspector.to_glib_none().0).is_null() });
-        (0, inspected)
     }
 
     fn zoom(&self) -> f64 {

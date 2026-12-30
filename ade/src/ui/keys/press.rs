@@ -120,14 +120,6 @@ fn event_time() -> f64 {
     0.
 }
 
-/// `send` dispatches a keystroke of the end to end tests, which comes from this press.
-#[cfg(feature = "driver")]
-pub fn sent(press: Press, send: impl FnOnce()) {
-    HEARD.set(Some((event_time(), press)));
-    send();
-    HEARD.take();
-}
-
 /// The keymap knows the key under way and left it to the view: the application menu, which macOS asks last and which
 /// shows the same key, must not run it either.
 pub fn leave() {

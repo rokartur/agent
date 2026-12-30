@@ -62,8 +62,6 @@ use gpui_kit::{AnyElement, App, Task, Window};
 
 pub use self::annotate_view::annotate;
 pub use self::kind::mime;
-#[cfg(feature = "driver")]
-pub use self::page::Pages;
 pub use self::page::{Document, Heard, Player};
 pub use self::ports_view::{Ports, forward_ports, forwarded};
 pub use self::tab::Files;

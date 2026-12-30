@@ -30,7 +30,7 @@ pub mod nav;
 pub mod navigation;
 pub mod onboarding;
 pub mod palette;
-#[cfg(feature = "driver")]
+#[cfg(feature = "pieces")]
 pub mod pieces;
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 pub mod primary;

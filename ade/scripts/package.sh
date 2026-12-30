@@ -4,7 +4,7 @@
 # ade-agent, the agent the app brings of its own, the command-line tools it runs (tools.sh), and web, the page phones and
 # browsers get, which `bun run build` makes in ade/web.
 # Prints the download and installed size. Usage: package.sh [--target x86_64-pc-windows-msvc]
-# ADE_PROFILE=debug packages a debug build, for the end to end tests.
+# ADE_PROFILE=debug packages a debug build.
 #
 # An installed Agent takes a package as its update only with the names it already has: Agent.app with the identifier
 # com.rokartur.agent, the folder ADE, and in both the executable ade-tauri, the name from the versions built on Tauri.

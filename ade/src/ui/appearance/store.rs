@@ -190,11 +190,6 @@ impl Store {
         !self.future.is_empty()
     }
 
-    #[cfg(feature = "driver")]
-    pub fn previewing(&self) -> bool {
-        self.preview.is_some() || self.edit.is_some()
-    }
-
     // ---- changes ----
 
     /// Writes the committed state. A newer format on disk is never written over; the change holds for this session.

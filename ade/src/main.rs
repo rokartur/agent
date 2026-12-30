@@ -10,8 +10,6 @@ mod bench;
 mod broadcast;
 mod chooser;
 mod clipboard;
-#[cfg(feature = "driver")]
-mod e2e;
 #[cfg(not(target_os = "macos"))]
 mod hiding;
 mod highlight;
@@ -113,8 +111,6 @@ fn main() {
             }
             Err(error) => {
                 eprintln!("ade: {error}");
-                #[cfg(feature = "driver")]
-                e2e::listen(cx);
                 recovery::open(cx);
             }
         }
@@ -132,8 +128,6 @@ fn start(host: &shell::AppHandle, root: &std::path::Path, store: Store, args: &[
     ui::appearance::follow(cx);
     app_icon::follow(cx);
     ui::settings::memory::bind(cx);
-    #[cfg(feature = "driver")]
-    e2e::listen(cx);
     host::set_menu(cx);
     if let Some(bench) = bench.filter(|bench| *bench != bench::Bench::Start) {
         gpui_kit::open_window(window_options(cx), cx, move |window, cx| {
@@ -175,7 +169,7 @@ fn icon() -> Option<std::sync::Arc<image::RgbaImage>> {
 }
 
 fn open_main(show: bool, cx: &mut App) {
-    #[cfg(feature = "driver")]
+    #[cfg(feature = "pieces")]
     if let Ok(name) = std::env::var("ADE_PIECE") {
         gpui_kit::open_window(window_options(cx), cx, |window, cx| {
             look::install(look::Choice::default(), window, cx);

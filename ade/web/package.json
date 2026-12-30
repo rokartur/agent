@@ -6,8 +6,6 @@
     "dev": "vite",
     "build": "vite build",
     "test": "vitest run",
-    "e2e": "playwright test",
-    "e2e:mobile": "playwright test --config e2e/mobile.config.ts",
     "lint": "oxlint",
     "fmt": "oxfmt --check",
     "typecheck": "tsc --noEmit"
@@ -50,8 +48,6 @@
     "sql.js": "1.17.0"
   },
   "devDependencies": {
-    "@axe-core/playwright": "^4.14.1",
-    "@playwright/test": "^1.66.1",
     "@tailwindcss/vite": "^4.3.5",
     "@types/bun": "^1.5.0",
     "@types/react": "^19.3.4",

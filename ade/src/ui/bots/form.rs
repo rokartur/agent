@@ -88,7 +88,7 @@ fn limit(text: &str, most: u64) -> u64 {
 fn any_avatar() -> u32 {
     use std::hash::{BuildHasher as _, Hasher as _};
     // The page is held against the web's, which draws the first one there too.
-    #[cfg(feature = "driver")]
+    #[cfg(feature = "pieces")]
     if std::env::var_os("ADE_PIECE").is_some() {
         return 1;
     }

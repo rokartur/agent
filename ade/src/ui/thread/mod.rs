@@ -36,8 +36,6 @@ pub mod mentions;
 mod now;
 pub mod permission;
 pub mod plugins;
-#[cfg(feature = "driver")]
-pub mod probe;
 mod prompt_link;
 pub mod prose;
 mod rail;

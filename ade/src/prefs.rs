@@ -218,16 +218,6 @@ pub fn install(cx: &mut App) {
     let (preferences, rest) = parse(storage::get(KEY, cx).as_deref());
     crate::broadcast::set(preferences.broadcast_mode, cx);
     cx.set_global(Current(preferences, rest));
-    // The end to end tests write here from outside, as another window did in the web interface.
-    #[cfg(feature = "driver")]
-    cx.subscribe(&storage::storage(cx), |_, changed, cx| {
-        if changed.0 == KEY {
-            let (preferences, rest) = parse(storage::get(KEY, cx).as_deref());
-            crate::broadcast::set(preferences.broadcast_mode, cx);
-            cx.set_global(Current(preferences, rest));
-        }
-    })
-    .detach();
 }
 
 pub fn get(cx: &App) -> &Preferences {

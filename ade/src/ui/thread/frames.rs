@@ -128,7 +128,7 @@ impl Transcript {
 }
 
 /// Builds a page over this window. A test has no window a page could stand in.
-fn page(_name: SharedString, builder: wry::WebViewBuilder, window: &mut Window, cx: &mut App) -> Result<Entity<WebView>, String> {
+fn page(builder: wry::WebViewBuilder, window: &mut Window, cx: &mut App) -> Result<Entity<WebView>, String> {
     if cfg!(test) {
         return Err("There is no web view in a test.".into());
     }
@@ -139,14 +139,9 @@ fn page(_name: SharedString, builder: wry::WebViewBuilder, window: &mut Window, 
         .with_transparent(true)
         .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
         .with_download_started_handler(|_, _| false);
-    #[cfg(all(feature = "driver", not(target_os = "macos")))]
-    let builder = builder.with_initialization_script_for_main_only(super::probe::LISTENS, false);
     let view = WebView::build(builder, window, cx).map_err(|error| error.to_string())?;
     let _ = view.set_theme(if look(cx).dark { wry::Theme::Dark } else { wry::Theme::Light });
-    let view = crate::pages::part(view, cx);
-    #[cfg(feature = "driver")]
-    super::probe::keep(_name, &view, cx);
-    Ok(view)
+    Ok(crate::pages::part(view, cx))
 }
 
 struct Visual {
@@ -200,7 +195,7 @@ impl Visual {
                 .with_navigation_handler(loads)
                 .with_initialization_script(inert::ROLLS)
                 .with_ipc_handler(move |request| drop(rolled.try_send(request.into_body())));
-            self.page = Some(page(self.name().into(), builder, window, cx));
+            self.page = Some(page(builder, window, cx));
             // It ends with the page, which holds the other side.
             cx.spawn(async move |this, cx| {
                 while let Ok(by) = rolls.recv().await {
@@ -510,7 +505,7 @@ impl AppFrame {
     fn begin(&mut self, id: u64, served: Served, url: String, token: String, window: &mut Window, cx: &mut Context<AppFrame>) -> Result<(), String> {
         let (posted, posts) = async_channel::bounded::<String>(512);
         let builder = wry::WebViewBuilder::new().with_url(url).with_ipc_handler(move |request| drop(posted.try_send(request.into_body())));
-        let view = page(self.title(), builder, window, cx)?;
+        let view = page(builder, window, cx)?;
         let release = (host::app(cx), host::caller(window, cx));
         let heard = cx.spawn_in(window, async move |this, cx| {
             // Its addresses are served for as long as the document runs.

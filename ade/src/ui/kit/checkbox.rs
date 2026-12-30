@@ -65,7 +65,7 @@ impl Checkbox {
         self
     }
 
-    /// Its name for a screen reader and the driver, `aria-label`.
+    /// Its name for a screen reader, `aria-label`.
     pub fn name(mut self, name: impl Into<SharedString>) -> Checkbox {
         self.name = Some(name.into());
         self

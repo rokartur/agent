@@ -69,101 +69,12 @@ pub fn release(window: WindowId, claim: u64, cx: &mut App) {
     }
 }
 
-/// What the end to end tests ask of sounds nobody hears.
-#[cfg(feature = "driver")]
-#[cfg_attr(target_os = "linux", allow(dead_code, reason = "Linux has no voice of the system"))]
-pub mod heard {
-    use std::sync::Mutex;
-    use std::sync::atomic::{AtomicBool, Ordering};
-
-    use serde_json::{Value, json};
-
-    use super::Told;
-
-    struct Heard {
-        played: Vec<Value>,
-        words: Vec<Value>,
-        spoken: Vec<Value>,
-        place: f64,
-        /// What the system's voice says now.
-        text: Vec<u16>,
-    }
-
-    static HEARD: Mutex<Heard> = Mutex::new(Heard { played: Vec::new(), words: Vec::new(), spoken: Vec::new(), place: 0., text: Vec::new() });
-    /// The output takes sounds and moves none, as a device that hangs.
-    static HANGS: AtomicBool = AtomicBool::new(false);
-
-    pub fn hang(hangs: bool) {
-        HANGS.store(hangs, Ordering::Relaxed);
-    }
-
-    pub fn hangs() -> bool {
-        HANGS.load(Ordering::Relaxed)
-    }
-
-    /// How loud a WAV of 16 bits a sample is on the whole; 0 for any other sound.
-    pub fn level(bytes: &[u8]) -> f64 {
-        let Some(samples) = bytes.get(44..).filter(|_| bytes.starts_with(b"RIFF")) else { return 0. };
-        let samples = samples.as_chunks::<2>().0.iter().map(|sample| f64::from(i16::from_le_bytes([sample[0], sample[1]])) / 32_768.);
-        let (sum, count) = samples.fold((0., 0_u32), |(sum, count), sample| (sum + sample * sample, count + 1));
-        (sum / f64::from(count.max(1))).sqrt()
-    }
-
-    pub fn played(rate: f32, seconds: f64, level: f64) {
-        HEARD.lock().unwrap().played.push(json!({"rate": rate, "seconds": seconds, "level": level}));
-    }
-
-    /// How far the sound is.
-    pub fn place(at: f64) {
-        HEARD.lock().unwrap().place = at;
-    }
-
-    /// The word a reading shows now.
-    pub fn word(word: &str) {
-        let mut heard = HEARD.lock().unwrap();
-        if heard.words.last().is_none_or(|last| last["word"] != word) {
-            let at = heard.place;
-            heard.words.push(json!({"word": word, "at": at}));
-        }
-    }
-
-    pub fn utterance(text: &str, voice: Option<&str>, volume: f32) {
-        let mut heard = HEARD.lock().unwrap();
-        heard.text = text.encode_utf16().collect();
-        heard.spoken.push(json!({"voice": voice, "volume": volume, "ended": 0, "words": []}));
-    }
-
-    pub fn told(told: Told) {
-        let mut heard = HEARD.lock().unwrap();
-        let word = match told {
-            Told::Word(at, length) => heard.text.get(at..at + length).map(String::from_utf16_lossy),
-            _ => None,
-        };
-        let Some(last) = heard.spoken.last_mut() else { return };
-        if told == Told::Ended {
-            last["ended"] = json!(last["ended"].as_u64().unwrap_or(0) + 1);
-        }
-        if let (Some(word), Some(words)) = (word, last["words"].as_array_mut()) {
-            words.push(word.into());
-        }
-    }
-
-    pub fn all() -> Value {
-        let heard = HEARD.lock().unwrap();
-        json!({"played": heard.played, "words": heard.words, "spoken": heard.spoken})
-    }
-}
-
 #[cfg(target_os = "macos")]
 pub use mac as platform;
 #[cfg(not(target_os = "macos"))]
 pub use other as platform;
 pub use platform::samples;
 
-// An end to end test can put a silent voice in the system's place, and runs on computers without a sound output.
-#[cfg(feature = "driver")]
-pub use crate::e2e::voice::{System, open, voices};
-#[cfg(not(feature = "driver"))]
 pub use platform::{System, open, voices};
 
 #[cfg(target_os = "macos")]
@@ -180,10 +91,8 @@ pub mod mac {
 
     /// The rate of an utterance at the speed 1, `AVSpeechUtteranceDefaultSpeechRate`.
     const SPEECH_RATE: f32 = 0.5;
-    /// The end to end tests really play and speak, unheard by whoever sits at that computer.
-    const QUIET: bool = cfg!(feature = "driver");
 
-    struct Player(Retained<AVAudioPlayer>, #[cfg(feature = "driver")] f64);
+    struct Player(Retained<AVAudioPlayer>);
 
     /// The sound of a file's bytes, None for what the system cannot decode.
     pub fn open(bytes: &[u8]) -> Option<Box<dyn Sound>> {
@@ -192,16 +101,9 @@ pub mod mac {
         let player = unsafe {
             let player = AVAudioPlayer::initWithData_error(AVAudioPlayer::alloc(), &data).ok()?;
             player.setEnableRate(true);
-            if QUIET {
-                player.setVolume(0.);
-            }
             player.prepareToPlay().then_some(player)?
         };
-        Some(Box::new(Player(
-            player,
-            #[cfg(feature = "driver")]
-            super::heard::level(bytes),
-        )))
+        Some(Box::new(Player(player)))
     }
 
     impl Sound for Player {
@@ -214,13 +116,6 @@ pub mod mac {
         }
 
         fn play(&mut self, from: f64) -> bool {
-            #[cfg(feature = "driver")]
-            {
-                super::heard::played(unsafe { self.0.rate() }, self.duration(), self.1);
-                if super::heard::hangs() {
-                    return true;
-                }
-            }
             unsafe {
                 self.0.setCurrentTime(from);
                 self.0.play()
@@ -236,10 +131,6 @@ pub mod mac {
         }
 
         fn is_playing(&self) -> bool {
-            #[cfg(feature = "driver")]
-            if super::heard::hangs() {
-                return true;
-            }
             unsafe { self.0.isPlaying() }
         }
     }
@@ -304,8 +195,6 @@ pub mod mac {
 
     impl Listener {
         fn tell(&self, told: Told) {
-            #[cfg(feature = "driver")]
-            super::heard::told(told);
             let _ = self.ivars().tell.try_send(told);
         }
     }
@@ -324,16 +213,11 @@ pub mod mac {
             unsafe {
                 let utterance = AVSpeechUtterance::speechUtteranceWithString(&NSString::from_str(text));
                 utterance.setRate(SPEECH_RATE * rate);
-                if QUIET {
-                    utterance.setVolume(0.);
-                }
                 if let Some(wanted) = voice {
                     let known = AVSpeechSynthesisVoice::speechVoices();
                     let voice = known.iter().find(|voice| voice.identifier().to_string() == wanted || voice.name().to_string() == wanted)?;
                     utterance.setVoice(Some(&voice));
                 }
-                #[cfg(feature = "driver")]
-                super::heard::utterance(text, utterance.voice().map(|voice| voice.name().to_string()).as_deref(), utterance.volume());
                 let listener = Listener::alloc().set_ivars(Heard { tell });
                 let listener: Retained<Listener> = msg_send![super(listener), init];
                 let synthesizer = AVSpeechSynthesizer::new();

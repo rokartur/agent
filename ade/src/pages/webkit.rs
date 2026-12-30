@@ -129,15 +129,6 @@ pub trait Native {
     fn back(&self);
     fn forward(&self);
     fn reload(&self);
-    /// A press of a mouse's thumb button at a point of the page, for the end to end tests.
-    #[cfg(feature = "driver")]
-    fn thumb(&self, back: bool, x: f64, y: f64);
-    /// Ends the page's process, for the end to end tests.
-    #[cfg(feature = "driver")]
-    fn crash(&self);
-    /// Its process and whether the inspector shows, for the end to end tests.
-    #[cfg(feature = "driver")]
-    fn facts(&self) -> (i32, bool);
     /// How many of its view's pixels one of the page's is.
     fn zoom(&self) -> f64;
     /// Turns the page's sound off or on, and says what it then is.

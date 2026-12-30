@@ -2,7 +2,7 @@
 //! the same name there, with its variants, sizes and states. How they behave (focus, keys, what a screen reader hears)
 //! comes from the kit's unstyled primitives, `gpui_kit::base`; how they look is here, in the web's own numbers.
 //!
-//! `cargo run --features driver` with `ADE_PIECE=<name>` shows one alone; `ui::pieces` has their variants.
+//! `cargo run --features pieces` with `ADE_PIECE=<name>` shows one alone; `ui::pieces` has their variants.
 
 pub mod alert;
 pub mod badge;
@@ -140,7 +140,7 @@ fn off(color: Hsla, look: &Look) -> Hsla {
 }
 
 /// What the end to end tests know a kit's button by, for the button to hold: it stands in an element of its own that hides
-/// the data given to it, so a child without a size has them for it (`read` in `web/e2e/gpui/tree.ts`).
+/// the data given to it, so a child without a size has them for it.
 pub fn known_by(data: impl IntoIterator<Item = (&'static str, String)>) -> Div {
     data.into_iter().fold(div().absolute().size_0().data("of-parent", ""), |says, (name, value)| says.data(name, value))
 }

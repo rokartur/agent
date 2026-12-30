@@ -381,16 +381,6 @@ impl Engine {
         }
     }
 
-    #[cfg(feature = "driver")]
-    pub fn thumb(&self, back: bool, x: f64, y: f64) {
-        press(&self.view, if back { "back" } else { "forward" }, x, y);
-    }
-
-    #[cfg(feature = "driver")]
-    pub fn crash(&self) {
-        self.protocol("Page.crash", &json!({}), |_| {});
-    }
-
     pub fn call(&self, method: &str, params: &Value, reply: Reply) {
         if method == "Page.handleJavaScriptDialog" && self.answer_dialog(params["accept"] == true, params["promptText"].as_str().unwrap_or_default()) {
             return drop(reply.try_send(Ok(json!({}))));
@@ -420,45 +410,6 @@ fn protocol(view: &ICoreWebView2, method: &str, params: &Value, answer: impl FnO
     {
         answer(Err(error.message()));
     }
-}
-
-#[cfg(feature = "driver")]
-fn press(view: &ICoreWebView2, button: &str, x: f64, y: f64) {
-    for kind in ["mouseMoved", "mousePressed", "mouseReleased"] {
-        let button = if kind == "mouseMoved" { "none" } else { button };
-        protocol(view, "Input.dispatchMouseEvent", &json!({ "type": kind, "x": x, "y": y, "button": button, "clickCount": 1 }), |_| {});
-    }
-}
-
-/// Whether a DevTools window inspects the page at `address`: only its title says so.
-#[cfg(feature = "driver")]
-pub fn inspected(address: &str) -> bool {
-    use windows::Win32::Foundation::{HWND, LPARAM};
-    use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowTextW};
-    unsafe extern "system" fn read(window: HWND, titles: LPARAM) -> BOOL {
-        let mut title = [0; 512];
-        // SAFETY: `titles` is the vector below, which outlives the call.
-        unsafe {
-            let length = GetWindowTextW(window, &mut title) as usize;
-            (*(titles.0 as *mut Vec<String>)).push(String::from_utf16_lossy(&title[..length]));
-        }
-        true.into()
-    }
-    let mut titles: Vec<String> = Vec::new();
-    // SAFETY: the callback runs only during the call.
-    let _ = unsafe { EnumWindows(Some(read), LPARAM(&raw mut titles as isize)) };
-    let page = address.split_once("://").map_or(address, |(_, page)| page).trim_end_matches('/');
-    titles.iter().any(|title| title.starts_with("DevTools") && title.contains(page))
-}
-
-#[cfg(feature = "driver")]
-pub fn click(view: &wry::WebView, x: f64, y: f64) {
-    press(&view.webview(), "left", x, y);
-}
-
-#[cfg(feature = "driver")]
-pub fn wheel(view: &wry::WebView, x: f64, y: f64, by: i32) {
-    protocol(&view.webview(), "Input.dispatchMouseEvent", &json!({ "type": "mouseWheel", "x": x, "y": y, "deltaX": 0, "deltaY": by }), |_| {});
 }
 
 /// A cookie as `Network.setCookie` takes it.

@@ -240,8 +240,6 @@ impl Browser {
         let shown = nav::shown(window, cx);
         let known = agent.as_deref().and_then(|agent| agents::tab(agent, cx));
         let this = cx.weak_entity();
-        #[cfg(feature = "driver")]
-        cx.default_global::<Known>().0.push(this.clone());
         let toolbar = {
             let this = this.clone();
             cx.new(|cx| {
@@ -1527,19 +1525,4 @@ impl Browser {
             self.act(if back { BrowserAction::Back } else { BrowserAction::Forward }, cx);
         }
     }
-}
-
-/// Every browser tab there is.
-#[cfg(feature = "driver")]
-#[derive(Default)]
-struct Known(Vec<WeakEntity<Browser>>);
-
-#[cfg(feature = "driver")]
-impl gpui_kit::Global for Known {}
-
-/// What each browser tab says of itself, those the window does not draw too: for the end to end tests.
-#[cfg(feature = "driver")]
-pub fn told(cx: &App) -> Vec<std::collections::HashMap<&'static str, String>> {
-    let known = cx.try_global::<Known>().into_iter().flat_map(|known| &known.0);
-    known.filter_map(|tab| Some(tab.upgrade()?.read(cx).told(cx).into_iter().collect())).collect()
 }

@@ -156,10 +156,6 @@ fn flush(this: &Entity<Draft>, cx: &mut App) -> Task<Result<(), String>> {
 /// Saves a copy over the one of `expected`, or removes that one.
 async fn store(session: String, path: String, expected: Option<String>, text: Option<String>, cx: &mut AsyncApp) -> Result<Option<String>, String> {
     let removes = text.is_none();
-    #[cfg(feature = "driver")]
-    if removes {
-        crate::e2e::REMOVAL.waits(cx).await;
-    }
     let (id, file, of) = (session.clone(), path.clone(), expected.clone());
     let saving = cx.update(|cx| host::call(move |app| async move { save_editor_draft(app.state(), id, file, of, text).await }, cx));
     let error = match saving.await {

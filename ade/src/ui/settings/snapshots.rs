@@ -128,19 +128,13 @@ thread_local! {
     static HEARD: RefCell<Option<async_channel::Sender<Vec<&'static str>>>> = const { RefCell::new(None) };
 }
 
-#[cfg(any(feature = "driver", all(target_os = "macos", not(test))))]
+#[cfg(all(target_os = "macos", not(test)))]
 fn tell(down: Vec<&'static str>) {
     HEARD.with_borrow(|heard| {
         if let Some(heard) = heard {
             let _ = heard.try_send(down);
         }
     });
-}
-
-/// The modifier keys a test holds down, by their places.
-#[cfg(feature = "driver")]
-pub fn held(places: &[&str]) {
-    tell(MODIFIERS.iter().map(|(_, name)| *name).filter(|name| places.contains(name)).collect());
 }
 
 /// Listens for the modifier keys from now on, for as long as the app runs. gpui tells a window only that Shift is down:
@@ -225,10 +219,6 @@ fn record(recorder: &Entity<Recorder>, focus: &FocusHandle, window: &mut Window,
         });
         // The keys belong to another app as soon as it has the front.
         let behind = cx.observe_window_activation(window, |_, window, cx| {
-            #[cfg(feature = "driver")]
-            if crate::e2e::FRONT.load(std::sync::atomic::Ordering::Relaxed) {
-                return;
-            }
             if !window.is_window_active() {
                 let recorder = cx.entity();
                 cx.defer(move |cx| stop(&recorder, cx));
