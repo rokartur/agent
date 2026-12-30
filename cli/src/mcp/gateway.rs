@@ -1,7 +1,7 @@
 //! A stdio tools gateway for approved, signed-in global HTTP servers. Neither the
 //! launch arguments nor the MCP handshake contains a bearer or refresh token.
 use super::{
-    client::{Client, Launch},
+    client::{Client, Launch, NEVER},
     config, oauth, vault,
 };
 use serde_json::{Value, json};
@@ -74,7 +74,7 @@ fn run_protocol(name: &str, home: &Path, cwd: &Path, server: (String, Value)) ->
         let result = match method {
             "initialize" if upstream.is_none() => {
                 let connected =
-                    launch(home, name, &server.0, &server.1).and_then(|launch| Client::connect(&launch, home, |_| {})).map_err(|_| "MCP server unavailable. Check its login and headers.")?;
+                    launch(home, name, &server.0, &server.1).and_then(|launch| Client::connect(&launch, home, &NEVER, |_| {})).map_err(|_| "MCP server unavailable. Check its login and headers.")?;
                 upstream = Some(connected);
                 Ok(json!({"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"ade-mcp-gateway","version":env!("CARGO_PKG_VERSION")}}))
             }
