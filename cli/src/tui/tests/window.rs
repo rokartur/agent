@@ -549,7 +549,13 @@ fn start_worker(app: &mut App, messages: Vec<Value>) -> Receiver<Msg> {
     app.events = events.clone();
     app.stream.reset(&app.session_id, false, &agent.history.messages, app.cwd.clone(), agent.last_context_tokens);
     worker::spawn_worker(agent, app.settings.clone(), std::thread::spawn(crate::api::Listing::default), ResumeOptions::default(), work, events);
-    app.handle(inbox.recv_timeout(Duration::from_secs(3)).unwrap());
+    // It settles on the cached catalog, then again on the lists.
+    let mut settled = 0;
+    while settled < 2 {
+        let msg = inbox.recv_timeout(Duration::from_secs(8)).unwrap();
+        settled += usize::from(matches!(msg, Msg::ModelSettled { .. }));
+        app.handle(msg);
+    }
     inbox
 }
 
@@ -566,8 +572,7 @@ fn a_memory_index_over_the_limit_warns_at_start_and_in_status() {
             rows[start..].iter().take_while(|row| !text(row).starts_with("MCP")).map(|row| (row[1].text.replace('\\', "/").replace("%USERPROFILE%", "~"), row[1].style)).collect()
         };
         assert_eq!(memory(app), [("Not loaded yet".into(), BRIGHT)]);
-        let inbox = start_worker(app, vec![]);
-        app.handle(inbox.recv_timeout(Duration::from_secs(3)).unwrap());
+        start_worker(app, vec![]);
         let Some(Item::System { source, text, tone: Tone::Warn }) = app.entries.last().map(|entry| &entry.item) else { panic!("no warning") };
         assert!(source == "memory" && text.contains("is over the load limit: 200 of 201 lines loaded"), "{source}: {text}");
         assert_eq!(
