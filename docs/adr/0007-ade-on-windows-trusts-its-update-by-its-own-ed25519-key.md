@@ -43,3 +43,7 @@ If the traffic becomes a problem, the first step is not a binary patch. `update-
 ## Note, 2026-12-27: the app is native again (ADR 0011)
 
 The gpui app keeps the addendum's package and its names, so an installed Tauri build updates into it: the folder `ADE` with the executable `ade-tauri`, `update-manifest` and `update-manifest.sig`, and `Agent.app` with the same identifier. CEF's files are gone from the folder, which now holds the executable and `web`, the page phones get. The signer is `scripts/sign-update.py`, run by `scripts/package.sh`, and the public half is in `ade/host/src/updates/manifest.rs`.
+
+## Note, 2026-12-30: the executables carry Authenticode too
+
+A release signs `ade.exe`, `ade-agent.exe` and the installer `Agent.exe` with the Certum certificate RSCode's releases use (`ade/scripts/sign-windows.ps1`), so Windows names the publisher. An update is still trusted by the Ed25519 key alone: the manifest is made after the executables are signed.

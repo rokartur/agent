@@ -101,4 +101,4 @@ jobs:
           merge-multiple: true
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" ADE-* --repo "$GITHUB_REPOSITORY"
+        run: gh release upload "$GITHUB_REF_NAME" ADE-* Agent.* --repo "$GITHUB_REPOSITORY"
