@@ -1,26 +1,27 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-bot="bea">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>agent: hit a limit, keep working</title>
-<meta name="description" content="A 25 MB coding agent that moves to your next Claude, ChatGPT or Copilot account at a limit, and uses less than half the tokens of Claude Code.">
+<title>agent: put a bot on it</title>
+<meta name="description" content="Coding bots for your desktop and terminal. They take bugs, reviews and chores, on the Claude, ChatGPT and Copilot plans you already pay for.">
 <link rel="canonical" href="https://agent.rokartur.com/">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/radio-canada-big.woff2" as="font" type="font/woff2" crossorigin>
 <meta name="theme-color" content="#ffffff">
 <meta name="color-scheme" content="light">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="agent">
 <meta property="og:url" content="https://agent.rokartur.com/">
-<meta property="og:title" content="agent: hit a limit, keep working">
-<meta property="og:description" content="A 25 MB coding agent that moves to your next Claude, ChatGPT or Copilot account at a limit, and uses less than half the tokens of Claude Code.">
+<meta property="og:title" content="agent: put a bot on it">
+<meta property="og:description" content="Coding bots for your desktop and terminal. They take bugs, reviews and chores, on the Claude, ChatGPT and Copilot plans you already pay for.">
 <meta name="twitter:card" content="summary">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
   "name": "agent",
-  "description": "A 25 MB coding agent that moves to your next Claude, ChatGPT or Copilot account at a limit, and uses less than half the tokens of Claude Code.",
+  "description": "Coding bots for your desktop and terminal. They take bugs, reviews and chores, on the Claude, ChatGPT and Copilot plans you already pay for.",
   "url": "https://agent.rokartur.com/",
   "applicationCategory": "DeveloperApplication",
   "operatingSystem": "macOS, Linux, Windows",
@@ -30,205 +31,329 @@
 }
 </script>
 <style>
-  :root { --ink: #0a0a0a; --muted: #595959; --tone: #f3f3f1; --tone-2: #e9e9e6; --ease: cubic-bezier(.2, 0, 0, 1); }
-  * { box-sizing: border-box; }
-  html { scroll-behavior: smooth; }
-  body { margin: 0; background: #fff; color: var(--ink); font: 17px/1.55 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased; }
-  a { color: inherit; }
-  :focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
-  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .9em; }
-  p code, dd code { background: var(--tone); padding: 1px 5px; }
-
-  nav { display: flex; justify-content: space-between; align-items: center; gap: 24px; padding: 28px 32px; font-size: 15px; }
-  nav .links { display: flex; gap: 24px; }
-  nav a { text-decoration: none; transition: opacity 150ms var(--ease); }
-  nav a:hover { opacity: .6; }
-  .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 17px; }
-
-  .col { width: min(600px, calc(100% - 40px)); margin-left: max(20px, 22vw); }
-  h1 { margin: 24vh 0 24px; width: max-content; max-width: calc(100vw - 40px); font-size: clamp(44px, 5.6vw, 84px); line-height: 1; letter-spacing: -.045em; font-weight: 650; }
-  .sub { margin: 0 0 40px; font-size: 19px; }
-  .cmd { all: unset; box-sizing: border-box; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 16px; width: 100%; padding: 16px 18px; background: var(--tone); white-space: nowrap; transition: background-color 150ms var(--ease), transform 150ms var(--ease); }
-  .cmd:hover { background: var(--tone-2); }
-  .cmd:active { transform: scale(.99); }
-  .cmd:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
-  .cmd code { font-size: 14px; }
-  .cmd .prompt { color: var(--muted); }
-  .cmd .status { text-align: right; color: var(--muted); font-size: 14px; }
-
-  section { margin-top: 200px; }
-  h2 { margin: 0 0 16px; font-size: 30px; line-height: 1.15; letter-spacing: -.025em; font-weight: 650; }
-  p { margin: 0 0 16px; }
-  .small { font-size: 14px; color: var(--muted); }
-
-  .choices { display: flex; flex-wrap: wrap; gap: 6px; margin: 24px 0 8px; }
-  .choices + .choices { margin-top: 0; }
-  .choices button { all: unset; cursor: pointer; padding: 6px 12px; font-size: 15px; background: var(--tone); transition: background-color 150ms var(--ease), color 150ms var(--ease); }
-  .choices button:hover { background: var(--tone-2); }
-  .choices button[aria-pressed="true"] { background: var(--ink); color: #fff; }
-  .choices button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-  .task-note { margin: 16px 0; font-size: 15px; color: var(--muted); }
-  .bar { display: grid; grid-template-columns: 110px 1fr 96px; gap: 14px; align-items: center; padding: 7px 0; font-size: 16px; }
-  .bar i { display: block; height: 6px; background: var(--tone); }
-  .bar i b { display: block; height: 100%; background: #b5b5b5; transition: width 400ms var(--ease); }
-  .bar.me { font-weight: 650; }
-  .bar.me i b { background: var(--ink); }
-  .bar span:last-child { text-align: right; font-variant-numeric: tabular-nums; }
-
-  .panel { margin-top: 24px; padding: 18px; background: #111; color: #ddd; font-size: 15px; line-height: 1.9; }
-  .panel div { display: flex; justify-content: space-between; padding: 0 8px; }
-  .panel .selected { background: #2b2b2b; color: #fff; }
-  .panel .dim { color: #8a8a8a; }
-
-  dl { margin: 24px 0 0; }
-  dt { margin-top: 22px; font-weight: 650; }
-  dd { margin: 4px 0 0; }
-
-  footer { margin-top: 200px; padding: 40px 0 48px; display: flex; flex-wrap: wrap; gap: 12px 24px; font-size: 15px; color: var(--muted); }
-
-  .js .rise { opacity: 0; transform: translateY(20px); transition: opacity 500ms var(--ease), transform 500ms var(--ease); }
-  .js .rise.in { opacity: 1; transform: none; }
-  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .js .rise { opacity: 1; transform: none; transition: none; } .bar i b { transition: none; } }
-  @media (max-width: 860px) {
-    nav { padding: 20px; }
-    .col { margin-left: 20px; }
-    h1 { margin-top: 16vh; width: auto; }
-    section, footer { margin-top: 120px; }
-    .bar { grid-template-columns: 90px 1fr 84px; font-size: 15px; }
+  @font-face { font-family: "Radio Canada Big"; src: url(/radio-canada-big.woff2) format("woff2"); font-weight: 400 700; font-display: swap; }
+  @property --bot { syntax: "<color>"; inherits: true; initial-value: #d2602a; }
+  @property --x { syntax: "<number>"; inherits: true; initial-value: 0; }
+  @property --y { syntax: "<number>"; inherits: true; initial-value: 0; }
+  @property --lid { syntax: "<number>"; inherits: true; initial-value: 1; }
+  :root {
+    --ink: #0b0b0d; --soft: #55555e; --shade: color-mix(in oklab, var(--bot) 15%, #e4e4ea); --pill: #cfcfd8;
+    --glass: linear-gradient(transparent, #050506) #17171b; --on-glass: #d6d6dc;
+    --lift: 0 26px 44px -14px color-mix(in oklab, color-mix(in oklab, var(--bot) 55%, var(--ink)) 60%, transparent);
+    --edge: max(40px, (100vw - 1360px) / 2);
+    --out: cubic-bezier(.16, 1, .3, 1); --spring: cubic-bezier(.3, 1.6, .6, 1);
+    transition: --bot .7s var(--out);
   }
-  @media (max-width: 600px) { .cmd { white-space: normal; align-items: flex-end; } .cmd code { min-width: 0; font-size: 13px; } }
-  @media (max-width: 480px) { nav .links a:nth-child(3) { display: none; } }
+  /* The colours of ade/web/src/bots-figures.ts, and where each bot is in app.webp. */
+  [data-bot="bea"] { --bot: #d2602a; --left: 9.4%; --top: 19.6%; }
+  [data-bot="rex"] { --bot: #2f6fe0; --left: 15.3%; --top: 19.6%; }
+  [data-bot="moss"] { --bot: #db3f86; --left: 9.4%; --top: 29.3%; }
+  [data-bot="tilly"] { --bot: #33803f; --left: 3.5%; --top: 29.3%; }
+  [data-bot="otto"] { --bot: #7257e8; --left: 3.5%; --top: 19.6%; }
+  * { box-sizing: border-box; margin: 0; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { background: #fff; color: var(--ink); font: 400 19px/1.45 "Radio Canada Big", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
+  ::selection { background: var(--ink); color: #fff; }
+  :focus-visible { outline: 3px solid var(--ink); outline-offset: 5px; }
+  a { color: inherit; text-underline-offset: .18em; text-decoration-thickness: 1px; }
+  a:hover { text-decoration-thickness: 2px; }
+  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .88em; }
+  i { font-style: normal; }
+  svg { fill: currentColor; }
+  h1, h2 { font-weight: 600; }
+  h2 { font-size: clamp(46px, 5.4vw, 78px); letter-spacing: -.02em; line-height: 1.06; text-wrap: balance; }
+  .icon { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+  .hero { min-height: 100svh; padding: 0 var(--edge); display: grid; grid-template: auto 1fr / 1fr auto; column-gap: 48px; background: linear-gradient(#fff 12%, var(--shade)); }
+  nav { grid-column: 1 / -1; padding-top: 30px; display: flex; justify-content: space-between; align-items: center; font-size: 18px; }
+  nav a { text-decoration: none; }
+  nav div { display: flex; gap: 28px; }
+  nav div a:hover { text-decoration: underline; }
+  .brand { display: flex; align-items: center; gap: 11px; font-weight: 600; font-size: 25px; letter-spacing: -.02em; }
+  .brand svg { height: 26px; }
+  .copy { align-self: end; padding: 24px 0 62px; }
+  h1 { font-size: clamp(58px, min(9.2vw, 14.7svh), 132px); letter-spacing: -.03em; line-height: .96; white-space: nowrap; }
+  .copy p { max-width: 25em; margin-top: 30px; font-size: 21px; text-wrap: pretty; }
+
+  .eyes { --h: clamp(400px, min(71svh, 44.4vw), 760px); align-self: center; display: flex; align-items: center; gap: calc(var(--h) * .17); padding: 24px 26px 56px 0; }
+  .eye { width: calc(var(--h) * .45); height: var(--h); padding: calc(var(--h) * .19) 0 calc(var(--h) * .15); display: flex; flex-direction: column; align-items: center; border-radius: 999px; background: var(--glass); color: #fff; box-shadow: var(--lift), inset 0 1px 1px rgb(255 255 255 / .22); font-size: clamp(13px, calc(var(--h) / 40), 19px); line-height: 1.6; text-align: center; text-decoration: none; transition: background-color .3s; }
+  .eye + .eye { width: calc(var(--h) * .39); height: calc(var(--h) * .94); }
+  .eye:hover { background-color: #33333b; }
+  .eye b { font-weight: 600; font-size: 2.1em; letter-spacing: -.01em; line-height: 1.1; }
+  .eye span { margin-top: calc(var(--h) * .1); color: var(--on-glass); font-size: 1.1em; }
+  .eye code { max-width: 19.5ch; margin-top: calc(var(--h) * .1); color: var(--on-glass); font-size: min(.94em, var(--h) / 33); line-height: 1.75; }
+  .eye strong { max-width: 85%; margin-top: auto; font-weight: 600; font-size: 1.25em; text-wrap: balance; }
+  .eye .icon { display: block; width: 1.7em; height: 1.7em; margin: 0 auto .5em; }
+  .check, .done .copy { display: none; }
+  .done .check { display: inline; }
+  @media (prefers-reduced-motion: no-preference) {
+    html { scroll-behavior: smooth; }
+    .eye { translate: calc(var(--x) * 14px) calc(var(--y) * 12px); animation: wake .9s var(--out) backwards; transition: --x .5s var(--out), --y .5s var(--out), scale .45s var(--spring), background-color .3s; }
+    .eye:hover { scale: 1.025; }
+    .eye:active { scale: .97; }
+    .brand svg { transition: --x .5s var(--out), --y .5s var(--out); }
+    .cast svg { transition: --x .5s var(--out), --y .5s var(--out), scale .5s var(--spring), rotate .5s var(--spring); }
+    .cast .on svg { scale: 1.22; rotate: -5deg; animation: blink .32s ease-in-out .08s; }
+    .gaze { translate: calc(var(--x) * 1.7px) calc(var(--y) * 1.5px); scale: 1 var(--lid); transform-box: fill-box; transform-origin: center; }
+    #mark .gaze { translate: calc(var(--x) * 16px) calc(var(--y) * 20px); }
+    .spot { transition: left .6s var(--out), top .6s var(--out), opacity .4s; }
+    @keyframes wake { from { scale: 1 .02; } }
+    @keyframes blink { 50% { --lid: .08; } }
+  }
+
+  .bots { padding: 110px var(--edge) 0; background: linear-gradient(var(--shade), #fff); }
+  .bots header { display: grid; grid-template-columns: 1fr 1.12fr; gap: 48px; align-items: end; }
+  .cast { font-size: clamp(22px, 2.1vw, 30px); line-height: 1.62; letter-spacing: -.015em; text-wrap: pretty; }
+  .cast span { margin-left: -.12em; padding: .1em .3em .14em .12em; border-radius: .7em; -webkit-box-decoration-break: clone; box-decoration-break: clone; transition: background-color .45s; }
+  .cast .on { background: rgb(255 255 255 / .55); }
+  .cast b { font-weight: 600; white-space: nowrap; }
+  .cast svg { width: 1.25em; height: 1.25em; margin-right: .22em; vertical-align: -.27em; overflow: visible; fill: var(--bot); transform-origin: 50% 90%; }
+  .window { position: relative; margin-top: 64px; }
+  .spot { position: absolute; left: var(--left); top: var(--top); width: 6%; aspect-ratio: 1; translate: -50% -50%; border-radius: 22%; opacity: 0; box-shadow: 0 0 0 2.5px var(--bot), 0 0 34px 8px color-mix(in oklab, var(--bot) 50%, transparent); }
+  .bots:has(.on) .spot { opacity: 1; }
+  .app { display: block; width: 100%; height: auto; border-radius: 18px; box-shadow: 0 60px 90px -40px rgb(11 11 13 / .45), 0 8px 30px rgb(11 11 13 / .1); }
+  .ways { margin-top: 64px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 48px; }
+  .ways p { max-width: 27em; text-wrap: pretty; }
+
+  .plan { padding: 150px var(--edge) 0; display: grid; grid-template-columns: 1fr 1fr; gap: 72px 100px; }
+  .plan h2 { grid-column: 1 / -1; }
+  .plan figcaption { margin-top: 34px; max-width: 30em; text-wrap: pretty; }
+  .cost, .accounts { display: flex; width: 100%; max-width: 545px; }
+  .cost { aspect-ratio: 1152 / 1068; padding: 0; gap: 4%; list-style: none; }
+  .cost li { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; text-align: center; line-height: 1.1; }
+  .cost span { height: 54px; padding-top: 12px; }
+  .cost b { height: calc(var(--c) / 7.39 * (100% - 54px)); padding-top: 46px; border-radius: 999px; background: var(--pill); font-weight: 600; font-size: 26px; letter-spacing: -.03em; }
+  .cost li:first-child { font-weight: 600; }
+  .cost li:first-child b { background: var(--glass); color: #fff; box-shadow: var(--lift); }
+  .accounts { height: auto; border-radius: 18px; box-shadow: 0 40px 70px -34px rgb(11 11 13 / .42), 0 6px 24px rgb(11 11 13 / .1); }
+
+  .install { margin-top: 130px; padding: 0 var(--edge) 48px; background: linear-gradient(#fff, var(--shade)); }
+  .lid { padding: 78px 9.5% 84px; display: grid; grid-template-columns: 1fr 1.45fr; gap: 44px 72px; border-radius: 999px; background: var(--glass); color: #fff; box-shadow: var(--lift), inset 0 1px 1px rgb(255 255 255 / .22); }
+  .lid h2 { grid-column: 1 / -1; text-align: center; font-size: clamp(42px, 4.4vw, 62px); }
+  .lid h3 { font-weight: 600; font-size: 26px; letter-spacing: -.01em; line-height: 1.1; }
+  .lid ul { margin-top: 16px; padding: 0; list-style: none; }
+  .lid li { padding: 9px 0; display: flex; align-items: baseline; justify-content: space-between; gap: 18px; }
+  .lid small { font-size: 16px; color: var(--on-glass); }
+  .lid code { display: block; margin-top: 3px; font-size: 14.5px; color: var(--on-glass); }
+  .lid button, .lid a { flex: none; font-weight: 600; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .18em; }
+  .lid button:hover, .lid a:hover { text-decoration-thickness: 2px; }
+  .lid :focus-visible { outline-color: #fff; border-radius: 4px; }
+  .eye ::selection, .lid ::selection { background: #fff; color: var(--ink); }
+  .spoken { position: fixed; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  footer { margin-top: 56px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px 28px; font-size: 17px; color: var(--soft); }
+  footer div { display: flex; flex-wrap: wrap; gap: 10px 28px; }
+
+  @media (max-width: 1080px) {
+    .bots header { grid-template-columns: 1fr; gap: 30px; }
+    .plan { column-gap: 56px; }
+    .lid { grid-template-columns: 1fr; padding-inline: 11%; border-radius: 220px; }
+  }
+  @media (max-width: 860px) {
+    .hero { grid-template: auto auto 1fr / 1fr; }
+    .copy { align-self: start; padding: 48px 0 0; }
+    .eyes { --h: clamp(370px, min(49.5svh, 80vw), 620px); align-self: end; justify-content: flex-end; }
+    .ways, .plan { grid-template-columns: minmax(0, 1fr); }
+    .ways { gap: 24px; }
+  }
+  @media (max-width: 760px) {
+    :root { --edge: 20px; }
+    body { font-size: 17px; }
+    nav { padding-top: 20px; }
+    nav div { gap: 24px; }
+    .copy { padding-top: 32px; }
+    .copy p { margin-top: 16px; font-size: 17px; }
+    .bots { padding-top: 84px; }
+    .window { margin-top: 40px; }
+    /* app-bots.webp has the five in one row. */
+    [data-bot] { --top: 20%; }
+    [data-bot="otto"] { --left: 11.6%; }
+    [data-bot="bea"] { --left: 30.9%; }
+    [data-bot="rex"] { --left: 50.1%; }
+    [data-bot="tilly"] { --left: 69.1%; }
+    [data-bot="moss"] { --left: 88.4%; }
+    .spot { width: 18%; }
+    .ways { margin-top: 44px; }
+    .plan { padding-top: 120px; gap: 48px; }
+    .plan figcaption { margin-top: 26px; }
+    .cost b { padding-top: 34px; font-size: 21px; }
+    .cost li { font-size: 15px; }
+    .install { margin-top: 110px; padding-bottom: 32px; }
+    .lid { padding: 84px 28px 96px; gap: 40px; border-radius: 175px; }
+    .lid code { font-size: 13px; }
+  }
+  @media (max-width: 520px) {
+    .eyes { --h: clamp(370px, 49.5svh, 460px); gap: 16px; padding: 34px 0; }
+    .eye { width: 53%; }
+    .eye + .eye { width: 47%; }
+    .eye code { font-size: min(.94em, 3.05vw); }
+    .lid code { max-width: 19.5ch; }
+  }
 </style>
 </head>
 <body>
-<nav>
-  <a class="brand" href="/"><svg width="28" height="15" viewBox="3 9 26 14" aria-hidden="true"><g fill="currentColor"><rect x="3" y="9" width="4" height="14" opacity=".25"/><rect x="7" y="9" width="4" height="14" opacity=".5"/><rect x="11" y="9" width="4" height="14" opacity=".75"/><rect x="15" y="9" width="5" height="14"/><path d="M21 9l8 7-8 7z"/></g></svg>agent</a>
-  <div class="links"><a href="#benchmark">Benchmark</a><a href="#env">/env</a><a href="#features">Features</a><a href="https://github.com/rokartur/agent">GitHub</a></div>
-</nav>
+<svg width="0" height="0" style="position: absolute" aria-hidden="true"><defs>
+<symbol id="mark" viewBox="340 344 456 336"><path d="M478 344H590Q634 344 666 374L778 480Q812 512 778 544L666 650Q634 680 590 680H478Z"/><path d="M432 344h46v336h-46z" opacity=".75"/><path d="M386 344h46v336h-46z" opacity=".5"/><path d="M340 344h46v336h-46z" opacity=".25"/><path class="gaze" fill="#fff" d="M549 474a26 26 0 0 1 52 0v64a26 26 0 0 1-52 0zM647.5 473a21.5 21.5 0 0 1 43 0v66a21.5 21.5 0 0 1-43 0z"/></symbol>
+<symbol id="bea" viewBox="0 0 24 24"><g><path d="M11.4 4.6Q12 4.6 12.6 4.6Q13.2 4.6 13.8 4.7Q14.4 4.8 15.5 3.8Q16.7 2.8 18.2 2.2Q19.6 1.5 20.7 1.9Q21.7 2.4 22.2 3.3Q22.8 4.2 22.5 5.5Q22.3 6.7 21.7 7.9Q21 9.1 21.3 9.8Q21.5 10.5 21.6 11.3Q21.7 12 21.8 12.8Q21.8 13.6 21.7 14.4Q21.7 15.1 21.5 15.9Q21.3 16.7 20.9 17.5Q20.5 18.2 20 18.9Q19.5 19.5 18.8 20Q18.2 20.5 17.5 20.9Q16.7 21.3 15.9 21.5Q15.2 21.7 14.4 21.8Q13.6 21.9 12.8 22Q12 22 11.2 22Q10.4 21.9 9.6 21.8Q8.8 21.7 8.1 21.5Q7.3 21.3 6.6 20.9Q5.8 20.5 5.2 20Q4.5 19.5 4 18.9Q3.5 18.2 3.1 17.5Q2.7 16.7 2.5 15.9Q2.3 15.1 2.3 14.4Q2.2 13.6 2.2 12.8Q2.3 12 2.4 11.3Q2.5 10.5 2.8 9.8Q3 9.1 2.3 7.9Q1.7 6.7 1.5 5.5Q1.3 4.2 1.8 3.3Q2.4 2.4 3.4 1.9Q4.4 1.5 5.8 2.2Q7.3 2.8 8.5 3.8Q9.6 4.8 10.2 4.7Q10.8 4.6 11.4 4.6Z"/></g><g class="gaze" fill="none" stroke="#fff" stroke-linecap="round"><path d="M0-1.35V1.35" transform="translate(11.14 12.03) scale(0.995 1)" stroke-width="2.5"/><path d="M0-1.35V1.35" transform="translate(16.57 12.03) scale(0.829 1)" stroke-width="2.5"/></g></symbol>
+<symbol id="rex" viewBox="0 0 24 24"><g><g transform="rotate(90 12 12)"><rect x="2.8" y="15.09" width="18.4" height="2.3" rx=".4" opacity="0.782"/><rect x="2.8" y="17.95" width="18.4" height="2.3" rx=".4" opacity="0.499"/><rect x="2.8" y="20.82" width="18.4" height="2.3" rx=".4" opacity="0.215"/><path d="M11.2 1.8Q12 1.2 12.8 1.8Q13.5 2.4 14.1 3Q14.8 3.5 15.3 4Q15.8 4.5 16.3 4.9Q16.8 5.4 17.3 5.8Q17.8 6.3 18.2 6.7Q18.7 7.1 19.2 7.6Q19.7 8.1 20.3 8.6Q20.9 9.1 21.1 9.8Q21.4 10.5 21.4 11.3Q21.4 12 21.4 12.7Q21.4 13.5 21.4 14.3Q21.4 15.1 20.3 15.3Q19.1 15.6 18 15.6Q17 15.6 16.3 15.6Q15.6 15.6 15.1 15.6Q14.6 15.6 14.2 15.6Q13.8 15.6 13.5 15.6Q13.2 15.6 12.9 15.6Q12.6 15.6 12.3 15.6Q12 15.6 11.7 15.6Q11.4 15.6 11.1 15.6Q10.8 15.6 10.5 15.6Q10.2 15.6 9.8 15.6Q9.4 15.6 8.9 15.6Q8.4 15.6 7.7 15.6Q7 15.6 6 15.6Q4.9 15.6 3.7 15.3Q2.6 15.1 2.6 14.3Q2.6 13.5 2.6 12.7Q2.6 12 2.6 11.3Q2.6 10.5 2.9 9.8Q3.1 9.1 3.7 8.6Q4.3 8.1 4.8 7.6Q5.3 7.1 5.8 6.7Q6.3 6.3 6.7 5.8Q7.2 5.4 7.7 4.9Q8.2 4.5 8.7 4Q9.2 3.5 9.9 3Q10.5 2.4 11.2 1.8Z"/></g></g><g class="gaze" fill="none" stroke="#fff" stroke-linecap="round"><path d="M0-1.35V1.35" transform="translate(10.62 12) scale(0.829 1)" stroke-width="2.5"/><path d="M0-1.35V1.35" transform="translate(14.87 12) scale(0.995 1)" stroke-width="2.5"/></g></symbol>
+<symbol id="moss" viewBox="0 0 24 24"><g><path d="M11.2 2.4Q12 2.4 12.8 2.4Q13.5 2.4 14.3 2.4Q15.1 2.4 16 2.5Q16.8 2.6 17.7 2.7Q18.6 2.9 19.5 3.3Q20.3 3.7 21 4.3Q21.7 5 22.1 5.8Q22.5 6.7 22.6 7.6Q22.8 8.5 22.8 9.4Q22.8 10.3 22.8 11.1Q22.8 12 22.8 12.9Q22.7 13.7 22.6 14.6Q22.5 15.4 22.1 16.2Q21.8 17 21.1 17.6Q20.5 18.2 19.8 18.6Q19 19 18.2 19.2Q17.4 19.4 16.6 19.4Q15.8 19.5 15.2 19.6Q14.5 19.6 13.8 19.6Q13.2 19.6 12.6 19.6Q12 19.6 11.4 19.6Q10.8 19.6 10.1 19.9Q9.3 20.3 8.2 21Q7.1 21.7 5.7 22.1Q4.3 22.6 4.1 21.3Q3.9 20.1 3.7 19.2Q3.4 18.2 2.8 17.6Q2.3 17 1.9 16.2Q1.6 15.4 1.4 14.6Q1.3 13.7 1.2 12.9Q1.2 12 1.2 11.1Q1.2 10.3 1.2 9.4Q1.3 8.5 1.4 7.6Q1.5 6.7 1.9 5.8Q2.3 5 3 4.3Q3.7 3.7 4.5 3.3Q5.4 2.9 6.3 2.7Q7.2 2.6 8 2.5Q8.9 2.4 9.7 2.4Q10.5 2.4 11.2 2.4Z"/></g><g class="gaze" fill="none" stroke="#fff" stroke-linecap="round"><path d="M0-1.35V1.35" transform="translate(9.2 11) scale(1.052 1.12)" stroke-width="2.5"/><path d="M0-1.35V1.35" transform="translate(14.8 11) scale(1.052 1.12)" stroke-width="2.5"/></g></symbol>
+<symbol id="tilly" viewBox="0 0 24 24"><g><path d="M11.4 3.4Q12 2.6 12.8 2.3Q13.6 2.1 14.5 1.9Q15.4 1.6 16.3 1.7Q17.2 1.7 18.1 2.1Q19 2.4 19.1 3.6Q19.3 4.7 18.5 6.3Q17.7 7.8 18.3 8.2Q18.8 8.5 19.4 9Q19.9 9.4 20.3 10Q20.7 10.6 21 11.3Q21.3 12 21.4 12.8Q21.6 13.5 21.6 14.3Q21.6 15.1 21.5 15.9Q21.3 16.8 21 17.5Q20.7 18.3 20.1 19Q19.6 19.6 19 20.1Q18.3 20.7 17.5 21Q16.8 21.4 16 21.6Q15.2 21.8 14.4 21.9Q13.6 22 12.8 22.1Q12 22.1 11.2 22.1Q10.4 22 9.6 21.9Q8.8 21.8 8 21.6Q7.2 21.4 6.5 21Q5.7 20.7 5 20.1Q4.4 19.6 3.9 19Q3.3 18.3 3 17.5Q2.7 16.8 2.6 15.9Q2.4 15.1 2.4 14.3Q2.4 13.5 2.6 12.8Q2.7 12 3 11.3Q3.3 10.6 3.7 10Q4.1 9.4 4.6 9Q5.2 8.5 5.7 8.2Q6.3 7.8 6.8 7.6Q7.4 7.4 7.9 7.2Q8.4 7.1 8.9 7Q9.4 6.9 9.8 6.8Q10.3 6.8 10.5 5.5Q10.8 4.2 11.4 3.4Z"/></g><g class="gaze" fill="none" stroke="#fff" stroke-linecap="round"><path d="M-1.7.9Q0-2.3 1.7.9" transform="translate(11.14 13.23) scale(0.995 1)" stroke-width="1.5"/><path d="M-1.7.9Q0-2.3 1.7.9" transform="translate(16.57 13.23) scale(0.829 1)" stroke-width="1.5"/></g></symbol>
+<symbol id="otto" viewBox="0 0 24 24"><g><path d="M11.2 1Q12 0.7 12.8 1Q13.7 1.4 14.3 2.3Q14.9 3.2 15.2 4.1Q15.6 5 15.9 5.6Q16.3 6.1 16.9 6.3Q17.6 6.4 18.5 6.5Q19.5 6.5 20.5 6.8Q21.6 7.1 22.2 7.8Q22.8 8.5 22.7 9.4Q22.6 10.3 22 11.2Q21.3 12 20.5 12.6Q19.8 13.2 19.3 13.7Q18.9 14.3 19 14.9Q19 15.6 19.3 16.5Q19.5 17.5 19.6 18.5Q19.6 19.6 19.1 20.4Q18.7 21.2 17.8 21.4Q16.9 21.6 15.9 21.2Q14.9 20.8 14.1 20.3Q13.2 19.8 12.6 19.5Q12 19.3 11.4 19.5Q10.8 19.8 10 20.3Q9.1 20.8 8.1 21.2Q7.1 21.6 6.2 21.4Q5.3 21.2 4.9 20.4Q4.4 19.6 4.5 18.5Q4.5 17.5 4.7 16.5Q5 15.6 5 14.9Q5.1 14.3 4.7 13.7Q4.2 13.2 3.5 12.6Q2.7 12 2.1 11.2Q1.4 10.3 1.3 9.4Q1.2 8.5 1.8 7.8Q2.4 7.1 3.5 6.8Q4.5 6.5 5.5 6.5Q6.4 6.4 7.1 6.3Q7.7 6.1 8.1 5.6Q8.4 5 8.8 4.1Q9.1 3.2 9.7 2.3Q10.3 1.4 11.2 1Z"/></g><g class="gaze" fill="none" stroke="#fff" stroke-linecap="round"><path d="M0-1.35V1.35" transform="translate(11.14 10.63) scale(0.995 1)" stroke-width="2.5"/><path d="M0-1.35V1.35" transform="translate(16.57 10.63) scale(0.829 1)" stroke-width="2.5"/></g></symbol>
+</defs></svg>
 
-<main class="col">
-  <h1 class="rise">Hit a limit,<br>keep working.</h1>
-  <p class="sub rise">When one Claude, ChatGPT or Copilot account runs out, agent moves to the next. It also uses less than half the tokens Claude Code does, so it runs out later.</p>
-  <button class="cmd rise" type="button" aria-label="Copy install command"><code><span class="prompt">$ </span>curl -fsSL https://agent.rokartur.com/install.sh | sh</code><span class="status" role="status">Copy</span></button>
+<main>
+<div class="hero">
+  <nav>
+    <a class="brand" href="/"><svg width="36" height="26" aria-hidden="true"><use href="#mark"/></svg>agent</a>
+    <div><a href="https://github.com/rokartur/agent#documentation">Docs</a><a href="https://github.com/rokartur/agent">GitHub</a></div>
+  </nav>
+  <div class="copy">
+    <h1>Put a bot<br>on it.</h1>
+    <p>Hand bugs, reviews and chores to coding bots. They work side by side in one window, on the Claude, ChatGPT and Copilot plans you already pay for.</p>
+  </div>
+  <div class="eyes">
+    <a class="eye" id="desktop" href="#install"><b>Desktop</b><span>Mac with<br>Apple silicon,<br>Windows, Linux</span><strong><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12m-5-5 5 5 5-5M5 20h14"/></svg><i>Download</i></strong></a>
+    <button class="eye" id="terminal" type="button"><b>Terminal</b><code>curl -fsSL https://<wbr>agent.rokartur.com<wbr>/install.sh | sh</code><strong><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><g class="copy"><rect x="8" y="8" width="12" height="12" rx="3"/><path d="M16 8V7a3 3 0 0 0-3-3H7a3 3 0 0 0-3 3v6a3 3 0 0 0 3 3h1"/></g><path class="check" d="m5 12.5 4.5 4.5L19 7.5"/></svg><i>Copy</i></strong></button>
+  </div>
+</div>
 
-  <section id="benchmark" aria-labelledby="benchmark-title">
-    <h2 id="benchmark-title" class="rise">It spends less to begin&nbsp;with</h2>
-    <p class="rise">Same model, same prompt, three real tasks, three runs each. agent spent the least of four harnesses on every task. Pick a task and a measure.</p>
-    <div class="rise">
-      <div class="choices" role="group" aria-label="Task" data-tasks></div>
-      <div class="choices" role="group" aria-label="Measure" data-measures></div>
-      <p class="task-note" data-note>Write a jq interpreter in TypeScript, checked on 388 programs, 40 minute limit. Finished in time: agent 3 of 3, Claude Code 2 of 3, jcode 0, pi 0.</p>
-      <div data-bars>
-        <div class="bar me"><span>agent</span><i><b style="width: 55.2%"></b></i><span>$4.08</span></div>
-        <div class="bar"><span>Claude Code</span><i><b style="width: 100%"></b></i><span>$7.39</span></div>
-        <div class="bar"><span>jcode</span><i><b style="width: 66.6%"></b></i><span>$4.92</span></div>
-        <div class="bar"><span>pi</span><i><b style="width: 69.3%"></b></i><span>$5.12</span></div>
+  <section class="bots" aria-labelledby="bots-title">
+    <header>
+      <h2 id="bots-title">Five bots,<br>one window.</h2>
+      <p class="cast"><span data-bot="bea"><b><svg aria-hidden="true"><use href="#bea"/></svg>Bea</b> fixed a date bug and shows you the diff.</span> <span data-bot="rex"><b><svg aria-hidden="true"><use href="#rex"/></svg>Rex</b> is reviewing a pull request.</span> <span data-bot="moss"><b><svg aria-hidden="true"><use href="#moss"/></svg>Moss</b> has a question for you.</span> <span data-bot="tilly"><b><svg aria-hidden="true"><use href="#tilly"/></svg>Tilly</b> sorted six new issues.</span> <span data-bot="otto"><b><svg aria-hidden="true"><use href="#otto"/></svg>Otto</b> is free.</span></p>
+    </header>
+    <div class="window">
+      <picture>
+        <source media="(max-width: 760px)" srcset="/app-bots.webp" width="1040" height="1262">
+        <img class="app" src="/app.webp" width="2720" height="1700" loading="lazy" decoding="async" alt="The Agent window with example work. The sidebar has five bots and their sessions, the middle Bea's answer about the date bug, and the right side the diff, ready to commit.">
+      </picture>
+      <div class="spot"></div>
+    </div>
+    <div class="ways">
+      <p><b>On its own.</b> A bot can have its own git worktree, a schedule and a daily budget. It comes back when it is done or has a question. <a href="https://github.com/rokartur/agent/blob/main/docs/bots.md">How bots work</a></p>
+      <p><b>On another computer.</b> Start a session on any machine of your Tailscale network. It runs there, with that machine's files and accounts. <a href="https://github.com/rokartur/agent/blob/main/docs/remote-sessions.md">Set it up</a></p>
+      <p><b>In the terminal too.</b> The app and the <code>agent</code> command share sessions, accounts and settings. Start in one, go on in the other.</p>
+    </div>
+  </section>
+
+  <section class="plan" id="benchmark" aria-labelledby="plan-title">
+    <h2 id="plan-title">Your plan lasts longer.</h2>
+    <figure>
+      <ul class="cost">
+        <li style="--c: 4.08"><b>$4.08</b><span>agent</span></li>
+        <li style="--c: 4.92"><b>$4.92</b><span>jcode</span></li>
+        <li style="--c: 5.12"><b>$5.12</b><span>pi</span></li>
+        <li style="--c: 7.39"><b>$7.39</b><span>Claude Code</span></li>
+      </ul>
+      <figcaption><b>Cost per run of the same task.</b> A jq interpreter in TypeScript, with Claude Opus 5.5. In 40 minutes agent finished three runs of three, Claude Code two, jcode and pi none. On the two other tasks agent used less than half the tokens of Claude Code. <a href="https://github.com/rokartur/agent#compared-with-claude-code-jcode-and-pi">All results</a></figcaption>
+    </figure>
+    <figure>
+      <picture>
+        <source media="(max-width: 520px)" srcset="/accounts-phone.webp" width="876" height="867">
+        <img class="accounts" src="/accounts.webp" width="1152" height="1068" loading="lazy" decoding="async" alt="Example accounts in Agent. Work, a Claude subscription, is at 91% and past its line at 90%. Personal, at 18%, is marked Next thread.">
+      </picture>
+      <figcaption><b>The next account takes over.</b> When one reaches its line, the session goes on with the next. Sign in to as many Claude and ChatGPT accounts as you have. API keys come last. The accounts above are examples.</figcaption>
+    </figure>
+  </section>
+
+  <section class="install" id="install" aria-labelledby="install-title">
+    <div class="lid">
+      <h2 id="install-title">Pick yours.</h2>
+      <div>
+        <h3>Desktop</h3>
+        <ul>
+          <li><span>Mac <small>Apple&nbsp;silicon, macOS&nbsp;13 or later</small></span><a href="/releases/latest/download/ADE-macos-arm64.zip" aria-label="Download for Mac">Download</a></li>
+          <li><span>Windows</span><a href="/releases/latest/download/ADE-windows-x86_64.zip" aria-label="Download for Windows">Download</a></li>
+          <li><span>Linux <small>x86_64</small></span><a href="/releases/latest/download/ADE-linux-x86_64.tar.gz" aria-label="Download for Linux">Download</a></li>
+        </ul>
       </div>
-      <p class="small">Claude Opus 5.5, medium thinking. Claude Code ran the same tasks a day later, alone, on a Mac with the same chip. Lower is better. <a href="https://github.com/rokartur/agent#compared-with-claude-code-jcode-and-pi">Full table</a></p>
+      <div>
+        <h3>Terminal</h3>
+        <ul>
+          <li><span>macOS and Linux<code>curl -fsSL https://<wbr>agent.rokartur.com<wbr>/install.sh | sh</code></span><button type="button" aria-label="Copy the command for macOS and Linux"><i>Copy</i></button></li>
+          <li><span>Windows<code>irm https://<wbr>agent.rokartur.com<wbr>/install.ps1 | iex</code></span><button type="button" aria-label="Copy the command for Windows"><i>Copy</i></button></li>
+        </ul>
+      </div>
     </div>
+    <footer>
+      <span>Free, open source under GPL-3.0, and it updates itself.</span>
+      <div><a href="https://github.com/rokartur/agent">github.com/rokartur/agent</a><a href="https://aiagentslisting.com/agent">Listed on AI Agents Listing</a></div>
+    </footer>
   </section>
-
-  <section id="env" aria-labelledby="env-title">
-    <h2 id="env-title" class="rise">Or keep working on another computer</h2>
-    <p class="rise"><code>agent service install</code> on any machine on your tailnet, then <code>/env</code> its name here. The next session runs there, in this terminal, with its own files, shell and accounts. The one you leave keeps running.</p>
-    <div class="panel rise" data-ui role="img" aria-label="The /env panel: local is this session, studio is saved and selected, linux-box, and a row to add an environment">
-      <div><span>local</span><span class="dim">this session</span></div>
-      <div class="selected"><span>studio</span><span>saved</span></div>
-      <div><span>linux-box</span><span></span></div>
-      <div><span>Add environment</span><span class="dim">enter name</span></div>
-    </div>
-    <p class="small rise"><a href="https://github.com/rokartur/agent/blob/main/docs/remote-sessions.md">Setup</a></p>
-  </section>
-
-  <section id="features" aria-labelledby="features-title">
-    <h2 id="features-title" class="rise">Everything else</h2>
-    <dl class="rise">
-      <dt>Every account you have</dt><dd>Claude, ChatGPT, Copilot, Anthropic and OpenRouter, as many as you have. At a limit it moves to the next; <code>/usage</code> shows what is left.</dd>
-      <dt>Local and open models</dt><dd>Offline on Ollama or LM Studio, or any of 38 hosted providers with a key. Any OpenAI- or Anthropic-compatible server takes one line of settings.</dd>
-      <dt>Edits that cannot go stale</dt><dd>Edits go by line anchor. If the file changed since agent read it, the edit is refused, so it never writes over your work.</dd>
-      <dt>Checks its own work</dt><dd>After every edit your language server and your edit hooks run. It fixes what they report.</dd>
-      <dt>Rewind</dt><dd>Esc twice goes back to any earlier prompt, and your files go back with it.</dd>
-      <dt>Sessions outlive the terminal</dt><dd>Close the terminal mid-turn and the turn still finishes. <code>agent attach</code> brings it back in any terminal.</dd>
-      <dt>Subagents</dt><dd>Big work splits into parallel child agents. The rules for splitting are a Markdown file you can edit.</dd>
-      <dt>Plugins, MCP, skills</dt><dd>Plugins in any language over JSON-RPC, MCP servers with OAuth, and skills, with <code>/skill-usage</code> to find the dead ones.</dd>
-      <dt>Scripts, CI and editors</dt><dd><code>agent -p</code> answers and exits, <code>--headless</code> streams JSONL, <code>agent acp</code> runs inside Zed.</dd>
-    </dl>
-  </section>
-
-  <footer>
-    <span>macOS, Linux and Windows (<a href="/releases/latest/download/agent-windows-x86_64.exe">download the .exe</a>). Updates itself. GPL-3.0.</span>
-    <a href="https://github.com/rokartur/agent">github.com/rokartur/agent</a>
-    <a href="https://aiagentslisting.com/agent">Listed on AI Agents Listing</a>
-  </footer>
 </main>
+<p class="spoken" role="status"></p>
 
 <script>
-  document.documentElement.classList.add("js");
+  const desktop = document.getElementById("desktop");
+  const terminal = document.getElementById("terminal");
+  const system = navigator.userAgent;
 
-  const harnesses = ["agent", "Claude Code", "jcode", "pi"];
-  const tasks = [
-    { name: "jq interpreter", note: "Write a jq interpreter in TypeScript, checked on 388 programs, 40 minute limit. Finished in time: agent 3 of 3, Claude Code 2 of 3, jcode 0, pi 0.",
-      measures: { Cost: [4.08, 7.39, 4.92, 5.12], Time: [1208, 1955, 2400, 2400] } },
-    { name: "Markdown bug fixes", note: "Fix 11 reported bugs in marked, a 4,000 line Markdown renderer, where 1687 inputs must render byte for byte as the original.",
-      measures: { Cost: [0.35, 0.58, 0.89, 0.38], Time: [69.6, 94.9, 197.3, 70.7], Tokens: [260, 645, 954, 289] } },
-    { name: "difflib port", note: "Port Python's difflib to TypeScript, checked on 2916 cases from CPython.",
-      measures: { Cost: [0.43, 0.56, 0.79, 0.49], Time: [161.3, 128.6, 224.0, 229.4], Tokens: [144, 348, 575, 202] } },
-    { name: "Idle", note: "No work: the reply to \u201cOK\u201d, median of 15, and the process at rest.",
-      measures: { Memory: [25, 299, 45, 135], Reply: [1.10, 3.08, 5.24, 1.44], "Base context": [3.2, 20.2, 23.4, 2.6] } },
-  ];
-  const format = {
-    Cost: (v) => "$" + v.toFixed(2),
-    Time: (v) => (v >= 2400 ? "40 min, cut" : v + " s"),
-    Tokens: (v) => v + "k",
-    Memory: (v) => v + " MB",
-    Reply: (v) => v.toFixed(2) + " s",
-    "Base context": (v) => v + "k",
-  };
-  let task = tasks[0];
-  let measure = "Cost";
-
-  function choice(label, pressed, onPress) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.textContent = label;
-    button.setAttribute("aria-pressed", String(pressed));
-    button.addEventListener("click", onPress);
-    return button;
+  // An iPad calls itself a Macintosh.
+  const app = /Macintosh/.test(system) && navigator.maxTouchPoints < 2 ? ["Mac", "ADE-macos-arm64.zip"]
+    : /Windows/.test(system) ? ["Windows", "ADE-windows-x86_64.zip"]
+    : /X11; Linux x86_64/.test(system) ? ["Linux", "ADE-linux-x86_64.tar.gz"]
+    : null;
+  if (app) {
+    desktop.href = "/releases/latest/download/" + app[1];
+    desktop.querySelector("i").textContent = "Download for " + app[0];
   }
+  if (/Windows/.test(system)) terminal.querySelector("code").innerHTML = "irm https://<wbr>agent.rokartur.com<wbr>/install.ps1 | iex";
 
-  function renderBenchmark() {
-    const values = task.measures[measure];
-    const max = Math.max(...values);
-    document.querySelector("[data-tasks]").replaceChildren(...tasks.map((t) => choice(t.name, t === task, () => { task = t; measure = Object.keys(t.measures)[0]; renderBenchmark(); })));
-    document.querySelector("[data-measures]").replaceChildren(...Object.keys(task.measures).map((m) => choice(m, m === measure, () => { measure = m; renderBenchmark(); })));
-    document.querySelector("[data-note]").textContent = task.note;
-    document.querySelectorAll("[data-bars] .bar").forEach((bar, i) => {
-      bar.querySelector("b").style.width = (values[i] / max) * 100 + "%";
-      bar.lastElementChild.textContent = format[measure](values[i]);
-    });
+  function wink(eye) {
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    eye.animate([{ scale: "1 .03", offset: .5 }], { duration: 420, easing: "cubic-bezier(.5, 0, .2, 1)" });
   }
-  renderBenchmark();
+  desktop.addEventListener("click", () => wink(desktop));
+  terminal.addEventListener("click", () => wink(terminal));
 
-  for (const button of document.querySelectorAll(".cmd")) {
-    const status = button.querySelector("[role=status]");
-    button.addEventListener("click", async () => {
-      await navigator.clipboard.writeText(button.querySelector("code").textContent.slice(2));
-      status.textContent = "Copied";
-      setTimeout(() => { status.textContent = "Copy"; }, 1500);
-    });
-  }
-
-  const reveal = new IntersectionObserver((entries) => {
-    for (const entry of entries) {
-      if (!entry.isIntersecting) continue;
-      entry.target.classList.add("in");
-      reveal.unobserve(entry.target);
+  const eyes = [...document.querySelectorAll(".brand svg, .eye, .cast svg")];
+  addEventListener("pointermove", (event) => {
+    if (event.pointerType === "touch") return;
+    const boxes = eyes.map((eye) => eye.getBoundingClientRect());
+    for (const [index, box] of boxes.entries()) {
+      const x = event.clientX - box.x - box.width / 2;
+      const y = event.clientY - box.y - box.height / 2;
+      const reach = Math.max(120, Math.hypot(x, y));
+      eyes[index].style.setProperty("--x", x / reach);
+      eyes[index].style.setProperty("--y", y / reach);
     }
-  }, { rootMargin: "0px 0px -10% 0px" });
-  document.querySelectorAll(".rise").forEach((el, i) => {
-    el.style.transitionDelay = (el.closest("section") ? 0 : i * 80) + "ms";
-    reveal.observe(el);
   });
+
+  for (const bot of document.querySelectorAll(".cast span")) {
+    bot.addEventListener("pointerenter", () => {
+      document.querySelector(".cast .on")?.classList.remove("on");
+      bot.classList.add("on");
+      document.documentElement.dataset.bot = bot.dataset.bot;
+    });
+    // A finger leaves as soon as it lifts, so on a phone the bot stays lit.
+    bot.addEventListener("pointerleave", (event) => {
+      if (event.pointerType === "mouse") bot.classList.remove("on");
+    });
+  }
+
+  // A screen reader skips a live region inside a button.
+  const spoken = document.querySelector(".spoken");
+  for (const button of document.querySelectorAll("button")) {
+    const code = button.closest("li, .eye").querySelector("code");
+    const label = button.querySelector("i");
+    button.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(code.textContent);
+        label.textContent = "Copied";
+        button.classList.add("done");
+      } catch {
+        // Without the permission the command is at least selected for the keyboard.
+        getSelection().selectAllChildren(code);
+        label.textContent = "Selected";
+      }
+      spoken.textContent = label.textContent;
+      setTimeout(() => {
+        label.textContent = "Copy";
+        button.classList.remove("done");
+        spoken.textContent = "";
+      }, 1500);
+    });
+  }
 </script>
 </body>
 </html>
