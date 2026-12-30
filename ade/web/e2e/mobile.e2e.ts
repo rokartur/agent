@@ -91,7 +91,7 @@ test("reads the list again when the computer says it changed, not while an agent
   session.working = true;
   host.record("session-beta", { type: "turn_start" });
   host.listChanged();
-  await expect(row).toContainText("Working");
+  await expect(row).toContainText("Working", { timeout: 1500 });
   const read = host.callsOf("sidebar").length;
   for (let word = 0; word < 50; word++) {
     host.record("session-beta", { type: "agent_text", text: "word " });
@@ -101,7 +101,57 @@ test("reads the list again when the computer says it changed, not while an agent
   session.working = false;
   host.record("session-beta", { type: "turn_end", stop_reason: "end_turn", tokens: null });
   host.listChanged();
+  await expect(row).toContainText("Idle", { timeout: 1500 });
+  // A change right after that read waits its turn, and is not lost.
+  session.working = true;
+  host.listChanged();
+  await expect(row).toContainText("Working");
+});
+
+test("waits for a list still on its way, then reads the change that list missed", async ({ page, host }) => {
+  await pair(page, host);
+  const row = page.getByRole("listitem").filter({ hasText: "Fix the flaky test" });
+  const session = host.session("session-beta")!;
   await expect(row).toContainText("Idle");
+  const read = host.callsOf("sidebar").length;
+  host.listDelay = 4000;
+  host.listChanged();
+  await expect.poll(() => host.callsOf("sidebar").length).toBe(read + 1);
+  session.working = true;
+  host.listChanged();
+  await page.waitForTimeout(3000);
+  expect(host.callsOf("sidebar")).toHaveLength(read + 1);
+  host.listDelay = 0;
+  await expect(row).toContainText("Working");
+  expect(host.callsOf("sidebar")).toHaveLength(read + 2);
+});
+
+test("keeps a row's open sheet when a new list changes the row or moves it to another section", async ({
+  page,
+  host,
+}) => {
+  await pair(page, host);
+  const session = host.session("session-beta")!;
+  await page.getByRole("button", { name: "Actions for Fix the flaky test" }).click();
+  const sheet = page.getByRole("dialog", { name: "Fix the flaky test" });
+  const archive = sheet.getByRole("button", { name: "Archive", exact: true });
+  await expect(archive).toBeVisible();
+  const shown = await archive.elementHandle();
+  session.working = true;
+  host.listChanged();
+  await expect(sheet).toContainText("Working");
+  expect(await shown!.evaluate((button) => button.isConnected)).toBe(true);
+  session.settled = true;
+  host.listChanged();
+  await expect(sheet.getByRole("button", { name: "Un-settle" })).toBeVisible();
+  // Gone from the list, its sheet goes too, and does not open by itself when the row is back.
+  session.archived = true;
+  host.listChanged();
+  await expect(sheet).toHaveCount(0);
+  session.archived = false;
+  host.listChanged();
+  await expect(page.getByRole("region", { name: "Settled" })).toContainText("Fix the flaky test");
+  await expect(sheet).toHaveCount(0);
 });
 
 test("reads the list again on the next connection when a turn ended while the stream was down", async ({
