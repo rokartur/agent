@@ -1029,9 +1029,10 @@ mod tests {
         set("last-set", BASE_KEY, &head);
         marked("detached", "left", "main", &head);
         git(&tree("detached"), &["checkout", "--quiet", "--detach"]).unwrap();
-        marked("cloned", "cloned", "main", &head);
-        std::fs::remove_dir_all(tree("cloned")).unwrap();
-        git(&repo, &["clone", "--quiet", ".", &tree("cloned").to_string_lossy()]).unwrap();
+        marked("replaced", "replaced", "main", &head);
+        std::fs::remove_dir_all(tree("replaced")).unwrap();
+        add("moved", "moved");
+        std::fs::rename(tree("moved"), tree("replaced")).unwrap();
         marked("own-config", "own-config", "main", &head);
 
         let agents = || {
