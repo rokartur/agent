@@ -1,11 +1,17 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use ring::digest::{Context, Digest, SHA256};
 
 const KEEP_DAYS: u64 = 30;
+/// Index bytes, about 1,600 files: below that, hashing every file costs less than the checks of a kept index.
+const KEEP_INDEX_FROM: u64 = if cfg!(test) { 1 } else { 128 * 1024 };
+/// FAT rounds an mtime down to 2 s.
+const MTIME_STEP: Duration = Duration::from_secs(2);
 
 /// Trees of one git work tree, kept in a private repo under ~/.agents/snapshots so a rewind can put files back.
 /// Ignored files are not stored, like in the project's own repo.
@@ -75,8 +81,22 @@ impl Snapshots {
     pub fn take(&self) -> Result<String, String> {
         self.init()?;
         self.copy_exclude()?;
-        self.git(&["add", "-A"])?;
-        let tree = self.git(&["write-tree"])?;
+        let first = self.last_ref.borrow().is_empty();
+        let mut kept = if first { self.load_index() } else { None };
+        let mut started = SystemTime::now();
+        let mut tree = self.add();
+        // A kept index can name objects the store has lost: `git add` would not write them again.
+        if kept.is_some() && !tree.as_ref().is_ok_and(|tree| self.git(&["rev-list", "--objects", "--quiet", tree]).is_ok()) {
+            kept = None;
+            self.empty_index();
+            started = SystemTime::now();
+            tree = self.add();
+        }
+        let tree = tree?;
+        if first {
+            // Only saves time for the next process.
+            let _ = self.keep_index(kept, started);
+        }
         let tree_ref = format!("refs/snapshots/{}/{tree}", today());
         // Most tool calls change nothing: the ref already exists and no new objects need a gc check.
         if *self.last_ref.borrow() == tree_ref {
@@ -87,6 +107,148 @@ impl Snapshots {
         self.git(&["gc", "--auto", "--quiet"])?;
         *self.last_ref.borrow_mut() = tree_ref;
         Ok(tree)
+    }
+
+    fn add(&self) -> Result<String, String> {
+        self.git(&["add", "-A"])?;
+        self.git(&["write-tree"])
+    }
+
+    fn empty_index(&self) {
+        let _ = std::fs::remove_file(&self.index);
+    }
+
+    fn kept_index(&self) -> PathBuf {
+        self.git_dir.join("kept-index")
+    }
+
+    /// Starts this process from the index an earlier one kept, so `git add` hashes only what changed since.
+    /// Returns the rules that index was made under, None with an empty index when it cannot give the tree an empty one gives.
+    fn load_index(&self) -> Option<Digest> {
+        self.empty_index();
+        let kept = self.read_kept_index();
+        if kept.is_none() {
+            self.empty_index();
+        }
+        kept
+    }
+
+    fn read_kept_index(&self) -> Option<Digest> {
+        let kept = std::fs::read(self.kept_index()).ok()?;
+        let (seal, body) = kept.split_at_checked(SHA256.output_len())?;
+        // With no index yet, "others" are all the files `git add` would store.
+        let files = self.names(&["-o", "--exclude-standard"])?;
+        let (rules, filters) = self.rules(&files, None)?;
+        if seal != sealed(&rules, body).as_ref() {
+            return None;
+        }
+        let (at, index) = body.split_first_chunk()?;
+        let mut file = crate::process::private_file().write(true).create_new(true).open(&self.index).ok()?;
+        file.write_all(index).ok()?;
+        // `git add` keeps a tracked file that became ignored, the old case of a renamed file, and a submodule with `ignore = all`.
+        let files: HashSet<&str> = files.split('\0').collect();
+        let mut stale: String = self.names(&[])?.split_inclusive('\0').filter(|name| !files.contains(name.trim_end_matches('\0'))).collect();
+        if filters {
+            // What a filter program makes of a file can change without the file.
+            stale += &self.names(&["--", ":(exclude,attr:!filter)"])?;
+        }
+        if !stale.is_empty() {
+            let mut child = self.command(&["update-index", "--force-remove", "-z", "--stdin"]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok()?;
+            child.stdin.take().expect("stdin is piped").write_all(stale.as_bytes()).ok()?;
+            child.wait().ok()?.success().then_some(())?;
+        }
+        set_mtime(&self.index, UNIX_EPOCH + Duration::from_secs(u64::from_le_bytes(*at)))?;
+        Some(rules)
+    }
+
+    /// Leaves a copy of the index for the next process. `started` is the time before `git add` read the first file.
+    fn keep_index(&self, rules: Option<Digest>, started: SystemTime) -> Option<()> {
+        // Windows has no time of the last change git could check: a copy with the old size and mtime would go unseen.
+        if cfg!(windows) || self.index.metadata().ok()?.len() < KEEP_INDEX_FROM {
+            return None;
+        }
+        // Git compares the content of a file whose mtime is not older than the index: it may have changed after `git add` read it.
+        set_mtime(&self.index, started)?;
+        let rules = match rules {
+            Some(rules) => rules,
+            None => self.rules(&self.names(&[])?, Some(started))?.0,
+        };
+        let at = (started - MTIME_STEP).duration_since(UNIX_EPOCH).ok()?.as_secs();
+        let body = [&at.to_le_bytes()[..], &std::fs::read(&self.index).ok()?].concat();
+        // `git gc` deletes an old `objects/tmp_*`, so a copy cut by a kill does not stay.
+        let new = self.git_dir.join(format!("objects/tmp_index_{}", std::process::id()));
+        let _ = std::fs::remove_file(&new);
+        let write = || {
+            let mut file = crate::process::private_file().write(true).create_new(true).open(&new)?;
+            file.write_all(sealed(&rules, &body).as_ref())?;
+            file.write_all(&body)?;
+            std::fs::rename(&new, self.kept_index())
+        };
+        write().inspect_err(|_| drop(std::fs::remove_file(&new))).ok()
+    }
+
+    /// Everything besides a file's content that decides what `git add` stores for `files`, and whether an attribute may name a filter.
+    /// None when an index cannot be kept under these rules, or when they may have changed after `since`.
+    fn rules(&self, files: &str, since: Option<SystemTime>) -> Option<(Digest, bool)> {
+        let variables = self.git(&["var", "-l"]).ok()?;
+        let attributes: Vec<&str> = variables.lines().filter_map(|line| line.strip_prefix("GIT_ATTR_")?.split_once('=').map(|(_, path)| path)).collect();
+        // git before 2.42 does not say where the user's attributes are.
+        if attributes.is_empty() {
+            return None;
+        }
+        let mut dirs = BTreeSet::new();
+        for file in files.split_terminator('\0') {
+            for dir in Path::new(file).ancestors().skip(1) {
+                if !dirs.insert(dir) {
+                    break;
+                }
+            }
+        }
+        // What git makes of names that differ only in case depends on which of them the index already holds.
+        if variables.contains("core.ignorecase=true") {
+            let names = || files.split_terminator('\0').chain(dirs.iter().filter_map(|dir| dir.to_str()));
+            if names().map(str::to_ascii_lowercase).collect::<HashSet<_>>().len() < names().count() {
+                return None;
+            }
+        }
+        let (mut rules, mut filters) = (Context::new(&SHA256), false);
+        rules.update(self.git_dir.as_os_str().as_encoded_bytes());
+        for line in variables.lines().filter(|line| !line.starts_with("GIT_") || line.starts_with("GIT_ATTR_")) {
+            rules.update(line.as_bytes());
+            rules.update(b"\n");
+        }
+        let unchanged = |metadata: &std::fs::Metadata| since.is_none_or(|since| metadata.modified().is_ok_and(|at| at < since - MTIME_STEP)).then_some(());
+        let mut add = |path: &Path, metadata: std::io::Result<std::fs::Metadata>| {
+            let Ok(metadata) = metadata else { return Some(()) };
+            unchanged(&metadata)?;
+            // A project can hold a link to /dev/zero here.
+            if !metadata.is_file() || metadata.len() > 1 << 20 {
+                return None;
+            }
+            let text = std::fs::read(path).ok()?;
+            filters |= text.windows(6).any(|word| word == b"filter");
+            // With the mtime: a file changed and changed back may have ruled some files in between.
+            rules.update(format!("{path:?} {:?} {}\n", metadata.modified(), text.len()).as_bytes());
+            rules.update(&text);
+            Some(())
+        };
+        for dir in &dirs {
+            let dir = self.work_tree.join(dir);
+            // A deleted .gitattributes shows only here.
+            unchanged(&dir.metadata().ok()?)?;
+            let path = dir.join(".gitattributes");
+            add(&path, path.symlink_metadata())?;
+        }
+        for path in attributes.iter().map(Path::new) {
+            add(path, path.metadata())?;
+        }
+        Some((rules.finish(), filters))
+    }
+
+    /// The names `git ls-files` lists, each ended by a NUL; None when one is not UTF-8.
+    fn names(&self, args: &[&str]) -> Option<String> {
+        let output = self.command(&["ls-files", "-z"]).args(args).env("GIT_LITERAL_PATHSPECS", "0").output().ok()?;
+        output.status.success().then(|| String::from_utf8(output.stdout).ok())?
     }
 
     fn init(&self) -> Result<(), String> {
@@ -303,10 +465,24 @@ impl Snapshots {
     fn command(&self, args: &[&str]) -> Command {
         let mut command = store_git(&self.git_dir);
         command.arg("--work-tree").arg(&self.work_tree);
-        command.args(["-c", "core.autocrlf=false"]).args(args).env("GIT_INDEX_FILE", &self.index);
+        command.args(["-c", "core.autocrlf=false"]);
+        // Each of these would let git skip a changed file, and a kept index would carry that into the next session.
+        command.args(["-c", "core.trustctime=true", "-c", "core.checkStat=default", "-c", "core.fsmonitor=false"]);
+        command.args(args).env("GIT_INDEX_FILE", &self.index);
         command.current_dir(&self.work_tree);
         command
     }
+}
+
+fn sealed(rules: &Digest, body: &[u8]) -> Digest {
+    let mut seal = Context::new(&SHA256);
+    seal.update(rules.as_ref());
+    seal.update(body);
+    seal.finish()
+}
+
+fn set_mtime(path: &Path, at: SystemTime) -> Option<()> {
+    std::fs::File::options().write(true).open(path).ok()?.set_modified(at).ok()
 }
 
 /// Deletes snapshot days older than KEEP_DAYS from every project's store, and a whole store once none is left.
@@ -633,6 +809,204 @@ pub(super) mod tests {
             std::fs::remove_dir_all(&root).unwrap();
             assert_eq!(tree, expected, "{case}");
         }
+    }
+
+    #[cfg(unix)]
+    type Change<'a> = &'a dyn Fn();
+
+    /// The work tree's snapshot in a new session, the one a store with no kept index makes, and whether the session starts from a kept one.
+    #[cfg(unix)]
+    fn next_session(root: &Path, work: &Path) -> (Result<String, String>, Result<String, String>, bool) {
+        let kept = Snapshots::open(root, work).unwrap().load_index().is_some();
+        let tree = Snapshots::open(root, work).unwrap().take();
+        let empty = Snapshots { git_dir: root.join(".agents/snapshots/-empty"), ..Snapshots::open(root, work).unwrap() };
+        init_store(&empty.git_dir).unwrap();
+        std::fs::copy(Snapshots::open(root, work).unwrap().git_dir.join("config"), empty.git_dir.join("config")).unwrap();
+        let _ = std::fs::remove_file(empty.kept_index());
+        (tree, empty.take(), kept)
+    }
+
+    /// Dates every file and directory back, as if nothing had touched the work tree for a while.
+    #[cfg(unix)]
+    fn age(path: &Path) {
+        let kind = path.symlink_metadata().unwrap().file_type();
+        if kind.is_dir() {
+            std::fs::read_dir(path).unwrap().for_each(|entry| age(&entry.unwrap().path()));
+        }
+        if !kind.is_symlink() {
+            std::fs::File::open(path).unwrap().set_modified(SystemTime::now() - Duration::from_secs(1000)).unwrap();
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_session_that_starts_from_the_kept_index_takes_the_snapshot_an_empty_index_gives() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let _index = SNAPSHOT_INDEX.lock().unwrap();
+        let (root, work) = git_work("agent-snapshot-kept");
+        let at = |name: &str| work.join(name);
+        let write = |name: &str, text: &str| std::fs::write(at(name), text).unwrap();
+        let commit = |dir: &Path| drop(project_git(dir, &["commit", "-qam", "x", "--allow-empty"]).unwrap());
+        for dir in ["dir", "module", "Case"] {
+            std::fs::create_dir(at(dir)).unwrap();
+        }
+        for name in ["a", "b", "gone", "moved", "dir/f", "file", "touched", "Case/Name", "secret", "mode"] {
+            write(name, name);
+        }
+        write("crlf", "1\r\n2\r\n");
+        write(".gitmodules", "[submodule \"module\"]\n\tpath = module\n\turl = ./module\n\tignore = all\n");
+        symlink("a", at("link")).unwrap();
+        project_git(&at("module"), &["init", "-q"]).unwrap();
+        commit(&at("module"));
+        project_git(&work, &["add", "-A"]).unwrap();
+        commit(&work);
+        age(&work);
+        let snapshots = Snapshots::open(&root, &work).unwrap();
+        snapshots.init().unwrap();
+        std::fs::write(root.join("filter"), "1").unwrap();
+        let filter = format!("cat - '{}'", root.join("filter").display());
+        let monitor = root.join("nothing-changed");
+        std::fs::write(&monitor, "#!/bin/sh\nprintf 'token\\0'\n").unwrap();
+        crate::process::make_executable(&monitor).unwrap();
+        // Settings that let git miss a change; the user's own config can hold them.
+        for (name, value) in [
+            ("core.trustctime", "false"),
+            ("core.checkStat", "minimal"),
+            ("core.untrackedCache", "true"),
+            ("core.splitIndex", "true"),
+            ("core.fsmonitor", monitor.to_str().unwrap()),
+            ("filter.x.clean", &filter),
+            // A gc still running in the background would write into the folder this test deletes.
+            ("gc.autoDetach", "false"),
+        ] {
+            snapshots.git(&["config", name, value]).unwrap();
+        }
+
+        let steps: [(&str, bool, Change); 19] = [
+            ("the first session", false, &|| {}),
+            ("nothing changed", true, &|| {}),
+            ("an edit", true, &|| write("a", "longer")),
+            ("same size and mtime", true, &|| {
+                let old = at("b").metadata().unwrap().modified().unwrap();
+                // Git compares times in whole seconds.
+                std::thread::sleep(Duration::from_millis(1100));
+                write("b", "B");
+                std::fs::File::open(at("b")).unwrap().set_modified(old).unwrap();
+            }),
+            ("a mode", true, &|| std::fs::set_permissions(at("mode"), std::fs::Permissions::from_mode(0o755)).unwrap()),
+            ("a deletion", true, &|| std::fs::remove_file(at("gone")).unwrap()),
+            ("a rename", true, &|| std::fs::rename(at("moved"), at("dir/moved")).unwrap()),
+            ("a rename that changes only the case", true, &|| std::fs::rename(at("Case"), at("case")).unwrap()),
+            ("a file becomes a folder", true, &|| {
+                std::fs::remove_file(at("file")).unwrap();
+                std::fs::create_dir(at("file")).unwrap();
+                write("file/inside", "x");
+            }),
+            ("and a file again", true, &|| {
+                std::fs::remove_dir_all(at("file")).unwrap();
+                write("file", "file");
+            }),
+            ("a symlink", true, &|| {
+                std::fs::remove_file(at("link")).unwrap();
+                symlink("b", at("link")).unwrap();
+            }),
+            ("touched", true, &|| std::fs::File::open(at("touched")).unwrap().set_modified(SystemTime::now()).unwrap()),
+            (".gitignore", true, &|| write(".gitignore", "secret\n")),
+            ("info/exclude", true, &|| write(".git/info/exclude", "touched\n")),
+            ("a commit in a submodule its parent ignores", true, &|| commit(&at("module"))),
+            ("a branch switch", true, &|| {
+                project_git(&work, &["stash", "-qu"]).unwrap();
+            }),
+            // Aged: a session that starts with no kept index keeps none while folders change.
+            ("a new .gitattributes", false, &|| {
+                write(".gitattributes", "* text=auto\n");
+                age(&work);
+            }),
+            ("a changed one in a folder", false, &|| {
+                write("dir/.gitattributes", "f filter=x\n");
+                age(&work);
+            }),
+            ("a filter that gives another text", true, &|| std::fs::write(root.join("filter"), "2").unwrap()),
+        ];
+        let mut results = Vec::new();
+        for (name, _, change) in &steps {
+            change();
+            results.push((*name, next_session(&root, &work)));
+        }
+        let store = snapshots.git_dir.metadata().unwrap().permissions().mode() & 0o777;
+        let index = snapshots.kept_index().metadata().unwrap().permissions().mode() & 0o777;
+        std::fs::remove_dir_all(&root).unwrap();
+        for ((name, expected_kept, _), (_, (tree, expected, kept))) in steps.iter().zip(results) {
+            assert!(tree.is_ok(), "{name}: {tree:?}");
+            assert_eq!((tree, kept), (expected, *expected_kept), "{name}");
+        }
+        assert_eq!((store, index), (0o700, 0o600));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_edit_of_the_same_size_right_after_the_index_is_kept_reaches_the_next_session() {
+        let _index = SNAPSHOT_INDEX.lock().unwrap();
+        let (root, work) = git_work("agent-snapshot-racy");
+        std::fs::write(work.join("a"), "0").unwrap();
+        age(&work);
+        let _ = next_session(&root, &work);
+        for i in 0..5 {
+            std::fs::write(work.join("a"), "x").unwrap();
+            let _ = next_session(&root, &work);
+            std::fs::write(work.join("a"), i.to_string()).unwrap();
+            let (tree, expected, kept) = next_session(&root, &work);
+            assert_eq!((tree, kept), (expected, true));
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_kept_index_that_is_damaged_or_names_lost_objects_gives_a_whole_snapshot() {
+        let _index = SNAPSHOT_INDEX.lock().unwrap();
+        let (root, work) = git_work("agent-snapshot-lost");
+        std::fs::write(work.join("a"), "a").unwrap();
+        std::fs::write(work.join("b"), "b").unwrap();
+        age(&work);
+        let snapshots = Snapshots::open(&root, &work).unwrap();
+        let store = &snapshots.git_dir;
+        let index = snapshots.kept_index();
+        let whole = |snapshots: &Snapshots, tree: &str| snapshots.git(&["fsck", "--full", "--strict"]).and_then(|_| snapshots.git(&["cat-file", "blob", &format!("{tree}:b")]));
+        let expected = snapshots.take().unwrap();
+        let good = std::fs::read(&index).unwrap();
+        let mut flipped = good.clone();
+        flipped[good.len() / 2] ^= 1;
+        let lose_objects = || {
+            std::fs::remove_dir_all(store).unwrap();
+            init_store(store).unwrap();
+        };
+        let lose_blob = || {
+            let blob = snapshots.blob(&expected, "b").unwrap();
+            std::fs::remove_file(store.join("objects").join(&blob[..2]).join(&blob[2..])).unwrap();
+        };
+        let other_store = || {
+            std::fs::rename(store, store.with_file_name("-other")).unwrap();
+        };
+        let cases: [(&str, Change, &[u8]); 7] = [
+            ("empty", &|| {}, b""),
+            ("cut", &|| {}, &good[..good.len() - 30]),
+            ("damaged", &|| {}, &flipped),
+            ("not ours", &|| {}, b"DIRC"),
+            ("a new store", &lose_objects, &good),
+            ("one object lost", &lose_blob, &good),
+            ("a store that moved", &other_store, b""),
+        ];
+        for (name, damage, kept) in cases {
+            damage();
+            if store.exists() {
+                std::fs::write(&index, kept).unwrap();
+            }
+            let next = Snapshots::open(&root, &work).unwrap();
+            let tree = next.take().unwrap();
+            assert_eq!((tree.as_str(), whole(&next, &tree)), (expected.as_str(), Ok("b".into())), "{name}");
+        }
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
