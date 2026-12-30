@@ -90,7 +90,14 @@ enum Said {
 /// A recording under way. It ends when this goes.
 pub struct Recording {
     stop: async_channel::Sender<()>,
-    key: Rc<RefCell<Option<(String, Instant)>>>,
+    key: Rc<RefCell<Option<Pressed>>>,
+}
+
+/// A shortcut to write on the pictures.
+struct Pressed {
+    label: String,
+    until: Instant,
+    shown: bool,
 }
 
 impl Recording {
@@ -99,7 +106,7 @@ impl Recording {
     }
 
     pub fn key(&self, key: Key) {
-        *self.key.borrow_mut() = Some((shortcut_label(key, cfg!(target_os = "macos")), Instant::now() + KEY_SHOWS));
+        *self.key.borrow_mut() = Some(Pressed { label: shortcut_label(key, cfg!(target_os = "macos")), until: Instant::now() + KEY_SHOWS, shown: false });
     }
 }
 
@@ -125,7 +132,7 @@ pub fn record(
     let (say, said) = async_channel::unbounded::<String>();
     let page = crate::pages::helper(PAGE, say, window, cx)?;
     let (stop, stopped) = async_channel::bounded::<()>(1);
-    let key: Rc<RefCell<Option<(String, Instant)>>> = Rc::default();
+    let key: Rc<RefCell<Option<Pressed>>> = Rc::default();
     let recording = Recording { stop, key: key.clone() };
     let limit = match keep {
         Keep::Downloads => LIMIT,
@@ -163,7 +170,7 @@ struct Maker<'a> {
     options: Options,
     said: async_channel::Receiver<String>,
     stopped: async_channel::Receiver<()>,
-    key: Rc<RefCell<Option<(String, Instant)>>>,
+    key: Rc<RefCell<Option<Pressed>>>,
     limit: usize,
 }
 
@@ -206,7 +213,11 @@ impl Maker<'_> {
             Some(point) => point.await.unwrap_or(Value::Null),
             None => Value::Null,
         };
-        let label = self.key.borrow().as_ref().filter(|(_, until)| Instant::now() < *until).map_or_else(String::new, |(label, _)| label.clone());
+        // As a click, it is on one picture at least, however late that one comes.
+        let label = self.key.borrow_mut().as_mut().filter(|key| !key.shown || Instant::now() < key.until).map_or_else(String::new, |key| {
+            key.shown = true;
+            key.label.clone()
+        });
         let options = json!({ "fps": self.options.fps, "cursor": self.options.cursor, "clicks": self.options.clicks, "shortcuts": self.options.shortcuts });
         run_script(page, format!("frame(\"{}\", {point}, {}, {options})", STANDARD.encode(&shot?.data), json!(label)), cx);
         match self.hear(video, cx).await? {

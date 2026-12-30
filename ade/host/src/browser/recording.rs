@@ -31,7 +31,10 @@ const POINTER: &str = r#"function(active) {
   }
   clearTimeout(state.timer);
   state.timer = setTimeout(()=>state.stop(),3000);
-  return {point:state.point, click:state.click && performance.now()-state.click.time < 500 ? state.click.point : null};
+  // On a slow computer the next picture comes later than that: each click is on one at least.
+  const click = state.click && (!state.click.told || performance.now()-state.click.time < 500) ? state.click : null;
+  if (click) click.told = true;
+  return {point:state.point, click:click?.point ?? null};
 }"#;
 
 pub async fn browser_record_pointer(webview: Window, browsers: State<'_, Browsers>, id: String, active: bool) -> Result<Value, String> {
