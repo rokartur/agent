@@ -1,7 +1,7 @@
 //! The window's panes as they are edited: the saved layout's tree with an id on each group and split, so a drag or a
 //! resize names its target across edits. Each edit returns a new tree and leaves the one before as it was.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use ade_core::layout as saved;
@@ -254,19 +254,39 @@ impl From<Node> for saved::Node {
     }
 }
 
+impl From<saved::Dock> for Dock {
+    fn from(dock: saved::Dock) -> Dock {
+        Dock { node: dock.node.into(), size: dock.size, open: dock.open }
+    }
+}
+
+impl From<Dock> for saved::Dock {
+    fn from(dock: Dock) -> saved::Dock {
+        saved::Dock { node: dock.node.into(), size: dock.size, open: dock.open }
+    }
+}
+
 impl From<saved::Layout> for Panes {
     fn from(layout: saved::Layout) -> Panes {
-        let dock = |dock: Option<saved::Dock>| dock.map(|dock| Dock { node: dock.node.into(), size: dock.size, open: dock.open });
-        Panes { center: layout.center.into(), left: dock(layout.left), right: dock(layout.right), bottom: dock(layout.bottom) }
+        Panes { center: layout.center.into(), left: layout.left.map(Dock::from), right: layout.right.map(Dock::from), bottom: layout.bottom.map(Dock::from) }
     }
 }
 
 impl Panes {
-    /// What is saved: an agent's tab ends with the app.
-    pub fn saved(&self) -> saved::Layout {
+    /// What is saved of the window: an agent's tab ends with the app. `panels` are the threads' own.
+    pub fn saved(&self, panels: BTreeMap<String, Dock>) -> saved::Layout {
         let panes = self.follow_agents(&[]);
-        let dock = |dock: Option<Dock>| dock.map(|dock| saved::Dock { node: dock.node.into(), size: dock.size, open: dock.open });
-        saved::Layout { center: panes.center.into(), left: dock(panes.left), right: dock(panes.right), bottom: dock(panes.bottom) }
+        let panel = |dock| self.with_right(Some(dock)).follow_agents(&[]).right;
+        let panels = panels.into_iter().filter_map(|(session, dock)| Some((session, panel(dock)?.into()))).collect();
+        saved::Layout { center: panes.center.into(), left: panes.left.map(saved::Dock::from), right: panes.right.map(saved::Dock::from), bottom: panes.bottom.map(saved::Dock::from), panels }
+    }
+
+    /// The panes with another right panel. A tab that is elsewhere in the window already stays there.
+    pub fn with_right(&self, right: Option<Dock>) -> Panes {
+        let rest = Panes { right: None, ..self.clone() };
+        let twice: Vec<String> = right.iter().flat_map(|dock| dock.node.groups()).flat_map(|group| &group.tabs).map(tab_key).filter(|key| rest.contains(key)).collect();
+        let only = Panes { center: Node::empty(), left: None, right, bottom: None };
+        Panes { right: twice.iter().fold(only, |panes, key| panes.remove(key)).right, ..rest }
     }
 
     pub fn dock(&self, region: Region) -> Option<&Dock> {
@@ -311,11 +331,12 @@ impl Panes {
         panes
     }
 
-    /// Drops empty groups; a dock and the center keep one, even empty.
+    /// Drops empty groups; a dock and the center keep one, even empty, under the id a tab may be on its way to.
     fn prune(mut self) -> Panes {
         for node in self.nodes_mut() {
             let own = std::mem::replace(node, Node::empty());
-            *node = own.pruned().unwrap_or_else(Node::empty);
+            let id = own.groups()[0].id;
+            *node = own.pruned().unwrap_or(Node::Group(Group { id, tabs: Vec::new(), active: 0 }));
         }
         self
     }
@@ -361,15 +382,23 @@ impl Panes {
         })
     }
 
-    /// The panes without the tab `key`; a group it empties goes, except the one group a dock always has.
+    /// The panes without the tab `key`; a group it empties goes, except the one group a dock always has. The right panel
+    /// closes with its last tab.
     pub fn remove(&self, key: &str) -> Panes {
-        self.edit(|group| {
-            let Some(at) = group.position(key) else { return };
-            group.tabs.remove(at);
-            let active = if at < group.active { group.active - 1 } else { group.active };
-            group.active = active.min(group.tabs.len().saturating_sub(1));
-        })
-        .prune()
+        let mut left = self
+            .edit(|group| {
+                let Some(at) = group.position(key) else { return };
+                group.tabs.remove(at);
+                let active = if at < group.active { group.active - 1 } else { group.active };
+                group.active = active.min(group.tabs.len().saturating_sub(1));
+            })
+            .prune();
+        if self.group_of(key).is_some_and(|(region, _)| region == Region::Right)
+            && let Some(dock) = &mut left.right
+        {
+            dock.open &= dock.node.groups().iter().any(|group| !group.tabs.is_empty());
+        }
+        left
     }
 
     /// Moves the tab `key` into group `id`: among its tabs at `index` (the end by default), or beside it on `zone`'s side.
@@ -442,23 +471,20 @@ impl Panes {
         next.map_or_else(|| self.clone(), |at| self.activate(id, at))
     }
 
-    /// Follows a worktree in the panes that show a terminal already: every other tab and its process stays as it is.
-    /// `opening` is for the bottom dock that is about to open, whatever it shows.
+    /// Follows a worktree in the bottom dock where it shows a terminal already: every other tab and its process stays as it
+    /// is. `opening` is for a dock that is about to open, whatever it shows.
     pub fn follow_terminals(&self, owners: &HashSet<String>, recent: &[String], opening: bool) -> Panes {
         let mut next = self.clone();
         let matches = |tab: &&Tab| matches!(tab, Tab::Terminal { terminal } if terminal_owner(terminal).is_some_and(|owner| owners.contains(owner)));
-        for region in if opening { &[Region::Bottom][..] } else { &[Region::Bottom, Region::Right] } {
-            let Some(dock) = self.dock(*region).filter(|dock| opening || dock.open) else { continue };
-            for group in dock.node.groups() {
-                let current = group.shown();
-                if (!opening && !matches!(current, Some(Tab::Terminal { .. }))) || current.as_ref().is_some_and(&matches) {
-                    continue;
-                }
-                let candidates: Vec<String> = group.tabs.iter().filter(&matches).map(tab_key).collect();
-                let target = recent.iter().find(|key| candidates.contains(key)).or(candidates.last());
-                if let Some(at) = target.and_then(|key| group.position(key)) {
-                    next = next.activate(group.id, at);
-                }
+        for group in self.bottom.iter().filter(|dock| opening || dock.open).flat_map(|dock| dock.node.groups()) {
+            let current = group.shown();
+            if (!opening && !matches!(current, Some(Tab::Terminal { .. }))) || current.as_ref().is_some_and(&matches) {
+                continue;
+            }
+            let candidates: Vec<String> = group.tabs.iter().filter(&matches).map(tab_key).collect();
+            let target = recent.iter().find(|key| candidates.contains(key)).or(candidates.last());
+            if let Some(at) = target.and_then(|key| group.position(key)) {
+                next = next.activate(group.id, at);
             }
         }
         next
@@ -645,7 +671,41 @@ mod tests {
 
     #[test]
     fn a_saved_layout_comes_back_unchanged() {
-        assert_eq!(panes().saved(), saved());
+        assert_eq!(panes().saved(BTreeMap::new()), saved());
+    }
+
+    #[test]
+    fn another_threads_panel_takes_the_place_of_this_one_without_a_tab_that_is_elsewhere() {
+        let panes = panes();
+        let split = panes.move_tab("files", panes.group_of("chat").unwrap().1.id, Zone::Center, None);
+        let other = Dock { node: Node::Group(Group { id: next_id(), tabs: vec![Tab::Files, Tab::Diff], active: 0 }), size: 540, open: true };
+        let next = split.with_right(Some(other.clone()));
+        assert_eq!((keys(&next.center), right(&next)), (list(&[&["chat", "files"]]), list(&[&["diff"]])));
+        let alone = Dock { node: Node::Group(Group { id: next_id(), tabs: vec![Tab::Files], active: 0 }), ..other };
+        assert!(!split.with_right(Some(alone)).is_open(Region::Right), "a panel with nothing left is closed");
+        assert_eq!(split.with_right(None).right, None);
+    }
+
+    #[test]
+    fn a_tab_dropped_on_an_empty_panel_stays_there() {
+        let empty = panes().with_right(None).add_terminal("one", Region::Bottom).open_dock(Region::Right, true);
+        let moved = empty.move_tab("terminal:one", empty.right.as_ref().unwrap().node.id(), Zone::Center, None);
+        assert_eq!(right(&moved), list(&[&["terminal:one"]]));
+    }
+
+    #[test]
+    fn the_right_panel_closes_with_its_last_tab() {
+        let two = panes().remove("overview").remove("diff");
+        assert!(two.is_open(Region::Right));
+        assert!(!two.remove("files").is_open(Region::Right));
+        assert!(panes().remove("chat").is_open(Region::Right));
+    }
+
+    #[test]
+    fn the_panel_of_each_thread_is_saved_without_its_agents_tabs() {
+        let with_agent = panes().follow_agents(&[agent_tab("7", "work")]).right.unwrap();
+        let layout = panes().with_right(None).saved([("one".into(), with_agent)].into());
+        assert_eq!(layout.panels, [("one".into(), saved().right.unwrap())].into());
     }
 
     #[test]
@@ -683,7 +743,7 @@ mod tests {
         assert!(!away.contains("chat"));
         let panes = away.restore(Tab::Chat, None).open_lane("second");
         assert_eq!(
-            serde_json::to_value(panes.saved().center).unwrap(),
+            serde_json::to_value(panes.saved(BTreeMap::new()).center).unwrap(),
             json!({ "kind": "split", "axis": "row", "sizes": [1024, 1024], "children": [
                 { "kind": "tabs", "tabs": [{ "kind": "chat" }], "active": 0 },
                 { "kind": "tabs", "tabs": [{ "kind": "lane", "session": "second" }], "active": 0 },
@@ -704,11 +764,11 @@ mod tests {
     fn a_returning_terminal_keeps_the_dock_a_split_and_later_edits() {
         let tab = terminal("one");
         let initial = panes().add_terminal("one", Region::Bottom);
-        assert_eq!(initial.remove("terminal:one").restore(tab.clone(), None).saved(), initial.saved());
+        assert_eq!(initial.remove("terminal:one").restore(tab.clone(), None).saved(BTreeMap::new()), initial.saved(BTreeMap::new()));
         let before = initial.add_terminal("two", Region::Bottom).split("terminal:one", Zone::Right);
         let after = before.remove("terminal:one");
         let origin = Origin { before: before.clone(), after: after.clone() };
-        assert_eq!(after.restore(tab.clone(), Some(&origin)).saved().bottom, before.saved().bottom);
+        assert_eq!(after.restore(tab.clone(), Some(&origin)).saved(BTreeMap::new()).bottom, before.saved(BTreeMap::new()).bottom);
         let restored = after.add_terminal("three", Region::Bottom).restore(tab.clone(), Some(&origin));
         assert_eq!(restored.group_of("terminal:one").unwrap().0, Region::Bottom);
         assert_eq!(restored.group_of("terminal:three").unwrap().0, Region::Bottom);
@@ -763,7 +823,7 @@ mod tests {
         let panes = panes().follow_agents(&tabs);
         assert_eq!(right(&panes), list(&[&["diff", "files", "overview", "browser:agent-7", "browser:agent-8"]]));
         assert_eq!(panes.group_of("diff").unwrap().1.active, 0);
-        assert_eq!(panes.saved(), saved());
+        assert_eq!(panes.saved(BTreeMap::new()), saved());
         assert_eq!(right(&panes.follow_agents(&tabs[1..])), list(&[&["diff", "files", "overview", "browser:agent-8"]]));
         assert_eq!((agent_tab_id(&tabs[0]), agent_tab_id(&Tab::Files)), (Some("7"), None));
     }

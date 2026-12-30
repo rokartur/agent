@@ -4,6 +4,7 @@ mod commands;
 pub mod controls;
 mod menus;
 mod modal;
+mod panels;
 mod popout;
 mod recent;
 mod swipe;
@@ -59,6 +60,8 @@ impl Open {
 struct Away {
     tab: Tab,
     origin: Origin,
+    /// The thread whose panel it may have left.
+    thread: Option<String>,
     /// The conversation, of a chat or a lane.
     owner: Option<String>,
     label: String,
@@ -116,6 +119,8 @@ pub struct Workspace {
     scripts: Option<(String, Held<ActionsView>)>,
     /// None until the sessions are known.
     pub panes: Option<Panes>,
+    /// The right panels of the threads that are not in front; that of the one in front is in `panes`.
+    panels: HashMap<String, panels::Panel>,
     writer: Entity<drafts::Writer<Layout>>,
     visits: Visits,
     /// The chat and its folder as they were last drawn.
@@ -298,6 +303,7 @@ impl Workspace {
             rows,
             scripts: None,
             panes: None,
+            panels: HashMap::new(),
             writer,
             visits: Visits::default(),
             chat_was: None,
@@ -427,8 +433,8 @@ impl Workspace {
             return;
         }
         self.recent = panes.touch_recent(&self.recent);
-        self.writer.update(cx, |writer, cx| writer.update(panes.saved(), cx));
         self.panes = Some(panes);
+        self.save_layout(cx);
         cx.notify();
     }
 
@@ -440,13 +446,12 @@ impl Workspace {
 
     /// Reads the saved panes once the list is there.
     fn load(&mut self, cx: &mut Context<Self>) {
-        let panes = Panes::from(self.writer.read(cx).latest().clone());
-        // A Device tab left open while the phone options were on would have no way back once closed.
-        let panes = if ade_host::features::phones() { panes } else { panes.remove("device") };
-        // Without a project there is nothing to review: the panel stays closed for it.
-        let nothing = self.list.first().is_none_or(|session| is_scratch(&session.project));
-        let review = nothing && panes.right.as_ref().is_some_and(|dock| matches!(&dock.node, panes::Node::Group(group) if group.shown() == Some(&Tab::Diff)));
-        let panes = if review { panes.open_dock(Region::Right, false) } else { panes };
+        let mut layout = self.writer.read(cx).latest().clone();
+        let of_threads = !layout.panels.is_empty();
+        self.panels = std::mem::take(&mut layout.panels).into_iter().map(|(id, dock)| (id, panels::Panel::saved(dock.into()))).collect();
+        let panes = Panes::from(layout);
+        // A saved layout without panels of threads has one, which goes to the thread in front.
+        let panes = if of_threads { panes.with_right(None) } else { panes };
         self.recent = panes.touch_recent(&self.recent);
         self.panes = Some(panes);
     }
@@ -482,7 +487,7 @@ impl Workspace {
     /// What belongs to the chat changes with it.
     fn follow_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = self.chat().map(|chat| (chat.id.clone(), chat.cwd.clone()));
-        if now == self.chat_was {
+        if self.panes.is_none() || now == self.chat_was {
             return;
         }
         let was = std::mem::replace(&mut self.chat_was, now.clone());
@@ -490,6 +495,7 @@ impl Workspace {
         self.threads.note(&list, now.as_ref().map(|(id, _)| id.as_str()));
         if now.as_ref().map(|(id, _)| id) != was.as_ref().map(|(id, _)| id) {
             (self.diff_lane, self.renaming, self.file) = (None, None, None);
+            self.swap_panel(was.as_ref().map(|(id, _)| id.clone()), now.as_ref().map(|(id, _)| id.as_str()), window, cx);
             // The chat follows navigation even while the session it showed is in its own window.
             let away = self.away.iter().find(|away| away.tab == Tab::Chat && now.is_some() && away.owner != now.as_ref().map(|(id, _)| id.clone()));
             if let Some(origin) = away.map(|away| away.origin.clone()) {
@@ -505,7 +511,6 @@ impl Workspace {
         if let Some((_, held)) = &self.scripts {
             query::watch(held, cx).detach();
         }
-        let _ = window;
     }
 
     /// Every conversation of the chat's folder.
@@ -522,10 +527,7 @@ impl Workspace {
             return;
         }
         let owners = self.worktree_owners();
-        let running = self
-            .panes
-            .as_ref()
-            .is_some_and(|panes| panes.all_tabs().iter().any(|tab| matches!(tab, Tab::Terminal { terminal } if terminal_owner(terminal).is_some_and(|owner| owners.contains(owner)))));
+        let running = self.terminals().into_iter().filter_map(terminal_owner).any(|owner| owners.contains(owner));
         let first: Vec<String> = view.default_tabs.iter().filter(|id| view.actions.iter().any(|action| action.id == **id)).cloned().collect();
         if !running && !first.is_empty() {
             projects::run_defaults(chat.id, first, window, cx);
@@ -561,11 +563,8 @@ impl Workspace {
             Tab::Terminal { terminal } => Some(terminal.clone()),
             _ => away.terminal.clone(),
         });
-        let terminals = open.values().filter_map(|tab| match tab {
-            Tab::Terminal { terminal } => Some(terminal.clone()),
-            _ => None,
-        });
-        terminal::keep(&terminals.chain(away).collect(), cx);
+        let terminals = self.terminals().into_iter().map(str::to_string).chain(away).collect();
+        terminal::keep(&terminals, cx);
     }
 
     fn make(&mut self, key: &str, tab: &Tab, session: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
@@ -596,10 +595,8 @@ impl Workspace {
         let sheet = self.sheet(window, cx);
         if std::mem::replace(&mut self.was_sheet, sheet) != sheet && sheet && self.keyboard.is_none() && !self.is_covered() {
             let front = self.panes.as_ref().and_then(|panes| panes.right.as_ref()?.node.groups().first()?.shown().map(tab_key));
-            if let Some(key) = front {
-                let chip = self.chip(&key, cx);
-                window.defer(cx, move |window, cx| chip.focus(window, cx));
-            }
+            let chip = self.chip(front.as_deref().unwrap_or("launcher"), cx);
+            window.defer(cx, move |window, cx| chip.focus(window, cx));
         }
         if self.awaited.is_some() && self.keyboard.as_deref() == Some("chat") && self.awaited != self.chat_id() {
             return;
@@ -608,6 +605,10 @@ impl Workspace {
         let Some(key) = self.keyboard.take() else { return };
         // Whoever covers the panes keeps it.
         if self.is_covered() || self.panes.is_none() {
+            return;
+        }
+        // A tab may have come home to the panel of a thread that is not in front.
+        if self.panels.values().any(|panel| panel.has(&key)) {
             return;
         }
         let view = self.tabs.get(&key).filter(|open| open.shown).map(|open| open.view.clone());
@@ -715,14 +716,10 @@ impl Workspace {
     fn tell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut terminals: HashMap<String, usize> = HashMap::new();
         let mut front = Vec::new();
+        for owner in self.terminals().into_iter().filter_map(terminal_owner) {
+            *terminals.entry(owner.into()).or_default() += 1;
+        }
         if let Some(panes) = &self.panes {
-            for tab in panes.all_tabs() {
-                if let Tab::Terminal { terminal } = tab
-                    && let Some(owner) = terminal_owner(terminal)
-                {
-                    *terminals.entry(owner.into()).or_default() += 1;
-                }
-            }
             front = panes.shown_groups().iter().filter_map(|group| group.shown()).map(tab_key).collect();
         }
         let (compact, sidebar) = (Self::compact(window, cx), self.sidebar_shown(window, cx));
@@ -775,16 +772,19 @@ impl Workspace {
         cx.notify();
     }
 
-    fn visit(&mut self, id: String, window: &Window, cx: &mut Context<Self>) {
+    /// Brings the thread to the front with its panel: a tab shown right after comes to it.
+    fn visit(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
         self.show_panes(window, cx);
         self.awaited = None;
         self.visits.visit(Some(id));
+        self.follow_chat(window, cx);
     }
 
-    pub fn step_history(&mut self, by: isize, window: &Window, cx: &mut Context<Self>) {
+    pub fn step_history(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
         if self.visits.can_step(by, &self.list) {
             self.show_panes(window, cx);
             self.visits.step(by, &self.list);
+            self.follow_chat(window, cx);
         }
     }
 
@@ -857,6 +857,7 @@ impl Workspace {
         let target = if in_lane.is_some() { lane(&id) } else { Tab::Chat };
         if in_lane.is_none() {
             self.visits.visit(Some(id));
+            self.follow_chat(window, cx);
         }
         if region != Some(Region::Right) {
             if self.sheet(window, cx) {
@@ -997,7 +998,7 @@ impl Workspace {
         }
         let open = !self.maximized();
         if open && !self.is_open(Region::Right) {
-            self.edit(|panes| if panes.right.is_some() { panes.open_dock(Region::Right, true) } else { panes.show(Tab::Files) }, cx);
+            self.edit(|panes| panes.open_dock(Region::Right, true), cx);
         }
         self.maximized = open;
         let front = self.panes.as_ref().and_then(|panes| Some(tab_key(panes.right.as_ref()?.node.groups().first()?.shown()?)));
@@ -1162,7 +1163,7 @@ impl Workspace {
                 if self.chat_id().as_ref() == Some(&session) {
                     self.show_related(parent, false, window, cx);
                 } else {
-                    self.edit(|panes| panes.remove(&format!("lane:{session}")), cx);
+                    self.remove_tab(&format!("lane:{session}"), cx);
                 }
             }
             Go::Advance { lane, after, next } => self.advance(lane, after, next, window, cx),
@@ -1179,7 +1180,7 @@ impl Workspace {
                 self.edit(|panes| panes.show(tab), cx);
             }
             Go::CloseTab(tab) => self.request_close(vec![tab], window, cx),
-            Go::RemoveTab(tab) => self.edit(|panes| panes.remove(&tab_key(&tab)), cx),
+            Go::RemoveTab(tab) => self.remove_tab(&tab_key(&tab), cx),
             Go::Page(page) => self.open_page(page, window, cx),
             Go::Panes => self.close_page(window, cx),
             Go::Back => self.step_history(-1, window, cx),
@@ -1282,8 +1283,9 @@ impl Workspace {
         }
     }
 
-    fn browser_tab(&mut self, url: Option<String>, profile: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
-        let tab = browser_tab(profile);
+    pub(crate) fn browser_tab(&mut self, url: Option<String>, profile: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let first = profile.is_none() && self.panes.as_ref().is_some_and(|panes| !panes.contains("browser"));
+        let tab = if first { Tab::Browser { instance: None, profile } } else { browser_tab(profile) };
         let key = tab_key(&tab);
         self.show_tab(tab, cx);
         if let Some(url) = url {
@@ -1320,12 +1322,27 @@ impl Workspace {
             while this.update_in(cx, laid_out).is_ok_and(|ready| !ready) {
                 cx.background_executor().timer(Duration::from_millis(20)).await;
             }
-            let _ = this.update_in(cx, |workspace, window, cx| {
-                match started {
-                    Ok(Some(id)) => workspace.visit(id, window, cx),
-                    Ok(None) => {}
-                    Err(error) => workspace.not_started(error, window, cx),
+            let mut awaited = None;
+            let _ = this.update_in(cx, |workspace, window, cx| match started {
+                Ok(Some(id)) => {
+                    awaited = Some(id.clone());
+                    workspace.visit(id, window, cx);
                 }
+                Ok(None) => {}
+                Err(error) => workspace.not_started(error, window, cx),
+            });
+            // The pages go to the new thread's panel, which comes once the list has the thread.
+            for _ in 0..100 {
+                let there = |workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>| {
+                    workspace.sync(window, cx);
+                    awaited.is_none() || workspace.chat_id() == awaited
+                };
+                if this.update_in(cx, there).unwrap_or(true) {
+                    break;
+                }
+                cx.background_executor().timer(Duration::from_millis(50)).await;
+            }
+            let _ = this.update_in(cx, |workspace, window, cx| {
                 for url in workspace.pages.take().unwrap_or_default() {
                     workspace.browser_tab(Some(url), None, window, cx);
                 }
@@ -1440,6 +1457,8 @@ impl Render for Workspace {
                 if event.keystroke.key == "escape" && workspace.threads.cancel() {
                     cx.stop_propagation();
                     cx.notify();
+                } else if workspace.launcher_key(event, window, cx) {
+                    cx.stop_propagation();
                 }
             },
         ));

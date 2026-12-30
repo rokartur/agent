@@ -1,6 +1,8 @@
 //! The window's panes as a plain tree: groups of tabs in splits, in the center and three docks. The index keeps it as
 //! its layout record; a record Agent 0.1.138 and older wrote (version 1) reads into the same tree.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -15,8 +17,12 @@ const BOTTOM_HEIGHT: u32 = 280;
 pub struct Layout {
     pub center: Node,
     pub left: Option<Dock>,
+    /// The panel of the thread in front, which `panels` holds too. A layout without `panels` had this one for every thread.
     pub right: Option<Dock>,
     pub bottom: Option<Dock>,
+    /// The right panel of each thread, by its session.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub panels: BTreeMap<String, Dock>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -61,7 +67,7 @@ pub enum Tab {
     Diff,
     Files,
     Overview,
-    // These optional views follow their original conversation, unlike the permanent workspace diff.
+    // These views follow their original conversation. A thread's own diff is `Diff`.
     ReviewDiff {
         session: String,
     },
@@ -112,8 +118,9 @@ impl Default for Layout {
         Layout {
             center: tabs(vec![Tab::Chat]),
             left: None,
-            right: Some(Dock { node: tabs(vec![Tab::Diff, Tab::Files, Tab::Overview]), size: RIGHT_WIDTH, open: true }),
+            right: Some(Dock { node: tabs(Vec::new()), size: RIGHT_WIDTH, open: false }),
             bottom: Some(Dock { node: tabs(Vec::new()), size: BOTTOM_HEIGHT, open: false }),
+            panels: BTreeMap::new(),
         }
     }
 }
@@ -177,7 +184,8 @@ impl Layout {
 
     /// A private session can own a lane, file and shell without having an index entry. Do not
     /// turn the layout into an indirect history of its local identifiers and paths.
-    pub fn for_storage(self, durable: impl Fn(&str) -> bool) -> Self {
+    pub fn for_storage(mut self, durable: impl Fn(&str) -> bool) -> Self {
+        self.panels.retain(|session, _| durable(session));
         self.retaining(&|tab| match tab {
             Tab::File { session, .. } | Tab::Lane { session } | Tab::ReviewDiff { session } | Tab::PullRequest { session } | Tab::LinkedItems { session } | Tab::Subagents { session } => {
                 durable(session)
@@ -190,13 +198,14 @@ impl Layout {
     fn retaining(mut self, keep: &dyn Fn(&Tab) -> bool) -> Self {
         self.center = prune(self.center, keep).unwrap_or(Node::Tabs { tabs: Vec::new(), active: 0 });
         for dock in [&mut self.left, &mut self.right, &mut self.bottom] {
-            *dock = dock.take().map(|dock| Dock { node: prune(dock.node, keep).unwrap_or(Node::Tabs { tabs: Vec::new(), active: 0 }), ..dock });
+            *dock = dock.take().map(|dock| dock.retaining(keep));
         }
+        self.panels = self.panels.into_iter().map(|(session, dock)| (session, dock.retaining(keep))).collect();
         self
     }
 
-    /// The layout made fit to show: tabs whose session or terminal is gone dropped, groups left empty removed, and
-    /// the chat, diff, files and overview put back where a layout saved while one was popped out has no place for it.
+    /// The layout made fit to show: panels and tabs whose session or terminal is gone dropped, groups left empty removed,
+    /// and the chat put back where a layout saved while it was popped out has no place for it.
     pub fn restored(mut self, session_exists: impl Fn(&str) -> bool, terminal_exists: impl Fn(&str) -> bool) -> Layout {
         let keep = |tab: &Tab| match tab {
             Tab::Lane { session } | Tab::File { session, .. } | Tab::ReviewDiff { session } | Tab::PullRequest { session } | Tab::LinkedItems { session } | Tab::Subagents { session } => {
@@ -206,15 +215,10 @@ impl Layout {
             Tab::Browser { .. } | Tab::Device { .. } => false,
             _ => true,
         };
+        self.panels.retain(|session, _| session_exists(session));
         self = self.retaining(&keep);
         if !self.contains(&Tab::Chat) {
             first_group(&mut self.center).insert(0, Tab::Chat);
-        }
-        for tab in [Tab::Diff, Tab::Files, Tab::Overview] {
-            if !self.contains(&tab) {
-                let right = self.right.get_or_insert_with(|| Dock { node: Node::Tabs { tabs: Vec::new(), active: 0 }, size: RIGHT_WIDTH, open: true });
-                first_group(&mut right.node).push(tab);
-            }
         }
         self
     }
@@ -247,6 +251,17 @@ impl Layout {
             }
             Some(node)
         })
+    }
+}
+
+impl Dock {
+    /// Without the tabs `keep` refuses; one they leave empty is closed.
+    fn retaining(self, keep: &dyn Fn(&Tab) -> bool) -> Dock {
+        let was_empty = matches!(&self.node, Node::Tabs { tabs, .. } if tabs.is_empty());
+        match prune(self.node, keep) {
+            Some(node) => Dock { node, ..self },
+            None => Dock { node: Node::Tabs { tabs: Vec::new(), active: 0 }, open: self.open && was_empty, ..self },
+        }
     }
 }
 
@@ -286,7 +301,7 @@ fn from_v1(record: &Value) -> Option<Layout> {
         let dock = record.get(key).filter(|dock| !dock.is_null())?;
         Some(Dock { node: v1_node(&dock["panel"]).unwrap_or(Node::Tabs { tabs: Vec::new(), active: 0 }), size: dock["size"].as_f64()?.round() as u32, open: dock["open"].as_bool()? })
     };
-    Some(Layout { center: v1_node(&record["center"])?, left: dock("left_dock"), right: dock("right_dock"), bottom: dock("bottom_dock") })
+    Some(Layout { center: v1_node(&record["center"])?, left: dock("left_dock"), right: dock("right_dock"), bottom: dock("bottom_dock"), panels: BTreeMap::new() })
 }
 
 fn v1_node(panel: &Value) -> Option<Node> {
@@ -396,7 +411,20 @@ mod tests {
         let restored = Layout::read(&saved).unwrap().restored(|id| id == "owner", |_| false);
         assert!(views("owner").iter().all(|tab| restored.contains(tab)));
         assert!(views("gone").iter().all(|tab| !restored.contains(tab)));
-        assert!(restored.contains(&Tab::Diff));
+    }
+
+    #[test]
+    fn each_thread_has_a_panel_until_its_session_is_gone_and_one_left_empty_is_closed() {
+        let panel = |tabs: Vec<Tab>| Dock { node: Node::Tabs { tabs, active: 0 }, size: 540, open: true };
+        let panels = [("owner", vec![Tab::Files]), ("private", vec![Tab::Files]), ("gone", vec![Tab::Diff]), ("page", vec![Tab::Browser { instance: None, profile: None }]), ("chooser", Vec::new())];
+        let layout = Layout { panels: panels.map(|(id, tabs)| (id.to_string(), panel(tabs))).into(), ..Layout::default() };
+        let record = layout.for_storage(|id| id != "private").record();
+        assert!(!record.to_string().contains("private"));
+        let restored = Layout::read(&record).unwrap().restored(|id| id != "gone", |_| false).panels;
+        assert_eq!(restored.keys().collect::<Vec<_>>(), ["chooser", "owner", "page"]);
+        assert_eq!(restored["owner"], panel(vec![Tab::Files]));
+        assert_eq!((restored["page"].open, restored["chooser"].open), (false, true));
+        assert!(!Layout::default().record().to_string().contains("panels"), "an older Agent sees the layout it knows");
     }
 
     #[test]
@@ -440,7 +468,7 @@ mod tests {
         let restored = layout.clone().restored(|session| session == "second", |_| false);
         assert_eq!(restored.lanes(), vec!["second".to_string()]);
         assert!(!restored.contains(&Tab::Terminal { terminal: "0123-shell-1".into() }));
-        assert!(restored.contains(&Tab::Overview), "the overview the old layout lacked is back");
+        assert!(!restored.contains(&Tab::Overview), "a tab the layout lacked came");
         let Node::Split { children, .. } = &restored.center else { panic!("the center lost its split: {:?}", restored.center) };
         assert_eq!(children[1], Node::Tabs { tabs: vec![Tab::Diff, Tab::Files], active: 1 }, "the emptied terminal group stayed");
 

@@ -3,7 +3,8 @@ import { png } from "./media-fixtures";
 import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, newHome, readSession, seedIndex, seedSession, test } from "./app";
+import { expect, newHome, readSession, seedDocked as seedIndex, seedSession, test } from "./app";
+import { compareWith, moreAction, scopeButton, showCheckout, showScope } from "./diff-panel";
 
 function initGitRepo(dir: string, branch = "main") {
   mkdirSync(dir, { recursive: true });
@@ -18,7 +19,7 @@ function initGitRepo(dir: string, branch = "main") {
   return git;
 }
 
-test("review preserves /changes vs /git distinction, SQL patch anchors, find-in-diff, and line comments", async ({
+test("review keeps the changes of the agent and of Git apart, SQL patch anchors, find-in-diff, and line comments", async ({
   launch,
 }) => {
   const home = newHome();
@@ -51,8 +52,7 @@ test("review preserves /changes vs /git distinction, SQL patch anchors, find-in-
   const app = await launch(home);
   try {
     const diff = app.page.getByTestId("diff");
-    await expect(diff.getByRole("tab", { name: "/changes" })).toBeVisible();
-    await expect(diff.getByRole("tab", { name: "/git" })).toBeVisible();
+    await expect(scopeButton(diff)).toHaveText("Uncommitted");
 
     // Hide test files toggle hides query.test.ts.
     await expect(diff.locator("[data-slot=diff-review-file-header]")).toContainText(["query.sql"]);
@@ -61,7 +61,7 @@ test("review preserves /changes vs /git distinction, SQL patch anchors, find-in-
     await diff.getByRole("button", { name: "Hide test files" }).click();
 
     // Find in diff (mod+f) finds SQL comment case-insensitively and closes cleanly with Escape.
-    await diff.getByRole("button", { name: "Find in diff" }).click();
+    await (await moreAction(diff, "Find in diff")).click();
     const search = diff.getByRole("search", { name: "Find in diff" });
     await search.getByRole("textbox").fill("NEW COMMENT");
     await expect(search).toContainText("1/1");
@@ -83,7 +83,7 @@ test("review preserves /changes vs /git distinction, SQL patch anchors, find-in-
       )
       .toContain("- query.sql:2: keep this SQL comment");
 
-    await diff.getByRole("tab", { name: "/changes" }).click();
+    await showScope(diff, "Latest turn");
     await expect(diff.locator("[data-slot=diff-review-file-header]")).toHaveText([/query\.sql/]);
     await expect(diff.locator("[data-slot=diff-review-file-header]")).not.toContainText(["pulled.txt"]);
     await expect(diff.getByTestId("agent-attribution-query.sql")).toHaveAttribute("title", "Agent-authored lines: 2");
@@ -123,8 +123,7 @@ test("hunk staging, protected branch confirmation, and pre-commit hook error rec
   const app = await launch(home);
   try {
     const diff = app.page.getByTestId("diff");
-    await diff.getByRole("tab", { name: "/git" }).click();
-    await diff.getByLabel("Git scope").selectOption("unstaged");
+    await showScope(diff, "Unstaged");
 
     // Stage only hunk 2 (line 18).
     await diff.getByRole("button", { name: "Stage hunk 2 in notes.txt" }).click();
@@ -176,7 +175,7 @@ test("eval-builder action is accessible beside review controls", async ({ launch
   const app = await launch(home);
   try {
     const diff = app.page.getByTestId("diff");
-    await diff.getByRole("button", { name: "Eval Builder" }).click();
+    await (await moreAction(diff, "Eval Builder")).click();
     await expect(app.page.getByRole("menuitem", { name: "Run /eval-builder (code review)" })).toBeVisible();
     await expect(app.page.getByRole("menuitem", { name: "Run /eval-builder reviewer (auto-mode)" })).toBeVisible();
   } finally {
@@ -234,23 +233,19 @@ test("DIFF-01 DIFF-02: compare detached HEAD with selected bases, checkout and u
   reviewFixture(home, repo);
   const { page } = await launch(home);
   const diff = page.getByTestId("diff");
-  await diff.getByRole("tab", { name: "/git" }).click();
-  await expect(diff.getByText("detached HEAD", { exact: true })).toBeVisible();
-  const scope = diff.getByLabel("Git scope");
-  await scope.selectOption("branch");
-  await diff.getByLabel("Diff base").selectOption("main");
+  await expect(diff.getByText("Detached HEAD.", { exact: true })).toBeVisible();
+  await showScope(diff, "Changes");
+  await compareWith(diff, "main");
   const files = diff.locator("[data-slot=diff-review-files]");
   await expect(files).toContainText("feature.txt");
-  await diff.getByLabel("Diff base").selectOption("feature");
+  await compareWith(diff, "feature");
   await expect(files).not.toContainText("feature.txt");
   await expect(files).toContainText("extra.txt");
-  await scope.selectOption("commit");
-  await expect(diff.getByLabel("Commit selector").locator("option")).toHaveCount(100);
+  await showScope(diff, /feature change/, "Commits");
   await expect(files).toContainText("feature.txt");
   await expect(files).not.toContainText("extra.txt");
-  await scope.selectOption("uncommitted");
-  const picker = diff.getByLabel("Repository checkout");
-  await picker.selectOption({ index: 1 });
+  await showScope(diff, "Uncommitted");
+  await showCheckout(diff, 1);
   await expect(files).toContainText("external.txt");
   await expect(files).not.toContainText("extra.txt");
 });
@@ -267,9 +262,8 @@ test("DIFF-04: more than 300 untracked files and a 3 MiB patch leave loaded file
   reviewFixture(home, repo);
   const { page } = await launch(home);
   const diff = page.getByTestId("diff");
-  await diff.getByRole("tab", { name: "/git" }).click();
-  await expect(diff).toContainText("cut at 3 MiB", { timeout: 15000 });
-  await expect(diff).toContainText("untracked omitted");
+  await expect(diff).toContainText("This preview exceeds the size limit.", { timeout: 15000 });
+  await expect(diff).toContainText("untracked files left out");
   await diff.getByTestId("review-root").focus();
   await page.keyboard.press("ControlOrMeta+f");
   await diff.getByLabel("Search diff lines").fill("CHECKloaded");
@@ -293,7 +287,6 @@ test("DIFF-08: show actual before and after pixels side by side for working tree
   reviewFixture(home, repo);
   const { page } = await launch(home);
   const diff = page.getByTestId("diff");
-  await diff.getByRole("tab", { name: "/git" }).click();
   const pair = diff.getByRole("region", { name: "Image comparison for picture.png" });
   const before = pair.getByRole("img", { name: "Before" });
   const after = pair.getByRole("img", { name: "After" });
@@ -302,10 +295,10 @@ test("DIFF-08: show actual before and after pixels side by side for working tree
   const a = await before.boundingBox(),
     b = await after.boundingBox();
   expect(a!.x + a!.width).toBeLessThan(b!.x);
-  await diff.getByLabel("Git scope").selectOption("staged");
+  await showScope(diff, "Staged");
   await expect(before).toHaveJSProperty("naturalWidth", 23);
   await expect(after).toHaveJSProperty("naturalWidth", 17);
-  await diff.getByLabel("Git scope").selectOption("unstaged");
+  await showScope(diff, "Unstaged");
   await expect(before).toHaveJSProperty("naturalWidth", 17);
   await expect(after).toHaveJSProperty("naturalWidth", 32);
 });
@@ -342,8 +335,7 @@ test("DIFF-03: device settings, palette, whitespace, test files, copy, folding a
   const copies = await recordCopies(page);
   const copy = diff.getByRole("button", { name: "Copy path main.ts" });
   await copy.click();
-  await expect(copy).toContainText("Copied");
-  expect(await copies()).toEqual(["main.ts"]);
+  await expect.poll(copies).toEqual(["main.ts"]);
   await expect(diff.getByRole("button", { name: "Expand main.ts" })).toHaveAttribute("aria-expanded", "false");
   await page.keyboard.press("ControlOrMeta+f");
   await diff.getByLabel("Search diff lines").fill("VAR A = 9");
@@ -373,7 +365,7 @@ test("DIFF-02: unresolved merge, nested changes and +/- totals survive the confl
   reviewFixture(home, repo);
   const { page } = await launch(home);
   const diff = page.getByTestId("diff");
-  await expect(diff.getByText("1 conflicted", { exact: true })).toBeVisible();
+  await expect(diff.getByText("1 file conflicted.", { exact: true })).toBeVisible();
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Emulation.setDeviceMetricsOverride", {
     width: 2100,
@@ -387,6 +379,7 @@ test("DIFF-02: unresolved merge, nested changes and +/- totals survive the confl
   await page.mouse.down();
   await page.mouse.move(rect.x - 500, rect.y + 100, { steps: 10 });
   await page.mouse.up();
+  await diff.getByRole("button", { name: "Show file tree" }).click();
   const files = diff.getByTestId("review-git-sidebar");
   await expect(files.getByLabel("Stage src/conflict.txt")).toBeDisabled();
   await expect(files).toContainText("clean.txt+2 -1");
@@ -397,7 +390,7 @@ test("DIFF-02: unresolved merge, nested changes and +/- totals survive the confl
   await expect(files.getByLabel("Stage src/conflict.txt")).toBeVisible();
 });
 
-test("DIFF-03: switching Unified to Split retains the visible location in a long diff", async ({ launch }) => {
+test("DIFF-03: switching stacked to split retains the visible location in a long diff", async ({ launch }) => {
   const home = newHome(),
     repo = join(home, "repo");
   const git = initGitRepo(repo);
@@ -435,10 +428,10 @@ test("DIFF-03: switching Unified to Split retains the visible location in a long
   const found = (await target.boundingBox())!;
   await page.mouse.wheel(0, found.y - files.y - files.height / 2);
   await expect(target).toBeInViewport();
-  await diff.locator('[aria-label="Split"]').click({ timeout: 3000 });
+  await diff.locator('[aria-label="Split diff view"]').click({ timeout: 3000 });
   await expect(diff.locator('[data-line^="new:"]').first()).toBeVisible();
   await expect(target).toBeInViewport();
-  await diff.locator('[aria-label="Unified"]').click({ timeout: 3000 });
+  await diff.locator('[aria-label="Stacked diff view"]').click({ timeout: 3000 });
   await expect(target).toBeInViewport();
 });
 
@@ -542,12 +535,12 @@ test("DIFF-01 DIFF-04: only the selected turn's paths survive an outside merge, 
   );
   const { page } = await launch(home);
   const diff = page.getByTestId("diff");
-  await diff.getByRole("tab", { name: "/changes" }).click();
+  await showScope(diff, "Latest turn");
   const files = diff.locator("[data-slot=diff-review-file-header]");
   await expect(files).toHaveText([/latest\.txt/]);
-  await diff.getByLabel("Turn selector").selectOption("0");
+  await showScope(diff, /^Turn 1/, "Turn");
   await expect(files).toHaveText([/earlier\.txt/]);
-  await diff.getByLabel("Changes scope").selectOption("session");
+  await showScope(diff, "This thread");
   await expect(files).toHaveText([/earlier\.txt/, /latest\.txt/]);
   await files.last().locator("button[aria-expanded][aria-controls]").click({ timeout: 3000 });
   await expect(files.last().locator("button[aria-expanded][aria-controls]")).toHaveAttribute("aria-expanded", "false");

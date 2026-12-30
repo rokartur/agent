@@ -35,9 +35,6 @@ use crate::ui::kit::tooltip::{Tooltip, tip};
 use crate::ui::kit::{focus_ring, focus_visible, motion, sideways, tabular};
 
 pub const LINE: Pixels = px(24.);
-/// Of a file's header and of a change's.
-pub const HEADER: Pixels = px(40.);
-pub const HUNK: Pixels = px(36.);
 /// How far beyond the view the list draws its entries.
 pub const OVERDRAW: Pixels = px(400.);
 /// What is left of `radius::PANEL` inside of a 6 px padding.
@@ -220,15 +217,29 @@ fn labels(file: &File) -> Labels {
 }
 
 impl DiffReview {
+    pub(super) fn header_height(&self) -> Pixels {
+        if self.options.alone { px(32.) } else { px(40.) }
+    }
+
+    pub(super) fn hunk_height(&self) -> Pixels {
+        if self.options.alone { px(0.) } else { px(36.) }
+    }
+
+    pub(super) fn gap_height(&self) -> Pixels {
+        if self.options.alone { px(24.) } else { px(32.) }
+    }
+
     /// The lines that came and went. Those of a file and of all files roll to a new number, as `rolls` calls them.
     fn counts(&self, rolls: Option<SharedString>, added: usize, removed: usize, faint: f32, window: &mut Window, cx: &mut App) -> Stateful<Div> {
         let [more, less] = self.change_colors(cx);
+        let alone = self.options.alone;
+        let (size, line) = if alone { (11., 11.) } else { (12., 16.) };
         let mut count = |sign: &'static str, value: usize| match &rolls {
-            Some(id) => div().flex().child(sign).child(motion::wheels(ElementId::from((ElementId::from(id.clone()), sign)), value as f64, &grouped(value), 12., 16., 1., Wheels::Eased, window, cx)),
+            Some(id) => div().flex().child(sign).child(motion::wheels(ElementId::from((ElementId::from(id.clone()), sign)), value as f64, &grouped(value), size, line, 1., Wheels::Eased, window, cx)),
             None => div().child(format!("{sign}{value}")),
         };
         let (added, removed) = (count("+", added), count("−", removed));
-        mono(cx)
+        text(mono(cx), 400, size, line)
             .id("counts")
             .font_features(tabular())
             .flex()
@@ -238,7 +249,7 @@ impl DiffReview {
             .opacity(faint)
             .transition_colors(duration::STANDARD)
             .child(added.text_color(more))
-            .child(div().text_color(fade(look(cx).text_muted, 0.4)).child("/"))
+            .when(!alone, |counts| counts.child(div().text_color(fade(look(cx).text_muted, 0.4)).child("/")))
             .child(removed.text_color(less))
     }
 
@@ -284,15 +295,17 @@ impl DiffReview {
     fn header(&self, at: usize, window: &mut Window, cx: &mut Context<DiffReview>) -> AnyElement {
         let file = self.files[at].clone();
         let (open, progress, width) = (self.is_open(&file), self.progress(&file), self.room.get());
+        let alone = self.options.alone;
         let decided = progress != Progress::Pending && !file.streaming;
         let name = format!("{} {}", if open { "Collapse" } else { "Expand" }, file.path);
         let (sign, counts) = (fold((ElementId::from(file.id.clone()), "fold").into(), name, open, window, cx), self.file_counts(&file, window, cx));
         let look = look(cx).clone();
         let (folder, name) = file.path.rsplit_once('/').map_or(("", &*file.path), |(folder, name)| (&file.path[..folder.len() + 1], name));
-        let title = mono(cx)
+        let title = if alone { text(div(), 400, 12., 16.) } else { mono(cx) };
+        let title = title
             .flex()
             .min_w_0()
-            .when(!folder.is_empty(), |title| title.child(div().min_w_0().truncate().text_color(look.text_muted).child(folder.to_owned())))
+            .when(!folder.is_empty(), |title| title.child(div().min_w_0().truncate().when(!alone, |folder| folder.text_color(look.text_muted)).child(folder.to_owned())))
             .child(div().min_w_0().max_w_full().flex_shrink_0().truncate().child(name.to_owned()))
             .children(file.old_path.as_ref().filter(|_| width >= px(448.)).map(|old| div().ml(px(8.)).min_w_0().truncate().text_color(look.text_muted).child(format!("from {old}"))));
         let status = if file.streaming {
@@ -306,20 +319,27 @@ impl DiffReview {
             let file = file.clone();
             Self::click(cx, move |this, _, cx| this.set_open(&file.id, !open, cx))
         };
-        div()
-            .id("file-header")
-            .data("slot", "diff-review-file-header")
-            .flex()
-            .h(HEADER)
-            .w_full()
-            .items_center()
+        let named = div().flex().min_w_0().items_center().gap(px(8.)).child(self.file_icon(&file, cx)).child(title);
+        let header = div().id("file-header").data("slot", "diff-review-file-header").flex().h(self.header_height()).w_full().items_center().bg(look.background);
+        if alone {
+            let strip = self.slots.strip.clone().map(|draw| draw(&file, None, open, window, cx));
+            return header
+                .gap(px(6.))
+                .pl(px(8.))
+                .pr(px(12.))
+                .child(sign.size(px(20.)).min_h_0().text_color(look.text_muted).expanded(open).data("aria-controls", &file.id).on_click(toggle))
+                .child(named)
+                .child(div().flex().flex_1().flex_shrink_0().items_center().children(strip))
+                .child(counts)
+                .into_any_element();
+        }
+        header
             .gap(px(8.))
             .px(px(6.))
             .border_b_1()
             .border_color(look.border)
-            .bg(look.background)
             .child(sign.expanded(open).data("aria-controls", &file.id).on_click(toggle))
-            .child(div().flex().flex_1().min_w_0().items_center().gap(px(8.)).child(self.file_icon(&file, cx)).child(title))
+            .child(named.flex_1())
             .children(status)
             .child(counts)
             .children((!self.options.read_only).then(|| self.file_actions(&file, decided, cx)))
@@ -393,7 +413,7 @@ impl DiffReview {
         let (mut over, last) = gaps(file);
         let gap = if index < over.len() { over.swap_remove(index) } else { last.expect("a file with this bar has it") };
         let hidden = gap.count.map(|count| count - self.shown_lines(&file.id, index));
-        let label = hidden.map_or("Unchanged lines below".to_owned(), |hidden| plural(hidden, "unchanged line"));
+        let label = hidden.map_or("Unchanged lines below".to_owned(), |hidden| plural(hidden, if self.options.alone { "unmodified line" } else { "unchanged line" }));
         let expandable = file.texts.iter().any(Option::is_some);
         let button = |id: &'static str, label: String, icon: &str, top: Option<usize>, bottom: Option<usize>| {
             let file = file.id.clone();
@@ -409,9 +429,23 @@ impl DiffReview {
             None => Vec::new(),
         };
         let look = look(cx);
+        if self.options.alone {
+            let faint = mix(look.foreground, 0.5, look.background);
+            return text(div(), 400, 11., 16.)
+                .flex()
+                .h(self.gap_height())
+                .items_center()
+                .gap(px(4.))
+                .px(px(8.))
+                .text_color(faint)
+                .bg(mix(look.foreground, 0.03, look.background))
+                .children(buttons.into_iter().map(|button| button.h(px(24.)).min_h_0().text_color(faint)))
+                .child(div().min_w_0().truncate().when(!expandable, |label| label.pl(px(4.))).child(label))
+                .into_any_element();
+        }
         small(cx)
             .flex()
-            .h(px(32.))
+            .h(self.gap_height())
             .items_center()
             .gap(px(4.))
             .border_y_1()
@@ -426,6 +460,9 @@ impl DiffReview {
     }
 
     fn hunk_header(&mut self, at: usize, index: usize, window: &mut Window, cx: &mut Context<DiffReview>) -> AnyElement {
+        if self.options.alone {
+            return div().into_any_element();
+        }
         let file = self.files[at].clone();
         let hunk = &file.hunks[index];
         let decision = self.decisions.get(&hunk.id).copied();
@@ -453,7 +490,7 @@ impl DiffReview {
             .data("slot", "diff-review-hunk-header")
             .relative()
             .flex()
-            .h(HUNK)
+            .h(self.hunk_height())
             .w_full()
             .items_center()
             .gap(px(8.))
@@ -734,10 +771,10 @@ impl DiffReview {
         let list = self.list.clone();
         let y = |at: usize| list.bounds_for_item(at).map(|bounds| bounds.top() - view.top());
         let mut stuck = Vec::new();
-        let under = if self.options.bare { px(0.) } else { HEADER };
+        let under = if self.headless() { px(0.) } else { self.header_height() };
         // The change that is under the file's header, when its own header went past that.
         let at = (top..self.items.len()).find(|at| self.list.bounds_for_item(*at).is_none_or(|bounds| bounds.bottom() - view.top() > under));
-        if let Some((file, Some(hunk))) = at.and_then(|at| self.items[at].place()) {
+        if let Some((file, Some(hunk))) = at.and_then(|at| self.items[at].place()).filter(|_| !self.options.alone) {
             let head = (0..=at.unwrap_or(top)).rev().find(|at| self.items[*at] == Item::Hunk(file, hunk));
             if let Some(head) = head.filter(|head| y(*head).is_none_or(|y| y < under)) {
                 // In the long list it is part of the first lines, and leaves with them.
@@ -745,15 +782,18 @@ impl DiffReview {
                 let end = (head..self.items.len()).find(|at| leaves(&self.items[*at]));
                 if end.is_none_or(|end| end >= top) {
                     let end = end.and_then(y);
-                    stuck.push((div().id("stuck-hunk").occlude().w_full().child(self.hunk_header(file, hunk, window, cx)).into_any_element(), end.map_or(under, |end| under.min(end - HUNK))));
+                    stuck.push((
+                        div().id("stuck-hunk").occlude().w_full().child(self.hunk_header(file, hunk, window, cx)).into_any_element(),
+                        end.map_or(under, |end| under.min(end - self.hunk_height())),
+                    ));
                 }
             }
         }
-        if let Some((file, _)) = self.items.get(top).and_then(Item::place).filter(|_| !self.options.bare) {
+        if let Some((file, _)) = self.items.get(top).and_then(Item::place).filter(|_| !self.headless()) {
             let head = (0..=top).rev().find(|at| self.items[*at] == Item::Header(file));
             if let Some(head) = head.filter(|head| *head < top || offset.offset_in_item > px(0.)) {
                 let end = (head..self.items.len()).find(|at| self.items[*at].place().is_none_or(|(of, _)| of != file)).and_then(y);
-                stuck.push((div().id("stuck-file").occlude().w_full().child(self.header(file, window, cx)).into_any_element(), end.map_or(px(0.), |end| px(0.).min(end - HEADER))));
+                stuck.push((div().id("stuck-file").occlude().w_full().child(self.header(file, window, cx)).into_any_element(), end.map_or(px(0.), |end| px(0.).min(end - self.header_height()))));
             }
         }
         stuck
@@ -766,7 +806,7 @@ impl DiffReview {
         let top = self.list.logical_scroll_top().item_ix;
         let headers = self.items.iter().enumerate().skip(top).filter_map(|(at, item)| if let Item::Header(file) = item { Some((at, *file)) } else { None });
         for (below, (_, file)) in headers.filter(|(at, _)| !drawn(*at)).take(NEXT).enumerate() {
-            let bounds = Bounds::new(point(view.left(), view.bottom() + OVERDRAW + HEADER * below as f32), size(view.size.width, HEADER));
+            let bounds = Bounds::new(point(view.left(), view.bottom() + OVERDRAW + self.header_height() * below as f32), size(view.size.width, self.header_height()));
             let words = InspectedPart { text: Some(self.files[file].path.to_string()), bounds, ..Default::default() };
             let header = InspectedPart { data: vec![("slot", "diff-review-file-header".into())], bounds, ..Default::default() };
             window.inspects_part(header, |window| window.inspects_part(words, |_| {}));
@@ -775,7 +815,7 @@ impl DiffReview {
 
     // Around the list.
 
-    fn tree(&self, window: &mut Window, cx: &mut Context<DiffReview>) -> impl IntoElement + use<> {
+    pub fn tree(&self, window: &mut Window, cx: &mut Context<DiffReview>) -> impl IntoElement + use<> {
         let mut rows = Vec::new();
         self.nodes(&tree(&self.files), 0, &mut rows, window, cx);
         div().id("tree").role(Role::Tree).aria_label("Changed files").track_focus(&self.tree_focus).flex().flex_col().children(rows)
@@ -957,10 +997,7 @@ impl DiffReview {
                     }))
                     .item(row("Wrap lines", wrap || split, cx).disabled(split).on_select(move |_, cx| {
                         lines.update(cx, |this, cx| {
-                            this.keep_in_place();
-                            this.wrap = !wrap;
-                            this.switched += 1;
-                            this.redraw(cx);
+                            this.wrap(!wrap, cx);
                         })
                     }))
             })
@@ -1041,12 +1078,12 @@ impl Render for DiffReview {
         let width = self.room.get();
         let wide = width >= px(768.);
         let side = match () {
-            () if !wide || self.files.is_empty() => px(0.),
+            () if !wide || self.options.alone || self.files.is_empty() => px(0.),
             () if width >= px(1024.) => px(288.),
             () => px(240.),
         };
         let pane = width - side;
-        let fits = width == px(0.) || pane >= px(600.);
+        let fits = self.options.alone || width == px(0.) || pane >= px(600.);
         let layout = match self.chosen {
             Some(View::Split) if fits => View::Split,
             None if pane >= px(900.) => View::Split,
@@ -1132,14 +1169,10 @@ impl Render for DiffReview {
         let sidebar = (side > px(0.)).then(|| {
             let look = look(cx);
             let border = look.border;
-            let inside = match self.slots.sidebar.clone() {
-                Some(draw) => draw(window, cx),
-                None => self.tree(window, cx).into_any_element(),
-            };
+            let inside = self.tree(window, cx);
             div().id("sidebar").role(Role::Complementary).aria_label("Files").w(side).flex_none().overflow_y_scroll().border_r_1().border_color(border).p(px(6.)).child(inside)
         });
-        let toolbar = self.toolbar(wide, fits, window, cx);
-        let above = self.slots.above.clone().map(|draw| draw(window, cx));
+        let toolbar = (!self.options.alone).then(|| self.toolbar(wide, fits, window, cx));
         let composer = self.composer(anchor, window, cx);
         let look = look(cx);
         text(div(), 400, 14., 20.)
@@ -1170,8 +1203,7 @@ impl Render for DiffReview {
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, window, cx| this.released(window, cx)))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, window, cx| this.released(window, cx)))
             .child(self.measure(cx))
-            .child(toolbar)
-            .children(above)
+            .children(toolbar)
             .child(div().flex().flex_1().min_h_0().children(sidebar).child(div().flex_1().min_w_0().min_h_0().child(entries)))
             .children(composer)
     }
@@ -1194,11 +1226,9 @@ impl DiffReview {
     }
 
     fn toolbar(&self, wide: bool, fits: bool, window: &mut Window, cx: &mut Context<DiffReview>) -> impl IntoElement + use<> {
-        let (filters, tools) = (self.slots.filters.clone().map(|draw| draw(window, cx)), self.slots.tools.clone().map(|draw| draw(window, cx)));
-        let own = tools.is_some();
         let title = if wide {
             let count = div().flex_none().text_color(look(cx).text_muted).child(plural(self.files.len(), "file"));
-            div().flex().flex_none().gap(px(if own { 4. } else { 8. })).child(div().font_weight(gpui_kit::FontWeight::MEDIUM).child(self.options.title.clone())).child(count).into_any_element()
+            div().flex().flex_none().gap(px(8.)).child(div().font_weight(gpui_kit::FontWeight::MEDIUM).child(self.options.title.clone())).child(count).into_any_element()
         } else {
             self.files_button(cx).into_any_element()
         };
@@ -1209,13 +1239,6 @@ impl DiffReview {
         let sum = |of: fn(&File) -> usize| self.files.iter().map(|file| of(file)).sum();
         let counts = self.counts(Some("all".into()), sum(|file| file.added), sum(|file| file.removed), 1., window, cx);
         let (toggle, options) = (self.layout_toggle(fits, window, cx), self.view_options(cx));
-        if !own {
-            return bar.h(px(44.)).gap(px(8.)).child(title).child(counts).child(div().flex_1()).child(toggle).child(options);
-        }
-        let tools = div().flex().items_center().gap(px(4.)).ml_auto().children(tools).child(toggle).child(options);
-        let filters = filters.map(|filters| div().flex().flex_wrap().items_center().gap(px(4.)).child(filters));
-        let bar = bar.min_h(px(44.)).flex_wrap().gap(px(4.)).py(px(6.)).child(title).child(counts).child(div().flex_1());
-        // Below 672 px the filters have a row of their own, and Tab comes to them before the tools all the same.
-        if self.room.get() < px(672.) { bar.tab_group().child(tools.tab_group().tab_index(1)).children(filters.map(|filters| filters.w_full())) } else { bar.children(filters).child(tools) }
+        bar.h(px(44.)).gap(px(8.)).child(title).child(counts).child(div().flex_1()).child(toggle).child(options)
     }
 }

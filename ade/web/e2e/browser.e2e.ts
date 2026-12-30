@@ -56,7 +56,7 @@ test("a worktree server opens from the start page, navigates, finds, zooms and t
       const status = app.page.getByRole("button", { name: "Local servers in this worktree" });
       await expect(status).toHaveText(`:${server.port}`, { timeout: 15_000 });
       const tab = await openBrowser(app.page);
-      const card = tab.getByRole("button", { name: new RegExp(`^localhost:${server.port} · `) });
+      const card = tab.getByRole("button", { name: new RegExp(`localhost:${server.port}$`) });
       await expect(card).toBeVisible({ timeout: 15_000 });
       await card.click();
       await expect.poll(() => pages.title(url)).toBe("Worktree server");
@@ -249,7 +249,7 @@ test("an address typed while the last page still closes opens on the start page'
       await tab.getByRole("button", { name: "More browser actions" }).click();
       await app.page.getByRole("menuitem", { name: "Start page", exact: true }).click();
       await address.fill(`${origin}/two`);
-      await expect(tab.getByText("Open a page", { exact: true })).toBeVisible({ timeout: 15_000 });
+      await expect(tab.getByRole("group", { name: "Browser start page" })).toBeVisible({ timeout: 15_000 });
       await expect(address).toHaveValue(`${origin}/two`);
     } finally {
       await pages.close().catch(() => undefined);
@@ -361,9 +361,9 @@ test("a Page the agent sent opens in the browser tab", async ({ launch }) => {
         await expect.poll(async () => (await pages.find(target)) === undefined).toBe(true);
       };
       await start(url);
-      const recent = tab.getByRole("region", { name: "Recently visited" });
+      const recent = tab.getByRole("region", { name: "Recently used" });
       const entries = recent.getByRole("listitem");
-      const origin = new URL(url).origin;
+      const { origin, host } = new URL(url);
       for (const [path, title] of [
         ["/one", "First"],
         ["/two", "Second"],
@@ -375,16 +375,16 @@ test("a Page the agent sent opens in the browser tab", async ({ launch }) => {
         await start(origin + path);
       }
       // A positive list assertion also waits for the asynchronous history read.
-      await expect(entries).toHaveText(["Second" + origin + "/two", "First" + origin + "/one"]);
+      await expect(entries).toHaveText([`Second${host}/two · just now`, `First${host}/one · just now`]);
       await entries
         .last()
         .getByRole("button", { name: /^First/ })
         .click();
       await expect.poll(() => pages.title(origin + "/one")).toBe("First");
       await start(origin + "/one");
-      await expect(entries).toHaveText(["First" + origin + "/one", "Second" + origin + "/two"]);
+      await expect(entries).toHaveText([`First${host}/one · just now`, `Second${host}/two · just now`]);
       await recent.getByRole("button", { name: "Forget First" }).click();
-      await expect(entries).toHaveText(["Second" + origin + "/two"]);
+      await expect(entries).toHaveText([`Second${host}/two · just now`]);
       await recent.getByRole("button", { name: "Clear", exact: true }).click();
       await expect(recent).toHaveCount(0);
     } finally {

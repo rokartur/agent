@@ -119,7 +119,7 @@ fn runs_of(shown: &[Item]) -> Vec<Vec<Item>> {
 
 /// Whose model the agent runs, as Agent names it: before its account and context in the description of the choice, else
 /// in the namespace of its id (`modelProvider`).
-fn provider_of(config: &[ConfigOption]) -> String {
+pub fn provider_of(config: &[ConfigOption]) -> String {
     let Some(model) = config.iter().find(|option| option.category == "model") else { return String::new() };
     let Some(choice) = model.choices.iter().find(|choice| choice.value == model.current) else { return String::new() };
     let owner = choice.description.split(" · ").next().unwrap_or_default().trim();

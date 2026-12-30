@@ -215,8 +215,8 @@ test("WIN-41, WIN-45: new conversation tabs open from the keyboard, show their d
     await expect(item(name)).toBeEnabled();
   }
   await item("Diff").click();
-  await expect(tab("review_diff")).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByTestId("review_diff")).toBeVisible();
+  await expect(page.locator('[data-tab="diff"]')).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByTestId("diff")).toBeVisible();
   await page.keyboard.press("ControlOrMeta+t");
   await item("Pull request").click();
   const forge = page.getByRole("region", { name: "Pull requests and issues" });
@@ -235,7 +235,7 @@ test("WIN-41, WIN-45: new conversation tabs open from the keyboard, show their d
   const list = page.locator('[data-tab-content="subagents:a"]').getByRole("region", { name: "Subagents" });
   await list.getByText("Check the release", { exact: false }).first().click();
   await expect(list.getByText(/Read changelog/)).toBeVisible();
-  const keys = ["subagents", "linked_items", "pull_request", "review_diff"];
+  const keys = ["subagents", "linked_items", "pull_request"];
   for (const key of keys) {
     await tab(key).click();
     await page.keyboard.press("ControlOrMeta+w");
@@ -250,7 +250,7 @@ test("WIN-41, WIN-45: new conversation tabs open from the keyboard, show their d
   await app.quit();
 });
 
-test("WIN-45: a projectless chat hides project-specific commands from the panel menu", async ({ launch }) => {
+test("WIN-45: a projectless chat cannot open what needs a project from the panel menu", async ({ launch }) => {
   const home = newHome();
   const scratch = join(home, ".agents", "app", "scratch");
   mkdirSync(scratch, { recursive: true });
@@ -270,8 +270,8 @@ test("WIN-45: a projectless chat hides project-specific commands from the panel 
   await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "scratch");
   await page.keyboard.press("ControlOrMeta+t");
   await expect(page.getByRole("menuitem", { name: "Subagents", exact: true })).toBeVisible();
-  for (const name of ["Diff", "Pull request", "Linked items", "Issues"]) {
-    await expect(page.getByRole("menuitem", { name, exact: true })).toHaveCount(0);
+  for (const name of ["Diff", "Pull request", "Linked items"]) {
+    await expect(page.getByRole("menuitem", { name, exact: true })).toBeDisabled();
   }
   await page.keyboard.press("Escape");
   await app.quit();

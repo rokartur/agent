@@ -13,11 +13,12 @@ import {
   readIndex,
   readSession,
   readShared,
-  seedIndex,
+  seedDocked as seedIndex,
   seedSession,
   test,
   withPopup,
 } from "./app";
+import { compareWith, scopeButton, showScope } from "./diff-panel";
 import { memoryClipboard } from "./desktop-fixtures";
 import type { Page } from "@playwright/test";
 
@@ -550,6 +551,8 @@ ask();
   await expect(tab).toHaveCount(1);
   await find(page, "before-detach");
   await find(page, "after-detach");
+  await page.locator('[data-session="shell-owner"]').click();
+  await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "shell-owner");
   await run(page, "echo $$ > returned.pid; stty size > returned.size");
   await expect.poll(() => read("returned.size")).toBe(read("start.size"));
   expect(read("returned.pid")).toBe(pid);
@@ -792,27 +795,19 @@ test("The diff tab shows every changed and untracked file of the session's repos
   seedIndex(home, [{ id: "t", title: "T", cwd: repo, updated: 1, command: [process.env.ADE_APP!, "--fake-agent"] }]);
   const app = await launch(home);
   const diff = app.page.getByTestId("diff");
-  await expect(
-    diff
-      .locator("span")
-      .filter({ hasText: /^main$/ })
-      .first(),
-  ).toBeVisible();
-  // The right dock is narrower than the file tree's 768px, so the files show as their headers.
   await expect(diff.locator("[data-slot=diff-review-file-header]")).toHaveText([/a\.txt/, /new\.txt/]);
   // The branch comparison has its own source. Selecting a base must not
   // change the uncommitted view when the user switches back.
-  const source = diff.getByRole("combobox", { name: "Git scope" });
-  await expect(source).toHaveValue("uncommitted");
-  await source.selectOption("branch");
-  await diff.getByRole("combobox", { name: "Diff base" }).selectOption("initial");
+  await expect(scopeButton(diff)).toHaveText("Uncommitted");
+  await showScope(diff, "Changes");
+  await compareWith(diff, "initial");
   await expect(diff.locator("[data-slot=diff-review-file-header]")).toHaveText([
     /a\.txt/,
     /committed\.txt/,
     /new\.txt/,
   ]);
-  await diff.getByRole("combobox", { name: "Diff base" }).selectOption("");
-  await source.selectOption("uncommitted");
+  await compareWith(diff, "Automatic");
+  await showScope(diff, "Uncommitted");
   await expect(diff.locator("[data-slot=diff-review-file-header]")).toHaveText([/a\.txt/, /new\.txt/]);
   const changed = diff.getByText("TWO", { exact: true });
   await expect(changed).toBeVisible();

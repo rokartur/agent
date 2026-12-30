@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, newHome, readSession, seedIndex, test, type Launch } from "./app";
+import { expect, newHome, readSession, seedDocked as seedIndex, test, type Launch } from "./app";
+import { showScope } from "./diff-panel";
 import { EDITOR } from "./editor";
 
 async function setup(launch: Launch) {
@@ -73,9 +74,9 @@ test("a Markdown block and a changed line join the same uncommitted review witho
   await expect(files.getByRole("button", { name: "Send 2 comments" })).toBeVisible();
   expect(messages()).toEqual([]);
   await showDiff();
-  await diff.getByRole("tab", { name: "/changes" }).click();
+  await showScope(diff, "Latest turn");
   await expect(diff.getByTestId("review-comments-bar")).toHaveCount(0);
-  await diff.getByRole("tab", { name: "/git" }).click();
+  await showScope(diff, "Uncommitted");
   await diff.getByRole("button", { name: "Send 2 comments" }).click();
   await expect.poll(messages).toHaveLength(1);
   expect(messages()[0]).toContain("- change.txt:1: Keep this change");

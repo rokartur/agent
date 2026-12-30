@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, join, resolve } from "node:path";
 import { EXE } from "./agent-bridge";
-import { expect, invoke, newHome, seedIndex } from "./app";
+import { expect, invoke, newHome, seedDocked as seedIndex } from "./app";
 import { standIn } from "./stand-in";
 
 export const NOW = Date.now();

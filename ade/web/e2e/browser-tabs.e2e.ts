@@ -81,7 +81,7 @@ test("a tab says where it is, as a new tab would open it again (BTAB-01, WEB-01)
       await app.page.keyboard.press("ControlOrMeta+Shift+J");
       const tab = front(app.page);
       await expect(tab).toHaveCount(1);
-      await expect(tab.getByText("Open a page")).toBeVisible();
+      await expect(tab.getByRole("group", { name: "Browser start page" })).toBeVisible();
       await expect(tab).not.toHaveAttribute("data-browser-location");
       await expect(tab).not.toHaveAttribute("data-browser-muted");
       expect(await targets()).toBe(before);
@@ -117,7 +117,7 @@ test("a tab says where it is, as a new tab would open it again (BTAB-01, WEB-01)
 
       await tab.getByRole("button", { name: "More browser actions" }).click();
       await app.page.getByRole("menuitem", { name: "Start page" }).click();
-      await expect(tab.getByText("Open a page")).toBeVisible();
+      await expect(tab.getByRole("group", { name: "Browser start page" })).toBeVisible();
       await expect(tab).not.toHaveAttribute("data-browser-location");
       await expect.poll(targets).toBe(before);
     } finally {

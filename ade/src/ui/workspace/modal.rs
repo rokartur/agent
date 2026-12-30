@@ -17,7 +17,7 @@ impl Workspace {
     }
 
     /// Whether a page or the modal lies over the panes.
-    pub(super) fn is_covered(&self) -> bool {
+    pub(crate) fn is_covered(&self) -> bool {
         self.page.is_some() || self.open_modal().is_some()
     }
 

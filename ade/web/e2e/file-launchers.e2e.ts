@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, invoke, newHome, seedIndex, test } from "./app";
+import { expect, invoke, newHome, seedDocked as seedIndex, test } from "./app";
 import { onLine } from "./editor";
 
 // Keep this independent of both implementations of the catalog. Each shim

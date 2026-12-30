@@ -26,7 +26,7 @@ test("WIN-25: a failed panel is recoverable while drafts and the native frontend
   await driver.request("fail", { view: "device", message: "Fixture device view failed" });
   const toggle = page.getByRole("button", { name: "Right panel", exact: true });
   if ((await toggle.getAttribute("aria-pressed")) === "false") await toggle.click();
-  await page.getByRole("button", { name: "New panel tab", exact: true }).click();
+  await page.getByRole("button", { name: "Add panel surface", exact: true }).click();
   await page.getByRole("menuitem", { name: "Device", exact: true }).click();
   const failure = page.getByRole("alert").filter({ hasText: "Could not display this view" });
   await expect(failure).toBeVisible();

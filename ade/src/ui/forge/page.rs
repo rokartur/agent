@@ -105,7 +105,7 @@ impl Items {
                 });
             })
         };
-        let linked = cx.new(|cx| LinkedList::new(session.clone(), false, open, cx));
+        let linked = cx.new(|cx| LinkedList::new(session.clone(), open, cx));
         let (sessions, projects) = (shared::sessions(cx), shared::projects(cx));
         let seen = vec![
             typed,

@@ -18,7 +18,7 @@ const store = () => {
     center: group([{ kind: "chat" }]),
     right: {
       open: true,
-      size: 540,
+      size: 720,
       node: group([{ kind: "diff" }, { kind: "files" }, ...files, { kind: "overview" }], 2),
     },
   };
@@ -28,6 +28,9 @@ const store = () => {
   ]);
   return home;
 };
+
+/** Room for all six tabs: of one that is cut off only the icon can be hit, which closes it. */
+const widen = (page: Page) => page.setViewportSize({ width: 1440, height: 900 });
 
 const tab = (page: Page, key: string) => page.locator(`[data-tab="${key}"]`);
 const active = (page: Page, key: string) => expect(tab(page, key)).toHaveAttribute("aria-selected", "true");
@@ -45,6 +48,7 @@ test("WIN-41,46,55: Shift selects a range without changing the displayed file; m
 }) => {
   const app = await launch(store());
   const { page } = app;
+  await widen(page);
   await active(page, "file:1");
   await tab(page, "file:3").click({ modifiers: ["Shift"] });
   await active(page, "file:1");
@@ -59,12 +63,12 @@ test("WIN-41,46,55: Shift selects a range without changing the displayed file; m
   for (const key of ["files", "diff"]) {
     await tab(page, key).click();
     await page.keyboard.press("ControlOrMeta+w");
-    await active(page, key);
+    await expect(tab(page, key)).toHaveCount(0);
   }
   await app.quit();
 });
 
-test("WIN-50,52: path applies to a file only; group close actions keep the main tabs", async ({ launch }) => {
+test("WIN-50,52: path applies to a file only; group close actions take every other tab", async ({ launch }) => {
   const home = store();
   const app = await launch(home);
   const { page } = app;
@@ -73,16 +77,17 @@ test("WIN-50,52: path applies to a file only; group close actions keep the main 
   await expect.poll(copied).toEqual([join(home, "two.txt")]);
   await menu(page, "file:2", "Close to the right");
   await expect(tab(page, "file:3")).toHaveCount(0);
-  await menu(page, "file:1", "Close others");
-  await expect(tab(page, "file:2")).toHaveCount(0);
-  await menu(page, "file:1", "Close all");
-  await expect(page.locator('[data-tab^="file:"]')).toHaveCount(0);
   await expect(page.getByRole("menu")).toHaveCount(0);
   await tab(page, "diff").click({ button: "right" });
   await expect(page.getByRole("menuitem", { name: "Split right", exact: true })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: "Copy path", exact: true })).toHaveCount(0);
   await page.keyboard.press("Escape");
-  await expect(tab(page, "files")).toBeVisible();
+  await menu(page, "file:1", "Close others");
+  await expect(page.locator('[data-dock="right"] [data-tab]')).toHaveCount(1);
+  await active(page, "file:1");
+  await menu(page, "file:1", "Close all");
+  await expect(page.locator('[data-dock="right"] [data-tab]')).toHaveCount(0);
+  await expect(tab(page, "chat")).toBeVisible();
   await app.quit();
 });
 
@@ -126,8 +131,8 @@ test("WEB-06: the profile picker creates an isolated tab and Duplicate keeps its
     const app = await launch(home);
     const { page } = app;
     await active(page, "file:1");
-    await page.getByRole("button", { name: "New panel tab" }).click();
-    await page.getByRole("menuitem", { name: "Open browser in a profile" }).click();
+    await page.getByRole("button", { name: "Add panel surface" }).click();
+    await page.getByRole("menuitem", { name: "Browser", exact: true }).hover();
     await page.getByRole("menuitem", { name: "Incognito", exact: true }).click();
     const browser = page.locator("[data-browser-tab]:visible");
     const address = browser.getByRole("textbox", { name: "Address" });
@@ -150,7 +155,7 @@ test("WEB-06: the profile picker creates an isolated tab and Duplicate keeps its
   }
 });
 
-test("WIN-55: close others keeps the active editor and protects all three permanent tabs", async ({ launch }) => {
+test("WIN-55: close others keeps the active editor, and only the chat cannot be closed", async ({ launch }) => {
   const home = store();
   writeFileSync(
     join(home, ".agents", "app", "keybindings.json"),
@@ -160,18 +165,14 @@ test("WIN-55: close others keeps the active editor and protects all three perman
   const { page } = app;
   await tab(page, "file:2").click();
   await page.keyboard.press("ControlOrMeta+Shift+KeyU");
-  await expect(page.locator('[data-tab^="file:"]')).toHaveCount(1);
+  await expect(page.locator('[data-dock="right"] [data-tab]')).toHaveCount(1);
   await active(page, "file:2");
-  for (const key of ["chat", "files", "diff"]) {
+  for (const key of ["chat", "file:2"]) {
     await tab(page, key).click();
     await page.keyboard.press("ControlOrMeta+w");
-    if (key === "chat") await expect(page.getByTestId("chat")).toBeVisible();
-    else await active(page, key);
   }
-  await tab(page, "file:2").click();
-  await page.keyboard.press("ControlOrMeta+w");
   await expect(tab(page, "file:2")).toHaveCount(0);
-  for (const key of ["chat", "files", "diff"]) await expect(tab(page, key)).toHaveCount(1);
+  await expect(page.getByTestId("chat")).toBeVisible();
   await app.quit();
 });
 
@@ -180,6 +181,7 @@ test("WIN-53: step and return to the recent editor without resetting its scroll 
   writeFileSync(join(home, "one.txt"), Array.from({ length: 500 }, (_, i) => "Row " + i).join("\n"));
   const app = await launch(home);
   const { page } = app;
+  await widen(page);
   const editor = page.locator('[data-tab-content="file:1"] .cm-content');
   const scroller = page.locator('[data-tab-content="file:1"] .overflow-auto:has(> .cm-editor)');
   const scroll = () => scroller.evaluate((node) => node.scrollTop);
@@ -212,6 +214,7 @@ test("WIN-54: split down and drag to the edge preserve both editors", async ({ l
   );
   const app = await launch(home);
   const { page } = app;
+  await widen(page);
   const editor = (id: number) => page.locator('[data-tab-content="file:' + id + '"] .cm-content');
   for (const id of [1, 2]) {
     await tab(page, "file:" + id).click();
@@ -229,7 +232,8 @@ test("WIN-54: split down and drag to the edge preserve both editors", async ({ l
     .locator('[data-tab-content="file:2"]')
     .boundingBox())!;
   expect(dest.y).toBeGreaterThan(source.y);
-  await page.mouse.move(source.x + 12, source.y + 10);
+  // By its name: the icon is the button that closes it.
+  await page.mouse.move(source.x + source.width - 12, source.y + 10);
   await page.mouse.down();
   await page.mouse.move(dest.x + dest.width - 10, dest.y + dest.height / 2, { steps: 14 });
   await page.mouse.up();
@@ -287,7 +291,7 @@ test("WIN-41, WIN-49: a renamed device and a fresh browser reopen in reverse ord
     const app = await launch(home, { AGENT_FEATURE_FLAGS: "phones" });
     const { page } = app;
     await active(page, "file:1");
-    const add = page.getByRole("button", { name: "New panel tab" });
+    const add = page.getByRole("button", { name: "Add panel surface" });
     await add.click();
     await page.getByRole("menuitem", { name: "Device", exact: true }).click();
     await menu(page, "device", "Rename");
@@ -299,7 +303,7 @@ test("WIN-41, WIN-49: a renamed device and a fresh browser reopen in reverse ord
     await page.keyboard.press("ControlOrMeta+w");
     await expect(tab(page, "device")).toHaveCount(0);
     await add.click();
-    await page.getByRole("menuitem", { name: "Open browser in a profile" }).click();
+    await page.getByRole("menuitem", { name: "Browser", exact: true }).hover();
     await page.getByRole("menuitem", { name: "Incognito", exact: true }).click();
     const browser = page.locator("[data-browser-tab]:visible");
     const address = browser.getByRole("textbox", { name: "Address" });

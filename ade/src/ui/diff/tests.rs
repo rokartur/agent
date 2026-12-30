@@ -159,7 +159,7 @@ fn finding_steps_round_and_tests_can_be_hidden(cx: &mut TestAppContext) {
     assert_eq!(open.update(cx, |diff, _, _| diff.match_at), 0);
     cx.update_window(open.window, |_, window, cx| window.press("escape", cx)).unwrap();
     open.draw(cx);
-    assert!(open.update(cx, |diff, window, _| !diff.finding && diff.matches.is_empty() && diff.find_button.is_focused(window)));
+    assert!(open.update(cx, |diff, window, _| !diff.finding && diff.matches.is_empty() && diff.focus.is_focused(window)));
 
     open.update(cx, |diff, _, cx| diff.hide_tests(cx));
     assert_eq!((open.paths(cx), open.update(cx, |diff, _, _| diff.hidden)), (vec!["one.txt".to_string(), "notes.md".into()], 1));
@@ -192,7 +192,7 @@ fn a_recorded_edit_shows_until_it_is_left(cx: &mut TestAppContext) {
     assert!(open.update(cx, |diff, window, cx| diff.ask(request("s1"), window, cx)));
     open.until(cx, |diff, cx| diff.shown(cx).is_some());
     assert!(open.update(cx, |diff, _, _| diff.mode == ReviewMode::Changes && diff.scope == DiffScope::Session && diff.opening.is_some()));
-    open.update(cx, |diff, _, cx| diff.switch(ReviewMode::Git, cx));
+    open.update(cx, |diff, _, cx| diff.pick(DiffScope::Uncommitted, cx));
     assert!(open.update(cx, |diff, _, _| diff.scope == DiffScope::Uncommitted && diff.opening.is_none()));
 }
 

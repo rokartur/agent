@@ -9,13 +9,13 @@ use ade_host::file_preview::{PreviewStat, RemoteWorkspace, preview_stat, remote_
 use ade_host::files::{FileListing, session_listing};
 use ade_host::window::SessionInfo;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, Focusable, Role, SharedString, Subscription, Task, Window, base, canvas, div, px};
+use gpui_kit::{AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, Role, SharedString, Subscription, Task, Window, base, canvas, div, px};
 
 use super::download::Download;
 use super::editor::{self, FileEditor};
 use super::editors::{Mode, OpenIn};
 use super::explorer::{Crumb, breadcrumbs};
-use super::explorer_view::{self, Column, Explorer, project_name};
+use super::explorer_view::{self, Explorer, project_name};
 use super::kind::{Kind, LARGE_TEXT_MAX, delimiter, kind, renderable};
 use super::remote::{self, Document as RemoteDocument, PERMISSION};
 use super::text::TextView;
@@ -30,6 +30,7 @@ use crate::query::{self, Held};
 use crate::storage;
 use crate::ui::data;
 use crate::ui::icons::icon;
+use crate::ui::kit::side_column::SideColumn;
 use crate::ui::kit::{focus_ring, focus_visible, sideways, tooltip};
 use crate::ui::nav::{Go, OpenFile, go};
 use crate::ui::tabs::{Ask, Status, TabContent};
@@ -131,7 +132,7 @@ struct Place {
     /// The name of the other computer it is on.
     host: Option<String>,
     explorer: Entity<Explorer>,
-    column: Entity<Column>,
+    column: Entity<SideColumn>,
     /// Asked for when the tab shows for the first time.
     listing: Option<(Listing, Subscription)>,
     _hears: Subscription,
@@ -275,7 +276,8 @@ impl Files {
         self.clear(cx);
         self.watch = None;
         let explorer = cx.new(|cx| Explorer::new(self.session.clone(), cwd.clone(), host.is_some(), window, cx));
-        let column = cx.new(|cx| Column::new(explorer.clone(), cx));
+        let tree = explorer.clone();
+        let column = cx.new(|cx| SideColumn::new("ade.files.explorerWidth", "Resize file explorer", 1., move |_, _| tree.clone().into_any_element(), cx));
         let hears = cx.subscribe_in(&explorer, window, |view, _, event: &explorer_view::Event, window, cx| match event {
             explorer_view::Event::Open(file) => view.navigate(Some(file.clone()), window, cx),
             explorer_view::Event::Refresh => view.refresh(window, cx),
@@ -751,6 +753,12 @@ impl Files {
         div().id("crumbs").role(Role::Navigation).aria_label(tr("Breadcrumbs", cx)).flex_1().min_w_0().overflow_hidden().child(row).into_any_element()
     }
 
+    /// The row over a file: a line of its own in a dialog, close to the tabs in the panel.
+    fn subheader(&self, cx: &App) -> Div {
+        let row = div().flex().flex_none().min_w_0().items_center().gap(px(8.)).px(px(12.));
+        if self.dialog { row.h(px(40.)).border_b_1().border_color(look(cx).border_subtle) } else { row.h(px(28.)).mb(px(12.)) }
+    }
+
     fn toolbar(&self, opened: &Opened, window: &mut Window, cx: &mut Context<Files>) -> AnyElement {
         let path = opened.file.path.clone();
         let (own, rendered, ok) = (kind(&path), self.rendered(cx), opened.error.is_none());
@@ -785,21 +793,10 @@ impl Files {
         let (glyph, label) = if self.explorer_open { ("panel-right-close", "Hide file explorer") } else { ("panel-right-open", "Show file explorer") };
         let explorer = Tool::new("explorer", glyph, label, cx).small().pressed(self.explorer_open).on_click(cx.listener(|view, _, _, cx| view.toggle_explorer(cx)));
         let back = (!self.dialog).then(|| Tool::new("back", "chevron-left", "Back to the files", cx).small().on_click(cx.listener(|view, _, window, cx| view.navigate(None, window, cx))));
-        div()
-            .flex()
-            .flex_none()
-            .min_w_0()
-            .h(px(40.))
-            .items_center()
-            .gap(px(4.))
-            .border_b_1()
-            .border_color(look(cx).border_subtle)
-            .px(px(8.))
+        self.subheader(cx)
             .children(back)
             .child(self.crumbs(&path, window, cx))
-            .child(div().flex_none().child(opened.open_in.clone()))
-            .children(tools)
-            .child(explorer)
+            .child(div().flex().flex_none().items_center().gap(px(4.)).child(opened.open_in.clone()).children(tools).child(explorer))
             .into_any_element()
     }
 
@@ -896,16 +893,7 @@ impl Files {
         let back =
             (self.remote.is_some() && !self.dialog).then(|| Tool::new("back", "chevron-left", "Back to the files", cx).on_click(cx.listener(|view, _, window, cx| view.navigate(None, window, cx))));
         let open_in = self.remote.as_ref().map(|(_, _, open_in, _)| open_in.clone());
-        let header = text(div(), 400, 12., 16.)
-            .flex()
-            .flex_none()
-            .min_w_0()
-            .h(px(40.))
-            .items_center()
-            .gap(px(8.))
-            .border_b_1()
-            .border_color(look(cx).border_subtle)
-            .px(px(8.))
+        let header = text(self.subheader(cx), 400, 12., 16.)
             .children(back)
             .child(tooltip::title(div().id("host").flex_1().min_w_0().truncate().child(name), tip))
             .child(div().flex_none().text_color(secondary).child(tr(if granted { "Editing on host" } else { "Read-only" }, cx)))

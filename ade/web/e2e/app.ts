@@ -410,7 +410,29 @@ export function seedIndex(home: string, records: unknown[]) {
   writeLog(join(home, ".agents", "app"), "index.log", records);
 }
 
-/** Writes `records` as the log of session `id` in the store under `home`. */
+/** `seedIndex` with the right panel open on the diff, the files and the overview, as older releases left it. */
+export function seedDocked(home: string, records: unknown[]) {
+  const own = records.some((record) => (record as { kind?: string }).kind === "layout");
+  seedIndex(home, own ? records : [...records, dockedLayout]);
+}
+
+const dockedLayout = {
+  kind: "layout",
+  dock: {
+    version: 2,
+    layout: {
+      left: null,
+      bottom: null,
+      center: { kind: "tabs", tabs: [{ kind: "chat" }], active: 0 },
+      right: {
+        open: true,
+        size: 540,
+        node: { kind: "tabs", tabs: [{ kind: "diff" }, { kind: "files" }, { kind: "overview" }], active: 0 },
+      },
+    },
+  },
+};
+
 /**
  * Off macOS the window's own shortcuts are on Ctrl, as in T3 Code, and come before the CLI's Ctrl keys. Takes those of
  * `commands` away, as a user can in keybindings.json, so the CLI's key on the same press reaches the thread.
@@ -422,6 +444,7 @@ export function freeCliKeys(home: string, ...commands: string[]) {
   writeFileSync(join(app, "keybindings.json"), JSON.stringify(Object.fromEntries(commands.map((id) => [id, null]))));
 }
 
+/** Writes `records` as the log of session `id` in the store under `home`. */
 export function seedSession(home: string, id: string, records: unknown[]) {
   writeLog(join(home, ".agents", "app", "sessions"), `${id}.log`, records);
 }

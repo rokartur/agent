@@ -11,7 +11,8 @@ use gpui_kit::{AnyElement, App, Context, Div, Entity, FocusHandle, Focusable as 
 use super::{Workspace, browser_tab, lane};
 use crate::clipboard;
 use crate::i18n::{tr, tr_with};
-use crate::look::{fade, look, radius, text};
+use crate::look::{fade, look, page, radius, text};
+use crate::ui::data;
 use crate::ui::dock::layout::{Group, Region, Zone, tab_key};
 use crate::ui::dock::selection::{self, Close};
 use crate::ui::dock::view::title;
@@ -22,12 +23,11 @@ use crate::ui::kit::dialog::{self, Dialog, Header};
 use crate::ui::kit::dropdown_menu::{self, dropdown_menu};
 use crate::ui::kit::focus_ring;
 use crate::ui::kit::input::{Input, InputState};
-use crate::ui::kit::menu::{Item, Items};
+use crate::ui::kit::menu::{Align, Item, Items};
 use crate::ui::kit::overlay::Initial;
 use crate::ui::kit::toast_stack::{self, Toast};
 use crate::ui::kit::tooltip::{Keys, Tooltip};
 use crate::ui::tabs::Ask;
-use crate::ui::{browser, data};
 
 /// What is named: the thread in the title bar, or the device's tab.
 #[derive(Clone, PartialEq)]
@@ -127,7 +127,7 @@ impl Workspace {
     }
 
     /// The file a tab shows, by its path in the session's folder.
-    fn previewed(&self, tab: &Tab) -> Option<String> {
+    pub(crate) fn previewed(&self, tab: &Tab) -> Option<String> {
         match tab {
             Tab::File { path, .. } => Some(path.clone()),
             Tab::Files => self.file.as_ref().filter(|(owner, _)| Some(owner) == self.chat_id().as_ref()).map(|(_, file)| file.path.clone()),
@@ -142,7 +142,7 @@ impl Workspace {
             let rows = this.read_with(cx, |workspace, cx| workspace.panes.as_ref().and_then(|panes| panes.group(id)).map(|group| workspace.tab_rows(&of, group, cx)));
             items.items(rows.ok().flatten().unwrap_or_default().into_iter().map(|row| {
                 let (this, act) = (this.clone(), row.act);
-                Item::new(tr(row.label, cx)).disabled(row.disabled).on_select(move |window, cx| {
+                Item::new(tr(row.label, cx)).plain().disabled(row.disabled).on_select(move |window, cx| {
                     let _ = this.update(cx, |workspace, cx| act(workspace, window, cx));
                 })
             }))
@@ -179,11 +179,12 @@ impl Workspace {
     }
 
     /// The menu of the plus after the tabs of the right panel.
-    pub fn panel_menu(&self, _: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub fn panel_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.chat()?;
         let this = cx.weak_entity();
         let changed = this.clone();
         let menu = dropdown_menu("panel-menu")
+            .align(Align::Start)
             .open(self.panel_menu)
             .on_change(move |open, _, cx| {
                 let _ = changed.update(cx, |workspace, cx| {
@@ -191,30 +192,22 @@ impl Workspace {
                     cx.notify();
                 });
             })
-            .trigger(|trigger| PanelPlus { label: "New panel tab", command: Some("ade::NewPanelTab"), trigger })
-            .content(move |mut items, _, cx| {
-                let rows = this.read_with(cx, |workspace, cx| workspace.panel_items(cx)).unwrap_or_default();
+            .trigger(|trigger| PanelPlus { label: "Add panel surface", command: Some("ade::NewPanelTab"), trigger })
+            .content(move |items, _, cx| {
+                let rows = this.read_with(cx, |workspace, _| workspace.panel_items()).unwrap_or_default();
+                let muted = fade(look(cx).text_muted, 0.8);
+                let mut items = items.min_w(px(160.)).rounded(radius::LG);
                 for row in rows {
                     let go = row.go;
-                    let item = Item::new(tr(row.label, cx)).icon(row.icon).on_select(move |window, cx| go(window, cx));
-                    if row.label != "Browser" {
+                    let item = Item::new(tr(row.label, cx)).leading(icon(row.icon, 16.).text_color(muted)).letter(row.key).min_h(px(28.)).px(px(8.)).on_select(move |window, cx| go(window, cx));
+                    if let Some(off) = row.off {
+                        items = items.item(item.disabled(true).opacity(0.64).tip(tr(off.menu, cx)));
+                    } else if row.key == "B" {
+                        let this = this.clone();
+                        items = items.submenu(item, move |items, _, cx| items.max_w(px(224.)).items(Workspace::profile_rows(&this, cx)));
+                    } else {
                         items = items.item(item);
-                        continue;
                     }
-                    let this = this.clone();
-                    items = items.beside(item, Item::new(tr("Open browser in a profile", cx)), move |items, _, cx| {
-                        items.items(browser::profiles(cx).into_iter().map(|(id, name)| {
-                            let this = this.clone();
-                            Item::new(name).on_select(move |_, cx| {
-                                let tab = browser_tab(Some(id.clone()));
-                                let _ = this.update(cx, |workspace, cx| {
-                                    let key = tab_key(&tab);
-                                    workspace.show_tab(tab, cx);
-                                    workspace.focus_tab(&key, cx);
-                                });
-                            })
-                        }))
-                    });
                 }
                 items
             });
@@ -428,8 +421,12 @@ struct PanelPlus {
 impl RenderOnce for PanelPlus {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let open = self.trigger.open;
-        let button = dropdown_menu::Button::new("plus", tr(self.label, cx), self.trigger).min_h_0().h(px(32.)).mr(px(4.)).border_0().px(px(6.));
-        let button = button.when(!open, |button| button.bg(gpui_kit::transparent_black())).child(icon("plus", 16.));
+        let button = dropdown_menu::Button::new("plus", tr(self.label, cx), self.trigger).min_h_0().border_0().when(!open, |button| button.bg(gpui_kit::transparent_black()));
+        let button = if self.command.is_some() {
+            button.size(page::px(24.)).p_0().justify_center().text_color(look(cx).text_muted).child(icon("plus", page::length(14.)))
+        } else {
+            button.h(px(32.)).mr(px(4.)).px(px(6.)).child(icon("plus", 16.))
+        };
         Tooltip::text(tr(self.label, cx)).keys(self.command.map(|command| Keys::Command(command.into()))).on(div().id("plus-tip").relative().flex_none().child(button))
     }
 }

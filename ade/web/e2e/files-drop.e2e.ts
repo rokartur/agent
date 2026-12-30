@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator } from "@playwright/test";
-import { expect, invoke, newHome, seedIndex, test } from "./app";
+import { expect, invoke, newHome, seedDocked as seedIndex, test } from "./app";
 import { systemDrag, systemDrop } from "./system-drop";
 
 const middle = async (target: Locator) => {

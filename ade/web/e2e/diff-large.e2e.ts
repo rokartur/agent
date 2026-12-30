@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { closeTarget, expect, newHome, poppedTab, readSession, seedIndex, test } from "./app";
+import { closeTarget, expect, newHome, poppedTab, readSession, seedDocked as seedIndex, test } from "./app";
+import { moreAction, showScope } from "./diff-panel";
 
 // Exercise both ways a review grows: many files and a single hunk larger than the viewport.
 function changedRepo(home: string) {
@@ -126,12 +127,11 @@ test("folded files are searchable and staging a virtual hunk applies its entire 
   const app = await launch(home, {}, { inheritEnv: false });
   try {
     const diff = app.page.getByTestId("diff");
-    const source = diff.getByRole("combobox", { name: "Git scope" });
-    await source.selectOption("unstaged");
+    await showScope(diff, "Unstaged");
     await diff.getByRole("button", { name: "Collapse multi.txt" }).click();
     await expect(diff.getByRole("button", { name: "Expand multi.txt" })).toBeVisible();
     await expect(diff.locator("[data-line]")).toHaveCount(0);
-    await diff.getByRole("button", { name: "Find in diff" }).click();
+    await (await moreAction(diff, "Find in diff")).click();
     const search = diff.getByRole("textbox", { name: "Search diff lines" });
     await search.fill("Last section 1250");
     await expect(diff.getByText("Last section 1250", { exact: true })).toBeInViewport();
@@ -141,7 +141,7 @@ test("folded files are searchable and staging a virtual hunk applies its entire 
     await diff.getByRole("button", { name: "Stage hunk 1 in multi.txt" }).click();
     await expect.poll(() => git("show", ":multi.txt") === first.join("")).toBe(true);
     expect(readFileSync(path, "utf8")).toBe(both.join(""));
-    await source.selectOption("staged");
+    await showScope(diff, "Staged");
     await diff.getByRole("button", { name: "Unstage hunk 1 in multi.txt" }).click();
     await expect.poll(() => git("show", ":multi.txt") === base.join("")).toBe(true);
     expect(readFileSync(path, "utf8")).toBe(both.join(""));
