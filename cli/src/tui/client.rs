@@ -713,7 +713,12 @@ fn show(stream: impl BufRead, out: &mut impl Write, mut requests: impl FnMut(&Va
     let mut server = None;
     for line in stream.lines() {
         let Ok(line) = line else { return Ok(Ending::Lost(server)) };
-        let message: Value = serde_json::from_str(&line).map_err(|e| format!("The session sent a broken message: {e}"))?;
+        let message: Value = match serde_json::from_str(&line) {
+            Ok(message) => message,
+            // The connection closed in the middle of this line.
+            Err(error) if error.is_eof() => return Ok(Ending::Lost(server)),
+            Err(error) => return Err(format!("The session sent a broken message: {error}")),
+        };
         if let Some(output) = message["output"].as_str() {
             out.write_all(output.as_bytes()).and_then(|()| out.flush()).map_err(|e| format!("Cannot write to the terminal: {e}"))?;
         } else if let Some(text) = message["exit"].as_str() {
@@ -1097,5 +1102,8 @@ mod tests {
         assert_eq!(show("{\"output\":\"a\"}\n".as_bytes(), &mut Vec::new(), |_| {}), Ok(Ending::Lost(None)));
         let named = "{\"server\":4242}\n{\"ping\":true}\n{\"output\":\"a\"}\n";
         assert_eq!(show(named.as_bytes(), &mut Vec::new(), |_| {}), Ok(Ending::Lost(Some(4242))));
+        let cut = "{\"server\":4242}\n{\"output\":\"a\\u00";
+        assert_eq!(show(cut.as_bytes(), &mut Vec::new(), |_| {}), Ok(Ending::Lost(Some(4242))));
+        assert!(show("{\"output\"!}\n".as_bytes(), &mut Vec::new(), |_| {}).is_err());
     }
 }

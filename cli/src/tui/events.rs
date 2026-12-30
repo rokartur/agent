@@ -139,6 +139,7 @@ impl App {
                     client.invalidate();
                 }
             }
+            Msg::CaughtUp => {}
             Msg::Edited { id, text, path, unchanged_fast, error } => {
                 if let Some(client) = self.clients.iter_mut().find(|client| client.id == id) {
                     client.invalidate();
