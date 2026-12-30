@@ -382,6 +382,8 @@ fn exit_code(status: ExitStatus) -> i32 {
 
 /// How long output may keep arriving after the command exits, so `server &` cannot hold the call.
 const DRAIN_AFTER_EXIT: Duration = Duration::from_millis(500);
+/// Chunks between a command and its reader: a command faster than the disk waits instead of piling up in memory.
+const QUEUE: usize = 16;
 
 enum WaitResult {
     Finished(ExitStatus, Option<Killed>),
@@ -414,7 +416,7 @@ fn wait_streaming_bg(mut child: Child, abort: &AtomicBool, background: Option<&A
         }
         process::signal_group(pid, process::SIGKILL);
     };
-    let (sender, chunks) = mpsc::channel();
+    let (sender, chunks) = mpsc::sync_channel(QUEUE);
     if let Some(stderr) = child.stderr.take() {
         read_chunks(stderr, sender.clone());
     }
@@ -460,12 +462,16 @@ fn wait_streaming_bg(mut child: Child, abort: &AtomicBool, background: Option<&A
     {
         sink(&chunk);
     }
+    // A disk too slow for that still owes what the command left behind: the queue, a chunk in each reader and in each pipe.
+    for chunk in chunks.try_iter().take(QUEUE + 4) {
+        sink(&chunk);
+    }
     Ok(WaitResult::Finished(status, killed))
 }
 
 /// Reads `pipe` on its own thread until EOF. It keeps reading after the receiver is gone, so a background job that
 /// still writes there does not die of SIGPIPE.
-fn read_chunks(mut pipe: impl Read + Send + 'static, sender: mpsc::Sender<Vec<u8>>) {
+fn read_chunks(mut pipe: impl Read + Send + 'static, sender: mpsc::SyncSender<Vec<u8>>) {
     std::thread::spawn(move || {
         let mut buffer = vec![0; 64 * 1024];
         loop {
@@ -484,7 +490,7 @@ fn read_chunks(mut pipe: impl Read + Send + 'static, sender: mpsc::Sender<Vec<u8
 /// Bash keeps at least this much output in memory; beyond its `keep` the whole stream goes to a spill file.
 const KEEP_BYTES: usize = 4 * MAX_BYTES;
 
-/// A command's output: all of it, or its last `keep` bytes once it outgrew them.
+/// A command's output: all of it, or at least its last `keep` bytes once it outgrew them.
 #[derive(Default)]
 struct Capture {
     text: Vec<u8>,
@@ -505,7 +511,11 @@ impl Capture {
             }
             None => return,
         }
+        // Cutting at each 64 KB chunk would move a script's 64 MB each time.
         let cut = self.text.len().saturating_sub(self.keep);
+        if cut < self.keep / 4 {
+            return;
+        }
         self.dropped_lines += self.text[..cut].iter().filter(|&&byte| byte == b'\n').count();
         self.text.drain(..cut);
     }
@@ -1145,6 +1155,34 @@ mod tests {
         let full = std::fs::read_to_string(path).unwrap();
         assert_eq!(full.lines().count(), 100_000);
         assert!(full.starts_with("1\n2\n") && full.ends_with("\n100000\n"));
+    }
+
+    #[test]
+    fn a_command_faster_than_its_reader_waits_and_loses_nothing() {
+        let child = process::Shell::Bash.command("head -c 2000000 /dev/zero", false).unwrap().stdout(Stdio::piped()).spawn().unwrap();
+        let mut read = 0;
+        wait_streaming(child, &AtomicBool::new(false), None, |chunk| {
+            read += chunk.len();
+            std::thread::sleep(Duration::from_nanos(chunk.len() as u64 * 800));
+        })
+        .unwrap();
+        assert_eq!(read, 2_000_000);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_background_job_keeps_writing_after_the_call_ends_with_a_full_queue() {
+        let done = std::env::temp_dir().join(format!("agent-full-queue-{}", std::process::id()));
+        let _ = std::fs::remove_file(&done);
+        let script = format!("head -c 5000000 /dev/zero && touch '{}' &", done.display());
+        let child = process::Shell::Bash.command(&script, false).unwrap().stdout(Stdio::piped()).spawn().unwrap();
+        wait_streaming(child, &AtomicBool::new(false), None, |_| std::thread::sleep(Duration::from_millis(50))).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !done.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(done.exists());
+        std::fs::remove_file(&done).unwrap();
     }
 
     #[test]
