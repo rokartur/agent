@@ -1142,6 +1142,54 @@ fn a_refused_model_list_gives_the_providers_reason_and_no_html_page() {
 }
 
 #[test]
+fn a_model_list_is_asked_for_and_read_as_gzip_and_a_bad_body_is_a_list_error() {
+    use std::io::Write;
+    let gzip = |body: &[u8]| {
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        encoder.write_all(body).unwrap();
+        encoder.finish().unwrap()
+    };
+    let list = br#"{"data": [{"id": "a/b", "name": "B", "context_length": 1000, "supported_parameters": ["tools"]}]}"#;
+    let refusal = br#"{"error": {"message": "Incorrect API key provided."}}"#;
+    let (packed, packed_refusal) = (gzip(list), gzip(refusal));
+    let cut = &packed[..packed.len() / 2];
+    let bomb = gzip(&vec![b' '; (10 << 20) + 1]);
+    // `missing`: bytes the server announces and never sends, as when the connection drops.
+    for (status, encoding, body, missing, told) in [
+        (200, "identity", &list[..], 0, Ok("a/b")),
+        (200, "gzip", &packed[..], 0, Ok("a/b")),
+        (200, "GZIP", &packed[..], 0, Ok("a/b")),
+        (200, "gzip", cut, 0, Err("Model list request failed: ")),
+        (200, "gzip", cut, 100, Err("Model list request failed: ")),
+        (200, "gzip", &list[..], 0, Err("Model list request failed: ")),
+        (200, "gzip", &[][..], 0, Err("Model list ")),
+        (200, "br", &packed[..], 0, Err("Model list ")),
+        (200, "gzip", &bomb[..], 0, Err("Model list request failed: the response body is larger than request limit: 10485760.")),
+        (401, "gzip", &packed_refusal[..], 0, Err("Model list request failed (401): Incorrect API key provided.")),
+        (401, "gzip", &refusal[..], 0, Err("Model list request failed (401).")),
+    ] {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/models", listener.local_addr().unwrap());
+        let listed = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let (mut stream, _) = listener.accept().unwrap();
+                let asked: Vec<String> = BufReader::new(stream.try_clone().unwrap()).lines().map(Result::unwrap).take_while(|line| !line.is_empty()).collect();
+                assert!(asked.iter().any(|line| line.eq_ignore_ascii_case("accept-encoding: gzip")), "{asked:?}");
+                write!(stream, "HTTP/1.1 {status} Any\r\ncontent-encoding: {encoding}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", body.len() + missing).unwrap();
+                // The client hangs up on the bomb before its end.
+                let _ = stream.write_all(body);
+            });
+            fetch_models(models_agent().get(&url), models::parse_openrouter)
+        });
+        match (listed, told) {
+            (Ok(models), Ok(id)) => assert_eq!(models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), [id]),
+            (Err(error), Err(start)) => assert!(error.starts_with(start), "{error}"),
+            (listed, _) => panic!("{status} {encoding} {told:?}: {:?}", listed.map(|models| models.len())),
+        }
+    }
+}
+
+#[test]
 fn an_openai_api_key_goes_to_the_openai_api_with_native_web_search() {
     let home = std::env::temp_dir().join(format!("agent-openai-key-url-{}", std::process::id()));
     let client = Client::new(&home).unwrap();
