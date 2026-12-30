@@ -457,6 +457,7 @@ impl Session {
     fn copy_entries(&self, from: &Path, text: &str, local: bool) -> Result<(), String> {
         let to = self.path.as_deref().expect("a saved destination");
         let mut answers = answer_files::Snapshot::default();
+        let mut lines = String::with_capacity(text.len());
         for (number, line) in complete_lines(text).lines().enumerate().skip(1) {
             let mut entry: Value = serde_json::from_str(line).map_err(|e| format!("{}:{}: {e}", from.display(), number + 1))?;
             let mut names = Vec::new();
@@ -466,11 +467,13 @@ impl Session {
             {
                 names = answer_files::relocate(std::slice::from_mut(message), Some(from), Some(to));
             }
-            self.append(&entry)?;
+            lines += &format!("{entry}\n");
             if local {
                 answers.record(entry, names).map_err(|e| format!("{}:{}: {e}", from.display(), number + 1))?;
             }
         }
+        // One write, not a BufWriter: a rename from another process would cut off the half line between two of its writes.
+        File::options().append(true).open(to).and_then(|mut file| file.write_all(lines.as_bytes())).map_err(|e| format!("Cannot write {}: {e}", to.display()))?;
         answers.copy(from, to)?;
         let pages = from.with_extension("").join("pages");
         if let Ok(files) = std::fs::read_dir(&pages) {
@@ -974,6 +977,28 @@ fn a_lookup_that_holds_the_lock_for_a_moment_does_not_make_a_resume_copy_the_ses
     assert_eq!((&resumed.id, &resumed.forked_from), (&id, &None));
     drop(resumed);
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_copy_holds_every_entry_and_writes_none_before_the_last_one_is_read() {
+    let dir = std::env::temp_dir().join(format!("agent-session-copy-{}", std::process::id()));
+    let from = Session::start(&dir, true, &dir, "m").unwrap();
+    for text in ["hi", "line\nbreak", &"x".repeat(100_000)] {
+        from.append(&json!({"type": "message", "message": {"role": "user", "content": [{"type": "text", "text": text}]}})).unwrap();
+    }
+    let path = from.path.as_deref().unwrap();
+    let saved = std::fs::read_to_string(path).unwrap();
+    let entries = |text: &str| text.split_once('\n').unwrap().1.to_string();
+    std::fs::write(path, format!("{saved}{{\"type\":\"mess")).unwrap();
+    let copy = Session::copy(&dir, path, &dir, "m").unwrap();
+    let copied = std::fs::read_to_string(copy.path.as_deref().unwrap()).unwrap();
+    let to = Session::start(&dir, true, &dir, "m").unwrap();
+    let broken = to.copy_entries(path, &format!("{saved}not JSON\n"), true).unwrap_err();
+    let partial = std::fs::read_to_string(to.path.as_deref().unwrap()).unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    assert!(entries(&copied) == entries(&saved), "the copy keeps every whole entry as it was and drops the torn one");
+    assert!(broken.contains(":5: "), "{broken}");
+    assert_eq!(entries(&partial).len(), 0, "another process sees no half-made copy");
 }
 
 #[test]
