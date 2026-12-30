@@ -38,8 +38,8 @@ test("no phone option shows by default, no device tool runs, and what was set up
   // The panel: the saved Device tab is gone, its neighbour stays, and the menu does not offer another.
   await expect(page.locator('[data-tab="files"]')).toBeVisible();
   await expect(page.locator('[data-tab="device"]')).toHaveCount(0);
-  await page.getByRole("button", { name: "New panel tab", exact: true }).click();
-  await expect(page.getByRole("menuitem", { name: "Overview", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Add panel surface", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: "Subagents", exact: true })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: "Device", exact: true })).toHaveCount(0);
   await page.keyboard.press("Escape");
 

@@ -302,7 +302,7 @@ async function openSettings(page: Page, title: string) {
 async function openDevicePanel(page: Page) {
   const toggle = page.getByRole("button", { name: "Right panel", exact: true });
   if ((await toggle.getAttribute("aria-pressed")) === "false") await toggle.click();
-  await page.getByRole("button", { name: "New panel tab", exact: true }).click();
+  await page.getByRole("button", { name: "Add panel surface", exact: true }).click();
   await page.getByRole("menuitem", { name: "Device", exact: true }).click();
   const panel = page.getByRole("region", { name: "Device", exact: true });
   await expect(panel).toBeVisible();

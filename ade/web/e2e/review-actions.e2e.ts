@@ -2,7 +2,8 @@ import type { Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
-import { expect, invoke, newHome, readIndex, seedIndex, test } from "./app";
+import { expect, invoke, newHome, readIndex, seedDocked as seedIndex, test } from "./app";
+import { moreAction } from "./diff-panel";
 import { seedPrefs } from "./sidebar-helpers";
 
 function fixture() {
@@ -38,8 +39,6 @@ async function actions(page: Page) {
 
 async function review(page: Page) {
   const diff = page.getByTestId("diff");
-  await diff.getByRole("tab", { name: "/git" }).click();
-  await diff.getByLabel("Git scope").selectOption("uncommitted");
   return diff;
 }
 
@@ -180,12 +179,12 @@ test("DIFF-15 DIFF-16: dirty merge stops first, Escape and changed cleanup cance
   writeFileSync(join(tree, "draft.txt"), "untracked");
   const { page } = await launch(home);
   const diff = await review(page);
-  await diff.getByRole("button", { name: "Merge worktree" }).click();
+  await (await moreAction(diff, "Merge worktree")).click();
   await expect(diff.getByRole("alert")).toContainText("uncommitted changes");
   const dialog = page.getByRole("alertdialog");
   await expect(dialog).toHaveCount(0);
-  const discard = diff.getByRole("button", { name: "Discard worktree" });
-  await discard.click();
+  const discard = async () => (await moreAction(diff, "Discard worktree")).click();
+  await discard();
   await expect(dialog).toContainText("ignored.cache");
   await expect(dialog).toContainText("draft.txt");
   await expect(dialog).toContainText(script);
@@ -193,7 +192,7 @@ test("DIFF-15 DIFF-16: dirty merge stops first, Escape and changed cleanup cance
   await expect(dialog).toHaveCount(0);
   expect(existsSync(tree)).toBe(true);
   expect(existsSync(join(home, "cleanup-marker"))).toBe(false);
-  await discard.click();
+  await discard();
   await expect(dialog).toContainText(script);
   const previous = readFileSync(config);
   writeFileSync(config, JSON.stringify({ scripts: { cleanup: "exit 1" } }));
@@ -201,7 +200,7 @@ test("DIFF-15 DIFF-16: dirty merge stops first, Escape and changed cleanup cance
   await expect(diff.getByRole("alert")).toContainText("cleanup script changed");
   expect(existsSync(tree)).toBe(true);
   writeFileSync(config, previous);
-  await discard.click();
+  await discard();
   await dialog.getByRole("button", { name: "Discard and remove" }).click();
   await expect.poll(() => existsSync(tree)).toBe(false);
   expect(readFileSync(join(home, "cleanup-marker"), "utf8")).toBe("done");
@@ -221,7 +220,7 @@ test("DIFF-15: merge fast-forwards the target and removes the finished local wor
   git("-C", tree, "commit", "-qam", "finished");
   const { page } = await launch(home);
   const diff = await review(page);
-  await diff.getByRole("button", { name: "Merge worktree" }).click();
+  await (await moreAction(diff, "Merge worktree")).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Merge and remove", exact: true }).click();
   await expect.poll(() => existsSync(tree)).toBe(false);
   expect(git("show", "HEAD:one.txt")).toBe("finished");
@@ -301,6 +300,7 @@ test("DIFF-09: stage and unstage a file, confirm discard and commit all remainin
   await page.mouse.down();
   await page.mouse.move(rect.x - 500, rect.y + 100, { steps: 10 });
   await page.mouse.up();
+  await diff.getByRole("button", { name: "Show file tree" }).click();
   const files = diff.getByTestId("review-git-sidebar");
   await files.getByLabel("Stage one.txt", { exact: true }).click();
   await expect.poll(() => git("diff", "--cached", "--name-only")).toBe("one.txt");

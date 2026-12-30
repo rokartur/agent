@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, invoke, newHome, readShared, seedIndex, test } from "./app";
+import { expect, invoke, newHome, readShared, seedDocked as seedIndex, test } from "./app";
 import { EDITOR } from "./editor";
 
 test("FILE-04: Mod+S runs the project's approved format command and loads its result, never blocking the save", async ({

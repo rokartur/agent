@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { workspaceViewport } from "./app";
+import { moreAction, showCheckout } from "./diff-panel";
 import {
   capture,
   chat,
@@ -41,9 +42,8 @@ async function reviewActions({ page }: Source) {
   const diff = page.getByTestId("diff");
   if (!(await diff.isVisible())) await page.keyboard.press("ControlOrMeta+d");
   await expect(diff).toBeInViewport();
-  const trigger = diff.getByRole("button", { name: "Eval Builder" });
   const run = async (reviewer: boolean) => {
-    await trigger.click();
+    await (await moreAction(diff, "Eval Builder")).click();
     const option = page.getByRole("menuitem", {
       name: reviewer ? "Run /eval-builder reviewer (auto-mode)" : "Run /eval-builder (code review)",
     });
@@ -165,14 +165,14 @@ test("/git follows edits across repositories and worktrees without changing the 
   expect(git("-C", linked, "branch", "--show-current")).toBe("picking");
 });
 
-test("Diff toolbar controls remain visible and reachable at both panel widths", async ({ shared }) => {
+test("Diff header controls remain visible and reachable at both panel widths", async ({ shared }) => {
   changes(shared);
   const source = await openSource(shared);
   const { page } = source;
   for (const width of [1100, 720] as const) {
     await workspaceViewport(page, width);
     const { diff } = await reviewActions(source);
-    const options = diff.getByRole("button", { name: "View options", exact: true });
+    const options = diff.getByRole("button", { name: "More diff actions", exact: true });
     const toolbar = diff.locator("[data-slot=diff-review-toolbar]");
     await expect(options).toBeVisible();
     await capture(page, "review-toolbar");
@@ -198,15 +198,14 @@ test("Diff toolbar controls remain visible and reachable at both panel widths", 
       .toEqual([]);
     await expect(options).toBeInViewport({ ratio: 0.99 });
     await options.click();
-    await expect(page.getByRole("menu")).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "Review changes", exact: true })).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(options).toBeFocused();
-    await expect(diff.getByRole("button", { name: "Review changes", exact: true })).toBeInViewport({ ratio: 0.99 });
   }
   expect(shared.model.requests).toHaveLength(1);
 });
 
-test("Review changes starts a code review from the Diff toolbar and keeps the editor draft", async ({ shared }) => {
+test("Review changes starts a code review from the Diff header and keeps the editor draft", async ({ shared }) => {
   const git = changes(shared);
   const linked = join(shared.home, "worktree");
   git("worktree", "add", "-q", "-b", "picking", linked);
@@ -215,18 +214,14 @@ test("Review changes starts a code review from the Diff toolbar and keeps the ed
   const { page } = source;
   await input(page).fill("Pending local note.");
   const { diff } = await reviewActions(source);
-  const review = diff.getByRole("button", { name: "Review changes", exact: true });
-  const checkout = diff.getByRole("combobox", { name: "Repository checkout" });
-  await expect(checkout).toBeVisible();
-  const original = await checkout.inputValue();
-  await checkout.selectOption({ index: 1 });
+  await showCheckout(diff, 1);
   await expect(diff.locator("[data-slot=diff-review-file-header]")).toContainText(["new.txt"]);
-  await expect(review).toBeDisabled();
-  await expect(diff.getByRole("button", { name: "Eval Builder" })).toBeDisabled();
-  await checkout.selectOption(original);
-  await expect(review).toBeEnabled();
+  await expect(await moreAction(diff, "Review changes")).toBeDisabled();
+  await expect(page.getByRole("menuitem", { name: "Eval Builder" })).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await showCheckout(diff, 0);
   shared.model.replies.push({ text: "Reviewed the current orchard." });
-  await review.click();
+  await (await moreAction(diff, "Review changes")).click();
   await expect(replies(page).last()).toContainText("Reviewed the current orchard.");
   await expect(prompts(page).last()).toContainText("/code-review");
   await expect(input(page)).toHaveValue("Pending local note.");

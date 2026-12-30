@@ -23,32 +23,20 @@ pub fn dropdown_menu(id: impl Into<ElementId>) -> Menu {
     Menu::new(id).dress(Dress::Dropdown).align(Align::End)
 }
 
-/// The button of a dropdown menu: an icon, its label and a chevron, or children in place of the three. The style methods
-/// write over its look.
+/// The button of a dropdown menu: its label and a chevron, or children in place of the two. The style methods write over
+/// its look.
 #[derive(IntoElement)]
 pub struct Button {
     id: ElementId,
     label: SharedString,
     trigger: Trigger,
-    icon: Option<AnyElement>,
     children: Vec<AnyElement>,
-    disabled: bool,
     style: StyleRefinement,
 }
 
 impl Button {
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>, trigger: Trigger) -> Button {
-        Button { id: id.into(), label: label.into(), trigger, icon: None, children: Vec::new(), disabled: false, style: StyleRefinement::default() }
-    }
-
-    pub fn icon(mut self, name: &str, size: f32) -> Button {
-        self.icon = Some(icon(name, size).into_any_element());
-        self
-    }
-
-    pub fn disabled(mut self, disabled: bool) -> Button {
-        self.disabled = disabled;
-        self
+        Button { id: id.into(), label: label.into(), trigger, children: Vec::new(), style: StyleRefinement::default() }
     }
 }
 
@@ -71,15 +59,14 @@ impl RenderOnce for Button {
         let look = look(cx);
         let held = mix(look.surface_muted, 0.45, look.border);
         let (back, hover) = if look.dark { (transparent_black(), fade(look.control_track, 0.3)) } else { (look.background, look.surface_muted) };
-        let (strong, muted, secondary) = (look.border_strong, look.text_muted, look.text_secondary);
+        let (strong, muted) = (look.border_strong, look.text_muted);
         let corners = self.style.corner_radii.top_left.map_or(radius::CONTROL.into(), |corner| corner.to_pixels(window.rem_size()));
         let ring = focus_visible(&focus, window).then(|| focus_ring(corners, 1., 1., cx));
         let mut button = text(div().id(self.id), 500, 14., 20.)
             .role(gpui_kit::Role::Button)
             .aria_label(self.label.clone())
             .aria_expanded(open)
-            .aria_disabled(self.disabled)
-            .track_focus(&focus.tab_stop(!self.disabled))
+            .track_focus(&focus.tab_stop(true))
             .relative()
             .flex()
             .min_h(px(32.))
@@ -92,20 +79,17 @@ impl RenderOnce for Button {
             .bg(if open { look.surface_muted } else { back })
             .px(px(10.))
             .text_color(look.foreground)
-            .when(!self.disabled, |button| button.cursor_pointer())
+            .cursor_pointer()
             .transition_colors(duration::FAST);
         button.style().refine(&self.style);
         button
-            .when(!open && !self.disabled, |button| button.hover(move |style| style.border_color(strong).bg(hover)))
-            .when(!self.disabled, |button| button.active(move |style| style.border_color(strong).bg(held)))
+            .when(!open, |button| button.hover(move |style| style.border_color(strong).bg(hover)))
+            .active(move |style| style.border_color(strong).bg(held))
             .map(|button| {
                 if !self.children.is_empty() {
                     return button.children(self.children);
                 }
-                button
-                    .children(self.icon.map(|icon| div().flex().flex_none().text_color(secondary).child(icon)))
-                    .child(Whole { label: self.label, line: None })
-                    .child(div().flex_none().text_color(muted).child(turned))
+                button.child(Whole { label: self.label, line: None }).child(div().flex_none().text_color(muted).child(turned))
             })
             .children(ring)
     }

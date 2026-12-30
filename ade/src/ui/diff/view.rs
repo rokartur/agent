@@ -14,8 +14,9 @@ use ade_host::shell::AppHandle;
 use ade_host::window::SessionInfo;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, Focusable, SharedString, Subscription, Task, Window};
+use gpui_kit::{AnyElement, App, Context, Entity, FocusHandle, Focusable, SharedString, Subscription, Task, Window, canvas, div, px};
 
+use super::bars::mode_of;
 use super::commit::{CommitBar, Done};
 use super::files::Doubt;
 use super::finish::{Finish, Removed};
@@ -28,8 +29,13 @@ use crate::query::{self, Held};
 use crate::ui::data;
 use crate::ui::files::comments::{self, Key};
 use crate::ui::kit::diff_review::{DiffFile, DiffReview, Event, File, Marks, Match, Options, Slots, View, find, is_test_file, parse_git_patch, relocate};
+use crate::ui::kit::scroll_area::ScrollArea;
+use crate::ui::kit::side_column::SideColumn;
 use crate::ui::nav::{self, DiffRequest, Go};
 use crate::ui::tabs::{Ask, TabContent};
+
+/// Whether the tree of the files is open.
+const TREE: &str = "ade.diff.fileTree";
 
 /// Whitespace, folded files, colors and layout.
 type Dressed = (bool, bool, DiffColors, DiffLayout);
@@ -40,7 +46,6 @@ pub struct Diff {
     pub(super) session: String,
     pub(super) own: bool,
     pub(super) focus: FocusHandle,
-    pub(super) find_button: FocusHandle,
     sessions: Held<Vec<SessionInfo>>,
     pub(super) mode: ReviewMode,
     pub(super) scope: DiffScope,
@@ -74,11 +79,14 @@ pub struct Diff {
     pub(super) review: Entity<DiffReview>,
     commit: Entity<CommitBar>,
     pub(super) finish: Entity<Finish>,
+    /// The tree of the files, beside the review while it is open.
+    pub(super) column: Entity<SideColumn>,
+    pub(super) tree_open: bool,
+    /// The widths of the toolbar and of the names in it, 0 until they are drawn.
+    pub(super) widths: [f32; 2],
     pub(super) doubt: Option<Doubt>,
     pub(super) closed: HashSet<String>,
     pub(super) copied: Option<(String, Task<()>)>,
-    /// One list of changes with a strip over each.
-    pub(super) long: bool,
     pictures: HashMap<String, (Held<Pair>, Subscription)>,
     watches: [Subscription; 2],
     _heard: Vec<Subscription>,
@@ -113,11 +121,17 @@ impl Diff {
         let snapshot = ask_snapshot(&session, &cwd, &scope, &None, whitespace, cx);
         let checkouts = ask_checkouts(&session, &cwd, cx);
         let query = cx.new(|cx| InputState::new(window, cx));
-        let options = Options { read_only: true, comments: true, large: usize::MAX, ..Options::default() };
+        let options = Options { read_only: true, comments: true, large: usize::MAX, alone: true, ..Options::default() };
         let review = cx.new(|cx| DiffReview::new(options, cx));
         let commit = cx.new(|cx| CommitBar::new(session.clone(), window, cx));
         let finish = cx.new(|_| Finish::new(session.clone()));
+        let this = cx.weak_entity();
+        let column = cx.new(|cx| {
+            let inside = move |window: &mut Window, cx: &mut App| this.update(cx, |diff, cx| diff.tree(window, cx)).unwrap_or_else(|_| gpui_kit::Empty.into_any_element());
+            SideColumn::new("ade.diff.fileTreeWidth", "Resize changed files", 0.4, inside, cx)
+        });
         let heard = vec![
+            cx.observe(&finish, |_, _, cx| cx.notify()),
             cx.observe(&*sessions, |diff: &mut Diff, _, cx| {
                 diff.ask(cx);
                 cx.notify();
@@ -151,7 +165,6 @@ impl Diff {
             session,
             own,
             focus: cx.focus_handle(),
-            find_button: cx.focus_handle(),
             sessions,
             mode,
             scope,
@@ -179,10 +192,12 @@ impl Diff {
             review,
             commit,
             finish,
+            column,
+            tree_open: crate::storage::get(TREE, cx).as_deref() == Some("true"),
+            widths: [0.; 2],
             doubt: None,
             closed: HashSet::new(),
             copied: None,
-            long: false,
             pictures: HashMap::new(),
             watches,
             _heard: heard,
@@ -250,12 +265,49 @@ impl Diff {
         cx.notify();
     }
 
-    pub(super) fn switch(&mut self, mode: ReviewMode, cx: &mut Context<Diff>) {
-        if mode != self.mode {
-            self.problem = None;
-            let checkout = self.checkout.clone().filter(|_| mode == ReviewMode::Git);
-            self.choose(mode, default_scope(mode), checkout, cx);
-        }
+    /// A person chose what to look at; what the agent changed is read in the thread's own folder.
+    pub(super) fn pick(&mut self, scope: DiffScope, cx: &mut Context<Diff>) {
+        self.problem = None;
+        let mode = mode_of(&scope);
+        let checkout = self.checkout.clone().filter(|_| mode == ReviewMode::Git);
+        self.choose(mode, scope, checkout, cx);
+    }
+
+    pub(super) fn toggle_tree(&mut self, cx: &mut Context<Diff>) {
+        self.tree_open = !self.tree_open;
+        crate::storage::set(TREE, self.tree_open.to_string(), cx);
+        cx.notify();
+    }
+
+    /// The files of the checkout where they can be staged, else those of the diff.
+    fn tree(&mut self, window: &mut Window, cx: &mut Context<Diff>) -> AnyElement {
+        let list = if self.mode == ReviewMode::Git { self.checkout_files(window, cx) } else { self.review.update(cx, |review, cx| review.tree(window, cx)).into_any_element() };
+        ScrollArea::plain("file-tree", gpui_kit::base::ScrollbarAxis::Vertical).name("Changed files").size_full().child(div().p(px(6.)).child(list)).into_any_element()
+    }
+
+    /// The tree may not take the diff's room, and that is known only once the row has its width.
+    pub(super) fn measure(&self) -> impl IntoElement + use<> {
+        let column = self.column.clone();
+        canvas(
+            move |bounds, window, cx| {
+                let room = f32::from(bounds.size.width);
+                if column.read(cx).room != room {
+                    window.on_next_frame(move |_, cx| {
+                        column.update(cx, |column, cx| {
+                            column.room = room;
+                            cx.notify();
+                        });
+                    });
+                }
+            },
+            |_, (), _, _| (),
+        )
+        .absolute()
+        .size_full()
+    }
+
+    pub(super) fn has_tests(&self) -> bool {
+        self.all.iter().any(|file| is_test_file(&file.path))
     }
 
     /// The query changed: a new answer goes to the review.
@@ -297,14 +349,13 @@ impl Diff {
         let (folded, blue_orange) = (prefs.diff_files_collapsed, prefs.diff_color_scheme == DiffColors::BlueOrange);
         let view = if prefs.diff_layout == DiffLayout::Split { View::Split } else { View::Unified };
         let files = self.review.read(cx).files();
-        self.long = !files.is_empty() && (folded || is_long(files) || files.iter().any(|file| is_picture(file)));
-        let (long, title) = (self.long, if self.mode == ReviewMode::Changes { "Session changes" } else { "Git diff" });
+        let long = !files.is_empty() && (folded || is_long(files) || files.iter().any(|file| is_picture(file)));
         let empty = match (self.mode, &self.scope) {
             (ReviewMode::Changes, DiffScope::Turn { .. }) => {
-                ("No agent changes in this scope", "This turn did not edit any tracked or untracked files. Switch to Session changes or /git to inspect the repository.")
+                ("No agent changes in this scope", "This turn did not edit any tracked or untracked files. Choose This thread or Uncommitted to inspect the repository.")
             }
-            (ReviewMode::Changes, _) => ("No agent changes in this scope", "No agent-authored edits recorded in this session yet. Switch to /git to inspect uncommitted repository changes."),
-            (_, DiffScope::Staged) => ("No staged changes", "Stage files or hunks from Unstaged to prepare your commit."),
+            (ReviewMode::Changes, _) => ("No agent changes in this scope", "No agent-authored edits recorded in this session yet. Choose Uncommitted to inspect the changes of the repository."),
+            (_, DiffScope::Staged) => ("No staged changes", "Stage files or changes from Unstaged to prepare your commit."),
             _ => ("No changes", "Working tree matches the selected base."),
         };
         let slots = self.slots(cx);
@@ -312,7 +363,7 @@ impl Diff {
             review.set_options(
                 |options| {
                     (options.folded, options.bare, options.blue_orange) = (folded, long, blue_orange);
-                    (options.title, options.empty) = (title.into(), (empty.0.into(), empty.1.into()));
+                    options.empty = (empty.0.into(), empty.1.into());
                 },
                 cx,
             );
@@ -322,29 +373,14 @@ impl Diff {
     }
 
     fn slots(&self, cx: &mut Context<Diff>) -> Slots {
-        let page = cx.weak_entity();
-        // Drawn while the review draws, after this view did.
-        let slot = |draw: fn(&mut Diff, &mut Window, &mut Context<Diff>) -> AnyElement| {
-            let page = page.clone();
-            Rc::new(move |window: &mut Window, cx: &mut App| page.update(cx, |diff, cx| draw(diff, window, cx)).unwrap_or_else(|_| gpui_kit::Empty.into_any_element()))
-                as Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>
-        };
-        let (strips, pictures) = (page.clone(), page.clone());
-        let strip = move |file: &Rc<File>, change: Option<usize>, open: bool, window: &mut Window, cx: &mut App| {
-            strips.update(cx, |diff, cx| diff.strip(file, change, open, window, cx)).unwrap_or_else(|_| gpui_kit::Empty.into_any_element())
+        let (strips, pictures) = (cx.weak_entity(), cx.weak_entity());
+        let strip = move |file: &Rc<File>, change: Option<usize>, _: bool, window: &mut Window, cx: &mut App| {
+            strips.update(cx, |diff, cx| diff.strip(file, change, window, cx)).unwrap_or_else(|_| gpui_kit::Empty.into_any_element())
         };
         let picture = move |file: &Rc<File>, _: Option<usize>, _: bool, _: &mut Window, cx: &mut App| {
             pictures.update(cx, |diff, cx| diff.picture(file, cx)).unwrap_or_else(|_| gpui_kit::Empty.into_any_element())
         };
-        Slots {
-            tools: Some(slot(Diff::tools)),
-            filters: Some(slot(Diff::filters)),
-            sidebar: (self.mode == ReviewMode::Git).then(|| slot(Diff::checkout_files)),
-            above: self.finding.then(|| slot(Diff::find_bar)),
-            strip: Some(Rc::new(strip)),
-            instead: Some((is_picture, Rc::new(picture))),
-            microphone: Some(Rc::new(super::voice::comment)),
-        }
+        Slots { strip: Some(Rc::new(strip)), instead: Some((is_picture, Rc::new(picture))), microphone: Some(Rc::new(super::voice::comment)) }
     }
 
     fn picture(&mut self, file: &Rc<File>, cx: &mut Context<Diff>) -> AnyElement {
@@ -416,7 +452,7 @@ impl Diff {
                 query.select_all(window, cx);
             });
         } else {
-            self.find_button.focus(window, cx);
+            self.focus.focus(window, cx);
         }
         self.dress(cx);
         self.look_for(cx);
@@ -578,12 +614,6 @@ impl Diff {
         let commits = self.mode == ReviewMode::Git && !matches!(self.scope, DiffScope::Commit { .. });
         let (snapshot, checkout, busy) = (self.taken.clone(), self.checkout.clone(), self.busy.is_some());
         self.commit.update(cx, |bar, cx| bar.follow(snapshot, checkout, busy, cx));
-        self.finish.update(cx, |finish, cx| {
-            if finish.busy != busy {
-                finish.busy = busy;
-                cx.notify();
-            }
-        });
         commits.then(|| self.commit.clone())
     }
 }

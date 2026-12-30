@@ -558,9 +558,12 @@ test("WEB-11: an agent reads the tab the user opened beside it, and acts there o
     await expect(page.getByTestId("chat")).toHaveAttribute("data-thread", "b");
     expect(await others.call("preview_status")).toMatchObject({ tabId: null, tabs: [] });
     expect(await others.refused("preview_snapshot", { tabId })).toContain("belongs to another agent session");
+    // Its panel is its own, and the first conversation keeps the tab that is in the other one.
+    await openBrowser(page);
     await visit(page, `${site}late`);
     await expect.poll(async () => (await others.call("preview_status")).title).toBe("Late");
-    expect(await tools.refused("preview_snapshot", { tabId })).toContain("belongs to another agent session");
+    expect(await others.refused("preview_snapshot", { tabId })).toContain("belongs to another agent session");
+    expect((await tools.call("preview_status", { tabId })).title).toBe("Saved tea");
   } finally {
     await native.close();
     child.kill();

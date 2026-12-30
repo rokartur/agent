@@ -96,7 +96,8 @@ test("the right panel shares the header, clamps to the chat and changes to a she
   const toggle = page.getByRole("button", { name: "Right panel", exact: true });
   if ((await toggle.getAttribute("aria-pressed")) === "false") await toggle.click();
   await expect(panel).toBeVisible();
-  await page.getByRole("tab", { name: "Diff", exact: true }).click();
+  await page.keyboard.press("d");
+  await expect(page.getByRole("tab", { name: "Diff", exact: true })).toBeVisible();
   for (const [width, height, x] of [
     [1100, 780, 617],
     [1440, 900, 900],

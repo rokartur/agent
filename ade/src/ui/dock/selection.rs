@@ -43,7 +43,7 @@ pub fn selected(group: &Group, range: Option<&Range>) -> Vec<Tab> {
 }
 
 pub fn closable(tab: &Tab) -> bool {
-    matches!(tab, Tab::Terminal { .. } | Tab::Browser { .. } | Tab::Device { .. }) || tab_session(tab).is_some()
+    *tab != Tab::Chat
 }
 
 pub fn targets(group: &Group, target: &Tab, range: Option<&Range>, close: Close) -> Vec<Tab> {
@@ -150,7 +150,7 @@ mod tests {
     }
 
     #[test]
-    fn a_range_works_both_ways_and_closing_never_takes_a_fixed_view() {
+    fn a_range_works_both_ways_and_closing_takes_any_tab_but_the_chat() {
         let panes = example();
         let group = of(&panes, "file:c");
         let chosen = range(group, 1);
@@ -160,10 +160,12 @@ mod tests {
         let close = |at: usize, close| keys(&targets(group, &group.tabs[at], chosen.as_ref(), close));
         assert_eq!(close(2, Close::One), ["file:a", "file:b", "file:c"]);
         assert_eq!(close(5, Close::One), ["terminal:alpha-42"]);
-        assert_eq!(close(2, Close::Others), ["file:a", "file:c", "terminal:alpha-42", "device"]);
-        assert_eq!(close(2, Close::Right), ["file:c", "terminal:alpha-42", "device"]);
-        assert_eq!(close(2, Close::All).len(), 5);
-        assert!(close(0, Close::One).is_empty());
+        assert_eq!(close(2, Close::Others), ["diff", "file:a", "file:c", "files", "terminal:alpha-42", "device"]);
+        assert_eq!(close(2, Close::Right), ["file:c", "files", "terminal:alpha-42", "device"]);
+        assert_eq!(close(2, Close::All).len(), 7);
+        assert_eq!(close(0, Close::One), ["diff"]);
+        let center = of(&panes, "chat");
+        assert!(targets(center, &Tab::Chat, None, Close::All).is_empty());
         assert!(selected(&Group { active: 0, ..group.clone() }, chosen.as_ref()).is_empty());
     }
 
@@ -172,13 +174,13 @@ mod tests {
         let before = example();
         let mut history = Vec::new();
         let mut next = close(&before, &of(&before, "file:c").tabs, &mut history, &BrowserViews::new());
-        assert_eq!(keys(&of(&next, "diff").tabs), ["diff", "files"]);
+        assert!(!next.is_open(Region::Right) && !next.contains("diff"));
         let mut restored = Vec::new();
         while let Some((panes, closed)) = reopen(&next, &mut history, |_| true) {
             restored.push(tab_key(&closed.tab));
             next = panes;
         }
-        assert_eq!(restored, ["device", "file:c", "file:b", "file:a"]);
+        assert_eq!(restored, ["device", "files", "file:c", "file:b", "file:a", "diff"]);
         assert_eq!(keys(&of(&next, "file:a").tabs), ["diff", "file:a", "file:b", "file:c", "files", "device"]);
         next = close(&next, &[file("a"), file("b")], &mut history, &BrowserViews::new()).show(file("b"));
         assert!(reopen(&next, &mut history, |_| false).is_none() && history.is_empty());

@@ -23,7 +23,7 @@ import {
   poppedTab,
   readIndex,
   readSession,
-  seedIndex,
+  seedDocked as seedIndex,
   seedSession,
   show,
   test,

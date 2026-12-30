@@ -242,7 +242,11 @@ test("cookies come from Firefox into a new profile, without the partitioned ones
     expect(readdirSync(profile)).toEqual(["cookies.sqlite"]);
     expect(app.printed()).not.toContain(SECRET);
     expect(readdirSync(join(home, ".agents", "app")).filter((name) => name.startsWith("cookie-import-"))).toEqual([]);
-    const stores = holding(home, SECRET, [firefoxRoot(home)]);
+    let stores: string[] = [];
+    // On Windows the web view's processes end after the app, and lock their files until then.
+    await expect(() => {
+      stores = holding(home, SECRET, [firefoxRoot(home)]);
+    }).toPass({ timeout: 15_000 });
     expect(
       stores.filter(
         (path) =>

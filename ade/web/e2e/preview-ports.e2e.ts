@@ -131,7 +131,7 @@ test("WEB-13: worktree discovery can be disabled independently of forwarding", a
         const { page } = app;
         const status = page.getByRole("button", { name: "Local servers in this worktree" });
         const tab = await openBrowser(page);
-        const card = tab.getByRole("button", { name: new RegExp("^localhost:" + server.port + " · ") });
+        const card = tab.getByRole("button", { name: new RegExp("localhost:" + server.port + "$") });
         if (enabled === "1") {
           await expect(card).toBeVisible({ timeout: 10000 });
           await expect(status).toHaveText(":" + server.port);

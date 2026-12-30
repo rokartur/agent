@@ -685,17 +685,22 @@ return await agent('Inspect the sorted pears', {label: 'Inspect pears'})`,
     const report = panel.locator("details", { hasText: "Harvest report" });
     const harvest = panel.locator("details", { hasText: "pear-harvest" }).first();
     // The turn and both calls are over; what they started still runs.
-    await expect(report.locator("summary")).toContainText("running");
-    await expect(harvest.locator("summary").first()).toContainText("running · 0/1 agents");
-    await harvest.locator("summary").first().click();
+    await expect(report.locator("summary")).toContainText("Running");
+    await expect(harvest.locator("summary").first()).toContainText("Running");
+    await expect(harvest.locator("summary").first()).toContainText("0/1");
+    // What runs stands open, and folds again once it is over.
     await expect(harvest.getByRole("region", { name: "Sort", exact: true })).toContainText("Sort pears");
     await capture(page, "subagents-running");
     scout.release();
-    await expect(report.locator("summary")).toContainText("completed", { timeout: 15_000 });
+    await expect(panel.getByRole("button", { name: /^Harvest report completed/ })).toBeVisible({ timeout: 15_000 });
     sorter.release();
-    await expect(harvest.locator("summary").first()).toContainText("completed · 2/2 agents", { timeout: 15_000 });
-    await expect(harvest.getByRole("region", { name: "Inspect", exact: true })).toContainText("Inspect pears");
-    await expect(harvest.getByRole("heading", { name: "Inspect · 1/1" })).toBeVisible();
+    await expect(panel.getByRole("button", { name: /^pear-harvest completed/ })).toBeVisible({ timeout: 15_000 });
+    await expect(harvest.locator("summary").first()).toContainText("2/2");
+    await harvest.locator("summary").first().click();
+    const inspect = harvest.getByRole("region", { name: "Inspect", exact: true });
+    await expect(inspect).not.toContainText("Inspect pears");
+    await inspect.getByRole("button", { name: "Inspect · 1/1" }).click();
+    await expect(inspect).toContainText("Inspect pears");
     await capture(page, "subagents-done");
   } finally {
     scout.release();

@@ -16,8 +16,9 @@ use crate::look::{fade, look, mono_family};
 use crate::ui::forge::parts::{pressable, xs};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
-use crate::ui::kit::diff_review::{File, Status, is_test_file};
+use crate::ui::kit::diff_review::{File, is_test_file};
 use crate::ui::kit::native_check::NativeCheck;
+use crate::ui::kit::surface::{icon_button, small_button};
 use crate::ui::kit::tooltip::tip;
 
 /// What was asked about and is not answered yet.
@@ -177,104 +178,45 @@ impl Diff {
         div().id(group.clone()).group(group).flex().flex_col().px(px(4.)).py(px(4.)).hover(move |row| row.bg(over)).child(line).children(question).into_any_element()
     }
 
-    /// The strip over a file, or over one of its changes: its name, what it is, and staging.
-    pub(super) fn strip(&mut self, file: &Rc<File>, change: Option<usize>, open: bool, window: &mut Window, cx: &mut Context<Diff>) -> AnyElement {
+    /// What the review shows of a file beside its name, or over one of its changes: staging.
+    pub(super) fn strip(&mut self, file: &Rc<File>, change: Option<usize>, window: &mut Window, cx: &mut Context<Diff>) -> AnyElement {
         let Some(snapshot) = self.shown(cx) else { return Empty.into_any_element() };
-        let long = self.long;
-        let (path, first) = (file.path.to_string(), change.is_none_or(|change| change == 0));
+        let path = file.path.to_string();
         let status = snapshot.files.iter().find(|entry| entry.path == path).cloned();
-        let parsed = self.changes.get(&path).cloned().unwrap_or_default();
-        let (conflicted, untracked) = (status.as_ref().is_some_and(|file| file.conflicted), status.as_ref().is_some_and(|file| file.untracked));
-        let stages = self.scope == DiffScope::Unstaged && !untracked && !parsed.binary;
-        let unstages = self.scope == DiffScope::Staged && !parsed.binary;
-        // In the long list each change has its own strip, and a closed file none.
-        let range = match (long, change) {
-            (false, _) => 0..parsed.changes.len(),
-            (true, Some(change)) => change..(change + 1).min(parsed.changes.len()),
-            (true, None) => 0..0,
-        };
-        let acts = (stages || unstages) && !range.is_empty();
-        if !first && !acts {
-            return Empty.into_any_element();
+        if let Some(change) = change {
+            return self.change_strip(&path, change, status.is_some_and(|file| file.untracked), window, cx);
         }
-        let look = look(cx).tokens.clone();
-        let slot = if long && change.is_none() { "diff-review-file-header" } else { "review-strip" };
-        let mut strip = xs(div())
-            .id("strip")
-            .data("slot", slot)
-            .when(first, |strip| strip.data("testid", format!("review-file-actions-{path}")))
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(6.))
-            .border_t_1()
-            .border_color(look.border)
-            .bg(fade(look.surface, 0.6))
-            .px(px(12.))
-            .py(px(6.));
-        if first {
-            strip = strip.children(self.names(file, open, long, &snapshot, window, cx)).child(div().flex_1());
-            if let Some(status) = status.filter(|_| !conflicted) {
-                let whole = |id: &'static str, label: &'static str, staged: bool| {
-                    let of = path.clone();
-                    Button::new(id)
-                        .variant(Variant::Ghost)
-                        .size_of(Size::Sm)
-                        .label(label)
-                        .disabled(self.busy.is_some())
-                        .on_click(cx.listener(move |diff, _: &ClickEvent, _, cx| diff.stage(of.clone(), staged, cx)))
-                };
-                let can_stage = matches!(self.scope, DiffScope::Unstaged | DiffScope::Uncommitted | DiffScope::Branch { .. }) && (status.unstaged || status.untracked);
-                let can_unstage = matches!(self.scope, DiffScope::Staged | DiffScope::Uncommitted) && status.staged;
-                strip = strip.children(can_stage.then(|| whole("stage", "Stage file", true))).children(can_unstage.then(|| whole("unstage", "Unstage file", false)));
-            }
+        let mut strip =
+            xs(div()).id("strip").data("testid", format!("review-file-actions-{path}")).flex().flex_1().items_center().gap(px(6.)).children(self.names(&path, &snapshot, cx)).child(div().flex_1());
+        if let Some(status) = status.filter(|file| !file.conflicted) {
+            let whole = |id: &'static str, label: &'static str, staged: bool| {
+                let of = path.clone();
+                let stage = cx.listener(move |diff, _: &ClickEvent, _, cx| diff.stage(of.clone(), staged, cx));
+                small_button(id, if staged { "plus" } else { "minus" }, label.into(), Variant::Ghost).disabled(self.busy.is_some()).on_click(stage)
+            };
+            let can_stage = matches!(self.scope, DiffScope::Unstaged | DiffScope::Uncommitted | DiffScope::Branch { .. }) && (status.unstaged || status.untracked);
+            let can_unstage = matches!(self.scope, DiffScope::Staged | DiffScope::Uncommitted) && status.staged;
+            strip = strip.children(can_stage.then(|| whole("stage", "Stage file", true))).children(can_unstage.then(|| whole("unstage", "Unstage file", false)));
         }
-        if acts {
-            let mut row = div().id("changes").role(Role::Group).aria_label(format!("Hunk actions for {path}")).flex().flex_wrap().items_center().gap(px(4.));
-            for at in range {
-                let new_start = parsed.changes[at].new_start;
-                row = row.child(self.change_actions(&path, at, new_start, stages, window, cx));
-            }
-            strip = strip.child(row);
-        }
-        strip.into_any_element()
+        strip.mr(px(8.)).into_any_element()
     }
 
-    /// The file's name, which opens and closes it in the long list, and what is said of it.
-    fn names(&mut self, file: &Rc<File>, open: bool, long: bool, snapshot: &ReviewSnapshot, window: &mut Window, cx: &mut Context<Diff>) -> Vec<AnyElement> {
+    fn change_strip(&mut self, path: &str, change: usize, untracked: bool, window: &mut Window, cx: &mut Context<Diff>) -> AnyElement {
+        let parsed = self.changes.get(path).cloned().unwrap_or_default();
+        let stages = self.scope == DiffScope::Unstaged && !untracked;
+        let start = parsed.changes.get(change).map(|change| change.new_start).filter(|_| !parsed.binary && (stages || self.scope == DiffScope::Staged));
+        let Some(start) = start else { return Empty.into_any_element() };
+        let actions = self.change_actions(path, change, start, stages, window, cx);
+        div().id("changes").role(Role::Group).aria_label(format!("Hunk actions for {path}")).flex().px(px(12.)).py(px(4.)).child(actions).into_any_element()
+    }
+
+    /// The button that copies the file's path, and what is said of the file.
+    fn names(&mut self, path: &str, snapshot: &ReviewSnapshot, cx: &mut Context<Diff>) -> Vec<AnyElement> {
         let look = look(cx).tokens.clone();
-        let path = file.path.to_string();
         let status = snapshot.files.iter().find(|entry| entry.path == path);
-        // Half a pixel up, where the page's line stands.
-        let mono = |words: String| tiny(div()).relative().top(px(-0.5)).min_w_0().truncate().font_family(mono_family(cx)).font_weight(FontWeight::MEDIUM).text_color(look.foreground).child(words);
         let mut shown = Vec::new();
-        if long {
-            let name = mono(file.old_path.as_ref().map(|old| format!("{old} → {path}")).unwrap_or_else(|| path.clone()));
-            let id = file.id.clone();
-            let toggle = cx.listener(move |diff, _: &ClickEvent, _, cx| diff.review.clone().update(cx, |review, cx| review.set_open(&id, !open, cx)));
-            let word = if open { "Collapse" } else { "Expand" };
-            let (button, _) = pressable("toggle", format!("{word} {path}"), (px(0.), 0.), false, toggle, window, cx);
-            let over = look.surface_muted;
-            let button = button
-                .aria_expanded(open)
-                .data("aria-controls", &file.id)
-                .flex()
-                .min_w_0()
-                .items_center()
-                .gap(px(4.))
-                .px(px(4.))
-                .py(px(2.))
-                .hover(move |button| button.bg(over))
-                .child(icon(if open { "chevron-down" } else { "chevron-right" }, 14.))
-                .child(name)
-                .when(file.status == Status::Deleted, |button| button.child("Deleted"))
-                .when(!file.binary, |button| button.child(div().text_color(look.success).child(format!("+{}", file.added))).child(div().text_color(look.danger).child(format!("−{}", file.removed))));
-            shown.push(button.into_any_element());
-        } else {
-            shown.push(mono(path.clone()).into_any_element());
-        }
-        let copied = self.copied.as_ref().is_some_and(|(of, _)| *of == path);
-        let of = path.clone();
+        let copied = self.copied.as_ref().is_some_and(|(of, _)| of == path);
+        let of = path.to_string();
         let copy = cx.listener(move |diff, _: &ClickEvent, _, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string(of.clone()));
             let forgets = cx.spawn(async move |this, cx| {
@@ -287,10 +229,9 @@ impl Diff {
             diff.copied = Some((of.clone(), forgets));
             cx.notify();
         });
-        let (button, _) = pressable("copy", format!("Copy path {path}"), (px(0.), 0.), false, copy, window, cx);
-        let (over, strong) = (look.surface_muted, look.foreground);
-        let button = tiny(button).flex().flex_none().items_center().gap(px(4.)).px(px(6.)).py(px(2.)).text_color(look.text_secondary).hover(move |button| button.bg(over).text_color(strong));
-        shown.push(button.child(icon("copy", 12.)).child(div().relative().top(px(-0.5)).child(if copied { "Copied" } else { "Copy" })).into_any_element());
+        let name = SharedString::from(if copied { "Copied" } else { "Copy path" });
+        let button = icon_button("copy", if copied { "check" } else { "copy" }, 12., name).name(format!("Copy path {path}"));
+        shown.push(button.size(px(20.)).text_color(look.text_muted).on_click(copy).into_any_element());
         let badge = |ground: Hsla, color: Hsla| tiny(div()).flex_none().px(px(6.)).py(px(2.)).bg(ground).text_color(color);
         if status.is_some_and(|file| file.conflicted) {
             shown.push(badge(fade(look.danger, 0.15), look.danger).font_weight(FontWeight::MEDIUM).child("Conflicted").into_any_element());
@@ -298,7 +239,7 @@ impl Diff {
         if status.is_some_and(|file| file.staged && file.unstaged) {
             shown.push(badge(look.surface_muted, look.text_secondary).child("Partially staged").into_any_element());
         }
-        if let Some(lines) = snapshot.agent_lines.get(&path).filter(|lines| !lines.is_empty()) {
+        if let Some(lines) = snapshot.agent_lines.get(path).filter(|lines| !lines.is_empty()) {
             let count = if lines.len() == 1 { "Agent: 1 line".to_string() } else { format!("Agent: {} lines", lines.len()) };
             let all = lines.iter().map(u32::to_string).collect::<Vec<_>>().join(", ");
             shown.push(

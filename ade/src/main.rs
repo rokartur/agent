@@ -60,7 +60,7 @@ fn main() {
     let bench_home = bench.then(ade_core::fake::bench_home);
     if let Some(home) = &bench_home {
         // SAFETY: no other thread runs yet. This also keeps `agent serve`'s peer registry apart.
-        unsafe { std::env::set_var("HOME", home.path()) };
+        unsafe { std::env::set_var(if cfg!(windows) { "USERPROFILE" } else { "HOME" }, home.path()) };
     }
     let root = ade_host::root();
     let store = match ade_host::prepare(&root, &args, bench) {

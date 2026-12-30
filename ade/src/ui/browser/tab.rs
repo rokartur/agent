@@ -33,7 +33,7 @@ use super::strip::Strip;
 use super::viewport::{self, Direction, Extent, Viewport, extent};
 use super::views::{self, Ask as Start, Notice, Picking};
 use crate::i18n::tr;
-use crate::look::{look, text};
+use crate::look::{fade, look, text};
 use crate::query::{self, Held};
 use crate::ui::dock::layout::agent_tab_id;
 use crate::ui::files::annotate;
@@ -42,9 +42,11 @@ use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::input::Input;
 use crate::ui::kit::menu::{Align, Menu};
 use crate::ui::kit::overlay;
+use crate::ui::kit::surface::icon_button;
+use crate::ui::kit::tooltip::Keys;
 use crate::ui::nav::{self, Shown};
 use crate::ui::tabs::{Ask, Status, TabContent};
-use crate::ui::terminal::find::{Find, FindBar, in_small, keyed_tool, tool};
+use crate::ui::terminal::find::{Find, FindBar, in_small, tool};
 use crate::{host, pages};
 
 const NOTICE: Duration = Duration::from_secs(4);
@@ -233,7 +235,7 @@ impl Browser {
             Some(agent) => agents::queue(agent, cx),
             None => Queue::new(cx),
         };
-        let placeholder = tr("Search, or type an address or a file path", cx);
+        let placeholder = tr("Search or enter URL", cx);
         let address = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         let shown = nav::shown(window, cx);
         let known = agent.as_deref().and_then(|agent| agents::tab(agent, cx));
@@ -1182,11 +1184,6 @@ impl TabContent for Browser {
     }
 }
 
-/// The buttons of the toolbar are as high as a line of text around them, with the icon on its baseline.
-fn line_button<B: Styled>(button: B) -> B {
-    button.pt(px(8.)).pb(px(12.))
-}
-
 impl Browser {
     fn bar(&mut self, window: &mut Window, cx: &mut Context<Browser>) -> AnyElement {
         let state = self.state.as_ref();
@@ -1194,18 +1191,21 @@ impl Browser {
         let (loading, picking) = (state.is_some_and(|state| state.loading), state.is_some_and(|state| state.picking));
         let zoom = state.map_or(1., |state| state.zoom);
         let colors = look(cx);
-        let (border, secondary, foreground) = (colors.border_subtle, colors.text_secondary, colors.foreground);
+        let (secondary, foreground) = (colors.text_secondary, colors.foreground);
         let session = self.session(cx).is_some();
-        let button = |id: &'static str, label: &'static str, glyph: &str, keys: Option<&'static str>, off: bool, window: &mut Window, cx: &mut Context<Browser>| {
-            let name = tr(label, cx);
-            keyed_tool(id, name, glyph, keys, window, cx).disabled(off).when(off, |button| button.opacity(0.4).hover(|style| style.bg(gpui_kit::transparent_black())))
+        let button = |id: &'static str, label: &'static str, glyph: &str, keys: Option<&'static str>, off: bool, cx: &App| {
+            let button = icon_button(id, glyph, 14., tr(label, cx)).disabled(off);
+            match keys {
+                Some(keys) => button.tip_keys(Keys::Pressed(keys.into())),
+                None => button,
+            }
         };
-        let back = button("back", "Back", "arrow-left", Some(if MAC { "mod+[" } else { "alt+left" }), !back, window, cx).on_click(does(|| BrowserAction::Back, cx));
-        let forward = button("forward", "Forward", "arrow-right", Some(if MAC { "mod+]" } else { "alt+right" }), !forward, window, cx).on_click(does(|| BrowserAction::Forward, cx));
+        let back = button("back", "Back", "arrow-left", Some(if MAC { "mod+[" } else { "alt+left" }), !back, cx).on_click(does(|| BrowserAction::Back, cx));
+        let forward = button("forward", "Forward", "arrow-right", Some(if MAC { "mod+]" } else { "alt+right" }), !forward, cx).on_click(does(|| BrowserAction::Forward, cx));
         let again = if loading {
-            button("stop", "Stop loading", "close", None, false, window, cx).on_click(does(|| BrowserAction::Stop, cx))
+            button("stop", "Stop loading", "close", None, false, cx).on_click(does(|| BrowserAction::Stop, cx))
         } else {
-            button("reload", "Reload", "rotate-cw", Some("mod+r"), !self.opened, window, cx).on_click(does(|| BrowserAction::Reload, cx))
+            button("reload", "Reload", "rotate-cw", Some("mod+r"), !self.opened, cx).on_click(does(|| BrowserAction::Reload, cx))
         };
         let address = self.address_field(window, cx);
         let shown_zoom = (self.opened && (self.zoom_shown || zoom != 1.)).then(|| {
@@ -1218,11 +1218,10 @@ impl Browser {
         });
         let shots = (session && self.opened).then(|| {
             let (label, busy) = (if picking { "Stop picking an element" } else { "Pick an element for the message" }, self.capturing);
-            let pick = button("pick", label, "inspector", None, false, window, cx)
-                .when(picking, |button| button.text_color(foreground))
-                .on_click(cx.listener(move |this, _, _, cx| this.toggle_pick(!picking, cx)));
-            let shot = button("shot", "Attach a screenshot", "camera", None, busy, window, cx).on_click(cx.listener(|this, _, window, cx| this.capture(false, window, cx)));
-            let draw = button("draw", "Draw on a screenshot", "pencil", None, busy, window, cx).on_click(cx.listener(|this, _, window, cx| this.capture(true, window, cx)));
+            let pick =
+                button("pick", label, "inspector", None, false, cx).when(picking, |button| button.text_color(foreground)).on_click(cx.listener(move |this, _, _, cx| this.toggle_pick(!picking, cx)));
+            let shot = button("shot", "Attach a screenshot", "camera", None, busy, cx).on_click(cx.listener(|this, _, window, cx| this.capture(false, window, cx)));
+            let draw = button("draw", "Draw on a screenshot", "pencil", None, busy, cx).on_click(cx.listener(|this, _, window, cx| this.capture(true, window, cx)));
             [pick, shot, draw]
         });
         let said = if self.capturing { tr("Taking a screenshot…", cx) } else { self.attached.clone() };
@@ -1232,13 +1231,10 @@ impl Browser {
             .flex_none()
             .items_center()
             .gap(px(4.))
-            .border_b_1()
-            .border_color(border)
+            .h(px(28.))
+            .mb(px(12.))
             .px(px(8.))
-            .py(px(4.))
-            .child(back)
-            .child(forward)
-            .child(again)
+            .child(div().id("navigation").role(Role::Group).aria_label(tr("Navigation", cx)).flex().flex_none().gap(px(2.)).child(back).child(forward).child(again))
             .child(address)
             .children(shown_zoom)
             .children(shots.into_iter().flatten())
@@ -1250,7 +1246,10 @@ impl Browser {
     fn address_field(&mut self, window: &mut Window, cx: &mut Context<Browser>) -> impl IntoElement + use<> {
         let shown = self.state.as_ref().filter(|_| self.opened).map(|state| state.shown.clone()).filter(|shown| views::is_web(shown));
         let focused = self.address.focus_handle(cx).contains_focused(window, cx);
-        let field = Input::new(&self.address, tr("Address", cx)).text_size(px(13.)).when(shown.is_some(), |field| field.pr(px(32.)));
+        let (clear, over) = (gpui_kit::transparent_black(), fade(look(cx).surface_muted, 0.4));
+        let ground = if focused { look(cx).background } else { clear };
+        let field = Input::new(&self.address, tr("Address", cx)).min_h(px(28.)).h(px(28.)).px(px(8.)).when(shown.is_some(), |field| field.pr(px(32.)));
+        let field = field.bg(clear).when(!focused, |field| field.border_color(clear));
         let outside = shown.map(|url| {
             let name = tr("Open in system browser", cx);
             let look = look(cx);
@@ -1269,7 +1268,8 @@ impl Browser {
                 .on_click(cx.listener(move |this, _, _, cx| this.outside(url.clone(), cx)));
             div().absolute().right(px(4.)).top_0().bottom_0().flex().items_center().child(crate::ui::kit::tooltip::tip(button, name))
         });
-        div().group("address").relative().flex_1().min_w_0().child(field).children(outside)
+        let place = div().id("address").group("address").relative().flex_1().min_w_0().rounded(crate::look::radius::CONTROL).bg(ground);
+        place.when(!focused, |place| place.hover(move |place| place.bg(over))).child(field).children(outside)
     }
 
     fn more(&mut self, zoom: f64, _: &mut Window, cx: &mut Context<Browser>) -> impl IntoElement + use<> {
@@ -1291,16 +1291,8 @@ impl Browser {
             let _ = this.update(cx, |this, cx| this.chose(action, window, cx));
         });
         let name = tr("More browser actions", cx);
-        let look = look(cx);
-        let (muted, foreground, secondary) = (look.surface_muted, look.foreground, look.text_secondary);
         Menu::new("more")
-            .trigger(move |trigger| {
-                let button = line_button(gpui_kit::base::Button::new("more-actions").track_focus(&trigger.focus).accessibility_label(name).flex_none().rounded(crate::look::radius::MD).p(px(6.)))
-                    .text_color(secondary)
-                    .hover(move |style| style.bg(muted).text_color(foreground))
-                    .child(icon("ellipsis-vertical", 16.));
-                crate::ui::kit::tooltip::Tooltip::text("More").focus(&trigger.focus).on(button)
-            })
+            .trigger(move |trigger| icon_button("more-actions", "ellipsis-vertical", 14., "More".into()).name(name).track_focus(&trigger.focus).expanded(trigger.open))
             .content(move |items, _, cx| menu::rows(items, &entries, zoom, appearance, &act, cx))
             .align(Align::End)
     }
@@ -1332,7 +1324,7 @@ impl Browser {
                 Start::Forget(page) => this.forget(page, cx),
             });
         });
-        views::start_page(recent.as_deref().map(Vec::as_slice).unwrap_or_default(), servers.as_deref(), &asked, window, cx)
+        views::start_page(recent.as_deref().map(Vec::as_slice).unwrap_or_default(), servers.as_deref(), &asked, cx)
     }
 
     fn notices(&mut self, window: &mut Window, cx: &mut Context<Browser>) -> Vec<AnyElement> {

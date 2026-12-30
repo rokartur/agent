@@ -94,6 +94,7 @@ mod iconly {
         iconly!("chevron-left", "Light/Arrow/Chevron Left.svg"),
         iconly!("chevron-right", "Light/Arrow/Chevron Right.svg"),
         iconly!("chevron-up", "Light/Arrow/Chevron Up.svg"),
+        iconly!("chevrons-down-up", "Outline/Arrow/chevron contract vertical 54442.svg"),
         iconly!("chevrons-up-down", "Light/Arrow/chevron expand verical.svg"),
         iconly!("circle", "Outline/Game/Circle.svg"),
         iconly!("circle-alert", "Light/Essential/Danger.svg"),
@@ -126,6 +127,8 @@ mod iconly {
         iconly!("eye", "Light/Security/Eye.svg"),
         iconly!("eye-off", "Light/Essential/Hide.svg"),
         iconly!("file", "Light/Essential/Paper.svg"),
+        iconly!("file-diff", "Outline/Documentation/Document transfer.svg"),
+        iconly!("files", "Outline/Documentation/Document copy.svg"),
         iconly!("file-code", "Outline/Development/Document code.svg"),
         iconly!("file-minus", "Outline/Documentation/Document remove 62309.svg"),
         iconly!("file-plus", "Outline/Documentation/Document add.svg"),
@@ -247,6 +250,7 @@ mod iconly {
         iconly!("sun", "Light/Weather/Sun.svg"),
         iconly!("tag", "Light/E-commerce/Tag 56050.svg"),
         iconly!("target", "Outline/Security/Target 62704.svg"),
+        iconly!("text-wrap", "Outline/Arrow/corner left down 54469.svg"),
         iconly!("thumbs-down", "Light/Hand Gesture/thumb dislike.svg"),
         iconly!("thumbs-up", "Light/Hand Gesture/thumb like.svg"),
         iconly!("triangle-alert", "Light/Essential/Danger 2.svg"),
@@ -262,7 +266,6 @@ mod iconly {
         iconly!("window-maximize", "Light/Shape/Square.svg"),
         iconly!("window-minimize", "Light/Math/Minus 4.svg"),
         iconly!("window-restore", "Light/Documentation/Copy 2.svg"),
-        iconly!("wrap-text", "Outline/Arrow/corner left down 54469.svg"),
         iconly!("wrench", "Outline/Filter & Setting/Wrench 61804.svg"),
         iconly!("zap", "Light/Photo/Flash.svg"),
         iconly!("zoom-in", "Light/Search/zoom in.svg"),
@@ -351,9 +354,9 @@ pub fn has_brand(name: &str) -> bool {
     BRANDS.iter().any(|(path, _)| path.strip_prefix("brands/").and_then(|path| path.strip_suffix(".svg")) == Some(name))
 }
 
-// Iconly has no quotation marks and no two bubbles, and the kit's own set leaves both out.
+// Iconly has no quotation marks, two bubbles or pilcrow, and the kit's own set leaves both out.
 #[cfg(iconly)]
-gpui_kit::assets::icon_assets!(Others, [Quote, MessagesSquare]);
+gpui_kit::assets::icon_assets!(Others, [Quote, MessagesSquare, Pilcrow]);
 
 #[cfg(iconly)]
 fn lucide(path: &str) -> Result<Option<Cow<'static, [u8]>>> {

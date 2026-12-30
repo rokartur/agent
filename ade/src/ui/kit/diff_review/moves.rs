@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, ListOffset, Pixels, SharedString, Window, canvas, div, px};
 
-use super::draw::{HEADER, HUNK, LINE, gutter_of};
+use super::draw::{LINE, gutter_of};
 use super::{Block, CHUNK, DiffReview, Item};
 use crate::look::{duration, look};
 use crate::ui::kit::motion::{self, Glide};
@@ -243,12 +243,13 @@ impl DiffReview {
     /// words wrap.
     pub(super) fn about(&self, item: &Item, cx: &App) -> Pixels {
         match item {
-            Item::Header(_) | Item::Strip(..) => HEADER,
+            Item::Strip(_, Some(_)) if self.options.alone => px(0.),
+            Item::Header(_) | Item::Strip(..) => self.header_height(),
             Item::Stale(_) => px(33.),
             Item::Note(_) => px(48.),
             Item::Instead(_) => px(400.),
-            Item::Gap(..) => px(32.),
-            Item::Hunk(..) => HUNK,
+            Item::Gap(..) => self.gap_height(),
+            Item::Hunk(..) => self.hunk_height(),
             Item::End => px(64.),
             Item::Lines(block, range) => {
                 let pads = usize::from(self.edge(block, range.start)) + usize::from(self.edge(block, range.end));

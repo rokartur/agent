@@ -183,13 +183,17 @@ define_class!(
         #[unsafe(method(webView:didCommitNavigation:))]
         fn committed(&self, view: &WKWebView, _navigation: Option<&WKNavigation>) {
             self.ivars().under_way.set(false);
-            let Some(url) = address(view) else { return };
+            let (Some(url), Some(engine)) = (address(view), self.ivars().engine.upgrade()) else { return };
+            // macOS 26 puts a blank page in the place of one at a port it refuses, without an error.
+            if url.as_str() == "about:blank"
+                && let Some(asked) = self.ivars().let_through.borrow().clone().filter(|asked| *asked != url)
+            {
+                return lost(&engine, Some(asked), "net::ERR_UNSAFE_PORT");
+            }
             *self.ivars().committed.borrow_mut() = url.to_string();
             self.ivars().title.borrow_mut().clear();
-            if let Some(engine) = self.ivars().engine.upgrade() {
-                engine.committed(url.as_str());
-                engine.hear(Heard::Frame(Frame::DocumentCommitted { url }));
-            }
+            engine.committed(url.as_str());
+            engine.hear(Heard::Frame(Frame::DocumentCommitted { url }));
         }
 
         #[unsafe(method(webView:didFinishNavigation:))]
@@ -365,6 +369,15 @@ fn is_cancelled(error: &NSError) -> bool {
     (domain == "NSURLErrorDomain" && error.code() == -999) || (domain == "WebKitErrorDomain" && error.code() == 102)
 }
 
+/// Says that the load of `url` failed.
+fn lost(engine: &Webkit, url: Option<Url>, reason: &str) {
+    engine.protocol("Network.loadingFailed", json!({ "requestId": "", "type": "Document", "errorText": reason }));
+    if let Some(url) = url {
+        engine.hear(Heard::Frame(Frame::NavigationFailed { url }));
+    }
+    engine.hear(Heard::Frame(Frame::LoadingStateChanged { is_loading: false }));
+}
+
 impl Delegate {
     fn hear(&self, heard: Heard) {
         if let Some(engine) = self.ivars().engine.upgrade() {
@@ -402,15 +415,11 @@ impl Delegate {
 
     fn failed(&self, error: &NSError) {
         let Some(engine) = self.ivars().engine.upgrade() else { return };
-        if !is_cancelled(error) {
-            let failing = error.userInfo().objectForKey(ns_string!("NSErrorFailingURLKey")).and_then(|url| url.downcast::<NSURL>().ok());
-            engine.protocol("Network.loadingFailed", json!({ "requestId": "", "type": "Document", "errorText": reason(error) }));
-            // macOS 26 does not name the address of a port it refuses.
-            if let Some(url) = failing.and_then(|url| parsed(&url)).or_else(|| self.ivars().let_through.borrow().clone()) {
-                engine.hear(Heard::Frame(Frame::NavigationFailed { url }));
-            }
+        if is_cancelled(error) {
+            return engine.hear(Heard::Frame(Frame::LoadingStateChanged { is_loading: false }));
         }
-        engine.hear(Heard::Frame(Frame::LoadingStateChanged { is_loading: false }));
+        let failing = error.userInfo().objectForKey(ns_string!("NSErrorFailingURLKey")).and_then(|url| url.downcast::<NSURL>().ok());
+        lost(&engine, failing.and_then(|url| parsed(&url)), &reason(error));
     }
 
     fn asked(&self, kind: Kind, message: &NSString, default: Option<&NSString>, answer: DialogAnswer) {

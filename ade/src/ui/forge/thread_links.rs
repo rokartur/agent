@@ -101,7 +101,7 @@ fn more_row(id: &'static str, hidden: usize, press: impl Fn(&ClickEvent, &mut Wi
         .into_any_element()
 }
 
-fn check_icon(state: Checks, size: f32, look: &Look) -> AnyElement {
+pub(super) fn check_icon(state: Checks, size: f32, look: &Look) -> AnyElement {
     match state {
         Checks::Failing => icon("circle-x", size).text_color(look.danger).into_any_element(),
         Checks::Passing => icon("circle-check", size).text_color(look.success).into_any_element(),

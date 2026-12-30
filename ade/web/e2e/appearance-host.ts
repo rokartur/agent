@@ -3,7 +3,7 @@
 // composer) and can be asked for what a theme must never hide: a real approval and a real question for a secret.
 // A restart is a quit and a start on the same home, so the saved settings are the profile's own.
 import type { Page } from "@playwright/test";
-import { expect, newHome, seedIndex, test as appTest } from "./app";
+import { expect, newHome, seedDocked, test as appTest } from "./app";
 import { appearanceAgent } from "./appearance-agent";
 
 export const STORAGE_KEY = "agent.appearance.v1";
@@ -26,7 +26,9 @@ type Fixtures = { session: Session };
 export const test = appTest.extend<Fixtures>({
   session: async ({ launch }, use) => {
     const home = newHome();
-    seedIndex(home, [{ id: "appearance", title: "Appearance", cwd: home, updated: 1, command: appearanceAgent(home) }]);
+    seedDocked(home, [
+      { id: "appearance", title: "Appearance", cwd: home, updated: 1, command: appearanceAgent(home) },
+    ]);
     let app = await launch(home);
     const open = async (page: Page) => {
       await page.keyboard.press("ControlOrMeta+Comma");

@@ -18,11 +18,11 @@ test("AUTO-04 parent controls, archive guard, nesting and review report", async 
     await page.keyboard.press("ControlOrMeta+t");
     await page.getByRole("menuitem", { name: "Subagents", exact: true }).click();
     const panel = page.getByRole("region", { name: "Child sessions" });
-    await panel.getByRole("button", { name: "New subagent" }).click();
+    await page.getByRole("button", { name: "New subagent" }).click();
     await panel.getByRole("textbox", { name: "Subagent task" }).fill("hold");
     await panel.getByRole("button", { name: "Start subagent" }).click();
     await expect.poll(() => holds(home)).toBe(1);
-    await expect(panel.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+    await expect(panel.getByRole("button", { name: /^Stop subagent / })).toBeVisible();
     const children = () => invoke(page, "child_sessions", { id: "a" }) as Promise<[string, string, boolean][]>;
     const [[child]] = await children();
     await expect(newChild(child, "plan")).rejects.toThrow(/top-level/);
@@ -41,7 +41,7 @@ test("AUTO-04 parent controls, archive guard, nesting and review report", async 
     await expect.poll(() => cancels(home)).toBe(1);
     release(home);
     await expect.poll(async () => (await children())[0][2]).toBe(false);
-    await panel.getByRole("button", { name: "New subagent" }).click();
+    await page.getByRole("button", { name: "New subagent" }).click();
     await panel.getByRole("button", { name: "Review changes in plan mode" }).click();
     await expect(chat.getByText("Report from Review", { exact: true })).toHaveCount(1);
     const reviews = (await children()).filter((child) => child[1] === "Review");
@@ -127,7 +127,7 @@ test("AUTO-01 isolates a selected model and stops it when the parent narrows per
     await page.keyboard.press("ControlOrMeta+t");
     await page.getByRole("menuitem", { name: "Subagents", exact: true }).click();
     const panel = page.getByRole("region", { name: "Child sessions" });
-    await panel.getByRole("button", { name: "New subagent" }).click();
+    await page.getByRole("button", { name: "New subagent" }).click();
     await panel.getByRole("combobox", { name: "Subagent model" }).selectOption("smart");
     await panel.getByRole("combobox", { name: "Provider", exact: true }).selectOption("custom:Wharf");
     const model = panel.getByRole("textbox", { name: "Subagent model" });

@@ -65,6 +65,9 @@ pub struct Options {
     pub folded: bool,
     /// The toolbar has the title alone.
     pub plain: bool,
+    /// As the diff of the right panel, after T3 Code: the caller draws the toolbar and the file tree itself, the layout
+    /// is as it was chosen in any room, the strip of a file goes into its header, and a change has no header.
+    pub alone: bool,
     pub title: SharedString,
     pub empty: (SharedString, SharedString),
     /// Added lines blue and removed ones orange, for whom green and red are one color.
@@ -81,6 +84,7 @@ impl Default for Options {
             bare: false,
             folded: false,
             plain: false,
+            alone: false,
             title: "Changes".into(),
             empty: ("No changes yet".into(), "Files the agent edits show up here for review.".into()),
             blue_orange: false,
@@ -88,7 +92,6 @@ impl Default for Options {
     }
 }
 
-type Slot = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 /// Draws over a file, or over one of its changes; `bool` is whether the file is open.
 type Strip = Rc<dyn Fn(&Rc<File>, Option<usize>, bool, &mut Window, &mut App) -> AnyElement>;
 
@@ -98,14 +101,6 @@ type Beside = Rc<dyn Fn(&Entity<TextareaState>, &mut Window, &mut App) -> Option
 /// What the caller draws in the review's places.
 #[derive(Clone, Default)]
 pub struct Slots {
-    /// In the toolbar, before the layout's switch.
-    pub tools: Option<Slot>,
-    /// Before those, or under the toolbar where it is narrow.
-    pub filters: Option<Slot>,
-    /// Instead of the file tree.
-    pub sidebar: Option<Slot>,
-    /// Over the list, as "Find in diff" is.
-    pub above: Option<Slot>,
     pub strip: Option<Strip>,
     /// Which files show something else than their changes, as a picture's two versions, and what.
     pub instead: Option<(Picks, Strip)>,
@@ -522,8 +517,39 @@ impl DiffReview {
         self.redraw(cx);
     }
 
+    /// The layout that was chosen, which the list follows once it is drawn again.
+    pub fn layout(&self) -> View {
+        self.chosen.unwrap_or(self.layout)
+    }
+
+    pub fn is_wrapped(&self) -> bool {
+        self.wrap
+    }
+
+    pub fn wrap(&mut self, wrap: bool, cx: &mut Context<DiffReview>) {
+        self.keep_in_place();
+        self.wrap = wrap;
+        self.switched += 1;
+        self.redraw(cx);
+    }
+
+    /// Whether no file shows its changes.
+    pub fn all_closed(&self) -> bool {
+        !self.files.iter().any(|file| self.is_open(file))
+    }
+
+    pub fn open_all(&mut self, open: bool, cx: &mut Context<DiffReview>) {
+        self.open.extend(self.files.iter().map(|file| (file.id.clone(), open)));
+        self.redraw(cx);
+    }
+
+    /// Added and removed lines of all files.
+    pub fn totals(&self) -> (usize, usize) {
+        self.files.iter().fold((0, 0), |(added, removed), file| (added + file.added, removed + file.removed))
+    }
+
     /// A person chose a layout in the toolbar.
-    fn choose_view(&mut self, view: View, cx: &mut Context<DiffReview>) {
+    pub fn choose_view(&mut self, view: View, cx: &mut Context<DiffReview>) {
         if self.layout != view {
             self.set_view(Some(view), cx);
             self.switched += 1;
@@ -588,16 +614,21 @@ impl DiffReview {
             .clone()
     }
 
+    /// The caller's strip is all a file has for a header.
+    fn headless(&self) -> bool {
+        self.options.bare && !self.options.alone
+    }
+
     fn build(&mut self) -> Vec<Item> {
         let mut items = Vec::new();
         for at in 0..self.files.len() {
             let file = self.files[at].clone();
-            let (bare, open) = (self.options.bare, self.is_open(&file));
+            let (alone, headless, open) = (self.options.alone, self.headless(), self.is_open(&file));
             let strip = self.slots.strip.is_some();
-            if strip && (!bare || !open || file.hunks.is_empty()) {
+            if strip && !alone && (!headless || !open || file.hunks.is_empty()) {
                 items.push(Item::Strip(at, None));
             }
-            if !bare {
+            if !headless {
                 items.push(Item::Header(at));
             }
             if !open {
@@ -616,11 +647,10 @@ impl DiffReview {
             }
             let (over, last) = gaps(&file);
             for (hunk, gap) in over.iter().enumerate() {
-                if bare {
-                    items.extend(strip.then_some(Item::Strip(at, Some(hunk))));
-                } else {
+                if !headless {
                     self.gap(at, hunk, gap, &mut items);
                 }
+                items.extend((strip && (headless || alone)).then_some(Item::Strip(at, Some(hunk))));
                 items.push(Item::Hunk(at, hunk));
                 let id = &file.hunks[hunk].id;
                 if !self.decisions.contains_key(id) || self.open.get(id) == Some(&true) {
@@ -628,7 +658,7 @@ impl DiffReview {
                     self.lines_of(&block, &mut items);
                 }
             }
-            if let Some(gap) = last.filter(|_| !bare) {
+            if let Some(gap) = last.filter(|_| !headless) {
                 self.gap(at, over.len(), &gap, &mut items);
             }
         }
@@ -637,7 +667,7 @@ impl DiffReview {
     }
 
     fn gap(&mut self, at: usize, index: usize, gap: &Gap, items: &mut Vec<Item>) {
-        if gap.count == Some(0) {
+        if gap.count == Some(0) || gap.count.is_none() && self.options.alone {
             return;
         }
         let shown = self.shown.get(&(self.files[at].id.clone(), index)).cloned().unwrap_or_default();
@@ -785,7 +815,8 @@ impl DiffReview {
                 let Some(item_ix) = hunk(&id) else { return };
                 let top = self.list.bounds_for_item(item_ix).map(|bounds| bounds.top());
                 if top.is_none_or(|top| top < view.top() + px(40.) || top > view.bottom() - px(80.)) {
-                    self.glide(ListOffset { item_ix, offset_in_item: px(0.) }, cx);
+                    let under = if self.options.alone { self.header_height() } else { px(0.) };
+                    self.glide(self.above(item_ix, px(0.), under, cx), cx);
                 }
             }
             Goal::Keep(id, under) => {

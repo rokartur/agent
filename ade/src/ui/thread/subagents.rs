@@ -3,20 +3,30 @@
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::time::Duration;
 
+use ade_host::ipc::{self, SessionAction};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, ElementId, Entity, FocusHandle, Focusable, Hsla, Role, ScrollHandle, SharedString, Subscription, WeakEntity, Window, canvas, div, point, px};
+use gpui_kit::{AnyElement, App, Context, ElementId, Entity, FocusHandle, Focusable, FontWeight, Role, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window, canvas, div, point, px};
 use serde_json::Value;
 
-use super::agents::{Agent, agents, done_of, phases_of};
+use super::agent_row::{AgentRow, indent, stop_button, summary};
+use super::agents::{Agent, Status, agents, done_of, phases_of};
 use super::children::ChildSessions;
 use super::controls::plain_button;
 use super::conversation::{Changed, Conversation, conversation};
 use super::rows::{Body, Call, Row, calls_of};
 use super::session::Thread;
+use crate::host;
 use crate::i18n::tr;
-use crate::look::{look, radius, text};
+use crate::look::{fade, look, radius, text};
+use crate::ui::icons::icon;
+use crate::ui::kit::button::Variant;
+use crate::ui::kit::motion::Turning;
 use crate::ui::kit::scroll_area::ScrollArea;
+use crate::ui::kit::surface::{accent, footer, nothing, tiny};
+use crate::ui::kit::tabular;
+use crate::ui::kit::toast_stack::{self, Toast};
 use crate::ui::nav::{self, Go};
 use crate::ui::tabs::{Ask, TabContent};
 
@@ -112,37 +122,52 @@ pub struct Subagents {
     focus: FocusHandle,
     scroll: ScrollHandle,
     agents: Vec<Agent>,
+    provider: String,
     calls: HashMap<String, Rc<Call>>,
     steps: HashMap<String, Vec<Rc<Call>>>,
-    open: HashSet<String>,
+    /// What someone folded or unfolded, by call or phase; else what runs shows its members.
+    turned: HashMap<String, bool>,
     /// The focus of each summary drawn.
     summaries: HashMap<String, FocusHandle>,
     /// The call to bring into view, and whether the keyboard goes to it.
     wanted: Option<(String, bool)>,
+    /// The call being stopped.
+    stopping: Option<String>,
     shown: bool,
-    _heard: Subscription,
+    _tick: Option<Task<()>>,
+    _heard: [Subscription; 2],
+}
+
+fn phase_key(call: &str, phase: &str) -> String {
+    format!("{call}#{phase}")
 }
 
 impl Subagents {
     pub fn new(session: String, window: &mut Window, cx: &mut Context<Subagents>) -> Subagents {
         let conversation = conversation(&session, cx);
         let children = cx.new(|cx| ChildSessions::new(conversation.clone(), window, cx));
-        let heard = cx.subscribe(&conversation, |this, _, _: &Changed, cx| {
-            this.fold(cx);
-            cx.notify();
-        });
+        let heard = [
+            cx.subscribe(&conversation, |this, _, _: &Changed, cx| {
+                this.fold(cx);
+                cx.notify();
+            }),
+            cx.observe(&children, |_, _, cx| cx.notify()),
+        ];
         let mut this = Subagents {
             conversation,
             children,
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             agents: Vec::new(),
+            provider: String::new(),
             calls: HashMap::new(),
             steps: HashMap::new(),
-            open: HashSet::new(),
+            turned: HashMap::new(),
             summaries: HashMap::new(),
             wanted: None,
+            stopping: None,
             shown: true,
+            _tick: None,
             _heard: heard,
         };
         this.fold(cx);
@@ -150,87 +175,163 @@ impl Subagents {
     }
 
     fn fold(&mut self, cx: &mut Context<Subagents>) {
-        let rows = self.conversation.read(cx).shown.thread.rows.clone();
+        let thread = &self.conversation.read(cx).shown.thread;
+        let rows = thread.rows.clone();
+        self.provider = super::details::provider_of(&thread.config);
         self.agents = agents(&rows);
         self.calls = rows.iter().flat_map(|row| calls_of(row).cloned().collect::<Vec<_>>()).map(|call| (call.id.clone(), call)).collect();
         self.steps = rows.iter().filter_map(|row| if let Body::Subagent { call, steps } = &row.body { Some((call.id.clone(), steps.clone())) } else { None }).collect();
         self.reveal(cx);
+        self.tick(cx);
+    }
+
+    /// The times of what runs go on while they are seen.
+    fn tick(&mut self, cx: &mut Context<Subagents>) {
+        let runs = self.shown && self.agents.iter().any(Agent::active);
+        if runs == self._tick.is_some() {
+            return;
+        }
+        self._tick = runs.then(|| {
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(Duration::from_secs(1)).await;
+                    if this.update(cx, |_, cx| cx.notify()).is_err() {
+                        return;
+                    }
+                }
+            })
+        });
     }
 
     /// Opens what the wanted call lies in, once the transcript has it.
     fn reveal(&mut self, cx: &mut Context<Subagents>) {
         let Some((call, _)) = &self.wanted else { return };
         if let Some(path) = self.agents.iter().find_map(|agent| agent.path_to(call)) {
-            self.open.extend(path);
+            for pair in path.windows(2) {
+                let member = self.agents.iter().flat_map(Agent::flat).find(|agent| agent.call == pair[0]).and_then(|agent| agent.members.iter().find(|member| member.call == pair[1]));
+                if let Some(member) = member {
+                    self.turned.insert(phase_key(&pair[0], member.phase.as_deref().unwrap_or_default()), true);
+                }
+            }
+            self.turned.extend(path.into_iter().map(|call| (call, true)));
             cx.notify();
         }
     }
 
-    fn agent(&mut self, agent: &Agent, cx: &mut Context<Subagents>) -> AnyElement {
-        let open = self.open.contains(&agent.call);
+    fn turn(&mut self, key: String, open: bool, cx: &mut Context<Subagents>) {
+        self.turned.insert(key, open);
+        cx.notify();
+    }
+
+    fn stop(&mut self, call: String, command: String, window: &mut Window, cx: &mut Context<Subagents>) {
+        self.stopping = Some(call);
+        let session = self.conversation.read(cx).id.clone();
+        let ending = host::call(move |app| async move { ipc::session_action(app, session, SessionAction::Command, command).await }, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let ended = ending.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if let Err(error) = ended {
+                    toast_stack::show(Toast::error("Could not stop subagent").description(error), window, cx);
+                }
+                this.stopping = None;
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// An agent, what it unfolds to and the ones it started, one step further in.
+    fn agent(&mut self, agent: &Agent, depth: usize, railed: bool, cx: &mut Context<Subagents>) -> AnyElement {
+        let running = agent.status == Status::Running;
+        let open = self.turned.get(&agent.call).copied().unwrap_or(running && !agent.members.is_empty());
         let focus = self.summaries.entry(agent.call.clone()).or_insert_with(|| cx.focus_handle()).clone();
-        let (foreground, muted, line) = (look(cx).foreground, look(cx).text_secondary, look(cx).border_subtle);
         let count = match agent.steps {
             _ if !agent.members.is_empty() => format!("{} agents", done_of(&agent.members)),
             1 => "1 step".into(),
             steps => format!("{steps} steps"),
         };
-        let said: SharedString = format!("{} · {count}", agent.status.word()).into();
         let call = agent.call.clone();
-        let summary = plain_button("summary", format!("{} {said}", agent.title))
+        let summary = plain_button("summary", format!("{} {} · {count}", agent.title, agent.status.word()))
             .data("tag", "summary")
             .track_focus(&focus)
             .aria_expanded(open)
-            .flex()
-            .w_full()
-            .min_w_0()
-            .cursor_pointer()
-            .child(triangle(open, foreground))
-            .child(
-                div()
-                    .min_w_0()
-                    .flex_1()
-                    .flex()
-                    .flex_wrap()
-                    .items_baseline()
-                    .gap(px(8.))
-                    .child(div().min_w_0().child(agent.title.clone()))
-                    .child(text(div(), 400, 12., 16.).text_color(muted).child(said)),
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if !this.open.remove(&call) {
-                    this.open.insert(call.clone());
-                }
-                cx.notify();
-            }));
-        let summary = div().relative().children(self.lands(&agent.call, &focus, cx)).child(summary);
-        let frame = div().id(ElementId::Name(agent.call.clone().into())).data("tag", "details").flex_none().rounded(radius::LG).border_1().border_color(line).p(px(12.)).child(summary);
-        if !open {
-            return frame.into_any_element();
-        }
-        let messages = self.calls.get(&agent.call).map(|call| messages(&call.output)).unwrap_or_default();
-        let messages = (!messages.is_empty()).then(|| {
-            let note = text(div(), 400, 12., 16.).text_color(muted).child("Read-only. Reply in the parent conversation.");
-            div().id("messages").role(Role::Region).aria_label("Task messages").mt(px(12.)).flex().flex_col().gap(px(8.)).children(messages.into_iter().map(|text| div().child(text))).child(note)
+            .on_click(cx.listener(move |this, _, _, cx| this.turn(call.clone(), !open, cx)));
+        let stop = agent.stop.clone().filter(|_| running).map(|command| {
+            let call = agent.call.clone();
+            let click = cx.listener(move |this: &mut Subagents, _: &gpui_kit::ClickEvent, window, cx| this.stop(call.clone(), command.clone(), window, cx));
+            stop_button(format!("Stop subagent {}", agent.title).into(), self.stopping.is_some(), cx, click)
         });
-        let result = agent.result.clone().map(|result| div().mt(px(8.)).text_color(muted).child(result));
-        let steps = self.steps.get(&agent.call).into_iter().flatten().map(|step| div().child(format!("{} · {}", step.title, step.status)));
-        let steps = div().mt(px(8.)).flex().flex_col().gap(px(4.)).pl(px(16.)).text_color(muted).children(steps);
-        let phases: Vec<_> = phases_of(&agent.members)
-            .into_iter()
-            .enumerate()
-            .map(|(at, (phase, members))| {
-                let name = if phase.is_empty() { agent.title.clone() } else { phase.to_string() };
-                let head = (!phase.is_empty()).then(|| {
-                    let words = SharedString::from(format!("{phase} · {}", done_of(members.iter().copied())));
-                    text(div(), 400, 12., 16.).id("phase-title").role(Role::Heading).aria_level(3).aria_label(words.clone()).text_color(muted).child(words)
-                });
-                let members: Vec<_> = members.into_iter().map(|member| self.agent(member, cx)).collect();
-                div().id(("phase", at)).role(Role::Region).aria_label(name).mt(px(8.)).flex().flex_col().gap(px(8.)).children(head).children(members)
-            })
-            .collect();
-        let children: Vec<_> = agent.children.iter().map(|child| self.agent(child, cx)).collect();
-        frame.children(messages).children(result).child(steps).children(phases).children(children).into_any_element()
+        let row = AgentRow { railed, ..AgentRow::of(agent, &self.provider, depth, open) }.draw("row", summary, stop, cx);
+        let row = div().relative().children(self.lands(&agent.call, &focus, cx)).child(row);
+        let children: Vec<_> = agent.children.iter().map(|child| self.agent(child, depth + 1, false, cx)).collect();
+        div()
+            .id(ElementId::Name(agent.call.clone().into()))
+            .data("tag", "details")
+            .role(Role::ListItem)
+            .flex()
+            .flex_none()
+            .flex_col()
+            .child(row)
+            .when(open, |frame| frame.children(self.said(agent, depth, cx)).children(self.phases(agent, depth, cx)))
+            .children(children)
+            .into_any_element()
+    }
+
+    /// What an open agent was told, answered and did.
+    fn said(&self, agent: &Agent, depth: usize, cx: &App) -> Option<AnyElement> {
+        let messages = self.calls.get(&agent.call).map(|call| messages(&call.output)).unwrap_or_default();
+        let steps = self.steps.get(&agent.call).filter(|steps| !steps.is_empty());
+        if messages.is_empty() && steps.is_none() && agent.result.is_none() {
+            return None;
+        }
+        let messages = (!messages.is_empty()).then(|| {
+            let note = tiny(div(), cx).child("Read-only. Reply in the parent conversation.");
+            div().id("messages").role(Role::Region).aria_label("Task messages").flex().flex_col().gap(px(8.)).children(messages.into_iter().map(|text| div().child(text))).child(note)
+        });
+        let result = agent.result.clone().map(|result| div().child(result));
+        let steps = steps.map(|steps| div().flex().flex_col().gap(px(4.)).children(steps.iter().map(|step| div().child(format!("{} · {}", step.title, step.status)))));
+        let said = text(div(), 400, 12., 16.).flex().flex_col().gap(px(8.)).pl(px(indent(depth) + 34.)).pr(px(8.)).pb(px(8.)).text_color(look(cx).text_muted);
+        Some(said.children(messages).children(result).children(steps).into_any_element())
+    }
+
+    /// The members of a workflow by phase, each phase folded unless one of it runs.
+    fn phases(&mut self, agent: &Agent, depth: usize, cx: &mut Context<Subagents>) -> Vec<AnyElement> {
+        let mut drawn = Vec::new();
+        for (at, (phase, members)) in phases_of(&agent.members).into_iter().enumerate() {
+            let key = phase_key(&agent.call, phase);
+            let runs = members.iter().any(|member| member.status == Status::Running);
+            let open = phase.is_empty() || self.turned.get(&key).copied().unwrap_or(runs);
+            let done = done_of(members.iter().copied());
+            let head = (!phase.is_empty()).then(|| {
+                let (over, strong) = (fade(accent(look(cx)), 0.5), look(cx).foreground);
+                let words = SharedString::from(format!("{phase} · {done}"));
+                let chevron = Turning::new(SharedString::from(format!("turn {key}")), icon("chevron-down", 12.), if open { 0. } else { -0.25 });
+                let line = div().flex_none().ml(px(-8.)).h(px(20.)).w(px(1.)).bg(fade(look(cx).border, 0.7));
+                let button = tiny(plain_button("phase-title", words), cx)
+                    .font_weight(FontWeight::MEDIUM)
+                    .aria_expanded(open)
+                    .flex()
+                    .h(px(28.))
+                    .w_full()
+                    .items_center()
+                    .gap(px(6.))
+                    .rounded(radius::MD)
+                    .pl(px(indent(depth + 1)))
+                    .pr(px(8.))
+                    .cursor_pointer()
+                    .hover(move |head| head.bg(over).text_color(strong))
+                    .child(line)
+                    .child(chevron)
+                    .child(div().min_w_0().flex_1().truncate().child(phase.to_string()))
+                    .child(div().flex_none().font_features(tabular()).child(done));
+                button.on_click(cx.listener(move |this, _, _, cx| this.turn(key.clone(), !open, cx)))
+            });
+            let name = if phase.is_empty() { agent.title.clone() } else { phase.to_string() };
+            let members: Vec<_> = members.into_iter().filter(|_| open).map(|member| self.agent(member, depth + 1, true, cx)).collect();
+            drawn.push(div().id(("phase", at)).role(Role::Region).aria_label(name).flex().flex_col().children(head).children(members).into_any_element());
+        }
+        drawn
     }
 
     /// Scrolls the wanted summary into view the first time it is drawn, and gives it the keyboard when a person asked.
@@ -255,20 +356,6 @@ impl Subagents {
     }
 }
 
-/// Blink's disclosure triangle before a summary of 14 px.
-fn triangle(open: bool, color: Hsla) -> impl IntoElement {
-    let draw = move |bounds: gpui_kit::Bounds<gpui_kit::Pixels>, _: (), window: &mut Window, _: &mut App| {
-        let mut path = gpui_kit::PathBuilder::fill();
-        let at = |x: f32, y: f32| bounds.origin + point(bounds.size.width * x, bounds.size.height * y);
-        let corners = if open { [at(0., 0.0667), at(1., 0.0667), at(0.5, 0.9333)] } else { [at(0.0667, 0.), at(0.9333, 0.5), at(0.0667, 1.)] };
-        path.add_polygon(&corners, true);
-        if let Ok(path) = path.build() {
-            window.paint_path(path, color);
-        }
-    };
-    canvas(|_, _, _| (), draw).flex_none().mt(px(6.)).mr(px(5.6)).size(px(9.24))
-}
-
 impl Focusable for Subagents {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
@@ -285,29 +372,43 @@ impl TabContent for Subagents {
 
     fn show(&mut self, shown: bool, _: &mut Window, cx: &mut Context<Subagents>) {
         self.shown = shown;
+        self.tick(cx);
         cx.notify();
     }
 }
 
 impl Render for Subagents {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Subagents>) -> impl IntoElement {
-        let ground = text(div(), 400, 14., 20.).id("subagents").track_focus(&self.focus).size_full().text_color(look(cx).foreground);
+        let ground = text(div(), 400, 14., 20.).id("subagents").track_focus(&self.focus).size_full().flex().flex_col().text_color(look(cx).foreground);
         if !self.shown {
             return ground;
         }
         let conversation = self.conversation.read(cx);
         if let Some(error) = conversation.error(cx) {
-            return ground.child(div().id("error").role(Role::Alert).aria_label(error.clone()).child(error));
+            return ground.child(nothing("bot", "Could not load subagents".into(), Some(error.clone()), cx).id("error").role(Role::Alert).aria_label(error));
         }
         if !conversation.loaded(cx) {
-            return ground.child(div().id("loading").role(Role::Status).aria_label("Loading subagents…").child("Loading subagents…"));
+            let words = tiny(div(), cx).child("Loading subagents…");
+            return ground.items_center().justify_center().child(words.id("loading").role(Role::Status).aria_label("Loading subagents…"));
         }
-        let none = self.agents.is_empty().then(|| div().text_color(look(cx).text_secondary).child("No provider subagents in this conversation."));
+        let sessions = self.children.read(cx).listed(cx);
+        let bare = self.agents.is_empty() && sessions.is_empty() && !self.children.read(cx).speaks(cx);
+        let starter = |variant, cx: &mut Context<Subagents>| self.children.update(cx, |children, cx| children.starter(variant, cx));
+        if bare {
+            let start = starter(Variant::Secondary, cx);
+            return ground.child(nothing("bot", "No subagents yet".into(), None, cx).children(start));
+        }
+        let start = starter(Variant::Ghost, cx);
         let list = std::mem::take(&mut self.agents);
-        let drawn: Vec<_> = list.iter().map(|agent| self.agent(agent, cx)).collect();
+        let mut statuses: Vec<Status> = list.iter().flat_map(Agent::flat).flat_map(|agent| std::iter::once(agent).chain(&agent.members)).map(|agent| agent.status).collect();
+        statuses.extend(sessions.iter().map(|(.., working)| if *working { Status::Running } else { Status::Completed }));
+        let drawn: Vec<_> = list.iter().map(|agent| self.agent(agent, 0, false, cx)).collect();
         self.agents = list;
-        let body = div().flex().flex_col().gap(px(12.)).p(px(16.)).child(self.children.clone()).children(none).children(drawn);
-        ground.child(ScrollArea::plain("subagents-list", gpui_kit::base::ScrollbarAxis::Vertical).name("Subagents").track_scroll(&self.scroll).size_full().child(body))
+        let agents = div().id("agents").role(Role::List).aria_label("Subagents").flex().flex_col().children(drawn);
+        let body = div().flex().flex_col().p(px(6.)).child(self.children.clone()).child(agents);
+        let area = ScrollArea::plain("subagents-list", gpui_kit::base::ScrollbarAxis::Vertical).name("Subagents").track_scroll(&self.scroll).flex_1().min_h_0().child(body);
+        let sums = div().min_w_0().truncate().font_features(tabular()).child(summary(&statuses));
+        ground.child(area).child(footer(cx).child(sums).children(start))
     }
 }
 

@@ -8,6 +8,7 @@ mod detail;
 mod drafts;
 mod git_actions;
 mod head;
+mod linked_items;
 mod links;
 mod links_model;
 mod model;
@@ -26,21 +27,18 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use ade_core::layout::Tab;
-use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Entity, FocusHandle, Focusable, Global, Subscription, Window, div, px};
+use gpui_kit::{App, Context, Entity, FocusHandle, Focusable, Global, Subscription, Window, div};
 
 pub use self::git_actions::GitActions;
-use self::links::LinkedList;
+use self::linked_items::LinkedSurface;
 pub use self::links::Open;
 use self::page::{Close, Items};
 pub use self::settings::{Extras, SourceControl};
 pub use self::thread_links::{HandOff, ThreadLinks};
 use super::data as shared;
-use super::kit::scroll_area::ScrollArea;
 use super::nav::{self, Forge, Go, PullRequest};
 use super::tabs::{Ask, Status, TabContent};
-use crate::i18n::tr;
 
 /// Page::Forge.
 pub struct ForgePage(Entity<Items>);
@@ -122,7 +120,7 @@ fn project_of(session: &str, cx: &mut App) -> String {
 /// The pull requests and issues linked to a session, and the one that was opened from them.
 pub struct LinkedItems {
     session: String,
-    list: Entity<LinkedList>,
+    list: Entity<LinkedSurface>,
     detail: Option<(Entity<Items>, Subscription)>,
     status: Entity<Status>,
     focus: FocusHandle,
@@ -134,7 +132,7 @@ impl LinkedItems {
         let open: Open = Rc::new(move |kind, number, window, cx| {
             let _ = panel.update(cx, |panel, cx| panel.show(kind, number, window, cx));
         });
-        let list = cx.new(|cx| LinkedList::new(session.clone(), true, open, cx));
+        let list = cx.new(|cx| LinkedSurface::new(session.clone(), open, cx));
         LinkedItems { session, list, detail: None, status: cx.new(|_| Status::default()), focus: cx.focus_handle() }
     }
 
@@ -175,10 +173,10 @@ impl Focusable for LinkedItems {
 }
 
 impl Render for LinkedItems {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<LinkedItems>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, _: &mut Context<LinkedItems>) -> impl IntoElement {
         let shown = match &self.detail {
             Some((detail, _)) => detail.clone().into_any_element(),
-            None => ScrollArea::plain("linked-items", ScrollbarAxis::Vertical).name(tr("Linked items", cx)).size_full().child(div().p(px(16.)).child(self.list.clone())).into_any_element(),
+            None => self.list.clone().into_any_element(),
         };
         div().size_full().flex().flex_col().track_focus(&self.focus).child(shown)
     }
