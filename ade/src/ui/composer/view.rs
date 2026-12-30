@@ -1618,12 +1618,9 @@ impl Composer {
         let line = match (high, within) {
             (true, true) => look.foreground,
             (true, false) => look.border_strong,
-            // Neutral, so that no accent here reads as the action to take: 45 % of the text's color is the focus here.
-            (false, true) => fade(look.foreground, 0.45 * 0.65),
+            (false, true) => gpui_kit::transparent_black(),
             _ => look.composer_outline,
         };
-        // A glow around the box: a shadow would show through its glass.
-        let ring = within.then(|| div().absolute().inset(px(-3.)).rounded(px(19.)).border(px(3.)).border_color(fade(look.foreground, 0.45 * 0.18)));
         let places = (self.menu.clone(), self.paths.clone(), self.drawer.clone());
         let hint = (self.dropping && !self.locked(cx)).then(|| parts::drop_hint(window, cx));
         let form = div()
@@ -1647,7 +1644,7 @@ impl Composer {
             .on_prepaint(move |bounds, _, cx| anchor(&places, bounds.dilate(px(1.)), cx))
             .children(inside)
             .children(hint);
-        div().relative().flex().flex_none().flex_col().children(ring).child(elements::hook(form, Hook::ComposerBox, cx)).into_any_element()
+        elements::hook(form, Hook::ComposerBox, cx).into_any_element()
     }
 
     /// The row under the field, with its height: where the thread runs on the left, its agent on the right.
