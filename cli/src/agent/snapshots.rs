@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -20,6 +21,15 @@ pub struct Snapshots {
     agent_data: Option<PathBuf>,
     /// One store for every file `take` leaves out, so a move to another work tree keeps them.
     files_git_dir: PathBuf,
+}
+
+/// A file that differs between two trees, with its id in each; None where a tree lacks it, a tree id where it is a folder.
+#[derive(Default)]
+pub struct Change {
+    pub before: Option<String>,
+    pub after: Option<String>,
+    /// False when it is a folder on both sides.
+    file: bool,
 }
 
 /// The directory under ~/.agents/snapshots that holds the store of `work_tree`.
@@ -101,10 +111,45 @@ impl Snapshots {
         std::fs::write(&ours, rules).map_err(|e| format!("Cannot write {}: {e}", ours.display()))
     }
 
-    /// Paths that differ between two trees.
-    pub fn changed(&self, from: &str, to: &str) -> Result<Vec<String>, String> {
-        let names = self.git(&["diff", "--name-only", "--no-renames", "-z", from, to])?;
-        Ok(names.split('\0').filter(|name| !name.is_empty()).map(String::from).collect())
+    /// The files that differ between the two trees of each pair, by path.
+    pub fn changed(&self, pairs: &[(&str, &str)]) -> Result<Vec<HashMap<String, Change>>, String> {
+        if pairs.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut command = self.command(&["diff-tree", "--stdin", "-r", "-t", "--raw", "-z", "--no-renames"]);
+        // `git diff` reads this setting and diff-tree does not; a rewind leaves alone the submodules it hides.
+        if self.git(&["config", "diff.ignoreSubmodules"]).is_ok_and(|value| value == "all") {
+            command.arg("--ignore-submodules=all");
+        }
+        let output = run_with_input(&mut command, pairs.iter().map(|(from, to)| format!("{from} {to}\n")).collect::<String>().as_bytes())?;
+        let mut rest = output.as_slice();
+        let mut changed = Vec::new();
+        for (from, to) in pairs {
+            // diff-tree leaves out a pair whose tree `prune` deleted, and still exits 0.
+            rest = rest.strip_prefix(format!("{from} {to}\n").as_bytes()).ok_or_else(|| format!("Cannot read snapshot {from} or {to}"))?;
+            let mut files: HashMap<String, Change> = HashMap::new();
+            while let Some(record) = rest.strip_prefix(b":") {
+                let mut parts = record.splitn(3, |byte| *byte == 0);
+                let (Some(fields), Some(path), Some(next)) = (parts.next(), parts.next(), parts.next()) else { return Err("git diff-tree stopped halfway".into()) };
+                rest = next;
+                // Paths go to git as strings, so a rewind has never put back one that is not UTF-8.
+                let Ok(path) = std::str::from_utf8(path) else { continue };
+                let fields = String::from_utf8_lossy(fields);
+                let [from_mode, to_mode, from_id, to_id, _] = fields.split(' ').collect::<Vec<_>>()[..] else { return Err(format!("Cannot read git diff-tree: {fields}")) };
+                // A file that became a folder has one record for each.
+                let change = files.entry(path.to_string()).or_default();
+                if from_mode != "000000" {
+                    change.before = Some(from_id.to_string());
+                }
+                if to_mode != "000000" {
+                    change.after = Some(to_id.to_string());
+                }
+                change.file |= from_mode != "040000" && to_mode != "040000";
+            }
+            files.retain(|_, change| change.file);
+            changed.push(files);
+        }
+        Ok(changed)
     }
 
     /// The unified diff of `path` between two trees, empty when it is the same in both.
@@ -112,19 +157,25 @@ impl Snapshots {
         self.git(&["diff", "--no-color", "--no-ext-diff", "--no-renames", from, to, "--", path])
     }
 
-    /// The blob id of `path` in `tree`, None when the tree lacks it.
-    pub fn blob(&self, tree: &str, path: &str) -> Option<String> {
-        self.git(&["rev-parse", "--verify", "-q", &format!("{tree}:{path}")]).ok()
+    /// The id of each of `paths` that `tree` holds.
+    pub fn ids(&self, tree: &str, paths: &[&str]) -> Result<HashMap<String, String>, String> {
+        ids(|| self.command(&[]), tree, paths)
     }
 
     /// The project's HEAD commit, None before its first commit.
     pub fn head(&self) -> Option<String> {
-        run(crate::process::command("git").arg("-C").arg(&self.work_tree).args(["rev-parse", "--verify", "-q", "HEAD"])).ok()
+        run(self.project().args(["rev-parse", "--verify", "-q", "HEAD"])).ok()
     }
 
-    /// The blob id of `path` in the project's `commit`, None when the commit lacks it.
-    pub fn committed_blob(&self, commit: &str, path: &str) -> Option<String> {
-        run(crate::process::command("git").arg("-C").arg(&self.work_tree).args(["rev-parse", "--verify", "-q", &format!("{commit}:{path}")])).ok()
+    /// The id of each of `paths` that the project's `commit` holds; none when git has deleted the commit.
+    pub fn committed_ids(&self, commit: &str, paths: &[&str]) -> HashMap<String, String> {
+        ids(|| self.project(), commit, paths).unwrap_or_default()
+    }
+
+    fn project(&self) -> Command {
+        let mut command = crate::process::command("git");
+        command.arg("-C").arg(&self.work_tree);
+        command
     }
 
     /// Whether the work tree's ignore rules, as they are on disk now, ignore `path`.
@@ -137,11 +188,12 @@ impl Snapshots {
         }
     }
 
-    /// Writes `path` as it is in `tree`, or deletes it when the tree lacks it.
-    pub fn restore(&self, tree: &str, path: &str) -> Result<(), String> {
-        if self.blob(tree, path).is_some() {
-            return self.git(&["--literal-pathspecs", "checkout", tree, "--", path]).map(|_| ());
-        }
+    /// Writes `path` as it is in `tree`.
+    pub fn checkout(&self, tree: &str, path: &str) -> Result<(), String> {
+        self.git(&["--literal-pathspecs", "checkout", tree, "--", path]).map(|_| ())
+    }
+
+    pub fn delete(&self, path: &str) -> Result<(), String> {
         let file = self.work_tree.join(path);
         match std::fs::remove_file(&file) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("Cannot delete {}: {e}", file.display())),
@@ -268,6 +320,8 @@ fn expire(git_dir: &Path) -> Result<(usize, usize), String> {
 
 /// git on one snapshot store. The gc settings go on the command line: stores made before 0.1.0 saved gc.auto=0 and never packed.
 fn store_git(git_dir: &Path) -> Command {
+    #[cfg(test)]
+    tests::STARTED.set(tests::STARTED.get() + 1);
     let mut command = crate::process::command("git");
     command.arg("--git-dir").arg(git_dir);
     // Git's default waits for 6700 loose objects; packing sooner stores each edit as a small delta.
@@ -294,6 +348,34 @@ fn today() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).expect("clock is after 1970").as_secs() / 86_400
 }
 
+fn ids(git: impl Fn() -> Command, tree: &str, paths: &[&str]) -> Result<HashMap<String, String>, String> {
+    let mut ids = HashMap::new();
+    // Windows takes at most 32,767 characters on a command line.
+    for paths in paths.chunks(100) {
+        let entries = run(git().args(["--literal-pathspecs", "ls-tree", "-t", "-z", tree, "--"]).args(paths))?;
+        for (fields, path) in entries.split('\0').filter_map(|entry| entry.split_once('\t')) {
+            let id = fields.rsplit(' ').next().expect("rsplit gives at least one part");
+            ids.insert(path.to_string(), id.to_string());
+        }
+    }
+    Ok(ids)
+}
+
+/// The input goes in from its own thread: git answers before it has read all of it, and both pipes can fill up.
+fn run_with_input(command: &mut Command, input: &[u8]) -> Result<Vec<u8>, String> {
+    let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("Cannot run git: {e}"))?;
+    let mut stdin = child.stdin.take().expect("stdin is piped");
+    let output = std::thread::scope(|scope| {
+        scope.spawn(move || stdin.write_all(input));
+        child.wait_with_output()
+    });
+    let output = output.map_err(|e| format!("Cannot run git: {e}"))?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+    }
+    Ok(output.stdout)
+}
+
 fn run(command: &mut Command) -> Result<String, String> {
     let output = command.output().map_err(|e| format!("Cannot run git: {e}"))?;
     if !output.status.success() {
@@ -308,6 +390,11 @@ pub(super) mod tests {
 
     /// Snapshots keeps one git index per process, so tests that take snapshots run one at a time.
     pub static SNAPSHOT_INDEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    thread_local! {
+        /// How many git processes this test started on a snapshot store.
+        pub static STARTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
 
     /// A fresh git work tree at `<tmp>/<name>-<pid>/work`; returns the root and the work tree.
     pub fn git_work(name: &str) -> (PathBuf, PathBuf) {
@@ -329,10 +416,38 @@ pub(super) mod tests {
         let tree = snapshots.take().unwrap();
         std::fs::write(work.join("a[b].txt"), "v2").unwrap();
         std::fs::write(work.join("ab.txt"), "user").unwrap();
-        snapshots.restore(&tree, "a[b].txt").unwrap();
+        snapshots.checkout(&tree, "a[b].txt").unwrap();
         let state = [std::fs::read_to_string(work.join("a[b].txt")).unwrap(), std::fs::read_to_string(work.join("ab.txt")).unwrap()];
         std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(state, ["v1", "user"]);
+    }
+
+    #[test]
+    fn thousands_of_pairs_and_hundreds_of_paths_are_read_whole() {
+        let _index = SNAPSHOT_INDEX.lock().unwrap();
+        let (root, work) = git_work("agent-snapshot-pairs");
+        let snapshots = Snapshots::open(&root, &work).unwrap();
+        let empty = snapshots.take().unwrap();
+        let names: Vec<String> = (0..250).map(|n| format!("{n}.txt")).collect();
+        for name in &names[..3] {
+            std::fs::write(work.join(name), "x").unwrap();
+        }
+        let few = snapshots.take().unwrap();
+        for name in &names {
+            std::fs::write(work.join(name), "x").unwrap();
+        }
+        let many = snapshots.take().unwrap();
+        // Far more than the 64 KB a pipe holds, in both directions.
+        let changed = snapshots.changed(&vec![(empty.as_str(), few.as_str()); 10_000]).unwrap();
+        let ids = snapshots.ids(&many, &names.iter().map(String::as_str).collect::<Vec<_>>()).unwrap();
+        // git also stores names that are not UTF-8; macOS and Windows cannot have such a file on disk.
+        let entries = [&b"100644 blob "[..], ids["0.txt"].as_bytes(), b"\tbad\xff\x00100644 blob ", ids["0.txt"].as_bytes(), b"\tgood\0"].concat();
+        let odd = String::from_utf8(run_with_input(&mut snapshots.command(&["mktree", "-z"]), &entries).unwrap()).unwrap();
+        let named: Vec<String> = snapshots.changed(&[(&empty, odd.trim())]).unwrap().remove(0).into_keys().collect();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(changed.len() == 10_000 && changed.iter().all(|files| files.len() == 3));
+        assert_eq!(ids.len(), 250);
+        assert_eq!(named, ["good"]);
     }
 
     #[test]
