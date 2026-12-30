@@ -3,7 +3,9 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Weak};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -21,6 +23,12 @@ use super::{
 /// A terminal that stops reading for this long is dropped, so it cannot stall the session for the others.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Where a terminal's last frame is. While the writer still has it, newer ones are skipped instead of queued.
+const WRITTEN: u8 = 0;
+const UNWRITTEN: u8 = 1;
+/// Unwritten, and the session drew again since: the writer asks for a new frame once it is done.
+const OUTDATED: u8 = 2;
 
 /// One private-socket operation, without opening a terminal or disclosing the conversation.
 pub(super) struct StopSession {
@@ -70,6 +78,8 @@ pub struct Client {
     screen: Screen,
     /// Escape sequences (title, notifications, progress) that go out ahead of the next frame.
     pending: String,
+    /// The writer thread owns it: without a writer no frame is ever skipped.
+    frame: Weak<AtomicU8>,
     lines: Sender<String>,
     writer: JoinHandle<()>,
 }
@@ -174,8 +184,16 @@ impl Client {
         }
     }
 
+    /// Whether the writer still has the last frame. It then sends `Msg::CaughtUp` when done, so the skipped one is made up for.
+    fn behind(&self) -> bool {
+        self.frame.upgrade().is_some_and(|frame| frame.compare_exchange(UNWRITTEN, OUTDATED, Ordering::AcqRel, Ordering::Acquire) != Err(WRITTEN))
+    }
+
     /// Draws `rows` in the colors the `theme` setting picks for this terminal, undimmed where it set AGENT_DIM_BEHIND_DIALOGS=0.
     pub fn draw(&mut self, mut rows: Vec<Line>, cursor: Option<(u16, u16)>, theme: &str, pointer: bool, placements: &[super::thumbnails::KittyPlacement]) {
+        if self.behind() {
+            return;
+        }
         let palette = palette::palette(theme, self.light, |name| self.env(name));
         if self.env("AGENT_DIM_BEHIND_DIALOGS").is_some_and(|value| super::notify::is_off(&value)) {
             rows.iter_mut().flatten().for_each(|s| s.style.dimmed = false);
@@ -199,20 +217,19 @@ impl Client {
         } else if let Some(clear) = self.kitty.clear_all() {
             out.extend_from_slice(clear.as_bytes());
         }
+        if let Some(frame) = self.frame.upgrade() {
+            frame.store(UNWRITTEN, Ordering::Release);
+        }
         self.send(json!({"output": String::from_utf8_lossy(&out)}));
     }
 
-    /// Sends what is still queued and `{"exit": text}`, then waits until the writer has written it or given up.
+    /// Tells the terminal `{"exit": text}`, then lets go of it.
     pub fn finish(mut self, text: &str) {
         self.reset_pointer();
         if let Some(clear) = self.kitty.clear_all() {
             self.queue(&clear);
         }
-        if !self.pending.is_empty() {
-            self.send(json!({"output": self.pending}));
-        }
-        self.send(json!({"exit": text}));
-        self.close();
+        self.close(json!({"exit": text}));
     }
 
     /// /env: tells the terminal to start a new session in `environment`, then lets go of it.
@@ -221,23 +238,25 @@ impl Client {
         if private {
             message["private"] = json!(true);
         }
-        self.send(message);
-        self.close();
+        self.close(message);
     }
 
     /// /attach: tells the terminal to show the session server `pid` instead, lets go of it.
     pub fn attach(self, pid: u32) {
-        self.send(json!({"attach": pid}));
-        self.close();
+        self.close(json!({"attach": pid}));
     }
 
     /// /move: tells the terminal to show session `goto` names on another computer instead, lets go of it.
     pub fn goto(self, goto: Value) {
-        self.send(json!({"goto": goto}));
-        self.close();
+        self.close(json!({"goto": goto}));
     }
 
-    fn close(self) {
+    /// Sends what is still queued and `goodbye`, then waits until the writer has written it or given up.
+    fn close(self, goodbye: Value) {
+        if !self.pending.is_empty() {
+            self.send(json!({"output": self.pending}));
+        }
+        self.send(goodbye);
         drop(self.lines);
         let _ = self.writer.join();
     }
@@ -272,6 +291,7 @@ impl Client {
             env: env.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect(),
             screen: Screen::new(),
             pending: String::new(),
+            frame: Weak::new(),
             lines,
             writer: std::thread::spawn(|| {}),
         };
@@ -335,8 +355,15 @@ fn serve_client(id: u64, generation: u64, stream: crate::local_socket::Stream, e
     let (lines_out, outbox) = mpsc::channel::<String>();
     let (finished, drained) = mpsc::channel();
     let env = hello["env"].as_object().into_iter().flatten().filter_map(|(name, value)| Some((name.clone(), value.as_str()?.to_string()))).collect();
+    let frame = Arc::new(AtomicU8::new(WRITTEN));
+    let last_frame = Arc::downgrade(&frame);
+    let session = events.clone();
     let writer = std::thread::spawn(move || {
-        write_lines(&outbox, &stream, wire::PING_EVERY);
+        write_lines(&outbox, &stream, wire::PING_EVERY, || {
+            if frame.swap(WRITTEN, Ordering::AcqRel) == OUTDATED {
+                let _ = session.send(Msg::CaughtUp);
+            }
+        });
         // Wakes this client's reader, which then reports the detach.
         let _ = stream.shutdown(std::net::Shutdown::Both);
         let _ = finished.send(());
@@ -471,6 +498,7 @@ fn serve_client(id: u64, generation: u64, stream: crate::local_socket::Stream, e
         env,
         screen: Screen::new(),
         pending: String::new(),
+        frame: last_frame,
         lines: lines_out,
         writer,
     };
@@ -487,7 +515,8 @@ fn serve_client(id: u64, generation: u64, stream: crate::local_socket::Stream, e
 }
 
 /// Writes each line of `outbox` to `out`, and a ping after `ping_every` without one, until either side lets go.
-fn write_lines(outbox: &Receiver<String>, mut out: impl Write, ping_every: Duration) {
+/// Calls `frame_written` after each frame.
+fn write_lines(outbox: &Receiver<String>, mut out: impl Write, ping_every: Duration, frame_written: impl Fn()) {
     loop {
         let line = match outbox.recv_timeout(ping_every) {
             Ok(line) => line,
@@ -496,6 +525,9 @@ fn write_lines(outbox: &Receiver<String>, mut out: impl Write, ping_every: Durat
         };
         if writeln!(out, "{line}").is_err() {
             return;
+        }
+        if line.starts_with(r#"{"output":"#) {
+            frame_written();
         }
     }
 }
@@ -713,6 +745,50 @@ mod tests {
     }
 
     #[test]
+    fn a_terminal_that_is_behind_skips_old_frames_and_nothing_else() {
+        use crate::tui::render::{BRIGHT, span};
+        let path = std::env::temp_dir().join(format!("agent-behind-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let listener = crate::local_socket::bind(&path).unwrap();
+        let mut socket = crate::local_socket::connect(&path).unwrap();
+        socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let stream = listener.incoming().next().unwrap().unwrap();
+        let (events, inbox) = mpsc::channel();
+        let serving = std::thread::spawn(move || serve_client(7, 42, stream, &events));
+        writeln!(socket, "{}", json!({"protocol": wire::PROTOCOL, "size": [80, 24], "env": {}})).unwrap();
+        let next = || inbox.recv_timeout(Duration::from_secs(5)).unwrap();
+        let Msg::Attached(mut client) = next() else { panic!("no terminal attached") };
+        // Wider than any socket buffer, so the first frame stays unwritten until the terminal reads.
+        let draw = |client: &mut Client, n: usize| client.draw(vec![vec![span(format!("{} {n}", "x".repeat(2_000_000)), BRIGHT)]], None, "dark", false, &[]);
+        draw(&mut client, 0);
+        for n in 1..=20 {
+            client.queue(&format!("<{n}>"));
+            client.send(json!({"copy": n}));
+            draw(&mut client, n);
+        }
+        let mut lines = BufReader::new(socket.try_clone().unwrap()).lines();
+        let mut read = || serde_json::from_str::<Value>(&lines.next().unwrap().unwrap()).unwrap();
+        assert!(read()["server"].is_u64());
+        assert!(read()["output"].as_str().unwrap().contains(" 0\x1b"));
+        for n in 1..=20 {
+            // Not assert_eq, which would print the 2 MB of an old frame.
+            assert!(read() == json!({"copy": n}), "an old frame came before copy {n}");
+        }
+        assert!(matches!(next(), Msg::CaughtUp));
+        draw(&mut client, 20);
+        client.queue("<title>");
+        let leaving = std::thread::spawn(move || client.switch("studio", false));
+        let newest = read()["output"].as_str().unwrap().to_string();
+        assert!(newest.starts_with(&(1..=20).map(|n| format!("<{n}>")).collect::<String>()) && newest.contains(" 20\x1b"));
+        assert_eq!(read(), json!({"output": "<title>"}));
+        assert_eq!(read(), json!({"switch": "studio"}));
+        leaving.join().unwrap();
+        serving.join().unwrap();
+        assert!(matches!(next(), Msg::Detached(7)) && inbox.try_recv().is_err());
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
     fn a_quiet_session_pings_its_terminal() {
         let (lines, outbox) = mpsc::channel();
         lines.send("{\"output\":\"a\"}".to_string()).unwrap();
@@ -721,7 +797,7 @@ mod tests {
             drop(lines);
         });
         let mut out = Vec::new();
-        write_lines(&outbox, &mut out, Duration::from_millis(10));
+        write_lines(&outbox, &mut out, Duration::from_millis(10), || {});
         let out = String::from_utf8(out).unwrap();
         assert!(out.starts_with("{\"output\":\"a\"}\n{\"ping\":true}\n"), "{out}");
     }

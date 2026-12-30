@@ -54,7 +54,7 @@ mod workflow_panels;
 pub use client::{Ending, Fullscreen, Target, attach, confirm, ctrl_c_within, notice};
 pub(crate) use controls::privacy::{conversation_text, transfer_secret};
 pub(crate) use controls::workspace_access;
-pub use wire::{CLIENT_TOOLS, LOCAL_SHELL, PLUGIN_STATUS, PROTOCOL, Place, SILENCE};
+pub use wire::{CLIENT_TOOLS, EVENTS, LOCAL_SHELL, PLUGIN_STATUS, PROTOCOL, Place, SILENCE, offers};
 
 use crossterm::event::{
     DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste, EnableFocusChange, EnableMouseCapture, Event as Input, KeyCode, KeyEvent, KeyEventKind, KeyModifiers,
@@ -172,6 +172,8 @@ enum Msg {
     /// The client's computer copied what the session asked it to.
     TerminalCopied,
     Redraw(u64),
+    /// A terminal that missed frames took its last one: the loop draws after any message, so this one only wakes it.
+    CaughtUp,
     Edited {
         id: u64,
         text: Option<String>,

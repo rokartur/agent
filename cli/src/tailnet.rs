@@ -23,6 +23,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 
+#[cfg(unix)]
+use libc::{SO_SNDBUF, SOL_SOCKET};
 use serde_json::{Value, json};
 
 use crate::agent::{Session, peers};
@@ -50,6 +52,9 @@ const MAX_REQUEST_BYTES: u64 = 1 << 20;
 const UNKNOWN_REQUEST: &str = "This computer's agent does not know that request.";
 /// A relay that cannot write to its peer for this long gives up, so the session server sees the terminal detach.
 const RELAY_WRITE_TIMEOUT: Duration = Duration::from_secs(30);
+/// A session skips old frames for a terminal on a slow link, but not the ones already in the relay's send buffer,
+/// which the kernel grows to 4 MB: 32 s at 1 Mbit. The price is throughput over a long link, 640 KB/s at 200 ms.
+const TERMINAL_SEND_BUFFER: i32 = 128 * 1024;
 
 /// `local` first, then the computers in `environments`, then this user's other computers online on the tailnet.
 pub fn environments(settings: &Settings) -> Vec<String> {
@@ -1175,8 +1180,11 @@ fn relay(mut from_peer: BufReader<TcpStream>, peer: TcpStream, session: crate::l
     let mut line = String::new();
     if from_peer.by_ref().take(MAX_REQUEST_BYTES).read_line(&mut line).is_ok() && line.ends_with('\n') {
         let _ = peer.set_read_timeout(None);
-        if let Ok(mut hello) = serde_json::from_str::<Value>(&line)
-            && let Some(caps) = hello.get_mut("capabilities").and_then(Value::as_array_mut)
+        let mut hello: Value = serde_json::from_str(&line).unwrap_or_default();
+        if !crate::tui::offers(&hello, crate::tui::EVENTS) {
+            set_options(&peer, &[(SOL_SOCKET, SO_SNDBUF, TERMINAL_SEND_BUFFER)]);
+        }
+        if let Some(caps) = hello.get_mut("capabilities").and_then(Value::as_array_mut)
             && caps.iter().any(|name| HOST_ONLY.iter().any(|only| name == only))
         {
             caps.retain(|name| !HOST_ONLY.iter().any(|only| name == only));
@@ -1296,37 +1304,50 @@ fn for_keystrokes(stream: &TcpStream) {
 /// 30 + 3 * 10 s instead of waiting forever. Windows takes these options from 10 version 1709 on; older ones ignore them.
 #[cfg(windows)]
 fn keep_alive(stream: &TcpStream) {
-    use std::os::windows::io::AsRawSocket;
-    #[link(name = "ws2_32")]
-    unsafe extern "system" {
-        fn setsockopt(socket: usize, level: i32, name: i32, value: *const i32, length: i32) -> i32;
-    }
-    const SOL_SOCKET: i32 = 0xffff;
     const SO_KEEPALIVE: i32 = 8;
     const IPPROTO_TCP: i32 = 6;
     const TCP_KEEPIDLE: i32 = 3;
     const TCP_KEEPINTVL: i32 = 17;
     const TCP_KEEPCNT: i32 = 16;
-    let options = [(SOL_SOCKET, SO_KEEPALIVE, 1), (IPPROTO_TCP, TCP_KEEPIDLE, 30), (IPPROTO_TCP, TCP_KEEPINTVL, 10), (IPPROTO_TCP, TCP_KEEPCNT, 3)];
-    for (level, name, value) in options {
-        // SAFETY: setsockopt reads 4 bytes from `value`, which lives across the call; the socket is open for `stream`'s life.
-        unsafe { setsockopt(stream.as_raw_socket() as usize, level, name, &raw const value, 4) };
-    }
+    set_options(stream, &[(SOL_SOCKET, SO_KEEPALIVE, 1), (IPPROTO_TCP, TCP_KEEPIDLE, 30), (IPPROTO_TCP, TCP_KEEPINTVL, 10), (IPPROTO_TCP, TCP_KEEPCNT, 3)]);
 }
 
 /// A read on a connection whose peer went away without closing, asleep or off the network, fails after about
 /// 30 + 3 * 10 s instead of waiting forever.
 #[cfg(unix)]
 fn keep_alive(stream: &TcpStream) {
-    use std::os::fd::AsRawFd;
     #[cfg(target_os = "macos")]
     const IDLE: libc::c_int = libc::TCP_KEEPALIVE;
     #[cfg(not(target_os = "macos"))]
     const IDLE: libc::c_int = libc::TCP_KEEPIDLE;
-    let options = [(libc::SOL_SOCKET, libc::SO_KEEPALIVE, 1), (libc::IPPROTO_TCP, IDLE, 30), (libc::IPPROTO_TCP, libc::TCP_KEEPINTVL, 10), (libc::IPPROTO_TCP, libc::TCP_KEEPCNT, 3)];
+    set_options(stream, &[(SOL_SOCKET, libc::SO_KEEPALIVE, 1), (libc::IPPROTO_TCP, IDLE, 30), (libc::IPPROTO_TCP, libc::TCP_KEEPINTVL, 10), (libc::IPPROTO_TCP, libc::TCP_KEEPCNT, 3)]);
+}
+
+#[cfg(windows)]
+const SOL_SOCKET: i32 = 0xffff;
+#[cfg(windows)]
+const SO_SNDBUF: i32 = 0x1001;
+
+/// Sets each (level, name, value); one this system refuses stays as it was.
+#[cfg(windows)]
+fn set_options(stream: &TcpStream, options: &[(i32, i32, i32)]) {
+    use std::os::windows::io::AsRawSocket;
+    #[link(name = "ws2_32")]
+    unsafe extern "system" {
+        fn setsockopt(socket: usize, level: i32, name: i32, value: *const i32, length: i32) -> i32;
+    }
+    for (level, name, value) in options {
+        // SAFETY: setsockopt reads 4 bytes from `value`, which lives across the call; the socket is open for `stream`'s life.
+        unsafe { setsockopt(stream.as_raw_socket() as usize, *level, *name, value, 4) };
+    }
+}
+
+#[cfg(unix)]
+fn set_options(stream: &TcpStream, options: &[(i32, i32, i32)]) {
+    use std::os::fd::AsRawFd;
     for (level, name, value) in options {
         // SAFETY: setsockopt reads size_of::<c_int>() bytes from `value`, which lives across the call.
-        unsafe { libc::setsockopt(stream.as_raw_fd(), level, name, (&raw const value).cast(), std::mem::size_of::<libc::c_int>() as libc::socklen_t) };
+        unsafe { libc::setsockopt(stream.as_raw_fd(), *level, *name, std::ptr::from_ref(value).cast(), std::mem::size_of::<libc::c_int>() as libc::socklen_t) };
     }
 }
 
@@ -1926,6 +1947,41 @@ exec /usr/bin/env -i HOME="$home" PATH="$home:/usr/bin:/bin" SHELL=/bin/sh AGENT
         }
         drop(listener);
         std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn only_a_terminals_send_buffer_is_kept_small() {
+        use std::os::fd::AsRawFd;
+        let relayed = |hello: Value| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let peer = listener.accept().unwrap().0;
+            let (session, mut server) = crate::local_socket::Stream::pair().unwrap();
+            let kept = peer.try_clone().unwrap();
+            let send_buffer = || {
+                let (mut size, mut length) = (0, std::mem::size_of::<libc::c_int>() as libc::socklen_t);
+                // SAFETY: getsockopt writes at most `length` bytes, a c_int, to `size`.
+                assert_eq!(unsafe { libc::getsockopt(kept.as_raw_fd(), SOL_SOCKET, SO_SNDBUF, (&raw mut size).cast(), &raw mut length) }, 0);
+                size
+            };
+            let before: libc::c_int = send_buffer();
+            let relaying = std::thread::spawn(move || relay(BufReader::new(peer.try_clone().unwrap()), peer, session));
+            writeln!(client, "{hello}").unwrap();
+            BufReader::new(&server).read_line(&mut String::new()).unwrap();
+            let after = send_buffer();
+            // More than either buffer holds still arrives whole.
+            let sending = std::thread::spawn(move || server.write_all(&vec![b'x'; 3_000_000]).and_then(|()| server.shutdown(Shutdown::Both)).unwrap());
+            assert_eq!(client.read_to_end(&mut Vec::new()).unwrap(), 3_000_000);
+            sending.join().unwrap();
+            relaying.join().unwrap();
+            (before, after)
+        };
+        // Linux doubles what it is asked for.
+        let capped = if cfg!(target_os = "linux") { 2 * TERMINAL_SEND_BUFFER } else { TERMINAL_SEND_BUFFER };
+        assert_eq!(relayed(json!({"protocol": PROTOCOL, "size": [80, 24]})).1, capped);
+        let (before, after) = relayed(json!({"protocol": PROTOCOL, "capabilities": ["events"]}));
+        assert_eq!(before, after);
     }
 
     #[test]
