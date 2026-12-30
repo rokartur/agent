@@ -33,6 +33,23 @@ fn send_update(watcher: &Watcher, update: &Value, revision: Option<String>, thre
     watcher.send(&line.to_string());
 }
 
+const CHUNK: &str = r#","update":{"content":{"text":""#;
+
+struct Chunk<'a> {
+    /// Still escaped as JSON, so texts join without parsing.
+    text: &'a str,
+    /// The rest of the line, which names the kind.
+    kind: &'a str,
+}
+
+/// A recorded line that is only a piece of the agent's text or thoughts; one with any other field is None.
+fn chunk(line: &str) -> Option<Chunk<'_>> {
+    let text = line.strip_prefix(r#"{"seq":"#)?.trim_start_matches(|c: char| c.is_ascii_digit()).strip_prefix(CHUNK)?;
+    [r#"","type":"text"},"sessionUpdate":"agent_message_chunk"}}"#, r#"","type":"text"},"sessionUpdate":"agent_thought_chunk"}}"#]
+        .into_iter()
+        .find_map(|kind| Some(Chunk { text: text.strip_suffix(kind)?, kind }))
+}
+
 pub struct Stream {
     turn: Turn,
     lineage: Lineage,
@@ -562,8 +579,16 @@ impl Stream {
 
     fn send_from(&self, watcher: &Watcher, first: usize) {
         let form = self.question_form.as_ref().filter(|_| watcher.question_attachments);
-        for (index, line) in self.lines.iter().enumerate().skip(first) {
-            watcher.send(form.filter(|(at, _)| *at == index).map_or(line, |(_, enhanced)| enhanced));
+        let mut next = first;
+        for run in self.lines[first..].chunk_by(|a, b| chunk(a).zip(chunk(b)).is_some_and(|(a, b)| a.kind == b.kind)) {
+            next += run.len();
+            match chunk(&run[0]).filter(|_| run.len() > 1) {
+                Some(Chunk { kind, .. }) => {
+                    let text: String = run.iter().filter_map(|line| chunk(line)).map(|chunk| chunk.text).collect();
+                    watcher.send(&format!("{{\"seq\":{}{CHUNK}{text}{kind}", self.first + next as u64 - 1));
+                }
+                None => watcher.send(form.filter(|(at, _)| at + 1 == next).map_or(&run[0], |(_, enhanced)| enhanced)),
+            }
         }
     }
 
@@ -763,8 +788,8 @@ mod tests {
         stream.watch(watcher, Some((pid, 4)));
         let got = received(&lines);
         assert_eq!(got[0], json!({"session": "s1", "replay": false}));
-        let seqs: Vec<u64> = got[1..got.len() - 1].iter().map(|line| line["seq"].as_u64().unwrap()).collect();
-        assert_eq!(seqs, [5, 6]);
+        let missed: Vec<_> = got[1..got.len() - 1].iter().map(|line| (line["seq"].as_u64().unwrap(), line["update"]["content"]["text"].as_str().unwrap())).collect();
+        assert_eq!(missed, [(6, "bc")]);
         // Another process, or a seq from before a reset, gets the replay.
         for resume in [Some((pid + 1, 4)), Some((pid, 99))] {
             let (watcher, lines) = Watcher::fake(2);
@@ -775,6 +800,89 @@ mod tests {
         let (watcher, lines) = Watcher::fake(3);
         stream.watch(watcher, Some((pid, 6)));
         assert_eq!(received(&lines)[0], json!({"session": "s2", "replay": true}));
+    }
+
+    /// What a window shows for these lines: neighbouring pieces of one kind join, any other line is an item of its own.
+    fn shown(lines: impl IntoIterator<Item = Value>) -> Vec<(String, String)> {
+        let mut items: Vec<(String, String)> = Vec::new();
+        for mut line in lines {
+            line.as_object_mut().unwrap().remove("seq");
+            let kind = line["update"]["sessionUpdate"].as_str().unwrap_or_default().to_string();
+            if !matches!(kind.as_str(), "agent_message_chunk" | "agent_thought_chunk") || line["update"].get("_meta").is_some() {
+                items.push((String::new(), line.to_string()));
+                continue;
+            }
+            let text = line["update"]["content"]["text"].as_str().unwrap();
+            match items.last_mut().filter(|(last, _)| *last == kind) {
+                Some((_, all)) => all.push_str(text),
+                None => items.push((kind, text.to_string())),
+            }
+        }
+        items
+    }
+
+    #[test]
+    fn a_replay_joins_streamed_pieces_and_shows_the_same_from_any_seq() {
+        let mut stream = stream_with_history();
+        let text = |stream: &mut Stream, pieces: &[&str]| pieces.iter().for_each(|piece| stream.event(&Event::Text((*piece).into()), None));
+        let thought = |stream: &mut Stream, pieces: &[&str]| pieces.iter().for_each(|piece| stream.event(&Event::Thinking((*piece).into()), None));
+        let ask = |stream: &mut Stream| {
+            let questions =
+                crate::tools::ask::parse(&json!({"questions": [{"question": "Go?", "header": "Go", "options": [{"label": "Yes", "description": ""}, {"label": "No", "description": ""}]}]})).unwrap();
+            let files = crate::agent::answer_files::Target { journal: None, at: 0 };
+            stream.event(&Event::Ask { questions, files: Some(files), reply: std::sync::mpsc::channel().0 }, None);
+        };
+        let turn = |stream: &mut Stream| {
+            stream.turn_start(Some("go"), Some(1), &[]);
+            thought(stream, &["Let", " me", " \"think\"\n"]);
+            // A flag, a family and an accent, each cut between its code points.
+            text(stream, &["a\\", "\"b", "\u{1f1f5}", "\u{1f1f1}", "\u{1f468}\u{200d}", "\u{1f469}", "e", "\u{301}", "\",\"type\":\"text\"}"]);
+            stream.event(&Event::ToolStart { id: "t".into(), name: "Bash".into(), input: json!({"command": "ls"}) }, None);
+            text(stream, &["during", " the call"]);
+            stream.event(&Event::ToolEnd { id: "t".into(), output: "out".into(), is_error: false, wrote: None }, None);
+            text(stream, &["one"]);
+            // The end of one message and the start of the next.
+            stream.event(&Event::TurnEnd { usage: crate::api::Usage::default(), context_tokens: 10, stop_reason: "end_turn".into() }, Some((200_000, None)));
+            text(stream, &["two", " more"]);
+            thought(stream, &["hm", "m"]);
+            // Any other field, such as a subagent's call, keeps a piece apart.
+            for _ in 0..2 {
+                stream.push(json!({"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "child"}, "_meta": {"parent": "t"}}}));
+            }
+            text(stream, &["x", "y"]);
+        };
+        turn(&mut stream);
+        stream.turn_end(false, None, false, None);
+        let rewound = [json!({"role": "user", "content": "again"}), json!({"role": "assistant", "content": [{"type": "text", "text": "hello"}]})];
+        stream.reset("s1", false, &rewound, PathBuf::from("/tmp"), 0);
+        assert!(stream.first > 0);
+        turn(&mut stream);
+        let request = crate::agent::permissions::Request { kind: crate::agent::permissions::Kind::Command, question: "Run", detail: "ls".into(), grant: "ls".into() };
+        stream.event(&Event::Permission { call: None, request, reply: std::sync::mpsc::channel().0 }, None);
+        stream.resolve();
+        text(&mut stream, &["before", " the question"]);
+        ask(&mut stream);
+        text(&mut stream, &["after", " it"]);
+
+        let first = stream.first;
+        let mut every: Vec<Value> = stream.lines.iter().map(|line| serde_json::from_str(line).unwrap()).collect();
+        let (question, form) = stream.question_form.as_ref().unwrap();
+        every[*question] = serde_json::from_str(form).unwrap();
+        let last = every.last().unwrap()["seq"].as_u64().unwrap();
+        for seen in std::iter::once(None).chain((first..=last).map(Some)) {
+            let (mut watcher, lines) = Watcher::fake(1);
+            watcher.question_attachments = true;
+            stream.watch(watcher, seen.map(|seq| (u64::from(std::process::id()), seq)));
+            stream.unwatch(1);
+            let got = received(&lines);
+            assert_eq!((&got[0]["replay"], &got[got.len() - 1]), (&json!(seen.is_none()), &json!({"live": true})));
+            let events = &got[1..got.len() - 1];
+            let known = seen.map_or(0, |seq| (seq + 1 - first) as usize);
+            assert!(events.is_sorted_by(|a, b| a["seq"].as_u64() < b["seq"].as_u64()));
+            assert_eq!(events.last().map_or(seen, |line| line["seq"].as_u64()), Some(last));
+            assert_eq!(shown(every[..known].iter().chain(events).cloned()), shown(every.clone()), "resumed after {seen:?}");
+            assert_eq!(events.len(), shown(events.iter().cloned()).len(), "a run is one line");
+        }
     }
 
     #[test]
