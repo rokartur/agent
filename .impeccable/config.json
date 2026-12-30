@@ -1,0 +1,44 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "design-system-color",
+        "value": "*",
+        "files": [
+          "ade/**"
+        ],
+        "createdAt": "2026-12-30T12:22:41.894Z",
+        "reason": "DESIGN.md covers only site/, the app keeps its tokens in ade/"
+      },
+      {
+        "rule": "design-system-font",
+        "value": "*",
+        "files": [
+          "ade/**"
+        ],
+        "createdAt": "2026-12-30T12:22:41.940Z",
+        "reason": "DESIGN.md covers only site/, the app keeps its tokens in ade/"
+      },
+      {
+        "rule": "design-system-font-size",
+        "value": "*",
+        "files": [
+          "ade/**"
+        ],
+        "createdAt": "2026-12-30T12:22:41.967Z",
+        "reason": "DESIGN.md covers only site/, the app keeps its tokens in ade/"
+      },
+      {
+        "rule": "design-system-radius",
+        "value": "*",
+        "files": [
+          "ade/**"
+        ],
+        "createdAt": "2026-12-30T12:22:41.994Z",
+        "reason": "DESIGN.md covers only site/, the app keeps its tokens in ade/"
+      }
+    ]
+  }
+}

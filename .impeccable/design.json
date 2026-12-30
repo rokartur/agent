@@ -1,0 +1,491 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-30T12:43:55Z",
+  "title": "Design System: agent.rokartur.com",
+  "extensions": {
+    "colorMeta": {
+      "ink": {
+        "role": "primary",
+        "displayName": "Ink",
+        "canonical": "#0b0b0d",
+        "description": "Text, the mark, the focus ring and the selection.",
+        "tonalRamp": [
+          "#0b0b0d",
+          "#17171b",
+          "#33333b",
+          "#55555e",
+          "#cfcfd8",
+          "#d6d6dc",
+          "#e4e4ea",
+          "#ffffff"
+        ]
+      },
+      "white": {
+        "role": "neutral",
+        "displayName": "White",
+        "canonical": "#ffffff",
+        "description": "The ground, the main text on glass and, at 55%, the light behind a bot's sentence.",
+        "tonalRamp": [
+          "#0b0b0d",
+          "#17171b",
+          "#33333b",
+          "#55555e",
+          "#cfcfd8",
+          "#d6d6dc",
+          "#e4e4ea",
+          "#ffffff"
+        ]
+      },
+      "shade": {
+        "role": "neutral",
+        "displayName": "Shade",
+        "canonical": "#e4d1cf",
+        "description": "The tone that the ground falls to, with Bea at rest. The page mixes it: 15% of --bot in #e4e4ea.",
+        "tonalRamp": [
+          "#0f0a09",
+          "#2c2322",
+          "#4c3f3d",
+          "#6e5d5c",
+          "#907f7d",
+          "#b1a2a1",
+          "#e4d1cf",
+          "#f1eded"
+        ]
+      },
+      "soft": {
+        "role": "neutral",
+        "displayName": "Soft",
+        "canonical": "#55555e",
+        "description": "The footer.",
+        "tonalRamp": [
+          "#0b0b0d",
+          "#17171b",
+          "#33333b",
+          "#55555e",
+          "#cfcfd8",
+          "#d6d6dc",
+          "#e4e4ea",
+          "#ffffff"
+        ]
+      },
+      "pill": {
+        "role": "neutral",
+        "displayName": "Pill",
+        "canonical": "#cfcfd8",
+        "description": "The bars of the other products in the chart.",
+        "tonalRamp": [
+          "#0b0b0d",
+          "#17171b",
+          "#33333b",
+          "#55555e",
+          "#cfcfd8",
+          "#d6d6dc",
+          "#e4e4ea",
+          "#ffffff"
+        ]
+      },
+      "glass": {
+        "role": "neutral",
+        "displayName": "Glass",
+        "canonical": "#17171b",
+        "description": "The top of every glass shape.",
+        "tonalRamp": [
+          "#0b0b0d",
+          "#17171b",
+          "#33333b",
+          "#55555e",
+          "#cfcfd8",
+          "#d6d6dc",
+          "#e4e4ea",
+          "#ffffff"
+        ]
+      },
+      "glass-deep": {
+        "role": "neutral",
+        "displayName": "Glass Deep",
+        "canonical": "#050506",
+        "description": "The bottom of every glass shape.",
+        "tonalRamp": [
+          "#0b0b0d",
+          "#17171b",
+          "#33333b",
+          "#55555e",
+          "#cfcfd8",
+          "#d6d6dc",
+          "#e4e4ea",
+          "#ffffff"
+        ]
+      },
+      "glass-hover": {
+        "role": "neutral",
+        "displayName": "Glass Hover",
+        "canonical": "#33333b",
+        "description": "The top of an eye under the pointer.",
+        "tonalRamp": [
+          "#0b0b0d",
+          "#17171b",
+          "#33333b",
+          "#55555e",
+          "#cfcfd8",
+          "#d6d6dc",
+          "#e4e4ea",
+          "#ffffff"
+        ]
+      },
+      "on-glass": {
+        "role": "neutral",
+        "displayName": "On-glass",
+        "canonical": "#d6d6dc",
+        "description": "Commands and notes on glass.",
+        "tonalRamp": [
+          "#0b0b0d",
+          "#17171b",
+          "#33333b",
+          "#55555e",
+          "#cfcfd8",
+          "#d6d6dc",
+          "#e4e4ea",
+          "#ffffff"
+        ]
+      },
+      "bea": {
+        "role": "secondary",
+        "displayName": "Bea",
+        "canonical": "#d2602a",
+        "description": "Orange, the colour of the page at rest.",
+        "tonalRamp": [
+          "#1a0400",
+          "#421501",
+          "#702901",
+          "#a13e03",
+          "#d2602a",
+          "#e88a63",
+          "#f8baa1",
+          "#fee9e1"
+        ]
+      },
+      "rex": {
+        "role": "secondary",
+        "displayName": "Rex",
+        "canonical": "#2f6fe0",
+        "description": "Blue.",
+        "tonalRamp": [
+          "#000826",
+          "#001f5b",
+          "#043a94",
+          "#1959c8",
+          "#2f6fe0",
+          "#72a5fe",
+          "#aeccfe",
+          "#e6effe"
+        ]
+      },
+      "moss": {
+        "role": "secondary",
+        "displayName": "Moss",
+        "canonical": "#db3f86",
+        "description": "Pink.",
+        "tonalRamp": [
+          "#1d000b",
+          "#4a0026",
+          "#7b0143",
+          "#b10363",
+          "#db3f86",
+          "#f376a7",
+          "#feb0cb",
+          "#fee8ef"
+        ]
+      },
+      "tilly": {
+        "role": "secondary",
+        "displayName": "Tilly",
+        "canonical": "#33803f",
+        "description": "Green.",
+        "tonalRamp": [
+          "#001002",
+          "#012f0a",
+          "#0c501c",
+          "#33803f",
+          "#4b9755",
+          "#7cb781",
+          "#b1d6b3",
+          "#e4f3e5"
+        ]
+      },
+      "otto": {
+        "role": "secondary",
+        "displayName": "Otto",
+        "canonical": "#7257e8",
+        "description": "Violet.",
+        "tonalRamp": [
+          "#0c012c",
+          "#250c62",
+          "#422399",
+          "#5f3fd0",
+          "#7257e8",
+          "#9f96ff",
+          "#c5c3ff",
+          "#ededfe"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "The first headline only."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "One for each section."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "The two lists in the install panel and, set tighter, the prices in the chart."
+      },
+      "lead": {
+        "displayName": "Lead",
+        "purpose": "The paragraph beside a headline."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Paragraphs."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "The footer. The nav is 18 px, a note in the install panel 16 px."
+      },
+      "command": {
+        "displayName": "Command",
+        "purpose": "What a person types: the install commands."
+      }
+    },
+    "shadows": [
+      {
+        "name": "lift",
+        "value": "0 26px 44px -14px color-mix(in oklab, color-mix(in oklab, var(--bot) 55%, var(--ink)) 60%, transparent)",
+        "purpose": "Every glass shape. Ink with 55% of the bot whose colour the page has."
+      },
+      {
+        "name": "rim",
+        "value": "inset 0 1px 1px rgb(255 255 255 / .22)",
+        "purpose": "Light on the top edge of the eyes and the install panel, with lift."
+      },
+      {
+        "name": "window",
+        "value": "0 60px 90px -40px rgb(11 11 13 / .45), 0 8px 30px rgb(11 11 13 / .1)",
+        "purpose": "A capture as wide as the content."
+      },
+      {
+        "name": "small-window",
+        "value": "0 40px 70px -34px rgb(11 11 13 / .42), 0 6px 24px rgb(11 11 13 / .1)",
+        "purpose": "A capture in one column."
+      },
+      {
+        "name": "glow",
+        "value": "0 0 0 2.5px var(--bot), 0 0 34px 8px color-mix(in oklab, var(--bot) 50%, transparent)",
+        "purpose": "A ring and a light around the bot you point at, inside the capture."
+      }
+    ],
+    "motion": [
+      {
+        "name": "bot",
+        "value": "--bot 0.7s cubic-bezier(.16, 1, .3, 1)",
+        "purpose": "The page eases into the colour of another bot. A colour change, so it stays with reduced motion."
+      },
+      {
+        "name": "wake",
+        "value": "0.9s cubic-bezier(.16, 1, .3, 1)",
+        "purpose": "The two eyes open once when the page loads, from scale 1 .02."
+      },
+      {
+        "name": "gaze",
+        "value": "--x 0.5s, --y 0.5s cubic-bezier(.16, 1, .3, 1)",
+        "purpose": "The two eyes, the mark and the bots follow the pointer."
+      },
+      {
+        "name": "spring",
+        "value": "cubic-bezier(.3, 1.6, .6, 1)",
+        "purpose": "The size of an eye (0.45s), the size and the tilt of a bot (0.5s)."
+      },
+      {
+        "name": "wink",
+        "value": "0.42s cubic-bezier(.5, 0, .2, 1)",
+        "purpose": "The clicked eye blinks once, to scale 1 .03 and back."
+      },
+      {
+        "name": "blink",
+        "value": "0.32s ease-in-out 0.08s",
+        "purpose": "The bot you point at blinks once."
+      },
+      {
+        "name": "glow",
+        "value": "left 0.6s, top 0.6s cubic-bezier(.16, 1, .3, 1), opacity 0.4s",
+        "purpose": "The Glow goes to the bot you point at. With reduced motion it is there at once."
+      },
+      {
+        "name": "glass-hover",
+        "value": "background-color 0.3s",
+        "purpose": "An eye gets lighter under the pointer. A colour change, so it stays with reduced motion."
+      },
+      {
+        "name": "light",
+        "value": "background-color 0.45s",
+        "purpose": "The light behind a bot's sentence. A colour change, so it stays with reduced motion."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "panel",
+        "value": "1080px",
+        "purpose": "The install panel has one column, the lead goes under its headline."
+      },
+      {
+        "name": "stack",
+        "value": "860px",
+        "purpose": "One column everywhere, the eyes under the headline."
+      },
+      {
+        "name": "phone",
+        "value": "760px",
+        "purpose": "20 px on each side, 17 px body, the phone capture of the app."
+      },
+      {
+        "name": "narrow",
+        "value": "520px",
+        "purpose": "The eyes fill the width, the phone capture of the accounts."
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Desktop Eye",
+      "kind": "button",
+      "refersTo": "eye",
+      "description": "The larger eye: a link that downloads the app and names the visitor's system.",
+      "html": "<a class=\"ds-eye\" href=\"#install\"><b>Desktop</b><span class=\"ds-eye-note\">Mac with<br>Apple silicon,<br>Windows, Linux</span><strong><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M12 4v12m-5-5 5 5 5-5M5 20h14\"/></svg>Download for Mac</strong></a>",
+      "css": ".ds-eye { --h: 400px; box-sizing: border-box; width: calc(var(--h) * .45); height: var(--h); padding: calc(var(--h) * .19) 0 calc(var(--h) * .15); display: flex; flex-direction: column; align-items: center; border: 0; border-radius: 999px; background: var(--glass); color: #fff; box-shadow: var(--lift), inset 0 1px 1px rgb(255 255 255 / .22); font: 400 13px/1.6 \"Radio Canada Big\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif; text-align: center; text-decoration: none; cursor: pointer; transition: background-color .3s; } .ds-eye:hover { background-color: #33333b; } .ds-eye:focus-visible { outline: 3px solid var(--ink); outline-offset: 5px; } .ds-eye ::selection { background: #fff; color: var(--ink); } .ds-eye b { font-weight: 600; font-size: 2.1em; letter-spacing: -.01em; line-height: 1.1; } .ds-eye strong { max-width: 85%; margin-top: auto; font-weight: 600; font-size: 1.25em; } .ds-eye svg { display: block; width: 1.7em; height: 1.7em; margin: 0 auto .5em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; } @media (prefers-reduced-motion: no-preference) { .ds-eye { transition: scale .45s var(--spring), background-color .3s; } .ds-eye:hover { scale: 1.025; } .ds-eye:active { scale: .97; } } .ds-eye-note { margin-top: calc(var(--h) * .1); color: var(--on-glass); font-size: 1.1em; }"
+    },
+    {
+      "name": "Terminal Eye",
+      "kind": "button",
+      "refersTo": "eye",
+      "description": "The smaller eye: a button that copies the install command. After the copy its icon is a check and its label Copied, for 1.5 s.",
+      "html": "<button class=\"ds-eye ds-eye-second\" type=\"button\"><b>Terminal</b><code>curl -fsSL https://<wbr>agent.rokartur.com<wbr>/install.sh | sh</code><strong><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><rect x=\"8\" y=\"8\" width=\"12\" height=\"12\" rx=\"3\"/><path d=\"M16 8V7a3 3 0 0 0-3-3H7a3 3 0 0 0-3 3v6a3 3 0 0 0 3 3h1\"/></svg>Copy</strong></button>",
+      "css": ".ds-eye { --h: 400px; box-sizing: border-box; width: calc(var(--h) * .45); height: var(--h); padding: calc(var(--h) * .19) 0 calc(var(--h) * .15); display: flex; flex-direction: column; align-items: center; border: 0; border-radius: 999px; background: var(--glass); color: #fff; box-shadow: var(--lift), inset 0 1px 1px rgb(255 255 255 / .22); font: 400 13px/1.6 \"Radio Canada Big\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif; text-align: center; text-decoration: none; cursor: pointer; transition: background-color .3s; } .ds-eye:hover { background-color: #33333b; } .ds-eye:focus-visible { outline: 3px solid var(--ink); outline-offset: 5px; } .ds-eye ::selection { background: #fff; color: var(--ink); } .ds-eye b { font-weight: 600; font-size: 2.1em; letter-spacing: -.01em; line-height: 1.1; } .ds-eye strong { max-width: 85%; margin-top: auto; font-weight: 600; font-size: 1.25em; } .ds-eye svg { display: block; width: 1.7em; height: 1.7em; margin: 0 auto .5em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; } @media (prefers-reduced-motion: no-preference) { .ds-eye { transition: scale .45s var(--spring), background-color .3s; } .ds-eye:hover { scale: 1.025; } .ds-eye:active { scale: .97; } } .ds-eye-second { width: calc(var(--h) * .39); height: calc(var(--h) * .94); } .ds-eye code { max-width: 19.5ch; margin-top: calc(var(--h) * .1); color: var(--on-glass); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: min(.94em, var(--h) / 33); line-height: 1.75; }"
+    },
+    {
+      "name": "Action on Glass",
+      "kind": "button",
+      "refersTo": "link-on-glass",
+      "description": "Every action in the install panel: an underlined word, never a box.",
+      "html": "<div class=\"ds-row\"><span>Windows</span><button class=\"ds-action\" type=\"button\">Copy</button></div>",
+      "css": ".ds-row { box-sizing: border-box; width: 260px; padding: 26px 40px; display: flex; align-items: baseline; justify-content: space-between; gap: 18px; border-radius: 999px; background: var(--glass); color: #fff; font: 400 19px/1.45 \"Radio Canada Big\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif; } .ds-action { padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .18em; cursor: pointer; } .ds-action:hover, .ds-action:active { text-decoration-thickness: 2px; } .ds-action:focus-visible { outline: 3px solid #fff; outline-offset: 5px; border-radius: 4px; } .ds-row ::selection { background: #fff; color: var(--ink); }"
+    },
+    {
+      "name": "Navigation",
+      "kind": "nav",
+      "description": "The mark and the name on the left, two links on the right. It scrolls away with the page.",
+      "html": "<nav class=\"ds-nav\"><a class=\"ds-brand\" href=\"/\"><svg viewBox=\"340 344 456 336\" aria-hidden=\"true\"><path d=\"M478 344H590Q634 344 666 374L778 480Q812 512 778 544L666 650Q634 680 590 680H478Z\"/><path d=\"M432 344h46v336h-46z\" opacity=\".75\"/><path d=\"M386 344h46v336h-46z\" opacity=\".5\"/><path d=\"M340 344h46v336h-46z\" opacity=\".25\"/><path fill=\"#fff\" d=\"M549 474a26 26 0 0 1 52 0v64a26 26 0 0 1-52 0zM647.5 473a21.5 21.5 0 0 1 43 0v66a21.5 21.5 0 0 1-43 0z\"/></svg>agent</a><div><a href=\"https://github.com/rokartur/agent#documentation\">Docs</a><a href=\"https://github.com/rokartur/agent\">GitHub</a></div></nav>",
+      "css": ".ds-nav { width: 280px; display: flex; justify-content: space-between; align-items: center; color: var(--ink); font: 400 18px/1.45 \"Radio Canada Big\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif; } .ds-nav a { color: inherit; text-decoration: none; text-underline-offset: .18em; } .ds-nav div { display: flex; gap: 24px; } .ds-nav div a:hover, .ds-nav div a:active { text-decoration: underline; } .ds-nav a:focus-visible { outline: 3px solid var(--ink); outline-offset: 5px; } .ds-brand { display: flex; align-items: center; gap: 11px; font-weight: 600; font-size: 25px; letter-spacing: -.02em; } .ds-brand svg { width: 36px; height: 26px; fill: currentColor; }"
+    },
+    {
+      "name": "Install Panel",
+      "kind": "card",
+      "refersTo": "install-panel",
+      "description": "All downloads and commands on one glass shape, here as on a phone. On a wide screen it lies down and has two columns.",
+      "html": "<section class=\"ds-lid\"><h2>Pick yours.</h2><div><h3>Desktop</h3><ul><li><span>Windows</span><a href=\"#install\">Download</a></li><li><span>Linux <small>x86_64</small></span><a href=\"#install\">Download</a></li></ul></div><div><h3>Terminal</h3><ul><li><span>macOS and Linux<code>curl -fsSL https://<wbr>agent.rokartur.com<wbr>/install.sh | sh</code></span><button type=\"button\">Copy</button></li></ul></div></section>",
+      "css": ".ds-lid { box-sizing: border-box; width: 290px; padding: 84px 28px 96px; display: grid; gap: 40px; border-radius: 175px; background: var(--glass); color: #fff; box-shadow: var(--lift), inset 0 1px 1px rgb(255 255 255 / .22); font: 400 17px/1.45 \"Radio Canada Big\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif; } .ds-lid h2 { margin: 0; text-align: center; font-weight: 600; font-size: 42px; letter-spacing: -.02em; line-height: 1.06; } .ds-lid h3 { margin: 0; font-weight: 600; font-size: 26px; letter-spacing: -.01em; line-height: 1.1; } .ds-lid ul { margin: 16px 0 0; padding: 0; list-style: none; } .ds-lid li { padding: 9px 0; display: flex; align-items: baseline; justify-content: space-between; gap: 18px; } .ds-lid small { font-size: 16px; color: var(--on-glass); } .ds-lid code { display: block; max-width: 19.5ch; margin-top: 3px; color: var(--on-glass); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; } .ds-lid a, .ds-lid button { flex: none; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .18em; cursor: pointer; } .ds-lid a:hover, .ds-lid button:hover, .ds-lid a:active, .ds-lid button:active { text-decoration-thickness: 2px; } .ds-lid :focus-visible { outline: 3px solid #fff; outline-offset: 5px; border-radius: 4px; } .ds-lid ::selection { background: #fff; color: var(--ink); }"
+    },
+    {
+      "name": "Text Link",
+      "kind": "custom",
+      "refersTo": "link",
+      "description": "Text under a capture or the chart: bold opening words, then plain sentences, then a link.",
+      "html": "<p class=\"ds-text\"><b>On its own.</b> It comes back when it is done or has a question. <a href=\"https://github.com/rokartur/agent/blob/main/docs/bots.md\">How bots work</a></p>",
+      "css": ".ds-text { max-width: 280px; margin: 0; color: var(--ink); font: 400 19px/1.45 \"Radio Canada Big\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif; text-wrap: pretty; } .ds-text b { font-weight: 700; } .ds-text a { color: inherit; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .18em; } .ds-text a:hover, .ds-text a:active { text-decoration-thickness: 2px; } .ds-text a:focus-visible { outline: 3px solid var(--ink); outline-offset: 5px; }"
+    },
+    {
+      "name": "Inline Bot",
+      "kind": "custom",
+      "description": "A bot in its colour before its name, in a sentence that says what it does now. Under the pointer the ground takes its colour, the sentence gets a light, and the figure grows, tilts and blinks.",
+      "html": "<p class=\"ds-cast\"><span class=\"ds-bot\"><b><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><g><path d=\"M11.2 2.4Q12 2.4 12.8 2.4Q13.5 2.4 14.3 2.4Q15.1 2.4 16 2.5Q16.8 2.6 17.7 2.7Q18.6 2.9 19.5 3.3Q20.3 3.7 21 4.3Q21.7 5 22.1 5.8Q22.5 6.7 22.6 7.6Q22.8 8.5 22.8 9.4Q22.8 10.3 22.8 11.1Q22.8 12 22.8 12.9Q22.7 13.7 22.6 14.6Q22.5 15.4 22.1 16.2Q21.8 17 21.1 17.6Q20.5 18.2 19.8 18.6Q19 19 18.2 19.2Q17.4 19.4 16.6 19.4Q15.8 19.5 15.2 19.6Q14.5 19.6 13.8 19.6Q13.2 19.6 12.6 19.6Q12 19.6 11.4 19.6Q10.8 19.6 10.1 19.9Q9.3 20.3 8.2 21Q7.1 21.7 5.7 22.1Q4.3 22.6 4.1 21.3Q3.9 20.1 3.7 19.2Q3.4 18.2 2.8 17.6Q2.3 17 1.9 16.2Q1.6 15.4 1.4 14.6Q1.3 13.7 1.2 12.9Q1.2 12 1.2 11.1Q1.2 10.3 1.2 9.4Q1.3 8.5 1.4 7.6Q1.5 6.7 1.9 5.8Q2.3 5 3 4.3Q3.7 3.7 4.5 3.3Q5.4 2.9 6.3 2.7Q7.2 2.6 8 2.5Q8.9 2.4 9.7 2.4Q10.5 2.4 11.2 2.4Z\"/></g><g class=\"ds-gaze\" fill=\"none\" stroke=\"#fff\" stroke-linecap=\"round\"><path d=\"M0-1.35V1.35\" transform=\"translate(9.2 11) scale(1.052 1.12)\" stroke-width=\"2.5\"/><path d=\"M0-1.35V1.35\" transform=\"translate(14.8 11) scale(1.052 1.12)\" stroke-width=\"2.5\"/></g></svg>Moss</b> has a question for you.</span></p>",
+      "css": ".ds-cast { --shade: color-mix(in oklab, var(--bot) 15%, #e4e4ea); max-width: 290px; margin: 0; padding: 22px; background: var(--shade); color: var(--ink); font: 400 22px/1.62 \"Radio Canada Big\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif; letter-spacing: -.015em; text-wrap: pretty; transition: --bot .7s var(--out); } .ds-cast:has(.ds-bot:hover, .ds-bot:active) { --bot: #db3f86; } .ds-bot { --bot: #db3f86; margin-left: -.12em; padding: .1em .3em .14em .12em; border-radius: .7em; -webkit-box-decoration-break: clone; box-decoration-break: clone; transition: background-color .45s; } .ds-bot:hover, .ds-bot:active { background: rgb(255 255 255 / .55); } .ds-bot b { font-weight: 600; white-space: nowrap; } .ds-bot svg { width: 1.25em; height: 1.25em; margin-right: .22em; vertical-align: -.27em; overflow: visible; fill: var(--bot); transform-origin: 50% 90%; } .ds-gaze { transform-box: fill-box; transform-origin: center; } @media (prefers-reduced-motion: no-preference) { .ds-bot svg { transition: scale .5s var(--spring), rotate .5s var(--spring); } .ds-bot:hover svg, .ds-bot:active svg { scale: 1.22; rotate: -5deg; } .ds-bot:hover .ds-gaze, .ds-bot:active .ds-gaze { animation: ds-blink .32s ease-in-out .08s; } } @keyframes ds-blink { 50% { scale: 1 .08; } }"
+    },
+    {
+      "name": "Cost Chart",
+      "kind": "custom",
+      "refersTo": "cost-bar",
+      "description": "Bars from zero. agent's bar is glass with a shadow, the others are flat grey.",
+      "html": "<ul class=\"ds-cost\"><li style=\"--c: 4.08\"><b>$4.08</b><span>agent</span></li><li style=\"--c: 4.92\"><b>$4.92</b><span>jcode</span></li><li style=\"--c: 5.12\"><b>$5.12</b><span>pi</span></li><li style=\"--c: 7.39\"><b>$7.39</b><span>Claude Code</span></li></ul>",
+      "css": ".ds-cost { box-sizing: border-box; width: 290px; aspect-ratio: 1152 / 1068; margin: 0; padding: 0; display: flex; gap: 4%; list-style: none; color: var(--ink); font: 400 15px/1.1 \"Radio Canada Big\", -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif; } .ds-cost li { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; text-align: center; } .ds-cost span { box-sizing: border-box; height: 54px; padding-top: 12px; } .ds-cost b { box-sizing: border-box; height: calc(var(--c) / 7.39 * (100% - 54px)); padding-top: 34px; border-radius: 999px; background: var(--pill); font-weight: 600; font-size: 21px; letter-spacing: -.03em; } .ds-cost li:first-child { font-weight: 600; } .ds-cost li:first-child b { background: var(--glass); color: #fff; box-shadow: var(--lift); }"
+    }
+  ],
+  "narrative": {
+    "northStar": "Two Eyes",
+    "overview": "Two tall near-black shapes, the eyes of agent's mark, stand on the first screen and follow your pointer. Each is a way to get agent: Desktop downloads the app, Terminal copies the install command.\n\nThe ground is white that falls into a grey tinted by one bot: Bea's orange at rest, then the colour of the last bot you pointed at. Every picture is a capture of the real app with example data in it.\n\nThe owner asked for the bots' colours, for interaction and for a cozy, smooth page. He rejected a childish look, motion that runs on its own, too much content, and yet another dark developer-tool page.",
+    "keyCharacteristics": [
+      "Grown up: a bot is a small figure beside its name, in the colour it has in the app.",
+      "Cozy: a pale tint of one bot, which eases into the next.",
+      "Attentive: every eye the page draws follows the pointer.",
+      "Short: four parts (eyes, bots, plan, install), about 4000 px high at 1440 px wide.",
+      "Light: white or pale from top to bottom."
+    ],
+    "rules": [
+      {
+        "name": "The One Bot Rule",
+        "body": "Outside a capture every colour belongs to a bot. A figure always has its own, and only one bot at a time tints the page: the ground and the shadow under glass are mixed from `--bot`, never from a fixed colour. Glass, text, the mark and the icons stay black, white and grey.",
+        "section": "colors"
+      },
+      {
+        "name": "The Glass Is Agent Rule",
+        "body": "Glass marks agent and the ways to get it: the two eyes, the install panel, and agent's own bar in the chart.",
+        "section": "colors"
+      },
+      {
+        "name": "The Light Ground Rule",
+        "body": "The ground is always light: no dark section, no dark theme.",
+        "section": "colors"
+      },
+      {
+        "name": "The Full Stop Rule",
+        "body": "A headline is one short sentence in sentence case with a full stop, on one or two lines. Text under a capture or the chart opens with a few bold words and a full stop (a plain `<b>`, 700), not with a heading of its own.",
+        "section": "typography"
+      },
+      {
+        "name": "The Typed Text Rule",
+        "body": "Monospace is only for what a person types: the install commands, and `agent` as the name of a command.",
+        "section": "typography"
+      },
+      {
+        "name": "The Seamless Ground Rule",
+        "body": "A section starts in the tone that the one above it ends in: White to Shade, Shade to White, White, White to Shade. No line or band parts them.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Stadium Rule",
+        "body": "Every surface the page draws is a stadium (999 px corners), like the eyes in the mark: upright for an eye and a bar, lying for the install panel. The light behind a sentence comes close to one (0.7em). A capture is the exception, with the 18 px corners of an app window, and so is the Glow in it (22%).",
+        "section": "shapes"
+      },
+      {
+        "name": "The Answer Rule",
+        "body": "Motion only answers the visitor. The two eyes open once when the page loads (0.9 s), and after that nothing moves without a pointer, a tap or a click. With `prefers-reduced-motion` only the colours fade.",
+        "section": "components"
+      }
+    ],
+    "dos": [
+      "**Do** keep text in the pairs the page uses: Ink or Soft on the ground, Ink on Pill, White or On-glass on glass. The weakest of them, Soft on the Shade of Tilly, is 4.89:1.",
+      "**Do** set `text-wrap: balance` on section headlines and `pretty` on paragraphs, and put a `<wbr>` where a command may break.",
+      "**Do** say in the caption or the alt text that the data in a capture is an example."
+    ],
+    "donts": [
+      "**Don't** put text in a card or a box. It stands on the ground or on glass, and only a bot's sentence can have a light behind it.",
+      "**Don't** centre a headline on the ground or open with a picture of a dark terminal. Centred text is for glass and the chart.",
+      "**Don't** add a framework, a build step or a request to another host. The page is one HTML file (`site/index.html`) with its font and its pictures beside it."
+    ]
+  },
+  "designMdFingerprint": {
+    "algorithm": "sha256",
+    "normalization": "lf-v1",
+    "digest": "74628d4d484c1838f92e10622d03bb5e080a8575b44058f0fad75e0df5e5dbac"
+  }
+}
