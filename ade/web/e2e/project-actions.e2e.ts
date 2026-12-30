@@ -192,6 +192,9 @@ for (const state of ["idle", "running", "background", "draft"] as const) {
         if (state === "running" || state === "background") {
           await expect.poll(() => existsSync(join(dir, "done")), { timeout: 21000 }).toBe(true);
         } else {
+          // The row's card opens over the terminal on a slow runner, and would take the click.
+          await page.mouse.move(1, 1);
+          await expect(page.getByRole("tooltip")).toHaveCount(0);
           await terminal.locator(".xterm-screen").click();
           await page.keyboard.type(" > draft\n");
           await expect
