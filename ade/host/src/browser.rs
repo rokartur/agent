@@ -852,6 +852,12 @@ async fn call_page(app: &AppHandle, id: &str, method: &str, params: Value, limit
     tab.cdp.call_within(&child, method, params, limit).await
 }
 
+/// Whether the page of tab `id` is still on its way.
+fn loading(app: &AppHandle, id: &str) -> bool {
+    let tab = app.window("main").and_then(|webview| tab_of(&webview, &app.state::<Browsers>(), id).ok());
+    tab.is_some_and(|(tab, _)| tab.inner.lock().unwrap().view.loading)
+}
+
 /// How much smaller than laid out the page of tab `id` is drawn.
 fn drawn(app: &AppHandle, id: &str) -> f64 {
     let tab = app.window("main").and_then(|webview| tab_of(&webview, &app.state::<Browsers>(), id).ok());
@@ -1062,6 +1068,27 @@ pub fn sweep_profiles(app: &AppHandle) {
         eprintln!("ade: {error}");
     }
     import::forget_copies(&root);
+    #[cfg(windows)]
+    sweep_again(app.clone(), root);
+}
+
+/// The processes of the last run's pages hold a profile's files for some seconds after the app has quit.
+#[cfg(windows)]
+fn sweep_again(app: AppHandle, root: PathBuf) {
+    std::thread::spawn(move || {
+        for _ in 0..10 {
+            let browsers = app.state::<Browsers>();
+            let loaded = browsers.loaded.lock().unwrap();
+            if profile::due(&root, &loaded).is_ok_and(|due| due.is_empty()) {
+                return;
+            }
+            drop(loaded);
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            if let Err(error) = swept(&app, &root, &browsers.loaded.lock().unwrap()) {
+                eprintln!("ade: {error}");
+            }
+        }
+    });
 }
 
 fn close_tab(webview: &Window, browsers: &Browsers, pages: &LocalPages, label: &str, window: &str, id: &str) {

@@ -123,13 +123,17 @@ pub fn remove(root: &Path, id: &str) -> Result<(), String> {
     write(root, &kept)
 }
 
+/// The removed profiles that still have something to delete, but for those in `loaded`.
+pub fn due(root: &Path, loaded: &HashSet<String>) -> Result<Vec<String>, String> {
+    Ok(read(root)?.removed.into_iter().filter(|id| !loaded.contains(id)).collect())
+}
+
 /// Deletes the directories of removed profiles that no tab opened in during this run, `loaded` being those one did,
 /// and forgets them. The names it deleted for.
 pub fn sweep(root: &Path, loaded: &HashSet<String>) -> Result<Vec<String>, String> {
     let mut kept = read(root)?;
-    let due: Vec<String> = kept.removed.iter().filter(|id| !loaded.contains(*id)).cloned().collect();
     let mut swept = Vec::new();
-    for id in due {
+    for id in due(root, loaded)? {
         match kept.directories.get(&id) {
             // Never opened, so never made; or the file names a place that is not this profile's, which is left alone.
             None => {}
