@@ -982,7 +982,7 @@ pub(super) mod tests {
             init_store(store).unwrap();
         };
         let lose_blob = || {
-            let blob = snapshots.blob(&expected, "b").unwrap();
+            let blob = &snapshots.ids(&expected, &["b"]).unwrap()["b"];
             std::fs::remove_file(store.join("objects").join(&blob[..2]).join(&blob[2..])).unwrap();
         };
         let other_store = || {
