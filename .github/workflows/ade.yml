@@ -73,7 +73,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends lsof libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev libvulkan-dev libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev xvfb mesa-vulkan-drivers squashfs-tools
+          sudo apt-get install -y --no-install-recommends lsof libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev libvulkan-dev libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev xvfb mesa-vulkan-drivers squashfs-tools rpm
       # libghostty-vt-sys builds Ghostty with Zig; revision 2ebb50d needs 0.17.x.
       - &zig
         uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
@@ -295,9 +295,22 @@ jobs:
               MSYS_NO_PATHCONV=1 dist/Agent.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
               timeout 120 "$(cygpath "$LOCALAPPDATA")/Programs/Agent/ADE/ade-tauri.exe" --bench-start
               ;;
-            Linux) HOME=$(mktemp -d) timeout 120 xvfb-run -a -s "-screen 0 1280x800x24" dist/Agent.AppImage --appimage-extract-and-run --bench-start ;;
+            Linux)
+              export HOME=$(mktemp -d)
+              timeout 120 xvfb-run -a -s "-screen 0 1280x800x24" dist/Agent.AppImage --appimage-extract-and-run --bench-start
+              sudo apt-get install -y ./dist/Agent.deb
+              timeout 120 xvfb-run -a -s "-screen 0 1280x800x24" /usr/lib/agent/ade-tauri --bench-start
+              ;;
           esac | tee first-frame.json
           jq -erR 'fromjson? | .first_paint_ms | "installed_first_frame_ms \(.)"' first-frame.json | tee -a "$GITHUB_STEP_SUMMARY"
+      # Not in a release, which would then wait for Fedora's mirrors.
+      - name: First frame of the RPM on Fedora
+        if: runner.os == 'Linux' && !inputs.release
+        run: |
+          docker run --rm -v "$PWD/dist:/dist:ro" fedora:latest sh -ec '
+            dnf install -y -q /dist/Agent.rpm xorg-x11-server-Xvfb mesa-vulkan-drivers
+            timeout 120 xvfb-run -a -s "-screen 0 1280x800x24" /usr/lib/agent/ade-tauri --bench-start' | tee first-frame.json
+          jq -erR 'fromjson? | .first_paint_ms | "fedora_first_frame_ms \(.)"' first-frame.json | tee -a "$GITHUB_STEP_SUMMARY"
       # The release's gate, right before the upload: a Windows or Linux package goes up only as an installed Agent will
       # check it after the download, its update manifest signed by RELEASE_KEY for this tag's version, every file listed,
       # and the Windows zip with ADR 0007's detached signature, which package.sh wrote. No key is read here.
@@ -321,6 +334,8 @@ jobs:
             ade/dist/Agent.dmg
             ade/dist/Agent.exe
             ade/dist/Agent.AppImage
+            ade/dist/Agent.deb
+            ade/dist/Agent.rpm
           retention-days: 7
       - if: steps.cache.outputs.cache-hit != 'true'
         run: rm -rf target/release/build/libghostty-vt-sys/*/out/{ghostty-src,zig-cache}

@@ -31,7 +31,7 @@ The CLI installs with one command and updates itself. The app is a package per s
 ## Capabilities and Constraints
 
 - CLI: macOS and Linux on arm64 and x86_64, Windows on x86_64.
-- App: `Agent.dmg` (macOS 13 or later, arm64), `Agent.exe` (Windows x86_64), `Agent.AppImage` (Linux x86_64). The `ADE-*` archives beside them are what an installed app updates from.
+- App: `Agent.dmg` (macOS 13 or later, arm64), `Agent.exe` (Windows x86_64), `Agent.deb`, `Agent.rpm` and `Agent.AppImage` (Linux x86_64). The `ADE-*` archives beside them are what an installed app updates from.
 - On 2026-12-30 no stable release carries the new app. The owner decided that the site offers both products and goes live with the release that has the app.
 - The site is static files behind nginx in `site/`, which also serves the installers and caches the releases. No build step.
 - Terms are in `GLOSSARY.md`.
