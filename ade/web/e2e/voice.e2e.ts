@@ -157,6 +157,27 @@ test("a model is fetched by curl alone: a cut transfer keeps its part, a cancel 
   await quit();
 });
 
+test("a click on the microphone starts it through the tooltip of the agent under it", async ({ launch }) => {
+  const home = newHome();
+  seedIndex(home, [session(home)]);
+  const { page, quit } = await launch(home, { ADE_FAKE_DICTATION: WORDS });
+  await page.getByRole("button", { name: /^Agent: / }).hover();
+  const tooltip = page.getByRole("tooltip", { name: "Agent", exact: true });
+  await expect(tooltip).toBeVisible();
+  const [over, microphone] = [
+    (await tooltip.boundingBox())!,
+    (await page.getByRole("button", { name: "Start voice input", exact: true }).boundingBox())!,
+  ];
+  const [left, right] = [
+    Math.max(over.x, microphone.x),
+    Math.min(over.x + over.width, microphone.x + microphone.width),
+  ];
+  expect(right - left, "the tooltip lies over the microphone").toBeGreaterThan(4);
+  await page.mouse.click((left + right) / 2, microphone.y + microphone.height / 2);
+  await expect(page.locator("[data-voice]")).toHaveAttribute("data-voice", "recording");
+  await quit();
+});
+
 for (const profile of ["acp", "text-only", "apiKey", "chatgpt"]) {
   test("VOX-02: opt-in recording for " + profile + " respects both model and provider", async ({ launch }) => {
     const home = newHome(),

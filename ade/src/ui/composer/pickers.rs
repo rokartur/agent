@@ -394,7 +394,8 @@ impl RenderOnce for PickerButton {
             .children(self.after)
             .children(ring);
         let words = self.tip;
-        Tooltip::text(words).keys(self.keys).on(button)
+        // It opens over the microphone and the send button, which would lose a click to it.
+        Tooltip::text(words).keys(self.keys).through().on(button)
     }
 }
 
