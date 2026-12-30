@@ -106,6 +106,57 @@ fn attached_terminals_share_the_smallest_frame_but_requests_follow_the_typist() 
 }
 
 #[test]
+fn git_is_read_rarely_only_while_every_terminal_reports_lost_focus() {
+    with_app("git-focus", |app| {
+        app.git_sidebar.open = true;
+        let started = Instant::now();
+        app.handle(Msg::Git(app.cwd.clone(), Git::default(), Duration::ZERO));
+        app.handle(Msg::GitSidebar(app.cwd.clone(), Vec::new(), Duration::ZERO));
+        let read = Instant::now();
+        let starts = |app: &App, now: Instant| {
+            let footer = app.git_read_starts(now, app.git_due, app.git_seen_due);
+            assert_eq!(footer, app.git_read_starts(now, app.git_sidebar.due, app.git_sidebar.seen_due));
+            footer
+        };
+        let often = |app: &App| starts(app, read + GIT_REFRESH);
+        assert!(!starts(app, read + GIT_REFRESH_UNSEEN), "nobody attached");
+        app.add_client(server::Client::fake(1).0);
+        assert!(often(app), "a terminal that never reported focus");
+        app.input(1, Input::FocusLost);
+        assert!(!often(app));
+        assert!(starts(app, read + GIT_REFRESH_UNSEEN));
+        app.input(1, Input::FocusGained);
+        assert!(often(app));
+        assert!(!starts(app, started + GIT_REFRESH - Duration::from_millis(1)), "switching windows quickly starts no extra reads");
+        app.input(1, Input::FocusLost);
+        app.add_client(server::Client::fake(2).0);
+        assert!(often(app), "a new terminal");
+        app.input(2, Input::FocusLost);
+        assert!(!often(app));
+        app.input(2, Input::FocusGained);
+        assert!(often(app), "one of two has focus");
+        app.handle(Msg::Detached(2));
+        assert!(!often(app), "the focused terminal dropped");
+        app.handle(Msg::Done(Ok("done".into())));
+        assert!(app.git_read_starts(Instant::now(), app.git_due, app.git_seen_due), "the session's own turn ended");
+    });
+}
+
+#[test]
+#[cfg(unix)]
+fn a_branch_the_turn_switched_to_reaches_the_status_line_command() {
+    with_app("status-line-branch", |app| {
+        let (events, inbox) = mpsc::channel();
+        app.events = events;
+        app.settings.status_line_command = "grep -o '\"git_branch\":\"[a-z]*\"'".into();
+        app.turn_ended = Some(Instant::now());
+        app.handle(Msg::Git(app.cwd.clone(), Git { branch: Some("feature".into()), ..Git::default() }, Duration::ZERO));
+        let Ok(Msg::StatusLine(lines)) = inbox.recv_timeout(Duration::from_secs(10)) else { panic!("the command did not run again") };
+        assert_eq!(lines, [r#""git_branch":"feature""#]);
+    });
+}
+
+#[test]
 fn environment_and_attach_release_only_the_terminal_asking_to_switch() {
     with_app("switch", |app| {
         let (mut client, first) = server::Client::fake(1);

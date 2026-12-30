@@ -314,14 +314,21 @@ impl App {
             }
             Msg::Git(cwd, git, took) => {
                 // git status walks the tree: a slow repo is polled less, so git takes at most ~5% of a core.
-                self.git_due = Some(Instant::now() + GIT_REFRESH.max(took * 20));
+                self.git_due = Some(Instant::now() + GIT_REFRESH_UNSEEN.max(took * 20));
+                self.git_seen_due = Some(Instant::now() + GIT_REFRESH.max(took * 20));
                 if cwd == self.cwd {
+                    let switched = self.git.branch != git.branch;
                     self.git = git;
+                    // The status line command ran at the turn's end, with the branch from before this read.
+                    if switched && self.turn_ended.is_some() {
+                        self.refresh_status_line();
+                    }
                 }
             }
             Msg::GitSidebar(cwd, checkouts, took) => {
                 if self.git_sidebar.open {
-                    self.git_sidebar.due = Some(Instant::now() + GIT_REFRESH.max(took * 20));
+                    self.git_sidebar.due = Some(Instant::now() + GIT_REFRESH_UNSEEN.max(took * 20));
+                    self.git_sidebar.seen_due = Some(Instant::now() + GIT_REFRESH.max(took * 20));
                 }
                 if self.git_sidebar.open && cwd == self.cwd {
                     self.git_sidebar_read(checkouts);
