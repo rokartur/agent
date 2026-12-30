@@ -84,6 +84,10 @@ enum Said {
     Data {
         data: String,
     },
+    /// What the video begins with, now that its length is known: it takes the place of what it began with.
+    Head {
+        data: String,
+    },
     Ended,
 }
 
@@ -197,6 +201,10 @@ impl Maker<'_> {
             .ok_or("Video encoding failed.")?;
             match serde_json::from_str(&line).map_err(|error| error.to_string())? {
                 Said::Data { data } => video.extend(STANDARD.decode(data).map_err(|error| error.to_string())?),
+                Said::Head { data } => {
+                    let head = STANDARD.decode(data).map_err(|error| error.to_string())?;
+                    video[..head.len()].copy_from_slice(&head);
+                }
                 Said::Error { error } => return Err(error),
                 said => return Ok(said),
             }

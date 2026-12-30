@@ -54,13 +54,13 @@ function drawOverlay(p, opts, label, w, h) {
 }
 
 // Everything heard from the encoder is told in order, and the end after the last of it.
-function tell(blob) {
+function tell(blob, kind = "data") {
   told = told.then(
     () =>
       new Promise((resolve) => {
         const reader = new FileReader();
         reader.onload = () => {
-          say({ kind: "data", data: reader.result.slice(reader.result.indexOf(",") + 1) });
+          say({ kind, data: reader.result.slice(reader.result.indexOf(",") + 1) });
           resolve();
         };
         reader.onerror = () => {
@@ -114,7 +114,12 @@ function encoding() {
       self.state = "inactive";
       // The last picture shows until the end.
       self.picture();
-      encoder.flush().then(finish, failed);
+      const lasts = performance.now() - began;
+      encoder.flush().then(() => {
+        // WebKitGTK stops a film early that does not say how long it is.
+        tell(webmHead(canvas.width, canvas.height, { lasts, bytes }), "head");
+        finish();
+      }, failed);
     },
   };
   return self;
@@ -127,14 +132,17 @@ function element(id, ...parts) {
   const body = new Blob(parts);
   return new Blob([number(id, Math.ceil(id.toString(16).length / 2)), number(0x10000000 + body.size, 4), body]);
 }
-function webmHead(width, height) {
+function webmHead(width, height, film) {
   const kind = [element(0x4286, number(1, 1)), element(0x42f7, number(1, 1)), element(0x42f2, number(4, 1)), element(0x42f3, number(8, 1))];
   const head = element(0x1a45dfa3, ...kind, element(0x4282, text("webm")), element(0x4287, number(4, 1)), element(0x4285, number(2, 1)));
-  const info = element(0x1549a966, element(0x2ad7b1, number(1_000_000, 4)), element(0x4d80, text("Agent")), element(0x5741, text("Agent")));
+  const lasts = new DataView(new ArrayBuffer(8));
+  lasts.setFloat64(0, film?.lasts ?? 0);
+  const info = element(0x1549a966, element(0x2ad7b1, number(1_000_000, 4)), element(0x4489, lasts), element(0x4d80, text("Agent")), element(0x5741, text("Agent")));
   const size = element(0xe0, element(0xb0, number(width, 2)), element(0xba, number(height, 2)));
   const track = element(0xae, element(0xd7, number(1, 1)), element(0x73c5, number(1, 1)), element(0x83, number(1, 1)), element(0x86, text("V_VP8")), size);
-  // The segment's size is not known yet, which eight bytes of ones say.
-  return new Blob([head, number(0x18538067, 4), Uint8Array.of(1, 255, 255, 255, 255, 255, 255, 255), info, element(0x1654ae6b, track)]);
+  // Until the segment's size is known, ones say so.
+  const inside = film ? number(film.bytes - head.size - 12, 7) : new Uint8Array(7).fill(255);
+  return new Blob([head, number(0x18538067, 4), Uint8Array.of(1), inside, info, element(0x1654ae6b, track)]);
 }
 function cluster(chunk) {
   const data = new Uint8Array(chunk.byteLength);
