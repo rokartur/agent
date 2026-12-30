@@ -276,7 +276,7 @@ impl Thread {
             cx.observe(&shown, |this, shown, cx| {
                 let shown = shown.read(cx);
                 // A sheet lies over the chat only: another thread may stand in it.
-                let covered = shown.under || shown.covered && (shown.page.is_some() || shown.session.as_ref() == Some(&this.id));
+                let covered = shown.under || shown.covered && (shown.page.is_some() || shown.modal.is_some() || shown.session.as_ref() == Some(&this.id));
                 this.transcript.update(cx, |transcript, cx| transcript.cover(covered, cx));
                 cx.notify();
             }),
