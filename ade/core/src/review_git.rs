@@ -21,6 +21,8 @@ const COUNTED_BYTES: u64 = 1 << 20;
 /// Directories skipped while discovering nested repositories for `/git`.
 const SKIPPED_DIRS: [&str; 3] = ["node_modules", "target", "vendor"];
 const GIT_TIMEOUT: Duration = Duration::from_secs(30);
+/// Git processes that diff untracked files at the same time.
+const UNTRACKED_AT_ONCE: usize = 8;
 
 /// Distinguishes `/changes` (session & turn agent edits) from `/git` (repository & worktree state).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1113,16 +1115,29 @@ fn diff_for_paths(dir: &Path, base: &str, paths: &[String], ignore_whitespace: b
     Ok((patch, omitted))
 }
 
-fn append_untracked_diffs(dir: &Path, patch: &mut String, only: Option<&HashSet<&str>>) -> Result<usize, String> {
+pub(super) fn append_untracked_diffs(dir: &Path, patch: &mut String, only: Option<&HashSet<&str>>) -> Result<usize, String> {
     let untracked = guarded_git(dir, &["ls-files", "-z", "--others", "--exclude-standard"])?;
-    let mut omitted = 0;
-    for (ix, name) in untracked.split('\0').filter(|name| !name.is_empty() && *name != crate::files::CANARY && only.is_none_or(|allowed| allowed.contains(*name))).enumerate() {
-        let room = PATCH_LIMIT.saturating_sub(patch.len()) as u64;
-        if ix >= UNTRACKED_LIMIT || std::fs::metadata(dir.join(name)).is_ok_and(|meta| meta.len() > room) {
-            omitted += 1;
-            continue;
-        }
-        patch.push_str(&diff_with_options(dir, &["--no-index", "--", "/dev/null", name], false)?);
+    let names: Vec<&str> = untracked.split('\0').filter(|name| !name.is_empty() && *name != crate::files::CANARY && only.is_none_or(|allowed| allowed.contains(*name))).collect();
+    let shown = &names[..names.len().min(UNTRACKED_LIMIT)];
+    let mut omitted = names.len() - shown.len();
+    for batch in shown.chunks(UNTRACKED_AT_ONCE) {
+        // Sized first: git reads a file whole, and one huge log would push every file after it out of the diff.
+        let fits = |size: u64, patch: &str| size <= PATCH_LIMIT.saturating_sub(patch.len()) as u64;
+        std::thread::scope(|scope| {
+            let mut diffs = Vec::new();
+            for &name in batch {
+                let size = std::fs::metadata(dir.join(name)).map_or(0, |meta| meta.len());
+                diffs.push((size, fits(size, patch).then(|| scope.spawn(move || diff_with_options(dir, &["--no-index", "--", "/dev/null", name], false)))));
+            }
+            for (size, diff) in diffs {
+                match diff {
+                    // Sized again: the files before it in the batch took their room meanwhile.
+                    Some(diff) if fits(size, patch) => patch.push_str(&diff.join().expect("a diff does not panic")?),
+                    _ => omitted += 1,
+                }
+            }
+            Ok::<_, String>(())
+        })?;
     }
     Ok(omitted)
 }
@@ -1250,6 +1265,35 @@ mod tests {
         assert_eq!(commits[0].sha, ok.sha);
         let commit_diff = snapshot(&repo, &DiffScope::Commit { sha: ok.sha.clone() }, &[], false).unwrap();
         assert!(commit_diff.patch.contains("+v2"));
+    }
+
+    #[test]
+    fn untracked_files_are_diffed_side_by_side() {
+        let repo = test_support::repo("ade-review-untracked-together");
+        // Git runs a clean filter for each file it diffs: this one waits until the other file's filter runs too.
+        let meet =
+            "cat >/dev/null; touch .git/met-%f; n=0; until [ -e .git/met-a ] && [ -e .git/met-b ] || [ $n -ge 200 ]; do sleep 0.1; n=$((n+1)); done; [ $n -lt 200 ] && echo together || echo alone";
+        git(&repo, &["config", "filter.meet.clean", meet]).unwrap();
+        std::fs::write(repo.join(".git/info/attributes"), "* filter=meet\n").unwrap();
+        for name in ["a", "b"] {
+            std::fs::write(repo.join(name), "text\n").unwrap();
+        }
+        let mut patch = String::new();
+        assert_eq!(append_untracked_diffs(&repo, &mut patch, None).unwrap(), 0);
+        assert_eq!(patch.matches("+together\n").count(), 2, "{patch}");
+    }
+
+    #[test]
+    fn an_untracked_file_is_left_out_by_the_room_the_files_before_it_left() {
+        let repo = test_support::repo("ade-review-untracked-room");
+        let two_mib = format!("{}\n", "x".repeat(1023)).repeat(2048);
+        for (name, text) in [("a", two_mib.as_str()), ("b", &two_mib), ("c", "small\n")] {
+            std::fs::write(repo.join(name), text).unwrap();
+        }
+        let mut patch = String::new();
+        assert_eq!(append_untracked_diffs(&repo, &mut patch, None).unwrap(), 1);
+        let shown: Vec<&str> = patch.lines().filter(|line| line.starts_with("diff --git")).collect();
+        assert_eq!(shown, ["diff --git a/a b/a", "diff --git a/c b/c"]);
     }
 
     #[test]

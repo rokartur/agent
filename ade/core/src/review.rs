@@ -41,17 +41,7 @@ pub struct Comment {
 /// session's `Event::Wrote` records.
 pub fn changes(worktree: &Worktree, wrote: &[Record]) -> Result<Changes, String> {
     let mut patch = diff(&worktree.path, &[&worktree.base, "--"])?;
-    let untracked = run_git(&worktree.path, &["ls-files", "-z", "--others", "--exclude-standard"])?;
-    let mut omitted = 0;
-    for (ix, name) in untracked.split('\0').filter(|name| !name.is_empty() && *name != crate::files::CANARY).enumerate() {
-        // Sized first: git reads a file whole, and one huge log would push every file after it out of the diff.
-        let room = PATCH_LIMIT.saturating_sub(patch.len()) as u64;
-        if ix >= UNTRACKED_LIMIT || std::fs::metadata(worktree.path.join(name)).is_ok_and(|meta| meta.len() > room) {
-            omitted += 1;
-            continue;
-        }
-        patch.push_str(&diff(&worktree.path, &["--no-index", "--", "/dev/null", name])?);
-    }
+    let omitted = git::append_untracked_diffs(&worktree.path, &mut patch, None)?;
     let truncated = cut(&mut patch)?;
     let root = crate::workspace::canonicalize(&worktree.path).map_err(|error| format!("Cannot resolve {}: {error}", worktree.path.display()))?;
     Ok(Changes { patch, truncated, agent_lines: agent_lines(wrote, &root), omitted })
@@ -98,12 +88,12 @@ fn cut(patch: &mut String) -> Result<bool, String> {
 }
 
 /// `git diff` with `args`, whatever the user's diff config: plain paths, `a/` and `b/` prefixes, no text
-/// conversion. `--no-index` exits 1 when it finds a difference.
+/// conversion.
 fn diff(dir: &Path, args: &[&str]) -> Result<String, String> {
     let mut command = vec!["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-relative", "--src-prefix=a/", "--dst-prefix=b/"];
     command.extend(args);
     let output = git_raw(dir, &command)?;
-    if !matches!(output.status.code(), Some(0 | 1)) {
+    if !output.status.success() {
         return Err(format!("git {} failed: {}", command.join(" "), String::from_utf8_lossy(&output.stderr).trim()));
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
