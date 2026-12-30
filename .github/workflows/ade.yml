@@ -134,7 +134,7 @@ jobs:
         os: ${{ fromJSON(inputs.os || '["macos-latest", "windows-latest", "ubuntu-24.04"]') }}
     name: package-${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    # The certificates, behind an approval, under the names rokartur/rscode has them.
+    # The certificates, under the names rokartur/rscode has them.
     environment: ${{ inputs.release && (matrix.os == 'macos-latest' && 'macos-signing' || matrix.os == 'windows-latest' && 'windows-signing') || '' }}
     defaults:
       run:
@@ -182,7 +182,10 @@ jobs:
       - *npm_token
       - run: bun install --frozen-lockfile && bun run build
         working-directory: ade/web
+      # Ghostty's build takes a tag of the repository around it for its own and stops at v0.1.166-beta.1.
       - run: cargo build --release --locked -p ade -p ade-agent -p ade-host --bins
+        env:
+          GIT_CEILING_DIRECTORIES: ${{ github.workspace }}
       - if: inputs.release && runner.os == 'macOS'
         name: Keychain with the Developer ID certificate and the notary login
         env:
