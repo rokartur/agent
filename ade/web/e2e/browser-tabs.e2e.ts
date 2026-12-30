@@ -55,6 +55,9 @@ const open = async (app: Page, address: string) => {
 const menu = async (app: Page, tab: string, item: string) => {
   // A menu that has just closed is still leaving the page, and one opened over it would show every item twice.
   await expect(app.getByRole("menu")).toHaveCount(0);
+  // It leaves the pointer on a button of the bar, whose tooltip may lie over the tab.
+  await app.mouse.move(1, 1);
+  await expect(app.getByRole("tooltip")).toHaveCount(0);
   await app.locator(`[data-tab="${tab}"]`).click({ button: "right" });
   await app.getByRole("menuitem", { name: item, exact: true }).click();
 };
