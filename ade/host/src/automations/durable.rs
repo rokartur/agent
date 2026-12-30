@@ -132,6 +132,7 @@ pub fn advance(dir: &std::path::Path, run: &Run, file: &str, store: &std::collec
         "opened": run.cause == super::model::Cause::Opened,
         "scheduled": run.cause == super::model::Cause::Schedule,
         "store": store,
+        "cancelled": run.checkpoint.as_ref().map(|state| &state["cancelled"]),
         "tries": run.checkpoint.as_ref().map(|state| &state["retry"]["tries"]),
         "source": script.text,
         "payload": payload,
@@ -141,6 +142,9 @@ pub fn advance(dir: &std::path::Path, run: &Run, file: &str, store: &std::collec
         return Err("The CLI did not return valid workflow checkpoints.".into());
     }
     result["hash"] = json!(script.definition.hash);
+    if let Some(reason) = run.checkpoint.as_ref().map(|state| &state["cancelled"]).filter(|reason| reason.is_string()) {
+        result["cancelled"] = reason.clone();
+    }
     Ok(result)
 }
 
@@ -179,6 +183,68 @@ pub fn question(state: &Value, now: u64) -> Result<Question, String> {
     })
 }
 
+/// What a wait gets when its time is up.
+pub fn timed_out() -> Value {
+    json!({"@expired": true})
+}
+
+/// When the wait, the sleep, the poll or the agent of `next` is over. Asked again under one name, it keeps its end.
+pub fn until(previous: Option<&Value>, next: &Value, now: u64) -> Option<u64> {
+    let ms = ["wait", "poll"].iter().find_map(|kind| next[kind]["timeoutMs"].as_u64())?;
+    previous.filter(|state| state["name"] == next["name"]).and_then(|state| state["until"].as_u64()).or(Some(now.saturating_add(ms)))
+}
+
+/// The workflow store with a step's writes, unless it grows too large.
+pub fn stored(store: &std::collections::BTreeMap<String, Value>, writes: &Value) -> Result<std::collections::BTreeMap<String, Value>, String> {
+    let mut store = store.clone();
+    for (key, entry) in writes.as_object().into_iter().flatten() {
+        match entry.get("value") {
+            Some(value) => _ = store.insert(key.clone(), value.clone()),
+            None => _ = store.remove(key),
+        }
+    }
+    if json!(store).to_string().len() > 50 * 1024 {
+        return Err("The workflow store exceeds 50 KiB.".into());
+    }
+    Ok(store)
+}
+
+/// The run this one waits for, started by its `invoke`.
+pub fn child(run: &Run) -> Option<&str> {
+    run.checkpoint.as_ref().filter(|_| run.status == super::model::RunStatus::Waiting)?["wait"]["child"].as_str()
+}
+
+/// How a run ended, as `invoke` gives it to the workflow that started it. None while it goes on.
+pub fn outcome(run: Option<&Run>) -> Option<Value> {
+    use super::model::RunStatus;
+    let Some(run) = run else { return Some(json!({"outcome": "cancelled", "reason": "The run is gone."})) };
+    if !run.status.ended() {
+        return None;
+    }
+    let state = run.checkpoint.as_ref().unwrap_or(&Value::Null);
+    let reason = run.reason.as_ref().or(run.error.as_ref());
+    Some(match run.status {
+        RunStatus::Succeeded => json!({"outcome": "completed", "value": state["result"]}),
+        RunStatus::Skipped => json!({"outcome": "skipped", "reason": reason}),
+        _ if state["stopped"].is_string() => json!({"outcome": "stopped", "reason": reason}),
+        _ => json!({"outcome": "cancelled", "reason": reason}),
+    })
+}
+
+/// Whether a pull request got where its workflow waits for, from `pull_request_read`. A merge or a close ends any wait.
+pub fn settled(poll: &Value, pr: &Value) -> Option<Value> {
+    let checks = &pr["checks"];
+    let some = |list: &Value| list.as_array().is_some_and(|list| !list.is_empty()) || list.as_u64().is_some_and(|count| count > 0);
+    let standing = match () {
+        () if some(&checks["pending"]) => "pending",
+        () if some(&checks["failed"]) => "failing",
+        () if some(&checks["passed"]) => "passing",
+        () => "none",
+    };
+    let there = pr["state"] != "open" || poll["until"] == "checks" && standing != "pending";
+    there.then(|| json!({"state": pr["state"], "checks": standing, "mergeability": pr["mergeability"], "url": pr["url"]}))
+}
+
 pub fn complete(run: &mut Run, value: Value) {
     if let Some(state) = &mut run.checkpoint
         && let Some(step) = state["name"].as_str().map(String::from)
@@ -194,13 +260,81 @@ pub fn complete(run: &mut Run, value: Value) {
     }
 }
 
-/// A workflow's question nobody answered in time, which its `ask` reads as no answer.
+/// A question, a wait, a sleep or an agent whose time is up.
 pub fn expired(run: &Run, now: u64) -> bool {
     deadline(run).is_some_and(|at| at <= now)
 }
 
-/// When the workflow's open question closes by itself.
+/// The channel of a wait that is addressed by its run and name.
+pub fn own_channel(run: &str, wait: &str) -> String {
+    format!("@run:{run}:{wait}")
+}
+
+/// Whether `run` waits for `signal` now.
+pub fn hears(run: &Run, signal: &super::store::Signal) -> bool {
+    let Some(state) = run.checkpoint.as_ref().filter(|state| run.status == super::model::RunStatus::Waiting && state["wait"].is_object()) else { return false };
+    if state["wait"]["sleep"] == true || state["wait"]["child"].is_string() {
+        return false;
+    }
+    let named = state["name"].as_str().is_some_and(|name| own_channel(&run.id, name) == signal.channel);
+    named && signal.workflow.is_empty() || run.workflow.as_deref() == Some(&signal.workflow) && state["wait"]["channel"] == signal.channel.as_str()
+}
+
+/// How the workflow ended itself, if it did.
+pub fn ended(state: &Value) -> Option<super::model::RunStatus> {
+    use super::model::RunStatus;
+    // A cancelled run keeps its reason in every state, also while its cleanup goes on.
+    let busy = ["call", "failure", "retry"].iter().any(|kind| !state[kind].is_null());
+    match () {
+        () if busy => None,
+        () if state["done"] == true => Some(RunStatus::Succeeded),
+        () if state["skipped"].is_string() => Some(RunStatus::Skipped),
+        () if state["stopped"].is_string() || state["cancelled"].is_string() => Some(RunStatus::Cancelled),
+        () => None,
+    }
+}
+
+/// Has a cancelled run do its `onEnd` before it ends. False when it has none, or was cancelled in it already.
+pub fn clean_up(run: &mut Run, reason: &str) -> bool {
+    let Some(state) = run.checkpoint.as_mut().filter(|state| state["onEnd"] == true && !state["cancelled"].is_string()) else { return false };
+    state["cancelled"] = json!(reason);
+    for left in ["wait", "question", "agent", "call", "poll", "invoke", "retry", "until"] {
+        state[left] = Value::Null;
+    }
+    (run.status, run.started_at, run.attempts, run.error, run.question) = (super::model::RunStatus::Queued, None, 0, None, None);
+    true
+}
+
+/// The waits before a failed run is tried again: the workflow's own `resumeAfter`, or the engine's.
+pub fn retries(run: &Run) -> Vec<u64> {
+    let own = run.checkpoint.as_ref().and_then(|state| state["resumeAfter"].as_array());
+    own.map_or_else(|| super::engine::RETRY_MS.to_vec(), |waits| waits.iter().filter_map(Value::as_u64).collect())
+}
+
+/// The runs `filter` of `T3.runs` asks for, newest first.
+pub fn listed(runs: &[Run], filter: &Value) -> Value {
+    let field = |key: &str| filter[key].as_str();
+    let mut newest = runs.iter().rev().filter(|run| run.workflow.is_some());
+    if let Some(before) = field("before") {
+        newest.by_ref().find(|run| run.id == before);
+    }
+    let workflow = field("workflow").map(|name| workflows::file_name(name).unwrap_or_default());
+    let matching = newest.filter(|run| workflow.is_none() || run.workflow == workflow).map(|run| (run, super::workflow_cli::summary(run))).filter(|(run, row)| {
+        field("status").is_none_or(|status| row["status"] == status)
+            && field("keyPrefix").is_none_or(|prefix| run.key.as_ref().is_some_and(|key| key.starts_with(prefix)))
+            && super::workflow_cli::about(row, field("tag"), field("subject"))
+    });
+    json!(matching.take(filter["limit"].as_u64().unwrap_or(100).clamp(1, 500) as usize).map(|(_, row)| row).collect::<Vec<_>>())
+}
+
+/// When what the workflow waits for ends by itself.
 pub fn deadline(run: &Run) -> Option<u64> {
+    use super::model::RunStatus;
+    if let Some(state) = &run.checkpoint
+        && (run.status == RunStatus::Waiting && state["wait"].is_object() || matches!(run.status, RunStatus::Running | RunStatus::Waiting) && state["agent"].is_object())
+    {
+        return state["until"].as_u64();
+    }
     run.question.as_ref().filter(|asked| run.status == super::model::RunStatus::Waiting && asked.answered_at.is_none() && asking(run)).and_then(|asked| asked.expires_at)
 }
 

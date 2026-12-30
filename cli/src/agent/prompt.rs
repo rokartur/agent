@@ -664,6 +664,8 @@ pub fn load_skills(agent_dir: &Path, cwd: &Path, trusted: bool, enabled: impl Fn
     if source.agents() {
         let plugins = agent_dir.join("plugins");
         roots.extend(crate::plugins::installed(&plugins).into_iter().map(|name| (plugins.join(name), true)));
+        // What the desktop app brings goes last, so the user's own skill of the same name wins.
+        roots.push((agent_dir.join("app"), true));
     }
     for (dir, global) in roots {
         let mut files = Vec::new();
@@ -1463,6 +1465,21 @@ mod tests {
         let sources: Vec<(String, Option<String>)> = load_skills(&home, &root, true, |_| true, false, ContextSource::Both).into_iter().map(|s| (s.name, s.source)).collect();
         std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(sources, [("local".to_string(), None), ("tdd".to_string(), Some("mattpocock/skills".to_string()))]);
+    }
+
+    #[test]
+    fn a_skill_of_the_desktop_app_loads_last_and_can_be_disabled() {
+        let root = std::env::temp_dir().join(format!("agent-app-skill-{}", std::process::id()));
+        for (dir, description) in [("skills/mine", "mine"), ("app/skills/mine", "theirs"), ("app/skills/built-in", "built in")] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+            std::fs::write(root.join(dir).join("SKILL.md"), format!("---\ndescription: {description}\n---\n")).unwrap();
+        }
+        let load = |enabled: &dyn Fn(&Skill) -> bool| load_skills(&root, &root, false, enabled, false, ContextSource::Agents).into_iter().map(|s| (s.name, s.description)).collect::<Vec<_>>();
+        let (all, fewer) = (load(&|_| true), load(&|skill| skill.name != "built-in"));
+        std::fs::remove_dir_all(&root).unwrap();
+        let mine = ("mine".to_string(), "mine".to_string());
+        assert_eq!(all, [mine.clone(), ("built-in".into(), "built in".into())]);
+        assert_eq!(fewer, [mine]);
     }
 
     #[test]

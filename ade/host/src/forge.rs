@@ -36,9 +36,9 @@ use std::sync::Mutex;
 
 use crate::shell::State;
 use ade_core::forge::{self, Outcome, Stop};
-use ade_core::store::Store;
+use ade_core::store::{SessionMeta, Store};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 pub use confirm::{ForgeConfirm, ForgeOutcome};
 pub use git::{ForgeGitAction, ForgeGitFile, ForgeGitStatus};
@@ -966,6 +966,23 @@ pub(crate) fn workflow_items(store: &State<'_, Mutex<Store>>, project: &str, pul
         }
     }
     Ok(items)
+}
+
+/// An issue or pull request tool of a session's agent, on the repository of a workflow's project.
+pub(crate) fn workflow_tool(store: &State<'_, Mutex<Store>>, project: &str, tool: &str, mut input: Value) -> Result<Value, String> {
+    let desk = agent::desk_at(place(store, &ForgeScope::Project(project.to_owned()))?)?;
+    if tool.ends_with("_issue") || matches!(tool, "list_issues" | "set_issue_state") {
+        let meta = SessionMeta { cwd: project.into(), project: project.into(), ..SessionMeta::default() };
+        return desk.issues(&meta, tool, input);
+    }
+    // The pull request tools take a number. The URL is checked to be of this repository.
+    if let Some(url) = input.as_object_mut().and_then(|fields| fields.remove("url")) {
+        let url = url.as_str().ok_or("Pass the pull request's url.")?.to_string();
+        input["number"] = json!(WatchTarget { url: Some(url), ..WatchTarget::default() }.resolve("", &desk.reach.repo, desk.reach.provider)?.0);
+    } else if tool != "pull_request_list" {
+        return Err("Pass the pull request's url.".into());
+    }
+    desk.call(tool, input)
 }
 
 fn place_of(store: &Store, scope: &ForgeScope) -> Result<Place, String> {

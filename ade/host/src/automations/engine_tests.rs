@@ -26,6 +26,9 @@ struct FakeHost {
     full: Mutex<HashSet<String>>,
     queues: Mutex<HashSet<String>>,
     answers: Mutex<Vec<RecordedAnswer>>,
+    /// The answers of the tracker, in order, and what it was asked.
+    forge: Mutex<VecDeque<Result<serde_json::Value, String>>>,
+    tracked: Mutex<Vec<(String, String, serde_json::Value)>>,
     /// What the CLI answers for each workflow's input, and how often it was asked.
     script: Mutex<HashMap<String, serde_json::Value>>,
     advanced: Mutex<usize>,
@@ -48,6 +51,11 @@ impl Host for FakeHost {
             return Err("offline".into());
         }
         Ok(self.tracker.lock().unwrap().clone())
+    }
+
+    fn tracker(&self, project: &str, tool: &str, input: &serde_json::Value) -> Result<serde_json::Value, String> {
+        self.tracked.lock().unwrap().push((project.into(), tool.into(), input.clone()));
+        self.forge.lock().unwrap().pop_front().unwrap_or_else(|| Err("offline".into()))
     }
 
     fn session(&self, id: &str) -> SessionState {
@@ -299,6 +307,213 @@ fn a_file_that_does_not_read_turns_writes_off_and_is_left_alone() {
     assert_eq!(std::fs::read_to_string(root.join("automations/tasks.json")).unwrap(), newer);
     assert!(!root.join("automations/runs.json").exists());
     std::fs::remove_dir_all(root).unwrap();
+}
+
+/// A workflow file and a run of it, whose steps the test plays through `script`.
+fn scripted(lab: &Lab, file: &str, input: &str) -> String {
+    lab.engine.set_settings(SettingsPatch { workflows: Some(true), ..SettingsPatch::default() }).unwrap();
+    std::fs::create_dir_all(lab.engine.workflows_dir()).unwrap();
+    std::fs::write(lab.engine.workflows_dir().join(file), "export default 1;").unwrap();
+    lab.engine.start_workflow(file, input, None, "/demo", Vec::new(), T0).unwrap().id
+}
+
+fn plays(lab: &Lab, input: &str, state: serde_json::Value) {
+    lab.host.script.lock().unwrap().insert(input.into(), state);
+}
+
+fn run(lab: &Lab, id: &str) -> Run {
+    lab.runs().into_iter().find(|run| run.id == id).unwrap()
+}
+
+fn saved(lab: &Lab, id: &str, step: &str) -> serde_json::Value {
+    run(lab, id).checkpoint.unwrap()["history"][step].clone()
+}
+
+#[test]
+fn a_sleep_ends_by_the_clock_alone_also_after_a_restart() {
+    let mut lab = Lab::new("sleep");
+    let id = scripted(&lab, "nap.ts", "1");
+    plays(&lab, "1", json!({"history":{},"name":"nap","wait":{"sleep":true,"timeoutMs":MINUTE}}));
+    lab.tick(T0);
+    assert_eq!((run(&lab, &id).status, lab.engine.next_wake(T0)), (RunStatus::Waiting, Some(T0 + MINUTE)));
+    assert!(lab.engine.workflow_wake(&id, "nap", json!(1)).is_err(), "nothing wakes a sleep");
+    lab.reopen();
+    lab.tick(T0 + MINUTE - 1);
+    assert_eq!(run(&lab, &id).status, RunStatus::Waiting);
+    plays(&lab, "1", json!({"history":{"nap":{"@expired":true}},"done":true,"result":1}));
+    lab.tick(T0 + MINUTE);
+    assert_eq!(run(&lab, &id).status, RunStatus::Succeeded);
+}
+
+#[test]
+fn an_invoked_run_answers_its_parent_and_is_cancelled_with_it() {
+    let lab = Lab::new("invoke");
+    let parent = scripted(&lab, "parent.ts", "1");
+    scripted(&lab, "child.ts", "0");
+    lab.engine
+        .write(|data| {
+            data.runs.retain(|run| run.id == parent);
+            data.runs[0].cause = Cause::Opened;
+            Ok(())
+        })
+        .unwrap();
+    plays(&lab, "1", json!({"history":{},"name":"sub","invoke":{"workflow":"child","input":{"n":1}}}));
+    plays(&lab, "{\"n\":1}", json!({"history":{},"name":"go","wait":{"channel":"go"}}));
+    lab.tick(T0);
+    lab.tick(T0);
+    let child = lab.runs()[1].clone();
+    assert_eq!((child.project.as_str(), child.status, run(&lab, &parent).status), ("/demo", RunStatus::Waiting, RunStatus::Waiting));
+    assert!(child.is_untrusted(), "a child of an untrusted run has untrusted input");
+    lab.engine.workflow_wake(&child.id, "go", json!(true)).unwrap();
+    plays(&lab, "{\"n\":1}", json!({"history":{"go":true},"done":true,"result":7}));
+    lab.tick(T0);
+    assert_eq!(lab.engine.next_wake(T0), Some(T0), "the parent goes on at once");
+    plays(&lab, "1", json!({"history":{},"name":"more","invoke":{"workflow":"child","input":{"n":2}}}));
+    plays(&lab, "{\"n\":2}", json!({"history":{},"name":"go","wait":{}}));
+    lab.engine.rejoin().unwrap();
+    assert_eq!(saved(&lab, &parent, "sub"), json!({"outcome":"completed","value":7}));
+    lab.tick(T0);
+    lab.tick(T0);
+    lab.engine.cancel(&lab.host, &parent, Some("enough"), T0).unwrap();
+    assert_eq!(lab.runs().iter().map(|run| run.status).collect::<Vec<_>>(), [RunStatus::Cancelled, RunStatus::Succeeded, RunStatus::Cancelled]);
+}
+
+#[test]
+fn a_call_is_done_and_saved_in_one_write() {
+    let lab = Lab::new("calls");
+    let waiting = scripted(&lab, "listen.ts", "wait");
+    let id = scripted(&lab, "caller.ts", "1");
+    lab.engine
+        .write(|data| {
+            data.runs[1].untrusted = true;
+            Ok(())
+        })
+        .unwrap();
+    plays(&lab, "wait", json!({"history":{},"name":"go","wait":{"channel":"go"}}));
+    let call = |name: &str, call: serde_json::Value| {
+        plays(&lab, "1", json!({"history":{},"name":name,"call":call,"store":{"seen":{"value":name}}}));
+        lab.tick(T0);
+        saved(&lab, &id, name)
+    };
+    let mut signal = json!({"op":"signal","address":{"workflow":"listen","channel":"go"},"value":5});
+    assert_eq!(call("s@call:0", signal.clone()), json!({"ok":"delivered"}));
+    assert_eq!((saved(&lab, &waiting, "go"), run(&lab, &waiting).untrusted), (json!(5), true));
+    assert_eq!(lab.engine.workflow_store(&json!(null)).unwrap(), json!({"seen":"s@call:0"}));
+    signal["address"] = json!({"runId":"later","wait":"go"});
+    assert_eq!(call("s@call:1", signal), json!({"ok":"buffered"}));
+    let start = json!({"op":"start","workflow":"listen","input":"x","key":"k"});
+    let made = call("s@call:2", start.clone());
+    assert_eq!(call("s@call:3", start), made, "one key starts one run");
+    assert_eq!(call("s@call:4", json!({"op":"runs","filter":{"keyPrefix":"k"}}))["ok"].as_array().unwrap().len(), 1);
+    assert!(call("s@call:5", json!({"op":"cancel","run":id}))["failed"].is_string());
+    assert!(call("s@call:6", json!({"op":"start","workflow":"../x","input":1,"key":"k"}))["failed"].is_string());
+    lab.host.forge.lock().unwrap().push_back(Ok(json!({"url":"u"})));
+    let comment = json!({"op":"tracker","project":"/demo","tool":"comment_on_issue","input":{"url":"u","body":"b"}});
+    assert_eq!(call("s@call:7", comment.clone()), json!({"ok":{"url":"u"}}));
+    assert_eq!(call("s@call:8", comment), json!({"failed":"offline"}));
+    assert_eq!(run(&lab, &id).status, RunStatus::Queued);
+}
+
+#[test]
+fn text_of_others_makes_a_run_untrusted_and_so_does_the_result_of_such_a_run() {
+    let lab = Lab::new("tainted");
+    let parent = scripted(&lab, "parent.ts", "1");
+    std::fs::write(lab.engine.workflows_dir().join("child.ts"), "export default 1;").unwrap();
+    plays(&lab, "1", json!({"history":{},"name":"sub","invoke":{"workflow":"child","input":2}}));
+    lab.tick(T0);
+    let child = lab.runs()[1].id.clone();
+    let tracker = |tool: &str| {
+        lab.host.forge.lock().unwrap().push_back(Ok(json!({"items":[]})));
+        plays(&lab, "2", json!({"history":{},"name":"s@call:0","call":{"op":"tracker","project":"/demo","tool":tool,"input":{}}}));
+        lab.tick(T0);
+        run(&lab, &child).is_untrusted()
+    };
+    assert!(!tracker("comment_on_issue"));
+    assert!(tracker("list_issues"));
+    assert!(!run(&lab, &parent).is_untrusted());
+    plays(&lab, "2", json!({"history":{},"done":true,"result":"text"}));
+    lab.tick(T0);
+    plays(&lab, "1", json!({"history":{},"name":"tell","agent":{"brief":"text"}}));
+    lab.tick(T0);
+    assert!(run(&lab, &parent).is_untrusted());
+    assert!(lab.host.launches()[0].prompt.contains("untrusted data"));
+}
+
+#[test]
+fn a_store_that_grew_too_large_pauses_the_run_and_stays_as_it_was() {
+    let lab = Lab::new("store");
+    let id = scripted(&lab, "big.ts", "1");
+    plays(&lab, "1", json!({"history":{},"done":true,"store":{"a":{"value":"x".repeat(60_000)}}}));
+    lab.tick(T0);
+    assert_eq!(run(&lab, &id).status, RunStatus::Paused);
+    assert_eq!(lab.engine.workflow_store(&json!(null)).unwrap(), json!({}));
+}
+
+#[test]
+fn a_cancelled_run_cleans_up_before_it_ends_and_a_second_cancel_ends_it() {
+    for force in [false, true] {
+        let lab = Lab::new("cleanup");
+        let id = scripted(&lab, "clean.ts", "1");
+        plays(&lab, "1", json!({"history":{},"onEnd":true,"name":"work","agent":{"brief":"x"}}));
+        lab.tick(T0);
+        lab.engine.cancel(&lab.host, &id, Some("enough"), T0).unwrap();
+        assert_eq!((run(&lab, &id).status, lab.host.stopped.lock().unwrap().len()), (RunStatus::Queued, 1));
+        if force {
+            lab.engine.cancel(&lab.host, &id, None, T0).unwrap();
+        } else {
+            plays(&lab, "1", json!({"history":{},"onEnd":true,"cancelled":"enough","failure":"no disk","name":"onEnd"}));
+            lab.tick(T0);
+            assert_eq!(run(&lab, &id).error.as_deref(), Some("no disk"), "a cleanup that failed is tried again");
+            plays(&lab, "1", json!({"history":{"onEnd":null},"onEnd":true,"cancelled":"enough"}));
+            lab.tick(T0 + 5 * MINUTE);
+            assert_eq!(run(&lab, &id).reason.as_deref(), Some("enough"));
+        }
+        assert_eq!(run(&lab, &id).status, RunStatus::Cancelled);
+    }
+}
+
+#[test]
+fn an_agent_past_its_timeout_is_stopped_and_a_try_goes_on_in_a_new_thread() {
+    for attempt in [false, true] {
+        let lab = Lab::new("late");
+        let id = scripted(&lab, "late.ts", "1");
+        plays(&lab, "1", json!({"history":{},"name":"fix","agent":{"brief":"x","timeoutMs":MINUTE,"attempt":attempt}}));
+        lab.tick(T0);
+        assert_eq!(lab.engine.next_wake(T0), Some(T0 + MINUTE));
+        plays(&lab, "1", json!({"history":{},"name":"again","agent":{"brief":"y","fresh":true,"title":"again"}}));
+        lab.tick(T0 + MINUTE);
+        assert_eq!(*lab.host.stopped.lock().unwrap(), ["s1"]);
+        assert_eq!(lab.host.launches().len(), 1, "the stopped turn may still be followed");
+        if !attempt {
+            assert_eq!(run(&lab, &id).status, RunStatus::Paused);
+            continue;
+        }
+        assert_eq!(saved(&lab, &id, "fix")["thread"], "s1");
+        lab.tick(T0 + MINUTE + STOPPING_MS);
+        assert_eq!((run(&lab, &id).session.as_deref(), lab.host.launches().len()), (Some("s2"), 2));
+    }
+}
+
+#[test]
+fn a_pull_request_is_looked_at_each_minute_until_it_settles_or_the_time_is_up() {
+    let lab = Lab::new("poll");
+    let id = scripted(&lab, "poll.ts", "1");
+    plays(&lab, "1", json!({"history":{},"name":"ci","poll":{"project":"/demo","url":"u","until":"checks","timeoutMs":3 * MINUTE}}));
+    let pr = |pending: u64| Ok(json!({"state":"open","url":"u","checks":{"pending":vec!["a"; pending as usize],"failed":[],"passed":2}}));
+    lab.host.forge.lock().unwrap().extend([pr(1), pr(1), pr(0)]);
+    lab.tick(T0);
+    assert_eq!(lab.engine.next_wake(T0), Some(T0 + MINUTE));
+    lab.tick(T0 + MINUTE);
+    lab.tick(T0 + 2 * MINUTE);
+    assert_eq!(saved(&lab, &id, "ci")["checks"], "passing");
+
+    let late = scripted(&lab, "poll.ts", "2");
+    plays(&lab, "1", json!({"history":{},"done":true}));
+    plays(&lab, "2", json!({"history":{},"name":"ci","poll":{"project":"/demo","url":"u","until":"merged","timeoutMs":MINUTE}}));
+    lab.host.forge.lock().unwrap().extend([pr(0), pr(0)]);
+    lab.tick(T0);
+    lab.tick(T0 + MINUTE);
+    assert_eq!(saved(&lab, &late, "ci"), json!({"@expired":true}));
 }
 
 #[test]

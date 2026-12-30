@@ -151,6 +151,10 @@ impl Host for SessionHost {
         crate::forge::workflow_items(&self.app.state::<Mutex<Store>>(), project, pull_requests, query)
     }
 
+    fn tracker(&self, project: &str, tool: &str, input: &Value) -> Result<Value, String> {
+        crate::forge::workflow_tool(&self.app.state::<Mutex<Store>>(), project, tool, input.clone())
+    }
+
     fn session(&self, id: &str) -> SessionState {
         let store = self.app.state::<Mutex<Store>>();
         let store = store.lock().unwrap();

@@ -22,6 +22,13 @@ pub fn check_name(file: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The file of a workflow named with or without its ending.
+pub fn file_name(name: &str) -> Result<String, String> {
+    let file = if name.ends_with(".ts") || name.ends_with(".js") { name.to_owned() } else { format!("{name}.ts") };
+    check_name(&file)?;
+    Ok(file)
+}
+
 #[derive(Debug, Default, PartialEq)]
 pub struct Meta {
     pub name: String,

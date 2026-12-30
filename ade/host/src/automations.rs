@@ -8,10 +8,10 @@
 //! up or skipped when it starts. The webhook listener is off until the user turns it on, and then listens on 127.0.0.1
 //! only (ADR 0002).
 
-#[cfg(unix)]
 mod workflow_cli;
 #[cfg(unix)]
 pub(crate) use workflow_cli::workflow_request;
+pub(crate) use workflow_cli::{TOOL as WORKFLOW_TOOL, call as workflow_call, tool as workflow_tool};
 pub(crate) mod crypto;
 mod durable;
 pub(crate) mod engine;
@@ -186,6 +186,17 @@ impl Automations {
     }
 }
 
+/// Writes the built-in skill to `<app data root>/skills`, which the agent reads after the user's own skills.
+fn install_skill(root: &Path) -> std::io::Result<()> {
+    const TEXT: &str = include_str!("../skills/durable-workflows/SKILL.md");
+    let file = root.join("skills/durable-workflows/SKILL.md");
+    if std::fs::read_to_string(&file).is_ok_and(|saved| saved == TEXT) {
+        return Ok(());
+    }
+    std::fs::create_dir_all(file.parent().expect("a file in a folder"))?;
+    std::fs::write(file, TEXT)
+}
+
 /// Starts the timer, and the listener when the user has turned webhooks on. Called once, from the app's setup.
 pub fn start(app: &AppHandle) -> Result<(), String> {
     let inner = app.state::<Automations>().inner.clone();
@@ -194,6 +205,10 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
         return Err("Automations were started twice.".into());
     }
     inner.listen();
+    let root = app.state::<Mutex<ade_core::store::Store>>().lock().unwrap().root.clone();
+    if let Err(error) = install_skill(&root) {
+        eprintln!("ade: the workflow skill was not written: {error}");
+    }
     let tracker = Arc::downgrade(&inner);
     std::thread::Builder::new()
         .name("ade-workflow-trackers".into())
@@ -410,6 +425,22 @@ pub async fn workflow_run_cancel(app: AppHandle, run: String, reason: Option<Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_built_in_skill_is_listed_and_can_be_turned_off() {
+        use crate::tool_settings::skills::{Rules, load};
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().join(".agents/app");
+        std::fs::create_dir_all(root.join("skills/durable-workflows")).unwrap();
+        std::fs::write(root.join("skills/durable-workflows/SKILL.md"), "an older version").unwrap();
+        super::install_skill(&root).unwrap();
+        let rules = |settings| Rules::of(&settings);
+        let on = rules(serde_json::json!({}));
+        let skills = load(home.path(), None, false, &on);
+        assert_eq!(skills.iter().map(|skill| skill.name.as_str()).collect::<Vec<_>>(), ["durable-workflows"]);
+        assert!(on.enabled(&skills[0]) && skills[0].model_invocable);
+        assert!(!rules(serde_json::json!({"disabled_skills": ["durable-workflows"]})).enabled(&skills[0]));
+    }
 
     const BINDINGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../web/src/automations-bindings.ts");
 

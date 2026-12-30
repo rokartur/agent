@@ -224,6 +224,7 @@ pub fn load(home: &Path, project: Option<&Path>, trusted: bool, rules: &Rules) -
             .collect();
         names.sort();
         roots.extend(names.into_iter().map(|name| (plugins.join(name), true)));
+        roots.push((home.join(".agents/app"), true));
     }
     for (dir, global) in roots {
         let mut paths = Vec::new();

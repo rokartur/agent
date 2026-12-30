@@ -17,7 +17,7 @@ mod plugins;
 pub mod provider_skills;
 mod routing;
 mod sha256;
-mod skills;
+pub(crate) mod skills;
 #[cfg(test)]
 mod tests;
 

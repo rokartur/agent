@@ -3,7 +3,7 @@
 use super::{
     Automations, Inner,
     model::{Run, RunStatus},
-    workflows,
+    workflows::file_name as file,
 };
 use crate::shell::AppHandle;
 use ade_core::store::now_ms;
@@ -16,12 +16,6 @@ pub(crate) fn workflow_request(app: &AppHandle, args: &[String]) -> Result<Value
         automations.changed(app)
     }
     result
-}
-
-fn file(name: &str) -> Result<String, String> {
-    let file = if name.ends_with(".ts") || name.ends_with(".js") { name.to_owned() } else { format!("{name}.ts") };
-    workflows::check_name(&file)?;
-    Ok(file)
 }
 
 fn flag<'a>(args: &'a [String], key: &str) -> Option<&'a str> {
@@ -37,9 +31,42 @@ fn options(args: &[String], allowed: &[&str]) -> Result<(), String> {
 fn parse(raw: &str) -> Result<Value, String> {
     serde_json::from_str(raw).map_err(|e| format!("Expected JSON: {e}"))
 }
-fn summary(run: &Run) -> Value {
+pub(crate) const TOOL: &str = "workflow";
+
+/// The commands as a tool of a session's agent.
+pub(crate) fn tool() -> Value {
+    json!({
+        "name": TOOL,
+        "description": "Manage durable workflow runs of Agent, by command line words in args. Load the durable-workflows skill first. start NAME [--input JSON] [--key KEY] | list [--status S] [--tag T] [--subject ID] | show RUN | resume RUN | cancel RUN [--reason TEXT] | questions [--kind K] | signal JSON (--run RUN --wait NAME | --workflow NAME --channel C) | withdraw --run RUN --wait NAME | hooks | store list [PREFIX] | store set KEY JSON | store delete KEY. A question of a run is the user's to answer: signal an answer only when the user gave it. Changes need a session with full access.",
+        "inputSchema": {"type": "object", "properties": {"args": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 16}}, "required": ["args"], "additionalProperties": false},
+        "annotations": {"title": "Workflow runs", "readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": true},
+    })
+}
+
+/// Runs the tool for a session's agent. A run works in the user's default permission mode, which may be looser than
+/// the session's, so without full access (`limited`) it only looks.
+pub(crate) fn call(app: &AppHandle, input: &Value, limited: bool) -> Result<Value, String> {
+    let args: Vec<String> = serde_json::from_value(input["args"].clone()).map_err(|_| "Pass args, a list of words.")?;
+    if limited && !looks(&args) {
+        return Err("A workflow does not run in this session's permission mode. Without full access this session can only list and show runs.".into());
+    }
+    workflow_request(app, &args)
+}
+
+/// Whether the command changes nothing and tells no secret address.
+fn looks(args: &[String]) -> bool {
+    matches!(args.first().map(String::as_str), Some("list" | "show" | "questions")) || matches!(args, [store, list, ..] if store == "store" && list == "list")
+}
+
+/// Whether the `summary` of a run has this tag and is about this subject.
+pub(super) fn about(run: &Value, tag: Option<&str>, subject: Option<&str>) -> bool {
+    tag.is_none_or(|value| run["tags"].as_array().is_some_and(|tags| tags.iter().any(|tag| tag == value)))
+        && subject.is_none_or(|value| run["subject"] == value || run["subject"]["id"] == value || run["subject"]["url"] == value)
+}
+
+pub(super) fn summary(run: &Run) -> Value {
     let state = run.checkpoint.as_ref().unwrap_or(&Value::Null);
-    json!({"id":run.id,"title":run.title,"status":run.status,"workflow":run.workflow,"tags":state["tags"],"subject":state["subject"],"wait":state["name"],"session":run.session,"createdAt":run.created_at})
+    json!({"id":run.id,"title":run.title,"status":run.status,"workflow":run.workflow,"tags":state["tags"],"subject":state["subject"],"wait":state["name"],"session":run.session,"key":run.key,"detail":run.error.as_ref().or(run.reason.as_ref()),"createdAt":run.created_at,"endedAt":run.ended_at})
 }
 fn execute(inner: &Inner, args: &[String]) -> Result<Value, String> {
     let engine = &inner.engine;
@@ -63,11 +90,7 @@ fn execute(inner: &Inner, args: &[String]) -> Result<Value, String> {
                 .runs(None, true)
                 .iter()
                 .map(summary)
-                .filter(|run| {
-                    flag(flags, "--status").is_none_or(|value| run["status"] == value)
-                        && flag(flags, "--tag").is_none_or(|value| run["tags"].as_array().is_some_and(|tags| tags.iter().any(|tag| tag == value)))
-                        && flag(flags, "--subject").is_none_or(|value| run["subject"] == value || run["subject"]["id"] == value || run["subject"]["url"] == value)
-                })
+                .filter(|run| flag(flags, "--status").is_none_or(|value| run["status"] == value) && about(run, flag(flags, "--tag"), flag(flags, "--subject")))
                 .collect::<Vec<_>>();
             Ok(json!(runs))
         }
@@ -125,8 +148,15 @@ fn execute(inner: &Inner, args: &[String]) -> Result<Value, String> {
             }
             Ok(json!({"accepted":true}))
         }
-        ("store", [sub]) if sub == "list" => engine.workflow_store(None),
-        ("store", [sub, key, value]) if sub == "set" && !key.trim().is_empty() => engine.workflow_store(Some((key, parse(value)?))),
+        ("store", [sub, prefix @ ..]) if sub == "list" && prefix.len() < 2 => {
+            let mut store = engine.workflow_store(&Value::Null)?;
+            if let (Some(prefix), Some(entries)) = (prefix.first(), store.as_object_mut()) {
+                entries.retain(|key, _| key.starts_with(prefix));
+            }
+            Ok(store)
+        }
+        ("store", [sub, key, value]) if sub == "set" && !key.trim().is_empty() => engine.workflow_store(&json!({key: {"value": parse(value)?}})),
+        ("store", [sub, key]) if sub == "delete" => engine.workflow_store(&json!({key: null})),
         ("hooks", []) => {
             let view = engine.view(inner.listener_view(), now)?;
             if let Some(denial) = view.webhook_denial {
@@ -143,5 +173,17 @@ fn execute(inner: &Inner, args: &[String]) -> Result<Value, String> {
             Ok(json!(hooks))
         }
         _ => Err("Unknown workflow command or missing arguments. Run workflow --help.".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_limited_session_only_looks() {
+        let looks = |words: &str| looks(&words.split(' ').map(String::from).collect::<Vec<_>>());
+        assert!(["list --status paused", "show r1", "questions", "store list a"].into_iter().all(looks));
+        assert!(!["start a", "resume r1", "cancel r1", "signal 1", "withdraw", "store set a 1", "store delete a", "store", "hooks", ""].into_iter().any(looks));
     }
 }

@@ -243,6 +243,107 @@ mod tests {
         }
     }
 
+    fn flow(options: &str, body: &str, request: Value) -> Result<Value, String> {
+        let mut request = request;
+        request["source"] = json!(format!(r#"export default T3.workflow("flow",{{version:1{options}}},Effect.fn(function*(){{{body}}}));"#));
+        evaluate(request)
+    }
+
+    #[test]
+    fn a_failure_is_data_for_try_and_a_time_that_is_up_is_none() {
+        let tried = flow("", r#"return yield* T3.step.try("a",{returns:Schema.Int},Effect.fail("down"));"#, json!({})).unwrap();
+        assert_eq!(tried["result"], json!({"outcome":"failed","reason":"down"}));
+        assert_eq!(flow("", r#"return yield* T3.step.try("a",{returns:Schema.Int},Effect.succeed(1));"#, json!({})).unwrap()["result"], json!({"outcome":"done","value":1}));
+
+        let agent = r#"const one=yield* T3.agent.try("fix",{brief:"x",returns:Schema.Int,timeout:"1 minute"});
+            if(one.outcome==="done")return one.value;
+            return yield* T3.agent("again",{brief:one.reason});"#;
+        let asked = flow("", agent, json!({})).unwrap();
+        assert_eq!((&asked["agent"]["attempt"], &asked["agent"]["timeoutMs"], &asked["agent"]["fresh"]), (&json!(true), &json!(60_000), &json!(false)));
+        assert_eq!(flow("", agent, json!({"history":{"fix":{"value":3,"thread":"s1"}}})).unwrap()["result"], 3);
+        let next = flow("", agent, json!({"history":{"fix":{"failed":"late","thread":"s1"}}})).unwrap();
+        assert_eq!((&next["agent"]["brief"], &next["agent"]["fresh"]), (&json!("late"), &json!(true)));
+        assert_eq!(flow("", agent, json!({"history":{"fix":{"value":"three"}}})).unwrap()["name"], "again");
+
+        let wait = r#"yield* T3.sleep("nap","2 days");return Option.isNone(yield* T3.wait("go",{returns:Schema.Null,timeout:"1 hour"}));"#;
+        assert_eq!(flow("", wait, json!({})).unwrap()["wait"], json!({"sleep":true,"timeoutMs":172_800_000}));
+        assert_eq!(flow("", wait, json!({"history":{"nap":{"@expired":true}}})).unwrap()["wait"]["timeoutMs"], 3_600_000);
+        assert_eq!(flow("", wait, json!({"history":{"nap":{"@expired":true},"go":{"@expired":true}}})).unwrap()["result"], true);
+        assert_eq!(flow("", wait, json!({"history":{"nap":{"@expired":true},"go":null}})).unwrap()["result"], false);
+        assert_eq!(flow("", r#"return yield* T3.skip("old");"#, json!({})).unwrap()["skipped"], "old");
+    }
+
+    #[test]
+    fn a_step_saves_its_store_writes_with_its_result_or_not_at_all() {
+        let body = |end: &str| {
+            format!(
+                r#"const count=T3.store.entry("count",Schema.Int);const old=T3.store.entry("old",Schema.Int);
+                return yield* T3.step("add",{{}},Effect.gen(function*(){{
+                    yield* count.update(now=>Option.isNone(now)?1:now.value+1);yield* old.delete;
+                    const seen=yield* count.get;{end}
+                    return [seen.value,Option.isNone(yield* old.get)];
+                }}));"#
+            )
+        };
+        let saved = flow("", &body(""), json!({"store":{"count":4,"old":1}})).unwrap();
+        assert_eq!((&saved["result"], &saved["store"]), (&json!([5, true]), &json!({"count":{"value":5},"old":null})));
+        let failed = flow("", &body("yield* Effect.fail('no');"), json!({"store":{"count":4}})).unwrap();
+        assert!(failed["failure"].is_string());
+        assert_eq!(failed["store"], json!({}));
+    }
+
+    #[test]
+    fn a_step_goes_on_after_each_answer_of_the_engine_and_repeats_only_what_failed() {
+        let body = r#"return yield* T3.step("fan",{retry:{times:1}},Effect.gen(function*(){
+            const one=yield* T3.start("other",{n:1},{key:"k1"});
+            const two=yield* T3.signal({workflow:"other",channel:"go"},one.runId);
+            return [one.runId,two];
+        }));"#;
+        let first = flow("", body, json!({})).unwrap();
+        assert_eq!((&first["name"], &first["call"]), (&json!("fan@call:0"), &json!({"op":"start","workflow":"other","input":{"n":1},"key":"k1"})));
+        let mut history = json!({"fan@call:0":{"ok":{"runId":"r2"}}});
+        let second = flow("", body, json!({"history":history})).unwrap();
+        assert_eq!((&second["name"], &second["call"]["value"]), (&json!("fan@call:1"), &json!("r2")));
+        history["fan@call:1"] = json!({"failed":"offline"});
+        // The one try it has left asks for the failed call again, and counts itself.
+        let again = flow("", body, json!({"history":history})).unwrap();
+        assert_eq!((&again["name"], &again["retry"]["tries"]["fan"]), (&json!("fan@call:1"), &json!(1)));
+        let last = flow("", body, json!({"history":history,"tries":{"fan":1}})).unwrap();
+        assert!(last["failure"].as_str().unwrap().contains("offline"));
+        assert_eq!(last["history"], json!({"fan@call:0":{"ok":{"runId":"r2"}}}));
+        history["fan@call:1"] = json!({"ok":"buffered"});
+        let done = flow("", body, json!({"history":history})).unwrap();
+        assert_eq!((&done["result"], &done["history"]), (&json!(["r2", "buffered"]), &json!({"fan":["r2","buffered"]})));
+    }
+
+    #[test]
+    fn a_merge_names_the_commit_that_was_read() {
+        let body = r#"return yield* T3.step("merge",{returns:Schema.Unknown},T3.pullRequests.act({project:"/demo",url:"https://example.test/a/b/pull/7"},"merge",{mergeMethod:"squash"}));"#;
+        assert_eq!(flow("", body, json!({})).unwrap()["call"]["tool"], "pull_request_read");
+        let merge = flow("", body, json!({"history":{"merge@call:0":{"ok":{"headSha":"abc"}}}})).unwrap();
+        assert_eq!(merge["call"], json!({"op":"tracker","project":"/demo","tool":"pull_request_merge","input":{"url":"https://example.test/a/b/pull/7","expectedHeadSha":"abc","method":"squash"}}));
+    }
+
+    #[test]
+    fn on_end_runs_once_for_every_way_a_run_ends() {
+        let options = r#",onEnd:(_,end)=>T3.store.entry("end",Schema.Unknown).set([end.id,end.outcome,end.reason??null])"#;
+        for (body, cancelled, outcome) in [
+            ("return 1;", Value::Null, json!(["r1", "completed", null])),
+            (r#"yield* T3.stop("enough");"#, Value::Null, json!(["r1", "stopped", "enough"])),
+            (r#"yield* T3.skip("old");"#, Value::Null, json!(["r1", "skipped", "old"])),
+            (r#"yield* T3.agent("never",{brief:"x"});"#, json!("user"), json!(["r1", "cancelled", "user"])),
+        ] {
+            let ended = flow(options, body, json!({"runId":"r1","cancelled":cancelled})).unwrap();
+            assert_eq!(ended["store"]["end"]["value"], outcome);
+            assert!(ended["agent"].is_null());
+            let again = flow(options, body, json!({"runId":"r1","cancelled":cancelled,"history":ended["history"]})).unwrap();
+            assert_eq!(again["store"], json!({}), "{outcome}");
+        }
+        // A run that waits has not ended.
+        assert_eq!(flow(options, r#"yield* T3.agent("work",{brief:"x"});"#, json!({})).unwrap()["store"], json!({}));
+        assert_eq!(flow(",resumeAfter:['1 minute']", "return 1;", json!({})).unwrap()["resumeAfter"], json!([60_000]));
+    }
+
     #[test]
     fn what_the_runtime_lacks_is_refused_by_name() {
         let refused = |options: &str, body: &str, names: &str| {
@@ -254,20 +355,20 @@ mod tests {
             };
             assert!(said.contains(names), "{options} {body}: {state:?}");
         };
-        for name in ["sleep", "skip", "invoke", "signal", "signalAll", "start", "runs"] {
-            refused("", &format!("const {{ {name} }} = T3;"), &format!("T3.{name} is not available"));
-        }
-        refused("", r#"yield* T3.step.try("a",{returns:Schema.String},Effect.succeed("x"))"#, "T3.step.try is not available");
-        refused("", r#"yield* T3.agent.try("a",{brief:"x"})"#, "T3.agent.try is not available");
-        refused("", r#"yield* T3.step("a",{returns:Schema.Record},Effect.succeed("x"))"#, "Schema.Record is not available");
+        refused("", "const { exec } = T3;", "T3.exec is not available");
+        refused("", r#"yield* T3.step("a",{returns:Schema.Date},Effect.succeed("x"))"#, "Schema.Date is not available");
+        refused("", r#"yield* T3.step("onEnd",{},Effect.succeed("x"))"#, "reserved");
+        refused("", r#"yield* T3.start("other",1,{key:"k"})"#, "belongs inside a step");
+        refused("", r#"yield* T3.store.entry("k",Schema.Int).set(1)"#, "belongs inside a step");
+        refused("", r#"yield* T3.sleep("a","Infinity")"#, "needs an end");
         refused("", r#"yield* T3.step("a",{return:Schema.String},Effect.succeed("x"))"#, "does not support return");
         refused("", r#"yield* T3.ask("a",{title:"x",choices:["y"],expires:"1 day"})"#, "does not support expires");
         refused("", r#"yield* T3.ask("a",{title:"x",choices:[{value:"y",label:"z"}]})"#, "does not support label");
-        refused("", r#"yield* T3.wait("a",{returns:Schema.String,timeout:"1 day"})"#, "does not support timeout");
+        refused("", r#"yield* T3.wait("a",{returns:Schema.String,until:"1 day"})"#, "does not support until");
         refused("", r#"yield* T3.agent("a",{brief:"x",issue:"y"})"#, "does not support issue");
         refused("", r#"yield* T3.within("p",{limit:1,size:2},Effect.succeed(1))"#, "does not support size");
-        refused(",onEnd:()=>{}", "", "does not support onEnd");
-        refused(",resumeAfter:['1 minute']", "", "does not support resumeAfter");
+        refused(",onEnd:5", "", "onEnd is a function");
+        refused(",resumeAfter:['soon']", "", "as a duration");
         refused(",triggers:[T3.daily('09:00',{days:[1]})]", "", "does not support days");
         refused(",triggers:[T3.webhook('x',{secret:'y'})]", "", "does not support secret");
     }
@@ -390,7 +491,7 @@ workflow(
         assert_eq!(run(source, project, history.clone()).unwrap()["name"], "upgrade");
         assert!(run(&source.replace("thread: audit.thread", "thread: {threadId:'other'}"), project, history).is_err());
         assert!(run(source, "/other", json!({})).is_err());
-        for option in ["environment", "model", "runtimeMode", "interactionMode", "workspace", "timeout", "quiet"] {
+        for option in ["environment", "model", "runtimeMode", "interactionMode", "workspace", "quiet"] {
             let modified = source.replace("project:", &format!("{option}:'other', project:"));
             assert!(run(&modified, project, json!({})).is_err(), "{option}");
         }

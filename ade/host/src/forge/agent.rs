@@ -199,9 +199,13 @@ pub(super) fn desk(app: &AppHandle, meta: &SessionMeta) -> Result<Desk, String> 
     if place.dir != std::path::Path::new(&meta.cwd) {
         return Err("The session moved to a different folder.".into());
     }
+    desk_at(place)
+}
+
+pub(super) fn desk_at(place: Place) -> Result<Desk, String> {
     let reach = place.reach().map_err(Blocked::message)?;
     if !reach.repo.contains('/') {
-        return Err("This session's folder has no repository remote.".into());
+        return Err("This folder has no repository remote.".into());
     }
     Ok(Desk { place, reach })
 }
@@ -552,7 +556,7 @@ impl Desk {
         }
     }
 
-    fn call(&self, tool: &str, input: Value) -> Result<Value, String> {
+    pub(super) fn call(&self, tool: &str, input: Value) -> Result<Value, String> {
         match tool {
             "pull_request_read" => {
                 let (on, read) = split(input)?;

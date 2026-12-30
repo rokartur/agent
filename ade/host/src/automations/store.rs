@@ -101,6 +101,8 @@ pub struct Signal {
     pub channel: String,
     pub payload: Value,
     pub expires: u64,
+    #[serde(default)]
+    pub untrusted: bool,
 }
 
 #[derive(Clone, Debug)]

@@ -377,6 +377,16 @@ pub struct Run {
     /// The webhook delivery that caused it.
     #[serde(default)]
     pub delivery: Option<String>,
+    /// Its input or a signal came from a run that a webhook or a tracker item started.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[specta(skip)]
+    pub untrusted: bool,
+}
+
+impl Run {
+    pub fn is_untrusted(&self) -> bool {
+        self.untrusted || matches!(self.cause, Cause::Webhook | Cause::Opened)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]

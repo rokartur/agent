@@ -713,7 +713,7 @@ pub fn workflow_cli(args: &[String]) -> Option<i32> {
     }
     if args.get(2).is_none_or(|arg| matches!(arg.as_str(), "--help" | "-h")) {
         println!(
-            "workflow start NAME [--input JSON] [--key KEY] | list [--status STATUS] [--tag TAG] [--subject ID] | show RUN | resume RUN | cancel RUN [--reason TEXT]\nworkflow questions [--kind KIND] | signal JSON (--run RUN --wait NAME | --workflow NAME --channel CHANNEL) | withdraw --run RUN --wait NAME [--reason TEXT]\nworkflow hooks | store list | store set KEY JSON"
+            "workflow start NAME [--input JSON] [--key KEY] | list [--status STATUS] [--tag TAG] [--subject ID] | show RUN | resume RUN | cancel RUN [--reason TEXT]\nworkflow questions [--kind KIND] | signal JSON (--run RUN --wait NAME | --workflow NAME --channel CHANNEL) | withdraw --run RUN --wait NAME [--reason TEXT]\nworkflow hooks | store list [PREFIX] | store set KEY JSON | store delete KEY"
         );
         return Some(0);
     }

@@ -127,6 +127,13 @@ const Schema = strict("Schema", {
   Number: Number.isFinite,
   Int: Number.isSafeInteger,
   Void: (x) => x == null,
+  Null: (x) => x === null,
+  NullOr: (check) => (x) => x === null || check(x),
+  Record: (key, check) => (x) =>
+    !!x &&
+    typeof x === "object" &&
+    !Array.isArray(x) &&
+    Object.entries(x).every((entry) => key(entry[0]) && check(entry[1])),
   Literal: (value) => (x) => x === value,
   Literals: (values) => (x) => values.includes(x),
   optional: (check) => (x) => x === undefined || check(x),
@@ -142,7 +149,7 @@ const check = (schema, value, name) => {
   return value;
 };
 const validName = (name) => {
-  if (typeof name !== "string" || !name.trim() || name.startsWith("@pool:") || name.length > 255)
+  if (typeof name !== "string" || !name.trim() || /^@pool:|@call:/.test(name) || name.length > 255)
     throw new Error("Invalid or reserved step name: " + name);
   return name;
 };
@@ -187,6 +194,97 @@ const checkpoint = (name, body) =>
     return snapshot(state.history[name]);
   });
 let shared;
+// Store writes of the step that runs; they are saved with its result, or not at all.
+let pending;
+let inside;
+const inStep = (what) => {
+  if (!recording) throw new Error(what + " belongs inside a step.");
+};
+const CALL = "@call:";
+const forgetCalls = (step, which) => {
+  for (const key of Object.keys(state.history))
+    if (key.startsWith(step + CALL) && which(state.history[key])) delete state.history[key];
+};
+// Something only the engine can do. The step runs again from its top once the answer is saved.
+const call = (op, args) =>
+  operation(function* () {
+    inStep("T3." + op);
+    const name = inside.name + CALL + inside.calls++;
+    const answer = state.history[name];
+    if (!answer) return yield { call: { op, ...args }, name, retry: { tries: { [inside.name]: inside.tried } } };
+    if (answer.failed != null) throw new Error(answer.failed);
+    return snapshot(answer.ok);
+  });
+const runStep = (name, options, body, attempt) =>
+  checkpoint(name, function* () {
+    const what = 'step("' + name + '")';
+    checkOptions(what, options, ["returns", "retry"]);
+    const retry = retryOf(what + "'s retry", options?.retry);
+    let tried = tries[name] ?? 0;
+    const before = shared;
+    try {
+      recording += 1;
+      for (;;) {
+        let value;
+        shared = Object.assign(Object.create(null), before);
+        pending = {};
+        inside = { name, tried, calls: 0 };
+        try {
+          value = yield* body;
+        } catch (error) {
+          // What succeeded is not done twice; what failed is tried again.
+          forgetCalls(name, (answer) => answer.failed != null);
+          if (tried >= retry.times) throw error;
+          tried += 1;
+          if (!retry.wait) continue;
+          // The engine runs the workflow again after the wait, so a restart in between loses nothing.
+          const again = { tries: { [name]: tried }, afterMs: retry.wait(tried) };
+          return yield { failure: String(error), name, retry: again };
+        }
+        check(options?.returns, value, name);
+        forgetCalls(name, () => true);
+        Object.assign(state.store, pending);
+        return attempt ? { outcome: "done", value } : value;
+      }
+    } catch (error) {
+      shared = before;
+      if (attempt) return { outcome: "failed", reason: String(error?.message ?? error) };
+      return yield { failure: String(error), name };
+    } finally {
+      recording -= 1;
+    }
+  });
+const write = (key, value) => {
+  inStep("A store write");
+  if (typeof key !== "string" || !key.trim()) throw new Error("A store entry needs a key.");
+  if (value === undefined) delete shared[key];
+  else shared[key] = snapshot(value);
+  pending[key] = value === undefined ? null : { value: snapshot(value) };
+};
+const read = (key, schema) =>
+  Object.hasOwn(shared, key) ? Option.some(check(schema, snapshot(shared[key]), key)) : Option.none();
+/** A workflow is named by its file, with or without the ending. */
+const fileOf = (workflow) => {
+  if (typeof workflow !== "string" || !workflow.trim())
+    throw new Error("Name a workflow by its file, such as \"release\".");
+  return workflow;
+};
+const EXPIRED = "@expired";
+const track = (item, tool, input) => {
+  const project = item?.project ?? item?.projectId;
+  if (typeof project !== "string") throw new Error("Name the project of this issue or pull request.");
+  return call("tracker", { project, tool, input: snapshot(input) });
+};
+const on = (item, input) => ({ url: item?.url, ...input });
+const rowsOf = (tool, field, options, allowed) =>
+  operation(function* () {
+    checkOptions(tool, options, ["project", ...allowed]);
+    const { project, labels = [], ...input } = options;
+    const found = yield* track(options, tool, input);
+    return found[field]
+      .map((row) => ({ ...row, projectId: project }))
+      .filter((row) => labels.every((label) => row.labels?.includes(label)));
+  });
 const opened = (type, options) => {
   const keys = ["project", "query", ...(type === "issues" ? ["labels"] : [])];
   if (
@@ -251,31 +349,187 @@ function trackerEntry(row) {
 let registered;
 let selectedProject;
 let lastAgentThread;
+const timeoutOf = (what, timeout) => {
+  const ms = timeout == null ? Infinity : durationOf(what + "'s timeout", timeout);
+  return ms === Infinity ? undefined : ms;
+};
+const ownStep = (name) => {
+  if (name === "onEnd") throw new Error("The step name onEnd is reserved for the workflow's cleanup.");
+  return name;
+};
+const runAgent = (name, options, attempt) =>
+  operation(function* () {
+    const result = yield* checkpoint(name, function* () {
+      // The desktop owns the local agent's command, permissions and workspace.
+      // Never silently run an imported remote or read-only task in a different context.
+      if (options.project != null && options.project !== selectedProject)
+        throw new Error(
+          "The agent step requires a different project. Select that project before starting.",
+        );
+      if (
+        options.thread != null &&
+        (options.thread.environment != null ||
+          !lastAgentThread ||
+          options.thread.threadId !== lastAgentThread)
+      )
+        throw new Error("An agent can only continue this run's local thread.");
+      checkOptions('agent("' + name + '")', options, [
+        "brief",
+        "returns",
+        "title",
+        "project",
+        "thread",
+        "timeout",
+      ]);
+      if (typeof options.brief !== "string" || !options.brief.trim())
+        throw new Error("Agent steps need a brief");
+      return yield {
+        agent: {
+          brief: options.brief,
+          title: options.title || name,
+          typed: !!options.returns,
+          attempt,
+          // Without `thread` a step after the first one gets a thread of its own.
+          fresh: options.thread == null && lastAgentThread != null,
+          timeoutMs: timeoutOf('agent("' + name + '")', options.timeout),
+        },
+        name,
+      };
+    });
+    const threadId = typeof result.thread === "string" ? result.thread : result.thread?.threadId;
+    lastAgentThread = threadId ?? lastAgentThread;
+    const thread = threadId ? { thread: { threadId } } : {};
+    if (result.failed != null) return { outcome: "failed", reason: result.failed, ...thread };
+    try {
+      check(options.returns, result.value, name);
+      return { ...(attempt ? { outcome: "done" } : {}), ...result, ...thread };
+    } catch (error) {
+      if (attempt) return { outcome: "failed", reason: String(error?.message ?? error), ...thread };
+      delete state.history[name];
+      return yield { name, invalidAgent: String(error) };
+    }
+  });
 const T3 = strict("T3", {
-  issues: strict("T3.issues", { opened: (options) => opened("issues", options) }),
-  pullRequests: strict("T3.pullRequests", { opened: (options) => opened("pullRequests", options) }),
+  issues: strict("T3.issues", {
+    opened: (options) => opened("issues", options),
+    list: (options) => rowsOf("list_issues", "issues", options, ["state", "query", "limit", "labels"]),
+    read: (issue) => track(issue, "read_issue", on(issue)),
+    comment: (issue, body) => track(issue, "comment_on_issue", on(issue, { body })),
+    setState: (issue, name) => track(issue, "set_issue_state", on(issue, { state: name })),
+    create: ({ project, ...input }) => track({ project }, "create_issue", input),
+  }),
+  pullRequests: strict("T3.pullRequests", {
+    opened: (options) => opened("pullRequests", options),
+    list: (options) => rowsOf("pull_request_list", "pullRequests", options, ["state", "query", "limit"]),
+    read: (pr) => track(pr, "pull_request_read", on(pr, { include: ["body", "checks", "comments"] })),
+    comment: (pr, body) => track(pr, "pull_request_respond", on(pr, { body })),
+    act: (pr, action, options) =>
+      operation(function* () {
+        checkOptions("pullRequests.act", options, ["mergeMethod"]);
+        const edit = {
+          close: { state: "closed" },
+          reopen: { state: "open" },
+          ready: { ready: true },
+          draft: { ready: false },
+        };
+        if (action !== "merge") {
+          if (!Object.hasOwn(edit, action))
+            throw new Error("pullRequests.act takes merge, " + Object.keys(edit).join(", ") + ".");
+          return yield* track(pr, "pull_request_update", on(pr, edit[action]));
+        }
+        const { headSha } = yield* track(pr, "pull_request_read", on(pr));
+        const method = options?.mergeMethod;
+        return yield* track(pr, "pull_request_merge", on(pr, { expectedHeadSha: headSha, method }));
+      }),
+    wait: (name, pr, options) =>
+      operation(function* () {
+        const what = 'pullRequests.wait("' + name + '")';
+        checkOptions(what, options, ["until", "timeout"]);
+        if (!["checks", "merged", "closed"].includes(options?.until))
+          throw new Error(what + " waits until checks, merged or closed.");
+        const poll = {
+          project: pr?.project ?? pr?.projectId,
+          url: pr?.url,
+          until: options.until,
+          timeoutMs: timeoutOf(what, options.timeout),
+        };
+        const at = yield* checkpoint(name, function* () {
+          return yield { poll, name };
+        });
+        return at[EXPIRED] ? Option.none() : Option.some(at);
+      }),
+  }),
   Issue: forgeItem,
+  IssueDetail: forgeItem,
   PullRequest: forgeItem,
+  PullRequestStanding: Schema.Struct({ state: Schema.String, checks: Schema.String, url: Schema.String }),
   wait: (name, options) =>
     operation(function* () {
-      checkOptions('wait("' + name + '")', options, ["returns", "channel"]);
-      if (options.channel != null) validName(options.channel);
-      const wait = { channel: options.channel };
+      checkOptions('wait("' + name + '")', options, ["returns", "channel", "timeout"]);
+      if (options?.channel != null) validName(options.channel);
+      const timeoutMs = timeoutOf('wait("' + name + '")', options?.timeout);
+      const wait = { channel: options?.channel, timeoutMs };
       const reply = yield* checkpoint(name, function* () {
         return yield { wait, name };
       });
+      if (reply?.[EXPIRED]) return Option.none();
       try {
-        return Option.some(check(options.returns, reply, name));
+        return Option.some(check(options?.returns, reply, name));
       } catch (error) {
         delete state.history[name];
         return yield { wait, name, invalidSignal: String(error) };
       }
     }),
+  sleep: (name, duration) =>
+    operation(function* () {
+      const timeoutMs = durationOf('sleep("' + name + '")', duration);
+      if (timeoutMs === Infinity) throw new Error('sleep("' + name + '") needs an end.');
+      yield* checkpoint(name, function* () {
+        return yield { wait: { sleep: true, timeoutMs }, name };
+      });
+    }),
+  invoke: (name, workflow, payload) =>
+    checkpoint(name, function* () {
+      return yield { invoke: { workflow: fileOf(workflow), input: snapshot(payload) }, name };
+    }),
+  start: (workflow, payload, options) =>
+    operation(function* () {
+      checkOptions("start", options, ["key"]);
+      if (typeof options?.key !== "string" || !options.key.trim())
+        throw new Error("start needs a key: the same key starts one run.");
+      const input = snapshot(payload);
+      return yield* call("start", { workflow: fileOf(workflow), input, key: options.key });
+    }),
+  runs: (options) =>
+    operation(function* () {
+      const allowed = ["workflow", "status", "keyPrefix", "tag", "subject", "limit", "before"];
+      checkOptions("runs", options, allowed);
+      return yield* call("runs", { filter: snapshot(options ?? {}) });
+    }),
+  cancel: (run, reason) => call("cancel", { run, reason }),
+  signal: (address, value, options) =>
+    operation(function* () {
+      checkOptions("signal's address", address, ["runId", "wait", "workflow", "channel"]);
+      checkOptions("signal", options, ["ttl"]);
+      const ttlMs = timeoutOf("signal's ttl", options?.ttl);
+      return yield* call("signal", { address, value: snapshot(value), ttlMs });
+    }),
+  signalAll: (address, value) =>
+    operation(function* () {
+      checkOptions("signalAll's address", address, ["workflow", "channel"]);
+      return yield* call("signalAll", { address, value: snapshot(value) });
+    }),
   store: strict("T3.store", {
     entry: (key, schema) => ({
-      get: compute(() =>
-        Object.hasOwn(shared, key) ? Option.some(check(schema, shared[key], key)) : Option.none(),
-      ),
+      get: compute(() => read(key, schema)),
+      set: (value) => compute(() => write(key, check(schema, value, key))),
+      delete: compute(() => write(key, undefined)),
+      update: (next) =>
+        compute(() => {
+          const value = next(read(key, schema));
+          write(key, value === undefined ? undefined : check(schema, value, key));
+          return read(key, schema);
+        }),
     }),
     entries: (prefix, schema) =>
       compute(() =>
@@ -284,6 +538,8 @@ const T3 = strict("T3", {
           .sort()
           .map((key) => ({ key, value: check(schema, shared[key], key) })),
       ),
+    // A step saves all of its writes or none, so the whole of it is a transaction already.
+    transaction: (effect) => effect,
   }),
   workflow: (name, options, body) => {
     checkOptions('workflow("' + name + '")', options, [
@@ -293,6 +549,8 @@ const T3 = strict("T3", {
       "triggers",
       "asks",
       "concurrency",
+      "onEnd",
+      "resumeAfter",
     ]);
     if (registered) throw new Error("Use one workflow per file.");
     registered = { name: validName(name), options, body };
@@ -330,74 +588,16 @@ const T3 = strict("T3", {
     compute(() => {
       state.tags = values.map(String);
     }),
-  step: strict("T3.step", (name, options, body) =>
-    checkpoint(name, function* () {
-      const what = 'step("' + name + '")';
-      checkOptions(what, options, ["returns", "retry"]);
-      const retry = retryOf(what + "'s retry", options?.retry);
-      let tried = retry.wait ? (tries[name] ?? 0) : 0;
-      try {
-        recording += 1;
-        for (;;) {
-          let value;
-          try {
-            value = yield* body;
-          } catch (error) {
-            if (tried >= retry.times) throw error;
-            tried += 1;
-            if (!retry.wait) continue;
-            // The engine runs the workflow again after the wait, so a restart in between loses nothing.
-            const again = { tries: { [name]: tried }, afterMs: retry.wait(tried) };
-            return yield { failure: String(error), name, retry: again };
-          }
-          return check(options?.returns, value, name);
-        }
-      } catch (error) {
-        return yield { failure: String(error), name };
-      } finally {
-        recording -= 1;
-      }
+  step: strict(
+    "T3.step",
+    Object.assign((name, options, body) => runStep(ownStep(name), options, body), {
+      try: (name, options, body) => runStep(ownStep(name), options, body, true),
     }),
   ),
-  agent: strict("T3.agent", (name, options) =>
-    operation(function* () {
-      const result = yield* checkpoint(name, function* () {
-        // The desktop owns the local agent's command, permissions and workspace.
-        // Never silently run an imported remote or read-only task in a different context.
-        if (options.project != null && options.project !== selectedProject)
-          throw new Error(
-            "The agent step requires a different project. Select that project before starting.",
-          );
-        if (
-          options.thread != null &&
-          (options.thread.environment != null ||
-            !lastAgentThread ||
-            options.thread.threadId !== lastAgentThread)
-        )
-          throw new Error("An agent can only continue this run's local thread.");
-        checkOptions('agent("' + name + '")', options, [
-          "brief",
-          "returns",
-          "title",
-          "project",
-          "thread",
-        ]);
-        if (typeof options.brief !== "string" || !options.brief.trim())
-          throw new Error("Agent steps need a brief");
-        return yield {
-          agent: { brief: options.brief, title: options.title || name, typed: !!options.returns },
-          name,
-        };
-      });
-      try {
-        check(options.returns, result.value, name);
-        lastAgentThread =
-          typeof result.thread === "string" ? result.thread : result.thread?.threadId;
-        return lastAgentThread ? { ...result, thread: { threadId: lastAgentThread } } : result;
-      } catch (error) {
-        delete state.history[name];
-        return yield { name, invalidAgent: String(error) };
-      }
+  agent: strict(
+    "T3.agent",
+    Object.assign((name, options) => runAgent(name, options), {
+      try: (name, options) => runAgent(name, options, true),
     }),
   ),
   ask: (name, options) =>
@@ -413,9 +613,7 @@ const T3 = strict("T3", {
       const asks = registered.options.asks;
       if (asks && question.kind != null)
         question.kindLabel = Object.hasOwn(asks, question.kind) ? asks[question.kind] : "Other";
-      const timeoutMs =
-        timeout == null ? Infinity : durationOf(what + "'s timeout", timeout);
-      if (timeoutMs !== Infinity) question.timeoutMs = timeoutMs;
+      question.timeoutMs = timeoutOf(what, timeout);
       const reply = yield* checkpoint(name, function* () {
         return yield { question, name };
       });
@@ -424,6 +622,10 @@ const T3 = strict("T3", {
   stop: (reason) =>
     operation(function* () {
       return yield { stopped: String(reason) };
+    }),
+  skip: (reason) =>
+    operation(function* () {
+      return yield { skipped: String(reason) };
     }),
   within: (pool, options, body) =>
     operation(function* () {
@@ -462,7 +664,12 @@ function __advance(definition, input) {
     pools: Object.create(null),
     triggers: options.triggers || [],
     concurrency: options.concurrency,
+    onEnd: options.onEnd != null,
+    resumeAfter: options.resumeAfter?.map((wait) => durationOf("resumeAfter", wait)),
+    store: {},
   };
+  if (options.onEnd != null && typeof options.onEnd !== "function")
+    throw new Error("onEnd is a function.");
   if (
     options.concurrency != null &&
     (!Number.isSafeInteger(options.concurrency) || options.concurrency < 1)
@@ -474,7 +681,21 @@ function __advance(definition, input) {
       ? { scheduledAt: new Date(input.payload.scheduledAt).toISOString() }
       : input.payload;
   const payload = check(options.payload, input.opened ? trackerEntry(data) : data, "payload");
-  const result = body(payload, { id: input.runId })[Symbol.iterator]().next();
-  if (result.done) check(options.returns, result.value, "workflow result");
-  return { ...state, ...(result.done ? { done: true, result: result.value } : result.value) };
+  const run = { id: input.runId };
+  let end = { cancelled: input.cancelled };
+  if (input.cancelled == null) {
+    const result = body(payload, run)[Symbol.iterator]().next();
+    if (result.done) check(options.returns, result.value, "workflow result");
+    end = result.done ? { done: true, result: result.value } : result.value;
+  }
+  const outcome = end.done
+    ? "completed"
+    : ["stopped", "skipped", "cancelled"].find((outcome) => end[outcome] != null);
+  if (outcome && options.onEnd) {
+    state.pools = Object.create(null);
+    const cleanup = options.onEnd(payload, { ...run, outcome, reason: end[outcome] });
+    const cleaned = runStep("onEnd", {}, cleanup)[Symbol.iterator]().next();
+    if (!cleaned.done) return { ...state, ...cleaned.value };
+  }
+  return { ...state, ...end };
 }
