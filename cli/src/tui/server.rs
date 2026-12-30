@@ -754,7 +754,7 @@ mod tests {
         socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         let stream = listener.incoming().next().unwrap().unwrap();
         let (events, inbox) = mpsc::channel();
-        let serving = std::thread::spawn(move || serve_client(7, 42, stream, &events));
+        std::thread::spawn(move || serve_client(7, 42, stream, &events));
         writeln!(socket, "{}", json!({"protocol": wire::PROTOCOL, "size": [80, 24], "env": {}})).unwrap();
         let next = || inbox.recv_timeout(Duration::from_secs(5)).unwrap();
         let Msg::Attached(mut client) = next() else { panic!("no terminal attached") };
@@ -777,14 +777,20 @@ mod tests {
         assert!(matches!(next(), Msg::CaughtUp));
         draw(&mut client, 20);
         client.queue("<title>");
-        let leaving = std::thread::spawn(move || client.switch("studio", false));
+        let (left, leaving) = mpsc::channel();
+        std::thread::spawn(move || {
+            client.switch("studio", false);
+            left.send(()).unwrap();
+        });
         let newest = read()["output"].as_str().unwrap().to_string();
         assert!(newest.starts_with(&(1..=20).map(|n| format!("<{n}>")).collect::<String>()) && newest.contains(" 20\x1b"));
         assert_eq!(read(), json!({"output": "<title>"}));
         assert_eq!(read(), json!({"switch": "studio"}));
-        leaving.join().unwrap();
-        serving.join().unwrap();
-        assert!(matches!(next(), Msg::Detached(7)) && inbox.try_recv().is_err());
+        leaving.recv_timeout(Duration::from_secs(5)).unwrap();
+        // As a terminal does after a goodbye: on Windows the session's own shutdown does not wake its reader.
+        drop((socket, lines));
+        assert!(matches!(next(), Msg::Detached(7)));
+        assert_eq!(inbox.recv_timeout(Duration::from_secs(5)).err(), Some(RecvTimeoutError::Disconnected));
         std::fs::remove_file(&path).unwrap();
     }
 
