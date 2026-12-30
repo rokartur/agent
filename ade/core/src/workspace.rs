@@ -292,7 +292,10 @@ pub fn run(mut command: Command, input: Option<&[u8]>, limit: Duration) -> Resul
     if watchdog.join().unwrap_or(false) {
         return Err(format!("{program} ran past {} s and was stopped", limit.as_secs()));
     }
-    if let Some(Err(error)) = written {
+    // A program that ends without reading its input, as `codex` without a login does, says why itself.
+    if let Some(Err(error)) = written
+        && error.kind() != std::io::ErrorKind::BrokenPipe
+    {
         return Err(format!("Cannot write to {program}: {error}"));
     }
     output.map_err(|error| format!("Cannot run {program}: {error}"))
@@ -1576,6 +1579,16 @@ mod tests {
         assert!(checkout_available(&nested));
         std::fs::remove_dir(&nested).unwrap();
         assert!(!checkout_available(&nested));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_that_ends_without_reading_its_input_says_why_itself() {
+        let mut command = Command::new("sh");
+        command.args(["-c", "echo 'Sign in first' >&2; exit 3"]);
+        // More than a pipe holds, so the write cannot end before the program does.
+        let output = run(command, Some(&[b'x'; 1 << 20]), Duration::from_secs(20)).unwrap();
+        assert_eq!((output.status.code(), output.stderr.as_slice()), (Some(3), b"Sign in first\n".as_slice()));
     }
 
     #[test]
