@@ -406,3 +406,37 @@ pub async fn workflow_run_resume(app: AppHandle, run: String) -> Result<(), Stri
 pub async fn workflow_run_cancel(app: AppHandle, run: String, reason: Option<String>) -> Result<(), String> {
     change(app, move |inner| inner.engine.cancel(inner.host()?, &run, reason.as_deref(), now_ms())).await
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BINDINGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../web/src/automations-bindings.ts");
+
+    /// The web's types for this module follow the Rust ones: `UPDATE_BINDINGS=1 cargo test -p ade-host` rewrites them.
+    #[test]
+    fn automation_bindings_match_the_rust_types() {
+        let types = specta_util::Remapper::new().dangerous_bigints_as_number().remap_types(
+            specta::Types::default()
+                .register::<View>()
+                .register::<TaskDraft>()
+                .register::<Run>()
+                .register::<Upcoming>()
+                .register::<Delivery>()
+                .register::<SettingsPatch>()
+                .register::<WebhookAddress>()
+                .register::<DefinitionText>(),
+        );
+        let header = "// `UPDATE_BINDINGS=1 cargo test -p ade-host` regenerates this file from the Rust types of `ade/host/src/automations/model.rs`.";
+        let bindings = specta_typescript::Typescript::default().header(header).export(&types, specta_serde::PhasesFormat).unwrap();
+        if std::env::var_os("UPDATE_BINDINGS").is_some() {
+            std::fs::write(BINDINGS, &bindings).unwrap();
+        }
+        // The web's formatter rewrites the file: layout and separators are not compared.
+        let plain = |text: &str| text.chars().filter(|c| !c.is_whitespace() && !matches!(c, ',' | ';' | '|' | '*' | '/')).collect::<String>();
+        assert!(
+            plain(&std::fs::read_to_string(BINDINGS).unwrap_or_default()) == plain(&bindings),
+            "ade/web/src/automations-bindings.ts is stale: run UPDATE_BINDINGS=1 cargo test -p ade-host, then oxfmt on it"
+        );
+    }
+}

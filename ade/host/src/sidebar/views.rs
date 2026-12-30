@@ -614,6 +614,25 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    const BINDINGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../web/src/sidebar-bindings.ts");
+
+    /// The web's types for this module follow the Rust ones: `UPDATE_BINDINGS=1 cargo test -p ade-host` rewrites them.
+    #[test]
+    fn sidebar_bindings_match_the_rust_types() {
+        let types = specta_util::Remapper::new().dangerous_bigints_as_number().remap_types(specta::Types::default().register::<ViewsState>().register::<SessionView>().register::<Previous>());
+        let header = "// `UPDATE_BINDINGS=1 cargo test -p ade-host` regenerates this file from the Rust types of `ade/host/src/sidebar/views.rs`.";
+        let bindings = specta_typescript::Typescript::default().header(header).export(&types, specta_serde::PhasesFormat).unwrap();
+        if std::env::var_os("UPDATE_BINDINGS").is_some() {
+            std::fs::write(BINDINGS, &bindings).unwrap();
+        }
+        // The web's formatter rewrites the file: layout and separators are not compared.
+        let plain = |text: &str| text.chars().filter(|c| !c.is_whitespace() && !matches!(c, ',' | ';' | '|' | '*' | '/')).collect::<String>();
+        assert!(
+            plain(&std::fs::read_to_string(BINDINGS).unwrap_or_default()) == plain(&bindings),
+            "ade/web/src/sidebar-bindings.ts is stale: run UPDATE_BINDINGS=1 cargo test -p ade-host, then oxfmt on it"
+        );
+    }
+
     fn session(store: &mut Store, id: &str, cwd: &str) -> SessionMeta {
         let meta = SessionMeta { id: id.into(), cwd: cwd.into(), updated: 1, ..SessionMeta::default() };
         store.save_session(meta.clone()).unwrap();

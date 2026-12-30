@@ -16,10 +16,12 @@ use crate::client_access::{End, Outcome, Scope};
 
 use super::access::Access;
 use super::address::Origin;
-use super::hosts::{App, Hosts, Sharing, Ticket};
+use super::batch;
+use super::hosts::{App, Hosts, LinkResult, SessionEvent, Sharing, Ticket};
 use super::inbound::Links;
 use super::model::{self, Pr};
 use super::peer::Failure;
+use super::requests;
 use super::settings::{self, Change, HostSettings};
 use super::wire::{self, Answer, Call, Fault, Transport};
 /// B, the computer worked on: client access's own address in the lab.
@@ -375,4 +377,35 @@ fn a_route_that_answers_as_another_computer_never_receives_the_key() {
     assert!(other.hosts.view().inbound.is_empty());
     // And the route to this computer itself is refused.
     assert!(matches!(other.hosts.link(A, WRONG, Access::Ask, Pr::Off, None), Err(Failure::Failed(message)) if message.contains("this environment")));
+}
+
+/// The web's types for this module follow the Rust ones: `UPDATE_BINDINGS=1 cargo test -p ade-host` rewrites them.
+#[test]
+fn linked_hosts_bindings_match_the_rust_types() {
+    const BINDINGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../web/src/linked-hosts-bindings.ts");
+    let types = specta_util::Remapper::new().dangerous_bigints_as_number().remap_types(
+        specta::Types::default()
+            .register::<super::hosts::LinkedHostsView>()
+            .register::<super::hosts::InvitationTicket>()
+            .register::<LinkResult>()
+            .register::<HostSettings>()
+            .register::<Change>()
+            .register::<super::peer::Forgotten>()
+            .register::<batch::BatchReport>()
+            .register::<super::place::Placement>()
+            .register::<requests::RequestView>()
+            .register::<requests::Answer>()
+            .register::<SessionEvent>(),
+    );
+    let header = "// `UPDATE_BINDINGS=1 cargo test -p ade-host` regenerates this file from the Rust types of `ade/host/src/linked_hosts`.";
+    let bindings = specta_typescript::Typescript::default().header(header).export(&types, specta_serde::PhasesFormat).unwrap();
+    if std::env::var_os("UPDATE_BINDINGS").is_some() {
+        std::fs::write(BINDINGS, &bindings).unwrap();
+    }
+    // Layout and separators are not compared, so a formatter run over the file does not make it stale.
+    let plain = |text: &str| text.chars().filter(|c| !c.is_whitespace() && !matches!(c, ',' | ';' | '|' | '*' | '/')).collect::<String>();
+    assert!(
+        plain(&std::fs::read_to_string(BINDINGS).unwrap_or_default()) == plain(&bindings),
+        "ade/web/src/linked-hosts-bindings.ts is stale: run UPDATE_BINDINGS=1 cargo test -p ade-host, then oxfmt on it"
+    );
 }
