@@ -84,6 +84,98 @@ fn thinking_shows_two_rows_under_a_mark_until_ctrl_o_shows_it_all() {
     let rows = |full| render_item(&reply, 40, false, full, Path::new("/repo")).iter().map(text).collect::<Vec<_>>();
     assert_eq!(rows(false), ["∴ one", "  two", "    … +1 lines (ctrl+o to expand)", "", &format!("{CIRCLE} Done.")]);
     assert_eq!(rows(true), ["∴ one", "  two", "  three", "", &format!("{CIRCLE} Done.")]);
+    // A span drops these control characters, and the line break before one is then the end.
+    assert_eq!(thinking_lines("one\n\u{2}", 40, true).iter().map(text).collect::<Vec<_>>(), ["∴ one"]);
+    assert!(thinking_lines("\u{2}", 40, true).is_empty());
+}
+
+/// Thinking as `thinking_lines` draws it, wrapped in one piece.
+fn wrapped_whole(thinking: &str, width: usize, full: bool) -> Vec<Line> {
+    let mut rows = wrap(&[span(thinking.trim(), MUTED.italic())], width, &vec![span("  ", PLAIN)]);
+    rows[0][0] = span("∴ ", MUTED);
+    let hidden = rows.len().saturating_sub(PREVIEW_LINES);
+    if !full && hidden > 0 {
+        rows.truncate(PREVIEW_LINES);
+        rows.push(vec![span(format!("    … +{hidden} lines (ctrl+o to expand)"), MUTED)]);
+    }
+    rows
+}
+
+/// The rows without their link ids, which are new in every draw.
+fn drawn(lines: &[Line]) -> Vec<Line> {
+    lines.iter().map(|line| line.iter().map(|s| Span { link_id: None, ..s.clone() }).collect()).collect()
+}
+
+#[test]
+fn streamed_thinking_draws_at_every_step_as_it_would_whole() {
+    let home = std::env::temp_dir().join(format!("agent-tui-thinking-stream-{}", std::process::id()));
+    let mut app = test_app(&home);
+    std::fs::remove_dir_all(&home).ok();
+    let start = " \n\n**Plan** the 漢字漢字漢字 e\u{301}e\u{301} and 👩\u{200D}👩\u{200D}👧 in one row\n\n\n- one\ttab\n  two \u{200B} hidden\nم\n\u{200D}ب\r\n";
+    let thinking = format!("{start}see https://a.dev/a/path/that/breaks and\n{}\nlast words  \n\n ", "solid".repeat(50));
+    let other = format!("{start}see something else\nthis time");
+    app.agent_event(Event::Thinking("An older thought\nof two lines".into()));
+    // Each view stays for five chunks: one alone is a plain stream, several are Ctrl+O and a resize in the middle.
+    let stream = |app: &mut App, text: &str, step: usize, views: &[(usize, bool)]| {
+        for (at, chunk) in text.chars().collect::<Vec<_>>().chunks(step).enumerate() {
+            app.agent_event(Event::Thinking(chunk.iter().collect()));
+            if at == 20 {
+                app.agent_event(Event::Text("Half an answer.".into()));
+            }
+            let (width, full) = views[at / 5 % views.len()];
+            // A new view draws every entry again, the older thinking last.
+            for entry in app.entries.iter_mut().rev() {
+                entry.lines(width, false, full, true, Path::new("/"));
+            }
+            let entry = app.entries.last_mut().unwrap();
+            let rows = drawn(entry.lines(width, false, full, true, Path::new("/")));
+            let Item::Assistant { text, thinking } = &entry.item else { panic!("no reply") };
+            let whole = if thinking.trim().is_empty() { Vec::new() } else { drawn(&wrapped_whole(thinking, width, full)) };
+            assert_eq!(rows[..whole.len()], whole, "width {width}, full {full}, after {thinking:?}");
+            assert!(rows.len() == whole.len() || !text.is_empty(), "width {width}, full {full}, after {thinking:?}");
+        }
+    };
+    for views in [&[(30, false)][..], &[(30, true)], &[(9, true)], &[(200, false)], &[(30, false), (30, true), (12, true)]] {
+        for step in [1, 7] {
+            app.push(Item::User("go".into()));
+            stream(&mut app, &thinking[..start.len() + 9], step, views);
+            app.agent_event(Event::Notice("Connection lost, retrying".into()));
+            stream(&mut app, &other, step, views);
+            app.take_back(RewindPoint { at: 0, text: "go".into(), images: Vec::new() });
+            app.push(Item::User("go".into()));
+            stream(&mut app, &thinking, step, views);
+        }
+    }
+}
+
+#[test]
+fn a_chunk_of_thinking_wraps_only_what_follows_the_last_line_break() {
+    let home = std::env::temp_dir().join(format!("agent-tui-thinking-chunk-{}", std::process::id()));
+    let mut app = test_app(&home);
+    std::fs::remove_dir_all(&home).ok();
+    // Every wrap gives a link a new id.
+    let link_id = |app: &mut App| app.transcript_tail(80, 1000).0.iter().flatten().find(|s| s.link.as_deref() == Some("https://a.dev")).unwrap().link_id;
+    app.agent_event(Event::Thinking("https://a.dev\nnext li".into()));
+    let first = link_id(&mut app);
+    app.agent_event(Event::Thinking("ne\nand more".into()));
+    assert_eq!(link_id(&mut app), first);
+    app.agent_event(Event::Text("The answer.".into()));
+    assert_eq!(link_id(&mut app), first);
+}
+
+#[test]
+fn remembered_thinking_is_wrapped_again_for_a_terminal_that_draws_glyphs_wide() {
+    let home = std::env::temp_dir().join(format!("agent-tui-thinking-wide-{}", std::process::id()));
+    let mut app = test_app(&home);
+    std::fs::remove_dir_all(&home).ok();
+    app.expanded = true;
+    app.agent_event(Event::Thinking(format!("{}\nlast", "•".repeat(60))));
+    let bullets = |app: &mut App| app.frame(80, 40).0.iter().filter(|row| text(row).contains('•')).count();
+    assert_eq!(bullets(&mut app), 1);
+    let (mut wide, _lines) = server::Client::fake(1);
+    wide.ambiguous_wide = true;
+    app.add_client(wide);
+    assert_eq!(bullets(&mut app), 2);
 }
 
 #[test]
