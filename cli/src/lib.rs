@@ -10,6 +10,8 @@ mod handover;
 mod headroom;
 mod hook;
 mod image;
+#[cfg(target_os = "macos")]
+mod large_blocks;
 mod local_socket;
 mod mcp;
 mod message;
@@ -34,6 +36,10 @@ use std::path::PathBuf;
 use agent::permissions::{Decision, Mode};
 use agent::{Agent, Event, Saved, Session, modes, prompt, snapshots, usage};
 use api::Client;
+
+#[cfg(target_os = "macos")]
+#[global_allocator]
+static ALLOCATOR: large_blocks::LargeBlocks = large_blocks::LargeBlocks;
 
 const USAGE: &str = concat!(
     "agent v",
