@@ -122,6 +122,18 @@ pub fn owner_tool(app: &AppHandle, name: &str, arguments: &Value) -> Result<Valu
     client_access::as_owner(app, |gate, client| gate::owner_call(&shared, gate, client, name, arguments))
 }
 
+pub use tools::for_threads as thread_tools;
+
+/// Calls one of `thread_tools` as the thread `session`, within the mode that thread runs in.
+pub fn thread_tool(app: &AppHandle, session: &str, name: &str, arguments: &Value) -> Result<Value, String> {
+    let shared = app.try_state::<ExternalMcp>().ok_or("Agent is still starting. Try again shortly.")?.shared.clone();
+    let mut answer = client_access::as_thread(app, session, |gate, client| gate::owner_call(&shared, gate, client, name, arguments))??;
+    match answer["error"]["message"].as_str() {
+        Some(message) => Err(message.to_string()),
+        None => Ok(answer["result"].take()),
+    }
+}
+
 /// Ends the feeds, the event streams and the webhook deliveries as the app quits.
 pub fn stop(app: &AppHandle) {
     if let Some(state) = app.try_state::<ExternalMcp>() {

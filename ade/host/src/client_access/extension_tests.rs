@@ -205,6 +205,46 @@ fn an_app_below_full_access_acts_only_on_sessions_within_its_level() {
     send(&supervised, "/Users/me/notes.md is the file").unwrap();
 }
 
+#[test]
+fn a_thread_acts_within_the_mode_it_runs_in_now_and_works_with_client_access_off() {
+    let lab = Lab::new();
+    lab.context.access.lock().unwrap().set_enabled(false, None).unwrap();
+    let mode = |session: &str, mode: &str| {
+        lab.app.modes.lock().unwrap().insert(session.into(), (String::new(), Some(mode_picker(mode))));
+    };
+    let call = |method: &str, params: Value| {
+        let (gate, client) = thread_gate(&lab.context, "other").unwrap_or_else(|_| panic!("no gate"));
+        gate.call(&client, method, params)
+    };
+    let started = |max_mode: &str| {
+        call("start_session", json!({"command": [], "cwd": "/projects/shared", "requestId": format!("request-{max_mode}")})).unwrap();
+        lab.app.calls.lock().unwrap().iter().rfind(|(method, _)| method == "start_session").unwrap().1["max_mode"].clone()
+    };
+    mode("open", "acceptEdits");
+    mode("other", "ask");
+    assert_eq!(started("ask"), "ask");
+    assert_eq!(refusal(call("send_prompt", json!({"id": "open", "text": "go"}))).1, "mode");
+    assert_eq!(refusal(call("add_project", json!({"path": "/projects/new"}))).1, "mode");
+    assert_eq!(refusal(call("session_records", json!({"id": "secret"}))).0, 404, "a private thread is not there");
+    mode("other", "acceptEdits");
+    assert_eq!(started("accept-edits"), "accept-edits");
+    call("send_prompt", json!({"id": "open", "text": "go"})).unwrap();
+    // The turn runs, so this one waits. By the time it goes its thread is back in ask.
+    call("queue_add", json!({"id": "open", "message": "message-1", "text": "later"})).unwrap();
+    assert_eq!(lab.context.waiting("open")[0].from, "Another thread");
+    mode("other", "plan");
+    call("session_records", json!({"id": "open"})).unwrap();
+    assert_eq!(refusal(call("send_prompt", json!({"id": "open", "text": "go"}))).0, 403);
+    // A workflow is changed only from full access, whatever the session could be raised to.
+    let ceiling = || thread_gate(&lab.context, "other").unwrap_or_else(|_| panic!("no gate")).1.max_mode;
+    assert_eq!(ceiling(), "plan");
+    mode("other", "bypassPermissions");
+    assert_eq!(ceiling(), "full-access");
+    mode("other", "plan");
+    let sender = lab.context.sender("session/other").unwrap();
+    assert!(!sender.allows(Scope::Operate), "a waiting message goes with the mode of that moment");
+}
+
 fn texts(lab: &Lab) -> Vec<String> {
     lab.app.turns.lock().unwrap().iter().map(|turn| turn.text.clone()).collect()
 }

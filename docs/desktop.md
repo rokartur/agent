@@ -145,13 +145,16 @@ The API is a subset of T3 Code's. A file that uses a name or an option outside i
 
 | Call | Options |
 | --- | --- |
-| `workflow(name, options, body)` | `version`, `payload`, `returns`, `triggers`, `asks`, `concurrency` |
-| `step(name, options, effect)` | `returns`, `retry: { times, schedule }` |
+| `workflow(name, options, body)` | `version`, `payload`, `returns`, `triggers`, `asks`, `concurrency`, `onEnd`, `resumeAfter` |
+| `step(name, options, effect)`, `step.try` | `returns`, `retry: { times, schedule }` |
 | `ask(name, options)` | `title`, `choices` (text, or `value`, `description` and `requireReason`), `kind`, `data`, `links` (`label`, `url`), `timeout` |
-| `agent(name, options)` | `brief`, `returns`, `title`, `project`, `thread` |
+| `agent(name, options)`, `agent.try` | `brief`, `returns`, `title`, `project`, `thread`, `timeout` |
 | `within(pool, options, effect)` | `limit` |
-| `wait(name, options)` | `returns`, `channel` |
-| `stop(reason)`, `title(text)`, `subject(…)`, `tags(…)`, `store` | |
+| `wait(name, options)` | `returns`, `channel`, `timeout` |
+| `pullRequests.wait(name, pr, options)` | `until` (`checks`, `merged` or `closed`), `timeout` |
+| `sleep(name, duration)`, `invoke(name, file, payload)` | |
+| `stop(reason)`, `skip(reason)`, `title(text)`, `subject(…)`, `tags(…)` | |
+| Inside a step or `onEnd`: `store`, `start(file, payload, { key })`, `runs(filter)`, `cancel(run, reason)`, `signal(address, value, { ttl })`, `signalAll(address, value)`, and the calls of `issues` and `pullRequests` | |
 | Triggers | `every(interval)` such as `"10 minutes"`, `daily(time, { weekdays })`, `webhook(name)`, `issues.opened` and `pullRequests.opened` (`project`, `query`; `labels` for issues) |
 | Schemas for `payload` | `Tick` for `every` and `daily`, `WebhookRequest`, `Issue`, `PullRequest` |
 
@@ -160,7 +163,10 @@ The API is a subset of T3 Code's. A file that uses a name or an option outside i
 - **Retry.** A step that fails runs again up to `times` more. Without a `schedule` it runs again at once. `Schedule.spaced(gap)` waits the same time before each try, and `Schedule.exponential(gap, factor)` waits longer each time. The waits survive a restart. When the tries are used up, the run fails and Agent tries the whole run again after 5, 20 and 80 minutes. A result that does not match `returns` is not tried again.
 - **Limits.** `within("deploy", { limit: 1 }, …)` is a lock over the whole section: the run keeps its place while it waits for an answer, between steps and before a retry. `concurrency` limits the runs of one workflow the same way. A run that waits for a place reads **Queued**. A paused run gives its places up and waits for them again when you resume it.
 - **Timeout.** When nobody answers a question before its `timeout`, `ask` returns `Option.none()` and the run goes on, also if Agent was closed at that moment. Without a `timeout` the question stays open.
-- **Not supported.** `sleep`, `skip`, `invoke`, `signal`, `start`, `runs`, `step.try`, `agent.try`, a `timeout` for `wait` or `agent`, a model or a workspace for `agent`, `onEnd` and `resumeAfter`. A step name that starts with `@pool:` is reserved and refused.
+- **Threads.** Each `agent` step starts a thread of its own. Pass the `thread` that the step before it returned to go on in that one.
+- **Not supported.** More than one workflow in a file (name another one by its file in `invoke` and `start`), a model, a workspace or a linked environment for `agent`, and a `key` function for `webhook`. Step names with `@pool:` or `@call:` are reserved and refused.
+
+Agents know this API from the built-in skill `durable-workflows`. Turn it off under **Settings → Skills** like any other skill. An agent manages runs with its `workflow` tool; without full access it can only list and show them.
 
 ## Work with issues
 
@@ -179,6 +185,10 @@ An agent in a trusted session on this computer gets tools for the same hosts:
 - `link_issue` links an issue to the session by its URL or number. `list_thread_issues` shows the links and who added them. `unlink_issue` removes a link and leaves the issue as it is.
 
 The tools are limited to the current session and project. They are unavailable in private, remote and child sessions.
+
+## Let an agent work with other threads
+
+An agent in a trusted session on this computer can also list, read, search, start, message, stop and file your other threads, manage their queued messages, and add or change projects. It never starts or acts on a thread in a looser permission mode than its own, only reads in plan mode, and changes projects only with full access. Private threads stay hidden. Bots and sessions started through a link do not get these tools.
 
 ## Add files and format them
 

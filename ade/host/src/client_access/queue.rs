@@ -13,7 +13,7 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
-use super::api::OWNER;
+use super::api::local;
 
 const FILE: &str = "queued-messages.json";
 pub const MAX_PER_SESSION: usize = 50;
@@ -38,7 +38,7 @@ pub struct Entry {
 impl Entry {
     /// Whether it goes on its own: an outside app's does only while `apps` may reach this computer.
     fn goes(&self, session: &str, apps: bool) -> bool {
-        self.session == session && (apps || self.client == OWNER)
+        self.session == session && (apps || local(&self.client))
     }
 }
 
@@ -169,8 +169,8 @@ impl Queue {
 
     /// Stops what outside apps left from going on its own. The sessions it waits in.
     pub fn hold_apps(&self) -> HashSet<String> {
-        self.hold_where(|entry| entry.client != OWNER);
-        self.state.lock().unwrap().entries.iter().filter(|entry| entry.client != OWNER).map(|entry| entry.session.clone()).collect()
+        self.hold_where(|entry| !local(&entry.client));
+        self.state.lock().unwrap().entries.iter().filter(|entry| !local(&entry.client)).map(|entry| entry.session.clone()).collect()
     }
 
     fn hold_where(&self, which: impl Fn(&Entry) -> bool) {

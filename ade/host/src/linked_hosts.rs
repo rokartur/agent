@@ -175,6 +175,11 @@ pub fn agent_mcp_server(app: &AppHandle, store: &Store, meta: &SessionMeta) -> O
     Some(mcp::mcp_server(&exe, &mcp::socket_path(&state.root), &token))
 }
 
+/// Whether a link from another computer started `meta` or a session it came from.
+pub fn from_link(app: &AppHandle, store: &Store, meta: &SessionMeta) -> bool {
+    app.try_state::<LinkedHosts>().is_some_and(|state| state.hosts.started_by_link(&meta.id, &ancestors(store, meta)))
+}
+
 /// The sessions `meta` came from: its parent and what it was forked from, and theirs.
 fn ancestors(store: &Store, meta: &SessionMeta) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();

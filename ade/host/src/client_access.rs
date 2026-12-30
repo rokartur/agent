@@ -508,6 +508,13 @@ pub fn as_owner<T>(app: &AppHandle, ask: impl FnOnce(&Gate<'_>, &Client) -> T) -
     ask(&gate, &client)
 }
 
+/// Calls `ask` as `session`, a thread of this computer, which works with client access off.
+pub fn as_thread<T>(app: &AppHandle, session: &str, ask: impl FnOnce(&Gate<'_>, &Client) -> T) -> Result<T, String> {
+    let context = app.state::<ClientAccess>().context.clone();
+    let (gate, client) = api::thread_gate(&context, session).map_err(|_| "Agent is still starting. Try again shortly.")?;
+    Ok(ask(&gate, &client))
+}
+
 /// Connects client access to the app, and starts the listener when the owner had it on. Called once, at setup.
 pub fn start(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<ClientAccess>();

@@ -493,6 +493,12 @@ fn callable(access: &dyn Access, client: &Client) -> Vec<Shown> {
     shown
 }
 
+/// The tools an agent of this computer gets in its own thread, as MCP lists them. Its widgets it has already, and a
+/// file goes up with a client's token, which a thread has none of.
+pub fn for_threads() -> Vec<Value> {
+    TOOLS.iter().filter(|tool| !["agent_widget_", "agent_attachment_", "agent_thread_send_attachments"].iter().any(|kept| tool.name.starts_with(kept))).map(|tool| Shown::of(tool).listed()).collect()
+}
+
 /// The tools as Settings lists them: what an outside client could get, by the permission it is paired with.
 pub fn views(offers: &dyn Fn(&str) -> bool) -> Vec<ToolView> {
     TOOLS

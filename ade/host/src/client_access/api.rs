@@ -178,6 +178,15 @@ pub const FULL: &[&str] = &["add_project", "create_project", "set_project", "rem
 /// Whose the messages and sessions of this computer's own command line are. No paired client has such an id.
 pub const OWNER: &str = "owner";
 
+/// What the client id of a thread of this computer starts with; the session's id follows. No paired client has one.
+const SESSION: &str = "session/";
+
+/// Whether a client is of this computer itself: its command line or one of its threads. Neither is paired, so both
+/// work with client access off.
+pub fn local(client: &str) -> bool {
+    client == OWNER || client.starts_with(SESSION)
+}
+
 /// What this computer offers beyond the first contract, for a client that asks before it relies on it.
 const FEATURES: &[&str] = &["draft-chunks", "resumable-uploads", "prompt-keys", "followed-sessions"];
 
@@ -1335,6 +1344,9 @@ impl Context {
         if id == OWNER {
             return Some(owner());
         }
+        if let Some(session) = id.strip_prefix(SESSION) {
+            return thread(self, session).ok();
+        }
         self.access.lock().unwrap().clients().iter().find(|client| client.id == id).cloned()
     }
 
@@ -1346,7 +1358,9 @@ impl Context {
 
     /// The messages that wait in `session`, for its own window.
     pub fn waiting(&self, session: &str) -> Vec<super::QueuedMessage> {
-        let label = |id: &str| self.sender(id).map(|client| client.label).filter(|label| !label.is_empty()).unwrap_or_else(|| "An outside app".into());
+        let label = |id: &str| {
+            if id.starts_with(SESSION) { ANOTHER_THREAD.into() } else { self.sender(id).map(|client| client.label).filter(|label| !label.is_empty()).unwrap_or_else(|| "An outside app".into()) }
+        };
         self.queue.of(session).into_iter().map(|entry| super::QueuedMessage { from: label(&entry.client), id: entry.id, text: entry.text, held: entry.held, error: entry.error }).collect()
     }
 
@@ -1424,7 +1438,7 @@ impl Context {
                 let Some(client) = self.sender(&entry.client) else { continue };
                 if let Err((busy, reason)) = self.send_queued(&client, &entry) {
                     again = busy;
-                    let waits = busy && (entry.client == OWNER || self.apps());
+                    let waits = busy && (local(&entry.client) || self.apps());
                     self.queue.back(Entry { held: !waits, error: if busy { String::new() } else { reason }, ..entry });
                 }
                 break;
@@ -1453,6 +1467,24 @@ impl Context {
 fn owner() -> Client {
     let scopes = [Scope::Read, Scope::Operate].map(|scope| scope.name().to_string()).to_vec();
     Client { id: OWNER.into(), label: "This computer".into(), kind: "agent".into(), scopes, max_mode: "full-access".into(), ..Client::default() }
+}
+
+const ANOTHER_THREAD: &str = "Another thread";
+
+/// A thread of this computer as a client: it starts and acts on nothing looser than the mode it runs in now, and in
+/// plan mode only reads.
+fn thread(context: &Context, session: &str) -> Result<Client, Response> {
+    let mode = context.backend()?.modes(session).1.map(|option| option.current).unwrap_or_default();
+    let max_mode = access::ceiling(access::Access::Full, &mode).unwrap_or("plan");
+    let scopes: &[Scope] = if max_mode == "plan" { &[Scope::Read] } else { &[Scope::Read, Scope::Operate] };
+    Ok(Client {
+        id: format!("{SESSION}{session}"),
+        label: ANOTHER_THREAD.into(),
+        kind: "agent".into(),
+        scopes: scopes.iter().map(|scope| scope.name().to_string()).collect(),
+        max_mode: max_mode.into(),
+        ..Client::default()
+    })
 }
 
 #[derive(Deserialize)]
@@ -1705,13 +1737,18 @@ pub struct Gate<'a> {
     origin: String,
     kind: &'static str,
     generation: u64,
-    /// This computer's own command line asks, over a socket only its user can reach. It holds no token.
+    /// This computer's own command line or thread asks, over a socket only its user can reach. It holds no token.
     owner: bool,
 }
 
 /// The gate of this computer's own command line, which passes with client access off, and the client it is there.
 pub fn owner_gate(context: &Arc<Context>) -> (Gate<'_>, Client) {
     (Gate { context, via: &Via::Loopback, origin: String::new(), kind: "agent", generation: 0, owner: true }, owner())
+}
+
+/// The gate of a thread of this computer, which passes with client access off, and the client it is there.
+pub fn thread_gate<'a>(context: &'a Arc<Context>, session: &str) -> Result<(Gate<'a>, Client), Response> {
+    Ok((owner_gate(context).0, thread(context, session)?))
 }
 
 impl Gate<'_> {
@@ -1789,7 +1826,7 @@ impl Gate<'_> {
         if !client.allows(scope) {
             return Err(lacking(scope));
         }
-        if self.owner && client.id == OWNER {
+        if self.owner && local(&client.id) {
             return Ok(());
         }
         if client.kind != self.kind || ((client.terminal_grant || self.kind == "agent") && !self.via.sealed()) {
