@@ -1,5 +1,4 @@
-//! The controls of these pages that the web interface left to the browser: a bare checkbox and select, a `<details>`,
-//! and a text in the monospaced font. They look as Chromium draws them on macOS.
+//! The small parts these pages share: a line that folds, texts, lists and rows.
 
 use std::rc::Rc;
 
@@ -7,60 +6,19 @@ use gpui_kit::base::{self};
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::scroll::ScrollbarAxis;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, HighlightStyle, SharedString, Stateful, StyledText, Subscription, Window, canvas, div, point, px};
+use gpui_kit::{AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, HighlightStyle, SharedString, Stateful, StyledText, Subscription, Window, div, px};
 
 use crate::look::{look, radius, text};
-use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::input::InputState;
 use crate::ui::kit::label::Label;
 use crate::ui::kit::markdown::prose;
-use crate::ui::kit::menu::{Item, Menu};
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::textarea::TextareaState;
-use crate::ui::kit::{focus_ring, focus_visible, part};
+use crate::ui::kit::{focus_ring, focus_visible, fold_mark, part};
 
 fn focus_of(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {
     window.use_keyed_state(id.clone(), cx, |_, cx| cx.focus_handle()).read(cx).clone()
-}
-
-/// `<select>`, its value and an arrow; the options are `(value, label)`.
-pub fn select(
-    id: impl Into<ElementId>,
-    name: impl Into<SharedString>,
-    value: &str,
-    options: Vec<(SharedString, SharedString)>,
-    disabled: bool,
-    change: impl Fn(&SharedString, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    let (id, name, value, change) = (id.into(), name.into(), SharedString::from(value.to_string()), Rc::new(change));
-    let shown = options.iter().find(|(option, _)| *option == value).map(|(_, label)| label.clone()).unwrap_or_default();
-    let (button, now) = (part(&id, "button"), value.clone());
-    Menu::new(id)
-        .disabled(disabled)
-        .trigger(move |trigger| {
-            // The focus must be tracked by the button itself: the menu opens from it with the keyboard.
-            base::Button::new(button)
-                .role(gpui_kit::Role::ComboBox)
-                .track_focus(&trigger.focus)
-                .disabled(disabled)
-                .accessibility_label(name)
-                .aria_value(shown.clone())
-                .data("tag", "select")
-                .data("value", now)
-                .flex()
-                .items_center()
-                .gap(px(2.))
-                .when(disabled, |button| button.opacity(0.7))
-                .child(shown)
-                .child(icon("chevron-down", 13.))
-        })
-        .content(move |items, _, _| {
-            items.items(options.iter().map(|(option, label)| {
-                let (option, change) = (option.clone(), change.clone());
-                Item::new(label.clone()).value(option.clone()).checked(option == value).on_select(move |window, cx| change(&option, window, cx))
-            }))
-        })
 }
 
 /// `<details>`: a line that shows and hides what is under it; it keeps its state while it is on screen.
@@ -105,8 +63,6 @@ impl RenderOnce for Details {
         let focus = focus_of(&self.id, window, cx);
         let ring = focus_visible(&focus, window).then(|| focus_ring(radius::SM, 0., 1., cx));
         let (size, line) = if self.fine { (12., 16.) } else { (14., 20.) };
-        // The triangle stands on the line of the words; beside a picture the browser lifts it.
-        let foot = if self.leading.is_some() { 9.35 } else { 10. - (14. - size) * 0.2 };
         let summary = base::Button::new(self.id.clone())
             .track_focus(&focus)
             .accessibility_label(self.summary.clone())
@@ -117,7 +73,7 @@ impl RenderOnce for Details {
             .w_full()
             .items_center()
             .justify_start()
-            .gap(px(size * 0.854 - 10.))
+            .gap(px(4.))
             .cursor_pointer()
             .on_click(move |_, _, cx| {
                 open.update(cx, |open, cx| {
@@ -125,41 +81,12 @@ impl RenderOnce for Details {
                     cx.notify();
                 })
             })
-            .child(marker(shown, size, foot))
-            // In the browser the middle of a picture and its words sits a little under the middle of the line.
-            .child(div().flex().items_center().gap(px(8.)).when(self.leading.is_some(), |words| words.h(px(21.5)).pt(px(1.5))).children(self.leading).child(self.summary))
+            .child(fold_mark(shown))
+            .child(div().flex().items_center().gap(px(8.)).children(self.leading).child(self.summary))
             .children(ring);
         let weight = if self.strong { 500 } else { 400 };
         div().flex().flex_col().child(text(summary, weight, size, line)).children(shown.then(|| (self.content)(window, cx)))
     }
-}
-
-/// The disclosure triangle of a list marker, in the color of the text of `size` it stands before; `foot` is its lowest line.
-fn marker(open: bool, size: f32, foot: f32) -> impl IntoElement {
-    canvas(
-        |_, _, _| (),
-        move |bounds, (), window, _| {
-            let at = |x: f32, y: f32| bounds.origin + point(px(x), px(y));
-            let mut path = gpui_kit::PathBuilder::fill();
-            let (long, short) = (size * 0.657, size * 0.564);
-            let [a, b, c] = if open {
-                let top = foot - (long + short) / 2.;
-                [at(0., top), at(long, top), at(long / 2., top + short)]
-            } else {
-                [at(0., foot - long), at(short, foot - long / 2.), at(0., foot)]
-            };
-            path.move_to(a);
-            path.line_to(b);
-            path.line_to(c);
-            path.close();
-            let color = window.text_style().color;
-            if let Ok(path) = path.build() {
-                window.paint_path(path, color);
-            }
-        },
-    )
-    .flex_none()
-    .size(px(10.))
 }
 
 /// An element whose text is in the interface's monospaced font.

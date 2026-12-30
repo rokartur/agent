@@ -8,7 +8,6 @@ use std::time::Duration;
 use ade_core::event::{Event, PermissionOption};
 use ade_host::ipc::{self, ChildApproval, Update, children};
 use ade_host::providers::{self, ProviderEntry, ProvidersView, RunPath};
-use gpui_kit::component::input as field;
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, Context, ElementId, Entity, Render, Role, SharedString, Subscription, Task, Window, div, px};
@@ -22,9 +21,10 @@ use super::rows::{Body, Row};
 use crate::host;
 use crate::i18n::{tr, tr_with};
 use crate::live;
-use crate::look::{fade, look, radius, text};
+use crate::look::{look, radius, text};
 use crate::query::{self, Held};
 use crate::ui::kit::button::{Button, Size, Variant};
+use crate::ui::kit::input::Input;
 use crate::ui::kit::native_check::NativeCheck;
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::select::{Choice, Select};
@@ -129,7 +129,8 @@ impl ChildSessions {
         let children = children(&conversation.read(cx).id.clone(), cx);
         let task = tr("Subagent task", cx);
         let prompt = cx.new(|cx| TextareaState::new(window, cx).rows(2).placeholder(task));
-        let model_field = cx.new(|cx| InputState::new(window, cx));
+        let unset = tr("Provider default", cx);
+        let model_field = cx.new(|cx| InputState::new(window, cx).placeholder(unset));
         let heard = [
             cx.observe(&children, |_, _, cx| cx.notify()),
             cx.observe(&conversation, |this, _, cx| {
@@ -240,11 +241,8 @@ impl ChildSessions {
         let choices = config.iter().find(|option| option.category == "model").map(|option| option.choices.clone()).unwrap_or_default();
         let parent = config.iter().find(|option| option.category == "mode").map(|option| option.current.clone()).filter(|mode| !mode.is_empty());
         let offers = self.providers.as_ref().and_then(|(held, _)| held.data(cx)).map(|view| offers(&view.providers)).unwrap_or_default();
-        let surface = look(cx).surface;
-        // A page's own field: its name, and under it the control without a frame.
-        let named = |name: &'static str, control: AnyElement, cx: &App| div().flex().flex_col().child(tr(name, cx)).child(control);
-        let bare = |select: Select| select.bare().w_full().h(px(18.5)).min_h(px(18.5)).rounded(px(0.)).bg(surface).text_size(px(14.)).line_height(px(20.));
         let provider = Select::new("child-provider", tr("Provider", cx), self.provider.clone())
+            .labelled()
             .options(std::iter::once(Choice::new("", tr("Same provider", cx))).chain(offers.into_iter().map(|(id, name)| Choice::new(id, name))))
             .on_change(cx.listener(|this, value: &SharedString, window, cx| {
                 (this.provider, this.model) = (value.clone(), SharedString::default());
@@ -252,18 +250,16 @@ impl ChildSessions {
                 cx.notify();
             }));
         let model = if self.provider.is_empty() && !choices.is_empty() {
-            let select = Select::new("child-model", tr("Subagent model", cx), self.model.clone())
+            Select::new("child-model", tr("Subagent model", cx), self.model.clone())
+                .labelled()
                 .options(std::iter::once(Choice::new("", tr("Provider default", cx))).chain(choices.into_iter().map(|choice| Choice::new(choice.value, choice.name))))
                 .on_change(cx.listener(|this, value: &SharedString, _, cx| {
                     this.model = value.clone();
                     cx.notify();
-                }));
-            bare(select).into_any_element()
+                }))
+                .into_any_element()
         } else {
-            let field = field::Input::new(&self.model_field).appearance(false).bordered(false).focus_bordered(false).aria_label(tr("Subagent model", cx));
-            let hint = self.model_field.read(cx).value().is_empty().then(|| div().absolute().inset_0().text_color(fade(look(cx).foreground, 0.5)).child(tr("Provider default", cx)));
-            let field = field.p_0().h(px(20.)).min_h(px(20.)).text_size(px(14.)).line_height(px(20.));
-            div().relative().flex().items_center().w_full().h(px(20.)).bg(surface).children(hint).child(field).into_any_element()
+            Input::new(&self.model_field, tr("Subagent model", cx)).labelled().into_any_element()
         };
         let toggle = cx.processor(|this: &mut ChildSessions, on: bool, _, cx| {
             this.worktree = on;
@@ -271,12 +267,13 @@ impl ChildSessions {
         });
         let worktree = NativeCheck::new("child-worktree", tr("Create a worktree", cx), self.worktree, toggle).label(tr("Create a worktree", cx));
         let plans = parent.as_deref() == Some("plan");
-        let mode = Select::new("child-mode", tr("Permissions", cx), self.mode.clone()).options([Choice::new("plan", tr("Plan", cx)), Choice::new("ask", tr("Ask", cx)).disabled(plans)]).on_change(
-            cx.listener(|this, value: &SharedString, _, cx| {
+        let mode = Select::new("child-mode", tr("Permissions", cx), self.mode.clone())
+            .labelled()
+            .options([Choice::new("plan", tr("Plan", cx)), Choice::new("ask", tr("Ask", cx)).disabled(plans)])
+            .on_change(cx.listener(|this, value: &SharedString, _, cx| {
                 this.mode = value.clone();
                 cx.notify();
-            }),
-        );
+            }));
         let empty = self.prompt.read(cx).value().trim().is_empty();
         let start = Button::new("child-start")
             .size_of(Size::Sm)
@@ -296,13 +293,13 @@ impl ChildSessions {
             .rounded(radius::LG)
             .border_1()
             .border_color(look(cx).border_subtle)
-            .child(named("Provider", bare(provider).into_any_element(), cx))
-            .child(named("Subagent model", model, cx))
+            .child(provider)
+            .child(model)
             .child(worktree)
             .children(self.worktree.then(|| div().child(tr("The new worktree skips setup scripts and shared files.", cx))))
-            .child(named("Permissions", bare(mode).into_any_element(), cx))
+            .child(mode)
             .children(parent.is_none().then(|| div().child(tr("Confirm permissions in the parent conversation first.", cx))))
-            .child(Textarea::new(&self.prompt, tr("Subagent task", cx)).plain(px(8.)).min_h(px(96.)).rounded(radius::MD).border_color(look(cx).border).bg(gpui_kit::transparent_black()))
+            .child(Textarea::new(&self.prompt, tr("Subagent task", cx)).min_h(px(96.)))
             .child(start)
             .child(review)
             .into_any_element()

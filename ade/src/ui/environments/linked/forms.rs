@@ -17,7 +17,7 @@ use crate::host;
 use crate::i18n::tr;
 use crate::look::{look, radius, text};
 use crate::query::{self, Held};
-use crate::ui::environments::parts::{code, footer, kept_focus, note, one_time_code, plain, problem, radio_dot, sm, small, span, status, wide, xs};
+use crate::ui::environments::parts::{code, footer, kept_focus, note, one_time_code, problem, radio_dot, sm, small, span, status, wide, xs};
 use crate::ui::kit::badge::{Badge, Tone};
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::checkbox::Checkbox;
@@ -72,17 +72,17 @@ fn access_picker(id: &'static str, legend: impl Into<SharedString>, value: Acces
 }
 
 /// Pull request sharing: Off, Read PRs, Read and act.
-pub fn pr_select(name: impl Into<SharedString>, value: Pr, off: bool, change: impl Fn(Pr, &mut App) + 'static, cx: &App) -> Select {
+pub fn pr_select(name: impl Into<SharedString>, value: Pr, off: bool, change: impl Fn(Pr, &mut App) + 'static) -> Select {
     const ALL: [Pr; 3] = [Pr::Off, Pr::Read, Pr::Act];
-    let select = Select::new("pull-requests", name, value.title())
+    Select::new("pull-requests", name, value.title())
+        .w_auto()
         .options(ALL.map(|pr| Choice::new(pr.title(), pr.title())))
         .on_change(move |chosen, _, cx| {
             if let Some(pr) = ALL.into_iter().find(|pr| pr.title() == chosen.as_ref()) {
                 change(pr, cx);
             }
         })
-        .disabled(off);
-    plain(select, cx)
+        .disabled(off)
 }
 
 /// A name and the select it is of, in a line that wraps.
@@ -261,7 +261,7 @@ impl Link {
                     });
                 })
                 .disabled(self.busy);
-            parts.push(choice("Answer with", plain(select, cx)).into_any_element());
+            parts.push(choice("Answer with", select.w_auto()).into_any_element());
         }
         parts
     }
@@ -328,7 +328,7 @@ impl Render for Link {
         )
         .when(again, |form| form.child(sm().text_color(secondary).child("Already linked. Linking again renews it with the access you pick.")))
         .child(access_picker("link-access", "What agents here may do there", self.access, self.busy, set_access, window, cx))
-        .child(choice("Pull requests", pr_select("Pull request sharing", self.pr, self.busy, share, cx)))
+        .child(choice("Pull requests", pr_select("Pull request sharing", self.pr, self.busy, share)))
         .child(div().flex().flex_col().gap(px(8.)).child(back).children(back_access))
         .children(wrong)
         .child(self.end("Link", self.ready(cx), cx))
@@ -561,7 +561,7 @@ impl Render for Invite {
         form()
             .child(Input::new(&self.label, "Computer (optional)").labelled().disabled(self.busy))
             .child(access_picker("invite-access", "What agents there may do here, at most", self.access, self.busy, pick, window, cx))
-            .child(choice("Pull requests", pr_select("Pull request sharing", self.pr, self.busy, share, cx)))
+            .child(choice("Pull requests", pr_select("Pull request sharing", self.pr, self.busy, share)))
             .child(settings)
             .child(sm().text_color(look(cx).text_secondary).child(hint))
             .children((!self.error.is_empty()).then(|| problem("problem", self.error.clone(), cx)))
@@ -675,7 +675,7 @@ impl Render for Several {
         form()
             .child(Textarea::new(&self.text, "Computers").labelled().description(hint).disabled(self.busy))
             .child(access_picker("several-access", "What agents here may do there", self.access, self.busy, pick, window, cx))
-            .child(choice("Pull requests", pr_select("Pull request sharing", self.pr, self.busy, share, cx)))
+            .child(choice("Pull requests", pr_select("Pull request sharing", self.pr, self.busy, share)))
             .children(self.report.as_ref().map(|report| self.report(report, cx)))
             .children((!self.error.is_empty()).then(|| problem("problem", self.error.clone(), cx)))
             .child(footer().child(cancel).child(submit))

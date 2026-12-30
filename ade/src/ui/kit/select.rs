@@ -15,8 +15,8 @@ use gpui_kit::TestSupportExt as _;
 use gpui_kit::base::{ElementExt as _, ScrollbarAxis};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, ElementId, Entity, InspectedPart, Keystroke, MouseMoveEvent, PathBuilder, Pixels, Role, ScrollHandle, SharedString, StyleRefinement, Task, TextRun, Window, canvas, div,
-    point, px, transparent_black,
+    AnyElement, App, Bounds, ElementId, Entity, InspectedPart, Keystroke, MouseMoveEvent, Pixels, Role, ScrollHandle, SharedString, StyleRefinement, Task, Window, canvas, div, point, px,
+    transparent_black,
 };
 
 use super::dropdown_menu::chevron;
@@ -68,13 +68,6 @@ impl Choice {
     }
 }
 
-/// What the page's style gives a `<select>` beside its words.
-#[derive(Clone, Copy)]
-struct Native {
-    padding: f32,
-    border: f32,
-}
-
 type Change = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
 
 /// The style methods write over the control; [`Select::list_style`] over the list.
@@ -90,7 +83,6 @@ pub struct Select {
     options: Vec<Choice>,
     shown: Option<AnyElement>,
     disabled: bool,
-    native: Option<Native>,
     change: Option<Change>,
     style: StyleRefinement,
     list: StyleRefinement,
@@ -109,7 +101,6 @@ impl Select {
             options: Vec::new(),
             shown: None,
             disabled: false,
-            native: None,
             change: None,
             style: StyleRefinement::default(),
             list: StyleRefinement::default(),
@@ -155,23 +146,9 @@ impl Select {
         self
     }
 
-    /// Looks as a page's own `<select>` with a border does: on the ground, as wide as its widest option, and with the
-    /// small arrow of the system at its edge.
-    pub fn native(mut self) -> Select {
-        self.native = Some(Native { padding: 8., border: 1. });
-        self
-    }
-
-    /// Looks as a page's `<select>` without a style: its words and the arrow, in the font its caller gives it.
-    pub fn bare(mut self) -> Select {
-        self.native = Some(Native { padding: 0., border: 0. });
-        self
-    }
-
-    /// As [`Select::bare`], with this much room beside its words and its arrow.
-    pub fn padded(mut self, padding: f32) -> Select {
-        self.native = Some(Native { padding, border: 0. });
-        self
+    /// As high as a small button, and as wide as its value.
+    pub fn small(self) -> Select {
+        text(self, 400, 12., 16.).w_auto().h(px(28.)).min_h(px(28.)).gap(px(4.)).px(px(8.))
     }
 }
 
@@ -305,58 +282,8 @@ fn letter(stroke: &Keystroke) -> Option<String> {
 
 const MOTION: Motion = Motion { enter: duration::STANDARD, exit: duration::INSTANT, slide: duration::STANDARD, from: 6., to: 3., grow: duration::STANDARD, small: 0.97, shrunk: 0.98 };
 
-/// What Blink itself keeps before and after the words of a `<select>`, the arrow's room among it.
-const NATIVE: (f32, f32) = (4., 12.);
-
-/// The style of a page's own `<select>`, under what its caller writes over it.
-fn native(of: Native, options: &[Choice], placeholder: Option<&SharedString>, own: &StyleRefinement, window: &mut Window, cx: &mut App) -> StyleRefinement {
-    let (before, after) = (length(NATIVE.0), length(NATIVE.1));
-    let font = gpui_kit::Font { weight: Default::default(), ..window.text_style().font() };
-    let run = TextRun { len: 0, font, color: Default::default(), background_color: None, underline: None, strikethrough: None };
-    let labels = options.iter().map(|choice| &choice.label).chain(placeholder);
-    let size = own.text.font_size.map_or(px(14.), |size| size.to_pixels(window.rem_size()));
-    let widest = labels.map(|label| f32::from(window.text_system().shape_line(label.clone(), size, &[TextRun { len: label.len(), ..run.clone() }], None).width)).fold(0., f32::max);
-    // Blink gives it whole device pixels.
-    let width = (widest * 2.).ceil() / 2. + before + after + 2. * (of.padding + of.border);
-    let style = StyleRefinement::default()
-        .w(px(width))
-        .flex_none()
-        .h(px(32.))
-        .min_h(px(32.))
-        .pl(px(of.padding + before))
-        .pr(px(of.padding + after))
-        .border(px(of.border))
-        .border_color(look(cx).border)
-        .rounded(radius::LG)
-        .bg(transparent_black());
-    let mut style = style;
-    style.refine(own);
-    // Its line is as high as its font asks, whatever the page says.
-    let (system, font) = (window.text_system(), window.text_system().resolve_font(&run.font));
-    let line = f32::from(system.ascent(font, size)).round() + f32::from(system.descent(font, size)).abs().round();
-    style.line_height(px(line))
-}
-
-/// The arrow of a `<select>`, over the room `native` keeps for it.
-fn arrow(cx: &App) -> impl IntoElement + use<> {
-    let color = look(cx).foreground;
-    let px = |side: f32| px(length(side));
-    let draw = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
-        let mut path = PathBuilder::stroke(px(1.));
-        let middle = bounds.center();
-        path.move_to(point(bounds.left(), middle.y - px(2.)));
-        path.line_to(point(middle.x, middle.y + px(2.)));
-        path.line_to(point(bounds.right(), middle.y - px(2.)));
-        if let Ok(path) = path.build() {
-            window.paint_path(path, color);
-        }
-    };
-    canvas(|_, _, _| (), draw).absolute().right(px(1.5)).top_0().bottom_0().w(px(8.))
-}
-
 impl RenderOnce for Select {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let own = if let Some(of) = self.native { native(of, &self.options, self.placeholder.as_ref(), &self.style, window, cx) } else { self.style };
         let part = |name: &str| ElementId::NamedChild(Arc::new(self.id.clone()), name.to_string().into());
         let popup = Popup::of(self.id.clone(), Kind::Menu, window, cx);
         let state = window.use_keyed_state(part("select"), cx, |_, _| State {
@@ -407,11 +334,10 @@ impl RenderOnce for Select {
             self.placeholder,
             self.shown,
             self.disabled,
-            self.native.is_some(),
             self.description.clone().or(self.described_by),
             open,
             &focus,
-            &own,
+            &self.style,
             &state,
             window,
             cx,
@@ -451,7 +377,6 @@ fn control(
     placeholder: Option<SharedString>,
     shown: Option<AnyElement>,
     disabled: bool,
-    native: bool,
     says: Option<SharedString>,
     open: bool,
     focus: &gpui_kit::FocusHandle,
@@ -473,8 +398,8 @@ fn control(
         (true, _) => look.ring,
         _ => transparent_black(),
     };
-    // A page's own `select` shows the choice that has no value.
-    let empty = value.is_empty() && !(native && chosen.is_some());
+    // A choice may stand for no value, as "All authors" does.
+    let empty = value.is_empty() && chosen.is_none();
     let line = if empty { placeholder } else { chosen.unwrap_or_default() };
     let (direction, before) = state.update(cx, |state, _| {
         state.words[0] = (line.clone(), empty);
@@ -512,8 +437,8 @@ fn control(
         .when(!disabled, |control| {
             control
                 .cursor_pointer()
-                .when(!open && !ring && !native, |control| control.hover(move |style| style.border_color(strong).bg(back)))
-                .when(!open && ring && !native, |control| control.hover(move |style| style.bg(back)))
+                .when(!open && !ring, |control| control.hover(move |style| style.border_color(strong).bg(back)))
+                .when(!open && ring, |control| control.hover(move |style| style.bg(back)))
                 .active(move |style| style.border_color(strong).bg(pressed))
                 .on_key_down(move |event, window, cx| closed_key(&keys, &event.keystroke, window, cx))
         })
@@ -528,7 +453,7 @@ fn control(
                 div().relative().flex_1().min_w_0().child(new).children(old)
             }
         })
-        .map(|control| if native { control.child(arrow(cx)) } else { control.child(div().flex_none().text_color(muted).child(turned)) })
+        .child(div().flex_none().text_color(muted).child(turned))
         .when(ring, |control| control.child(focus_ring(corners, 1., 1., cx)))
         .when(cfg!(debug_assertions) && !open, |control| control.child(told(state)))
         .test_support()

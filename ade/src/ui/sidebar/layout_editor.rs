@@ -86,7 +86,7 @@ impl LayoutEditor {
 
     fn select(&self, id: String, name: SharedString, value: &str, options: Vec<Choice>, make: impl Fn(&str) -> Layout + 'static, cx: &Context<Self>) -> Select {
         let editor = cx.weak_entity();
-        Select::new(SharedString::from(id), name, value.to_string()).options(options).disabled(self.busy).native().on_change(move |value, _, cx| {
+        Select::new(SharedString::from(id), name, value.to_string()).options(options).disabled(self.busy).small().on_change(move |value, _, cx| {
             let next = make(value).stored();
             let _ = editor.update(cx, |editor, cx| editor.save(next, cx));
         })

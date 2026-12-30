@@ -149,12 +149,11 @@ impl Sidebar {
         let this = cx.weak_entity();
         let options = std::iter::once(Choice::new("", tr(name, cx))).chain(choices.into_iter().map(|(value, label)| Choice::new(value, label)));
         let chosen = value.unwrap_or_default();
-        let chip = Select::new(name, tr(name, cx), chosen).options(options).padded(8.).on_change(move |value, window, cx| {
+        let chip = Select::new(name, tr(name, cx), chosen).options(options).small().on_change(move |value, window, cx| {
             let value = Some(value.to_string()).filter(|value| !value.is_empty());
             let _ = this.update(cx, |sidebar, cx| sidebar.show(|view| put(view, value), window, cx));
         });
-        text(chip, 400, 12., 16.)
-            .h(px(24.))
+        chip.h(px(24.))
             .min_h(px(24.))
             .rounded(px(12.))
             .bg(look.surface_muted)

@@ -4,21 +4,18 @@
 use std::ops::Range;
 
 use gpui_kit::base::input::{Rope, RopeExt as _};
-use gpui_kit::base::{self};
 use gpui_kit::component::input::{self as kit, EditorState, InputState};
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, Focusable as _, Hsla, Keystroke, Role, SharedString, Subscription, Window, div, linear_color_stop, linear_gradient, px, rgb, rgba,
-    transparent_black,
-};
+use gpui_kit::{AnyElement, App, Context, Div, Entity, FocusHandle, Focusable as _, Keystroke, Role, SharedString, Subscription, Window, div, px, rgba};
 use regress::{Flags, Regex};
 
+use super::document_view::tool;
 use super::grounds::Mark;
 use super::{editor, editor_keys};
-use crate::look::{fade, look, text};
-use crate::ui::kit::focus_ring;
+use crate::look::{look, text};
+use crate::ui::kit::button::{Button, Size, Variant};
+use crate::ui::kit::input::Input;
 use crate::ui::kit::native_check::NativeCheck;
-use crate::ui::kit::placeholder::tinted;
 
 /// CodeMirror takes no longer selection for what to look for.
 const TAKEN: usize = 100;
@@ -495,140 +492,62 @@ impl Finder {
     }
 }
 
-/// The colors CodeMirror gives its panels, which no theme of the app reaches.
-struct Ink {
-    ground: Hsla,
-    edge: Option<Hsla>,
-    text: Hsla,
-    field: Hsla,
-    field_edge: Hsla,
-    button: [Hsla; 2],
-    pressed: [Hsla; 2],
+fn button(id: &'static str, label: &'static str) -> Button {
+    Button::new(id).size_of(Size::Sm).variant(Variant::Secondary).label(label)
 }
 
-fn ink(dark: bool) -> Ink {
-    let of = |color: u32| Hsla::from(rgb(color));
-    if dark {
-        Ink { ground: of(0x333338), edge: None, text: of(0xffffff), field: transparent_black(), field_edge: of(0x555555), button: [of(0x393939), of(0x111111)], pressed: [of(0x111111), of(0x333333)] }
-    } else {
-        Ink {
-            ground: of(0xf5f5f5),
-            edge: Some(of(0xdddddd)),
-            text: of(0x000000),
-            field: of(0xffffff),
-            field_edge: of(0xc0c0c0),
-            button: [of(0xeff1f5), of(0xd9d9df)],
-            pressed: [of(0xb4b4b4), of(0xd0d3d6)],
-        }
-    }
+/// A field as high as the buttons beside it.
+fn field(state: &Entity<InputState>, label: &'static str) -> Div {
+    div().flex_1().min_w(px(72.)).max_w(px(320.)).child(Input::new(state, label).h(px(28.)).min_h(px(28.)))
 }
 
-/// The font of a panel is the editor's 13 px; its parts have a share of it and their margins one of their own.
-const LETTER: f32 = 9.1;
-const LABEL: f32 = 10.4;
-
-fn button(id: &'static str, label: &'static str, ink: &Ink) -> base::Button {
-    let down = |[from, to]: [Hsla; 2]| linear_gradient(180., linear_color_stop(from, 0.), linear_color_stop(to, 1.));
-    let pressed = down(ink.pressed);
-    let edge = Hsla::from(rgb(0x888888));
-    text(base::Button::new(id), 400, LETTER, 13.65)
-        .accessibility_label(label)
-        .relative()
-        .flex_none()
-        .h(px(19.27))
-        .px(px(LETTER))
-        .py(px(1.82))
-        .border_1()
-        .border_color(edge)
-        .rounded(px(1.))
-        .bg(down(ink.button))
-        .active(move |style| style.bg(pressed))
-        .child(label)
-}
-
-fn field(id: &'static str, state: &Entity<InputState>, label: &'static str, size: f32, wide: f32, high: f32, ink: &Ink, window: &Window, cx: &App) -> Div {
-    let focused = state.focus_handle(cx).is_focused(window);
-    let inside = kit::Input::new(state)
-        .appearance(false)
-        .bordered(false)
-        .focus_bordered(false)
-        .aria_label(label)
-        // The kit gives a height of ours only to fields of many lines.
-        .h_auto()
-        .py_0()
-        .px(px(size / 2.))
-        .text_size(px(size))
-        .line_height(px(size * 1.5))
-        .text_color(ink.text);
-    let inside = tinted(inside, state, Some(fade(ink.text, 0.5)));
-    // The app gives round corners to whatever shows the keyboard's ring.
-    let corner = if focused { 6. } else { 0. };
-    let frame = div().id(id).size_full().flex().items_center().border_1().border_color(ink.field_edge).rounded(px(corner)).bg(ink.field).child(inside);
-    div().relative().flex_none().w(px(wide)).h(px(high)).child(frame).when(focused, |frame| frame.child(focus_ring(px(corner), 0., 1., cx)))
-}
-
-fn close(size: f32) -> base::Button {
-    text(base::Button::new("close"), 400, size, size * 1.5).accessibility_label("close").absolute().right(px(4.)).child("×")
+fn line() -> Div {
+    div().flex().flex_wrap().items_center().gap(px(8.))
 }
 
 impl Finder {
     fn tick(&self, at: usize, name: &'static str, on: bool, cx: &mut Context<Finder>) -> AnyElement {
         let finder = cx.weak_entity();
-        let words = text(div(), 400, LABEL, 15.6).mt(px(3.28 - LABEL * 0.2)).child(name);
-        NativeCheck::new(name, name, on, move |_, _, cx| drop(finder.update(cx, |this, cx| this.toggle(at, cx))))
-            .focus(&self.toggles[at])
-            .flex_none()
-            .items_start()
-            .gap(px(LABEL * 0.2))
-            .h(px(20.07))
-            .pt(px(LABEL * 0.2))
-            .mr(px(LABEL * 0.6))
-            .label(words)
-            .into_any_element()
+        NativeCheck::new(name, name, on, move |_, _, cx| drop(finder.update(cx, |this, cx| this.toggle(at, cx)))).focus(&self.toggles[at]).flex_none().label(name).into_any_element()
     }
 
-    fn searching(&self, ink: &Ink, window: &Window, cx: &mut Context<Finder>) -> AnyElement {
-        let part = |element: AnyElement| div().flex_none().mt(px(LETTER * 0.2)).mb(px(LETTER * 0.2)).mr(px(LETTER * 0.6)).child(element);
+    fn searching(&self, cx: &mut Context<Finder>) -> AnyElement {
         let change = self.editor.read(cx).is_editable().then(|| {
-            [
-                div().w_full().h_0().into_any_element(),
-                part(field("replace-field", &self.replace, "Replace", LETTER, 115.09, 19.27, ink, window, cx).into_any_element()).into_any_element(),
-                part(button("replace", "replace", ink).on_click(cx.listener(|this, _, window, cx| this.replace_next(window, cx))).into_any_element()).into_any_element(),
-                part(button("replace-all", "replace all", ink).on_click(cx.listener(|this, _, window, cx| this.replace_all(window, cx))).into_any_element()).into_any_element(),
-            ]
+            line()
+                .child(field(&self.replace, "Replace"))
+                .child(button("replace", "Replace").on_click(cx.listener(|this, _, window, cx| this.replace_next(window, cx))))
+                .child(button("replace-all", "Replace all").on_click(cx.listener(|this, _, window, cx| this.replace_all(window, cx))))
         });
+        let find = line()
+            .child(field(&self.search, "Find"))
+            .child(tool("previous", "chevron-up", "Previous match".into(), false).on_click(cx.listener(|this, _, window, cx| this.go(false, window, cx))))
+            .child(tool("next", "chevron-down", "Next match".into(), false).on_click(cx.listener(|this, _, window, cx| this.go(true, window, cx))));
+        let how = line()
+            .child(self.tick(0, "Match case", self.query.case, cx))
+            .child(self.tick(1, "Regex", self.query.regexp, cx))
+            .child(self.tick(2, "Whole word", self.query.word, cx))
+            .child(button("all", "Select all").on_click(cx.listener(|this, _, window, cx| this.select_all(window, cx))));
         div()
             .id("search-panel")
             .track_focus(&self.panel)
-            .relative()
             .flex()
-            .flex_wrap()
-            .content_start()
             .items_start()
-            .pt(px(2.))
-            .px(px(6.))
-            .pb(px(4.))
-            .child(part(field("find-field", &self.search, "Find", LETTER, 115.09, 19.27, ink, window, cx).into_any_element()))
-            .child(part(button("next", "next", ink).on_click(cx.listener(|this, _, window, cx| this.go(true, window, cx))).into_any_element()))
-            .child(part(button("previous", "previous", ink).on_click(cx.listener(|this, _, window, cx| this.go(false, window, cx))).into_any_element()))
-            .child(part(button("all", "all", ink).on_click(cx.listener(|this, _, window, cx| this.select_all(window, cx))).into_any_element()))
-            .child(self.tick(0, "match case", self.query.case, cx))
-            .child(self.tick(1, "regexp", self.query.regexp, cx))
-            .child(self.tick(2, "by word", self.query.word, cx))
-            .children(change.into_iter().flatten())
-            .child(close(13.).top_0().on_click(cx.listener(|this, _, window, cx| this.close(window, cx))))
+            .gap(px(8.))
+            .p(px(8.))
+            .child(div().flex().flex_col().flex_1().min_w_0().gap(px(8.)).child(find).child(how).children(change))
+            .child(tool("close-search", "close", "Close find".into(), false).on_click(cx.listener(|this, _, window, cx| this.close(window, cx))))
             .into_any_element()
     }
 
-    fn asking(&self, ink: &Ink, window: &Window, cx: &mut Context<Finder>) -> AnyElement {
+    fn asking(&self, cx: &mut Context<Finder>) -> AnyElement {
+        let ask = line().flex_1().child("Go to line").child(field(&self.line, "Go to line")).child(button("go", "Go").on_click(cx.listener(|this, _, window, cx| this.answered(true, window, cx))));
         div()
             .id("line-panel")
-            .relative()
-            .h(px(26.71))
-            .child(text(div(), 400, LABEL, 15.6).absolute().left(px(6.)).top(px(4.7)).child("Go to line:"))
-            .child(field("line-field", &self.line, "Go to line:", LABEL * 0.7, 92.27, 15.83, ink, window, cx).absolute().left(px(60.)).top(px(5.85)))
-            .child(button("go", "go", ink).absolute().left(px(155.85)).top(px(3.44)).on_click(cx.listener(|this, _, window, cx| this.answered(true, window, cx))))
-            .child(close(14.).top(px(3.)).on_click(cx.listener(|this, _, window, cx| this.answered(false, window, cx))))
+            .flex()
+            .gap(px(8.))
+            .p(px(8.))
+            .child(ask)
+            .child(tool("close-line", "close", "Close go to line".into(), false).on_click(cx.listener(|this, _, window, cx| this.answered(false, window, cx))))
             .into_any_element()
     }
 }
@@ -640,16 +559,16 @@ impl Render for Finder {
             // The marks have the colors of the theme.
             cx.defer_in(window, |finder, _, cx| finder.mark(cx));
         }
-        let ink = ink(dark);
         let said = (!self.said.is_empty()).then(|| div().id("said").role(Role::Status).aria_label(self.said.clone()).absolute().size_0());
-        let asking = self.asking.then(|| self.asking(&ink, window, cx));
-        let searching = self.shown.then(|| self.searching(&ink, window, cx));
-        div()
+        let asking = self.asking.then(|| self.asking(cx));
+        let searching = self.shown.then(|| self.searching(cx));
+        let look = look(cx);
+        text(div(), 400, 12., 16.)
             .relative()
             .w_full()
-            .bg(ink.ground)
-            .text_color(ink.text)
-            .when_some(ink.edge.filter(|_| self.is_open()), |panels, edge| panels.border_t_1().border_color(edge))
+            .bg(look.surface)
+            .text_color(look.foreground)
+            .when(self.is_open(), |panels| panels.border_t_1().border_color(look.border))
             .children(asking)
             .children(searching)
             .children(said)

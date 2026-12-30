@@ -401,7 +401,7 @@ impl ProjectFolders {
                         }
                         cx.notify();
                     });
-                    NativeCheck::new(("proposed", at), path.clone(), self.selected.contains(path), change).items_start().label(path.clone())
+                    NativeCheck::new(("proposed", at), path.clone(), self.selected.contains(path), change).inline().label(path.clone())
                 })
                 .collect();
             let skipped = (!preview.skipped.is_empty()).then(|| status("skipped", format!("Skipped {} missing or unsupported folders.", preview.skipped.len())));

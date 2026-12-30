@@ -388,6 +388,7 @@ impl GitActions {
             .role(Role::Group)
             .aria_label(tr("Create branch", cx))
             .flex()
+            .items_end()
             .gap(px(8.))
             .child(beside(Input::new(&self.branch, tr("New branch", cx)).disabled(locked)))
             .child(Button::new("create").variant(Variant::Secondary).label(tr("Create branch", cx)).disabled(off).on_click(create))
@@ -420,11 +421,11 @@ impl GitActions {
             .aria_label(tr("Publish repository", cx))
             .flex()
             .flex_wrap()
-            .items_center()
+            .items_end()
             .gap(px(8.))
-            .child(host.text_size(px(14.)))
+            .child(host)
             .child(beside(Input::new(&self.name, tr("Repository name", cx))))
-            .child(private)
+            .child(div().flex().h(px(32.)).child(private))
             .child(Button::new("publish-now").variant(Variant::Secondary).label(tr("Publish", cx)).disabled(off).on_click(publish))
             .when(provider.is_none(), |form| {
                 let line = tr("Enable GitHub or GitLab for publishing in Source control & issues.", cx);

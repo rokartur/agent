@@ -1,16 +1,14 @@
-//! What a date or time field opens: Chromium's calendar with its list of months, and its columns of times, in the sizes and
-//! colors of `calendar_picker.css` and `time_picker.css`. They are not the interface's, since Chromium draws them itself.
+//! What a date or time field opens: a calendar with its list of months, and columns of times. They have the sizes and keys
+//! of Chromium's own, in the colors of the interface.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, App, Context, Div, ElementId, ElementOutline, Entity, FocusHandle, FontWeight, Hsla, Keystroke, MouseButton, Role, ScrollEvent, SharedString, Stateful, Window, div, px, rgb, rgba,
-};
+use gpui_kit::{AnyElement, App, Context, Div, ElementId, ElementOutline, Entity, FocusHandle, FontWeight, Hsla, Keystroke, MouseButton, Role, ScrollEvent, SharedString, Stateful, Window, div, px};
 use jiff::ToSpan as _;
 use jiff::civil::{Date, Time};
 
 use super::{DateState, Kind, Part};
 use crate::i18n::{self, tr};
-use crate::look::{look, text};
+use crate::look::{look, radius, text};
 use crate::ui::icons::chromium;
 use crate::ui::kit::overlay::{Close, Initial};
 
@@ -240,55 +238,27 @@ impl DateState {
 }
 
 struct Paint {
-    ground: Hsla,
     ink: Hsla,
     /// The days of the months around.
     faint: Hsla,
     today: Hsla,
     chosen: (Hsla, Hsla),
-    over: (Hsla, Hsla, Hsla),
-    button_over: Hsla,
-    link: Hsla,
+    over: Hsla,
     line: Hsla,
     ring: (f32, Hsla),
 }
 
 fn paint(cx: &App) -> Paint {
-    if look(cx).dark {
-        let (ground, white) = (rgb(0x3b3b3b).into(), gpui_kit::white());
-        let line = rgb(0x858585).into();
-        let over = (rgb(0xd1e6ff).into(), ground, white);
-        Paint {
-            ground,
-            ink: white,
-            faint: white,
-            today: rgb(0x767676).into(),
-            chosen: (rgb(0x99c8ff).into(), ground),
-            over,
-            button_over: rgb(0x545454).into(),
-            link: rgb(0x99c8ff).into(),
-            line,
-            ring: (1., white),
-        }
-    } else {
-        let (ink, over) = (rgb(0x101010).into(), rgba(0x0075ff4d).into());
-        Paint {
-            ground: gpui_kit::white(),
-            ink,
-            faint: rgb(0x767676).into(),
-            today: rgb(0x767676).into(),
-            chosen: (rgb(0x0075ff).into(), gpui_kit::white()),
-            over: (over, ink, gpui_kit::black()),
-            button_over: over,
-            link: rgb(0x0078d4).into(),
-            line: rgb(0xbfbfbf).into(),
-            ring: (2., look(cx).focus_outline),
-        }
+    let look = look(cx);
+    Paint {
+        ink: look.foreground,
+        faint: look.text_muted,
+        today: look.border_strong,
+        chosen: (look.control_on, look.control_glyph),
+        over: look.surface_muted,
+        line: look.border,
+        ring: (2., look.focus_outline),
     }
-}
-
-pub fn ground(cx: &App) -> Hsla {
-    paint(cx).ground
 }
 
 pub fn draw(state: &Entity<DateState>, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -302,8 +272,8 @@ pub fn draw(state: &Entity<DateState>, window: &mut Window, cx: &mut App) -> Any
         }
     });
     let shown = match kind {
-        Kind::Date => whole.child(calendar(state, cx).w(px(218.)).h(px(281.)).border_1().border_color(line).rounded(px(2.))),
-        Kind::Time => whole.child(times(state, window, cx).h(px(260.)).border_1().border_color(line)),
+        Kind::Date => whole.child(calendar(state, cx).w(px(216.)).h(px(279.))),
+        Kind::Time => whole.child(times(state, window, cx).h(px(258.))),
         Kind::DateTime => {
             let columns = div().absolute().right(px(4.)).top(px(13.)).h(px(254.)).child(times(state, window, cx));
             let calendar = calendar(state, cx).w(px(217.)).h(px(280.)).border_r_1().border_color(line);
@@ -320,19 +290,9 @@ fn pressed(state: &Entity<DateState>, act: impl Fn(&mut DateState, &mut Context<
 }
 
 /// A button of the calendar: nothing around it until the pointer is on it.
-fn button(id: &'static str, name: SharedString, window_line: Hsla, over: Hsla, cx: &App) -> Stateful<Div> {
-    div()
-        .id(id)
-        .role(Role::Button)
-        .aria_label(name)
-        .tab_index(0)
-        .focus_visible(outlined(paint(cx).ring))
-        .flex()
-        .items_center()
-        .justify_center()
-        .border_1()
-        .border_color(gpui_kit::transparent_black())
-        .hover(move |style| style.bg(over).border_color(window_line))
+fn button(id: &'static str, name: SharedString, cx: &App) -> Stateful<Div> {
+    let Paint { over, ring, .. } = paint(cx);
+    div().id(id).role(Role::Button).aria_label(name).tab_index(0).focus_visible(outlined(ring)).flex().items_center().justify_center().rounded(radius::SM).hover(move |style| style.bg(over))
 }
 
 fn outlined((width, color): (f32, Hsla)) -> impl FnOnce(gpui_kit::StyleRefinement) -> gpui_kit::StyleRefinement {
@@ -348,7 +308,7 @@ fn calendar(state: &Entity<DateState>, cx: &App) -> Div {
     let Some(picker) = &this.picker else { return whole };
     let (tag, paint, commits) = (this.tag.clone(), paint(cx), this.kind == Kind::Date);
     let written = |day: Date, template: &str| day.to_zoned(jiff::tz::TimeZone::system()).map(|day| i18n::date(&day, template, cx)).unwrap_or_default();
-    let (years, edge) = (picker.years, paint.over.2);
+    let years = picker.years;
 
     let title = div()
         .id("months")
@@ -365,7 +325,7 @@ fn calendar(state: &Entity<DateState>, cx: &App) -> Div {
         .child(chromium("months", 7.).ml(px(4.)).mr(px(1.)))
         .on_click(pressed(state, |state, cx| state.pick(false, cx, |picker| picker.years = Some((picker.month.year(), picker.month.year(), 0.)))));
     let turns = |id: &'static str, name: &'static str, by: i32| {
-        button(id, tr(name, cx), edge, paint.button_over, cx)
+        button(id, tr(name, cx), cx)
             .w(px(28.))
             .h(px(24.))
             .ml(px(4.))
@@ -385,7 +345,7 @@ fn calendar(state: &Entity<DateState>, cx: &App) -> Div {
     let (today, on_table) = (jiff::Zoned::now().date(), picker.table.clone());
     let cells = days.iter().map(|day| {
         let (day, chosen) = (*day, *day == picker.day);
-        let (over, over_ink, over_edge) = paint.over;
+        let over = paint.over;
         div()
             .id(ElementId::Name(day.to_string().into()))
             .role(Role::GridCell)
@@ -395,12 +355,12 @@ fn calendar(state: &Entity<DateState>, cx: &App) -> Div {
             .size(px(CELL))
             .items_center()
             .justify_center()
-            .rounded(px(2.))
+            .rounded(radius::SM)
             .border_1()
             .border_color(if day == today { paint.today } else { gpui_kit::transparent_black() })
             .text_color(if day.first_of_month() == picker.month { paint.ink } else { paint.faint })
             .when(chosen, |cell| cell.bg(paint.chosen.0).text_color(paint.chosen.1).font_weight(FontWeight::BOLD))
-            .when(!chosen, |cell| cell.hover(move |style| style.bg(over).text_color(over_ink).border_color(over_edge)))
+            .when(!chosen, |cell| cell.hover(move |style| style.bg(over)))
             .child(day.day().to_string())
             .on_click(pressed(state, move |state, cx| {
                 state.pick(true, cx, |picker| picker.choose(day));
@@ -423,13 +383,13 @@ fn calendar(state: &Entity<DateState>, cx: &App) -> Div {
         .child(div().flex().flex_wrap().w(px(7. * CELL)).children(cells));
     let foot = |id: &'static str, name: &'static str| {
         let named = tr(name, cx);
-        button(id, named.clone(), edge, paint.button_over, cx).absolute().bottom(px(12.)).h(px(20.)).text_color(paint.link).child(named)
+        button(id, named.clone(), cx).absolute().bottom(px(12.)).h(px(20.)).px(px(4.)).child(named)
     };
-    let clear = foot("clear", "Clear").left(px(20.)).on_click(pressed(state, |state, cx| {
+    let clear = foot("clear", "Clear").left(px(16.)).on_click(pressed(state, |state, cx| {
         state.change(cx, |state| state.values = [None; 6]);
         state.close(cx);
     }));
-    let now = foot("today", "Today").right(px(20.)).on_click(pressed(state, move |state, cx| {
+    let now = foot("today", "Today").right(px(16.)).on_click(pressed(state, move |state, cx| {
         state.pick(true, cx, |picker| picker.choose(today));
         if commits {
             state.close(cx);
@@ -441,7 +401,7 @@ fn calendar(state: &Entity<DateState>, cx: &App) -> Div {
 #[allow(clippy::too_many_arguments)]
 fn month_list(state: &Entity<DateState>, picker: &Picker, unfolded: i16, from: i16, scrolled: f32, paint: &Paint, written: &impl Fn(Date, &str) -> String, cx: &App) -> AnyElement {
     let (today, near) = (jiff::Zoned::now().date().first_of_month(), (scrolled / YEAR).floor() as i16);
-    let dark = look(cx).dark;
+    let ground = look(cx).surface;
     let years = (from + near - 6..from + near + 12).filter(|year| (1..=9999).contains(year)).map(|year| {
         let top = f32::from(year - from) * YEAR - scrolled + if year > unfolded { MONTHS } else { 0. } - if from > unfolded { MONTHS } else { 0. };
         let label = div()
@@ -453,8 +413,8 @@ fn month_list(state: &Entity<DateState>, picker: &Picker, unfolded: i16, from: i
             .pl(px(8.))
             .mb(px(1.))
             .border_b_1()
-            .border_color(rgb(0xcecece))
-            .bg(if dark { paint.ground } else { rgb(0xefefef).into() })
+            .border_color(paint.line)
+            .bg(ground)
             .child(year.to_string())
             .on_click(pressed(state, move |state, cx| {
                 state.pick(false, cx, |picker| {
@@ -471,7 +431,7 @@ fn month_list(state: &Entity<DateState>, picker: &Picker, unfolded: i16, from: i
             let month = |at: i8| {
                 let month = Date::constant(year, at, 1);
                 let chosen = month == picker.day.first_of_month();
-                let (over, over_ink, over_edge) = paint.over;
+                let over = paint.over;
                 div()
                     .id(("month", at as usize))
                     .role(Role::Button)
@@ -482,11 +442,11 @@ fn month_list(state: &Entity<DateState>, picker: &Picker, unfolded: i16, from: i
                     .h(px(32.))
                     .line_height(px(30.))
                     .text_center()
-                    .rounded(px(2.))
+                    .rounded(radius::SM)
                     .border_1()
                     .border_color(if month == today { paint.today } else { gpui_kit::transparent_black() })
                     .when(chosen, |cell| cell.bg(paint.chosen.0).text_color(paint.chosen.1).font_weight(FontWeight::BOLD))
-                    .hover(move |style| style.bg(over).text_color(over_ink).border_color(over_edge))
+                    .when(!chosen, |cell| cell.hover(move |style| style.bg(over)))
                     .child(written(month, "MMM"))
                     .on_click(pressed(state, move |state, cx| {
                         state.pick(true, cx, |picker| {
@@ -520,7 +480,7 @@ fn times(state: &Entity<DateState>, window: &Window, cx: &App) -> Div {
     let this = state.read(cx);
     let whole = div().flex().p(px(1.));
     let Some(picker) = &this.picker else { return whole };
-    let (paint, twelve, dark) = (paint(cx), this.twelve(), look(cx).dark);
+    let (paint, twelve) = (paint(cx), this.twelve());
     let columns = (0..if twelve { 3 } else { 2 }).map(|column| {
         let (count, chosen) = (rows(column, twelve), row(picker.time, column, twelve));
         // The columns begin with what was chosen as it opened; the half of the day, which has two rows, does not turn.
@@ -538,7 +498,7 @@ fn times(state: &Entity<DateState>, window: &Window, cx: &App) -> Div {
                 _ => format!("{row:02}"),
             };
             let on = row == chosen;
-            let (over, over_ink, _) = paint.over;
+            let over = paint.over;
             text(div(), 400, 14., 32.)
                 .id(ElementId::Name(format!("{column}-{label}").into()))
                 .debug_selector(|| format!("time-{column}-{label}"))
@@ -550,15 +510,11 @@ fn times(state: &Entity<DateState>, window: &Window, cx: &App) -> Div {
                 .w(px(52.))
                 .h(px(TIME))
                 .border_2()
-                .border_color(match (on, focused, dark) {
-                    (true, _, true) => gpui_kit::white(),
-                    (true, true, false) => paint.ink,
-                    _ => gpui_kit::transparent_black(),
-                })
-                .rounded(px(2.))
+                .border_color(if on && focused { paint.ring.1 } else { gpui_kit::transparent_black() })
+                .rounded(radius::SM)
                 .text_center()
                 .when(on, |cell| cell.bg(paint.chosen.0).text_color(paint.chosen.1).font_weight(FontWeight::BOLD))
-                .when(!on, |cell| cell.hover(move |style| style.bg(over).text_color(over_ink)))
+                .when(!on, |cell| cell.hover(move |style| style.bg(over)))
                 .child(label)
                 .on_click(pressed(state, move |state, cx| state.pick(true, cx, |picker| picker.put(column, row, twelve))))
         });

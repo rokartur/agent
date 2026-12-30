@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, FontWeight, Hsla, PathBuilder, Pixels, Role, SharedString, Window, canvas, div, point, px, relative, rgb};
+use gpui_kit::{AnyElement, App, Div, FontWeight, Hsla, PathBuilder, Pixels, Role, SharedString, Window, canvas, div, point, px, relative};
 use serde_json::{Map, Value};
 
 use super::prose::plain;
@@ -298,10 +298,11 @@ fn draw_node(node: &Node, window: &mut Window, cx: &mut App) -> AnyElement {
                 .aria_max_numeric_value(1.)
                 .min_w_0()
                 .flex_1()
-                // The browser's own bar of a `<progress>`, in both themes.
-                .h(px(14.))
-                .bg(rgb(0x808080))
-                .child(div().h_full().bg(rgb(0x008000)).w(relative(*fraction as f32)));
+                .h(px(4.))
+                .rounded_full()
+                .overflow_hidden()
+                .bg(look.control_track)
+                .child(div().h_full().rounded_full().bg(look.accent).w(relative(*fraction as f32)));
             let share = format!("{}%", (fraction * 100. + 0.5).floor());
             div().flex().items_center().gap(px(8.)).child(plain(node.label.clone())).child(bar).child(plain(share)).into_any_element()
         }

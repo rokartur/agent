@@ -36,7 +36,7 @@ impl Textarea {
         self
     }
 
-    /// The room over the text, 8 px by default.
+    /// The room over and under the text, 8 px by default.
     pub fn over(mut self, over: Pixels) -> Textarea {
         self.over = over;
         self
@@ -60,7 +60,7 @@ impl Textarea {
     }
 }
 
-/// What the engine keeps over the text.
+/// What the engine keeps over and under the text.
 const OVER: Pixels = px(8.);
 
 /// What it keeps beside the text.
@@ -131,7 +131,7 @@ impl RenderOnce for Textarea {
         let beside = if self.plain.is_some() { px(0.) } else { px(2.) };
         let edges = Edges { left: beside, right: beside, ..Edges::default() };
         let mut inside = kit::Textarea::new(&self.state).appearance(false).bordered(false).disabled(self.field.disabled).readonly(self.field.read_only).aria_label(self.field.label.clone());
-        let style = inner_style(&self.field, edges, cx).mt(self.over - OVER);
+        let style = inner_style(&self.field, edges, cx).my(self.over - OVER);
         let style = match self.plain {
             Some(pad) => {
                 self.field.muted = Some(fade(look(cx).foreground, 0.5));

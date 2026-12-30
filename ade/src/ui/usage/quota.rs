@@ -10,14 +10,14 @@ use ade_host::usage::{UsageAccessState, UsageAgent, UsageLimitWindow, credits};
 use gpui_kit::base;
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, Entity, FontWeight, Role, SharedString, Subscription, Task, Window, div, px, relative, rgb};
+use gpui_kit::{AnyElement, App, Context, Div, Entity, FontWeight, Hsla, Role, SharedString, Subscription, Task, Window, div, px, relative};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::access::answers;
 use super::format;
 use super::model::display;
-use super::parts::{action, ghost, small};
+use super::parts::{action, ghost, heat, small};
 use super::rows::{CardLimit, LimitRows, OpenUsage};
 use crate::host;
 use crate::i18n::{tr, tr_with};
@@ -98,10 +98,8 @@ fn read_hub(url: &str, cx: &mut App) -> Held<HubLimits> {
     query::query(format!("{HUB}{url}"), move |app| ask_hub(app, request.clone()), cx).fresh_for(Duration::from_secs(60), cx)
 }
 
-/// The browser's `<meter>`: a bar half as high as its line, always in its color for a good value.
-fn native_meter(name: &str, percent: f64, cx: &App) -> impl IntoElement + use<> {
-    let dark = look(cx).dark;
-    let (track, line, full) = if dark { (rgb(0x3b3b3b), rgb(0x545454), rgb(0x74b374)) } else { (rgb(0xefefef), rgb(0xcccccc), rgb(0x107c10)) };
+/// A bar `percent` full, with its name for a screen reader.
+fn named_meter(name: &str, percent: f64, color: Hsla, cx: &App) -> impl IntoElement + use<> {
     div()
         .id(SharedString::from(format!("meter {name}")))
         .role(Role::Meter)
@@ -109,11 +107,11 @@ fn native_meter(name: &str, percent: f64, cx: &App) -> impl IntoElement + use<> 
         .aria_min_numeric_value(0.)
         .aria_max_numeric_value(100.)
         .aria_numeric_value(percent)
-        .flex()
-        .items_center()
-        .w_full()
-        .h(px(16.))
-        .child(div().w_full().h(px(8.)).overflow_hidden().rounded_full().border_1().border_color(line).bg(track).child(div().h_full().rounded_full().w(relative((percent / 100.) as f32)).bg(full)))
+        .h(px(8.))
+        .rounded_full()
+        .overflow_hidden()
+        .bg(look(cx).surface_muted)
+        .child(div().h_full().rounded_full().w(relative((percent / 100.) as f32)).bg(color))
 }
 
 /// A text a screen reader hears when it comes: `role="alert"` or `role="status"`.
@@ -273,7 +271,7 @@ impl Quotas {
             let windows = account.windows.iter().map(|of| {
                 let shown = display(of.used, show_used);
                 let resets = of.reset.filter(|at| *at > 0.).map(|at| format!("Resets {}", format::date_time(at as i64, cx)));
-                div().child(div().flex().justify_between().gap(px(8.)).child(of.label.clone()).child(shown.label)).child(native_meter(&of.label, shown.width, cx)).children(resets)
+                div().child(div().flex().justify_between().gap(px(8.)).child(of.label.clone()).child(shown.label)).child(named_meter(&of.label, shown.width, heat(of.used, cx), cx)).children(resets)
             });
             let windows: Vec<_> = windows.collect();
             let reset = account.reset.as_ref().map(|reset| {
@@ -338,7 +336,7 @@ impl Quotas {
                     .flex_col()
                     .gap(px(4.))
                     .child(div().flex().flex_wrap().justify_between().gap(px(4.)).child(of.label.clone()).child(shown.label))
-                    .child(native_meter(&of.label, shown.width, cx))
+                    .child(named_meter(&of.label, shown.width, heat(of.used_percent, cx), cx))
                     .children(resets)
             });
             text(div(), 400, 12., 16.)

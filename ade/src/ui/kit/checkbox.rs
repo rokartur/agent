@@ -83,7 +83,7 @@ impl Checkbox {
 }
 
 /// The three points the check and the dash share, so that one turns into the other, drawn up to `drawn` of their length.
-fn mark(dash: f32, drawn: f32) -> String {
+pub(super) fn mark(dash: f32, drawn: f32) -> String {
     let check = [(4.25, 9.25), (7.25, 12.25), (13.75, 5.75)];
     let line = [(4.75, 9.), (9., 9.), (13.25, 9.)];
     let between = |a: (f32, f32), b: (f32, f32), at: f32| (a.0 + (b.0 - a.0) * at, a.1 + (b.1 - a.1) * at);

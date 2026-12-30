@@ -12,10 +12,7 @@ use ade_host::providers::maintenance::provider_maintenance;
 use ade_host::updates::cli::CliStatus;
 use ade_host::updates::{self as app_updates, CliUpdate, Status, UpdateState};
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, AnyWindowHandle, App, AsyncApp, Bounds, Context, Div, Entity, Global, HighlightStyle, Hsla, PathBuilder, Pixels, Role, SharedString, StyledText, Subscription, Task, Window, canvas,
-    div, point, px,
-};
+use gpui_kit::{AnyElement, AnyWindowHandle, App, AsyncApp, Context, Div, Entity, Global, HighlightStyle, Role, SharedString, StyledText, Subscription, Task, Window, div, px};
 use serde_json::{Value, json};
 
 use super::everything::{self, APP_ITEM, Findings, Item, Kind, Plan, Progress, Progresses, Said, effects, is_asked, is_out_of_reach, plan, tally};
@@ -28,8 +25,8 @@ use crate::ui::environments::parts::{footer, note, problem, sm, wide, words, xs}
 use crate::ui::environments::{Answered, Follow, OfflineCommand, PromptForm, data as environments};
 use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::dialog::{Dialog, Handle, Header, body};
-use crate::ui::kit::focus_visible;
 use crate::ui::kit::markdown::prose;
+use crate::ui::kit::{focus_visible, fold_mark};
 use crate::ui::providers::{self, maintenance::Release};
 use crate::{host, query};
 
@@ -416,8 +413,9 @@ impl UpdateEverything {
             .cursor_pointer()
             .when_some(ring, |summary, ring| summary.border_1().border_color(ring).m(px(-1.)))
             .flex()
-            .gap(px(2.4))
-            .child(triangle(self.skipped, muted))
+            .items_center()
+            .gap(px(4.))
+            .child(fold_mark(self.skipped))
             .child(label)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.skipped = !this.skipped;
@@ -470,19 +468,6 @@ impl UpdateEverything {
 /// Words of 12 px on the baseline of the 14 px beside them.
 fn small() -> Div {
     xs().flex_none().mt(px(3.))
-}
-
-/// Blink's disclosure triangle before a summary of 12 px.
-fn triangle(open: bool, color: Hsla) -> impl IntoElement {
-    let draw = move |bounds: Bounds<Pixels>, _: (), window: &mut Window, _: &mut App| {
-        let mut path = PathBuilder::fill();
-        let corners = if open { [(0., 0.07), (1., 0.07), (0.5, 0.93)] } else { [(0., 0.), (0.87, 0.5), (0., 1.)] };
-        path.add_polygon(&corners.map(|(x, y)| bounds.origin + point(bounds.size.width * x, bounds.size.height * y)), true);
-        if let Ok(path) = path.build() {
-            window.paint_path(path, color);
-        }
-    };
-    canvas(|_, _, _| (), draw).flex_none().mt(px(4.)).size(px(7.92))
 }
 
 fn item_row(item: &Item, progress: Option<&Progress>, cx: &App) -> AnyElement {

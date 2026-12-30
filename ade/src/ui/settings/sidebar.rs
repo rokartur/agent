@@ -8,13 +8,12 @@ use gpui_kit::{AnyElement, App, Div, Entity, Subscription, Window, div, px};
 use jiff::Zoned;
 
 use super::layout::{Row, Save, described, glyph_button, native_select, number_field, ruled, text_button};
-use crate::look::{look, radius};
-use crate::ui::kit::date_field::{DateEvent, DateState, Kind};
+use crate::look::look;
+use crate::ui::kit::date_field::{DateEvent, DateField, DateState, Kind};
 use crate::ui::kit::markdown::prose;
 use crate::ui::kit::select::Choice;
 use crate::ui::kit::switch::Switch;
 use crate::ui::kit::tooltip::Tooltip;
-use crate::ui::sidebar::dialogs::date_field;
 use crate::ui::sidebar::prefs::{self, Prefs, key};
 use crate::ui::sidebar::snooze::{self, Day, Preset};
 
@@ -282,5 +281,5 @@ fn time_field(time: &str, take: impl Fn(String, &mut App) + 'static, window: &mu
         state.update(cx, |state, cx| state.set_value(time, cx));
     }
     kept.update(cx, |kept, _| (kept.value, kept.take) = (time.to_string(), take));
-    date_field(&state, "Time", 14., window, cx).flex_none().rounded(radius::LG).into_any_element()
+    div().flex_none().w(px(144.)).child(DateField::new(&state, "Time")).into_any_element()
 }

@@ -188,7 +188,7 @@ pub fn connection(of: Connection, window: &mut Window, cx: &mut App) -> Option<A
         let changed = Changed { global_mcp: Some(on), ..flip.read(cx).clone() };
         put(&flip, changed, cx);
     });
-    fields.push(text(global.disabled(off), 400, 14., 20.).items_start().label(servers).into_any_element());
+    fields.push(text(global.disabled(off), 400, 14., 20.).inline().label(servers).into_any_element());
     fields.push(muted("Enabled servers from ~/.gemini/config/mcp_config.json may run local commands. Private sessions and model checks skip them.", cx).into_any_element());
     let save = {
         let (told, form, account, saved) = (told.clone(), form.clone(), of.account.clone(), of.saved.clone());

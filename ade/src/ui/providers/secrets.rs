@@ -4,7 +4,7 @@
 use ade_host::secret_provider::secret_provider;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Role, SharedString, Task, Toggled, Window, div, px, rgb};
+use gpui_kit::{AnyElement, App, Entity, Role, SharedString, Task, Toggled, Window, div, px};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -12,8 +12,10 @@ use super::parts::{Told, alert, put, quiet, read, small, status, title};
 use crate::host;
 use crate::look::{look, radius, text};
 use crate::query::{self, Held};
+use crate::ui::environments::parts::{kept_focus, radio_dot};
 use crate::ui::kit::button::Variant;
 use crate::ui::kit::input::Input;
+use crate::ui::kit::part;
 use crate::ui::settings::forms::Draft;
 use crate::ui::settings::layout::{Work, anchor, follow, press};
 use crate::ui::settings::policy;
@@ -119,23 +121,11 @@ fn connection(now: &Settings, window: &mut Window, cx: &mut App) -> Vec<AnyEleme
     [Some(form), active, error].into_iter().flatten().collect()
 }
 
-/// A native radio with its label and what it means.
+/// A radio with its label and what it means.
 fn radio(id: &'static str, label: &'static str, about: &'static str, chosen: bool, disabled: bool, window: &mut Window, cx: &mut App) -> gpui_kit::base::Button {
-    let look = look(cx);
-    let secondary = look.text_secondary;
-    // The web's radio is the browser's own, in the browser's colors.
-    let (accent, border, ground) = if look.dark { (0x99c8ff, 0x858585, 0x3b3b3b) } else { (0x0075ff, 0x767676, 0xffffff) };
-    let dot = div()
-        .flex_none()
-        .size(px(13.))
-        .rounded_full()
-        .border_1()
-        .border_color(rgb(if chosen { accent } else { border }))
-        .bg(rgb(ground))
-        .flex()
-        .items_center()
-        .justify_center()
-        .when(chosen, |dot| dot.child(div().size(px(7.5)).rounded_full().bg(rgb(accent))));
+    let secondary = look(cx).text_secondary;
+    let focus = kept_focus(part(&id.into(), "dot"), window, cx);
+    let dot = radio_dot(part(&id.into(), "mark"), chosen, &focus, window, cx);
     text(press(id, label, radius::SM, 1., window, cx), 400, 14., 20.)
         .role(Role::RadioButton)
         .aria_toggled(if chosen { Toggled::True } else { Toggled::False })

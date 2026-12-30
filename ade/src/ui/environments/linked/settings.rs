@@ -25,7 +25,7 @@ use crate::look::{look, text};
 use crate::query::{self, Held};
 use crate::ui::environments::confirm::{Question, confirm};
 use crate::ui::environments::model::WEIGHTS;
-use crate::ui::environments::parts::{Section, beside, note, panel_text, plain, problem, rows, short_note, sm, small, status, truncated, xs};
+use crate::ui::environments::parts::{Section, beside, note, panel_text, problem, rows, short_note, sm, small, status, truncated, xs};
 use crate::ui::kit::alert::{self, Alert};
 use crate::ui::kit::badge::Tone;
 use crate::ui::kit::button::Variant;
@@ -429,7 +429,7 @@ impl LinkedHostsSettings {
                 .items_center()
                 .gap(px(8.))
                 .child(div().flex_1().min_w_0().child(name).when(!why.is_empty(), |name| name.child(short_note(*why, cx))))
-                .child(plain(select, cx))
+                .child(select.w_auto())
         });
         let weights: Vec<_> = weights.collect();
         let place = self.placement.as_ref().and_then(|placement| placement.data(cx).cloned()).filter(|_| view.balancing).map(|placement| {

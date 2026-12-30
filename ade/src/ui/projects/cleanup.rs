@@ -5,12 +5,13 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, SharedString, Subscription, Window, div, px};
 use serde::{Deserialize, Serialize};
 
-use super::raw::{Details, Text, paragraph, select, small, small_button, status};
+use super::raw::{Details, Text, paragraph, small, small_button, status};
 use crate::host;
 use crate::query::{self, Held};
 use crate::ui::kit::button::Variant;
 use crate::ui::kit::input::Input;
 use crate::ui::kit::native_check::NativeCheck;
+use crate::ui::kit::select::{Choice, Select};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -209,9 +210,11 @@ impl CleanupRules {
         let (environment, this) = (self.environment, cx.entity());
         let Some(editor) = &self.editor else { return div().into_any_element() };
         let off = editor.of.locked || editor.saving;
-        let line = |label: &'static str, control: AnyElement| div().flex().items_center().gap(px(4.)).child(label).child(control);
-        let scope =
-            select("scope", "Cleanup scope", if environment { "environment" } else { "project" }, vec![("project".into(), "Project".into()), ("environment".into(), "Environment".into())], false, {
+        let line = |label: &'static str, control: AnyElement| div().flex().items_center().gap(px(8.)).child(label).child(control);
+        let scope = Select::new("scope", "Cleanup scope", if environment { "environment" } else { "project" })
+            .w_auto()
+            .options([Choice::new("project", "Project"), Choice::new("environment", "Environment")])
+            .on_change({
                 let this = this.clone();
                 move |scope, _, cx| {
                     this.update(cx, |this, cx| {
@@ -225,8 +228,8 @@ impl CleanupRules {
             Mode::Off => "off",
             Mode::Custom => "custom",
         };
-        let modes = vec![("inherit".into(), if environment { "Use defaults" } else { "Inherit" }.into()), ("off".into(), "Off".into()), ("custom".into(), "Custom".into())];
-        let mode = select("mode", "Cleanup mode", mode, modes, off, {
+        let modes = [Choice::new("inherit", if environment { "Use defaults" } else { "Inherit" }), Choice::new("off", "Off"), Choice::new("custom", "Custom")];
+        let mode = Select::new("mode", "Cleanup mode", mode).w_auto().options(modes).disabled(off).on_change({
             let this = this.clone();
             move |mode, _, cx| {
                 this.update(cx, |this, cx| {
@@ -252,10 +255,10 @@ impl CleanupRules {
             };
             let toggle = |id: &'static str, label: &'static str, on: bool, set: fn(&mut Triggers, bool)| {
                 let this = this.clone();
-                NativeCheck::new(id, label, on, move |on, _, cx| this.update(cx, |this, cx| this.edit(|editor, _| set(&mut editor.rules, on), cx))).disabled(off).items_start().label(label)
+                NativeCheck::new(id, label, on, move |on, _, cx| this.update(cx, |this, cx| this.edit(|editor, _| set(&mut editor.rules, on), cx))).disabled(off).inline().label(label)
             };
-            let keep = vec![("any-local-files".into(), "Any local files".into()), ("uncommitted-changes".into(), "Uncommitted changes".into()), ("tracked-changes".into(), "Tracked changes".into())];
-            let keep = select("keep", "Keep when", &editor.rules.worktree_keep_when, keep, off, {
+            let keep = [Choice::new("any-local-files", "Any local files"), Choice::new("uncommitted-changes", "Uncommitted changes"), Choice::new("tracked-changes", "Tracked changes")];
+            let keep = Select::new("keep", "Keep when", editor.rules.worktree_keep_when.clone()).w_auto().options(keep).disabled(off).on_change({
                 let this = this.clone();
                 move |keep, _, cx| this.update(cx, |this, cx| this.edit(|editor, _| editor.rules.worktree_keep_when = keep.to_string(), cx))
             });

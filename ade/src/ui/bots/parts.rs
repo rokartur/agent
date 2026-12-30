@@ -6,7 +6,7 @@ use ade_core::bots::{Bot, BotState};
 use ade_host::bots::{BotChange, View};
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, PathBuilder, Role, SharedString, Stateful, Subscription, Window, canvas, div, point};
+use gpui_kit::{App, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, Role, SharedString, Stateful, Subscription, Window, div};
 
 use super::figure::Figure;
 use super::state::{Acts, bots};
@@ -21,7 +21,7 @@ use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::select::{self, Select};
 use crate::ui::kit::textarea::TextareaState;
 use crate::ui::kit::tooltip::{Keys, Tooltip};
-use crate::ui::kit::{focus_ring, focus_visible, part};
+use crate::ui::kit::{focus_ring, focus_visible, fold_mark, part};
 use crate::ui::nav::{self, BotPlace, Go, Page};
 
 pub use gpui_kit::base::ScrollbarAxis;
@@ -350,13 +350,14 @@ pub fn details(id: impl Into<ElementId>, summary: impl Into<SharedString>, gap: 
         .aria_expanded(shown)
         .flex()
         .items_center()
+        .gap(px(4.))
         .on_click(move |_, _, cx| {
             open.update(cx, |open, cx| {
                 *open = !*open;
                 cx.notify();
             });
         })
-        .child(disclosure(shown))
+        .child(fold_mark(shown))
         .child(summary);
     div().flex().flex_col().gap(px(gap)).child(div().flex().child(head)).when(shown, |details| details.child(content(window, cx)))
 }
@@ -368,27 +369,6 @@ fn open_state(id: &ElementId, window: &mut Window, cx: &mut App) -> Entity<bool>
 /// Whether the `details` of that id, drawn in the same place, is open.
 pub fn is_unfolded(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> bool {
     *open_state(&id.into(), window, cx).read(cx)
-}
-
-/// The browser's own triangle of a `summary` at 14 px, in the color of its words.
-fn disclosure(open: bool) -> impl IntoElement {
-    const SIDE: f32 = 9.24;
-    const TIP: f32 = 0.86 * SIDE;
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            let at = |x: f32, y: f32| bounds.origin + point(px(x), px(y + 5.38));
-            let corners = if open { [at(0., 0.), at(SIDE, 0.), at(SIDE / 2., TIP)] } else { [at(0., 0.), at(TIP, SIDE / 2.), at(0., SIDE)] };
-            let mut path = PathBuilder::fill();
-            path.add_polygon(&corners, true);
-            if let Ok(path) = path.build() {
-                window.paint_path(path, window.text_style().color);
-            }
-        },
-    )
-    .flex_none()
-    .w(px(12.))
-    .h(px(20.))
 }
 
 /// A field with `value` in it.

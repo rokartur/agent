@@ -100,7 +100,7 @@ impl LinkedHostsSettings {
                 let _ = this.update(cx, |this, cx| this.change(move |app| async move { host_side::linked_hosts_share_prs(app.state(), id, pr).await }, cx));
             };
             let color = if tone == Tone::Warning { look(cx).warning } else { look(cx).text_secondary };
-            line().child(heading("Pull requests", cx)).child(pr_select(format!("Pull request sharing with {}", link.label), link.pr, locked, share, cx)).child(xs().text_color(color).child(says))
+            line().child(heading("Pull requests", cx)).child(pr_select(format!("Pull request sharing with {}", link.label), link.pr, locked, share)).child(xs().text_color(color).child(says))
         });
         let label = &link.label;
         let (id, again, renamed, forgotten) = (link.id.clone(), link.id.clone(), link.clone(), link.clone());
@@ -226,7 +226,7 @@ impl LinkedHostsSettings {
                     .child(self.does("revoke", Variant::Danger, "Revoke", self.busy, move |this, window, cx| this.revoke(&revoked, window, cx), cx).name(format!("Revoke {label}"))),
             )
             .child(note(inbound_status(inbound, view.now), cx))
-            .child(line().child(heading("Pull requests", cx)).child(pr_select(format!("Pull request sharing with {label}"), inbound.pr, locked, share, cx)))
+            .child(line().child(heading("Pull requests", cx)).child(pr_select(format!("Pull request sharing with {label}"), inbound.pr, locked, share)))
             .children(settings)
     }
 

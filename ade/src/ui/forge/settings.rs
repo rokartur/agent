@@ -463,7 +463,7 @@ impl SourceControl {
             let apply = move |settings: &mut ForgeSettings, text: &str| edit(settings, &|setting| *of(setting) = text.trim().to_string());
             (show, apply)
         };
-        let mut fields = div().flex().flex_wrap().gap(px(8.));
+        let mut fields = div().flex().flex_wrap().items_end().gap(px(8.));
         let mut logins: Vec<_> = status.iter().flat_map(|status| status.accounts.iter()).filter(|account| account.host.to_lowercase() == host.to_lowercase()).cloned().collect();
         if provider == Provider::Github {
             let mut names: Vec<String> = Vec::new();

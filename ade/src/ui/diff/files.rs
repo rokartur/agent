@@ -12,7 +12,7 @@ use gpui_kit::{AnyElement, ClickEvent, ClipboardItem, Context, Div, Empty, FontW
 use super::Diff;
 use super::model::{Node, tree};
 use super::parts::tiny;
-use crate::look::{fade, look, mono_family};
+use crate::look::{fade, look, mono_family, radius};
 use crate::ui::forge::parts::{pressable, xs};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
@@ -78,7 +78,7 @@ impl Diff {
                         }
                         cx.notify();
                     });
-                    let (summary, _) = pressable(SharedString::from(format!("folder-{key}")), name.clone(), (px(0.), 0.), false, toggle, window, cx);
+                    let (summary, _) = pressable(SharedString::from(format!("folder-{key}")), name.clone(), (radius::SM, 0.), false, toggle, window, cx);
                     let mark = icon(if open { "chevron-down" } else { "chevron-right" }, 12.);
                     let summary = summary
                         .data("tag", "summary")
@@ -122,11 +122,11 @@ impl Diff {
         };
         let word = if staged { "Unstage" } else { "Stage" };
         let locked = busy || file.conflicted;
-        let select = NativeCheck::new(id("stage"), format!("{word} {}", file.path), staged, stage).side(14.).accent(look.foreground).disabled(locked);
+        let select = NativeCheck::new(id("stage"), format!("{word} {}", file.path), staged, stage).disabled(locked);
         let of = file.path.clone();
         let show = cx.listener(move |diff, _: &ClickEvent, _, cx| diff.show_file(&of, cx));
         let name = file.path.rsplit('/').next().unwrap_or_default().to_string();
-        let (open, _) = pressable(id("open"), file.path.clone(), (px(0.), 0.), false, show, window, cx);
+        let (open, _) = pressable(id("open"), file.path.clone(), (radius::SM, 0.), false, show, window, cx);
         let open = tip(open.min_w_0().flex_1().text_color(look.foreground).child(div().truncate().child(name)), file.path.clone().into());
         let (added, removed) = if staged { (file.staged_additions, file.staged_deletions) } else { (file.unstaged_additions, file.unstaged_deletions) };
         let sums = [(added, '+'), (removed, '-')].into_iter().filter(|(count, _)| *count > 0).map(|(count, sign)| format!("{sign}{count}")).collect::<Vec<_>>().join(" ");
@@ -138,7 +138,7 @@ impl Diff {
                 diff.doubt = Some(Doubt::File(of.clone()));
                 cx.notify();
             });
-            let (button, _) = pressable(id("discard"), format!("Discard {}", file.path), (px(0.), 0.), busy, ask, window, cx);
+            let (button, _) = pressable(id("discard"), format!("Discard {}", file.path), (radius::SM, 0.), busy, ask, window, cx);
             let danger = look.danger;
             let button = button
                 .flex_none()
@@ -275,28 +275,29 @@ impl Diff {
             cx.notify();
         });
         let look_of = |(button, _): (Stateful<Div>, gpui_kit::FocusHandle), color: Hsla, over: Hsla, disabled: bool| {
-            tiny(button).px(px(6.)).py(px(2.)).text_color(color).when(disabled, |button| button.opacity(0.5)).when(!disabled, |button| button.hover(move |button| button.bg(over)))
+            tiny(button).rounded(radius::SM).px(px(6.)).py(px(2.)).text_color(color).when(disabled, |button| button.opacity(0.5)).when(!disabled, |button| button.hover(move |button| button.bg(over)))
         };
         let word = if unstaged { "Stage" } else { "Unstage" };
         let mut row = div()
             .flex()
             .items_center()
             .gap(px(2.))
+            .rounded(radius::MD)
             .border_1()
             .border_color(look.border)
             .bg(look.background)
             .px(px(4.))
             .py(px(2.))
             .child(crate::look::page::text(div(), 400, 10., 15.).px(px(4.)).font_family(mono_family(cx)).text_color(look.text_secondary).child(format!("H{number} (L{new_start})")))
-            .child(look_of(pressable(("stage", at), format!("{word} hunk {number} in {path}"), (px(0.), 0.), busy, stage, window, cx), look.foreground, look.surface_muted, busy).child(word));
+            .child(look_of(pressable(("stage", at), format!("{word} hunk {number} in {path}"), (radius::SM, 0.), busy, stage, window, cx), look.foreground, look.surface_muted, busy).child(word));
         if unstaged && self.doubt == Some(doubt) {
-            let confirm = pressable(("confirm", at), format!("Confirm discard hunk {number} in {path}"), (px(0.), 0.), busy, discard, window, cx);
-            let cancel = pressable(("cancel", at), "Cancel", (px(0.), 0.), false, cancel, window, cx);
+            let confirm = pressable(("confirm", at), format!("Confirm discard hunk {number} in {path}"), (radius::SM, 0.), busy, discard, window, cx);
+            let cancel = pressable(("cancel", at), "Cancel", (radius::SM, 0.), false, cancel, window, cx);
             row = row
                 .child(look_of(confirm, white(), look.danger, busy).bg(look.danger).child("Confirm"))
                 .child(look_of(cancel, look.text_secondary, look.surface_muted, false).px(px(4.)).child("Cancel"));
         } else if unstaged {
-            let ask = pressable(("discard", at), format!("Discard hunk {number} in {path}"), (px(0.), 0.), busy, asks, window, cx);
+            let ask = pressable(("discard", at), format!("Discard hunk {number} in {path}"), (radius::SM, 0.), busy, asks, window, cx);
             row = row.child(look_of(ask, look.danger, fade(look.danger, 0.1), busy).child("Discard"));
         }
         row

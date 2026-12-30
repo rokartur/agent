@@ -989,19 +989,8 @@ pub fn bar(window: &Window, cx: &mut App) -> Option<gpui_kit::AnyElement> {
                         reader.update(cx, |reader, cx| reader.set_rate(speed, cx));
                     }
                 })
-                .native()
-                .flex_none()
-                .h(px(20.))
-                .min_h(px(20.))
-                .rounded(radius::MD)
-                .border_0()
+                .small()
                 .bg(surface)
-                .w(px(56.))
-                .pl(px(4.))
-                .pr(px(20.))
-                .text_size(px(12.))
-                .line_height(px(16.))
-                .text_color(foreground)
         };
         let skip = NativeCheck::new("skip-code", "Skip code", skips, |skip, _, cx| prefs::change(|prefs| prefs.skip_code_blocks = skip, cx)).flex_none().gap(px(4.)).label("Skip code");
         div().flex().flex_none().items_center().gap(px(8.)).children(back).child(skip).child(speeds)

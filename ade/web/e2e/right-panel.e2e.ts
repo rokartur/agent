@@ -131,6 +131,35 @@ test("the diff keeps its layout, wrapping and file tree in one row above the fil
   await app.quit();
 });
 
+test("the commit bar's controls are as high as each other and commit the chosen files", async ({ launch }) => {
+  const home = newHome();
+  const repo = repository(home);
+  execFileSync("git", ["switch", "-qc", "feature"], { cwd: repo });
+  execFileSync("git", ["config", "user.name", "T"], { cwd: repo });
+  execFileSync("git", ["config", "user.email", "t@example.com"], { cwd: repo });
+  seedIndex(home, [{ id: "a", title: "First", cwd: repo, updated: 1, command }]);
+  const app = await launch(home, { SHELL: "/bin/sh" });
+  const { page } = app;
+  await openPanel(page);
+  await page.keyboard.press("d");
+  const bar = page.getByTestId("review-commit-bar");
+  const message = bar.getByRole("textbox", { name: "Commit message" });
+  const scope = bar.getByRole("combobox", { name: "Commit scope" });
+  const commit = bar.getByRole("button", { name: "Commit all (1)" });
+  await expect(commit).toBeVisible();
+  const heights = [bar.locator("[data-field]"), scope, commit].map(async (part) => (await part.boundingBox())!.height);
+  expect(await Promise.all(heights)).toEqual([32, 32, 32]);
+
+  await scope.click();
+  await page.getByRole("option", { name: "Selected files (0)" }).click();
+  await bar.getByRole("checkbox", { name: "README.md" }).click();
+  await message.fill("Say two");
+  await bar.getByRole("button", { name: "Commit selected (1)" }).click();
+  await expect(page.getByTestId("review-commit-success")).toContainText("Say two");
+  expect(execFileSync("git", ["log", "-1", "--format=%s"], { cwd: repo, encoding: "utf8" }).trim()).toBe("Say two");
+  await app.quit();
+});
+
 test("a tab opened past the end of the strip is shown whole, with the plus after it", async ({ launch }) => {
   const home = newHome();
   seedIndex(home, [{ id: "a", title: "First", cwd: repository(home), updated: 1, command }]);

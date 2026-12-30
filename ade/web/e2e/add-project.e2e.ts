@@ -182,7 +182,7 @@ function projects(home: string): unknown[] {
 async function palette(page: Page) {
   const dialog = page.getByRole("dialog", { name: "Add project" });
   await expect(dialog).toBeVisible();
-  const field = dialog.locator('input[role="combobox"]');
+  const field = dialog.locator('input[role="combobox"]').first();
   await expect(field).toBeFocused();
   return { dialog, field, options: dialog.getByRole("listbox").getByRole("option") };
 }

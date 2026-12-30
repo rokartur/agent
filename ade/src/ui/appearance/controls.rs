@@ -7,8 +7,8 @@ use std::time::Duration;
 use gpui_kit::component::input::{Escape, InputEvent};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, Div, ElementId, Entity, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Role, SharedString, Subscription,
-    Window, canvas, div, point, relative,
+    AnyElement, App, Bounds, Context, Div, ElementId, Entity, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Role, SharedString, Subscription, Window, canvas,
+    div, relative,
 };
 
 use super::model::{self, Limits, Settings};
@@ -21,7 +21,7 @@ use crate::ui::kit::menu::Item;
 use crate::ui::kit::popover::{Align, Popover};
 use crate::ui::kit::segmented_control::SegmentedControl;
 use crate::ui::kit::switch::Switch;
-use crate::ui::kit::{focus_ring, focus_visible, part, tabular};
+use crate::ui::kit::{focus_ring, focus_visible, fold_mark, part, tabular};
 use crate::ui::settings::layout::{Section, anchor, framed, glyph_button, hairline, press};
 
 /// The parts of a card one under the other. Only two rows that follow each other have a line between them.
@@ -88,28 +88,8 @@ pub(super) fn row(id: Option<&'static str>, title: &'static str, description: im
 
 /// The rows few people change, folded at the end of a section until they are asked for: a `<details>`.
 pub(super) fn fold(open: bool, toggle: impl Fn(&mut Window, &mut App) + 'static, rows: impl FnOnce(&mut Window, &mut App) -> Lines, window: &mut Window, cx: &mut App) -> AnyElement {
-    let color = look(cx).foreground;
-    // The browser's own marker: a triangle two thirds of the text's size, standing on its baseline.
-    let marker = canvas(
-        |_, _, _| (),
-        move |bounds, (), window, _| {
-            let size = bounds.size.width;
-            let corners = if open { [(0., 0.07), (0.5, 0.93), (1., 0.07)] } else { [(0., 0.), (0., 1.), (0.86, 0.5)] };
-            let corners = corners.map(|(x, y)| bounds.origin + point(size * x, size * y));
-            let mut path = PathBuilder::fill();
-            path.move_to(corners[0]);
-            path.line_to(corners[1]);
-            path.line_to(corners[2]);
-            path.close();
-            if let Ok(path) = path.build() {
-                window.paint_path(path, color);
-            }
-        },
-    )
-    .size(px(9.75))
-    .mt(px(1.));
     let summary = press("advanced", "Advanced", radius::SM, 1., window, cx).data("tag", "summary");
-    let summary = text(summary, 500, 14., 20.).w_full().justify_start().gap(px(2.5)).aria_expanded(open).on_click(move |_, window, cx| toggle(window, cx)).child(marker).child("Advanced");
+    let summary = text(summary, 500, 14., 20.).w_full().justify_start().gap(px(4.)).aria_expanded(open).on_click(move |_, window, cx| toggle(window, cx)).child(fold_mark(open)).child("Advanced");
     let rows = open.then(|| rows(window, cx).stack(12., cx).mt(px(12.)));
     // The line over it is a part of the web's 56 px.
     plain_row(true).min_h(px(55.)).gap_0().child(summary).children(rows).into_any_element()

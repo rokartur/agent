@@ -461,25 +461,13 @@ impl Render for Bar {
 /// What a recording shows, kept for this device: in the tab's row and in Settings.
 pub fn controls(cx: &mut App) -> AnyElement {
     let options = Options::get(cx);
-    let look = look(cx);
-    let (border, surface) = (look.border, look.surface);
     let rate = Select::new("fps", tr("Frames per second", cx), options.fps.to_string())
         .options([30, 60].map(|fps: u32| Choice::new(fps.to_string(), format!("{fps} FPS"))))
         .on_change(|value, _, cx| {
             let rate = if value == "60" { 60 } else { 30 };
             prefs::change(cx, |preferences| preferences.recording_frame_rate = rate);
         })
-        .native()
-        .w(px(67.))
-        .h(px(26.))
-        .min_h(px(26.))
-        .rounded_none()
-        .border_color(border)
-        .bg(surface)
-        .pl(px(8.))
-        .pr(px(16.))
-        .text_size(px(12.))
-        .line_height(px(16.));
+        .small();
     let choice = |id: &'static str, label: &'static str, on: bool, set: fn(&mut prefs::Preferences, bool), cx: &App| {
         let label = tr(label, cx);
         NativeCheck::new(id, label.clone(), on, move |on, _, cx| prefs::change(cx, |preferences| set(preferences, on))).gap(px(4.)).label(label)

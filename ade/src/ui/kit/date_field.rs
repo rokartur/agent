@@ -21,7 +21,7 @@ use super::input::{Field, field_methods, frame, inner_style};
 use super::overlay::Initial;
 use super::popover::Popover;
 use crate::i18n::{self, tr};
-use crate::look::{color, fade, look};
+use crate::look::{fade, look};
 use crate::ui::icons::chromium;
 use picker::Picker;
 
@@ -388,10 +388,7 @@ pub fn inside(state: &Entity<DateState>, disabled: bool, size: f32, window: &mut
     let this = state.read(cx);
     let (open, place, focus) = (this.picker.is_some(), this.place.clone(), this.focus.clone());
     let look = look(cx);
-    // `light-dark(WindowText, white)`, and the ring's.
-    let ink = if look.dark { gpui_kit::white() } else { gpui_kit::black() };
-    let outline = if look.dark { gpui_kit::white() } else { look.focus_outline };
-    let marked = if look.dark { color::hsla([0.6, 200. / 255., 1., 1.]) } else { color::hsla([128. / 255., 188. / 255., 254. / 255., 0.6]) };
+    let (ink, outline, marked) = (look.text_secondary, look.focus_outline, look.selection);
     let pieces: Vec<_> = this
         .pieces
         .iter()
@@ -422,7 +419,7 @@ pub fn inside(state: &Entity<DateState>, disabled: bool, size: f32, window: &mut
                     .px(px(1.))
                     .whitespace_nowrap()
                     .relative()
-                    .when(on, |segment| segment.text_color(gpui_kit::black()).child(div().absolute().left_0().right_0().top(px(1.5)).h(px(16.5)).bg(marked)))
+                    .when(on, |segment| segment.child(div().absolute().left_0().right_0().top(px(1.5)).h(px(16.5)).bg(marked)))
                     .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                         if !disabled {
                             pressed.update(cx, |state, _| state.typed.clear());
@@ -454,11 +451,8 @@ pub fn inside(state: &Entity<DateState>, disabled: bool, size: f32, window: &mut
         .initial_focus(state.read(cx).picker.as_ref().map_or(Initial::First, Picker::starts))
         .name(name.clone())
         .p(px(0.))
-        .border_0()
         .min_w(px(0.))
         .max_w(px(400.))
-        .rounded(px(2.))
-        .bg(picker::ground(cx))
         .content(move |_, window, cx| picker::draw(&shown, window, cx))
         .trigger(move |trigger| {
             // Chromium's calendar is a drawing of 24:24 in a picture of 16:15.

@@ -244,21 +244,14 @@ impl DocumentView {
             Some(titles) => {
                 let view = cx.weak_entity();
                 let select = Select::new("page", tr(name, cx), index.to_string())
-                    .native()
                     .options(titles.into_iter().enumerate().map(|(index, title)| Choice::new(index.to_string(), title)))
                     .on_change(move |value, _, cx| {
                         if let Ok(to) = value.parse() {
                             let _ = view.update(cx, |view, cx| view.turn(to, cx));
                         }
                     })
-                    .h(px(28.))
-                    .min_h(px(28.))
-                    .w_full()
-                    .rounded(radius::MD)
-                    .border_color(look(cx).border)
-                    .bg(look(cx).surface)
-                    .px(px(12.))
-                    .text_size(px(12.));
+                    .small()
+                    .w_full();
                 div().flex_1().min_w_0().child(select).into_any_element()
             }
             None => div().font_features(tabular()).flex_1().text_center().child(format!("{} {} of {total}", tr(name, cx), index + 1)).into_any_element(),

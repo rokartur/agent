@@ -812,13 +812,12 @@ pub fn number_field(
         }
     };
     let (up, down) = (step(1), step(-1));
-    let border = look(cx).border;
     div()
         .w(px(80.))
         .flex_none()
         .on_action(move |_: &MoveUp, window, cx| up(window, cx))
         .on_action(move |_: &MoveDown, window, cx| down(window, cx))
-        .child(Input::new(&input, name).w_full().px(px(8.)).rounded(radius::LG).border_color(border).bg(gpui_kit::transparent_black()))
+        .child(Input::new(&input, name).w_full())
         .into_any_element()
 }
 
@@ -900,7 +899,7 @@ pub fn embedded(title: SharedString, body: impl IntoElement) -> AnyElement {
     Section::new(title).hidden().child(div().flex().min_w_0().flex_col().gap(px(16.)).child(body)).into_any_element()
 }
 
-/// A `<select>` of the system in the web's page: a bordered control as wide as what it shows.
+/// A select of a settings row, as wide as its value.
 pub fn native_select(
     id: impl Into<ElementId>,
     name: impl Into<SharedString>,
@@ -908,6 +907,5 @@ pub fn native_select(
     choices: Vec<Choice>,
     change: impl Fn(&SharedString, &mut Window, &mut App) + 'static,
 ) -> Select {
-    // Its words stand half a pixel lower there than in the middle.
-    Select::new(id, name, value).options(choices).on_change(change).native().pt(px(1.))
+    Select::new(id, name, value).options(choices).on_change(change).w_auto()
 }

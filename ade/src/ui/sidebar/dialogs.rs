@@ -179,15 +179,15 @@ fn letters(state: &Entity<InputState>, name: &'static str, cx: &App) -> kit_inpu
     kit_input::Input::new(state).appearance(false).bordered(false).focus_bordered(false).aria_label(tr(name, cx)).p_0().h(px(20.)).text_size(px(13.)).line_height(px(20.))
 }
 
-/// The same dress for a day or a time, with its letters `size` high.
-pub fn date_field(state: &Entity<DateState>, name: &'static str, size: f32, window: &mut Window, cx: &mut App) -> Stateful<Div> {
-    let inside = date_field::inside(state, false, size, window, cx).aria_label(tr(name, cx)).text_size(px(size)).line_height(px(20.));
+/// The same dress for a day or a time.
+fn date_field(state: &Entity<DateState>, name: &'static str, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+    let inside = date_field::inside(state, false, 13., window, cx).aria_label(tr(name, cx)).text_size(px(13.)).line_height(px(20.));
     dressed(name, state.read(cx).is_focused(window, cx), inside, cx).data("field", "").data("value", state.read(cx).value())
 }
 
 /// The two fields a custom snooze has for a moment.
 pub fn day_and_time(date: &Entity<DateState>, time: &Entity<DateState>, window: &mut Window, cx: &mut App) -> Div {
-    let (date, time) = (date_field(date, "Date", 13., window, cx), date_field(time, "Time", 13., window, cx));
+    let (date, time) = (date_field(date, "Date", window, cx), date_field(time, "Time", window, cx));
     row().child(labelled("Date", date, cx)).child(labelled("Time", time, cx))
 }
 

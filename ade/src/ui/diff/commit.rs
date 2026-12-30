@@ -9,20 +9,20 @@ use ade_host::review::commands::{ReviewCommitResponse, review_commit};
 use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, EventEmitter, Focusable as _, FontWeight, Role, SharedString, Subscription, Task, WeakEntity, Window, div, px};
+use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FontWeight, Role, SharedString, Subscription, Task, WeakEntity, Window, div, px};
 
 use super::model::{Counts, Question, Reason, commit_question, counts};
-use super::parts::{hint as ghost, small_pick, tiny};
+use super::parts::tiny;
 use crate::host;
 use crate::i18n::tr;
-use crate::look::{fade, look, mono_family, page_width};
+use crate::look::{fade, look, mono_family, radius};
 use crate::ui::forge::parts::{plain, xs};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::dialog::{Dialog, Header, body};
 use crate::ui::kit::native_check::NativeCheck;
 use crate::ui::kit::scroll_area::ScrollArea;
-use crate::ui::kit::select::Choice;
+use crate::ui::kit::select::{Choice, Select};
 use crate::ui::kit::textarea::Textarea;
 
 /// What the review does after the bar did something.
@@ -93,7 +93,7 @@ fn failed(kind: CommitErrorKind, snapshot: &ReviewSnapshot, [message, detail, pr
 
 impl CommitBar {
     pub fn new(session: String, window: &mut Window, cx: &mut Context<CommitBar>) -> CommitBar {
-        let message = cx.new(|cx| TextareaState::new(window, cx).rows(1));
+        let message = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 8));
         let typed = cx.subscribe_in(&message, window, |bar, _, event: &InputEvent, window, cx| match event {
             InputEvent::Change => {
                 if bar.error.as_ref().is_some_and(|error| error.kind == CommitErrorKind::EmptyMessage) {
@@ -241,7 +241,7 @@ impl CommitBar {
             );
             let output = self.detail.then(|| {
                 let text = tiny(div()).p(px(8.)).font_family(mono_family(cx)).child(error.detail.clone());
-                ScrollArea::plain("output", ScrollbarAxis::Vertical).name("Git output").focusable().mt(px(4.)).max_h(px(128.)).bg(look.background).child(text)
+                ScrollArea::plain("output", ScrollbarAxis::Vertical).name("Git output").focusable().mt(px(4.)).max_h(px(128.)).rounded(radius::SM).bg(look.background).child(text)
             });
             div().child(div().flex().child(tiny(toggle).font_weight(FontWeight::MEDIUM).text_color(look.text_secondary).underline().child(word))).children(output)
         });
@@ -271,6 +271,7 @@ impl CommitBar {
             .flex()
             .flex_col()
             .gap(px(6.))
+            .rounded(radius::MD)
             .border_1()
             .border_color(fade(look.danger, 0.4))
             .bg(fade(look.danger, 0.1))
@@ -308,6 +309,7 @@ impl CommitBar {
             .flex()
             .items_center()
             .gap(px(8.))
+            .rounded(radius::MD)
             .border_1()
             .border_color(look.border)
             .bg(look.background)
@@ -367,7 +369,7 @@ fn confirm(bar: WeakEntity<CommitBar>, question: Question, message: SharedString
             .gap(px(8.))
             .child(Button::new("cancel").variant(Variant::Ghost).size_of(Size::Sm).label(tr("Cancel", cx)).on_click(move |_, window, cx| no.close(window, cx)))
             .child(Button::new("confirm").size_of(Size::Sm).label(if open { question.confirm.clone() } else { "Confirm commit".into() }).on_click(commit));
-        let text = xs(div()).border_1().border_color(look.border).bg(look.surface).p(px(8.)).font_family(mono_family(cx)).child(message.clone());
+        let text = xs(div()).rounded(radius::MD).border_1().border_color(look.border).bg(look.surface).p(px(8.)).font_family(mono_family(cx)).child(message.clone());
         let (title, description) = if open { (question.title.clone(), question.description.clone()) } else { ("Confirm commit".into(), "".into()) };
         div().child(Header::new(dialog).title(title).description(description)).child(body().child(div().flex().flex_col().gap(px(12.)).child(text).child(buttons)))
     })
@@ -391,7 +393,10 @@ impl Render for CommitBar {
             CommitMode::Staged => ("staged", format!("Commit staged ({})", counts.staged)),
             CommitMode::All => ("all", format!("Commit all ({})", counts.total)),
         };
-        let hint = if counts.conflicted > 0 { "Resolve merge conflicts before committing…" } else { "Commit message (subject, blank line, optional body)…" };
+        let hint = if counts.conflicted > 0 { "Resolve conflicts first" } else { "Commit message" };
+        if self.message.read(cx).presentation().placeholder().as_ref() != hint {
+            self.message.update(cx, |message, cx| message.set_placeholder(hint, window, cx));
+        }
         let error = self.error.clone().map(|error| self.refused(error, window, cx));
         let outcome = self.outcome.clone().map(|outcome| self.made(&outcome, window, cx));
         let files = matches!(mode, CommitMode::Paths { .. }).then(|| self.files(&snapshot, cx));
@@ -401,42 +406,31 @@ impl Render for CommitBar {
             Choice::new("paths", format!("Selected files ({selected})")),
             Choice::new("all", format!("All changes ({})", counts.total)),
         ];
-        let scope = small_pick(
-            "commit-scope",
-            "Commit scope",
-            value,
-            choices,
-            move |value, _, cx| {
-                let _ = this.update(cx, |bar, cx| {
-                    bar.chosen = match value.as_ref() {
-                        "staged" => Chosen::Staged,
-                        "paths" => Chosen::Paths,
-                        _ => Chosen::All,
-                    };
-                    cx.notify();
-                });
-            },
-            cx,
-        );
+        let scope = Select::new("commit-scope", "Commit scope", value).options(choices).w_auto().disabled(submitting).on_change(move |value, _, cx| {
+            let _ = this.update(cx, |bar, cx| {
+                bar.chosen = match value.as_ref() {
+                    "staged" => Chosen::Staged,
+                    "paths" => Chosen::Paths,
+                    _ => Chosen::All,
+                };
+                cx.notify();
+            });
+        });
         let commit = Button::new("commit")
-            .size_of(Size::Sm)
             .icon("git-commit-horizontal", 14.)
             .label(if submitting { "Committing…".into() } else { label })
             .disabled(self.busy || submitting || !can_commit(&mode, counts))
             .on_click(cx.listener(|bar, _, window, cx| bar.press(window, cx)));
-        let edge = if self.message.focus_handle(cx).is_focused(window) { fade(look.foreground, 0.4) } else { look.border };
-        let field = xs(Textarea::new(&self.message, "Commit message")).over(px(6.)).w_full().h(px(48.)).min_h(px(48.)).rounded(px(0.)).border_color(edge).bg(look.background).px(px(0.)).py(px(0.));
-        let empty = self.message.read(cx).value().is_empty();
-        // The engine counts the blank a line ends with, so the words get as much more room as it takes.
-        let message = div().relative().overflow_hidden().child(field).when(empty, |field| field.child(ghost(hint, cx).left(px(11.)).right(px(7.5)).top(px(7.))));
-        let wide = page_width(window, cx) >= 640.;
+        // One line is as high as the controls beside it, 32 px.
+        let message = Textarea::new(&self.message, "Commit message").fixed().over(px(5.)).min_h(px(32.));
         let row = div()
             .flex()
-            .flex_col()
-            .gap(px(6.))
-            .when(wide, |row| row.flex_row().items_end())
-            .child(div().min_w_0().when(wide, |field| field.flex_1()).child(message))
-            .child(div().flex().flex_none().flex_wrap().items_center().gap(px(6.)).child(scope.h(px(30.)).min_h(px(30.)).disabled(submitting)).child(commit));
+            .flex_wrap()
+            .items_end()
+            .justify_end()
+            .gap(px(8.))
+            .child(div().flex_1().min_w(px(192.)).child(message))
+            .child(div().flex().flex_none().items_center().gap(px(8.)).child(scope).child(commit));
         xs(div())
             .id("commit-bar")
             .data("testid", "review-commit-bar")

@@ -7,8 +7,8 @@ use gpui_kit::base::{GlobalState, SelectableText, TextSelectionHandle, TextSelec
 use gpui_kit::component::Icon;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, App, Bounds, Div, ElementId, FocusHandle, HighlightStyle, HitboxBehavior, Hsla, InteractiveText, MouseButton, PathBuilder, Pixels, Role, SharedString,
-    Stateful, StyledText, TextRun, Transformation, UnderlineStyle, Window, canvas, div, fill, percentage, point, px,
+    Animation, AnimationExt as _, AnyElement, App, Div, ElementId, FocusHandle, HighlightStyle, HitboxBehavior, Hsla, InteractiveText, MouseButton, Role, SharedString, Stateful, StyledText, TextRun,
+    Transformation, UnderlineStyle, Window, canvas, div, fill, percentage, px,
 };
 
 pub use super::paragraph::{paragraph, span};
@@ -18,9 +18,8 @@ use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::dialog::Dialog;
 use crate::ui::kit::label::Label;
-use crate::ui::kit::select::Select;
 use crate::ui::kit::toast_stack::{self, Toast};
-use crate::ui::kit::{focus_ring, focus_visible, motion};
+use crate::ui::kit::{focus_ring, focus_visible, fold_mark, motion};
 
 /// `text-sm`.
 pub fn sm() -> Div {
@@ -184,14 +183,6 @@ pub fn turning(name: &str, size: f32) -> impl IntoElement {
     icon(name, size).with_animation("turning", turn, |icon, done| icon.transform(Transformation::rotate(percentage(done.clamp(0., 1.)))))
 }
 
-/// The web's own style of a native select, `rounded-md border border-border bg-background px-2 py-1 text-sm`.
-pub fn plain(select: Select, cx: &App) -> Select {
-    let look = look(cx);
-    // The browser sets its own height by the text.
-    let high = px(28.5);
-    select.native().h(high).min_h(high).rounded(radius::MD).border_color(look.border).bg(look.background)
-}
-
 /// The mark of a radio, `size-4 rounded-full border`, five pixels thick once it is chosen, which it gets in motion.
 pub fn radio_dot(id: impl Into<ElementId>, chosen: bool, focus: &FocusHandle, window: &mut Window, cx: &mut App) -> Div {
     let gets = Transition::new(duration::FAST).easing(motion::easing(motion::STANDARD));
@@ -221,26 +212,14 @@ pub fn about(words: impl Into<SharedString>, cx: &App) -> Div {
 }
 
 /// The room before the words of a summary, for its triangle.
-pub const FOLD: f32 = 12.24;
+pub const FOLD: f32 = 18.;
 
-/// The browser's own mark before a summary in 14 px: 0.66 em wide, and it stands on the baseline.
+/// The arrow of a summary of 20 px, in the room before its words.
 pub fn triangle(open: bool) -> impl IntoElement {
-    let draw = move |bounds: Bounds<Pixels>, _: (), window: &mut Window, _: &mut App| {
-        let at = |x: f32, y: f32| bounds.origin + point(bounds.size.width * x, bounds.size.height * y);
-        let corners = if open { [at(0., 0.07), at(1., 0.07), at(0.5, 0.93)] } else { [at(0., 0.), at(0.86, 0.5), at(0., 1.)] };
-        let mut path = PathBuilder::fill();
-        path.move_to(corners[0]);
-        path.line_to(corners[1]);
-        path.line_to(corners[2]);
-        path.close();
-        if let Ok(path) = path.build() {
-            window.paint_path(path, window.text_style().color);
-        }
-    };
-    canvas(|_, _, _| (), draw).absolute().left_0().top(px(5.5)).size(px(9.24))
+    div().absolute().left_0().top(px(3.)).child(fold_mark(open))
 }
 
-/// `<details>` with the browser's own mark before its summary; `inside` is drawn while it is open.
+/// `<details>`, with an arrow before its summary; `inside` is drawn while it is open.
 pub fn details<E: IntoElement>(id: &'static str, summary: Div, inside: impl FnOnce(&mut Window, &mut App) -> E, window: &mut Window, cx: &mut App) -> Div {
     let state = window.use_keyed_state(id, cx, |_, cx| (false, cx.focus_handle()));
     let (open, focus) = state.read(cx).clone();

@@ -64,6 +64,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Div, ElementId, ElementOutline, FocusHandle, FontFeatureTag, FontFeatures, Hsla, InspectedPart, Pixels, Role, SharedString, Window, canvas, div, px};
 
 use crate::look::{Look, duration, look, mix, mix_srgb, radius};
+use crate::ui::icons::icon;
 
 /// What the controls that open over a window need before the first window opens.
 pub fn install(cx: &mut App) {
@@ -97,6 +98,11 @@ pub fn focus_ring(radius: impl Into<Pixels>, border: f32, offset: f32, cx: &App)
     let width = if look(cx).choice.high_contrast && offset != 0. && offset != 2. { 3. } else { 2. };
     let out = offset + width;
     div().absolute().inset(px(-out - border)).rounded(radius.into() + px(out)).border(px(width)).border_color(neutral::outline(cx))
+}
+
+/// The arrow before a line that folds what is under it.
+pub fn fold_mark(open: bool) -> impl IntoElement {
+    icon(if open { "chevron-down" } else { "chevron-right" }, 14.)
 }
 
 /// The ring of a control the web gives `transition-colors`, which brings the outline's color along from that of the

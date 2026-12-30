@@ -13,7 +13,7 @@ use super::add::{add, describe, icon_of};
 use super::data::{environments, launch, refresh, show};
 use super::job::HostAction;
 use super::model::{AUTO, LOCAL, Status, WEIGHTS, ago, host_status, local_status, now_ms, weight_summary};
-use super::parts::{Section, beside, environment_icon, framed, note, plain, problem, short_note, sm, small, status, truncated, xs};
+use super::parts::{Section, beside, environment_icon, framed, note, problem, short_note, sm, small, status, truncated, xs};
 use crate::host;
 use crate::i18n::{tr, tr_with};
 use crate::look::{look, radius, text};
@@ -345,11 +345,10 @@ impl EnvironmentsSettings {
         cx: &mut Context<EnvironmentsSettings>,
     ) -> Select {
         let this = cx.weak_entity();
-        let select = Select::new(id, label, value).options(choices).on_change(move |value, _, cx| {
+        Select::new(id, label, value).w_auto().options(choices).on_change(move |value, _, cx| {
             let work = change(value.to_string());
             let _ = this.update(cx, |this, cx| this.change(work, cx));
-        });
-        plain(select, cx)
+        })
     }
 
     fn access(&self, view: &EnvironmentsView, cx: &App) -> impl IntoElement {

@@ -33,6 +33,7 @@ use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::dialog::{self, Dialog, Handle, Initial};
 use crate::ui::kit::overlay::Reason;
 use crate::ui::kit::scroll_area::ScrollArea;
+use crate::ui::kit::select::{Choice, Select};
 use crate::ui::kit::spinner::spinner;
 use crate::ui::kit::toast_stack::{Toast, show};
 use crate::ui::kit::tooltip::Tooltip;
@@ -1189,22 +1190,16 @@ impl Palette {
 
     /// Where a new project can also be published.
     fn publishing(&self, hosts: Vec<Provider>, cx: &mut Context<Palette>) -> Div {
-        let options = std::iter::once(("".into(), "Local only".into())).chain(hosts.iter().map(|host| (host.id().into(), format!("{} · Private", host_name(*host).0).into()))).collect();
+        let options = std::iter::once(Choice::new("", "Local only")).chain(hosts.iter().map(|host| Choice::new(host.id(), format!("{} · Private", host_name(*host).0)))).collect::<Vec<_>>();
         let change = cx.processor(move |palette: &mut Palette, value: SharedString, _, cx| {
             palette.publish = hosts.iter().copied().find(|host| host.id() == value.as_ref());
             cx.notify();
         });
-        let choice = raw::select("publish", "Publish repository", self.publish.map(Provider::id).unwrap_or_default(), options, false, move |value, window, cx| change(value.clone(), window, cx));
-        let border = look(cx).border;
-        raw::small(div())
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(8.))
-            .mx(px(16.))
-            .my(px(8.))
-            .child("Publish repository")
-            .child(div().rounded(px(4.)).border_1().border_color(border).px(px(8.)).py(px(4.)).child(choice))
+        let choice = Select::new("publish", "Publish repository", self.publish.map(Provider::id).unwrap_or_default())
+            .w_auto()
+            .options(options)
+            .on_change(move |value, window, cx| change(value.clone(), window, cx));
+        raw::small(div()).flex().items_center().justify_between().gap(px(8.)).mx(px(16.)).my(px(8.)).child("Publish repository").child(choice)
     }
 }
 
