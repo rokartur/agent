@@ -641,7 +641,11 @@ mod tests {
     /// An executable shell script named `name` in `dir`.
     fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
         let path = dir.join(name);
-        std::fs::write(&path, format!("#!/bin/sh\n{body}")).unwrap();
+        // Copied by a process of its own: a file this one holds open for writing may leak into a child another test
+        // starts at that moment, and Linux then refuses to run it ("Text file busy").
+        let text = dir.join(format!("{name}.script"));
+        std::fs::write(&text, format!("#!/bin/sh\n{body}")).unwrap();
+        assert!(Command::new("cp").args([&text, &path]).status().unwrap().success());
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         path
     }
