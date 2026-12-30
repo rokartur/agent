@@ -16,7 +16,18 @@ const POLL: Duration = Duration::from_millis(5);
 #[derive(Debug)]
 struct Snapshot {
     source: String,
+    path: String,
     dir: PathBuf,
+}
+
+impl Snapshot {
+    fn script(&self, command: &str) -> String {
+        // The login shell's PATH replaces the one `process::tool_command` set.
+        let path = process::path_with_tools(self.path.as_ref(), process::blood()).and_then(|path| path.into_string().ok());
+        let export = path.map(|path| format!("export PATH={}\n", shell_quote(&path))).unwrap_or_default();
+        // Bash expands aliases when reading a line, so the command needs its own line.
+        format!("{}\n{export}{command}", self.source)
+    }
 }
 
 impl Drop for Snapshot {
@@ -103,11 +114,7 @@ pub fn active() -> bool {
 }
 
 pub fn script(command: &str) -> String {
-    // Bash expands aliases when reading a line, so the command needs its own line.
-    match SOURCE.get() {
-        Some(snapshot) => format!("{}\n{command}", snapshot.source),
-        None => command.to_owned(),
-    }
+    SOURCE.get().map_or_else(|| command.to_owned(), |snapshot| snapshot.script(command))
 }
 
 const BASH: &str = r#"
@@ -183,11 +190,14 @@ fn snapshot(kind: &str, data: &str, dir: &Path) -> Result<Snapshot, String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let dir = dir.join(format!("shell-{}", crate::api::oauth::random_hex(8)));
     process::private_dir(&dir)?;
-    let mut snapshot = Snapshot { dir, source: String::new() };
+    let mut snapshot = Snapshot { dir, path: String::new(), source: String::new() };
     let (env, definitions) = data.split_once("\0\0").ok_or("missing environment")?;
     let mut script = String::new();
     for entry in env.split('\0') {
         let Some((key, value)) = entry.split_once('=') else { continue };
+        if key == "PATH" {
+            snapshot.path = value.into();
+        }
         if !identifier(key) || matches!(key, "PWD" | "OLDPWD" | "SHLVL" | "_" | "TERM" | "HISTFILE" | "fish_history" | "BASHOPTS" | "SHELLOPTS" | "UID" | "EUID" | "PPID") {
             continue;
         }
@@ -248,6 +258,15 @@ mod tests {
         let out = process::command("bash").arg("-c").arg(format!("{source}\n{command}")).output().unwrap();
         assert!(out.status.success() && out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
         String::from_utf8(out.stdout).unwrap()
+    }
+
+    #[test]
+    fn a_command_finds_the_own_tools_behind_the_login_path() {
+        let snapshot = login("bash", "export PATH=\"/test/bin:$PATH\"", Duration::from_secs(5)).unwrap();
+        let out = process::command("bash").arg("-c").arg(snapshot.script("printf %s \"$PATH\"")).output().unwrap();
+        let path = String::from_utf8(out.stdout).unwrap();
+        let own = std::env::current_exe().unwrap().parent().unwrap().to_str().unwrap().to_owned();
+        assert!(path.contains("/test/bin:") && path.ends_with(&format!(":{own}")), "{path}");
     }
 
     #[test]

@@ -14,6 +14,8 @@ The owner decided on 2026-12-29 that ADE and the `agent` CLI are two products wi
 
 **It runs from a copy**, `~/.agents/app/engine/ade-agent`, made at the first start of each build. Sessions go on while the app updates, the listener starts at login, macOS may run a downloaded app from a folder that goes away, and Windows moves no folder a program runs from. `ade-agent` never updates itself: only the CLI's release builds do.
 
+**Its command-line tools come along**: ripgrep, fd, jq and Blood's versions, pinned in `ade/scripts/tools.sh` and copied beside the engine's copy. Blood's are left out where they do not start.
+
 ## Considered options
 
 - The engine linked into the app's own program: one file less, but each session would load the frameworks of a window, and with fat link times.

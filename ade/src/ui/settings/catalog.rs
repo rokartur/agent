@@ -95,7 +95,7 @@ impl Fixed {
 pub const BUILT_IN: &[Fixed] = &[
     section("general", "General", Preferences, "settings-2").generated("General").rows(&[
         row("agent-terminal-alerts", "Agent CLI activity", &["notifications permissions terminal progress_bar OSC PushNotification"]),
-        row("agent-shell", "Shell environment", &["shell_snapshot login unix Bash /reload", "Windows command shell pwsh powershell cmd restart"]),
+        row("agent-shell", "Shell environment", &["shell_snapshot login unix Bash /reload", "Windows command shell pwsh powershell cmd restart", "blood bgrep bfd bdu bjq bawk ripgrep rg fd jq awk"]),
         row("navigation-entries", "Navigation entries", &["hide show sidebar tabs pull requests issues usage", "sidebar links navigation"]),
         row("diff-layout", "Diff layout", &["Stacked or side-by-side lines"]),
         row("diff-color-scheme", "Diff colors", &["Colors for added and removed lines"]),

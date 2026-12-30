@@ -140,11 +140,15 @@ struct Notice {
     text: &'static str,
 }
 
-const NOTICES: [Notice; 4] = [
+const NOTICES: [Notice; 8] = [
     Notice { name: "T3 Code", license: "MIT", usage: "Parts of the interface are adapted from T3 Code.", text: include_str!("../../../web/public/licenses/t3-code-MIT.txt") },
     Notice { name: "lucide-static", license: "ISC", usage: "Icons.", text: include_str!("../../../web/public/licenses/lucide-static.txt") },
     Notice { name: "transcribe.cpp", license: "MIT", usage: "Runs the local speech models.", text: include_str!("../../../web/public/licenses/transcribe-cpp.txt") },
     Notice { name: "audio.cpp", license: "Apache-2.0, GPL-3.0", usage: "Runs the local voices, once one is downloaded.", text: include_str!("../../../web/public/licenses/audio-cpp.txt") },
+    Notice { name: "ripgrep", license: "MIT", usage: "Searches files for the agent.", text: include_str!("../../../web/public/licenses/ripgrep-MIT.txt") },
+    Notice { name: "fd", license: "MIT", usage: "Finds files for the agent.", text: include_str!("../../../web/public/licenses/fd-MIT.txt") },
+    Notice { name: "jq", license: "MIT", usage: "Reads JSON in the agent's commands.", text: include_str!("../../../web/public/licenses/jq.txt") },
+    Notice { name: "Blood", license: "MIT, Unicode-3.0", usage: "The agent's bgrep, bfd, bdu, bjq and bawk.", text: include_str!("../../../web/public/licenses/blood.txt") },
 ];
 
 pub(super) fn licenses(window: &mut Window, cx: &mut App) -> Vec<AnyElement> {

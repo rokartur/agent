@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Signs the app bundle inside out: the voice engine, the agent and the Dock plug-in, then the app, with the hardened runtime notarization needs.
+# Signs the app bundle inside out: the voice engine, the agent, its tools and the Dock plug-in, then the app, with the hardened runtime notarization needs.
 # Signs with ADE_SIGN_IDENTITY ("Developer ID Application: ..."); ad hoc without it.
 # Usage: sign.sh <Agent.app>
 set -euo pipefail
@@ -13,6 +13,8 @@ sign() { codesign --force "$timestamp" --options runtime --sign "$identity" "$@"
 
 sign --identifier com.rokartur.agent.voice --entitlements "$ade/voice.entitlements" "$app/Contents/MacOS/ade-voice"
 sign --identifier com.rokartur.agent.engine "$app/Contents/MacOS/ade-agent"
+tools=$app/Contents/Resources/tools
+sign "$tools"/{rg,fd,jq} "$tools"/.agent-blood/bin/*
 sign "$app/Contents/PlugIns/AgentDockTile.docktileplugin"
 sign --entitlements "$ade/Agent.entitlements" "$app"
 # An installed Agent checks this identifier when it accepts the signed replacement.

@@ -61,7 +61,7 @@ fn all_settings() -> Vec<Setting> {
 fn settings_rows_keep_their_labels() {
     let home = std::env::temp_dir().join(format!("agent-settings-labels-{}", std::process::id()));
     type Field = fn(&Settings) -> String;
-    let fields: [(&str, Field); 20] = [
+    let fields: [(&str, Field); 21] = [
         ("Unload idle sessions after", |s| s.unload_idle_sessions_after_minutes.to_string()),
         ("Voice language", |s| s.voice_language.clone()),
         ("Working animation", |s| s.working_animation.to_string()),
@@ -73,6 +73,7 @@ fn settings_rows_keep_their_labels() {
         ("Keep recent context", |s| s.keep_recent_tokens.to_string()),
         ("Clear old tool output", |s| s.condense.to_string()),
         ("rtk", |s| s.rtk.to_string()),
+        ("Blood tools", |s| s.blood.to_string()),
         ("Headroom proxy", |s| s.headroom.to_string()),
         ("Notifications", |s| s.notifications.to_string()),
         ("Copy on select", |s| s.copy_on_select.to_string()),

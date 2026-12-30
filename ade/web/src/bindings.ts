@@ -4864,6 +4864,7 @@ export type SessionBehavior = {
 	shell: string,
 	shell_snapshot: boolean,
 	rtk: boolean,
+	blood: boolean,
 	context_source: string,
 	editor_mode: string,
 	web_search_max_uses: string,

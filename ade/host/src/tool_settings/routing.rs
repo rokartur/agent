@@ -163,6 +163,7 @@ pub(super) const BEHAVIOR_KEYS: &[&str] = &[
     "shell",
     "shell_snapshot",
     "rtk",
+    "blood",
     "context_source",
     "editor_mode",
     "web_search_max_uses",
@@ -196,6 +197,7 @@ struct SessionBehavior {
     shell: String,
     shell_snapshot: bool,
     rtk: bool,
+    blood: bool,
     context_source: String,
     editor_mode: String,
     web_search_max_uses: String,
@@ -241,6 +243,7 @@ impl SessionBehavior {
             shell: choice("shell", WINDOWS_SHELLS, "auto"),
             shell_snapshot: enabled("shell_snapshot"),
             rtk: enabled("rtk"),
+            blood: enabled("blood"),
             context_source: choice("context_source", SOURCES, "both"),
             editor_mode: choice("editor_mode", EDITORS, "normal"),
             web_search_max_uses: settings["web_search_max_uses"].as_u64().filter(|v| *v > 0).map(|v| v.to_string()).unwrap_or_default(),
@@ -399,7 +402,7 @@ pub(super) fn preferences(home: &Path, change: Option<RoutingEdit>) -> Result<Pr
                         "reserve_tokens" => json!(value.parse::<u64>().ok().filter(|n| *n >= 4096).ok_or("Reserve at least 4096 tokens.")?),
                         "web_search_max_uses" if value.is_empty() => Value::Null,
                         "web_search_max_uses" => json!(value.parse::<u64>().ok().filter(|n| *n > 0).ok_or("Enter a positive search limit or leave it empty.")?),
-                        "auto_compact" | "precompute_compaction" | "memory_mode" | "rtk" | "shell_snapshot" | "condense" => {
+                        "auto_compact" | "precompute_compaction" | "memory_mode" | "rtk" | "blood" | "shell_snapshot" | "condense" => {
                             let flag = value.parse::<bool>().map_err(|_| "Expected on or off.")?;
                             if key == "precompute_compaction" && flag && settings.get("auto_compact") == Some(&Value::Bool(false)) {
                                 return Err("Turn on automatic compaction first.".into());
