@@ -7,17 +7,15 @@ use ade_host::window::SessionInfo;
 use gpui_kit::{App, Global};
 
 use crate::storage;
-use crate::ui::workspace::title::INSET;
 
 /// A window narrower than this shows the sidebar over the panes.
 pub const COMPACT: f32 = 768.;
 /// A window narrower than this shows the right panel over the panes: `(max-width: 980px)`.
 pub const SHEET: f32 = 980.;
-pub const SIDEBAR_WIDTH: f32 = 256.;
+/// The sidebar's first and least width: its foot in one line, with a warning, more than nine news and no update.
+pub const SIDEBAR_WIDTH: f32 = 276.;
 /// What the panes keep beside the sidebar, as in T3 Code.
 const BESIDE_SIDEBAR: f32 = 640.;
-/// The buttons in the sidebar's head: they stay whole beside the window's lights.
-const HEAD: f32 = INSET + 28. + 28. + 4. + 28. + 4. + 28. + 12.;
 const SIDEBAR_SIZE: &str = "agent:sidebar-width";
 const SIDEBAR_OPEN: &str = "agent:sidebar-open";
 const LAST_SESSION: &str = "agent.workspace.active-session.v1";
@@ -28,11 +26,9 @@ const MIN_BOTTOM_HEIGHT: f32 = 180.;
 /// A chat's composer with its margins.
 const ABOVE_BOTTOM: f32 = 160.;
 
-/// The narrowest and the widest the sidebar gets in a window of `viewport`, as in T3 Code: 13 letters' height of the
-/// `interface` at least, and the buttons of its head.
-pub fn sidebar_limits(viewport: f32, interface: f32) -> (f32, f32) {
-    let least = (13. * interface).max(208.).max(HEAD).ceil();
-    (least, (viewport.floor() - BESIDE_SIDEBAR).max(least))
+/// The narrowest and the widest the sidebar gets in a window of `viewport`.
+pub fn sidebar_limits(viewport: f32) -> (f32, f32) {
+    (SIDEBAR_WIDTH, (viewport.floor() - BESIDE_SIDEBAR).max(SIDEBAR_WIDTH))
 }
 
 /// The sidebar closes once it is dragged past three quarters of its least width.

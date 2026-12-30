@@ -63,7 +63,7 @@ impl Workspace {
     }
 
     pub fn sidebar_limits(window: &Window, cx: &App) -> (f32, f32) {
-        navigation::sidebar_limits(page_width(window, cx), look(cx).choice.interface_size)
+        navigation::sidebar_limits(page_width(window, cx))
     }
 
     pub fn set_sidebar_width(&mut self, width: f32, store: bool, cx: &mut Context<Self>) {

@@ -134,7 +134,7 @@ impl Sidebar {
             .pt(px(4.))
             .px(px(8.))
             .pb(px(8.))
-            // A warning, an update or a narrow sidebar leaves no room for all of them in one line.
+            // The words of an update leave no room for all of them in one line of the narrowest sidebar.
             .flex_wrap()
             .text_color(color)
             .child(settings)
@@ -329,5 +329,43 @@ impl Sidebar {
             .children(waiting.is_empty().then(|| div().p(px(8.)).text_color(secondary).child(tr("Nothing waits on you.", cx))))
             .child(list)
             .child(div().flex().gap(px(4.)).pt(px(4.)).child(read).child(div().flex_1()).child(activity))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::rc::Rc;
+
+    use ade_host::diagnostics::pressure::{HostPressure, PressureKind, PressureNotice};
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{Entity, TestAppContext};
+
+    use super::*;
+    use crate::ui::navigation::SIDEBAR_WIDTH;
+    use crate::ui::stage;
+
+    struct Narrowest(Entity<Sidebar>);
+
+    impl Render for Narrowest {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().w(px(SIDEBAR_WIDTH)).h_full().child(self.0.clone())
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_narrowest_sidebar_has_its_foot_in_one_line(cx: &mut TestAppContext) {
+        let (_home, _, cx) = stage::open(cx, |window, cx| {
+            let sidebar = cx.new(|cx| Sidebar::new(window, cx));
+            cx.new(|_| Narrowest(sidebar))
+        });
+        cx.update(|window, cx| {
+            let news = |id: usize| Entry { id: id.to_string(), title: String::new(), project: String::new(), kind: Kind::Finished, at: 0, ago: String::new(), unread: true, reply: String::new() };
+            query::set(data::ACTIVITY, (0..10).map(news).collect::<Vec<_>>(), cx);
+            let short = HostPressure { notices: vec![PressureNotice { kind: PressureKind::Memory, since: None }], agents: Vec::new() };
+            diagnostics::pressure::local(cx).update(cx, |local, _| local.pressure = Some(Rc::new(short)));
+            window.render_frame(cx);
+            let tops = ["Settings", "more-pages-trigger", "keep-awake", "host-pressure", "notifications"].map(|id| window.find(id).bounds().top());
+            assert!(tops.iter().all(|top| *top == tops[0]), "{tops:?}");
+        });
     }
 }
