@@ -412,9 +412,14 @@ impl Session {
         }
     }
 
-    pub fn fork_notice(&self) -> Option<String> {
+    pub fn fork_notice(&self, home: &Path) -> Option<String> {
         let from = self.forked_from.as_ref()?;
-        Some(format!("Session {from} is open in another process, continuing in copy {}", self.id))
+        let (holder, back) = match crate::serve::live(home).into_iter().find(|peer| peer.session == *from) {
+            Some(peer) => (format!("another terminal session (pid {})", peer.pid), format!(" Go back to it with `agent attach {from}`.")),
+            // Only terminal sessions have a card under the session's own id.
+            None => ("ADE, an editor or an `agent -p` run".into(), String::new()),
+        };
+        Some(format!("Session {from} is open in {holder}, so this is a copy, {}: neither sees what the other does from here on.{back}", self.id))
     }
 
     fn fork(dir: &Path, path: &Path, id: String) -> Result<Session, String> {

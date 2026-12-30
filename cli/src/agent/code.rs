@@ -193,11 +193,12 @@ impl Agent {
     }
 
     /// A foreground Bash call that `bash_together` can run beside its neighbours, once Bash is offered. Everything else takes `script_call`:
-    /// `cd DIR` moves the session, a call with unknown parameters is refused there, and an editor's terminal runs one command at a time.
+    /// `cd DIR` moves the session, a call with unknown parameters is refused there, an editor's terminal runs one command at a time, and `bash_at_once` has no sandbox.
     fn runs_beside(&self, (_, name, input): &Call) -> bool {
         name == "Bash"
             && input["run_in_background"] != true
             && self.editor_terminal.is_none()
+            && !self.sandbox.enabled()
             && tools::cd_target(input["command"].as_str().unwrap_or_default()).is_none()
             && tools::undeclared_params(&self.tools, name, input).is_none()
     }

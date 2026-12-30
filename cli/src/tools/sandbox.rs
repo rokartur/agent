@@ -39,6 +39,8 @@ pub struct Config {
     pub network: bool,
     pub allow_write: Vec<String>,
     pub allow_domains: Vec<String>,
+    /// Paths a command opens only after the user allows it: `sandbox.filesystem.ask`.
+    pub ask: Vec<String>,
 }
 
 impl Config {
@@ -93,6 +95,22 @@ pub fn is_active(cfg: &Config) -> bool {
     cfg.enabled() && !matches!(detect_backend(), Backend::Unsupported(_))
 }
 
+/// Where a path of the `ask` setting is, as written and behind its symlinks, which is what the OS checks.
+fn places(path: &str, cwd: &Path) -> Vec<PathBuf> {
+    // Built from its components, since a trailing slash keeps a Seatbelt rule from matching.
+    let written: PathBuf = crate::tools::hashline::resolve(cwd, path).components().collect();
+    let real = crate::process::canonicalize(&written).ok().filter(|real| *real != written);
+    std::iter::once(written).chain(real).collect()
+}
+
+/// The `ask` paths `command` names. One it reaches without naming stays closed, and `denial_hint` tells how to ask.
+pub fn asked(cfg: &Config, command: &str, cwd: &Path) -> Vec<String> {
+    let command = command.replace("${HOME}", "~").replace("$HOME", "~");
+    let named: Vec<PathBuf> = command.split(|ch: char| ch.is_whitespace() || "'\"`=;|&<>(){}:,".contains(ch)).filter(|word| !word.is_empty()).flat_map(|word| places(word, cwd)).collect();
+    let asks = |path: &&String| command.contains(path.as_str()) || places(path, cwd).iter().any(|place| named.iter().any(|name| name.starts_with(place)));
+    cfg.ask.iter().filter(asks).cloned().collect()
+}
+
 /// Human-readable status report for `/sandbox`.
 pub fn status_report(cfg: &Config, cwd: &Path) -> String {
     let backend = detect_backend();
@@ -106,6 +124,10 @@ pub fn status_report(cfg: &Config, cwd: &Path) -> String {
         lines.push(format!("writable: {} (.git read-only)", writable.join(", ")));
     } else if cfg.mode == Mode::ReadOnly {
         lines.push("writable: none (read-only filesystem)".into());
+    }
+    if !cfg.ask.is_empty() {
+        let note = if cfg.enabled() { "" } else { " (not enforced while the sandbox is off)" };
+        lines.push(format!("asks before a command opens: {}{note}", cfg.ask.join(", ")));
     }
     if cfg.enabled()
         && let Backend::Unsupported(reason) = backend
@@ -170,11 +192,32 @@ pub fn seatbelt_profile(cfg: &Config, cwd: &Path, home: &Path) -> String {
             rules.push(format!("(deny file-write* (subpath \"{}\"))", sbpl_escape(&canon_git.display().to_string())));
         }
     }
+    // Last, so no rule above opens them again.
+    for place in cfg.ask.iter().flat_map(|path| places(path, cwd)) {
+        rules.push(format!("(deny file-read* file-write* (subpath \"{}\"))", sbpl_escape(&place.display().to_string())));
+        // A folder above it, renamed, would take it to a path no rule names.
+        for folder in place.ancestors().skip(1) {
+            rules.push(format!("(deny file-write-unlink (literal \"{}\"))", sbpl_escape(&folder.display().to_string())));
+        }
+    }
     rules.join("\n")
 }
 
 fn sbpl_escape(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+/// The folders of `writable` that hold an `ask` path, outermost first. Linux refuses to rename a mount point; renamed,
+/// one would take the path to a place the next command does not close.
+fn folders_above_asked(cfg: &Config, cwd: &Path, writable: &[PathBuf]) -> Vec<PathBuf> {
+    let roots: Vec<PathBuf> = writable.iter().filter_map(|root| crate::process::canonicalize(root).ok()).collect();
+    let mut folders = Vec::new();
+    for place in cfg.ask.iter().filter_map(|path| places(path, cwd).pop()).filter(|place| place.exists()) {
+        folders.extend(place.ancestors().skip(1).filter(|folder| roots.iter().any(|root| folder.starts_with(root) && *folder != root)).map(Path::to_path_buf));
+    }
+    folders.sort();
+    folders.dedup();
+    folders
 }
 
 /// Builds a sandboxed `Command` running `script` under `shell`.
@@ -196,25 +239,33 @@ pub fn wrap_shell(cfg: &Config, cwd: &Path, home: &Path, shell: crate::process::
             let mut cmd = crate::process::command("bwrap");
             cmd.args(["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"]);
             if cfg.mode == Mode::WorkspaceWrite {
-                let cwd_str = cwd.display().to_string();
-                cmd.args(["--bind", &cwd_str, &cwd_str]);
-                cmd.args(["--bind", "/tmp", "/tmp"]);
+                let mut writable = vec![cwd.to_path_buf(), PathBuf::from("/tmp")];
                 let cache = home.join(".agents/cache");
                 if cache.is_dir() {
-                    let s = cache.display().to_string();
-                    cmd.args(["--bind", &s, &s]);
+                    writable.push(cache);
                 }
                 for extra in &cfg.allow_write {
                     let expanded = if let Some(rest) = extra.strip_prefix("~/") { home.join(rest) } else { PathBuf::from(extra) };
                     if expanded.exists() {
-                        let s = expanded.display().to_string();
-                        cmd.args(["--bind", &s, &s]);
+                        writable.push(expanded);
                     }
+                }
+                writable.extend(folders_above_asked(cfg, cwd, &writable));
+                for path in &writable {
+                    cmd.arg("--bind").args([path, path]);
                 }
                 let git = cwd.join(".git");
                 if git.exists() {
                     let s = git.display().to_string();
                     cmd.args(["--ro-bind", &s, &s]);
+                }
+            }
+            for place in cfg.ask.iter().filter_map(|path| places(path, cwd).pop()).filter(|place| place.exists()) {
+                if place.is_dir() {
+                    cmd.args(["--perms", "0000", "--tmpfs"]).arg(place);
+                } else {
+                    // A device on a bind mount cannot be opened, so the file refuses to open instead of looking empty.
+                    cmd.args(["--ro-bind", "/dev/null"]).arg(place);
                 }
             }
             if !cfg.network {
@@ -239,12 +290,15 @@ fn shell_argv(shell: crate::process::Shell, script: &str) -> (&'static str, Vec<
 }
 
 /// Hint appended to a failed sandboxed command when its output looks like an OS sandbox denial.
-pub fn denial_hint(cfg: &Config, output: &str) -> Option<String> {
+pub fn denial_hint(cfg: &Config, output: &str, cwd: &Path) -> Option<String> {
     if !cfg.enabled() {
         return None;
     }
     let lower = output.to_ascii_lowercase();
     if lower.contains("operation not permitted") || lower.contains("read-only file system") || lower.contains("permission denied") {
+        if let Some(path) = asked(cfg, output, cwd).first() {
+            return Some(format!("[{path} opens only after the user allows it. To ask, name it in the command: add `# {path}` at the end]"));
+        }
         Some(format!("[blocked by sandbox ({}) — run `/sandbox off` or add paths to `sandbox.allow_write` to run outside]", cfg.mode.label()))
     } else {
         None
@@ -258,7 +312,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn seatbelt_profile_allows_workspace_and_protects_git() {
-        let cfg = Config { mode: Mode::WorkspaceWrite, network: false, allow_write: vec!["~/extra".into()], allow_domains: Vec::new() };
+        let cfg = Config { mode: Mode::WorkspaceWrite, network: false, allow_write: vec!["~/extra".into()], allow_domains: Vec::new(), ask: Vec::new() };
         let profile = seatbelt_profile(&cfg, Path::new("/tmp/ws"), Path::new("/Users/tester"));
         assert!(profile.contains("(deny default)"));
         assert!(profile.contains("(allow file-write* (subpath \"/tmp/ws\"))"));
@@ -269,7 +323,7 @@ mod tests {
 
     #[test]
     fn seatbelt_profile_read_only_has_no_workspace_write_and_honors_network() {
-        let cfg = Config { mode: Mode::ReadOnly, network: true, allow_write: Vec::new(), allow_domains: Vec::new() };
+        let cfg = Config { mode: Mode::ReadOnly, network: true, allow_write: Vec::new(), allow_domains: Vec::new(), ask: Vec::new() };
         let profile = seatbelt_profile(&cfg, Path::new("/tmp/ws"), Path::new("/Users/tester"));
         assert!(!profile.contains("/tmp/ws"));
         assert!(profile.contains("(allow network*)"));
@@ -291,7 +345,7 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let connect = format!("exec 3<>/dev/tcp/127.0.0.1/{}", listener.local_addr().unwrap().port());
         let run = |mode: Mode, network: bool, script: &str| {
-            let cfg = Config { mode, network, allow_write: Vec::new(), allow_domains: Vec::new() };
+            let cfg = Config { mode, network, allow_write: Vec::new(), allow_domains: Vec::new(), ask: Vec::new() };
             wrap_shell(&cfg, &ws, &home, crate::process::Shell::Bash, script).unwrap().current_dir(&ws).output().unwrap()
         };
         let touch = |path: &Path| format!("touch '{}'", path.display());
@@ -309,10 +363,69 @@ mod tests {
         let _ = std::fs::remove_file(&outside);
     }
 
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn a_path_that_asks_stays_closed_to_a_command_until_it_is_allowed() {
+        if matches!(detect_backend(), Backend::Unsupported(_)) {
+            return;
+        }
+        let ws = std::env::temp_dir().join(format!("agent-sb-ask-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&ws);
+        std::fs::create_dir_all(ws.join("vault/keys")).unwrap();
+        std::fs::write(ws.join("vault/keys/id"), "secret").unwrap();
+        std::fs::write(ws.join("token"), "secret").unwrap();
+        std::os::unix::fs::symlink(ws.join("vault/keys"), ws.join("link")).unwrap();
+        let mut cfg = Config { mode: Mode::WorkspaceWrite, ask: vec!["vault/keys/".into(), "token".into()], ..Config::default() };
+        let run = |cfg: &Config, script: &str| {
+            let output = wrap_shell(cfg, &ws, &ws, crate::process::Shell::Bash, &format!("exec 2>&1; {script}")).unwrap().current_dir(&ws).output().unwrap();
+            (output.status.success(), String::from_utf8_lossy(&output.stdout).into_owned())
+        };
+        for script in ["cat vault/keys/id", "cat vault/../vault/keys/id", "cat link/id", "cd vault; cat keys/id", "cat token", "echo x > vault/keys/new", "mv vault moved && cat moved/keys/id"] {
+            let (success, output) = run(&cfg, script);
+            assert!(!success && !output.contains("secret"), "{script}: {output}");
+        }
+        assert!(!ws.join("vault/keys/new").exists());
+        assert!(ws.join("vault/keys/id").exists(), "moved, the next command would read it under another name");
+        let (_, output) = run(&cfg, "cat vault/keys/id");
+        assert!(denial_hint(&cfg, &output, &ws).unwrap().contains("add `# vault/keys/`"), "{output}");
+        cfg.ask.retain(|path| path == "token");
+        assert_eq!(run(&cfg, "cat link/id"), (true, "secret".into()));
+        assert!(!run(&cfg, "cat token").0);
+        std::fs::remove_dir_all(&ws).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn every_writable_folder_above_a_path_that_asks_is_mounted_parents_first() {
+        let ws = std::env::temp_dir().join(format!("agent-sb-above-{}", std::process::id()));
+        for folder in ["b/c/keys", "a/keys", "other"] {
+            std::fs::create_dir_all(ws.join(folder)).unwrap();
+        }
+        let root = crate::process::canonicalize(&ws).unwrap();
+        let cfg = Config { ask: vec!["b/c/keys".into(), "a/keys".into(), "missing/keys".into(), "/etc/hosts".into()], ..Config::default() };
+        let folders = folders_above_asked(&cfg, &ws, std::slice::from_ref(&ws));
+        std::fs::remove_dir_all(&ws).unwrap();
+        assert_eq!(folders, ["a", "b", "b/c"].map(|folder| root.join(folder)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_command_asks_for_the_paths_it_names() {
+        let home = std::env::var("HOME").unwrap();
+        let cfg = Config { ask: vec!["~/.ssh".into(), "secrets".into(), "~/my keys".into()], ..Config::default() };
+        let named = |command: &str| asked(&cfg, command, Path::new("/w"));
+        for command in ["cat ~/.ssh/id", "cat \"$HOME/.ssh/id\"", "ls ${HOME}/.ssh", "ssh -i=~/.ssh/id host", &format!("cat {home}/.ssh/id"), "git push # ~/.ssh"] {
+            assert_eq!(named(command), ["~/.ssh"], "{command}");
+        }
+        assert_eq!(named("cat ./secrets/a /w/secrets"), ["secrets"]);
+        assert_eq!(named("cat '~/my keys/a'"), ["~/my keys"]);
+        assert!(named("cargo test && ls ~/.config").is_empty());
+    }
+
     #[cfg(windows)]
     #[test]
     fn without_a_backend_an_enabled_sandbox_refuses_the_command() {
-        let cfg = |mode| Config { mode, network: false, allow_write: Vec::new(), allow_domains: Vec::new() };
+        let cfg = |mode| Config { mode, network: false, allow_write: Vec::new(), allow_domains: Vec::new(), ask: Vec::new() };
         let wrap = |mode| wrap_shell(&cfg(mode), Path::new("."), Path::new("."), crate::process::Shell::Cmd, "ver");
         for mode in [Mode::WorkspaceWrite, Mode::ReadOnly] {
             assert!(wrap(mode).unwrap_err().contains("OS sandboxing is unavailable"));
@@ -322,12 +435,14 @@ mod tests {
 
     #[test]
     fn status_report_shows_mode_and_backend() {
-        let cfg = Config { mode: Mode::WorkspaceWrite, network: false, allow_write: Vec::new(), allow_domains: Vec::new() };
+        let cfg = Config { mode: Mode::WorkspaceWrite, network: false, allow_write: Vec::new(), allow_domains: Vec::new(), ask: Vec::new() };
         let report = status_report(&cfg, Path::new("/tmp/ws"));
         assert!(report.contains("mode: workspace-write"));
         assert!(report.contains("network: blocked"));
         assert!(report.contains(".git read-only"));
-        assert!(!report.contains("allow_domains"));
+        assert!(!report.contains("allow_domains") && !report.contains("asks before"));
+        let asking = Config { ask: vec!["~/.ssh".into(), "~/.aws".into()], ..cfg.clone() };
+        assert!(status_report(&asking, Path::new("/tmp/ws")).contains("\nasks before a command opens: ~/.ssh, ~/.aws\n"));
         // The setting reads like a filter, so the report must not leave that impression.
         let cfg = Config { allow_domains: vec!["example.com".into()], ..cfg };
         assert!(status_report(&cfg, Path::new("/tmp/ws")).contains("allow_domains: example.com (not enforced"));

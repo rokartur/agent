@@ -523,6 +523,47 @@ fn effort_follows_the_model_in_the_picker_completion_and_model_list() {
 }
 
 #[test]
+fn shift_arrows_and_their_chords_step_the_effort_unless_rebound_or_in_a_draft_of_several_lines() {
+    let home = std::env::temp_dir().join(format!("agent-tui-effort-step-{}", std::process::id()));
+    let mut app = test_app(&home);
+    std::fs::remove_dir_all(&home).ok();
+    app.settings.thinking = "medium".into();
+    let _ = app.frame(80, 24);
+    let shift = |app: &mut App, code| app.key(KeyEvent::new(code, KeyModifiers::SHIFT));
+    let chord = |app: &mut App, sign| {
+        app.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
+        app.key(KeyEvent::from(KeyCode::Char(sign)));
+    };
+
+    shift(&mut app, KeyCode::Up);
+    assert_eq!(app.settings.thinking, "high");
+    assert!(app.hint.as_ref().is_some_and(|(text, _)| text.starts_with("Effort: high")));
+    app.editor.set("one line");
+    shift(&mut app, KeyCode::Down);
+    chord(&mut app, '-');
+    assert_eq!(app.settings.thinking, "low");
+    chord(&mut app, '=');
+    assert_eq!((app.settings.thinking.as_str(), app.editor.text().as_str()), ("medium", "one line"));
+    for _ in 0..THINKING_LEVELS.len() {
+        shift(&mut app, KeyCode::Up);
+    }
+    assert_eq!(app.settings.thinking, "max", "the top level is the end, not a turn back to off");
+
+    app.editor.set("two\nlines");
+    shift(&mut app, KeyCode::Up);
+    shift(&mut app, KeyCode::Down);
+    assert_eq!(app.settings.thinking, "max");
+    app.editor.set("");
+    (app.keymap, _) = keybindings::Keymap::parse(r#"{"chat:effortDown": null, "chat:effortUp": "ctrl+up"}"#);
+    app.settings.thinking = "low".into();
+    shift(&mut app, KeyCode::Up);
+    shift(&mut app, KeyCode::Down);
+    assert_eq!(app.settings.thinking, "low");
+    app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::CONTROL));
+    assert_eq!(app.settings.thinking, "medium");
+}
+
+#[test]
 fn effort_slider_tracks_the_label_and_confirms_ultracode_only_for_the_session() {
     let home = std::env::temp_dir().join(format!("agent-579-slider-{}", std::process::id()));
     let mut app = test_app(&home);

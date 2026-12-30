@@ -227,7 +227,7 @@ fn handle(agent: &mut Agent, connection: &mut Connection, message: &Value) -> Re
                 let asked = params["sessionId"].as_str().unwrap_or_default();
                 // The router sends a load of the open session here; opening it again would fork it.
                 let config = if *session_id != asked { agent.open_session(asked).map_err(|error| (INVALID_PARAMS, error))?.config } else { None };
-                if agent.session.fork_notice().is_some() {
+                if agent.session.forked_from.is_some() {
                     // The editor cannot learn a copy's id, so its turns would land where it never looks.
                     if let Some(copy) = &agent.session.path {
                         std::fs::remove_file(copy).map_err(|error| (INTERNAL_ERROR, format!("Cannot remove {}: {error}", copy.display())))?;

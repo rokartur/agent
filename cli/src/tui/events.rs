@@ -174,6 +174,7 @@ impl App {
                     }
                 }
             }
+            Msg::TerminalFailed(error) if self.git_sidebar.focused => self.hint = Some((error, Instant::now())),
             Msg::TerminalFailed(error) => self.push(Item::Error(error)),
             Msg::Place(id, place) => self.replace_place(id, place),
             Msg::Background(id, light) => {
@@ -241,7 +242,7 @@ impl App {
                 self.set_title(&title);
                 self.system("session", format!("Resumed {title}"));
                 if let Some(notice) = notice {
-                    self.system("session", notice);
+                    self.warn("session", notice);
                 }
                 self.session_id = id;
                 self.session_path = path;
@@ -610,6 +611,7 @@ impl App {
                 self.git = Git::default();
                 self.git_due = Some(Instant::now());
                 self.cwd = cwd;
+                self.rename_place(&id);
                 self.session_id = id;
                 self.session_path = path;
                 self.stream.fork(&self.session_id);

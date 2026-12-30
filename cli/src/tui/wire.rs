@@ -5,7 +5,7 @@
 //! `{"switch": environment}` when /env moves the terminal to a new session there, `{"attach": pid}` or
 //! `{"goto": {"environment", "session" and/or "cwd", "resume"}}` when /attach or 0.1.113's sidebar moves it to another session, or `{"error": ..}`.
 //! The terminal's computer may not be the session's, so the server asks the terminal to `{"copy": text}`,
-//! `{"open": url}` or `{"paste_image": true}`; the terminal answers `{"copied": true}`, `{"image": ..}` or
+//! `{"open": url}`, `{"reveal": path, "select": bool}` or `{"paste_image": true}`; the terminal answers `{"copied": true}`, `{"image": ..}` or
 //! `{"failed": error}`, and sends a dropped image file's bytes in the `image` of its paste. An empty paste asks a
 //! terminal whose hello has `silent_paste` to `{"paste_image": true, "silent": n}`: it reads the clipboard in the
 //! background and returns the `n` with the image. /env asks it to `{"forget": environment}` saved in its settings; it

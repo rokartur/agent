@@ -141,6 +141,8 @@ impl Agent {
         if name == "Bash"
             && crate::process::Shell::active() == crate::process::Shell::Bash
             && !self.in_script
+            // Read runs outside the sandbox, so it would open a path that asks.
+            && !(self.sandbox.enabled() && !self.sandbox.ask.is_empty())
             && let Some(read) = guard::file_read(input["command"].as_str().unwrap_or_default())
         {
             let (output, is_error) = self.run_tool(id, "Read", &read, &[], emit);
@@ -149,6 +151,10 @@ impl Agent {
         if let Some(reason) = self.refusal(id, name, input, targets, emit) {
             return (reason, true);
         }
+        let sandbox = match self.sandbox_for(id, name, input, emit) {
+            Ok(sandbox) => sandbox,
+            Err(reason) => return (reason, true),
+        };
         // After the permission check: starting a language server runs the repo's build scripts.
         // Files outside the project get no baseline, so after_edit skips them too: no server starts for /tmp or node_modules elsewhere.
         for file in targets.iter().filter(|file| file.starts_with(&self.cwd) || self.extra_dirs.iter().any(|dir| file.starts_with(dir))) {
@@ -167,7 +173,7 @@ impl Agent {
             "Bash" if input["run_in_background"] == true => {
                 // A script's call ids are its own, not the API's, so its terminals report as text.
                 let call = (!self.in_script && self.client.async_tools(&self.model)).then_some(id);
-                self.terminals.lock().unwrap().start_with_sandbox(input, &self.cwd, call, &self.follow_ups, Some((&self.sandbox, &self.home)))
+                self.terminals.lock().unwrap().start_with_sandbox(input, &self.cwd, call, &self.follow_ups, Some((&sandbox, &self.home)))
             }
             "TaskOutput" => self.task_output(input),
             "TaskStop" => self.task_stop(input),
@@ -205,7 +211,7 @@ impl Agent {
                     .plugins
                     .tool(name, input, &self.plugin_context(), &self.abort)
                     .or_else(|| self.mcp.tool_with_progress(name, input, plan, &self.abort, &mut |text| emit(Event::ToolProgress { id: id.into(), text })))
-                    .unwrap_or_else(|| self.run_file_tool(id, name, input, emit));
+                    .unwrap_or_else(|| self.run_file_tool(id, name, input, &sandbox, emit));
             }
         };
         let (mut output, is_error) = match result {
@@ -291,17 +297,36 @@ impl Agent {
         prompt::nested_with_sources(&self.cwd, &self.extra_dirs, path, &mut self.nested_instructions, self.context_source, &mut self.instructions.lock().unwrap())
     }
 
-    fn run_file_tool(&mut self, id: &str, name: &str, input: &Value, emit: &mut dyn FnMut(Event)) -> (String, bool) {
+    /// The sandbox a Bash call runs in, open to the `ask` paths it names once the user allows each; otherwise the refusal.
+    fn sandbox_for(&mut self, id: &str, name: &str, input: &Value, emit: &mut dyn FnMut(Event)) -> Result<tools::sandbox::Config, String> {
+        let mut sandbox = self.sandbox.clone();
+        if name != "Bash" || sandbox.ask.is_empty() || !tools::sandbox::is_active(&sandbox) {
+            return Ok(sandbox);
+        }
+        let command = input["command"].as_str().unwrap_or_default();
+        for path in tools::sandbox::asked(&sandbox, command, &self.cwd) {
+            let request = permissions::path_request(&path, command);
+            let granted = self.grants.lock().unwrap().allows(&request);
+            if !granted && let Some(reason) = self.ask_permission(Some(id), request, emit) {
+                return Err(reason);
+            }
+            sandbox.ask.retain(|asks| *asks != path);
+        }
+        Ok(sandbox)
+    }
+
+    fn run_file_tool(&mut self, id: &str, name: &str, input: &Value, sandbox: &tools::sandbox::Config, emit: &mut dyn FnMut(Event)) -> (String, bool) {
         let mut read = Vec::new();
         let (mut output, is_error) = match &self.editor_terminal {
             _ if name == "Read" => match tools::read_files(input, &self.cwd, &mut self.anchors, &mut read) {
                 Ok(body) => (body, false),
                 Err(error) => (error, true),
             },
-            Some(terminal) if name == "Bash" => tools::bash_in_terminal(terminal.as_ref(), id, input, &self.cwd, &self.rtk, &self.abort),
-            None if name == "Bash" => {
+            // The editor runs its terminal outside the sandbox.
+            Some(terminal) if name == "Bash" && !sandbox.enabled() => tools::bash_in_terminal(terminal.as_ref(), id, input, &self.cwd, &self.rtk, &self.abort),
+            _ if name == "Bash" => {
                 let mut progress = |text| emit(Event::ToolProgress { id: id.into(), text });
-                tools::bash_foreground(input, &self.cwd, &self.rtk, &self.abort, &self.background_request, &self.terminals, &self.follow_ups, Some((&self.sandbox, &self.home)), &mut progress)
+                tools::bash_foreground(input, &self.cwd, &self.rtk, &self.abort, &self.background_request, &self.terminals, &self.follow_ups, Some((sandbox, &self.home)), &mut progress)
             }
             _ => tools::run(name, input, &self.cwd, &mut self.anchors, &self.rtk, &self.abort),
         };
@@ -354,7 +379,6 @@ impl Agent {
     }
 
     /// None when the call may run; otherwise the tool result that explains the refusal.
-    /// A user's "No" also stops the turn, like Esc; a "No" that says what to do instead keeps it going.
     pub(super) fn check_permission(&mut self, call: Option<&str>, tool: &str, input: &Value, edited_files: &[PathBuf], emit: &mut dyn FnMut(Event)) -> Option<String> {
         if let Some(reason) = self.limited(tool) {
             return Some(reason);
@@ -421,6 +445,11 @@ impl Agent {
             Step::Review(request, prompt) => return self.review(&request, prompt, emit),
             Step::AskUser(request) => request,
         };
+        self.ask_permission(call, request, emit)
+    }
+
+    /// A user's "No" also stops the turn, like Esc; a "No" that says what to do instead keeps it going.
+    fn ask_permission(&mut self, call: Option<&str>, request: Request, emit: &mut dyn FnMut(Event)) -> Option<String> {
         let (reply, answer) = mpsc::channel();
         let asked = Instant::now();
         emit(Event::Permission { call: call.map(String::from), request: request.clone(), reply });
