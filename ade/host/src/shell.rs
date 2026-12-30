@@ -361,7 +361,7 @@ impl<T: Send + 'static> Channel<T> {
 pub mod task {
     use std::future::Future;
     use std::pin::Pin;
-    use std::sync::Arc;
+    use std::sync::{Arc, LazyLock};
     use std::task::{Context, Poll, Wake, Waker};
 
     pub type Mutex<T> = async_lock::Mutex<T>;
@@ -397,11 +397,31 @@ pub mod task {
 
     pub fn spawn<T: Send + 'static>(work: impl Future<Output = T> + Send + 'static) -> Handle<T> {
         let (sender, result) = async_channel::bounded(1);
-        smol::spawn(async move {
-            let _ = sender.try_send(work.await);
-        })
-        .detach();
+        executor()
+            .spawn(async move {
+                let _ = sender.try_send(work.await);
+            })
+            .detach();
         Handle::new(result)
+    }
+
+    /// `smol::spawn` has one thread for everything, and a command that runs Git holds its thread until Git ends.
+    fn executor() -> &'static smol::Executor<'static> {
+        static EXECUTOR: LazyLock<&smol::Executor> = LazyLock::new(|| {
+            let executor: &'static smol::Executor = Box::leak(Box::default());
+            for _ in 0..std::thread::available_parallelism().map_or(4, |cores| cores.get()) {
+                let run = move || smol::future::block_on(executor.run(smol::future::pending::<()>()));
+                let work = move || {
+                    loop {
+                        // A task that panics takes only itself down.
+                        let _ = std::panic::catch_unwind(run);
+                    }
+                };
+                std::thread::Builder::new().name("host".into()).spawn(work).expect("a thread for the host");
+            }
+            executor
+        });
+        *EXECUTOR
     }
 
     pub fn spawn_blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Handle<T> {
@@ -473,5 +493,14 @@ mod tests {
         assert_eq!(task::block_on(task::spawn_blocking(|| 5)).unwrap(), 5);
         assert_eq!(task::block_on(task::spawn(async { task::spawn_blocking(|| 6).await.unwrap() })).unwrap(), 6);
         assert!(task::block_on(task::spawn_blocking(|| panic!("expected"))).is_err());
+        assert!(task::block_on(task::spawn(async { panic!("expected") })).is_err());
+    }
+
+    #[test]
+    fn a_task_that_holds_its_thread_leaves_the_others_running() {
+        let (free, held) = std::sync::mpsc::channel();
+        let holds = task::spawn(async move { held.recv_timeout(std::time::Duration::from_secs(5)) });
+        drop(task::spawn(async move { free.send(()) }));
+        assert_eq!(task::block_on(holds).unwrap(), Ok(()));
     }
 }
