@@ -10,8 +10,9 @@ use ade_host::shell::{Url, task};
 use ade_host::view::{Cookie, Frame, Heard, Listener, SameSite};
 use gpui_kit::AsyncApp;
 use gtk::cairo::ImageSurface;
+use gtk::gdk::EventType;
 use gtk::gdk::ffi as gdk;
-use gtk::gio::Cancellable;
+use gtk::gio::{Cancellable, IOErrorEnum, ResolverError, TlsError};
 use gtk::glib::translate::ToGlibPtr as _;
 use gtk::glib::{self, SignalHandlerId};
 use gtk::prelude::*;
@@ -116,6 +117,22 @@ fn is_cancelled(error: &glib::Error) -> bool {
     error.matches(NetworkError::Cancelled) || error.matches(PolicyError::FrameLoadInterruptedByPolicyChange)
 }
 
+/// Why a load failed, named as Chromium does like in mac.rs; WebKit's words for the rest.
+fn reason(error: &glib::Error) -> String {
+    let name = match error.kind::<IOErrorEnum>() {
+        Some(IOErrorEnum::ConnectionRefused) => "CONNECTION_REFUSED",
+        Some(IOErrorEnum::BrokenPipe) => "CONNECTION_CLOSED",
+        Some(IOErrorEnum::TimedOut) => "TIMED_OUT",
+        Some(IOErrorEnum::HostNotFound) => "NAME_NOT_RESOLVED",
+        Some(IOErrorEnum::NetworkUnreachable) => "INTERNET_DISCONNECTED",
+        _ if error.is::<ResolverError>() => "NAME_NOT_RESOLVED",
+        _ if error.matches(TlsError::BadCertificate) => "CERT_AUTHORITY_INVALID",
+        _ if error.is::<TlsError>() => "SSL_PROTOCOL_ERROR",
+        _ => return error.message().into(),
+    };
+    format!("net::ERR_{name}")
+}
+
 fn failure(error: glib::Error) -> Failed {
     let text = error.message().to_string();
     if error.matches(JavascriptError::ScriptFailed) { Failed::Script(text) } else { Failed::Other(text) }
@@ -182,12 +199,16 @@ impl Watched {
         }
     }
 
-    fn failed(&self, url: &str, error: &glib::Error) {
-        self.under_way.set(false);
+    fn failed(&self, at: LoadEvent, url: &str, error: &glib::Error) {
+        // A port WebKit refuses fails without a start.
+        let unsaid = !self.under_way.replace(false) && at == LoadEvent::Started;
         let Some(engine) = self.engine.upgrade() else { return };
         if !is_cancelled(error) {
-            engine.protocol("Network.loadingFailed", json!({ "requestId": "", "type": "Document", "errorText": error.message() }));
+            engine.protocol("Network.loadingFailed", json!({ "requestId": "", "type": "Document", "errorText": reason(error) }));
             if let Ok(url) = Url::parse(url) {
+                if unsaid {
+                    engine.hear(Heard::Frame(Frame::NavigationStarted { url: url.clone() }));
+                }
                 engine.hear(Heard::Frame(Frame::NavigationFailed { url }));
             }
         }
@@ -239,8 +260,8 @@ impl Linux {
         let on = watched.clone();
         view.connect_load_changed(move |view, event| on.changed(view, event));
         let on = watched.clone();
-        view.connect_load_failed(move |_, _, url, error| {
-            on.failed(url, error);
+        view.connect_load_failed(move |_, at, url, error| {
+            on.failed(at, url, error);
             // No page of WebKit's own in its place.
             true
         });
@@ -270,6 +291,11 @@ impl Linux {
                 _ => return glib::Propagation::Proceed,
             }
             glib::Propagation::Stop
+        });
+        // WebKit gives back a key the page left alone, which gpui-webview would hand to the window.
+        view.connect_event(|_, event| {
+            let key = matches!(event.event_type(), EventType::KeyPress | EventType::KeyRelease);
+            if key && event.as_ref().send_event != 0 { glib::Propagation::Stop } else { glib::Propagation::Proceed }
         });
         view.connect_permission_request(|_, request| {
             request.deny();
@@ -365,7 +391,18 @@ fn event(view: &WebView, kind: gdk::GdkEventType, fill: impl FnOnce(*mut gdk::Gd
         (*event).any.send_event = 1;
         fill(event, device);
         gdk::gdk_event_set_device(event, device);
-        gtk::ffi::gtk_widget_event(view.upcast_ref::<gtk::Widget>().to_glib_none().0, event);
+        let widget: *mut gtk::ffi::GtkWidget = view.upcast_ref::<gtk::Widget>().to_glib_none().0;
+        let class = &*(*widget.cast::<glib::gobject_ffi::GTypeInstance>()).g_class.cast::<gtk::ffi::GtkWidgetClass>();
+        // Past the signal: gpui-webview hands the keys of a page without the X input focus to the window.
+        let key = match kind {
+            gdk::GDK_KEY_PRESS => class.key_press_event,
+            gdk::GDK_KEY_RELEASE => class.key_release_event,
+            _ => None,
+        };
+        match key {
+            Some(take) => take(widget, event.cast()),
+            None => gtk::ffi::gtk_widget_event(widget, event),
+        };
         gdk::gdk_event_free(event);
     }
 }
@@ -729,7 +766,7 @@ impl Native for Linux {
                     answered("Log.entryAdded", json!({ "entry": { "level": "error", "source": "network", "text": text } }));
                 }
             });
-            resource.connect_failed(move |_, error| tell("Network.loadingFailed", json!({ "requestId": id, "errorText": error.message(), "canceled": is_cancelled(error) })));
+            resource.connect_failed(move |_, error| tell("Network.loadingFailed", json!({ "requestId": id, "errorText": reason(error), "canceled": is_cancelled(error) })));
         });
     }
 
