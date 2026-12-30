@@ -143,6 +143,7 @@ impl App {
                 entry.cache = None;
             }
             markdown::forget_blocks();
+            forget_thinking();
             if let Some(view) = &mut self.viewed {
                 view.loaded = None;
             }

@@ -203,6 +203,13 @@ pub struct Span {
     pub run_on: Option<&'static str>,
 }
 
+impl Span {
+    /// `..self.clone()` would copy the old text too, once per word of it.
+    pub fn with_text(&self, text: String) -> Span {
+        Span { text, style: self.style, link: self.link.clone(), link_id: self.link_id, run_on: self.run_on }
+    }
+}
+
 pub type Line = Vec<Span>;
 
 /// Tabs become four spaces and hidden characters their codes here, so `width` measures what `to_ansi` draws.
@@ -294,7 +301,7 @@ pub fn wrap(spans: &[Span], max: usize, indent: &Line) -> Vec<Line> {
                 used = 0;
             }
             used += w;
-            push_span(&mut current, Span { text: part.to_string(), ..piece.clone() });
+            push_span(&mut current, piece.with_text(part.to_string()));
         }
     }
     if !current.is_empty() || rows.is_empty() {
@@ -318,7 +325,7 @@ fn split_words(s: &Span) -> Vec<Span> {
     for ch in s.text.chars() {
         if ch == ' ' || ch == '\n' {
             if !word.is_empty() {
-                out.push(Span { text: std::mem::take(&mut word), ..s.clone() });
+                out.push(s.with_text(std::mem::take(&mut word)));
             }
             if ch == ' ' && s.link.is_some() {
                 out.push(Span { text: " ".into(), style: s.style, link: s.link.clone(), link_id: s.link_id, run_on: None });
@@ -330,7 +337,7 @@ fn split_words(s: &Span) -> Vec<Span> {
         }
     }
     if !word.is_empty() {
-        out.push(Span { text: word, ..s.clone() });
+        out.push(s.with_text(word));
     }
     out
 }

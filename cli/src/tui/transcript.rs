@@ -1,5 +1,6 @@
 use super::*;
 use crate::tools::ask;
+use std::cell::RefCell;
 
 #[cfg(target_os = "macos")]
 pub(super) const CIRCLE: &str = "⏺";
@@ -117,20 +118,54 @@ pub(super) fn render_item_opts(item: &Item, width: usize, expanded: bool, thinki
     }
 }
 
+/// The last thinking drawn, up to its last line break, and those lines wrapped.
+#[derive(Default)]
+struct Wrapped {
+    width: usize,
+    text: String,
+    rows: Vec<Line>,
+}
+
+// Every frame of a stream draws the whole reply again: only the thinking after its last line break is wrapped again
+// (50 KB of it take 9 ms from the start).
+thread_local! {
+    static WRAPPED: RefCell<Wrapped> = RefCell::default();
+}
+
+/// Drops the remembered rows, which were measured in the glyph mode they were drawn in.
+pub(super) fn forget_thinking() {
+    WRAPPED.take();
+}
+
 /// `∴` and the thinking, cut to PREVIEW_LINES rows unless `full`.
 pub(super) fn thinking_lines(thinking: &str, width: usize, full: bool) -> Vec<Line> {
-    let thinking = thinking.trim();
-    if thinking.is_empty() {
+    let whole = span(thinking.trim(), MUTED.italic());
+    // Trimmed again: `span` drops control characters, which can leave a line break last.
+    let text = whole.text.trim_end();
+    if text.is_empty() {
         return Vec::new();
     }
-    let mut rows = wrap(&[span(thinking, MUTED.italic())], width, &vec![span("  ", PLAIN)]);
-    rows[0][0] = span("∴ ", MUTED);
-    let hidden = rows.len().saturating_sub(PREVIEW_LINES);
-    if !full && hidden > 0 {
-        rows.truncate(PREVIEW_LINES);
-        rows.push(more_lines(hidden));
-    }
-    rows
+    let wrap_part = |part: &str| wrap(&[whole.with_text(part.into())], width, &vec![span("  ", PLAIN)]);
+    let (complete, last_line) = text.split_at(text.rfind('\n').map_or(0, |newline| newline + 1));
+    WRAPPED.with_borrow_mut(|wrapped| {
+        if wrapped.width != width || !complete.starts_with(&wrapped.text) {
+            *wrapped = Wrapped { width, ..Wrapped::default() };
+        }
+        let new = &complete[wrapped.text.len()..];
+        if !new.is_empty() {
+            wrapped.rows.extend(wrap_part(new));
+            wrapped.text.push_str(new);
+        }
+        let last_rows = wrap_part(last_line);
+        let total = wrapped.rows.len() + last_rows.len();
+        let shown = if full { total } else { total.min(PREVIEW_LINES) };
+        let mut rows: Vec<Line> = wrapped.rows.iter().cloned().chain(last_rows).take(shown).collect();
+        rows[0][0] = span("∴ ", MUTED);
+        if total > shown {
+            rows.push(more_lines(total - shown));
+        }
+        rows
+    })
 }
 
 fn peer_lines(source: &str, text: &str, width: usize, expanded: bool) -> Vec<Line> {
