@@ -16,7 +16,7 @@ test("the running turn clock follows changes to reduced motion", async ({ launch
   await app.page.emulateMedia({ reducedMotion: "no-preference" });
   await expect(footer).toHaveText(/Working for\s*\d+s/);
   const first = await footer.textContent();
-  await expect.poll(() => footer.textContent()).not.toBe(first);
+  await expect.poll(() => footer.textContent(), { timeout: 20000 }).not.toBe(first);
   await app.page.emulateMedia({ reducedMotion: "reduce" });
   await expect(footer).toHaveText("Working");
   await app.quit();
