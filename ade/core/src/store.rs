@@ -1220,7 +1220,12 @@ fn preserve_layout_fields(next: &mut Value, previous: &Value) {
     match (next, previous) {
         (Value::Object(next), Value::Object(previous)) if next.get("kind") == previous.get("kind") => {
             for (key, old) in previous {
-                if let Some(new) = next.get_mut(key) {
+                if key == "panels" {
+                    // A thread that lost its panel does not get the old one back.
+                    for (thread, panel) in next.get_mut(key).and_then(Value::as_object_mut).into_iter().flatten() {
+                        preserve_layout_fields(panel, &old[thread.as_str()]);
+                    }
+                } else if let Some(new) = next.get_mut(key) {
                     preserve_layout_fields(new, old);
                 } else {
                     next.insert(key.clone(), old.clone());
@@ -2995,11 +3000,12 @@ mod tests {
     fn unknown_layout_metadata_stays_with_its_dock_and_tab_when_tabs_change_order() {
         let dir = temp_dir("layout-fields");
         let mut dock = crate::layout::Layout::default().record();
+        dock["layout"]["right"]["node"]["tabs"] = json!([{"kind":"diff"}, {"kind":"files"}]);
+        let mut after = dock.clone();
         dock["layout"]["right"]["future"] = json!({"scale":3});
         dock["layout"]["right"]["node"]["tabs"][1]["future"] = json!("files");
         let mut store = Store::open(&dir).unwrap();
         store.save_layout(dock).unwrap();
-        let mut after = crate::layout::Layout::default().record();
         after["layout"]["right"]["node"]["tabs"].as_array_mut().unwrap().swap(0, 1);
         store.save_layout(after).unwrap();
         store.compact().unwrap();
@@ -3007,6 +3013,25 @@ mod tests {
         assert_eq!(dock["layout"]["right"]["future"]["scale"], 3);
         assert_eq!(dock["layout"]["right"]["node"]["tabs"][0]["future"], "files");
         assert!(dock["layout"]["right"]["node"]["tabs"][1].get("future").is_none());
+    }
+
+    #[test]
+    fn a_thread_that_lost_its_panel_does_not_get_it_back_from_the_layout_before() {
+        let dir = temp_dir("layout-panels");
+        let layout = |panels: Value| {
+            let mut dock = crate::layout::Layout::default().record();
+            dock["layout"]["panels"] = panels;
+            dock
+        };
+        let panel = json!({"node":{"kind":"tabs","tabs":[{"kind":"files"}],"active":0},"size":540,"open":true});
+        let mut newer = panel.clone();
+        newer["future"] = json!(1);
+        let mut store = Store::open(&dir).unwrap();
+        store.save_layout(layout(json!({"kept": newer, "emptied": panel}))).unwrap();
+        store.save_layout(layout(json!({"kept": panel}))).unwrap();
+        assert_eq!(store.layout().unwrap()["layout"]["panels"], json!({"kept": newer}));
+        store.save_layout(crate::layout::Layout::default().record()).unwrap();
+        assert!(Store::open(&dir).unwrap().layout().unwrap()["layout"].get("panels").is_none());
     }
 
     #[test]
