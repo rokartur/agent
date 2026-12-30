@@ -382,6 +382,8 @@ fn exit_code(status: ExitStatus) -> i32 {
 const DRAIN_AFTER_EXIT: Duration = Duration::from_millis(500);
 /// Chunks between a command and its reader: a command faster than the disk waits instead of piling up in memory.
 const QUEUE: usize = 16;
+/// Reads a command leaves behind at most: the queue, and for each pipe the one its reader holds and 1 MB, to which a Linux command may grow it.
+const LEFT_BEHIND: usize = QUEUE + 2 * (1 + 16);
 
 enum WaitResult {
     Finished(ExitStatus, Option<Killed>),
@@ -455,13 +457,13 @@ fn wait_streaming_bg(mut child: Child, abort: &AtomicBool, background: Option<&A
     }
     let status = child.wait().map_err(|e| e.to_string())?;
     let drain_until = Instant::now() + DRAIN_AFTER_EXIT;
-    while let Some(left) = drain_until.checked_duration_since(Instant::now())
-        && let Ok(chunk) = chunks.recv_timeout(left)
-    {
-        sink(&chunk);
-    }
-    // A disk too slow for that still owes what the command left behind: the queue, a chunk in each reader and in each pipe.
-    for chunk in chunks.try_iter().take(QUEUE + 4) {
+    // Only waiting uses up `patience`: a slow disk still gets all that was left behind, and a job that writes on cannot hold the call.
+    let (mut owed, mut patience) = (LEFT_BEHIND, DRAIN_AFTER_EXIT);
+    while owed > 0 || Instant::now() < drain_until {
+        let asked = Instant::now();
+        let Ok(chunk) = chunks.recv_timeout(patience) else { break };
+        patience = patience.saturating_sub(asked.elapsed());
+        owed = owed.saturating_sub(1);
         sink(&chunk);
     }
     Ok(WaitResult::Finished(status, killed))
@@ -1143,6 +1145,17 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
+    fn a_background_job_that_never_stops_writing_cannot_hold_the_call() {
+        for script in ["(for i in $(seq 50); do echo x; sleep 0.1; done) &", "head -c 1000000000 /dev/zero &"] {
+            let child = process::Shell::Bash.command(script, false).unwrap().stdout(Stdio::piped()).spawn().unwrap();
+            let started = Instant::now();
+            wait_streaming(child, &AtomicBool::new(false), None, |_| std::thread::sleep(Duration::from_millis(1))).unwrap();
+            assert!(started.elapsed() < Duration::from_secs(3), "{script} held the call for {:?}", started.elapsed());
+        }
+    }
+
+    #[test]
     fn bash_output_over_the_memory_cap_streams_to_the_full_log() {
         let (out, err) = run_bash(json!({"command": "seq 1 100000"}), &Arc::default());
         assert!(!err && out.contains("[Showing lines 98001-100000 of 100000. Full output: "), "{}", &out[out.len() - 160..]);
@@ -1154,15 +1167,16 @@ mod tests {
 
     #[test]
     fn a_command_faster_than_its_reader_waits_and_loses_nothing() {
-        let script = "head -c 1000000 /dev/zero >&2 & head -c 1000000 /dev/zero; wait";
+        // On CI's Ubuntu 26.04 `head` grows each pipe to 1 MB, so far more than the queue is left behind there.
+        let script = "head -c 1500000 /dev/zero >&2 & head -c 1500000 /dev/zero; wait";
         let child = process::Shell::Bash.command(script, false).unwrap().stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         let mut read = 0;
         wait_streaming(child, &AtomicBool::new(false), None, |chunk| {
             read += chunk.len();
-            std::thread::sleep(Duration::from_nanos(chunk.len() as u64 * 800));
+            std::thread::sleep(Duration::from_nanos(chunk.len() as u64 * 600));
         })
         .unwrap();
-        assert_eq!(read, 2_000_000);
+        assert_eq!(read, 3_000_000);
     }
 
     #[test]
