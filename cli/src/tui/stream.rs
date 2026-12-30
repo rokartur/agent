@@ -42,7 +42,8 @@ struct Chunk<'a> {
     kind: &'a str,
 }
 
-/// A recorded line that is only a piece of the agent's text or thoughts; one with any other field is None.
+/// A recorded line that is only a piece of the agent's text or thoughts. One with another ACP field is None: keys are
+/// sorted, and no such field falls between `text` and `type`.
 fn chunk(line: &str) -> Option<Chunk<'_>> {
     let text = line.strip_prefix(r#"{"seq":"#)?.trim_start_matches(|c: char| c.is_ascii_digit()).strip_prefix(CHUNK)?;
     [r#"","type":"text"},"sessionUpdate":"agent_message_chunk"}}"#, r#"","type":"text"},"sessionUpdate":"agent_thought_chunk"}}"#]
