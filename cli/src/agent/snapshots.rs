@@ -63,7 +63,7 @@ impl Snapshots {
     /// Stores the work tree as it is now and returns the tree id.
     /// The tree stays reachable from a ref named after today, so gc packs it and `prune` keeps it for KEEP_DAYS.
     pub fn take(&self) -> Result<String, String> {
-        init_store(&self.git_dir)?;
+        self.init()?;
         self.copy_exclude()?;
         self.git(&["add", "-A"])?;
         let tree = self.git(&["write-tree"])?;
@@ -77,6 +77,42 @@ impl Snapshots {
         self.git(&["gc", "--auto", "--quiet"])?;
         *self.last_ref.borrow_mut() = tree_ref;
         Ok(tree)
+    }
+
+    fn init(&self) -> Result<(), String> {
+        if self.git_dir.exists() {
+            return Ok(());
+        }
+        // Renamed once complete, so neither a kill nor a second agent starting here meets half a store.
+        let new = self.git_dir.with_file_name(format!("new-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&new);
+        init_store(&new)?;
+        // Only saves time: `git add` writes whatever this did not bring.
+        let _ = self.copy_head(&new);
+        if std::fs::rename(&new, &self.git_dir).is_ok() {
+            return Ok(());
+        }
+        let _ = std::fs::remove_dir_all(&new);
+        init_store(&self.git_dir)
+    }
+
+    /// Copies the files of the project's HEAD as one pack: `git add` would write each as a loose object, about 1 ms per file.
+    /// index-pack hashes every object, so a damaged or SHA-256 project cannot put a wrong one in the store.
+    fn copy_head(&self, store: &Path) -> std::io::Result<()> {
+        let project = || {
+            let mut command = crate::process::command("git");
+            command.arg("-C").arg(&self.work_tree);
+            command
+        };
+        // HEAD can hold many times the files a sparse checkout has on disk.
+        if run(project().args(["config", "--type=bool", "core.sparseCheckout"])).is_ok_and(|sparse| sparse == "true") {
+            return Ok(());
+        }
+        // `allow-any` keeps a partial clone from downloading what it lacks.
+        let mut pack = project().args(["pack-objects", "--revs", "--stdout", "--window=0", "--missing=allow-any", "-q"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+        pack.stdin.take().expect("stdin is piped").write_all(b"HEAD^{tree}\n")?;
+        store_git(store).args(["index-pack", "--stdin"]).stdin(pack.stdout.take().expect("stdout is piped")).output()?;
+        pack.wait().map(|_| ())
     }
 
     /// Files hidden only by the project's info/exclude (often `.env`) must stay out of the snapshots too, and so must the agent's own data.
@@ -153,7 +189,7 @@ impl Snapshots {
     pub fn stores(&self, path: &Path) -> Result<bool, String> {
         let Ok(relative) = path.strip_prefix(&self.work_tree) else { return Ok(false) };
         // Asked before the first `take`, which would make the store.
-        init_store(&self.git_dir)?;
+        self.init()?;
         self.copy_exclude()?;
         Ok(!self.ignored(&relative.to_string_lossy())?)
     }
@@ -227,8 +263,9 @@ pub fn prune(home: &Path) {
     let Ok(stores) = std::fs::read_dir(home.join(".agents/snapshots")) else { return };
     for store in stores.filter_map(|e| e.ok()).map(|e| e.path()) {
         let Some(name) = store.file_name().and_then(|name| name.to_str()).map(String::from) else { continue };
-        // Store names start with '-' (the absolute path), so "trash-" is only ever a store an interrupted prune was deleting.
-        if name.starts_with("trash-") {
+        // Store names start with '-' (the absolute path), so "trash-" is only ever a store an interrupted prune was deleting,
+        // and "new-" one an agent is making, or was when it got killed.
+        if name.starts_with("trash-") || name.starts_with("new-") && older_than_a_day(&store) {
             let _ = std::fs::remove_dir_all(&store);
             continue;
         }
@@ -248,6 +285,10 @@ pub fn prune(home: &Path) {
             _ => {}
         }
     }
+}
+
+fn older_than_a_day(path: &Path) -> bool {
+    path.metadata().and_then(|file| file.modified()).is_ok_and(|at| at.elapsed().is_ok_and(|age| age.as_secs() > 86_400))
 }
 
 /// Deletes the refs of days older than KEEP_DAYS; returns how many it deleted and how many are left.
@@ -378,6 +419,107 @@ pub(super) mod tests {
         assert_eq!(listing, ".agents/settings.json");
     }
 
+    fn project_git(work: &Path, args: &[&str]) -> Result<String, String> {
+        let settings = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"];
+        run(crate::process::command("git").arg("-C").arg(work).args(settings).args(args))
+    }
+
+    /// The first snapshot's tree, the tree of a store that got nothing from HEAD, and how many loose objects each store holds.
+    fn first_snapshots(root: &Path, work: &Path) -> [(String, String); 2] {
+        let snapshots = Snapshots::open(root, work).unwrap();
+        let empty = Snapshots { git_dir: snapshots.git_dir.with_file_name("-empty"), ..Snapshots::open(root, work).unwrap() };
+        init_store(&empty.git_dir).unwrap();
+        [snapshots, empty].map(|store| {
+            // The other store's index would hide from `git add` that this one lacks the objects.
+            let _ = std::fs::remove_file(&store.index);
+            (store.take().unwrap(), store.git(&["count-objects"]).unwrap())
+        })
+    }
+
+    #[test]
+    fn the_first_snapshot_writes_only_what_head_lacks_and_outlives_the_project() {
+        let _index = SNAPSHOT_INDEX.lock().unwrap();
+        let (root, work) = git_work("agent-snapshot-head");
+        let git = |args: &[&str]| project_git(&work, args);
+        let write = |name: &str, text: &str| std::fs::write(work.join(name), text).unwrap();
+        for i in 0..30 {
+            std::fs::create_dir(work.join(format!("d{i}"))).unwrap();
+            write(&format!("d{i}/f"), &i.to_string());
+        }
+        write("both", "base");
+        write("crlf", "a\r\nb\r\n");
+        write("tracked.log", "ignored later");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("crlf", work.join("link")).unwrap();
+        std::fs::create_dir(work.join("module")).unwrap();
+        project_git(&work.join("module"), &["init", "-q"]).unwrap();
+        project_git(&work.join("module"), &["commit", "-qm", "module", "--allow-empty"]).unwrap();
+        git(&["add", "-A"]).unwrap();
+        git(&["commit", "-qm", "base"]).unwrap();
+        git(&["checkout", "-qb", "theirs"]).unwrap();
+        write("both", "theirs");
+        git(&["commit", "-qam", "theirs"]).unwrap();
+        git(&["checkout", "-q", "-"]).unwrap();
+        write("both", "ours");
+        git(&["commit", "-qam", "ours"]).unwrap();
+        git(&["merge", "-q", "theirs"]).expect_err("both sides changed the file");
+        git(&["config", "core.autocrlf", "true"]).unwrap();
+        write(".gitignore", "*.log\n");
+        write("new.log", "ignored");
+        write(".git/info/exclude", ".env\n");
+        write(".env", "TOKEN=x");
+        write("d1/f", "edited");
+        write("d2/new", "untracked");
+        std::fs::remove_file(work.join("d3/f")).unwrap();
+        #[cfg(unix)]
+        crate::process::make_executable(&work.join("d4/f")).unwrap();
+
+        let snapshots = Snapshots::open(&root, &work).unwrap();
+        let [(tree, loose), (expected, all_loose)] = first_snapshots(&root, &work);
+        std::fs::remove_dir_all(work.join(".git/objects")).unwrap();
+        let stored = snapshots.git(&["cat-file", "blob", &format!("{tree}:d5/f")]);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(tree, expected);
+        let count = |line: &str| line.split(' ').next().unwrap().parse::<usize>().unwrap();
+        assert!(count(&loose) < 15 && count(&all_loose) > 60, "{loose}, without HEAD {all_loose}");
+        assert_eq!(stored, Ok("5".into()));
+    }
+
+    #[test]
+    fn the_first_snapshot_is_the_same_whatever_the_project_can_give() {
+        let _index = SNAPSHOT_INDEX.lock().unwrap();
+        for case in ["no commits", "sha256", "damaged", "sparse", "shared"] {
+            let (root, mut work) = git_work("agent-snapshot-odd");
+            if case == "sha256" {
+                std::fs::remove_dir_all(work.join(".git")).unwrap();
+                project_git(&work, &["init", "-q", "--object-format=sha256"]).unwrap();
+            }
+            std::fs::create_dir(work.join("d")).unwrap();
+            std::fs::write(work.join("a.txt"), "a").unwrap();
+            std::fs::write(work.join("d/b.txt"), "b").unwrap();
+            if case != "no commits" {
+                project_git(&work, &["add", "-A"]).unwrap();
+                project_git(&work, &["commit", "-qm", "base"]).unwrap();
+            }
+            if case == "damaged" {
+                let blob = project_git(&work, &["rev-parse", "HEAD:a.txt"]).unwrap();
+                let object = work.join(".git/objects").join(&blob[..2]).join(&blob[2..]);
+                std::fs::remove_file(&object).unwrap();
+                std::fs::write(&object, "").unwrap();
+            }
+            if case == "sparse" {
+                project_git(&work, &["sparse-checkout", "set", "d"]).unwrap();
+            }
+            if case == "shared" {
+                project_git(&work, &["clone", "-q", "--shared", ".", "../clone"]).unwrap();
+                work = root.join("clone");
+            }
+            let [(tree, _), (expected, _)] = first_snapshots(&root, &work);
+            std::fs::remove_dir_all(&root).unwrap();
+            assert_eq!(tree, expected, "{case}");
+        }
+    }
+
     #[test]
     fn prune_drops_expired_days_and_stores_with_none_left() {
         let _index = SNAPSHOT_INDEX.lock().unwrap();
@@ -395,11 +537,19 @@ pub(super) mod tests {
         let empty_tree = git(&idle, &["mktree"]);
         git(&idle, &["update-ref", &format!("refs/snapshots/1/{empty_tree}"), &empty_tree]);
         std::fs::create_dir(stores.join("trash-interrupted")).unwrap();
+        std::fs::create_dir(stores.join("new-1")).unwrap();
+        // Windows does not open a directory as a file.
+        #[cfg(unix)]
+        {
+            std::fs::create_dir(stores.join("new-2")).unwrap();
+            std::fs::File::open(stores.join("new-2")).unwrap().set_modified(UNIX_EPOCH).unwrap();
+        }
 
         prune(&root);
         let kept = refs(&snapshots.git_dir);
-        let left = std::fs::read_dir(&stores).unwrap().count();
+        let mut left: Vec<_> = std::fs::read_dir(&stores).unwrap().map(|entry| entry.unwrap().path()).collect();
+        left.sort();
         std::fs::remove_dir_all(&root).unwrap();
-        assert_eq!((kept, left), (recent_ref, 1));
+        assert_eq!((kept, left), (recent_ref, vec![snapshots.git_dir.clone(), stores.join("new-1")]));
     }
 }
