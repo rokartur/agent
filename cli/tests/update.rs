@@ -79,9 +79,11 @@ impl Scratch {
         fs::create_dir_all(root.join("bin")).unwrap();
         fs::copy(env!("CARGO_BIN_EXE_agent"), root.join("bin").join(format!("agent{EXE}"))).unwrap();
         let mut files = BTreeMap::new();
-        // GitHub's release pages: the feed names every tag, and the newest stable release has a page of its own.
-        let feed: String = releases.iter().map(|(version, ..)| format!("<id>tag:github.com,2008:Repository/1/v{version}</id>")).collect();
-        files.insert("/releases.atom".to_string(), feed.into_bytes());
+        // The site's list names every tag, and the newest stable release has a page of its own.
+        let tags: Vec<String> = releases.iter().map(|(version, ..)| format!(r#"{{"ref": "refs/tags/v{version}"}}"#)).collect();
+        files.insert("/releases/tags.json".to_string(), format!("[{}]", tags.join(",")).into_bytes());
+        // Named, because a build that is a pre-release itself would follow pre-releases.
+        fs::write(root.join("home/.agents/settings.json"), r#"{"update_channel": "latest"}"#).unwrap();
         files.insert("/releases".to_string(), Vec::new());
         let stable = releases.iter().find(|(_, pre, _)| !pre).map(|(version, ..)| format!("/releases/tag/v{version}"));
         files.extend(stable.iter().map(|page| (page.clone(), Vec::new())));

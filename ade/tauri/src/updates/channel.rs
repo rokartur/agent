@@ -8,18 +8,20 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use super::state::Channel;
+use super::version::is_pre_release;
 
 pub fn settings_path(home: &Path) -> PathBuf {
     home.join(".agents").join("settings.json")
 }
 
-/// The saved channel; `latest` when the file or the key is missing or holds a value the CLI does not know, as the CLI reads it.
-pub fn read(home: &Path) -> Channel {
+/// The saved channel. When the file or the key is missing or holds a value the CLI does not know, `version` decides as
+/// in the CLI: a beta or rc follows pre-releases, or it would stay as it is until its release.
+pub fn read(home: &Path, version: &str) -> Channel {
     std::fs::read_to_string(settings_path(home))
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
         .and_then(|settings| settings["update_channel"].as_str().and_then(Channel::parse))
-        .unwrap_or(Channel::Latest)
+        .unwrap_or(if is_pre_release(version) { Channel::PreRelease } else { Channel::Latest })
 }
 
 /// Saves `channel`; a file that is not a JSON object is left alone and reported, never overwritten.
@@ -98,18 +100,18 @@ mod tests {
         assert_eq!((after["model"].clone(), after["future_key"].clone(), after["headroom_token"].clone()), (before["model"].clone(), before["future_key"].clone(), before["headroom_token"].clone()));
         #[cfg(unix)]
         assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(settings_path(&home)).unwrap().permissions()) & 0o777, 0o600);
-        assert_eq!(read(&home), Channel::PreRelease);
+        assert_eq!(read(&home, "0.1.149"), Channel::PreRelease);
         std::fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]
-    fn a_missing_or_unknown_channel_reads_as_latest_and_a_broken_file_is_not_overwritten() {
+    fn a_missing_or_unknown_channel_follows_the_version_and_a_broken_file_is_not_overwritten() {
         let home = home("broken");
-        assert_eq!(read(&home), Channel::Latest);
-        write(&home, Channel::Off).unwrap();
-        assert_eq!(read(&home), Channel::Off);
+        assert_eq!(["0.2.0", "0.2.0-beta.1", "0.2.0-rc.1"].map(|version| read(&home, version)), [Channel::Latest, Channel::PreRelease, Channel::PreRelease]);
+        write(&home, Channel::Latest).unwrap();
+        assert_eq!(read(&home, "0.2.0-beta.1"), Channel::Latest, "a beta keeps the channel the user picked");
         std::fs::write(settings_path(&home), r#"{"update_channel": "nightly"}"#).unwrap();
-        assert_eq!(read(&home), Channel::Latest);
+        assert_eq!(read(&home, "0.2.0"), Channel::Latest);
         std::fs::write(settings_path(&home), "{ not json").unwrap();
         let error = write(&home, Channel::PreRelease).unwrap_err();
         assert!(error.contains("is not a JSON object, so Agent did not change it"), "{error}");

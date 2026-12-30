@@ -728,7 +728,7 @@ fn from_json(own: &Value) -> Settings {
         menu_rows: own["menu_rows"].as_u64().unwrap_or(6).max(1) as usize,
         copy_on_select: own["copy_on_select"].as_bool().unwrap_or(true),
         auto_update: own["auto_update"].as_bool().unwrap_or(true),
-        update_channel: level(&own["update_channel"], &crate::update::CHANNELS, "latest"),
+        update_channel: level(&own["update_channel"], &crate::update::CHANNELS, crate::update::default_channel(env!("CARGO_PKG_VERSION"))),
         prune_sessions: own["prune_sessions"].as_str().unwrap_or("never").to_string(),
         unload_idle_sessions_after_minutes: own["unload_idle_sessions_after_minutes"].as_u64().unwrap_or(30),
         serve_tailnet: own["serve_tailnet"].as_bool().unwrap_or(false),

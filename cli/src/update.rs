@@ -1,6 +1,8 @@
 use std::path::Path;
 use std::time::Duration;
 
+use serde_json::Value;
+
 use crate::process;
 
 /// Where people read about a release. Nothing is fetched from here: GitHub limits what one address may ask.
@@ -19,6 +21,11 @@ const STORE_MARK: &str = "store-format";
 /// Above this, an update nobody sits at does not convert the sessions: it would outlast the window or connection that asked.
 const LARGE_STORE: u64 = 32 << 30;
 pub const USAGE: &str = "Usage: agent update [<version>|--channel latest|pre-release] [--allow-downgrade] [--yes|--unattended|--check].";
+
+/// The channel of a home that names none. A beta or rc looks for the next one, or it would stay as it is until its release.
+pub fn default_channel(version: &str) -> &'static str {
+    if version.contains('-') { "pre-release" } else { "latest" }
+}
 
 /// What an update is doing right now; `agent update` draws it, the start-up check passes `&|_| ()`.
 pub enum Progress<'a> {
@@ -274,12 +281,14 @@ fn latest_version(releases: &str, include_prereleases: bool) -> Result<Option<St
         let page = response.headers().get("location").and_then(|page| page.to_str().ok()).ok_or(format!("Cannot check for updates: {releases}/latest names no release."))?;
         return Ok(Some(page.rsplit_once("/tag/v").map_or(CURRENT, |(_, version)| version).to_owned()));
     }
-    let feed = match http.get(format!("{releases}.atom")).call().and_then(|mut response| response.body_mut().read_to_string()) {
-        Ok(feed) => feed,
+    // Every tag, not GitHub's feed of the last 10 releases: a week of stable patches would push a beta out of that one.
+    let tags = match http.get(format!("{releases}/tags.json")).call().and_then(|mut response| response.body_mut().read_to_string()) {
+        Ok(tags) => tags,
         Err(error) => return failed_check(error),
     };
-    // The feed also lists tags whose release is still building or failed to build.
-    for version in newer_versions(&feed) {
+    let tags: Value = serde_json::from_str(&tags).map_err(|_| format!("Cannot check for updates: {releases}/tags.json is not JSON."))?;
+    // A tag's release can be still building, or have failed to build.
+    for version in newer_versions(&tags) {
         match http.head(format!("{releases}/download/v{version}/SHA256SUMS")).call() {
             Ok(_) => return Ok(Some(version.to_owned())),
             Err(ureq::Error::StatusCode(404)) => {}
@@ -296,10 +305,10 @@ fn failed_check(error: ureq::Error) -> Result<Option<String>, String> {
     }
 }
 
-/// The versions above the running one, newest first. An entry's id reads `tag:github.com,2008:Repository/<id>/v<version>`.
-fn newer_versions(feed: &str) -> Vec<&str> {
-    let ids = feed.split("<id>").skip(1).filter_map(|entry| entry.split_once("</id>"));
-    let mut versions: Vec<&str> = ids.filter_map(|(id, _)| id.rsplit_once("/v")).map(|(_, version)| version).filter(|version| is_newer(version, CURRENT)).collect();
+/// The versions above the running one, newest first. `tags` is GitHub's list of git refs.
+fn newer_versions(tags: &Value) -> Vec<&str> {
+    let versions = tags.as_array().into_iter().flatten().filter_map(|tag| tag["ref"].as_str()?.strip_prefix("refs/tags/v"));
+    let mut versions: Vec<&str> = versions.filter(|version| is_newer(version, CURRENT)).collect();
     versions.sort_by_key(|version| std::cmp::Reverse(precedence(version)));
     versions
 }
@@ -434,13 +443,18 @@ mod tests {
 
     #[test]
     fn the_pre_release_channel_skips_tags_without_a_published_build() {
-        const FEED: &str = "<id>tag:github.com,2008:https://github.com/rokartur/agent/releases</id>
-            <id>tag:github.com,2008:Repository/1/v9.0.0</id><id>tag:github.com,2008:Repository/1/v9.1.0-beta.2</id>
-            <id>tag:github.com,2008:Repository/1/v9.1.0-beta.10</id><id>tag:github.com,2008:Repository/1/v9.1.0</id>";
-        let releases = serve(&[("/releases.atom", 200, FEED), ("/releases/download/v9.1.0-beta.10/SHA256SUMS", 200, ""), ("/releases/download/v9.0.0/SHA256SUMS", 200, "")]);
+        const TAGS: &str = r#"[{"ref": "refs/tags/v9.0.0"}, {"ref": "refs/tags/v9.1.0-beta.10"}, {"ref": "refs/tags/v9.1.0-beta.2"}, {"ref": "refs/tags/v9.1.0"}]"#;
+        let releases = serve(&[("/releases/tags.json", 200, TAGS), ("/releases/download/v9.1.0-beta.10/SHA256SUMS", 200, ""), ("/releases/download/v9.0.0/SHA256SUMS", 200, "")]);
         assert_eq!(latest_version(&releases, true), Ok(Some("9.1.0-beta.10".into())));
-        let unpublished = serve(&[("/releases.atom", 200, FEED)]);
+        let unpublished = serve(&[("/releases/tags.json", 200, TAGS)]);
         assert_eq!(latest_version(&unpublished, true), Ok(Some(CURRENT.into())));
+        let a_page = serve(&[("/releases/tags.json", 200, "<!doctype html>")]);
+        assert_eq!(latest_version(&a_page, true), Err(format!("Cannot check for updates: {a_page}/tags.json is not JSON.")));
+    }
+
+    #[test]
+    fn a_beta_or_rc_follows_pre_releases_until_the_user_picks_a_channel() {
+        assert_eq!(["0.2.0-beta.1", "0.2.0-rc.1", "0.2.0"].map(default_channel), ["pre-release", "pre-release", "latest"]);
     }
 
     #[test]

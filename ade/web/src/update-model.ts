@@ -23,7 +23,8 @@ export const CHANNELS: { value: Channel; label: string; description: string }[] 
   {
     value: "pre-release",
     label: "Pre-release",
-    description: "Releases and their betas, as soon as they are out. The Agent CLI follows the same channel.",
+    description:
+      "Betas, release candidates and releases, as soon as they are out. The Agent CLI follows the same channel.",
   },
   {
     value: "off",

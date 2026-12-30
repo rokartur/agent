@@ -54,7 +54,9 @@ export async function cliReleases(): Promise<CliReleases> {
     const [, name = "", , ...rest] = (request.url ?? "").split("/");
     const path = rest.join("/");
     while (path === `download/v${next}/${ASSET}` && held.has(name)) await new Promise((later) => setTimeout(later, 50));
-    if (path === "latest" && refused.has(name)) response.writeHead(403).end();
+    if ((path === "latest" || path === "tags.json") && refused.has(name)) response.writeHead(403).end();
+    // A CLI that is a pre-release itself asks here.
+    else if (path === "tags.json") response.end(JSON.stringify([{ ref: `refs/tags/v${next}` }]));
     else if (path === "latest") response.writeHead(302, { location: `/${name}/releases/tag/v${next}` }).end();
     else if (path === `tag/v${next}`) response.end();
     else if (path === `download/v${next}/${ASSET}`) response.end(release);

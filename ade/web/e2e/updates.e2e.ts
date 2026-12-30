@@ -226,7 +226,10 @@ test("About shows the version, a failed check with what to do, and a channel swi
 }) => {
   const home = newHome();
   mkdirSync(join(home, ".agents"), { recursive: true });
-  writeFileSync(join(home, ".agents", "settings.json"), JSON.stringify({ model: "kept/model", future_key: [1, 2] }));
+  writeFileSync(
+    join(home, ".agents", "settings.json"),
+    JSON.stringify({ model: "kept/model", future_key: [1, 2], update_channel: "latest" }),
+  );
   const app = await launch(home, { ADE_UPDATE_FEED_DIR: folder("empty-feed") });
   const about = await openAbout(app.page);
   const running = (await invoke(app.page, "version")) as string;

@@ -83,7 +83,7 @@ pub fn allowed_channels(limits: &UpdateLimits) -> Vec<Channel> {
 
 impl Env {
     fn channel(&self) -> Channel {
-        effective_channel(&self.limits, channel::read(&self.home))
+        effective_channel(&self.limits, channel::read(&self.home, &self.current))
     }
 
     /// Why this build does not update itself, if it does not.
@@ -491,7 +491,7 @@ impl Updater {
         // The standalone CLI fetches its own release feed and channel. Never use it
         // when those choices would disagree with desktop policy.
         let limits = &self.0.env.limits;
-        if limits.mode == Some(UpdateMode::Off) || limits.feed_url.is_some() || (limits.allow_nightly == Some(false) && channel::read(&self.0.env.home) == Channel::PreRelease) {
+        if limits.mode == Some(UpdateMode::Off) || limits.feed_url.is_some() || (limits.allow_nightly == Some(false) && channel::read(&self.0.env.home, &self.0.env.current) == Channel::PreRelease) {
             return Some(CliUpdate { status: cli::CliStatus::Failed, message: Some(format!("{} manages CLI updates.", self.0.env.owner)), ..CliUpdate::idle() });
         }
         None

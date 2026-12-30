@@ -38,7 +38,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Tag matches Cargo.toml
-        run: test "${GITHUB_REF_NAME#v}" = "$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')"
+        # beta.10 sorts above beta.2 as a number of its own; beta10 would sort below beta2.
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(beta|rc)\.[0-9]+)?$ ]] &&
+            test "${GITHUB_REF_NAME#v}" = "$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')"
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
       - run: rustup update stable && rustup default stable && rustup target add ${{ matrix.target }}

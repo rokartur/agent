@@ -89,7 +89,7 @@ fn a_broken_file_is_an_error_and_unknown_levels_load_as_defaults() {
     assert!(load(&home).unwrap_err().contains("is broken"));
     std::fs::write(path(&home), json!({"thinking": "ultra", "subagents": {"implementation_effort": "x"}, "update_channel": "nightly"}).to_string()).unwrap();
     let settings = load(&home).unwrap();
-    assert_eq!((settings.thinking.as_str(), settings.subagent_effort.as_str(), settings.update_channel.as_str()), ("high", "medium", "latest"));
+    assert_eq!((settings.thinking.as_str(), settings.subagent_effort.as_str(), settings.update_channel.as_str()), ("high", "medium", crate::update::default_channel(env!("CARGO_PKG_VERSION"))));
     assert!(settings.auto_update);
     std::fs::remove_dir_all(&home).unwrap();
 }
