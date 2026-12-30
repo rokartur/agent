@@ -791,21 +791,24 @@ fn draw(tree: &Entity<Tree>, depth: usize, index: usize, item: Item, submenu: Op
         (false, false) => (look.foreground, look.text_secondary),
     };
     let back = if item.danger && !menu { mix(look.danger, 0.1, look.surface) } else { look.surface_muted };
-    let (muted, foreground, pressed) = (look.text_muted, look.foreground, fade(look.foreground, 0.05));
+    let (muted, foreground, pressed, ground) = (look.text_muted, look.foreground, fade(look.foreground, 0.05), fade(look.foreground, 0.08));
     let leading = match item.icon {
         Some(icon) => Some(icon),
         None if dress == Dress::Context && !item.plain => Some(icon(if item.checked == Some(true) { "check" } else { "ellipsis" }, length(16.)).into_any_element()),
         None => None,
     };
     let leading = leading.map(|icon| div().flex().flex_none().items_center().when(!menu, |slot| slot.w(px(16.)).justify_center()).text_color(tint).child(icon));
-    let mark = menu && item.checked == Some(true);
+    let on = item.checked == Some(true);
+    // A dropdown shows the one of a group by its ground, as T3 Code does.
+    let lit = on && item.one_of && dress == Dress::Dropdown;
+    let mark = on && !lit && dress != Dress::Context;
     let (moved, hovered, clicked, released) = (tree.downgrade(), tree.downgrade(), tree.clone(), tree.clone());
     let disabled = item.disabled;
     let mut row = div()
         .id(("row", index))
         .role(match item.checked {
-            Some(_) if menu && item.one_of => Role::MenuItemRadio,
-            Some(_) if menu => Role::MenuItemCheckBox,
+            Some(_) if dress != Dress::Context && item.one_of => Role::MenuItemRadio,
+            Some(_) if dress != Dress::Context => Role::MenuItemCheckBox,
             _ => Role::MenuItem,
         })
         .aria_label(item.name.clone())
@@ -824,10 +827,12 @@ fn draw(tree: &Entity<Tree>, depth: usize, index: usize, item: Item, submenu: Op
         .pr(px(match (menu, item.checked) {
             (true, Some(_)) => 32.,
             (true, None) => 12.,
+            _ if mark => 32.,
             _ => 10.,
         }))
         .whitespace_nowrap()
         .text_color(color)
+        .when(lit, |row| row.bg(ground))
         .when(chosen || open, |row| row.bg(back))
         .when(disabled, |row| row.aria_disabled(true).opacity(if menu { 0.5 } else { 0.45 }))
         .when(!disabled, |row| row.cursor_pointer())

@@ -650,7 +650,7 @@ impl Workspace {
                 .gap(px(6.))
                 .map(|chip| if chosen { chip.text_color(foreground).bg(fade(foreground, 0.07)) } else { chip.text_color(secondary).hover(move |chip| chip.text_color(foreground)) })
         };
-        let mark = if panel { self.tab_mark(tab, &label, &status, window, cx) } else { icon(tab_icon(tab), 14.).flex_none().into_any_element() };
+        let mark = if panel { self.tab_mark(tab, &label, &status, window, cx) } else { icon(status.icon.unwrap_or(tab_icon(tab)), 14.).flex_none().into_any_element() };
         let sound = status.audible.then(|| self.mute_button(keyed, label, status.muted, panel, cx).into_any_element());
         let (before, after) = if panel { (sound, None) } else { (None, sound) };
         let chip = chip

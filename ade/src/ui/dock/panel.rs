@@ -152,7 +152,7 @@ impl Workspace {
         let previewed = self.previewed(tab);
         let glyph = match (tab, &previewed) {
             (_, Some(path)) => file_glyph(path, cx),
-            _ => icon(super::view::tab_icon(tab), length(12.)).into_any_element(),
+            _ => icon(status.icon.unwrap_or(super::view::tab_icon(tab)), length(12.)).into_any_element(),
         };
         let colors = look(cx);
         let turn = status.reader.as_ref().map(SharedString::as_str);

@@ -8,9 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use ade_host::forge::{self, ForgeAction, ForgeConfirm, ForgeOutcome, ForgeRepo, ForgeRow, ForgeScope, ForgeSettings, ForgeView};
-use gpui_kit::base::ScrollbarAxis;
+use gpui_kit::base::{ElementExt as _, ScrollbarAxis};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, Context, Entity, FocusHandle, Focusable, Keystroke, MouseButton, MouseDownEvent, Role, SharedString, Subscription, Task, Window, div, px};
+use gpui_kit::{AnyElement, App, Bounds, ClickEvent, Context, Entity, FocusHandle, Focusable, Keystroke, MouseButton, MouseDownEvent, Pixels, Role, SharedString, Subscription, Task, Window, div, px};
 
 use super::data;
 use super::detail::{Detail, PullRequestRef};
@@ -32,6 +32,9 @@ use crate::ui::kit::select::{Choice, Select};
 use crate::ui::nav::{self, Forge, Go};
 
 const STATES: [(&str, &str); 4] = [("open", "Open"), ("closed", "Closed"), ("merged", "Merged"), ("all", "All")];
+
+/// The least width that has room for the list and an item beside it.
+const BOTH: f32 = 860.;
 
 pub type Close = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -68,6 +71,10 @@ pub struct Items {
     repo: Held<ForgeRepo>,
     list: Held<Vec<ForgeRow>>,
     close: Close,
+    /// It shows one item alone, opened from elsewhere, and no list.
+    single: bool,
+    /// Too narrow for the list beside an item.
+    narrow: bool,
     focus: FocusHandle,
     _list_seen: [Subscription; 2],
     _seen: Vec<Subscription>,
@@ -145,12 +152,36 @@ impl Items {
             repo,
             list,
             close,
+            single: false,
+            narrow: false,
             focus: cx.focus_handle(),
             _list_seen: list_seen,
             _seen: seen,
         };
         page.show(number, window, cx);
         page
+    }
+
+    /// One item without the list, as a tab of its own.
+    pub fn single(session: String, project: String, kind: Forge, number: u64, close: Close, window: &mut Window, cx: &mut Context<Items>) -> Items {
+        let mut page = Items::new(session, project, kind, Some(number), close, window, cx);
+        page.single = true;
+        page.tell_detail(cx);
+        page
+    }
+
+    fn alone(&self) -> bool {
+        self.single || self.narrow && self.detail.is_some()
+    }
+
+    /// From an item back to the list, or to where it was opened from.
+    pub fn back(&mut self, window: &mut Window, cx: &mut Context<Items>) {
+        if self.single {
+            let close = self.close.clone();
+            window.defer(cx, move |window, cx| close(window, cx));
+        } else {
+            self.show(None, window, cx);
+        }
     }
 
     fn follow(list: &Held<Vec<ForgeRow>>, window: &mut Window, cx: &mut Context<Items>) -> Subscription {
@@ -211,8 +242,8 @@ impl Items {
     /// The shown item draws its stack from the list's rows.
     fn tell_detail(&self, cx: &mut Context<Items>) {
         if let Some((.., detail)) = &self.detail {
-            let rows = self.list.data(cx).cloned();
-            detail.update(cx, |detail, cx| detail.set_rows(rows, cx));
+            let (rows, alone) = (self.list.data(cx).cloned(), self.alone());
+            detail.update(cx, |detail, cx| detail.set_rows(rows, alone, cx));
         }
     }
 
@@ -252,6 +283,11 @@ impl Items {
     /// The item a tab brought back shows again: one of the session's own repository.
     pub fn kept(&self) -> Option<(Forge, u64)> {
         self.shown.filter(|_| self.source.is_none() && self.dir.is_empty()).map(|number| (self.kind, number))
+    }
+
+    /// The item that has the page to itself, for the title of its tab.
+    pub fn alone_with(&self) -> Option<(Forge, u64)> {
+        self.shown.filter(|_| self.alone()).map(|number| (self.kind, number))
     }
 
     pub fn copy_number(&self, cx: &mut App) {
@@ -707,6 +743,24 @@ impl Items {
         }
     }
 
+    /// Hears how wide the page is, which says whether an item fits beside the list.
+    fn measures(&self, cx: &mut Context<Items>) -> impl Fn(Bounds<Pixels>, &mut Window, &mut App) + 'static {
+        let (page, narrow) = (cx.weak_entity(), self.narrow);
+        move |bounds, _, cx| {
+            let now = bounds.size.width < px(BOTH);
+            if now != narrow {
+                let page = page.clone();
+                cx.defer(move |cx| {
+                    let _ = page.update(cx, |page, cx| {
+                        page.narrow = now;
+                        page.tell_detail(cx);
+                        cx.notify();
+                    });
+                });
+            }
+        }
+    }
+
     fn list(&self, all: &[ForgeRow], window: &mut Window, cx: &mut Context<Items>) -> AnyElement {
         let pulls = self.kind == Forge::PullRequests;
         let typed = self.search.read(cx).value().to_string();
@@ -780,19 +834,23 @@ impl Render for Items {
             .min_h_0()
             .flex_1()
             .flex_col()
-            .gap(px(12.))
-            .p(px(16.))
-            .child(self.header(all, window, cx));
+            .on_prepaint(self.measures(cx));
+        let starting = self.handoff.is_some().then(|| status("starting", tr("Preparing the pull request thread…", cx), cx).text_color(look.foreground).text_size(px(16.)).line_height(px(24.)));
+        let failed = (!self.handoff_error.is_empty()).then(|| alert("start-error", self.handoff_error.clone(), cx));
+        if let Some((.., detail)) = self.detail.as_ref().filter(|_| self.alone()) {
+            let bars = (starting.is_some() || failed.is_some()).then(|| div().px(px(16.)).pt(px(8.)).children(starting).children(failed));
+            return page.when(self.kind == Forge::Issues, |page| page.p(px(16.))).children(bars).child(detail.clone());
+        }
+        let page = page.gap(px(12.)).p(px(16.)).child(self.header(all, window, cx));
         if let Some(tracker) = &self.tracker {
             return page.child(tracker.clone());
         }
-        let starting = self.handoff.is_some().then(|| status("starting", tr("Preparing the pull request thread…", cx), cx).text_color(look.foreground).text_size(px(16.)).line_height(px(24.)));
         let nothing = rows.as_ref().is_some_and(|rows| rows.is_empty()) && self.shown.is_none();
         let page = page
             .child(self.views_row(cx))
             .children(confirm_bar("bulk", &self.bulk, cx))
             .children(starting)
-            .when(!self.handoff_error.is_empty(), |page| page.child(alert("start-error", self.handoff_error.clone(), cx)))
+            .children(failed)
             // The session's own links, with the watch on each pull request; another repository's rows have none.
             .when(self.dir.is_empty() && self.linked.read(cx).any(cx), |page| page.child(self.linked.clone()))
             .children(self.filing.clone())

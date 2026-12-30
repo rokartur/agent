@@ -888,6 +888,11 @@ impl DiffReview {
         Some(Goal::KeepLine { file: block.file.id.clone(), side, line, under: start + self.down_lines(block, range, row) - view.top() })
     }
 
+    /// How far the list is scrolled down.
+    pub fn scroll_top(&self) -> Pixels {
+        -self.list.scroll_px_offset_for_scrollbar().y
+    }
+
     fn scrolled(&mut self, cx: &mut Context<DiffReview>) {
         // The person's own scroll ends the one under way.
         self.glide = None;

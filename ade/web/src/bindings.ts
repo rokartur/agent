@@ -1888,7 +1888,7 @@ export type ForgeEvent = {
 	kind: string,
 	author: string,
 	text: string,
-	/**  A comment's id, for a reaction. */
+	/**  A comment's id, for a reaction, or a commit's. */
 	id: string,
 	/**  A review's verdict: `APPROVED`, `CHANGES_REQUESTED`, `COMMENTED`. */
 	state: string,

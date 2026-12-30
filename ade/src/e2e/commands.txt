@@ -191,7 +191,7 @@ sidebar::drop_session
 ipc::hibernate::sleep_project
 sidebar::set_project
 sidebar::session_card
-sidebar::session_reply
+sidebar::session_model
 thread::session_records
 thread::mark_seen
 thread::rename_session

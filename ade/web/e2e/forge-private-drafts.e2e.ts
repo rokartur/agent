@@ -17,8 +17,12 @@ async function draft(page: Page) {
   await page.keyboard.press("Enter");
   const region = page.getByRole("region", { name: "Pull requests and issues" });
   await region.getByRole("button", { name: /#9 Add API/ }).click();
-  await region.getByRole("tab", { name: "Timeline", exact: true }).click();
-  return region.getByRole("textbox", { name: "Review comment" });
+  await region.getByRole("button", { name: "Comment or review", exact: true }).click();
+  await page
+    .getByRole("group", { name: "What to send" })
+    .getByRole("button", { name: /^Review/ })
+    .click();
+  return page.getByRole("textbox", { name: "Review comment", exact: true });
 }
 
 test("FORGE-07: a private session's review draft stays its own and off the disk", async ({ shared }) => {
@@ -42,6 +46,7 @@ test("FORGE-07: a private session's review draft stays its own and off the disk"
   const hidden = (await chat.getAttribute("data-thread"))!;
   await (await draft(page)).fill(PRIVATE);
   expect(await stored()).not.toContain(PRIVATE);
+  await page.keyboard.press("Escape");
 
   await page.keyboard.press("ControlOrMeta+n");
   await expect(chat).toBeVisible();
@@ -53,6 +58,7 @@ test("FORGE-07: a private session's review draft stays its own and off the disk"
   await expect(own).toHaveValue("");
   await own.fill(ORDINARY);
   await expect.poll(stored).toContain(ORDINARY);
+  await page.keyboard.press("Escape");
 
   // One more word in the private session neither stores its draft nor drops the ordinary one.
   await backToThread(page);

@@ -190,7 +190,7 @@ impl Details {
         let items = cx.new(Items::new);
         let shown = nav::shown(window, cx);
         let sessions = data::sessions(cx);
-        let device = query::query("device-name", |_| async { Ok(ade_host::environments::environment_device_name().await) }, cx).fresh_for(query::ALWAYS, cx);
+        let device = data::device_name(cx);
         let heard = vec![
             cx.observe(&items, |_, _, cx| cx.notify()),
             cx.observe(&shown, |_, _, cx| cx.notify()),

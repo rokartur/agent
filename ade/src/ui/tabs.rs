@@ -47,6 +47,8 @@ pub struct Area {
 pub struct Status {
     /// None shows the title its kind has.
     pub title: Option<SharedString>,
+    /// None shows the icon its kind has.
+    pub icon: Option<&'static str>,
     /// What the title says under the pointer: a file's path, a terminal's folder.
     pub tip: Option<SharedString>,
     /// An agent works in this terminal.
