@@ -32,8 +32,8 @@ const INVALID_PARAMS: i64 = -32602;
 const INTERNAL_ERROR: i64 = -32603;
 const AUTH_REQUIRED: i64 = -32000;
 const REQUEST_CANCELLED: i64 = -32800;
-/// How long a session's first prompt waits for MCP servers; one still connecting then offers its tools once it connects.
-/// session/new does not wait, so an editor can show the session while they connect.
+/// How long a session's first prompt and a one-shot run wait for MCP servers; one still connecting then offers its tools
+/// once it connects. session/new does not wait, so an editor can show the session while they connect.
 pub const MCP_WAIT: Duration = Duration::from_secs(5);
 
 pub fn serve(agent: &mut Agent) -> Result<(), String> {
@@ -69,7 +69,7 @@ pub fn serve(agent: &mut Agent) -> Result<(), String> {
 
 /// Tells the user of the MCP servers the first prompt runs without.
 fn send_mcp_notices(agent: &Agent, client: &Value, session_id: &str) {
-    for notice in mcp_notices(agent) {
+    for notice in mcp_notices(agent, MCP_WAIT) {
         if client["session"]["notices"].is_null() {
             eprintln!("agent acp: {notice}");
             continue;
@@ -79,11 +79,12 @@ fn send_mcp_notices(agent: &Agent, client: &Value, session_id: &str) {
     }
 }
 
-fn mcp_notices(agent: &Agent) -> Vec<String> {
+/// The MCP servers that failed or did not connect within `waited`.
+pub fn mcp_notices(agent: &Agent, waited: Duration) -> Vec<String> {
     let mut notices = Vec::new();
     for server in agent.mcp.list().0 {
         match server.status {
-            mcp::Status::Connecting => notices.push(format!("MCP server {} did not connect in {} s; its tools join the session once it does.", server.name, MCP_WAIT.as_secs())),
+            mcp::Status::Connecting => notices.push(format!("MCP server {} did not connect in {} s; its tools join the session once it does.", server.name, waited.as_secs())),
             mcp::Status::Failed(error) => notices.push(format!("MCP server {}: {error}", server.name)),
             _ => {}
         }

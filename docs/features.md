@@ -48,6 +48,8 @@ agent acp                                # Agent Client Protocol for Zed and oth
 agent -p --trust "Fix the lint"          # load this project's .agents and run its edit hooks
 ```
 
+A run waits up to 5 s for MCP servers; a slower one joins the run once it connects, and stderr says so. When `--tools` or the message names an MCP tool (`mcp__<server>__<tool>`), the run waits up to 120 s.
+
 ## Editors
 
 `agent acp` speaks the Agent Client Protocol. In Zed's settings:

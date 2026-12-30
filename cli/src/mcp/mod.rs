@@ -11,7 +11,7 @@ pub(crate) use oauth::login_stdio;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -26,6 +26,8 @@ pub struct Mcp {
     home: PathBuf,
     cwd: PathBuf,
     state: Arc<Mutex<State>>,
+    /// Aborts every handshake, once the agent ends.
+    stopping: Arc<AtomicBool>,
 }
 
 /// An `agent acp` session passes its editor's MCP servers to its subagents here, as the JSON list of session/new.
@@ -115,7 +117,7 @@ pub enum Status {
 impl Mcp {
     /// No servers until the first `sync`.
     pub fn new(home: &Path, cwd: &Path) -> Mcp {
-        Mcp { home: home.to_path_buf(), cwd: cwd.to_path_buf(), state: Arc::default() }
+        Mcp { home: home.to_path_buf(), cwd: cwd.to_path_buf(), state: Arc::default(), stopping: Arc::default() }
     }
 
     pub fn configuration_paths(&self) -> [String; 3] {
@@ -188,14 +190,21 @@ impl Mcp {
         }
     }
 
-    /// Waits until no server is still connecting or `limit` passes, so a run without a UI starts with every tool.
-    /// A server still connecting after it offers its tools once it connects.
+    /// Waits until no server is still connecting or `limit` passes. A server still connecting after it offers its tools
+    /// once it connects.
     pub fn settled(&self, limit: Duration) {
         let start = Instant::now();
         let connecting = || self.state.lock().unwrap().servers.iter().any(|entry| matches!(entry.connection, Connection::Connecting));
         while connecting() && start.elapsed() < limit {
             std::thread::sleep(Duration::from_millis(50));
         }
+    }
+
+    /// Ends the servers still connecting: only their connection's thread holds them, and one that ignores the end of its
+    /// stdin would outlive the agent.
+    pub fn stop_connecting(&self) {
+        self.stopping.store(true, Ordering::Relaxed);
+        self.settled(Duration::from_secs(2));
     }
 
     /// Drops the server's connection and starts a new one, unless the server is off.
@@ -314,7 +323,7 @@ impl Mcp {
                 let error = if line.is_empty() { "Exited.".to_string() } else { format!("Exited: {line}") };
                 watcher.finish(&name, run, Connection::Failed(error));
             };
-            let connection = match Client::connect(&server.launch, &mcp.home, exited) {
+            let connection = match Client::connect(&server.launch, &mcp.home, &mcp.stopping, exited) {
                 Ok((client, tools)) => Connection::Ready { client: Arc::new(client), tools: offered(&server.name, tools) },
                 Err(error) => Connection::Failed(error),
             };

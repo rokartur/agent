@@ -601,6 +601,12 @@ impl Spent {
     }
 }
 
+impl Drop for Agent {
+    fn drop(&mut self) {
+        self.mcp.stop_connecting();
+    }
+}
+
 impl Agent {
     /// The agent before plugins, MCP servers and the session's history are loaded into it.
     pub fn new(client: Client, settings: &Settings, home: PathBuf, cwd: PathBuf, session: Session, sessions_dir: PathBuf, parent: Option<String>) -> Agent {

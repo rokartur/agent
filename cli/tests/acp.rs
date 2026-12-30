@@ -1129,6 +1129,83 @@ fn a_subagent_gets_the_mcp_servers_of_the_editor() {
     assert!(offered_tools(&child).contains(&"mcp__fake__echo"), "{:?}", offered_tools(&child));
 }
 
+fn save_mcp_servers(home: &Home, servers: Value) {
+    std::fs::create_dir_all(home.dir.join(".agents")).unwrap();
+    std::fs::write(home.dir.join(".agents/mcp.json"), json!({"mcpServers": servers}).to_string()).unwrap();
+}
+
+#[test]
+fn a_one_shot_run_starts_without_a_hung_mcp_server_and_takes_the_tools_of_a_slow_one_later() {
+    let home = Home::new("one-shot-mcp");
+    let (asked, listed) = (home.dir.join("asked"), home.dir.join("listed"));
+    let slow = format!("import os, sys, time\nwhile not os.path.exists(sys.argv[2]):\n    time.sleep(0.05)\n{FAKE_MCP_SERVER}");
+    save_mcp_servers(&home, json!({"hung": {"command": "sh", "args": ["-c", HEARTBEAT]}, "slow": {"command": "python3", "args": ["-c", slow, listed, asked]}}));
+    let started = std::time::Instant::now();
+    let mut first = true;
+    let api = fake_api_for(move |_| {
+        if !std::mem::take(&mut first) {
+            return Some(reply(&[text("Done.")], "end_turn"));
+        }
+        std::fs::write(&asked, "").unwrap();
+        while !listed.exists() && started.elapsed() < WAIT {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // The agent still has to read the list the server just wrote.
+        std::thread::sleep(Duration::from_millis(500));
+        Some(reply(&[tool_use("toolu_echo", "mcp__slow__echo", json!({}))], "tool_use"))
+    });
+
+    let output = run_cli(&home, &api, "--json");
+
+    assert!(started.elapsed() < WAIT, "{:?}", started.elapsed());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("MCP server hung did not connect in 5 s; its tools join the session once it does."), "{stderr}");
+    let requests: Vec<Value> = api.requests.try_iter().collect();
+    assert!(!offered_tools(&requests[0]).contains(&"mcp__slow__echo") && offered_tools(&requests[1]).contains(&"mcp__slow__echo"));
+    let result = &requests[1]["messages"].as_array().unwrap().last().unwrap()["content"][0];
+    assert!(result["is_error"] != true && result.to_string().contains("echo"), "{result}");
+    assert!(silent(&home.project().join("beat")), "the hung server or its child outlived the run");
+}
+
+#[test]
+fn a_hung_mcp_server_and_its_child_end_with_a_run_that_fails_or_is_interrupted() {
+    let home = Home::new("hung-exit");
+    let beat = home.project().join("beat");
+    save_mcp_servers(&home, json!({"hung": {"command": "sh", "args": ["-c", HEARTBEAT]}}));
+    let api = fake_api(Vec::new());
+
+    let failed = cli(&home, &api, &["--json", "--tools", "Nope"]).output().unwrap();
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("no tool is named Nope"), "{failed:?}");
+    assert!(silent(&beat), "the hung server outlived a failed run");
+
+    #[cfg(unix)]
+    {
+        std::fs::remove_file(&beat).unwrap();
+        let mut run = cli(&home, &api, &["--json"]).stdin(Stdio::null()).spawn().unwrap();
+        let started = std::time::Instant::now();
+        while !beat.exists() {
+            assert!(started.elapsed() < WAIT, "the server did not start");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(Command::new("kill").args(["-INT", &run.id().to_string()]).status().unwrap().success());
+        run.wait().unwrap();
+        assert!(silent(&beat), "the hung server outlived an interrupted run");
+    }
+}
+
+#[test]
+fn a_run_that_names_an_mcp_tool_waits_for_its_slow_server() {
+    let home = Home::new("named-mcp");
+    let slow = format!("import time\ntime.sleep(6)\n{FAKE_MCP_SERVER}");
+    save_mcp_servers(&home, json!({"slow": {"command": "python3", "args": ["-c", slow, home.dir.join("listed")]}}));
+    let api = fake_api(vec![reply(&[text("Done.")], "end_turn")]);
+
+    let output = cli(&home, &api, &["--json", "--tools", "Read,mcp__slow__echo"]).output().unwrap();
+
+    assert!(output.status.success(), "{output:?}");
+    assert!(offered_tools(&api.requests.try_recv().unwrap()).contains(&"mcp__slow__echo"));
+}
+
 #[test]
 fn an_editor_with_fs_serves_reads_and_takes_edits_of_its_buffers() {
     let home = Home::new("fs");
@@ -1526,9 +1603,17 @@ fn task_stop_ends_a_command_tree_a_subagent_and_a_workflow_and_returns_their_fin
 }
 
 fn run_cli(home: &Home, api: &FakeApi, mode: &str) -> std::process::Output {
+    let output = cli(home, api, &[mode]).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    output
+}
+
+fn cli(home: &Home, api: &FakeApi, flags: &[&str]) -> Command {
     home.save_key("sk-fake");
-    let output = Command::new(env!("CARGO_BIN_EXE_agent"))
-        .args([mode, "--full-access", "--model", "claude-sonnet-9", "test"])
+    let mut command = Command::new(env!("CARGO_BIN_EXE_agent"));
+    command
+        .args(flags)
+        .args(["--full-access", "--model", "claude-sonnet-9", "test"])
         .current_dir(home.project())
         .env("HOME", &home.dir)
         .env("USERPROFILE", &home.dir)
@@ -1537,11 +1622,8 @@ fn run_cli(home: &Home, api: &FakeApi, mode: &str) -> std::process::Output {
         .env("CHATGPT_BASE_URL", &api.base)
         .env("OLLAMA_BASE_URL", "http://127.0.0.1:1/v1")
         .env_remove("OPENROUTER_API_KEY")
-        .env_remove("ANTHROPIC_API_KEY")
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    output
+        .env_remove("ANTHROPIC_API_KEY");
+    command
 }
 
 /// Each tool result the model got, by call id, and whether it was an error. The last request holds the whole conversation.

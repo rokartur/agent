@@ -863,16 +863,16 @@ fn run(options: Options) -> Result<(), String> {
         }
         // acp waits at its first prompt instead, so session/new answers while the servers connect.
         if !options.acp {
-            agent.mcp.settled(mcp::CONNECT_TIMEOUT);
-        }
-        let (servers, mcp_error) = agent.mcp.list();
-        if let Some(error) = mcp_error {
-            eprintln!("{error}");
-        }
-        for server in servers {
-            if let mcp::Status::Failed(error) = server.status {
-                eprintln!("MCP server {}: {error}", server.name);
+            // limit_tools refuses a tool that is not there yet, and a background script calls its tools at once.
+            let names_mcp_tool = options.tools.iter().flatten().chain(&prompt).any(|text| text.contains("mcp__"));
+            let limit = if names_mcp_tool { mcp::CONNECT_TIMEOUT } else { acp::MCP_WAIT };
+            agent.mcp.settled(limit);
+            for notice in acp::mcp_notices(&agent, limit) {
+                eprintln!("{notice}");
             }
+        }
+        if let Some(error) = agent.mcp.list().1 {
+            eprintln!("{error}");
         }
         if let Some(notice) = agent.session.fork_notice(&agent.home) {
             eprintln!("{notice}");

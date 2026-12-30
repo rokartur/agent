@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 const PROTOCOL_VERSION: &str = "2025-06-18";
-/// Abort flag for requests nobody can cancel, like the handshake.
-static NEVER: AtomicBool = AtomicBool::new(false);
+/// Abort flag for requests nobody can cancel, like a gateway call.
+pub(super) static NEVER: AtomicBool = AtomicBool::new(false);
 /// `npx -y <package>` downloads the server on its first start.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(120);
 pub const TOOL_TIMEOUT: Duration = Duration::from_secs(600);
@@ -72,8 +72,8 @@ impl Drop for Process {
 
 impl Client {
     /// Starts or reaches the server, runs the handshake and lists its tools. A stdio server that
-    /// exits later calls `exited` with its last stderr line; `home` holds the OAuth tokens.
-    pub fn connect(launch: &Launch, home: &Path, exited: impl FnOnce(String) + Send + 'static) -> Result<(Client, Vec<Value>), String> {
+    /// exits later calls `exited` with its last stderr line; `home` holds the OAuth tokens. `abort` ends the server.
+    pub fn connect(launch: &Launch, home: &Path, abort: &AtomicBool, exited: impl FnOnce(String) + Send + 'static) -> Result<(Client, Vec<Value>), String> {
         let transport = match launch {
             Launch::Stdio { command, args, env, cwd } => Transport::Stdio(spawn(command, args, env, cwd, exited)?),
             Launch::Http { url, headers } => {
@@ -83,12 +83,12 @@ impl Client {
             }
         };
         let client = Client { transport, next_id: AtomicU64::new(0) };
-        client.handshake()?;
+        client.handshake(abort)?;
         let mut tools = Vec::new();
         let mut cursor = Value::Null;
         loop {
             let params = if cursor.is_null() { json!({}) } else { json!({"cursor": cursor}) };
-            let page = client.request("tools/list", params, CONNECT_TIMEOUT, &NEVER)?;
+            let page = client.request("tools/list", params, CONNECT_TIMEOUT, abort)?;
             tools.extend(page["tools"].as_array().cloned().unwrap_or_default());
             if page["nextCursor"].is_null() {
                 return Ok((client, tools));
@@ -121,9 +121,9 @@ impl Client {
         self.request("tools/call", json!({"name":name,"arguments":arguments}), TOOL_TIMEOUT, &NEVER)
     }
 
-    fn handshake(&self) -> Result<(), String> {
+    fn handshake(&self, abort: &AtomicBool) -> Result<(), String> {
         let params = json!({"protocolVersion": PROTOCOL_VERSION, "capabilities": {}, "clientInfo": {"name": "agent", "version": env!("CARGO_PKG_VERSION")}});
-        let result = self.request("initialize", params, CONNECT_TIMEOUT, &NEVER)?;
+        let result = self.request("initialize", params, CONNECT_TIMEOUT, abort)?;
         if let (Transport::Http(http), Some(version)) = (&self.transport, result["protocolVersion"].as_str()) {
             *http.protocol.lock().unwrap() = version.into();
         }
@@ -154,7 +154,7 @@ impl Client {
             Transport::Http(http) => match http.request(id, &message, method, timeout, abort, on_progress.as_deref_mut()) {
                 Ok(Some(answer)) => Ok(answer),
                 // Streamable HTTP: after a 404 to a session the client must initialize a new one.
-                Ok(None) => match self.handshake() {
+                Ok(None) => match self.handshake(abort) {
                     Ok(()) => http.request(id, &message, method, timeout, abort, on_progress)?.ok_or(format!("The server dropped its new session during {method}.")),
                     Err(e) => Err(e),
                 },
@@ -592,7 +592,7 @@ for line in sys.stdin:
     fn a_server_with_non_utf8_output_works_and_calls_after_its_exit_fail() {
         let launch = Launch::Stdio { command: "python3".into(), args: vec!["-c".into(), EXITING_SERVER.into()], env: Vec::new(), cwd: std::env::temp_dir() };
         let (exited, exit) = mpsc::channel();
-        let (client, tools) = Client::connect(&launch, &std::env::temp_dir(), move |line| exited.send(line).unwrap()).unwrap();
+        let (client, tools) = Client::connect(&launch, &std::env::temp_dir(), &NEVER, move |line| exited.send(line).unwrap()).unwrap();
         assert_eq!(tools[0]["name"], "t");
         let abort = Arc::new(AtomicBool::new(false));
         let stopper = abort.clone();
@@ -619,7 +619,7 @@ for line in sys.stdin:
                 std::thread::spawn(move || serve_mcp(stream.unwrap(), &log, &sessions));
             }
         });
-        let (_client, tools) = Client::connect(&Launch::Http { url, headers: Vec::new() }, &std::env::temp_dir(), |_| {}).unwrap();
+        let (_client, tools) = Client::connect(&Launch::Http { url, headers: Vec::new() }, &std::env::temp_dir(), &NEVER, |_| {}).unwrap();
 
         assert_eq!(tools[0]["name"], "t");
         let seen = seen.lock().unwrap().clone();
@@ -679,7 +679,7 @@ for line in sys.stdin:
 "#;
         let launch = Launch::Stdio { command: "python3".into(), args: vec!["-c".into(), server.into()], env: Vec::new(), cwd: std::env::temp_dir() };
         let (exited, exit) = mpsc::channel();
-        let (client, _) = Client::connect(&launch, &std::env::temp_dir(), move |line| _ = exited.send(line)).unwrap();
+        let (client, _) = Client::connect(&launch, &std::env::temp_dir(), &NEVER, move |line| _ = exited.send(line)).unwrap();
 
         assert_eq!(client.call("t", &json!({}), &AtomicBool::new(true)), ("Operation aborted".into(), true));
         assert_eq!(exit.recv_timeout(Duration::from_secs(5)).unwrap(), "cancelled 3");
