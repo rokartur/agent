@@ -123,6 +123,8 @@ pub struct Settings {
     /// One of `modes::OUTPUT_STYLES`, as Claude Code's `outputStyle`.
     pub output_style: String,
     pub rtk: bool,
+    /// See `process::blood`.
+    pub blood: bool,
     pub shell_snapshot: bool,
     /// Offer the Code tool: a JavaScript script that makes several tool calls in one step.
     pub code_mode: bool,
@@ -719,6 +721,7 @@ fn from_json(own: &Value) -> Settings {
         output_style: level(&own["output_style"], &crate::agent::modes::OUTPUT_STYLES, "default"),
         shell_snapshot: own["shell_snapshot"].as_bool().unwrap_or(true),
         rtk: own["rtk"].as_bool().unwrap_or(true),
+        blood: own["blood"].as_bool().unwrap_or(true),
         code_mode: own["code_mode"].as_bool().unwrap_or(false),
         native_web_search: own["native_web_search"].as_bool().unwrap_or(true),
         web_search_max_uses: own["web_search_max_uses"].as_u64().filter(|n| *n > 0),
@@ -911,6 +914,7 @@ fn to_json(settings: &Settings) -> Value {
         "caveman": settings.caveman,
         "output_style": settings.output_style,
         "rtk": settings.rtk,
+        "blood": settings.blood,
         "shell_snapshot": settings.shell_snapshot,
         "code_mode": settings.code_mode,
         "native_web_search": settings.native_web_search,

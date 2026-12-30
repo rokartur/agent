@@ -170,7 +170,7 @@ impl Folder<'_> {
             }
         } else {
             // rg understands per-folder ignore files even outside a checkout.
-            let mut rg = crate::process::command("rg");
+            let mut rg = crate::process::tool_command("rg");
             rg.current_dir(cwd).args(["--files", "--hidden", "--no-config", "--no-require-git", "--no-ignore-parent", "-0"]);
             match scan(&mut rg) {
                 Ok((names, cut)) => {

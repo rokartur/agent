@@ -241,6 +241,8 @@
   "Add one absolute or project-relative glob at a time. Imports are included.": "Dodaj jeden wzorzec ścieżki bezwzględnej lub względem projektu. Obejmuje także importy.",
   "Load login shell environment": "Wczytuj środowisko powłoki logowania",
   "On Unix, use the login shell environment for Bash and ! at startup and after /reload.": "W systemach Unix wczytaj środowisko dla Bash i ! przy starcie i po /reload.",
+  "Blood command-line tools": "Narzędzia wiersza poleceń Blood",
+  "Use Blood's bgrep, bfd, bdu, bjq and bawk for rg, fd, du, jq and awk. Turn it off for ripgrep and the other standard versions.": "Używaj bgrep, bfd, bdu, bjq i bawk z Blood zamiast rg, fd, du, jq i awk. Wyłącz, aby używać ripgrep i pozostałych standardowych wersji.",
   "Reduce Bash output with rtk": "Skracaj wynik Bash za pomocą rtk",
   "Requires rtk on this device. Use /rtk to see token savings.": "Wymaga rtk na tym urządzeniu. Wpisz /rtk, aby zobaczyć oszczędność tokenów.",
   "Automatic compaction": "Automatyczna kompakcja",

@@ -101,6 +101,7 @@ const BUILT_IN: readonly SettingsSectionDefinition[] = [
         searchTerms: [
           msg("shell_snapshot login unix Bash /reload"),
           msg("Windows command shell pwsh powershell cmd restart"),
+          msg("blood bgrep bfd bdu bjq bawk ripgrep rg fd jq awk"),
         ],
       },
       {

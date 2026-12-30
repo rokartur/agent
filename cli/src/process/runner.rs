@@ -87,7 +87,8 @@ impl Shell {
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
-            let mut command = super::command(super::executable(self)?);
+            // Blood's shims are sh scripts, which PowerShell and cmd do not run.
+            let mut command = super::with_tools(super::command(super::executable(self)?), false);
             if self == Self::Cmd {
                 // /s strips the outer pair. Leave inner quotes and operators for cmd itself.
                 command.args(["/d", "/s", "/c"]).raw_arg(format!(r#""chcp 65001 >nul & {script}""#));

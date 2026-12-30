@@ -638,6 +638,12 @@ class VerifyTest(TempTest):
         self.refused(self.folder, "is not a file", detached=detached)
 
 
+
+def tools(target: str) -> list[str]:
+    """What the sandbox's tools.sh leaves in the package for `target`."""
+    return ["ADE/tools", "ADE/tools/.agent-blood", f"ADE/tools/.agent-blood/{target}"]
+
+
 SHIMMED = ("bash", "dirname", "rm", "mkdir", "mktemp", "mv", "cp", "tar", "gzip", "zip", "wc", "du", "cut", "awk", "basename")
 
 
@@ -685,6 +691,10 @@ class PackageScriptTest(TempTest):
         (ade / release).mkdir(parents=True)
         (ade / release / binary).write_bytes(b"binary")
         (ade / release / binary.replace("ade", "ade-agent")).write_bytes(b"agent")
+        # The real one downloads.
+        tools = ade / "scripts/tools.sh"
+        tools.write_text('#!/bin/bash\nmkdir -p "$2/.agent-blood"\n> "$2/.agent-blood/$1"\n')
+        tools.chmod(0o755)
         (ade / "web/dist").mkdir(parents=True)
         (ade / "web/dist/mobile.html").write_bytes(b"page")
         return tree, log
@@ -723,7 +733,7 @@ class PackageScriptTest(TempTest):
         archive = dist / "ADE-linux-x86_64.tar.gz"
         self.assertEqual(
             self.archive_names(archive),
-            ["ADE", "ADE/ade-agent", "ADE/ade-tauri", "ADE/update-manifest", "ADE/update-manifest.sig", "ADE/web", "ADE/web/mobile.html"],
+            ["ADE", "ADE/ade-agent", "ADE/ade-tauri", *tools("linux-x64-baseline"), "ADE/update-manifest", "ADE/update-manifest.sig", "ADE/web", "ADE/web/mobile.html"],
         )
         self.assertIn("version 0.1.150\ntarget linux-x86_64\n", (dist / "ADE/update-manifest").read_text())
         self.assertTrue(tree.module.verify_package(archive, "0.1.150", "linux-x86_64", None).startswith("ok   "))
@@ -771,7 +781,7 @@ class PackageScriptTest(TempTest):
         archive = tree.root / "ade/dist/ADE-linux-x86_64.tar.gz"
         self.assertEqual(
             self.archive_names(archive),
-            ["ADE", "ADE/ade-agent", "ADE/ade-tauri", "ADE/web", "ADE/web/mobile.html"],
+            ["ADE", "ADE/ade-agent", "ADE/ade-tauri", *tools("linux-x64-baseline"), "ADE/web", "ADE/web/mobile.html"],
         )
         self.assertEqual(self.calls(log, "python3"), [], "no Python without a key")
         self.assertIn("download_mb", result.stdout)
@@ -799,7 +809,7 @@ class PackageScriptTest(TempTest):
         archive = dist / "ADE-windows-x86_64.zip"
         self.assertEqual(
             self.archive_names(archive),
-            ["ADE", "ADE/ade-agent.exe", "ADE/ade-tauri.exe", "ADE/update-manifest", "ADE/update-manifest.sig", "ADE/web", "ADE/web/mobile.html"],
+            ["ADE", "ADE/ade-agent.exe", "ADE/ade-tauri.exe", *tools("windows-x64"), "ADE/update-manifest", "ADE/update-manifest.sig", "ADE/web", "ADE/web/mobile.html"],
         )
         detached = dist / "ADE-windows-x86_64.zip.sig"
         self.assertTrue(tree.module.verify_package(archive, "0.1.150", "windows-x86_64", detached).endswith("verifies"))
@@ -814,7 +824,7 @@ class PackageScriptTest(TempTest):
         dist = tree.root / "ade/dist"
         self.assertEqual(
             self.archive_names(dist / "ADE-windows-x86_64.zip"),
-            ["ADE", "ADE/ade-agent.exe", "ADE/ade-tauri.exe", "ADE/web", "ADE/web/mobile.html"],
+            ["ADE", "ADE/ade-agent.exe", "ADE/ade-tauri.exe", *tools("windows-x64"), "ADE/web", "ADE/web/mobile.html"],
         )
         self.assertFalse((dist / "ADE-windows-x86_64.zip.sig").exists())
         self.assertEqual(self.calls(log, "python3"), [])

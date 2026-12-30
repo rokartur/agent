@@ -173,7 +173,9 @@ pub fn sections(area: &str, data: &Value, disabled: bool, window: &mut Window, c
             } else {
                 page.toggle("shell_snapshot", "Load login shell environment", "On Unix, use the login shell environment for Bash and ! at startup and after /reload.", false, cx)
             };
-            vec![section("agent-terminal-alerts", "Agent CLI activity", alerts, cx), section("agent-shell", "Shell environment", vec![shell], cx)]
+            let words = "Use Blood's bgrep, bfd, bdu, bjq and bawk for rg, fd, du, jq and awk. Turn it off for ripgrep and the other standard versions.";
+            let blood = page.toggle("blood", "Blood command-line tools", words, false, cx);
+            vec![section("agent-terminal-alerts", "Agent CLI activity", alerts, cx), section("agent-shell", "Shell environment", vec![shell, blood], cx)]
         }
         "labs" => {
             let row = page.toggle("rtk", "Reduce Bash output with rtk", "Requires rtk on this device. Use /rtk to see token savings.", false, cx);

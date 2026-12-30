@@ -734,10 +734,10 @@ fn search(program: &str, args: &[String], cwd: &Path, abort: &AtomicBool, ok_cod
     // A shim can print partial results before retrying rg on exit 2. Buffer each
     // attempt separately so Grep and Glob never see the same matches twice.
     let deadline = Instant::now().checked_add(Duration::from_secs(120));
-    let mut blood = cfg!(unix) && program == "rg" && std::env::var_os("BLOOD_SHIM_OFF").as_deref() != Some(std::ffi::OsStr::new("1"));
+    let mut blood = program == "rg" && process::blood();
     let (code, stdout, stderr) = loop {
         let mut cmd = process::tool_command(if blood { "bgrep" } else { program });
-        if cfg!(unix) && !blood {
+        if !blood {
             cmd.env("BLOOD_SHIM_OFF", "1");
         }
         let mut child = match cmd.args(args).current_dir(cwd).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
