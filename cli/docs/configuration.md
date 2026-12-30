@@ -66,7 +66,7 @@ Explicit permission rules, before-tool hooks and plan mode still apply.
 
 ## Shell environment
 
-On Unix, Bash and `!` commands use the exported environment from a login shell at startup. Bash and zsh also load interactive aliases and functions. Zsh functions run in a separate zsh process, so changes they make to the working directory or environment stay in that process. Fish supplies exported variables only. Use `/reload` to refresh the snapshot. If login fails or takes over five seconds, agent warns and keeps its inherited environment.
+On Unix, Bash and `!` commands use the exported environment from a login shell at startup. Bash and zsh also load interactive aliases and functions. Zsh functions run in a separate zsh process, so changes they make to the working directory or environment stay in that process. Fish supplies exported variables only. Use `/reload` to refresh the snapshot. The login shell runs beside the session, and the first command waits for it. If login fails or takes over five seconds, agent warns and keeps its inherited environment.
 
 Set `"shell_snapshot": false` in `~/.agents/settings.json` to skip login shell startup.
 
