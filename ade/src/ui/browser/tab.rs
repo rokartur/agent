@@ -430,7 +430,7 @@ impl Browser {
         }
         let shown = state.shown.clone();
         self.state = Some(state);
-        if !self.address.focus_handle(cx).is_focused(window) {
+        if !self.leaving && !self.address.focus_handle(cx).is_focused(window) {
             self.write_address(&shown, window, cx);
         }
         self.recover(cx);
@@ -586,7 +586,8 @@ impl Browser {
 
     fn address_changed(&mut self, event: &InputEvent, window: &mut Window, cx: &mut Context<Browser>) {
         match event {
-            InputEvent::Change => self.typed |= self.address.read(cx).value() != self.given.as_str(),
+            // The address of the page that closes may be typed again meanwhile.
+            InputEvent::Change => self.typed |= self.leaving || self.address.read(cx).value() != self.given.as_str(),
             InputEvent::PressEnter { .. } => {
                 let text = self.address.read(cx).value().to_string();
                 self.open(&text, true, window, cx);
@@ -690,7 +691,8 @@ impl Browser {
         self.native.id = super::uuid();
         (self.leaving, self.opened, self.arriving, self.state, self.finding, self.view_profile) = (false, false, false, None, None, None);
         // What the user has typed since they left the page is the next address, not the last one's.
-        if !(self.typed && self.address.focus_handle(cx).is_focused(window)) {
+        // The page may have taken the keyboard back since.
+        if !self.typed {
             self.write_address("", window, cx);
         }
         (self.viewport, self.ratio, self.zoom) = (prefs::get(cx).viewport, None, 1.);
