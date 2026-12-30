@@ -986,6 +986,44 @@ fn a_subagents_ask_rule_reaches_no_reviewer_and_leaves_its_turn_running() {
     assert_eq!((refusal.as_deref(), reviewed, aborted), (Some(permissions::NO_ONE_TO_ASK), false, false));
 }
 
+/// macOS always has Seatbelt; Linux runs this where `bwrap` works.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn a_sandboxed_command_opens_a_path_that_asks_once_the_user_allows_it_also_from_a_script() {
+    use tools::sandbox::{Backend, Config, Mode, detect_backend};
+    if matches!(detect_backend(), Backend::Unsupported(_)) {
+        return;
+    }
+    let home = std::env::temp_dir().join(format!("agent-sandbox-ask-{}", std::process::id()));
+    let cwd = home.join("project");
+    std::fs::create_dir_all(cwd.join("vault")).unwrap();
+    std::fs::write(cwd.join("vault/id"), "secret").unwrap();
+    let settings = crate::settings::load(&home).unwrap();
+    let session = Session::start(&home.join("sessions"), true, &cwd, "m").unwrap();
+    let mut agent = Agent::new(Client::new(&home).unwrap(), &settings, home.clone(), cwd, session, home.join("sessions"), None);
+    *agent.permission_mode.lock().unwrap() = permissions::Mode::FullAccess;
+    agent.sandbox = Config { mode: Mode::WorkspaceWrite, ask: vec!["vault".into()], ..Config::default() };
+    let mut call = |name: &str, input: Value, decision: Option<fn() -> Decision>| {
+        let mut asked = 0;
+        let (output, _) = agent.run_tool("c", name, &input, &[], &mut |event| {
+            if let Event::Permission { request, reply, .. } = event {
+                assert!(request.kind == permissions::Kind::Path && request.detail.starts_with("vault\n\n"));
+                asked += 1;
+                reply.send(decision.expect("nothing asks here")()).unwrap();
+            }
+        });
+        (output.contains("secret"), asked)
+    };
+    let read = || json!({"command": "cat vault/id"});
+    let script = json!({"code": "return (await Promise.all([1, 2].map(() => tool('Bash', {command: 'cat va*/id'}).nothrow()))).join()"});
+    assert_eq!(call("Code", script, None), (false, 0), "commands a script runs together stay in the sandbox");
+    assert_eq!(call("Bash", read(), Some(|| Decision::Redirect("no".into()))), (false, 1));
+    assert_eq!(call("Bash", read(), Some(|| Decision::Allow)), (true, 1));
+    assert_eq!(call("Bash", read(), Some(|| Decision::AllowAlways)), (true, 1), "allowing it once does not last");
+    assert_eq!(call("Bash", json!({"command": "echo; cat ./vault/id"}), None), (true, 0));
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
 #[test]
 fn a_redirected_call_is_refused_with_the_users_words_and_the_turn_goes_on() {
     let home = std::env::temp_dir().join(format!("agent-permission-redirect-{}", std::process::id()));

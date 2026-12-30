@@ -354,7 +354,7 @@ fn bash_impl(
     if code != 0 {
         let mut msg = append_status(&output, &format!("Command exited with code {code}"));
         if let Some((cfg, _)) = sandbox
-            && let Some(hint) = sandbox::denial_hint(cfg, &output)
+            && let Some(hint) = sandbox::denial_hint(cfg, &output, cwd)
         {
             msg.push('\n');
             msg.push_str(&hint);

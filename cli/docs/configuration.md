@@ -125,6 +125,14 @@ Shift+Tab cycles the permission mode: ask, accept edits, plan, auto, and back to
 
 Launch with `agent --effort low` or `agent --thinking low` to override the initial level for this run.
 
+## Paths that ask before a sandboxed command opens them
+
+```json
+{ "sandbox": { "mode": "workspace-write", "filesystem": { "ask": ["~/.ssh", "~/.aws", "secrets"] } } }
+```
+
+With `/sandbox` on, a command that names one of these files or folders runs only after you allow it, for that command or for the session, in every permission mode. A command that reaches one without naming it finds it closed, and the agent is told how to ask. A path without `~` or `/` in front is in the working directory. The list covers shell commands only: for `Read` and the edit tools use `permissions` rules. Windows has no sandbox yet, so the list does nothing there.
+
 ## System prompt
 
 `agent/prompt::system` assembles, in order: the preamble (`SYSTEM.md` or the built-in), `APPEND_SYSTEM.md`, the project context (`AGENTS.override.md`, `AGENTS.md` or `AGENTS.MD` in cwd, wrapped in `<project_instructions path=...>`), the skills list, then the output style (`output_style`: Claude Code's built-in `outputStyle` prompts in `agent/output-styles/`), ponytail and caveman section. The cwd section goes after the cached system block so a `/worktree` move keeps the prompt cache.

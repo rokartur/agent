@@ -176,7 +176,14 @@
         "mode": { "enum": ["off", "workspace-write", "read-only"], "default": "off" },
         "network": { "type": "boolean", "default": false },
         "allow_write": { "type": "array", "items": { "type": "string" }, "default": [] },
-        "allow_domains": { "type": "array", "items": { "type": "string" }, "default": [], "description": "Not enforced yet: network opens or blocks every host." }
+        "allow_domains": { "type": "array", "items": { "type": "string" }, "default": [], "description": "Not enforced yet: network opens or blocks every host." },
+        "filesystem": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "ask": { "type": "array", "items": { "type": "string" }, "default": [], "description": "Files and folders, such as ~/.ssh, that a sandboxed command opens only after you allow it." }
+          }
+        }
       }
     },
     "lsp": {

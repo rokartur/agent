@@ -756,6 +756,7 @@ fn from_json(own: &Value) -> Settings {
             network: own["sandbox"]["network"].as_bool().unwrap_or(false),
             allow_write: string_list(&own["sandbox"]["allow_write"]),
             allow_domains: string_list(&own["sandbox"]["allow_domains"]),
+            ask: string_list(&own["sandbox"]["filesystem"]["ask"]),
         },
         lsp: lsp_servers(&own["lsp"]),
         custom_providers: custom_providers(&own["custom_providers"]),
@@ -941,6 +942,7 @@ fn to_json(settings: &Settings) -> Value {
             "network": settings.sandbox.network,
             "allow_write": settings.sandbox.allow_write,
             "allow_domains": settings.sandbox.allow_domains,
+            "filesystem": {"ask": settings.sandbox.ask},
         },
         "custom_providers": settings.custom_providers.iter().map(|p| json!({
             "name": p.name,
