@@ -1328,6 +1328,25 @@ fn a_turn_in_a_thread_sends_only_the_messages_after_the_last_reply() {
 }
 
 #[test]
+fn a_thread_goes_on_while_max_tokens_falls_and_a_lost_one_is_replayed_with_the_current_cap() {
+    let home = std::env::temp_dir().join(format!("agent-thread-max-tokens-{}", std::process::id()));
+    let (client, requests) = threaded_client(&home, &[(200, &ended_turn("msg_1")), (200, &ended_turn("msg_2")), (404, THREAD_NOT_FOUND), (200, &ended_turn("msg_3"))]);
+    let mut thread = MessageThread::default();
+
+    let mut history = vec![user("ls")];
+    for max_tokens in [64_000, 30_000, 20_000] {
+        let mut request = turn(&history);
+        request["max_tokens"] = json!(max_tokens);
+        let reply = client.send_in_thread(&request, &mut thread, &AtomicBool::new(false), true, &mut |_| {}).unwrap();
+        history.extend([reply.message, user("next")]);
+    }
+    std::fs::remove_dir_all(&home).ok();
+
+    let sent: Vec<Value> = requests.try_iter().map(|request| json!([request["thread"]["type"], request["max_tokens"], request["messages"].as_array().unwrap().len()])).collect();
+    assert_eq!(json!(sent), json!([["create", 64_000, 1], ["continue", 30_000, 1], ["continue", 20_000, 1], ["create", 20_000, 5]]));
+}
+
+#[test]
 fn an_oauth_thread_names_claude_code_only_in_its_create() {
     let home = std::env::temp_dir().join(format!("agent-thread-oauth-{}", std::process::id()));
     let (client, requests) = threaded_client(&home, &[(200, &ended_turn("msg_1")), (200, &ended_turn("msg_2"))]);
@@ -1368,6 +1387,9 @@ fn a_thread_continues_only_an_unchanged_conversation_after_a_reply_the_api_keeps
     let mut other_effort = turn(&next);
     other_effort["output_config"]["effort"] = json!("high");
     assert!(thread.continue_request("anthropic/work", &other_effort).is_none());
+    let mut other_model = turn(&next);
+    other_model["model"] = json!("claude-other");
+    assert!(thread.continue_request("anthropic/work", &other_model).is_none());
     assert!(thread.continue_request("anthropic/other", &turn(&next)).is_none());
     thread.last = Some(("msg_1".into(), Instant::now() - THREAD_IDLE));
     assert!(thread.continue_request("anthropic/work", &turn(&next)).is_none());
