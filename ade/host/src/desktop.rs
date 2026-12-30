@@ -695,6 +695,32 @@ pub async fn desktop_cli_add_to_path(app: AppHandle) -> Result<CliCommandState, 
 mod tests {
     use super::*;
 
+    const BINDINGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../web/src/desktop-bindings.ts");
+
+    /// The web's types for this module follow the Rust ones: `UPDATE_BINDINGS=1 cargo test -p ade-host` rewrites them.
+    #[test]
+    fn desktop_bindings_match_the_rust_types() {
+        let types = specta_util::Remapper::new().dangerous_bigints_as_number().remap_types(
+            specta::Types::default()
+                .register::<DesktopState>()
+                .register::<MenuRequest>()
+                .register::<Notice>()
+                .register::<ControlRequest>()
+                .register::<ControlReply>()
+                .register::<FrontendState>()
+                .register::<Candidate>()
+                .register::<CliCommandState>(),
+        );
+        let header = "// `UPDATE_BINDINGS=1 cargo test -p ade-host` regenerates this file from the Rust types of `ade/host/src/desktop.rs`.";
+        let bindings = specta_typescript::Typescript::default().header(header).export(&types, specta_serde::PhasesFormat).unwrap();
+        if std::env::var_os("UPDATE_BINDINGS").is_some() {
+            std::fs::write(BINDINGS, &bindings).unwrap();
+        }
+        // Layout and separators are not compared, so the file may pass through the web's formatter.
+        let plain = |text: &str| text.chars().filter(|c| !c.is_whitespace() && !matches!(c, ',' | ';' | '|' | '*' | '/')).collect::<String>();
+        assert!(plain(&std::fs::read_to_string(BINDINGS).unwrap()) == plain(&bindings), "ade/web/src/desktop-bindings.ts is stale: run UPDATE_BINDINGS=1 cargo test -p ade-host, then oxfmt on it");
+    }
+
     #[test]
     fn what_is_saved_is_what_is_on_disk() {
         let temp = tempfile::tempdir().unwrap();

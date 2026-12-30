@@ -2967,15 +2967,21 @@ export type LayoutRepo_Serialize = {
 export type Layout_Deserialize = {
 	center: Node_Deserialize,
 	left?: Dock_Deserialize | null,
+	/**  The panel of the thread in front, which `panels` holds too. A layout without `panels` had this one for every thread. */
 	right?: Dock_Deserialize | null,
 	bottom?: Dock_Deserialize | null,
+	/**  The right panel of each thread, by its session. */
+	panels?: { [key in string]: Dock_Deserialize },
 };
 
 export type Layout_Serialize = {
 	center: Node_Serialize,
 	left: Dock_Serialize | null,
+	/**  The panel of the thread in front, which `panels` holds too. A layout without `panels` had this one for every thread. */
 	right: Dock_Serialize | null,
 	bottom: Dock_Serialize | null,
+	/**  The right panel of each thread, by its session. */
+	panels?: { [key in string]: Dock_Serialize },
 };
 
 export type Level = "info" | "warning" | "danger";

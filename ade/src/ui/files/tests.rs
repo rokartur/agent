@@ -176,7 +176,8 @@ fn two_versions_wait_until_one_is_picked(cx: &mut TestAppContext) {
     assert_eq!(stage.disk("a.txt"), "theirs");
     press("Keep mine", cx);
     until("my version", cx, |_| stage.disk("a.txt") == "xone");
-    until("the end of the conflict", cx, |cx| !says(conflict, cx));
+    // A save under way would take the next key along.
+    until("the end of the save", cx, |cx| !says(conflict, cx) && says("Saved", cx));
 
     stage.open("a.txt", Some(1), cx);
     cx.simulate_input("y");

@@ -841,6 +841,26 @@ pub(crate) fn owner_request(app: &AppHandle, command: OwnerRequest) -> Result<se
 mod tests {
     use super::*;
 
+    const BINDINGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../web/src/client-access-bindings.ts");
+
+    /// The web's types for this module follow the Rust ones: `UPDATE_BINDINGS=1 cargo test -p ade-host` rewrites them.
+    #[test]
+    fn client_access_bindings_match_the_rust_types() {
+        let types =
+            specta_util::Remapper::new().dangerous_bigints_as_number().remap_types(specta::Types::default().register::<ClientAccessView>().register::<PairingTicket>().register::<QueuedMessage>());
+        let header = "// `UPDATE_BINDINGS=1 cargo test -p ade-host` regenerates this file from the Rust types of `ade/host/src/client_access.rs`.";
+        let bindings = specta_typescript::Typescript::default().header(header).export(&types, specta_serde::PhasesFormat).unwrap();
+        if std::env::var_os("UPDATE_BINDINGS").is_some() {
+            std::fs::write(BINDINGS, &bindings).unwrap();
+        }
+        // The web's formatter rewrites the file, as it has no exception for it: layout and separators are not compared.
+        let plain = |text: &str| text.chars().filter(|c| !c.is_whitespace() && !matches!(c, ',' | ';' | '|' | '*' | '/')).collect::<String>();
+        assert!(
+            plain(&std::fs::read_to_string(BINDINGS).unwrap_or_default()) == plain(&bindings),
+            "ade/web/src/client-access-bindings.ts is stale: run UPDATE_BINDINGS=1 cargo test -p ade-host, then oxfmt on it"
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     fn cli_pairing_defaults_to_read_only_and_refuses_terminal_access() {

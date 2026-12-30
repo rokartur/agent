@@ -83,7 +83,8 @@ test("each thread keeps a panel of its own, also over a restart", async ({ launc
   await expect(tabs(page)).toHaveCount(1);
   const terminal = panel(page).locator(".xterm-screen");
   await terminal.click();
-  await page.keyboard.type("echo kept-$((40+2))");
+  // The line as it is typed does not say kept-42, only what it prints does.
+  await page.keyboard.type(process.platform === "win32" ? "echo kept^-42" : "echo kept-$((40+2))");
   await page.keyboard.press("Enter");
   await expect(terminal).toContainText("kept-42");
 
