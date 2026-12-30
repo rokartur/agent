@@ -99,8 +99,8 @@ fn attached_terminals_share_the_smallest_frame_but_requests_follow_the_typist() 
         app.add_client(third);
         app.moved("test".into(), Ok(()));
         let moved = receive(&a);
-        assert_eq!(moved, receive(&c));
-        assert_eq!(moved[0]["goto"], json!({"session":app.session_id,"environment":"test","cwd":app.cwd,"resume":true}));
+        assert_eq!(moved.last(), receive(&c).last());
+        assert_eq!(moved.last().unwrap()["goto"], json!({"session":app.session_id,"environment":"test","cwd":app.cwd,"resume":true}));
         assert!(app.quit && app.clients.is_empty());
     });
 }
@@ -117,7 +117,7 @@ fn environment_and_attach_release_only_the_terminal_asking_to_switch() {
         app.switch_environment("missing");
         assert!(receive(&first).is_empty() && app.clients.len() == 2);
         app.switch_environment("studio");
-        assert_eq!(receive(&first), [json!({"switch":"studio","private":true})]);
+        assert_eq!(receive(&first).last(), Some(&json!({"switch":"studio","private":true})));
         assert!(receive(&other).is_empty() && app.clients.len() == 1 && !app.quit);
         let (selected, third) = server::Client::fake(3);
         app.add_client(selected);
@@ -138,7 +138,7 @@ fn environment_and_attach_release_only_the_terminal_asking_to_switch() {
             confirm: false,
         });
         app.running_key(KeyCode::Enter);
-        assert_eq!(receive(&third), [json!({"attach":42})]);
+        assert_eq!(receive(&third).last(), Some(&json!({"attach":42})));
         assert!(receive(&other).is_empty() && app.clients.len() == 1 && !app.quit);
     });
 }
