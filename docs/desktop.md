@@ -105,8 +105,10 @@ The app never installs an older version. To go back, [choose a version](features
 Agent 0.1.138 and earlier cannot update to the new app by itself. Install it by hand once; after that it updates itself.
 
 1. Quit the old app.
-2. Download the package for your system from the [releases page](https://github.com/rokartur/agent/releases): `ADE-macos-arm64.zip`, `ADE-windows-x86_64.zip` or `ADE-linux-x86_64.tar.gz`. A beta is marked **Pre-release**.
-3. Unpack it. On macOS, move `Agent.app` to **Applications** and replace the old one. On Windows and Linux, put the `ADE` folder where you keep apps and start `ade-tauri` in it. Delete the old `Agent` folder when you no longer need it.
+2. Download the package for your system from the [releases page](https://github.com/rokartur/agent/releases): `Agent.dmg`, `Agent.exe` or `Agent.AppImage`. A beta is marked **Pre-release**.
+3. On macOS, open it, drag Agent to **Applications** and replace the old one. On Windows, run it. On Linux, make it executable with `chmod +x Agent.AppImage` and start it. It needs WebKitGTK 4.1 and glibc 2.39, as in Ubuntu 24.04. Delete the old `Agent` folder when you no longer need it.
+
+The AppImage does not update itself: download the new one. For a Linux app that does, unpack `ADE-linux-x86_64.tar.gz` where you keep apps and start `ade-tauri` in the `ADE` folder.
 
 Your data stays in `~/.agents/app`, and the new app opens it from there: sessions with their history and drafts, settings, keyboard shortcuts, light or dark mode, and the window layout. Terminal tabs do not reopen. A theme you imported in the old app has to be imported again.
 
