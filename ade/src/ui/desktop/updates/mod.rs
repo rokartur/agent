@@ -113,7 +113,7 @@ pub fn run_cli(start: bool, cx: &mut App) -> Task<CliUpdate> {
 /// The channels with the name and the line the settings show.
 pub const CHANNELS: [(Channel, &str, &str); 3] = [
     (Channel::Latest, "Stable", "Releases only. The Agent CLI follows the same channel."),
-    (Channel::PreRelease, "Pre-release", "Releases and their betas, as soon as they are out. The Agent CLI follows the same channel."),
+    (Channel::PreRelease, "Pre-release", "Betas, release candidates and releases, as soon as they are out. The Agent CLI follows the same channel."),
     (Channel::Off, "Off", "Agent and the CLI stop checking on their own. Check for updates still finds stable releases."),
 ];
 
