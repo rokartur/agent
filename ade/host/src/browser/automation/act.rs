@@ -187,10 +187,11 @@ async fn hear(tab: &Tab, child: &View) -> Result<(), String> {
 }
 
 fn status(app: &AppHandle, tab: &AgentTab) -> Value {
-    let state = view(app, &tab.id);
     // Read before the page is asked: its events take the same lock on the thread that sends the request.
     let seq = tab.seq();
     let size = if tab.held() { None } else { Page::new(app, tab.id.clone(), WORLD).run(PAGE, &[json!(seq), json!("size")]).ok() };
+    // WebKit says a page's title after its load is over, and before the page's answer.
+    let state = view(app, &tab.id);
     let (named, default) = profiles(app);
     let session = tab.inner.lock().unwrap().session.clone();
     let tabs: Vec<Value> = of_session(app, &session)
