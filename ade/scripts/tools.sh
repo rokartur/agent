@@ -24,7 +24,8 @@ tool() {
     fi
     case $file in
         *.tar.gz) tar -xOzf "$file" "$3" > "$4" ;;
-        *.zip) unzip -p "$file" "$3" > "$4" ;;
+        # GitHub's Windows runner has no unzip, macOS no 7z.
+        *.zip) if command -v 7z > /dev/null; then 7z e -so "$file" "$3" > "$4"; else unzip -p "$file" "$3" > "$4"; fi ;;
         *) cp "$file" "$4" ;;
     esac
     chmod 755 "$4"
