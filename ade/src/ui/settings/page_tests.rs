@@ -115,3 +115,22 @@ fn the_page_has_the_keys_as_soon_as_nothing_has_them(cx: &mut TestAppContext) {
         assert!(page.read(cx).focus.is_focused(window));
     });
 }
+
+#[gpui_kit::test]
+fn the_page_has_the_keys_as_soon_as_its_control_is_gone(cx: &mut TestAppContext) {
+    let (_home, page, cx) = open(Some("/settings/notifications"), cx);
+    settle(cx);
+    cx.update(|window, cx| {
+        while page.read(cx).body.is_focused(window) || !page.read(cx).body.contains_focused(window, cx) {
+            window.focus_next(cx);
+        }
+        window.render_frame(cx);
+        page.update(cx, |page, cx| {
+            page.navigated = Some(Location { section: "about".into(), hash: SharedString::default() });
+            cx.notify();
+        });
+        // Escape may come right after this frame.
+        window.render_frame(cx);
+        assert!(page.read(cx).focus.is_focused(window));
+    });
+}

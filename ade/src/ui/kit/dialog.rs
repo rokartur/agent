@@ -23,7 +23,7 @@ use gpui_kit::{
 use super::label::Label;
 pub use super::markdown::prose;
 pub use super::overlay::Initial;
-use super::overlay::{CONTEXT, Close, GROW, Kind, Layer, Motion, Pose, Reason, give_back, listen, returning};
+use super::overlay::{CONTEXT, Close, GROW, Kind, Layer, Motion, Pose, Reason, give_back, listen, lost_in, returning};
 use super::{focus_ring, focus_visible};
 use crate::look::elements::Asks;
 use crate::look::page::length;
@@ -273,12 +273,13 @@ pub fn install(cx: &mut App) {
     Root::register_plugin(cx, |window, cx: &mut Context<Dialogs>| {
         // A control that goes while it has the focus leaves it to its dialog, which hears the keys and gives the focus
         // back when it closes. What closes or opens now moves the focus in the same step, which may come after this frame.
-        let lost = cx.on_focus_lost(window, |_, window, cx| {
+        let lost = cx.on_focus_lost(window, |dialogs, window, cx| {
+            if let Some(panel) = dialogs.panel().filter(|panel| lost_in(panel, window, cx)) {
+                return panel.focus(window, cx);
+            }
             let lost = window.focused(cx);
             cx.defer_in(window, move |dialogs, window, cx| {
-                let top = dialogs.stack.iter().rfind(|shown| shown.layer.is_some());
-                if let Some(top) = top.filter(|_| window.focused(cx) == lost) {
-                    let panel = if top.dialog.own.is_some() { top.focus.clone() } else { top.panel.clone() };
+                if let Some(panel) = dialogs.panel().filter(|_| window.focused(cx) == lost) {
                     panel.focus(window, cx);
                 }
             });
@@ -290,6 +291,14 @@ pub fn install(cx: &mut App) {
 /// Whether a dialog covers the window, whose own shortcuts rest then.
 pub fn any_open(window: &Window, cx: &App) -> bool {
     Root::read(window, cx).plugin::<Dialogs>().is_some_and(|host| host.read(cx).stack.iter().any(|shown| shown.layer.is_some()))
+}
+
+impl Dialogs {
+    /// What has the focus in the topmost dialog when none of its controls does.
+    fn panel(&self) -> Option<FocusHandle> {
+        let top = self.stack.iter().rfind(|shown| shown.layer.is_some())?;
+        Some(if top.dialog.own.is_some() { top.focus.clone() } else { top.panel.clone() })
+    }
 }
 
 impl RootPlugin for Dialogs {
@@ -546,7 +555,14 @@ impl RenderOnce for Dismiss {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
+    use gpui_kit::TestAppContext;
+    use gpui_kit::test::TestWindowExt as _;
+
     use super::*;
+    use crate::ui::kit::button::Button;
+    use crate::ui::stage;
 
     #[test]
     fn a_dialog_stays_within_its_window() {
@@ -566,5 +582,34 @@ mod tests {
         assert_eq!(limits(&asked, 1400., 1000.), (900., 800., 600.));
         // One that hangs from the top ends above the bottom.
         assert_eq!(limits(&|panel| panel.mt(px(100.)).max_h(px(480.)), 1000., 460.), (-1., 344., -1.));
+    }
+
+    struct Nothing;
+
+    impl Render for Nothing {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_dialog_has_the_keys_as_soon_as_its_control_is_gone(cx: &mut TestAppContext) {
+        let (_home, _view, cx) = stage::open(cx, |_, cx| cx.new(|_| Nothing));
+        let shown = Rc::new(Cell::new(true));
+        let button = shown.clone();
+        let dialog = cx.update(|window, cx| Dialog::new(move |_, _, _| div().children(button.get().then(|| Button::new("goes").child("Goes")))).open(window, cx));
+        for _ in 0..2 {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+        }
+        cx.update(|window, cx| {
+            let on = window.focused(cx);
+            shown.set(false);
+            window.refresh();
+            // Escape may come right after this frame.
+            window.render_frame(cx);
+            assert_ne!(window.focused(cx), on);
+            assert!(dialog.contains_focused(window, cx));
+        });
     }
 }

@@ -70,6 +70,7 @@ use crate::look::{look, radius, text};
 use crate::query::{self, Held};
 use crate::ui::icons::icon;
 use crate::ui::kit::motion::Glide;
+use crate::ui::kit::overlay;
 use crate::ui::kit::tooltip::{Keys, Tooltip};
 use crate::ui::tabs::Area;
 use crate::ui::{data, navigation};
@@ -179,7 +180,7 @@ impl SettingsPage {
             // has it there is nothing to wait for, and the key that drew this frame is the page's already.
             cx.on_focus_lost(window, |page, window, cx| {
                 let lost = window.focused(cx);
-                if lost.is_none() {
+                if lost.is_none() || overlay::lost_in(&page.focus, window, cx) {
                     return page.focus.focus(window, cx);
                 }
                 cx.defer_in(window, move |page, window, cx| {

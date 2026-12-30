@@ -142,6 +142,12 @@ pub fn under_pages(window: &Window, cx: &App) -> bool {
     cfg!(windows) && (any_open(window, cx) || super::dialog::any_open(window, cx))
 }
 
+/// Whether what lost the focus stood in `own` and nothing open will give it back: `own` takes it at once then, or the key
+/// that drew this frame reaches nothing.
+pub fn lost_in(own: &FocusHandle, window: &Window, cx: &App) -> bool {
+    !any_open(window, cx) && window.focus_lost_restore_target(cx).is_some_and(|near| own.contains(&near, window))
+}
+
 /// Whether a menu or popover is open that does not hold what is at `at`.
 pub(super) fn behind(at: Point<Pixels>, window: &Window, cx: &App) -> bool {
     any_open(window, cx) && !open(window, cx).iter().any(|layer| layer.kind != Kind::Toasts && layer.bounds.borrow().iter().any(|bounds| bounds.contains(&at)))
