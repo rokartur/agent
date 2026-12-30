@@ -23,6 +23,8 @@ pub(super) struct GitSidebar {
     pub focused: bool,
     /// When to read the checkouts again; None while a read runs or the sidebar is closed.
     pub due: Option<Instant>,
+    /// The earlier read while a terminal may have focus.
+    pub seen_due: Option<Instant>,
     pub index: usize,
     /// None until the first read after opening.
     pub checkouts: Option<Vec<Checkout>>,

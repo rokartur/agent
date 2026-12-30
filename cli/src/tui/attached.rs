@@ -101,6 +101,15 @@ impl App {
         }
     }
 
+    /// Whether a terminal may have focus: one that never reported it counts.
+    fn seen(&self) -> bool {
+        self.clients.iter().any(|client| client.focused != Some(false))
+    }
+
+    pub(super) fn git_read_starts(&self, now: Instant, due: Option<Instant>, seen_due: Option<Instant>) -> bool {
+        !self.clients.is_empty() && due.is_some_and(|due| now >= due || self.seen() && seen_due.is_some_and(|due| now >= due))
+    }
+
     /// /detach: lets go of the terminal that typed it; the session and its other terminals go on.
     pub(super) fn detach(&mut self) {
         let Some(index) = self.clients.iter().position(|client| Some(client.id) == self.typing_client) else { return };
@@ -296,7 +305,7 @@ impl App {
         // The card is written to disk and cached on other computers. A question or task
         // description can repeat a private prompt verbatim.
         let detail = if self.session_path.is_none() { String::new() } else { detail };
-        let seen = self.clients.iter().any(|client| client.focused != Some(false));
+        let seen = self.seen();
         let unseen = match (last.state, state) {
             (State::Working | State::Waiting, State::Ready | State::Background) => !seen,
             _ => last.unseen && !seen,

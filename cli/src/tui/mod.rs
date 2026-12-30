@@ -130,6 +130,8 @@ const DONE_FLASH: Duration = Duration::from_millis(400);
 const HINT_LIFETIME: Duration = Duration::from_millis(1500);
 /// Other sessions and terminals add worktrees, switch branches and edit files, so the footer polls git.
 const GIT_REFRESH: Duration = Duration::from_secs(3);
+/// The same while every terminal has reported that it lost focus.
+const GIT_REFRESH_UNSEEN: Duration = Duration::from_secs(60);
 const RUN_VIEW_REFRESH: Duration = Duration::from_millis(250);
 const EDGE_SCROLL: Duration = Duration::from_millis(40);
 const ANSWER_FIRST: &str = "Answer the question first.";
@@ -675,6 +677,8 @@ struct App {
     git: Git,
     /// When the next background git read starts; None while one runs.
     git_due: Option<Instant>,
+    /// The earlier start while a terminal may have focus.
+    git_seen_due: Option<Instant>,
     git_sidebar: git_sidebar::GitSidebar,
     nav: nav::Nav,
     /// Columns the git sidebar took in the last frame, its separator included.
@@ -1037,7 +1041,7 @@ fn event_loop(app: &mut App, inbox: &Receiver<Msg>) -> Result<(), String> {
         {
             app.mouse(mouse);
         }
-        if !app.clients.is_empty() && app.git_due.is_some_and(|due| Instant::now() >= due) {
+        if app.git_read_starts(Instant::now(), app.git_due, app.git_seen_due) {
             app.git_due = None;
             let (cwd, events) = (app.cwd.clone(), app.events.clone());
             std::thread::spawn(move || {
@@ -1046,7 +1050,7 @@ fn event_loop(app: &mut App, inbox: &Receiver<Msg>) -> Result<(), String> {
                 let _ = events.send(Msg::Git(cwd, git, started.elapsed()));
             });
         }
-        if !app.clients.is_empty() && app.git_sidebar.due.is_some_and(|due| Instant::now() >= due) {
+        if app.git_read_starts(Instant::now(), app.git_sidebar.due, app.git_sidebar.seen_due) {
             app.git_sidebar.due = None;
             let (cwd, events) = (app.cwd.clone(), app.events.clone());
             std::thread::spawn(move || {
@@ -1175,6 +1179,7 @@ impl App {
             session_usage_read: Default::default(),
             git: Git::default(),
             git_due: Some(Instant::now()),
+            git_seen_due: None,
             git_sidebar: git_sidebar::GitSidebar::default(),
             nav: nav::Nav::default(),
             git_sidebar_shown: 0,
