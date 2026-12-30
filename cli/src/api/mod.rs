@@ -26,6 +26,7 @@ mod request;
 mod stream;
 mod thread;
 
+pub use catalog::Listing;
 pub use request::{plain_request, request, result_blocks, wait_tool};
 pub use stream::watched_body;
 pub use thread::MessageThread;
@@ -113,6 +114,9 @@ struct State {
     headroom_token: String,
     provider_order: Vec<&'static str>,
     custom_providers: Vec<CustomProvider>,
+    /// How many times the model lists were asked for, and which of those loads the catalog holds: 0 is none, or the cache.
+    catalog_loads: u64,
+    catalog_held: u64,
     /// The desktop app turned Antigravity off.
     agy_off: bool,
     /// The setting is on and Anthropic requests go straight to its API, which a thread needs.

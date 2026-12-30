@@ -548,7 +548,7 @@ fn start_worker(app: &mut App, messages: Vec<Value>) -> Receiver<Msg> {
     app.commands = commands;
     app.events = events.clone();
     app.stream.reset(&app.session_id, false, &agent.history.messages, app.cwd.clone(), agent.last_context_tokens);
-    worker::spawn_worker(agent, app.settings.clone(), std::thread::spawn(Vec::new), ResumeOptions::default(), work, events);
+    worker::spawn_worker(agent, app.settings.clone(), std::thread::spawn(crate::api::Listing::default), ResumeOptions::default(), work, events);
     app.handle(inbox.recv_timeout(Duration::from_secs(3)).unwrap());
     inbox
 }
@@ -601,7 +601,7 @@ fn commands_sent_during_a_turn_run_before_its_next_request_and_the_rest_wait_for
         for command in [Command::Prompt("hi".into(), Vec::new(), None), Command::RewindPoints, Command::Apply(Box::new(looser)), Command::Context] {
             commands.send(command).unwrap();
         }
-        worker::spawn_worker(agent, app.settings.clone(), std::thread::spawn(Vec::new), ResumeOptions::default(), work, events);
+        worker::spawn_worker(agent, app.settings.clone(), std::thread::spawn(crate::api::Listing::default), ResumeOptions::default(), work, events);
         let mut order = Vec::new();
         while order.last() != Some(&"rewind") {
             match inbox.recv_timeout(Duration::from_secs(8)).unwrap() {
@@ -616,6 +616,50 @@ fn commands_sent_during_a_turn_run_before_its_next_request_and_the_rest_wait_for
         let (_, _, body) = requests.iter().find(|(path, _, _)| path.contains("messages")).unwrap();
         assert_eq!(body["model"], "claude-b", "a new model starts with the next request");
         assert_eq!(*mode.lock().unwrap(), Mode::Ask, "late settings must not undo a stricter mode");
+    });
+}
+
+#[test]
+fn model_lists_that_arrive_in_a_session_change_the_models_sizes_and_not_its_prompt() {
+    with_app("late-lists", |app| {
+        let model = |max_tokens: u64| Model { provider: "anthropic".into(), id: "claude-a".into(), accounts: vec!["work".into()], context_window: 200_000, max_tokens, ..Model::default() };
+        std::fs::create_dir_all(app.home.join(".agents/cache")).unwrap();
+        std::fs::write(app.home.join(".agents/cache/models.json"), crate::api::models::to_cache(&[model(8192)])).unwrap();
+        let (client, requests) = crate::api::images::tests::fake_anthropic_client(&app.home, &[(400, "{}")]);
+        app.settings.model = "claude-a".into();
+        assert!(client.load_cached_catalog("claude-a"));
+        let session = Session::start(&app.sessions_dir, true, &app.cwd, "claude-a").unwrap();
+        let agent = Agent::new(client, &app.settings, app.home.clone(), app.cwd.clone(), session, app.sessions_dir.clone(), None);
+        let (events, inbox) = mpsc::channel();
+        let (commands, work) = mpsc::channel();
+        let (arrive, lists) = mpsc::channel::<()>();
+        let listed = std::thread::spawn(move || {
+            lists.recv().unwrap();
+            crate::api::Listing { models: vec![model(4096)], errors: vec!["lab: offline".into()], load: 1 }
+        });
+        worker::spawn_worker(agent, app.settings.clone(), listed, ResumeOptions::default(), work, events);
+        let next = |wanted: fn(&Msg) -> bool| loop {
+            let msg = inbox.recv_timeout(Duration::from_secs(8)).unwrap();
+            if wanted(&msg) {
+                return msg;
+            }
+        };
+        let turn = || {
+            commands.send(Command::Prompt("hi".into(), Vec::new(), None)).unwrap();
+            next(|msg| matches!(msg, Msg::Done(_)));
+            let (_, _, body) = requests.try_iter().filter(|(path, _, body)| path.contains("messages") && body["tools"].is_array()).last().unwrap();
+            body
+        };
+        let before = turn();
+        std::fs::write(app.home.join(".agents/AGENTS.md"), "Edited since the start.").unwrap();
+        arrive.send(()).unwrap();
+        let Msg::ModelsListed(listing) = next(|msg| matches!(msg, Msg::ModelsListed(_))) else { unreachable!() };
+        commands.send(Command::ModelsListed(listing, Box::new(app.settings.clone()))).unwrap();
+        let settled = next(|msg| matches!(msg, Msg::ModelSettled { .. }));
+        assert!(matches!(settled, Msg::ModelSettled { model: Ok((model, None)), failures, .. } if model == "claude-a" && failures == ["lab: offline"]));
+        let after = turn();
+        assert_eq!((&before["max_tokens"], &after["max_tokens"]), (&json!(8192), &json!(4096)));
+        assert_eq!((&before["system"], &before["tools"]), (&after["system"], &after["tools"]), "a changed prompt loses the cache");
     });
 }
 
@@ -634,7 +678,7 @@ fn plugin_events_follow_clear_resume_and_account_replacement_even_when_model_lis
         plugins.sync(&[], &json!({}));
         let (events, inbox) = mpsc::channel();
         let (commands, work) = mpsc::channel();
-        worker::spawn_worker(agent, app.settings.clone(), std::thread::spawn(|| vec!["The fixture is offline.".into()]), ResumeOptions::default(), work, events);
+        worker::spawn_worker(agent, app.settings.clone(), std::thread::spawn(crate::api::Listing::default), ResumeOptions::default(), work, events);
         let deadline = Instant::now() + Duration::from_secs(8);
         let receive = || inbox.recv_timeout(deadline.saturating_duration_since(Instant::now())).unwrap();
         assert!(matches!(receive(), Msg::ModelSettled { model: Err(_), .. }));

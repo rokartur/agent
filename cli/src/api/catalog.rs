@@ -1,16 +1,40 @@
 use super::*;
 
+/// What the accounts' model lists answered, with one error per list that failed.
+#[derive(Default)]
+pub struct Listing {
+    pub(crate) models: Vec<Model>,
+    pub(crate) errors: Vec<String>,
+    /// Counts the loads of this process from 1, in the order they read the accounts.
+    pub(crate) load: u64,
+}
+
 impl Client {
     /// Builds the model catalog live from every account's model list; returns one error per list that failed.
     pub fn load_catalog(&self) -> Vec<String> {
-        let (catalog, errors) = self.fetch_catalog();
-        *self.catalog.write().unwrap() = catalog.into();
-        errors
+        self.adopt(self.fetch_catalog())
     }
 
-    /// The live catalog and one error per list that failed, saved to the cache when complete; the catalog in use stays as it is.
-    pub fn fetch_catalog(&self) -> (Vec<Model>, Vec<String>) {
+    /// Takes a listing into use and returns its errors. An account whose list failed keeps the models it has in the
+    /// catalog. A listing older than the one in use changes nothing: it can name an account removed since.
+    pub fn adopt(&self, mut listing: Listing) -> Vec<String> {
         let mut state = self.state.lock().unwrap();
+        if listing.load <= state.catalog_held {
+            return Vec::new();
+        }
+        state.catalog_held = listing.load;
+        if !listing.errors.is_empty() {
+            keep_unlisted(&mut listing.models, &self.catalog(), &listing.errors);
+        }
+        *self.catalog.write().unwrap() = listing.models.into();
+        listing.errors
+    }
+
+    /// The live lists, saved to the cache when complete; the catalog in use stays as it is.
+    pub fn fetch_catalog(&self) -> Listing {
+        let mut state = self.state.lock().unwrap();
+        state.catalog_loads += 1;
+        let load = state.catalog_loads;
         // An account removed in the app must not start agy once more to list its models.
         self.load_antigravity(&mut state);
         let show_router = state.accounts.iter().any(|a| a.provider == "openrouter");
@@ -113,30 +137,36 @@ impl Client {
             catalog = available;
         }
         // Only a complete load is saved: a list that failed would drop its account's models from the next start.
-        if errors.is_empty() {
+        if errors.is_empty() && load > self.state.lock().unwrap().catalog_held {
             let path = self.catalog_cache();
             let _ = std::fs::create_dir_all(path.parent().expect("the cache is under ~/.agents"));
             let _ = accounts::write_private(&path, &models::to_cache(&catalog));
         }
-        (catalog, errors)
+        Listing { models: catalog, errors, load }
     }
 
-    /// Sets the catalog the last complete load saved, so a one-shot run need not wait for the lists.
+    /// Sets the catalog the last complete load saved, so the first request need not wait for the lists.
     /// False, leaving the catalog empty, when there is none or it does not list `model`.
     pub fn load_cached_catalog(&self, model: &str) -> bool {
         let Some(mut catalog) = std::fs::read_to_string(self.catalog_cache()).ok().and_then(|text| models::from_cache(&text)) else { return false };
         let state = self.state.lock().unwrap();
         // A catalog can outlive an installed CLI. Check PATH once per program,
-        // without spawning either one on the cached one-shot path.
+        // without spawning either one on the cached path.
         let mut agy = None;
         let mut muse = None;
-        catalog.retain(|m| match m.provider.as_str() {
-            antigravity::PROVIDER => !state.agy_off && *agy.get_or_insert_with(|| crate::process::installed(antigravity::PROGRAM)),
-            muse::PROVIDER => *muse.get_or_insert_with(|| crate::process::installed(muse::PROGRAM)),
-            "openrouter" => state.accounts.iter().any(|a| a.provider == "openrouter"),
-            "anthropic" => !m.accounts.iter().any(|name| name == "env") || state.accounts.iter().any(|a| a.provider == "anthropic" && a.name == "env"),
-            accounts::POOL => m.id.matches('/').count() >= 2,
-            _ => true,
+        catalog.retain_mut(|m| {
+            let by_accounts = !m.accounts.is_empty();
+            m.accounts.retain(|name| state.accounts.iter().any(|a| a.provider == m.provider && a.name == *name));
+            if by_accounts && m.accounts.is_empty() {
+                return false;
+            }
+            match m.provider.as_str() {
+                antigravity::PROVIDER => !state.agy_off && *agy.get_or_insert_with(|| crate::process::installed(antigravity::PROGRAM)),
+                muse::PROVIDER => *muse.get_or_insert_with(|| crate::process::installed(muse::PROGRAM)),
+                "openrouter" => state.accounts.iter().any(|a| a.provider == "openrouter"),
+                accounts::POOL => m.id.matches('/').count() >= 2,
+                provider => by_accounts || provider == OLLAMA || models::PROVIDERS.contains(&provider) || state.custom_providers.iter().any(|p| p.name == provider),
+            }
         });
         drop(state);
         if !catalog.iter().any(|m| m.id == model) {
@@ -210,6 +240,30 @@ impl Client {
         };
         let parse = if account.provider == "anthropic" { models::parse_anthropic } else { models::parse_codex };
         fetch_models(request, parse)
+    }
+}
+
+/// Adds to `models` what `catalog` has from the providers and accounts that `errors` name.
+fn keep_unlisted(models: &mut Vec<Model>, catalog: &[Model], errors: &[String]) {
+    let failed = |name: &str| errors.iter().any(|error| error.strip_prefix(name).is_some_and(|rest| rest.starts_with(": ")));
+    for known in catalog {
+        let accounts: Vec<String> = known.accounts.iter().filter(|name| failed(&format!("{}/{name}", known.provider))).cloned().collect();
+        if accounts.is_empty() && !failed(&known.provider) {
+            continue;
+        }
+        match models.iter_mut().find(|m| m.id == known.id) {
+            Some(listed) if listed.provider == known.provider => {
+                for name in accounts {
+                    if !listed.accounts.contains(&name) {
+                        listed.accounts.push(name);
+                    }
+                }
+            }
+            // As in `fetch_catalog`: a direct provider's model replaces OpenRouter's with the same id.
+            Some(listed) if listed.provider == "openrouter" => *listed = Model { accounts, ..known.clone() },
+            Some(_) => {}
+            None => models.push(Model { accounts, ..known.clone() }),
+        }
     }
 }
 

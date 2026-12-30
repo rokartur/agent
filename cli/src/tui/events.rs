@@ -210,6 +210,7 @@ impl App {
                     self.quit = true;
                 }
             }
+            Msg::ModelsListed(listing) => _ = self.commands.send(Command::ModelsListed(listing, Box::new(self.settings.clone()))),
             Msg::ModelSettled { model, failures, restored_effort } => {
                 self.catalog_ready = true;
                 if let Some(level) = restored_effort {

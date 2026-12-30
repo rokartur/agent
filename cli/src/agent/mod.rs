@@ -1289,11 +1289,7 @@ impl Agent {
         self.speed = settings.speed.clone();
         self.cyber_access = settings.cyber_access.clone();
         self.cache_ttl = settings.cache_ttl.clone();
-        self.context_window = settings.context_window(model);
-        self.provider_window = model.context_window;
-        self.max_tokens = model.max_tokens;
-        self.cheap_model = cheap_model.to_string();
-        self.reviewer_model = reviewer_model(settings, cheap_model);
+        self.size(settings, model, cheap_model);
         self.image_model = settings.image_model.clone();
         self.auto_compact = settings.auto_compact;
         self.precompute_compaction = settings.precompute_compaction;
@@ -1310,6 +1306,14 @@ impl Agent {
         self.tools = self.tool_schemas();
         self.rtk = if settings.rtk { Rtk::ON } else { Rtk::OFF };
         self.modes = modes::prompt(&self.home, &settings.ponytail, &settings.caveman, &settings.output_style);
+    }
+
+    fn size(&mut self, settings: &Settings, model: &Model, cheap_model: &str) {
+        self.context_window = settings.context_window(model);
+        self.provider_window = model.context_window;
+        self.max_tokens = model.max_tokens;
+        self.cheap_model = cheap_model.to_string();
+        self.reviewer_model = reviewer_model(settings, cheap_model);
     }
 
     pub fn reload_instructions(&mut self, settings: &Settings) {
@@ -1338,6 +1342,17 @@ impl Agent {
         settings.model = model.id.clone();
         self.apply(settings, &model, &cheap_model);
         Ok(notice)
+    }
+
+    /// `settle_model` for a catalog that arrived in a running session. While the model is still listed only its sizes
+    /// change: a full apply rereads AGENTS.md, and an edited one would cost the prompt cache.
+    pub fn resettle_model(&mut self, settings: &mut Settings) -> Result<Option<String>, String> {
+        settings.model.clone_from(&self.model);
+        let Some((model, cheap_model)) = settled_models(settings, &self.client.catalog()).filter(|(model, _)| model.id == self.model) else {
+            return self.settle_model(settings);
+        };
+        self.size(settings, &model, &cheap_model);
+        Ok(None)
     }
 
     /// Offers only `names`; an error names one no built-in, plugin or MCP tool has.
