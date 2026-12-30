@@ -310,11 +310,12 @@ fn send(app: &AppHandle, bots: &Bots, bot: &Bot, job: &Job) {
 
 fn follow(app: &AppHandle, bots: &Bots, file: &File, job: &Job) -> Result<(), String> {
     let now = now_ms();
+    // Before the records: a turn that ends in between would look unsent and be sent again.
+    let sending = bots.sending.lock().unwrap().contains(&job.id);
+    let busy = sending || running(app, &job.session);
     let Some(records) = records(app, &job.session) else {
         return finish(app, bots, &job.id, JobState::Failed, "Its session was deleted.", Used::default());
     };
-    let sending = bots.sending.lock().unwrap().contains(&job.id);
-    let busy = sending || running(app, &job.session);
     // Until its own message shows, whatever else was said there is the user's.
     let from = if job.next.is_empty() { Some(job.seq) } else { delivered(&records, job.seq, &job.next) };
     let seen = from.map_or(Progress::Unsent, |from| progress(&records, from));

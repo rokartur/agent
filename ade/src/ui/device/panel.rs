@@ -204,13 +204,14 @@ impl Device {
         .detach();
     }
 
-    /// Runs what answers with the new state.
+    /// Runs what changes the devices. Its own answer may be older than an event heard meanwhile, so the state is asked for
+    /// again.
     fn change(&mut self, work: Task<Result<DeviceState, String>>, window: &mut Window, cx: &mut Context<Device>) {
         self.run(
             work,
             |_, state, _, cx| {
-                if let Some(state) = state {
-                    query::set(STATE, state, cx);
+                if state.is_some() {
+                    query::invalidate(STATE, cx);
                 }
             },
             window,

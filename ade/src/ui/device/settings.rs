@@ -55,8 +55,8 @@ impl Page {
             let answer = work.await;
             let _ = this.update(cx, |this, cx| {
                 this.error = match answer {
-                    Ok(state) => {
-                        query::set(STATE, state, cx);
+                    Ok(_) => {
+                        query::invalidate(STATE, cx);
                         SharedString::default()
                     }
                     Err(error) => error.into(),
@@ -75,8 +75,8 @@ impl Page {
     fn edit(&mut self, source: Option<HostConfig>, window: &mut Window, cx: &mut Context<Page>) {
         let page = cx.weak_entity();
         let done = move |state: Option<DeviceState>, cx: &mut App| {
-            if let Some(state) = state {
-                query::set(STATE, state, cx);
+            if state.is_some() {
+                query::invalidate(STATE, cx);
             }
             let _ = page.update(cx, |page, cx| {
                 page.editor = None;
