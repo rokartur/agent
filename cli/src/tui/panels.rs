@@ -366,6 +366,27 @@ impl App {
         self.answer_permission(choice, String::new());
     }
 
+    /// A click on an option of the open question or permission.
+    pub(super) fn click_choice(&mut self, choice: usize) {
+        match self.panel.as_mut() {
+            Some(Panel::Ask(ask)) => {
+                let tab = ask.tab();
+                let outcome = ask.click(choice);
+                self.ask_outcome(tab, outcome);
+            }
+            Some(Panel::Permission { index, opened, note, .. }) => {
+                *index = choice;
+                let text = note.as_ref().map(Editor::text).unwrap_or_default();
+                if choice == 3 && text.trim().is_empty() {
+                    *note = Some(Editor::document(""));
+                } else if choice >= 2 || opened.elapsed() >= PERMISSION_SETTLE {
+                    self.answer_permission(choice, text);
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// A note on Yes reaches the model as steering after the call's result; a No with a note keeps the turn going.
     fn answer_permission(&mut self, choice: usize, note: String) {
         let Some(Panel::Permission { request, reply, .. }) = self.panel.take() else { unreachable!() };
@@ -447,9 +468,14 @@ impl App {
             return;
         }
         let tab = ask.tab();
-        match ask.key(key) {
+        let outcome = ask.key(key);
+        self.ask_outcome(tab, outcome);
+    }
+
+    fn ask_outcome(&mut self, tab: usize, outcome: ask::Outcome) {
+        match outcome {
             // A new tab is read from its top; within one, the view follows the focus.
-            ask::Outcome::Open => self.panel_scroll = (ask.tab() != tab).then_some(0),
+            ask::Outcome::Open => self.panel_scroll = matches!(&self.panel, Some(Panel::Ask(ask)) if ask.tab() != tab).then_some(0),
             ask::Outcome::Answered => self.panel = None,
             ask::Outcome::Declined { typed, images } => {
                 self.panel = None;

@@ -144,6 +144,19 @@ impl AskPanel {
         Outcome::Open
     }
 
+    /// A click on an option does what Enter does there. On the typed answer it only takes the focus.
+    pub fn click(&mut self, row: usize) -> Outcome {
+        if self.reviewing() {
+            self.review_row = row;
+        } else {
+            self.drafts[self.current].row = row;
+            if self.on_typed_row() {
+                return Outcome::Open;
+            }
+        }
+        self.key(KeyCode::Enter.into())
+    }
+
     fn review_key(&mut self, code: KeyCode) -> Outcome {
         match code {
             KeyCode::Up => self.review_row = 1 - self.review_row,
@@ -242,14 +255,16 @@ impl AskPanel {
         lines.extend(self.title(room));
         lines.push(Vec::new());
         let start = lines.len();
-        let (rows, focus) = if self.reviewing() { self.review_rows(room, focused) } else { self.question_rows(room, focused) };
+        let (rows, starts) = if self.reviewing() { self.review_rows(room, focused) } else { self.question_rows(room, focused) };
         lines.extend(rows);
         let body = start..lines.len();
+        let choices: Vec<Range<usize>> = (0..starts.len()).map(|row| start + starts[row]..starts.get(row + 1).map_or(body.end, |next| start + next)).collect();
+        let focus = choices[if self.reviewing() { self.review_row } else { self.drafts[self.current].row }].clone();
         lines.push(Vec::new());
         let hint =
             if focused { fitting(&self.keys(editor), if self.on_typed_row() { 3 } else { 1 }, room) } else { format!("Send or clear your message to answer · {} to stash", stash.to_lowercase()) };
         lines.extend(wrap(&[span(hint, MUTED)], room, &vec![span("  ", PLAIN)]));
-        Dialog { lines, body, focus: start + focus.start..start + focus.end }
+        Dialog { lines, body, focus, choices: if focused { choices } else { Vec::new() } }
     }
 
     /// `Ask · Header` for one question, a tab per question and a Submit tab for several.
@@ -276,8 +291,8 @@ impl AskPanel {
         lines.iter().map(|line| truncate(line, room + 2)).collect()
     }
 
-    /// The rows, and which of them the focused option takes.
-    fn question_rows(&self, room: usize, focused: bool) -> (Vec<Line>, Range<usize>) {
+    /// The rows, and the first one of each option.
+    fn question_rows(&self, room: usize, focused: bool) -> (Vec<Line>, Vec<usize>) {
         let question = &self.questions[self.current];
         let draft = &self.drafts[self.current];
         let typed_row = question.options.len();
@@ -331,11 +346,10 @@ impl AskPanel {
             let action = if self.questions.len() > 1 { "Next" } else { "Submit" };
             lines.push(vec![span(if on { "  ❯    " } else { "       " }, SYSTEM), span(action, if on { SYSTEM.bold() } else { PLAIN.bold() })]);
         }
-        let end = starts.get(draft.row + 1).copied().unwrap_or(lines.len());
-        (lines, starts[draft.row]..end)
+        (lines, starts)
     }
 
-    fn review_rows(&self, room: usize, focused: bool) -> (Vec<Line>, Range<usize>) {
+    fn review_rows(&self, room: usize, focused: bool) -> (Vec<Line>, Vec<usize>) {
         let mut lines = Vec::new();
         let widest = self.questions.iter().map(|question| width(&question.header)).max().unwrap_or(0);
         for (index, question) in self.questions.iter().enumerate() {
@@ -353,8 +367,8 @@ impl AskPanel {
             line.push(span(action, if row == Some(index) { SYSTEM } else { PLAIN }));
             lines.push(line);
         }
-        let focus = lines.len() - 2 + self.review_row;
-        (lines, focus..focus + 1)
+        let last = lines.len() - 1;
+        (lines, vec![last - 1, last])
     }
 
     fn keys(&self, editor: &str) -> Vec<String> {

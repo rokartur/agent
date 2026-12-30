@@ -31,6 +31,18 @@ impl App {
             }
             return;
         }
+        // Picked on release: the prompt closes, and a release on what was under it would open a link there.
+        if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
+            self.pressed_choice = self.layout.choice(row);
+        }
+        if mouse.kind == MouseEventKind::Up(MouseButton::Left)
+            && let Some(choice) = self.pressed_choice.take()
+        {
+            if self.layout.choice(row) == Some(choice) {
+                self.click_choice(choice);
+            }
+            return;
+        }
         if mouse.kind == MouseEventKind::Down(MouseButton::Left) && self.layout.on_jump_pill(self.scroll, row, mouse.column as usize) {
             self.scroll = 0;
             return;

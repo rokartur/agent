@@ -708,6 +708,8 @@ struct App {
     /// Shown once the terminal confirms the copy, so a clipboard that failed never reads as copied.
     pending_copy: Option<Copied>,
     /// The number of the clipboard read an empty paste is waiting for and the draft (`Editor::drafts`) it is meant for.
+    /// The option of a question or permission the left button went down on.
+    pressed_choice: Option<usize>,
     silent_paste: Option<(u64, u64)>,
     /// How many of those reads were asked for; the last one's number.
     silent_pastes: u64,
@@ -1193,6 +1195,7 @@ impl App {
             attached_images: HashMap::new(),
             video_frames: HashMap::new(),
             kitty_placements: Vec::new(),
+            pressed_choice: None,
             stashed_draft: None,
             editing_answer: false,
             panel_scroll: None,
