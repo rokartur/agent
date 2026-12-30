@@ -15,6 +15,7 @@ pub use windows::command as tool_command;
 pub use windows::*;
 
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -43,12 +44,17 @@ pub fn output_within(command: &mut Command, timeout: Duration) -> std::io::Resul
 
 /// Waits for a `command(..)` child. Past `timeout` its group is killed and the result is None.
 pub fn wait_within(child: &mut Child, timeout: Duration) -> std::io::Result<Option<ExitStatus>> {
+    wait_unless(child, timeout, &AtomicBool::new(false))
+}
+
+/// `wait_within` that also kills the group and returns None once `stop` is set.
+pub fn wait_unless(child: &mut Child, timeout: Duration, stop: &AtomicBool) -> std::io::Result<Option<ExitStatus>> {
     let deadline = Instant::now() + timeout;
     loop {
         if let Some(status) = child.try_wait()? {
             return Ok(Some(status));
         }
-        if Instant::now() > deadline {
+        if stop.load(Ordering::Relaxed) || Instant::now() > deadline {
             signal_group(child.id(), SIGKILL);
             child.wait()?;
             return Ok(None);

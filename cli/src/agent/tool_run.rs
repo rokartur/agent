@@ -162,6 +162,13 @@ impl Agent {
                 emit(Event::Notice(notice));
             }
         }
+        // Here and not in `start_with_sandbox`: that one holds the terminals lock, which every frame of the TUI takes.
+        #[cfg(unix)]
+        if name == "Bash"
+            && let Err(reason) = tools::shell_snapshot::wait(&self.abort)
+        {
+            return (reason, true);
+        }
         let result = match name {
             "Todo" => self.todo(input),
             "EnterPlanMode" => self.enter_plan(emit),

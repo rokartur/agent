@@ -4,9 +4,14 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 static SOURCE: OnceLock<Snapshot> = OnceLock::new();
+static ERROR: OnceLock<String> = OnceLock::new();
+static PENDING: AtomicBool = AtomicBool::new(false);
+static STOP: AtomicBool = AtomicBool::new(false);
+const POLL: Duration = Duration::from_millis(5);
 
 #[derive(Debug)]
 struct Snapshot {
@@ -29,19 +34,68 @@ fn remove_files(dir: &Path) {
 
 // Static values do not run Drop at exit or exec.
 pub fn cleanup() {
+    // At most 1 s: a panic in the capture thread itself runs this too, and PENDING then stays set.
+    for _ in 0..200 {
+        if !PENDING.load(Ordering::Acquire) {
+            break;
+        }
+        STOP.store(true, Ordering::Relaxed);
+        std::thread::sleep(POLL);
+    }
     if let Some(snapshot) = SOURCE.get() {
         remove_files(&snapshot.dir);
     }
 }
 
-pub fn start(enabled: bool, session: Option<&Path>) -> Result<(), String> {
-    let Some(shell) = std::env::var_os("SHELL").filter(|_| enabled) else { return Ok(()) };
-    let shell = Path::new(&shell);
-    let Some(kind @ ("bash" | "zsh" | "fish")) = shell.file_name().and_then(|s| s.to_str()) else { return Ok(()) };
+/// Starts the login shell and returns; `wait` comes before the first use of its environment.
+pub fn start(enabled: bool, session: Option<&Path>) {
+    let Some(shell) = std::env::var_os("SHELL").filter(|_| enabled).map(PathBuf::from) else { return };
+    let Some(kind) = ["bash", "zsh", "fish"].into_iter().find(|kind| shell.file_name().is_some_and(|name| name == *kind)) else { return };
     let dir = session.map_or_else(super::spill_dir, |path| path.with_extension(""));
-    let source = capture(process::command(shell), kind, Duration::from_secs(5), &dir).map_err(|e| format!("Shell snapshot failed ({kind}): {e}. Using the inherited environment."))?;
-    let _ = SOURCE.set(source);
+    PENDING.store(true, Ordering::Relaxed);
+    // `panic = "abort"` skips every other cleanup, and the login shell runs in a session of its own.
+    let previous_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        cleanup();
+        previous_hook(info);
+    }));
+    std::thread::spawn(move || {
+        match capture(process::command(shell), kind, Duration::from_secs(5), &dir) {
+            Ok(snapshot) => _ = SOURCE.set(snapshot),
+            Err(e) => _ = ERROR.set(format!("Shell snapshot failed ({kind}): {e}. Using the inherited environment.")),
+        }
+        PENDING.store(false, Ordering::Release);
+    });
+}
+
+/// Blocks until the login shell is done, or refuses the command once `abort` is set or the agent is ending.
+pub fn wait(abort: &AtomicBool) -> Result<(), String> {
+    if !PENDING.load(Ordering::Acquire) {
+        return Ok(());
+    }
+    while PENDING.load(Ordering::Acquire) && !abort.load(Ordering::Relaxed) {
+        std::thread::sleep(POLL);
+    }
+    // SIGTERM ends the login shell too: a command let through here would run without its environment.
+    if abort.load(Ordering::Relaxed) || STOP.load(Ordering::Relaxed) || process::exiting() {
+        return Err(crate::agent::ABORTED.into());
+    }
     Ok(())
+}
+
+/// Calls `report` once with why the snapshot failed, if it did.
+pub fn on_error(report: impl FnOnce(String) + Send + 'static) {
+    std::thread::spawn(move || {
+        while PENDING.load(Ordering::Acquire) {
+            std::thread::sleep(POLL);
+        }
+        if let Some(error) = ERROR.get()
+            && !STOP.load(Ordering::Relaxed)
+            && !process::exiting()
+        {
+            report(error.clone());
+        }
+    });
 }
 
 pub fn active() -> bool {
@@ -57,6 +111,8 @@ pub fn script(command: &str) -> String {
 }
 
 const BASH: &str = r#"
+# With job control each command of ~/.bashrc has a process group of its own, which outlives a kill of the shell's.
+set +m
 if [[ ! -f ~/.bash_profile && ! -f ~/.bash_login && ! -f ~/.profile && -r ~/.bashrc ]]; then
     source ~/.bashrc
 fi
@@ -101,7 +157,7 @@ fn capture(mut shell: Command, kind: &str, timeout: Duration, dir: &Path) -> Res
     let (file, path) = super::private_file("login", "tmp")?;
     let result = (|| {
         let mut child = shell.args(["-c", script]).env("TERM", "dumb").stdout(file).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?;
-        let status = process::wait_within(&mut child, timeout).map_err(|e| e.to_string())?.ok_or("login timed out")?;
+        let status = process::wait_unless(&mut child, timeout, &STOP).map_err(|e| e.to_string())?.ok_or("login timed out")?;
         if !status.success() {
             return Err(status.to_string());
         }
@@ -239,6 +295,107 @@ match_path() { case "$1" in /..?(/*)) printf matched ;; esac; }
         }
         let source = login("fish", "echo welcome; set -gx PATH /fish/bin $PATH", Duration::from_secs(5)).unwrap();
         assert_eq!(run(&source, r#"printf %s "${PATH%%:*}""#), "/fish/bin");
+    }
+
+    /// The snapshot is one per process, so `name` runs again in its own, where this returns true.
+    fn in_own_process(name: &str, rc: &str) -> bool {
+        if std::env::var_os("AGENT_TEST_SNAPSHOT").is_some() {
+            return true;
+        }
+        let home = std::env::temp_dir().join(format!("agent-snapshot-{}", crate::api::oauth::random_hex(8)));
+        fs::create_dir_all(&home).unwrap();
+        fs::write(home.join(".bashrc"), rc).unwrap();
+        let name = format!("tools::shell_snapshot::tests::{name}");
+        let output =
+            process::command(std::env::current_exe().unwrap()).args(["--exact", &name, "--nocapture"]).envs([("AGENT_TEST_SNAPSHOT", "1"), ("SHELL", "bash")]).env("HOME", &home).output().unwrap();
+        fs::remove_dir_all(home).unwrap();
+        assert!(output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"), "{output:?}");
+        false
+    }
+
+    fn bash(command: &str) -> Result<String, String> {
+        let input = serde_json::json!({"command": command, "timeout": 1500});
+        super::super::bash(&input, &std::env::temp_dir(), &super::super::rtk::Rtk::OFF, &AtomicBool::new(false), None)
+    }
+
+    #[test]
+    fn start_returns_at_once_and_the_first_commands_wait() {
+        if !in_own_process("start_returns_at_once_and_the_first_commands_wait", "sleep 2; export SNAP=ready") {
+            return;
+        }
+        let started = std::time::Instant::now();
+        start(true, None);
+        assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
+        // The rc takes longer than the timeout of these commands, which counts from their own start.
+        let together = [(); 2].map(|()| std::thread::spawn(|| bash("echo $SNAP")));
+        for command in together {
+            assert_eq!(command.join().unwrap().unwrap().trim(), "ready");
+        }
+        super::super::remove_spills();
+        assert!(!super::super::spill_dir().exists());
+    }
+
+    #[test]
+    fn a_failed_login_is_reported_once_and_commands_still_run() {
+        if !in_own_process("a_failed_login_is_reported_once_and_commands_still_run", "exit 3") {
+            return;
+        }
+        start(true, None);
+        let (send, reports) = std::sync::mpsc::channel();
+        on_error(move |error| send.send(error).unwrap());
+        assert_eq!(bash("echo ran").unwrap().trim(), "ran");
+        let reports: Vec<_> = reports.iter().collect();
+        assert!(reports.len() == 1 && reports[0].contains("Shell snapshot failed (bash): exit status: 3"), "{reports:?}");
+    }
+
+    const HANGS: &str = "sh -c 'echo $PPID $$ > ~/pids.new; mv ~/pids.new ~/pids; exec sleep 30'";
+
+    /// The login shell and the command its `HANGS` rc waits for.
+    fn hanging() -> Vec<u32> {
+        let pids = crate::home().unwrap().join("pids");
+        while !pids.exists() {
+            std::thread::sleep(POLL);
+        }
+        fs::read_to_string(pids).unwrap().split_whitespace().map(|pid| pid.parse().unwrap()).collect()
+    }
+
+    fn assert_gone(pids: &[u32]) {
+        // The command's zombie is there until init reaps it.
+        for _ in 0..200 {
+            if !pids.iter().any(|&pid| process::alive(pid)) {
+                return;
+            }
+            std::thread::sleep(POLL);
+        }
+        panic!("still running: {pids:?}");
+    }
+
+    #[test]
+    fn a_panic_during_the_login_ends_its_shell() {
+        if !in_own_process("a_panic_during_the_login_ends_its_shell", HANGS) {
+            return;
+        }
+        start(true, None);
+        let pids = hanging();
+        assert!(std::thread::spawn(|| panic!("crash")).join().is_err());
+        assert_gone(&pids);
+    }
+
+    #[test]
+    fn an_exit_during_the_login_leaves_nothing_behind() {
+        if !in_own_process("an_exit_during_the_login_leaves_nothing_behind", HANGS) {
+            return;
+        }
+        start(true, None);
+        let (send, reports) = std::sync::mpsc::channel::<String>();
+        on_error(move |error| send.send(error).unwrap());
+        let waiting = std::thread::spawn(|| bash("echo ran"));
+        let pids = hanging();
+        super::super::remove_spills();
+        assert_gone(&pids);
+        assert_eq!(waiting.join().unwrap().unwrap_err(), crate::agent::ABORTED);
+        assert!(!super::super::spill_dir().exists());
+        assert_eq!(reports.iter().count(), 0, "the exit is no failure to report");
     }
 
     #[test]

@@ -847,6 +847,11 @@ pub fn run(agent: Agent, setup: Setup, model_lists: JoinHandle<crate::api::Listi
     app.mcp.on_change(move || {
         let _ = wake.send(Msg::McpChanged);
     });
+    #[cfg(unix)]
+    {
+        let events = events.clone();
+        crate::tools::shell_snapshot::on_error(move |error| _ = events.send(Msg::Agent(Event::Notice(error))));
+    }
     spawn_worker(agent, app.settings.clone(), model_lists, resume, command_inbox, events.clone());
     if crate::update::enabled() && app.settings.auto_update {
         spawn_update(app.home.clone(), app.settings.update_channel.clone(), events.clone());

@@ -290,6 +290,8 @@ fn bash_impl(
     let shell = process::Shell::active();
     let raw = str_arg(input, "command")?;
     let command = if shell == process::Shell::Bash { rtk.rewrite(raw) } else { raw.to_owned() };
+    #[cfg(unix)]
+    shell_snapshot::wait(abort)?;
     let timeout = input["timeout"].as_f64().filter(|ms| *ms > 0.0).unwrap_or(DEFAULT_BASH_TIMEOUT_MS);
     // A timeout too large for an Instant is no timeout.
     let deadline = Instant::now().checked_add(Duration::try_from_secs_f64(timeout / 1000.0).unwrap_or(Duration::MAX));
@@ -902,6 +904,9 @@ pub(crate) fn private_file(stem: &str, extension: &str) -> Result<(File, PathBuf
 
 /// Spill files are only for this run, so quitting removes them.
 pub fn remove_spills() {
+    // First: a login shell still running would write its files into the dir again.
+    #[cfg(unix)]
+    shell_snapshot::cleanup();
     let _ = std::fs::remove_dir_all(spill_dir());
 }
 
