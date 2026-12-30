@@ -119,11 +119,10 @@ pub fn stacks(links: &[ForgeLink]) -> Vec<Vec<&ForgeLink>> {
     }
     let open = |layers: &[(usize, &ForgeLink)]| layers.iter().any(|(_, link)| !matches!(link.state.as_str(), "MERGED" | "CLOSED"));
     stacks.sort_by_key(|(_, layers)| !open(layers));
-    let sorted = |mut layers: Vec<(usize, &ForgeLink)>| {
+    for (_, layers) in &mut stacks {
         layers.sort_by_key(|(depth, _)| *depth);
-        layers.into_iter().map(|(_, link)| link).collect()
-    };
-    stacks.into_iter().map(|(_, layers)| sorted(layers)).collect()
+    }
+    stacks.into_iter().map(|(_, layers)| layers.into_iter().map(|(_, link)| link).collect()).collect()
 }
 
 /// Titles, branch names and check names are written by others: one line each, without the mark that ends the quote.

@@ -114,14 +114,15 @@ impl SessionCard {
         let mut room = LISTED;
         let mut listed = Vec::new();
         for mut stack in stacks {
+            let count = stack.len();
             stack.truncate(room);
             room -= stack.len();
             match stack.as_slice() {
                 [] => break,
                 [link] => listed.push(pull_request(link, cx)),
                 layers => {
-                    let count = tr_with("{count} pull requests", &[("count", &layers.len())], cx);
-                    let head = line(icon("layers", 12.), cx).child(div().flex_none().text_color(look.foreground).child(tr("Stack", cx))).child(div().min_w_0().truncate().child(count));
+                    let words = tr_with("{count} pull requests", &[("count", &count)], cx);
+                    let head = line(icon("layers", 12.), cx).child(div().flex_none().text_color(look.foreground).child(tr("Stack", cx))).child(div().min_w_0().truncate().child(words));
                     let layers = layers.iter().map(|link| pull_request(link, cx));
                     let frame = div().flex().flex_col().gap(px(6.)).mx(px(-7.)).my(px(-1.)).px(px(6.)).py(px(4.)).border_1().border_color(fade(look.border, 0.6)).rounded(radius::MD);
                     listed.push(frame.data("stack", true).child(head).children(layers));
