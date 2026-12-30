@@ -108,7 +108,7 @@ fn name_after(status: &Entity<Status>, shown: Option<(Forge, u64)>, cx: &mut App
         Status { title: Some(format!("#{number}").into()), icon: Some(icon), ..Status::default() }
     });
     status.update(cx, |now, cx| {
-        if now.title != named.title {
+        if (&now.title, now.icon) != (&named.title, named.icon) {
             *now = named;
             cx.notify();
         }
@@ -202,3 +202,22 @@ macro_rules! holds_items {
 
 holds_items!(ForgePage, 0);
 holds_items!(PullRequestPanel, items);
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::TestAppContext;
+
+    use super::*;
+
+    #[gpui_kit::test]
+    fn an_issue_and_a_pull_request_of_one_number_have_their_own_icons(cx: &mut TestAppContext) {
+        let status = cx.new(|_| Status::default());
+        let icons = [Forge::Issues, Forge::PullRequests].map(|kind| {
+            cx.update(|cx| {
+                name_after(&status, Some((kind, 7)), cx);
+                status.read(cx).icon
+            })
+        });
+        assert_eq!(icons, [Some("circle-dot"), Some("git-pull-request")]);
+    }
+}
