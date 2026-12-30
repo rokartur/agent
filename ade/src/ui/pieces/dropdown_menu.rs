@@ -13,12 +13,5 @@ pub fn page(_: &mut Window, _: &mut App) -> AnyElement {
             .separator()
             .item(Item::new("Delete").icon("delete").danger())
     };
-    div()
-        .flex()
-        .justify_between()
-        .items_start()
-        .p(px(24.))
-        .child(dropdown_menu("recent").trigger(|trigger| Button::new("recent", "Recent", trigger)).content(items))
-        .child(dropdown_menu("icon").trigger(|trigger| Button::new("icon", "With icon", trigger).icon("folder", 16.)).content(items))
-        .into_any_element()
+    div().flex().justify_between().items_start().p(px(24.)).child(dropdown_menu("recent").trigger(|trigger| Button::new("recent", "Recent", trigger)).content(items)).into_any_element()
 }

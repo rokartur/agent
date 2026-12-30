@@ -75,7 +75,7 @@ test("TERM-07: the browser handoff reaches a fresh built-in tab of its terminal"
       window.dispatchEvent(new StorageEvent("storage", { key }));
     });
     await app.page.keyboard.press("ControlOrMeta+j");
-    await expect(app.page.locator('[data-tab^="browser:"]')).toHaveCount(1);
+    await expect(app.page.locator('[data-tab^="browser"]')).toHaveCount(1);
     await expect(app.page.locator("[data-browser-tab]:visible")).toHaveAttribute("data-browser-location", url);
     expect(await app.quit()).toBe(0);
   } finally {

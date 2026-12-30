@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, newHome, seedIndex, seedSession, test } from "./app";
+import { expect, newHome, seedDocked as seedIndex, seedSession, test } from "./app";
 
 const session = (id: string) => ({ id, title: id.toUpperCase(), cwd: process.cwd(), updated: 1, command: [] });
 

@@ -11,6 +11,7 @@ pub use session::{Overview, Thread, none_active};
 pub use subagents::Subagents;
 pub use transcript::Transcript;
 
+mod agent_row;
 mod agents;
 pub mod calls;
 pub mod card;

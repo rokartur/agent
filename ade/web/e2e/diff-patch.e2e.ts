@@ -2,7 +2,8 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { crc32 } from "node:zlib";
-import { expect, newHome, readSession, seedIndex, seedSession, test } from "./app";
+import { expect, newHome, readSession, seedDocked as seedIndex, seedSession, test } from "./app";
+import { compareWith, moreAction, showScope } from "./diff-panel";
 
 test("SQL comments that resemble patch headers keep their file and review anchor", async ({ launch }) => {
   const home = newHome();
@@ -60,8 +61,8 @@ test("find in diff visits occurrences in folded deleted files and unloaded large
   const app = await launch(home);
   try {
     const diff = app.page.getByTestId("diff");
-    const toggle = diff.getByRole("button", { name: "Find in diff", exact: true });
-    await toggle.click();
+    const root = diff.getByTestId("review-root");
+    await (await moreAction(diff, "Find in diff")).click();
     const search = diff.getByRole("search");
     const box = search.getByRole("textbox");
     await box.fill("42;");
@@ -102,13 +103,13 @@ test("find in diff visits occurrences in folded deleted files and unloaded large
     await expect(search.getByText("3/3")).toBeVisible();
     await box.press("Escape");
     await expect(search).toHaveCount(0);
-    await expect(toggle).toBeFocused();
-    await toggle.press(process.platform === "darwin" ? "Meta+f" : "Control+f");
+    await expect(root).toBeFocused();
+    await root.press(process.platform === "darwin" ? "Meta+f" : "Control+f");
     await expect(box).toBeFocused();
     await search.getByRole("button", { name: "Previous match" }).press("Enter");
     await expect(search.getByText("3/3")).toBeVisible();
     await search.getByRole("button", { name: "Close find" }).press("Enter");
-    await expect(toggle).toBeFocused();
+    await expect(root).toBeFocused();
   } finally {
     await app.quit();
   }
@@ -132,11 +133,9 @@ test("whitespace marks preserve the selected source and coexist with find", asyn
   const app = await launch(home);
   try {
     const diff = app.page.getByTestId("diff");
-    const toggle = diff.getByRole("button", { name: "Mark tabs and trailing whitespace" });
     const marks = () =>
       app.page.evaluate(() => Array.from(CSS.highlights.get("diff-whitespace") ?? [], (range) => range.toString()));
-    await expect(toggle).toHaveAttribute("aria-pressed", "false");
-    await toggle.click();
+    await (await moreAction(diff, "Mark tabs and trailing whitespace")).click();
     await expect.poll(marks).toEqual(["\t", "\t", " \t "]);
     const line = diff.locator('[data-new-line="1"] [data-slot="code-line-content"]').first();
     // Three presses take the whole line. The Studio user's clipboard is put back.
@@ -147,7 +146,7 @@ test("whitespace marks preserve the selected source and coexist with find", asyn
     const copied = await clipboard();
     await app.page.evaluate((text) => navigator.clipboard.writeText(text ?? ""), before);
     expect(copied).toBe(source);
-    await diff.getByRole("button", { name: "Find in diff", exact: true }).click();
+    await (await moreAction(diff, "Find in diff")).click();
     const box = diff.getByRole("textbox", { name: "Search diff lines" });
     await box.fill("é,\t2");
     await box.press("Enter");
@@ -158,7 +157,7 @@ test("whitespace marks preserve the selected source and coexist with find", asyn
       .toEqual(["é,\t2"]);
     await expect.poll(marks).toEqual(["\t", "\t", " \t "]);
     await box.press("Escape");
-    await toggle.click();
+    await (await moreAction(diff, "Mark tabs and trailing whitespace")).click();
     await expect.poll(marks).toEqual([]);
   } finally {
     await app.quit();
@@ -236,9 +235,7 @@ test("image review decodes each Git base and worktree side, including adds, dele
   const app = await launch(home);
   try {
     const diff = app.page.getByTestId("diff");
-    await diff.getByRole("combobox", { name: "Git scope" }).selectOption("branch");
-    const base = diff.getByRole("combobox", { name: "Diff base" });
-    await expect(base).toBeVisible({ timeout: 30_000 });
+    await showScope(diff, "Changes");
     const expectSizes = async (path: string, widths: (number | null)[]) => {
       await diff.getByRole("button", { name: `Collapse ${path}`, exact: true }).scrollIntoViewIfNeeded();
       const group = diff.getByRole("region", { name: `Image comparison for ${path}`, exact: true });
@@ -259,7 +256,7 @@ test("image review decodes each Git base and worktree side, including adds, dele
     await expectSizes("new name.png", [3, 3]);
     await diff.getByRole("button", { name: "Expand gone.png" }).click();
     await expectSizes("gone.png", [2, null]);
-    await base.selectOption("prior");
+    await compareWith(diff, "prior");
     await expectSizes("sample.png", [1, 3]);
   } finally {
     await app.quit();

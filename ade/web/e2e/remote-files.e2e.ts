@@ -3,7 +3,7 @@
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, invoke, seedIndex } from "./app";
+import { expect, invoke, seedDocked as seedIndex } from "./app";
 import { EDITOR } from "./editor";
 import { test, type Shared } from "./serve-fixture";
 
@@ -362,7 +362,7 @@ test("WIN-45: a remote workspace offers its file tree but hides local repository
   await page.keyboard.press("ControlOrMeta+t");
   const item = (name: string) => page.getByRole("menuitem", { name, exact: true });
   await expect(item("Files")).toBeEnabled();
-  for (const name of ["Diff", "Pull request", "Linked items", "Issues"]) await expect(item(name)).toHaveCount(0);
+  for (const name of ["Pull request", "Linked items"]) await expect(item(name)).toBeDisabled();
   await item("Files").click();
   await expect(page.getByTestId("files")).toContainText("notes.txt");
   await app.quit();

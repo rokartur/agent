@@ -1,7 +1,7 @@
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
-import { expect, invoke, newHome, test, type Launch } from "./app";
-import { chat, composer, desktopHome, FAST, front, menuAction } from "./desktop-fixtures";
+import { expect, invoke, newHome, seedDocked, test, type Launch } from "./app";
+import { chat, composer, desktopHome, fakeAgent, FAST, front, menuAction } from "./desktop-fixtures";
 
 type App = Awaited<ReturnType<Launch>>;
 const shortcut = "ControlOrMeta+q";
@@ -27,7 +27,8 @@ async function exits(app: App, action: () => Promise<unknown>) {
 }
 
 test("WIN-09: a direct quit saves the selected panel and unsent draft before leaving", async ({ launch }) => {
-  const home = desktopHome();
+  const home = newHome();
+  seedDocked(home, [{ id: "a", title: "A", cwd: home, updated: 1, command: fakeAgent() }]);
   const app = await launch(home, FAST);
   const { page } = app;
   await front(page, "a");

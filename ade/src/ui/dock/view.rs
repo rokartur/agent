@@ -1,7 +1,5 @@
 //! The panes as they are drawn: splits with handles to resize them, groups of tabs, docks on three sides (`dock.tsx`).
 
-use std::rc::Rc;
-
 use ade_core::layout::{Axis, Tab};
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::prelude::*;
@@ -16,9 +14,7 @@ use crate::i18n::tr;
 use crate::look::{fade, grown, look, page, page_height, page_px, page_width, radius, shadow, text, title_height};
 use crate::prefs;
 use crate::ui::icons::icon;
-use crate::ui::kit::button::{Button, Size, Variant};
-use crate::ui::kit::{focus_ring, focus_visible, press, tooltip};
-use crate::ui::nav::{Go, go};
+use crate::ui::kit::{focus_ring, focus_visible, press, surface, tooltip};
 use crate::ui::navigation::{self, MIN_PANEL_WIDTH, PANEL_WIDTH};
 use crate::ui::workspace::Workspace;
 
@@ -72,7 +68,7 @@ pub struct Drop {
 #[derive(Clone, Default)]
 pub struct GroupBox {
     pub bounds: Bounds<Pixels>,
-    strip: Bounds<Pixels>,
+    pub(super) strip: Bounds<Pixels>,
     tabs: Vec<Bounds<Pixels>>,
 }
 
@@ -139,17 +135,18 @@ impl Drop {
     }
 }
 
-fn tab_icon(tab: &Tab) -> &'static str {
+pub(super) fn tab_icon(tab: &Tab) -> &'static str {
     match tab {
         Tab::File { .. } | Tab::Overview => "file-text",
-        Tab::Device { .. } => "cpu",
-        Tab::Chat | Tab::Lane { .. } => "message-circle",
+        Tab::Device { .. } => "smartphone",
+        Tab::Chat => "message-circle",
+        Tab::Lane { .. } => "side-chat",
         Tab::Terminal { .. } => "square-terminal",
-        Tab::Diff | Tab::ReviewDiff { .. } => "git-branch",
+        Tab::Diff | Tab::ReviewDiff { .. } => "file-diff",
         Tab::PullRequest { .. } => "git-pull-request",
-        Tab::LinkedItems { .. } => "external-link",
+        Tab::LinkedItems { .. } => "link",
         Tab::Subagents { .. } => "bot",
-        Tab::Files => "folder",
+        Tab::Files => "files",
         Tab::Browser { .. } => "globe",
     }
 }
@@ -172,13 +169,6 @@ pub fn title(tab: &Tab, cx: &App) -> SharedString {
         Tab::Browser { .. } => "Browser",
     };
     tr(name, cx)
-}
-
-/// An entry of the right panel's menu and of the empty panel.
-pub struct PanelItem {
-    pub label: &'static str,
-    pub icon: &'static str,
-    pub go: Rc<dyn Fn(&mut Window, &mut App)>,
 }
 
 impl Workspace {
@@ -300,7 +290,7 @@ impl Workspace {
             .bg(back)
             .when(!maximized, |view| view.border_l_1().border_color(border))
             .role(if sheet { Role::Dialog } else { Role::Region })
-            .aria_label(tr("Workspace panel", cx));
+            .aria_label(self.panel_name(dock.node.groups().first().and_then(|group| group.shown()), cx));
         let view = if maximized {
             view.w_full()
         } else if sheet {
@@ -454,7 +444,7 @@ impl Workspace {
         };
         let boxes = self.boxes.clone();
         let count = group.tabs.len();
-        let strip = (!alone).then(|| self.strip(group, first, window, cx));
+        let strip = (!alone).then(|| if region == Region::Right { self.panel_strip(group, first, window, cx) } else { self.strip(group, region, window, cx) });
         let header = match strip {
             None => None,
             Some(strip) if first => Some(
@@ -464,11 +454,10 @@ impl Workspace {
                     .items_center()
                     .h(title_height())
                     .min_w_0()
-                    .gap(page::px(2.))
+                    .gap(page::px(4.))
                     .pl(page::px(8.))
-                    .pr(page::px(13.))
+                    .pr(page::px(12.))
                     .child(strip)
-                    .children(self.panel_menu(window, cx))
                     // In place while the dock slides, and its tabs slide under them.
                     .child(
                         div()
@@ -485,11 +474,12 @@ impl Workspace {
                     )
                     .into_any_element(),
             ),
+            Some(strip) if region == Region::Right => Some(div().flex().flex_none().items_center().h(page::px(40.)).px(page::px(8.)).child(strip).into_any_element()),
             Some(strip) => Some(div().flex().flex_none().items_center().child(strip).children(self.lane_menu(shown.as_ref(), window, cx)).into_any_element()),
         };
         let content = match &shown {
             Some(tab) => self.content(tab, region, window, cx),
-            None if region == Region::Right => self.empty_panel(cx),
+            None if region == Region::Right && self.chat().is_some() => self.launcher(id, window, cx),
             None => {
                 let line = div().p(px(16.)).text_color(look(cx).text_secondary).child(tr("Drop a tab here.", cx));
                 text(line, 400, 14., 20.).into_any_element()
@@ -527,7 +517,7 @@ impl Workspace {
                     .flex_1()
                     .min_h_0()
                     .justify_center()
-                    .bg(if alone { background } else { raised })
+                    .bg(if alone || region == Region::Right { background } else { raised })
                     .child(content),
             )
             .into_any_element()
@@ -536,12 +526,7 @@ impl Workspace {
     /// The tab in front of a group.
     fn content(&self, tab: &Tab, region: Region, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let back = look(cx).background;
-        let ground = div()
-            .data("tab-content", tab_key(tab))
-            .relative()
-            .size_full()
-            .overflow_hidden()
-            .when(*tab == Tab::Chat || region == Region::Right && self.sheet_wide(window, cx), |ground| ground.bg(back));
+        let ground = div().data("tab-content", tab_key(tab)).relative().size_full().overflow_hidden().when(*tab == Tab::Chat || region == Region::Right, |ground| ground.bg(back));
         let chat = *tab == Tab::Chat;
         let Some(open) = self.tabs.get(&tab_key(tab)) else {
             if chat && self.chat().is_none() {
@@ -564,7 +549,7 @@ impl Workspace {
             .into_any_element()
     }
 
-    fn strip(&self, group: &Group, first: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn strip(&self, group: &Group, region: Region, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let id = group.id;
         let (border, raised, muted) = (look(cx).border_subtle, look(cx).surface_raised, look(cx).text_muted);
         let scroll = window.use_keyed_state(("strip-scroll", id), cx, |_, _| (gpui_kit::ScrollHandle::new(), None::<(usize, usize)>));
@@ -586,9 +571,13 @@ impl Workspace {
             .h(px(40.))
             .overflow_x_scroll()
             .track_scroll(&handle)
-            .when(!first, |strip| strip.flex_1().px(px(8.)).border_b_1().border_color(border).bg(raised));
+            .flex_1()
+            .px(px(8.))
+            .border_b_1()
+            .border_color(border)
+            .bg(raised);
         for index in 0..group.tabs.len() {
-            strip = strip.child(self.tab(group, index, first, window, cx));
+            strip = strip.child(self.tab(group, index, region, window, cx));
         }
         let place = |tab: &Tab| self.place(tab);
         if let Some(tab @ (Tab::Lane { .. } | Tab::Terminal { .. })) = group.shown()
@@ -598,10 +587,10 @@ impl Workspace {
             strip = strip.child(tooltip::tip(text(note, 400, 12., 16.), session.cwd.clone().into()));
         }
         // Outside the strip's own scrolling, which would move the measure along.
-        div().relative().flex().min_w_0().when(!first, |frame| frame.flex_1()).on_prepaint(move |bounds, _, _| boxes.borrow_mut().entry(id).or_default().strip = bounds).child(strip).into_any_element()
+        div().relative().flex().flex_1().min_w_0().on_prepaint(move |bounds, _, _| boxes.borrow_mut().entry(id).or_default().strip = bounds).child(strip).into_any_element()
     }
 
-    fn tab(&self, group: &Group, index: usize, first: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn tab(&self, group: &Group, index: usize, region: Region, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let tab = &group.tabs[index];
         let (id, key) = (group.id, tab_key(tab));
         if let Some(field) = self.renaming_device(&key, window, cx) {
@@ -610,20 +599,19 @@ impl Workspace {
         let open = self.tabs.get(&key);
         let status = open.and_then(|open| open.status.as_ref()).map(|status| status.read(cx).clone()).unwrap_or_default();
         let place = self.place(tab);
-        let label: SharedString = match (&status.title, tab) {
-            (Some(title), _) if !title.is_empty() => title.clone(),
-            (_, Tab::Lane { .. }) => place.map_or_else(|| tr("Session", cx), |session| session.title.clone().into()),
-            _ => title(tab, cx),
-        };
+        let label = self.tab_label(tab, cx);
+        let panel = region == Region::Right;
         let tip = status.tip.clone().or_else(|| match tab {
             Tab::Terminal { .. } => place.map(|session| session.cwd.clone().into()),
-            _ => None,
+            _ => panel.then(|| label.clone()),
         });
-        let chosen = group.active == index || selection::selected(group, self.selection.as_ref()).contains(tab);
+        let ranged = selection::selected(group, self.selection.as_ref()).contains(tab);
+        let chosen = group.active == index || ranged;
         let focus = self.chip(&key, cx);
         let ring = focus_visible(&focus, window).then(|| focus_ring(radius::MD, 0., -2., cx));
         let look = look(cx);
         let (foreground, secondary, accent) = (look.foreground, look.text_secondary, look.accent);
+        let (muted, primary, ground) = (look.text_muted, look.window_primary, surface::accent(look));
         let boxes = self.boxes.clone();
         let (pressed, closed, doubled, keyed) = (key.clone(), tab.clone(), tab.clone(), key.clone());
         let taken = focus.clone();
@@ -639,20 +627,33 @@ impl Workspace {
             .flex()
             .flex_none()
             .items_center()
-            .max_w(px(192.))
-            .rounded(radius::MD)
-            .map(|chip| if first { chip.h(page::px(24.)).px(page::px(8.)).gap(page::px(4.)) } else { chip.h(px(28.)).px(px(10.)).gap(px(6.)) });
-        let name = div().data("tag", "span").data("class", "truncate").min_w_0().truncate().child(label.clone()).into_any_element();
+            .rounded(radius::MD);
+        // A page or a file the next one takes the place of stands in italics.
+        let passing = matches!(tab, Tab::File { preview: Some(true), .. }) || *tab == Tab::Files && self.previewed(tab).is_some();
+        let name = div().data("tag", "span").data("class", "truncate").min_w_0().truncate().when(panel && passing, |name| name.italic()).child(label.clone()).into_any_element();
         let name = match place.filter(|_| matches!(tab, Tab::Chat | Tab::Lane { .. })) {
             Some(session) => crate::ui::thread::hover_card(name, session, window, cx),
             None => name,
         };
-        let chip = page::text(chip, if chosen && !first { 500 } else { 400 }, 13., 19.5)
-            .map(
-                |chip| {
-                    if chosen { chip.text_color(foreground).bg(fade(foreground, if first { 0.03 } else { 0.07 })) } else { chip.text_color(secondary).hover(move |chip| chip.text_color(foreground)) }
-                },
-            )
+        let chip = if panel {
+            let edge = gpui_kit::BoxShadow { color: fade(primary, 0.5), offset: Default::default(), blur_radius: px(0.), spread_radius: px(1.), inset: true };
+            page::text(chip.group("tab").cursor_pointer(), 400, 12., 16.).max_w(page::px(144.)).h(page::px(24.)).pl(page::px(6.)).pr(page::px(8.)).gap(page::px(2.)).map(|chip| match () {
+                _ if ranged => chip.text_color(foreground).bg(fade(primary, 0.15)).shadow(vec![edge]).hover(move |chip| chip.bg(fade(primary, 0.2))),
+                _ if chosen => chip.text_color(foreground).bg(ground),
+                _ => chip.text_color(muted).hover(move |chip| chip.text_color(foreground).bg(fade(ground, 0.6))),
+            })
+        } else {
+            page::text(chip, if chosen { 500 } else { 400 }, 13., 19.5)
+                .max_w(px(192.))
+                .h(px(28.))
+                .px(px(10.))
+                .gap(px(6.))
+                .map(|chip| if chosen { chip.text_color(foreground).bg(fade(foreground, 0.07)) } else { chip.text_color(secondary).hover(move |chip| chip.text_color(foreground)) })
+        };
+        let mark = if panel { self.tab_mark(tab, &label, &status, window, cx) } else { icon(tab_icon(tab), 14.).flex_none().into_any_element() };
+        let sound = status.audible.then(|| self.mute_button(keyed, label, status.muted, panel, cx).into_any_element());
+        let (before, after) = if panel { (sound, None) } else { (None, sound) };
+        let chip = chip
             .on_prepaint(move |bounds, _, _| {
                 if let Some(place) = boxes.borrow_mut().entry(id).or_default().tabs.get_mut(index) {
                     *place = bounds;
@@ -688,10 +689,11 @@ impl Workspace {
                     workspace.activate(id, index, event.keystroke.modifiers.shift, cx);
                 }
             }))
-            .child(icon(tab_icon(tab), 14.).flex_none())
-            .when(status.working, |chip| chip.child(div().id("working").role(Role::Image).aria_label(tr("Agent working", cx)).flex_none().size(px(8.)).rounded_full().bg(accent)))
+            .child(mark)
+            .children(before)
+            .when(status.working && !panel, |chip| chip.child(div().id("working").role(Role::Image).aria_label(tr("Agent working", cx)).flex_none().size(px(8.)).rounded_full().bg(accent)))
             .child(name)
-            .when(status.audible, |chip| chip.child(self.mute_button(keyed, label, status.muted, cx)))
+            .children(after)
             .children(ring);
         let chip = match tip {
             Some(tip) => tooltip::tip(chip, tip),
@@ -700,7 +702,7 @@ impl Workspace {
         self.with_tab_menu(chip, group, index, cx)
     }
 
-    fn mute_button(&self, key: String, label: SharedString, muted: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn mute_button(&self, key: String, label: SharedString, muted: bool, panel: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let foreground = look(cx).foreground;
         let name = format!("{} {label}", tr(if muted { "Unmute" } else { "Mute" }, cx));
         div()
@@ -714,7 +716,8 @@ impl Workspace {
             .hover(move |button| button.bg(fade(foreground, 0.1)))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |workspace, _, window, cx| workspace.mute(&key, !muted, window, cx)))
-            .child(icon("volume-2", 14.))
+            .when(panel, |button| button.flex().items_center().justify_center().size(page::px(16.)))
+            .child(icon("volume-2", if panel { page::length(12.) } else { 14. }))
             .when(muted, |button| {
                 button.child(
                     canvas(
@@ -749,46 +752,6 @@ impl Workspace {
         self.visited(&key, cx);
         self.edit(|panes| panes.activate(id, index), cx);
         cx.notify();
-    }
-
-    /// What the empty right panel and its menu offer.
-    pub fn panel_items(&self, _: &App) -> Vec<PanelItem> {
-        let Some(chat) = self.chat() else { return Vec::new() };
-        let id = chat.id.clone();
-        let item = |label, icon, to: Go| PanelItem { label, icon, go: Rc::new(move |window: &mut Window, cx: &mut App| go(to.clone(), window, cx)) };
-        let mut items = vec![item("Browser", "globe", Go::Browser { url: None, remember: false })];
-        if chat.side_parent.is_none() && chat.private.is_none() {
-            items.push(item("Side chat", "message-circle", Go::Command("ade::SideChat".into())));
-        }
-        items.push(item("Terminal", "square-terminal", Go::Terminal { owner: Some(id.clone()), panel: true }));
-        items.push(item("Files", "folder", Go::Command("ade::ShowFiles".into())));
-        if crate::ui::data::is_local_project(chat) && chat.remote_host.is_none() && chat.remote_cwd.is_none() {
-            items.push(item("Diff", "git-branch", Go::Tab(Tab::ReviewDiff { session: id.clone() })));
-            items.push(item("Pull request", "git-pull-request", Go::Tab(Tab::PullRequest { session: id.clone() })));
-            items.push(item("Linked items", "external-link", Go::Tab(Tab::LinkedItems { session: id.clone() })));
-            items.push(item("Issues", "info", Go::Command("ade::ShowIssues".into())));
-        }
-        items.push(item("Subagents", "bot", Go::Tab(Tab::Subagents { session: id })));
-        if ade_host::features::phones() {
-            items.push(item("Device", "cpu", Go::FloatDevice(false)));
-        }
-        items.push(item("Overview", "file-text", Go::Tab(Tab::Overview)));
-        items
-    }
-
-    fn empty_panel(&self, cx: &mut Context<Self>) -> AnyElement {
-        let muted = look(cx).text_muted;
-        let items = self.panel_items(cx).into_iter().map(|item| {
-            let go = item.go;
-            Button::new(item.label)
-                .variant(Variant::Ghost)
-                .size_of(Size::Md)
-                .justify_start()
-                .child(icon(item.icon, 16.).text_color(muted))
-                .child(tr(item.label, cx))
-                .on_click(move |_, window, cx| go(window, cx))
-        });
-        div().flex().flex_col().w_full().max_w(px(256.)).mx_auto().gap(px(2.)).p(px(16.)).children(items).into_any_element()
     }
 
     pub fn close_sheet(&mut self, cx: &mut Context<Self>) {
@@ -835,7 +798,7 @@ impl Workspace {
             }
             Drag::Tab { from, moved, drop, .. } => {
                 let (x, y) = (f32::from(at.x - from.x), f32::from(at.y - from.y));
-                if *moved || x.hypot(y) >= 4. {
+                if *moved || x.hypot(y) >= 6. {
                     *moved = true;
                     let shown: Vec<Id> = self.panes.iter().flat_map(|panes| panes.shown_groups()).map(|group| group.id).collect();
                     let boxes = self.boxes.borrow();

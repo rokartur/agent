@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, readdirSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, test, newHome, seedIndex } from "./app";
+import { expect, test, newHome, seedDocked as seedIndex } from "./app";
 import { previewDatabase } from "./database-fixture";
 import { bait } from "./native";
 

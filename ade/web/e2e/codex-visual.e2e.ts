@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, invoke, newHome, seedIndex, seedSession, test } from "./app";
+import { expect, invoke, newHome, seedDocked, seedSession, test } from "./app";
 import { pageCalled, toEnd, toTop } from "./reading";
 
 test.skip(process.platform === "win32", "The isolated app-server uses a POSIX launcher.");
@@ -47,7 +47,7 @@ send({id,result:{}});
   );
   const project = join(home, "orchard");
   mkdirSync(project);
-  seedIndex(home, [
+  seedDocked(home, [
     { id: "sample", title: "Codex test", updated: 1, cwd: project, project, command: ["codex", "app-server"] },
   ]);
   seedSession(home, "sample", []);

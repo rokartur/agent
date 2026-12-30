@@ -25,8 +25,6 @@ pub type Open = Rc<dyn Fn(Forge, u64, &mut Window, &mut App)>;
 
 pub struct LinkedList {
     session: String,
-    /// Alone in a panel it says what it waits for and that there is nothing; over a page's list it is not there then.
-    alone: bool,
     links: Held<Vec<ForgeLink>>,
     settings: Held<ForgeSettings>,
     watching: Entity<Watching>,
@@ -42,11 +40,11 @@ pub fn kind_of(link: &ForgeLink) -> Forge {
 }
 
 impl LinkedList {
-    pub fn new(session: String, alone: bool, open: Open, cx: &mut Context<LinkedList>) -> LinkedList {
+    pub fn new(session: String, open: Open, cx: &mut Context<LinkedList>) -> LinkedList {
         let (links, settings, watching) = (data::links(&session, cx), data::settings(cx), data::watching(cx));
         let seen = [query::watch(&links, cx), query::watch(&settings, cx), cx.observe(&watching, |_, _, cx| cx.notify())];
         let repeat = repeat::every(Duration::from_secs(120), cx, |list: &mut LinkedList, cx| list.links.update(cx, |links, cx| links.refetch(cx)));
-        LinkedList { session, alone, links, settings, watching, problems: BTreeMap::new(), open, _repeat: repeat, _seen: seen }
+        LinkedList { session, links, settings, watching, problems: BTreeMap::new(), open, _repeat: repeat, _seen: seen }
     }
 
     pub fn any(&self, cx: &App) -> bool {
@@ -129,18 +127,9 @@ impl LinkedList {
 
 impl Render for LinkedList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<LinkedList>) -> impl IntoElement {
-        let (links, error) = (self.links.data(cx).cloned(), self.links.error(cx).cloned());
+        let Some(links) = self.links.data(cx).cloned().filter(|links| !links.is_empty()) else { return gpui_kit::Empty.into_any_element() };
+        let rows: Vec<AnyElement> = links.iter().map(|link| self.row(link, window, cx)).collect();
         let list = div().id("linked").flex().flex_col().gap(px(4.));
-        let said = |text: SharedString, role| div().id("said").role(role).aria_label(text.clone()).child(text);
-        match links {
-            Some(links) if !links.is_empty() => {
-                let rows: Vec<AnyElement> = links.iter().map(|link| self.row(link, window, cx)).collect();
-                sm(list).role(Role::List).aria_label(tr("Linked pull requests and issues", cx)).children(rows).into_any_element()
-            }
-            _ if !self.alone => gpui_kit::Empty.into_any_element(),
-            None if error.is_none() => said(tr("Loading linked items…", cx), Role::Status).into_any_element(),
-            None => said(error.unwrap_or_default(), Role::Alert).into_any_element(),
-            Some(_) => sm(div()).text_color(look(cx).text_secondary).child(tr("No linked pull requests or issues.", cx)).into_any_element(),
-        }
+        sm(list).role(Role::List).aria_label(tr("Linked pull requests and issues", cx)).children(rows).into_any_element()
     }
 }

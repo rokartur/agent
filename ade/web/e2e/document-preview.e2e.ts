@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { test, expect, newHome, seedIndex, type Launch } from "./app";
+import { test, expect, newHome, seedDocked as seedIndex, type Launch } from "./app";
 import { makeDocument, letter, workbook, slides, odf, epub, silentWave } from "./document-fixture";
 import { bait, inPreview, previews } from "./native";
 import { paintedTheme } from "./theme";

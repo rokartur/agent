@@ -41,6 +41,7 @@ pub mod search_field;
 pub mod segmented_control;
 pub mod select;
 pub mod selectable;
+pub mod side_column;
 pub mod sideways;
 pub mod skeleton;
 #[cfg(test)]
@@ -48,7 +49,8 @@ mod small_controls_tests;
 pub mod spinner;
 pub mod split_bar;
 pub mod streaming;
-mod strip;
+pub mod strip;
+pub mod surface;
 pub mod switch;
 pub mod tabs;
 pub mod text_shimmer;

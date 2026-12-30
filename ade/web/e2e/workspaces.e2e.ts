@@ -695,6 +695,7 @@ exec "$ADE_FIXTURE" --fake-agent
     const shown = page.getByRole("button", { name: "Choose workspace, " + expected, exact: true });
     await expect(shown).toBeVisible();
     git("-C", path, "checkout", "-q", "--detach");
+    await page.keyboard.press("ControlOrMeta+d");
     await page.getByRole("button", { name: "Refresh diff", exact: true }).click();
     await expect(shown).toBeHidden();
     git("-C", path, "checkout", "-q", expected);

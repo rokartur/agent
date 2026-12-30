@@ -4,14 +4,14 @@
 use ade_host::worktrees::finish::{Finished, worktree_finish};
 use gpui_kit::base::ScrollbarAxis;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ClickEvent, Context, Entity, EventEmitter, Role, SharedString, Task, Window, div, px};
+use gpui_kit::{App, Context, Entity, EventEmitter, Role, SharedString, Task, Window, div, px};
 
 use super::model::visible_script;
 use crate::host;
 use crate::i18n::tr;
 use crate::look::{look, mono_family};
 use crate::ui::forge::parts::{sm, xs};
-use crate::ui::kit::button::{Button, Size, Variant};
+use crate::ui::kit::button::{Button, Variant};
 use crate::ui::kit::dialog::{Dialog, Handle, Header, body};
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::toast_stack::{self, Toast};
@@ -21,8 +21,6 @@ pub struct Removed(pub String);
 
 pub struct Finish {
     session: String,
-    /// The review changes the checkout.
-    pub busy: bool,
     preview: Option<(bool, Finished)>,
     dialog: Option<Handle>,
     pending: Option<Task<()>>,
@@ -33,11 +31,23 @@ impl EventEmitter<Removed> for Finish {}
 
 impl Finish {
     pub fn new(session: String) -> Finish {
-        Finish { session, busy: false, preview: None, dialog: None, pending: None, error: SharedString::default() }
+        Finish { session, preview: None, dialog: None, pending: None, error: SharedString::default() }
+    }
+
+    pub fn is_pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    pub fn error(&self) -> Option<SharedString> {
+        Some(self.error.clone()).filter(|error| !error.is_empty())
+    }
+
+    pub fn forget(&mut self) {
+        self.error = SharedString::default();
     }
 
     /// Without `confirmed` the host only says what would go; it removes what was read, and nothing that changed since.
-    fn finish(&mut self, merge: bool, confirmed: bool, window: &mut Window, cx: &mut Context<Finish>) {
+    pub fn finish(&mut self, merge: bool, confirmed: bool, window: &mut Window, cx: &mut Context<Finish>) {
         self.error = SharedString::default();
         let confirmed = self.preview.as_ref().filter(|_| confirmed).map(|(_, preview)| preview.snapshot.clone());
         let session = self.session.clone();
@@ -142,27 +152,4 @@ fn ask(finish: &Entity<Finish>, window: &mut Window, cx: &mut App) {
     })
     .open(window, cx);
     finish.update(cx, |this, _| this.dialog = Some(dialog));
-}
-
-impl Render for Finish {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Finish>) -> impl IntoElement {
-        let disabled = self.busy || self.pending.is_some();
-        let danger = look(cx).danger;
-        let button = |id: &'static str, label: &'static str, merge: bool| {
-            Button::new(id)
-                .variant(Variant::Ghost)
-                .size_of(Size::Sm)
-                .label(label)
-                .disabled(disabled)
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.finish(merge, false, window, cx)))
-        };
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(8.))
-            .child(button("merge", "Merge worktree", true))
-            .child(button("discard", "Discard worktree", false))
-            .when(!self.error.is_empty(), |row| row.child(xs(div()).id("error").role(Role::Alert).aria_label(self.error.clone()).w_full().text_color(danger).child(self.error.clone())))
-    }
 }

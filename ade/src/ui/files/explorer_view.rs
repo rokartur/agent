@@ -13,8 +13,8 @@ use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::input as kit;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnimationExt as _, AnyElement, App, Bounds, Context, CursorStyle, Div, DragMoveEvent, Entity, EventEmitter, ExternalPaths, FocusHandle, Focusable, KeyDownEvent, MouseButton, MouseDownEvent,
-    Pixels, Render, Role, SharedString, Stateful, Subscription, Task, WeakEntity, Window, base, div, point, px, size,
+    AnimationExt as _, AnyElement, App, Bounds, Context, Div, DragMoveEvent, Entity, EventEmitter, ExternalPaths, FocusHandle, Focusable, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Render,
+    Role, SharedString, Stateful, Subscription, Task, WeakEntity, Window, base, div, point, px, size,
 };
 
 use super::download::Download;
@@ -25,7 +25,7 @@ use super::view::Tool;
 use crate::clipboard;
 use crate::host;
 use crate::i18n::{tr, tr_with};
-use crate::look::{Look, fade, look, mix, mono_family, page, page_width, radius, text};
+use crate::look::{Look, look, mix, mono_family, page, radius, text};
 use crate::ui::icons::icon;
 use crate::ui::kit::context_menu::asked_by;
 use crate::ui::kit::input::InputState;
@@ -33,7 +33,6 @@ use crate::ui::kit::menu::{Item, Items, Menu};
 use crate::ui::kit::placeholder::tinted;
 use crate::ui::kit::tooltip::title;
 use crate::ui::kit::tree_view::{self, Node, TreeView};
-use crate::ui::kit::{focus_ring, focus_visible, press};
 use crate::ui::nav::{Go, Insert, OpenFile, go};
 
 /// How long files of another app hang over a closed folder until it opens.
@@ -367,7 +366,7 @@ impl Explorer {
         };
     }
 
-    fn header(&self, window: &mut Window, cx: &mut Context<Explorer>) -> AnyElement {
+    fn header(&self, window: &Window, cx: &mut Context<Explorer>) -> AnyElement {
         let focus = self.input.focus_handle(cx);
         let typing = focus.is_focused(window);
         let can_collapse = if self.filtering() { !self.folders.is_empty() } else { !self.expanded.is_empty() };
@@ -413,14 +412,11 @@ impl Explorer {
         div()
             .flex()
             .flex_none()
-            .h(px(40.))
+            .h(px(36.))
+            .mb(px(4.))
             .items_center()
-            .gap(page::px(5.))
-            .border_b_1()
-            .border_color(look.border_subtle)
+            .gap(px(4.))
             .px(px(8.))
-            // The narrow window of the web has none.
-            .when(page_width(window, cx) > 800., |header| header.pb(px(4.)))
             .child(title(button("refresh", refresh.clone()).on_click(cx.listener(|_, _, _, cx| cx.emit(Event::Refresh))).child(arrows), refresh))
             .child(
                 div()
@@ -744,122 +740,6 @@ impl Render for Explorer {
     }
 }
 
-const LEAST: f32 = 160.;
-const MOST: f32 = 560.;
-/// What the file keeps beside the tree.
-const CONTENT: f32 = 256.;
-const WIDTH: &str = "ade.files.explorerWidth";
-
-/// The tree beside an open file, as wide as this computer had it last.
-pub struct Column {
-    explorer: Entity<Explorer>,
-    preferred: f32,
-    /// The pointer and the width where a drag of its edge began.
-    drag: Option<(Pixels, f32)>,
-    /// The width of the row it stands in, with the file.
-    pub room: f32,
-    focus: FocusHandle,
-}
-
-fn most(room: f32) -> f32 {
-    if room > 0. { (room - CONTENT).clamp(LEAST, MOST) } else { MOST }
-}
-
-impl Column {
-    pub fn new(explorer: Entity<Explorer>, cx: &mut Context<Column>) -> Column {
-        let saved = crate::storage::get(WIDTH, cx).and_then(|width| width.parse::<f32>().ok()).filter(|width| width.is_finite() && *width >= LEAST);
-        Column { explorer, preferred: saved.unwrap_or(256.), drag: None, room: 0., focus: cx.focus_handle().tab_stop(true) }
-    }
-
-    fn width(&self) -> f32 {
-        self.preferred.min(most(self.room)).max(LEAST)
-    }
-
-    fn resize(&mut self, width: f32, cx: &mut Context<Column>) {
-        self.preferred = width.min(most(self.room)).max(LEAST).round();
-        crate::storage::set(WIDTH, self.preferred.to_string(), cx);
-        cx.notify();
-    }
-}
-
-impl Render for Column {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Column>) -> impl IntoElement {
-        let width = self.width();
-        let look = look(cx);
-        let (over, strong) = (fade(look.border, 0.6), fade(look.accent, 0.4));
-        let focused = focus_visible(&self.focus, window);
-        let ring = focused.then(|| focus_ring(radius::MD, 0., 1., cx));
-        let edge = div()
-            .id("edge")
-            .role(Role::Splitter)
-            .aria_label(tr("Resize file explorer", cx))
-            .aria_numeric_value(f64::from(width))
-            .aria_min_numeric_value(f64::from(LEAST))
-            .aria_max_numeric_value(f64::from(most(self.room)))
-            .track_focus(&self.focus)
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .left_0()
-            .w(px(4.))
-            .cursor(CursorStyle::ResizeLeftRight)
-            .hover(move |style| style.bg(over))
-            .when(focused, |edge| edge.bg(strong))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                    this.drag = Some((event.position.x, this.width()));
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    cx.notify();
-                }),
-            )
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                let keys = &event.keystroke;
-                if keys.modifiers.alt || keys.modifiers.control || keys.modifiers.platform {
-                    return;
-                }
-                let next = match keys.key.as_str() {
-                    "left" => this.width() + 16.,
-                    "right" => this.width() - 16.,
-                    "home" => LEAST,
-                    "end" => most(this.room),
-                    _ => return,
-                };
-                this.resize(next, cx);
-                cx.stop_propagation();
-                window.prevent_default();
-            }))
-            .children(ring);
-        let follow = self.drag.map(|(start, from)| {
-            let (moved, ended) = (cx.weak_entity(), cx.weak_entity());
-            press::follow(
-                CursorStyle::ResizeLeftRight,
-                move |at, _, cx| drop(moved.update(cx, |column, cx| column.resize(from + f32::from(start - at.x), cx))),
-                move |_, _, cx| {
-                    let _ = ended.update(cx, |column, cx| {
-                        column.drag = None;
-                        cx.notify();
-                    });
-                },
-            )
-        });
-        div()
-            .relative()
-            .flex()
-            .flex_none()
-            .h_full()
-            .min_h_0()
-            .w(px(width))
-            .border_l_1()
-            .border_color(look.border_subtle)
-            .bg(look.surface)
-            .child(div().flex_1().min_w_0().child(self.explorer.clone()))
-            .child(edge)
-            .children(follow)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -876,10 +756,5 @@ mod tests {
         assert_eq!(absolute("/home/x/repo/", "src/a.rs"), "/home/x/repo/src/a.rs");
         assert_eq!(absolute(r"C:\repo", "src/a.rs"), r"C:\repo\src\a.rs");
         assert_eq!((project_name("/home/x/repo/"), project_name(r"C:\repo"), project_name("/")), ("repo".into(), "repo".into(), "Project".into()));
-    }
-
-    #[test]
-    fn the_tree_leaves_the_file_its_room() {
-        assert_eq!([most(0.), most(2000.), most(600.), most(300.)], [MOST, MOST, 344., LEAST]);
     }
 }

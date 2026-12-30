@@ -14,7 +14,7 @@ import {
   launchAgain,
   newHome,
   readIndex,
-  seedIndex,
+  seedDocked as seedIndex,
   seesWindows,
   test,
   windowsOf,

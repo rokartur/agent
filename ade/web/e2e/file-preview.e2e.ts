@@ -4,7 +4,7 @@
 import { execFileSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, newHome, seedIndex, test } from "./app";
+import { expect, newHome, seedDocked as seedIndex, test } from "./app";
 import { EDITOR } from "./editor";
 import { inPreview } from "./native";
 

@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync, readFileSync, readdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, newHome, seedIndex, test, type Launch } from "./app";
+import { expect, newHome, seedDocked as seedIndex, test, type Launch } from "./app";
 import { EDITOR } from "./editor";
 import { silentWave } from "./document-fixture";
 import { bait, inPreview, LOOKING, painted, previews } from "./native";

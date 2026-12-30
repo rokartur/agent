@@ -27,7 +27,7 @@ use gpui_kit::{
 pub use super::overlay::{Align, Side, Trigger};
 use super::overlay::{Anchored, Change, Floating, GROW, Initial, Kind, Motion, Opens, Place, Popup, Pose, Start, dragged};
 use super::scroll_area::{Kind as Bars, Scrollbars};
-use super::{focus_ring, focus_visible, motion};
+use super::{focus_ring, focus_visible, motion, tooltip};
 use crate::look::page::length;
 use crate::look::{duration, fade, floating, look, mix, radius, raised, text};
 use crate::ui::icons::icon;
@@ -50,11 +50,16 @@ pub struct Item {
     icon: Option<AnyElement>,
     children: Vec<AnyElement>,
     shortcut: Option<SharedString>,
+    /// The letter that chooses it at once.
+    letter: Option<&'static str>,
+    tip: Option<SharedString>,
     danger: bool,
     disabled: bool,
     checked: Option<bool>,
     /// It is one of a group of which one is on.
     one_of: bool,
+    /// A context menu puts no sign where it has no icon.
+    plain: bool,
     value: Option<SharedString>,
     stays: bool,
     select: Option<Select>,
@@ -69,10 +74,13 @@ impl Item {
             icon: None,
             children: Vec::new(),
             shortcut: None,
+            letter: None,
+            tip: None,
             danger: false,
             disabled: false,
             checked: None,
             one_of: false,
+            plain: false,
             value: None,
             stays: false,
             select: None,
@@ -85,6 +93,11 @@ impl Item {
         self.leading(icon(name, 16.))
     }
 
+    pub fn plain(mut self) -> Item {
+        self.plain = true;
+        self
+    }
+
     /// Something else in the icon's place.
     pub fn leading(mut self, element: impl IntoElement) -> Item {
         self.icon = Some(element.into_any_element());
@@ -94,6 +107,18 @@ impl Item {
     /// The keys that do the same, at its end.
     pub fn shortcut(mut self, keys: impl Into<SharedString>) -> Item {
         self.shortcut = Some(keys.into());
+        self
+    }
+
+    /// The letter at its end chooses it while the menu is open; typing finds no rows in a menu with such letters.
+    pub fn letter(mut self, letter: &'static str) -> Item {
+        self.letter = Some(letter);
+        self.shortcut(letter)
+    }
+
+    /// What it says under the pointer.
+    pub fn tip(mut self, tip: impl Into<SharedString>) -> Item {
+        self.tip = Some(tip.into());
         self
     }
 
@@ -155,7 +180,6 @@ impl Styled for Item {
 enum Row {
     Item(Item),
     Submenu(Item, Build),
-    Beside(Item, Item, Build),
     Label(SharedString),
     Separator,
     Other(AnyElement),
@@ -186,13 +210,6 @@ impl Items {
     /// it or the right arrow opens the other menu.
     pub fn submenu(mut self, item: Item, content: impl Fn(Items, &mut Window, &mut App) -> Items + 'static) -> Items {
         self.rows.push(Row::Submenu(item, Rc::new(content)));
-        self
-    }
-
-    /// A row and beside it on its line another, only a chevron, that opens a menu of its own. The name of the second is
-    /// what a screen reader says.
-    pub fn beside(mut self, item: Item, opener: Item, content: impl Fn(Items, &mut Window, &mut App) -> Items + 'static) -> Items {
-        self.rows.push(Row::Beside(item, opener.gap(px(0.)).pr(px(12.)).child(div()), Rc::new(content)));
         self
     }
 
@@ -305,6 +322,7 @@ fn in_triangle(at: Point<Pixels>, a: Point<Pixels>, b: Point<Pixels>, c: Point<P
 #[derive(Clone)]
 struct Does {
     name: SharedString,
+    letter: Option<&'static str>,
     disabled: bool,
     submenu: bool,
     stays: bool,
@@ -586,6 +604,13 @@ impl Tree {
             _ => {
                 let letter = stroke.key_char.clone().or_else(|| (stroke.key == "space").then(|| " ".into())).filter(|letter| letter.chars().count() == 1);
                 let Some(letter) = letter.filter(|_| !context) else { return true };
+                if level.rows.iter().any(|does| does.letter.is_some()) {
+                    let row = level.rows.iter().position(|does| does.letter.is_some_and(|own| own.eq_ignore_ascii_case(&letter)));
+                    if let Some(row) = row {
+                        Tree::choose(tree, depth, row, window, cx);
+                    }
+                    return true;
+                }
                 let names: Vec<SharedString> = level.rows.iter().map(|does| does.name.clone()).collect();
                 let found = tree.update(cx, |tree, _| tree.typing.find(&letter, &names, current, now));
                 if found.is_none() && letter == " " {
@@ -662,6 +687,7 @@ pub(super) fn panel(tree: &Entity<Tree>, depth: usize, content: &Build, anchor: 
     let dress = tree.read(cx).dress;
     let does = |item: &Item, submenu: bool, child: usize| Does {
         name: item.name.clone(),
+        letter: item.letter,
         disabled: item.disabled,
         submenu,
         stays: item.stays,
@@ -672,7 +698,6 @@ pub(super) fn panel(tree: &Entity<Tree>, depth: usize, content: &Build, anchor: 
     let learned = rows.iter().enumerate().flat_map(|(child, row)| match row {
         Row::Item(item) => vec![does(item, false, child)],
         Row::Submenu(item, _) => vec![does(item, true, child)],
-        Row::Beside(item, opener, _) => vec![does(item, false, child), does(opener, true, child)],
         _ => Vec::new(),
     });
     let learned = learned.collect();
@@ -725,11 +750,6 @@ pub(super) fn panel(tree: &Entity<Tree>, depth: usize, content: &Build, anchor: 
                 index += 1;
                 draw(tree, depth, index - 1, item, Some(content), window, cx)
             }
-            Row::Beside(item, opener, content) => {
-                index += 2;
-                let item = div().flex_1().min_w_0().child(draw(tree, depth, index - 2, item, None, window, cx));
-                div().relative().flex().flex_none().items_center().child(item).child(draw(tree, depth, index - 1, opener, Some(content), window, cx)).into_any_element()
-            }
             Row::Label(label) => text(div(), 400, 12., 16.).flex_none().px(px(8.)).pt(px(6.)).pb(px(4.)).text_color(muted).child(label).into_any_element(),
             Row::Separator => div().flex_none().mx(px(-4.)).my(px(4.)).h(px(1.)).bg(line).into_any_element(),
             Row::Other(element) => element,
@@ -774,7 +794,7 @@ fn draw(tree: &Entity<Tree>, depth: usize, index: usize, item: Item, submenu: Op
     let (muted, foreground, pressed) = (look.text_muted, look.foreground, fade(look.foreground, 0.05));
     let leading = match item.icon {
         Some(icon) => Some(icon),
-        None if dress == Dress::Context => Some(icon(if item.checked == Some(true) { "check" } else { "ellipsis" }, length(16.)).into_any_element()),
+        None if dress == Dress::Context && !item.plain => Some(icon(if item.checked == Some(true) { "check" } else { "ellipsis" }, length(16.)).into_any_element()),
         None => None,
     };
     let leading = leading.map(|icon| div().flex().flex_none().items_center().when(!menu, |slot| slot.w(px(16.)).justify_center()).text_color(tint).child(icon));
@@ -824,6 +844,7 @@ fn draw(tree: &Entity<Tree>, depth: usize, index: usize, item: Item, submenu: Op
             row = row.when(!off, |row| row.fade(come)).translate(px(0.), px(-2. * (1. - come)));
         }
     }
+    let keyed = item.shortcut.is_some();
     let row = row
         .on_mouse_move(move |event: &MouseMoveEvent, window, cx| {
             if menu && disabled {
@@ -859,7 +880,8 @@ fn draw(tree: &Entity<Tree>, depth: usize, index: usize, item: Item, submenu: Op
         .on_click(move |_, window, cx| Tree::choose(&clicked, depth, index, window, cx))
         .map(|row| if item.children.is_empty() { row.children(leading).child(item.name) } else { row.children(item.children) })
         .when_some(item.shortcut, |row, keys| row.child(shortcut(keys, menu).text_color(muted)))
-        .when(submenu.is_some(), |row| row.child(div().ml_auto().text_color(muted).child(icon("chevron-right", 14.))))
+        .when(submenu.is_some(), |row| row.child(div().when(!keyed, |end| end.ml_auto()).text_color(muted).child(icon("chevron-right", 14.))))
+        .when_some(item.tip, tooltip::tip)
         .when(mark, |row| row.child(div().absolute().right(px(8.)).top_0().bottom_0().flex().items_center().text_color(foreground).child(icon("check", length(16.)))));
     let Some((content, popup)) = submenu.zip(tree.read(cx).popup.upgrade()) else { return row.into_any_element() };
     let at: Rc<Cell<Bounds<Pixels>>> = Rc::default();

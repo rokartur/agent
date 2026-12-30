@@ -1,25 +1,28 @@
 //! What the Diff tab shows around the review: the mode and its scopes, the review's tools, finding, and the comments
 //! that wait to be sent (`diff-tab.tsx`, `diff-find.tsx`, `ReviewCheckout`).
 
-use ade_core::review::git::{CheckoutInfo, DiffScope, ReviewMode, ReviewSnapshot};
+use std::rc::Rc;
+
+use ade_core::review::git::{CheckoutInfo, CommitSummary, DiffScope, ReviewMode, ReviewSnapshot, TurnSummary};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, ClickEvent, Context, Div, Empty, Focusable as _, FontWeight, KeyDownEvent, Role, SharedString, Stateful, Window, div, px};
+use gpui_kit::{AnyElement, App, Bounds, ClickEvent, Context, Div, Empty, Focusable as _, FontWeight, Hsla, KeyDownEvent, Pixels, Role, SharedString, Stateful, Toggled, Window, canvas, div, px};
 
 use super::Diff;
-use super::model::{counts, default_scope, eval_builder, reach};
-use super::parts::{hint, small_pick};
+use super::model::{default_scope, eval_builder, reach};
+use super::parts::{hint, tiny};
 use super::recorded;
 use crate::look::{fade, look, mono_family, page_width, radius, text};
 use crate::prefs;
+use crate::ui::composer::limits::grouped;
 use crate::ui::files::comments;
 use crate::ui::forge::parts::{pressable, sm, xs};
 use crate::ui::icons::icon;
 use crate::ui::kit::button::{Button, Size, Variant};
+use crate::ui::kit::diff_review::{View, plural};
 use crate::ui::kit::dropdown_menu::{self, dropdown_menu};
 use crate::ui::kit::input::Input;
-use crate::ui::kit::menu::Item;
+use crate::ui::kit::menu::{Align, Item};
 use crate::ui::kit::scroll_area::ScrollArea;
-use crate::ui::kit::select::Choice;
 use crate::ui::kit::tabular;
 use crate::ui::kit::tooltip::{Keys, tip};
 
@@ -38,56 +41,53 @@ fn checkout_name(checkout: &CheckoutInfo) -> String {
     format!("{} ({branch}){}{count}", checkout.repo_name, if checkout.linked { " [worktree]" } else { "" })
 }
 
-/// The list's word for a scope.
-fn kind(scope: &DiffScope) -> &'static str {
+/// What a scope is called.
+fn scope_name(scope: &DiffScope, snapshot: &ReviewSnapshot) -> SharedString {
     match scope {
-        DiffScope::Turn { .. } => "turn",
-        DiffScope::Session => "session",
-        DiffScope::Unstaged => "unstaged",
-        DiffScope::Staged => "staged",
-        DiffScope::Uncommitted => "uncommitted",
-        DiffScope::Branch { .. } => "branch",
-        DiffScope::Commit { .. } => "commit",
+        DiffScope::Turn { turn_index: None } => "Latest turn".into(),
+        DiffScope::Turn { turn_index: Some(index) } => format!("Turn {}", index + 1).into(),
+        DiffScope::Session => "This thread".into(),
+        DiffScope::Unstaged => "Unstaged".into(),
+        DiffScope::Staged => "Staged".into(),
+        DiffScope::Uncommitted => "Uncommitted".into(),
+        DiffScope::Branch { .. } => "Changes".into(),
+        DiffScope::Commit { sha } => snapshot.commits.iter().find(|commit| commit.sha == *sha).map_or_else(|| "Commit".into(), |commit| commit.subject.clone().into()),
     }
 }
 
-fn scope_of(kind: &str, snapshot: &ReviewSnapshot) -> Option<DiffScope> {
-    Some(match kind {
-        "turn" => DiffScope::Turn { turn_index: None },
-        "session" => DiffScope::Session,
-        "unstaged" => DiffScope::Unstaged,
-        "staged" => DiffScope::Staged,
-        "uncommitted" => DiffScope::Uncommitted,
-        "branch" => DiffScope::Branch { against: None },
-        _ => DiffScope::Commit { sha: snapshot.commits.first()?.sha.clone() },
-    })
+/// Changes of the agent and those of Git are read in different ways.
+pub(super) fn mode_of(scope: &DiffScope) -> ReviewMode {
+    if matches!(scope, DiffScope::Turn { .. } | DiffScope::Session) { ReviewMode::Changes } else { ReviewMode::Git }
+}
+
+/// What cannot be seen in the diff itself.
+fn notes(snapshot: &ReviewSnapshot) -> Vec<String> {
+    let mut notes = Vec::new();
+    if snapshot.detached {
+        notes.push("Detached HEAD.".into());
+    }
+    if !snapshot.conflicts.is_empty() {
+        notes.push(format!("{} conflicted.", plural(snapshot.conflicts.len(), "file")));
+    }
+    if snapshot.truncated {
+        notes.push("This preview exceeds the size limit. Changes shown are incomplete.".into());
+    }
+    if snapshot.omitted > 0 {
+        notes.push(format!("{} left out.", plural(snapshot.omitted as usize, "untracked file")));
+    }
+    notes
+}
+
+/// A button of the header, 28 px, pressed while what it stands for is on.
+fn toggle(id: &'static str, glyph: &str, name: &'static str, on: bool) -> Button {
+    tool(id, glyph, name).pressed(on)
+}
+
+fn tool(id: &'static str, glyph: &str, name: &'static str) -> Button {
+    quiet(id).size(px(28.)).min_h_0().p_0().icon(glyph, 14.).name(name).tooltip(name)
 }
 
 impl Diff {
-    pub(super) fn filters(&mut self, _: &mut Window, cx: &mut Context<Diff>) -> AnyElement {
-        let ignore = prefs::get(cx).diff_ignore_whitespace;
-        let whitespace = quiet("whitespace").label(if ignore { "Whitespace ignored" } else { "Ignore whitespace" }).name("Ignore whitespace on server").pressed(ignore);
-        let whitespace = whitespace.on_click(move |_, _, cx| prefs::change(cx, |prefs| prefs.diff_ignore_whitespace = !ignore));
-        let hidden = if self.hide_tests && self.hidden > 0 { format!("Tests hidden ({})", self.hidden) } else { "Hide tests".into() };
-        let tests = quiet("tests").label(hidden).name("Hide test files").pressed(self.hide_tests).on_click(cx.listener(|diff, _: &ClickEvent, _, cx| diff.hide_tests(cx)));
-        div().flex().flex_wrap().items_center().gap(px(4.)).child(whitespace).child(tests).into_any_element()
-    }
-
-    pub(super) fn tools(&mut self, _: &mut Window, cx: &mut Context<Diff>) -> AnyElement {
-        let marks = quiet("marks").label("¶").name("Mark tabs and trailing whitespace").pressed(self.mark_whitespace).on_click(cx.listener(|diff, _: &ClickEvent, _, cx| {
-            diff.mark_whitespace = !diff.mark_whitespace;
-            diff.look_for(cx);
-        }));
-        let find = quiet("find")
-            .name("Find in diff")
-            .pressed(self.finding)
-            .icon("search", 14.)
-            .track_focus(&self.find_button)
-            .on_click(cx.listener(|diff, _: &ClickEvent, window, cx| diff.find(!diff.finding, window, cx)));
-        let refresh = quiet("refresh").name("Refresh diff").icon("refresh-cw", 14.).disabled(self.snapshot.read(cx).loading).on_click(cx.listener(|diff, _: &ClickEvent, _, cx| diff.refresh_all(cx)));
-        div().flex().items_center().gap(px(4.)).child(marks).child(find).child(refresh).into_any_element()
-    }
-
     pub(super) fn find_bar(&mut self, window: &mut Window, cx: &mut Context<Diff>) -> AnyElement {
         let look = look(cx).tokens.clone();
         let none = self.matches.is_empty();
@@ -200,165 +200,306 @@ impl Diff {
             .into_any_element()
     }
 
-    fn mode_tab(&self, mode: ReviewMode, window: &mut Window, cx: &mut Context<Diff>) -> Stateful<Div> {
-        let (label, own) = (if mode == ReviewMode::Changes { "/changes" } else { "/git" }, self.mode == mode);
-        let (tab, _) = pressable(label, label, (px(0.), 0.), false, cx.listener(move |diff, _: &ClickEvent, _, cx| diff.switch(mode, cx)), window, cx);
-        let look = look(cx);
-        let strong = look.foreground;
-        let tab = tab.role(Role::Tab).aria_selected(own).px(px(8.)).py(px(2.)).font_weight(FontWeight::MEDIUM).child(label);
-        if own { tab.bg(look.surface_muted).text_color(strong) } else { tab.text_color(look.text_secondary).hover(move |tab| tab.text_color(strong)) }
+    /// A row of the scope menu.
+    fn scope_item(&self, scope: DiffScope, name: impl Into<SharedString>, cx: &mut Context<Diff>) -> Item {
+        let (this, chosen) = (cx.weak_entity(), self.scope == scope);
+        Item::new(name).chosen(chosen).on_select(move |_, cx| drop(this.update(cx, |diff, cx| diff.pick(scope.clone(), cx))))
     }
 
-    fn scopes(&self, snapshot: &ReviewSnapshot, cx: &mut Context<Diff>) -> Div {
-        let this = cx.weak_entity();
-        let set = move |scope: Option<DiffScope>, cx: &mut gpui_kit::App| {
-            let Some(scope) = scope else { return };
-            let _ = this.update(cx, |diff, cx| diff.choose(diff.mode, scope, diff.checkout.clone(), cx));
-        };
-        let of = snapshot.clone();
-        let pick = {
-            let set = set.clone();
-            move |value: &SharedString, _: &mut Window, cx: &mut gpui_kit::App| set(scope_of(value, &of), cx)
-        };
-        let first = if self.mode == ReviewMode::Changes {
-            let choices = [Choice::new("turn", "Turn changes"), Choice::new("session", "Session changes"), Choice::new("branch", "Branch vs base")];
-            small_pick("changes-scope", "Changes scope", kind(&self.scope), choices, pick, cx)
-        } else {
-            let counts = counts(&snapshot.files);
-            let choices = [
-                Choice::new("uncommitted", format!("Uncommitted ({})", counts.total)),
-                Choice::new("unstaged", format!("Unstaged ({})", counts.unstaged + counts.untracked)),
-                Choice::new("staged", format!("Staged ({})", counts.staged)),
-                Choice::new("branch", "Branch vs base"),
-                Choice::new("commit", format!("Commits ({})", snapshot.commits.len())).disabled(snapshot.commits.is_empty()),
-            ];
-            small_pick("git-scope", "Git scope", kind(&self.scope), choices, pick, cx)
-        };
-        let second = match &self.scope {
-            DiffScope::Turn { turn_index } if !snapshot.turns.is_empty() => {
-                let turns = snapshot.turns.iter().map(|turn| {
-                    let prompt = if turn.prompt.is_empty() { String::new() } else { format!(" · {}", turn.prompt) };
-                    Choice::new(turn.index.to_string(), format!("Turn {}{prompt} ({})", turn.index + 1, turn.files.len()))
+    fn scope_menu(&self, snapshot: &ReviewSnapshot, shrinks: bool, cx: &mut Context<Diff>) -> impl IntoElement + use<> {
+        let name = scope_name(&self.scope, snapshot);
+        let (this, turns, commits) = (cx.weak_entity(), Rc::new(snapshot.turns.clone()), Rc::new(snapshot.commits.clone()));
+        let ground = look(cx).surface_muted;
+        dropdown_menu("diff-scope")
+            .align(Align::Start)
+            .trigger(move |trigger| {
+                let label = format!("Diff scope: {name}");
+                text(dropdown_menu::Button::new("scope", label, trigger), 500, 12., 16.)
+                    .h(px(24.))
+                    .min_h_0()
+                    .min_w(px(56.))
+                    .when(!shrinks, |button| button.flex_none())
+                    .px(px(7.))
+                    .gap(px(6.))
+                    .bg(ground)
+                    .child(div().min_w_0().truncate().child(name))
+                    .child(chevron())
+            })
+            .content(move |items, _, cx| {
+                let Some(diff) = this.upgrade() else { return items };
+                diff.update(cx, |diff, cx| {
+                    let base = if let DiffScope::Branch { against } = &diff.scope { against.clone() } else { None };
+                    let items = items
+                        .item(diff.scope_item(DiffScope::Branch { against: base }, "Changes", cx))
+                        .item(diff.scope_item(DiffScope::Uncommitted, "Uncommitted", cx))
+                        .item(diff.scope_item(DiffScope::Unstaged, "Unstaged", cx))
+                        .item(diff.scope_item(DiffScope::Staged, "Staged", cx))
+                        .item(diff.scope_item(DiffScope::Turn { turn_index: None }, "Latest turn", cx))
+                        .item(diff.scope_item(DiffScope::Session, "This thread", cx));
+                    let (of, listed) = (this.clone(), turns.clone());
+                    let items = items.submenu(Item::new("Turn").disabled(turns.is_empty()), move |items, _, cx| {
+                        let rows = of.update(cx, |diff, cx| listed.iter().map(|turn| diff.scope_item(DiffScope::Turn { turn_index: Some(turn.index) }, turn_name(turn), cx)).collect::<Vec<_>>());
+                        items.max_h(px(320.)).max_w(px(384.)).items(rows.unwrap_or_default())
+                    });
+                    let (of, listed) = (this.clone(), commits.clone());
+                    items.submenu(Item::new("Commits").disabled(commits.is_empty()), move |items, _, cx| {
+                        let rows = of.update(cx, |diff, cx| {
+                            let muted = look(cx).text_muted;
+                            let row = |commit: &CommitSummary, cx: &mut Context<Diff>| {
+                                let sha = div().flex_none().font_family(mono_family(cx)).text_size(px(12.)).text_color(muted).child(commit.short_sha.clone());
+                                let row = div().flex().flex_1().min_w_0().items_center().gap(px(12.)).child(div().flex_1().min_w_0().truncate().child(commit.subject.clone())).child(sha);
+                                diff.scope_item(DiffScope::Commit { sha: commit.sha.clone() }, format!("{} {}", commit.short_sha, commit.subject), cx).child(row)
+                            };
+                            listed.iter().map(|commit| row(commit, cx)).collect::<Vec<_>>()
+                        });
+                        items.max_h(px(320.)).w(px(384.)).items(rows.unwrap_or_default())
+                    })
+                })
+            })
+    }
+
+    /// "feature -> main", whose second name chooses another base.
+    fn compared(&self, against: Option<&String>, snapshot: &ReviewSnapshot, cx: &mut Context<Diff>) -> AnyElement {
+        let muted = look(cx).text_muted;
+        let head: SharedString = if snapshot.branch.is_empty() { "HEAD".into() } else { snapshot.branch.clone().into() };
+        let from = if snapshot.start_from.is_empty() { "Start commit" } else { snapshot.start_from.as_str() };
+        let base: SharedString = against.map_or(from, String::as_str).to_string().into();
+        let both = format!("{head} → {base}");
+        let (this, refs, chosen) = (cx.weak_entity(), Rc::new(snapshot.refs.clone()), against.cloned());
+        let picker = dropdown_menu("diff-base")
+            .align(Align::Start)
+            .trigger(move |trigger| {
+                let label = format!("Change comparison target. Currently {base}");
+                let button = text(dropdown_menu::Button::new("base", label, trigger), 500, 12., 16.).h(px(24.)).min_h_0().min_w(px(36.)).max_w(px(192.)).px(px(7.)).gap(px(6.));
+                button.bg(gpui_kit::transparent_black()).text_color(muted).child(div().min_w_0().truncate().child(base)).child(chevron())
+            })
+            .content(move |items, _, cx| {
+                let rows = this.update(cx, |diff, cx| {
+                    let row = |against: Option<String>, name: String, cx: &mut Context<Diff>| {
+                        let own = chosen == against;
+                        diff.scope_item(DiffScope::Branch { against }, name, cx).chosen(own)
+                    };
+                    std::iter::once(row(None, "Automatic".into(), cx)).chain(refs.iter().map(|name| row(Some(name.clone()), name.clone(), cx))).collect::<Vec<_>>()
                 });
-                let value = turn_index.map(|index| index.to_string()).unwrap_or_default();
-                let choices = std::iter::once(Choice::new("", "Latest turn")).chain(turns);
-                Some(small_pick("turn", "Turn selector", value, choices, move |value, _, cx| set(Some(DiffScope::Turn { turn_index: value.parse().ok() }), cx), cx).max_w(px(224.)))
-            }
-            DiffScope::Branch { against } => {
-                let choices = std::iter::once(Choice::new("", "Start commit")).chain(snapshot.refs.iter().map(|name| Choice::new(name.clone(), name.clone())));
-                let change =
-                    move |value: &SharedString, _: &mut Window, cx: &mut gpui_kit::App| set(Some(DiffScope::Branch { against: Some(value.to_string()).filter(|value| !value.is_empty()) }), cx);
-                Some(small_pick("base", "Diff base", against.clone().unwrap_or_default(), choices, change, cx))
-            }
-            DiffScope::Commit { sha } if !snapshot.commits.is_empty() => {
-                let choices = snapshot.commits.iter().map(|commit| Choice::new(commit.sha.clone(), format!("{} · {}", commit.short_sha, commit.subject)));
-                Some(small_pick("commit", "Commit selector", sha.clone(), choices, move |value, _, cx| set(Some(DiffScope::Commit { sha: value.to_string() }), cx), cx).max_w(px(256.)))
-            }
-            _ => None,
-        };
-        div().flex().flex_wrap().min_w_0().max_w_full().items_center().gap(px(6.)).child(first).children(second)
+                items.w(px(288.)).max_h(px(320.)).items(rows.unwrap_or_default())
+            });
+        let head = (!self.is_under(NAMES, 320.)).then(|| tip(div().id("head").min_w(px(48.)).max_w(px(192.)).truncate().child(head), both.into()));
+        xs(div())
+            .id("compared")
+            .debug_selector(|| "compared".into())
+            .flex()
+            .min_w_0()
+            .items_center()
+            .gap(px(8.))
+            .overflow_hidden()
+            .text_color(muted)
+            .children(head.map(|head| div().flex().min_w_0().items_center().gap(px(8.)).child(head).child(icon("arrow-right", 14.).flex_none().opacity(0.7))))
+            .child(picker)
+            .into_any_element()
     }
 
-    fn mode_bar(&mut self, snapshot: &ReviewSnapshot, window: &mut Window, cx: &mut Context<Diff>) -> AnyElement {
-        let look = look(cx).tokens.clone();
+    fn checkout_menu(&self, cx: &mut Context<Diff>) -> Option<AnyElement> {
+        let checkouts = self.checkouts.data(cx).cloned().filter(|checkouts| self.mode == ReviewMode::Git && checkouts.len() > 1)?;
+        let own = self.checkout.clone().or_else(|| checkouts.iter().find(|checkout| checkout.is_current).map(|checkout| checkout.path.clone())).unwrap_or_default();
+        let name: SharedString = checkouts.iter().find(|checkout| checkout.path == own).map_or_else(|| "Checkout".into(), |checkout| checkout.repo_name.clone().into());
+        let (this, muted) = (cx.weak_entity(), look(cx).text_muted);
+        let menu = dropdown_menu("checkout")
+            .align(Align::Start)
+            .trigger(move |trigger| {
+                let button =
+                    text(dropdown_menu::Button::new("checkout", format!("Repository: {name}"), trigger), 500, 12., 16.).h(px(24.)).min_h_0().min_w(px(56.)).max_w(px(192.)).px(px(7.)).gap(px(6.));
+                button.bg(gpui_kit::transparent_black()).text_color(muted).child(div().min_w_0().truncate().child(name)).child(chevron())
+            })
+            .content(move |items, _, _| {
+                items.max_h(px(320.)).items(checkouts.iter().map(|checkout| {
+                    let (this, path) = (this.clone(), checkout.path.clone());
+                    Item::new(checkout_name(checkout)).chosen(path == own).on_select(move |_, cx| {
+                        let _ = this.update(cx, |diff, cx| {
+                            diff.problem = None;
+                            diff.choose(diff.mode, diff.scope.clone(), Some(path.clone()), cx);
+                        });
+                    })
+                }))
+            });
+        Some(menu.into_any_element())
+    }
+
+    /// What T3 Code has no button for: finding, the marks of blanks, the reviews of the agent and the end of a worktree.
+    fn more_menu(&self, snapshot: &ReviewSnapshot, cx: &mut Context<Diff>) -> impl IntoElement + use<> {
         let git = self.mode == ReviewMode::Git;
         let info = self.info(cx);
-        let reach = info.as_ref().map(reach);
-        let (served, remote) = reach.map_or((false, false), |reach| (reach.served, reach.remote));
-        let checkouts = self.checkouts.data(cx).cloned().unwrap_or_default();
-        let current = self.checkout.as_ref().is_none_or(|own| checkouts.iter().any(|checkout| checkout.path == *own && checkout.is_current));
-        let tabs = div().id("mode").role(Role::TabList).aria_label("Review mode").flex().border_1().border_color(look.border).bg(look.background).p(px(2.));
-        let tabs = tabs.child(self.mode_tab(ReviewMode::Changes, window, cx)).child(self.mode_tab(ReviewMode::Git, window, cx));
-        let ends = info.as_ref().is_some_and(|info| {
-            info.remote_cwd.as_deref().is_none_or(str::is_empty) && info.branch.as_ref().is_some_and(|branch| !branch.is_empty()) && !info.project.is_empty() && info.project != info.cwd
-        });
-        let finish = (git && current && !remote && ends).then(|| self.finish.clone());
-        let checkout = (git && checkouts.len() > 1).then(|| {
-            let this = cx.weak_entity();
-            let own = self.checkout.clone().or_else(|| checkouts.iter().find(|checkout| checkout.is_current).map(|checkout| checkout.path.clone())).unwrap_or_default();
-            let choices = checkouts.iter().map(|checkout| Choice::new(checkout.path.clone(), checkout_name(checkout)));
-            let change = move |value: &SharedString, _: &mut Window, cx: &mut gpui_kit::App| {
-                let _ = this.update(cx, |diff, cx| {
-                    diff.problem = None;
-                    diff.choose(diff.mode, diff.scope.clone(), Some(value.to_string()), cx);
-                });
-            };
-            small_pick("checkout", "Repository checkout", own, choices, change, cx).h(px(26.)).min_h(px(26.)).max_w(px(208.))
-        });
-        let badge = |ground| div().flex_none().px(px(6.)).py(px(2.)).font_weight(FontWeight::MEDIUM).bg(ground);
-        let branch: SharedString = if snapshot.branch.is_empty() { "HEAD".into() } else { snapshot.branch.clone().into() };
-        let on = if snapshot.detached {
-            badge(look.surface_muted).text_color(look.warning).child("detached HEAD").into_any_element()
-        } else {
-            tip(div().id("branch").min_w_0().truncate().font_family(mono_family(cx)).text_color(look.foreground).child(branch.clone()), branch).into_any_element()
-        };
-        let from: SharedString = snapshot.start_from.clone().into();
-        let about = div()
-            .flex()
-            .flex_wrap()
-            .min_w_0()
-            .max_w_full()
-            .items_center()
-            .gap(px(4.))
-            .text_color(look.text_secondary)
-            .child("→")
-            .child(on)
-            .when(!from.is_empty(), |about| about.child(tip(div().id("from").min_w_0().truncate().child(format!("from {from}")), from.clone())))
-            .when(!snapshot.conflicts.is_empty(), |about| about.child(badge(fade(look.danger, 0.15)).text_color(look.danger).child(format!("{} conflicted", snapshot.conflicts.len()))))
-            .when(snapshot.truncated, |about| about.child("· cut at 3 MiB"))
-            .when(snapshot.omitted > 0, |about| about.child(format!("· {} untracked omitted", snapshot.omitted)));
+        let (served, remote) = info.as_ref().map(reach).map_or((false, false), |reach| (reach.served, reach.remote));
+        let current = self.checkout.as_ref().is_none_or(|own| self.checkouts.data(cx).is_some_and(|all| all.iter().any(|checkout| checkout.path == *own && checkout.is_current)));
+        let ends = git
+            && current
+            && !remote
+            && info.as_ref().is_some_and(|info| {
+                info.remote_cwd.as_deref().is_none_or(str::is_empty) && info.branch.as_ref().is_some_and(|branch| !branch.is_empty()) && !info.project.is_empty() && info.project != info.cwd
+            });
         let running = self.commanding.is_some();
-        let start = (served && !remote && self.scope == default_scope(ReviewMode::Git)).then(|| {
-            Button::new("review-changes")
-                .variant(Variant::Secondary)
-                .size_of(Size::Sm)
-                .label("Review changes")
-                .tooltip(if current { "Run /code-review on uncommitted changes" } else { "Select this session’s checkout to start a review" })
-                .disabled(running || !current || snapshot.files.is_empty())
-                .on_click(cx.listener(|diff, _: &ClickEvent, _, cx| diff.command("/code-review".into(), true, cx)))
-        });
-        let (this, base) = (cx.weak_entity(), snapshot.base_ref.clone());
+        let review = (served && !remote && self.scope == default_scope(ReviewMode::Git)).then_some(running || !current || snapshot.files.is_empty());
         let refused = running || served && (remote || !current);
-        let build = dropdown_menu("eval-builder")
-            .disabled(refused)
-            .trigger(move |trigger| dropdown_menu::Button::new("open", "Eval Builder", trigger).disabled(refused).icon("wand-sparkles", 14.))
-            .content(move |items, _, _| {
+        let ending = self.busy.is_some() || self.finish.read(cx).is_pending();
+        let (this, finish, base, marked) = (cx.weak_entity(), self.finish.clone(), snapshot.base_ref.clone(), self.mark_whitespace);
+        dropdown_menu("diff-more").trigger(|trigger| tool("more", "ellipsis", "More diff actions").track_focus(&trigger.focus)).content(move |items, _, _| {
+            let (find, marks, start) = (this.clone(), this.clone(), this.clone());
+            let items = items
+                .item(Item::new("Find in diff").icon("search").shortcut("mod+f").on_select(move |window, cx| {
+                    let find = find.clone();
+                    // The menu gives the focus back to its button first.
+                    window.defer(cx, move |window, cx| drop(find.update(cx, |diff, cx| diff.find(true, window, cx))));
+                }))
+                .item(Item::new("Mark tabs and trailing whitespace").checked(marked).on_select(move |_, cx| {
+                    let _ = marks.update(cx, |diff, cx| {
+                        diff.mark_whitespace = !diff.mark_whitespace;
+                        diff.look_for(cx);
+                    });
+                }))
+                .separator();
+            let items = match review {
+                Some(off) => {
+                    items.item(Item::new("Review changes").icon("wand-sparkles").disabled(off).on_select(move |_, cx| drop(start.update(cx, |diff, cx| diff.command("/code-review".into(), true, cx)))))
+                }
+                None => items,
+            };
+            let (this, base) = (this.clone(), base.clone());
+            let items = items.submenu(Item::new("Eval Builder").icon("wand-sparkles").disabled(refused), move |items, _, _| {
                 let run = |label: &'static str, reviewer: bool| {
                     let (this, command) = (this.clone(), eval_builder(reviewer, &base));
                     Item::new(label).on_select(move |_, cx| drop(this.update(cx, |diff, cx| diff.command(command.clone(), served, cx))))
                 };
                 items.item(run("Run /eval-builder (code review)", false)).item(run("Run /eval-builder reviewer (auto-mode)", true))
             });
-        xs(div())
+            if !ends {
+                return items;
+            }
+            let end = |label: &'static str, merge: bool| {
+                let finish = finish.clone();
+                Item::new(label).disabled(ending).on_select(move |window, cx| finish.update(cx, |finish, cx| finish.finish(merge, false, window, cx)))
+            };
+            items.separator().item(end("Merge worktree", true).icon("git-merge")).item(end("Discard worktree", false).icon("delete").danger())
+        })
+    }
+
+    fn header(&mut self, snapshot: &ReviewSnapshot, window: &mut Window, cx: &mut Context<Diff>) -> AnyElement {
+        let compared = match &self.scope {
+            DiffScope::Branch { against } => Some(self.compared(against.as_ref(), snapshot, cx)),
+            _ => None,
+        };
+        let sha = match &self.scope {
+            DiffScope::Commit { sha } => {
+                let short: String = sha.chars().take(7).collect();
+                Some(xs(div()).flex_none().font_family(mono_family(cx)).text_color(look(cx).text_muted).child(short))
+            }
+            _ => None,
+        };
+        let (totals, layout, wrapped, closed, none) = {
+            let review = self.review.read(cx);
+            (review.totals(), review.layout(), review.is_wrapped(), review.all_closed(), review.files().is_empty())
+        };
+        let loading = self.snapshot.read(cx).loading;
+        let refresh =
+            tool("refresh", "refresh-cw", if loading { "Refreshing diff" } else { "Refresh diff" }).disabled(loading).on_click(cx.listener(|diff, _: &ClickEvent, _, cx| diff.refresh_all(cx)));
+        let fold = tool("fold", if closed { "chevrons-up-down" } else { "chevrons-down-up" }, if closed { "Expand all files" } else { "Collapse all files" });
+        let fold = fold.on_click(cx.listener(move |diff, _: &ClickEvent, _, cx| {
+            diff.review.update(cx, |review, cx| review.open_all(closed, cx));
+            cx.notify();
+        }));
+        let wrap = toggle("wrap", "text-wrap", if wrapped { "Disable diff line wrapping" } else { "Enable diff line wrapping" }, wrapped);
+        let wrap = wrap.on_click(cx.listener(move |diff, _: &ClickEvent, _, cx| {
+            diff.review.update(cx, |review, cx| review.wrap(!wrapped, cx));
+            cx.notify();
+        }));
+        let ignore = prefs::get(cx).diff_ignore_whitespace;
+        let blanks = toggle("whitespace", "pilcrow", if ignore { "Show whitespace changes" } else { "Hide whitespace changes" }, ignore);
+        let blanks = blanks.on_click(move |_, _, cx| prefs::change(cx, |prefs| prefs.diff_ignore_whitespace = !ignore));
+        let tests = self.has_tests().then(|| {
+            let told: SharedString = if self.hide_tests { format!("Show {}", plural(self.hidden, "hidden test file")).into() } else { "Hide test files".into() };
+            toggle("tests", "flask-conical", "Hide test files", self.hide_tests).tooltip(told).on_click(cx.listener(|diff, _: &ClickEvent, _, cx| diff.hide_tests(cx)))
+        });
+        let open = self.tree_open;
+        let tree = toggle("tree", "list-tree", if open { "Hide file tree" } else { "Show file tree" }, open).on_click(cx.listener(|diff, _: &ClickEvent, _, cx| diff.toggle_tree(cx)));
+        let more = self.more_menu(snapshot, cx);
+        let checkouts = self.checkout_menu(cx);
+        let scope = self.scope_menu(snapshot, sha.is_some() || checkouts.is_some(), cx);
+        // T3 Code does so under 480 px and with several repositories; the menu at the end takes 32 px more here.
+        let cramped = (checkouts.is_some() || compared.is_some()) && self.is_under(TOOLBAR, 520.);
+        let layout = (!cramped).then(|| self.layout_group(layout, window, cx));
+        let left = div().relative().child(measure(NAMES, cx)).flex().flex_1().min_w_0().items_center().gap(px(12.)).child(scope).children(sha).children(checkouts).children(compared);
+        let right = div()
             .flex()
             .flex_none()
-            .flex_wrap()
             .items_center()
+            .gap(px(4.))
+            .children((!none && !cramped).then(|| stat(totals, cx)))
+            .child(refresh)
+            .children((!none).then_some(fold))
+            .children(layout)
+            .child(wrap)
+            .child(blanks)
+            .children(tests)
+            .child(tree)
+            .child(more);
+        div()
+            .id("diff-header")
+            .data("slot", "diff-review-toolbar")
+            .relative()
+            .child(measure(TOOLBAR, cx))
+            .flex()
+            .flex_none()
+            .h(px(28.))
+            .mb(px(12.))
+            .items_center()
+            .justify_between()
             .gap(px(8.))
-            .border_b_1()
-            .border_color(look.border)
-            .bg(fade(look.surface, 0.5))
-            .px(px(12.))
-            .py(px(6.))
-            .child(tabs)
-            .child(self.scopes(snapshot, cx))
-            .children(finish)
-            .children(checkout)
-            .child(about)
-            .child(div().flex_1())
-            .children(start)
-            .child(build)
+            .px(px(16.))
+            .child(left)
+            .child(right)
+            .into_any_element()
+    }
+
+    fn is_under(&self, part: usize, width: f32) -> bool {
+        self.widths[part] > 0. && self.widths[part] < width
+    }
+
+    fn layout_group(&self, layout: View, window: &mut Window, cx: &mut Context<Diff>) -> AnyElement {
+        let dark = look(cx).dark;
+        let look = look(cx).tokens.clone();
+        let own = if dark { fade(look.foreground, 0.12) } else { look.background };
+        let options = [(View::Unified, "Stacked diff view", "rows-2"), (View::Split, "Split diff view", "columns-2")].map(|(view, name, glyph)| {
+            let pick = cx.listener(move |diff, _: &ClickEvent, _, cx| {
+                diff.review.update(cx, |review, cx| review.choose_view(view, cx));
+                cx.notify();
+            });
+            let (option, _) = pressable(name, name, (radius::SM, 0.), false, pick, window, cx);
+            let on = view == layout;
+            let option = option.aria_toggled(if on { Toggled::True } else { Toggled::False }).flex().h(px(24.)).items_center().justify_center().px(px(9.)).rounded(radius::SM);
+            let option = if on { option.bg(own).text_color(look.foreground) } else { option.text_color(look.text_muted).hover(|option| option.text_color(look.foreground)) };
+            tip(option.child(icon(glyph, 14.)), name.into())
+        });
+        div()
+            .id("diff-layout")
+            .role(Role::Group)
+            .aria_label("Diff layout")
+            .flex()
+            .flex_none()
+            .gap(px(2.))
+            .rounded(radius::MD)
+            .bg(fade(look.surface_muted, 0.6))
+            .p(px(2.))
+            .children(options)
             .into_any_element()
     }
 
     fn problem_bar(&self, cx: &mut Context<Diff>) -> Option<AnyElement> {
-        let problem = self.problem.clone()?;
+        let problem = self.problem.clone().or_else(|| self.finish.read(cx).error())?;
         let danger = look(cx).danger;
         let bar = xs(div()).id("review-action-error").debug_selector(|| "review-action-error".into()).role(Role::Alert).aria_label(problem.clone());
         let bar = bar.flex().flex_none().items_center().gap(px(8.)).border_b_1().border_color(fade(danger, 0.3)).bg(fade(danger, 0.1)).px(px(12.)).py(px(6.)).text_color(danger);
         let refresh = quiet("refresh-error").label("Refresh").on_click(cx.listener(|diff, _: &ClickEvent, _, cx| diff.refresh_all(cx)));
         let dismiss = quiet("dismiss-error").label("Dismiss").on_click(cx.listener(|diff, _: &ClickEvent, _, cx| {
             diff.problem = None;
+            diff.finish.update(cx, |finish, _| finish.forget());
             cx.notify();
         }));
         Some(bar.child(icon("circle-alert", 14.).flex_none()).child(div().min_w_0().flex_1().child(problem)).child(refresh).child(dismiss).into_any_element())
@@ -420,11 +561,69 @@ impl Diff {
         let Some(taken) = self.taken.clone() else { return root.child(Empty) };
         let Some(snapshot) = taken.as_ref() else { return root.child(self.no_repository(cx)) };
         let commit = self.commit_bar(cx);
-        root.child(self.mode_bar(snapshot, window, cx))
+        let header = self.header(snapshot, window, cx);
+        let finding = self.finding.then(|| self.find_bar(window, cx));
+        let column = self.tree_open.then(|| self.column.clone());
+        let notes = notes(snapshot).join(" ");
+        let told = (!notes.is_empty()).then(|| {
+            let look = look(cx);
+            let strip = tiny(div()).id("diff-notes").role(Role::Status).aria_label(notes.clone()).flex_none().border_b_1().border_color(fade(look.border, 0.7)).bg(fade(look.surface_muted, 0.4));
+            strip.px(px(12.)).py(px(6.)).text_color(look.text_muted).child(notes)
+        });
+        root.child(header)
             .children(self.problem_bar(cx))
             .children(self.recorded(cx))
-            .child(div().flex_1().min_h_0().child(self.review.clone()))
+            .children(told)
+            .children(finding)
+            .child(div().relative().flex().flex_1().min_h_0().overflow_hidden().child(self.measure()).child(div().flex_1().min_w_0().h_full().child(self.review.clone())).children(column))
             .children(self.comments_bar(cx))
             .children(commit)
+    }
+}
+
+const TOOLBAR: usize = 0;
+const NAMES: usize = 1;
+
+/// Tells the toolbar how wide this part of it is, for the next frame.
+fn measure(part: usize, cx: &mut Context<Diff>) -> impl IntoElement + use<> {
+    let this = cx.weak_entity();
+    let watch = move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
+        let width = f32::from(bounds.size.width);
+        if this.read_with(cx, |diff, _| diff.widths[part] != width).unwrap_or(false) {
+            window.on_next_frame(move |_, cx| {
+                let _ = this.update(cx, |diff, cx| {
+                    diff.widths[part] = width;
+                    cx.notify();
+                });
+            });
+        }
+    };
+    canvas(watch, |_, (), _, _| ()).absolute().size_full()
+}
+
+/// The mark of a button that opens a menu.
+fn chevron() -> AnyElement {
+    icon("chevron-down", 14.).flex_none().opacity(0.7).into_any_element()
+}
+
+fn turn_name(turn: &TurnSummary) -> String {
+    if turn.prompt.is_empty() { format!("Turn {}", turn.index + 1) } else { format!("Turn {} · {}", turn.index + 1, turn.prompt) }
+}
+
+/// "+12 -3" in the colors of the diff.
+fn stat((added, removed): (usize, usize), cx: &App) -> Div {
+    let look = look(cx);
+    let of = |sign: &str, count: usize, color: Hsla| div().text_color(color).child(format!("{sign}{}", grouped(count)));
+    tiny(div()).flex().flex_none().mr(px(4.)).gap(px(4.)).font_family(mono_family(cx)).font_features(tabular()).child(of("+", added, look.success)).child(of("−", removed, look.danger))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_scope_is_read_from_the_agent_or_from_git() {
+        assert_eq!([DiffScope::Session, DiffScope::Turn { turn_index: Some(1) }].map(|scope| mode_of(&scope)), [ReviewMode::Changes; 2]);
+        assert_eq!([DiffScope::Staged, DiffScope::Branch { against: None }].map(|scope| mode_of(&scope)), [ReviewMode::Git; 2]);
     }
 }

@@ -345,9 +345,10 @@ test("TERM-01: right panel terminal tabs follow the selected worktree without re
 }) => {
   const { app, page, tabs, chat, shells, cwd } = await open(launch);
   const target = page.locator("[data-dock=right] section[data-group]").first();
-  if (!(await target.isVisible())) await page.getByRole("button", { name: "Right panel", exact: true }).click();
-  await expect(target).toBeVisible();
   const move = async (owner: string) => {
+    // Each thread opens a panel of its own.
+    await page.getByRole("button", { name: "Right panel", exact: true }).click();
+    await expect(target).toBeVisible();
     const tab = tabs.and(page.locator('[data-tab^="terminal:' + owner + '-"]'));
     await expect(tab).toBeVisible();
     const from = (await tab.boundingBox())!;
@@ -378,7 +379,7 @@ test("TERM-01: right panel terminal tabs follow the selected worktree without re
     const path = join(dir, "owner.txt");
     await expect.poll(() => existsSync(path) && readFileSync(path, "utf8").trim()).toBe(owner);
   }
-  await expect(tabs).toHaveCount(2);
+  await expect(tabs).toHaveCount(1);
   expect(await app.quit()).toBe(0);
 });
 

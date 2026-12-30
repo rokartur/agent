@@ -14,6 +14,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, Context, ElementId, Entity, Render, Role, SharedString, Subscription, Task, Window, div, px};
 use serde_json::{Value, json};
 
+use super::agent_row::{AgentRow, stop_button};
+use super::agents::Status;
 use super::controls::plain_button;
 use super::conversation::Conversation;
 use super::rows::{Body, Row};
@@ -26,6 +28,7 @@ use crate::ui::kit::button::{Button, Size, Variant};
 use crate::ui::kit::native_check::NativeCheck;
 use crate::ui::kit::scroll_area::ScrollArea;
 use crate::ui::kit::select::{Choice, Select};
+use crate::ui::kit::surface::small_button;
 use crate::ui::kit::textarea::Textarea;
 use crate::ui::nav::{self, Go};
 
@@ -310,31 +313,46 @@ fn alert(id: impl Into<ElementId>, words: SharedString) -> impl IntoElement {
     div().id(id).role(Role::Alert).aria_label(words.clone()).child(words)
 }
 
+impl ChildSessions {
+    pub fn listed(&self, cx: &App) -> Vec<Child> {
+        self.children.read(cx).held.data(cx).and_then(|data| data.as_ref().clone()).unwrap_or_default()
+    }
+
+    /// It shows its form or an error, which takes the place an empty panel's words would have.
+    pub fn speaks(&self, cx: &App) -> bool {
+        self.editing || !self.issue.is_empty() || self.children.read(cx).held.error(cx).is_some()
+    }
+
+    /// The button that opens and closes the form; None in a session that cannot have children.
+    pub fn starter(&self, variant: Variant, cx: &mut Context<ChildSessions>) -> Option<Button> {
+        let count = self.children.read(cx).held.data(cx)?.as_ref().as_ref()?.len();
+        let (glyph, word) = if self.editing { ("x", "Cancel") } else { ("plus", "New subagent") };
+        let button = small_button("child-edit", glyph, tr(word, cx), variant).disabled(self.busy || count >= MOST);
+        Some(button.on_click(cx.listener(|this, _, _, cx| this.edit(cx))))
+    }
+
+    fn row(&self, (id, title, working): Child, cx: &mut Context<ChildSessions>) -> AnyElement {
+        let title = SharedString::from(title);
+        let status = if working { Status::Running } else { Status::Completed };
+        let stop = working.then(|| {
+            let child = id.clone();
+            stop_button(format!("Stop subagent {title}").into(), false, cx, cx.listener(move |this: &mut ChildSessions, _: &ClickEvent, _, cx| this.stop(child.clone(), cx)))
+        });
+        let row = SharedString::from(format!("child-{id}"));
+        let open = plain_button("open", title.clone()).on_click(move |_, window, cx| nav::go(Go::Related { session: id.clone(), panel: false }, window, cx));
+        AgentRow { title, status, ..AgentRow::default() }.draw(row, open, stop, cx)
+    }
+}
+
 impl Render for ChildSessions {
     fn render(&mut self, _: &mut Window, cx: &mut Context<ChildSessions>) -> impl IntoElement {
-        let held = self.children.read(cx).held.clone();
-        if let Some(error) = held.error(cx) {
-            return div().child(alert("children-error", error.clone()));
+        if let Some(error) = self.children.read(cx).held.error(cx).cloned() {
+            return div().child(alert("children-error", error));
         }
-        let Some(list) = held.data(cx).and_then(|data| data.as_ref().clone()) else { return div() };
-        let full = list.len() >= MOST;
-        let rows: Vec<_> = list
-            .into_iter()
-            .enumerate()
-            .map(|(at, (id, title, working))| {
-                let child = id.clone();
-                let open = plain_button(("child", at), title.clone()).min_w_0().flex_1().hover(|row| row.underline()).child(div().truncate().child(title));
-                let open = open.on_click(move |_: &ClickEvent, window, cx| nav::go(Go::Related { session: id.clone(), panel: false }, window, cx));
-                let stop = working.then(|| Button::new(("child-stop", at)).size_of(Size::Sm).label(tr("Stop", cx)).on_click(cx.listener(move |this, _, _, cx| this.stop(child.clone(), cx))));
-                div().flex().items_center().gap(px(8.)).child(open).children(stop)
-            })
-            .collect();
-        let word = if self.editing { "Cancel" } else { "New subagent" };
-        let edit = Button::new("child-edit").size_of(Size::Sm).label(tr(word, cx)).disabled(self.busy || full).on_click(cx.listener(|this, _, _, cx| this.edit(cx)));
-        let form = self.editing.then(|| self.form(cx));
-        let issue = (!self.issue.is_empty()).then(|| alert("child-issue", self.issue.clone()));
-        let list = div().id("child-sessions").role(Role::Region).aria_label(tr("Child sessions", cx)).flex().flex_col().gap(px(8.));
-        div().child(list.children(rows).child(edit).children(form).children(issue))
+        let rows: Vec<_> = self.listed(cx).into_iter().map(|child| self.row(child, cx)).collect();
+        let form = self.editing.then(|| div().p(px(2.)).pb(px(6.)).child(self.form(cx)));
+        let issue = (!self.issue.is_empty()).then(|| div().px(px(8.)).py(px(4.)).text_color(look(cx).danger).child(alert("child-issue", self.issue.clone())));
+        div().child(div().id("child-sessions").role(Role::Region).aria_label(tr("Child sessions", cx)).flex().flex_col().children(form).children(issue).children(rows))
     }
 }
 

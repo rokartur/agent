@@ -2,7 +2,18 @@ import { once } from "node:events";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, freeCliKeys, invoke, newHome, readIndex, readSession, seedIndex, seedSession, test } from "./app";
+import {
+  expect,
+  freeCliKeys,
+  invoke,
+  newHome,
+  readIndex,
+  readSession,
+  seedDocked,
+  seedIndex,
+  seedSession,
+  test,
+} from "./app";
 import { png, pngSize } from "./media-fixtures";
 import { caretTo, heard, paste as pasteInto, selected, sizeOf, toTop } from "./reading";
 import { systemDrop } from "./system-drop";
@@ -1033,7 +1044,7 @@ test("CHAT-06: scrolling up on a narrow thread leaves a single-line draft previe
 test("CHAT-06: a slow scroll up leaves the end of a thread that is drawn again meanwhile", async ({ launch }) => {
   const home = newHome();
   seedSession(home, "t", records(pairs(40)));
-  seedIndex(home, [{ ...session(home, "t", 1), command: fakeAgent() }]);
+  seedDocked(home, [{ ...session(home, "t", 1), command: fakeAgent() }]);
   const app = await launch(home);
   const { page } = app;
   const log = page.getByTestId("chat").getByRole("log");
@@ -1219,10 +1230,6 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", li
   const app = await launch(home);
   const { page } = app;
   await page.setViewportSize({ width: 840, height: 720 });
-  const panel = page.getByRole("dialog", { name: "Workspace panel", exact: true });
-  await expect(panel).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(panel).toHaveCount(0);
   const thread = page.getByTestId("chat");
   const field = thread.getByRole("textbox", { name: "Message" });
   const picker = (name: string) => thread.getByRole("button", { name, exact: true });

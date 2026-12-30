@@ -60,6 +60,7 @@ impl Workspace {
         self.away.push(Away {
             tab: tab.clone(),
             origin: panes::Origin { before, after: after.clone() },
+            thread: self.chat_id(),
             owner: owner_id.clone().filter(|_| conversation),
             label: label.clone(),
             window: None,
@@ -107,6 +108,12 @@ impl Workspace {
     fn returned(&mut self, tab: Tab, cx: &mut Context<Self>) {
         let Some(at) = self.away.iter().position(|away| away.tab == tab) else { return };
         let away = self.away.remove(at);
+        if self.return_to_panel(away.thread.as_ref(), &away.tab, &away.origin, cx) {
+            if let Some(terminal) = away.terminal {
+                self.edit(|panes| panes.add_terminal(&terminal, Region::Bottom), cx);
+            }
+            return;
+        }
         // Another thread may have come to the chat while this one was away; its lane or chat shows it again.
         self.edit(
             |panes| {

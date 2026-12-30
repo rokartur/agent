@@ -9,7 +9,8 @@ import type { Locator, Page } from "@playwright/test";
 import { memoryClipboard } from "./desktop-fixtures";
 import type { Page as NativePage } from "./gpui/page";
 import { fakeTools, removeFakeTools } from "./media-fixtures";
-import { expect, invoke, newHome, readSession, seedIndex, seedSession, test } from "./app";
+import { expect, invoke, newHome, readSession, seedDocked as seedIndex, seedSession, test } from "./app";
+import { scopeButton } from "./diff-panel";
 import { chosen, dragOver, hues, pageCalled, roundOf, sizeOf, toEnd, toTop, wordIn } from "./reading";
 
 const session = (cwd: string, id: string, updated: number) => ({
@@ -880,8 +881,7 @@ test("Open diff shows the file a call changed in the session's changes, or the c
   const chat = app.page.getByTestId("chat");
   const diff = app.page.getByTestId("diff");
   // The panel is elsewhere first, so the request has to bring it back.
-  await diff.getByRole("tab", { name: "/git" }).click();
-  await expect(diff.getByRole("tab", { name: "/git" })).toHaveAttribute("aria-selected", "true");
+  await expect(scopeButton(diff)).toHaveText("Uncommitted");
 
   await app.page.getByRole("tab", { name: "Files", exact: true }).click({ timeout: 3000 });
   await expect(app.page.getByTestId("files")).toBeVisible();
@@ -894,7 +894,7 @@ test("Open diff shows the file a call changed in the session's changes, or the c
   await chat.getByRole("button", { name: "2 tool calls: Write draft.md" }).click();
   await chat.getByRole("button", { name: "Edit query.sql", exact: true }).click();
   await chat.getByRole("button", { name: "Open diff" }).click();
-  await expect(diff.getByRole("tab", { name: "/changes" })).toHaveAttribute("aria-selected", "true");
+  await expect(scopeButton(diff)).toHaveText("This thread");
   const file = diff.locator("[data-slot=diff-review-file-header]").filter({ hasText: "query.sql" });
   await expect(file).toBeInViewport();
   await expect(diff.getByText("-- new comment", { exact: true })).toBeVisible();

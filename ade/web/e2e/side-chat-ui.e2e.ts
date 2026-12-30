@@ -288,7 +288,7 @@ async function panel(page: Page) {
 /** `+ → Side chat` in the panel's tab bar. */
 async function sideChatFromMenu(page: Page) {
   await panel(page);
-  await page.getByRole("button", { name: "New panel tab", exact: true }).click();
+  await page.getByRole("button", { name: "Add panel surface", exact: true }).click();
   await page.getByRole("menuitem", { name: "Side chat", exact: true }).click();
 }
 
@@ -450,6 +450,8 @@ test("Ask in side chat opens one with the selection as its unsent draft, deleted
   await expect(main).toHaveAttribute("data-thread", "s");
   await (await details(page)).locator(`[data-branch="${second}"]`).click({ button: "middle" });
   await expect(main).toHaveAttribute("data-thread", second);
+  // The details lie over the end of the head.
+  await page.getByRole("button", { name: "Toggle thread details panel", exact: true }).click();
 
   // "Delete side chat" asks first, and then the source shows in its place.
   await act(head, "Delete side chat").click();
@@ -1169,6 +1171,7 @@ test("WIN-48: the side chat tab can open in main view, a Diff tab cannot", async
   await act(await selectReply(page), "Ask in side chat").click();
   const id = await madeAfter(home);
   await expect(field(lane(id))).toHaveValue(QUOTE);
+  await page.keyboard.press("ControlOrMeta+d");
   const promote = page.getByRole("menuitem", { name: "Open in main view", exact: true });
   await page.locator('[data-tab="diff"]').click({ button: "right" });
   await expect(page.getByRole("menuitem", { name: "Close others" })).toBeVisible();

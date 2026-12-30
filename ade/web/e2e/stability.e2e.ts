@@ -10,7 +10,7 @@ import {
   pageTargets,
   poppedTab,
   readIndex,
-  seedIndex,
+  seedDocked as seedIndex,
   test,
   withPopup,
   type Launch,

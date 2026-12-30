@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
-import { MONO, expect, newHome, poppedTab, seedIndex, test, withPopup, type Launch } from "./app";
+import { MONO, expect, newHome, poppedTab, seedDocked as seedIndex, test, withPopup, type Launch } from "./app";
 import { rootVar } from "./appearance-host";
 import { groundOf, read } from "./drawn";
 import { EDITOR, onLine } from "./editor";
