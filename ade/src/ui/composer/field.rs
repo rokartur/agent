@@ -556,13 +556,13 @@ impl Field {
     // --- The clipboard ---------------------------------------------------------------------------------------------
 
     /// Whether the paste is not the engine's to write.
-    fn pasted(this: &Entity<Field>, item: &ClipboardItem, window: &mut Window, cx: &mut App) -> bool {
-        let files = super::question_form::files_in(item);
-        let plain = item.text().unwrap_or_default();
+    fn pasted(this: &Entity<Field>, window: &mut Window, cx: &mut App) -> bool {
+        let files = super::question_form::clipboard_files(cx);
         if !files.is_empty() {
             this.update(cx, |_, cx| cx.emit(FieldEvent::Files(files)));
             return true;
         }
+        let Some(plain) = cx.read_from_clipboard().and_then(|item| item.text()) else { return false };
         // Not from inside the field: what is not a key goes back into it at once.
         let takes = this.read(cx).paste.clone();
         takes.is_some_and(|takes| takes(&plain, window, cx)) || this.update(cx, |field, cx| field.paste_text(&plain, window, cx))
@@ -872,7 +872,6 @@ impl Render for Field {
                 });
             },
         );
-        let field = cx.entity().downgrade();
         let own = elements::words(Hook::ComposerText, cx);
         let area = input::Textarea::new(&self.state)
             .font_weight(own.font_weight.unwrap_or(gpui_kit::FontWeight::NORMAL))
@@ -887,8 +886,7 @@ impl Render for Field {
             .xsmall()
             .px(px(0.))
             .py(pad())
-            .map(|area| if value.is_empty() && self.hint_lines > 1 { area.h(line_height * self.hint_lines as f32 + pad() * 2.) } else { area.h_auto() })
-            .on_paste(move |item, window, cx| field.upgrade().is_some_and(|field| Field::pasted(&field, item, window, cx)));
+            .map(|area| if value.is_empty() && self.hint_lines > 1 { area.h(line_height * self.hint_lines as f32 + pad() * 2.) } else { area.h_auto() });
         let suggestion = ghost.clone().map(|ghost| {
             let words: Vec<SharedString> = ghost.split_inclusive(' ').map(|word| word.to_string().into()).collect();
             let key = text(div(), 500, 11., 18.)
@@ -931,6 +929,7 @@ impl Render for Field {
             self.around.contexts.iter().for_each(|own| context.add(*own));
             context
         };
+        let field = cx.entity().downgrade();
         let measured = cx.entity().downgrade();
         let copies = self.around.copies;
         // In UTF-16 units, as a page counts them; only the end to end tests ask.
@@ -950,6 +949,14 @@ impl Render for Field {
             .text_size(text_size)
             .line_height(line_height)
             .text_color(look.foreground)
+            // Not the textarea's `on_paste`: gpui reads no file list on X11, and the textarea calls it only for what gpui read.
+            .when(!self.around.disabled, |editor| {
+                editor.capture_action(move |_: &input::Paste, window, cx| {
+                    if field.upgrade().is_some_and(|field| Field::pasted(&field, window, cx)) {
+                        cx.stop_propagation();
+                    }
+                })
+            })
             .capture_action(cx.listener(|this, _: &input::Copy, window, cx| {
                 if this.copy(false, window, cx) {
                     cx.stop_propagation();

@@ -797,13 +797,8 @@ pub fn files_at(paths: Vec<PathBuf>) -> Vec<(Sized, Source)> {
 
 /// The files and pictures the clipboard holds.
 pub fn clipboard_files(cx: &App) -> Vec<(Sized, Source)> {
-    cx.read_from_clipboard().map_or(Vec::new(), |item| files_in(&item))
-}
-
-/// The files and pictures of what is pasted.
-pub fn files_in(item: &gpui_kit::ClipboardItem) -> Vec<(Sized, Source)> {
     let mut files = files_at(crate::clipboard::files());
-    for entry in item.entries() {
+    for entry in cx.read_from_clipboard().iter().flat_map(|item| item.entries()) {
         match entry {
             ClipboardEntry::Image(image) => {
                 let kind = image.format.mime_type();
