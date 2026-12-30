@@ -4,7 +4,7 @@ name: cli
 on:
   push:
     branches: [main]
-    paths-ignore: &other [ade/**, .github/workflows/ade.yml, .github/workflows/codex-schema.yml, docs/**, plans/**, site/open/**, site/index.html, "site/*.png", "site/*.svg", .agents/**, "*.md"]
+    paths-ignore: &other [ade/**, .github/workflows/ade.yml, .github/workflows/codex-schema.yml, docs/**, plans/**, site/open/**, site/index.html, "site/*.png", "site/*.svg", "site/*.webp", "site/*.woff2", .agents/**, .impeccable/**, "*.md"]
   pull_request:
     paths-ignore: *other
   # release.yml runs these checks before it publishes.
