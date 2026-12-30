@@ -1651,7 +1651,8 @@ fn slash_git_opens_a_sidebar_that_takes_the_keys_and_shows_a_file_diff() {
     assert_eq!(app.git_sidebar_columns(100), 0, "a narrow terminal keeps its columns for the session");
 
     let file = git_sidebar::Changed { path: "src/main.rs".into(), status: " M".into(), lines: Some((4, 1)) };
-    let checkout = |branch: &str, files: Vec<git_sidebar::Changed>| git_sidebar::Checkout { repo: "app".into(), branch: branch.into(), path: home.clone(), linked: branch != "main", files };
+    let checkout =
+        |branch: &str, files: Vec<git_sidebar::Changed>| git_sidebar::Checkout { repo: "app".into(), branch: branch.into(), path: home.clone(), linked: branch != "main", created: None, files };
     app.git_sidebar_read(vec![checkout("main", vec![file.clone()]), checkout("feat", Vec::new())]);
     let lines: Vec<String> = app.git_sidebar_view(6).iter().map(text).collect();
     assert!(lines[1].contains("app main") && lines[1].trim_end().ends_with('1'), "{lines:?}");
@@ -1683,6 +1684,122 @@ fn slash_git_opens_a_sidebar_that_takes_the_keys_and_shows_a_file_diff() {
     app.submit("/git".into(), false);
     key(&mut app, KeyCode::Char('q'));
     assert!(!app.git_sidebar.open);
+}
+
+#[test]
+fn back_and_forward_walk_the_conversations_and_subagents_shown() {
+    let home = std::env::temp_dir().join(format!("agent-tui-nav-{}", std::process::id()));
+    let mut app = test_app(&home);
+    std::fs::remove_dir_all(&home).ok();
+    let (commands, sent) = mpsc::channel();
+    app.commands = commands;
+    let open = |app: &mut App, id: &str| {
+        app.handle(Msg::Resumed { id: id.into(), path: Some(id.into()), messages: vec![], context_tokens: 0, spent: Spent::default(), notice: None, accounts: Default::default() });
+        app.record_place();
+    };
+    // The session a step asks for, which the worker then opens.
+    let step = |app: &mut App, code, modifiers| {
+        app.key(KeyEvent::new(code, modifiers));
+        app.record_place();
+        sent.try_iter().find_map(|command| if let Command::Resume(id) = command { Some(id) } else { None })
+    };
+    let back = |app: &mut App| step(app, KeyCode::Left, KeyModifiers::ALT | KeyModifiers::SHIFT);
+    let forward = |app: &mut App| step(app, KeyCode::Char('l'), KeyModifiers::ALT);
+    for id in ["a", "b", "c"] {
+        open(&mut app, id);
+    }
+    app.editor.set("a draft");
+    app.view_run(Some(Arc::new(crate::agent::subagent::scan_run())));
+    app.record_place();
+
+    assert_eq!(back(&mut app), None);
+    assert!(app.viewed.is_none() && app.session_id == "c", "the subagent was one place");
+    assert_eq!(back(&mut app).as_deref(), Some("b"));
+    assert_eq!(back(&mut app), None, "a step waits for the session it opens");
+    open(&mut app, "b");
+    assert_eq!(step(&mut app, KeyCode::Char('h'), KeyModifiers::ALT).as_deref(), Some("a"));
+    open(&mut app, "a");
+    assert_eq!(forward(&mut app).as_deref(), Some("b"));
+    open(&mut app, "b");
+    assert_eq!(forward(&mut app).as_deref(), Some("c"));
+    // Deleted meanwhile: it leaves the history, and the next step goes past it.
+    app.handle(Msg::Done(Err("No session c".into())));
+    app.record_place();
+    assert_eq!(app.session_id, "b");
+    assert_eq!(forward(&mut app), None);
+    assert!(app.viewed.is_none());
+    open(&mut app, "d");
+    assert_eq!(forward(&mut app), None, "a new destination drops what was ahead");
+    assert_eq!(app.editor.text(), "a draft");
+
+    app.session_path = None;
+    assert_eq!(back(&mut app), None, "a private conversation cannot be opened again");
+    app.session_path = Some("d".into());
+    app.panel = Some(Panel::Todos { index: 0 });
+    app.record_place();
+    app.panel = None;
+    assert_eq!(back(&mut app).as_deref(), Some("b"), "a panel is no place");
+    open(&mut app, "b");
+    for n in 0..150 {
+        open(&mut app, &format!("s{n}"));
+    }
+    let mut steps = 0;
+    while let Some(id) = back(&mut app) {
+        open(&mut app, &id);
+        steps += 1;
+    }
+    assert_eq!((steps, app.session_id.as_str()), (99, "s50"));
+}
+
+#[test]
+fn f_in_the_git_sidebar_shows_the_folder_or_the_file_but_not_a_replaced_folder() {
+    let home = std::env::temp_dir().join(format!("agent-tui-git-reveal-{}", std::process::id()));
+    let mut app = test_app(&home);
+    let (client, sent) = server::Client::fake(1);
+    app.add_client(client);
+    app.typing_client = Some(1);
+    let repo = home.join("repo");
+    std::fs::create_dir_all(repo.join("src")).unwrap();
+    std::fs::write(repo.join("src/a b.rs"), "").unwrap();
+    app.submit("/git".into(), false);
+    let changed = |path: &str| git_sidebar::Changed { path: path.into(), status: " M".into(), lines: None };
+    let checkout = git_sidebar::Checkout {
+        repo: "app".into(),
+        branch: "main".into(),
+        path: repo.clone(),
+        linked: false,
+        created: git_sidebar::created(&repo),
+        files: vec![changed("src/a b.rs"), changed("src/old/gone.rs"), changed("src/")],
+    };
+    app.git_sidebar_read(vec![checkout]);
+    let reveal = |app: &mut App, row: usize, key: char| {
+        while sent.try_recv().is_ok() {}
+        app.git_sidebar.index = row;
+        app.key(KeyEvent::from(KeyCode::Char(key)));
+        let request = sent.try_recv().ok().map(|line| serde_json::from_str::<Value>(&line).unwrap());
+        request.map(|request| (PathBuf::from(request["reveal"].as_str().unwrap()), request["select"] == true))
+    };
+
+    assert_eq!(reveal(&mut app, 0, 'f'), Some((repo.clone(), false)));
+    assert_eq!(reveal(&mut app, 1, 'f'), Some((repo.join("src/a b.rs"), true)));
+    assert_eq!(reveal(&mut app, 2, 'f'), Some((repo.join("src"), true)), "a deleted file shows the nearest folder left");
+    assert_eq!(reveal(&mut app, 3, 'f'), Some((repo.join("src"), true)));
+    app.handle(Msg::TerminalFailed("No desktop".into()));
+    assert!(app.hint.as_ref().is_some_and(|(text, _)| text == "No desktop"));
+
+    (app.keymap, _) = keybindings::Keymap::parse(r#"{"git:reveal": "o"}"#);
+    assert_eq!(reveal(&mut app, 0, 'f'), None);
+    assert!(reveal(&mut app, 0, 'o').is_some());
+    app.git_sidebar.focused = false;
+    assert_eq!(reveal(&mut app, 0, 'o'), None);
+    assert_eq!(app.editor.text(), "o", "its key types while the prompt has the keys");
+    app.git_sidebar.focused = true;
+
+    app.git_sidebar.checkouts.as_mut().unwrap()[0].created = Some(SystemTime::UNIX_EPOCH);
+    assert_eq!(reveal(&mut app, 0, 'o'), None, "another folder took its place");
+    std::fs::remove_dir_all(&home).unwrap();
+    assert_eq!(reveal(&mut app, 1, 'o'), None);
+    assert!(app.hint.as_ref().is_some_and(|(text, _)| text.ends_with("was removed or replaced")));
 }
 
 #[test]
@@ -2092,8 +2209,8 @@ fn transcript_mode_moves_and_selects_with_vim_keys() {
         app.transcript_line(at).iter().map(|span| span.text.as_str()).collect::<String>()
     };
 
-    // Shift+Up in an empty prompt opens it as Ctrl+T does. { and } step between the prompts, j and k between lines.
-    app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT));
+    // { and } step between the prompts, j and k between lines.
+    app.key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL));
     assert!(app.transcript_nav.active);
     press(&mut app, "{");
     assert!(line(&mut app).contains("second prompt"));

@@ -1401,6 +1401,67 @@ fn the_scrollbar_of_a_long_permission_follows_the_mouse() {
 }
 
 #[test]
+fn a_click_picks_an_option_of_a_permission_or_question_and_hovering_only_marks_it() {
+    let click = |app: &mut App, row: usize| {
+        for kind in [MouseEventKind::Down(MouseButton::Left), MouseEventKind::Up(MouseButton::Left)] {
+            app.mouse(MouseEvent { kind, row: row as u16, column: 12, modifiers: KeyModifiers::NONE });
+        }
+    };
+    let find = |app: &mut App, needle: &str| screen(app, 60, 24).iter().rposition(|row| row.contains(needle)).unwrap_or_else(|| panic!("no {needle}"));
+    with_app("permission-click", |app| {
+        let command: Vec<String> = (1..=60).map(|n| format!("echo step-{n}.")).collect();
+        let request = crate::agent::permissions::request_for("Bash", &json!({"command": command.join("\n")}), &[]).unwrap();
+        let ask = |app: &mut App| {
+            let (reply, decision) = mpsc::channel();
+            app.panel = Some(Panel::Permission { request: request.clone(), reply, index: 0, opened: Instant::now() - Duration::from_secs(1), note: None });
+            decision
+        };
+        let decision = ask(app);
+        let no = find(app, "3. No");
+        app.mouse(MouseEvent { kind: MouseEventKind::Moved, row: no as u16, column: 12, modifiers: KeyModifiers::NONE });
+        let (rows, _) = app.frame(60, 24);
+        assert!(rows[no].iter().all(|piece| piece.style.bg.is_some()) && rows[no - 1].iter().all(|piece| piece.style.bg.is_none()));
+        assert!(app.pointer_hover && matches!(app.panel, Some(Panel::Permission { index: 0, .. })));
+        app.mouse(MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), row: no as u16, column: 12, modifiers: KeyModifiers::NONE });
+        app.mouse(MouseEvent { kind: MouseEventKind::Up(MouseButton::Left), row: no as u16 - 1, column: 12, modifiers: KeyModifiers::NONE });
+        assert!(decision.try_recv().is_err(), "the button came up on another option");
+        click(app, no);
+        assert!(matches!(decision.try_recv(), Ok(Decision::Deny)) && app.panel.is_none());
+
+        let decision = ask(app);
+        let row = find(app, "4. No, and tell");
+        click(app, row);
+        app.paste("run the tests");
+        let row = find(app, "4. No, and tell");
+        click(app, row);
+        assert!(matches!(decision.try_recv(), Ok(Decision::Redirect(text)) if text.ends_with(": run the tests")));
+
+        let decision = ask(app);
+        let Some(Panel::Permission { opened, .. }) = app.panel.as_mut() else { unreachable!() };
+        *opened = Instant::now();
+        let row = find(app, "1. Yes");
+        click(app, row);
+        assert!(decision.try_recv().is_err(), "a click aimed at what was there before does not approve");
+    });
+    with_app("question-click", |app| {
+        let question = |header: &str, multi: bool| {
+            let options = ["first", "second"].map(|label| json!({"label": format!("{header} {label}"), "description": "words ".repeat(20)}));
+            json!({"question": format!("Which {header}?"), "header": header, "multiSelect": multi, "options": options})
+        };
+        let questions = crate::tools::ask::parse(&json!({"questions": [question("One", false), question("Many", true)]})).unwrap();
+        let (reply, answers) = mpsc::channel();
+        app.panel = Some(Panel::Ask(ask::AskPanel::new(questions, reply)));
+        // The description's second row belongs to its option too.
+        for (needle, below) in [("One second", 2), ("Many first", 0), ("Many second", 0), ("Many first", 0), ("Type something", 0), ("Next", 0), ("Submit answers", 0)] {
+            let row = find(app, needle);
+            click(app, row + below);
+        }
+        let (answers, _) = answers.try_recv().unwrap();
+        assert_eq!(answers, [Some(crate::tools::ask::Answer::Picked(1)), Some(crate::tools::ask::Answer::Multi { picked: vec![1], typed: String::new() })]);
+    });
+}
+
+#[test]
 fn a_long_question_scrolls_and_enter_shows_an_unseen_option_before_picking_it() {
     with_app("question-scroll", |app| {
         let long = |name: &str| (1..=60).map(|n| format!("{name}{n}.")).collect::<Vec<_>>().join(" ");

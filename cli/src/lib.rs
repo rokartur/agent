@@ -874,7 +874,7 @@ fn run(options: Options) -> Result<(), String> {
                 eprintln!("MCP server {}: {error}", server.name);
             }
         }
-        if let Some(notice) = agent.session.fork_notice() {
+        if let Some(notice) = agent.session.fork_notice(&agent.home) {
             eprintln!("{notice}");
         }
         for notice in &plugin_updates {

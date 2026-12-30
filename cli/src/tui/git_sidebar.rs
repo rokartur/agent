@@ -40,6 +40,8 @@ pub(super) struct Checkout {
     pub path: PathBuf,
     /// A linked worktree, not the repository's main checkout.
     pub linked: bool,
+    /// Tells the folder from another one put in its place.
+    pub created: Option<SystemTime>,
     pub files: Vec<Changed>,
 }
 
@@ -74,7 +76,7 @@ pub(super) fn read_checkouts(cwd: &Path) -> Vec<Checkout> {
             if checkouts.iter().any(|checkout| checkout.path == worktree.path) || !worktree.path.is_dir() {
                 continue;
             }
-            checkouts.push(Checkout { repo: repo.clone(), branch: worktree.branch, path: worktree.path, linked: n > 0, files: Vec::new() });
+            checkouts.push(Checkout { repo: repo.clone(), branch: worktree.branch, created: created(&worktree.path), path: worktree.path, linked: n > 0, files: Vec::new() });
         }
     }
     for batch in checkouts.chunks_mut(PARALLEL_READS) {
@@ -91,6 +93,10 @@ pub(super) fn read_checkouts(cwd: &Path) -> Vec<Checkout> {
         checkout.files.retain(|file| !file.path.ends_with('/') || !paths.iter().any(|path| path.starts_with(checkout.path.join(&file.path))));
     }
     checkouts
+}
+
+pub(super) fn created(folder: &Path) -> Option<SystemTime> {
+    folder.metadata().ok()?.created().ok()
 }
 
 /// Directories holding a `.git` under `dir`, `depth` levels down; hidden and dependency directories are skipped.
@@ -297,7 +303,8 @@ impl App {
         let sidebar = &self.git_sidebar;
         let title = span(" Changes", if sidebar.focused { BRIGHT.bold() } else { MUTED.bold() });
         let mut lines: Vec<Line> = vec![vec![title]];
-        let hint = if sidebar.focused { " enter diff  esc back  q close" } else { " /git to focus" };
+        let reveal = self.keymap.keys_label(keybindings::Action::GitReveal).to_lowercase();
+        let hint = if sidebar.focused { format!(" enter diff  {reveal} folder  q close") } else { " /git to focus".into() };
         let visible = height.saturating_sub(2).max(1);
         match &sidebar.checkouts {
             None => lines.push(vec![span(" Reading git…", DIM)]),
@@ -390,6 +397,7 @@ impl App {
                 return;
             }
             KeyCode::Char('q') => return self.close_git_sidebar(),
+            _ if self.keymap.is_bound(keybindings::Action::GitReveal, key) => return self.reveal_git_row(),
             _ => return,
         }
         // The open diff follows the selection.
@@ -424,6 +432,25 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Opens the selected checkout in the file manager of the terminal's computer, or shows the selected file in its folder.
+    pub(super) fn reveal_git_row(&mut self) {
+        let Some(row) = self.git_sidebar_rows().get(self.git_sidebar.index).copied() else { return };
+        let (Row::Checkout(n) | Row::File(n, _)) = row;
+        let checkout = &self.git_sidebar.checkouts.as_ref().expect("rows come from the checkouts")[n];
+        if !checkout.path.is_dir() || created(&checkout.path) != checkout.created {
+            self.hint = Some((format!("{} was removed or replaced", checkout.path.display()), Instant::now()));
+            return;
+        }
+        let path = match row {
+            Row::Checkout(_) => checkout.path.clone(),
+            Row::File(_, file) => checkout.path.join(checkout.files[file].path.trim_end_matches('/')),
+        };
+        // A deleted file's folder can be gone with it.
+        let shown = path.ancestors().find(|path| path.symlink_metadata().is_ok()).expect("the checkout is there");
+        let select = shown != checkout.path;
+        self.ask_terminal(json!({"reveal": shown, "select": select}));
     }
 
     fn show_git_diff(&mut self, row: Row) {

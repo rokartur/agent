@@ -54,6 +54,8 @@ pub enum Decision {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {
     Command,
+    /// A path of `sandbox.filesystem.ask` a command names.
+    Path,
     Edit,
     Subagent,
     Mcp,
@@ -69,6 +71,7 @@ impl Kind {
     pub fn label(self) -> &'static str {
         match self {
             Kind::Command => "Command",
+            Kind::Path => "Protected path",
             Kind::Edit => "Edit",
             Kind::Subagent => "Subagent",
             Kind::Mcp => "MCP",
@@ -83,6 +86,7 @@ impl Kind {
     pub fn always(self) -> &'static str {
         match self {
             Kind::Command => "Yes, and don't ask again for this exact command",
+            Kind::Path => "Yes, and don't ask again for this path in this session",
             Kind::Edit => "Yes, and don't ask again for these files",
             Kind::Subagent => "Yes, and don't ask again for these exact subagents",
             Kind::Mcp | Kind::Plugin => "Yes, and don't ask again for any call to this tool",
@@ -122,6 +126,10 @@ impl Request {
 }
 
 const BRIEF_LINES: usize = 24;
+
+pub fn path_request(path: &str, command: &str) -> Request {
+    Request { kind: Kind::Path, question: "Would you like to let the following command open this path?", detail: format!("{path}\n\n{command}"), grant: format!("sandbox-path:{path}") }
+}
 
 /// None for tools that run without asking in every mode. `files` are the files an edit call changes, from `edit_hooks::edited_files`,
 /// or the file of the saved workflow a Workflow call runs by name.
@@ -760,7 +768,7 @@ pub fn review_prompt(user_requests: &[String], follow_up: Option<&str>, cwd: &Pa
     // A command's detail is the whole call; subagent, MCP and plugin details hold the whole input.
     let input = match request.kind {
         Kind::Edit | Kind::Web | Kind::Workflow => format!("\n{input}"),
-        Kind::Command | Kind::Subagent | Kind::Mcp | Kind::Plugin | Kind::Script => String::new(),
+        Kind::Command | Kind::Path | Kind::Subagent | Kind::Mcp | Kind::Plugin | Kind::Script => String::new(),
     };
     let note = match request.kind {
         Kind::Script => {

@@ -28,6 +28,8 @@ pub(super) struct Layout {
     /// Screen row of the open panel's first row.
     pub panel_top: usize,
     pub panel_lines: Vec<Line>,
+    /// The option each of `panel_lines` belongs to.
+    pub panel_choices: Vec<Option<usize>>,
     /// Screen row of the jump pill: the last transcript row.
     pub jump_row: usize,
 }
@@ -39,6 +41,8 @@ pub(super) struct Dialog {
     pub body: Range<usize>,
     /// The focused option's rows, inside `body`; empty when the options stay put below it.
     pub focus: Range<usize>,
+    /// The rows of each option a click picks.
+    pub choices: Vec<Range<usize>>,
 }
 
 #[derive(Clone, Copy)]
@@ -119,6 +123,11 @@ impl Layout {
 
     pub fn panel_line(&self, row: usize) -> Option<&Line> {
         row.checked_sub(self.panel_top).and_then(|at| self.panel_lines.get(at))
+    }
+
+    /// The option of the open question or permission on screen `row`.
+    pub fn choice(&self, row: usize) -> Option<usize> {
+        row.checked_sub(self.panel_top).and_then(|at| *self.panel_choices.get(at)?)
     }
 }
 
@@ -290,6 +299,10 @@ impl App {
             (0, self.layout.editor_first, 0, panel_cursor)
         };
 
+        let mut panel_choices = vec![None; dialog.lines.len()];
+        for (choice, rows) in dialog.choices.iter().enumerate() {
+            panel_choices[rows.clone()].fill(Some(choice));
+        }
         let mut panel_scroll = None;
         if bottom.len() > height && !dialog.body.is_empty() {
             // Queued messages and todos make room before the dialog has to scroll.
@@ -308,6 +321,8 @@ impl App {
                 bottom[body.end] = truncate(&vec![span(scroll_note(scroll), MUTED)], width);
                 bottom.drain(body.start + scroll.offset + page..body.end);
                 bottom.drain(body.start..body.start + scroll.offset);
+                panel_choices.drain(body.start + scroll.offset + page..body.end);
+                panel_choices.drain(body.start..body.start + scroll.offset);
                 for (row, glyph) in bottom[body.start..].iter_mut().zip(scrollbar(body.len(), page, hidden - scroll.offset)) {
                     let pad = width.saturating_sub(line_width(row) + 1);
                     row.push(span(format!("{}{glyph}", " ".repeat(pad)), DIM));
@@ -409,6 +424,7 @@ impl App {
             editor_first,
             panel_top: rows.len() + panel_top,
             panel_lines: dialog.lines,
+            panel_choices,
             panel_scroll,
             jump_row,
         };
@@ -457,7 +473,13 @@ impl App {
         {
             let on_jump_pill = self.layout.on_jump_pill(self.scroll, hrow, hcol);
             let hovered_link = if on_jump_pill { None } else { render::link_target_at(&rows[hrow], hcol) };
-            self.pointer_hover = on_jump_pill || hovered_link.is_some();
+            let choice = self.layout.choice(hrow);
+            for row in (0..rows.len()).filter(|row| choice.is_some() && self.layout.choice(*row) == choice) {
+                let pad = width.saturating_sub(line_width(&rows[row]));
+                rows[row].push(span(" ".repeat(pad), PLAIN));
+                rows[row].iter_mut().for_each(|piece| piece.style = piece.style.on(238));
+            }
+            self.pointer_hover = on_jump_pill || hovered_link.is_some() || choice.is_some();
             if let Some((url, link_id)) = hovered_link {
                 if let Some(id) = link_id {
                     render::highlight_link(&mut rows, id);
@@ -1060,10 +1082,13 @@ pub(super) fn permission_lines(request: &Request, selected: usize, note: Option<
     }
     let body = body..lines.len();
     lines.push(Vec::new());
+    let mut choices = Vec::new();
     for (index, option) in ["Yes", always, "No", "No, and tell the agent what to do instead"].iter().enumerate() {
         let (marker, style) = if index == selected { ("→ ", BRIGHT.bold()) } else { ("  ", PLAIN) };
         let lead = vec![span("  ", PLAIN), span(marker, OK), span(format!("{}. ", index + 1), style)];
+        let start = lines.len();
         lines.extend(list::hang(lead, &vec![span(*option, style)], width));
+        choices.push(start..lines.len());
         if let Some(note) = note.filter(|_| index == selected) {
             let label = if index == 3 { "What should the agent do instead?" } else { "Note for the agent:" };
             lines.push(vec![span(format!("       {label}"), MUTED)]);
@@ -1073,7 +1098,7 @@ pub(super) fn permission_lines(request: &Request, selected: usize, note: Option<
     lines.push(Vec::new());
     let hints = if note.is_some() { "enter to send · esc to go back" } else { "↑/↓ to navigate · enter to confirm · tab to add note · 1-4 to pick · esc to deny" };
     lines.extend(list::hints(hints, width));
-    Dialog { lines, body, focus: 0..0 }
+    Dialog { lines, body, focus: 0..0, choices }
 }
 
 fn scroll_note(scroll: PanelScroll) -> String {
