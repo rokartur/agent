@@ -519,6 +519,8 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
             let _ = window.emit(CHANGED, ());
         }),
     );
+    let hub = state.context.hub.clone();
+    app.state::<Mutex<ade_core::store::Store>>().lock().unwrap().on_list_change(move || hub.sessions_changed());
     if !state.context.access.lock().unwrap().enabled() {
         return Ok(());
     }

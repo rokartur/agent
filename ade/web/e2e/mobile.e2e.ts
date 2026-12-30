@@ -84,6 +84,40 @@ test("reads offline from what it kept, labelled stale, and sends the queued mess
   expect(host.uploads).toMatchObject([{ name: "retry.txt", session: "session-beta" }]);
 });
 
+test("reads the list again when the computer says it changed, not while an agent writes", async ({ page, host }) => {
+  await pair(page, host);
+  const row = page.getByRole("listitem").filter({ hasText: "Fix the flaky test" });
+  const session = host.session("session-beta")!;
+  session.working = true;
+  host.record("session-beta", { type: "turn_start" });
+  host.listChanged();
+  await expect(row).toContainText("Working");
+  const read = host.callsOf("sidebar").length;
+  for (let word = 0; word < 50; word++) {
+    host.record("session-beta", { type: "agent_text", text: "word " });
+    await page.waitForTimeout(100);
+  }
+  expect(host.callsOf("sidebar")).toHaveLength(read);
+  session.working = false;
+  host.record("session-beta", { type: "turn_end", stop_reason: "end_turn", tokens: null });
+  host.listChanged();
+  await expect(row).toContainText("Idle");
+});
+
+test("reads the list again on the next connection when a turn ended while the stream was down", async ({
+  page,
+  host,
+}) => {
+  host.session("session-beta")!.working = true;
+  await pair(page, host);
+  const row = page.getByRole("listitem").filter({ hasText: "Fix the flaky test" });
+  await expect(row).toContainText("Working");
+  await host.stop();
+  host.session("session-beta")!.working = false;
+  await host.resume();
+  await expect(row).toContainText("Idle", { timeout: 20_000 });
+});
+
 /**
  * A file dragged over from another app in split screen, as the browser hands it to the page: Playwright drags only
  * within the page, so the `dragover` and `drop` events carry the file themselves. Says which of them the page took;

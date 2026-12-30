@@ -395,6 +395,10 @@ impl Context {
         if let Ok(json) = serde_json::to_string(update) {
             self.hub.publish(&update.session, &Arc::from(json), listed);
         }
+        // These change a row's status or a setup notice, but no saved session, so the store says nothing of them.
+        if matches!(event, Event::Gate { .. } | Event::Decided | Event::Link { .. } | Event::Notice { .. }) {
+            self.hub.sessions_changed();
+        }
     }
 
     /// Everything a client had open or waiting goes with it.

@@ -152,6 +152,17 @@ export function connectionLabel(connection: Transport["connection"]) {
   }
 }
 
+const MINUTES: Record<string, number> = { m: 1, h: 60, d: 1440 };
+
+/** A list row's "now", "5m", "3h" or "2d" as it reads `minutes` after the computer said it. */
+export function aged(said: string, minutes: number) {
+  const total = (Number.parseInt(said) || 0) * (MINUTES[said.at(-1)!] ?? 0) + minutes;
+  if (total < 1) return "now";
+  if (total < 60) return `${total}m`;
+  if (total < 1440) return `${Math.floor(total / 60)}h`;
+  return `${Math.floor(total / 1440)}d`;
+}
+
 /** "just now", "5 min ago", "3 h ago", "2 d ago". */
 export function ago(at: number, now = Date.now()) {
   const minutes = Math.floor((now - at) / 60_000);
