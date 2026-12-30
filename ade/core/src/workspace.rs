@@ -292,7 +292,10 @@ pub fn run(mut command: Command, input: Option<&[u8]>, limit: Duration) -> Resul
     if watchdog.join().unwrap_or(false) {
         return Err(format!("{program} ran past {} s and was stopped", limit.as_secs()));
     }
-    if let Some(Err(error)) = written {
+    // A program that ends without reading its input, as `codex` without a login does, says why itself.
+    if let Some(Err(error)) = written
+        && error.kind() != std::io::ErrorKind::BrokenPipe
+    {
         return Err(format!("Cannot write to {program}: {error}"));
     }
     output.map_err(|error| format!("Cannot run {program}: {error}"))
