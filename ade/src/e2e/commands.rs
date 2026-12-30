@@ -215,7 +215,7 @@ pub async fn invoke(app: AppHandle, label: &str, command: &str, args: Value) -> 
         "sleep_project" => answer(ade_host::ipc::hibernate::sleep_project(app.clone(), arg(&args, "path")?).await.map_err(|error| error.to_string())?),
         "set_project" => answer(ade_host::sidebar::set_project(app.state(), arg(&args, "path")?, arg(&args, "hidden")?, arg(&args, "pinned")?).await.map_err(|error| error.to_string())?),
         "session_card" => answer(ade_host::sidebar::session_card(arg(&args, "cwd")?, arg(&args, "branchOnly")?).await.map_err(|error| error.to_string())?),
-        "session_reply" => answer(ade_host::sidebar::session_reply(app.clone(), arg(&args, "id")?).await.map_err(|error| error.to_string())?),
+        "session_model" => answer(ade_host::sidebar::session_model(app.clone(), arg(&args, "id")?).await.map_err(|error| error.to_string())?),
         "session_records" => answer(ade_host::thread::session_records(app.state(), app.state(), arg(&args, "id")?).map_err(|error| error.to_string())?),
         "mark_seen" => answer(ade_host::thread::mark_seen(app.state(), arg(&args, "id")?, arg(&args, "seq")?).map_err(|error| error.to_string())?),
         "rename_session" => answer(ade_host::thread::rename_session(app.state(), arg(&args, "id")?, arg(&args, "title")?).map_err(|error| error.to_string())?),

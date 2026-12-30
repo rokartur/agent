@@ -53,6 +53,11 @@ pub fn sidebar(view: View, cx: &mut App) -> Held<Listing> {
     query::blocking(key, move |app: AppHandle| Ok(ade_host::sidebar::sidebar(app.state(), app.state(), app.state(), view.clone())), cx)
 }
 
+/// This computer's name, as its system settings have it.
+pub fn device_name(cx: &mut App) -> Held<Option<String>> {
+    query::query("device-name", |_| async { Ok(ade_host::environments::environment_device_name().await) }, cx).fresh_for(query::ALWAYS, cx)
+}
+
 /// The device's preferences of the sidebar and what the index keeps of each session for it.
 pub fn views(cx: &mut App) -> Held<views::ViewsState> {
     query::blocking(VIEWS, |app: AppHandle| Ok(views::sidebar_views_state(app.state())), cx)

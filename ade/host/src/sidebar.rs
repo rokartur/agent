@@ -10,6 +10,7 @@ use std::sync::Mutex;
 
 use crate::shell::{AppHandle, State};
 use ade_core::activity::{Entry, Feed};
+use ade_core::event::{Event, Record};
 use ade_core::sidebar::{self, Card, Filed, Group, Landing, View};
 use ade_core::store::{Section, Store};
 use serde::Serialize;
@@ -210,27 +211,23 @@ pub async fn session_card(cwd: String, branch_only: Option<bool>) -> Result<Card
     .map_err(|error| error.to_string())
 }
 
-/// Keep the full transcript and draft out of the window's hover cache.
-pub async fn session_reply(app: crate::shell::AppHandle, id: String) -> Result<String, String> {
-    use ade_core::event::Event;
+/// The name of the model a session's agent runs, None before the agent has told of any.
+pub async fn session_model(app: crate::shell::AppHandle, id: String) -> Result<Option<String>, String> {
     crate::shell::task::spawn_blocking(move || {
-        let records = {
-            let store = app.state::<Mutex<Store>>().inner().lock().unwrap();
-            let meta = store.session(&id).ok_or("Session no longer available.")?;
-            app.state::<crate::ipc::Sessions>().records(&store, &meta)?
-        };
-        let latest = records.rsplit(|r| matches!(r.event, Event::User { .. } | Event::Replay | Event::TurnStart)).next().unwrap_or_default();
-        let reply: String = latest
-            .iter()
-            .filter_map(|r| match &r.event {
-                Event::AgentText { text } => Some(text.chars()),
-                _ => None,
-            })
-            .flatten()
-            .take(600)
-            .collect();
-        Ok(reply.trim().to_owned())
+        let store = app.state::<Mutex<Store>>().inner().lock().unwrap();
+        let meta = store.session(&id).ok_or("Session no longer available.")?;
+        Ok(model_name(&app.state::<crate::ipc::Sessions>().records(&store, &meta)?))
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+fn model_name(records: &[Record]) -> Option<String> {
+    let options = records.iter().rev().find_map(|record| match &record.event {
+        Event::Config { options } => Some(options),
+        _ => None,
+    })?;
+    let model = options.iter().find(|option| option.category == "model" && !option.current.is_empty())?;
+    let named = model.choices.iter().find(|choice| choice.value == model.current && !choice.name.is_empty());
+    Some(named.map_or(&model.current, |choice| &choice.name).clone())
 }

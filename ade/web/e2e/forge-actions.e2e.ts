@@ -1,7 +1,7 @@
 // The pull request panel against a fake gh that records its calls.
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { basename, delimiter, join } from "node:path";
 import type { Page } from "@playwright/test";
 import { expect, newHome, seedIndex, test } from "./app";
 
@@ -166,5 +166,39 @@ test("the pull request tab is named after it, folds its head over a long text, a
   await region.getByRole("button", { name: "Back to the list" }).click();
   await expect(region.getByRole("button", { name: /#8 Fix typo/ })).toBeVisible();
   await expect(tab).toContainText("Pull request");
+  await app.quit();
+});
+
+test("a thread's card names its folder, computer, branch and model, and its pull requests as one stack", async ({
+  launch,
+}) => {
+  const top = { ...pr(8, "Use the API"), baseRefName: "branch-7" };
+  const { home, env } = ghHome([
+    ["pr view 7", pr(7, "Add API")],
+    ["pr view 8", top],
+  ]);
+  execFileSync("git", ["init", "-q", "-b", "topic"], { cwd: home });
+  execFileSync("git", ["remote", "add", "origin", "https://github.com/me/api.git"], { cwd: home });
+  const links = [
+    ["pr", 8],
+    ["pr", 7],
+  ];
+  const command = [process.env.ADE_APP!, "--fake-agent"];
+  seedIndex(home, [{ id: "a", title: "A long way", cwd: home, updated: 1, command, links }]);
+  const app = await launch(home, { ...env, ADE_FAKE_MODELS: "fable" });
+  const { page } = app;
+  await page.getByRole("textbox", { name: "Message", exact: true }).fill("Hello");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("chat")).toContainText("Hello");
+  await page.locator('[data-session="a"]').first().hover();
+  const card = page.locator('[data-card="a"]');
+  await expect(card).toContainText("A long way");
+  await expect(card.locator('[data-fact="project"]')).toContainText(basename(home));
+  await expect(card.locator('[data-fact="computer"]')).not.toHaveText("");
+  await expect(card.locator('[data-fact="branch"]')).toHaveText("topic");
+  await expect(card.locator('[data-fact="model"]')).toHaveText("fable");
+  const stack = card.locator("[data-stack]");
+  await expect(stack).toContainText("2 pull requests");
+  await expect(stack.locator("[data-pull-request]")).toHaveText([/#7.*Add API/, /#8.*Use the API/]);
   await app.quit();
 });

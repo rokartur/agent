@@ -15,7 +15,7 @@ use crate::ui::icons::{brand, has_brand, icon};
 use crate::ui::kit::motion::{self, Turning};
 use crate::ui::kit::tooltip;
 
-fn css(text: &str) -> Hsla {
+pub(super) fn css(text: &str) -> Hsla {
     color::hsla(color::parse(text, &|_| None).unwrap_or_default())
 }
 
@@ -259,10 +259,15 @@ pub fn group_mark(own: Option<&str>, color: Option<&str>, size: f32, cx: &App) -
 /// A project's icon: its glyph, image or emoji, else its two letters on a tile of its color; a session without a project
 /// has a sheet.
 pub fn project_mark(label: &str, own: Option<&str>, scratch: bool, cx: &App) -> Div {
+    project_mark_of(label, own, scratch, 16., cx)
+}
+
+pub fn project_mark_of(label: &str, own: Option<&str>, scratch: bool, size: f32, cx: &App) -> Div {
     let look = look(cx);
+    let px = |length: f32| px(length * size / 16.);
     let tile = div().flex().flex_none().items_center().justify_center().size(px(16.)).overflow_hidden().rounded(radius::SM);
     if let Some(name) = own.and_then(|own| own.strip_prefix("iconly:")).and_then(|name| PROJECT_GLYPHS.iter().find(|glyph| **glyph == name)) {
-        return tile.bg(look.surface_muted).text_color(look.foreground).child(icon(name, 16.));
+        return tile.bg(look.surface_muted).text_color(look.foreground).child(icon(name, size));
     }
     if let Some(own) = own.filter(|own| !own.is_empty()) {
         let image = if own.starts_with("http:") || own.starts_with("https:") || own.starts_with("data:") {
@@ -276,7 +281,7 @@ pub fn project_mark(label: &str, own: Option<&str>, scratch: bool, cx: &App) -> 
         };
     }
     if scratch {
-        return tile.bg(look.surface_muted).text_color(look.text_secondary).child(icon("file-text", 12.));
+        return tile.bg(look.surface_muted).text_color(look.text_secondary).child(icon("file-text", size * 0.75));
     }
     let color = palette(identity::color(label), cx);
     // The web draws letters of 8.25 px, stretched to 6 px each and, as our copy of the font has no bold, thickened by the

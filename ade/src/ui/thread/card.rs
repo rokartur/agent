@@ -1,4 +1,4 @@
-//! The card of a session that opens over its title after a rest of the pointer (`session-card.tsx`).
+//! The card of a session that opens over its title after a rest of the pointer.
 
 use ade_host::window::SessionInfo;
 use gpui_kit::prelude::*;
@@ -21,8 +21,10 @@ pub fn of(session: &SessionInfo) -> Of {
         id: session.id.clone(),
         cwd: session.cwd.clone(),
         title: session.title.clone(),
-        project: project_of(session),
-        status: None,
-        remote: session.remote_host.is_some() || session.remote_cwd.is_some(),
+        project: session.project.clone(),
+        label: project_of(session),
+        agent: ade_core::agents::name(&session.command).to_string(),
+        host: session.remote_host.clone().or_else(|| ade_core::agents::attach::host(&session.command).map(Into::into)),
+        failed: false,
     }
 }

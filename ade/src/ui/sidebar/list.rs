@@ -6,6 +6,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use ade_core::sidebar::Status;
 use gpui_kit::base::{ElementExt as _, ScrollbarAxis, Transition, transition};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -480,9 +481,11 @@ impl Sidebar {
                     id: thread.id().into(),
                     cwd: thread.row.cwd.clone(),
                     title: thread.row.title.clone(),
-                    project: thread.row.project_label.clone(),
-                    status: Some(thread.row.status),
-                    remote: thread.info.as_ref().is_some_and(|info| info.view.host.is_some()),
+                    project: thread.row.project.clone(),
+                    label: thread.row.project_label.clone(),
+                    agent: thread.row.agent.clone(),
+                    host: thread.info.as_ref().and_then(|info| info.view.host.clone()),
+                    failed: thread.row.status == Status::Failed,
                 };
                 // A card that opens beside the title being written would take the Escape meant for the field.
                 let writes = self.renaming.as_ref().is_some_and(|renaming| renaming.id == thread.id());

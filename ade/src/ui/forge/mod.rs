@@ -3,14 +3,14 @@
 mod artifacts;
 mod code;
 mod composer;
-mod data;
+pub mod data;
 mod detail;
 mod drafts;
 mod git_actions;
 mod head;
 mod linked_items;
 mod links;
-mod links_model;
+pub mod links_model;
 mod model;
 mod new_issue;
 mod page;

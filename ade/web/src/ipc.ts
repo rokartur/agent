@@ -546,4 +546,3 @@ export const setProject = (path: string, change: { hidden?: boolean; pinned?: bo
 
 /** The branch of `cwd` and the pull request open from it. */
 export const sessionCard = (cwd: string, branchOnly = false) => invoke<Card>("session_card", { cwd, branchOnly });
-export const sessionReply = (id: string) => invoke<string>("session_reply", { id });

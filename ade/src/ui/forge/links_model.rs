@@ -97,6 +97,35 @@ pub fn link_state(state: &str, pull: Option<&ForgeLinkPull>) -> LinkState {
     }
 }
 
+/// The linked pull requests, those of one stack together from its bottom up. The ones with something open come first.
+pub fn stacks(links: &[ForgeLink]) -> Vec<Vec<&ForgeLink>> {
+    let pulls: Vec<&ForgeLink> = links.iter().filter(|link| link.kind == "pr").collect();
+    // A fork's own `main` goes into `main`: nothing stands on that one.
+    let carries = |link: &ForgeLink, base: &str| link.pull.as_ref().is_some_and(|pull| pull.branch == base && pull.branch != pull.base);
+    let mut stacks: Vec<(u64, Vec<(usize, &ForgeLink)>)> = Vec::new();
+    for link in &pulls {
+        let (mut bottom, mut depth) = (*link, 0);
+        // Two that name each other's branch have no bottom.
+        while depth < pulls.len()
+            && let Some(pull) = &bottom.pull
+            && let Some(below) = pulls.iter().find(|below| carries(below, &pull.base))
+        {
+            (bottom, depth) = (*below, depth + 1);
+        }
+        match stacks.iter_mut().find(|(number, _)| *number == bottom.number) {
+            Some((_, layers)) => layers.push((depth, *link)),
+            None => stacks.push((bottom.number, vec![(depth, *link)])),
+        }
+    }
+    let open = |layers: &[(usize, &ForgeLink)]| layers.iter().any(|(_, link)| !matches!(link.state.as_str(), "MERGED" | "CLOSED"));
+    stacks.sort_by_key(|(_, layers)| !open(layers));
+    let sorted = |mut layers: Vec<(usize, &ForgeLink)>| {
+        layers.sort_by_key(|(depth, _)| *depth);
+        layers.into_iter().map(|(_, link)| link).collect()
+    };
+    stacks.into_iter().map(|(_, layers)| sorted(layers)).collect()
+}
+
 /// Titles, branch names and check names are written by others: one line each, without the mark that ends the quote.
 pub fn quoted(value: &str) -> String {
     let words = value.split(|letter: char| letter.is_whitespace() || letter.is_control() || letter == '`').filter(|word| !word.is_empty()).collect::<Vec<_>>();
@@ -163,6 +192,22 @@ pub(super) mod tests {
             pull: Some(pull),
             ..ForgeLink::default()
         }
+    }
+
+    #[test]
+    fn pull_requests_on_one_another_are_listed_as_a_stack_from_the_bottom_up() {
+        let on = |number, branch: &str, base: &str, state: &str| ForgeLink { number, state: state.into(), ..link(|pull| (pull.branch, pull.base) = (branch.into(), base.into())) };
+        let links = [
+            on(1, "old", "main", "MERGED"),
+            on(9, "top", "middle", "OPEN"),
+            on(4, "main", "main", "OPEN"),
+            on(7, "bottom", "main", "OPEN"),
+            on(8, "middle", "bottom", "OPEN"),
+            on(5, "a", "b", "OPEN"),
+            on(6, "b", "a", "OPEN"),
+        ];
+        let numbers: Vec<Vec<u64>> = stacks(&links).iter().map(|layers| layers.iter().map(|link| link.number).collect()).collect();
+        assert_eq!(numbers, [vec![7, 8, 9], vec![4], vec![5], vec![6], vec![1]]);
     }
 
     #[test]

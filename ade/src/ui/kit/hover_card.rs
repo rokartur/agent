@@ -34,12 +34,13 @@ pub struct HoverCard {
     content: Option<Content>,
     delay: Duration,
     side: Side,
+    offset: f32,
     style: StyleRefinement,
 }
 
 impl HoverCard {
     pub fn new(id: impl Into<ElementId>, trigger: impl IntoElement) -> HoverCard {
-        HoverCard { id: id.into(), child: trigger.into_any_element(), content: None, delay: Duration::from_millis(360), side: Side::Bottom, style: StyleRefinement::default() }
+        HoverCard { id: id.into(), child: trigger.into_any_element(), content: None, delay: Duration::from_millis(360), side: Side::Bottom, offset: 8., style: StyleRefinement::default() }
     }
 
     /// What it shows, built only while it is open.
@@ -56,6 +57,12 @@ impl HoverCard {
 
     pub fn side(mut self, side: Side) -> HoverCard {
         self.side = side;
+        self
+    }
+
+    /// How far from the trigger it stands.
+    pub fn offset(mut self, offset: f32) -> HoverCard {
+        self.offset = offset;
         self
     }
 }
@@ -227,7 +234,7 @@ impl RenderOnce for HoverCard {
             let (state, style) = (state.clone(), self.style);
             Floating {
                 at: at.clone(),
-                place: Place { side: self.side, align: Align::Start, offset: 8., align_offset: 0., padding: 12., corner: false },
+                place: Place { side: self.side, align: Align::Start, offset: self.offset, align_offset: 0., padding: 12., corner: false },
                 popup: popup_state.clone(),
                 depth: 0,
                 shift,
