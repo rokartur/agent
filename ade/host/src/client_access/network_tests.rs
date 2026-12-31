@@ -8,7 +8,7 @@ use crate::client_access::api::tests::{Lab, NOW, Request, request};
 use crate::client_access::scope::Scope;
 use serde_json::{Value, json};
 use std::io::{Read as _, Write as _};
-use std::net::{TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpStream};
 use std::time::Instant;
 
 const HERE: Lan = Lan { ip: Ipv4Addr::LOCALHOST, prefix: 24 };
@@ -132,10 +132,18 @@ fn it_follows_the_address_and_never_opens_a_network_the_owner_did_not_allow() {
 #[test]
 fn what_was_paired_on_one_allowed_network_is_no_use_on_another() {
     let lab = Lab::new();
-    let port = free_port();
+    let listener = TcpListener::bind((HERE.ip, 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    // A program this app is starting has such a copy until its `exec`: the port cannot be closed and opened again.
+    let _copy = listener.try_clone().unwrap();
     allow_found(&lab, &[behind(Some(HOME), HERE), behind(Some(CAFE), HERE)]);
-    let addresses = Addresses::of(&[HERE]);
+    let addresses = Addresses::default();
     let network = Network::start_with(lab.context.clone(), port, addresses.read(), Duration::from_secs(3600));
+    let home = behind(Some(HOME), HERE).network();
+    let server = Server::listen(lab.context.clone(), Door::Network { lan: HERE, network: home.clone(), port }, listener, api::PING).unwrap();
+    network.shared.open.lock().unwrap().servers.push(Listening { lan: HERE, network: home, unread: 0, server });
+    addresses.set(&[HERE]);
+    network.follow();
     let own = origin(HERE.ip, port);
     let (status, _, body) = send(HERE.ip, port, at(port, "POST", "pair").json(json!({"code": code(&lab, &[Scope::Read], Some(&own)), "bearer": true}))).unwrap();
     assert_eq!(status, 200, "{body}");
@@ -150,6 +158,7 @@ fn what_was_paired_on_one_allowed_network_is_no_use_on_another() {
 
     addresses.found(vec![behind(Some(CAFE), HERE)]);
     network.follow();
+    assert_eq!(network.problem(), "");
     // A stream that goes on is written to every 15 seconds, so what counts is that it ends soon.
     stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     let mut rest = String::new();

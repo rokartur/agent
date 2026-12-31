@@ -8,7 +8,8 @@
 //! network is listened on, the listener of one that is gone closes, and a network the owner did not allow gets none
 //! until they allow it too, also when it has the range of an allowed one.
 
-use std::net::{Ipv4Addr, SocketAddr};
+use std::collections::HashMap;
+use std::net::{Ipv4Addr, TcpListener};
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -50,7 +51,7 @@ struct Listening {
     /// The looks in a row that could not say which router the network has.
     unread: u32,
     /// Dropped to close the port.
-    _server: Server,
+    server: Server,
 }
 
 impl Listening {
@@ -132,8 +133,16 @@ impl Shared {
         let seen = (self.read)();
         let allowed = self.context.access.lock().unwrap().networks().to_vec();
         let mut left = Vec::new();
+        // Closed when this returns, unless the next network has the same address. Closing such a port to open it again
+        // fails while a program this app is starting holds a copy of it, which it does until its `exec`.
+        let mut ports = HashMap::new();
         for mut listening in std::mem::take(&mut open.servers) {
-            if listening.stays(&seen, &allowed) { open.servers.push(listening) } else { left.push(listening.network) }
+            if listening.stays(&seen, &allowed) {
+                open.servers.push(listening);
+                continue;
+            }
+            ports.extend(listening.server.stop().map(|port| (listening.lan.ip, port)));
+            left.push(listening.network);
         }
         let origins = |open: &Open| open.servers.iter().map(|listening| origin(listening.lan.ip, self.port)).collect();
         // Before anything opens in its place: on the next network the same address is another one, and a link waiting
@@ -147,8 +156,9 @@ impl Shared {
                 continue;
             }
             let door = Door::Network { lan, network: network.clone(), port: self.port };
-            match Server::listen(self.context.clone(), door, SocketAddr::from((lan.ip, self.port)), api::PING) {
-                Ok(server) => open.servers.push(Listening { lan, network, unread: 0, _server: server }),
+            let listener = ports.remove(&lan.ip).map_or_else(|| TcpListener::bind((lan.ip, self.port)), Ok);
+            match listener.and_then(|listener| Server::listen(self.context.clone(), door, listener, api::PING)) {
+                Ok(server) => open.servers.push(Listening { lan, network, unread: 0, server }),
                 Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
                     problem =
                         format!("Port {} on {} is in use by another program. Choose another port for client access, or stop that program. Agent does not listen on this address.", self.port, lan.ip);

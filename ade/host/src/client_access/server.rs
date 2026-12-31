@@ -36,7 +36,7 @@ pub struct Server {
     stop: Arc<AtomicBool>,
     /// Dropped to end the sweeping thread.
     sweeping: Option<Sender<()>>,
-    accepting: Option<JoinHandle<()>>,
+    accepting: Option<JoinHandle<TcpListener>>,
     swept: Option<JoinHandle<()>>,
 }
 
@@ -57,7 +57,8 @@ impl Server {
 
     /// `start` with the interval at which a quiet stream is written to, which a test shortens.
     pub fn start_with(context: Arc<Context>, port: u16, ping: Duration) -> Result<Server, String> {
-        let mut server = Server::listen(context.clone(), Door::Loopback, SocketAddr::from((Ipv4Addr::LOCALHOST, port)), ping).map_err(|error| match error.kind() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port));
+        let mut server = listener.and_then(|listener| Server::listen(context.clone(), Door::Loopback, listener, ping)).map_err(|error| match error.kind() {
             std::io::ErrorKind::AddrInUse => {
                 format!("Port {port} on this computer is in use by another program. Choose another port for client access, or stop that program. Client access is not running.")
             }
@@ -77,10 +78,9 @@ impl Server {
         Ok(server)
     }
 
-    /// Binds `at` and answers there as `door`. Each listener has `MAX_CONNECTIONS` places of its own, so connections
+    /// Answers on `listener` as `door`. Each listener has `MAX_CONNECTIONS` places of its own, so connections
     /// from the network take none of those of 127.0.0.1.
-    pub fn listen(context: Arc<Context>, door: Door, at: SocketAddr, ping: Duration) -> std::io::Result<Server> {
-        let listener = TcpListener::bind(at)?;
+    pub fn listen(context: Arc<Context>, door: Door, listener: TcpListener, ping: Duration) -> std::io::Result<Server> {
         let at = listener.local_addr()?;
         let polled = door != Door::Loopback;
         if polled {
@@ -90,7 +90,10 @@ impl Server {
         let open = Arc::new(AtomicUsize::new(0));
         let accepting = {
             let stop = stop.clone();
-            std::thread::Builder::new().name("client-access".into()).spawn(move || accept(&listener, &door, &context, &stop, &open, ping))?
+            std::thread::Builder::new().name("client-access".into()).spawn(move || {
+                accept(&listener, &door, &context, &stop, &open, ping);
+                listener
+            })?
         };
         Ok(Server { at, polled, stop, sweeping: None, accepting: Some(accepting), swept: None })
     }
@@ -98,11 +101,11 @@ impl Server {
     pub fn port(&self) -> u16 {
         self.at.port()
     }
-}
 
-impl Drop for Server {
-    /// Closes the port. Returns once nothing listens; the requests being answered finish on their own.
-    fn drop(&mut self) {
+    /// Stops answering, and gives the listener for another door to answer on. The requests being answered finish on
+    /// their own.
+    pub fn stop(&mut self) -> Option<TcpListener> {
+        let accepting = self.accepting.take()?;
         self.stop.store(true, Ordering::Release);
         self.sweeping.take();
         if let Some(swept) = self.swept.take() {
@@ -114,11 +117,14 @@ impl Drop for Server {
         // by itself (`next`), within a second.
         let ours = !self.polled || TcpListener::bind((self.at.ip(), 0)).is_ok();
         let woken = (ours && TcpStream::connect_timeout(&self.at, Duration::from_secs(1)).is_ok()) || self.polled;
-        if let Some(accepting) = self.accepting.take()
-            && woken
-        {
-            let _ = accepting.join();
-        }
+        if woken { accepting.join().ok() } else { None }
+    }
+}
+
+impl Drop for Server {
+    /// Closes the port. Returns once nothing listens.
+    fn drop(&mut self) {
+        self.stop();
     }
 }
 
