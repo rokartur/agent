@@ -88,7 +88,17 @@ impl Agent {
                 Err(text) => (text, true),
             });
         }
+        if self.runs_as_read(name, input).is_some() && !self.a_hook_runs_on_read() {
+            return Ok(self.run_tool(id, name, input, targets, emit));
+        }
         self.checkpointed(name, targets, emit, |agent, emit| agent.run_tool(id, name, input, targets, emit))
+    }
+
+    /// A hook is a command of the user's, so it can change files around a call that only reads.
+    /// shortcut: any before_tool hook counts, whatever tool it names; match its rule once people with such hooks miss the speed.
+    fn a_hook_runs_on_read(&self) -> bool {
+        let hooks = self.hook_config();
+        !self.before_tool.is_empty() || ["PreToolUse", "PostToolUse"].iter().any(|event| hooks.matching(event, Some("Read")).next().is_some())
     }
 
     /// `run` between two snapshots when tool `name` can change files; a Code script's Bash calls that run together share one pair.

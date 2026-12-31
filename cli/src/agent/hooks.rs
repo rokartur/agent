@@ -60,10 +60,15 @@ impl HookConfig {
         self.entries.iter().any(|e| !e.skipped_untrusted && e.event == event)
     }
 
+    /// The hooks `run` starts for `event` (and `matcher_target` when provided), in order.
+    pub fn matching(&self, event: &str, matcher_target: Option<&str>) -> impl Iterator<Item = &HookEntry> {
+        self.entries.iter().filter(move |e| !e.skipped_untrusted && e.event == event && matches_target(&e.matcher, matcher_target))
+    }
+
     /// Runs every active hook matching `event` (and `matcher_target` when provided) in order.
     pub fn run(&self, event: &str, matcher_target: Option<&str>, payload: &Value, cwd: &Path) -> HookOutcome {
         let mut outcome = HookOutcome::default();
-        for entry in self.entries.iter().filter(|e| !e.skipped_untrusted && e.event == event && matches_target(&e.matcher, matcher_target)) {
+        for entry in self.matching(event, matcher_target) {
             let mut full_payload = payload.clone();
             if let Some(obj) = full_payload.as_object_mut() {
                 obj.insert("hook_event_name".into(), json!(event));
