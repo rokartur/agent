@@ -160,6 +160,39 @@ export type AgentChoice = {
 	command: string[],
 };
 
+export type AgentDocument = {
+	kind: AgentDocumentKind,
+	name: string,
+	description: string,
+	path: string,
+	/**  From `~/.agents` or `~/.claude`, not from the project. */
+	global: boolean,
+	/**  Not on disk yet: sessions read it once it is saved. */
+	missing: boolean,
+	/**  Part of a plugin or of the app, whose update would write over an edit. */
+	read_only: boolean,
+	/**  A skill in `disabled_skills`. */
+	hidden: boolean,
+};
+
+export type AgentDocumentChange = AgentDocumentChange_Serialize | AgentDocumentChange_Deserialize;
+
+export type AgentDocumentChange_Deserialize = 
+/**  `expected` is the text the page read, null for a file that was missing. */
+{ kind: "save"; path: string; expected?: string | null; text: string } | { kind: "create"; document: AgentDocumentKind; name: string; global: boolean } | { kind: "delete"; path: string } | { kind: "reveal"; path: string };
+
+export type AgentDocumentChange_Serialize = 
+/**  `expected` is the text the page read, null for a file that was missing. */
+{ kind: "save"; path: string; expected: string | null; text: string } | { kind: "create"; document: AgentDocumentKind; name: string; global: boolean } | { kind: "delete"; path: string } | { kind: "reveal"; path: string };
+
+export type AgentDocumentKind = "instructions" | "skill" | "prompt" | "subagent" | "memory";
+
+export type AgentDocuments = {
+	documents: AgentDocument[],
+	/**  The project's files are left out until the user trusts it. */
+	untrusted: boolean,
+};
+
 /**  A phase of a workflow. */
 export type AgentPhase = AgentPhase_Serialize | AgentPhase_Deserialize;
 

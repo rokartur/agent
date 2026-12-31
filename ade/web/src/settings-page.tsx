@@ -84,6 +84,9 @@ const ScheduledTasksSettings = lazy(async () => ({
 }));
 const AppearancePage = lazy(async () => ({ default: (await import("./appearance-page")).AppearancePage }));
 const ProjectSettings = lazy(async () => ({ default: (await import("./project-settings")).ProjectSettings }));
+const AgentDocumentsPage = lazy(async () => ({
+  default: (await import("./agent-documents-page")).AgentDocumentsPage,
+}));
 const ToolSettingsPage = lazy(async () => ({ default: (await import("./tool-settings-page")).ToolSettingsPage }));
 const VoiceSettings = lazy(async () => ({ default: (await import("./voice-settings")).VoiceSettingsPanel }));
 const ForgeSettings = lazy(async () => ({ default: (await import("./forge-settings")).ForgeSettingsSection }));
@@ -597,6 +600,13 @@ export function SettingsPage({
               <BotsSettings />
             </SettingsGroup>
           </SettingsSection>
+        );
+        break;
+      case "instructions":
+        body = (
+          <Suspense fallback={waiting(t("Reading files…"))}>
+            <AgentDocumentsPage key={scope} project={scope ?? null} />
+          </Suspense>
         );
         break;
       case "tools":

@@ -9,6 +9,7 @@ export type SettingsIconName =
   | "arrow-left"
   | "bell"
   | "blocks"
+  | "book-open"
   | "bot"
   | "cable"
   | "calendar-clock"

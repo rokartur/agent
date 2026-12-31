@@ -564,6 +564,26 @@ const BUILT_IN: readonly SettingsSectionDefinition[] = [
     ],
   },
   {
+    id: "instructions",
+    title: msg("Skills and instructions"),
+    group: "agents",
+    icon: "book-open",
+    layout: "fill",
+    aliases: ["skills"],
+    search: [
+      {
+        id: "agent-documents",
+        targetId: "settings-page-instructions",
+        title: msg("Skills and instructions"),
+        searchTerms: [
+          msg(
+            "SYSTEM.md APPEND_SYSTEM.md AGENTS.md CLAUDE.md SKILL.md MEMORY.md system prompt rules edit create delete",
+          ),
+        ],
+      },
+    ],
+  },
+  {
     id: "tools",
     title: msg("Tools"),
     group: "agents",

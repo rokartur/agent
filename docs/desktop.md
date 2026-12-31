@@ -35,6 +35,17 @@ After a turn, an empty composer can suggest the next prompt in gray. Press Tab t
 
 For work on another computer, see [Remote sessions](remote-sessions.md).
 
+## Edit skills and instructions
+
+**Settings → Skills and instructions** lists the files that sessions load: `SYSTEM.md`, `APPEND_SYSTEM.md`, `AGENTS.md`, `CLAUDE.md`, rules, skills, prompt templates, subagents and memory. It shows the global files, and those of the project you pick at the top once you trust it. Pick a file to edit it, and save with Cmd+S or Ctrl+S. A file marked **Not created** starts to exist when you save it.
+
+- **New** adds a skill, a prompt template or a subagent from a short template.
+- The switch beside a skill hides it from sessions in every project, as in **Settings → Tools**.
+- **Delete** on a skill removes its whole folder.
+- Skills of a plugin or of the app are read-only, because an update writes over them.
+
+Unsaved text stays when you open another file or close Settings. Agent does not quit until you save or discard it. New sessions read a saved change. In a running one, type `/reload`.
+
 ## Edit a message with the terminal's keys
 
 The message field knows the keys of `agent` in a terminal:

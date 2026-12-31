@@ -3565,6 +3565,8 @@ mod tests {
                 .register::<crate::tool_settings::RoutingEdit>()
                 .register::<crate::tool_settings::McpSaveInput>()
                 .register::<crate::tool_settings::SkillChange>()
+                .register::<crate::tool_settings::documents::AgentDocuments>()
+                .register::<crate::tool_settings::documents::AgentDocumentChange>()
                 .register::<crate::tool_settings::PluginValue>()
                 .register::<crate::tool_settings::ToolHookInput>()
                 .register::<crate::tool_settings::LspInput>()

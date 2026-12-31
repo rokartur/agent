@@ -117,7 +117,7 @@ pub async fn read_text_file(store: State<'_, Mutex<Store>>, id: String, path: St
     read_editor_text(&handle, &path).map(Some)
 }
 
-fn read_editor_text(file: &std::fs::File, path: &str) -> Result<String, String> {
+pub(crate) fn read_editor_text(file: &std::fs::File, path: &str) -> Result<String, String> {
     let mut text = String::new();
     file.take(EDITOR_LIMIT + 1).read_to_string(&mut text).map_err(|error| format!("Cannot read {path}: {error}"))?;
     if text.len() as u64 > EDITOR_LIMIT {
@@ -133,7 +133,7 @@ pub async fn write_text_file(store: State<'_, Mutex<Store>>, id: String, path: S
     crate::shell::task::spawn_blocking(move || drafts.commit(&cwd, &path, expected.as_deref(), &text, revision.as_deref())).await.map_err(|error| error.to_string())?
 }
 
-fn write_editor_text(file: &Path, path: &str, expected: Option<&str>, text: &str) -> Result<(), String> {
+pub(crate) fn write_editor_text(file: &Path, path: &str, expected: Option<&str>, text: &str) -> Result<(), String> {
     if text.len() as u64 > EDITOR_LIMIT {
         return Err(format!("{path} is over 4 MiB. Shorten it before saving."));
     }

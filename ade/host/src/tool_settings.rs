@@ -5,6 +5,7 @@
 //! `plans/ade-t3-evidence/tool-settings.md`.
 
 mod device_accounts;
+pub mod documents;
 mod files;
 mod found;
 pub mod gateway;

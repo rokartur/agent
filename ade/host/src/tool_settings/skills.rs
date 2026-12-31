@@ -207,10 +207,8 @@ fn skill_dirs(home: &Path, project: Option<&Path>, trusted: bool, rules: &Rules)
     if rules.conflict_priority == "global" { global.into_iter().chain(project).collect() } else { project.into_iter().chain(global).collect() }
 }
 
-/// Every skill a session could load, disabled ones too, the winner of each name first.
-pub fn load(home: &Path, project: Option<&Path>, trusted: bool, rules: &Rules) -> Vec<Skill> {
-    let mut found: Vec<Skill> = Vec::new();
-    let mut seen = HashSet::new();
+/// The folders whose `skills` load, in the order they win a name conflict, each flagged global.
+pub fn roots(home: &Path, project: Option<&Path>, trusted: bool, rules: &Rules) -> Vec<(PathBuf, bool)> {
     let mut roots = skill_dirs(home, project, trusted, rules);
     if rules.agents() {
         let plugins = home.join(".agents/plugins");
@@ -226,11 +224,22 @@ pub fn load(home: &Path, project: Option<&Path>, trusted: bool, rules: &Rules) -
         roots.extend(names.into_iter().map(|name| (plugins.join(name), true)));
         roots.push((home.join(".agents/app"), true));
     }
-    for (dir, global) in roots {
-        let mut paths = Vec::new();
-        collect(&dir.join("skills"), true, &mut paths, &mut HashSet::new());
+    roots
+}
+
+pub fn skill_files(dir: &Path) -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    collect(&dir.join("skills"), true, &mut paths, &mut HashSet::new());
+    paths
+}
+
+/// Every skill a session could load, disabled ones too, the winner of each name first.
+pub fn load(home: &Path, project: Option<&Path>, trusted: bool, rules: &Rules) -> Vec<Skill> {
+    let mut found: Vec<Skill> = Vec::new();
+    let mut seen = HashSet::new();
+    for (dir, global) in roots(home, project, trusted, rules) {
         let sources = sources(&dir);
-        for path in paths {
+        for path in skill_files(&dir) {
             if !seen.insert(files::canonical(&path)) {
                 continue;
             }
@@ -279,7 +288,7 @@ fn collect(dir: &Path, root: bool, out: &mut Vec<PathBuf>, visited: &mut HashSet
 }
 
 /// The CLI's `parse_skill`: a frontmatter with a description; a `SKILL.md` inside another skill is `parent:child`.
-fn parse(path: &Path, global: bool) -> Option<Skill> {
+pub fn parse(path: &Path, global: bool) -> Option<Skill> {
     let text = std::fs::read_to_string(path).ok()?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
     let fields = frontmatter(text)?;
@@ -307,6 +316,13 @@ fn parse(path: &Path, global: bool) -> Option<Skill> {
     let arguments: Vec<String> = field("arguments").unwrap_or_default().split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|n| !n.is_empty()).map(String::from).collect();
     let argument_hint = field("argument-hint").filter(|h| !h.is_empty()).or_else(|| (!arguments.is_empty()).then(|| arguments.iter().map(|a| format!("[{a}]")).collect::<Vec<_>>().join(" ")));
     Some(Skill { name, description, path: path.to_path_buf(), model_invocable: field("disable-model-invocation").as_deref() != Some("true"), shadows: None, source: None, argument_hint, global })
+}
+
+/// The `description` in the frontmatter of a prompt, a subagent or a note; empty without one.
+pub fn description(path: &Path) -> String {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let fields = frontmatter(text.strip_prefix('\u{feff}').unwrap_or(&text)).unwrap_or_default();
+    fields.into_iter().find(|(key, _)| key == "description").map(|(_, value)| value).unwrap_or_default()
 }
 
 fn frontmatter(text: &str) -> Option<Vec<(String, String)>> {
