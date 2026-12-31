@@ -35,6 +35,8 @@ use crate::store::{Layers, Scripts, Submodules, WorktreeDefaults, read_json, rep
 
 pub mod custom;
 pub mod fast;
+#[cfg(unix)]
+mod head;
 /// Worktree creation as a job: a log, the exit code, cancellation and a rollback that never loses work.
 pub mod job;
 /// One folder per session over several repositories of a project.
@@ -1323,6 +1325,11 @@ pub fn gh_command(gh: &str, dir: &Path) -> Command {
 
 /// The branch checked out in `dir`; None when HEAD is detached or `dir` is not in a repository.
 pub fn branch(dir: &Path) -> Option<String> {
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    #[cfg(unix)]
+    if let Some(read) = head::branch(dir, unsafe { libc::geteuid() }, |name| std::env::var_os(name)) {
+        return read;
+    }
     git(dir, &["branch", "--show-current"]).ok().filter(|branch| !branch.is_empty())
 }
 
