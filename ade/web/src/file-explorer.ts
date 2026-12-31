@@ -81,6 +81,15 @@ export function filterPaths(paths: readonly string[], query: string) {
 }
 
 export type TreeNode = { id: string; label: string; children?: TreeNode[] };
+/** A row in sight or not; `parent` is the index of its folder's row. */
+export type TreeRow = {
+  node: TreeNode;
+  depth: number;
+  parent?: number;
+  position: number;
+  setSize: number;
+  expanded: boolean;
+};
 type Folder = { folders: Map<string, Folder>; files: string[] };
 
 /** `paths` as nested nodes, folders first, each level by name; a folder's id ends in `/`. */
@@ -113,17 +122,18 @@ function nodesOf(folder: Folder, prefix: string): TreeNode[] {
 }
 
 /** Shift and drag operate in visible tree order, including folders, never hidden or filtered rows. */
-export function treeOrder(nodes: readonly TreeNode[], expanded: readonly string[]) {
-  const shown = new Set(expanded);
-  const keys: string[] = [];
-  const visit = (items: readonly TreeNode[]) => {
-    for (const node of items) {
-      keys.push(node.id);
-      if (node.children && shown.has(node.id)) visit(node.children);
+export function treeRows(nodes: readonly TreeNode[], expandedIds: readonly string[]) {
+  const open = new Set(expandedIds);
+  const rows: TreeRow[] = [];
+  const visit = (items: readonly TreeNode[], depth: number, parent?: number) => {
+    for (const [i, node] of items.entries()) {
+      const expanded = !!node.children?.length && open.has(node.id);
+      const row = rows.push({ node, depth, parent, position: i + 1, setSize: items.length, expanded }) - 1;
+      if (expanded) visit(node.children!, depth + 1, row);
     }
   };
-  visit(nodes);
-  return keys;
+  visit(nodes, 1);
+  return rows;
 }
 
 export function selectedRange(order: readonly string[], anchor: string | null, id: string) {

@@ -3,7 +3,6 @@
 import type { ContextMenuItem } from "@rokartur/ui/context-menu";
 import { Menu, MenuContent, MenuItem, MenuSub, MenuSubContent, MenuSubTrigger } from "@rokartur/ui/menu";
 import { createMenuController } from "@ui-sdk/react/menu";
-import { TreeView } from "@rokartur/ui/tree-view";
 import { cn } from "cn";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { fileMenuItems, failureText, runFileMenuAction, useEditors, type FileMenuAction } from "./external-editor";
@@ -16,11 +15,12 @@ import {
   mentionsForDrag,
   selectedRange,
   statusLabel,
-  treeOrder,
+  treeRows,
 } from "./file-explorer";
 import { droppedPaths, hasFiles } from "./file-drop";
 import { Icon, IconButton } from "./icon";
 import { FileGlyph } from "./file-glyph";
+import { FileTree } from "./file-tree";
 import { previewStat } from "./file-preview-ipc";
 import { previewKind } from "./file-preview-kind";
 import { useFileDownload } from "./file-download";
@@ -90,6 +90,7 @@ function MenuHost({
     <>
       <div
         className="min-h-0 flex-1 overflow-y-auto px-2"
+        data-tree-scroller=""
         onContextMenu={(event) => show(event, { x: event.clientX, y: event.clientY })}
         onKeyDownCapture={(event) => {
           if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) show(event);
@@ -217,22 +218,12 @@ export function FileExplorer({
   const filtering = query.trim().length > 0;
   const allFolders = useMemo(() => foldersOf(shown), [shown]);
   const expandedIds = filtering ? allFolders : expanded;
-  const order = useMemo(() => treeOrder(nodes, expandedIds), [nodes, expandedIds]);
+  const rows = useMemo(() => treeRows(nodes, expandedIds), [nodes, expandedIds]);
+  const order = useMemo(() => rows.map((row) => row.node.id), [rows]);
   const surface = useRef<HTMLDivElement>(null);
   const anchor = useRef<string | null>(null);
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set(selected ? [selected] : []));
   const visibleSelection = useMemo(() => order.filter((path) => picked.has(path)), [order, picked]);
-  // The kit handles roving focus and expansion, and exposes only single
-  // selection. Keep the rendered tree's ARIA state in sync with range gestures.
-  useLayoutEffect(() => {
-    const tree = surface.current?.querySelector('[role="tree"]');
-    if (!tree) return;
-    tree.setAttribute("aria-multiselectable", "true");
-    for (const child of tree.querySelectorAll<HTMLElement>("[data-item-path]")) {
-      const path = child.dataset.itemPath!;
-      child.closest('[role="treeitem"]')?.setAttribute("aria-selected", String(picked.has(path)));
-    }
-  }, [order, picked, error]);
   const selectRows = (event: React.MouseEvent | React.KeyboardEvent) => {
     const row = event.target instanceof Element ? event.target.closest<HTMLElement>('[role="treeitem"]') : null;
     const id = row?.querySelector<HTMLElement>("[data-item-path]")?.dataset.itemPath;
@@ -400,8 +391,9 @@ export function FileExplorer({
       ) : (
         <MenuHost onTarget={inspect} items={items}>
           <div ref={surface} onClickCapture={selectRows} onKeyDownCapture={selectRows}>
-            <TreeView
-              nodes={nodes}
+            <FileTree
+              rows={rows}
+              picked={picked}
               aria-label={t("{project} files", { project })}
               expandedIds={expandedIds}
               onExpandedChange={(ids) => !filtering && onExpandedChange(ids)}

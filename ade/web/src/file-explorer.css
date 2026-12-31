@@ -1,23 +1,9 @@
-/* @rokartur/ui TreeView supplies traversal, roving focus and expansion.
-   The workspace tree uses the denser, unframed 24 px rows of the Files pane. */
-[data-file-explorer] [role="tree"] {
-  padding: 0;
-  border: 0;
-  background: transparent;
-  border-radius: 0;
-}
-
-[data-file-explorer] [role="tree"] > div {
-  /* The tree animation applies its default height as an inline style. */
-  height: 24px !important;
-}
-
 [data-file-explorer] [role="treeitem"] {
+  /* ROW_HEIGHT in file-tree.tsx */
   height: 24px;
   margin: 0;
   padding-inline: calc(15px + (var(--tree-depth) - 1) * 14px) 6px;
   border-radius: 6px;
-  gap: 0;
   font-size: 12px;
   color: var(--color-foreground);
 }
