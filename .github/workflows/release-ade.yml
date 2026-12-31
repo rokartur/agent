@@ -1,0 +1,40 @@
+name: release-ade
+
+# The desktop app, at tags ade-vX.Y.Z. release.yml releases the CLI.
+on:
+  push:
+    tags: ["ade-v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    uses: ./.github/workflows/ade.yml
+    with:
+      release: true
+    secrets: inherit
+
+  publish:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: ade-app-*
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        # GitHub's latest release is the CLI's: `agent update` and install.sh download from it.
+        run: |
+          case "$GITHUB_REF_NAME" in
+            ade-v*-*) channel=--prerelease; since= ;;
+            *) channel=; since=--exclude-pre-releases ;;
+          esac
+          # GitHub's own pick can be a release of the CLI.
+          previous=$(gh release list $since --limit 100 --json tagName --jq 'map(.tagName | select(startswith("ade-v")))[0] // empty')
+          gh release create "$GITHUB_REF_NAME" ADE-* Agent.* --generate-notes --latest=false $channel ${previous:+--notes-start-tag "$previous"}

@@ -1,7 +1,7 @@
 name: ade
 
 # The desktop app: lint, the tests on each system, the page phones get, and the package for each system with a first
-# frame. release.yml calls it with `release` to sign the packages, and attaches them to the release.
+# frame. release-ade.yml calls it with `release` to sign the packages, and attaches them to the release.
 on:
   push:
     branches: [main]
@@ -144,7 +144,9 @@ jobs:
       - *checkout
       - if: inputs.release
         name: Tag matches Cargo.toml
-        run: test "${GITHUB_REF_NAME#v}" = "$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')"
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^ade-v[0-9]+\.[0-9]+\.[0-9]+(-(beta|rc)\.[0-9]+)?$ ]] &&
+            test "${GITHUB_REF_NAME#ade-v}" = "$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')"
       - if: inputs.release && runner.os != 'Linux'
         name: Signing certificate is set
         env:
@@ -316,8 +318,8 @@ jobs:
           else
             check=(dist/ADE-linux-x86_64.tar.gz --target linux-x86_64)
           fi
-          "$python" scripts/sign-update.py verify "${check[@]}" --version "${GITHUB_REF_NAME#v}" | tee -a "$GITHUB_STEP_SUMMARY"
-      # release.yml attaches these to the release.
+          "$python" scripts/sign-update.py verify "${check[@]}" --version "${GITHUB_REF_NAME#ade-v}" | tee -a "$GITHUB_STEP_SUMMARY"
+      # release-ade.yml attaches these to the release.
       - uses: actions/upload-artifact@v7
         with:
           name: ade-app-${{ matrix.os }}

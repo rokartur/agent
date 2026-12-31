@@ -63,7 +63,7 @@ mod macos {
         run("ditto", &["-c", "-k", "--keepParent", &build.to_string_lossy(), &zip.to_string_lossy()]);
         let size = declared_size.unwrap_or_else(|| std::fs::metadata(&zip).unwrap().len());
         let releases = json!([{
-            "tag_name": format!("v{version}"),
+            "tag_name": format!("ade-v{version}"),
             "prerelease": version.contains('-'),
             "draft": false,
             "body": format!("## {version}\n- faster"),
@@ -268,7 +268,7 @@ mod folder {
         let made = tar.args(["-a", "-c", "-P", "-f"]).arg(&asset).arg("ADE").args(more).current_dir(&work).output().unwrap();
         assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
         let releases = json!([{
-            "tag_name": "v0.1.150", "prerelease": false, "draft": false, "body": "## 0.1.150",
+            "tag_name": "ade-v0.1.150", "prerelease": false, "draft": false, "body": "## 0.1.150",
             "assets": [{"name": PLATFORM.asset, "size": std::fs::metadata(&asset).unwrap().len(), "browser_download_url": PLATFORM.asset}],
         }]);
         std::fs::write(fixture.root.join("feed/releases.json"), releases.to_string()).unwrap();

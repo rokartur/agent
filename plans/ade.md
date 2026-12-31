@@ -1234,7 +1234,7 @@ Each risk has a plan and a check that can fail. Ordered by what it costs if it f
 ## Decisions
 
 - Name of the app: Agent (`Agent.app`). The crate stays in `ade/`; M8 names its binary `Agent` inside the bundle.
-- No new binary on `PATH`: `serve`, `hook`, `status` and the scripting commands are subcommands of the existing `agent`. The cost: the app and the CLI release together, and the app checks the `agent` version at start.
+- No new binary on `PATH`: `serve`, `hook`, `status` and the scripting commands are subcommands of the existing `agent`. The cost: the app checks the `agent` version at start.
 - Store: the own log.
 - Size: no fixed ceiling after M8, see "Budgets".
-- Location: `ade/` stays in this repo. The app's commands live in the `agent` binary and both release together; a repository of its own would split one release over two repos.
+- Location: `ade/` stays in this repo. It has versions and releases of its own, tagged `ade-vX.Y.Z`; the CLI's are `vX.Y.Z`.

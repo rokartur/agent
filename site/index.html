@@ -268,7 +268,7 @@
         </fieldset>
       </div>
       <div class="eyes">
-        <a class="eye" href="/releases/latest/download/ADE-macos-arm64.zip"><b>Desktop</b><strong><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12m-5-5 5 5 5-5M5 20h14"/></svg><i>Download for Mac</i></strong></a>
+        <a class="eye" href="https://github.com/rokartur/agent/releases" data-file="ADE-macos-arm64.zip"><b>Desktop</b><strong><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12m-5-5 5 5 5-5M5 20h14"/></svg><i>Download for Mac</i></strong></a>
         <button class="eye" type="button"><b>Terminal</b><code class="unseen">curl -fsSL https://agent.rokartur.com/install.sh | sh</code><strong><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><g class="copy"><rect x="8" y="8" width="12" height="12" rx="3"/><path d="M16 8V7a3 3 0 0 0-3-3H7a3 3 0 0 0-3 3v6a3 3 0 0 0 3 3h1"/></g><path class="check" d="m5 12.5 4.5 4.5L19 7.5"/></svg><i>Copy</i></strong></button>
       </div>
     </div>
@@ -297,7 +297,7 @@
   function offer(eyes, system) {
     const [desktop, terminal] = eyes.children;
     const [file, command] = systems[system];
-    desktop.href = "/releases/latest/download/" + file;
+    desktop.dataset.file = file;
     desktop.querySelector("i").textContent = "Download for " + system;
     terminal.querySelector("code").textContent = command;
   }
@@ -308,6 +308,16 @@
     offer(document.querySelector(".hero .eyes"), own);
     offer(panelEyes, own);
     picker.querySelector(`[value=${own}]`).checked = true;
+  }
+
+  // GitHub's latest release is the CLI's, so the app's comes from the list its updater reads. Without one the link stands.
+  for (const desktop of document.querySelectorAll("[data-file]")) {
+    desktop.addEventListener("click", async (event) => {
+      event.preventDefault();
+      const releases = await fetch("/releases/download/releases.json").then((answer) => answer.ok ? answer.json() : []).catch(() => []);
+      const newest = releases.find((release) => release.tag_name.startsWith("ade-v") && !release.prerelease);
+      location.href = newest ? `/releases/download/${newest.tag_name}/${desktop.dataset.file}` : desktop.href;
+    });
   }
 
   function moveThumb() {

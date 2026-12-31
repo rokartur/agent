@@ -95,7 +95,7 @@ On macOS and Linux the installer verifies the SHA-256 of Bun, ripgrep and fd bef
 
 ## Choose a version
 
-`agent update` installs the newest release of your update channel: `latest` has stable releases, `pre-release` also has betas and release candidates. Pick one under **Update channel** in `/config` or in the app under **Settings → About**; both use the same setting. Until you pick, a beta or release candidate follows `pre-release` and a stable release follows `latest`. You can ask for something else:
+`agent update` installs the newest release of your update channel: `latest` has stable releases, `pre-release` also has betas and release candidates. Pick one under **Update channel** in `/config` or in the app under **Settings → About**; both use the same setting. The app has versions and releases of its own, so its number can differ from the CLI's. Until you pick, a beta or release candidate follows `pre-release` and a stable release follows `latest`. You can ask for something else:
 
 ```sh
 agent update --check                       # say whether there is a newer release, change nothing

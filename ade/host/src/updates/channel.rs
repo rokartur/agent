@@ -1,5 +1,5 @@
 //! The channel lives where the Agent CLI keeps it, `update_channel` in `~/.agents/settings.json`, so the app and
-//! `agent update` follow one line of releases. A write changes that key only, under the lock every agent process takes
+//! `agent update` follow one channel, each in its own releases. A write changes that key only, under the lock every agent process takes
 //! (`<file>.lock`), and keeps every other key, known or not, and the file's private mode.
 
 use std::io::Write as _;

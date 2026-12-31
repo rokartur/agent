@@ -1,5 +1,5 @@
-//! Where updates come from: the releases of rokartur/agent as agent.rokartur.com caches them (`site/nginx.conf`), the
-//! same releases and channels as the Agent CLI, without the limits GitHub sets per address. The feed only names a
+//! Where updates come from: the `ade-v` releases of rokartur/agent as agent.rokartur.com caches them (`site/nginx.conf`),
+//! without the limits GitHub sets per address. The list also holds the CLI's releases, tagged `v`. The feed only names a
 //! version; what makes its package trusted is the signature `verify` checks after it lands, so a forged feed can offer
 //! only a build that check refuses.
 //!
@@ -21,6 +21,7 @@ use super::version::{is_newer, is_valid};
 
 /// Laid out as a `Mirror`: `releases.json`, GitHub's list, beside a folder of packages per tag.
 const SITE: &str = "https://agent.rokartur.com/releases/download/";
+const TAG: &str = "ade-v";
 /// The notes shown for an update; older ones are counted, not shown.
 const NOTES_SHOWN: usize = 5;
 /// One release body in the pill, at most.
@@ -55,7 +56,7 @@ pub fn platform() -> Option<Platform> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Source {
-    /// Administrator-selected HTTPS directory with releases.json and signed v<version>/ packages.
+    /// Administrator-selected HTTPS directory with releases.json and signed ade-v<version>/ packages.
     Mirror(String),
     Site,
     /// A folder standing in for the releases, for tests.
@@ -152,7 +153,7 @@ pub fn offer(releases: &Value, include_pre_releases: bool, current: &str, platfo
         .iter()
         .filter(|release| release["draft"] != true)
         .filter(|release| include_pre_releases || release["prerelease"] != true)
-        .filter_map(|release| Some((release["tag_name"].as_str()?.strip_prefix('v')?, release)))
+        .filter_map(|release| Some((release["tag_name"].as_str()?.strip_prefix(TAG)?, release)))
         .filter(|(version, _)| is_valid(version) && (include_pre_releases || !super::version::is_pre_release(version)) && is_newer(version, current))
         .collect();
     newer.sort_by(|(a, _), (b, _)| {
@@ -274,20 +275,29 @@ mod tests {
     }
 
     #[test]
+    fn a_release_of_the_cli_is_neither_offered_nor_in_the_notes() {
+        let own = |tag| release(tag, false, &["ADE-macos-arm64.zip"]);
+        // 0.1.166-beta.2 and earlier carried the app's packages under the CLI's tags.
+        assert_eq!(offer(&json!([own("v0.1.160")]), true, "0.1.149", &MAC, &Source::Site).unwrap(), None);
+        let found = offer(&json!([own("ade-v0.1.170"), own("v0.1.160"), own("ade-v0.1.150")]), true, "0.1.149", &MAC, &Source::Site).unwrap().unwrap();
+        assert_eq!(found.notes.iter().map(|note| note.version.as_str()).collect::<Vec<_>>(), ["0.1.170", "0.1.150"]);
+    }
+
+    #[test]
     fn a_package_comes_from_no_address_the_feed_names_and_needs_a_real_size() {
-        let mut elsewhere = release("v0.1.150", false, &["ADE-macos-arm64.zip"]);
+        let mut elsewhere = release("ade-v0.1.150", false, &["ADE-macos-arm64.zip"]);
         elsewhere["assets"][0]["browser_download_url"] = json!("https://example.com/ADE-macos-arm64.zip");
-        assert_eq!(offer(&json!([elsewhere]), false, "0.1.149", &MAC, &Source::Site).unwrap().unwrap().location, "https://agent.rokartur.com/releases/download/v0.1.150/ADE-macos-arm64.zip");
-        let climbing = release("v0.1.150-../../x", false, &["ADE-macos-arm64.zip"]);
+        assert_eq!(offer(&json!([elsewhere]), false, "0.1.149", &MAC, &Source::Site).unwrap().unwrap().location, "https://agent.rokartur.com/releases/download/ade-v0.1.150/ADE-macos-arm64.zip");
+        let climbing = release("ade-v0.1.150-../../x", false, &["ADE-macos-arm64.zip"]);
         assert_eq!(offer(&json!([climbing]), true, "0.1.149", &MAC, &Source::Site).unwrap(), None);
-        let mut empty = release("v0.1.150", false, &["ADE-macos-arm64.zip"]);
+        let mut empty = release("ade-v0.1.150", false, &["ADE-macos-arm64.zip"]);
         empty["assets"][0]["size"] = json!(0);
         assert_eq!(offer(&json!([empty]), false, "0.1.149", &MAC, &Source::Site).unwrap(), None);
         let local = Source::Local("/feed".into());
-        let mut escaping = release("v0.1.150", false, &["ADE-macos-arm64.zip"]);
+        let mut escaping = release("ade-v0.1.150", false, &["ADE-macos-arm64.zip"]);
         escaping["assets"][0]["browser_download_url"] = json!("../secret.zip");
         assert_eq!(offer(&json!([escaping]), false, "0.1.149", &MAC, &local).unwrap(), None);
-        let mut bare = release("v0.1.150", false, &["ADE-macos-arm64.zip"]);
+        let mut bare = release("ade-v0.1.150", false, &["ADE-macos-arm64.zip"]);
         bare["assets"][0]["browser_download_url"] = json!("ADE-macos-arm64.zip");
         assert_eq!(offer(&json!([bare]), false, "0.1.149", &MAC, &local).unwrap().unwrap().location, std::path::Path::new("/feed").join("ADE-macos-arm64.zip").to_string_lossy());
     }

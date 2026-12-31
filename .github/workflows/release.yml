@@ -1,5 +1,6 @@
 name: release
 
+# The CLI, at tags vX.Y.Z. The desktop app has versions and releases of its own: release-ade.yml.
 on:
   push:
     tags: ["v*"]
@@ -8,18 +9,6 @@ permissions:
   contents: read
 
 jobs:
-  # A release commit with the trailer "CLI-only: true" leaves desktop versions and packages untouched.
-  scope:
-    runs-on: ubuntu-latest
-    outputs:
-      cli_only: ${{ steps.scope.outputs.cli_only }}
-    steps:
-      - uses: actions/checkout@v7
-      - id: scope
-        run: |
-          scope=$(git log -1 --format='%(trailers:key=CLI-only,valueonly)')
-          if [[ "$scope" == true ]]; then echo "cli_only=true" >> "$GITHUB_OUTPUT"; fi
-
   build:
     strategy:
       matrix:
@@ -73,32 +62,15 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         # A semver pre-release tag (v0.3.0-beta.1) must stay off the latest channel.
         run: |
-          case "$GITHUB_REF_NAME" in *-*) prerelease=--prerelease ;; *) prerelease= ;; esac
+          case "$GITHUB_REF_NAME" in
+            *-*) channel=--prerelease; since= ;;
+            *) channel=--latest; since=--exclude-pre-releases ;;
+          esac
+          # GitHub's own pick can be a release of the app.
+          previous=$(gh release list $since --limit 100 --json tagName --jq 'map(.tagName | select(startswith("v")))[0] // empty')
           # The updater and install.sh check a download against this file.
           sha256sum agent-* > SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" agent-* SHA256SUMS --repo "$GITHUB_REPOSITORY" --generate-notes $prerelease
-
-  # The desktop app for the three OSes, packaged and signed by ade.yml, attached to the release publish made.
-  app:
-    needs: scope
-    if: needs.scope.outputs.cli_only != 'true'
-    uses: ./.github/workflows/ade.yml
-    with:
-      release: true
-    secrets: inherit
-
-  app-assets:
-    needs: [publish, app]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: ade-app-*
-          merge-multiple: true
-      - env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" ADE-* Agent.* --repo "$GITHUB_REPOSITORY"
+          gh release create "$GITHUB_REF_NAME" agent-* SHA256SUMS --generate-notes $channel ${previous:+--notes-start-tag "$previous"}

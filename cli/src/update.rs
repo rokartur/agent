@@ -435,6 +435,8 @@ mod tests {
         assert_eq!(latest_version(&releases, false), Ok(Some("9.0.0".into())));
         let without_releases = serve(&[("/releases/latest", 302, "/releases")]);
         assert_eq!(latest_version(&without_releases, false), Ok(Some(CURRENT.into())));
+        let the_app = serve(&[("/releases/latest", 302, "/releases/tag/ade-v9.0.0")]);
+        assert_eq!(latest_version(&the_app, false), Ok(Some(CURRENT.into())));
         let limited = serve(&[("/releases/latest", 429, "")]);
         assert_eq!(latest_version(&limited, false), Err("Cannot check for updates: agent.rokartur.com answered 429.".into()));
         let a_page = serve(&[("/releases/latest", 200, "<!doctype html>")]);
@@ -443,7 +445,7 @@ mod tests {
 
     #[test]
     fn the_pre_release_channel_skips_tags_without_a_published_build() {
-        const TAGS: &str = r#"[{"ref": "refs/tags/v9.0.0"}, {"ref": "refs/tags/v9.1.0-beta.10"}, {"ref": "refs/tags/v9.1.0-beta.2"}, {"ref": "refs/tags/v9.1.0"}]"#;
+        const TAGS: &str = r#"[{"ref": "refs/tags/ade-v9.2.0"}, {"ref": "refs/tags/v9.0.0"}, {"ref": "refs/tags/v9.1.0-beta.10"}, {"ref": "refs/tags/v9.1.0-beta.2"}, {"ref": "refs/tags/v9.1.0"}]"#;
         let releases = serve(&[("/releases/tags.json", 200, TAGS), ("/releases/download/v9.1.0-beta.10/SHA256SUMS", 200, ""), ("/releases/download/v9.0.0/SHA256SUMS", 200, "")]);
         assert_eq!(latest_version(&releases, true), Ok(Some("9.1.0-beta.10".into())));
         let unpublished = serve(&[("/releases/tags.json", 200, TAGS)]);

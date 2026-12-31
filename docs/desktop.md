@@ -105,7 +105,7 @@ The app never installs an older version. To go back, [choose a version](features
 Agent 0.1.138 and earlier cannot update to the new app by itself. Install it by hand once; after that it updates itself.
 
 1. Quit the old app.
-2. Download the package for your system from the [releases page](https://github.com/rokartur/agent/releases): `Agent.dmg` for macOS, `Agent.exe` for Windows, and for Linux `Agent.deb`, `Agent.rpm` or `Agent.AppImage`. A beta is marked **Pre-release**.
+2. On the [releases page](https://github.com/rokartur/agent/releases), find the newest release whose tag starts with `ade-v`; the others are the CLI. Download the package for your system: `Agent.dmg` for macOS, `Agent.exe` for Windows, and for Linux `Agent.deb`, `Agent.rpm` or `Agent.AppImage`. A beta is marked **Pre-release**.
 3. On macOS, open it, drag Agent to **Applications** and replace the old one. On Windows, run it. On Linux, install it with `sudo apt install ./Agent.deb` or `sudo dnf install ./Agent.rpm`, or make the AppImage executable with `chmod +x Agent.AppImage` and start it. All three need glibc 2.39 or later, as in Ubuntu 24.04, and the AppImage needs WebKitGTK 4.1 installed. Delete the old `Agent` folder when you no longer need it.
 
 The Linux packages do not update themselves: download the new one. For a Linux app that does, unpack `ADE-linux-x86_64.tar.gz` where you keep apps and start `ade-tauri` in the `ADE` folder.
