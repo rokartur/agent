@@ -18,6 +18,8 @@ async-lock = "3"
 smol = "2"
 url = "2"
 dirs = "7"
+# Compresses what a phone or a browser gets; already in the tree through the CLI.
+flate2 = "1"
 sysinfo = { version = "0.31.4", default-features = false, features = ["system", "disk"] }
 tempfile = "3"
 aes = "0.9"
