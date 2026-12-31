@@ -123,13 +123,7 @@ function Start({ view, go, acts, into = "" }: PageProps & { into?: string }) {
                 <button type="button" className="bots-link" onClick={() => go({ page: "import", id: one.id })}>
                   {one.name}
                 </button>
-                <span className="bots-quiet">
-                  {one.applied && !one.applied.undone
-                    ? `In ${view.bots.find((bot) => bot.id === one.bot)?.name ?? "a removed bot"}`
-                    : one.analysis.stopped
-                      ? "Stopped"
-                      : PHASE[one.analysis.phase]}
-                </span>
+                <span className="bots-quiet">{whereItIs(one, view)}</span>
                 <time className="bots-quiet">{formatWhen(one.updated)}</time>
               </li>
             ))}
@@ -220,6 +214,13 @@ function Start({ view, go, acts, into = "" }: PageProps & { into?: string }) {
       ))}
     </>
   );
+}
+
+function whereItIs({ applied, analysis, bot }: Import, view: PageProps["view"]) {
+  if (applied && !applied.undone) return `In ${view.bots.find((each) => each.id === bot)?.name ?? "a removed bot"}`;
+  if (analysis.stopped) return "Stopped";
+  if (analysis.phase === "done") return "Read, not in a bot yet";
+  return PHASE[analysis.phase];
 }
 
 function Package({
@@ -350,6 +351,7 @@ function One(props: PageProps & { one: Import }) {
           </p>
         )}
       </section>
+      {done && <Preview {...props} one={one} />}
       <section aria-label="Conversations">
         <div className="bots-subhead">
           <h2>Conversations</h2>
@@ -375,7 +377,6 @@ function One(props: PageProps & { one: Import }) {
         </ul>
       </section>
       {analysis.findings.length > 0 && <Findings one={one} />}
-      {done && <Preview {...props} one={one} />}
       {applied && (
         <section aria-label={t("Undo")} className="bots-card">
           <p>
@@ -590,6 +591,41 @@ function Preview({ one, view, acts, go }: PageProps & { one: Import }) {
       {head}
       {plan.isError && <p role="alert">{String(plan.error)}</p>}
       {open.length === 0 && <Empty title="Everything is there already." />}
+      <div className="bots-card">
+        <Checkbox
+          label="Switch its routines on at once"
+          description="Off by default, so a routine does not run twice while Grok Bot still has it."
+          checked={enable}
+          onCheckedChange={(on) => setEnable(on === true)}
+        />
+        <footer>
+          <Button
+            disabled={!taken.length || view.read_only || !!acts.busy || plan.isError}
+            onClick={() =>
+              void acts
+                .run(
+                  () =>
+                    importApply(
+                      one.id,
+                      bot,
+                      taken.map((item) => item.id),
+                      enable,
+                    ),
+                  "Imported.",
+                  "apply",
+                )
+                .then((result) => {
+                  if (!result) return;
+                  setChanged({});
+                  go({ page: "bot", id: result.made, tab: "memory" });
+                })
+            }
+          >
+            {`Import ${taken.length} of ${open.length}`}
+          </Button>
+          {view.read_only && <span className="bots-quiet">Bots are read-only.</span>}
+        </footer>
+      </div>
       {sections.map((section) => {
         const list = items.filter((item) => item.section === section);
         const own = list.filter((item) => item.change !== "same");
@@ -632,41 +668,6 @@ function Preview({ one, view, acts, go }: PageProps & { one: Import }) {
           </ul>
         </section>
       )}
-      <div className="bots-card">
-        <Checkbox
-          label="Switch its routines on at once"
-          description="Off by default, so a routine does not run twice while Grok Bot still has it."
-          checked={enable}
-          onCheckedChange={(on) => setEnable(on === true)}
-        />
-        <footer>
-          <Button
-            disabled={!taken.length || view.read_only || !!acts.busy || plan.isError}
-            onClick={() =>
-              void acts
-                .run(
-                  () =>
-                    importApply(
-                      one.id,
-                      bot,
-                      taken.map((item) => item.id),
-                      enable,
-                    ),
-                  "Imported.",
-                  "apply",
-                )
-                .then((result) => {
-                  if (!result) return;
-                  setChanged({});
-                  go({ page: "bot", id: result.made, tab: "memory" });
-                })
-            }
-          >
-            {`Import ${taken.length} of ${open.length}`}
-          </Button>
-          {view.read_only && <span className="bots-quiet">Bots are read-only.</span>}
-        </footer>
-      </div>
     </section>
   );
 }

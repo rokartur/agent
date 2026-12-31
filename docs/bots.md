@@ -133,6 +133,6 @@ Grok Bot documents no export or API, so the import works on files. The import pa
 
 1. **Look inside** shows the messages, dates, attachments and gaps. An export that was cut off never reads as complete.
 2. **Import and read** has an agent read the whole history in parts. You can stop and go on later.
-3. The preview lists rules, facts, open points and routines with their sources, and what a later message replaced. Accept all or some. Quotes and one-time requests stay in the history.
+3. The preview lists rules, facts, open points and routines with their sources, and what a later message replaced. Accept all or some, then press **Import**: only that makes the bot. Quotes and one-time requests stay in the history.
 
 Routines arrive switched off, and a routine without a time zone asks for one. Passwords, sign-ins and past approvals do not come along. Importing again adds only new messages and keeps your edits. **Undo** removes what the import added and keeps your own changes and the earlier history.
