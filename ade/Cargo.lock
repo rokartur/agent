@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "ade"
-version = "0.1.166-beta.2"
+version = "0.1.0-beta.3"
 dependencies = [
  "ade-core",
  "ade-host",
@@ -43,14 +43,14 @@ dependencies = [
 
 [[package]]
 name = "ade-agent"
-version = "0.1.166-beta.2"
+version = "0.1.0-beta.3"
 dependencies = [
  "agent",
 ]
 
 [[package]]
 name = "ade-core"
-version = "0.1.166-beta.2"
+version = "0.1.0-beta.3"
 dependencies = [
  "ashpd",
  "async-channel",
@@ -86,7 +86,7 @@ dependencies = [
 
 [[package]]
 name = "ade-host"
-version = "0.1.166-beta.2"
+version = "0.1.0-beta.3"
 dependencies = [
  "ade-core",
  "aes",
