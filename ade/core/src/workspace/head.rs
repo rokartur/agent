@@ -47,7 +47,8 @@ fn checked_out(top: &Path, user: u32) -> Option<Option<String>> {
             return None;
         }
     }
-    let common = read(&git.join("commondir")).map_or_else(|| git.clone(), |common| git.join(common.trim_end_matches(['\n', '\r'])));
+    let pointer = git.join("commondir");
+    let common = if pointer.symlink_metadata().is_ok() { git.join(read(&pointer)?.trim_end_matches(['\n', '\r'])) } else { git.clone() };
     if !common.join("objects").is_dir() || !common.join("refs").is_dir() {
         return None;
     }
@@ -65,9 +66,9 @@ fn checked_out(top: &Path, user: u32) -> Option<Option<String>> {
     (missing || read(&branch).is_some_and(|commit| is_commit(&commit))).then(|| Some(name.to_string()))
 }
 
-/// The text of a small regular file: a link or a pipe in a stranger's repository could lead anywhere or never end.
+/// The text of a small regular file that is not empty: a link or a pipe in a stranger's repository could lead anywhere or never end.
 fn read(path: &Path) -> Option<String> {
-    path.symlink_metadata().ok().filter(|meta| meta.is_file() && meta.len() < 1 << 16)?;
+    path.symlink_metadata().ok().filter(|meta| meta.is_file() && (1..1 << 16).contains(&meta.len()))?;
     std::fs::read_to_string(path).ok()
 }
 
@@ -183,6 +184,15 @@ mod tests {
         is_asked(&bare, &[], Some("main"));
         std::fs::create_dir_all(repo.join("empty/.git")).unwrap();
         is_asked(&repo.join("empty"), &[], Some("main"));
+
+        let common = repo.join(".git/commondir");
+        std::fs::write(&common, "").unwrap();
+        is_asked(&repo, &[], None);
+        std::fs::remove_file(&common).unwrap();
+        std::fs::write(outside.join("here"), ".\n").unwrap();
+        std::os::unix::fs::symlink(outside.join("here"), &common).unwrap();
+        is_asked(&repo, &[], Some("main"));
+        std::fs::remove_file(&common).unwrap();
 
         git(&repo, &["symbolic-ref", "refs/heads/alias", "refs/heads/main"]).unwrap();
         git(&repo, &["symbolic-ref", "HEAD", "refs/heads/alias"]).unwrap();
