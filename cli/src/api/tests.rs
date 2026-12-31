@@ -678,9 +678,10 @@ fn a_usagefleet_pool_gets_plain_messages_at_its_own_server_and_reports_stacked_w
     });
     let home = std::env::temp_dir().join(format!("agent-pool-{}", std::process::id()));
     let mut client = Client::new(&home).unwrap();
-    // Anthropic's own endpoint takes gzip; the pool's must not get it.
+    // Anthropic's own endpoint takes gzip and threads; a pool whose server does not name them must not get them.
     client.anthropic_base = ANTHROPIC_API.into();
     client.state.lock().unwrap().message_threads = true;
+    client.state.lock().unwrap().pool_threads = true;
     client.reload(vec![Account { provider: accounts::POOL.into(), name: "fleet".into(), secret: Secret::Pool { url, token: "uf_1".into() } }]);
     *client.catalog.write().unwrap() = vec![Model { provider: accounts::POOL.into(), id: "usagefleet/claude/claude".into(), ..Model::default() }].into();
 
@@ -697,7 +698,6 @@ fn a_usagefleet_pool_gets_plain_messages_at_its_own_server_and_reports_stacked_w
     assert!(head.starts_with("post /api/v1/pool/v1/messages "), "{head}");
     assert!(head.contains("x-api-key: uf_1\r\n") && head.contains(&format!("x-session-id: {}\r\n", client.cache_key)) && !head.contains("content-encoding"), "{head}");
     let body: Value = serde_json::from_str(&body).unwrap();
-    // A thread would not survive the pool moving the session to another subscription.
     assert!(body["model"] == "claude" && body.get("thread").is_none(), "{body}");
     let usage = client.account_usage(accounts::POOL, "fleet").unwrap();
     assert_eq!((usage.seven_day, usage.percent(usage.seven_day)), (40.0, "80% of 200%".into()));
@@ -787,8 +787,10 @@ fn a_request_over_the_pools_size_limit_fails_without_an_upload() {
     let (url, requests) = mock_pool(r#"{"data":[]}"#);
     let home = std::env::temp_dir().join(format!("agent-pool-too-large-{}", std::process::id()));
     let client = Client::new(&home).unwrap();
-    client.reload(vec![Account { provider: accounts::POOL.into(), name: "fleet".into(), secret: Secret::Pool { url, token: "uf_1".into() } }]);
+    client.reload(vec![Account { provider: accounts::POOL.into(), name: "fleet".into(), secret: Secret::Pool { url: url.clone(), token: "uf_1".into() } }]);
     *client.catalog.write().unwrap() = vec![Model { provider: accounts::POOL.into(), id: "usagefleet/claude/claude".into(), ..Model::default() }].into();
+    // Gzipped it would be 32 KB, but the server counts the plain body.
+    client.state.lock().unwrap().pools.insert(url, PoolServer { gzip: true, ..PoolServer::default() });
     let mut request = turn(&[user(&"x".repeat(pool_upload::MAX_BODY))]);
     request["model"] = json!("usagefleet/claude/claude");
 
@@ -797,6 +799,99 @@ fn a_request_over_the_pools_size_limit_fails_without_an_upload() {
 
     assert!(sent.is_err_and(|error| error.starts_with(TOO_LARGE)));
     assert!(requests.try_recv().is_err());
+}
+
+const NEW_POOL: &str = "x-usagefleet-pool-accepts: gzip, message-threads\r\n";
+
+/// A client on a pool whose server gives `replies` as status, headers and body; the model list, already asked for, came
+/// with the first one's headers. Each request goes to the receiver decoded, after whether it was gzipped.
+fn pool_client(home: &Path, replies: &[(u16, &'static str, &str)]) -> (Client, std::sync::mpsc::Receiver<(bool, Value)>) {
+    use std::io::{BufRead, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let (seen, requests) = std::sync::mpsc::channel();
+    let mut replies: Vec<(u16, &str, String)> = replies.iter().map(|(status, headers, body)| (*status, *headers, body.to_string())).collect();
+    replies.insert(0, (200, replies[0].1, r#"{"data":[{"id":"gpt-9","owned_by":"codex"}]}"#.into()));
+    std::thread::spawn(move || {
+        for (status, headers, body) in replies {
+            let mut stream = listener.accept().unwrap().0;
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let (mut head, mut length) = (String::new(), 0);
+            while reader.read_line(&mut head).unwrap() > 2 {
+                if let Some(value) = head.lines().last().unwrap().to_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap();
+                }
+            }
+            let mut request = vec![0; length];
+            reader.read_exact(&mut request).unwrap();
+            let gzip = head.to_lowercase().contains("content-encoding: gzip\r\n");
+            if gzip {
+                let mut plain = Vec::new();
+                flate2::read::GzDecoder::new(&request[..]).read_to_end(&mut plain).unwrap();
+                request = plain;
+            }
+            if head.starts_with("POST") {
+                seen.send((gzip, serde_json::from_slice(&request).unwrap())).unwrap();
+            }
+            write!(stream, "HTTP/1.1 {status} X\r\n{headers}content-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
+        }
+    });
+    let client = Client::new(home).unwrap();
+    let account = Account { provider: accounts::POOL.into(), name: "fleet".into(), secret: Secret::Pool { url, token: "uf_1".into() } };
+    client.list_models(&account).unwrap();
+    client.reload(vec![account]);
+    let pool_model = |id: &str| Model { provider: accounts::POOL.into(), id: id.into(), ..Model::default() };
+    *client.catalog.write().unwrap() = vec![pool_model("usagefleet/claude/claude"), pool_model("usagefleet/codex/gpt-9")].into();
+    client.state.lock().unwrap().pool_threads = true;
+    (client, requests)
+}
+
+/// Sends `turns` turns of one conversation, and gives per request that reached the pool: gzipped, thread, messages.
+fn pool_turns(name: &str, turns: usize, replies: &[(u16, &'static str, &str)]) -> Value {
+    let home = std::env::temp_dir().join(format!("agent-pool-{name}-{}", std::process::id()));
+    let (client, requests) = pool_client(&home, replies);
+    let mut thread = MessageThread::default();
+    let mut history = vec![user("ls")];
+    for _ in 0..turns {
+        let mut request = turn(&history);
+        request["model"] = json!("usagefleet/claude/claude");
+        let reply = client.send_in_thread(&request, &mut thread, &AtomicBool::new(false), true, &mut |_| {}).unwrap();
+        history.extend([reply.message, user("next")]);
+    }
+    std::fs::remove_dir_all(&home).ok();
+    requests.try_iter().map(|(gzip, body)| json!([gzip, body["thread"]["type"], body["messages"].as_array().unwrap().len()])).collect()
+}
+
+#[test]
+fn a_pool_that_takes_gzip_and_threads_gets_only_the_new_messages_from_the_second_request_on() {
+    let (first, second, third) = (ended_turn("msg_1"), ended_turn("msg_2"), ended_turn("msg_3"));
+    // A gateway's 502 says nothing about the server; the 404 is the pool moving the session to another subscription.
+    let sent = pool_turns("threads", 3, &[(200, NEW_POOL, &first), (502, "", "Bad gateway"), (200, NEW_POOL, &second), (404, NEW_POOL, THREAD_NOT_FOUND), (200, NEW_POOL, &third)]);
+    assert_eq!(sent, json!([[true, "create", 1], [true, "continue", 1], [true, "continue", 1], [true, "continue", 1], [true, "create", 5]]));
+}
+
+#[test]
+fn an_older_server_in_a_pools_place_gets_the_whole_conversation_plain_and_no_gzip_again() {
+    let (first, second, third) = (ended_turn("msg_1"), ended_turn("msg_2"), ended_turn("msg_3"));
+    for (name, status) in [("bad-json", 400), ("bad-encoding", 415)] {
+        let sent = pool_turns(name, 3, &[(200, NEW_POOL, &first), (status, "", r#"{"error":"invalid json"}"#), (200, NEW_POOL, &second), (200, NEW_POOL, &third)]);
+        assert_eq!(sent, json!([[true, "create", 1], [true, "continue", 1], [false, null, 3], [false, "create", 5]]), "{status}");
+    }
+}
+
+#[test]
+fn a_gpt_model_on_a_pool_goes_gzipped_without_a_thread_and_its_own_400_is_not_sent_again() {
+    let home = std::env::temp_dir().join(format!("agent-pool-gpt-{}", std::process::id()));
+    let (client, requests) = pool_client(&home, &[(400, NEW_POOL, INVALID_REQUEST)]);
+    let mut request = turn(&[user("ls")]);
+    request["model"] = json!("usagefleet/codex/gpt-9");
+    let sent = client.send_in_thread(&request, &mut MessageThread::default(), &AtomicBool::new(false), true, &mut |_| {});
+    std::fs::remove_dir_all(&home).ok();
+
+    assert!(sent.is_err_and(|error| error.starts_with("API error 400")));
+    let sent: Vec<(bool, Value)> = requests.try_iter().collect();
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].0 && sent[0].1.get("thread").is_none() && sent[0].1.get("input").is_some(), "{sent:?}");
 }
 
 #[test]
@@ -1570,6 +1665,7 @@ fn threads_stay_off_behind_headroom_or_another_anthropic_base_url() {
     client.configure(&settings);
     std::fs::remove_dir_all(&home).ok();
     assert!(!client.message_threads());
+    assert!(client.state.lock().unwrap().pool_threads, "a pool is another server");
 }
 
 #[test]

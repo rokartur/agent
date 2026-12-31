@@ -49,6 +49,10 @@ const RETRY_DELAYS_SECS: [u64; 4] = [0; 4];
 const THINKING_BETA: &str = "thinking-binding-controls-2026-08-01";
 const MESSAGE_THREADS_BETA: &str = "message-threads-2026-08-12";
 const ANTHROPIC_API: &str = "https://api.anthropic.com";
+/// What a UsageFleet server takes, as `gzip, message-threads`, on every answer of its pool; older servers never send it.
+const POOL_ACCEPTS: &str = "x-usagefleet-pool-accepts";
+/// The `ApiError::code` of a gzipped body that a pool's server could not read.
+const GZIP_REFUSED: &str = "gzip_refused";
 /// pi-ai sends OAuth requests as Claude Code: this user agent, its beta flags and its identity as the first system block.
 pub const CLAUDE_CODE_USER_AGENT: &str = "claude-cli/2.1.321";
 const CLAUDE_CODE_IDENTITY: &str = "You are Claude Code, Anthropic's official CLI for Claude.";
@@ -122,6 +126,10 @@ struct State {
     agy_off: bool,
     /// The setting is on and Anthropic requests go straight to its API, which a thread needs.
     message_threads: bool,
+    /// The setting alone: a pool's requests pass neither headroom nor ANTHROPIC_BASE_URL.
+    pool_threads: bool,
+    /// By URL, what each pool's server last said it takes.
+    pools: HashMap<String, PoolServer>,
     /// The API refused async tools though the model lists them, as it does for a HIPAA organization.
     async_tools_refused: bool,
     /// Server-side web tools tier for Anthropic (latest -> basic -> local on refusal).
@@ -132,6 +140,14 @@ struct State {
     local_web_search: bool,
     /// The most paid Anthropic searches one WebSearch call may make.
     web_search_max_uses: Option<u64>,
+}
+
+#[derive(Default)]
+struct PoolServer {
+    gzip: bool,
+    threads: bool,
+    /// Kept for the whole process, so servers of two versions behind one URL cannot refuse body after body.
+    gzip_refused: bool,
 }
 
 #[derive(Default)]
@@ -271,6 +287,7 @@ impl Client {
         state.headroom_token = settings.headroom_token.clone();
         // Headroom rewrites each request's whole history, and a proxy at ANTHROPIC_BASE_URL may drop the thread field or its beta.
         state.message_threads = settings.message_threads && state.headroom.is_none() && self.anthropic_base == ANTHROPIC_API;
+        state.pool_threads = settings.message_threads;
         state.provider_order = settings.sort_providers(&models::PROVIDERS);
         state.custom_providers = settings.custom_providers.clone();
     }
@@ -357,7 +374,7 @@ impl Client {
         self.send_on_account(request, None, abort, on_delta, true)
     }
 
-    /// Like `send`, inside `thread` when `message_threads` is on and the request goes straight to Anthropic.
+    /// Like `send`, inside `thread` when `message_threads` is on and the request goes straight to Anthropic or to a pool that takes threads.
     /// `shown` false: streamed text went nowhere it cannot be taken back (stdout), so a reply cut off partway is retried.
     pub fn send_in_thread(&self, request: &Value, thread: &mut MessageThread, abort: &AtomicBool, shown: bool, on_delta: &mut dyn FnMut(Delta)) -> Result<Reply, String> {
         self.send_on_account(request, Some(thread), abort, on_delta, shown)
@@ -422,12 +439,15 @@ impl Client {
             };
             let (threaded, async_tools, anthropic_web_tools, codex_web_search) = {
                 let state = self.state.lock().unwrap();
-                // A thread lives on one Claude subscription, and a pool moves a session between its own.
                 let messages = matches!(account.provider.as_str(), "anthropic" | accounts::POOL);
                 let is_anthropic = account.provider == "anthropic" || (account.provider == accounts::POOL && models::pool_claude(request["model"].as_str().unwrap_or_default()));
                 let web_tools = if is_anthropic { state.anthropic_web_tools } else { request::AnthropicWebTools::Local };
                 let codex_web = (account.provider == "openai-codex" || (account.provider == accounts::POOL && !is_anthropic)) && !state.codex_web_search_refused;
-                (account.provider == "anthropic" && state.message_threads, messages && model.async_tools && !state.async_tools_refused, web_tools, codex_web)
+                let threaded = match &account.secret {
+                    Secret::Pool { url, .. } => is_anthropic && state.pool_threads && state.pools.get(url).is_some_and(|pool| pool.threads),
+                    _ => account.provider == "anthropic" && state.message_threads,
+                };
+                (threaded, messages && model.async_tools && !state.async_tools_refused, web_tools, codex_web)
             };
             let downgraded;
             let sending = if async_tools {
@@ -449,6 +469,9 @@ impl Client {
                 }
                 Err(error) => error,
             };
+            if error.code == GZIP_REFUSED {
+                continue;
+            }
             // A retry streams the whole reply again, and text already shown (stdout in --print) cannot be taken back.
             if streamed && shown {
                 return Err(format!("{} The reply broke off partway and was not retried.", error.message));
@@ -1060,7 +1083,10 @@ impl Client {
             drop_blocks(&mut body, codex::is_reasoning);
         }
         // Other Messages servers and the headroom proxy may not read a compressed body.
-        let gzip = account.provider == "anthropic" && custom.is_none() && headroom.is_none() && self.anthropic_base == ANTHROPIC_API;
+        let gzip = match &account.secret {
+            Secret::Pool { url, .. } => self.state.lock().unwrap().pools.get(url).is_some_and(|pool| pool.gzip && !pool.gzip_refused),
+            _ => account.provider == "anthropic" && custom.is_none() && headroom.is_none() && self.anthropic_base == ANTHROPIC_API,
+        };
         let hint = headroom.map(|url| format!(" Is `headroom proxy` running on {url}?")).unwrap_or_default();
         Ok(Outgoing { call, body, parser, hint, gzip })
     }
@@ -1079,18 +1105,25 @@ impl Client {
         if account.is_pool() && body.len() > pool_upload::MAX_BODY {
             return Err(ApiError::fatal(format!("{TOO_LARGE}: the request is {}; the pool takes up to 32 MB.", crate::tools::format_size(body.len()))));
         }
+        let (call, body) = if gzip { (call.header("content-encoding", "gzip"), gzipped(body.as_bytes())) } else { (call, body.into_bytes()) };
         let sent = if let Secret::Pool { url, .. } = &account.secret
             && body.len() >= pool_upload::THRESHOLD
         {
-            let mut upload = pool_upload::Upload::new(&self.home, url, body.as_bytes(), abort).map_err(|e| ApiError::fatal(e.to_string()))?;
+            let mut upload = pool_upload::Upload::new(&self.home, url, &body, abort).map_err(|e| ApiError::fatal(e.to_string()))?;
             call.config().timeout_send_body(Some(STREAM_IDLE)).build().header("content-length", body.len()).send(ureq::SendBody::from_reader(&mut upload))
-        } else if gzip {
-            call.header("content-encoding", "gzip").send(gzipped(body.as_bytes()))
         } else {
             call.send(body)
         };
         let response = sent.map_err(|e| ApiError::retryable(format!("Request failed: {e}.{hint}")))?;
         let status = response.status().as_u16();
+        if let Secret::Pool { url, .. } = &account.secret {
+            self.keep_pool_accepts(url, &response);
+            // The server says on every answer that it reads gzip, so an older one took its place.
+            if gzip && matches!(status, 400 | 415) && !pool_accepts(&response, "gzip") {
+                self.state.lock().unwrap().pools.entry(url.clone()).or_default().gzip_refused = true;
+                return Err(ApiError { code: GZIP_REFUSED.into(), ..ApiError::fatal(format!("API error {status}: the pool refused a gzipped request.")) });
+            }
+        }
         if ((account.provider == "anthropic" && account.is_oauth()) || account.is_pool())
             && let Some(mut usage) = accounts::parse_claude_headers(response.headers())
         {
@@ -1120,6 +1153,17 @@ impl Client {
             Parser::OpenAiChat => openai_chat::parse_stream(&mut reader, abort, on_delta),
             Parser::Codex => codex::parse_stream(&mut reader, abort, on_delta),
         }
+    }
+
+    fn keep_pool_accepts(&self, url: &str, response: &ureq::http::Response<ureq::Body>) {
+        // A gateway in front of the server answers 502 for it without the header.
+        if response.status().is_server_error() && !response.headers().contains_key(POOL_ACCEPTS) {
+            return;
+        }
+        let mut state = self.state.lock().unwrap();
+        let pool = state.pools.entry(url.to_string()).or_default();
+        pool.gzip = pool_accepts(response, "gzip");
+        pool.threads = pool_accepts(response, "message-threads");
     }
 
     /// Subscriptions, then API keys, by provider order, each provider's accounts in the priority order failover tries them.
@@ -1568,7 +1612,7 @@ pub struct ApiError {
     /// 429, or 529 that names a quota: the account is out, another one may not be.
     pub quota: bool,
     /// Anthropic's `error.details.error_code`, such as `thread_not_found`, else its `error.type`
-    /// (`invalid_request_error` for a 400 without a code); empty when the error has neither.
+    /// (`invalid_request_error` for a 400 without a code); empty when the error has neither. Or `GZIP_REFUSED`.
     pub code: String,
 }
 
@@ -1602,6 +1646,11 @@ struct Outgoing {
     hint: String,
     /// The body goes out gzipped, as Claude Code's does.
     gzip: bool,
+}
+
+fn pool_accepts(response: &ureq::http::Response<ureq::Body>, what: &str) -> bool {
+    let accepts = response.headers().get(POOL_ACCEPTS).and_then(|value| value.to_str().ok()).unwrap_or_default();
+    accepts.split(',').any(|name| name.trim() == what)
 }
 
 fn gzipped(bytes: &[u8]) -> Vec<u8> {

@@ -203,7 +203,10 @@ impl Client {
             (Secret::ApiKey(key), "anthropic") => http.get(format!("{}/v1/models?limit=1000", self.anthropic_base)).header("anthropic-version", "2023-06-01").header("x-api-key", key),
             (Secret::Pool { url, token }, _) => {
                 let list = format!("{url}/api/v1/pool/v1/models");
-                let mut listed = fetch_models(http.get(&list).header("x-api-key", token), models::parse_pool_openai)?;
+                let first = ask_models(http.get(&list).header("x-api-key", token))?;
+                // The pool's first answer to this process, so a session's first request can already go by it.
+                self.keep_pool_accepts(url, &first);
+                let mut listed = read_models(first, models::parse_pool_openai)?;
                 // Only Anthropic's own list gives a Claude model's context window and async tools.
                 if listed.iter().any(|m| models::pool_claude(&m.id)) {
                     listed.retain(|m| !models::pool_claude(&m.id));
@@ -316,8 +319,15 @@ fn custom_models(provider: &CustomProvider, key: &str) -> Result<Vec<Model>, Str
 }
 
 pub(super) fn fetch_models(request: ureq::RequestBuilder<ureq::typestate::WithoutBody>, parse: impl Fn(&Value) -> Vec<Model>) -> Result<Vec<Model>, String> {
+    read_models(ask_models(request)?, parse)
+}
+
+fn ask_models(request: ureq::RequestBuilder<ureq::typestate::WithoutBody>) -> Result<ureq::http::Response<ureq::Body>, String> {
     // Asked for here only: ureq's `gzip` feature would ask on streamed replies too, which a proxy may then hold back.
-    let mut response = request.header("accept-encoding", "gzip").call().map_err(|e| format!("Model list request failed: {e}."))?;
+    request.header("accept-encoding", "gzip").call().map_err(|e| format!("Model list request failed: {e}."))
+}
+
+fn read_models(mut response: ureq::http::Response<ureq::Body>, parse: impl Fn(&Value) -> Vec<Model>) -> Result<Vec<Model>, String> {
     if response.headers().get("content-encoding").is_some_and(|encoding| encoding.as_bytes().eq_ignore_ascii_case(b"gzip")) {
         // As a body again, so `read_to_string` counts its 10 MB limit in decoded bytes.
         response = response.map(|body| ureq::Body::builder().reader(flate2::read::MultiGzDecoder::new(body.into_reader())));
