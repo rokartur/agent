@@ -170,7 +170,12 @@ fn skill_documents(scope: &Scope) -> Vec<AgentDocument> {
 }
 
 fn document(kind: AgentDocumentKind, name: String, description: String, path: &Path, global: bool) -> AgentDocument {
-    AgentDocument { kind, name, description, path: path.display().to_string(), global, missing: false, read_only: false, hidden: false }
+    AgentDocument { kind, name, description, path: native(path), global, missing: false, read_only: false, hidden: false }
+}
+
+/// Windows keeps the `/` of a joined ".agents/prompts", and the page compares paths as text.
+fn native(path: &Path) -> String {
+    path.components().collect::<PathBuf>().display().to_string()
 }
 
 fn markdown(dir: &Path, out: &mut Vec<PathBuf>, visited: &mut HashSet<PathBuf>) {
@@ -342,11 +347,11 @@ mod tests {
     }
 
     fn save(scope: &Scope, path: &Path, expected: Option<&str>, text: &str) -> Result<String, String> {
-        change(scope, AgentDocumentChange::Save { path: path.display().to_string(), expected: expected.map(String::from), text: text.into() })
+        change(scope, AgentDocumentChange::Save { path: native(path), expected: expected.map(String::from), text: text.into() })
     }
 
     fn remove(scope: &Scope, path: &Path) -> Result<String, String> {
-        change(scope, AgentDocumentChange::Delete { path: path.display().to_string() })
+        change(scope, AgentDocumentChange::Delete { path: native(path) })
     }
 
     #[test]
