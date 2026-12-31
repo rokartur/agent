@@ -114,6 +114,7 @@ pub(crate) fn launch(store: &Store, meta: &ade_core::store::SessionMeta, launch:
     environment(launch, &settings);
     script(store, &settings, "acp").map(Some)
 }
+#[tauri::command]
 pub fn provider_opencode(store: State<Mutex<Store>>, sessions: State<crate::ipc::Sessions>, probes: State<Probes>, value: Option<Value>) -> Result<Value, String> {
     let mut store = store.lock().unwrap();
     let mut saved = settings(&store)?;
@@ -139,6 +140,7 @@ pub fn provider_opencode(store: State<Mutex<Store>>, sessions: State<crate::ipc:
     }
     Ok(json!({"transport":saved.transport,"url":saved.url,"configured":!saved.password.is_empty(),"background":saved.background}))
 }
+#[tauri::command]
 pub fn provider_opencode_update(store: State<Mutex<Store>>, sessions: State<crate::ipc::Sessions>, confirmed: bool) -> Result<TerminalCommand, String> {
     let store = store.lock().unwrap();
     config::changeable(&store, "opencode", "OpenCode")?;

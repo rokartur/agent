@@ -1,48 +1,116 @@
-//! Agent's desktop app: the window over `ade-host`.
+//! Agent's desktop app: a Tauri window in the system's web view over `ade-host`.
 
 // No console beside the window; a debug build keeps it for what it prints.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod a11y;
 mod app_icon;
 mod badge;
-mod bench;
-mod broadcast;
 mod chooser;
-mod clipboard;
-#[cfg(not(target_os = "macos"))]
-mod hiding;
-mod highlight;
-mod host;
-mod i18n;
-mod live;
-mod look;
+mod commands;
+mod drops;
+#[cfg(target_os = "macos")]
+mod keyboard;
+mod menu;
+#[cfg(not(windows))]
+mod notices;
 mod pages;
-mod prefs;
-mod query;
-mod recovery;
+#[cfg(test)]
+mod permissions;
+mod shell;
 mod storage;
-mod textmate;
-mod ui;
+mod theme;
+mod turns;
+#[cfg_attr(not(target_os = "macos"), path = "voices_other.rs")]
+mod voices;
+mod window;
 
+use std::path::Path;
 use std::process::exit;
-use std::time::Instant;
+use std::sync::{Arc, Mutex};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use ade_core::store::Store;
-use ade_host::shell::{self, PRODUCT};
+use ade_host::shell::AppHandle as Host;
 use ade_host::{Refused, desktop};
-use gpui_kit::component::TitleBar;
-use gpui_kit::prelude::*;
-use gpui_kit::{App, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions, point, px, size};
+use serde::Serialize;
+use serde_json::{Value, json};
+use tauri::{RunEvent, State};
 
-/// On Linux through X11, also on a Wayland desktop, as the versions on Chromium were: a browser tab is an X11 window
-/// inside this one, and Wayland has nothing like it.
-fn application() -> gpui_kit::Application {
-    #[cfg(target_os = "linux")]
-    if std::env::var_os("DISPLAY").is_some_and(|display| !display.is_empty()) && std::env::var_os("GPUI_HEADLESS").is_none() {
-        return gpui_kit::platform::linux(gpui_kit::WindowingModes::X11);
+/// A bench the page runs, then reports with `first_paint` or `finish_bench`, and the app quits. `web/bench/run.ts` reads
+/// the marks and the report from stdout.
+#[derive(Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Bench {
+    /// `--bench-start`: the milliseconds to the first painted frame.
+    Start,
+    /// `--bench-streams`: 8 fake agents stream at once, then nothing happens.
+    Streams,
+    /// `--bench-terminal`: a terminal printing 10 MB/s, the time from a key to its painted echo, then 16 full terminals.
+    Terminal,
+}
+
+struct Launch {
+    started: Instant,
+    bench: Option<Bench>,
+}
+
+#[derive(Serialize)]
+struct LaunchInfo {
+    bench: Option<Bench>,
+    /// This app as a fake ACP agent, for the benches.
+    fake_agent: [String; 2],
+    phones: bool,
+}
+
+#[tauri::command]
+fn version() -> &'static str {
+    ade_host::version()
+}
+
+/// The page asks this first: from here on it answers a question whether to quit, and has taken over what was kept for it.
+#[tauri::command]
+fn launch(launch: State<Launch>) -> Result<LaunchInfo, String> {
+    window::answers();
+    if launch.bench.is_none() {
+        storage::taken(&ade_host::root());
     }
-    gpui_kit::application()
+    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+    Ok(LaunchInfo { bench: launch.bench, fake_agent: [exe.to_string_lossy().into_owned(), "--fake-agent".into()], phones: ade_host::features::phones() })
+}
+
+/// The page calls this on its first frame on screen.
+#[tauri::command]
+fn first_paint(host: Host, launch: State<Launch>, user_agent: String) {
+    if launch.bench == Some(Bench::Start) {
+        println!("{}", json!({ "first_paint_ms": launch.started.elapsed().as_millis(), "user_agent": user_agent }));
+        host.exit(0);
+    }
+}
+
+/// A bench's phase begins: the runner samples the processes' CPU time and memory there.
+#[tauri::command]
+fn mark(name: String) {
+    let at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
+    println!("{}", json!({ "mark": name, "at": at }));
+}
+
+#[tauri::command]
+fn finish_bench(host: Host, report: Value) {
+    println!("{}", json!({ "report": report }));
+    host.exit(0);
+}
+
+/// The system's accent as `#rrggbb`: CSS AccentColor is not it in every web view. Not async on macOS, which resolves it
+/// on the main thread.
+#[cfg(not(target_os = "linux"))]
+#[tauri::command]
+fn system_accent() -> Option<String> {
+    ade_host::shell::task::block_on(ade_host::system_accent())
+}
+
+#[cfg(target_os = "linux")]
+#[tauri::command]
+async fn system_accent() -> Option<String> {
+    ade_host::system_accent().await
 }
 
 fn main() {
@@ -53,142 +121,99 @@ fn main() {
     if let Some(code) = ade_host::command(&args) {
         exit(code);
     }
-    let asked = bench::asked(&args);
-    let bench = asked.is_some();
-    let bench_home = bench.then(ade_core::fake::bench_home);
+    let asked = |name: &str| args.iter().any(|arg| arg == name);
+    let bench = [("--bench-start", Bench::Start), ("--bench-streams", Bench::Streams), ("--bench-terminal", Bench::Terminal)].into_iter().find(|(name, _)| asked(name)).map(|(_, bench)| bench);
+    let bench_home = bench.map(|_| ade_core::fake::bench_home());
     if let Some(home) = &bench_home {
         // SAFETY: no other thread runs yet. This also keeps `agent serve`'s peer registry apart.
         unsafe { std::env::set_var(if cfg!(windows) { "USERPROFILE" } else { "HOME" }, home.path()) };
     }
     let root = ade_host::root();
-    let store = match ade_host::prepare(&root, &args, bench) {
-        Ok(store) => Ok(store),
+    let store = match ade_host::prepare(&root, &args, bench.is_some()) {
+        Ok(store) => Some(store),
         Err(Refused::Elsewhere) => return,
         Err(Refused::Failed(_)) => exit(1),
-        Err(Refused::Unreadable(error)) => Err(error),
+        Err(Refused::Unreadable(error)) => {
+            eprintln!("ade: {error}");
+            None
+        }
     };
-    let (host, requests) = shell::app();
-    let app = application().with_assets(ui::icons::Icons);
-    // Before `run`: a link that launches the app arrives before the host is ready for it, and waits here until then.
-    let early = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-    let (linked, waiting) = (host.clone(), early.clone());
-    app.on_open_urls(move |urls| {
-        if linked.try_state::<desktop::Desktop>().is_some() {
-            desktop::deliver(&linked, &urls, std::path::Path::new("/"));
-        } else {
-            waiting.borrow_mut().extend(urls);
+    let (host, requests) = ade_host::shell::app();
+    // A link that launches the app arrives before the host is ready for it, and waits here until then.
+    let early = Arc::new(Mutex::new(Vec::new()));
+    let (waiting, shared) = (early.clone(), host.clone());
+    // The login item starts Agent for its work alone; the Dock or a second launch shows the window.
+    let hidden = asked(ade_host::background::stay::FLAG);
+    let app = tauri::Builder::default()
+        .runtime(tauri_runtime_wry::Wry::default())
+        .enable_macos_default_menu(false)
+        .manage(host.clone())
+        .manage(Launch { started, bench })
+        .manage(menu::Keys::default())
+        .on_menu_event(menu::chosen)
+        .on_page_load(window::loaded)
+        .on_permission_request(|webview, kind| window::permission(webview.label(), kind))
+        .on_web_content_process_terminate(|webview, _| {
+            eprintln!("ade: the web view of {} ended and starts again", webview.label());
+            let _ = webview.reload();
+        })
+        .invoke_handler(commands::all!(tauri::generate_handler))
+        .setup(move |app| {
+            let app = app.handle();
+            shell::serve(app, requests);
+            let Some(store) = store else {
+                window::recovery(app)?;
+                return Ok(());
+            };
+            ade_host::start(&host, &root, store, &args, bench.is_some())?;
+            menu::set(app);
+            app_icon::restore(app, &host);
+            #[cfg(target_os = "macos")]
+            keyboard::watch();
+            #[cfg(not(windows))]
+            notices::start(app);
+            window::main(app, &root, bench.is_some(), hidden)?;
+            #[cfg(target_os = "macos")]
+            window::answer_termination(app);
+            let early = std::mem::take(&mut *early.lock().unwrap());
+            if !early.is_empty() {
+                desktop::deliver(&host, &early, Path::new("/"));
+            }
+            Ok(())
+        })
+        .build(tauri::generate_context!());
+    let app = app.unwrap_or_else(|error| {
+        eprintln!("ade: Agent did not start: {error}");
+        // Most often WebView2 is missing, and a release has no console to say so.
+        #[cfg(windows)]
+        // SAFETY: both texts end with a zero and live through the call.
+        unsafe {
+            use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MessageBoxW};
+            MessageBoxW(None, &windows::core::HSTRING::from(format!("Agent did not start: {error}")), windows::core::w!("Agent"), MB_ICONERROR);
         }
+        exit(1)
     });
-    let raised = host.clone();
-    app.on_reopen(move |_| desktop::raise(&raised));
-    app.run(move |cx| {
-        gpui_kit::init(cx);
-        #[cfg(target_os = "macos")]
-        app_icon::start(cx);
-        // Linux and Windows post notifications under this identity; macOS takes the bundle's.
-        cx.set_app_identity(shell::IDENTIFIER, PRODUCT);
-        ui::failure::install(cx);
-        a11y::follow_reduced_motion(cx);
-        storage::install((!bench).then_some(root.as_path()), cx);
-        prefs::install(cx);
-        ui::appearance::install(cx);
-        query::install(cx);
-        ui::kit::install(cx);
-        host::install(host.clone(), requests, cx);
-        match store {
-            Ok(store) => {
-                if let Err(error) = start(&host, &root, store, &args, asked, cx) {
-                    eprintln!("ade: {error}");
-                    exit(1);
-                }
-                let early = early.take();
-                if !early.is_empty() {
-                    desktop::deliver(&host, &early, std::path::Path::new("/"));
-                }
-                if asked == Some(bench::Bench::Start) {
-                    bench::first_frame(started, cx);
-                }
-            }
-            Err(error) => {
-                eprintln!("ade: {error}");
-                recovery::open(cx);
+    app.run(move |app, event| match event {
+        RunEvent::Opened { urls } => {
+            let urls: Vec<String> = urls.iter().map(ToString::to_string).collect();
+            if shared.try_state::<desktop::Desktop>().is_some() {
+                desktop::deliver(&shared, &urls, Path::new("/"));
+            } else {
+                waiting.lock().unwrap().extend(urls);
             }
         }
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen { .. } => desktop::raise(&shared),
+        RunEvent::WindowEvent { label, event, .. } => window::heard(app, &label, &event),
+        RunEvent::ExitRequested { .. } => ade_host::window::exiting(),
+        RunEvent::Exit => {
+            pages::settle();
+            // Over a store it cannot read the host never started.
+            if shared.try_state::<ade_host::Launch>().is_some() {
+                ade_host::stop(&shared);
+            }
+        }
+        _ => {}
     });
     drop(bench_home);
-}
-
-fn start(host: &shell::AppHandle, root: &std::path::Path, store: Store, args: &[String], bench: Option<bench::Bench>, cx: &mut App) -> Result<(), String> {
-    let language = store.settings(None).language;
-    ade_host::start(host, root, store, args, bench.is_some())?;
-    i18n::install(language, cx);
-    i18n::tell_host(cx);
-    live::install(cx);
-    ui::settings::install(cx);
-    ui::appearance::follow(cx);
-    app_icon::follow(cx);
-    ui::settings::memory::bind(cx);
-    host::set_menu(cx);
-    if let Some(bench) = bench.filter(|bench| *bench != bench::Bench::Start) {
-        gpui_kit::open_window(window_options(cx), cx, move |window, cx| {
-            look::install(ui::appearance::choice(cx), window, cx);
-            host::opened("main", window, cx);
-            cx.new(|cx| bench::board(bench, window, cx))
-        })
-        .detach_and_log_err(cx);
-        return Ok(());
-    }
-    // The login item starts Agent for its work alone; the Dock or a second launch shows the window.
-    open_main(!args.iter().any(|arg| arg == ade_host::background::stay::FLAG), cx);
-    Ok(())
-}
-
-pub fn window_options(cx: &App) -> WindowOptions {
-    WindowOptions {
-        // A window beside the one in use streams as smoothly as that one, as the page did; one that is covered draws nothing.
-        inactive_frame_interval: None,
-        window_bounds: Some(WindowBounds::centered(None, size(px(1100.), px(780.)), cx)),
-        // As in T3 Code.
-        window_min_size: Some(size(px(400.), px(360.))),
-        #[cfg(target_os = "linux")]
-        icon: icon(),
-        // The lights stand in the middle of the 52 px title bar, as in the web interface.
-        titlebar: Some(TitlebarOptions { title: Some(PRODUCT.into()), traffic_light_position: Some(point(px(16.), px(18.))), ..TitleBar::title_bar_options() }),
-        // Linux draws its own frame and buttons; macOS and Windows ignore this.
-        window_decorations: Some(WindowDecorations::Client),
-        ..TitleBar::window_options()
-    }
-}
-
-/// The picture X11 shows for the window; Wayland takes the desktop entry's, macOS the bundle's, Windows the program's.
-#[cfg(target_os = "linux")]
-fn icon() -> Option<std::sync::Arc<image::RgbaImage>> {
-    static ICON: std::sync::LazyLock<Option<std::sync::Arc<image::RgbaImage>>> =
-        std::sync::LazyLock::new(|| image::load_from_memory(include_bytes!("../Icon/export/window-256.png")).ok().map(|icon| std::sync::Arc::new(icon.into_rgba8())));
-    ICON.clone()
-}
-
-fn open_main(show: bool, cx: &mut App) {
-    #[cfg(feature = "pieces")]
-    if let Ok(name) = std::env::var("ADE_PIECE") {
-        gpui_kit::open_window(window_options(cx), cx, |window, cx| {
-            look::install(look::Choice::default(), window, cx);
-            host::opened("main", window, cx);
-            cx.new(|_| ui::pieces::Piece::new(name))
-        })
-        .detach_and_log_err(cx);
-        return;
-    }
-    let options = WindowOptions { show, focus: show, ..window_options(cx) };
-    gpui_kit::open_window(options, cx, move |window, cx| {
-        look::install(ui::appearance::choice(cx), window, cx);
-        host::opened("main", window, cx);
-        // gpui shows every window it opens on X11.
-        #[cfg(target_os = "linux")]
-        if !show {
-            hiding::hide(window);
-        }
-        cx.new(|cx| ui::onboarding::FirstRun::new(window, cx))
-    })
-    .detach_and_log_err(cx);
 }

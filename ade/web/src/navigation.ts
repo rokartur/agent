@@ -4,9 +4,13 @@ import type { SessionInfo } from "./ipc";
 const compactQuery = "(max-width: 767.98px)";
 const sidebarSize = "agent:sidebar-width";
 const sidebarOpen = "agent:sidebar-open";
-const WIDTH = 256;
+/** The sidebar's first and least width: its foot fits in one line. */
+export const SIDEBAR_WIDTH = 276;
 // T3 Code's sidebar collapses after dragging through three quarters of its minimum width.
-export const COLLAPSE_WIDTH = WIDTH / 4;
+export const COLLAPSE_WIDTH = SIDEBAR_WIDTH / 4;
+const BESIDE_SIDEBAR = 640;
+const MIN_BOTTOM_HEIGHT = 180;
+const ABOVE_BOTTOM = 160;
 const readCompact = () => matchMedia(compactQuery).matches;
 
 function subscribeCompact(onChange: () => void) {
@@ -16,7 +20,19 @@ function subscribeCompact(onChange: () => void) {
 }
 
 export function clampWidth(px: number, viewport: number) {
-  return Math.round(Math.max(WIDTH, Math.min(Number.isFinite(px) ? px : WIDTH, viewport - 360, 640)));
+  return Math.round(Math.max(SIDEBAR_WIDTH, Math.min(px, Math.floor(viewport) - BESIDE_SIDEBAR)));
+}
+
+/** The least and the most height of the dock below, in `area`: the window without its title bar. */
+export function bottomLimits(viewport: number, area: number): [least: number, most: number] {
+  const wanted = Math.max(Math.floor(viewport * 0.75), MIN_BOTTOM_HEIGHT);
+  const most = Math.max(0, Math.min(wanted, Math.floor(area - ABOVE_BOTTOM)));
+  return [Math.min(MIN_BOTTOM_HEIGHT, most), most];
+}
+
+function storedWidth() {
+  const width = Number(localStorage.getItem(sidebarSize));
+  return width > 0 && Number.isFinite(width) ? width : SIDEBAR_WIDTH;
 }
 
 /** Desktop width survives a restart. A phone-sized overlay never changes the desktop preference. */
@@ -24,7 +40,9 @@ export function useSidePanel() {
   const compact = useSyncExternalStore(subscribeCompact, readCompact);
   const [desktop, showDesktop] = useState(() => localStorage.getItem(sidebarOpen) !== "false");
   const [mobile, showMobile] = useState(false);
-  const [width, resize] = useState(() => clampWidth(Number(localStorage.getItem(sidebarSize)), innerWidth));
+  const [wanted, resize] = useState(storedWidth);
+  const [viewport, setViewport] = useState(innerWidth);
+  const width = clampWidth(wanted, viewport);
   const [preview, previewDesktop] = useState<boolean>();
   const shown = compact ? mobile : (preview ?? desktop);
   const toggle = () => {
@@ -36,7 +54,7 @@ export function useSidePanel() {
   };
   useEffect(() => {
     if (!compact) showMobile(false);
-    const onResize = () => resize((width) => clampWidth(width, innerWidth));
+    const onResize = () => setViewport(innerWidth);
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, [compact]);

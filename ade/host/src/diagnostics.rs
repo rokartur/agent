@@ -493,34 +493,40 @@ fn layers_of(app: &AppHandle) -> Layers {
     Layers::of(&app.state::<Mutex<Store>>().lock().unwrap())
 }
 
+#[tauri::command]
 pub async fn diagnostics_about(diagnostics: State<'_, Diagnostics>) -> Result<DiagnosticsAbout, String> {
     let diagnostics = diagnostics.inner().clone();
     blocking(move || Ok(diagnostics.about())).await
 }
 
 /// The end of the app's log without its secrets; 200 lines unless `lines` says otherwise, 2000 at most.
+#[tauri::command]
 pub async fn diagnostics_logs(diagnostics: State<'_, Diagnostics>, lines: Option<u32>) -> Result<LogView, String> {
     let root = diagnostics.0.env.root.clone();
     blocking(move || Ok(logs::view(&root, lines))).await
 }
 
 /// Shows the folder that holds the log in the system's file manager.
+#[tauri::command]
 pub fn diagnostics_open_logs(diagnostics: State<'_, Diagnostics>) -> Result<(), String> {
     let folder = &diagnostics.0.env.root;
     crate::outside::open(folder).map_err(|error| format!("Could not open {}: {error}. Open it in your file manager instead.", folder.display()))
 }
 
+#[tauri::command]
 pub async fn diagnostics_resources(diagnostics: State<'_, Diagnostics>) -> Result<ResourceSnapshot, String> {
     let diagnostics = diagnostics.inner().clone();
     blocking(move || Ok(diagnostics.resources())).await
 }
 
+#[tauri::command]
 pub async fn diagnostics_resource_history(diagnostics: State<'_, Diagnostics>, window_ms: u32, bucket_ms: u32) -> Result<ResourceHistory, String> {
     let diagnostics = diagnostics.inner().clone();
     blocking(move || diagnostics.0.monitor.history(window_ms, bucket_ms, time::now_ms())).await
 }
 
 /// "Retry monitor": forgets the history and reads the process list again.
+#[tauri::command]
 pub async fn diagnostics_resource_retry(diagnostics: State<'_, Diagnostics>) -> Result<ResourceSnapshot, String> {
     let diagnostics = diagnostics.inner().clone();
     blocking(move || Ok(diagnostics.0.monitor.retry(time::now_ms()))).await
@@ -528,52 +534,62 @@ pub async fn diagnostics_resource_retry(diagnostics: State<'_, Diagnostics>) -> 
 
 /// The window shows the page (`true`, said again every few seconds) or left it. While any does, a
 /// `diagnostics-resources` event carries a new sample every two seconds.
+#[tauri::command]
 pub fn diagnostics_watch(window: Window, diagnostics: State<'_, Diagnostics>, watching: bool) {
     diagnostics.watch(window.label(), watching);
 }
 
 /// Sends SIGINT or SIGKILL to a process of the app's tree. The PID and start time the page showed are checked
 /// against a process list read now.
+#[tauri::command]
 pub async fn diagnostics_signal(diagnostics: State<'_, Diagnostics>, pid: u32, start_time_ms: u64, signal: ProcessSignal) -> Result<SignalResult, String> {
     let diagnostics = diagnostics.inner().clone();
     blocking(move || diagnostics.signal(pid, start_time_ms, signal)).await
 }
 
+#[tauri::command]
 pub async fn diagnostics_traces(diagnostics: State<'_, Diagnostics>) -> Result<TraceDiagnostics, String> {
     let path = trace::trace_path(&diagnostics.0.env.root);
     blocking(move || Ok(trace::read(&path, time::now_ms()))).await
 }
 
+#[tauri::command]
 pub fn otlp_state(store: State<'_, Mutex<Store>>, diagnostics: State<'_, Diagnostics>) -> OtlpState {
     diagnostics.otlp_state(&Layers::of(&store.lock().unwrap()))
 }
 
 /// Saves the addresses given; a missing one stays as it is and an empty one turns its signal off. A restart applies them.
+#[tauri::command]
 pub fn otlp_save(store: State<'_, Mutex<Store>>, diagnostics: State<'_, Diagnostics>, traces: Option<String>, metrics: Option<String>, logs: Option<String>) -> Result<OtlpState, String> {
     diagnostics.save_otlp(&mut store.lock().unwrap(), [traces, metrics, logs])
 }
 
 /// The Test button: an empty export to `url`, or to the running address when it is missing. Five seconds at most.
+#[tauri::command]
 pub async fn otlp_check(diagnostics: State<'_, Diagnostics>, signal: OtlpSignal, url: Option<String>) -> Result<OtlpCheck, String> {
     let diagnostics = diagnostics.inner().clone();
     blocking(move || diagnostics.check_otlp(signal, url.as_deref(), otlp::CHECK_TIMEOUT)).await
 }
 
+#[tauri::command]
 pub fn feedback_settings(store: State<'_, Mutex<Store>>, diagnostics: State<'_, Diagnostics>) -> FeedbackSettings {
     diagnostics.feedback_settings(&Layers::of(&store.lock().unwrap()))
 }
 
+#[tauri::command]
 pub fn feedback_set_mode(store: State<'_, Mutex<Store>>, diagnostics: State<'_, Diagnostics>, mode: FeedbackMode) -> Result<FeedbackSettings, String> {
     diagnostics.set_feedback_mode(&mut store.lock().unwrap(), mode)
 }
 
 /// The cards of `thread`, or every card, oldest first.
+#[tauri::command]
 pub async fn feedback_requests(diagnostics: State<'_, Diagnostics>, thread: Option<String>) -> Result<Vec<FeedbackRequest>, String> {
     let diagnostics = diagnostics.inner().clone();
     blocking(move || diagnostics.feedback_requests(thread.as_deref())).await
 }
 
 /// The newest fifty saved reports, newest first.
+#[tauri::command]
 pub async fn feedback_reports(diagnostics: State<'_, Diagnostics>) -> Result<Vec<FeedbackReport>, String> {
     let diagnostics = diagnostics.inner().clone();
     blocking(move || diagnostics.feedback_reports()).await
@@ -581,6 +597,7 @@ pub async fn feedback_reports(diagnostics: State<'_, Diagnostics>) -> Result<Vec
 
 /// The user's answer to a card, taken once. The settled card goes to every window as a `feedback-request` event; a
 /// Save that kept nothing, because feedback was turned off meanwhile, comes back as the error that says so.
+#[tauri::command]
 pub async fn feedback_answer(app: AppHandle, diagnostics: State<'_, Diagnostics>, id: String, answer: FeedbackAnswer, include_conversation: bool) -> Result<FeedbackRequest, String> {
     let diagnostics = diagnostics.inner().clone();
     blocking(move || {
@@ -596,6 +613,7 @@ pub async fn feedback_answer(app: AppHandle, diagnostics: State<'_, Diagnostics>
 
 /// "Triage an issue": the playbook and the machine's facts in a folder of their own, and a scratch session on
 /// `command`'s agent whose composer opens with the prompt that names them.
+#[tauri::command]
 pub async fn triage_prepare(app: AppHandle, diagnostics: State<'_, Diagnostics>, command: Vec<String>) -> Result<TriageSession, String> {
     let diagnostics = diagnostics.inner().clone();
     blocking(move || diagnostics.prepare_triage(&app.state::<Mutex<Store>>(), command)).await

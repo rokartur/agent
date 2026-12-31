@@ -10,7 +10,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AnnotateDialog } from "./annotate-dialog";
 import { useComposerFolder } from "./composer-folder";
 import { onComposerAttach } from "./composer-attachments";
-import { attachmentProblem, checkAttachments, decodable } from "./media";
+import { useTranslation } from "./internationalization";
+import { attachmentProblem, checkAttachments, decodable, largeAttachmentsAllowed } from "./media";
 import { mediaPermissions, voiceStatus } from "./media-ipc";
 import { usePhones } from "./phones";
 import { RecordAudioDialog } from "./voice-recorder";
@@ -33,12 +34,13 @@ type Props = {
 };
 
 export function ComposerAddMenu({ sessionId, remote = false, children }: Props) {
+  const t = useTranslation();
   const prompt = usePromptInput();
   const [open, setOpen] = useState<Open>(null);
   /** The attached picture being drawn on. */
   const [target, setTarget] = useState<PromptFile | null>(null);
   const [notice, setNotice] = useState("");
-  const chooseFolder = useComposerFolder(sessionId, remote, setNotice);
+  const folder = useComposerFolder(sessionId, remote, setNotice);
   // A build of the app without the media commands keeps the window snapshot it had and offers nothing it cannot do.
   const media = useQuery({
     queryKey: ["media-commands"],
@@ -65,18 +67,22 @@ export function ComposerAddMenu({ sessionId, remote = false, children }: Props) 
 
   /** Adds what fits into one message and says which files did not, and why. */
   const add = (files: File[], extra = "") => {
-    const { accepted, rejected } = checkAttachments(prompt.files, files);
+    const { accepted, rejected } = checkAttachments(prompt.files, files, largeAttachmentsAllowed());
     if (accepted.length) prompt.addFiles(accepted);
     const said = [extra, ...rejected.map((entry) => entry.reason)].filter(Boolean).join(" ");
     setNotice(said);
     if (said) prompt.announce(said);
     return accepted;
   };
-  const latest = useRef(add);
-  latest.current = add;
+  const attach = (files: File[], folders: string[]) => {
+    if (files.length) add(files);
+    if (folders.length) folder.append(folders);
+  };
+  const latest = useRef(attach);
+  latest.current = attach;
   useEffect(() => {
     if (!sessionId) return;
-    return onComposerAttach(sessionId, (files) => latest.current(files));
+    return onComposerAttach(sessionId, (files, folders) => latest.current(files, folders));
   }, [sessionId]);
   useEffect(() => {
     if (!notice) return;
@@ -88,11 +94,11 @@ export function ComposerAddMenu({ sessionId, remote = false, children }: Props) 
   return (
     <>
       <PromptInputAddMenu>
-        {sessionId && isTauri() && <MenuItem onSelect={() => void chooseFolder()}>Folder…</MenuItem>}
-        {mac && <MenuItem onSelect={() => setOpen("window")}>Attach a window snapshot</MenuItem>}
-        {modern && phones && <MenuItem onSelect={() => setOpen("device")}>Capture a device screen</MenuItem>}
+        {sessionId && isTauri() && <MenuItem onSelect={() => void folder.choose()}>{t("Folder…")}</MenuItem>}
+        {mac && <MenuItem onSelect={() => setOpen("window")}>{t("Attach a window snapshot")}</MenuItem>}
+        {modern && phones && <MenuItem onSelect={() => setOpen("device")}>{t("Capture a device screen")}</MenuItem>}
         {modern && (mac || phones) && <MenuItem onSelect={() => setOpen("record")}>{recordTitle(phones)}</MenuItem>}
-        {voice.data === true && <MenuItem onSelect={() => setOpen("audio")}>Record audio</MenuItem>}
+        {voice.data === true && <MenuItem onSelect={() => setOpen("audio")}>{t("Record audio")}</MenuItem>}
         <MenuItem
           disabled={!images.length}
           onSelect={() => {
@@ -100,7 +106,7 @@ export function ComposerAddMenu({ sessionId, remote = false, children }: Props) 
             else setOpen("annotate");
           }}
         >
-          Annotate an image
+          {t("Annotate an image")}
         </MenuItem>
         {children}
       </PromptInputAddMenu>
@@ -141,7 +147,7 @@ export function ComposerAddMenu({ sessionId, remote = false, children }: Props) 
         }}
       >
         <DialogPopup>
-          <DialogHeader title="Annotate an image" description="Choose the picture to draw on." />
+          <DialogHeader title={t("Annotate an image")} description={t("Choose the picture to draw on.")} />
           <DialogBody>
             <div className="flex max-h-80 flex-col items-start overflow-y-auto">
               {images.map((file) => (
@@ -169,6 +175,7 @@ export function ComposerAddMenu({ sessionId, remote = false, children }: Props) 
             const problem = attachmentProblem(
               marked,
               prompt.files.filter((file) => file.id !== target.id),
+              largeAttachmentsAllowed(),
             );
             if (problem) setNotice(problem);
             else {

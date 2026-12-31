@@ -6,6 +6,7 @@ import { pendingRemoteDrafts, remoteDraftVersion, subscribeRemoteDrafts } from "
 import { LargeTextViewer } from "./file-preview-text";
 import type { OpenFile } from "./files-tab";
 import { IconButton } from "./icon";
+import { useTranslation } from "./internationalization";
 import type { SessionInfo } from "./ipc";
 
 const FileEditor = lazy(async () => ({ default: (await import("./file-editor")).FileEditor }));
@@ -27,6 +28,7 @@ export function RemoteFiles({
   granted,
   truncated,
   visible,
+  inDialog,
   onBack,
 }: {
   session: SessionInfo;
@@ -35,8 +37,10 @@ export function RemoteFiles({
   granted: boolean;
   truncated: boolean;
   visible: boolean;
+  inDialog: boolean;
   onBack: () => void;
 }) {
+  const t = useTranslation();
   const host = session.remote_host || "Remote workspace";
   const [editable, setEditable] = useState(false);
   return (
@@ -45,7 +49,7 @@ export function RemoteFiles({
         data-file-toolbar=""
         className="flex h-10 min-w-0 shrink-0 items-center gap-2 border-b border-border-subtle px-2 text-xs"
       >
-        {file && <IconButton label="Back to the files" icon="chevron-left" onClick={onBack} />}
+        {file && !inDialog && <IconButton label="Back to the files" icon="chevron-left" onClick={onBack} />}
         <span className="min-w-0 flex-1 truncate" title={host}>
           <bdi>{host}</bdi>
           {file && (
@@ -55,7 +59,9 @@ export function RemoteFiles({
             </>
           )}
         </span>
-        <span className="shrink-0 text-secondary">{(file ? editable : granted) ? "Editing on host" : "Read-only"}</span>
+        <span className="shrink-0 text-secondary">
+          {(file ? editable : granted) ? t("Editing on host") : t("Read-only")}
+        </span>
         <OpenInPicker
           session={session.id}
           remote
@@ -71,7 +77,7 @@ export function RemoteFiles({
         <>
           {truncated && (
             <p role="note" className="px-3 py-1 text-xs text-secondary">
-              Showing the first 5,000 remote files.
+              {t("Showing the first 5,000 remote files.")}
             </p>
           )}
           <div className="min-h-0 flex-1">{explorer}</div>
@@ -94,6 +100,7 @@ function RemoteDocument({
   onClose: () => void;
   onEditable: (value: boolean) => void;
 }) {
+  const t = useTranslation();
   const [allowLarge, setAllowLarge] = useState(false);
   const [disclosed, setDisclosed] = useState<number>();
   const [discarding, setDiscarding] = useState<number>();
@@ -130,16 +137,16 @@ function RemoteDocument({
     return (
       <>
         <div role="alert" className="p-3 text-sm">
-          Unsaved edit in this window.{" "}
+          {t("Unsaved edit in this window.")}{" "}
           {large
-            ? "The host file is larger than 256 KiB. Load it to compare the versions."
+            ? t("The host file is larger than 256 KiB. Load it to compare the versions.")
             : !revision
-              ? "Reconnect with write permission to resume editing."
+              ? t("Reconnect with write permission to resume editing.")
               : ""}
           <div className="flex flex-wrap gap-2">
             {discarding === draft.id ? (
               <>
-                <p className="w-full">Discard the only copy of this edit? This cannot be undone.</p>
+                <p className="w-full">{t("Discard the only copy of this edit? This cannot be undone.")}</p>
                 <button type="button" className={button} onClick={() => setDiscarding(undefined)}>
                   Keep edit
                 </button>
@@ -163,7 +170,7 @@ function RemoteDocument({
                 ) : (
                   !revision && (
                     <button type="button" className={button} onClick={() => void source.refetch()}>
-                      Retry
+                      {t("Retry")}
                     </button>
                   )
                 )}
@@ -194,14 +201,14 @@ function RemoteDocument({
       <div role="alert" className="p-4 text-sm">
         <p className="text-danger">{String(source.error)}</p>
         <button type="button" className={button} onClick={() => void source.refetch()}>
-          Retry
+          {t("Retry")}
         </button>
       </div>
     );
   if (!source.data)
     return (
       <p role="status" className="p-4 text-sm text-secondary">
-        Loading…
+        {t("Loading…")}
       </p>
     );
   const { size, text, large } = source.data;
@@ -209,8 +216,9 @@ function RemoteDocument({
     return (
       <div className="p-4 text-sm text-secondary">
         <p>
-          This file is larger than 256 KiB. Load {Math.ceil(size / 1024).toLocaleString("en-US")} KiB from the remote
-          workspace?
+          {t("This file is larger than 256 KiB. Load {size} KiB from the remote workspace?", {
+            size: Math.ceil(size / 1024).toLocaleString("en-US"),
+          })}
         </p>
         <button type="button" className={button} onClick={() => setAllowLarge(true)}>
           Load anyway
@@ -220,7 +228,7 @@ function RemoteDocument({
   if (text === null)
     return (
       <p role="alert" className="p-4 text-sm text-danger">
-        The remote file is unavailable.
+        {t("The remote file is unavailable.")}
       </p>
     );
   if (revision)

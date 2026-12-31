@@ -9,6 +9,7 @@ import { useState } from "react";
 import { forgeTracker, type ForgeTrackerRequest } from "./forge-ipc";
 import { isWeb } from "./forge-model";
 import { Body, Pick } from "./forge-parts";
+import { useTranslation } from "./internationalization";
 import { openLink } from "./ipc";
 
 export type Tracker = { type: "linear"; account: string } | { type: "jira"; site: string };
@@ -122,6 +123,7 @@ const request = {
 const nameOf = (tracker: Tracker) => (tracker.type === "linear" ? tracker.account : tracker.site);
 
 export function TrackerPage({ session, tracker, project }: { session: string; tracker: Tracker; project: string }) {
+  const t = useTranslation();
   const [search, setSearch] = useState("");
   const [asked, setAsked] = useState("");
   const [shown, setShown] = useState<string>();
@@ -142,16 +144,16 @@ export function TrackerPage({ session, tracker, project }: { session: string; tr
         }}
       >
         <Input
-          label="Search issues"
+          label={t("Search issues")}
           value={search}
           onChange={(event) => setSearch(event.target.value)}
           className="flex-1"
         />
         <Button variant="secondary" type="submit">
-          Search
+          {t("Search")}
         </Button>
         <Button variant="ghost" onClick={() => setFiling(!filing)}>
-          New issue
+          {t("New issue")}
         </Button>
       </form>
       {filing && (
@@ -170,9 +172,9 @@ export function TrackerPage({ session, tracker, project }: { session: string; tr
           {String(list.error)}
         </p>
       )}
-      {list.data?.length === 0 && <p className="text-sm text-secondary">No open issues match.</p>}
+      {list.data?.length === 0 && <p className="text-sm text-secondary">{t("No open issues match.")}</p>}
       <div className="flex min-h-0 flex-1 gap-4">
-        <nav aria-label="List" className="flex w-[420px] flex-none flex-col gap-0.5 overflow-y-auto">
+        <nav aria-label={t("List")} className="flex w-[420px] flex-none flex-col gap-0.5 overflow-y-auto">
           {rows.map((row) => (
             <button
               key={row.id}
@@ -205,6 +207,7 @@ function NewTrackerIssue({
   project: string;
   done: (id?: string) => void;
 }) {
+  const t = useTranslation();
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [busy, setBusy] = useState(false);
@@ -222,9 +225,19 @@ function NewTrackerIssue({
     setBusy(false);
   };
   return (
-    <div role="group" aria-label="New issue" className="flex flex-col gap-2 rounded-md border border-border p-2">
-      <Input label="Issue title" value={title} onChange={(event) => setTitle(event.target.value)} />
-      <Textarea label="Issue description" rows={5} value={body} onChange={(event) => setBody(event.target.value)} />
+    <div
+      role="group"
+      aria-label={t("New issue")}
+      data-unsaved={title || body ? true : undefined}
+      className="flex flex-col gap-2 rounded-md border border-border p-2"
+    >
+      <Input label={t("Issue title")} value={title} onChange={(event) => setTitle(event.target.value)} />
+      <Textarea
+        label={t("Issue description")}
+        rows={5}
+        value={body}
+        onChange={(event) => setBody(event.target.value)}
+      />
       {error && (
         <p role="alert" className="text-sm whitespace-pre-wrap text-danger">
           {error}
@@ -232,10 +245,10 @@ function NewTrackerIssue({
       )}
       <span className="flex gap-2">
         <Button variant="secondary" disabled={busy || !title.trim()} onClick={() => void file()}>
-          File issue
+          {t("File issue")}
         </Button>
         <Button variant="ghost" onClick={() => done()}>
-          Cancel
+          {t("Cancel")}
         </Button>
       </span>
     </div>
@@ -253,6 +266,7 @@ function TrackerDetail({
   id: string;
   listKey: string[];
 }) {
+  const t = useTranslation();
   const client = useQueryClient();
   const key = ["forge-tracker-issue", tracker.type, nameOf(tracker), id];
   const read = useQuery({ queryKey: key, queryFn: () => forgeTracker(request.read(tracker, id)) });
@@ -281,7 +295,11 @@ function TrackerDetail({
   const comment = (internal: boolean) => () =>
     void send(request.comment(tracker, id, text, internal), () => setText(""));
   return (
-    <article aria-label={id} className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto">
+    <article
+      aria-label={id}
+      data-unsaved={text ? true : undefined}
+      className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto"
+    >
       <header className="flex flex-wrap items-center gap-2">
         <span className="text-secondary">{id}</span>
         <h2 className="min-w-0 flex-1 truncate text-lg font-semibold">{issue.title}</h2>
@@ -296,7 +314,7 @@ function TrackerDetail({
         />
         {isWeb(issue.url) && (
           <Button variant="ghost" onClick={() => void openLink(session, issue.url)}>
-            {tracker.type === "linear" ? "Open in Linear" : "Open in Jira"}
+            {tracker.type === "linear" ? t("Open in Linear") : t("Open in Jira")}
           </Button>
         )}
       </header>
@@ -304,7 +322,7 @@ function TrackerDetail({
         {[issue.assignee && `Assigned to ${issue.assignee}`, issue.labels.join(", ")].filter(Boolean).join(" · ")}
       </p>
       <Body session={session} text={issue.body} />
-      <ul aria-label="Comments" className="flex flex-col gap-2">
+      <ul aria-label={t("Comments")} className="flex flex-col gap-2">
         {issue.comments.map((each, at) => (
           <li key={at} className="flex flex-col gap-1 rounded-md border border-border p-2">
             <span className="text-xs text-secondary">{each.author}</span>
@@ -317,11 +335,11 @@ function TrackerDetail({
           {error}
         </p>
       )}
-      <Textarea label="Comment" rows={3} value={text} onChange={(event) => setText(event.target.value)} />
+      <Textarea label={t("Comment")} rows={3} value={text} onChange={(event) => setText(event.target.value)} />
       <span className="flex gap-2">
         {tracker.type === "linear" ? (
           <Button variant="secondary" disabled={busy || !text.trim()} onClick={comment(false)}>
-            Comment
+            {t("Comment")}
           </Button>
         ) : (
           <>

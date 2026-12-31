@@ -3,6 +3,8 @@ import { Input } from "@rokartur/ui/input";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
+import { ChoiceSelect } from "./choice-select";
+import { useTranslation } from "./internationalization";
 import { ManagedBy } from "./managed-policy";
 
 type Rules = {
@@ -31,6 +33,7 @@ export function useCleanupRules(project: string) {
 }
 
 export function CleanupRules({ project }: { project: string }) {
+  const t = useTranslation();
   const config = useCleanupRules(project);
   const [scope, setScope] = useState<Scope>("project");
   const data = config.data;
@@ -41,11 +44,16 @@ export function CleanupRules({ project }: { project: string }) {
       <summary className="cursor-pointer text-sm">Worktree cleanup rules</summary>
       <div className="flex flex-col gap-2 py-2 text-sm">
         <label>
-          Scope{" "}
-          <select aria-label="Cleanup scope" value={scope} onChange={(event) => setScope(event.target.value as Scope)}>
-            <option value="project">Project</option>
-            <option value="environment">Environment</option>
-          </select>
+          {t("Scope")}{" "}
+          <ChoiceSelect
+            label="Cleanup scope"
+            value={scope}
+            options={[
+              { value: "project", label: "Project" },
+              { value: "environment", label: t("Environment") },
+            ]}
+            onChange={setScope}
+          />
         </label>
         <Editor key={JSON.stringify([project, scope, data])} project={project} scope={scope} data={data} />
       </div>
@@ -53,6 +61,7 @@ export function CleanupRules({ project }: { project: string }) {
   );
 }
 function Editor({ project, scope, data }: { project: string; scope: Scope; data: Configuration }) {
+  const t = useTranslation();
   const saved = data[scope];
   const [mode, setMode] = useState(saved?.mode ?? "inherit");
   const [rules, setRules] = useState<Rules>(
@@ -81,7 +90,7 @@ function Editor({ project, scope, data }: { project: string; scope: Scope; data:
         className="w-24"
         min={min}
         max={3650}
-        placeholder="Off"
+        placeholder={t("Off")}
         value={rules[field] ?? ""}
         onChange={(e) => patch({ [field]: e.target.value === "" ? null : Number(e.target.value) })}
       />
@@ -103,18 +112,19 @@ function Editor({ project, scope, data }: { project: string; scope: Scope; data:
       <fieldset className="flex flex-col gap-2" disabled={data.locked || save.isPending}>
         <label>
           Cleanup{" "}
-          <select
-            aria-label="Cleanup mode"
+          <ChoiceSelect
+            label="Cleanup mode"
             value={mode}
-            onChange={(event) => {
+            options={[
+              { value: "inherit", label: scope === "environment" ? "Use defaults" : "Inherit" },
+              { value: "off", label: t("Off") },
+              { value: "custom", label: t("Custom") },
+            ]}
+            onChange={(next) => {
               save.reset();
-              setMode(event.target.value);
+              setMode(next);
             }}
-          >
-            <option value="inherit">{scope === "environment" ? "Use defaults" : "Inherit"}</option>
-            <option value="off">Off</option>
-            <option value="custom">Custom</option>
-          </select>
+          />
         </label>
         {mode === "custom" && (
           <>
@@ -125,15 +135,16 @@ function Editor({ project, scope, data }: { project: string; scope: Scope; data:
             {toggle("worktreeUnchanged", "No commits since creation")}
             <label>
               Keep when{" "}
-              <select
-                aria-label="Keep when"
+              <ChoiceSelect
+                label="Keep when"
                 value={rules.worktreeKeepWhen}
-                onChange={(event) => patch({ worktreeKeepWhen: event.target.value })}
-              >
-                <option value="any-local-files">Any local files</option>
-                <option value="uncommitted-changes">Uncommitted changes</option>
-                <option value="tracked-changes">Tracked changes</option>
-              </select>
+                options={[
+                  { value: "any-local-files", label: "Any local files" },
+                  { value: "uncommitted-changes", label: "Uncommitted changes" },
+                  { value: "tracked-changes", label: "Tracked changes" },
+                ]}
+                onChange={(worktreeKeepWhen) => patch({ worktreeKeepWhen })}
+              />
             </label>
           </>
         )}
@@ -149,7 +160,7 @@ function Editor({ project, scope, data }: { project: string; scope: Scope; data:
           </Button>
         )}
         {save.error && <p role="alert">{String(save.error)}</p>}
-        {save.isSuccess && <p role="status">Saved</p>}
+        {save.isSuccess && <p role="status">{t("Saved")}</p>}
       </fieldset>
     </form>
   );

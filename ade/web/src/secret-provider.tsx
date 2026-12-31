@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
 import { ManagedBy } from "./managed-policy";
-import { msg } from "./internationalization";
+import { msg, useTranslation } from "./internationalization";
 import type { SettingsSectionDefinition } from "./settings-sections";
 
 type Settings = { enabled: boolean; locked: boolean; mode: string };
@@ -40,6 +40,7 @@ const options = [
   ["connect", "1Password Connect", "Set OP_CONNECT_HOST and OP_CONNECT_TOKEN in the environment that starts Agent."],
 ] as const;
 function Secrets() {
+  const t = useTranslation();
   const [active, setActive] = useState(current?.mode ?? "");
   const [selected, select] = useState(active || "desktop");
   const [reference, setReference] = useState("");
@@ -91,6 +92,7 @@ function Secrets() {
                   name="onepassword"
                   value={id}
                   checked={selected === id}
+                  className="mt-0.5 size-4 shrink-0 appearance-none rounded-full border border-border-strong bg-background transition-[border-width,border-color] checked:border-[5px] checked:border-control-on checked:bg-control-glyph"
                   onChange={() => {
                     select(id);
                     setConfirm(false);
@@ -122,7 +124,7 @@ function Secrets() {
                   Remove and clear references
                 </Button>
                 <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>
-                  Cancel
+                  {t("Cancel")}
                 </Button>
               </div>
             )}
@@ -148,6 +150,7 @@ function Secrets() {
   );
 }
 function Verify({ value }: { value: string }) {
+  const t = useTranslation();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [passed, setPassed] = useState(false);
@@ -173,7 +176,7 @@ function Verify({ value }: { value: string }) {
         disabled={!value.startsWith("op://") || pending}
         onClick={() => void perform("check")}
       >
-        {pending ? "Checking…" : "Check reference"}
+        {pending ? t("Checking…") : "Check reference"}
       </Button>
       {passed && <span role="status">Reference verified</span>}
       {error && <span role="alert">{error}</span>}

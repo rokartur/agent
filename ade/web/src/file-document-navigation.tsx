@@ -1,5 +1,7 @@
+import { ChoiceSelect } from "./choice-select";
 import { Button } from "@rokartur/ui/button";
 import { Icon } from "./icon";
+import { useTranslation } from "./internationalization";
 
 type IconName = "chevron-left" | "chevron-right" | "plus" | "minus" | "refresh-cw";
 export function DocumentButton({
@@ -42,34 +44,31 @@ export function DocumentNavigation({
   titles?: string[];
   select: (index: number) => void;
 }) {
+  const t = useTranslation();
   return (
     <div className="flex min-h-10 shrink-0 items-center gap-2 border-b border-border/60 px-3 text-xs">
       <DocumentButton
-        label={"Previous " + name.toLowerCase()}
+        label={t("Previous {lower}", { lower: name.toLowerCase() })}
         icon="chevron-left"
         disabled={index === 0}
         click={() => select(index - 1)}
       />
       {titles ? (
-        <select
-          aria-label={name}
-          value={index}
-          onChange={(event) => select(Number(event.target.value))}
-          className="h-7 min-w-0 flex-1 truncate rounded-md border border-border bg-surface px-2"
-        >
-          {titles.map((title, n) => (
-            <option key={n} value={n} dir="auto">
-              {title}
-            </option>
-          ))}
-        </select>
+        <ChoiceSelect
+          small
+          label={t(name)}
+          value={String(index)}
+          options={titles.map((title, n) => ({ value: String(n), label: title }))}
+          onChange={(n) => select(Number(n))}
+          className="min-w-0 flex-1"
+        />
       ) : (
         <span aria-live="polite" className="flex-1 text-center tabular-nums">
-          {name} {index + 1} of {total}
+          {t(name)} {index + 1} of {total}
         </span>
       )}
       <DocumentButton
-        label={"Next " + name.toLowerCase()}
+        label={t("Next {lower}", { lower: name.toLowerCase() })}
         icon="chevron-right"
         disabled={index === total - 1}
         click={() => select(index + 1)}

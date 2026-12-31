@@ -749,10 +749,12 @@ async fn work<T: Send + 'static>(app: AppHandle, work: impl FnOnce(&AppHandle) -
     crate::shell::task::spawn_blocking(move || work(&app)).await.map_err(|error| error.to_string())?
 }
 
+#[tauri::command]
 pub async fn bots_view(app: AppHandle) -> Result<View, String> {
     work(app, view).await
 }
 
+#[tauri::command]
 pub async fn bots_change(app: AppHandle, change: BotChange) -> Result<Outcome, String> {
     work(app, move |app| {
         let mut account = None;
@@ -765,6 +767,7 @@ pub async fn bots_change(app: AppHandle, change: BotChange) -> Result<Outcome, S
 
 /// The pickers a session of `command` under `account` has on `model`: its models, thinking levels and permission modes. The agent
 /// starts once, in an empty folder, and closes.
+#[tauri::command]
 pub async fn bots_options(app: AppHandle, command: Vec<String>, account: String, model: String) -> Result<Vec<ade_core::event::ConfigOption>, String> {
     use crate::providers::probe;
     let bot = Bot { command, account, ..Bot::default() };
@@ -783,11 +786,13 @@ pub async fn bots_options(app: AppHandle, command: Vec<String>, account: String,
 }
 
 /// The bots the project keeps in `.agents/bots`, as a form starts with them.
+#[tauri::command]
 pub async fn bots_shared(app: AppHandle, project: String) -> Result<Vec<Bot>, String> {
     work(app, move |_| core::shared::read(Path::new(&project))).await
 }
 
 /// A bot's form filled in from a sentence about what it should do. Nothing is saved.
+#[tauri::command]
 pub async fn bots_draft(app: AppHandle, text: String, command: Vec<String>) -> Result<Bot, String> {
     work(app, move |app| {
         if text.trim().is_empty() {
@@ -812,11 +817,13 @@ fn draft(answer: &str) -> Result<Bot, String> {
 }
 
 /// What a bot did, newest first; of every bot when `bot` is empty.
+#[tauri::command]
 pub async fn bots_log(app: AppHandle, bot: String) -> Result<Vec<Action>, String> {
     work(app, move |app| Ok(state(app).load()?.log.into_iter().rev().filter(|action| bot.is_empty() || action.bot == bot).collect())).await
 }
 
 /// A bot's tool from its page: the same tool, rights, confirmation and history as when the bot calls it.
+#[tauri::command]
 pub async fn bots_act(app: AppHandle, session: String, tool: String, input: Value) -> Result<Value, String> {
     work(app, move |app| tools::for_user(app, &session, &tool, &input)).await
 }
@@ -828,16 +835,19 @@ pub struct Packages {
 }
 
 /// Where the Grok Bot app keeps its own copy on this computer; empty when it has none.
+#[tauri::command]
 pub async fn bots_import_local(app: AppHandle) -> Result<String, String> {
     work(app, |_| Ok(std::env::home_dir().and_then(|home| core::import::local_copy(&home)).map(|path| path.to_string_lossy().into_owned()).unwrap_or_default())).await
 }
 
 /// What a file, a ZIP or a folder holds. It changes nothing.
+#[tauri::command]
 pub async fn bots_import_read(app: AppHandle, path: String) -> Result<Packages, String> {
     work(app, move |app| Ok(Packages { packages: importer::offers(app, &path)?, path })).await
 }
 
 /// Takes the chosen conversations of one package into an import, a new one or `into`, and starts to read them.
+#[tauri::command]
 pub async fn bots_import_take(app: AppHandle, path: String, package: u32, chosen: Vec<String>, into: String, command: Vec<String>) -> Result<Changed, String> {
     work(app, move |app| {
         let made = importer::take(app, &path, package as usize, &chosen, &into, command)?;
@@ -847,11 +857,13 @@ pub async fn bots_import_take(app: AppHandle, path: String, package: u32, chosen
 }
 
 /// Goes on with the reading of an import, or pauses it.
+#[tauri::command]
 pub async fn bots_import_run(app: AppHandle, id: String, on: bool) -> Result<View, String> {
     work(app, move |app| importer::run(app, &id, on).and_then(|()| view(app))).await
 }
 
 /// A routine of an import as the user completed it.
+#[tauri::command]
 pub async fn bots_import_routine(app: AppHandle, id: String, routine: Routine) -> Result<View, String> {
     work(app, move |app| importer::routine(app, &id, routine).and_then(|()| view(app))).await
 }
@@ -870,10 +882,12 @@ pub struct RoutineView {
 }
 
 /// What applying the import to `bot`, or to a new one when empty, would change.
+#[tauri::command]
 pub async fn bots_import_plan(app: AppHandle, id: String, bot: String) -> Result<PlanView, String> {
     work(app, move |app| importer::plan(app, &id, &bot)).await
 }
 
+#[tauri::command]
 pub async fn bots_import_apply(app: AppHandle, id: String, bot: String, chosen: Vec<String>, enable: bool) -> Result<Changed, String> {
     work(app, move |app| {
         let made = importer::apply(app, &id, &bot, &chosen, enable)?;
@@ -882,21 +896,25 @@ pub async fn bots_import_apply(app: AppHandle, id: String, bot: String, chosen: 
     .await
 }
 
+#[tauri::command]
 pub async fn bots_import_undo(app: AppHandle, id: String) -> Result<View, String> {
     work(app, move |app| importer::undo(app, &id).and_then(|()| view(app))).await
 }
 
 /// The messages of one imported conversation.
+#[tauri::command]
 pub async fn bots_import_history(app: AppHandle, id: String, conversation: String) -> Result<core::import::Conversation, String> {
     work(app, move |app| core::plan::history(&state(app).root, &id)?.into_iter().find(|one| one.id == conversation).ok_or_else(|| "The conversation is not in this import.".into())).await
 }
 
+#[tauri::command]
 pub fn bots_import_prompt() -> String {
     core::import::EXPORT_PROMPT.into()
 }
 
 /// The bot's own browser tab, by which its page places it in the window: opened at `url`, or empty when it has none
 /// and `url` is empty.
+#[tauri::command]
 pub async fn bots_browser(app: AppHandle, bot: String, url: String) -> Result<String, String> {
     work(app, move |app| computer::tab(app, &bot, &url)).await
 }

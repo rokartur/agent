@@ -17,9 +17,11 @@ import { forgeRepo } from "./forge-ipc";
 import { sessions } from "./ipc";
 import { useDevicePreferences } from "./settings-store";
 import "./bots.css";
+import { useTranslation } from "./internationalization";
 
 /** The bot of the open session, with what the user can do about it. */
 export function SessionBot({ session, project }: { session: string; project: string }) {
+  const t = useTranslation();
   const on = useDevicePreferences().showBots;
   const { data: view } = useBots(on);
   const acts = useActs();
@@ -50,7 +52,7 @@ export function SessionBot({ session, project }: { session: string; project: str
                 openBots({ page: "bot", id: bot.id });
               }}
             >
-              Open {bot.name}
+              {t("Open {name}", { name: bot.name })}
             </Button>
             {about && (
               <Button
@@ -152,6 +154,7 @@ export function useBotsToAsk(session: string, off: boolean) {
 
 /** What bots were asked about this session, over its composer, until the user puts the answer away. */
 export function BotAnswers({ session, onUse }: { session: string; onUse?: (text: string) => void }) {
+  const t = useTranslation();
   const on = useDevicePreferences().showBots;
   const { data: view } = useBots(on);
   const acts = useActs();
@@ -195,7 +198,7 @@ export function BotAnswers({ session, onUse }: { session: string; onUse?: (text:
                     disabled={!!acts.busy}
                     onClick={() => void acts.change({ type: "read", jobs: [job.id] })}
                   >
-                    Dismiss
+                    {t("Dismiss")}
                   </Button>
                 </>
               ) : (
@@ -205,7 +208,7 @@ export function BotAnswers({ session, onUse }: { session: string; onUse?: (text:
                   disabled={!!acts.busy}
                   onClick={() => void acts.change({ type: "cancel", job: job.id })}
                 >
-                  Cancel
+                  {t("Cancel")}
                 </Button>
               )}
             </header>
@@ -234,6 +237,7 @@ export function GiveSession({
   project: string;
   onClose: () => void;
 }) {
+  const t = useTranslation();
   const { data: view } = useBots();
   const acts = useActs();
   const owner = view?.sessions.find((one) => one.id === session)?.bot ?? "";
@@ -287,10 +291,10 @@ export function GiveSession({
             <Notices acts={acts} />
             <div className="flex justify-end gap-2">
               <Button type="button" variant="ghost" onClick={onClose}>
-                Cancel
+                {t("Cancel")}
               </Button>
               <Button type="submit" disabled={!bot || view?.read_only || (!hand && !text.trim())} loading={!!acts.busy}>
-                {hand ? "Hand it over" : "Ask"}
+                {hand ? "Hand it over" : t("Ask")}
               </Button>
             </div>
           </form>
@@ -312,6 +316,7 @@ export function ForgeBots({
   number: number;
   title: string;
 }) {
+  const t = useTranslation();
   const on = useDevicePreferences().showBots;
   const { data: view } = useBots(on);
   const repo = useQuery({
@@ -328,7 +333,7 @@ export function ForgeBots({
   const jobs = jobsOn(view, key, kind, number);
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <span className="text-sm text-secondary">Bots</span>
+      <span className="text-sm text-secondary">{t("Bots")}</span>
       {jobs.map((job) => (
         <span key={job.id} className="flex items-center gap-1">
           <BotName
@@ -380,13 +385,14 @@ function Order({
   project: string;
   onClose: () => void;
 }) {
+  const t = useTranslation();
   const acts = useActs();
   const [bot, setBot] = useState(bots[0]?.id ?? "");
   const [text, setText] = useState(TASKS[kind]);
   const [worktree, setWorktree] = useState(true);
   const [noMerge, setNoMerge] = useState(true);
   const own = !!bots.find((one) => one.id === bot)?.worktree;
-  const what = `${kind === "pr" ? "Pull request" : "Issue"} #${number}`;
+  const what = `${kind === "pr" ? t("Pull request") : t("Issue")} #${number}`;
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogPopup className="w-[min(96vw,32rem)]">
@@ -431,7 +437,7 @@ function Order({
             <Notices acts={acts} />
             <div className="flex justify-end gap-2">
               <Button type="button" variant="ghost" onClick={onClose}>
-                Cancel
+                {t("Cancel")}
               </Button>
               <Button type="submit" disabled={!bot || !text.trim()} loading={!!acts.busy}>
                 Start

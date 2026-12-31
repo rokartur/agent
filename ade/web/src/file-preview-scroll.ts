@@ -12,7 +12,8 @@ function track(count: number, row: number, height: number) {
   return { size, end, scale: end === 0 ? 1 : (content - height) / end };
 }
 
-export function previewRows(count: number, row: number, scrollTop: number, height: number) {
+/** The rows in and around the view, with the `pinned` ones wherever they are, in order. */
+export function previewRows(count: number, row: number, scrollTop: number, height: number, pinned: number[] = []) {
   const { size, end, scale } = track(count, row, height);
   const top = clamp(scrollTop, end);
   const logical = Math.round(top * scale);
@@ -20,8 +21,11 @@ export function previewRows(count: number, row: number, scrollTop: number, heigh
   const first = Math.max(0, Math.floor(logical / row) - OVERSCAN);
   // An absolutely positioned overscan row must not extend the track itself.
   const limit = Math.min(count, Math.floor((size + offset) / row), Math.ceil((logical + height) / row) + OVERSCAN);
-  const items = [];
-  for (let index = first; index < limit; index++) items.push({ index, start: index * row - offset });
+  const place = (index: number) => ({ index, start: Math.min(index * row - offset, size - row) });
+  const apart = [...new Set(pinned)].sort((a, b) => a - b);
+  const items = apart.filter((index) => index < first).map(place);
+  for (let index = first; index < limit; index++) items.push(place(index));
+  items.push(...apart.filter((index) => index >= Math.max(first, limit) && index < count).map(place));
   return { size, items };
 }
 

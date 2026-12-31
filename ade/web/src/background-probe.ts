@@ -5,7 +5,8 @@
 //   A pause of the profile holds its timer and nothing else: the first read, a refresh the user or an event asks for
 //   and the read after the pause ends all happen at once.
 // - Work on the profile's schedule (automatic pull and provider checks) waits the profile's interval. It does not run while
-//   the profile turns it off or pauses, beside a command the user started, while a turn runs or on a hidden page.
+//   the profile turns it off or pauses, beside a command the user started, while a turn runs or on a hidden page of a
+//   browser or a phone. The desktop app's windows do it hidden too.
 //
 // Nothing here slows what the user starts. The local Git status and the pull request watch are not here at all: the
 // status is what Commit and Push are offered from, and the watch is how a session hears of a check that failed while
@@ -15,6 +16,7 @@ import { useEffect, useRef } from "react";
 import type { Schedule } from "./background-bindings";
 import { useBackgroundSchedule } from "./background-ipc";
 import { working } from "./ipc";
+import { platformContext } from "./keys-context";
 
 /** Whether a pause of the profile holds now. Never before the first schedule arrives: what is not known pauses nothing. */
 export function probesPaused(schedule: Schedule | null): boolean {
@@ -65,7 +67,7 @@ export interface Repeat {
 
 /**
  * Runs `task` once every `everyMs` until the returned function is called, first one interval from now. A run starts
- * only on a page that shows, while `free` holds and no turn runs; one that may not start is skipped, not made up
+ * only while `hidden` does not hold, `free` does and no turn runs; one that may not start is skipped, not made up
  * for. The next wait begins when a run ends, so two never overlap, and a failed run waits `failureDelay`.
  */
 export function repeatWhileIdle({ everyMs, task, free, turn, hidden }: Repeat): () => void {
@@ -147,7 +149,7 @@ export function useBackgroundRepeat(
       task: () => latest.current.task(),
       free: () => latest.current.free(),
       turn: working,
-      hidden: () => document.visibilityState === "hidden",
+      hidden: () => !platformContext().isDesktop && document.visibilityState === "hidden",
     });
   }, [on, everyMs]);
 }

@@ -3,7 +3,14 @@
 // `projectMonogram.ts`, `contracts/settings.ts` (defaults) and `docs/user/thread-sidebar.md`.
 import { describe, expect, it } from "vitest";
 import type { Row } from "./ipc";
-import { normalizePrefs, prefsPatch, sectionOf, type SessionView, type ThreadRow } from "./sidebar-model";
+import {
+  normalizePrefs,
+  prefsPatch,
+  sectionOf,
+  snoozeWakeLabel,
+  type SessionView,
+  type ThreadRow,
+} from "./sidebar-model";
 
 const NOW = new Date(2026, 11, 16, 10, 0).getTime(); // a Wednesday, 10:00 local time
 
@@ -90,4 +97,10 @@ describe("sections", () => {
       expect(sectionOf(untimed, NOW, false)).toBe("snoozed");
     }
   });
+});
+
+it("writes a snooze's end in the language and clock chosen in the app", () => {
+  const polish = { formattingLocale: "pl", time: () => "09:00" };
+  const now = new Date(2026, 0, 7, 12).getTime();
+  expect(snoozeWakeLabel(new Date(2026, 0, 8, 9).toISOString(), now, polish)).toBe("Until czw. 09:00");
 });

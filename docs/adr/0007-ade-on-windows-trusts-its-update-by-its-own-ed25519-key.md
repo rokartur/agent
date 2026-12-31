@@ -47,3 +47,7 @@ The gpui app keeps the addendum's package and its names, so an installed Tauri b
 ## Note, 2026-12-30: the executables carry Authenticode too
 
 A release signs `ade.exe`, `ade-agent.exe` and the installer `Agent.exe` with the Certum certificate RSCode's releases use (`ade/scripts/sign-windows.ps1`), so Windows names the publisher. An update is still trusted by the Ed25519 key alone: the manifest is made after the executables are signed.
+
+## Note, 2026-12-31: the window is a web page again (ADR 0013)
+
+The package, its names and its signature stay, so an installed gpui build updates into it. The folder brings no web view: an update cannot install WebView2 as the installer `Agent.exe` does, so on a Windows 10 without it the app has to say what is missing.

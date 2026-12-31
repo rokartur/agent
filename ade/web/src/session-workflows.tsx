@@ -1,8 +1,10 @@
+import { Tip } from "./tooltip";
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { useHotkey } from "@tanstack/react-hotkeys";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type KeyboardEvent as ReactKeyboardEvent, useId, useRef, useState } from "react";
+import { useTranslation } from "./internationalization";
 import { sessionAction, type SessionReply } from "./ipc";
 import { composing } from "./keys";
 
@@ -30,6 +32,7 @@ function actions(reply: SessionReply, run: Run, agent?: string | null) {
 }
 
 export function SessionWorkflowsPanel({ session, initial, close }: Props) {
+  const t = useTranslation();
   const client = useQueryClient();
   const view = useId();
   const key = ["session-workflows", session, view];
@@ -260,43 +263,46 @@ export function SessionWorkflowsPanel({ session, initial, close }: Props) {
                         </div>
                         <div className="flex flex-wrap items-center gap-1">
                           {controls.toggle && (
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              aria-keyshortcuts="P"
-                              title="Pause or resume (P)"
-                              disabled={disabled}
-                              onClick={() => perform(controls.toggle)}
-                            >
-                              {run.status === "paused" ? "Resume" : "Pause"}
-                            </Button>
+                            <Tip label="Pause or resume" keys="p">
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                aria-keyshortcuts="P"
+                                disabled={disabled}
+                                onClick={() => perform(controls.toggle)}
+                              >
+                                {run.status === "paused" ? t("Resume") : "Pause"}
+                              </Button>
+                            </Tip>
                           )}
                           {controls.stop && (
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              aria-keyshortcuts="X"
-                              aria-label="Stop workflow"
-                              title="Stop workflow (X)"
-                              disabled={disabled}
-                              onClick={() => perform(controls.stop)}
-                            >
-                              Stop
-                            </Button>
+                            <Tip label="Stop workflow" keys="x">
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                aria-keyshortcuts="X"
+                                aria-label="Stop workflow"
+                                disabled={disabled}
+                                onClick={() => perform(controls.stop)}
+                              >
+                                {t("Stop")}
+                              </Button>
+                            </Tip>
                           )}
                           {(controls.project || controls.personal) && (
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              title="Save workflow (S)"
-                              aria-keyshortcuts="S"
-                              aria-label="Save workflow"
-                              aria-expanded={saving === run.id}
-                              disabled={disabled}
-                              onClick={() => save(run)}
-                            >
-                              Save
-                            </Button>
+                            <Tip label="Save workflow" keys="s">
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                aria-keyshortcuts="S"
+                                aria-label="Save workflow"
+                                aria-expanded={saving === run.id}
+                                disabled={disabled}
+                                onClick={() => save(run)}
+                              >
+                                {t("Save")}
+                              </Button>
+                            </Tip>
                           )}
                         </div>
                       </div>
@@ -332,7 +338,7 @@ export function SessionWorkflowsPanel({ session, initial, close }: Props) {
                             </Button>
                           )}
                           <Button size="sm" variant="ghost" onClick={() => setSaving(undefined)}>
-                            Cancel
+                            {t("Cancel")}
                           </Button>
                         </div>
                       )}
@@ -365,21 +371,22 @@ export function SessionWorkflowsPanel({ session, initial, close }: Props) {
                                     disabled={disabled}
                                     onClick={() => perform(choice.view)}
                                   >
-                                    View
+                                    {t("View")}
                                   </Button>
                                 )}
                                 {choice.stopAgent && (
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    aria-label={"Stop agent " + step.label}
-                                    title="Stop agent (X)"
-                                    aria-keyshortcuts="X"
-                                    disabled={disabled}
-                                    onClick={() => perform(choice.stopAgent)}
-                                  >
-                                    Stop
-                                  </Button>
+                                  <Tip label="Stop agent" keys="x">
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      aria-label={"Stop agent " + step.label}
+                                      aria-keyshortcuts="X"
+                                      disabled={disabled}
+                                      onClick={() => perform(choice.stopAgent)}
+                                    >
+                                      {t("Stop")}
+                                    </Button>
+                                  </Tip>
                                 )}
                               </div>
                             );
@@ -430,20 +437,20 @@ export function SessionWorkflowsPanel({ session, initial, close }: Props) {
                     void page.refetch();
                   }}
                 >
-                  Refresh
+                  {t("Refresh")}
                 </Button>
               )}
               <Button size="sm" variant="secondary" disabled={copy === "working"} onClick={() => void copyText()}>
                 {copy === "done"
-                  ? "Copied"
+                  ? t("Copied")
                   : copy === "working"
-                    ? "Copying…"
+                    ? t("Copying…")
                     : copy === "failed"
                       ? "Retry copy"
-                      : "Copy"}
+                      : t("Copy")}
               </Button>
               <Button size="sm" onClick={close}>
-                Done
+                {t("Done")}
               </Button>
             </div>
           </div>

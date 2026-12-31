@@ -9,6 +9,7 @@ import type { IconName } from "../icons";
 import type { PrimaryKind } from "./composer-send";
 import { expandPastes, pastesOf } from "./composer-pastes";
 import { Icon, ToolbarGlyph } from "./icon";
+import { useTranslation } from "./internationalization";
 import { sessionAction } from "./ipc";
 import { isCommand } from "./prompt-routing";
 
@@ -61,6 +62,7 @@ function Round({
 
 /** The round button, and Stop beside it while a message would follow up on a running turn. */
 export function PrimaryAction({ action, working, hint, shortcut, onSend, onStop, onResume, onUpdate, onRetry }: Props) {
+  const t = useTranslation();
   const { canSubmit, blockedReason, disabled } = usePromptInput("PrimaryAction");
   const { kind, label } = action;
   // The project is still being cloned, or no agent answers: the buttons the composer had for these.
@@ -77,7 +79,7 @@ export function PrimaryAction({ action, working, hint, shortcut, onSend, onStop,
       </button>
     );
   const stop = working && kind !== "stop" && (
-    <Round label="Stop" tip={<>Stop</>} variant="secondary" data-composer-stop="" onClick={onStop}>
+    <Round label={t("Stop")} tip={<>{t("Stop")}</>} variant="secondary" data-composer-stop="" onClick={onStop}>
       <Icon name="square" className="size-3.5" />
     </Round>
   );
@@ -151,6 +153,7 @@ export function PrimaryAction({ action, working, hint, shortcut, onSend, onStop,
  * neither depends on a setting: Queue always queues on the server, Steer always steers.
  */
 export function MidTurn({ id, report }: { id: string; report: (error: unknown) => void }) {
+  const t = useTranslation();
   const { text, files, setText } = usePromptInput("MidTurn");
   const [waiting, setWaiting] = useState(false);
   const current = useRef(text);
@@ -170,10 +173,10 @@ export function MidTurn({ id, report }: { id: string; report: (error: unknown) =
   return (
     <>
       <PlainButton size="sm" type="button" variant="ghost" disabled={waiting} onClick={() => void deliver("queue")}>
-        Queue
+        {t("Queue")}
       </PlainButton>
       <PlainButton size="sm" type="button" variant="secondary" disabled={waiting} onClick={() => void deliver("steer")}>
-        Steer
+        {t("Steer")}
       </PlainButton>
     </>
   );

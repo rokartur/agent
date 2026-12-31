@@ -4,6 +4,7 @@
 
 import { Button } from "@rokartur/ui/button";
 import { Icon } from "./icon";
+import { useTranslation } from "./internationalization";
 import { openLink } from "./ipc";
 import type { PageCall } from "./page-view";
 
@@ -17,6 +18,7 @@ export function PageCard({
   onOpen?: (address: string) => void;
   onOpenOutside?: (url: string) => void;
 }) {
+  const t = useTranslation();
   return (
     <section
       aria-label={`Page: ${page.title}`}
@@ -42,7 +44,7 @@ export function PageCard({
           )}
           {page.url && (
             <Button variant="ghost" size="sm" onClick={() => onOpenOutside(page.url!)}>
-              Open in your browser
+              {t("Open in your browser")}
             </Button>
           )}
           {onOpen && page.saved && (

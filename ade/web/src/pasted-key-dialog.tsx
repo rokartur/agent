@@ -2,10 +2,12 @@ import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { invoke } from "@tauri-apps/api/core";
 import { useState, useRef, type ClipboardEvent } from "react";
+import { useTranslation } from "./internationalization";
 import { splitKeys, type PastedKey } from "./pasted-keys";
 import { fillSecretRequest } from "./secret-request";
 
 export function usePastedKeys(session: string, insert: (text: string) => void) {
+  const t = useTranslation();
   const [pending, setPending] = useState<PastedKey[]>([]);
   const [revealed, reveal] = useState<PastedKey | null>(null);
   const [busy, setBusy] = useState(false);
@@ -74,7 +76,7 @@ export function usePastedKeys(session: string, insert: (text: string) => void) {
       >
         <DialogPopup>
           <DialogHeader
-            title={confirm ? "Paste unprotected keys?" : "Secure pasted keys"}
+            title={confirm ? "Paste unprotected keys?" : t("Secure pasted keys")}
             description={
               confirm
                 ? "Anyone who can read the message or its history can see these values."
@@ -87,7 +89,7 @@ export function usePastedKeys(session: string, insert: (text: string) => void) {
                 {pending.map((key, index) => (
                   <div key={index} className="flex flex-wrap items-center gap-2 rounded-lg border p-2 text-xs">
                     <input
-                      aria-label="Key name"
+                      aria-label={t("Key name")}
                       disabled={busy}
                       className="min-w-0 flex-1"
                       value={key.name}
@@ -104,10 +106,10 @@ export function usePastedKeys(session: string, insert: (text: string) => void) {
                       variant="secondary"
                       onClick={() => reveal(revealed === key ? null : key)}
                     >
-                      {revealed === key ? "Hide" : "Preview"}
+                      {revealed === key ? t("Hide") : t("Preview")}
                     </Button>
                     <Button type="button" disabled={busy} onClick={() => void secure([key])}>
-                      Secure key
+                      {t("Secure key")}
                     </Button>
                     {revealed === key && <code className="w-full break-all">{key.value}</code>}
                   </div>
@@ -117,7 +119,7 @@ export function usePastedKeys(session: string, insert: (text: string) => void) {
             {error && <p role="alert">{error}</p>}
             <div className="mt-3 flex flex-wrap justify-end gap-2">
               <Button type="button" disabled={busy} variant="secondary" onClick={confirm ? () => ask(false) : clear}>
-                {confirm ? "Back" : "Discard"}
+                {confirm ? t("Back") : t("Discard")}
               </Button>
               <Button
                 type="button"

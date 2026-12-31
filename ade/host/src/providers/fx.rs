@@ -170,6 +170,7 @@ fn updater(path: &Path) -> Result<Vec<String>, String> {
     }
     Ok(vec![real.to_string_lossy().into(), "upgrade".into()])
 }
+#[tauri::command]
 pub fn provider_fx_update(store: State<Mutex<Store>>, confirmed: bool) -> Result<TerminalCommand, String> {
     let store = store.lock().unwrap();
     config::changeable(&store, "fx", "fx")?;

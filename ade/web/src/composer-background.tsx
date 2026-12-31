@@ -1,5 +1,6 @@
 import { Button } from "@rokartur/ui/button";
 import { useLayoutEffect, useRef } from "react";
+import { useTranslation } from "./internationalization";
 import { sessionAction, type SessionReply } from "./ipc";
 import { composing } from "./keys";
 
@@ -61,13 +62,14 @@ type Props = {
 };
 
 export function ComposerBackground({ rows, close, open, stop }: Props) {
+  const t = useTranslation();
   const list = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => list.current?.querySelector("button")?.focus(), []);
   return (
     <div
       ref={list}
       role="group"
-      aria-label="Background work"
+      aria-label={t("Background work")}
       className="flex max-h-32 flex-wrap gap-1 overflow-y-auto py-1"
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) close(false);

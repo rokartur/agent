@@ -28,6 +28,7 @@ impl Drop for Picking {
 
 /// The folder the user chose, or None when they cancelled. `initial_path` (or the nearest folder above it that is
 /// there) is where the chooser opens.
+#[tauri::command]
 pub async fn project_pick_folder(webview: Window, initial_path: Option<String>) -> Result<Option<String>, String> {
     own_window(&webview)?;
     if let Some(answer) = harness_pick(std::env::args().skip(1), std::env::var_os("ADE_FAKE_PICKED_FOLDER")) {

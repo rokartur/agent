@@ -93,6 +93,7 @@ pub(super) fn terminal(store: &Store, account: &str, action: AuthAction) -> Resu
         hint: if login { "Complete device authorization with Codex, then choose Done to verify the ChatGPT account.".into() } else { "This signs out the separate ChatGPT profile only.".into() },
     })
 }
+#[tauri::command]
 pub async fn provider_chatgpt(app: AppHandle, account: String, action: String) -> Result<Value, String> {
     if action == "usage" {
         crate::onboarding::open_url("https://chatgpt.com/#settings/Usage").map_err(|_| "Could not open ChatGPT usage.")?;

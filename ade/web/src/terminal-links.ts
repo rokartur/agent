@@ -26,6 +26,20 @@ function linkOf(word: string, start: number): Link | null {
   return { start, end: start + token.length, url: path };
 }
 
+/** Whether a link a program wrote itself (OSC 8) may open: a page, or a file, which the host checks. */
+export const opensHyperlink = (url: string) => /^(https?|file):\/\//.test(url);
+
+/** The host reads a path as it stands, while `file:` URLs escape theirs and may name this machine. */
+export function hyperlinkTarget(url: string) {
+  if (!url.startsWith("file://")) return url;
+  try {
+    const { host, pathname } = new URL(url);
+    return host ? url : "file://" + decodeURIComponent(pathname);
+  } catch {
+    return url;
+  }
+}
+
 /** Convert text offsets to xterm columns, including double-width glyphs and combining marks. */
 export function linksInBuffer(line: {
   length: number;

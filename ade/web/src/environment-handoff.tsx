@@ -27,6 +27,7 @@ import {
 } from "./environment-handoff-model";
 import { EnvironmentIcon } from "./environment-icons";
 import { Icon } from "./icon";
+import { useTranslation } from "./internationalization";
 
 export { handoffSendBlock } from "./environment-handoff-model";
 
@@ -155,6 +156,7 @@ function MissingProject({
   label: string;
   act: HandoffActions;
 }) {
+  const t = useTranslation();
   const [path, setPath] = useState("");
   return (
     <>
@@ -175,7 +177,7 @@ function MissingProject({
       </div>
       <Footer>
         <Button variant="secondary" size="sm" onClick={act.back}>
-          Back
+          {t("Back")}
         </Button>
         <Button variant="secondary" size="sm" disabled={!path.trim()} onClick={() => act.useCheckout(path)}>
           Use this checkout
@@ -218,9 +220,10 @@ export function HandoffPanel({
   open,
   manage,
 }: HandoffPanelProps) {
+  const t = useTranslation();
   const label = (host: string) => labelOf(machines, host);
   const allowed = owner && capable;
-  const close = (text = "Close", disabled = false) => (
+  const close = (text = t("Close"), disabled = false) => (
     <Button variant="secondary" size="sm" disabled={disabled} onClick={act.close}>
       {text}
     </Button>
@@ -231,7 +234,7 @@ export function HandoffPanel({
         <>
           <Status busy>Asking your computers…</Status>
           <Footer>
-            {close("Cancel")}
+            {close(t("Cancel"))}
             <Button size="sm" disabled>
               Move thread
             </Button>
@@ -268,7 +271,7 @@ export function HandoffPanel({
             </>
           )}
           <Footer>
-            {close("Cancel")}
+            {close(t("Cancel"))}
             <Button size="sm" disabled={!step.chosen} onClick={act.move}>
               {step.chosen ? `Move to ${label(step.chosen)}` : "Move thread"}
             </Button>
@@ -282,7 +285,7 @@ export function HandoffPanel({
             {step.normal ? "Asking to make this a normal thread…" : `Preparing the move to ${label(step.host)}…`}
           </Status>
           <Footer>
-            {close("Cancel")}
+            {close(t("Cancel"))}
             <Button size="sm" disabled>
               {step.normal ? "Make it a normal thread" : `Move to ${label(step.host)}`}
             </Button>
@@ -307,7 +310,7 @@ export function HandoffPanel({
       return (
         <>
           <Status busy>{step.normal ? "Making this a normal thread…" : `Moving to ${label(step.host)}…`}</Status>
-          <Footer>{close("Cancel", true)}</Footer>
+          <Footer>{close(t("Cancel"), true)}</Footer>
         </>
       );
     case "moved": {
@@ -320,7 +323,7 @@ export function HandoffPanel({
             <Destination destination={destination} label={there} open={Boolean(open)} />
           </div>
           <Footer>
-            {close("Done")}
+            {close(t("Done"))}
             {open && (
               <Button size="sm" onClick={() => open(destination)}>
                 {`Open on ${there}`}
@@ -363,7 +366,7 @@ export function HandoffPanel({
           <Footer>
             {close()}
             <Button size="sm" onClick={act.retry}>
-              Try again
+              {t("Try again")}
             </Button>
           </Footer>
         </>
@@ -377,7 +380,7 @@ export function HandoffPanel({
           <Footer>
             {close()}
             <Button size="sm" onClick={act.retry}>
-              Try again
+              {t("Try again")}
             </Button>
           </Footer>
         </>
@@ -405,7 +408,7 @@ export function HandoffPanel({
             {!open && <Resume destination={step.destination} />}
           </div>
           <Footer>
-            {close("Done")}
+            {close(t("Done"))}
             {open && (
               <Button size="sm" onClick={() => open(step.destination)}>
                 {`Open on ${there}`}
@@ -496,6 +499,7 @@ type HandoffNoticeProps = {
 
 /** The banner of a moved, moving, unreadable or limited thread, for one step of its flow. */
 export function HandoffNotice({ step, owner, capable, act, machines, open }: HandoffNoticeProps) {
+  const t = useTranslation();
   const label = (host: string) => labelOf(machines, host);
   const allowed = owner && capable;
   const machine = (host: string) => (
@@ -587,7 +591,7 @@ export function HandoffNotice({ step, owner, capable, act, machines, open }: Han
           danger
           alert
           title={step.text}
-          actions={action("Back", act.retry)}
+          actions={action(t("Back"), act.retry)}
         />
       );
     case "done":

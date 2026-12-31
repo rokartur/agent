@@ -1,7 +1,10 @@
 import { Button } from "@rokartur/ui/button";
 import { AlertDialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { ChoiceSelect } from "./choice-select";
+import { useFieldHeight } from "./field-height";
 import { Icon } from "./icon";
+import { useTranslation } from "./internationalization";
 import type {
   CommitError,
   CommitMode,
@@ -24,8 +27,11 @@ type ReviewCommitBarProps = {
  * and structured error recovery that preserves the user's message and staged state across failures.
  */
 export function ReviewCommitBar({ snapshot, busy, onCommit, onRefresh }: ReviewCommitBarProps) {
+  const t = useTranslation();
   const counts = summarizeFiles(snapshot.files);
   const [message, setMessage] = useState("");
+  const field = useRef<HTMLTextAreaElement>(null);
+  useFieldHeight(field, message);
   const [modeChoice, setModeChoice] = useState<"auto" | CommitMode["kind"]>("auto");
   const [picked, setPicked] = useState<string[]>([]);
   const paths = [...new Set(snapshot.files.map((file) => file.path))];
@@ -181,7 +187,12 @@ export function ReviewCommitBar({ snapshot, busy, onCommit, onRefresh }: ReviewC
                 {showDetail ? "Hide git output" : "Show git output"}
               </button>
               {showDetail && (
-                <pre className="mt-1 max-h-32 overflow-auto rounded bg-background p-2 font-mono text-[11px] whitespace-pre-wrap text-foreground">
+                <pre
+                  tabIndex={0}
+                  role="group"
+                  aria-label="Git output"
+                  className="mt-1 max-h-32 overflow-auto rounded bg-background p-2 font-mono text-[11px] whitespace-pre-wrap text-foreground"
+                >
                   {commitError.detail}
                 </pre>
               )}
@@ -208,7 +219,7 @@ export function ReviewCommitBar({ snapshot, busy, onCommit, onRefresh }: ReviewC
               Refresh status
             </Button>
             <Button variant="ghost" size="sm" onClick={() => setCommitError(null)}>
-              Dismiss
+              {t("Dismiss")}
             </Button>
           </div>
         </div>
@@ -237,7 +248,7 @@ export function ReviewCommitBar({ snapshot, busy, onCommit, onRefresh }: ReviewC
 
       {effectiveMode.kind === "paths" && (
         <fieldset disabled={busy || submitting} className="max-h-32 overflow-auto">
-          <legend>Files to commit</legend>
+          <legend>{t("Files to commit")}</legend>
           {paths.map((path) => (
             <label key={path} className="flex items-center gap-2">
               <input
@@ -252,45 +263,39 @@ export function ReviewCommitBar({ snapshot, busy, onCommit, onRefresh }: ReviewC
           ))}
         </fieldset>
       )}
-      <div className="flex flex-col gap-1.5 sm:flex-row sm:items-end">
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <textarea
-            aria-label="Commit message"
-            rows={2}
-            placeholder={
-              counts.conflicted > 0
-                ? "Resolve merge conflicts before committing…"
-                : "Commit message (subject, blank line, optional body)…"
+      <div className="flex flex-wrap items-end justify-end gap-2">
+        <textarea
+          ref={field}
+          aria-label={t("Commit message")}
+          rows={1}
+          placeholder={counts.conflicted > 0 ? "Resolve conflicts first" : t("Commit message")}
+          value={message}
+          onChange={(event) => {
+            setMessage(event.target.value);
+            if (commitError?.kind === "empty_message") setCommitError(null);
+          }}
+          onKeyDown={(event) => {
+            if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+              event.preventDefault();
+              if (!disabled) handleCommitClick();
             }
-            value={message}
-            onChange={(event) => {
-              setMessage(event.target.value);
-              if (commitError?.kind === "empty_message") setCommitError(null);
-            }}
-            onKeyDown={(event) => {
-              if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
-                event.preventDefault();
-                if (!disabled) handleCommitClick();
-              }
-            }}
-            className="min-h-12 w-full resize-y rounded border border-border bg-background px-2.5 py-1.5 text-xs text-foreground outline-none focus:border-foreground/40"
-          />
-        </div>
-        <div className="flex flex-none flex-wrap items-center gap-1.5">
-          <select
-            aria-label="Commit scope"
+          }}
+          className="field-sizing-content max-h-40 min-h-8 min-w-48 flex-1 resize-none rounded-md border border-border bg-background px-2.5 py-1.75 text-xs text-foreground outline-none focus:border-foreground/40"
+        />
+        <div className="flex flex-none items-center gap-2">
+          <ChoiceSelect
+            label="Commit scope"
             value={effectiveMode.kind}
             disabled={submitting}
-            onChange={(event) => setModeChoice(event.target.value as CommitMode["kind"])}
-            className="rounded border border-border bg-background px-2 py-1.5 text-xs text-foreground"
-          >
-            <option value="staged" disabled={counts.staged === 0}>
-              Staged ({counts.staged})
-            </option>
-            <option value="paths">Selected files ({selected.length})</option>
-            <option value="all">All changes ({counts.total})</option>
-          </select>
-          <Button size="sm" disabled={disabled} onClick={handleCommitClick}>
+            onChange={setModeChoice}
+            className="h-8 min-h-8 text-xs"
+            options={[
+              { value: "staged", label: `Staged (${counts.staged})`, disabled: counts.staged === 0 },
+              { value: "paths", label: `Selected files (${selected.length})` },
+              { value: "all", label: `All changes (${counts.total})` },
+            ]}
+          />
+          <Button disabled={disabled} onClick={handleCommitClick} className="h-8 min-h-8 text-xs">
             <Icon name="git-commit-horizontal" className="size-3.5" />
             {submitting ? "Committing…" : primaryLabel}
           </Button>
@@ -307,7 +312,7 @@ export function ReviewCommitBar({ snapshot, busy, onCommit, onRefresh }: ReviewC
               </div>
               <div className="flex items-center justify-end gap-2">
                 <Button variant="ghost" size="sm" onClick={() => setConfirming(null)}>
-                  Cancel
+                  {t("Cancel")}
                 </Button>
                 <Button size="sm" onClick={handleConfirm}>
                   {confirming?.confirmLabel ?? "Confirm commit"}

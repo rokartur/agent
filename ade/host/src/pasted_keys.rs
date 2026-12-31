@@ -135,7 +135,9 @@ pub(crate) fn save(root: &Path, bytes: &[u8]) -> Result<String, &'static str> {
     Ok(name.to_owned())
 }
 
-pub fn secure_pasted_key(store: crate::shell::State<Mutex<Store>>, id: &str, bytes: &[u8]) -> Result<String, String> {
+#[tauri::command]
+pub fn secure_pasted_key(store: crate::shell::State<Mutex<Store>>, key: crate::shell::Upload) -> Result<String, String> {
+    let id = key.note("agent-session").ok_or(FAILED)?;
     let store = store.lock().unwrap();
     let session = store.session(id).ok_or("The session is closed.")?;
     if ade_core::agents::attach::host(&session.command).is_some() {
@@ -143,7 +145,7 @@ pub fn secure_pasted_key(store: crate::shell::State<Mutex<Store>>, id: &str, byt
     }
     let root = store.root.clone();
     drop(store);
-    save(&root, bytes).map_err(str::to_string)
+    save(&root, &key.bytes).map_err(str::to_string)
 }
 
 #[cfg(test)]

@@ -204,6 +204,7 @@ async fn blocking<T: Send + 'static>(what: &'static str, work: impl FnOnce() -> 
     crate::shell::task::spawn_blocking(work).await.map_err(|error| format!("{what} stopped early ({error}). Nothing was changed; try again."))?
 }
 
+#[tauri::command]
 pub async fn tool_settings_view(project: Option<String>) -> Result<ToolSettingsView, String> {
     blocking("Reading tool settings", move || {
         let home = home()?;
@@ -214,6 +215,7 @@ pub async fn tool_settings_view(project: Option<String>) -> Result<ToolSettingsV
     .await
 }
 
+#[tauri::command]
 pub async fn tool_settings_mcp_save(input: McpSaveInput) -> Result<(), String> {
     blocking("Saving the server", move || {
         let home = home()?;
@@ -231,6 +233,7 @@ pub async fn tool_settings_mcp_save(input: McpSaveInput) -> Result<(), String> {
     .await
 }
 
+#[tauri::command]
 pub async fn tool_settings_mcp_remove(project: Option<String>, scope: McpScope, name: String) -> Result<(), String> {
     blocking("Removing the server", move || {
         let home = home()?;
@@ -240,6 +243,7 @@ pub async fn tool_settings_mcp_remove(project: Option<String>, scope: McpScope, 
     .await
 }
 
+#[tauri::command]
 pub async fn tool_settings_mcp_set_enabled(project: Option<String>, name: String, enabled: bool, here: bool) -> Result<(), String> {
     blocking("Switching the server", move || {
         let home = home()?;
@@ -249,6 +253,7 @@ pub async fn tool_settings_mcp_set_enabled(project: Option<String>, name: String
     .await
 }
 
+#[tauri::command]
 pub async fn tool_settings_mcp_approve(project: String, name: String, key: String) -> Result<(), String> {
     blocking("Approving the server", move || {
         let home = home()?;
@@ -258,6 +263,7 @@ pub async fn tool_settings_mcp_approve(project: String, name: String, key: Strin
     .await
 }
 
+#[tauri::command]
 pub async fn tool_settings_mcp_sign_out(project: Option<String>, name: String) -> Result<(), String> {
     blocking("Signing out", move || {
         let home = home()?;
@@ -267,6 +273,7 @@ pub async fn tool_settings_mcp_sign_out(project: Option<String>, name: String) -
     .await
 }
 
+#[tauri::command]
 pub async fn tool_settings_skills_change(project: Option<String>, change: SkillChange) -> Result<(), String> {
     blocking("Changing skills", move || {
         let home = home()?;
@@ -282,6 +289,7 @@ pub async fn tool_settings_skills_change(project: Option<String>, change: SkillC
     .await
 }
 
+#[tauri::command]
 pub async fn tool_settings_plugin_set_enabled(name: String, enabled: bool) -> Result<(), String> {
     blocking("Switching the plugin", move || {
         let home = home()?;
@@ -290,6 +298,7 @@ pub async fn tool_settings_plugin_set_enabled(name: String, enabled: bool) -> Re
     .await
 }
 
+#[tauri::command]
 pub async fn tool_settings_plugin_setting(name: String, key: String, value: PluginValue) -> Result<(), String> {
     blocking("Saving the plugin setting", move || {
         let home = home()?;
@@ -298,10 +307,12 @@ pub async fn tool_settings_plugin_setting(name: String, key: String, value: Plug
     .await
 }
 
+#[tauri::command]
 pub async fn tool_settings_plugin_run(action: PluginAction, target: String) -> Result<String, String> {
     blocking("Running agent plugin", move || plugins::run(action, &target)).await
 }
 
+#[tauri::command]
 pub async fn tool_settings_hooks_save(before_tool: Vec<ToolHookInput>, on_start: Vec<String>) -> Result<(), String> {
     blocking("Saving hooks", move || {
         let home = home()?;
@@ -310,6 +321,7 @@ pub async fn tool_settings_hooks_save(before_tool: Vec<ToolHookInput>, on_start:
     .await
 }
 
+#[tauri::command]
 pub async fn tool_settings_edit_hooks_save(project: String, text: String) -> Result<(), String> {
     blocking("Saving edit hooks", move || {
         let project = project_dir(Some(&project))?.ok_or("Choose the project whose edit hooks to save.")?;
@@ -318,6 +330,7 @@ pub async fn tool_settings_edit_hooks_save(project: String, text: String) -> Res
     .await
 }
 
+#[tauri::command]
 pub async fn tool_settings_lsp_save(language: String, server: Option<LspInput>) -> Result<(), String> {
     blocking("Saving the language server", move || {
         let home = home()?;
@@ -326,6 +339,7 @@ pub async fn tool_settings_lsp_save(language: String, server: Option<LspInput>) 
     .await
 }
 
+#[tauri::command]
 pub async fn tool_settings_set_code_mode(on: bool) -> Result<(), String> {
     blocking("Saving Code mode", move || {
         let home = home()?;
@@ -344,10 +358,12 @@ fn set_native_web_search(home: &Path, on: bool) -> Result<(), String> {
     })
 }
 
+#[tauri::command]
 pub async fn tool_settings_set_native_web_search(on: bool) -> Result<(), String> {
     blocking("Saving web search", move || set_native_web_search(&home()?, on)).await
 }
 
+#[tauri::command]
 pub async fn tool_settings_set_trust(project: String, trusted: bool) -> Result<(), String> {
     blocking("Saving trust", move || {
         let home = home()?;
@@ -370,6 +386,7 @@ pub(crate) fn set_trust(home: &Path, project: &Path, trusted: bool) -> Result<()
     })
 }
 
+#[tauri::command]
 pub async fn tool_settings_set_external_imports(project: String, allowed: bool) -> Result<(), String> {
     blocking("Saving the answer", move || {
         let project = project_dir(Some(&project))?.ok_or("Choose the project that imports the files.")?;
@@ -389,6 +406,7 @@ fn set_external_imports(home: &Path, project: &Path, allowed: bool) -> Result<()
 }
 
 /// Resolve a name from the current session, never a path supplied by the renderer.
+#[tauri::command]
 pub async fn composer_skill(store: crate::shell::State<'_, std::sync::Mutex<ade_core::store::Store>>, id: String, name: String) -> Result<String, String> {
     let cwd = {
         let store = store.lock().unwrap();
@@ -410,6 +428,7 @@ pub async fn composer_skill(store: crate::shell::State<'_, std::sync::Mutex<ade_
     .await
 }
 
+#[tauri::command]
 pub async fn provider_routing(store: crate::shell::State<'_, std::sync::Mutex<ade_core::store::Store>>, change: Option<RoutingEdit>) -> Result<ProviderRouting, String> {
     let (managed, locked, owner) = {
         let state = store.lock().unwrap();
@@ -464,11 +483,13 @@ fn accounts_unlocked(store: &std::sync::Mutex<ade_core::store::Store>) -> Result
 }
 
 /// Reads each account's limits. Agent CLI asks the providers itself and spaces those requests out.
+#[tauri::command]
 pub async fn account_usage(store: crate::shell::State<'_, std::sync::Mutex<ade_core::store::Store>>) -> Result<Vec<AccountUsage>, String> {
     accounts_unlocked(&store)?;
     blocking("Reading account limits", || device_accounts::usage(plugins::run_cli(&[device_accounts::USAGE_FLAG], std::time::Duration::from_secs(30)))).await
 }
 
+#[tauri::command]
 pub async fn device_accounts(store: crate::shell::State<'_, std::sync::Mutex<ade_core::store::Store>>, change: Option<DeviceAccountEdit>) -> Result<DeviceAccounts, String> {
     accounts_unlocked(&store)?;
     blocking("Agent accounts", move || device_accounts::edit(&home()?, change)).await

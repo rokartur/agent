@@ -92,6 +92,7 @@ fn preferences(store: &Store) -> Value {
     json!({"autoResumeLimitedThreads":config["autoResumeLimitedThreads"]==true,"snoozeLimitedThreads":config["snoozeLimitedThreads"]==true,"locked":store.locked(&["providers"])})
 }
 
+#[tauri::command]
 pub fn limit_recovery_preferences(store: State<Mutex<Store>>, sessions: State<Sessions>, key: Option<String>, value: Option<bool>) -> Result<Value, String> {
     let mut store = store.lock().unwrap();
     if let Some(key) = key {
@@ -216,6 +217,7 @@ pub(crate) fn finished(app: &AppHandle, store: &mut Store, sessions: &Sessions, 
     }
 }
 
+#[tauri::command]
 pub async fn session_limit_recovery(app: AppHandle, id: String, seq: u64, action: String) -> Result<Value, String> {
     let sessions = app.state::<Sessions>();
     let ticket = {

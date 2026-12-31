@@ -7,7 +7,10 @@ import { previewSize } from "./file-preview-binary";
 import { findCount, rangesIn, paintMatches, clearMatches, stepMatch } from "./file-preview-find";
 import { previewRead, READ_LIMIT } from "./file-preview-ipc";
 import { centeredTop, previewRows } from "./file-preview-scroll";
+import { useRowCopy } from "./file-row-copy";
+import type { RowSpan } from "./file-row-text";
 import { PAGE_ROWS, type TextRequest, type TextResult } from "./file-preview-text-protocol";
+import { useTranslation } from "./internationalization";
 
 const ROW_PX = 29;
 const gutterWidth = (count: number) => Math.max(56, 16 + 8 * String(count).length);
@@ -34,7 +37,7 @@ type Source = {
   error: string;
   row: (index: number) => string[] | undefined;
   find: (query: string) => Promise<[number, number][]>;
-  copy: () => Promise<string>;
+  copy: (span: RowSpan) => Promise<string>;
 };
 
 /** Streams `path` into a worker and answers rows by index; a row not yet fetched is undefined and fetched. */
@@ -139,10 +142,10 @@ export function useTextSource(
     [],
   );
   const copy = useCallback(
-    () =>
+    (span: RowSpan) =>
       new Promise<string>((resolve) => {
         copying.current = resolve;
-        worker.current?.postMessage({ type: "copy" } satisfies TextRequest);
+        worker.current?.postMessage({ type: "copy", span } satisfies TextRequest);
       }),
     [],
   );
@@ -213,14 +216,23 @@ function useWorkerFind(source: Source, reveal: (row: number, column: number) => 
 }
 
 function Progress({ loaded, size }: { loaded: number; size: number }) {
+  const t = useTranslation();
   return (
     <p role="status" className="p-4 text-sm text-secondary">
-      Loading {Math.round((loaded / Math.max(size, 1)) * 100)}%…
+      {t("Loading {percent}%…", { percent: Math.round((loaded / Math.max(size, 1)) * 100) })}
     </p>
   );
 }
 
-function usePreviewRows(scroller: RefObject<HTMLDivElement | null>, count: number, row: number, header = 0) {
+const rowNumber = (row: HTMLElement) => Number(row.dataset.row);
+
+function usePreviewRows(
+  scroller: RefObject<HTMLDivElement | null>,
+  count: number,
+  row: number,
+  pinned: number[],
+  header = 0,
+) {
   const [viewport, setViewport] = useState({ top: 0, height: 0, width: 0 });
   useLayoutEffect(() => {
     const node = scroller.current;
@@ -252,7 +264,7 @@ function usePreviewRows(scroller: RefObject<HTMLDivElement | null>, count: numbe
     },
     [count, row, header, scroller],
   );
-  return { ...previewRows(count, row, viewport.top, viewport.height), reveal, width: viewport.width };
+  return { ...previewRows(count, row, viewport.top, viewport.height, pinned), reveal, width: viewport.width };
 }
 
 /** A plain text file too large for the editor, one virtual row per line with its number. */
@@ -274,7 +286,8 @@ export function LargeTextViewer({
   const source = useTextSource(session, path, size, "lines", null, revision, suppliedText);
   const scroller = useRef<HTMLDivElement>(null);
   const count = source.meta?.count ?? 0;
-  const { size: trackSize, items, reveal } = usePreviewRows(scroller, count, ROW_PX);
+  const pinned = useRowCopy(scroller, { count, rows: "[data-row]", rowOf: rowNumber, text: source.copy });
+  const { size: trackSize, items, reveal } = usePreviewRows(scroller, count, ROW_PX, pinned);
   const find = useWorkerFind(source, reveal);
   usePreviewFocus(scroller, !!source.meta, find.open);
   useEffect(() => {
@@ -348,6 +361,7 @@ export function LargeTextViewer({
             return (
               <div
                 key={item.index}
+                data-index={item.index}
                 data-row={item.index}
                 data-preview-reveal={line && Math.min(count, line) === item.index + 1 ? "true" : undefined}
                 className="absolute left-0 flex w-max min-w-full whitespace-pre data-[preview-reveal=true]:bg-primary/10"
@@ -361,7 +375,9 @@ export function LargeTextViewer({
                 >
                   {item.index + 1}
                 </span>
-                <span className="px-3 py-1">{text ?? ""}</span>
+                <span data-row-text className="px-3 py-1">
+                  {text ?? ""}
+                </span>
               </div>
             );
           })}
@@ -396,7 +412,14 @@ export function TableViewer({
   const scroller = useRef<HTMLDivElement>(null);
   const bodyCount = Math.max(0, (source.meta?.count ?? 0) - 1);
   const columns = source.meta?.count ? source.meta.columns : 0;
-  const rows = usePreviewRows(scroller, bodyCount, ROW_PX, ROW_PX);
+  const pinned = useRowCopy(scroller, {
+    count: source.meta?.count ?? 0,
+    rows: "[data-row]",
+    rowOf: rowNumber,
+    whole: true,
+    text: source.copy,
+  });
+  const rows = usePreviewRows(scroller, bodyCount, ROW_PX, pinned, ROW_PX);
   const gutter = gutterWidth(source.meta?.count ?? 0);
   const available = rows.width - gutter;
   const fallback = Math.max(128, Math.min(320, available / Math.max(1, Math.min(columns, 6))));
@@ -520,6 +543,7 @@ export function TableViewer({
         ref={scroller}
         tabIndex={0}
         role="grid"
+        data-select-scope=""
         aria-label={path}
         aria-rowcount={source.meta.count}
         aria-colcount={columns}
@@ -532,6 +556,7 @@ export function TableViewer({
           <div
             role="row"
             aria-rowindex={1}
+            data-row={0}
             className="sticky top-0 z-10 flex bg-surface-muted font-medium"
             style={{ height: ROW_PX }}
           >
@@ -555,6 +580,8 @@ export function TableViewer({
                 key={item.index}
                 role="row"
                 aria-rowindex={item.index + 2}
+                data-index={item.index}
+                data-row={item.index + 1}
                 data-striped={item.index % 2 === 1 ? "true" : undefined}
                 className="absolute left-0 flex data-[striped=true]:bg-surface-muted/30"
                 style={{ top: item.start + ROW_PX, height: ROW_PX }}

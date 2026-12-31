@@ -2,7 +2,7 @@
 //! menus, items, order and accelerators, with "T3 Code" read as the app's own name.
 //!
 //! Its hidden duplicates (the extra zoom accelerators, "Close Developer Tools") are the window's own keys. The developer
-//! tools are gpui's inspector, in builds that have it.
+//! tools are the system web view's inspector, in builds that have it.
 
 use serde::{Deserialize, Serialize};
 /// What a menu item of ours does. The window asks for the same things by name (`desktop_menu_action`).

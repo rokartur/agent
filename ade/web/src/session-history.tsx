@@ -4,6 +4,7 @@ import { SearchField } from "@rokartur/ui/search-field";
 import { useMutation } from "@tanstack/react-query";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useTranslation } from "./internationalization";
 import { sessionAction, type SessionReply } from "./ipc";
 import { composing } from "./keys";
 
@@ -46,6 +47,7 @@ function searchCommand({ scope, query, page }: Search) {
 }
 
 export function SessionHistoryPanel({ session, command, initial, run, pending, error, close }: Props) {
+  const t = useTranslation();
   const [first] = useState(() => currentSearch(command.trim()));
   const [search, setSearch] = useState<Search>(first);
   const [active, select] = useState(0);
@@ -249,13 +251,13 @@ export function SessionHistoryPanel({ session, command, initial, run, pending, e
                 {copy === "failed"
                   ? "Retry copy"
                   : copy === "done"
-                    ? "Copied"
+                    ? t("Copied")
                     : copy === "working"
-                      ? "Copying…"
-                      : "Copy"}
+                      ? t("Copying…")
+                      : t("Copy")}
               </Button>
               <Button size="sm" onClick={close}>
-                Done
+                {t("Done")}
               </Button>
             </div>
           </div>

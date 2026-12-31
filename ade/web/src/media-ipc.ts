@@ -253,6 +253,28 @@ export const readAloudWords = async (reading: string, words: string[], sound: Bl
     headers: { reading, words: words.join(" ") },
   });
 export const readAloudStop = (reading: string) => invoke<void>("read_aloud_stop", { reading });
+
+export type SystemVoice = { id: string; name: string; language: string };
+
+/** What a voice of macOS says of its utterance; a word has its place and length in UTF-16 units. */
+export type SystemVoiceTold = "started" | { word: [number, number] } | "ended";
+
+/** The voices of macOS (ade/src/voices.rs); on the other systems the page has its own. */
+export const systemVoices = () => invoke<SystemVoice[]>("system_voices");
+
+/** False when the voice is not on this computer. */
+export function systemVoiceSpeak(
+  text: string,
+  voice: string | undefined,
+  rate: number,
+  tell: (told: SystemVoiceTold) => void,
+) {
+  const told = new Channel<SystemVoiceTold>();
+  told.onmessage = tell;
+  return invoke<boolean>("system_voice_speak", { text, voice, rate, told });
+}
+
+export const systemVoiceAct = (act: "pause" | "resume" | "stop") => invoke<void>("system_voice_act", { act });
 export const readAloudChoices = (engine: string) => invoke<SpeechChoices>("read_aloud_choices", { engine });
 export const readAloudModels = () => invoke<ReadingModels>("read_aloud_models");
 export const readAloudModelDownload = (id: string) => invoke<ReadingModels>("read_aloud_model_download", { id });

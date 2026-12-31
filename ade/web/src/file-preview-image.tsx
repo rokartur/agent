@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { mimeOf } from "./file-preview-kind";
+import { useTranslation } from "./internationalization";
 
 /** Keep an SVG in an opaque origin, including when a user opens an image URL directly.
  * Files and archive entries use the same inert image element. */
@@ -26,12 +27,13 @@ export function useMediaUrl(bytes: Uint8Array | undefined, mime: string) {
 }
 
 export function PreviewImage({ name, bytes, fallback }: { name: string; bytes: Uint8Array; fallback?: ReactNode }) {
+  const t = useTranslation();
   const url = useMediaUrl(bytes, mimeOf(name));
   const [failed, setFailed] = useState<Uint8Array>();
   if (url === undefined)
     return (
       <p role="status" className="p-4 text-sm text-secondary">
-        Loading…
+        {t("Loading…")}
       </p>
     );
   if (url === null || failed === bytes)

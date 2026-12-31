@@ -635,15 +635,18 @@ fn privacy_url(pane: PrivacyPane) -> &'static str {
 }
 
 /// What can be captured now. Asking captures nothing and shows no prompt.
+#[tauri::command]
 pub async fn media_sources() -> Result<MediaSources, String> {
     crate::shell::task::spawn_blocking(|| sources(&Tools::read(), crate::features::phones())).await.map_err(|error| error.to_string())
 }
 
 /// A picture of `source` for the draft; a window comes with a note of its text.
+#[tauri::command]
 pub async fn media_capture(app: crate::shell::AppHandle, source: CaptureSource, flash: Option<bool>, include_accessibility: Option<bool>) -> Result<Vec<MediaFile>, String> {
     capture_for_window(app, source, flash, include_accessibility, None).await
 }
 
+#[tauri::command]
 pub async fn snapshot_watch(webview: crate::shell::Window, modifiers: Vec<String>) -> Result<(), String> {
     if crate::local_page::own_window(&webview)? != "main" {
         return Err("Use the main window for SnapShots.".into());
@@ -659,6 +662,7 @@ pub async fn snapshot_watch(webview: crate::shell::Window, modifiers: Vec<String
     recv.recv().await.map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
 pub async fn snapshot_take(webview: crate::shell::Window, flash: bool, include_accessibility: bool) -> Result<Vec<MediaFile>, String> {
     if crate::local_page::own_window(&webview)? != "main" {
         return Err("Use the main window for SnapShots.".into());
@@ -722,30 +726,35 @@ async fn capture_for_window(
 }
 
 /// Starts recording `source`. One recording runs at a time, and it ends by itself at its limit.
+#[tauri::command]
 pub async fn media_record_start(media: State<'_, Media>, source: CaptureSource) -> Result<RecordingInfo, String> {
     let recordings = media.0.clone();
     crate::shell::task::spawn_blocking(move || recordings.start(&Tools::read(), &source)).await.map_err(|error| error.to_string())?
 }
 
 /// Ends the recording `id` and keeps its file for `media_clip`.
+#[tauri::command]
 pub async fn media_record_stop(media: State<'_, Media>, id: String) -> Result<MediaClip, String> {
     let recordings = media.0.clone();
     crate::shell::task::spawn_blocking(move || recordings.stop(&Tools::read(), &id)).await.map_err(|error| error.to_string())?
 }
 
 /// Drops the recording `id`, running or finished.
+#[tauri::command]
 pub async fn media_record_cancel(media: State<'_, Media>, id: String) -> Result<(), String> {
     let recordings = media.0.clone();
     crate::shell::task::spawn_blocking(move || recordings.cancel(&id)).await.map_err(|error| error.to_string())
 }
 
 /// The bytes of the finished recording `id`, once.
-pub fn media_clip(media: State<Media>, id: String) -> Result<Vec<u8>, String> {
-    media.0.clip(&id).ok_or_else(|| "This recording was already collected.".to_string())
+#[tauri::command]
+pub fn media_clip(media: State<Media>, id: String) -> Result<tauri::ipc::Response, String> {
+    media.0.clip(&id).map(tauri::ipc::Response::new).ok_or_else(|| "This recording was already collected.".to_string())
 }
 
 /// The bytes of one of the store's attachments, for its player.
-pub async fn media_attachment(store: State<'_, Mutex<Store>>, path: String) -> Result<Vec<u8>, String> {
+#[tauri::command]
+pub async fn media_attachment(store: State<'_, Mutex<Store>>, path: String) -> Result<tauri::ipc::Response, String> {
     let blobs = store.lock().unwrap().blobs();
     let path = attachment(&blobs, &path)?;
     use std::io::Read;
@@ -761,10 +770,11 @@ pub async fn media_attachment(store: State<'_, Mutex<Store>>, path: String) -> R
     if bytes.len() as u64 > ATTACHMENT_LIMIT {
         return Err(TOO_LARGE.into());
     }
-    Ok(bytes)
+    Ok(tauri::ipc::Response::new(bytes))
 }
 
 /// Opens one of the store's attachments in the system's app for it; a kind that could run is shown in its folder.
+#[tauri::command]
 pub async fn media_open(store: State<'_, Mutex<Store>>, path: String) -> Result<(), String> {
     let blobs = store.lock().unwrap().blobs();
     let path = attachment(&blobs, &path)?;
@@ -772,6 +782,7 @@ pub async fn media_open(store: State<'_, Mutex<Store>>, path: String) -> Result<
 }
 
 /// Copies one of the store's attachments to the Downloads folder and returns the copy's path.
+#[tauri::command]
 pub async fn media_save(store: State<'_, Mutex<Store>>, path: String) -> Result<String, String> {
     let blobs = store.lock().unwrap().blobs();
     let path = attachment(&blobs, &path)?;
@@ -779,6 +790,7 @@ pub async fn media_save(store: State<'_, Mutex<Store>>, path: String) -> Result<
 }
 
 /// What the system allows the app now. Asking shows no prompt.
+#[tauri::command]
 pub fn media_permissions(detailed: Option<bool>) -> MediaPermissions {
     let tools = Tools::read();
     let mut result = permissions(&tools);
@@ -814,6 +826,7 @@ pub fn media_permissions(detailed: Option<bool>) -> MediaPermissions {
 }
 
 /// Opens the page of System Settings where `pane` is granted.
+#[tauri::command]
 pub fn media_open_privacy(pane: PrivacyPane) -> Result<(), String> {
     let tools = Tools::read();
     if tools.fake.is_none() && !cfg!(target_os = "macos") {

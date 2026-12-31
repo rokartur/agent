@@ -1169,6 +1169,7 @@ fn outside_dirs(home: &Path, var: impl Fn(&str) -> Option<String>) -> (PathBuf, 
 }
 
 /// Tokens, cost and sessions per bucket of `input.edges`.
+#[tauri::command]
 pub async fn usage_summary(store: State<'_, Mutex<Store>>, input: UsageSummaryInput) -> Result<UsageSummary, String> {
     check(&input.edges)?;
     let paths = paths(&store)?;
@@ -1178,6 +1179,7 @@ pub async fn usage_summary(store: State<'_, Mutex<Store>>, input: UsageSummaryIn
 }
 
 /// The last limits an agent reported, and what the CLI's accounts spent lately.
+#[tauri::command]
 pub async fn usage_limits(store: State<'_, Mutex<Store>>) -> Result<UsageLimits, String> {
     let paths = paths(&store)?;
     crate::shell::task::spawn_blocking(move || limits(&paths, store::now_ms())).await.map_err(|error| format!("Reading limits stopped early ({error}). Nothing was changed. Refresh to try again."))?
@@ -1188,12 +1190,14 @@ fn root(store: &Mutex<Store>) -> PathBuf {
 }
 
 /// Which agents' own history the user allowed the window to read. Opens nothing but the answers' file.
+#[tauri::command]
 pub async fn usage_access(store: State<'_, Mutex<Store>>) -> Result<UsageAccess, String> {
     let root = root(&store);
     crate::shell::task::spawn_blocking(move || access::read(&root)).await.map_err(|error| format!("Reading usage access stopped early ({error}). Nothing was changed. Try again."))
 }
 
 /// Records the user's answers: allow or revoke, per agent. A revoked agent's history is not opened from then on.
+#[tauri::command]
 pub async fn usage_access_set(store: State<'_, Mutex<Store>>, input: UsageAccessInput) -> Result<UsageAccess, String> {
     let root = root(&store);
     crate::shell::task::spawn_blocking(move || {

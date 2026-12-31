@@ -128,6 +128,7 @@ pub(super) fn auth(store: &Store, account: &str, action: AuthAction) -> Result<T
     })
 }
 
+#[tauri::command]
 pub fn provider_grok_key(store: State<Mutex<Store>>, sessions: State<crate::ipc::Sessions>, probes: State<Probes>, account: String, value: Option<String>) -> Result<bool, String> {
     let mut store = store.lock().unwrap();
     check(&store, &account)?;
@@ -154,6 +155,7 @@ pub(super) fn check_switch(store: &Store, meta: &ade_core::store::SessionMeta, e
 
 /// The explicit stop-and-switch button belongs to the desktop only. Failover and remote
 /// callers retain their normal idle-only semantics. Validate the destination before stopping.
+#[tauri::command]
 pub async fn provider_grok_switch(app: crate::shell::AppHandle, id: String, expected: String, account: String) -> Result<(), String> {
     crate::shell::task::spawn_blocking(move || {
         let state = app.state::<Mutex<Store>>();

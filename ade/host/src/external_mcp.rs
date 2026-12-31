@@ -141,18 +141,21 @@ pub fn stop(app: &AppHandle) {
     }
 }
 
+#[tauri::command]
 pub async fn external_mcp_view(app: AppHandle, state: State<'_, ExternalMcp>) -> Result<ExternalMcpView, String> {
     Ok(state.view(&app))
 }
 
 /// Makes a one-time pairing code for an outside app at `level`, for the person to type on the sign-in page. It is
 /// a code of kind `agent`: a code made for a device does not sign an app in, and this one pairs no device.
+#[tauri::command]
 pub async fn external_mcp_pair(app: AppHandle, label: String, level: Level, address: Option<String>) -> Result<PairingTicket, String> {
     code_for(&app, &label, level, address)
 }
 
 /// The owner approves sign-in `request` in Agent's own window, with the `level` they chose. A pairing code is made
 /// for exactly this and kept here; nothing is paired until the browser that asked comes back for it.
+#[tauri::command]
 pub async fn external_mcp_approve(app: AppHandle, state: State<'_, ExternalMcp>, request: String, level: Level) -> Result<ExternalMcpView, String> {
     let now = ade_core::store::now_ms();
     let Some(pending) = state.shared.pending(now).into_iter().find(|pending| pending.id == request) else {
@@ -168,30 +171,35 @@ pub async fn external_mcp_approve(app: AppHandle, state: State<'_, ExternalMcp>,
 }
 
 /// The owner refuses sign-in `request`. The browser that asked is sent back to the app with the refusal.
+#[tauri::command]
 pub async fn external_mcp_deny(app: AppHandle, state: State<'_, ExternalMcp>, request: String) -> Result<ExternalMcpView, String> {
     state.shared.deny(&request, ade_core::store::now_ms())?;
     Ok(state.view(&app))
 }
 
 /// Turns webhook delivery on or off. Off ends every subscription with this call.
+#[tauri::command]
 pub async fn external_mcp_set_webhooks(app: AppHandle, state: State<'_, ExternalMcp>, enabled: bool) -> Result<ExternalMcpView, String> {
     state.shared.set_webhooks(enabled)?;
     Ok(state.view(&app))
 }
 
 /// Lets a subscription deliver to the origin of `url`: `https://` anywhere, or `http://` on this computer.
+#[tauri::command]
 pub async fn external_mcp_allow_webhook_origin(app: AppHandle, state: State<'_, ExternalMcp>, url: String) -> Result<ExternalMcpView, String> {
     state.shared.allow_webhook_origin(&url)?;
     Ok(state.view(&app))
 }
 
 /// Takes an origin off the list: its subscriptions end with this call.
+#[tauri::command]
 pub async fn external_mcp_forget_webhook_origin(app: AppHandle, state: State<'_, ExternalMcp>, url: String) -> Result<ExternalMcpView, String> {
     state.shared.forget_webhook_origin(&url)?;
     Ok(state.view(&app))
 }
 
 /// Ends one webhook subscription.
+#[tauri::command]
 pub async fn external_mcp_end_subscription(app: AppHandle, state: State<'_, ExternalMcp>, id: String) -> Result<ExternalMcpView, String> {
     state.shared.end_subscription(&id)?;
     Ok(state.view(&app))

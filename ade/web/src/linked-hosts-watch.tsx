@@ -4,6 +4,7 @@
 // never on a timer.
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { useTranslation } from "./internationalization";
 import { type LinkedCall, linkNamed } from "./linked-hosts-call";
 import { linkedHostsSessions, useLinkedHosts, type LinkedHostsView } from "./linked-hosts-ipc";
 import { readSessions, sessionTitle } from "./linked-hosts-model";
@@ -36,6 +37,7 @@ export function WatchedSession({
   started: LinkedCall;
   hosts: Pick<UseQueryResult<LinkedHostsView>, "data" | "isError" | "error">;
 }) {
+  const t = useTranslation();
   const view = hosts.data;
   const link = view ? linkNamed(view.links, started.environment) : null;
   const sessions = useQuery({
@@ -60,5 +62,7 @@ export function WatchedSession({
   }
   if (!link) return <p className="text-sm text-secondary">{started.environment} is no longer linked here.</p>;
   const listed = sessions.data?.find((session) => session.id === started.session);
-  return <LinkedSessionPane link={link} session={started.session} title={listed ? sessionTitle(listed) : "Session"} />;
+  return (
+    <LinkedSessionPane link={link} session={started.session} title={listed ? sessionTitle(listed) : t("Session")} />
+  );
 }

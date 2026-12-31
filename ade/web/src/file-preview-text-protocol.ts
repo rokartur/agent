@@ -1,3 +1,5 @@
+import type { RowSpan } from "./file-row-text";
+
 // Messages between the large text and table previews and their worker (file-preview-text.worker.ts).
 
 /** Rows per page the worker sends. */
@@ -9,7 +11,7 @@ export type TextRequest =
   | { type: "end" }
   | { type: "page"; index: number }
   | { type: "find"; id: number; query: string }
-  | { type: "copy" };
+  | { type: "copy"; span: RowSpan };
 
 export type TextResult =
   | { type: "meta"; count: number; columns: number; truncated: boolean }

@@ -46,7 +46,7 @@ The CLI installs with one command and updates itself. The app is a package per s
 ## Evidence on Hand
 
 - Benchmark against Claude Code, jcode and pi: the table and the method in `README.md`.
-- The app against its last Tauri build: `docs/adr/0011-ade-is-a-native-gpui-app-again.md` (first paint 360 ms, 144 MB with 8 sessions, 69 MB download on macOS).
+- The app has no numbers to quote now: those in `docs/adr/0011-ade-is-a-native-gpui-app-again.md` are of the gpui build, and the build of `docs/adr/0013-the-interface-is-react-in-the-system-web-view-on-tauri-3.md` is not measured yet.
 - There are no testimonials, customers or user counts. Do not invent any.
 
 ## Product Principles

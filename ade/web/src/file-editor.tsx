@@ -1,6 +1,5 @@
 import { Button } from "@rokartur/ui/button";
-import { languages } from "@codemirror/language-data";
-import { LanguageDescription } from "@codemirror/language";
+import { indentUnit } from "@codemirror/language";
 import { Compartment, EditorState, findClusterBreak, type Text } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { basicSetup } from "codemirror";
@@ -8,11 +7,13 @@ import { useEffect, useRef, useState } from "react";
 import { editorAppearance } from "./editor-appearance";
 import { recoveryWriter } from "./editor-drafts";
 import { openRemoteDraft } from "./file-remote-drafts";
+import { languageOf } from "./file-language";
 import { sourceReview } from "./file-comments";
 import { FileReview } from "./file-review";
 import { fileBlame, formatFile, readEditorDraft, readTextFile, writeTextFile } from "./ipc";
 
 import type { OpenFile } from "./files-tab";
+import { useTranslation } from "./internationalization";
 
 export { flushEditorDrafts, recoveryWriter } from "./editor-drafts";
 
@@ -26,6 +27,9 @@ export function sourcePosition(doc: Text, row: number, column = 1) {
   if (offset >= line.length) return line.to;
   return line.from + findClusterBreak(line.text, offset + 1, false);
 }
+
+/** A file with a line that starts with a tab goes on with tabs. */
+export const indentation = (text: string) => (/^\t/m.test(text) ? indentUnit.of("\t") : []);
 
 /** Where the open file stands against the disk. */
 type Status = "saved" | "unsaved" | "conflict";
@@ -74,6 +78,7 @@ export function FileEditor({
   remote?: RemoteSource;
   onClose: () => void;
 }) {
+  const t = useTranslation();
   const { path } = file;
   const [ready, setReady] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -89,14 +94,14 @@ export function FileEditor({
     // Git cannot attribute a line before its first commit. A project outside
     // Git has no status letters and continues to show just the save state.
     if (uncommitted) {
-      setAttribution("not committed yet");
+      setAttribution(t("not committed yet"));
       return;
     }
     const timer = setTimeout(() => {
       void fileBlame(session, path, line)
         .then((blame) => {
           if (active && blame)
-            setAttribution(blame.uncommitted ? "not committed yet" : `${blame.author} · ${blame.summary}`);
+            setAttribution(blame.uncommitted ? t("not committed yet") : `${blame.author} · ${blame.summary}`);
         })
         .catch(() => {});
     }, 200);
@@ -104,7 +109,7 @@ export function FileEditor({
       active = false;
       clearTimeout(timer);
     };
-  }, [line, path, ready, revision, session, status, uncommitted, remote]);
+  }, [line, path, ready, revision, session, status, uncommitted, remote, t]);
   const host = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
   const editor = useRef<OpenEditor | null>(null);
@@ -283,6 +288,7 @@ export function FileEditor({
               appearance.extension,
               wrapping.of(wrap ? EditorView.lineWrapping : []),
               language.of([]),
+              indentation(previous ?? text ?? ""),
               EditorView.updateListener.of((update) => {
                 if (update.selectionSet || update.docChanged)
                   setLine(update.state.doc.lineAt(update.state.selection.main.head).number);
@@ -314,11 +320,9 @@ export function FileEditor({
           hostRevision: remote?.revision,
         };
         setReady(true);
-        void LanguageDescription.matchFilename(languages, path)
-          ?.load()
-          .then((support) => {
-            if (!gone) view?.dispatch({ effects: language.reconfigure(support) });
-          });
+        void languageOf(path).then((support) => {
+          if (support && !gone) view?.dispatch({ effects: language.reconfigure(support) });
+        });
       },
       (failed: unknown) => {
         if (!gone) setError(String(failed));
@@ -377,15 +381,15 @@ export function FileEditor({
       {status === "conflict" && (
         <div role="alert" className="flex flex-none flex-wrap items-center gap-2 bg-surface-raised px-3 py-1 text-xs">
           <span className="flex-1">
-            {recovered && "Recovered an unsaved edit. "}
-            {deleted && "This file was deleted on disk. "}
+            {recovered && t("Recovered an unsaved edit. ")}
+            {deleted && t("This file was deleted on disk. ")}
             {error ??
               (!deleted &&
                 (recovered
-                  ? "Choose which version to keep."
+                  ? t("Choose which version to keep.")
                   : remote
-                    ? "The file changed on the host."
-                    : "The file changed on disk while it had unsaved edits."))}
+                    ? t("The file changed on the host.")
+                    : t("The file changed on disk while it had unsaved edits.")))}
           </span>
           <Button size="sm" variant="secondary" onClick={() => void takeDisk()}>
             {deleted ? "Discard and close" : remote ? "Use the host's version" : "Use the disk's version"}
@@ -402,10 +406,10 @@ export function FileEditor({
       )}
       {error && status !== "conflict" && (
         <div role="alert" className="flex items-center gap-2 p-3 text-sm text-danger">
-          <span className="flex-1">{error}</span>
+          <span className="flex-1">{t(error)}</span>
           {!ready && (
             <Button size="sm" variant="secondary" onClick={() => setAttempt((n) => n + 1)}>
-              Retry
+              {t("Retry")}
             </Button>
           )}
         </div>
@@ -413,7 +417,7 @@ export function FileEditor({
       <div ref={host} data-editor={path} className="min-h-0 flex-1 overflow-auto" />
       {attribution && (
         <p className="flex-none truncate px-3 text-xs text-secondary">
-          Line {line}: {attribution}
+          {t("Line {line}: {attribution}", { line, attribution })}
         </p>
       )}
       {ready && (
@@ -429,7 +433,7 @@ export function FileEditor({
           }}
         >
           <p aria-live="polite" className="flex-none px-1 text-xs text-secondary">
-            {status === "saved" ? "Saved" : status === "unsaved" ? "Unsaved" : "Not saved"}
+            {status === "saved" ? t("Saved") : status === "unsaved" ? t("Unsaved") : t("Not saved")}
           </p>
         </FileReview>
       )}
@@ -482,7 +486,7 @@ export function FileEditor({
       if (editor.current !== open) return;
       if ((disk === null) !== deleted) {
         setDeleted(disk === null);
-        setError("The file changed on disk again.");
+        setError(t("The file changed on disk again."));
         return;
       }
       open.saved = disk;

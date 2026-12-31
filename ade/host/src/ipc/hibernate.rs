@@ -37,6 +37,7 @@ fn eligible(meta: &SessionMeta) -> bool {
 }
 
 /// Manual sleep skips the idle timer and visibility check, never the resume or activity guards.
+#[tauri::command]
 pub async fn sleep_project(app: AppHandle, path: String) -> Result<usize, String> {
     crate::shell::task::spawn_blocking(move || {
         let mut released = Vec::new();

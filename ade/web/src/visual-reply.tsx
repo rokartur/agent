@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { inertDocument, localImagePaths } from "./file-html";
 import { IconButton } from "./icon";
 import { useAppearance } from "./appearance";
+import { useTranslation } from "./internationalization";
 
 type Mini = { back: () => void; close: () => void };
 
@@ -16,6 +17,7 @@ export default function VisualReply({
   mini?: Mini;
   localSession?: string;
 }) {
+  const t = useTranslation();
   const host = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -51,7 +53,7 @@ export default function VisualReply({
     };
   }, [paths, localSession, html]);
   // Create the browsing context once the image lookup completes. Navigating a
-  // still-loading srcdoc can leave Chromium showing the first (empty) document.
+  // still-loading srcdoc can leave the frame showing the first (empty) document.
   const resolved = images?.session === localSession && images?.html === html ? images.values : undefined;
   const waiting = paths.length > 0 && !resolved;
   const source = useMemo(() => {
@@ -86,7 +88,7 @@ export default function VisualReply({
     >
       <div className="flex items-center justify-end gap-1 bg-surface-muted p-1">
         {mini && <IconButton label="Scroll to preview" icon="arrow-up" onClick={mini.back} />}
-        <IconButton label="Expand preview" icon="maximize" onClick={() => setExpanded(true)} />
+        <IconButton label={t("Expand preview")} icon="maximize" onClick={() => setExpanded(true)} />
         {mini && <IconButton label="Close mini preview" icon="close" onClick={mini.close} />}
       </div>
       {!expanded && frame}

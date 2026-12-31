@@ -24,6 +24,7 @@ pub struct FileListing {
     pub changes: HashMap<String, String>,
 }
 
+#[tauri::command]
 pub async fn session_listing(store: State<'_, Mutex<Store>>, id: String) -> Result<FileListing, String> {
     let (cwd, drafts) = draft_location(&store, &id)?;
     crate::shell::task::spawn_blocking(move || {
@@ -47,6 +48,7 @@ pub async fn session_listing(store: State<'_, Mutex<Store>>, id: String) -> Resu
 }
 
 /// The lines of session `id`'s files that hold `query`, case aside, through `git grep`.
+#[tauri::command]
 pub async fn search_files(store: State<'_, Mutex<Store>>, id: String, query: String) -> Result<Vec<ade_core::files::Found>, String> {
     let cwd = cwd_of(&store, &id)?;
     crate::shell::task::spawn_blocking(move || ade_core::files::grep(&cwd, &query)).await.map_err(|error| error.to_string())?
@@ -61,6 +63,7 @@ pub struct SessionHit {
 
 /// The sessions whose prompts or replies hold `query`, case aside; a scan of every session log, and of the CLI's
 /// journals for the sessions it serves.
+#[tauri::command]
 pub async fn search_sessions(store: State<'_, Mutex<Store>>, query: String) -> Result<Vec<SessionHit>, String> {
     let (root, journals) = {
         let store = store.lock().unwrap();
@@ -70,6 +73,7 @@ pub async fn search_sessions(store: State<'_, Mutex<Store>>, query: String) -> R
     Ok(hits.into_iter().map(|(id, line)| SessionHit { id, line }).collect())
 }
 
+#[tauri::command]
 pub async fn file_blame(store: State<'_, Mutex<Store>>, id: String, path: String, line: u32) -> Result<Option<ade_core::files::Blame>, String> {
     let cwd = cwd_of(&store, &id)?;
     crate::shell::task::spawn_blocking(move || {
@@ -81,6 +85,7 @@ pub async fn file_blame(store: State<'_, Mutex<Store>>, id: String, path: String
 }
 
 /// An image shown inside the Files tab. The browser decodes it as an image, including SVG.
+#[tauri::command]
 pub async fn read_image_file(store: State<'_, Mutex<Store>>, id: String, path: String) -> Result<String, String> {
     use base64::Engine as _;
     let file = inside(&cwd_of(&store, &id)?, &path)?;
@@ -101,6 +106,7 @@ pub async fn read_image_file(store: State<'_, Mutex<Store>>, id: String, path: S
 }
 
 /// The text of `path` in session `id`'s folder.
+#[tauri::command]
 pub async fn read_text_file(store: State<'_, Mutex<Store>>, id: String, path: String) -> Result<Option<String>, String> {
     let file = inside(&cwd_of(&store, &id)?, &path)?;
     let handle = match std::fs::File::open(&file) {
@@ -121,6 +127,7 @@ fn read_editor_text(file: &std::fs::File, path: &str) -> Result<String, String> 
 }
 
 /// A missing expectation means the user chose to restore a deleted file. Exclusive creation preserves any replacement.
+#[tauri::command]
 pub async fn write_text_file(store: State<'_, Mutex<Store>>, id: String, path: String, expected: Option<String>, text: String, revision: Option<String>) -> Result<(), String> {
     let (cwd, drafts) = draft_location(&store, &id)?;
     crate::shell::task::spawn_blocking(move || drafts.commit(&cwd, &path, expected.as_deref(), &text, revision.as_deref())).await.map_err(|error| error.to_string())?
@@ -171,6 +178,7 @@ fn replace_text(file: &Path, path: &str, expected: Option<&str>, write: impl FnO
 
 /// Copies what the system dropped on the tree into `folder` of the session's folder, empty for the folder itself.
 /// Returns the names it left out: those already there, and links.
+#[tauri::command]
 pub async fn import_files(store: State<'_, Mutex<Store>>, id: String, folder: String, sources: Vec<PathBuf>) -> Result<Vec<String>, String> {
     let cwd = cwd_of(&store, &id)?;
     crate::shell::task::spawn_blocking(move || {
@@ -230,6 +238,7 @@ fn copy_new(from: &Path, to: &Path) -> std::io::Result<bool> {
 }
 
 /// Runs `format` of the project's `agent.json` on `path`, once the user approved its text. False when there is none.
+#[tauri::command]
 pub async fn format_file(store: State<'_, Mutex<Store>>, id: String, path: String) -> Result<bool, String> {
     let (cwd, root, layers) = {
         let store = store.lock().unwrap();
@@ -378,12 +387,14 @@ fn draft_location(store: &Mutex<Store>, id: &str) -> Result<(PathBuf, DraftLocat
     Ok((cwd, drafts))
 }
 
+#[tauri::command]
 pub async fn read_editor_draft(store: State<'_, Mutex<Store>>, id: String, path: String) -> Result<Option<EditorDraft>, String> {
     let (cwd, file) = draft_location(&store, &id)?;
     crate::shell::task::spawn_blocking(move || file.read(&cwd, &path)).await.map_err(|error| error.to_string())?
 }
 
 /// A stale save or discard from another window cannot erase a newer recovery copy.
+#[tauri::command]
 pub async fn save_editor_draft(store: State<'_, Mutex<Store>>, id: String, path: String, expected: Option<String>, text: Option<String>) -> Result<Option<String>, String> {
     let (cwd, file) = draft_location(&store, &id)?;
     crate::shell::task::spawn_blocking(move || file.save(&cwd, &path, expected.as_deref(), text)).await.map_err(|error| error.to_string())?
@@ -430,6 +441,7 @@ struct WatchedFolder {
     listeners: Listeners,
 }
 
+#[tauri::command]
 pub fn watch_files(window: crate::shell::Window, store: State<Mutex<Store>>, watches: State<Watches>, id: String, token: u32, changed: crate::shell::Channel<()>) -> Result<(), String> {
     watches.listen(&cwd_of(&store, &id)?, window.label(), token, changed)
 }
@@ -459,6 +471,7 @@ impl Watches {
     }
 }
 
+#[tauri::command]
 pub fn unwatch_files(window: crate::shell::Window, watches: State<Watches>, token: u32) {
     watches.forget(window.label(), Some(token));
 }

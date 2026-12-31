@@ -16,6 +16,7 @@
 //! `commands.rs` and `capabilities/default.json` (see `plans/ade-t3-evidence/environments.md`).
 
 /// The label in the chat's details card. It is local to this window, never sent to a provider.
+#[tauri::command]
 pub async fn environment_device_name() -> Option<String> {
     crate::shell::task::spawn_blocking(|| {
         #[cfg(target_os = "macos")]
@@ -782,12 +783,14 @@ fn perform(job: &jobs::Job, home: &Path, root: &Path, action: &Action) -> Result
 }
 
 /// The page as the two local files and the last refresh describe it. Asks no other computer.
+#[tauri::command]
 pub fn environments_view(state: State<Environments>, store: State<Mutex<Store>>) -> Result<EnvironmentsView, String> {
     Ok(state.view(&home()?, &root(&store)))
 }
 
 /// Asks Tailscale which devices there are, the CLI which hosts it offers, and each online host whether its listener
 /// answers.
+#[tauri::command]
 pub async fn environments_refresh(app: AppHandle, store: State<'_, Mutex<Store>>) -> Result<EnvironmentsView, String> {
     let (home, root) = (home()?, root(&store));
     crate::shell::task::spawn_blocking(move || {
@@ -801,6 +804,7 @@ pub async fn environments_refresh(app: AppHandle, store: State<'_, Mutex<Store>>
 }
 
 /// Keeps `name` offered while it is offline.
+#[tauri::command]
 pub fn environment_save(state: State<Environments>, store: State<Mutex<Store>>, name: String) -> Result<EnvironmentsView, String> {
     let home = home()?;
     config::save_environment(&home, name.trim())?;
@@ -808,6 +812,7 @@ pub fn environment_save(state: State<Environments>, store: State<Mutex<Store>>, 
 }
 
 /// Removes host `id` from this device: from `environments` and from its own records. Nothing changes on the host.
+#[tauri::command]
 pub fn environment_forget(state: State<Environments>, store: State<Mutex<Store>>, id: String, saved_only: Option<bool>) -> Result<EnvironmentsView, String> {
     let (home, root) = (home()?, root(&store));
     if state.jobs.busy(&id) {
@@ -826,6 +831,7 @@ pub fn environment_forget(state: State<Environments>, store: State<Mutex<Store>>
 }
 
 /// Where `agent` and new sessions here start by default: `local`, `auto` or an offered host.
+#[tauri::command]
 pub fn environment_default(state: State<Environments>, store: State<Mutex<Store>>, name: String) -> Result<EnvironmentsView, String> {
     let (home, root) = (home()?, root(&store));
     let offered: Vec<String> = state.view(&home, &root).hosts.into_iter().filter_map(|host| host.name).collect();
@@ -834,6 +840,7 @@ pub fn environment_default(state: State<Environments>, store: State<Mutex<Store>
 }
 
 /// This device's name and icon for host `id`. The host's own name is its Tailscale name and does not change.
+#[tauri::command]
 pub fn environment_describe(state: State<Environments>, store: State<Mutex<Store>>, id: String, label: String, icon: String) -> Result<EnvironmentsView, String> {
     let label = label.trim().to_string();
     if label.chars().count() > 64 || label.chars().any(char::is_control) {
@@ -854,6 +861,7 @@ pub fn environment_describe(state: State<Environments>, store: State<Mutex<Store
 }
 
 /// Adds a host known by its route, to check and set up from here.
+#[tauri::command]
 pub fn environment_add_route(state: State<Environments>, store: State<Mutex<Store>>, route: Route, label: String) -> Result<EnvironmentsView, String> {
     match &route {
         Route::Ssh { target } => ssh::valid_target(target)?,
@@ -880,6 +888,7 @@ pub fn environment_add_route(state: State<Environments>, store: State<Mutex<Stor
 }
 
 /// Sets or clears the route that administers environment `id`. Without one, `ssh` to its Tailscale name is used.
+#[tauri::command]
 pub fn environment_set_route(state: State<Environments>, store: State<Mutex<Store>>, id: String, route: Option<Route>) -> Result<EnvironmentsView, String> {
     config::valid_name(&id)?;
     match &route {
@@ -898,6 +907,7 @@ pub fn environment_set_route(state: State<Environments>, store: State<Mutex<Stor
 }
 
 /// Host `id`'s load balancing weight on this device; `local` is this computer.
+#[tauri::command]
 pub fn environment_weight(state: State<Environments>, store: State<Mutex<Store>>, id: String, weight: u8) -> Result<EnvironmentsView, String> {
     if ![place::PREFER, place::NORMAL, place::LESS, place::MANUAL].contains(&weight) {
         return Err("Pick Prefer, Normal, Less often or Manual only. Nothing was changed.".into());
@@ -912,6 +922,7 @@ pub fn environment_weight(state: State<Environments>, store: State<Mutex<Store>>
     })
 }
 
+#[tauri::command]
 pub fn environment_balancing(state: State<Environments>, store: State<Mutex<Store>>, enabled: bool) -> Result<EnvironmentsView, String> {
     let (home, root) = (home()?, root(&store));
     state.edit(&home, &root, |device| {
@@ -931,6 +942,7 @@ pub(crate) fn require_local_host(root: &Path) -> Result<(), String> {
 }
 
 /// This choice is local to the desktop. It never rewrites the CLI default, stops a service or redirects a draft.
+#[tauri::command]
 pub fn environment_remote_only(state: State<Environments>, store: State<Mutex<Store>>, access: State<crate::client_access::ClientAccess>, enabled: bool) -> Result<EnvironmentsView, String> {
     let (home, root) = (home()?, root(&store));
     let save = || {
@@ -950,21 +962,25 @@ pub fn environment_remote_only(state: State<Environments>, store: State<Mutex<St
 }
 
 /// Sharing & access asks for this device's HTTPS name without inspecting other devices.
+#[tauri::command]
 pub async fn environment_tailscale_https() -> Result<String, String> {
     crate::shell::task::spawn_blocking(tailscale::https_origin).await.map_err(|error| error.to_string())?
 }
 
 /// The hosts `~/.ssh/config` names, to pick a route from.
+#[tauri::command]
 pub fn environment_ssh_hosts() -> Result<Vec<SshHost>, String> {
     Ok(ssh::discover(&home()?))
 }
 
+#[tauri::command]
 pub async fn environment_wsl_distros(store: State<'_, Mutex<Store>>) -> Result<Vec<Distro>, String> {
     wsl::allowed(&store.lock().unwrap().policy)?;
     crate::shell::task::spawn_blocking(wsl::distros).await.map_err(|error| error.to_string())?
 }
 
 /// What `action` will do, with the ticket that runs it.
+#[tauri::command]
 pub fn environment_plan(state: State<Environments>, store: State<Mutex<Store>>, action: Action) -> Result<Plan, String> {
     let root = root(&store);
     // A distribution added before the policy came. Without a ticket nothing runs in it.
@@ -975,6 +991,7 @@ pub fn environment_plan(state: State<Environments>, store: State<Mutex<Store>>, 
 }
 
 /// Starts the action `ticket` was given for; the job's id, whose events arrive as `environment-job`.
+#[tauri::command]
 pub fn environment_run(app: AppHandle, state: State<Environments>, store: State<Mutex<Store>>, ticket: String) -> Result<String, String> {
     let sink: jobs::Sink = Arc::new(move |event| {
         let _ = app.emit(EVENT, event);
@@ -982,20 +999,24 @@ pub fn environment_run(app: AppHandle, state: State<Environments>, store: State<
     state.run(home()?, root(&store), sink, &ticket)
 }
 
+#[tauri::command]
 pub fn environment_jobs(state: State<Environments>) -> Vec<JobSummary> {
     state.jobs.list()
 }
 
 /// The events of `job` numbered `after` and later, for a window that reloaded.
+#[tauri::command]
 pub fn environment_job_events(state: State<Environments>, job: String, after: u64) -> Result<Vec<JobEvent>, String> {
     state.jobs.events(&job, after)
 }
 
+#[tauri::command]
 pub fn environment_job_cancel(state: State<Environments>, job: String) -> Result<(), String> {
     state.jobs.cancel(&job)
 }
 
 /// The user's answer to a question `ssh` asked in `job`, or None to decline it. It goes to `ssh` and nowhere else.
+#[tauri::command]
 pub async fn environment_job_answer(app: AppHandle, job: String, prompt: String, answer: Option<String>) -> Result<(), String> {
     crate::shell::task::spawn_blocking(move || app.state::<Environments>().jobs.answer(&job, &prompt, answer.as_deref())).await.map_err(|error| error.to_string())?
 }
@@ -1012,6 +1033,7 @@ fn launch_command(id: &str, offered: &[String]) -> Result<Vec<String>, String> {
 }
 
 /// The agent command that starts a session on environment `id`, for `start_session`: the page never builds it.
+#[tauri::command]
 pub fn environment_launch(state: State<Environments>, store: State<Mutex<Store>>, id: String) -> Result<Vec<String>, String> {
     let root = root(&store);
     if id == LOCAL {
@@ -1032,6 +1054,7 @@ fn busy(rows: &[Value]) -> u32 {
 
 /// Where a new session in `cwd` starts. With load balancing on, or the default `auto`, the computer with the least
 /// load for its weight among those that used the folder before; else the default environment.
+#[tauri::command]
 pub async fn environment_place(store: State<'_, Mutex<Store>>, cwd: String) -> Result<Placement, String> {
     let (home, root) = (home()?, root(&store));
     crate::shell::task::spawn_blocking(move || {
@@ -1125,6 +1148,7 @@ fn handoff(view: &EnvironmentsView, session: Option<&store::SessionMeta>, runnin
 /// Whether session `session` can continue on another computer, and on which. The move itself is the CLI's `/move`,
 /// sent to the session's server by `session_action`: the server packs the conversation and the checkout and every
 /// attached window follows it.
+#[tauri::command]
 pub fn environment_handoff(state: State<Environments>, store: State<Mutex<Store>>, session: String) -> Result<HandoffView, String> {
     let (home, root) = (home()?, root(&store));
     let (meta, running) = {

@@ -1,5 +1,5 @@
 /* What goes on in a thread and what it asks for, over the composer, after refurnish's `ComposerActivityPill` (MIT,
-   public/licenses/refurnish-MIT.txt). Its content opens above its label, so the label stays where it was. */
+   public/licenses/refurnish-MIT.txt). Its content opens away from the edge it sits at, so the label stays put. */
 .activity-pill,
 .activity-note {
   align-self: center;
@@ -34,6 +34,10 @@
   margin-inline: 10px;
   padding-block: 8px;
   border-bottom: 1px solid color-mix(in srgb, var(--foreground) 9%, transparent);
+}
+.activity-pill[data-drops] > .activity-pill-panel {
+  border-top: 1px solid color-mix(in srgb, var(--foreground) 9%, transparent);
+  border-bottom: 0;
 }
 .activity-pill-summary {
   display: flex;

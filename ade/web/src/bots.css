@@ -869,7 +869,6 @@ div.bots-subhead {
 }
 .bots-form summary {
   width: fit-content;
-  cursor: pointer;
   font-weight: 600;
 }
 .bots-form fieldset {

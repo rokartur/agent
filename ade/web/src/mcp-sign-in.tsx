@@ -4,10 +4,12 @@ import { Input } from "@rokartur/ui/input";
 import { invoke } from "@tauri-apps/api/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
+import { useTranslation } from "./internationalization";
 
 type Status = { shareable: boolean; shared: boolean; clientId: string | null; hasSecret: boolean; dismissed: boolean };
 
 export function McpSignIn({ name, url }: { name: string; url: string }) {
+  const t = useTranslation();
   const client = useQueryClient();
   const key = ["mcp-oauth", name, url];
   const send = (action: string, data: Record<string, unknown> = {}) =>
@@ -192,7 +194,7 @@ export function McpSignIn({ name, url }: { name: string; url: string }) {
                   </>
                 )}
                 <Button variant="ghost" onClick={close}>
-                  Cancel
+                  {t("Cancel")}
                 </Button>
               </div>
             </DialogBody>
@@ -219,7 +221,7 @@ export function McpSignInCard({ session }: { session: string }) {
     >
       <div className="min-w-0 flex-1">
         <strong>{server.name} needs a login</strong>
-        <p className="truncate text-xs text-muted-foreground" title={server.url}>
+        <p className="truncate text-xs text-muted" title={server.url}>
           {server.url}
         </p>
         <p className="text-xs">Sign in to use these tools, then reconnect the agent.</p>

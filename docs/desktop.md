@@ -106,9 +106,9 @@ Agent 0.1.138 and earlier cannot update to the new app by itself. Install it by 
 
 1. Quit the old app.
 2. On the [releases page](https://github.com/rokartur/agent/releases), find the newest release whose tag starts with `ade-v`; the others are the CLI. Download the package for your system: `Agent.dmg` for macOS, `Agent.exe` for Windows, and for Linux `Agent.deb`, `Agent.rpm` or `Agent.AppImage`. A beta is marked **Pre-release**.
-3. On macOS, open it, drag Agent to **Applications** and replace the old one. On Windows, run it. On Linux, install it with `sudo apt install ./Agent.deb` or `sudo dnf install ./Agent.rpm`, or make the AppImage executable with `chmod +x Agent.AppImage` and start it. All three need glibc 2.39 or later, as in Ubuntu 24.04, and the AppImage needs WebKitGTK 4.1 installed. Delete the old `Agent` folder when you no longer need it.
+3. On macOS, open it, drag Agent to **Applications** and replace the old one. On Windows, run it: it also installs Microsoft's WebView2 Runtime if your Windows does not have it. On Linux, install it with `sudo apt install ./Agent.deb` or `sudo dnf install ./Agent.rpm`, or make the AppImage executable with `chmod +x Agent.AppImage` and start it. All three need glibc 2.39 or later, as in Ubuntu 24.04, and the AppImage needs WebKitGTK 4.1 installed. Delete the old `Agent` folder when you no longer need it.
 
-The Linux packages do not update themselves: download the new one. For a Linux app that does, unpack `ADE-linux-x86_64.tar.gz` where you keep apps and start `ade-tauri` in the `ADE` folder.
+The Linux packages do not update themselves: download the new one. For a Linux app that does, unpack `ADE-linux-x86_64.tar.gz` where you keep apps and start `ade-tauri` in the `ADE` folder. It needs WebKitGTK 4.1 installed too.
 
 Your data stays in `~/.agents/app`, and the new app opens it from there: sessions with their history and drafts, settings, keyboard shortcuts, light or dark mode, and the window layout. Terminal tabs do not reopen. A theme you imported in the old app has to be imported again.
 

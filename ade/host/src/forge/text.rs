@@ -311,6 +311,7 @@ pub(crate) fn first_title(app: &AppHandle, store: &Store, sessions: &crate::ipc:
         });
     }
 }
+#[tauri::command]
 pub async fn text_generation(app: AppHandle, request: Value) -> Result<Value, String> {
     let action = arg(&request, "action");
     let state = app.state::<Mutex<Store>>();

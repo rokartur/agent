@@ -134,9 +134,9 @@ export function useReadingPosition(
         target.closest("a,button,input,textarea,select,[role=button],[contenteditable=true]")
       )
         return;
-      const point = document.caretPositionFromPoint(e.clientX, e.clientY);
-      if (!point) return;
-      const word = words.find((w) => w.node === point.offsetNode && w.start <= point.offset && point.offset <= w.end);
+      const [node, at] = caretAt(e.clientX, e.clientY) ?? [];
+      if (!node || at === undefined) return;
+      const word = words.find((w) => w.node === node && w.start <= at && at <= w.end);
       if (!word) return;
       const bounds = document.createRange();
       bounds.setStart(word.node, word.start);
@@ -167,4 +167,15 @@ export function useReadingPosition(
       if (mine(reader.state().owner)) reader.stop();
     };
   }, [scroll, session]);
+}
+
+/** The text node under a point and the place in it. */
+function caretAt(x: number, y: number): [node: Node, offset: number] | null {
+  // Safari has caretPositionFromPoint only from 26.2.
+  if (!document.caretPositionFromPoint) {
+    const range = document.caretRangeFromPoint(x, y);
+    return range && [range.startContainer, range.startOffset];
+  }
+  const point = document.caretPositionFromPoint(x, y);
+  return point && [point.offsetNode, point.offset];
 }

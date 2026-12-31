@@ -276,7 +276,6 @@
   display: inline-flex;
   margin-inline-start: 8px;
   border-radius: 4px;
-  cursor: pointer;
   pointer-events: auto;
 }
 .composer-suggestion kbd {

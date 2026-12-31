@@ -41,6 +41,8 @@ transcribe-cpp = "=0.6.0"
 # Opens audio.cpp, the library of the local voices, which the user downloads (speech/engine.rs).
 libloading = "0.9"
 memchr = "2"
+# The commands the interface calls (src/invoke.rs); the window itself is of the `ade` crate.
+tauri = { version = "=3.0.0-alpha.7", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"

@@ -388,6 +388,7 @@ fn recover_folder(store: &mut Store, id: &str, expected: &str, replacement: Opti
     Ok((true, ids))
 }
 
+#[tauri::command]
 pub fn sidebar_views_recover_folder(
     store: State<Mutex<Store>>,
     sessions: State<crate::ipc::Sessions>,
@@ -476,6 +477,7 @@ pub fn attach(store: &mut Store, id: &str, paths: &[String]) -> Result<(), Strin
 
 /// Resolve only local folders, outside the store lock. A path from another
 /// machine is never opened here, even when it also exists on this machine.
+#[tauri::command]
 pub async fn sidebar_repositories(store: State<'_, Mutex<Store>>) -> Result<Value, String> {
     let (root, sessions) = {
         let store = store.lock().unwrap();
@@ -524,16 +526,19 @@ pub(crate) fn repositories(root: &Path, folders: &[&str]) -> std::collections::H
     of.iter().filter_map(|(folder, repo)| known(folder, repo)).collect()
 }
 
+#[tauri::command]
 pub fn sidebar_views_state(store: State<Mutex<Store>>) -> ViewsState {
     state(&store.lock().unwrap())
 }
 
+#[tauri::command]
 pub fn sidebar_views_set_pref(store: State<Mutex<Store>>, key: String, value: Value) -> Result<(), String> {
     set_pref(&mut store.lock().unwrap(), &key, value)
 }
 
 /// Files sessions into `section`, in or out of the archive, read or unread, and merges `patch` into their sidebar
 /// state; returns how they were. Settling or archiving stops their pull request watches, as `file_sessions` does.
+#[tauri::command]
 pub fn sidebar_views_update(
     app: AppHandle,
     store: State<Mutex<Store>>,
@@ -557,18 +562,21 @@ pub fn sidebar_views_update(
     Ok(before)
 }
 
+#[tauri::command]
 pub fn sidebar_views_restore(app: AppHandle, store: State<Mutex<Store>>, previous: Vec<Previous>) -> Result<(), String> {
     restore(&mut store.lock().unwrap(), &previous)?;
     super::listed(&app);
     Ok(())
 }
 
+#[tauri::command]
 pub async fn sidebar_views_delete_preview(app: AppHandle, ids: Vec<String>) -> Result<Vec<finish::Removal>, String> {
     finish::preview(app, ids).await
 }
 
 /// A timed draft discard and legacy clients send no worktree confirmation.
 /// Those requests only remove the record, never the user's files.
+#[tauri::command]
 pub async fn sidebar_views_delete(app: AppHandle, ids: Vec<String>, confirmed: Option<Vec<finish::Removal>>) -> Result<Vec<String>, String> {
     if let Some(confirmed) = confirmed {
         finish::remove_selected(app.clone(), &ids, confirmed).await?;
@@ -588,6 +596,7 @@ pub async fn sidebar_views_delete(app: AppHandle, ids: Vec<String>, confirmed: O
 }
 
 /// Moves an idle session to another project; its agent starts there with the next prompt.
+#[tauri::command]
 pub fn sidebar_views_move(store: State<Mutex<Store>>, sessions: State<crate::ipc::Sessions>, id: String, project: String) -> Result<(), String> {
     move_to(&mut store.lock().unwrap(), &id, &project)?;
     sessions.forget(&id);
@@ -596,6 +605,7 @@ pub fn sidebar_views_move(store: State<Mutex<Store>>, sessions: State<crate::ipc
 
 /// Turns a scratch session's folder into a project: a git repository, listed under its own name, as ADE's native
 /// sidebar does. T3 Code promotes without `git init`; ADE keeps its own, so the folder shows as a repository at once.
+#[tauri::command]
 pub async fn sidebar_views_turn_into_project(store: State<'_, Mutex<Store>>, id: String) -> Result<String, String> {
     let folder = promotable(&store.lock().unwrap(), &id)?;
     if !folder.join(".git").exists() {
@@ -605,6 +615,7 @@ pub async fn sidebar_views_turn_into_project(store: State<'_, Mutex<Store>>, id:
     adopt(&mut store.lock().unwrap(), &folder)
 }
 
+#[tauri::command]
 pub fn sidebar_views_attach(store: State<Mutex<Store>>, id: String, paths: Vec<String>) -> Result<(), String> {
     attach(&mut store.lock().unwrap(), &id, &paths)
 }

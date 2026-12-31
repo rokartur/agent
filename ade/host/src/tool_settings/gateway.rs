@@ -47,6 +47,7 @@ fn servers(store: &Store, home: &std::path::Path) -> Result<Vec<Value>, String> 
     Ok(out)
 }
 
+#[tauri::command]
 pub fn mcp_gateway(store: crate::shell::State<'_, Mutex<Store>>, change: Option<Value>) -> Result<Value, String> {
     let mut store = store.lock().unwrap();
     let home = super::home()?;

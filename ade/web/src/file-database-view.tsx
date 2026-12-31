@@ -12,6 +12,7 @@ import {
 } from "./file-database";
 import { previewSize } from "./file-preview-binary";
 import { previewReadAll, type PreviewStat } from "./file-preview-ipc";
+import { useTranslation } from "./internationalization";
 
 const count = (n: number) => n.toLocaleString("en-US");
 const rowCount = (n: number) => count(n) + (n === 1 ? " row" : " rows");
@@ -20,6 +21,7 @@ const INVALID = "Could not read the database. Check the file or open it in anoth
 // The database never enters React or a query cache. Switching files, switching
 // to bytes and unmounting all cancel pending IPC reads and terminate the worker.
 export default function DatabaseView({ session, stat, hex }: { session: string; stat: PreviewStat; hex: ReactNode }) {
+  const t = useTranslation();
   const { path, size } = stat;
   const [bytes, setBytes] = useState(false);
   const [attempt, retry] = useState(0);
@@ -108,11 +110,11 @@ export default function DatabaseView({ session, stat, hex }: { session: string; 
         <div className="flex gap-2">
           {size <= SQLITE_BYTES && (
             <Button size="sm" onClick={() => retry(attempt + 1)}>
-              Try again
+              {t("Try again")}
             </Button>
           )}
           <Button size="sm" onClick={() => setBytes(true)}>
-            Show bytes
+            {t("Show bytes")}
           </Button>
         </div>
       </div>
@@ -121,7 +123,7 @@ export default function DatabaseView({ session, stat, hex }: { session: string; 
   if (!table || !data)
     return (
       <p role="status" className="p-4 text-sm text-secondary">
-        {busy ? "Opening database…" : "This database has no tables."}
+        {busy ? t("Opening database…") : t("This database has no tables.")}
       </p>
     );
   const first = data.page * PAGE_ROWS;
@@ -130,7 +132,7 @@ export default function DatabaseView({ session, stat, hex }: { session: string; 
       <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-2 border-b border-border-subtle px-3 py-1">
         <div className="min-w-32 flex-1">
           <SelectRoot
-            label="Table"
+            label={t("Table")}
             value={String(data.table)}
             options={tables.map((item, index) => ({
               value: String(index),
@@ -142,7 +144,7 @@ export default function DatabaseView({ session, stat, hex }: { session: string; 
           >
             <SelectControl>
               <SelectTrigger
-                aria-label="Table"
+                aria-label={t("Table")}
                 aria-disabled={busy}
                 aria-busy={busy}
                 className="h-6! min-h-0! w-full gap-1 px-2 text-xs"
@@ -180,14 +182,14 @@ export default function DatabaseView({ session, stat, hex }: { session: string; 
         {previewSize(size)}
       </div>
       <p className="shrink-0 border-b border-border-subtle px-3 py-2 text-secondary">
-        Read-only. Up to 50 columns and 1,024 characters per cell. Blob contents are omitted.
+        {t("Read-only. Up to 50 columns and 1,024 characters per cell. Blob contents are omitted.")}
       </p>
       <div
         className="min-h-0 flex-1 overflow-auto select-text [scrollbar-gutter:stable_both-edges]"
         key={data.table + ":" + data.page}
         tabIndex={0}
         role="region"
-        aria-label="Table rows"
+        aria-label={t("Table rows")}
         aria-busy={busy}
       >
         <table className="min-w-full border-separate border-spacing-0 text-xs" aria-label={path + ": " + table.name}>
@@ -219,7 +221,7 @@ export default function DatabaseView({ session, stat, hex }: { session: string; 
             ))}
           </tbody>
         </table>
-        {!data.rows.length && <p className="p-4 text-sm text-secondary">This table is empty.</p>}
+        {!data.rows.length && <p className="p-4 text-sm text-secondary">{t("This table is empty.")}</p>}
       </div>
     </div>
   );

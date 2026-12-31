@@ -338,11 +338,13 @@ fn linked_pull(reach: &Reach, item: &Value, method: &str) -> ForgeLinkPull {
     }
 }
 
+#[tauri::command]
 pub async fn forge_list(store: State<'_, Mutex<Store>>, id: String, kind: ForgeKind) -> Result<Vec<ForgeRow>, String> {
     let place = place(&store, &ForgeScope::Session(id))?;
     blocking(move || query(&place, kind, &ForgeQuery::default())).await
 }
 
+#[tauri::command]
 pub async fn forge_query(store: State<'_, Mutex<Store>>, scope: ForgeScope, kind: ForgeKind, query: ForgeQuery) -> Result<Vec<ForgeRow>, String> {
     let place = place(&store, &scope)?;
     blocking(move || self::query(&place, kind, &query)).await
@@ -354,6 +356,7 @@ fn query(place: &Place, kind: ForgeKind, query: &ForgeQuery) -> Result<Vec<Forge
     Ok(listed.iter().map(|item| row(item, &listed, kind)).collect())
 }
 
+#[tauri::command]
 pub async fn forge_item(store: State<'_, Mutex<Store>>, id: String, kind: ForgeKind, number: u64) -> Result<ForgeItem, String> {
     let meta = store.lock().unwrap().session(&id).ok_or_else(|| format!("no session {id}"))?;
     let place = place(&store, &ForgeScope::Session(id.clone()))?;
@@ -395,6 +398,7 @@ pub async fn forge_item(store: State<'_, Mutex<Store>>, id: String, kind: ForgeK
     .await
 }
 
+#[tauri::command]
 pub async fn forge_act(store: State<'_, Mutex<Store>>, id: String, kind: ForgeKind, number: u64, action: ForgeAction, confirm: Option<String>) -> Result<ForgeOutcome, String> {
     let place = place(&store, &ForgeScope::Session(id))?;
     blocking(move || {
@@ -416,6 +420,7 @@ pub async fn forge_act(store: State<'_, Mutex<Store>>, id: String, kind: ForgeKi
 }
 
 /// Links pull request or issue `number` to session `id`, kept in its index record.
+#[tauri::command]
 pub fn link_session(store: State<Mutex<Store>>, id: String, kind: ForgeKind, number: u64) -> Result<(), String> {
     link(&mut store.lock().unwrap(), &id, kind, number)
 }
@@ -430,6 +435,7 @@ pub(crate) fn link(store: &mut Store, id: &str, kind: ForgeKind, number: u64) ->
     store.save_session(meta)
 }
 
+#[tauri::command]
 pub fn unlink_session(store: State<Mutex<Store>>, id: String, kind: ForgeKind, number: u64) -> Result<(), String> {
     let mut store = store.lock().unwrap();
     let mut meta = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
@@ -447,6 +453,7 @@ pub fn unlink_session(store: State<Mutex<Store>>, id: String, kind: ForgeKind, n
 
 /// The session's linked pull requests and issues with their state now. A link whose host cannot be read is still
 /// listed, with why.
+#[tauri::command]
 pub async fn forge_links(store: State<'_, Mutex<Store>>, id: String) -> Result<Vec<ForgeLink>, String> {
     let mut meta = store.lock().unwrap().session(&id).ok_or_else(|| format!("no session {id}"))?;
     let links = std::mem::take(&mut meta.links);
@@ -515,10 +522,12 @@ pub async fn forge_links(store: State<'_, Mutex<Store>>, id: String) -> Result<V
     .await
 }
 
+#[tauri::command]
 pub async fn forge_github_app(action: String) -> Result<Value, String> {
     blocking(move || github_app::update(&action)).await
 }
 
+#[tauri::command]
 pub async fn forge_hosts(store: State<'_, Mutex<Store>>, rescan: bool) -> Result<ForgeHostsView, String> {
     static LAST: Mutex<Option<ForgeHostsView>> = Mutex::new(None);
     if !rescan && let Some(last) = LAST.lock().unwrap().clone() {
@@ -533,21 +542,25 @@ pub async fn forge_hosts(store: State<'_, Mutex<Store>>, rescan: bool) -> Result
     .await
 }
 
+#[tauri::command]
 pub fn forge_settings(store: State<Mutex<Store>>) -> Result<ForgeSettings, String> {
     settings::load(&store.lock().unwrap().root)
 }
 
+#[tauri::command]
 pub fn forge_settings_save(store: State<Mutex<Store>>, settings: ForgeSettings) -> Result<ForgeSettings, String> {
     let root = store.lock().unwrap().root.clone();
     settings::save(&root, &settings)?;
     settings::load(&root)
 }
 
+#[tauri::command]
 pub async fn forge_repo(store: State<'_, Mutex<Store>>, scope: ForgeScope) -> Result<ForgeRepo, String> {
     let place = place(&store, &scope)?;
     blocking(move || Ok(host::repo(&Cli::default(), &place.dir, &settings::load(&place.root)?))).await
 }
 
+#[tauri::command]
 pub async fn forge_git_status(store: State<'_, Mutex<Store>>, scope: ForgeScope) -> Result<ForgeGitStatus, String> {
     let place = place(&store, &scope)?;
     blocking(move || Ok(git::status(&Cli::default(), &place.dir, &settings::load(&place.root)?))).await
@@ -571,6 +584,7 @@ fn record_push(app: &crate::shell::AppHandle, id: &str, dir: &Path, branch: &str
     }
 }
 
+#[tauri::command]
 pub async fn forge_git(app: crate::shell::AppHandle, store: State<'_, Mutex<Store>>, scope: ForgeScope, action: ForgeGitAction, confirm: Option<String>) -> Result<ForgeOutcome, String> {
     let place = place(&store, &scope)?;
     let opens = matches!(action, ForgeGitAction::CreatePr { .. });
@@ -593,12 +607,14 @@ pub async fn forge_git(app: crate::shell::AppHandle, store: State<'_, Mutex<Stor
     Ok(outcome)
 }
 
+#[tauri::command]
 pub fn forge_git_cancel(store: State<Mutex<Store>>, scope: ForgeScope) -> Result<bool, String> {
     Ok(git::cancel(&place(&store, &scope)?.dir))
 }
 
 /// A side turn of session `id`'s agent writes the commit message for `paths` (every change when empty) or the pull
 /// request's title and body, in the style Settings ask for.
+#[tauri::command]
 pub async fn forge_write(store: State<'_, Mutex<Store>>, id: String, kind: ForgeWriteKind, paths: Vec<String>) -> Result<ForgeDraft, String> {
     let (meta, agent, root, generator) = {
         let store = store.lock().unwrap();
@@ -659,11 +675,13 @@ pub(crate) async fn side_turn(agent: &(Vec<String>, ade_core::agents::Launch), c
     ade_core::agents::side_turn_with_model(agent, cwd, ask, model, async move { _ = deadline.recv().await }).await
 }
 
+#[tauri::command]
 pub async fn forge_ci(store: State<'_, Mutex<Store>>, scope: ForgeScope, number: u64, action: ForgeCiAction) -> Result<String, String> {
     let place = place(&store, &scope)?;
     blocking(move || pr::ci(&place.reach().map_err(Blocked::message)?, &place.dir, number, action)).await
 }
 
+#[tauri::command]
 pub async fn forge_stack(store: State<'_, Mutex<Store>>, scope: ForgeScope, number: u64, action: ForgeStackAction, confirm: Option<String>) -> Result<ForgeStackOutcome, String> {
     let place = place(&store, &scope)?;
     blocking(move || {
@@ -677,6 +695,7 @@ pub async fn forge_stack(store: State<'_, Mutex<Store>>, scope: ForgeScope, numb
     .await
 }
 
+#[tauri::command]
 pub async fn forge_issue_templates(store: State<'_, Mutex<Store>>, scope: ForgeScope) -> Result<Vec<ForgeIssueTemplate>, String> {
     let place = place(&store, &scope)?;
     blocking(move || {
@@ -686,6 +705,7 @@ pub async fn forge_issue_templates(store: State<'_, Mutex<Store>>, scope: ForgeS
     .await
 }
 
+#[tauri::command]
 pub async fn forge_issue_create(store: State<'_, Mutex<Store>>, scope: ForgeScope, input: ForgeIssueInput) -> Result<ForgeOutcome, String> {
     let place = place(&store, &scope)?;
     blocking(move || place.reach().map_err(Blocked::message)?.create_issue(&place.dir, &input)).await
@@ -693,6 +713,7 @@ pub async fn forge_issue_create(store: State<'_, Mutex<Store>>, scope: ForgeScop
 
 /// Starts or stops session `id`'s watch of pull request `number`. The watch's own thread in Rust reads the pull request
 /// and wakes the session (`watch.rs`); the page only hears a `forge-watch` event for each change and refreshes.
+#[tauri::command]
 pub async fn forge_watch(app: crate::shell::AppHandle, store: State<'_, Mutex<Store>>, id: String, number: u64, on: bool) -> Result<ForgeWatchState, String> {
     if !on {
         // Stopping needs no session: the one a watch was made for may be gone.
@@ -705,18 +726,21 @@ pub async fn forge_watch(app: crate::shell::AppHandle, store: State<'_, Mutex<St
 
 /// The watches running now. The saved ones come back once per run, at start (`resume`, called from `setup`); this call
 /// does the same for an app that did not make it, and does nothing the second time.
+#[tauri::command]
 pub async fn forge_watches(app: crate::shell::AppHandle, store: State<'_, Mutex<Store>>) -> Result<Vec<ForgeWatchState>, String> {
     watch::resume(&app);
     let root = store.lock().unwrap().root.clone();
     Ok(watch::states(&root))
 }
 
+#[tauri::command]
 pub async fn forge_tracker(store: State<'_, Mutex<Store>>, request: ForgeTrackerRequest) -> Result<Value, String> {
     let root = store.lock().unwrap().root.clone();
     blocking(move || tracker::call(&Cli::default(), &settings::load(&root)?, request)).await
 }
 
 /// Review an immutable copy of the exact host revision. Never start the session's general-purpose adapter here.
+#[tauri::command]
 pub async fn forge_guide(store: State<'_, Mutex<Store>>, id: String, number: u64, head: Option<String>) -> Result<Vec<Stop>, String> {
     let place = place(&store, &ForgeScope::Session(id))?;
     blocking(move || {

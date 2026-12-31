@@ -25,7 +25,7 @@ cargo fmt --check
 
 CI runs these three checks on each pull request, the tests on Linux, macOS and Windows.
 
-The desktop app is the gpui crate in `ade`, with its background work in `ade/host` and `ade/core`. It needs CMake and Zig 0.17.1, on macOS Xcode for the icon, and on Linux the packages `.github/workflows/ade.yml` installs. Its checks:
+The desktop app is the Tauri 3 crate in `ade`, with its background work in `ade/host` and `ade/core` and its interface in `ade/web`. It needs CMake and Zig 0.17.1, on macOS Xcode for the icon, and on Linux the packages `.github/workflows/ade.yml` installs. Its checks:
 
 ```sh
 cd ade
@@ -34,7 +34,7 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo fmt --check
 ```
 
-`ade/web` is the page phones and browsers get from the app. It needs [Bun](https://bun.sh). Its design system, `@rokartur/ui`, is private on GitHub Packages: `bun install` needs `//npm.pkg.github.com/:_authToken=<token>` in `~/.npmrc`, a classic token with `read:packages` from an account the package lists. Its checks:
+`ade/web` is the React interface of the window, and the page phones and browsers get from the app. It needs [Bun](https://bun.sh). Its design system, `@rokartur/ui`, is private on GitHub Packages: `bun install` needs `//npm.pkg.github.com/:_authToken=<token>` in `~/.npmrc`, a classic token with `read:packages` from an account the package lists. Its checks:
 
 ```sh
 cd ade/web
@@ -46,11 +46,13 @@ bun run test
 bun run build
 ```
 
+A debug build of the app loads the interface from Vite's dev server, so keep `bun run dev` running in `ade/web` and start `cargo run -p ade` in `ade`.
+
 To package the app, build the page as above, then:
 
 ```sh
 cd ade
-cargo build --release --locked -p ade -p ade-agent -p ade-host --bins
+cargo build --release --locked --features custom-protocol -p ade -p ade-agent -p ade-host --bins
 scripts/package.sh
 ```
 

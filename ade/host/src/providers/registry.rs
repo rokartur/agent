@@ -425,6 +425,7 @@ pub(super) async fn refresh(app: &AppHandle, key: &str) -> Result<(), String> {
     crate::shell::task::spawn_blocking(move || install(&app, &id, "", "", true, true)).await.map_err(|e| e.to_string())??;
     Ok(())
 }
+#[tauri::command]
 pub async fn provider_acp_registry(app: AppHandle, request: Value) -> Result<Value, String> {
     crate::shell::task::spawn_blocking(move || {
         let state = app.state::<Mutex<Store>>();

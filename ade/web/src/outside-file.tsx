@@ -3,11 +3,13 @@ import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dial
 import { useRef, useState } from "react";
 import type { OutsideFile } from "./file-link";
 import { LargeTextViewer } from "./file-preview-text";
+import { useTranslation } from "./internationalization";
 
 /** A link cannot grant access to this computer. The native picker supplies
  * one File from an explicit gesture. Its contents live only in this view:
  * no path-based IPC, workspace history, editor recovery copy or cache. */
 export default function OutsideFilePreview({ target, close }: { target: OutsideFile; close: () => void }) {
+  const t = useTranslation();
   const picker = useRef<HTMLInputElement>(null);
   const [reading, setReading] = useState(false);
   const [error, setError] = useState("");
@@ -43,7 +45,7 @@ export default function OutsideFilePreview({ target, close }: { target: OutsideF
       <DialogPopup className={source ? "flex h-[84dvh] w-[90vw] max-w-5xl flex-col" : "max-w-md"}>
         <DialogHeader title={target.outside} />
         <DialogBody className="flex min-h-0 flex-1 flex-col gap-3">
-          <p className="text-sm text-secondary">Read-only · Outside the workspace</p>
+          <p className="text-sm text-secondary">{t("Read-only · Outside the workspace")}</p>
           {source ? (
             <LargeTextViewer
               session=""
@@ -56,7 +58,7 @@ export default function OutsideFilePreview({ target, close }: { target: OutsideF
           ) : (
             <>
               <p className="text-sm">
-                Choose the file on this computer to preview it. It won't be added to your project.
+                {t("Choose the file on this computer to preview it. It won't be added to your project.")}
               </p>
               {error && (
                 <p role="alert" className="text-sm text-danger">
@@ -75,7 +77,7 @@ export default function OutsideFilePreview({ target, close }: { target: OutsideF
               />
               <div className="flex justify-end gap-2">
                 <Button variant="ghost" onClick={close}>
-                  Cancel
+                  {t("Cancel")}
                 </Button>
                 <Button
                   disabled={reading}
@@ -83,7 +85,7 @@ export default function OutsideFilePreview({ target, close }: { target: OutsideF
                     if (event.nativeEvent.isTrusted) picker.current?.click();
                   }}
                 >
-                  {reading ? "Reading…" : "Choose file"}
+                  {reading ? t("Reading…") : t("Choose file")}
                 </Button>
               </div>
             </>

@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Packages the app that `cargo build --release --locked -p ade -p ade-agent -p ade-host --bins` built into dist: macOS Agent.app
-# signed by sign.sh and zipped; Windows and Linux an ADE folder with the binary, zipped or tarred. Beside the binary go
-# ade-agent, the agent the app brings of its own, the command-line tools it runs (tools.sh), and web, the page phones and
-# browsers get, which `bun run build` makes in ade/web.
+# Packages into dist the app that these two built, in this order:
+#   (cd web && bun run build)
+#   cargo build --release --locked --features custom-protocol -p ade -p ade-agent -p ade-host --bins
+# macOS gets Agent.app signed by sign.sh and zipped; Windows and Linux an ADE folder with the binary, zipped or tarred.
+# The binary holds the window's page. Beside it go ade-agent, the agent the app brings of its own, the command-line tools
+# it runs (tools.sh), and web, the same build again, of which phones and browsers get their page.
 # Prints the download and installed size. Usage: package.sh [--target x86_64-pc-windows-msvc]
 # ADE_PROFILE=debug packages a debug build.
 #
@@ -61,7 +63,7 @@ info_plist() {
 	<!-- The Dock shows the icon chosen in Settings through this plug-in while Agent is closed. -->
 	<key>NSDockTilePlugIn</key><string>AgentDockTile.docktileplugin</string>
 	<key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
-	<key>LSMinimumSystemVersion</key><string>13.0</string>
+	<key>LSMinimumSystemVersion</key><string>13.3</string>
 	<key>NSHighResolutionCapable</key><true/>
 	<key>NSSupportsAutomaticGraphicsSwitching</key><true/>
 	<!-- The browser opens http:// pages too: a page's own server, a router. -->

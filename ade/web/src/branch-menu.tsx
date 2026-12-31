@@ -2,8 +2,10 @@ import { ContextMenuRow, ContextMenuRoot, useContextMenu } from "@rokartur/ui/co
 import type { ReactNode } from "react";
 import { notify } from "./add-project-toasts";
 import { ContextTarget } from "./context-target";
+import { useTranslation } from "./internationalization";
 
 export function BranchMenu({ branch, children }: { branch?: string | null; children: ReactNode }) {
+  const t = useTranslation();
   if (!branch) return children;
   const copy = async () => {
     try {
@@ -14,7 +16,7 @@ export function BranchMenu({ branch, children }: { branch?: string | null; child
   };
   return (
     <ContextMenuRoot
-      label="Branch"
+      label={t("Branch")}
       items={[{ id: "copy-branch", label: "Copy branch name", onSelect: () => void copy() }]}
     >
       <ContextTarget>
@@ -39,7 +41,8 @@ function BranchMenuPanel() {
     <div
       ref={(node) => {
         menuRef.current = node;
-        if (node && !node.matches(":popover-open")) node.showPopover();
+        // Safari before 17 has no popovers and does not know the selector.
+        if (node && "popover" in node && !node.matches(":popover-open")) node.showPopover();
       }}
       role="menu"
       aria-label={label}

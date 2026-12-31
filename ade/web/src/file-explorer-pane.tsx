@@ -4,8 +4,6 @@ import type { ContextMenuItem } from "@rokartur/ui/context-menu";
 import { Menu, MenuContent, MenuItem, MenuSub, MenuSubContent, MenuSubTrigger } from "@rokartur/ui/menu";
 import { createMenuController } from "@ui-sdk/react/menu";
 import { TreeView } from "@rokartur/ui/tree-view";
-import { isTauri } from "@tauri-apps/api/core";
-import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { cn } from "cn";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { fileMenuItems, failureText, runFileMenuAction, useEditors, type FileMenuAction } from "./external-editor";
@@ -20,6 +18,7 @@ import {
   statusLabel,
   treeOrder,
 } from "./file-explorer";
+import { droppedPaths, hasFiles } from "./file-drop";
 import { Icon, IconButton } from "./icon";
 import { FileGlyph } from "./file-glyph";
 import { previewStat } from "./file-preview-ipc";
@@ -27,6 +26,7 @@ import { previewKind } from "./file-preview-kind";
 import { useFileDownload } from "./file-download";
 import { importFiles } from "./ipc";
 import "./file-explorer.css";
+import { useTranslation } from "./internationalization";
 
 const STATUS_COLOR: Record<string, string> = {
   A: "text-success",
@@ -65,6 +65,7 @@ function MenuHost({
   items: ContextMenuItem[];
   children: ReactNode;
 }) {
+  const t = useTranslation();
   const [controller] = useState(() => createMenuController<string>());
   const restore = useRef<HTMLElement | null>(null);
   const show = (event: React.MouseEvent | React.KeyboardEvent, point?: { x: number; y: number }) => {
@@ -115,8 +116,8 @@ function MenuHost({
               ? renderItem(item)
               : item === editorItems[0] && (
                   <MenuSub key="open-with">
-                    <MenuSubTrigger>Open with</MenuSubTrigger>
-                    <MenuSubContent className="file-actions" aria-label="Open with">
+                    <MenuSubTrigger>{t("Open with")}</MenuSubTrigger>
+                    <MenuSubContent className="file-actions" aria-label={t("Open with")}>
                       {editorItems.map(renderItem)}
                     </MenuSubContent>
                   </MenuSub>
@@ -163,6 +164,7 @@ export function FileExplorer({
   onOpen: (path: string) => void;
   error?: string;
 }) {
+  const t = useTranslation();
   const [query, setQuery] = useState("");
   const shown = useMemo(() => filterPaths(paths, query), [paths, query]);
   const nodes = useMemo(() => fileTree(shown), [shown]);
@@ -190,7 +192,6 @@ export function FileExplorer({
       (error) => setTarget((old) => (old === request ? { ...request, error: String(error) } : old)),
     );
   };
-  const pane = useRef<HTMLDivElement>(null);
   const [dropFolder, setDropFolder] = useState<string | null>(null);
   const [copies, setCopies] = useState(0);
   useEffect(() => {
@@ -198,8 +199,7 @@ export function FileExplorer({
     const timer = setTimeout(() => onExpandedChange([...expanded, dropFolder]), OPEN_FOLDER_MS);
     return () => clearTimeout(timer);
   }, [dropFolder, expanded, onExpandedChange]);
-  const copyDropped = useRef<(folder: string, sources: string[]) => Promise<void>>(null);
-  copyDropped.current = async (folder, sources) => {
+  const copyDropped = async (folder: string, sources: string[]) => {
     setFailure("");
     if (folder) onExpandedChange([...new Set([...expanded, folder])]);
     setCopies((n) => n + 1);
@@ -213,18 +213,6 @@ export function FileExplorer({
     setCopies((n) => n - 1);
     onRefresh();
   };
-  useEffect(() => {
-    if (remote || !isTauri()) return;
-    // As the window: once it holds a browser tab too, Tauri tells only the window of a drop, not its page.
-    const stop = getCurrentWebviewWindow().listen<{ paths: string[]; position: { x: number; y: number } }>(
-      "tauri://drag-drop",
-      ({ payload: { paths, position } }) => {
-        const at = document.elementFromPoint(position.x / devicePixelRatio, position.y / devicePixelRatio);
-        if (at && pane.current?.contains(at)) void copyDropped.current?.(folderAt(at), paths);
-      },
-    );
-    return () => void stop.then((unlisten) => unlisten());
-  }, [remote]);
   const issue = failure || target?.error;
   const filtering = query.trim().length > 0;
   const allFolders = useMemo(() => foldersOf(shown), [shown]);
@@ -278,7 +266,7 @@ export function FileExplorer({
     event.stopPropagation();
   };
   const canCollapse = expandedIds.length > 0;
-  const toggleLabel = canCollapse ? "Collapse all folders" : "Expand all folders";
+  const toggleLabel = canCollapse ? t("Collapse all folders") : t("Expand all folders");
   const items: ContextMenuItem[] =
     target?.session === session && editors.data
       ? fileMenuItems(editors.data, target).map((item) => ({
@@ -301,13 +289,13 @@ export function FileExplorer({
       : [];
   if (target?.session === session && target.directory === false) {
     if (!remote && previewKind(target.path) === "markdown")
-      items.unshift({ id: "preview", label: "Open preview", onSelect: () => onPreview(target.path) });
+      items.unshift({ id: "preview", label: t("Open preview"), onSelect: () => onPreview(target.path) });
     if (openInTab)
-      items.unshift({ id: "tab", label: "Open in new tab", onSelect: () => openInTab({ path: target.path }) });
+      items.unshift({ id: "tab", label: t("Open in new tab"), onSelect: () => openInTab({ path: target.path }) });
     if (!remote)
       items.push({
         id: "download",
-        label: download.saving ? "Preparing file…" : "Download",
+        label: download.saving ? t("Preparing file…") : t("Download"),
         disabled: download.saving,
         onSelect: () => void download.save(target.path),
       });
@@ -319,17 +307,17 @@ export function FileExplorer({
         await navigator.clipboard.writeText(value);
         setFailure("");
       } catch {
-        setFailure("Could not copy to the clipboard. Try again.");
+        setFailure(t("Could not copy to the clipboard. Try again."));
       }
     };
     const separator = cwd.includes("\\") ? "\\" : "/";
     const absolute = cwd.replace(/[\\/]+$/, "") + separator + path.replaceAll("/", separator);
     items.push(
-      { id: "copy-path", label: "Copy path", onSelect: () => void copy(absolute) },
+      { id: "copy-path", label: t("Copy path"), onSelect: () => void copy(absolute) },
       { id: "copy-mention", label: "Copy mention", onSelect: () => void copy(mentionFromTreePath(path) ?? "") },
       {
         id: "mention",
-        label: "Add to chat",
+        label: t("Add to chat"),
         onSelect: () => {
           if (onMention) onMention(path);
           else setFailure("Open a chat for this project and try again.");
@@ -339,10 +327,9 @@ export function FileExplorer({
   }
   return (
     <div
-      ref={pane}
       data-drop-target={dropFolder === "" || undefined}
       onDragOver={(event) => {
-        if (!event.dataTransfer.types.includes("Files")) return;
+        if (!hasFiles(event)) return;
         event.preventDefault();
         event.dataTransfer.dropEffect = remote ? "none" : "copy";
         if (!remote) setDropFolder(folderAt(event.target as Element));
@@ -351,21 +338,25 @@ export function FileExplorer({
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropFolder(null);
       }}
       onDrop={(event) => {
-        if (event.dataTransfer.types.includes("Files")) event.preventDefault();
         setDropFolder(null);
+        if (!hasFiles(event)) return;
+        event.preventDefault();
+        if (remote) return;
+        const folder = folderAt(event.target as Element);
+        void droppedPaths(event.nativeEvent).then((paths) => copyDropped(folder, paths));
       }}
       className="relative flex h-full min-h-0 flex-col bg-[var(--background)]"
       role={selected ? undefined : "complementary"}
-      aria-label={selected ? undefined : "File explorer"}
+      aria-label={selected ? undefined : t("File explorer")}
       data-file-explorer=""
     >
       {download.message}
-      <div className="flex h-10 shrink-0 items-center gap-[5px] border-b border-border-subtle px-2 text-sm font-medium min-[801px]:pb-1">
+      <div className="mb-1 flex h-9 shrink-0 items-center gap-1 px-2 text-sm font-medium">
         <button
           type="button"
           className="grid size-6 shrink-0 place-items-center rounded-lg text-secondary hover:bg-surface-muted"
-          title="Refresh workspace files"
-          aria-label="Refresh workspace files"
+          title={t("Refresh workspace files")}
+          aria-label={t("Refresh workspace files")}
           onClick={onRefresh}
         >
           <Icon name="refresh-cw" className={cn("size-3.5", refreshing && "motion-safe:animate-spin")} />
@@ -373,8 +364,8 @@ export function FileExplorer({
         <input
           type="text"
           role="searchbox"
-          aria-label={"Search " + project + " files"}
-          placeholder="Search files"
+          aria-label={t("Search {project} files", { project })}
+          placeholder={t("Search files")}
           value={query}
           spellCheck={false}
           onChange={(event) => setQuery(event.target.value)}
@@ -411,7 +402,7 @@ export function FileExplorer({
           <div ref={surface} onClickCapture={selectRows} onKeyDownCapture={selectRows}>
             <TreeView
               nodes={nodes}
-              aria-label={project + " files"}
+              aria-label={t("{project} files", { project })}
               expandedIds={expandedIds}
               onExpandedChange={(ids) => !filtering && onExpandedChange(ids)}
               onSelect={(node) => {
@@ -461,13 +452,13 @@ export function FileExplorer({
             />
           </div>
           {nodes.length === 0 && (
-            <p className="p-3 text-sm text-secondary">{filtering ? "No files match." : "No files."}</p>
+            <p className="p-3 text-sm text-secondary">{filtering ? t("No files match.") : t("No files.")}</p>
           )}
         </MenuHost>
       )}
       {copies > 0 && (
         <p role="status" className="flex-none border-t border-border-subtle px-3 py-1 text-xs text-secondary">
-          Copying…
+          {t("Copying…")}
         </p>
       )}
       {issue && (
@@ -478,7 +469,7 @@ export function FileExplorer({
           <span className="min-w-0 flex-1 truncate" title={issue}>
             {issue}
           </span>
-          <IconButton label="Dismiss" icon="close" onClick={() => inspect(null)} />
+          <IconButton label={t("Dismiss")} icon="close" onClick={() => inspect(null)} />
         </div>
       )}
     </div>
@@ -488,21 +479,37 @@ export function FileExplorer({
 const MIN_WIDTH = 160;
 const MAX_WIDTH = 560;
 const CONTENT_MIN_WIDTH = 256;
-const WIDTH_KEY = "ade.files.explorerWidth";
+const USUAL_WIDTH = 256;
 
-function savedWidth() {
+function savedWidth(key: string) {
   try {
-    const value = Number(localStorage.getItem(WIDTH_KEY));
-    return Number.isFinite(value) && value >= MIN_WIDTH ? value : 256;
+    const value = Number(localStorage.getItem(key));
+    return Number.isFinite(value) && value >= MIN_WIDTH ? value : undefined;
   } catch {
-    return 256;
+    return undefined;
   }
 }
 
-/** T3's FileExplorerPane beside an open file: a resizable column whose width is kept per device. Arrow keys on the
- * handle move it by 16 px, Home and End jump to the limits. */
-export function ExplorerColumn({ children }: { children: ReactNode }) {
-  const [preferred, setWidth] = useState(savedWidth);
+/** The column of files beside an open file or a diff, whose width is kept per device under `widthKey`. Until it is
+ * dragged it takes `part` of the row, up to 256 px. Arrow keys on the handle move it by 16 px, Home and End jump to the
+ * limits. */
+export function ExplorerColumn({
+  label,
+  resize,
+  widthKey = "ade.files.explorerWidth",
+  part = 1,
+  children,
+}: {
+  label?: string;
+  resize?: string;
+  widthKey?: string;
+  part?: number;
+  children: ReactNode;
+}) {
+  const t = useTranslation();
+  const [dragged, setWidth] = useState(() => savedWidth(widthKey));
+  const [usual, setUsual] = useState(USUAL_WIDTH);
+  const preferred = dragged ?? usual;
   const [maxWidth, setMaxWidth] = useState(MAX_WIDTH);
   const host = useRef<HTMLElement>(null);
   const drag = useRef<{ start: number; from: number } | null>(null);
@@ -510,19 +517,21 @@ export function ExplorerColumn({ children }: { children: ReactNode }) {
     const row = host.current?.parentElement;
     if (!row) return;
     const measure = () => {
-      if (row.clientWidth) setMaxWidth(Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, row.clientWidth - CONTENT_MIN_WIDTH)));
+      if (!row.clientWidth) return;
+      setMaxWidth(Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, row.clientWidth - CONTENT_MIN_WIDTH)));
+      setUsual(Math.min(USUAL_WIDTH, row.clientWidth * part));
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(row);
     return () => observer.disconnect();
-  }, []);
+  }, [part]);
   const width = Math.max(MIN_WIDTH, Math.min(preferred, maxWidth));
   const apply = (next: number) => {
     const clamped = Math.round(Math.max(MIN_WIDTH, Math.min(maxWidth, next)));
     setWidth(clamped);
     try {
-      localStorage.setItem(WIDTH_KEY, String(clamped));
+      localStorage.setItem(widthKey, String(clamped));
     } catch {
       // The width is only remembered while storage works.
     }
@@ -530,14 +539,14 @@ export function ExplorerColumn({ children }: { children: ReactNode }) {
   return (
     <aside
       ref={host}
-      aria-label="File explorer"
-      className="relative flex min-h-0 min-w-0 shrink-0 border-l border-border-subtle bg-surface"
+      aria-label={label ?? t("File explorer")}
+      className="relative flex min-h-0 min-w-0 shrink-0 border-l border-border/60 bg-background"
       style={{ width }}
     >
       <div
         role="separator"
         aria-orientation="vertical"
-        aria-label="Resize file explorer"
+        aria-label={resize ?? t("Resize file explorer")}
         aria-valuenow={width}
         aria-valuemin={MIN_WIDTH}
         aria-valuemax={maxWidth}

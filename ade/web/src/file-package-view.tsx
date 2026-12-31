@@ -4,10 +4,12 @@ import { Sheets } from "./file-package-grid";
 import { Pages } from "./file-package-pages";
 import { Unlock, type Password } from "./file-password";
 import { ArchiveEntryPreview } from "./file-archive";
+import { useTranslation } from "./internationalization";
 
 type State = Exclude<PackageState, { state: "locked" }> | { state: "locked"; lock: Password };
 
 export default function PackagePreview({ path, entry, bytes }: { path: string; entry?: string; bytes: Uint8Array }) {
+  const t = useTranslation();
   const [state, setState] = useState<State>();
   const worker = useRef<Worker | null>(null);
   useEffect(() => {
@@ -58,7 +60,7 @@ export default function PackagePreview({ path, entry, bytes }: { path: string; e
   if (!state)
     return (
       <p role="status" className="p-4 text-sm text-secondary">
-        Opening document…
+        {t("Opening document…")}
       </p>
     );
   if (state.state === "error")

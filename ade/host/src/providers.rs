@@ -474,6 +474,7 @@ pub(crate) fn require_enabled(store: &Store, command: &[String], project: &str) 
 }
 
 /// The providers page: the catalog with what settings and `PATH` say of each.
+#[tauri::command]
 pub fn providers_view(store: State<Mutex<Store>>) -> ProvidersView {
     catalog::view(&store.lock().unwrap())
 }
@@ -481,6 +482,7 @@ pub fn providers_view(store: State<Mutex<Store>>) -> ProvidersView {
 /// The status of provider `id` under `account` (empty: the agent's own config directory), from the last probe when it
 /// is fresh and `refresh` is false. `load_models` lets an ACP agent start once to list its models: it always probes,
 /// as a fresh status from a probe that did not start the agent has no models to give.
+#[tauri::command]
 pub async fn provider_status(app: AppHandle, id: String, account: String, refresh: bool, load_models: bool) -> Result<ProviderStatus, String> {
     let key = (id.clone(), account.clone());
     let probes = app.state::<Probes>();
@@ -554,6 +556,7 @@ pub async fn provider_status(app: AppHandle, id: String, account: String, refres
 }
 
 /// Makes `change` in `settings.json` and returns the page as it is then.
+#[tauri::command]
 pub fn provider_change(store: State<Mutex<Store>>, probes: State<Probes>, change: ProviderChange) -> Result<ProvidersView, String> {
     let mut store = store.lock().unwrap();
     let forgotten = accounts::apply(&mut store, change)?;
@@ -566,6 +569,7 @@ pub fn provider_change(store: State<Mutex<Store>>, probes: State<Probes>, change
 
 /// The terminal command that signs `account` of provider `id` in or out with the agent's own CLI; `method` picks
 /// another way to sign in, one of the entry's `login_methods`.
+#[tauri::command]
 pub fn provider_auth_command(
     store: State<Mutex<Store>>,
     sessions: State<crate::ipc::Sessions>,
@@ -590,18 +594,21 @@ pub fn provider_auth_command(
 }
 
 /// Session `id`'s usage limits, the agent's accounts and what its failover would do now.
+#[tauri::command]
 pub fn session_limits(app: AppHandle, id: String) -> Result<SessionLimits, String> {
     failover::limits(&app, &id)
 }
 
 /// Runs the failover policy for session `id`'s limits record `seq`: once per record, only in `auto` mode and only
 /// while no turn runs. In `ask` mode it only says what it would do.
+#[tauri::command]
 pub async fn session_failover(app: AppHandle, id: String, seq: u64, requested_model: Option<String>) -> Result<FailoverOutcome, String> {
     failover::run(&app, &id, seq, requested_model.as_deref()).await
 }
 
 /// Moves session `id` to `account` of its agent from its next start, as switching agents does: refused while a turn
 /// runs; after a prompt the next one carries the history.
+#[tauri::command]
 pub fn session_switch_account(app: AppHandle, id: String, account: String) -> Result<(), String> {
     failover::switch_account(&app, &id, &account)
 }

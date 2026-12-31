@@ -153,6 +153,12 @@ export function parseItemUrl(text: string): { kind: ForgeKind; number: number } 
   return { kind, number: Number(found[2]) };
 }
 
+/** What is wrong with the text of the dialog that links an item; empty while it can be linked. */
+export function linkRefusal(text: string) {
+  if (!text.trim()) return "Paste a pull request URL or enter 123 / #123.";
+  return parseItemUrl(text) ? "" : "Use a pull request URL, 123, or #123.";
+}
+
 export function checksSummary(checks: ForgeCheck[]) {
   const passed = checks.filter((check) => check.outcome === "passed").length;
   const failed = checks.filter((check) => check.outcome === "failed").length;

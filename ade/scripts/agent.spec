@@ -6,7 +6,6 @@ Summary: Coding agents in one window
 License: GPL-3.0-only
 URL: https://agent.rokartur.com
 Requires: curl, xdg-utils
-Recommends: vulkan-loader
 
 # The binaries go in as they were built and tested.
 %global __os_install_post %{nil}

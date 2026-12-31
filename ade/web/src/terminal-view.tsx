@@ -8,8 +8,10 @@ import { notify as notifyUser } from "./add-project-toasts";
 import { HISTORY_LINES, TerminalHistory } from "./terminal-history";
 import { TerminalMenu } from "./terminal-context";
 import { FindBar } from "./find-bar";
+import { localeStore, useTranslation } from "./internationalization";
 import {
   closeTerminal,
+  copiedFiles,
   forgetTerminals,
   settleTerminals,
   openTerminal,
@@ -18,15 +20,18 @@ import {
   writeTerminal,
   type SessionInfo,
 } from "./ipc";
+import { hidesFiles } from "./question-files";
 import { loadGhostty, terminalAppearance, terminalFont, watchTerminalAppearance } from "./terminal-appearance";
 import { keyForApp, kittyFlags } from "./terminal-keys";
-import { linksInBuffer } from "./terminal-links";
+import { linesOf } from "./mobile-terminal-text";
+import { hyperlinkTarget, linksInBuffer, opensHyperlink } from "./terminal-links";
 import { followTerminal, publishTerminal } from "./terminal-popout";
 
 /** A terminal tab's xterm and its PTY. A tab moved to another pane keeps both: its element moves along. `exited` says
  * how its program ended, null while it runs; `title` is the last one the program set (OSC 0 or 2). */
 type Open = {
   agentSession?: string;
+  command?: string[];
   openWeb?: (url: string) => void;
   element: HTMLDivElement;
   term: Terminal;
@@ -66,7 +71,7 @@ const prepared = new Map<string, { cwd: string; command: string[]; started?: () 
 const settleLogs = new Map<string, { cwd: string; failure?: string[] }>();
 function showSettleFailure(shown: Open, lines: string[]) {
   for (const line of lines) shown.term.writeln(line.replace(/[\p{Cc}\p{Bidi_Control}]/gu, " "));
-  setExited(shown, "Project action failed");
+  setExited(shown, localeStore.get().translate("Project action failed"));
 }
 export function prepareSettleTerminal(terminal: string, cwd: string) {
   settleLogs.set(terminal, { cwd });
@@ -103,6 +108,8 @@ const MATCH = {
 };
 
 type TerminalProps = {
+  /** A program of the app itself in place of a shell. It ends with the view, and what shows it says how it ended. */
+  command?: string[];
   agentSession?: string;
   onAgentRestart?: () => void;
   onAgentResume?: () => void;
@@ -170,6 +177,7 @@ export const keepsTerminalOutput = (session: SessionInfo | undefined) =>
 
 /** Terminal tab `terminal`: the login shell in `cwd`, started the first time the tab shows. */
 function OpenedTerminal({
+  command,
   agentSession,
   onAgentRestart,
   onAgentResume,
@@ -182,18 +190,20 @@ function OpenedTerminal({
   visible = true,
   allowDiskHistory = false,
 }: TerminalProps) {
+  const t = useTranslation();
   const host = useRef<HTMLDivElement>(null);
-  const shown = open.get(terminal) ?? start(terminal, cwd, agentSession, allowDiskHistory);
+  const shown = open.get(terminal) ?? start(terminal, cwd, agentSession, allowDiskHistory, command);
   useEffect(() => {
-    if (!agentSession) return;
+    if (!agentSession && !command) return;
     return () =>
       queueMicrotask(() => {
         if (shown.element.isConnected || open.get(terminal) !== shown) return;
         open.delete(terminal);
         if (shown.pty) void closeTerminal(shown.pty);
+        shown.history?.dispose();
         shown.term.dispose();
       });
-  }, [terminal, shown, agentSession]);
+  }, [terminal, shown, agentSession, command]);
   useEffect(() => {
     shown.openWeb = openWeb;
     return () => {
@@ -205,11 +215,12 @@ function OpenedTerminal({
   useEffect(() => {
     const results = shown.search.onDidChangeResults(({ resultIndex, resultCount }) =>
       setFind(
-        (find) => find && { ...find, count: resultCount === 0 ? "No matches" : `${resultIndex + 1} of ${resultCount}` },
+        (find) =>
+          find && { ...find, count: resultCount === 0 ? t("No matches") : `${resultIndex + 1} of ${resultCount}` },
       ),
     );
     return () => results.dispose();
-  }, [shown]);
+  }, [shown, t]);
   const search = (query: string, by: number) => {
     if (by < 0) shown.search.findPrevious(query, { decorations: MATCH });
     else shown.search.findNext(query, { decorations: MATCH, incremental: by === 0 });
@@ -221,6 +232,7 @@ function OpenedTerminal({
   };
   const exited = useSyncExternalStore(subscribe, () => shown.exited);
   const ready = useSyncExternalStore(subscribe, () => shown.ready);
+  const screenText = useScreenText(shown.term, visible);
   useEffect(() => {
     host.current!.appendChild(shown.element);
     if (!ready) return;
@@ -279,13 +291,22 @@ function OpenedTerminal({
           if (shown.term.hasSelection())
             void navigator.clipboard
               .writeText(shown.term.getSelection())
-              .catch(() => notifyUser({ type: "warning", title: "Could not copy the terminal selection." }));
+              .catch(() => notifyUser({ type: "warning", title: t("Could not copy the terminal selection.") }));
         } else return;
         event.preventDefault();
         event.stopPropagation();
       }}
+      // A web view names copied files without their paths: xterm would paste nothing.
+      onPasteCapture={(event) => {
+        const data = event.clipboardData;
+        const copied = hidesFiles(data) || (data.files.length > 0 && !data.getData("text/plain"));
+        if (!copied || !host.current?.contains(event.target as Node)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        void copiedFiles().then((paths) => paths.length && shown.term.paste(paths.join(" ")));
+      }}
     >
-      {exited && (
+      {exited && !command && (
         <div
           role="status"
           className="flex flex-none items-center gap-2 bg-surface-raised px-3 py-1 text-xs text-secondary"
@@ -295,11 +316,11 @@ function OpenedTerminal({
             <>
               {onAgentResume && (
                 <Button size="sm" variant="secondary" disabled={agentBusy} onClick={onAgentResume}>
-                  Resume in chat
+                  {t("Resume in chat")}
                 </Button>
               )}
               <Button size="sm" variant="secondary" disabled={agentBusy} onClick={onAgentRestart}>
-                Restart
+                {t("Restart")}
               </Button>
             </>
           ) : (
@@ -307,9 +328,13 @@ function OpenedTerminal({
               <Button
                 size="sm"
                 variant="secondary"
-                onClick={() => (shown.viewer ? shown.viewer.restart() : spawn(shown))}
+                onClick={() => {
+                  if (shown.viewer) shown.viewer.restart();
+                  else spawn(shown);
+                  shown.term.focus();
+                }}
               >
-                Restart
+                {t("Restart")}
               </Button>
             )
           )}
@@ -328,6 +353,7 @@ function OpenedTerminal({
           className="min-h-0 w-full flex-1 overflow-hidden p-1"
         />
       </TerminalMenu>
+      <div ref={screenText} role="group" aria-label={t("Terminal")} className="sr-only whitespace-pre" />
       {find && (
         <FindBar
           label="Find in terminal"
@@ -345,6 +371,37 @@ function OpenedTerminal({
       )}
     </div>
   );
+}
+
+/** The lines on screen as text, for screen readers: xterm draws its cells on a canvas. */
+function useScreenText(term: Terminal, visible: boolean) {
+  const element = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!visible) return;
+    let timer = 0;
+    const write = () => {
+      timer = 0;
+      const { active } = term.buffer;
+      const text = linesOf(active, active.viewportY, active.viewportY + term.rows).join("\n");
+      if (element.current!.textContent !== text) element.current!.textContent = text;
+    };
+    // A program that floods the screen costs two reads a second.
+    const later = () => {
+      timer ||= window.setTimeout(write, 500);
+    };
+    write();
+    const changes = [term.onWriteParsed(later), term.onScroll(later)];
+    return () => {
+      clearTimeout(timer);
+      for (const change of changes) change.dispose();
+    };
+  }, [term, visible]);
+  return element;
+}
+
+/** How terminal `terminal`'s program ended, null while it runs. */
+export function useTerminalExited(terminal: string) {
+  return useSyncExternalStore(subscribe, () => open.get(terminal)?.exited ?? null);
 }
 
 /** The title terminal `terminal`'s program set, empty before it sets one. */
@@ -397,7 +454,7 @@ export function closeTerminalsBut(kept: Set<string>) {
   for (const terminal of settleLogs.keys()) if (!kept.has(terminal)) settleLogs.delete(terminal);
   for (const terminal of prepared.keys()) if (!kept.has(terminal)) prepared.delete(terminal);
   for (const [terminal, shown] of open) {
-    if (kept.has(terminal) || shown.host || shown.agentSession) continue;
+    if (kept.has(terminal) || shown.host || shown.agentSession || shown.command) continue;
     open.delete(terminal);
     if (shown.viewer) shown.viewer.close();
     else if (shown.pty) void closeTerminal(shown.pty);
@@ -472,7 +529,7 @@ export function returnTerminal(terminal: string) {
   shown.term.options.disableStdin = false;
 }
 
-function start(terminal: string, cwd: string | null, agentSession?: string, keepOutput = false) {
+function start(terminal: string, cwd: string | null, agentSession?: string, keepOutput = false, command?: string[]) {
   // TerminalView renders a terminal only once xterm has loaded.
   const { Terminal, FitAddon, SearchAddon, WebglAddon } = xterm!;
   const element = document.createElement("div");
@@ -483,6 +540,13 @@ function start(terminal: string, cwd: string | null, agentSession?: string, keep
     scrollback: HISTORY_LINES,
     allowProposedApi: true,
     vtExtensions: { kittyKeyboard: true },
+    linkHandler: {
+      // Without this xterm leaves out file links; the check below keeps every other scheme from opening.
+      allowNonHttpProtocols: true,
+      activate: (event, url) => {
+        if ((mac ? event.metaKey : event.ctrlKey) && opensHyperlink(url)) followLink(shown, hyperlinkTarget(url));
+      },
+    },
   });
   term.attachCustomKeyEventHandler((event) => !keyForApp(term, event));
   // With this on, Option selects text over a program that takes the mouse; with it off, Option selects a block.
@@ -499,13 +563,17 @@ function start(terminal: string, cwd: string | null, agentSession?: string, keep
   term.loadAddon(search);
   term.open(element);
   try {
-    term.loadAddon(new WebglAddon());
+    const webgl = new WebglAddon();
+    // WebKit drops the oldest context past 16 of them; without the addon xterm goes back to its DOM renderer.
+    webgl.onContextLoss(() => webgl.dispose());
+    term.loadAddon(webgl);
   } catch {
     // No WebGL (Linux under Xvfb, a blocklisted GPU): xterm keeps its DOM renderer.
   }
   const detached = window.location.hash.startsWith("#/pop-out?");
   const shown: Open = {
     agentSession,
+    command,
     element,
     term,
     fit,
@@ -563,9 +631,9 @@ function start(terminal: string, cwd: string | null, agentSession?: string, keep
   if (!detached && (job || /-settle[a-f0-9]{32}$/.test(terminal))) {
     term.options.disableStdin = true;
     if (job) shown.cwd = job.cwd;
-    shown.title = "Project actions";
-    term.writeln("Running project actions…");
-    if (!job) setExited(shown, "Project action output expired");
+    shown.title = localeStore.get().translate("Project actions");
+    term.writeln(localeStore.get().translate("Running project actions…"));
+    if (!job) setExited(shown, localeStore.get().translate("Project action output expired"));
     else if (job.failure) showSettleFailure(shown, job.failure);
   } else if (detached) {
     term.options.disableStdin = true;
@@ -606,7 +674,7 @@ function start(terminal: string, cwd: string | null, agentSession?: string, keep
     const launch = prepared.get(terminal);
     prepared.delete(terminal);
     if (launch) shown.cwd = launch.cwd;
-    spawn(shown, launch?.command, launch?.started);
+    spawn(shown, launch?.command ?? command, launch?.started);
   }
   return shown;
 }
@@ -714,8 +782,24 @@ function copyFromProgram(data: string) {
   } catch {
     return true; // Not base64: nothing to copy.
   }
-  void navigator.clipboard.writeText(new TextDecoder().decode(bytes));
+  copyOnceAllowed(new TextDecoder().decode(bytes));
   return true;
+}
+
+let heldCopy = "";
+/** WebKit lets a page write the clipboard only within a key or a press, so what a program copies between them waits. */
+function copyOnceAllowed(text: string) {
+  void navigator.clipboard.writeText(text).catch(() => {
+    heldCopy = text;
+    for (const event of ["keydown", "pointerdown"]) window.addEventListener(event, writeHeldCopy, true);
+  });
+}
+
+function writeHeldCopy() {
+  for (const event of ["keydown", "pointerdown"]) window.removeEventListener(event, writeHeldCopy, true);
+  void navigator.clipboard
+    .writeText(heldCopy)
+    .catch(() => notifyUser({ type: "warning", title: "Could not copy what the terminal's program copied." }));
 }
 
 /** A thread popup owns the view, while its shell belongs to the main window.

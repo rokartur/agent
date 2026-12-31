@@ -39,7 +39,7 @@ export type BrowserState = {
   appearance: BrowserAppearance;
   picking: boolean;
   problem: BrowserProblem | null;
-  /** Whether CEF holds the page's sound muted, as the browser itself says. */
+  /** Whether the page's sound is muted, as the web view itself says. */
   muted: boolean;
   /** Whether a media element of the page's document plays with sound. Muting the tab does not change it. */
   audible: boolean;

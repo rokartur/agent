@@ -33,6 +33,7 @@ fn paths(store: &Store) -> inspect::Paths {
 const UNAVAILABLE: &str = "The store is unavailable. Reopen Agent, then check again.";
 
 /// The report on the store this window runs on. It only reads.
+#[tauri::command]
 pub async fn doctor_inspect(store: State<'_, Mutex<Store>>) -> Result<Report, String> {
     let paths = paths(&*store.lock().map_err(|_| UNAVAILABLE)?);
     crate::shell::task::spawn_blocking(move || report::report(&inspect::inspect(&paths), &cli::command()))
@@ -41,6 +42,7 @@ pub async fn doctor_inspect(store: State<'_, Mutex<Store>>) -> Result<Report, St
 }
 
 /// Runs `repairs` the running store allows, then checks the store again. Repairs that need Agent closed are refused.
+#[tauri::command]
 pub async fn doctor_repair(app: AppHandle, repairs: Vec<RepairId>) -> Result<RepairOutcome, String> {
     crate::shell::task::spawn_blocking(move || {
         let state = app.state::<Mutex<Store>>();
@@ -68,6 +70,7 @@ pub async fn doctor_repair(app: AppHandle, repairs: Vec<RepairId>) -> Result<Rep
 }
 
 /// The Agent CLI's `agent doctor [--provider p]`: one line per saved account, run only on request.
+#[tauri::command]
 pub async fn doctor_accounts(provider: Option<String>) -> Result<AccountsReport, String> {
     crate::shell::task::spawn_blocking(move || accounts::check("agent", provider.as_deref(), accounts::LIMIT))
         .await

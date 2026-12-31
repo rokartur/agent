@@ -64,6 +64,7 @@ fn background(store: &Store) -> bool {
 pub(crate) fn precompute(store: &Store, account: &str) -> bool {
     background(store) && get(store, "claudeAgent", account).is_ok_and(|profile| profile.idle_compaction != "off")
 }
+#[tauri::command]
 pub fn provider_background_compaction(store: State<Mutex<Store>>, enabled: Option<bool>) -> Result<Value, String> {
     let mut store = store.lock().unwrap();
     let locked = store.locked(&[BACKGROUND]) || store.locked(&["providers"]) || store.locked(&["agents"]);
@@ -286,6 +287,7 @@ fn describe(profile: Profile) -> Value {
     json!({"profile":profile,"problem":problem})
 }
 
+#[tauri::command]
 pub fn provider_profile(store: State<Mutex<Store>>, id: String, account: String) -> Result<Value, String> {
     let store = store.lock().unwrap();
     identify(&store, &id, &account)?;
@@ -306,6 +308,7 @@ fn check_launch_policy(policy: &ade_core::policy::Policy, current: &Profile, nex
     Ok(())
 }
 
+#[tauri::command]
 pub fn provider_save_profile(store: State<Mutex<Store>>, probes: State<Probes>, id: String, account: String, value: Value) -> Result<Value, String> {
     let mut store = store.lock().unwrap();
     let name = identify(&store, &id, &account)?;

@@ -1,11 +1,11 @@
-// Runs the app once in a bench mode (src/bench.rs) and prints its metrics as one JSON line. CPU time and RSS are summed
-// over the app's process tree without its fake agents. macOS only, as scripts/bench.sh is.
+// Runs the app once in a bench mode and prints its metrics as one JSON line. CPU time and RSS are summed over the app's
+// process tree and its web view's processes, without its fake agents. macOS only, as scripts/bench.sh is.
 // Usage: bun bench/run.ts <app executable> streams|terminal
 const [exe, bench] = process.argv.slice(2);
 if (!exe || (bench !== "streams" && bench !== "terminal"))
   throw new Error("usage: bun bench/run.ts <app executable> streams|terminal");
 
-type Proc = { pid: number; ppid: number; rssMb: number; cpuS: number; fakeAgent: boolean };
+type Proc = { pid: number; ppid: number; rssMb: number; cpuS: number; fakeAgent: boolean; webKit: boolean };
 
 function processes(): Proc[] {
   const out = Bun.spawnSync(["ps", "-A", "-o", "pid=,ppid=,rss=,time=,args="]).stdout.toString();
@@ -22,13 +22,18 @@ function processes(): Proc[] {
         rssMb: Number(rss) / 1024,
         cpuS,
         fakeAgent: args.includes("--fake-agent"),
+        webKit: args[0]?.includes("/com.apple.WebKit.") ?? false,
       };
     });
 }
 
+const webKitBefore = new Set(processes().flatMap((proc) => (proc.webKit ? [proc.pid] : [])));
+
+// launchd starts WebKit's processes, so none is a child of the app: each one new since the bench began counts as its own.
 function tree(root: number) {
   const all = processes();
   const pids = new Set([root]);
+  for (const proc of all) if (proc.webKit && !webKitBefore.has(proc.pid)) pids.add(proc.pid);
   for (let grew = true; grew;) {
     grew = false;
     for (const proc of all) {

@@ -171,6 +171,7 @@ fn now_ms() -> u64 {
     ade_core::store::now_ms()
 }
 
+#[tauri::command]
 pub async fn worktree_options(app: AppHandle, project: String) -> Result<Options, String> {
     let dir = project_dir(&project)?;
     let context = context(&app, &project);
@@ -179,6 +180,7 @@ pub async fn worktree_options(app: AppHandle, project: String) -> Result<Options
 
 /// A dry run: what creating session `id` in `pick` would do, with nothing changed. Problems that would stop it are in
 /// the plan, not an error.
+#[tauri::command]
 pub async fn worktree_plan(app: AppHandle, project: String, pick: Pick, id: String) -> Result<Plan, String> {
     valid_id(&id)?;
     let dir = project_dir(&project)?;
@@ -190,6 +192,7 @@ pub async fn worktree_plan(app: AppHandle, project: String, pick: Pick, id: Stri
     blocking(move || plan::plan(&context.root, &dir, &layers, &pick, &id, &context.busy)).await?
 }
 
+#[tauri::command]
 pub async fn worktree_branch_preview(project: String, prefix: String, name: String) -> Result<BranchPreview, String> {
     let dir = project_dir(&project)?;
     blocking(move || {
@@ -200,6 +203,7 @@ pub async fn worktree_branch_preview(project: String, prefix: String, name: Stri
 }
 
 /// The project's actions (menu, palette, `script.<id>.run`) from `t3.json` and `agent.json`.
+#[tauri::command]
 pub async fn worktree_actions(app: AppHandle, project: String) -> Result<ActionsView, String> {
     let dir = project_dir(&project)?;
     let context = context(&app, &project);
@@ -221,6 +225,7 @@ pub async fn worktree_actions(app: AppHandle, project: String) -> Result<Actions
 
 /// Only a script still present in the selected session's project can be
 /// launched. A new command with the same display name needs a fresh review.
+#[tauri::command]
 pub async fn worktree_action_command(app: AppHandle, id: String, cwd: String, action: Action) -> Result<Vec<String>, String> {
     let source = app
         .state::<Mutex<Store>>()
@@ -334,6 +339,7 @@ pub(crate) async fn prepare(app: &AppHandle, project: &str, pick: Pick, id: &str
 }
 
 /// Starts the same recorded job when no conversation is requested.
+#[tauri::command]
 pub async fn worktree_job_start(app: AppHandle, project: String, pick: Pick, id: String, consent: Option<String>) -> Result<JobInfo, String> {
     prepare(&app, &project, pick, &id, consent, false).await?.start(&app, &project, &id, None)
 }
@@ -390,18 +396,21 @@ fn find(worktrees: &Worktrees, job: &str) -> Result<Arc<Job>, String> {
 }
 
 /// The events of `job` numbered `since` and after: what a window that reloaded missed, without a repeat.
+#[tauri::command]
 pub fn worktree_job_events(worktrees: State<Worktrees>, job: String, since: u64) -> Result<Vec<JobEvent>, String> {
     let job = find(&worktrees, &job)?;
     let recorded = job.recorded.lock().unwrap();
     Ok(recorded.events.iter().filter(|event| event.seq >= since).cloned().collect())
 }
 
+#[tauri::command]
 pub fn worktree_jobs(worktrees: State<Worktrees>) -> Vec<JobSummary> {
     worktrees.jobs.lock().unwrap().iter().map(|job| JobSummary { job: job.id.clone(), project: job.project.clone(), done: job.recorded.lock().unwrap().done, started: job.started }).collect()
 }
 
 /// Stops job `job`: its script's process group is killed and what it made is removed when that loses nothing. Whether
 /// it was still running; the outcome arrives as the job's `Done`.
+#[tauri::command]
 pub fn worktree_job_cancel(worktrees: State<Worktrees>, job: String) -> Result<bool, String> {
     let job = find(&worktrees, &job)?;
     let running = !job.recorded.lock().unwrap().done;
@@ -410,6 +419,7 @@ pub fn worktree_job_cancel(worktrees: State<Worktrees>, job: String) -> Result<b
 }
 
 /// A part of job `job`'s log from byte `offset`, also for a job of an earlier run of the app.
+#[tauri::command]
 pub fn worktree_job_log(app: AppHandle, job: String, offset: u64) -> Result<LogChunk, String> {
     valid_id(&job)?;
     let root = app.state::<Mutex<Store>>().lock().unwrap().root.clone();
@@ -436,6 +446,7 @@ fn read_chunk(path: &Path, offset: u64) -> Result<LogChunk, String> {
     Ok(LogChunk { text, next: offset + valid as u64, size })
 }
 
+#[tauri::command]
 pub async fn worktree_approvals(app: AppHandle, project: String) -> Result<Vec<ScriptStatus>, String> {
     let dir = project_dir(&project)?;
     let context = context(&app, &project);
@@ -443,6 +454,7 @@ pub async fn worktree_approvals(app: AppHandle, project: String) -> Result<Vec<S
 }
 
 /// Approves `script`, the exact text the window showed. Refused unless the repository runs that very text now.
+#[tauri::command]
 pub async fn worktree_approve(app: AppHandle, project: String, script: String, kind: Option<String>) -> Result<(), String> {
     let dir = project_dir(&project)?;
     let context = context(&app, &project);
@@ -453,6 +465,7 @@ pub async fn worktree_approve(app: AppHandle, project: String, script: String, k
 }
 
 /// Takes the approval of `script` back. Whether there was one.
+#[tauri::command]
 pub async fn worktree_revoke(app: AppHandle, project: String, script: String, kind: Option<String>) -> Result<bool, String> {
     let dir = project_dir(&project)?;
     let context = context(&app, &project);
@@ -460,6 +473,7 @@ pub async fn worktree_revoke(app: AppHandle, project: String, script: String, ki
     blocking(move || workspace::revoke(&context.root, &workspace::repo_of(&dir).unwrap_or(dir), &script)).await?
 }
 
+#[tauri::command]
 pub async fn worktree_inventory(app: AppHandle, project: String) -> Result<Vec<Entry>, String> {
     let dir = project_dir(&project)?;
     let context = context(&app, &project);
@@ -467,12 +481,14 @@ pub async fn worktree_inventory(app: AppHandle, project: String) -> Result<Vec<E
 }
 
 /// Forgets the worktrees git lists whose folder is gone, and deletes the branches that never got a commit.
+#[tauri::command]
 pub async fn worktree_prune(project: String) -> Result<Pruned, String> {
     let dir = project_dir(&project)?;
     blocking(move || recover::prune(&workspace::repo_of(&dir)?)).await?
 }
 
 /// Marks the half-made worktree at `path` as Agent's, started from `start_from`.
+#[tauri::command]
 pub async fn worktree_adopt(app: AppHandle, project: String, path: String, start_from: String) -> Result<job::WorktreeInfo, String> {
     let dir = project_dir(&project)?;
     let context = context(&app, &project);
@@ -573,6 +589,7 @@ pub fn vacate(app: &AppHandle, folder: &Path) -> Result<(), String> {
 
 /// Removes an orphan or half-made worktree. Without `confirmed` covering everything it would lose it removes nothing
 /// and returns the list.
+#[tauri::command]
 pub async fn worktree_remove(app: AppHandle, project: String, path: String, confirmed: Vec<String>, consent: Option<String>) -> Result<Removal, String> {
     let dir = project_dir(&project)?;
     let context = context(&app, &project);
@@ -589,6 +606,7 @@ pub async fn worktree_remove(app: AppHandle, project: String, path: String, conf
 }
 
 /// Removes a layout folder of this project with every worktree in it, under the same confirmation.
+#[tauri::command]
 pub async fn worktree_layout_discard(app: AppHandle, project: String, folder: String, confirmed: Vec<String>) -> Result<Removal, String> {
     let dir = project_dir(&project)?;
     let context = context(&app, &project);
@@ -605,6 +623,7 @@ pub async fn worktree_layout_discard(app: AppHandle, project: String, folder: St
     Ok(result)
 }
 
+#[tauri::command]
 pub async fn fast_worktree_checkout(app: AppHandle, enabled: Option<bool>) -> Result<serde_json::Value, String> {
     let (active, locked, root) = {
         let mut store = app.state::<Mutex<Store>>().inner().lock().unwrap();
@@ -622,6 +641,7 @@ pub async fn fast_worktree_checkout(app: AppHandle, enabled: Option<bool>) -> Re
     Ok(serde_json::json!({"enabled":active,"locked":locked}))
 }
 
+#[tauri::command]
 pub fn worktree_cleanup_rules(store: State<'_, Mutex<Store>>, project: String, scope: Option<String>, settings: Option<serde_json::Value>) -> Result<serde_json::Value, String> {
     project_dir(&project)?;
     cleanup::settings(&mut store.lock().unwrap(), &project, scope, settings)
@@ -629,6 +649,7 @@ pub fn worktree_cleanup_rules(store: State<'_, Mutex<Store>>, project: String, s
 
 /// Only entries confirmed after preview are eligible. The identity includes the commit
 /// and unique session, so reusing a path doesn't inherit an old confirmation.
+#[tauri::command]
 pub async fn worktree_sweep(app: AppHandle, project: String, rules: Rules, apply: bool, confirmed: Option<Vec<String>>) -> Result<Vec<SweepEntry>, String> {
     let dir = project_dir(&project)?;
     let confirmed = confirmed.unwrap_or_default();
@@ -783,6 +804,7 @@ fn candidate(entry: &Entry, sessions: &[SessionMeta]) -> Candidate {
 
 /// Runs the approved `runOnSettle` actions in session folder `cwd`, which must be a session's folder. Output goes to a
 /// log the result's failures name. The window stops the terminals of `Settled::stop`.
+#[tauri::command]
 pub async fn worktree_settle(app: AppHandle, project: String, cwd: String) -> Result<Settled, String> {
     let context = context(&app, &project);
     if !context.sessions.iter().any(|session| session.cwd == cwd && session.project() == project && session.remote_host().is_none() && session.section == Section::Settled && !session.archived) {

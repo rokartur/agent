@@ -205,6 +205,7 @@ async fn run(webview: Window, id: String, request: Value) -> Result<Value, Strin
     }
     Ok(Value::Null)
 }
+#[tauri::command]
 pub async fn provider_acp_login(webview: Window, id: String, request: Value) -> Result<Value, String> {
     let window = crate::local_page::own_window(&webview)?;
     if request["action"] == "answer" {

@@ -50,6 +50,7 @@ pub struct Edit {
     disabled: Option<bool>,
 }
 
+#[tauri::command]
 pub fn provider_skills(store: crate::shell::State<'_, std::sync::Mutex<Store>>, project: Option<String>, change: Option<Edit>) -> Result<Rules, String> {
     let mut store = store.lock().unwrap();
     let path = project.as_deref().unwrap_or_default();

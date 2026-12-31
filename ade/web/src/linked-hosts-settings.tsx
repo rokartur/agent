@@ -12,6 +12,7 @@ import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-quer
 import { useState } from "react";
 import { Confirm } from "./client-access-views";
 import { EnvironmentIcon } from "./environment-icons";
+import { useTranslation } from "./internationalization";
 import {
   LINKED_HOSTS_QUERY,
   linkedHostsAddRoute,
@@ -144,6 +145,7 @@ export function offNote(view: Pick<LinkedHostsView, "links" | "inbound">): strin
 
 /** Settings → Environments → Linked environments. */
 export function LinkedHostsSettings() {
+  const t = useTranslation();
   const client = useQueryClient();
   const state = useLinkedHosts();
   const view = state.data;
@@ -363,7 +365,7 @@ export function LinkedHostsSettings() {
 
   return (
     // The id is where Settings search for "Linked environments" scrolls to.
-    <section id="linked-environments" aria-label="Linked environments" className="grid max-w-3xl min-w-0 gap-5">
+    <section id="linked-environments" aria-label={t("Linked environments")} className="grid max-w-3xl min-w-0 gap-5">
       <LinkedSwitch view={view} busy={busy} onToggle={toggle} />
       {notice && (
         <p
@@ -402,7 +404,7 @@ export function LinkedHostsSettings() {
 
       {(view.enabled || anything) && (
         <Part
-          title="Computers"
+          title={t("Computers")}
           description={
             view.enabled
               ? `Each link ends after ${view.link_days} days unused, on both computers. Links do not chain: a computer linked to one linked here gets nothing here.`
@@ -416,7 +418,7 @@ export function LinkedHostsSettings() {
                 disabled={off || checking || !view.links.length}
                 onClick={() => void check()}
               >
-                {checking ? "Checking…" : "Check now"}
+                {checking ? t("Checking…") : "Check now"}
               </Button>
               <Button
                 size="sm"
@@ -445,7 +447,7 @@ export function LinkedHostsSettings() {
           <SegmentedControlRoot
             label="Show computers as"
             options={[
-              { value: "list", label: "List" },
+              { value: "list", label: t("List") },
               { value: "map", label: "Map" },
             ]}
             value={shownAs}
@@ -611,7 +613,7 @@ export function LinkedHostsSettings() {
             {asked.kind === "describe" && (
               <>
                 <DialogHeader
-                  title={`Rename ${asked.link.label}`}
+                  title={t("Rename {name}", { name: asked.link.label })}
                   description="A name and an icon on this computer. That computer keeps its own name."
                 />
                 <DialogBody>
@@ -740,6 +742,7 @@ function DescribeForm({
   onSubmit: () => void;
   onCancel: () => void;
 }) {
+  const t = useTranslation();
   return (
     <form
       className="grid gap-3"
@@ -749,7 +752,7 @@ function DescribeForm({
       }}
     >
       <Input
-        label="Name"
+        label={t("Name")}
         description="Empty, it shows the name that computer gives itself."
         placeholder={placeholder}
         autoFocus
@@ -781,10 +784,10 @@ function DescribeForm({
       )}
       <div className="flex justify-end gap-2">
         <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>
-          Cancel
+          {t("Cancel")}
         </Button>
         <Button type="submit" variant="primary" disabled={busy}>
-          {busy ? "Saving…" : "Save"}
+          {busy ? t("Saving…") : t("Save")}
         </Button>
       </div>
     </form>

@@ -273,6 +273,7 @@ pub(super) fn sign_in(store: &Store, account: &str, action: AuthAction) -> Resul
     Ok(TerminalCommand { command: accounts::with_env(&env, cmd), title: title.into(), hint: hint.into() })
 }
 
+#[tauri::command]
 pub fn provider_antigravity_auth(store: State<Mutex<Store>>, sessions: State<crate::ipc::Sessions>, probes: State<Probes>, account: String, value: Option<Value>) -> Result<Value, String> {
     let mut store = store.lock().unwrap();
     let dir = directory(&store, &account)?;

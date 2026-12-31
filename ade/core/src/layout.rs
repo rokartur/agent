@@ -135,49 +135,6 @@ impl Layout {
         }
     }
 
-    /// Adapt the saved tree to the legacy window in memory. Keep v1 records intact, including kit-specific fields.
-    /// The store refuses a v1 write over a v2 record, which keeps views only the newer window can display.
-    pub fn for_gpui(record: Value) -> Option<Value> {
-        use serde_json::json;
-        if record["version"].as_u64() == Some(1) {
-            return Some(record);
-        }
-        let layout = Self::read(&record)?.retaining(&|tab| matches!(tab, Tab::Chat | Tab::Diff | Tab::Files | Tab::Overview | Tab::Lane { .. } | Tab::Terminal { .. }));
-        fn panel(node: Node) -> Value {
-            match node {
-                Node::Tabs { tabs, active } => {
-                    let children: Vec<_> = tabs
-                        .into_iter()
-                        .map(|tab| {
-                            let (name, data) = match tab {
-                                Tab::Chat => ("Chat", Value::Null),
-                                Tab::Diff => ("Diff", Value::Null),
-                                Tab::Files => ("Files", Value::Null),
-                                Tab::Overview => ("Overview", Value::Null),
-                                Tab::Terminal { terminal } => ("Terminal", json!({ "terminal": terminal })),
-                                Tab::Lane { session } => ("Lane", json!({ "session": session })),
-                                _ => unreachable!("only legacy views retained"),
-                            };
-                            json!({"panel_name":name, "info":{"panel":data}, "children":[]})
-                        })
-                        .collect();
-                    json!({"panel_name":"TabPanel","info":{"tabs":{"active_index":active}},"children":children})
-                }
-                Node::Split { axis, sizes, children } => {
-                    let children: Vec<_> = children.into_iter().map(panel).collect();
-                    json!({"panel_name":"StackPanel","info":{"stack":{"axis":usize::from(axis == Axis::Column),"sizes":sizes}},"children":children})
-                }
-            }
-        }
-        let dock = |dock: Dock, placement: &str| json!({"panel":panel(dock.node),"size":dock.size,"open":dock.open,"placement":placement});
-        Some(json!({
-            "version":1, "center":panel(layout.center),
-            "left_dock":layout.left.map(|d|dock(d,"left")),
-            "right_dock":layout.right.map(|d|dock(d,"right")),
-            "bottom_dock":layout.bottom.map(|d|dock(d,"bottom")),
-        }))
-    }
-
     pub fn record(&self) -> Value {
         serde_json::json!({ "version": VERSION, "layout": self })
     }

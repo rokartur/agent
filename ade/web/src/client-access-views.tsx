@@ -26,6 +26,7 @@ import {
   sshForward,
   until,
 } from "./client-access-model";
+import { useTranslation } from "./internationalization";
 import { accessTitle } from "./linked-hosts-model";
 import { PanelText } from "./panel-text";
 
@@ -41,10 +42,11 @@ export function AccessSwitch({
   onToggle: (enabled: boolean) => void;
   onCopy: (text: string) => void;
 }) {
+  const t = useTranslation();
   return (
     <div className="flex flex-col gap-2">
       <Switch
-        label="Client access"
+        label={t("Client access")}
         checked={view.enabled}
         disabled={busy || view.locked}
         onCheckedChange={(enabled) => onToggle(enabled)}
@@ -74,7 +76,7 @@ export function AccessSwitch({
       )}
       {view.running && (
         <p role="status" className="flex flex-wrap items-center gap-2 text-sm">
-          <Badge tone="success">Running</Badge>
+          <Badge tone="success">{t("Running")}</Badge>
           <span>
             Listening on <code className="select-all">{view.local}</code>
           </span>
@@ -107,6 +109,7 @@ export function NetworkAccess({
   onAllow: (address: NetworkAddressView) => void;
   onCopy: (text: string) => void;
 }) {
+  const t = useTranslation();
   const { enabled, addresses, problem } = view.network;
   const away = enabled && view.running && !addresses.some((address) => address.allowed);
   return (
@@ -158,11 +161,11 @@ export function NetworkAccess({
                     Not encrypted
                   </Badge>
                   <Button size="sm" variant="ghost" onClick={() => onCopy(address.origin)}>
-                    Copy
+                    {t("Copy")}
                   </Button>
                 </>
               ) : (
-                <Badge tone="neutral">Closed</Badge>
+                <Badge tone="neutral">{t("Closed")}</Badge>
               )}
               {!address.allowed && (
                 <Button
@@ -249,6 +252,7 @@ export function Addresses({
   onRemove: (origin: string) => void;
   onCopy: (text: string) => void;
 }) {
+  const t = useTranslation();
   return (
     <div className="flex flex-col gap-2">
       <h3 className="text-sm font-medium">Reachable at</h3>
@@ -275,16 +279,16 @@ export function Addresses({
                 </Badge>
               )}
               <Button size="sm" variant="ghost" onClick={() => onCopy(address.origin)}>
-                Copy
+                {t("Copy")}
               </Button>
               <Button
                 size="sm"
                 variant="ghost"
                 disabled={busy || view.locked}
-                aria-label={`Remove ${address.origin}`}
+                aria-label={t("Remove {name}", { name: address.origin })}
                 onClick={() => onRemove(address.origin)}
               >
-                Remove
+                {t("Remove")}
               </Button>
             </li>
           ))}
@@ -298,7 +302,7 @@ export function Addresses({
         }}
       >
         <Input
-          label="Address"
+          label={t("Address")}
           className="min-w-64 flex-1"
           placeholder="https://my-computer.example.ts.net"
           value={text}
@@ -332,7 +336,7 @@ export function Addresses({
               SSH from another computer of yours: run <code className="select-all">{sshForward(view.port)}</code> there
               and open <code className="select-all">{view.local}</code> on it. This needs no address here.{" "}
               <Button size="sm" variant="ghost" onClick={() => onCopy(sshForward(view.port))}>
-                Copy command
+                {t("Copy command")}
               </Button>
             </li>
           </ul>
@@ -375,6 +379,7 @@ export function ClientRow({
   onRenameDone: (save: boolean) => void;
   onRevoke: () => void;
 }) {
+  const t = useTranslation();
   const name = clientName(client);
   return (
     <li className="flex flex-col gap-1 px-3 py-2">
@@ -399,10 +404,10 @@ export function ClientRow({
               onChange={(event) => onRenameText(event.target.value)}
             />
             <Button type="submit" size="sm" variant="primary" disabled={busy}>
-              Save
+              {t("Save")}
             </Button>
             <Button type="button" size="sm" variant="ghost" onClick={() => onRenameDone(false)}>
-              Cancel
+              {t("Cancel")}
             </Button>
           </form>
         )}
@@ -414,10 +419,10 @@ export function ClientRow({
               size="sm"
               variant="ghost"
               disabled={busy || view.locked}
-              aria-label={`Rename ${name}`}
+              aria-label={t("Rename {name}", { name })}
               onClick={onRename}
             >
-              Rename
+              {t("Rename")}
             </Button>
             <Button
               size="sm"
@@ -468,18 +473,25 @@ export function PairingRow({
   onShow: () => void;
   onCancel: () => void;
 }) {
+  const t = useTranslation();
   const name = pairing.label || "Pairing link";
   return (
     <li className="flex flex-col gap-1 px-3 py-2">
       <div className="flex flex-wrap items-center gap-2">
         <span className="min-w-0 flex-1 truncate text-sm font-medium">{name}</span>
-        <Badge tone="info">Waiting</Badge>
+        <Badge tone="info">{t("Waiting")}</Badge>
         {pairing.kind ? (
           <Badge tone="info">
             {pairing.kind === "agent" ? "External app" : pairing.kind === "link" ? "Linked computer" : "Other client"}
           </Badge>
         ) : (
-          <Button size="sm" variant="ghost" disabled={busy} aria-label={`Show ${name}`} onClick={onShow}>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={busy}
+            aria-label={t("Show {label}", { label: name })}
+            onClick={onShow}
+          >
             Show
           </Button>
         )}
@@ -490,7 +502,7 @@ export function PairingRow({
           aria-label={`Cancel ${name}`}
           onClick={onCancel}
         >
-          Cancel
+          {t("Cancel")}
         </Button>
       </div>
       {pairing.level ? (
@@ -546,6 +558,7 @@ export function PairingForm({
   onSubmit: () => void;
   onCancel: () => void;
 }) {
+  const t = useTranslation();
   const choices = linkAddresses(view).filter(
     (choice) => !terminal || !choice.value || choice.value.startsWith("https://"),
   );
@@ -583,14 +596,14 @@ export function PairingForm({
         <fieldset className="grid gap-2" disabled={busy}>
           <div className="flex items-center gap-2">
             <div className="min-w-0 flex-1">
-              <legend className="text-sm font-medium">Permissions</legend>
+              <legend className="text-sm font-medium">{t("Permissions")}</legend>
               <p className="text-sm text-secondary">Limit what the paired client can do.</p>
             </div>
             <Button type="button" size="sm" variant="secondary" onClick={() => onPreset("read")}>
-              Read only
+              {t("Read only")}
             </Button>
             <Button type="button" size="sm" variant="secondary" onClick={() => onPreset("standard")}>
-              Standard
+              {t("Standard")}
             </Button>
           </div>
           {view.scopes.map((option) => (
@@ -651,7 +664,7 @@ export function PairingForm({
       )}
       <div className="flex justify-end gap-2">
         <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>
-          Cancel
+          {t("Cancel")}
         </Button>
         <Button type="submit" variant="primary" disabled={!canCreate}>
           {busy ? "Creating…" : "Create link"}
@@ -685,6 +698,7 @@ export function Ticket({
   onCopy: (what: "link" | "code", text: string) => void;
   onDone: () => void;
 }) {
+  const t = useTranslation();
   const state = ticketState(ticket, view);
   if (state !== "waiting") {
     return (
@@ -696,7 +710,7 @@ export function Ticket({
         </p>
         <div className="flex justify-end">
           <Button variant="primary" onClick={onDone}>
-            Done
+            {t("Done")}
           </Button>
         </div>
       </div>
@@ -729,7 +743,7 @@ export function Ticket({
         <code className="rounded-md border border-border px-2 py-1 text-xs break-all select-all">{ticket.link}</code>
         <div>
           <Button size="sm" variant="secondary" onClick={() => onCopy("link", ticket.link)}>
-            {copied === "link" ? "Copied" : "Copy link"}
+            {copied === "link" ? t("Copied") : t("Copy link")}
           </Button>
         </div>
       </div>
@@ -738,14 +752,14 @@ export function Ticket({
         <code className="text-lg tracking-widest select-all">{ticket.code}</code>
         <div>
           <Button size="sm" variant="secondary" onClick={() => onCopy("code", ticket.code)}>
-            {copied === "code" ? "Copied" : "Copy code only"}
+            {copied === "code" ? t("Copied") : "Copy code only"}
           </Button>
         </div>
       </div>
       <ScopeBadges scopes={ticket.scopes} view={view} />
       <div className="flex justify-end">
         <Button variant="primary" onClick={onDone}>
-          Done
+          {t("Done")}
         </Button>
       </div>
     </div>
@@ -809,6 +823,7 @@ export function Confirm({
   onConfirm: () => void;
   onCancel: () => void;
 }) {
+  const t = useTranslation();
   return (
     <div className="grid gap-4">
       {children}
@@ -820,7 +835,7 @@ export function Confirm({
       )}
       <div className="flex justify-end gap-2">
         <Button variant="ghost" disabled={busy} onClick={onCancel}>
-          Cancel
+          {t("Cancel")}
         </Button>
         <Button variant={danger ? "danger" : "primary"} disabled={busy || !ready} onClick={onConfirm}>
           {action}

@@ -5,9 +5,12 @@ import { Button } from "@rokartur/ui/button";
 import { AlertDialog, Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { cn } from "cn";
 import { useState, type FormEvent } from "react";
+import { ChoiceSelect } from "./choice-select";
+import { DateInput } from "./date-field";
+import { useTranslation } from "./internationalization";
 import type { Removal } from "./sidebar-ipc";
 import { Icon } from "./icon";
-import { customSnoozeUntil } from "./sidebar-model";
+import { customSnoozeUntil, SNOOZE_UNITS } from "./sidebar-model";
 
 // ---------------------------------------------------------------------------------------------------------------
 // Custom snooze (BAR-38).
@@ -47,6 +50,7 @@ export function CustomSnoozeBody({
   error: string | null;
   onChange: (form: SnoozeForm) => void;
 }) {
+  const t = useTranslation();
   const mode = (value: SnoozeForm["mode"], label: string) => (
     <button
       type="button"
@@ -54,65 +58,63 @@ export function CustomSnoozeBody({
       className="sb-toggle"
       onClick={() => onChange({ ...form, mode: value })}
     >
-      {label}
+      {t(label)}
     </button>
   );
   return (
     <div className="sb-dialog-body">
-      <div role="group" aria-label="Schedule type" className="sb-toggles">
+      <div role="group" aria-label={t("Schedule type")} className="sb-toggles">
         {mode("date", "Date and time")}
         {mode("duration", "Duration")}
       </div>
       {form.mode === "date" ? (
         <div className="sb-dialog-row">
-          <label className="sb-field">
-            <span>Date</span>
-            <input
+          <div className="sb-field">
+            <span>{t("Date")}</span>
+            <DateInput
               className="sb-input"
-              type="date"
+              kind="date"
+              label={t("Date")}
               value={form.date}
-              onChange={(event) => onChange({ ...form, date: event.target.value })}
+              onChange={(date) => onChange({ ...form, date })}
             />
-          </label>
-          <label className="sb-field">
-            <span>Time</span>
-            <input
+          </div>
+          <div className="sb-field">
+            <span>{t("Time")}</span>
+            <DateInput
               className="sb-input"
-              type="time"
+              kind="time"
+              label={t("Time")}
               value={form.time}
-              onChange={(event) => onChange({ ...form, time: event.target.value })}
+              onChange={(time) => onChange({ ...form, time })}
             />
-          </label>
+          </div>
         </div>
       ) : (
         <div className="sb-dialog-row">
           <label className="sb-field">
-            <span>Snooze for</span>
+            <span>{t("Snooze for")}</span>
             <input
               className="sb-input sb-input-number"
               type="number"
               min={1}
               value={Number.isFinite(form.amount) ? form.amount : ""}
-              onChange={(event) => onChange({ ...form, amount: Number(event.target.value) })}
+              onChange={(event) => onChange({ ...form, amount: event.target.valueAsNumber })}
             />
           </label>
-          <label className="sb-field">
-            <span className="sr-only">Unit</span>
-            <select
-              className="sb-input"
+          <div className="sb-field justify-end">
+            <ChoiceSelect
+              label={t("Unit")}
               value={form.unit}
-              onChange={(event) => onChange({ ...form, unit: event.target.value as SnoozeForm["unit"] })}
-            >
-              <option value="minutes">Minutes</option>
-              <option value="hours">Hours</option>
-              <option value="days">Days</option>
-            </select>
-          </label>
+              options={SNOOZE_UNITS.map(({ value, label }) => ({ value, label: t(label) }))}
+              onChange={(unit) => onChange({ ...form, unit })}
+            />
+          </div>
         </div>
       )}
       {error && (
         <p role="alert" className="sb-error">
-          {error}
+          {t(error)}
         </p>
       )}
     </div>
@@ -131,6 +133,7 @@ export function CustomSnoozeDialog({
   onClose: () => void;
   onEditOptions: () => void;
 }) {
+  const t = useTranslation();
   const [form, setForm] = useState<SnoozeForm>(() => defaultSnoozeForm(new Date()));
   const [error, setError] = useState<string | null>(null);
   const submit = (event: FormEvent) => {
@@ -153,7 +156,10 @@ export function CustomSnoozeDialog({
       {open && (
         <DialogPopup>
           <form onSubmit={submit}>
-            <DialogHeader title="Custom snooze" description="Choose when snoozed threads return to your inbox." />
+            <DialogHeader
+              title={t("Custom snooze")}
+              description={t("Choose when snoozed threads return to your inbox.")}
+            />
             <DialogBody>
               <CustomSnoozeBody
                 form={form}
@@ -166,12 +172,12 @@ export function CustomSnoozeDialog({
               <div className="sb-dialog-footer">
                 <Button type="button" variant="ghost" className="sb-dialog-aside" onClick={onEditOptions}>
                   <Icon name="settings-2" className="size-4" />
-                  Edit snooze options
+                  {t("Edit snooze options")}
                 </Button>
                 <Button type="button" variant="ghost" onClick={onClose}>
-                  Cancel
+                  {t("Cancel")}
                 </Button>
-                <Button type="submit">Snooze</Button>
+                <Button type="submit">{t("Snooze")}</Button>
               </div>
             </DialogBody>
           </form>
@@ -197,13 +203,14 @@ export function MoveBody({
   picked: string | null;
   onPick: (path: string) => void;
 }) {
+  const t = useTranslation();
   const others = projects.filter((project) => project.path !== from);
   return (
     <div className="sb-dialog-body">
       {others.length === 0 ? (
-        <p className="sb-setting-description">Add another project first.</p>
+        <p className="sb-setting-description">{t("Add another project first.")}</p>
       ) : (
-        <div role="radiogroup" aria-label="Projects" className="sb-pick-list">
+        <div role="radiogroup" aria-label={t("Projects")} className="sb-pick-list">
           {others.map((project) => (
             <button
               key={project.path}
@@ -234,6 +241,7 @@ export function MoveDialog({
   onMove: (id: string, project: string) => void;
   onClose: () => void;
 }) {
+  const t = useTranslation();
   const [picked, setPicked] = useState<string | null>(request?.to ?? null);
   if (!request) return null;
   return (
@@ -245,17 +253,17 @@ export function MoveDialog({
     >
       <DialogPopup>
         <DialogHeader
-          title="Move to project"
-          description="The thread keeps its history and runs its next turn in the project you pick."
+          title={t("Move to project")}
+          description={t("The thread keeps its history and runs its next turn in the project you pick.")}
         />
         <DialogBody>
           <MoveBody from={request.from} projects={projects} picked={picked} onPick={setPicked} />
           <div className="sb-dialog-footer">
             <Button type="button" variant="ghost" onClick={onClose}>
-              Cancel
+              {t("Cancel")}
             </Button>
             <Button type="button" disabled={!picked} onClick={() => picked && onMove(request.id, picked)}>
-              Move
+              {t("Move")}
             </Button>
           </div>
         </DialogBody>
@@ -324,6 +332,7 @@ export function ConfirmDialog({
   onConfirm: () => void;
   onClose: () => void;
 }) {
+  const t = useTranslation();
   // An alert dialog (role="alertdialog"): the question waits for an answer, and a press outside does not dismiss it.
   return (
     <AlertDialog
@@ -334,12 +343,14 @@ export function ConfirmDialog({
     >
       {request && (
         <DialogPopup>
-          <DialogHeader title={request.title} description={request.description} />
+          <DialogHeader title={request.title} description={t(request.description)} />
           <DialogBody>
             {request.trees && (
               <div className="max-h-[45vh] overflow-auto text-sm break-all">
                 <p>
-                  This also removes the following worktrees and branches. Local changes and ignored files will be lost.
+                  {t(
+                    "This also removes the following worktrees and branches. Local changes and ignored files will be lost.",
+                  )}
                 </p>
                 {request.trees.map((tree) => (
                   <section key={tree.id} className="my-2 rounded-md border border-border p-2">
@@ -347,19 +358,19 @@ export function ConfirmDialog({
                     <p>{tree.path}</p>
                     {tree.risk.length > 0 && (
                       <>
-                        <p>Uncommitted files and unmerged commits</p>
+                        <p>{t("Uncommitted files and unmerged commits")}</p>
                         <pre className="whitespace-pre-wrap">{tree.risk.join("\n")}</pre>
                       </>
                     )}
                     {tree.ignored.length > 0 && (
                       <>
-                        <p>Ignored files and folders</p>
+                        <p>{t("Ignored files and folders")}</p>
                         <pre className="whitespace-pre-wrap">{tree.ignored.join("\n")}</pre>
                       </>
                     )}
                     {tree.cleanup && (
                       <>
-                        <p>Approve and run this cleanup script</p>
+                        <p>{t("Approve and run this cleanup script")}</p>
                         <pre className="whitespace-pre-wrap">{tree.cleanup}</pre>
                       </>
                     )}
@@ -369,7 +380,7 @@ export function ConfirmDialog({
             )}
             <div className="sb-dialog-footer">
               <Button type="button" variant="ghost" onClick={onClose}>
-                Cancel
+                {t("Cancel")}
               </Button>
               <Button
                 type="button"
@@ -378,7 +389,7 @@ export function ConfirmDialog({
                 autoFocus={!request.trees}
                 onClick={onConfirm}
               >
-                {request.action}
+                {t(request.action)}
               </Button>
             </div>
           </DialogBody>

@@ -1,5 +1,6 @@
 // The controls of read-aloud: a button beside a reply, and a bar above the composer while a reply is read, with pause,
 // the speed and stop (T3 Code's ReadAloudButton and ReadAloudBar). Both show the window's one reader.
+import { ChoiceSelect } from "./choice-select";
 import { useTranslation } from "./internationalization";
 import { cn } from "cn";
 import { useState } from "react";
@@ -37,8 +38,9 @@ export function ReadAloudButtonFace({
   className?: string;
   onClick: () => void;
 }) {
+  const t = useTranslation();
   const mine = state.owner === id;
-  const label = readButtonLabel(state, id);
+  const label = t(readButtonLabel(state, id));
   return (
     <>
       <button
@@ -122,7 +124,7 @@ export function ReadAloudBarFace({
   return (
     <div
       role="toolbar"
-      aria-label="Read aloud"
+      aria-label={t("Read aloud")}
       className="flex min-w-0 items-center gap-2 rounded-xl bg-surface-muted px-2 py-1 text-xs text-secondary"
     >
       {!failed && (
@@ -137,7 +139,7 @@ export function ReadAloudBarFace({
         </button>
       )}
       <span role={failed ? "alert" : "status"} className={cn(failed ? "min-w-0 text-foreground" : "shrink-0")}>
-        {(failed && t(state.error)) || STATUS[state.status]}
+        {(failed && t(state.error)) || t(STATUS[state.status])}
       </span>
       {/* The word being spoken: a caption for the eye, the voice already says it. */}
       <span aria-hidden className="min-w-0 flex-1 truncate text-foreground">
@@ -154,24 +156,20 @@ export function ReadAloudBarFace({
             <input type="checkbox" checked={skipCodeBlocks} onChange={(event) => onSkipCode(event.target.checked)} />
             Skip code
           </label>
-          <select
-            aria-label="Read-aloud speed"
+          <ChoiceSelect
+            small
+            label="Read-aloud speed"
             value={String(state.rate)}
-            onChange={(event) => onRate(Number(event.target.value))}
-            className="shrink-0 rounded-md bg-surface px-1 py-0.5 text-foreground"
-          >
-            {READ_ALOUD_SPEEDS.map((speed) => (
-              <option key={speed} value={String(speed)}>
-                {speed}×
-              </option>
-            ))}
-          </select>
+            options={READ_ALOUD_SPEEDS.map((speed) => ({ value: String(speed), label: `${speed}×` }))}
+            onChange={(speed) => onRate(Number(speed))}
+            className="shrink-0"
+          />
         </>
       )}
       <button
         type="button"
-        aria-label={failed ? "Dismiss" : "Stop reading"}
-        title={failed ? "Dismiss" : "Stop reading"}
+        aria-label={failed ? t("Dismiss") : "Stop reading"}
+        title={failed ? t("Dismiss") : "Stop reading"}
         onClick={onStop}
         className={iconButton}
       >

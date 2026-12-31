@@ -35,6 +35,19 @@ const shown = (rows: Row[]) =>
     }
   });
 
+test("a coordinator's question lists its answers in the thread, and stays open until it is decided", () => {
+  const ask: Event = { type: "gate", question: "Ship it?", options: ["Ship", "Hold"] };
+  const { rows, crew } = applyRecords(emptyThread, [{ at: 0, event: ask }]);
+  expect(rows).toMatchObject([{ kind: "gate", text: "Ship it?\n\n- Ship\n- Hold" }]);
+  expect(crew.gate?.options).toEqual(["Ship", "Hold"]);
+  expect(
+    applyRecords(emptyThread, [
+      { at: 0, event: ask },
+      { at: 1, event: { type: "decided" } },
+    ]).crew.gate,
+  ).toBeNull();
+});
+
 describe("the recorded agents' events", () => {
   test("agent acp: its calls share one row, the plan keeps one card, the reply is one text row", () => {
     const rows = fold(fixture("acp-events.jsonl"));

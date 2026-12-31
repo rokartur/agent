@@ -120,6 +120,7 @@ fn machine_load() -> MachineLoad {
 }
 
 /// Queried only while a visible details panel asks for machine load.
+#[tauri::command]
 pub async fn thread_machine_load() -> Result<MachineLoad, String> {
     crate::shell::task::spawn_blocking(machine_load).await.map_err(|error| error.to_string())
 }
@@ -142,11 +143,13 @@ fn managed(policy: &ade_core::policy::Policy) -> Option<ManagedPolicy> {
     })
 }
 
+#[tauri::command]
 pub fn managed_policy(store: State<Mutex<Store>>) -> Option<ManagedPolicy> {
     managed(&store.lock().unwrap().policy)
 }
 
 /// The generated pages for `project`'s override, or for `settings.json` when None.
+#[tauri::command]
 pub fn settings_view(store: State<Mutex<Store>>, project: Option<String>) -> SettingsView {
     view(&store.lock().unwrap(), project.as_deref())
 }
@@ -236,6 +239,7 @@ fn project_key(path: &[String]) -> bool {
     !matches!(path.first().map(String::as_str), Some("appearance" | "worktreesDirectory" | "previousWorktreesDirectories" | "enablePreviewTunnel" | "promptSuggestionsEnabled"))
 }
 
+#[tauri::command]
 pub fn reset_project_overrides(store: State<Mutex<Store>>, path: Vec<String>, projects: Vec<String>) -> Result<(), String> {
     let defaults = serde_json::to_value(Settings::default()).expect("Settings serialize");
     if !project_key(&path) || !(path == ["env"] || path == ["defaultProjectScripts"] || schema(&defaults).iter().any(|(_, keys)| keys.iter().any(|key| key.path == path))) {
@@ -246,6 +250,7 @@ pub fn reset_project_overrides(store: State<Mutex<Store>>, path: Vec<String>, pr
 }
 
 /// Sets the key at `path` in `project`'s override, or in `settings.json` when None; null goes back to the layers under.
+#[tauri::command]
 pub fn set_setting(browsers: State<crate::browser::Browsers>, store: State<Mutex<Store>>, project: Option<String>, path: Vec<String>, value: Option<Value>) -> Result<(), String> {
     let mut store = store.lock().unwrap();
     write_value(&mut store, project.as_deref(), &path, value)?;
@@ -278,6 +283,7 @@ pub(crate) fn write_value(store: &mut Store, project: Option<&str>, path: &[Stri
 }
 
 /// Sets a text field's key from what was typed: a comma list or `KEY=value` pairs when its default is one, else text.
+#[tauri::command]
 pub fn set_setting_text(store: State<Mutex<Store>>, project: Option<String>, path: Vec<String>, typed: String) -> Result<(), String> {
     write_text(&mut store.lock().unwrap(), project.as_deref(), &path, &typed)
 }
@@ -335,6 +341,7 @@ fn environment(typed: &str, own: &Value) -> Result<Option<Value>, String> {
 }
 
 /// Adds an MCP server, or replaces the one of the same name: an http server for a URL, else a command line.
+#[tauri::command]
 pub fn add_mcp_server(store: State<Mutex<Store>>, project: Option<String>, name: String, target: String) -> Result<(), String> {
     add_server(&mut store.lock().unwrap(), project.as_deref(), &name, &target)
 }
@@ -372,6 +379,7 @@ fn upsert_server(servers: &mut Vec<Value>, mut server: Value) -> Result<(), Stri
 }
 
 /// Removes the MCP server at `at` in the list the scope sees.
+#[tauri::command]
 pub fn remove_mcp_server(store: State<Mutex<Store>>, project: Option<String>, at: usize) -> Result<(), String> {
     remove_server(&mut store.lock().unwrap(), project.as_deref(), at)
 }
@@ -387,6 +395,7 @@ pub(crate) fn remove_server(store: &mut Store, project: Option<&str>, at: usize)
 }
 
 /// A scratch session on `command`'s agent, in a folder of its own, that the page then asks to read ADE's log.
+#[tauri::command]
 pub fn start_triage(store: State<Mutex<Store>>, command: Vec<String>) -> Result<Triage, String> {
     let mut store = store.lock().unwrap();
     let id = crate::ipc::new_id();

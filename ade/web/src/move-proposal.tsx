@@ -4,6 +4,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { queueOf, subscribeQueues } from "./composer-queue-store";
 import { flushDrafts } from "./drafts";
+import { useTranslation } from "./internationalization";
 import { sessionHandoff, type SessionInfo } from "./ipc";
 import { onRecords } from "./live";
 
@@ -14,6 +15,7 @@ type Props = { session: SessionInfo; onOpen?: (id: string) => void; onError: (me
 /** A suggestion is transient. Only this window holds the confirmation command,
  * only after the owner has reviewed the scope and pressed Move thread. */
 export function MoveProposal({ session, onOpen, onError }: Props) {
+  const t = useTranslation();
   const id = session.id;
   const client = useQueryClient();
   const [step, show] = useState<"offer" | "review" | "waiting" | "moving" | null>(null);
@@ -112,7 +114,7 @@ export function MoveProposal({ session, onOpen, onError }: Props) {
       </span>
       {step !== "moving" && (
         <Button size="sm" variant="secondary" onClick={dismiss}>
-          {step === "waiting" ? "Cancel move" : "Decline"}
+          {step === "waiting" ? "Cancel move" : t("Decline")}
         </Button>
       )}
       {step === "offer" && (

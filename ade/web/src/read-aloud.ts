@@ -2,9 +2,12 @@
 // short enough for the voice, at T3 Code's four speeds. The voice is the system's, here, or one the app makes the sound
 // of (read-aloud-sound.ts), as chosen in Settings. One reader per window; the thread's `useReadAloud` keeps the shape
 // it had, the bar and the buttons of read-aloud-bar.tsx show the same reader.
+import { isTauri } from "@tauri-apps/api/core";
 import { useEffect, useId, useSyncExternalStore } from "react";
 import { claimPlayback } from "./audio";
+import { isMac } from "./browser-keys";
 import { msg } from "./internationalization";
+import { systemVoiceAct, systemVoiceSpeak, systemVoices, type SystemVoice } from "./media-ipc";
 import { loadPrefs, savePrefs, useMediaPrefs } from "./media-prefs";
 import { NOT_SET_UP, appVoice, soundSpeechEngine } from "./read-aloud-sound";
 
@@ -348,8 +351,21 @@ export function wordAt(state: Pick<ReadAloudState, "text" | "offset" | "length">
 /** What the engine needs of a synthesizer. One that cannot pause still reads and stops. */
 type Synthesizer = Pick<SpeechSynthesis, "speak" | "cancel"> & Partial<Pick<SpeechSynthesis, "pause" | "resume">>;
 
+/** On macOS the app speaks: WebKit names a page only the voices the system came with. */
+const appSpeaks = () => isTauri() && isMac();
+
+/** The voices of this computer. */
+export async function listVoices(): Promise<SystemVoice[]> {
+  if (appSpeaks()) return systemVoices();
+  return localVoices().map((voice) => ({ id: voice.voiceURI, name: voice.name, language: voice.lang }));
+}
+
+/** The one the settings mean by `selected`: an earlier version kept a voice by its name. */
+export const voiceOf = (voices: readonly SystemVoice[], selected: string | undefined) =>
+  voices.find((voice) => voice.id === selected || voice.name === selected);
+
 /** The voice URI is stable across changes to the ordering of the system list. */
-export function localVoices() {
+function localVoices() {
   const voices = typeof window !== "undefined" ? (window.speechSynthesis?.getVoices?.() ?? []) : [];
   return voices.filter(
     (voice, index) =>
@@ -410,7 +426,7 @@ export function systemSpeechEngine(): SpeechEngine | null {
       utterance.rate = rate;
       const selected = loadPrefs().readAloudVoice;
       if (selected) {
-        const voice = localVoices().find((v) => v.voiceURI === selected);
+        const voice = localVoices().find((v) => v.voiceURI === selected || v.name === selected);
         // Never silently substitute a network voice for an explicitly local one.
         if (!voice) return events.error("voice-unavailable");
         utterance.voice = voice;
@@ -456,9 +472,57 @@ export function systemSpeechEngine(): SpeechEngine | null {
   };
 }
 
+/** The voices of macOS, which the app speaks with. */
+export function macSpeechEngine(): SpeechEngine {
+  let estimate: ReturnType<typeof estimatedWords> | undefined;
+  return {
+    speak: (text, rate, events) => {
+      estimate?.stop();
+      const timing = estimatedWords(text, rate, events);
+      estimate = timing;
+      const spoken = systemVoiceSpeak(text, loadPrefs().readAloudVoice, rate, (told) => {
+        if (told === "started") {
+          events.start();
+          timing.start();
+        } else {
+          timing.stop();
+          if (told === "ended") events.end();
+          else events.boundary(...told.word);
+        }
+      });
+      spoken.then(
+        (found) => {
+          if (!found) events.error("voice-unavailable");
+        },
+        (error) => events.error(String(error)),
+      );
+    },
+    cancel: () => {
+      estimate?.stop();
+      void systemVoiceAct("stop");
+    },
+    pause: () => {
+      estimate?.pause();
+      void systemVoiceAct("pause");
+    },
+    resume: () => {
+      estimate?.resume();
+      void systemVoiceAct("resume");
+    },
+  };
+}
+
+/** A web view built without voices, as WebKitGTK may be: reading is offered, and says that it could not. */
+const voiceless: SpeechEngine = {
+  speak: (_text, _rate, events) => events.error("voice-unavailable"),
+  cancel: () => {},
+  pause: () => {},
+  resume: () => {},
+};
+
 /** The engine chosen in Settings for this window; null when reading is off or has no voice here. */
 function chosenEngine() {
-  const system = systemSpeechEngine();
+  const system = appSpeaks() ? macSpeechEngine() : (systemSpeechEngine() ?? (isTauri() ? voiceless : null));
   const sound = typeof window === "undefined" ? null : soundSpeechEngine(appVoice);
   return () => {
     const { readAloudEngine = "system" } = loadPrefs();

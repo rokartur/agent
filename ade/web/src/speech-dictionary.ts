@@ -69,8 +69,8 @@ export function correctSpeech(text: string, personal: Term[], project: Term[]) {
       if (!folded.has(fold(word))) folded.set(fold(word), words.get(word)!);
       return word.replace(/[.*+?^\x24{}()|[\]\\]/g, "\\$&").replace(/['’]/g, "['’]");
     });
-  const neighbor = "[[\\p{L}\\p{M}\\p{N}\\p{Pc}]--[\\p{scx=Han}\\p{scx=Hiragana}\\p{scx=Katakana}]]";
-  const pattern = new RegExp("(?<!" + neighbor + ")(?:" + choices.join("|") + ")(?!" + neighbor + ")", "giv");
+  const neighbor = "(?![\\p{scx=Han}\\p{scx=Hiragana}\\p{scx=Katakana}])[\\p{L}\\p{M}\\p{N}\\p{Pc}]";
+  const pattern = new RegExp("(?<!" + neighbor + ")(?:" + choices.join("|") + ")(?!" + neighbor + ")", "giu");
   return text
     .normalize("NFC")
     .replace(pattern, (match) => words.get(key(match)) ?? folded.get(fold(key(match))) ?? match);

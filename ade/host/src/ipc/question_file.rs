@@ -127,6 +127,7 @@ fn message(state: &mut SessionState, request: &Value, action: Action) -> Result<
     }
 }
 
+#[tauri::command]
 pub async fn question_file(sessions: State<'_, Sessions>, id: String, request: String, action: Action) -> Result<Value, String> {
     let live = sessions.live.lock().unwrap().get(&id).cloned().ok_or(EXPIRED)?;
     let adapter = live.agent.lock().unwrap().clone();

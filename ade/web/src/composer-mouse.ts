@@ -67,3 +67,14 @@ export function useComposerMouse(root: RefObject<HTMLElement | null>, preference
     };
   }, [root, copy, lines]);
 }
+
+/** The first press of a double click may answer the request: the second is not for what took its place. */
+export function createPressGuard() {
+  let pressedOn: string | null = null;
+  return {
+    press(count: number, request: string | null) {
+      if (count === 1) pressedOn = request;
+    },
+    isStale: (count: number, request: string | null) => count > 1 && request !== pressedOn,
+  };
+}

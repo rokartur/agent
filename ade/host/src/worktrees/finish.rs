@@ -68,6 +68,7 @@ fn current(store: &Store, id: &str, deleting: bool) -> Result<SessionMeta, Strin
     Ok(meta)
 }
 
+#[tauri::command]
 pub async fn worktree_finish(app: AppHandle, id: String, merge: bool, confirmed: Option<Confirmation>) -> Result<Finished, String> {
     finish(app, id, merge, confirmed, None).await
 }
@@ -274,6 +275,7 @@ async fn finish(app: AppHandle, id: String, merge: bool, confirmed: Option<Confi
 }
 
 /// Only extend an existing layout of this session. A missing repository argument previews the choices.
+#[tauri::command]
 pub async fn worktree_add_repository(app: AppHandle, id: String, project: String, repository: Option<String>) -> Result<Vec<String>, String> {
     blocking(move || {
         use workspace::{job, layout, plan};

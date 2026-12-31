@@ -1,5 +1,7 @@
 // The paired device's entry (mobile.html). It installs the device's IPC before any shared module can call `invoke`:
 // everything that renders, the shared session views included, is imported only afterwards.
+import "./engine-gaps";
+import "./ime";
 import { buildOf, createCrashLog, deviceStorage } from "./mobile-crash";
 import { createMobileIpc, installMobileIpc } from "./mobile-ipc";
 import { createOffline } from "./mobile-offline";
@@ -16,8 +18,6 @@ crash.begin();
 window.addEventListener("error", (event) => crash.error("error", event.error ?? new Error(String(event.message))));
 window.addEventListener("unhandledrejection", (event) => crash.error("rejection", event.reason));
 window.addEventListener("pagehide", () => crash.left());
-
-installPolyfills();
 
 // The code must leave the address before anything else can read, log or bookmark it.
 const code = takePairingCode(location, history);
@@ -53,36 +53,5 @@ async function registerServiceWorker() {
     if (location.protocol === "https:") updateRuntime({ certificate: "trusted" });
   } catch (error) {
     if (untrustedCertificate(error, location.protocol)) updateRuntime({ certificate: "untrusted" });
-  }
-}
-
-/** What the shared modules use from newer browsers than some phones run: `Uint8Array` to and from base64. */
-function installPolyfills() {
-  const proto = Uint8Array.prototype as Uint8Array & { toBase64?: () => string };
-  if (!proto.toBase64) {
-    Object.defineProperty(Uint8Array.prototype, "toBase64", {
-      configurable: true,
-      writable: true,
-      value(this: Uint8Array) {
-        let binary = "";
-        for (let index = 0; index < this.length; index += 0x8000) {
-          binary += String.fromCharCode(...this.subarray(index, index + 0x8000));
-        }
-        return btoa(binary);
-      },
-    });
-  }
-  const statics = Uint8Array as unknown as { fromBase64?: (data: string) => Uint8Array };
-  if (!statics.fromBase64) {
-    Object.defineProperty(Uint8Array, "fromBase64", {
-      configurable: true,
-      writable: true,
-      value(data: string) {
-        const binary = atob(data);
-        const bytes = new Uint8Array(binary.length);
-        for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
-        return bytes;
-      },
-    });
   }
 }

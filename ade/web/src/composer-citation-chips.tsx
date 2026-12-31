@@ -1,16 +1,17 @@
 // The quotes of the draft as chips over the message field, after T3 Code's `AssistantCitationChip.tsx` and the
-// "Replying to" banner of `ChatComposer.tsx` at 3f4e5a2: the chip leads back to what it quotes, its pencil goes to
-// the comment under the quote, and its close button takes the quote out of the draft.
+// "Replying to" banner of `ChatComposer.tsx` at 3f4e5a2: the chip leads back to what it quotes, its pencil opens the
+// comment on the quote, and its close button takes the quote out of the draft.
 import { useMemo } from "react";
 import { quotesOf, type CitedQuote, type QuoteSource } from "./composer-citations";
 import { Icon } from "./icon";
+import { useTranslation } from "./internationalization";
 
 type ChipProps = {
   quote: CitedQuote;
   /** Shows the quoted text where it was said. Without it the chip is not a button. */
   onOpen?: (quote: CitedQuote) => void;
-  /** Puts the caret where the comment on the quote is typed. */
-  onComment: (quote: CitedQuote) => void;
+  /** Opens the comment on the quote, beside its chip. */
+  onComment: (quote: CitedQuote, chip: DOMRect) => void;
   /** Takes the quote out of the draft. */
   onRemove: (quote: CitedQuote) => void;
 };
@@ -19,13 +20,14 @@ const ACTION =
   "inline-flex size-4 shrink-0 items-center justify-center rounded-full hover:bg-surface-muted hover:text-foreground";
 
 export function CitationChip({ quote, onOpen, onComment, onRemove }: ChipProps) {
+  const t = useTranslation();
   const reply = quote.source.reply === true;
   const { label } = quote;
   // The same glyphs as "Cite" and "Reply to this response" in the thread.
   const face = (
     <>
-      <Icon name={reply ? "message-circle" : "paperclip"} className="size-3.5 shrink-0" />
-      {reply && <span className="shrink-0 text-muted">Replying to</span>}
+      <Icon name={reply ? "message-circle" : "quote"} className="size-3.5 shrink-0" />
+      {reply && <span className="shrink-0 text-muted">{t("Replying to")}</span>}
       <span dir="auto" className="min-w-0 truncate">
         {label}
       </span>
@@ -57,15 +59,15 @@ export function CitationChip({ quote, onOpen, onComment, onRemove }: ChipProps) 
           aria-label={`${comment}: ${label}`}
           title={comment}
           className={ACTION}
-          onClick={() => onComment(quote)}
+          onClick={(event) => onComment(quote, event.currentTarget.closest("[data-chip]")!.getBoundingClientRect())}
         >
           <Icon name="pencil" className="size-3" />
         </button>
       )}
       <button
         type="button"
-        aria-label={reply ? "Cancel reply" : `Remove citation: ${label}`}
-        title={reply ? "Cancel reply" : "Remove citation"}
+        aria-label={reply ? t("Cancel reply") : `Remove citation: ${label}`}
+        title={reply ? t("Cancel reply") : t("Remove citation")}
         className={`-me-1 ${ACTION}`}
         onClick={() => onRemove(quote)}
       >
@@ -90,15 +92,16 @@ export function CitationsRow({
   /** Whether the window can show where this quote came from. */
   canOpen: (quote: CitedQuote) => boolean;
   onOpen: (quote: CitedQuote) => void;
-  onComment: (quote: CitedQuote) => void;
+  onComment: ChipProps["onComment"];
   onRemove: (quote: CitedQuote) => void;
 }) {
+  const t = useTranslation();
   const quotes = useMemo(() => quotesOf(text, sourceOf), [text, sourceOf]);
   if (quotes.length === 0) return null;
   return (
     <ul
       data-slot="composer-citations"
-      aria-label="Quotes"
+      aria-label={t("Quotes")}
       className="order-first flex min-w-0 basis-full flex-wrap gap-1 px-1 pb-1"
     >
       {quotes.map((quote) => (

@@ -2,11 +2,15 @@ import { Button } from "@rokartur/ui/button";
 import { Attachment, AttachmentAction, AttachmentContent, AttachmentMedia } from "@rokartur/ui/prompt-input";
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
+import { hasFiles, sortDropped } from "./file-drop";
 import { Icon, ToolbarGlyph } from "./icon";
+import { useTranslation } from "./internationalization";
 import { unconfirmedAttachmentAnswer, type Reply } from "./question";
 import { questionDrafts, type Address } from "./question-drafts";
 import {
+  clipboardFiles,
   fileProblem,
+  hidesFiles,
   isAnswerImage,
   uploadAnswerFile,
   type AnswerFilePolicy,
@@ -160,7 +164,7 @@ export function useQuestionUploads({
     if (item.ticket) void dropTicket(item.ticket);
     upload(next);
   };
-  const add = (question: number, input: FileList) => {
+  const add = (question: number, input: Iterable<File>) => {
     if (busy) return;
     if (!request || !policy) {
       setNotice(unavailable);
@@ -211,22 +215,26 @@ type Uploads = ReturnType<typeof useQuestionUploads>;
 export function answerDropTarget(uploads: Uploads, index: number) {
   return {
     onPaste: (event: ClipboardEvent) => {
-      if (!event.clipboardData.files.length) return;
+      const hidden = hidesFiles(event.clipboardData);
+      const { files } = sortDropped(event.clipboardData);
+      if (!files.length && !hidden) return;
       event.preventDefault();
       event.stopPropagation();
-      uploads.add(index, event.clipboardData.files);
+      if (hidden) {
+        void clipboardFiles().then((copied) => uploads.add(index, copied));
+        return;
+      }
+      uploads.add(index, files);
     },
     onDragOver: (event: DragEvent) => {
-      if (!event.dataTransfer.types.includes("Files")) return;
+      if (!hasFiles(event)) return;
       event.preventDefault();
-      event.stopPropagation();
       event.dataTransfer.dropEffect = uploads.enabled ? "copy" : "none";
     },
     onDrop: (event: DragEvent) => {
-      if (!event.dataTransfer.files.length) return;
+      if (!hasFiles(event)) return;
       event.preventDefault();
-      event.stopPropagation();
-      uploads.add(index, event.dataTransfer.files);
+      uploads.add(index, sortDropped(event.dataTransfer).files);
     },
   };
 }
@@ -306,6 +314,7 @@ function FilePreview({ file }: { file: File }) {
 }
 
 export function AnswerFiles({ uploads, index, disabled }: { uploads: Uploads; index: number; disabled: boolean }) {
+  const t = useTranslation();
   const visible = uploads.files.filter((row) => row.question === index);
   if (!visible.length && !uploads.notice) return null;
   return (
@@ -318,7 +327,10 @@ export function AnswerFiles({ uploads, index, disabled }: { uploads: Uploads; in
               <AttachmentContent
                 title={item.file.name}
                 description={
-                  item.error ?? (item.state === "uploading" ? `Uploading ${item.progress ?? 0}%` : "Uploaded")
+                  item.error ??
+                  (item.state === "uploading"
+                    ? t("Uploading {progress}%", { progress: item.progress ?? 0 })
+                    : "Uploaded")
                 }
               />
               {item.state === "error" && item.error !== unsupported && (
@@ -333,8 +345,8 @@ export function AnswerFiles({ uploads, index, disabled }: { uploads: Uploads; in
               )}
               <AttachmentAction
                 disabled={disabled}
-                aria-label={`Remove ${item.file.name}`}
-                title="Remove"
+                aria-label={t("Remove {name}", { name: item.file.name })}
+                title={t("Remove")}
                 onClick={() => uploads.remove(item)}
               >
                 <Icon name="close" className="size-3.5" />
@@ -347,7 +359,7 @@ export function AnswerFiles({ uploads, index, disabled }: { uploads: Uploads; in
         <div role="alert" className="flex items-center justify-between gap-2 text-xs">
           {uploads.notice}
           <Button variant="ghost" size="sm" onClick={uploads.clearNotice}>
-            Dismiss
+            {t("Dismiss")}
           </Button>
         </div>
       )}

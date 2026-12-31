@@ -40,7 +40,7 @@ const LINKS_EVENT: &str = "desktop-links";
 const CONTROL_EVENT: &str = "desktop-control";
 /// The custom frontend's state changed.
 const FRONTEND_EVENT: &str = "desktop-frontend";
-/// gpui's inspector is in debug builds only.
+/// Debug builds only, for the window's page.
 const DEVTOOLS: bool = cfg!(debug_assertions);
 /// Something a menu item did failed; the window shows it.
 const NOTICE_EVENT: &str = "desktop-notice";
@@ -422,14 +422,11 @@ fn edit(window: &Window, command: Edit) -> Result<(), String> {
     window.act(WindowAct::Edit(command)).map_err(|error| format!("The window did not take the editing command: {error}. Nothing was changed; use the keyboard shortcut instead."))
 }
 
-/// A menu click bypasses keyboard confirmation but still flushes drafts and layout.
+/// Quits once drafts and layout are saved. While a turn runs the window asks first.
 fn quit(app: &AppHandle) -> Result<(), String> {
     if app.window("main").is_some() {
-        if !app.state::<Mutex<ade_core::store::Store>>().lock().unwrap().running().is_empty() {
-            // Hidden in the background it would ask where nobody looks.
-            raise(app);
-        }
-        return app.emit_to("main", "quit-menu", ()).map_err(|error| format!("Agent did not quit: {error}"));
+        let event = if crate::quitting(app) == crate::Leave::Ask { "quit" } else { "quit-menu" };
+        return app.emit_to("main", event, ()).map_err(|error| format!("Agent did not quit: {error}"));
     }
     crate::window::exiting();
     app.exit(0);
@@ -540,6 +537,7 @@ pub fn primary_paste(app: &AppHandle) -> bool {
 }
 
 /// The window calls this when it opens. It also gives the calling window the saved zoom: only now is it there.
+#[tauri::command]
 pub async fn desktop_state(app: AppHandle, webview: Window) -> Result<DesktopState, String> {
     blocking(app, move |desktop| {
         let zoom = *desktop.zoom.lock().unwrap();
@@ -560,6 +558,7 @@ pub async fn desktop_state(app: AppHandle, webview: Window) -> Result<DesktopSta
 }
 
 /// The main window resolves the device preference, including changes to the system language.
+#[tauri::command]
 pub fn desktop_menu_locale(app: AppHandle, locale: String) -> Result<(), String> {
     let locale = if menu::has_locale(&locale) { locale } else { "en".into() };
     if std::mem::replace(&mut *app.state::<Desktop>().menu_locale.lock().unwrap(), locale.clone()) == locale {
@@ -569,11 +568,13 @@ pub fn desktop_menu_locale(app: AppHandle, locale: String) -> Result<(), String>
 }
 
 /// Does what the menu item for `action` does, for the calling page.
+#[tauri::command]
 pub fn desktop_menu_action(app: AppHandle, webview: Window, action: Action) -> Result<(), String> {
     perform(&app, action, Some(&webview))
 }
 
 /// Pops the application menu up at `x`, `y` of the calling window, as a lone Alt tap does off macOS.
+#[tauri::command]
 pub fn desktop_menu_popup(webview: Window, desktop: State<Desktop>, x: f64, y: f64) -> Result<(), String> {
     desktop.menu_popups.fetch_add(1, Ordering::Relaxed);
     // A popped-up menu holds the app until someone dismisses it, which no test can; the harness counts the request.
@@ -587,35 +588,42 @@ pub fn desktop_menu_popup(webview: Window, desktop: State<Desktop>, x: f64, y: f
 }
 
 /// The `agent://` links that arrived since the last call, oldest first.
+#[tauri::command]
 pub fn desktop_take_links(desktop: State<Desktop>) -> Vec<String> {
     desktop.links.take()
 }
 
 /// The next folder `agent app` asked for; `page` names this load of the window, so a reload gives up what it held.
+#[tauri::command]
 pub fn desktop_take_control(desktop: State<Desktop>, page: String) -> Option<ControlRequest> {
     desktop.broker.take(&page)
 }
 
+#[tauri::command]
 pub fn desktop_control_reply(desktop: State<Desktop>, reply: ControlReply) {
     desktop.broker.complete(&reply);
 }
 
 /// The paste behind "Paste as Text": the window armed itself first, so the paste arrives as plain text.
+#[tauri::command]
 pub fn desktop_paste_text(webview: Window, desktop: State<Desktop>) -> Result<(), String> {
     desktop.asked.lock().unwrap().paste = None;
     paste_text(&desktop, &webview)
 }
 
+#[tauri::command]
 pub fn desktop_frontend_state(desktop: State<Desktop>) -> FrontendState {
     desktop.frontend.state()
 }
 
 /// Opens what the user typed once, without using it: the window shows what would be trusted.
+#[tauri::command]
 pub async fn desktop_frontend_check(app: AppHandle, input: String) -> Result<Candidate, String> {
     blocking(app, move |desktop| desktop.frontend.check(&input, &desktop.env.home)).await?
 }
 
 /// Saves and loads a frontend the user approved in the window's own dialog.
+#[tauri::command]
 pub async fn desktop_frontend_use(app: AppHandle, selection: Selection) -> Result<FrontendState, String> {
     blocking(app, move |desktop| {
         desktop.frontend.choose(&selection).map_err(|error| {
@@ -628,10 +636,12 @@ pub async fn desktop_frontend_use(app: AppHandle, selection: Selection) -> Resul
     .await?
 }
 
+#[tauri::command]
 pub async fn desktop_frontend_restore(app: AppHandle) -> Result<FrontendState, String> {
     blocking(app, |desktop| desktop.frontend.restore().map_err(|_| restore_failed(desktop))).await?
 }
 
+#[tauri::command]
 pub async fn desktop_frontend_retry(app: AppHandle) -> Result<FrontendState, String> {
     blocking(app, |desktop| desktop.frontend.retry()).await
 }
@@ -675,18 +685,22 @@ fn cli(_: &Desktop, request: CliRequest) -> Result<CliCommandState, String> {
     }
 }
 
+#[tauri::command]
 pub async fn desktop_cli_state(app: AppHandle) -> Result<CliCommandState, String> {
     blocking(app, |desktop| cli(desktop, CliRequest::State)).await?
 }
 
+#[tauri::command]
 pub async fn desktop_cli_install(app: AppHandle) -> Result<CliCommandState, String> {
     blocking(app, |desktop| cli(desktop, CliRequest::Install)).await?
 }
 
+#[tauri::command]
 pub async fn desktop_cli_uninstall(app: AppHandle) -> Result<CliCommandState, String> {
     blocking(app, |desktop| cli(desktop, CliRequest::Uninstall)).await?
 }
 
+#[tauri::command]
 pub async fn desktop_cli_add_to_path(app: AppHandle) -> Result<CliCommandState, String> {
     blocking(app, |desktop| cli(desktop, CliRequest::AddToPath)).await?
 }

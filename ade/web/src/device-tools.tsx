@@ -30,6 +30,7 @@ import {
   validUrl,
 } from "./device-model";
 import { Icon } from "./icon";
+import { useTranslation } from "./internationalization";
 
 const detailKey = (host: string, device: string) => ["device-detail", host, device] as const;
 
@@ -96,6 +97,7 @@ export function DeviceTools({
   detail: DeviceDetail;
   onClose: () => void;
 }) {
+  const t = useTranslation();
   const client = useQueryClient();
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
@@ -121,7 +123,7 @@ export function DeviceTools({
   return (
     <aside aria-label="Device tools" className="device-tools">
       <header className="flex items-center gap-2 pb-1">
-        <h2 className="flex-1 text-sm font-medium">Tools</h2>
+        <h2 className="flex-1 text-sm font-medium">{t("Tools")}</h2>
         <button
           type="button"
           aria-label="Close tools"
@@ -138,12 +140,12 @@ export function DeviceTools({
         </p>
       )}
       {takes("set_appearance") && (
-        <Section title="Appearance">
+        <Section title={t("Appearance")}>
           <SegmentedControlRoot
-            label="Appearance"
+            label={t("Appearance")}
             options={[
-              { value: "light", label: "Light" },
-              { value: "dark", label: "Dark" },
+              { value: "light", label: t("Light") },
+              { value: "dark", label: t("Dark") },
             ]}
             value={settings.appearance ?? ""}
             onValueChange={(value) => void act({ type: "set_appearance", value: value === "dark" ? "dark" : "light" })}
@@ -163,7 +165,7 @@ export function DeviceTools({
         </Section>
       )}
       {(takes("set_toggle:reduce_motion") || takes("set_toggle:increase_contrast")) && (
-        <Section title="Accessibility">
+        <Section title={t("Accessibility")}>
           {takes("set_toggle:reduce_motion") && (
             <Switch
               label="Reduce Motion"
@@ -217,6 +219,7 @@ export function DeviceTools({
 type Act = (action: DeviceAction) => Promise<boolean>;
 
 function LocationSection({ act, clear }: { act: Act; clear: boolean }) {
+  const t = useTranslation();
   const [latitude, setLatitude] = useState("");
   const [longitude, setLongitude] = useState("");
   const parsed = parseLocation(latitude, longitude);
@@ -254,7 +257,7 @@ function LocationSection({ act, clear }: { act: Act; clear: boolean }) {
         </Button>
         {clear && (
           <Button size="sm" variant="ghost" onClick={() => void act({ type: "clear_location" })}>
-            Clear
+            {t("Clear")}
           </Button>
         )}
       </div>
@@ -273,13 +276,14 @@ function PermissionsSection({
   foreground: string;
   act: Act;
 }) {
+  const t = useTranslation();
   const [app, setApp] = useState("");
   const [permission, setPermission] = useState<Permission>("camera");
   const target = app.trim() || foreground;
   const decide = (decision: "grant" | "revoke" | "reset") =>
     void act({ type: "set_permission", app_id: target, permission, decision });
   return (
-    <Section title="Permissions">
+    <Section title={t("Permissions")}>
       <Input
         label={ios ? "Bundle ID" : "Package name"}
         placeholder={foreground || "com.example.app"}
@@ -311,11 +315,12 @@ function PermissionsSection({
 }
 
 function LinkSection({ act }: { act: Act }) {
+  const t = useTranslation();
   const [url, setUrl] = useState("");
   return (
     <Section title="Open link">
       <Input
-        label="Link"
+        label={t("Link")}
         hideLabel
         placeholder="https://… or myapp://"
         value={url}
@@ -323,7 +328,7 @@ function LinkSection({ act }: { act: Act }) {
       />
       <div>
         <Button size="sm" disabled={!validUrl(url)} onClick={() => void act({ type: "open_url", url: url.trim() })}>
-          Open
+          {t("Open")}
         </Button>
       </div>
     </Section>
@@ -331,10 +336,11 @@ function LinkSection({ act }: { act: Act }) {
 }
 
 function AppSection({ foreground, act }: { foreground: string; act: Act }) {
+  const t = useTranslation();
   const [app, setApp] = useState("");
   const target = app.trim() || foreground;
   return (
-    <Section title="App">
+    <Section title={t("App")}>
       {foreground && <p className="truncate text-xs text-secondary">In front: {foreground}</p>}
       <Input
         label="App ID"

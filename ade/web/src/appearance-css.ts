@@ -604,7 +604,7 @@ export const KEYFRAMES_PREFIX = "agent-theme-";
 export const CONSENT_ZONE = [
   // A dialog of the kit, of the platform or of the app's own: confirmations, "Allow full access?", quitting.
   "dialog[open]",
-  '[role="dialog"]:not([hidden])',
+  '[role="dialog"]:not([hidden], .page-modal)',
   '[role="alertdialog"]:not([hidden])',
   '[aria-modal="true"]:not([hidden])',
   // A question of the agent, with its secret fields (question-form.tsx).
@@ -1086,7 +1086,7 @@ export function applicableCss(css: string): string {
     ...STILL.map((selector) => `  ${selector} { ${still} }`),
     "}",
     write(keyframes(nodes), "").trimEnd(),
-    // When the root itself was display:none, CEF can retain the previous container
+    // When the root itself was display:none, WebView2 can retain the previous container
     // style for body. End the scope at the same time so the prompt can be laid out.
     `@scope (:root:not(:has(${CONSENT_ZONE.join(", ")}))) {`,
     `@container style(${CUSTOM_CSS_STATE}: on) {`,

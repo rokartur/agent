@@ -3,11 +3,13 @@ import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dial
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { forgetFreshSession, hasPreviousSession, previousRows, withPreviousSession } from "./fresh-session";
+import { useTranslation } from "./internationalization";
 import { previousHistory } from "./ipc";
 import { SessionPrompts } from "./session-prompts";
 import type { Row } from "./thread";
 
 export function usePreviousSession(id: string, earlier: string | null | undefined, active: boolean, current: Row[]) {
+  const t = useTranslation();
   const [shown, show] = useState(false);
   const previous = useQuery({
     queryKey: ["previous-history", id, earlier],
@@ -33,7 +35,7 @@ export function usePreviousSession(id: string, earlier: string | null | undefine
       <div role="alert" className="flex items-center justify-center gap-2 px-4 py-1 text-xs">
         {String(previous.error)}
         <Button size="sm" variant="ghost" onClick={() => void previous.refetch()}>
-          Retry
+          {t("Retry")}
         </Button>
       </div>
     ) : previous.isPending ? (
@@ -67,7 +69,7 @@ export function usePreviousSession(id: string, earlier: string | null | undefine
                       {changes.text}
                     </pre>
                     <Button className="ms-auto" size="sm" onClick={() => show(false)}>
-                      Done
+                      {t("Done")}
                     </Button>
                   </div>
                 </DialogBody>

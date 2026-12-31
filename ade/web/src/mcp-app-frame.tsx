@@ -19,6 +19,7 @@ import {
 } from "./browser-ipc";
 import { attachToComposer } from "./composer-attachments";
 import { Icon, IconButton } from "./icon";
+import { useTranslation } from "./internationalization";
 import { appVersion, openLink } from "./ipc";
 import {
   clampMcpAppHeight,
@@ -210,6 +211,7 @@ export function McpAppFrame({
   /** Sends a message the user accepted to the thread; without it the message is attached to the composer. */
   onSendMessage?: (text: string) => Promise<void>;
 }) {
+  const t = useTranslation();
   const [attempt, setAttempt] = useState(0);
   const [closed, setClosed] = useState(false);
   const [phase, setPhase] = useState<Phase>({ kind: "starting" });
@@ -501,9 +503,9 @@ export function McpAppFrame({
               </pre>
               <div className="flex justify-end gap-2">
                 <Button variant="ghost" onClick={() => asking?.answer(false)}>
-                  {asking?.no}
+                  {asking && t(asking.no)}
                 </Button>
-                <Button onClick={() => asking?.answer(true)}>{asking?.yes}</Button>
+                <Button onClick={() => asking?.answer(true)}>{asking && t(asking.yes)}</Button>
               </div>
             </div>
           </DialogBody>

@@ -14,5 +14,5 @@
     "moduleDetection": "force",
     "types": ["vite/client", "bun"]
   },
-  "include": ["src", "bench", "vite.config.ts", "grammars.ts", "icons.ts"]
+  "include": ["src", "bench", "vite.config.ts", "icons.ts"]
 }

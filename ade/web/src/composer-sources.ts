@@ -2,8 +2,9 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { environmentsView } from "./environment-ipc";
 import { projects, type ConfigOption } from "./ipc";
-import { modelProvider } from "./model-picker";
+import { ownerOf } from "./composer-models";
 import type { MentionSources } from "./composer-menu-items";
+import { useTranslation } from "./internationalization";
 
 export function modelMentions(config: readonly ConfigOption[], program: string) {
   const provider = program
@@ -15,8 +16,7 @@ export function modelMentions(config: readonly ConfigOption[], program: string) 
   for (const option of config) {
     if (option.category !== "model") continue;
     for (const choice of option.choices) {
-      const owner = modelProvider(choice);
-      const instance = owner && owner !== "Models" ? owner : provider === "opencode" ? "opencode" : "";
+      const instance = ownerOf(choice) ?? (provider === "opencode" ? "opencode" : "");
       const slug =
         instance && choice.value.startsWith(instance + "/") ? choice.value.slice(instance.length + 1) : choice.value;
       const id = instance && !slug.includes(":") ? slug + ":" + instance : slug;
@@ -32,6 +32,7 @@ export function useMentionSources(
   program: string,
   provided?: Omit<MentionSources, "files">,
 ) {
+  const t = useTranslation();
   const at = text.includes("@");
   const folders = useQuery({
     queryKey: ["projects"],
@@ -54,7 +55,7 @@ export function useMentionSources(
         provided?.environments ??
         (devices.data
           ? [
-              { id: "local", label: devices.data.local.name || "This computer", online: true },
+              { id: "local", label: devices.data.local.name || t("This computer"), online: true },
               ...devices.data.hosts.map((host) => ({
                 id: host.id.replaceAll("@", "%40"),
                 label: host.label,
@@ -63,6 +64,6 @@ export function useMentionSources(
             ]
           : undefined),
     }),
-    [provided, folders.data, devices.data, config, program],
+    [provided, folders.data, devices.data, config, program, t],
   );
 }

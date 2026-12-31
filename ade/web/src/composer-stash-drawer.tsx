@@ -6,6 +6,7 @@ import { Button, KbdGroup } from "@rokartur/ui/prompt-input";
 import { useEffect, useRef, useState } from "react";
 import { stashAge, stashBadgeLabel, stashPreview, type StashEntry } from "./composer-stash";
 import { Icon } from "./icon";
+import { useTranslation } from "./internationalization";
 
 const BADGE = "[data-prompt-stash-badge]";
 const DRAWER = "[data-composer-stash-drawer]";
@@ -18,13 +19,14 @@ const ROW_ACTIONS = "flex items-center justify-end gap-1";
 
 /** The tab on the composer's top edge that says how many drafts are set aside, and opens them. */
 export function StashBadge({ count, open, onToggle }: { count: number; open: boolean; onToggle: () => void }) {
+  const t = useTranslation();
   if (count === 0) return null;
   return (
     <div className="composer-stash-badge">
       <button
         type="button"
         data-prompt-stash-badge=""
-        aria-label={stashBadgeLabel(count)}
+        aria-label={stashBadgeLabel(count, t)}
         aria-expanded={open}
         className={`${ROW} cursor-pointer rounded-xl text-muted transition-colors duration-200 hover:bg-foreground/5 hover:text-foreground aria-expanded:text-foreground`}
         // The message field keeps the focus: the drawer is steered from it.
@@ -34,7 +36,7 @@ export function StashBadge({ count, open, onToggle }: { count: number; open: boo
         <span aria-hidden="true" className={ROW_ICON}>
           <Icon name="bookmark" className="size-3" />
         </span>
-        <span className="min-w-0">Stash</span>
+        <span className="min-w-0">{t("Stash")}</span>
         <span className={ROW_ACTIONS}>
           <span className="inline-flex min-w-6 justify-center font-medium text-muted tabular-nums">{count}</span>
         </span>
@@ -75,12 +77,13 @@ export function StashList({
   onDelete,
   onClose,
 }: ListProps) {
+  const t = useTranslation();
   const keepFocus = (event: React.PointerEvent) => event.preventDefault();
   return (
     <>
       <button
         type="button"
-        aria-label="Close stash"
+        aria-label={t("Close stash")}
         aria-expanded="true"
         className={`${ROW} shrink-0 cursor-pointer rounded-xl hover:bg-foreground/5`}
         onPointerDown={keepFocus}
@@ -89,7 +92,7 @@ export function StashList({
         <span aria-hidden="true" className={ROW_ICON}>
           <Icon name="bookmark" className="size-3" />
         </span>
-        <span className="min-w-0 text-muted">Stash</span>
+        <span className="min-w-0 text-muted">{t("Stash")}</span>
         <span className={ROW_ACTIONS}>
           <span className="inline-flex min-w-6 justify-center font-medium text-muted tabular-nums">
             {entries.length}
@@ -100,7 +103,7 @@ export function StashList({
         </span>
       </button>
       <ul
-        aria-label="Stashed prompts"
+        aria-label={t("Stashed prompts")}
         className="grid min-h-0 flex-auto gap-px overflow-y-auto overscroll-contain"
         style={{ maxHeight: "min(24rem, 40dvh)" }}
       >
@@ -108,7 +111,7 @@ export function StashList({
           <li className={ROW}>
             <span aria-hidden="true" className={ROW_ICON} />
             <span className="min-w-0 pe-1.5 text-muted">
-              Nothing stashed yet.
+              {t("Nothing stashed yet.")}
               {shortcut ? (
                 <>
                   {" "}
@@ -140,7 +143,7 @@ export function StashList({
                     type="button"
                     data-stash-restore={entry.id}
                     dir="auto"
-                    aria-label={`Restore stashed prompt: ${snippet}`}
+                    aria-label={t("Restore stashed prompt: {prompt}", { prompt: snippet })}
                     className="min-w-0 flex-1 cursor-pointer truncate text-start text-foreground/80 outline-none before:absolute before:inset-0 before:rounded-sm focus-visible:before:ring-2 focus-visible:before:ring-system-accent focus-visible:before:ring-inset"
                     onPointerDown={keepFocus}
                     onClick={() => onRestore(entry)}
@@ -151,7 +154,9 @@ export function StashList({
                 <span className={ROW_ACTIONS}>
                   {entry.files.length > 0 &&
                     (lost(entry) ? (
-                      <span className="relative shrink-0 text-warning">{files(entry.files.length)} unavailable</span>
+                      <span className="relative shrink-0 text-warning">
+                        {t("{files} unavailable", { files: files(entry.files.length) })}
+                      </span>
                     ) : (
                       <span
                         className="relative flex shrink-0 items-center gap-1 text-muted"
@@ -161,18 +166,20 @@ export function StashList({
                         {entry.files.length}
                       </span>
                     ))}
-                  {entry.session !== session && <span className="relative shrink-0 text-muted">Another session</span>}
+                  {entry.session !== session && (
+                    <span className="relative shrink-0 text-muted">{t("Another session")}</span>
+                  )}
                   <time
                     dateTime={new Date(entry.at).toISOString()}
                     className="relative shrink-0 text-muted tabular-nums max-sm:hidden"
                   >
-                    {stashAge(entry.at, now)}
+                    {stashAge(entry.at, now, t)}
                   </time>
                   <Button
                     size="icon-xs"
                     variant="ghost"
-                    aria-label="Delete stashed prompt"
-                    title="Delete stashed prompt"
+                    aria-label={t("Delete stashed prompt")}
+                    title={t("Delete stashed prompt")}
                     className="relative z-10"
                     onPointerDown={keepFocus}
                     onClick={() => onDelete(entry)}
@@ -197,6 +204,7 @@ type DrawerProps = Omit<ListProps, "highlighted" | "onHighlight" | "now"> & {
 };
 
 export function StashDrawer({ anchor, scope, entries, onRestore, onDelete, onClose, ...list }: DrawerProps) {
+  const t = useTranslation();
   const [highlighted, highlight] = useState<string | null>(entries[0]?.id ?? null);
   const active = entries.find((entry) => entry.id === highlighted) ?? entries[0] ?? null;
   const [now] = useState(() => Date.now());
@@ -288,7 +296,7 @@ export function StashDrawer({ anchor, scope, entries, onRestore, onDelete, onClo
         container={anchor.ownerDocument.body}
         initialFocus="none"
         finalFocus="none"
-        aria-label="Stash"
+        aria-label={t("Stash")}
         data-composer-stash-drawer=""
         className="flex min-w-0 flex-col"
         // The SDK exposes --available-height only on the positioned element.

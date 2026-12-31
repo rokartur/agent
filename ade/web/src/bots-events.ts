@@ -7,6 +7,15 @@ export const OPEN_SESSION = "bots:session";
 export const openBots = (place: BotPlace) => window.dispatchEvent(new CustomEvent(OPEN_BOTS, { detail: place }));
 export const openBotSession = (id: string) => window.dispatchEvent(new CustomEvent(OPEN_SESSION, { detail: id }));
 
+const SESSION_LINK = "ade://session/";
+
+/** A click on a link to a session shows it; native.ts opens the web ones. */
+export function followSessionLink(href: string | undefined, event: { preventDefault: () => void }) {
+  if (!href?.startsWith(SESSION_LINK)) return;
+  event.preventDefault();
+  openBotSession(href.slice(SESSION_LINK.length));
+}
+
 /** Calls back for each request; returns how to stop. */
 export function onBotRequests(bots: (place: BotPlace) => void, session: (id: string) => void): () => void {
   const page = (event: Event) => bots((event as CustomEvent<BotPlace>).detail);

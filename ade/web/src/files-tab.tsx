@@ -32,6 +32,7 @@ import {
 } from "./file-preview-kind";
 import { LargeTextViewer, TableViewer } from "./file-preview-text";
 import { Icon, IconButton } from "./icon";
+import { useTranslation } from "./internationalization";
 import { watchFiles, type SessionInfo } from "./ipc";
 
 export { fileTree } from "./file-explorer";
@@ -65,18 +66,22 @@ export const activeFilesPath = (session: string) => shown.get(session);
 
 /** T3's defaults: Markdown opens as source, HTML and tables rendered (`useLocalStorage` per device). */
 const RENDER_DEFAULTS: Record<RenderedMode, boolean> = { markdown: false, html: true, table: true, mermaid: true };
-const renderKey = (mode: RenderedMode) => `ade.files.render${mode[0]!.toUpperCase()}${mode.slice(1)}`;
+/** In the dialog of a link Markdown is there to be read; the tabs remember their own way. */
+const renderKey = (mode: RenderedMode, inDialog: boolean) =>
+  `ade.files.render${mode[0]!.toUpperCase()}${mode.slice(1)}${inDialog && mode === "markdown" ? "InDialog" : ""}`;
 
-function useRenderPreference(mode: RenderedMode | null): [boolean, (value: boolean) => void] {
-  const read = () => {
-    if (!mode) return false;
-    try {
-      const saved = localStorage.getItem(renderKey(mode));
-      return saved === null ? RENDER_DEFAULTS[mode] : saved === "true";
-    } catch {
-      return RENDER_DEFAULTS[mode];
-    }
-  };
+export function rendersFirst(mode: RenderedMode, inDialog: boolean): boolean {
+  const byDefault = inDialog || RENDER_DEFAULTS[mode];
+  try {
+    const saved = localStorage.getItem(renderKey(mode, inDialog));
+    return saved === null ? byDefault : saved === "true";
+  } catch {
+    return byDefault;
+  }
+}
+
+function useRenderPreference(mode: RenderedMode | null, inDialog: boolean): [boolean, (value: boolean) => void] {
+  const read = () => mode !== null && rendersFirst(mode, inDialog);
   const [value, setValue] = useState(read);
   const [forMode, setForMode] = useState(mode);
   if (forMode !== mode) {
@@ -88,7 +93,7 @@ function useRenderPreference(mode: RenderedMode | null): [boolean, (value: boole
     (next) => {
       setValue(next);
       try {
-        if (mode) localStorage.setItem(renderKey(mode), String(next));
+        if (mode) localStorage.setItem(renderKey(mode, inDialog), String(next));
       } catch {
         // Kept for this view only.
       }
@@ -104,6 +109,7 @@ export function FilesTab({
   openDocumentInBrowser,
   onActiveFileChange,
   visible,
+  inDialog = false,
 }: {
   session: SessionInfo;
   request?: OpenFile;
@@ -114,6 +120,8 @@ export function FilesTab({
   /** A request may update the tab title. Only navigation originates a new workspace location. */
   onActiveFileChange?: (file: OpenFile | null, origin: "request" | "navigation") => void;
   visible: boolean;
+  /** The dialog of a link (file-link-dialog.tsx): it shows files alone, and folders open in the side panel. */
+  inDialog?: boolean;
 }) {
   const { listing, remote, cwd } = useSessionListing(session, visible);
   const client = useQueryClient();
@@ -127,7 +135,7 @@ export function FilesTab({
   }, [open, onActiveFileChange, request]);
   const [taken, setTaken] = useState(request);
   const [expanded, setExpanded] = useState<string[]>([]);
-  const [explorerOpen, setExplorerOpen] = useState(() => enabled(EXPLORER_OPEN_KEY));
+  const [explorerOpen, setExplorerOpen] = useState(() => !inDialog && enabled(EXPLORER_OPEN_KEY));
   if (request !== taken) {
     setTaken(request);
     if (request) setOpen(request);
@@ -163,6 +171,7 @@ export function FilesTab({
   const changes = listing.data?.changes ?? {};
   const listingError = listing.isError ? String(listing.error) : undefined;
   const openFolder = (folder: string) => {
+    if (inDialog) return openInTab?.({ path: folder || "." });
     // A crumb or a folder link: back to the tree with that folder and its parents open.
     const parts = folder.split("/").filter(Boolean);
     const ids = parts.map((_, i) => `${parts.slice(0, i + 1).join("/")}/`);
@@ -207,6 +216,7 @@ export function FilesTab({
           listing.data.permissions.includes("filesystem:write")
         }
         truncated={!!listing.data && "truncated" in listing.data && listing.data.truncated === true}
+        inDialog={inDialog}
         onBack={() => setOpen(null)}
       />
     );
@@ -221,8 +231,10 @@ export function FilesTab({
       explorer={explorerOpen ? explorer : null}
       openDocumentInBrowser={openDocumentInBrowser}
       explorerOpen={explorerOpen}
+      inDialog={inDialog}
       onToggleExplorer={() => {
         setExplorerOpen(!explorerOpen);
+        if (inDialog) return;
         try {
           localStorage.setItem(EXPLORER_OPEN_KEY, String(!explorerOpen));
         } catch {
@@ -244,6 +256,7 @@ function OpenedFile({
   explorer,
   openDocumentInBrowser,
   explorerOpen,
+  inDialog,
   onToggleExplorer,
   onBack,
   onFolder,
@@ -256,11 +269,13 @@ function OpenedFile({
   explorer: ReactNode;
   openDocumentInBrowser?: (path: string) => void;
   explorerOpen: boolean;
+  inDialog: boolean;
   onToggleExplorer: () => void;
   onBack: () => void;
   onFolder: (folder: string) => void;
   onOpenPath: OpenPath;
 }) {
+  const t = useTranslation();
   const stat = useQuery({
     queryKey: ["preview-stat", session.id, file.path],
     queryFn: () => previewStat(session.id, file.path),
@@ -277,7 +292,7 @@ function OpenedFile({
     void refresh();
   }, [revision, refresh]);
   const mode = renderedModeOf(file.path);
-  const [renderPreferred, setRenderPreferred] = useRenderPreference(mode);
+  const [renderPreferred, setRenderPreferred] = useRenderPreference(mode, inDialog);
   // A link to a line shows the source until the reader picks the rendered view (T3's reveal handling).
   const [view, setView] = useState<{ target: OpenFile; render: boolean } | null>(null);
   const [wrap, setWrap] = useState(() => enabled(WRAP_KEY));
@@ -319,8 +334,8 @@ function OpenedFile({
         data-file-toolbar=""
         className="flex min-w-0 h-10 flex-none items-center gap-1 border-b border-border-subtle px-2"
       >
-        <IconButton label="Back to the files" icon="chevron-left" onClick={onBack} />
-        <nav aria-label="Breadcrumbs" className="min-w-0 flex-1 overflow-hidden">
+        {!inDialog && <IconButton label="Back to the files" icon="chevron-left" onClick={onBack} />}
+        <nav aria-label={t("Breadcrumbs")} className="min-w-0 flex-1 overflow-hidden">
           <ol className="flex min-w-0 items-center gap-0.5 text-xs">
             {crumbs.map((crumb, index) => {
               const last = index === crumbs.length - 1;
@@ -386,7 +401,7 @@ function OpenedFile({
         )}
         {canCopy && (
           <IconButton
-            label={copied ? "Copied" : "Copy contents"}
+            label={copied ? t("Copied") : "Copy contents"}
             icon={copied ? "check" : "copy"}
             onClick={() => {
               setCopyError(false);
@@ -419,7 +434,7 @@ function OpenedFile({
       </div>
       {copyError && (
         <p role="alert" className="px-2 text-xs text-danger">
-          Could not copy the file contents. Try again.
+          {t("Could not copy the file contents. Try again.")}
         </p>
       )}
       <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -430,7 +445,7 @@ function OpenedFile({
             </p>
           ) : !data && !missing ? (
             <p role="status" className="p-4 text-sm text-secondary">
-              Loading…
+              {t("Loading…")}
             </p>
           ) : (
             <Viewer
@@ -476,6 +491,7 @@ function Viewer({
   onOpenPath: OpenPath;
   onClose: () => void;
 }) {
+  const t = useTranslation();
   // An absent file can still have a recovery draft at startup.
   if (!stat)
     return <Editor key={file.path} session={session} file={file} wrap={wrap} revision={revision} onClose={onClose} />;
@@ -513,7 +529,9 @@ function Viewer({
     if (stat.size > LARGE_TEXT_MAX_BYTES)
       return (
         <p role="alert" className="p-4 text-sm text-danger">
-          {stat.path} is over 256 MiB, too large to preview here. Open it in an editor or reveal it.
+          {t("{path} is over 256 MiB, too large to preview here. Open it in an editor or reveal it.", {
+            path: stat.path,
+          })}
         </p>
       );
     return <LargeTextViewer session={session} path={stat.path} size={stat.size} revision={revision} line={file.line} />;
@@ -533,11 +551,12 @@ function Viewer({
 
 /** The editor once its code has loaded (`loadEditor`). */
 function Editor(props: ComponentProps<typeof FileEditor>) {
+  const t = useTranslation();
   return (
     <Suspense
       fallback={
         <p role="status" className="p-4 text-sm text-secondary">
-          Loading…
+          {t("Loading…")}
         </p>
       }
     >

@@ -4,9 +4,10 @@
 // session's linked items, with the watch on each pull request, sit above the list.
 import { Button } from "@rokartur/ui/button";
 import { Input } from "@rokartur/ui/input";
+import { cn } from "cn";
 import { useHotkey } from "@tanstack/react-hotkeys";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Detail, type PullRequestRef } from "./forge-detail";
 import {
   forgeAct,
@@ -37,7 +38,10 @@ import {
 import { ForgeLinkedItems } from "./forge-links";
 import { NewIssue } from "./forge-new-issue";
 import { ConfirmBar, KindTab, Pick, useConfirmed } from "./forge-parts";
+import type { ForgeItemRef } from "./forge-tab-item";
 import { TrackerPage, type Tracker } from "./forge-tracker";
+import { Icon } from "./icon";
+import { useTranslation } from "./internationalization";
 import { openLink, projects as loadProjects, sessions, saveDraft, startInWorktree, startSession } from "./ipc";
 
 export type { PullRequestRef } from "./forge-detail";
@@ -45,6 +49,14 @@ export type { PullRequestRef } from "./forge-detail";
 export type WorkOn = PullRequestRef & { dir: string };
 
 type Source = { type: "host" } | Tracker;
+/** The least width that has room for the list and an item beside it. */
+const BOTH = 860;
+/** What Escape closes, or takes back, before the page. */
+const HOLDS =
+  '[data-takes-escape], [role="menu"], [role="listbox"], [role="alertdialog"], [role="dialog"]:not([data-panels], .page-modal)';
+const TYPING = "input, textarea, select, [contenteditable=true]";
+/** Whether text is being written that nothing keeps once the page is gone. A review's draft is kept. */
+export const isForgeUnsaved = () => !!document.querySelector("[data-forge] [data-unsaved]");
 const STATES: [string, string][] = [
   ["open", "Open"],
   ["closed", "Closed"],
@@ -65,6 +77,10 @@ export function ForgePage({
   close,
   project = "",
   openSession,
+  single = false,
+  modal = false,
+  handOff,
+  onAlone,
 }: {
   session: string;
   kind: ForgeKind;
@@ -75,7 +91,28 @@ export function ForgePage({
   /** The session's project, which Linear teams and Jira projects are bound to. */
   project?: string;
   openSession?: (id: string) => void;
+  /** Shows the item alone, opened from elsewhere, and no list. */
+  single?: boolean;
+  /** It is a modal, which Escape closes. */
+  modal?: boolean;
+  /** Puts a task for the agent in the session's composer. */
+  handOff?: (session: string, text: string) => void;
+  /** Hears which item has the page to itself, if one has. */
+  onAlone?: (item: ForgeItemRef | undefined) => void;
 }) {
+  const t = useTranslation();
+  const page = useRef<HTMLElement>(null);
+  const [narrow, setNarrow] = useState(false);
+  useLayoutEffect(() => {
+    const measure = () => {
+      // A hidden panel has no width and keeps what it shows.
+      if (page.current!.clientWidth > 0) setNarrow(page.current!.clientWidth < BOTH);
+    };
+    measure();
+    const seen = new ResizeObserver(measure);
+    seen.observe(page.current!);
+    return () => seen.disconnect();
+  }, []);
   const client = useQueryClient();
   const [restore] = useState(() => historyKey && selections.get(historyKey));
   const [kind, setKind] = useState(restore?.kind ?? first);
@@ -104,6 +141,9 @@ export function ForgePage({
     if (shown === undefined || source.type !== "host" || dir) selections.delete(historyKey);
     else selections.set(historyKey, { kind, number: shown });
   }, [historyKey, kind, shown, source.type, dir]);
+  const alone = shown !== undefined && (single || narrow);
+  const tellAlone = useEffectEvent(() => onAlone?.(alone ? { kind, number: shown } : undefined));
+  useEffect(() => tellAlone(), [alone, kind, shown]);
   const [picked, setPicked] = useState<number[]>([]);
   const [filing, setFiling] = useState(false);
   const [viewName, setViewName] = useState("");
@@ -154,20 +194,34 @@ export function ForgePage({
     ignoreInputs: false,
     conflictBehavior: "allow",
   });
-  // Escape drops the selection; mod+shift+K, or the command behind `ade:forge-copy-number`, copies the open number.
+  const leave = useEffectEvent(() => {
+    if (modal && !isForgeUnsaved()) close();
+  });
+  // Escape drops the selection, or closes the modal when nothing in it takes the key; mod+shift+K, or the command
+  // behind `ade:forge-copy-number`, copies the open number.
   useEffect(() => {
     if (!active) return;
     const copy = copyNumber;
+    let held = false;
+    // Seen before anything in the page hears the key and lets go of what it held.
+    const before = () => {
+      held = !!document.querySelector(HOLDS);
+    };
     const key = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setPicked([]);
+      if (event.key !== "Escape") return;
+      setPicked([]);
+      const typing = event.target instanceof Element && event.target.closest(TYPING);
+      if (!held && !typing && !event.repeat && !event.defaultPrevented) leave();
     };
     const up = () => {
       drag.current = null;
     };
+    window.addEventListener("keydown", before, true);
     window.addEventListener("keydown", key);
     window.addEventListener("pointerup", up);
     window.addEventListener("ade:forge-copy-number", copy);
     return () => {
+      window.removeEventListener("keydown", before, true);
       window.removeEventListener("keydown", key);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("ade:forge-copy-number", copy);
@@ -215,7 +269,7 @@ export function ForgePage({
       const updated = await forgeSettingsSave({ ...settings.data, views: remove ? others : [...others, view] });
       client.setQueryData(["forge-settings"], updated);
       setViewName("");
-      setViewNote(remove ? "View deleted." : selectedView ? "View updated." : "View saved.");
+      setViewNote(remove ? t("View deleted.") : selectedView ? t("View updated.") : t("View saved."));
     } catch (error) {
       setViewNote(String(error));
     } finally {
@@ -312,31 +366,81 @@ export function ForgePage({
     ...(settings.data?.linear ?? []).map((linear): Tracker => ({ type: "linear", account: linear.name })),
     ...(settings.data?.jira ?? []).map((jira): Tracker => ({ type: "jira", site: jira.site })),
   ];
+  const detail = shown !== undefined && owner && (
+    <Detail
+      key={`${owner}-${kind}-${shown}`}
+      session={owner}
+      kind={kind}
+      number={shown}
+      rows={all}
+      settings={settings.data}
+      open={setShown}
+      back={alone ? () => (single ? close() : setShown(undefined)) : undefined}
+      onWorkOn={start(true)}
+      onExplain={start(false)}
+      handOff={handOff && ((text) => handOff(owner, text))}
+    />
+  );
+  const starting = (
+    <>
+      {handoff.isPending && <p role="status">{t("Preparing the pull request thread…")}</p>}
+      {handoff.isError && (
+        <p role="alert" className="text-sm text-danger">
+          {String(handoff.error)}
+        </p>
+      )}
+    </>
+  );
+  const ground = { ref: page, "aria-label": t("Pull requests and issues"), "data-forge": true };
+  if (alone && detail)
+    return (
+      <section {...ground} className={cn("flex min-h-0 min-w-0 flex-1 flex-col", !prs && "p-4")}>
+        <div className="px-4 not-empty:pt-2">{starting}</div>
+        {detail}
+      </section>
+    );
   return (
-    <section aria-label="Pull requests and issues" className="flex min-h-0 flex-1 flex-col gap-3 p-4">
-      <header className="flex flex-none flex-wrap items-center gap-2">
-        <div role="tablist" aria-label="Kind" className="flex gap-1">
-          <KindTab
-            label="Pull requests"
-            selected={source.type === "host" && prs}
-            onSelect={() => pick("pull_requests")}
-          />
-          <KindTab label="Issues" selected={source.type === "host" && !prs} onSelect={() => pick("issues")} />
-          {trackers.map((tracker) => (
+    <section {...ground} className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 p-4">
+      <header className="flex flex-none flex-col gap-3">
+        <div className="flex items-center gap-1">
+          <div role="tablist" aria-label={t("Kind")} className="flex min-w-0 flex-1 flex-wrap gap-1">
             <KindTab
-              key={sourceKey(tracker)}
-              label={tracker.type === "linear" ? `Linear: ${tracker.account}` : `Jira: ${tracker.site}`}
-              selected={sourceKey(source) === sourceKey(tracker)}
-              onSelect={() => {
-                setSource(tracker);
-                setShown(undefined);
-                setPicked([]);
-              }}
+              label={t("Pull requests")}
+              selected={source.type === "host" && prs}
+              onSelect={() => pick("pull_requests")}
             />
-          ))}
+            <KindTab label={t("Issues")} selected={source.type === "host" && !prs} onSelect={() => pick("issues")} />
+            {trackers.map((tracker) => (
+              <KindTab
+                key={sourceKey(tracker)}
+                label={tracker.type === "linear" ? `Linear: ${tracker.account}` : `Jira: ${tracker.site}`}
+                selected={sourceKey(source) === sourceKey(tracker)}
+                onSelect={() => {
+                  setSource(tracker);
+                  setShown(undefined);
+                  setPicked([]);
+                }}
+              />
+            ))}
+          </div>
+          {source.type === "host" && (
+            <>
+              {!prs && repo.data?.can.includes("issue_write") && (
+                <Button variant="ghost" size="sm" onClick={() => setFiling(!filing)}>
+                  {t("New issue")}
+                </Button>
+              )}
+              <Button variant="ghost" size="sm" onClick={() => void list.refetch()}>
+                {t("Refresh")}
+              </Button>
+            </>
+          )}
+          <Button variant="ghost" size="sm" title={t("Done")} aria-label={t("Done")} onClick={close}>
+            <Icon name="close" className="size-4" />
+          </Button>
         </div>
         {source.type === "host" && (
-          <>
+          <div className="flex flex-wrap items-center gap-2">
             {projects.length > 0 && (
               <Pick
                 label="Repository"
@@ -366,13 +470,13 @@ export function ForgePage({
             <Pick label="Author" value={author} options={[["", "All authors"], ...authors]} onChange={setAuthor} />
             {!prs && (
               <Pick
-                label="Assignee"
+                label={t("Assignee")}
                 value={assignee}
                 options={[["", "All assignees"], ...assignees]}
                 onChange={setAssignee}
               />
             )}
-            <Pick label="Label" value={label} options={[["", "All labels"], ...labels]} onChange={setLabel} />
+            <Pick label={t("Label")} value={label} options={[["", "All labels"], ...labels]} onChange={setLabel} />
             {prs && (
               <Pick
                 label="Group by"
@@ -389,14 +493,14 @@ export function ForgePage({
               label="Sort by"
               value={sorting}
               options={[
-                ["updated", "Recently updated"],
+                ["updated", t("Recently updated")],
                 ["number", "Newest"],
-                ["title", "Title"],
+                ["title", t("Title")],
               ]}
               onChange={(next) => setSorting(next as Sorting)}
             />
             <form
-              className="flex min-w-48 flex-1"
+              className="min-w-48 flex-1"
               onSubmit={(event) => {
                 event.preventDefault();
                 // A pasted link or `#number` opens that item, also one the list does not hold.
@@ -409,26 +513,16 @@ export function ForgePage({
               }}
             >
               <Input
-                label="Filter"
-                placeholder="Filter by title, author or number, or paste a link"
+                label={t("Filter")}
+                hideLabel
+                placeholder={t("Filter by title, author or number, or paste a link")}
                 value={text}
                 onChange={(event) => setText(event.target.value)}
-                className="flex-1"
+                className="w-full"
               />
             </form>
-            {!prs && repo.data?.can.includes("issue_write") && (
-              <Button variant="ghost" onClick={() => setFiling(!filing)}>
-                New issue
-              </Button>
-            )}
-            <Button variant="ghost" onClick={() => void list.refetch()}>
-              Refresh
-            </Button>
-          </>
+          </div>
         )}
-        <Button variant="ghost" onClick={close}>
-          Done
-        </Button>
       </header>
       {source.type !== "host" ? (
         <TrackerPage key={sourceKey(source)} session={session} tracker={source} project={project} />
@@ -447,8 +541,10 @@ export function ForgePage({
               />
             )}
             <Input
-              label="View name"
-              placeholder="Name this view"
+              label={t("View name")}
+              hideLabel
+              className="w-45.5"
+              placeholder={t("Name this view")}
               value={viewName}
               onChange={(event) => setViewName(event.target.value)}
             />
@@ -457,34 +553,34 @@ export function ForgePage({
               disabled={!viewName.trim() || !settings.data || saving || !!pendingView}
               onClick={() => void saveView()}
             >
-              {selectedView ? "Update view" : "Save view"}
+              {selectedView ? t("Update view") : t("Save view")}
             </Button>
             {selectedView && (
               <Button variant="ghost" disabled={saving || !!pendingView} onClick={() => void saveView(true)}>
-                Delete view
+                {t("Delete view")}
               </Button>
             )}
             {viewNote && <span role="status">{viewNote}</span>}
             {repo.data?.blocked && <span className="text-warning">{repo.data.blocked}</span>}
             {picked.length > 0 && (
-              <span role="group" aria-label="Selection" className="ml-auto flex items-center gap-2">
-                {`${picked.length} selected`}
+              <span
+                role="group"
+                aria-label={t("Selection")}
+                data-takes-escape
+                className="ml-auto flex items-center gap-2"
+              >
+                {t("{n} selected", { n: picked.length })}
                 <Button variant="secondary" disabled={bulk.busy} onClick={() => void closePicked()}>
-                  Close selected
+                  {t("Close selected")}
                 </Button>
                 <Button variant="ghost" onClick={() => setPicked([])}>
-                  Clear
+                  {t("Clear")}
                 </Button>
               </span>
             )}
           </div>
           <ConfirmBar state={bulk} />
-          {handoff.isPending && <p role="status">Preparing the pull request thread…</p>}
-          {handoff.isError && (
-            <p role="alert" className="text-sm text-danger">
-              {String(handoff.error)}
-            </p>
-          )}
+          {starting}
           {/* The session's own links, with the watch on each pull request; another repository's rows have none. */}
           {!dir && (
             <ForgeLinkedItems
@@ -521,7 +617,7 @@ export function ForgePage({
             </p>
           ) : (
             <div className="flex min-h-0 flex-1 gap-4">
-              <nav aria-label="List" className="flex w-[420px] flex-none flex-col gap-0.5 overflow-y-auto">
+              <nav aria-label={t("List")} className="flex w-[420px] flex-none flex-col gap-0.5 overflow-y-auto">
                 {groups.map((each) => (
                   <div key={each.name} className="flex flex-col gap-0.5">
                     {each.name && (
@@ -533,19 +629,7 @@ export function ForgePage({
                   </div>
                 ))}
               </nav>
-              {shown !== undefined && owner && (
-                <Detail
-                  key={`${owner}-${kind}-${shown}`}
-                  session={owner}
-                  kind={kind}
-                  number={shown}
-                  rows={all}
-                  settings={settings.data}
-                  open={setShown}
-                  onWorkOn={start(true)}
-                  onExplain={start(false)}
-                />
-              )}
+              {detail}
             </div>
           )}
         </>

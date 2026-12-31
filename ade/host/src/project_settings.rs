@@ -45,18 +45,21 @@ fn resolve(app: &AppHandle, target: &Target) -> Result<service::Resolved, String
 }
 
 /// The actions, their sources, the worktree layout and what each approval says, for a session's project or a project.
+#[tauri::command]
 pub async fn project_settings_read(app: AppHandle, target: Target) -> Result<Snapshot, String> {
     let resolved = resolve(&app, &target)?;
     blocking(move || service::snapshot(&resolved)).await?
 }
 
 /// Shows what `change` would write, against the `revision` the page read. Writes nothing.
+#[tauri::command]
 pub async fn project_settings_preview(app: AppHandle, target: Target, revision: String, change: Change) -> Result<Preview, String> {
     let resolved = resolve(&app, &target)?;
     blocking(move || service::preview(&resolved, &revision, &change)).await?
 }
 
 /// Writes the text of the review `token` names. `acknowledged` is the user's yes to a change that removes something.
+#[tauri::command]
 pub async fn project_settings_apply(app: AppHandle, target: Target, token: String, acknowledged: bool) -> Result<Snapshot, String> {
     let resolved = resolve(&app, &target)?;
     let folder = resolved.folder.to_string_lossy().into_owned();
@@ -66,6 +69,7 @@ pub async fn project_settings_apply(app: AppHandle, target: Target, token: Strin
 }
 
 /// Drops a review the user closed. Whether it was still there.
+#[tauri::command]
 pub fn project_settings_cancel(token: String) -> bool {
     service::cancel(&token)
 }

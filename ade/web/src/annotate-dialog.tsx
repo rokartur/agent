@@ -34,6 +34,8 @@ import {
   type Tool,
 } from "./annotate";
 import { Icon } from "./icon";
+import { useTranslation } from "./internationalization";
+import { titledKey } from "./key-title";
 
 const COLOR_NAMES = ["Accent", "Red", "Amber", "Green", "White", "Black"];
 const TOOL_ICONS = {
@@ -71,9 +73,10 @@ export function AnnotateToolbar({
   onCancel: () => void;
   onDone: () => void;
 }) {
+  const t = useTranslation();
   return (
     <div className="flex flex-wrap items-center gap-3">
-      <div role="group" aria-label="Drawing tool" className="flex gap-1">
+      <div role="group" aria-label={t("Drawing tool")} className="flex gap-1">
         {TOOLS.map((entry) => {
           const Glyph = TOOL_ICONS[entry.tool];
           return (
@@ -92,7 +95,7 @@ export function AnnotateToolbar({
           );
         })}
       </div>
-      <div role="group" aria-label="Stroke color" className="flex items-center gap-1.5">
+      <div role="group" aria-label={t("Stroke color")} className="flex items-center gap-1.5">
         {ANNOTATION_COLORS.map((value, ix) => (
           <button
             key={value}
@@ -109,8 +112,8 @@ export function AnnotateToolbar({
       </div>
       <button
         type="button"
-        aria-label="Undo"
-        title="Undo (⌘Z)"
+        aria-label={t("Undo")}
+        title={titledKey(t("Undo"), "mod+z")}
         disabled={!canUndo}
         onClick={onUndo}
         className={toolButton}
@@ -119,10 +122,10 @@ export function AnnotateToolbar({
       </button>
       <span className="flex-1" />
       <Button variant="ghost" disabled={saving} onClick={onCancel}>
-        Cancel
+        {t("Cancel")}
       </Button>
       <Button variant="primary" disabled={!ready} loading={saving} onClick={onDone}>
-        Done
+        {t("Done")}
       </Button>
     </div>
   );
@@ -139,6 +142,7 @@ type Props = {
 };
 
 export function AnnotateDialog({ file, onDone, onCancel }: Props) {
+  const t = useTranslation();
   const [bitmap, setBitmap] = useState<ImageBitmap | null>(null);
   const [failed, setFailed] = useState("");
   const [history, setHistory] = useState(newHistory);
@@ -171,13 +175,13 @@ export function AnnotateDialog({ file, onDone, onCancel }: Props) {
         else decoded.close();
       },
       () => {
-        if (live) setFailed("This image cannot be opened for drawing.");
+        if (live) setFailed(t("This image cannot be opened for drawing."));
       },
     );
     return () => {
       live = false;
     };
-  }, [file]);
+  }, [file, t]);
   useEffect(() => () => bitmap?.close(), [bitmap]);
 
   /** A CSS variable as the colour it has here: a canvas takes no variables. */
@@ -303,7 +307,7 @@ export function AnnotateDialog({ file, onDone, onCancel }: Props) {
       const blob = await new Promise<Blob | null>((taken) => canvas.toBlob(taken, "image/png"));
       onDone(await annotatedFile(file.name, blob));
     } catch {
-      setError("The drawing could not be saved. Try again or cancel.");
+      setError(t("The drawing could not be saved. Try again or cancel."));
     } finally {
       setSaving(false);
     }
@@ -344,8 +348,8 @@ export function AnnotateDialog({ file, onDone, onCancel }: Props) {
           close button of its header. */}
       <DialogPopup className="w-auto max-w-[min(96vw,72rem)]" initialFocus="content" onKeyDown={onKeyDown}>
         <DialogHeader
-          title={`Draw on ${file.name}`}
-          description="Mark the picture, then choose Done to attach the marked copy."
+          title={t("Draw on {name}", { name: file.name })}
+          description={t("Mark the picture, then choose Done to attach the marked copy.")}
         />
         <DialogBody>
           <div className="flex flex-col gap-3">
@@ -363,14 +367,14 @@ export function AnnotateDialog({ file, onDone, onCancel }: Props) {
             />
             {error && <p role="alert">{error}</p>}
             {failed && <p role="alert">{failed}</p>}
-            {!failed && !bitmap && <p role="status">Opening the picture…</p>}
+            {!failed && !bitmap && <p role="status">{t("Opening the picture…")}</p>}
             {bitmap && (
               <div ref={stage} className="relative self-center">
                 <canvas ref={base} className="block max-h-[70vh] max-w-full rounded-md" />
                 <canvas
                   ref={ink}
                   role="img"
-                  aria-label={`Drawing on ${file.name}`}
+                  aria-label={t("Drawing on {name}", { name: file.name })}
                   className={cn(
                     "absolute inset-0 size-full touch-none",
                     tool === "text" ? "cursor-text" : "cursor-crosshair",
@@ -382,7 +386,7 @@ export function AnnotateDialog({ file, onDone, onCancel }: Props) {
                 />
                 {label && (
                   <input
-                    aria-label="Text label"
+                    aria-label={t("Text label")}
                     autoFocus
                     value={label.text}
                     onChange={(event) => setLabel({ ...label, text: event.target.value })}

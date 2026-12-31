@@ -277,53 +277,64 @@ fn view(inner: &Inner) -> Result<View, String> {
     inner.engine.view(inner.listener_view(), now_ms())
 }
 
+#[tauri::command]
 pub async fn automations_view(app: AppHandle) -> Result<View, String> {
     work(app, |automations, _| view(&automations.inner)).await
 }
 
 /// The runs ahead of now until `until`, in epoch milliseconds.
+#[tauri::command]
 pub async fn automations_upcoming(app: AppHandle, until: u64) -> Result<Vec<Upcoming>, String> {
     work(app, move |automations, _| Ok(automations.inner.engine.upcoming(until))).await
 }
 
 /// Makes a task, or changes the one `draft.id` names. A webhook task gets its address here.
+#[tauri::command]
 pub async fn automation_task_save(app: AppHandle, draft: TaskDraft) -> Result<View, String> {
     change(app, move |inner| inner.engine.save_task(draft, now_ms()).and_then(|_| view(inner))).await
 }
 
+#[tauri::command]
 pub async fn automation_task_enable(app: AppHandle, task: String, enabled: bool) -> Result<View, String> {
     change(app, move |inner| inner.engine.set_enabled(&task, enabled, now_ms()).and_then(|()| view(inner))).await
 }
 
 /// Moves the task's next run to `at`, in epoch milliseconds, once.
+#[tauri::command]
 pub async fn automation_task_postpone(app: AppHandle, task: String, at: u64) -> Result<View, String> {
     change(app, move |inner| inner.engine.postpone(&task, at, now_ms()).and_then(|()| view(inner))).await
 }
 
 /// Leaves out the task's next run.
+#[tauri::command]
 pub async fn automation_task_skip(app: AppHandle, task: String) -> Result<View, String> {
     change(app, move |inner| inner.engine.skip_next(&task, now_ms()).and_then(|()| view(inner))).await
 }
 
 /// Removes the task, its webhook address and its deliveries, and stops its runs. Their sessions stay.
+#[tauri::command]
 pub async fn automation_task_delete(app: AppHandle, task: String) -> Result<View, String> {
     change(app, move |inner| inner.engine.delete_task(inner.host()?, &task, now_ms()).and_then(|()| view(inner))).await
 }
 
+#[tauri::command]
 pub async fn automation_task_run(app: AppHandle, task: String) -> Result<Run, String> {
     change(app, move |inner| inner.engine.run_now(&task, now_ms())).await
 }
 
 /// The runs, newest first: of one task, or of workflows only.
+#[tauri::command]
 pub async fn automation_runs(app: AppHandle, task: Option<String>, workflows: bool) -> Result<Vec<Run>, String> {
     work(app, move |automations, _| Ok(automations.inner.engine.runs(task.as_deref(), workflows))).await
 }
 
 /// The task's address. Whoever has it can start the task, so the page asks only when the user wants to see it.
+#[tauri::command]
 pub async fn automation_webhook_address(app: AppHandle, task: String) -> Result<WebhookAddress, String> {
     work(app, move |automations, _| automations.inner.engine.webhook_address(&task, automations.inner.listener_view().origin.as_deref())).await
 }
 
+#[tauri::command]
 pub async fn automation_webhook_rotate(app: AppHandle, task: String) -> Result<WebhookAddress, String> {
     change(app, move |inner| {
         inner.engine.rotate(&task)?;
@@ -332,11 +343,13 @@ pub async fn automation_webhook_rotate(app: AppHandle, task: String) -> Result<W
     .await
 }
 
+#[tauri::command]
 pub async fn automation_deliveries(app: AppHandle, task: String) -> Result<Vec<Delivery>, String> {
     work(app, move |automations, _| automations.inner.engine.deliveries(&task)).await
 }
 
 /// Changes the settings that are given. Turning webhooks on starts the loopback listener; off stops it.
+#[tauri::command]
 pub async fn automation_settings(app: AppHandle, patch: SettingsPatch) -> Result<View, String> {
     work(app, move |automations, app| {
         let inner = &automations.inner;
@@ -349,6 +362,7 @@ pub async fn automation_settings(app: AppHandle, patch: SettingsPatch) -> Result
 }
 
 /// Only an explicit local request inspects T3 Code's scripts. The source path is never supplied by a caller.
+#[tauri::command]
 pub async fn workflow_import(app: AppHandle, file: Option<String>, expected: Option<String>) -> Result<serde_json::Value, String> {
     work(app, move |automations, app| {
         let home = std::env::home_dir().ok_or("Cannot find the home directory.")?;
@@ -373,16 +387,19 @@ pub async fn workflow_import(app: AppHandle, file: Option<String>, expected: Opt
     .await
 }
 
+#[tauri::command]
 pub async fn workflow_definitions(app: AppHandle) -> Result<Vec<Definition>, String> {
     work(app, |automations, _| workflows::list(&automations.inner.engine.workflows_dir())).await
 }
 
+#[tauri::command]
 pub async fn workflow_definition(app: AppHandle, file: String) -> Result<DefinitionText, String> {
     work(app, move |automations, _| workflows::read(&automations.inner.engine.workflows_dir(), &file)).await
 }
 
 /// Writes the script. `expected` is the hash of the text the page read, or None for a new file: a file that changed
 /// since, or one that already exists, is not overwritten.
+#[tauri::command]
 pub async fn workflow_definition_save(app: AppHandle, file: String, text: String, expected: Option<String>, enable_triggers: Option<bool>) -> Result<Definition, String> {
     change(app, move |inner| {
         let enable = enable_triggers.unwrap_or(false);
@@ -396,6 +413,7 @@ pub async fn workflow_definition_save(app: AppHandle, file: String, text: String
     .await
 }
 
+#[tauri::command]
 pub async fn workflow_definition_delete(app: AppHandle, file: String) -> Result<(), String> {
     change(app, move |inner| {
         workflows::delete(&inner.engine.workflows_dir(), &file)?;
@@ -405,19 +423,23 @@ pub async fn workflow_definition_delete(app: AppHandle, file: String) -> Result<
 }
 
 /// Starts a saved workflow in a new session of `project`. A `key` that a run already has returns that run.
+#[tauri::command]
 pub async fn workflow_start(app: AppHandle, file: String, input: String, key: Option<String>, project: String, command: Vec<String>) -> Result<Run, String> {
     change(app, move |inner| inner.engine.start_workflow(&file, &input, key, &project, command, now_ms())).await
 }
 
 /// Answers the question a run waits on with one of its choices; no choice withdraws the question.
+#[tauri::command]
 pub async fn workflow_run_answer(app: AppHandle, run: String, choice: Option<String>, reason: Option<String>) -> Result<(), String> {
     change(app, move |inner| inner.engine.answer(inner.host()?, &run, choice.as_deref(), reason.as_deref(), now_ms())).await
 }
 
+#[tauri::command]
 pub async fn workflow_run_resume(app: AppHandle, run: String) -> Result<(), String> {
     change(app, move |inner| inner.engine.resume(&run)).await
 }
 
+#[tauri::command]
 pub async fn workflow_run_cancel(app: AppHandle, run: String, reason: Option<String>) -> Result<(), String> {
     change(app, move |inner| inner.engine.cancel(inner.host()?, &run, reason.as_deref(), now_ms())).await
 }

@@ -1,8 +1,0 @@
-{
-  "name": "agent",
-  "version": 1.5e3,
-  "private": true,
-  "none": null,
-  "list": ["a\n\u00e9", -2, { "deep": { "er": [] } }],
-  "scripts": { "build": "tsc -b && vite build" }
-}

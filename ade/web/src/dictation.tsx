@@ -37,11 +37,13 @@ import {
 import { awayEngine, cloudEngine, transcriptWords } from "./voice-filler";
 import { correctSpeech, dictionary, speechHints, SpeechProject } from "./speech-dictionary";
 import { DEFAULT_OPENROUTER_MODEL, loadPrefs, useMediaPrefs, type MediaPrefs } from "./media-prefs";
+import { Tip } from "./tooltip";
 import { VoiceMound } from "./voice-mound";
 import { isMac } from "./browser-keys";
 import { platformContext } from "./keys-context";
 import { browserAudio, browserRecorderAvailable } from "./browser-audio";
 import {
+  DICTATION_REFUSALS,
   LEVEL_BARS,
   createVoiceController,
   requestDictation,
@@ -56,6 +58,7 @@ import {
   type VoiceSink,
   type VoiceState,
 } from "./voice";
+import { recordingTurn, type RecordingTurn } from "./voice-windows";
 
 export type { DictationRefusal, DictationStart } from "./voice";
 
@@ -63,7 +66,11 @@ export type { DictationRefusal, DictationStart } from "./voice";
 export const DICTATION_SHORTCUT = "Mod+Shift+D";
 
 let shared: VoiceController | null = null;
-/** The composer, or dialog, whose recording runs: a window has one microphone and so one recording. */
+/** The app has one microphone, and each of its windows a controller. */
+let turn: RecordingTurn | null = null;
+const recordsElsewhere = () => !!turn?.elsewhere();
+const subscribeElsewhere = (listener: () => void) => turn?.subscribe(listener) ?? (() => {});
+/** The composer, or dialog, whose recording runs. */
 let holder: string | null = null;
 let generation = 0;
 let starting: Promise<void> = Promise.resolve();
@@ -111,45 +118,51 @@ export function pressDictation(event: KeyboardEvent, toggle: () => void) {
 
 /** The window's voice input, shared by its composers and the audio recorder. */
 export function voiceInput() {
-  shared ??= createVoiceController(
-    platformContext().isWeb
-      ? browserAudio()
-      : {
-          start: (options, onEvent) => {
-            const prefs = loadPrefs();
-            if (options.mode === "transcribe" && prefs.voiceEngine === "off")
-              return Promise.reject(new Error("unavailable: Transcription is turned off."));
-            return dictationStart(
-              {
-                ...options,
-                translate: options.mode === "transcribe" && prefs.speechTranslateToEnglish,
-                acceleration: prefs.speechAcceleration,
-                unload_timeout: prefs.speechModelUnloadTimeout,
-                streaming: prefs.speechStreaming,
-                microphones: prefs.voiceMicrophones,
-                silence_filtering: prefs.speechSilenceFiltering !== false,
-                ...(cloudEngine(options.engine) && {
-                  words: speechHints(speaking),
-                  cloud_model: prefs.voiceOpenRouterModel ?? DEFAULT_OPENROUTER_MODEL,
-                }),
-              },
-              onEvent,
-            );
-          },
-
-          stop: dictationStop,
-          cancel: dictationCancel,
-          audio: dictationAudio,
-        },
-  );
+  shared ??= platformContext().isWeb ? createVoiceController(browserAudio()) : deviceVoice();
   return shared;
+}
+
+function deviceVoice() {
+  const own = (turn = recordingTurn("ade-voice-input"));
+  const voice = createVoiceController({
+    start: async (options, onEvent) => {
+      const prefs = loadPrefs();
+      if (options.mode === "transcribe" && prefs.voiceEngine === "off")
+        throw new Error("unavailable: Transcription is turned off.");
+      // The app ends a running recording for a new one, so another window's is asked about first.
+      if (!(await own.take())) throw new Error("start-failed: " + DICTATION_REFUSALS.busy);
+      return dictationStart(
+        {
+          ...options,
+          translate: options.mode === "transcribe" && prefs.speechTranslateToEnglish,
+          acceleration: prefs.speechAcceleration,
+          unload_timeout: prefs.speechModelUnloadTimeout,
+          streaming: prefs.speechStreaming,
+          microphones: prefs.voiceMicrophones,
+          silence_filtering: prefs.speechSilenceFiltering !== false,
+          ...(cloudEngine(options.engine) && {
+            words: speechHints(speaking),
+            cloud_model: prefs.voiceOpenRouterModel ?? DEFAULT_OPENROUTER_MODEL,
+          }),
+        },
+        onEvent,
+      );
+    },
+    stop: () => own.whenTaken(dictationStop),
+    cancel: () => own.whenTaken(dictationCancel),
+    audio: dictationAudio,
+  });
+  voice.subscribe(() => {
+    if (!voice.active()) own.release();
+  });
+  return voice;
 }
 
 /** Starts a recording for `owner`; while it runs, the other composers show a busy microphone. Resolves once the app
  * has answered the start, and never rejects: a refused start is the controller's `error` phase. */
 export function startVoice(owner: string, mode: VoiceMode, sink: VoiceSink, project?: string): Promise<void> {
   const voice = voiceInput();
-  if (voice.active()) return Promise.resolve();
+  if (voice.active() || recordsElsewhere()) return Promise.resolve();
   clearHeld?.();
   generation++;
   holder = owner;
@@ -207,8 +220,9 @@ export const holdsVoice = (owner: string) => holder === owner;
 export function useVoice(owner: string) {
   const voice = voiceInput();
   const state = useSyncExternalStore(voice.subscribe, voice.state, voice.state);
+  const elsewhere = useSyncExternalStore(subscribeElsewhere, recordsElsewhere, recordsElsewhere);
   const mine = holder === owner && state.phase !== "idle";
-  return { voice, mine, state, busy: !mine && voice.active() };
+  return { voice, mine, state, busy: !mine && (elsewhere || voice.active()) };
 }
 
 const RETRIABLE: VoiceErrorCode[] = [
@@ -256,41 +270,40 @@ export function VoiceButton({
   onClick,
 }: {
   phase: VoicePhase;
-  /** Another composer of the window is recording. */
+  /** Another composer, of this window or another, is recording. */
   busy?: boolean;
   disabled?: boolean;
   shortcut?: string | false;
   onClick: () => void;
 }) {
+  const t = useTranslation();
   const recording = phase === "preparing" || phase === "recording";
   const label =
     phase === "transcribing" ? "Transcribing voice input" : recording ? "Stop voice input" : "Start voice input";
-  const hint = busy
-    ? "Voice input is recording in another thread"
-    : recording
-      ? "Stop voice input. Esc discards the recording"
-      : shortcut
-        ? `${label} (${shortcut.replace("Mod", /mac/i.test(globalThis.navigator?.platform ?? "") ? "⌘" : "Ctrl")})`
-        : label;
   return (
-    <button
-      type="button"
-      aria-label={label}
-      title={hint}
-      aria-pressed={recording}
-      disabled={disabled || busy || phase === "transcribing"}
-      onClick={onClick}
-      className={cn(iconButton, recording && "bg-[color-mix(in_srgb,#ef4444_18%,transparent)] text-[#ef4444]")}
+    <Tip
+      label={recording ? t("Stop voice input. Esc discards the recording") : label}
+      keys={shortcut && !recording ? shortcut.toLowerCase() : undefined}
     >
-      {phase === "transcribing" ? (
-        <Icon name="loader-circle" className={cn(glyph, "animate-spin motion-reduce:animate-none")} />
-      ) : recording ? (
-        <Icon name="square" className={glyph} />
-      ) : (
-        // The toolbar's own microphone, so the button matches the composer's other glyphs.
-        <ToolbarGlyph name="mic" className="size-4" />
-      )}
-    </button>
+      <button
+        type="button"
+        aria-label={label}
+        title={busy ? t("Voice input is recording in another thread") : undefined}
+        aria-pressed={recording}
+        disabled={disabled || busy || phase === "transcribing"}
+        onClick={onClick}
+        className={cn(iconButton, recording && "bg-[color-mix(in_srgb,#ef4444_18%,transparent)] text-[#ef4444]")}
+      >
+        {phase === "transcribing" ? (
+          <Icon name="loader-circle" className={cn(glyph, "animate-spin motion-reduce:animate-none")} />
+        ) : recording ? (
+          <Icon name="square" className={glyph} />
+        ) : (
+          // The toolbar's own microphone, so the button matches the composer's other glyphs.
+          <ToolbarGlyph name="mic" className="size-4" />
+        )}
+      </button>
+    </Tip>
   );
 }
 
@@ -318,7 +331,7 @@ export function VoicePill({
   const phase = state.skipCleanup
     ? t("Cleaning transcript…")
     : state.phase === "preparing"
-      ? "Starting…"
+      ? t("Starting…")
       : state.phase === "transcribing"
         ? "Transcribing…"
         : "Listening…";
@@ -328,7 +341,7 @@ export function VoicePill({
   return (
     <div
       role="group"
-      aria-label={state.mode === "audio" ? "Audio recording" : "Voice input"}
+      aria-label={state.mode === "audio" ? t("Audio recording") : t("Voice input")}
       className={cn(
         "flex min-w-0 gap-2 text-xs text-secondary",
         look ? "voice-field" : "items-center rounded-full bg-surface-muted py-1 pr-1 pl-3",
@@ -374,15 +387,16 @@ export function VoicePill({
       )}
       {hint && state.phase !== "transcribing" && <span className="whitespace-nowrap text-muted">{hint}</span>}
       {state.phase !== "transcribing" && (
-        <button
-          type="button"
-          aria-label="Discard recording"
-          title="Discard recording (Esc)"
-          onClick={onCancel}
-          className="inline-flex size-6 items-center justify-center rounded-full hover:bg-surface hover:text-foreground"
-        >
-          <Icon name="close" className="size-3.5" />
-        </button>
+        <Tip label={t("Discard recording")} keys="escape">
+          <button
+            type="button"
+            aria-label={t("Discard recording")}
+            onClick={onCancel}
+            className="inline-flex size-6 items-center justify-center rounded-full hover:bg-surface hover:text-foreground"
+          >
+            <Icon name="close" className="size-3.5" />
+          </button>
+        </Tip>
       )}
     </div>
   );
@@ -415,6 +429,7 @@ export function VoiceNote({
   onSettings?: () => void;
   onDismiss: () => void;
 }) {
+  const t = useTranslation();
   const link = "rounded px-1 font-medium text-foreground underline-offset-2 hover:underline";
   const full = explain || NAMED.includes(error.code);
   return (
@@ -433,17 +448,17 @@ export function VoiceNote({
       </span>
       {onRetry && RETRIABLE.includes(error.code) && (
         <button type="button" className={link} onClick={onRetry}>
-          {error.code === "transcription-failed" ? "Retry" : "Try again"}
+          {error.code === "transcription-failed" ? t("Retry") : t("Try again")}
         </button>
       )}
       {onSettings && BLOCKED[error.code] && (
         <button type="button" className={link} onClick={onSettings}>
-          Open settings
+          {t("Open settings")}
         </button>
       )}
       <button
         type="button"
-        aria-label="Dismiss"
+        aria-label={t("Dismiss")}
         onClick={onDismiss}
         className="inline-flex size-6 items-center justify-center rounded-full hover:bg-surface hover:text-foreground"
       >
@@ -650,9 +665,9 @@ export function DictationControls({
     (): DictationHandle => ({
       start: (options = {}) =>
         requestDictation({
-          voice,
+          voice: { ...voice, active: () => voice.active() || recordsElsewhere() },
           disabled: latest.current.off || !latest.current.ready(),
-          mine: () => holder === owner,
+          mine: () => holder === owner && voice.active(),
           // Asked again, not read from the last answer: a model or a permission may have arrived since.
           available: async () => (await refetch()).data === true,
           why: async () => unavailableReason((await voiceStatus()).engines, loadPrefs().voiceEngine),

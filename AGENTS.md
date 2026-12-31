@@ -6,6 +6,8 @@ Before a commit, run the three checks in `CONTRIBUTING.md`, the same ones CI run
 
 ade's icons are Iconly Pro, kept in the private `rokartur/icons` submodule because the license forbids redistribution: `git submodule update --init ade/assets/iconly`. Without it ade builds with Lucide icons. Never copy those SVGs into this public repo.
 
+ade is a Tauri 3 app on the system web view (ADR 0013): the interface is React in `ade/web`, the logic is in `ade/host` and `ade/core`, the windows are in `ade/src`. A debug build loads `bun run dev` of `ade/web`; a release needs `bun run build` there first, then cargo with `--features custom-protocol`. The page runs in WebKit too, so use nothing that only Chromium has.
+
 Try the TUI on a throwaway home: `cargo build && tui run t "env HOME=/tmp/agent-home $PWD/target/debug/agent"`. Its settings land in `/tmp/agent-home/.agents/settings.json`.
 
 Scratch scripts, logs and homes on the Studio carry the worktree or milestone in their name (`/tmp/ade-m2-shot.command`), never a bare `/tmp/ade-shot.command`: parallel sessions share its `/tmp` and overwrite each other's files.

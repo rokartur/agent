@@ -8,6 +8,7 @@ import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-quer
 import { useEffect, useRef, useState } from "react";
 import { notify } from "./add-project-toasts";
 import { flushDrafts } from "./drafts";
+import { useTranslation } from "./internationalization";
 import { saveDraft, sendPrompt } from "./ipc";
 import { VIEWS_KEY } from "./sidebar-prefs";
 import type { Branch, BranchSetup } from "./side-chat-bindings";
@@ -139,6 +140,7 @@ export function useSideChat({
   openSession,
   notify: tell = notify,
 }: SideChatOptions) {
+  const t = useTranslation();
   const client = useQueryClient();
   const started = hasPrompt(rows);
   const options = useQuery({
@@ -190,7 +192,7 @@ export function useSideChat({
     try {
       return (await forkFlow(desk, { source: session, rows, turns, summary }))?.branch ?? null;
     } catch (error) {
-      tell({ type: "error", title: TEXT.forkFailed, description: reasonOf(error) });
+      tell({ type: "error", title: t(TEXT.forkFailed), description: reasonOf(error) });
       return null;
     } finally {
       forking.current = false;
@@ -205,7 +207,7 @@ export function useSideChat({
     try {
       return (await start({ quote }, at)).branch;
     } catch (error) {
-      tell({ type: "error", title: TEXT.startFailed, description: reasonOf(error) });
+      tell({ type: "error", title: t(TEXT.startFailed), description: reasonOf(error) });
       return null;
     }
   };
@@ -213,8 +215,8 @@ export function useSideChat({
   /** The composer's `/fork`. The store refuses while a turn runs, so the last reply is a finished one. */
   const forkLastReply = async (attachments: string[]): Promise<true> => {
     const turns = turnsToLastReply(rows);
-    if (!turns) throw new Error(TEXT.nothingToFork);
-    if (attachments.length) throw new Error(TEXT.forkAlone);
+    if (!turns) throw new Error(t(TEXT.nothingToFork));
+    if (attachments.length) throw new Error(t(TEXT.forkAlone));
     await fork(turns);
     return true;
   };
@@ -231,7 +233,7 @@ export function useSideChat({
     return start({ question, attachments }).then(
       () => true as const,
       (error: unknown) => {
-        throw new Error(`${TEXT.startFailed} ${reasonOf(error)}`);
+        throw new Error(`${t(TEXT.startFailed)} ${reasonOf(error)}`);
       },
     );
   };
@@ -261,6 +263,7 @@ export function SetupQuestion({
   /** The approved script, null to make the worktree without it, undefined to make nothing. */
   answer: (consent: string | null | undefined) => void;
 }) {
+  const t = useTranslation();
   return (
     <Dialog
       open
@@ -269,7 +272,7 @@ export function SetupQuestion({
       }}
     >
       <DialogPopup>
-        <DialogHeader title={SETUP_TITLE} description={setup.file} />
+        <DialogHeader title={t(SETUP_TITLE)} description={setup.file} />
         <DialogBody>
           <SetupChoices setup={setup} answer={answer} />
         </DialogBody>
@@ -288,17 +291,18 @@ export function SetupChoices({
   setup: BranchSetup;
   answer: (consent: string | null | undefined) => void;
 }) {
+  const t = useTranslation();
   return (
     <>
       <pre className="max-h-64 overflow-auto whitespace-pre-wrap">{setup.script}</pre>
       <div className="mt-4 flex justify-end gap-2">
         <Button variant="ghost" onClick={() => answer(undefined)}>
-          Cancel
+          {t("Cancel")}
         </Button>
         <Button variant="secondary" onClick={() => answer(null)}>
-          Skip setup
+          {t("Skip setup")}
         </Button>
-        <Button onClick={() => answer(setup.script)}>Run setup</Button>
+        <Button onClick={() => answer(setup.script)}>{t("Run setup")}</Button>
       </div>
     </>
   );

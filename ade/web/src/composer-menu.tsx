@@ -26,6 +26,7 @@ import { NARROW_VIEW } from "./composer-layout";
 import { detectTrigger, insertSkillCommand, replaceTrigger } from "./composer-triggers";
 import { forgeLinks, forgeRepo, forgeQuery } from "./forge-ipc";
 import { Icon } from "./icon";
+import { useTranslation } from "./internationalization";
 import { projects, sessionAction, sessionFiles, sessions, type Command, type ConfigOption } from "./ipc";
 import { RELATIONS_KEY } from "./side-chat-actions";
 import { branchRelations } from "./side-chat-ipc";
@@ -94,7 +95,8 @@ export function ComposerMenu({
   onPullRequest,
   report,
 }: Props) {
-  const { text, caret, focused, disabled, textareaRef, setMenu, announce, t } = usePromptInput("ComposerMenu");
+  const { text, caret, focused, disabled, textareaRef, setMenu, announce, t: kit } = usePromptInput("ComposerMenu");
+  const t = useTranslation();
   const listId = useId();
   const [dismissed, dismiss] = useState<number | null>(null);
   const [picked, select] = useState(0);
@@ -235,7 +237,7 @@ export function ComposerMenu({
           projects: sources?.projects ?? listedProjects.data,
           models: sources?.models,
           environments: sources?.environments,
-          bots: trigger!.atStart ? sources?.bots : undefined,
+          bots: sources?.bots,
           current: session,
         });
       case "pull-request":
@@ -315,8 +317,9 @@ export function ComposerMenu({
       void expandSkill(item.value)
         .then((raw) => {
           const body = stripFrontmatter(raw);
-          if (!body) throw new Error(`The skill ${item.value} has no instructions to insert.`);
-          if (!replace(body)) throw new Error(`The draft changed while ${item.value} was read. Nothing was inserted.`);
+          if (!body) throw new Error(t("The skill {name} has no instructions to insert.", { name: item.value }));
+          if (!replace(body))
+            throw new Error(t("The draft changed while {name} was read. Nothing was inserted.", { name: item.value }));
         })
         .catch(report)
         .finally(() => setExpanding(false));
@@ -363,7 +366,7 @@ export function ComposerMenu({
     if (open) return () => setMenu(null);
   }, [open, setMenu]);
   useEffect(() => {
-    if (open) announce(t.suggestions(items.length));
+    if (open) announce(kit.suggestions(items.length));
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- announce when the menu opens or its rows change count
   }, [open, items.length]);
 
@@ -377,22 +380,25 @@ export function ComposerMenu({
     !wanted || !kind
       ? null
       : expanding
-        ? MENU_LOADING.expand!
+        ? t(MENU_LOADING.expand!)
         : open
           ? null
           : loading
-            ? (MENU_LOADING[kind] ?? null)
+            ? kind in MENU_LOADING
+              ? t(MENU_LOADING[kind]!)
+              : null
             : pulling && unavailable
-              ? emptyMenuText("pull-request", query, "unavailable")
+              ? emptyMenuText("pull-request", query, "unavailable", t)
               : failed
                 ? kind === "pull-request"
                   ? emptyMenuText(
                       kind,
                       query,
                       /not available|no remote|not a git|no host/iu.test(String(failed)) ? "unavailable" : "error",
+                      t,
                     )
                   : String(failed)
-                : emptyMenuText(kind, query);
+                : emptyMenuText(kind, query, "ready", t);
 
   // Escape closes a drawer that only says something, before anything else reads the key as Stop.
   const shown = wanted && (open || note !== null);
@@ -413,7 +419,7 @@ export function ComposerMenu({
 
   const field = textareaRef.current;
   if (!shown || !kind || !field) return null;
-  const label = MENU_LABELS[kind];
+  const label = t(MENU_LABELS[kind]);
   // The prompt form scrolls and clips its children. The popover lives outside that form, tracks it through resizing
   // and leaves both focus and the insertion point in the editor. It sits on the form's top edge, 22 px in from each
   // side, as T3 Code's drawer does (`ComposerCommandMenuLayer.tsx`); `composer-editor.css` has its surface.
@@ -433,7 +439,7 @@ export function ComposerMenu({
         container={field.ownerDocument.body}
         initialFocus="none"
         finalFocus="none"
-        aria-label={`${label} suggestions`}
+        aria-label={t("{label} suggestions", { label })}
         data-composer-menu={kind}
         className="flex min-w-0 flex-col"
         // The SDK exposes --available-height only on the positioned element.

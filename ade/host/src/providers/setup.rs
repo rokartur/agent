@@ -28,6 +28,7 @@ fn install(store: &Store, id: &str) -> Result<TerminalCommand, String> {
     Ok(TerminalCommand { command, title: format!("Install {}", provider.name), hint: "npm installs the listed packages globally. Choose Done to check the installation and sign in.".into() })
 }
 
+#[tauri::command]
 pub fn provider_install_command(store: State<Mutex<Store>>, id: String) -> Result<TerminalCommand, String> {
     install(&store.lock().unwrap(), &id)
 }
@@ -93,6 +94,7 @@ fn login(request: KeyLogin) -> Result<(), String> {
     Err("Codex did not complete sign-in. Try again.".into())
 }
 
+#[tauri::command]
 pub async fn provider_codex_key_login(store: State<'_, Mutex<Store>>, probes: State<'_, Probes>, account: String) -> Result<(), String> {
     let request = prepare(&store.lock().unwrap(), &account)?;
     let result = crate::shell::task::spawn_blocking(move || login(request)).await.map_err(|_| "Could not start sign-in.")?;

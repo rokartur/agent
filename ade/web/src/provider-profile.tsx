@@ -5,6 +5,7 @@ import { Textarea } from "@rokartur/ui/textarea";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
+import { useTranslation } from "./internationalization";
 
 type Profile = {
   binaryPath: string;
@@ -20,6 +21,15 @@ type Profile = {
 export type ProviderProfileView = { profile: Profile; problem: string | null };
 type Props = { id: string; account: string; locked: boolean; launchLocked?: boolean };
 const key = (id: string, account: string) => ["provider-profile", id, account];
+
+/** The tokens typed: null for the provider's default, undefined for what the provider would not take. */
+export function compactTokens(text: string): number | null | undefined {
+  const typed = text.trim();
+  if (!typed) return null;
+  const tokens = /^\d+$/.test(typed) ? Number(typed) : 0;
+  return tokens >= 100_000 && tokens <= 1_000_000 ? tokens : undefined;
+}
+
 export function ProviderProfile(props: Props) {
   const { id, account } = props;
   const query = useQuery({
@@ -33,8 +43,10 @@ export function ProviderProfile(props: Props) {
 }
 
 function ProfileForm({ id, account, locked, launchLocked, view }: Props & { view: ProviderProfileView }) {
+  const t = useTranslation();
   const client = useQueryClient();
   const [profile, setProfile] = useState(view.profile);
+  const [compact, setCompact] = useState(String(profile.autoCompactWindow ?? ""));
   const [args, setArgs] = useState(profile.launchArgs.join("\n"));
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -49,21 +61,25 @@ function ProfileForm({ id, account, locked, launchLocked, view }: Props & { view
   }
   async function save() {
     if (locked || pending) return;
+    setSaved(false);
+    const autoCompactWindow = compactTokens(compact);
+    if (autoCompactWindow === undefined) return setError("Choose 100,000 to 1,000,000 tokens.");
     setPending(true);
     setError("");
-    setSaved(false);
     try {
       const result = await invoke<ProviderProfileView>("provider_save_profile", {
         id,
         account,
         value: {
           ...profile,
+          autoCompactWindow,
           customModels: profile.customModels?.map((s) => s.trim()).filter(Boolean),
           launchArgs: args.split("\n").filter(Boolean),
         },
       });
       client.setQueryData(key(id, account), result);
       setProfile(result.profile);
+      setCompact(String(result.profile.autoCompactWindow ?? ""));
       setArgs(result.profile.launchArgs.join("\n"));
       await Promise.all([
         client.invalidateQueries({ queryKey: ["providers"] }),
@@ -84,7 +100,7 @@ function ProfileForm({ id, account, locked, launchLocked, view }: Props & { view
       }}
     >
       <fieldset disabled={locked || pending} className="flex min-w-0 flex-col gap-3 border-t py-3">
-        <legend className="text-sm font-medium">Manual configuration · {account || "Default"}</legend>
+        <legend className="text-sm font-medium">Manual configuration · {account || t("Default")}</legend>
         <Input
           label="Binary path"
           disabled={launchLocked}
@@ -123,7 +139,7 @@ function ProfileForm({ id, account, locked, launchLocked, view }: Props & { view
               onChange={(event) => edit({ homePath: event.target.value })}
             />
             {pi ? (
-              <p className="text-xs text-muted-foreground">
+              <p className="text-xs text-muted">
                 Pair --provider with --model. Use --no-approve to keep project extensions disabled. The app manages Pi
                 session and RPC flags.
               </p>
@@ -153,20 +169,19 @@ function ProfileForm({ id, account, locked, launchLocked, view }: Props & { view
                     <SelectPopup />
                   </SelectControl>
                 </SelectRoot>
-                <p className="text-xs text-muted-foreground">
+                <p className="text-xs text-muted">
                   Use a separate configuration directory for each router. Router presets clear inherited Claude
                   credentials.
                 </p>
                 <Input
-                  type="number"
+                  inputMode="numeric"
                   label="Auto-compact after"
                   description="100,000 to 1,000,000 tokens. Leave empty for the provider default."
-                  min={100000}
-                  max={1000000}
-                  value={profile.autoCompactWindow ?? ""}
-                  onChange={(event) =>
-                    edit({ autoCompactWindow: event.target.value === "" ? null : Number(event.target.value) })
-                  }
+                  value={compact}
+                  onChange={(event) => {
+                    setCompact(event.target.value);
+                    edit({});
+                  }}
                 />
                 <SelectRoot
                   label="Claude in Chrome"
@@ -182,11 +197,11 @@ function ProfileForm({ id, account, locked, launchLocked, view }: Props & { view
                     <SelectPopup />
                   </SelectControl>
                 </SelectRoot>
-                <p className="text-xs text-muted-foreground">
+                <p className="text-xs text-muted">
                   Detection lets Claude request access to your signed-in browser when its extension is installed. Use
                   --chrome or --no-chrome below to override detection. Claude policies still apply.
                 </p>
-                <p className="text-xs text-muted-foreground">
+                <p className="text-xs text-muted">
                   To show task progress, set CLAUDE_CODE_ENABLE_TODO_TOOLS to 1 in Environment.
                 </p>
                 <SelectRoot
@@ -194,7 +209,7 @@ function ProfileForm({ id, account, locked, launchLocked, view }: Props & { view
                   options={[
                     { value: "onReturn", label: "When you return" },
                     { value: "beforeCacheExpires", label: "Before the cache expires (beta)" },
-                    { value: "off", label: "Never" },
+                    { value: "off", label: t("Never") },
                   ]}
                   value={profile.idleCompaction || "onReturn"}
                   onValueChange={(idleCompaction) => edit({ idleCompaction })}
@@ -204,7 +219,7 @@ function ProfileForm({ id, account, locked, launchLocked, view }: Props & { view
                     <SelectPopup />
                   </SelectControl>
                 </SelectRoot>
-                <p className="text-xs text-muted-foreground">
+                <p className="text-xs text-muted">
                   For long threads over 200,000 tokens. Automatic compaction requires a running Claude ACP bridge with
                   idle compaction support and a one-hour cache. Changes apply on the next launch.
                 </p>
@@ -225,7 +240,7 @@ function ProfileForm({ id, account, locked, launchLocked, view }: Props & { view
           </>
         )}
         {(error || view.problem) && (
-          <p role="alert" className="text-sm text-destructive">
+          <p role="alert" className="text-sm text-danger">
             {error || view.problem}
           </p>
         )}

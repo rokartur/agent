@@ -44,16 +44,19 @@ pub fn deliver(app: &AppHandle, opened: Vec<Opened>) {
     let _ = app.emit("opened", ());
 }
 
+#[tauri::command]
 pub fn take_opened(inbox: crate::shell::State<Inbox>) -> Vec<Opened> {
     std::mem::take(&mut *inbox.0.lock().unwrap())
 }
 
 /// Windows a person can select for a composer attachment, excluding ADE itself.
+#[tauri::command]
 pub async fn snapshot_windows() -> Result<Vec<(u32, String)>, String> {
     crate::shell::task::spawn_blocking(|| ade_core::snap::windows().into_iter().map(|window| (window.id, window.label())).collect()).await.map_err(|error| error.to_string())
 }
 
 /// Captures only a still-listed window. The draft's usual upload keeps the files selected for the prompt.
+#[tauri::command]
 pub async fn snapshot_window(id: u32) -> Result<Vec<(String, String)>, String> {
     use base64::Engine as _;
     crate::shell::task::spawn_blocking(move || {
@@ -108,6 +111,7 @@ pub(crate) fn push_notification(app: &AppHandle, id: &str, text: &str) {
 }
 
 /// The renderer supplies only the session and category. Resolve its current title, project and sound here.
+#[tauri::command]
 pub fn notify(app: AppHandle, session: String, needs_you: bool) -> Result<bool, String> {
     let sessions = app.state::<crate::ipc::Sessions>();
     if sessions.is_shown(&session) {
@@ -152,7 +156,8 @@ pub fn notify_bot(app: &AppHandle, session: &str, title: &str, body: &str) -> Re
 
 /// The unread count on the app's icon: the Dock badge on macOS, the launcher's count on Linux desktops that show one
 /// (the Unity launcher API), a dot over the taskbar button on Windows. 0 clears it.
-pub fn set_badge(app: &AppHandle, count: u32) -> Result<(), String> {
+#[tauri::command]
+pub fn set_badge(app: AppHandle, count: u32) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     if count > 0 {
         ade_core::badge::allow();

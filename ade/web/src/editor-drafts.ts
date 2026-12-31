@@ -1,14 +1,21 @@
 import { readEditorDraft, saveEditorDraft } from "./ipc";
+import { tellUnsaved } from "./unsaved";
 
 // The editor's recovery copies, apart from CodeMirror: quit flushes them whether or not the editor ever loaded
 // (file-editor.tsx loads with the first file opened for editing).
 
 const recoveryWrites = new Set<() => Promise<void>>();
+const tellWrites = () => tellUnsaved("editor", recoveryWrites.size > 0);
+tellWrites();
 
 /** A host-owned edit has no local disk copy. Quit must wait for its host acknowledgement. */
 export function holdEditorQuit(flush: () => Promise<void>) {
   recoveryWrites.add(flush);
-  return () => recoveryWrites.delete(flush);
+  tellWrites();
+  return () => {
+    recoveryWrites.delete(flush);
+    tellWrites();
+  };
 }
 
 /** Quit can race the last keystroke. A failed copy stays available for Retry. */
@@ -36,7 +43,10 @@ export function recoveryWriter(session: string, path: string, draft: Awaited<Ret
       }
       stored = text;
     }
-    if (stored === latest) recoveryWrites.delete(write);
+    if (stored === latest) {
+      recoveryWrites.delete(write);
+      tellWrites();
+    }
   };
   const write = () => {
     pending = pending.then(flush, flush);
@@ -45,6 +55,7 @@ export function recoveryWriter(session: string, path: string, draft: Awaited<Ret
   const copy = (text: string | null) => {
     latest = text;
     recoveryWrites.add(write);
+    tellWrites();
     return write();
   };
   // Keep our own next keystroke behind the disk write. Its revision check

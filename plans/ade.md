@@ -1,5 +1,7 @@
 # Plan: ADE, a native agent development environment
 
+> 2026-12-31: ADE is a React interface in the system web view, on Tauri 3 (`ade/src`, `ade/host`, `ade/core`, `ade/web`): `docs/adr/0013-the-interface-is-react-in-the-system-web-view-on-tauri-3.md`. This file is the design history before it.
+
 Status: M0 to M13 and M15 done (`ade/`), M14 open: see each milestone's "measured" and "state" notes. Written 2026-12-07.
 
 > 2026-12-26: the gpui app this plan describes ended with v0.1.138 (#517); its code is in tag `v0.1.138`. ADE is the Tauri app of ADR 0008 (`ade/core`, `ade/tauri`, `ade/web`). This file is its design history: the measurements, milestones, "Architecture", "Build profiles" and gpui budgets describe the old app. What still holds: the feature and UI inventories, the mechanics, "Store" and "Budgets for the Tauri build".

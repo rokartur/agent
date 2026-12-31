@@ -9,6 +9,7 @@ import { snapshotPreferences, snapshotSound } from "./snapshot-feedback";
 import { snapshotWindow, snapshotWindows } from "./ipc";
 import { filesFromBase64, formatDuration } from "./media";
 import { Icon } from "./icon";
+import { useTranslation } from "./internationalization";
 import {
   mediaCapture,
   mediaClip,
@@ -82,6 +83,7 @@ export function SourceNotes({
   notes: string[];
   onSettings: (pane: PrivacyPane) => void;
 }) {
+  const t = useTranslation();
   if (!hint && !notes.length) return null;
   return (
     <div className="flex flex-col gap-1 text-xs text-secondary">
@@ -89,7 +91,7 @@ export function SourceNotes({
         <p className="flex items-center gap-2">
           <span>{hint.text}</span>
           <Button variant="ghost" size="sm" onClick={() => onSettings(hint.pane)}>
-            Open settings
+            {t("Open settings")}
           </Button>
         </p>
       )}
@@ -231,11 +233,12 @@ export function RecordingFace({
   onStop: () => void;
   onDiscard: () => void;
 }) {
+  const t = useTranslation();
   return (
     <div className="flex flex-col gap-3">
       <div role="group" aria-label="Screen recording" className="flex items-center gap-2 text-sm">
         <Icon name="circle-dot" className="size-4 shrink-0 text-[#ef4444]" />
-        <span role="status">{saving ? "Saving the recording…" : "Recording…"}</span>
+        <span role="status">{saving ? t("Saving the recording…") : t("Recording…")}</span>
         <span className="truncate text-secondary" title={name}>
           {name}
         </span>
@@ -245,10 +248,10 @@ export function RecordingFace({
       </div>
       <div className="flex justify-end gap-2">
         <Button variant="ghost" disabled={saving} onClick={onDiscard}>
-          Discard
+          {t("Discard")}
         </Button>
         <Button variant="primary" loading={saving} onClick={onStop}>
-          Stop and attach
+          {t("Stop and attach")}
         </Button>
       </div>
     </div>

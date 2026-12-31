@@ -1,5 +1,6 @@
-import { getDocument, PDFWorker, VerbosityLevel } from "pdfjs-dist";
-import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+// The modern build needs a newer WebKit than macOS 15 has.
+import { getDocument, PDFWorker, VerbosityLevel } from "pdfjs-dist/legacy/build/pdf.mjs";
+import workerUrl from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
 
 // Resolve PDF.js's built-in fonts and character maps from a finite bundle manifest.
 // No name or URL supplied by a document is ever fetched.

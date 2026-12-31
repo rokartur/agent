@@ -13,6 +13,7 @@ import { cn } from "cn";
 import { ChatGptSharedUsage } from "./chatgpt-plan";
 import { Icon } from "./icon";
 import type { UsageAccountRow, UsageLimitGroup, UsageLimits, UsageLocalRow } from "./bindings";
+import { useTranslation } from "./internationalization";
 import { useDevicePreferences } from "./settings-store";
 import { ProviderMark } from "./usage-mark";
 import {
@@ -146,6 +147,7 @@ function Group({
   now: number;
   openSession: (id: string) => void;
 }) {
+  const t = useTranslation();
   const { usageLimitsShowUsed } = useDevicePreferences();
   const stale = now - group.observed_at > REPORT_STALE_MS;
   return (
@@ -225,7 +227,7 @@ function Group({
       {group.session ? (
         <footer>
           <Button size="sm" variant="ghost" onClick={() => openSession(group.session)}>
-            {`Open ${group.title || "session"}`}
+            {t("Open {name}", { name: group.title || "session" })}
           </Button>
         </footer>
       ) : null}
@@ -234,6 +236,7 @@ function Group({
 }
 
 function LocalUse({ rows, now }: { rows: UsageLocalRow[]; now: number }) {
+  const t = useTranslation();
   return (
     <section aria-labelledby="usage-local" className="flex flex-col gap-3">
       <h2 id="usage-local" className="text-sm font-medium text-foreground">
@@ -253,7 +256,7 @@ function LocalUse({ rows, now }: { rows: UsageLocalRow[]; now: number }) {
           <thead>
             <tr className="border-b border-border text-xs text-secondary">
               <th scope="col" className="py-2 pl-2 text-left font-normal">
-                Agent
+                {t("Agent")}
               </th>
               <th scope="col" className="py-2 pl-4 text-right font-normal">
                 Requests 5 h
@@ -296,6 +299,7 @@ function LocalUse({ rows, now }: { rows: UsageLocalRow[]; now: number }) {
 }
 
 function Accounts({ accounts, now }: { accounts: UsageAccountRow[]; now: number }) {
+  const t = useTranslation();
   return (
     <section aria-labelledby="usage-accounts" className="flex flex-col gap-3">
       <h2 id="usage-accounts" className="text-sm font-medium text-foreground">
@@ -318,7 +322,7 @@ function Accounts({ accounts, now }: { accounts: UsageAccountRow[]; now: number 
             <thead>
               <tr className="border-b border-border text-xs text-secondary">
                 <th scope="col" className="py-2 pl-2 text-left font-normal">
-                  Provider
+                  {t("Provider")}
                 </th>
                 <th scope="col" className="py-2 pl-4 text-left font-normal">
                   Account

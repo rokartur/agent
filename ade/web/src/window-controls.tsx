@@ -10,12 +10,16 @@ import { useHotkey } from "@tanstack/react-hotkeys";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import type { ToolbarIcon } from "../icons";
 import { ToolbarGlyph } from "./icon";
-import { COLLAPSE_WIDTH, type SidePanel } from "./navigation";
+import { useTranslation } from "./internationalization";
+import type { CommandId } from "./keys";
+import { COLLAPSE_WIDTH, SIDEBAR_WIDTH, type SidePanel } from "./navigation";
+import { Tip } from "./tooltip";
 
 export function Tool({
   label,
   title,
   icon,
+  command,
   onClick,
   pressed,
   disabled,
@@ -24,23 +28,26 @@ export function Tool({
   label: string;
   title?: string;
   icon: ToolbarIcon;
+  /** The command it runs, whose key its tooltip shows. */
+  command?: CommandId;
   onClick?: React.MouseEventHandler<HTMLButtonElement>;
   pressed?: boolean;
   disabled?: boolean;
   small?: boolean;
 }) {
   return (
-    <button
-      type="button"
-      className="window-tool"
-      aria-label={label}
-      aria-pressed={pressed}
-      title={title ?? label}
-      disabled={disabled || !onClick}
-      onClick={onClick}
-    >
-      <ToolbarGlyph name={icon} className={small ? "size-3.5" : "size-4"} />
-    </button>
+    <Tip label={title ?? label} command={command}>
+      <button
+        type="button"
+        className="window-tool"
+        aria-label={label}
+        aria-pressed={pressed}
+        disabled={disabled || !onClick}
+        onClick={onClick}
+      >
+        <ToolbarGlyph name={icon} className={small ? "size-3.5" : "size-4"} />
+      </button>
+    </Tip>
   );
 }
 
@@ -56,8 +63,8 @@ export function HeaderControls({
   children: ReactNode;
 }) {
   return (
-    <div className="sidebar-header" data-tauri-drag-region>
-      <Tool label="Toggle main sidebar" icon="panel-left-close" onClick={panel.toggle} />
+    <div className="sidebar-header" data-tauri-drag-region="deep">
+      <Tool label="Toggle main sidebar" icon="panel-left-close" command="ade::ToggleSidebar" onClick={panel.toggle} />
       {/* The window's title bar has them on a wide window. */}
       {panel.compact && <HistoryControls back={back} forward={forward} />}
       {children}
@@ -66,16 +73,18 @@ export function HeaderControls({
 }
 
 export function HistoryControls({ back, forward }: { back?: () => void; forward?: () => void }) {
+  const t = useTranslation();
   return (
     <div className="window-history">
-      <Tool small label="Go back" icon="arrow-left" onClick={back} />
-      <Tool small label="Go forward" icon="arrow-right" onClick={forward} />
+      <Tool small label={t("Go back")} icon="arrow-left" command="ade::GoBack" onClick={back} />
+      <Tool small label="Go forward" icon="arrow-right" command="ade::GoForward" onClick={forward} />
     </div>
   );
 }
 
 // Keep the rail mounted while the panel hides so pointer capture survives crossing the threshold.
 export function ResizeRail({ panel }: { panel: SidePanel }) {
+  const t = useTranslation();
   const drag = useRef<{ id: number; x: number; width: number; open: boolean } | null>(null);
   const { previewDesktop } = panel;
   useLayoutEffect(() => {
@@ -95,9 +104,9 @@ export function ResizeRail({ panel }: { panel: SidePanel }) {
     <button
       type="button"
       className="sidebar-rail"
-      aria-label={panel.shown ? "Resize Sidebar" : "Restore sidebar"}
-      title={panel.shown ? "Drag to resize. Double-click to reset." : "Click or drag to restore the sidebar."}
-      onDoubleClick={() => panel.setWidth(256)}
+      aria-label={panel.shown ? t("Resize Sidebar") : t("Restore sidebar")}
+      title={panel.shown ? t("Drag to resize. Double-click to reset.") : t("Click or drag to restore the sidebar.")}
+      onDoubleClick={() => panel.setWidth(SIDEBAR_WIDTH)}
       onClick={(event) => {
         if (!panel.shown && event.detail === 0) panel.toggle();
       }}
@@ -139,14 +148,15 @@ export function ResizeRail({ panel }: { panel: SidePanel }) {
           event.preventDefault();
           panel.setWidth(panel.width + (event.key === "ArrowLeft" ? -1 : 1) * (event.shiftKey ? 1 : 16));
         }
-        if (event.key === "Home" || event.key === "Enter") panel.setWidth(256);
+        if (event.key === "Home" || event.key === "Enter") panel.setWidth(SIDEBAR_WIDTH);
       }}
     />
   );
 }
 
-/** Keep the same panel and search state when moving between overlay and desktop. */
+/** Keep the same panel when moving between overlay and desktop. */
 export function SidebarSurface({ panel, children }: { panel: SidePanel; children: ReactNode }) {
+  const t = useTranslation();
   const ref = useRef<HTMLDivElement>(null);
   const overlay = panel.compact && panel.shown;
   useHotkey("Escape", () => panel.closeMobile(), {
@@ -158,12 +168,11 @@ export function SidebarSurface({ panel, children }: { panel: SidePanel; children
   });
   const wasOpen = useRef(false);
   useLayoutEffect(() => {
-    if (overlay) ref.current?.querySelector("input")?.focus();
+    if (overlay) ref.current?.focus({ preventScroll: true });
     else if (
       wasOpen.current &&
       (document.activeElement === document.body || ref.current?.contains(document.activeElement))
     ) {
-      // CEF can leave the hidden search input focused until the next layout.
       // The title bar becomes focusable only after React removes inert.
       // Selecting a conversation transfers focus to its editor when it loads.
       document
@@ -177,9 +186,10 @@ export function SidebarSurface({ panel, children }: { panel: SidePanel; children
       ref={ref}
       hidden={!panel.shown}
       inert={!panel.shown}
+      tabIndex={overlay ? -1 : undefined}
       role={overlay ? "dialog" : undefined}
       aria-modal={overlay || undefined}
-      aria-label={overlay ? "Threads" : undefined}
+      aria-label={overlay ? t("Threads") : undefined}
       className={panel.compact ? "sidebar-overlay" : "sidebar-surface"}
       onPointerDown={(event) => {
         if (overlay && event.target === event.currentTarget) panel.closeMobile();
@@ -191,8 +201,9 @@ export function SidebarSurface({ panel, children }: { panel: SidePanel; children
 }
 
 export function NoActiveThreadState() {
+  const t = useTranslation();
   return (
-    <EmptyStateRoot aria-label="No active thread" className="w-full max-w-lg px-8 py-12">
+    <EmptyStateRoot aria-label={t("No active thread")} className="w-full max-w-lg px-8 py-12">
       <EmptyStateBody>
         <EmptyStateTitle>Pick a thread to continue</EmptyStateTitle>
         <EmptyStateDescription>Select an existing thread or create a new one to get started.</EmptyStateDescription>
@@ -202,20 +213,23 @@ export function NoActiveThreadState() {
 }
 
 export function NoProjects({ start, add }: { start: () => void; add: () => void }) {
+  const t = useTranslation();
   return (
-    <EmptyStateRoot aria-label="Home" className="home-empty">
+    <EmptyStateRoot aria-label={t("Home")} className="home-empty">
       <EmptyStateBody>
-        <EmptyStateTitle className="home-title">What should we work on?</EmptyStateTitle>
-        <EmptyStateDescription className="home-description">Add a project, or start without one.</EmptyStateDescription>
+        <EmptyStateTitle className="home-title">{t("What should we work on?")}</EmptyStateTitle>
+        <EmptyStateDescription className="home-description">
+          {t("Add a project, or start without one.")}
+        </EmptyStateDescription>
       </EmptyStateBody>
       <EmptyStateActions className="home-actions">
         <Button size="sm" onClick={add} className="home-primary">
           <ToolbarGlyph name="plus" />
-          Add project
+          {t("Add project")}
         </Button>
         <Button size="sm" variant="secondary" onClick={start} className="home-secondary">
           <ToolbarGlyph name="message-square-dashed" />
-          Start without a project
+          {t("Start without a project")}
         </Button>
       </EmptyStateActions>
     </EmptyStateRoot>

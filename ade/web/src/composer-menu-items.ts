@@ -2,6 +2,7 @@
 // 3f4e5a2: what each trigger lists, in which order, and what a pick writes into the draft.
 import { GOAL_HINT } from "./provider-goals";
 import type { TriggerKind } from "./composer-triggers";
+import { interpolate, type Translate } from "./internationalization";
 
 export type MenuItemKind =
   | "command"
@@ -189,7 +190,7 @@ export type MentionSources = {
   projects?: readonly { name: string; path: string }[];
   models?: readonly { id: string; label: string }[];
   environments?: readonly { id: string; label: string; online: boolean }[];
-  /** The bots a message can be for. Only its first word names one. */
+  /** The bots a message can be for. Only its first word names one; they are listed for any `@`. */
   bots?: readonly { id: string; name: string; role: string }[];
 };
 
@@ -399,13 +400,18 @@ export function pullRequestMenu({
 }
 
 /** Why a menu has no rows, in T3 Code's words. `state` is how the pull requests were read. */
-export function emptyMenuText(kind: TriggerKind, query: string, state: "ready" | "unavailable" | "error" = "ready") {
-  if (kind === "command") return "No matching command.";
-  if (kind === "skill" || kind === "expand") return "No skills found. Try / to browse provider commands.";
-  if (kind === "mention") return "No matching files or folders.";
-  if (state === "unavailable") return "Pull requests are not available for this project.";
-  if (state === "error") return "Pull requests could not be read for this project.";
-  return query ? `No pull request matches ${query}.` : "No pull requests found in this repository.";
+export function emptyMenuText(
+  kind: TriggerKind,
+  query: string,
+  state: "ready" | "unavailable" | "error" = "ready",
+  t: Translate = interpolate,
+) {
+  if (kind === "command") return t("No matching command.");
+  if (kind === "skill" || kind === "expand") return t("No skills found. Try / to browse provider commands.");
+  if (kind === "mention") return t("No matching files or folders.");
+  if (state === "unavailable") return t("Pull requests are not available for this project.");
+  if (state === "error") return t("Pull requests could not be read for this project.");
+  return query ? t("No pull request matches {query}.", { query }) : t("No pull requests found in this repository.");
 }
 
 /** A skill's instructions without its YAML header; empty for a header that never closes (a file cut short). */

@@ -56,12 +56,14 @@ fn read(blobs: &Path, document: &str) -> Result<Value, String> {
 }
 
 /// The page and the call's result that the log of a session names as `document`.
+#[tauri::command]
 pub async fn mcp_app_stored(store: State<'_, Mutex<Store>>, document: String) -> Result<Value, String> {
     let blobs = store.lock().unwrap().blobs();
     crate::shell::task::spawn_blocking(move || read(&blobs, &document)).await.map_err(|error| error.to_string())?
 }
 
 /// What the app may know of its server's tool `name`; an error when it may not call it.
+#[tauri::command]
 pub async fn mcp_app_tool(app: AppHandle, id: String, server: String, name: String) -> Result<Value, String> {
     let agent = crate::ipc::running_agent(&app, &id)?;
     let Agent::Codex(codex) = &*agent else { return Err(UNSUPPORTED.into()) };
@@ -70,12 +72,14 @@ pub async fn mcp_app_tool(app: AppHandle, id: String, server: String, name: Stri
 }
 
 /// Runs a tool of the app's server. `approved` says the user agreed to this call; without it only a read-only one runs.
+#[tauri::command]
 pub async fn mcp_app_call(app: AppHandle, id: String, server: String, name: String, arguments: Value, approved: bool) -> Result<Value, String> {
     let agent = crate::ipc::running_agent(&app, &id)?;
     let Agent::Codex(codex) = &*agent else { return Err(UNSUPPORTED.into()) };
     codex.app_call(&server, &name, arguments, approved).await
 }
 
+#[tauri::command]
 pub async fn mcp_app_read(app: AppHandle, id: String, server: String, uri: String) -> Result<Value, String> {
     let agent = crate::ipc::running_agent(&app, &id)?;
     let Agent::Codex(codex) = &*agent else { return Err(UNSUPPORTED.into()) };
@@ -84,6 +88,7 @@ pub async fn mcp_app_read(app: AppHandle, id: String, server: String, uri: Strin
 
 /// Replaces what the app of call `call` tells the agent with each message from the next one on, until `/clear`,
 /// which ends it for good: the app's page stays above it, and what it says there is refused.
+#[tauri::command]
 pub async fn mcp_app_context(app: AppHandle, id: String, call: String, text: String) -> Result<(), String> {
     let agent = crate::ipc::running_agent(&app, &id)?;
     let Agent::Codex(codex) = &*agent else { return Err(UNSUPPORTED.into()) };

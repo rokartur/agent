@@ -1,7 +1,7 @@
 //! Pointer positions for an explicitly recorded tab. The isolated world keeps
 //! only the latest coordinates and expires even if the owning window closes.
 use super::{Browsers, Window, own_window, tab_of};
-use crate::shell::State;
+use crate::shell::{State, Upload};
 use serde_json::{Value, json};
 use std::io::Write;
 
@@ -37,6 +37,7 @@ const POINTER: &str = r#"function(active) {
   return {point:state.point, click:click?.point ?? null};
 }"#;
 
+#[tauri::command]
 pub async fn browser_record_pointer(webview: Window, browsers: State<'_, Browsers>, id: String, active: bool) -> Result<Value, String> {
     let (tab, child) = tab_of(&webview, &browsers, &id)?;
     let tree = tab.cdp.call(&child, "Page.getFrameTree", json!({})).await?;
@@ -58,11 +59,13 @@ pub(super) fn save(folder: &std::path::Path, bytes: &[u8]) -> Result<String, Str
     Ok(path.to_string_lossy().into_owned())
 }
 
-pub fn save_browser_recording(webview: Window, bytes: &[u8]) -> Result<String, String> {
+#[tauri::command(async)]
+pub fn save_browser_recording(webview: Window, video: Upload) -> Result<String, String> {
     own_window(&webview)?;
-    save(&crate::media::download_folder()?, bytes)
+    save(&crate::media::download_folder()?, &video.bytes)
 }
 
+#[tauri::command]
 pub fn reveal_browser_recording(webview: Window, path: String) -> Result<(), String> {
     own_window(&webview)?;
     let file = std::path::Path::new(&path);

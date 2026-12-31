@@ -10,6 +10,7 @@ import { composing } from "./keys";
 import { accountLabels, useSessionPlugins } from "./plugin-status";
 import { cliAccounts } from "./providers";
 import { notify } from "./add-project-toasts";
+import { useTranslation } from "./internationalization";
 import { SessionAccounts } from "./session-accounts";
 import { SessionModels } from "./session-models";
 import { SessionEffort } from "./session-effort";
@@ -41,6 +42,7 @@ export function SessionReplyDialog({
   error: string;
   close: () => void;
 }) {
+  const t = useTranslation();
   const [query, filter] = useState("");
   const [copyState, setCopyState] = useState<"idle" | "copying" | "copied" | "failed">(reply.localCopy ?? "idle");
   const ref = useRef<HTMLDivElement>(null);
@@ -556,7 +558,7 @@ export function SessionReplyDialog({
             )}
             {importing && (
               <>
-                <div ref={picker} role="group" aria-label="MCP servers" className="max-h-[36vh] overflow-auto">
+                <div ref={picker} role="group" aria-label={t("MCP servers")} className="max-h-[36vh] overflow-auto">
                   {candidates.map((row, index) => (
                     <button
                       key={row.command}
@@ -645,13 +647,13 @@ export function SessionReplyDialog({
                             variant="ghost"
                             size="sm"
                             disabled={pending}
-                            aria-label={"Remove " + choice.label}
+                            aria-label={t("Remove {label}", { label: choice.label })}
                             title="Remove worktree (D)"
                             onClick={() => {
                               if (choice.remove) run(choice.remove);
                             }}
                           >
-                            Remove
+                            {t("Remove")}
                           </Button>
                         )}
                       </div>
@@ -662,7 +664,7 @@ export function SessionReplyDialog({
               </div>
             )}
             {warning && <p role="status">{warning}</p>}
-            {pending && <p role="status">Waiting for Agent…</p>}
+            {pending && <p role="status">{t("Waiting for Agent…")}</p>}
             {(error || copyState === "failed") && (
               <p role="alert" className="text-danger">
                 {error || "Could not write to the clipboard. Allow clipboard access and try again."}
@@ -678,13 +680,13 @@ export function SessionReplyDialog({
                 {copyState === "failed"
                   ? "Retry copy"
                   : copyState === "copied"
-                    ? "Copied"
+                    ? t("Copied")
                     : copyState === "copying"
-                      ? "Copying…"
-                      : "Copy"}
+                      ? t("Copying…")
+                      : t("Copy")}
               </Button>
               <Button size="sm" onClick={close}>
-                Done
+                {t("Done")}
               </Button>
             </div>
           </div>

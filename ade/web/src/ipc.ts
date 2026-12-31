@@ -95,9 +95,14 @@ export type {
 export const appVersion = () => invoke<string>("version");
 
 export const deviceName = () => invoke<string | null>("environment_device_name");
+/** What the app was started for (`ade/src/main.rs`). */
+interface LaunchInfo {
+  bench: "start" | "streams" | "terminal" | null;
+  /** This app as a fake ACP agent, for the benches. */
+  fake_agent: [string, string];
+  phones: boolean;
+}
 
-/** What the window's page heard of its start. The native window took its place, so no Rust type gives it any more. */
-type LaunchInfo = { bench: "start" | "streams" | "terminal" | null; fake_agent: string[]; phones: boolean };
 export const launchInfo = () => invoke<LaunchInfo>("launch");
 
 export const reportFirstPaint = () => invoke("first_paint", { userAgent: navigator.userAgent });
@@ -205,7 +210,7 @@ export async function snapshotWindow(id: number) {
   const files = await invoke<[string, string][]>("snapshot_window", { id });
   return files.map(
     ([name, data]) =>
-      new File([Uint8Array.fromBase64(data)], name, {
+      new File([Uint8Array.from(atob(data), (byte) => byte.charCodeAt(0))], name, {
         type: name.endsWith(".png") ? "image/png" : "text/markdown",
       }),
   );
@@ -523,6 +528,20 @@ export const activity = () => invoke<ActivityEntry[]>("activity");
 /** The unread count on the app's icon. */
 export const setBadge = (count: number) => invoke("set_badge", { count });
 
+/** The paths of the files of the drop the page handles now (`file-drop.ts`). */
+export const droppedFiles = () => invoke<string[]>("dropped_files");
+/** The paths of the files a file manager put on the clipboard. */
+export const copiedFiles = () => invoke<string[]>("copied_files");
+/** The bytes of one of those files. */
+export const copiedFile = (path: string) => invoke<ArrayBuffer>("copied_file", { path });
+
+/** The key each item of the app's menu has, by its action; null for none (`menu-keys.ts`). */
+export const menuKeys = (keys: Record<string, string | null>) => invoke("menu_keys", { keys });
+
+/** What the system draws around the page follows the interface: null as the system is set. */
+export const pressTitleTwice = () => invoke("press_title_twice");
+export const windowTheme = (theme: "light" | "dark" | null) => invoke("window_theme", { theme });
+
 /**
  * Puts `dragged` just above `target`, filed into `section` when the drop names one. `from` is the section it was shown
  * in: a session filed elsewhere meanwhile stays there.
@@ -546,3 +565,6 @@ export const setProject = (path: string, change: { hidden?: boolean; pinned?: bo
 
 /** The branch of `cwd` and the pull request open from it. */
 export const sessionCard = (cwd: string, branchOnly = false) => invoke<Card>("session_card", { cwd, branchOnly });
+
+/** The model a session's agent runs; null before the agent has told of any. */
+export const sessionModel = (id: string) => invoke<string | null>("session_model", { id });

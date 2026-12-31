@@ -105,12 +105,23 @@ export function Backdrop({ scene, cell = CELL }: { scene: SceneId; cell?: number
 
     draw();
     const observer = new ResizeObserver(draw);
-    // The size in pixels of the display changes with its scale too, as when the window moves to another display.
-    observer.observe(box, { box: "device-pixel-content-box" });
+    observer.observe(box);
+    // The scale changes when the window moves to another display. A media query only answers for the scale it names.
+    let scale: MediaQueryList;
+    const watchScale = () => {
+      scale = matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+      scale.addEventListener("change", rescaled, { once: true });
+    };
+    const rescaled = () => {
+      draw();
+      watchScale();
+    };
+    watchScale();
     const painted = onThemePainted(paint);
     return () => {
       gone = true;
       observer.disconnect();
+      scale.removeEventListener("change", rescaled);
       painted();
     };
   }, [scene, cell]);

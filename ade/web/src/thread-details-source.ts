@@ -3,7 +3,7 @@ import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
 import { callsOf, type Call, type Thread } from "./thread";
 import type { PlanEntry } from "./ipc";
-import { modelProvider } from "./model-picker";
+import { modelProvider } from "./composer-models";
 import { sessionLimits } from "./providers-ipc";
 
 export type TurnPace = { seconds: number; output: number; cached: number; read: number };
@@ -45,6 +45,13 @@ export type AgentRun = {
   /** The subagents it started itself. */
   children: AgentRun[];
 };
+
+/** Who serves the current model, as Agent describes it. */
+export function providerOf(config: Thread["config"]) {
+  const model = config.find((option) => option.category === "model");
+  const choice = model?.choices.find((option) => option.value === model.current);
+  return choice ? modelProvider(choice) : "";
+}
 
 export const flatRuns = (runs: AgentRun[]): AgentRun[] => runs.flatMap((run) => [run, ...flatRuns(run.children)]);
 
@@ -126,9 +133,7 @@ export function useThreadDetailsSource(id: string, thread: Thread, working: bool
   // As text, so streamed words that change no subagent publish nothing.
   const agents = useMemo(() => JSON.stringify(agentRuns(thread.rows)), [thread.rows]);
   const pace = useMemo(() => lastPace(thread.rows), [thread.rows]);
-  const model = thread.config.find((option) => option.category === "model");
-  const choice = model?.choices.find((option) => option.value === model.current);
-  const provider = choice ? modelProvider(choice) : "";
+  const provider = providerOf(thread.config);
   useEffect(() => {
     client.setQueryData<Source>(key(id), {
       agents: JSON.parse(agents) as AgentRun[],

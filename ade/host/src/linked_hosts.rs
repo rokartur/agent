@@ -410,12 +410,14 @@ async fn changed(state: State<'_, LinkedHosts>, work: impl FnOnce(&Hosts) -> Res
     .await
 }
 
+#[tauri::command]
 pub async fn linked_hosts_view(state: State<'_, LinkedHosts>) -> Result<LinkedHostsView, String> {
     blocking(state.hosts.clone(), |hosts| Ok(hosts.view())).await
 }
 
 /// Turns linked environments on or off here. Off refuses every other computer at once and stops every look; the links
 /// stay, and work again when it is turned back on.
+#[tauri::command]
 pub async fn linked_hosts_enable(state: State<'_, LinkedHosts>, enabled: bool) -> Result<LinkedHostsView, String> {
     if !enabled {
         for stop in state.follows.lock().unwrap().values() {
@@ -427,6 +429,7 @@ pub async fn linked_hosts_enable(state: State<'_, LinkedHosts>, enabled: bool) -
 
 /// Links this computer to the one at `address` with a pairing code made there. With `back`, that computer is linked to
 /// this one too, with that access, as T3 Code's "Also link back" does.
+#[tauri::command]
 pub async fn linked_hosts_link(state: State<'_, LinkedHosts>, address: String, code: String, access: Access, pr: Pr, back: Option<Access>) -> Result<LinkResult, String> {
     blocking(state.hosts.clone(), move |hosts| {
         let linked = hosts.link(&address, &code, access, pr, None).map_err(|failure| failure.message().to_string())?;
@@ -455,6 +458,7 @@ pub(crate) fn owner_link(app: &AppHandle, text: &str, access: Access) -> Result<
 }
 
 /// "Link several…": one computer a line, `address code`, four at a time.
+#[tauri::command]
 pub async fn linked_hosts_link_batch(state: State<'_, LinkedHosts>, text: String, access: Access, pr: Pr) -> Result<BatchReport, String> {
     blocking(state.hosts.clone(), move |hosts| {
         hosts.active()?;
@@ -464,42 +468,51 @@ pub async fn linked_hosts_link_batch(state: State<'_, LinkedHosts>, text: String
 }
 
 /// Forgets a link here and tells the other computer, which ends it there too when it answers.
+#[tauri::command]
 pub async fn linked_hosts_forget(state: State<'_, LinkedHosts>, id: String) -> Result<Forgotten, String> {
     blocking(state.hosts.clone(), move |hosts| hosts.forget(&id)).await
 }
 
+#[tauri::command]
 pub async fn linked_hosts_describe(state: State<'_, LinkedHosts>, id: String, name: String, icon: String) -> Result<LinkedHostsView, String> {
     changed(state, move |hosts| hosts.describe(&id, &name, &icon)).await
 }
 
 /// How often new sessions start on a linked computer, or here with `local`, when the load is balanced.
+#[tauri::command]
 pub async fn linked_hosts_weigh(state: State<'_, LinkedHosts>, id: String, weight: u8) -> Result<LinkedHostsView, String> {
     changed(state, move |hosts| hosts.weigh(&id, weight)).await
 }
 
+#[tauri::command]
 pub async fn linked_hosts_balance(state: State<'_, LinkedHosts>, enabled: bool) -> Result<LinkedHostsView, String> {
     changed(state, move |hosts| hosts.balance(enabled)).await
 }
 
 /// Pull request sharing with a linked computer, as this computer allows it.
+#[tauri::command]
 pub async fn linked_hosts_share_prs(state: State<'_, LinkedHosts>, id: String, pr: Pr) -> Result<LinkedHostsView, String> {
     changed(state, move |hosts| hosts.share_prs(&id, pr)).await
 }
 
 /// Adds a route to a link, kept once it proves it leads to that computer.
+#[tauri::command]
 pub async fn linked_hosts_add_route(state: State<'_, LinkedHosts>, id: String, address: String) -> Result<LinkedHostsView, String> {
     changed(state, move |hosts| hosts.add_route(&id, &address)).await
 }
 
+#[tauri::command]
 pub async fn linked_hosts_remove_route(state: State<'_, LinkedHosts>, id: String, address: String) -> Result<LinkedHostsView, String> {
     changed(state, move |hosts| hosts.remove_route(&id, &address)).await
 }
 
+#[tauri::command]
 pub async fn linked_hosts_reorder_routes(state: State<'_, LinkedHosts>, id: String, routes: Vec<String>) -> Result<LinkedHostsView, String> {
     changed(state, move |hosts| hosts.reorder_routes(&id, &routes)).await
 }
 
 /// Looks at every linked computer now: which route answers and how busy it is.
+#[tauri::command]
 pub async fn linked_hosts_check(state: State<'_, LinkedHosts>) -> Result<LinkedHostsView, String> {
     changed(state, |hosts| {
         hosts.active()?;
@@ -511,25 +524,30 @@ pub async fn linked_hosts_check(state: State<'_, LinkedHosts>) -> Result<LinkedH
 
 /// A code another computer links to this one with, for the access, pull request sharing and right to change this
 /// computer's settings given, shown once.
+#[tauri::command]
 pub async fn linked_hosts_invite(state: State<'_, LinkedHosts>, label: String, access: Access, pr: Pr, settings: Option<bool>) -> Result<InvitationTicket, String> {
     blocking(state.hosts.clone(), move |hosts| hosts.invite(&label, access, pr, settings.unwrap_or(false))).await
 }
 
 /// Takes back a linked computer's right to change this one's settings.
+#[tauri::command]
 pub async fn linked_hosts_withdraw_settings(state: State<'_, LinkedHosts>, id: String) -> Result<LinkedHostsView, String> {
     changed(state, move |hosts| hosts.withdraw_settings(&id)).await
 }
 
 /// The settings of a linked computer, or of this one without an `id`, that can be changed from another computer.
+#[tauri::command]
 pub async fn linked_hosts_settings(state: State<'_, LinkedHosts>, id: Option<String>, project: Option<String>) -> Result<HostSettings, String> {
     blocking(state.hosts.clone(), move |hosts| hosts.settings_of(id.as_deref(), project.as_deref())).await
 }
 
 /// Changes one of them. Nothing is retried: what the computer refused, or that it did not answer, is the error.
+#[tauri::command]
 pub async fn linked_hosts_change_settings(state: State<'_, LinkedHosts>, id: Option<String>, change: Change) -> Result<(), String> {
     blocking(state.hosts.clone(), move |hosts| hosts.change_settings(id.as_deref(), &change)).await
 }
 
+#[tauri::command]
 pub async fn linked_hosts_cancel_invite(state: State<'_, LinkedHosts>, id: String) -> Result<LinkedHostsView, String> {
     changed(state, move |hosts| {
         hosts.cancel_invite(&id);
@@ -539,16 +557,19 @@ pub async fn linked_hosts_cancel_invite(state: State<'_, LinkedHosts>, id: Strin
 }
 
 /// Revokes a computer's link to this one, and its client access client with it.
+#[tauri::command]
 pub async fn linked_hosts_revoke_inbound(state: State<'_, LinkedHosts>, id: String) -> Result<LinkedHostsView, String> {
     changed(state, move |hosts| hosts.revoke_inbound(&id)).await
 }
 
 /// Pull request sharing with a computer linked to this one, as this computer allows it.
+#[tauri::command]
 pub async fn linked_hosts_inbound_pr(state: State<'_, LinkedHosts>, id: String, pr: Pr) -> Result<LinkedHostsView, String> {
     changed(state, move |hosts| hosts.share_prs_inbound(&id, pr)).await
 }
 
 /// Where a new session would start when the load is balanced, and why.
+#[tauri::command]
 pub async fn linked_hosts_place(state: State<'_, LinkedHosts>) -> Result<Placement, String> {
     blocking(state.hosts.clone(), |hosts| Ok(hosts.place())).await
 }
@@ -569,15 +590,18 @@ pub(crate) fn pressure(app: &AppHandle, id: &str) -> Result<crate::diagnostics::
     Ok(report)
 }
 
+#[tauri::command]
 pub async fn linked_hosts_sessions(state: State<'_, LinkedHosts>, id: String) -> Result<Value, String> {
     blocking(state.hosts.clone(), move |hosts| hosts.call(&id, "sessions", json!({}))).await
 }
 
+#[tauri::command]
 pub async fn linked_hosts_projects(state: State<'_, LinkedHosts>, id: String) -> Result<Value, String> {
     blocking(state.hosts.clone(), move |hosts| hosts.call(&id, "projects", json!({}))).await
 }
 
 /// Starts a session on a linked computer for the owner of this one: it runs in no more than the link's access there.
+#[tauri::command]
 pub async fn linked_hosts_start(state: State<'_, LinkedHosts>, id: String, prompt: String, cwd: String, command: Vec<String>) -> Result<Value, String> {
     blocking(state.hosts.clone(), move |hosts| {
         let started = hosts.call(&id, "start", json!({"command": command, "cwd": cwd, "ceiling": "full-access", "requestId": secret::id()?, "prompt": prompt, "key": secret::id()?}))?;
@@ -589,19 +613,23 @@ pub async fn linked_hosts_start(state: State<'_, LinkedHosts>, id: String, promp
     .await
 }
 
+#[tauri::command]
 pub async fn linked_hosts_send(state: State<'_, LinkedHosts>, id: String, session: String, text: String) -> Result<(), String> {
     blocking(state.hosts.clone(), move |hosts| hosts.call(&id, "send", json!({"id": session, "text": text, "ceiling": "full-access", "key": secret::id()?})).map(drop)).await
 }
 
+#[tauri::command]
 pub async fn linked_hosts_stop(state: State<'_, LinkedHosts>, id: String, session: String) -> Result<(), String> {
     blocking(state.hosts.clone(), move |hosts| hosts.call(&id, "stop", json!({"id": session})).map(drop)).await
 }
 
+#[tauri::command]
 pub async fn linked_hosts_records(state: State<'_, LinkedHosts>, id: String, session: String, after: Option<u64>) -> Result<Value, String> {
     blocking(state.hosts.clone(), move |hosts| hosts.call(&id, "records", json!({"id": session, "after": after}))).await
 }
 
 /// Follows sessions of a linked computer: each change arrives as a `linked-hosts-session` event of the returned id.
+#[tauri::command]
 pub async fn linked_hosts_follow(app: AppHandle, state: State<'_, LinkedHosts>, id: String, sessions: Vec<String>) -> Result<String, String> {
     state.hosts.active()?;
     let follow = secret::id()?;
@@ -631,6 +659,7 @@ pub async fn linked_hosts_follow(app: AppHandle, state: State<'_, LinkedHosts>, 
     Ok(follow)
 }
 
+#[tauri::command]
 pub async fn linked_hosts_unfollow(state: State<'_, LinkedHosts>, follow: String) -> Result<(), String> {
     if let Some(stop) = state.follows.lock().unwrap().remove(&follow) {
         stop.store(true, Ordering::Relaxed);
@@ -639,6 +668,7 @@ pub async fn linked_hosts_unfollow(state: State<'_, LinkedHosts>, follow: String
 }
 
 /// The agents' requests to link a computer: those of `session`, or every one.
+#[tauri::command]
 pub async fn linked_hosts_requests(state: State<'_, LinkedHosts>, session: Option<String>) -> Result<Vec<RequestView>, String> {
     blocking(state.hosts.clone(), move |hosts| {
         Ok(match session {
@@ -650,16 +680,19 @@ pub async fn linked_hosts_requests(state: State<'_, LinkedHosts>, session: Optio
 }
 
 /// The owner's answer to an agent's request: link a computer, choose one already linked, or decline.
+#[tauri::command]
 pub async fn linked_hosts_answer_request(state: State<'_, LinkedHosts>, id: String, answer: Answer) -> Result<RequestView, String> {
     blocking(state.hosts.clone(), move |hosts| hosts.answer_request(&id, answer)).await
 }
 
 /// Reads or changes pull requests through a linked computer, when both computers share them for this link.
+#[tauri::command]
 pub async fn linked_hosts_pr(state: State<'_, LinkedHosts>, id: String, method: String, params: Value) -> Result<Value, String> {
     blocking(state.hosts.clone(), move |hosts| hosts.pr_call(&id, &method, params)).await
 }
 
 /// A one-time pairing link for this window on a linked computer, for a link with full access: the window opens it.
+#[tauri::command]
 pub async fn linked_hosts_connect(state: State<'_, LinkedHosts>, id: String) -> Result<Value, String> {
     blocking(state.hosts.clone(), move |hosts| hosts.connect(&id)).await
 }

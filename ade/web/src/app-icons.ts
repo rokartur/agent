@@ -1,6 +1,6 @@
 // The icons Agent can have: its own mark or a bot's figure, white on black, black on white or in a color on black, near
 // or far, and in a mood. `app-icon-drawing.ts` knows where everything goes: `scripts/app-icons.ts` renders the bodies
-// with Apple's Icon Composer into `ade/assets/app-icons`, and the app adds the eyes (`ui/appearance/icons.rs`).
+// with Apple's Icon Composer into `public/app-icons`, and the app adds the eyes.
 import { DRAWING_NAMES } from "./bots-figures";
 
 /** The top and the bottom of a figure. Livelier than the bots' own colors, which are toned down to be read at 14 px. */
@@ -57,6 +57,7 @@ export function partsOf(icon: AppIcon): IconParts {
 export const ICON_BODIES: readonly IconBody[] = SHAPE_NAMES.flatMap((shape) =>
   TONE_NAMES.flatMap((tone) => DISTANCES.map((distance) => `${shape}-${tone}-${distance}` as const)),
 );
+export const bodyPicture = ({ shape, tone, distance }: IconParts) => `/app-icons/${shape}-${tone}-${distance}.webp`;
 export const APP_ICONS: readonly AppIcon[] = ICON_BODIES.flatMap((body) =>
   MOODS.map((mood) => `${body}-${mood}` as const),
 );

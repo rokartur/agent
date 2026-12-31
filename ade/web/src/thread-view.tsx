@@ -30,6 +30,7 @@ import { useFeedbackRequests, type FeedbackRequest } from "./diagnostics-ipc";
 import { FEEDBACK_TRACKER_URL } from "./diagnostics-model";
 import { FindBar } from "./find-bar";
 import { Icon } from "./icon";
+import { useLocale, type LocaleState, useTranslation } from "./internationalization";
 import { PanelText } from "./panel-text";
 import { pushHooks } from "./push-hooks";
 import { secretOutcome, secretRequest } from "./secret-request";
@@ -168,7 +169,7 @@ type Props = {
    * summary". */
   canSummarizeFork?: boolean;
   /** Cite in the selection bar; false when the composer took no citation, which keeps the selection. */
-  onCite?: (citation: Citation) => boolean | void;
+  onCite?: (citation: Citation, cited: Range) => boolean | void;
   /** "Ask in side chat" in the selection bar: a side chat with the quote in its draft, sent by nobody. */
   onAskInSideChat?: (citation: Citation) => void;
   /** "Reply to this response": the reply quoted in the composer. */
@@ -187,6 +188,7 @@ type Props = {
 
 /** A session's transcript: a virtualized list that follows new output while it is scrolled to the end. */
 export function ThreadView(props: Props) {
+  const t = useTranslation();
   const {
     session,
     openBrowser,
@@ -208,6 +210,8 @@ export function ThreadView(props: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const scrolledTo = useRef(0);
+  // The user's last wheel or key turned up. A slow scroll up stands still between its steps, still near the end.
+  const turnedUp = useRef(false);
   const [behind, setBehind] = useState(false);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [override, setOverride] = useState<boolean>();
@@ -578,7 +582,7 @@ export function ThreadView(props: Props) {
   const citable = pickedRow !== undefined && isCurrent(pickedRow);
   const cite = () => {
     if (!picked || !onCite || !citable || picked.text.length > CITATION_MAX) return false;
-    if (onCite(quote(picked.text)) === false) return false;
+    if (onCite(quote(picked.text), picked.range) === false) return false;
     document.getSelection()?.removeAllRanges();
     setPicked(null);
     return true;
@@ -674,7 +678,7 @@ export function ThreadView(props: Props) {
   const linkItems: ContextMenuItem[] = menuHref
     ? linkMenu(menuHref, openBrowser !== undefined).map(({ action, label }) => ({
         id: menuLink?.image && action === "copy-link" ? "copy-url" : action,
-        label: menuLink?.image && action === "copy-link" ? "Copy URL" : label,
+        label: menuLink?.image && action === "copy-link" ? t("Copy URL") : t(label),
         onSelect: () => {
           const url = webUrl(menuHref);
           if (action === "open-in-browser") openBrowser?.(url);
@@ -718,15 +722,21 @@ export function ThreadView(props: Props) {
           // than its estimate, which on a slow machine left the follow off before the thread reached its end.
           onWheel={(event) => {
             letGo();
+            if (event.deltaY) turnedUp.current = event.deltaY < 0;
             if (event.deltaY < 0) following.current = false;
           }}
           onTouchMove={() => {
             letGo();
+            turnedUp.current = false;
             following.current = false;
           }}
           onKeyDown={(event) => {
-            if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key)) letGo();
-            if (["ArrowUp", "PageUp", "Home"].includes(event.key)) following.current = false;
+            if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key)) {
+              letGo();
+              turnedUp.current =
+                ["ArrowUp", "PageUp", "Home"].includes(event.key) || (event.key === " " && event.shiftKey);
+              if (turnedUp.current) following.current = false;
+            }
             // T3 Code: Tab from a selection moves to its bar.
             if (event.key === "Tab" && !event.shiftKey && toolbar.current) {
               const first = toolbar.current.querySelector<HTMLButtonElement>("button:not(:disabled)");
@@ -742,6 +752,7 @@ export function ThreadView(props: Props) {
             // A press on the scrollbar lands on the scroller itself.
             if (event.target === event.currentTarget) {
               letGo();
+              turnedUp.current = false;
               following.current = false;
             }
           }}
@@ -752,17 +763,13 @@ export function ThreadView(props: Props) {
               element.scrollHeight - roomRef.current - element.scrollTop - element.clientHeight < FOLLOW_SLACK;
             const held = anchored.current?.held ?? false;
             // The first steps up are still within the slack. To follow again there would take the user back down.
-            const up = element.scrollTop < scrolledTo.current;
+            const up = turnedUp.current || element.scrollTop < scrolledTo.current;
             scrolledTo.current = element.scrollTop;
             if (atEnd && !held && !up) follow();
             setBehind(!atEnd && !held);
             if (picked) reselect.current();
           }}
-          onScrollEnd={(event) => {
-            const element = event.currentTarget;
-            const left = element.scrollHeight - roomRef.current - element.scrollTop - element.clientHeight;
-            if (left < FOLLOW_SLACK && !anchored.current?.held) follow();
-          }}
+
           // A formula copies as its TeX.
           onCopy={(event) => {
             const selection = document.getSelection();
@@ -861,7 +868,9 @@ export function ThreadView(props: Props) {
             label="Find in thread"
             inputRef={findInput}
             query={find.query}
-            count={find.query === "" ? "" : matches.length === 0 ? "No matches" : `${find.at + 1} of ${matches.length}`}
+            count={
+              find.query === "" ? "" : matches.length === 0 ? t("No matches") : `${find.at + 1} of ${matches.length}`
+            }
             onQuery={(query) => setFind({ query, at: 0 })}
             onStep={stepFind}
             onClose={closeFind}
@@ -874,7 +883,7 @@ export function ThreadView(props: Props) {
             className="absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-full border border-border bg-surface px-3 py-1 text-xs shadow-sm"
           >
             <Icon name="arrow-down" />
-            Scroll to bottom
+            {t("Scroll to bottom")}
           </button>
         )}
         {picked && pickedRow && (
@@ -955,8 +964,8 @@ export function ThreadView(props: Props) {
         {turns !== null && canSummarizeFork && (
           <Menu>
             <MenuTrigger
-              aria-label="More actions"
-              title="More actions"
+              aria-label={t("More actions")}
+              title={t("More actions")}
               className="flex size-6 items-center justify-center rounded-md text-secondary hover:bg-surface-muted hover:text-foreground"
             >
               <Icon name="ellipsis" className="size-3.5" />
@@ -1010,6 +1019,7 @@ function rowPad(row: Row, actions: boolean) {
 /** Under a prompt or a reply, shown on hover or focus: a prompt's at its bubble's end with the time it was sent, as T3
  * Code's user message row, a reply's under its start, as its assistant message meta row. */
 function RowActions({ side, at, children }: { side: "start" | "end"; at?: number; children: ReactNode }) {
+  const locale = useLocale();
   return (
     <div
       data-find-ignore=""
@@ -1018,23 +1028,23 @@ function RowActions({ side, at, children }: { side: "start" | "end"; at?: number
         side === "end" ? "ms-auto mt-1 w-full max-w-[80%] justify-end gap-0.5 pe-1" : "mt-1.5 gap-2 px-1",
       )}
     >
-      {at !== undefined && <span className="px-1 text-muted">{clock(at)}</span>}
+      {at !== undefined && <span className="px-1 text-muted">{clock(at, locale)}</span>}
       {children}
     </div>
   );
 }
 
 /** When a prompt was sent, as T3 Code stamps its rows: the time on its day, "yesterday at" it, or after the date. */
-function clock(at: number, now = Date.now()) {
+function clock(at: number, locale: LocaleState, now = Date.now()) {
   const date = new Date(at);
-  const time = date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  const time = locale.time(date);
   const day = (when: Date) => Math.floor((when.getTime() - when.getTimezoneOffset() * 60_000) / 86_400_000);
   const today = new Date(now);
   const days = day(today) - day(date);
   if (days <= 0) return time;
   if (days === 1) return `yesterday at ${time}`;
   const year = date.getFullYear() === today.getFullYear() ? {} : { year: "numeric" as const };
-  return `${date.toLocaleDateString(undefined, { ...year, month: "numeric", day: "numeric" })} ${time}`;
+  return `${date.toLocaleDateString(locale.formattingLocale, { ...year, month: "numeric", day: "numeric" })} ${time}`;
 }
 
 /** The reports the agent filed in a turn, under its last row. */
@@ -1303,13 +1313,14 @@ type RowProps = Pick<Props, "allowLocalImages" | "cwd" | "session" | "openBrowse
 /** The screen-reader heading T3 Code gives each message, outside the text find and copy read. */
 function Author({ children }: { children: string }) {
   return (
-    <h3 data-find-ignore="" className="sr-only">
+    <h3 data-find-ignore="" className="sr-only select-none">
       {children}
     </h3>
   );
 }
 
 function LinkDecision({ session, row }: { session: string; row: Extract<Row, { kind: "link_request" }> }) {
+  const t = useTranslation();
   const client = useQueryClient();
   const decision = useMutation({
     mutationFn: (linked: boolean) => answerForgeLink(session, row.link, row.number, row.seq!, linked),
@@ -1324,14 +1335,14 @@ function LinkDecision({ session, row }: { session: string; row: Extract<Row, { k
   if (row.answer !== null || decision.isSuccess)
     return <span className="text-secondary">{(row.answer ?? decision.variables) ? "Linked" : "Dismissed"}</span>;
   if (row.seq === undefined || !["pr", "issue"].includes(row.link) || row.number < 1)
-    return <span className="text-secondary">Unavailable</span>;
+    return <span className="text-secondary">{t("Unavailable")}</span>;
   return (
     <div className="flex flex-wrap gap-1">
       <Button size="sm" variant="secondary" disabled={decision.isPending} onClick={() => decision.mutate(true)}>
-        Link
+        {t("Link")}
       </Button>
       <Button size="sm" variant="ghost" disabled={decision.isPending} onClick={() => decision.mutate(false)}>
-        Dismiss
+        {t("Dismiss")}
       </Button>
       {decision.isError && (
         <span role="alert" className="text-danger">
@@ -1362,6 +1373,8 @@ const RowView = memo(function RowView({
   onOpenDiff,
   onRetry,
 }: RowProps) {
+  const t = useTranslation();
+  const locale = useLocale();
   const isOpen = (part?: number) =>
     expanded !== openKeys.split(" ").includes(part === undefined ? `${row.id}` : `${row.id}:${part}`);
   const flip = (part?: number) => toggle(part === undefined ? `${row.id}` : `${row.id}:${part}`);
@@ -1381,21 +1394,21 @@ const RowView = memo(function RowView({
     case "user":
       return (
         <>
-          <Author>You</Author>
+          <Author>{t("You")}</Author>
           <UserRow cwd={cwd} text={row.text} attachments={row.attachments} open={isOpen()} onFold={() => flip()} />
         </>
       );
     case "text":
       return (
         <>
-          <Author>Agent</Author>
+          <Author>{t("Agent")}</Author>
           <TextRow text={row.text} streaming={streaming} mode={streamingMode} markdown={markdown} />
         </>
       );
     case "sent":
       return (
         <>
-          <Author>Agent</Author>
+          <Author>{t("Agent")}</Author>
           <div data-cite-source="" className="transcript-markdown px-1 py-0.5">
             <TranscriptMarkdown text={row.text} options={markdown} />
           </div>
@@ -1542,7 +1555,7 @@ const RowView = memo(function RowView({
       return (
         <Card>
           <div data-cite-source="" className="flex flex-col gap-2">
-            <p className="text-[13px] font-medium">Tasks</p>
+            <p className="text-[13px] font-medium">{t("Tasks")}</p>
             {row.entries.map((entry, ix) => (
               <div key={ix} className="flex items-center gap-2 text-[13px]">
                 <Icon
@@ -1658,11 +1671,11 @@ const RowView = memo(function RowView({
                 className="flex h-6 shrink-0 items-center gap-1 rounded-md px-2 text-xs text-foreground hover:bg-surface-muted"
               >
                 <Icon name="refresh-cw" className="size-3.5" />
-                Retry
+                {t("Retry")}
               </button>
             )}
             {row.at !== undefined && (
-              <span className="shrink-0 pt-0.5 text-xs text-muted tabular-nums">{clock(row.at)}</span>
+              <span className="shrink-0 pt-0.5 text-xs text-muted tabular-nums">{clock(row.at, locale)}</span>
             )}
           </div>
           <p className="ms-7.5 py-1 text-sm leading-[1.625] [overflow-wrap:anywhere] whitespace-pre-wrap text-foreground/80">
@@ -1697,6 +1710,7 @@ function UserRow({
   open: boolean;
   onFold: () => void;
 }) {
+  const t = useTranslation();
   const lines = text.split("\n");
   const long = lines.length > FOLD_AFTER;
   const comments = promptComments(text);
@@ -1720,7 +1734,7 @@ function UserRow({
             <p className="whitespace-pre-wrap">{long && !open ? lines.slice(0, FOLDED_LINES).join("\n") : text}</p>
             {long && (
               <button type="button" onClick={onFold} className="pt-1 text-xs text-secondary">
-                {open ? "Show less" : "Show more"}
+                {open ? t("Show less") : t("Show more")}
               </button>
             )}
           </>
@@ -1760,6 +1774,7 @@ function MentionChip({ mention }: { mention: Mention }) {
 }
 
 function SessionMention({ id }: { id: string }) {
+  const t = useTranslation();
   const { data, isSuccess } = useQuery({
     queryKey: ["sessions"],
     queryFn: sessions,
@@ -1769,12 +1784,12 @@ function SessionMention({ id }: { id: string }) {
   if (!data)
     return (
       <span data-unavailable={isSuccess ? "" : undefined}>
-        <Chip icon="inbox" label={isSuccess ? "Session unavailable" : "Session"} />
+        <Chip icon="inbox" label={isSuccess ? "Session unavailable" : t("Session")} />
       </span>
     );
   return (
     <a href={`ade://session/${id}`}>
-      <Chip icon="inbox" label={data.title || "Session"} />
+      <Chip icon="inbox" label={data.title || t("Session")} />
     </a>
   );
 }
@@ -1802,7 +1817,7 @@ function TextRow({
   markdown: MarkdownOptions;
 }) {
   const paced = useSmoothText(text, { streaming: streaming && mode === "live" });
-  // A completed reply is available even when CEF throttles animation frames in a background window.
+  // A completed reply is available even when the web view stops animation frames in a hidden window.
   const visible = visibleText(streaming && mode === "live" ? paced.text : text, mode, streaming);
   const { finished, tail } = useMemo(() => finishedBlocks(visible), [visible]);
   return (
@@ -2112,6 +2127,7 @@ function FooterRow({
   folded: boolean;
   onFold?: () => void;
 }) {
+  const t = useTranslation();
   const reduced = useSyncExternalStore(
     subscribeAppearance,
     () => appearanceSnapshot().reducedMotion,
@@ -2169,7 +2185,11 @@ function FooterRow({
               title={timing ? "Uncached input and output tokens" : undefined}
             >{`${count(timing ? ended.tokens.input : read(ended.tokens))} in, ${count(ended.tokens.output)} out`}</span>
           )}
-          {timing && <span>Session {duration(timing.session)}</span>}
+          {timing && (
+            <span>
+              {t("Session")} {duration(timing.session)}
+            </span>
+          )}
           {ended.cost !== null && ended.cost >= 0.0005 && <span>${ended.cost.toFixed(3)}</span>}
           {compacted && <span>compacted</span>}
         </span>

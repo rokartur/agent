@@ -11,7 +11,10 @@ import { useQuery } from "@tanstack/react-query";
 import { cn } from "cn";
 import { useState } from "react";
 import { Brand, Icon } from "./icon";
+import { titled } from "./key-title";
+import { useKeys } from "./keys";
 import { externalEditors, openInEditor, type EditorsInfo, type RevealKind } from "./file-preview-ipc";
+import { useTranslation } from "./internationalization";
 
 /** T3 Code's `EDITORS` (packages/contracts/src/editor.ts), in its order. */
 export const EDITORS = [
@@ -225,7 +228,9 @@ export function OpenInPicker({
   blockDefaultApp?: boolean;
   displayMode?: "panel" | "toolbar";
 }) {
+  const t = useTranslation();
   const editors = useEditors(remote);
+  const favoriteKey = useKeys().get("ade::OpenFavoriteEditor");
   const [error, setError] = useState("");
   const [favorite, setFavorite] = useState<EditorId | null>(null);
   const info = editors.data;
@@ -248,7 +253,7 @@ export function OpenInPicker({
   };
   const items: DropdownItem[] =
     options.length === 0
-      ? [{ label: editors.isError ? "Could not look for editors" : "No installed editors found", disabled: true }]
+      ? [{ label: editors.isError ? t("Could not look for editors") : t("No installed editors found"), disabled: true }]
       : options.map((option) => ({
           label: option.label,
           icon: <EditorGlyph id={option.id} />,
@@ -256,12 +261,12 @@ export function OpenInPicker({
           onSelect: () => open(option.id),
         }));
   const panel = displayMode === "panel";
-  const label = panel ? (primary ? `Open in ${primary.label}` : "Open in editor") : "Open";
+  const label = panel ? (primary ? `Open in ${primary.label}` : t("Open in editor")) : t("Open");
   return (
     <div className="min-w-0">
       <div
         role="group"
-        aria-label="Open in editor"
+        aria-label={t("Open in editor")}
         className={cn(
           "group/details-split flex items-center rounded-lg",
           panel ? cn("w-full", HOVER) : "h-6 w-[50px] border border-border",
@@ -270,8 +275,8 @@ export function OpenInPicker({
       >
         <button
           type="button"
-          aria-label={panel ? label : "Open in preferred editor"}
-          title={primary ? "Open in " + primary.label : label}
+          aria-label={panel ? label : t("Open in preferred editor")}
+          title={titled(primary ? "Open in " + primary.label : label, favoriteKey)}
           data-open-favorite-editor=""
           disabled={!primary || (primary.id === "file-manager" && blockDefaultApp)}
           onClick={() => primary && open(primary.id)}
@@ -286,8 +291,8 @@ export function OpenInPicker({
         />
         <DropdownMenuRoot>
           <DropdownMenuTrigger
-            label="Choose editor"
-            aria-label="Choose editor"
+            label={t("Choose editor")}
+            aria-label={t("Choose editor")}
             className={cn(
               "flex items-center justify-center self-stretch rounded-s-none rounded-e-lg border-0 bg-transparent p-0 dark:bg-transparent",
               panel ? "min-h-8 w-8" : "min-h-0! w-6",

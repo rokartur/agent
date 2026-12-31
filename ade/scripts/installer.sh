@@ -61,7 +61,6 @@ Priority: optional
 Maintainer: Artur Rok <rokartur@users.noreply.github.com>
 Homepage: https://agent.rokartur.com
 Depends: $depends, curl, xdg-utils
-Recommends: libvulkan1
 Installed-Size: $(du -sk $package | cut -f1)
 Description: Coding agents in one window
  Sessions, reviews and pull requests of coding agents on your own plans.

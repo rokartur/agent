@@ -1,11 +1,14 @@
-import { useVirtualizer } from "@tanstack/react-virtual";
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useVirtualizer, type Range as VisibleRange } from "@tanstack/react-virtual";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { archiveFolder, hexRow, previewSize, type ListedEntry } from "./file-preview-binary";
 import { PreviewImage } from "./file-preview-image";
+import { useRowCopy, withPinned } from "./file-row-copy";
+import { spanText } from "./file-row-text";
 import { previewKind } from "./file-preview-kind";
 import { Icon } from "./icon";
 import type { PreviewStat } from "./file-preview-ipc";
+import { useTranslation } from "./internationalization";
 
 export function ArchiveEntryPreview({ name, bytes }: { name: string; bytes: Uint8Array }) {
   const fallback = <EntryTextOrBytes name={name} bytes={bytes} />;
@@ -14,8 +17,16 @@ export function ArchiveEntryPreview({ name, bytes }: { name: string; bytes: Uint
 
 function EntryTextOrBytes({ name, bytes }: { name: string; bytes: Uint8Array }) {
   const scroll = useRef<HTMLDivElement>(null);
+  const count = Math.ceil(bytes.byteLength / 16);
+  const pinned = useRowCopy(scroll, {
+    count,
+    rows: "[data-index]",
+    rowOf: (row) => Number(row.dataset.index),
+    text: (span) => spanText(span, (row) => hexRow(bytes, row)),
+  });
   const rows = useVirtualizer({
-    count: Math.ceil(bytes.byteLength / 16),
+    count,
+    rangeExtractor: useCallback((range: VisibleRange) => withPinned(range, pinned), [pinned]),
     estimateSize: () => 18,
     getScrollElement: () => scroll.current,
     overscan: 12,
@@ -41,7 +52,7 @@ function EntryTextOrBytes({ name, bytes }: { name: string; bytes: Uint8Array }) 
       ) : (
         <div className="relative min-w-[80ch]" style={{ height: rows.getTotalSize() }}>
           {rows.getVirtualItems().map((row) => (
-            <pre className="absolute left-0" style={{ top: row.start }} key={row.key}>
+            <pre className="absolute left-0" style={{ top: row.start }} key={row.key} data-index={row.index}>
               {hexRow(bytes, row.index)}
             </pre>
           ))}
@@ -81,6 +92,7 @@ export function ArchiveRows({
   back: () => void;
   children?: ReactNode;
 }) {
+  const t = useTranslation();
   const scroller = useRef<HTMLDivElement>(null);
   const parent = useRef<HTMLButtonElement>(null);
   const origin = useRef<HTMLButtonElement>(null);
@@ -108,7 +120,7 @@ export function ArchiveRows({
     const target = origin.current?.isConnected ? origin.current : scroller.current;
     target?.focus({ preventScroll: true });
   };
-  const current = selected ?? (folder ? folder + "/" : volume || "Archive contents");
+  const current = selected ?? (folder ? folder + "/" : volume || t("Archive contents"));
   const visible = rows.getVirtualItems();
   const focusRow = (row: number) => {
     const target = scroller.current?.querySelector<HTMLButtonElement>(`[aria-rowindex="${row + 2}"] button`);
@@ -140,7 +152,7 @@ export function ArchiveRows({
           type="button"
           className="grid size-6 shrink-0 place-items-center rounded-md hover:bg-surface-muted disabled:opacity-40"
           disabled={!folder && selected === undefined}
-          aria-label={selected === undefined ? "Parent folder" : "Back to archive"}
+          aria-label={selected === undefined ? t("Parent folder") : t("Back to archive")}
           onClick={ascend}
         >
           <Icon name="chevron-left" className="size-3.5" />
@@ -152,12 +164,12 @@ export function ArchiveRows({
           {entries.length.toLocaleString("en-US")} {entries.length === 1 ? "entry" : "entries"} ·{" "}
           {previewSize(stat.size)}
         </span>
-        {encrypted && <span className="sr-only">Password-protected entries</span>}
+        {encrypted && <span className="sr-only">{t("Password-protected entries")}</span>}
         <button
           type="button"
           className="shrink-0 rounded-md px-1.5 py-0.5 text-secondary hover:bg-surface-muted"
-          title="Show bytes"
-          aria-label="Show bytes"
+          title={t("Show bytes")}
+          aria-label={t("Show bytes")}
           onClick={showBytes}
         >
           <span aria-hidden className="font-mono">
@@ -209,13 +221,13 @@ export function ArchiveRows({
             <thead className="sticky top-0 z-10 bg-background text-secondary">
               <tr>
                 <th scope="col" className="py-2 px-3 text-left font-normal">
-                  Name
+                  {t("Name")}
                 </th>
                 <th scope="col" className="w-20 py-2 px-3 text-right font-normal">
-                  Size
+                  {t("Size")}
                 </th>
                 <th scope="col" className="w-28 py-2 px-3 text-right font-normal">
-                  Modified
+                  {t("Modified")}
                 </th>
               </tr>
             </thead>
@@ -244,7 +256,7 @@ export function ArchiveRows({
                       ) : (
                         <button
                           type="button"
-                          aria-label={"Open " + entry.name}
+                          aria-label={t("Open {name}", { name: entry.name })}
                           title={entry.name}
                           className="flex w-full scroll-mt-8 items-center gap-2 px-3 py-2 text-left hover:text-primary focus-visible:[--focus-outline-offset:-2px]"
                           onClick={(event) => {
@@ -258,7 +270,7 @@ export function ArchiveRows({
                           <span className="truncate" dir="auto">
                             {entry.label}
                           </span>
-                          {entry.encrypted && <span className="text-secondary">Encrypted</span>}
+                          {entry.encrypted && <span className="text-secondary">{t("Encrypted")}</span>}
                         </button>
                       )}
                     </td>
@@ -278,7 +290,7 @@ export function ArchiveRows({
               )}
             </tbody>
           </table>
-          {!displayed.length && <p className="p-6 text-xs text-secondary">This folder is empty.</p>}
+          {!displayed.length && <p className="p-6 text-xs text-secondary">{t("This folder is empty.")}</p>}
         </div>
         {selected !== undefined && <div className="absolute inset-0 flex min-h-0 flex-col">{children}</div>}
       </div>

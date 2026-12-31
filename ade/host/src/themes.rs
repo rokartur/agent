@@ -474,6 +474,7 @@ pub fn start(app: &AppHandle) {
 }
 
 /// The themes published for this computer and the one set for its windows.
+#[tauri::command]
 pub fn themes(store: State<Mutex<Store>>) -> Result<Themes, String> {
     let (root, chosen) = {
         let store = store.lock().unwrap();
@@ -488,9 +489,10 @@ pub fn themes(store: State<Mutex<Store>>) -> Result<Themes, String> {
 }
 
 /// The bytes of a published theme's background, for the window to make an image of.
-pub async fn theme_background(store: State<'_, Mutex<Store>>, id: String) -> Result<Vec<u8>, String> {
+#[tauri::command]
+pub async fn theme_background(store: State<'_, Mutex<Store>>, id: String) -> Result<tauri::ipc::Response, String> {
     let root = store.lock().unwrap().root.clone();
-    image(&dir(&root), &id)
+    image(&dir(&root), &id).map(tauri::ipc::Response::new)
 }
 
 fn image(dir: &Path, id: &str) -> Result<Vec<u8>, String> {

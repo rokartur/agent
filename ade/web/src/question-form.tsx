@@ -14,14 +14,19 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ComponentProps,
   type KeyboardEvent as ReactKeyboardEvent,
+  type RefObject,
 } from "react";
 import { flushSync } from "react-dom";
 import "./activity-pill.css";
+import { DateField } from "./date-field";
+import { useFieldHeight } from "./field-height";
 import { Icon, ToolbarGlyph } from "./icon";
+import { useTranslation } from "./internationalization";
 import "./question-form.css";
 import { questionDrafts, type Address } from "./question-drafts";
-import { answerFilePolicy, type AnswerFilePolicy } from "./question-files";
+import { answerFilePolicy, clipboardFiles, type AnswerFilePolicy } from "./question-files";
 import { AnswerFileButton, AnswerFiles, answerDropTarget, useQuestionUploads } from "./question-uploads";
 import {
   answerFailure,
@@ -108,7 +113,7 @@ const DANGER = "text-[color-mix(in_srgb,var(--danger)_85%,var(--foreground))]";
 /** Around a library field: its message rows line up with the typed text and its error takes `DANGER`. */
 const FIELD = "pb-1 [&>div>span]:px-3 [&_[role=alert]]:text-[color-mix(in_srgb,var(--danger)_85%,var(--foreground))]";
 
-const EDITABLE = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
+const EDITABLE = 'input, textarea, select, .date-input, [contenteditable]:not([contenteditable="false"])';
 const POPUPS =
   '[role="dialog"], [aria-modal="true"], [role="menu"], [role="listbox"], [role="combobox"], [data-slot$="popup"]';
 
@@ -129,6 +134,7 @@ function Form({
   onStop?: () => void;
   controlsSlot?: Props["controlsSlot"];
 }) {
+  const t = useTranslation();
   const { questions, context, unsupported } = asked;
   const [initial] = useState(() => address && questionDrafts.read(address));
   const [index, setIndex] = useState(initial?.index ?? 0);
@@ -141,7 +147,8 @@ function Form({
   const secrets = useRef(new Map<string, string>());
   const root = useRef<HTMLElement>(null);
   const options = useRef<HTMLDivElement>(null);
-  const field = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
+  /** A date's field is the group of its segments. */
+  const field = useRef<HTMLInputElement | HTMLTextAreaElement | HTMLDivElement>(null);
   const controls = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLDivElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
@@ -242,7 +249,11 @@ function Form({
     clearTimer();
     setFollowing(false);
     const active = document.activeElement;
-    focusNext.current = options.current?.contains(active) ? "options" : field.current === active ? "field" : null;
+    focusNext.current = options.current?.contains(active)
+      ? "options"
+      : field.current?.contains(active)
+        ? "field"
+        : null;
     // The review takes Enter wherever the last answer was given from, short of a field outside the form.
     if (to === questions.length && (active === document.body || root.current?.contains(active)))
       focusNext.current = "options";
@@ -303,7 +314,7 @@ function Form({
     const replaced = before.text.trim() !== "" && next.text === "";
     if (replaced && asked.secret) {
       secrets.current.delete(asked.id);
-      if (field.current) field.current.value = "";
+      if (field.current instanceof HTMLInputElement) field.current.value = "";
       next = { ...next, aside: "" };
     }
     change(asked, next);
@@ -389,7 +400,7 @@ function Form({
     return () => document.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  const onFieldKey = (event: ReactKeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+  const onFieldKey = (event: ReactKeyboardEvent<HTMLElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     const line = event.currentTarget instanceof HTMLTextAreaElement;
     const breaks = event.key === "Enter" ? event.altKey : event.ctrlKey && event.key.toLowerCase() === "j";
@@ -431,13 +442,13 @@ function Form({
     step(event.currentTarget, event.key === "ArrowDown" ? 1 : -1);
   };
 
-  const header = question?.header ?? (reviewing ? "Review" : answerable ? "Confirm" : "Question");
+  const header = question?.header ?? (reviewing ? t("Review") : answerable ? t("Confirm") : "Question");
   const primary = busy
     ? status === "sent"
       ? "Sent"
       : "Submitting..."
     : !question
-      ? "Accept"
+      ? t("Accept")
       : !last
         ? "Next question"
         : index > 0
@@ -450,7 +461,7 @@ function Form({
   const editor = custom && !following;
   useLayoutEffect(() => {
     if (!editor || !controlsSlot) return;
-    controlsSlot(controls.current, field.current);
+    controlsSlot(controls.current, field.current as HTMLInputElement | HTMLTextAreaElement | null);
     return () => controlsSlot(null, null);
   }, [controlsSlot, editor, index]);
   const switchEditor = () => {
@@ -509,7 +520,7 @@ function Form({
             disabled={busy}
             onClick={() => send(DECLINE, "The question was not declined.")}
           >
-            Decline
+            {t("Decline")}
           </Button>
           <Button
             type="button"
@@ -541,7 +552,7 @@ function Form({
         {controlsSlot && editor && <div ref={controls} data-question-controls="" className="flex items-center gap-1" />}
         {index > 0 && (
           <Button size="sm" variant="secondary" disabled={busy} onClick={() => show(index - 1)}>
-            Previous
+            {t("Previous")}
           </Button>
         )}
         {answerable && !reviewing && (
@@ -562,7 +573,7 @@ function Form({
             variant="primary"
             type="button"
             className="question-stop size-7 p-0"
-            aria-label="Stop"
+            aria-label={t("Stop")}
             title="Stop generation"
             disabled={busy}
             onClick={onStop}
@@ -579,6 +590,8 @@ function Form({
       ref={root}
       onKeyDownCapture={(event) => {
         if (event.defaultPrevented || event.nativeEvent.isComposing || busy || following) return;
+        // The picker of a date has its own keys, Escape too.
+        if ((event.target as Element).closest('.date-input > [role="dialog"]')) return;
         if (event.key === "Escape" || panelCancel(event.nativeEvent)) {
           event.preventDefault();
           event.stopPropagation();
@@ -589,19 +602,15 @@ function Form({
           event.preventDefault();
           event.stopPropagation();
           if (event.repeat) return;
-          void (async () => {
-            const transfer = new DataTransfer();
-            for (const item of await navigator.clipboard.read()) {
-              const type = item.types.find((t) => t.startsWith("image/"));
-              if (type)
-                transfer.items.add(new File([await item.getType(type)], "clipboard." + type.slice(6), { type }));
-            }
-            if (root.current && transfer.files.length) uploads.add(index, transfer.files);
-          })().catch(() => setFailure("Could not paste the image. Check clipboard access and try again."));
+          const failed = () => setFailure("Could not paste the image. Check clipboard access and try again.");
+          void clipboardFiles().then((files) => {
+            if (!files.length) failed();
+            else if (root.current) uploads.add(index, files);
+          }, failed);
           return;
         }
         if (event.metaKey || event.altKey) return;
-        const onField = event.target === field.current;
+        const onField = field.current?.contains(event.target as Node) ?? false;
         const onOption = options.current?.contains(event.target as Node) ?? false;
         if (!onField && !onOption) return;
         const move = (to: number) => {
@@ -633,7 +642,14 @@ function Form({
           }
         }
         if (event.shiftKey) return;
-        const box = onField ? field.current : null;
+        if (onField && field.current instanceof HTMLDivElement) {
+          // With no question that way the arrow goes through the segments.
+          const to = index + (event.key === "ArrowLeft" ? -1 : 1);
+          const jumps = questions.length > 1 && to >= 0 && to <= questions.length && !draft?.text;
+          if (jumps && (event.key === "ArrowLeft" || event.key === "ArrowRight")) move(to);
+          return;
+        }
+        const box = onField ? (field.current as HTMLInputElement | HTMLTextAreaElement) : null;
         if ((event.key === "ArrowUp" || letter === "p") && box) {
           // Inside typed text the arrow moves by lines, and leaves the field once it has nowhere to go.
           const all = options.current?.querySelectorAll("button");
@@ -710,13 +726,13 @@ function Form({
                             ...files.filter((item) => item.question === ix).map((item) => item.file.name),
                           ]
                             .filter(Boolean)
-                            .join(", ") || "Not answered"}
+                            .join(", ") || t("Not answered")}
                         </dd>
                       </div>
                     ))}
                   </dl>
                   <div ref={options} role="group" aria-labelledby={textId} className="-ms-1.5 mt-1.5">
-                    {["Submit answers", "Cancel"].map((label, ix) => (
+                    {["Submit answers", t("Cancel")].map((label, ix) => (
                       <button
                         key={label}
                         type="button"
@@ -861,7 +877,7 @@ function Answer({
   onType,
   onKeyDown,
 }: {
-  ref: React.RefObject<HTMLInputElement | HTMLTextAreaElement | null>;
+  ref: React.RefObject<HTMLInputElement | HTMLTextAreaElement | HTMLDivElement | null>;
   question: Question;
   draft: Draft;
   /** What a secret field held before the user stepped to another question. */
@@ -870,11 +886,11 @@ function Answer({
   describedBy: string | undefined;
   disabled: boolean;
   onType: (text: string) => void;
-  onKeyDown: (event: ReactKeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => void;
+  onKeyDown: (event: ReactKeyboardEvent<HTMLElement>) => void;
 }) {
   const own = question.typed !== question.id;
   const shared = {
-    // Keep unsent answers out of Chromium's on-disk session restore data.
+    // Keep unsent answers out of the web view's session restore data on disk.
     autoComplete: "off",
     label: own ? "Your own answer" : question.header,
     hideLabel: true,
@@ -909,23 +925,31 @@ function Answer({
       </div>
     );
   const { kind, format } = question;
+  if (format === "date" || format === "date-time")
+    return (
+      <div className={FIELD}>
+        <DateField
+          ref={ref as React.RefObject<HTMLDivElement | null>}
+          kind={format === "date" ? "date" : "datetime"}
+          label={shared.label}
+          hideLabel
+          value={draft.text}
+          onChange={onType}
+          disabled={disabled}
+          error={shared.error}
+          describedBy={describedBy}
+          onKeyDown={onKeyDown}
+          className="min-h-[46px] rounded-none border-0 bg-transparent text-[15px]/[22px]"
+        />
+      </div>
+    );
   if (kind === "number" || format !== null)
     return (
       <div className={FIELD}>
         <Input
           {...shared}
           ref={ref as React.RefObject<HTMLInputElement | null>}
-          type={
-            kind === "number"
-              ? "text"
-              : format === "email"
-                ? "email"
-                : format === "uri"
-                  ? "url"
-                  : format === "date"
-                    ? "date"
-                    : "datetime-local"
-          }
+          type={kind === "number" ? "text" : format === "email" ? "email" : "url"}
           inputMode={kind === "number" ? (question.integer ? "numeric" : "decimal") : undefined}
           placeholder="Type your answer"
           value={draft.text}
@@ -936,7 +960,7 @@ function Answer({
     );
   return (
     <div className={cn(FIELD, "question-entry")}>
-      <Textarea
+      <GrowingTextarea
         {...shared}
         ref={ref as React.RefObject<HTMLTextAreaElement | null>}
         rows={1}
@@ -953,6 +977,13 @@ function Answer({
       />
     </div>
   );
+}
+
+function GrowingTextarea(
+  props: ComponentProps<typeof Textarea> & { ref: RefObject<HTMLTextAreaElement | null>; value: string },
+) {
+  useFieldHeight(props.ref, props.value);
+  return <Textarea {...props} />;
 }
 
 /** A radio or a checkbox mark. The options are buttons, not radios: an arrow key on a radio group picks, and a pick

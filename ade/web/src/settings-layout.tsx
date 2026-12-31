@@ -14,8 +14,7 @@ import { SettingsIcon, type SettingsIconName } from "./settings-icons";
 export const SettingsHashContext = createContext("");
 export const useSettingsHash = () => use(SettingsHashContext);
 
-const reducedMotion = () =>
-  typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+const reducedMotion = () => document.documentElement.dataset.reducedMotion === "true";
 
 const PULSE = "settings-search-target-pulse";
 

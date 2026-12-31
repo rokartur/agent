@@ -9,6 +9,7 @@ import type { SurfaceIcon } from "../icons";
 import { notify } from "./add-project-toasts";
 import type { Status } from "./bindings";
 import { Icon } from "./icon";
+import { useTranslation } from "./internationalization";
 import { cancelTurn, sessionAction, sidebar } from "./ipc";
 import { onEveryRecord } from "./live";
 import { RELATIONS_KEY, openTargetFor, type Opener } from "./side-chat-actions";
@@ -128,7 +129,7 @@ export function compactTime(ms: number) {
   return `${Math.floor(ms / 3_600_000)}h${minutes ? ` ${minutes}m` : ""}`;
 }
 
-function useNow(active: boolean) {
+export function useNow(active: boolean) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!active) return;
@@ -314,7 +315,9 @@ export function RelatedRows({
   statusOf?: (id: string) => Status | undefined;
   onOpen: (related: Related, at: Opener) => void;
 }) {
-  const lead = context && `${context.kind === "side" ? TEXT.contextFrom : TEXT.forkedFrom} ${titleOf(context, true)}`;
+  const t = useTranslation();
+  const lead =
+    context && `${context.kind === "side" ? t(TEXT.contextFrom) : t(TEXT.forkedFrom)} ${titleOf(context, true)}`;
   const icon = (kind: Related["kind"]): SurfaceIcon => (kind === "side" ? "messages-square" : "git-fork");
   return (
     <>
@@ -339,8 +342,10 @@ export function RelatedRows({
             title={title}
             branch={related.id}
             failed={status === "failed"}
-            trailing={related.archived ? "Archived" : status && STATUS_LABELS[status]}
-            tip={<TipLines title={title} lines={[related.kind === "side" ? TEXT.sideChat : "Fork of this thread"]} />}
+            trailing={related.archived ? "Archived" : status && t(STATUS_LABELS[status])}
+            tip={
+              <TipLines title={title} lines={[related.kind === "side" ? t(TEXT.sideChat) : t("Fork of this thread")]} />
+            }
             onOpen={(at) => onOpen(related, at)}
           />
         );
@@ -358,10 +363,11 @@ export function SideChats({
   panelAvailable: boolean;
   onOpen: Open;
 }) {
+  const t = useTranslation();
   const rows = useRelations(session)?.side_chats;
   if (!rows?.length) return null;
   return (
-    <TitledSection title={TEXT.sideChats} data-details-list>
+    <TitledSection title={t(TEXT.sideChats)} data-details-list>
       <ul>
         <RelatedRows rows={rows} onOpen={(related, at) => onOpen(related.id, rowTarget(related, at, panelAvailable))} />
       </ul>
@@ -385,6 +391,7 @@ export function Lineage({
   /** Shows the panel of every subagent. */
   openPanel?: () => void;
 }) {
+  const t = useTranslation();
   const client = useQueryClient();
   const relations = useRelations(session);
   const children = useChildren(session);
@@ -424,8 +431,10 @@ export function Lineage({
       dot={working ? "running" : "completed"}
       title={title || "Subagent"}
       branch={id}
-      trailing={working ? "Running" : "Done"}
-      tip={<TipLines title={title || "Subagent"} lines={["Subagent in a session of its own", working && "Running"]} />}
+      trailing={working ? t("Running") : t("Done")}
+      tip={
+        <TipLines title={title || "Subagent"} lines={["Subagent in a session of its own", working && t("Running")]} />
+      }
       stop={
         working ? { disabled: stopping !== undefined, onClick: () => void stop(id, () => cancelTurn(id)) } : undefined
       }
@@ -476,7 +485,11 @@ export function Lineage({
         >
           <Icon name="bot" className="text-muted" />
           <span className="min-w-0 flex-1 truncate">Previous agents</span>
-          {failed > 0 && <span className={cn("shrink-0 font-normal", SMALL_TEXT, "text-danger")}>{failed} failed</span>}
+          {failed > 0 && (
+            <span className={cn("shrink-0 font-normal", SMALL_TEXT, "text-danger")}>
+              {t("{count} failed", { count: failed })}
+            </span>
+          )}
           <span className={cn("shrink-0 font-normal tabular-nums", SMALL_TEXT)}>{previous}</span>
           <Icon
             name="chevron-down"

@@ -5,6 +5,7 @@ import { SearchField } from "@rokartur/ui/search-field";
 import { useId, useState } from "react";
 import { CODE_LANGUAGES, codeLanguageEntry, codeLanguageLabel, filterCodeLanguages } from "./composer-markdown";
 import { Icon } from "./icon";
+import { useTranslation } from "./internationalization";
 
 const PLAIN = "Plain text";
 
@@ -28,12 +29,13 @@ export function CodeLanguagePicker({
   disabled?: boolean;
   onChange: (language: string) => void;
 }) {
+  const t = useTranslation();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [picked, pick] = useState(0);
   const listId = useId();
   const { current, items } = languageChoices(language, query);
-  const label = codeLanguageLabel(language) || PLAIN;
+  const label = codeLanguageLabel(language) || t(PLAIN);
   const active = Math.min(picked, items.length - 1);
   const choose = (id: string) => {
     setOpen(false);
@@ -53,8 +55,8 @@ export function CodeLanguagePicker({
       <PopoverTrigger
         type="button"
         disabled={disabled}
-        aria-label={`Code language: ${label}`}
-        title="Code language"
+        aria-label={t("Code language: {label}", { label })}
+        title={t("Code language")}
         className="composer-code-language inline-flex h-6 max-w-48 items-center gap-1 rounded-md px-1.5 text-xs text-secondary hover:text-foreground"
       >
         <span className="min-w-0 truncate">{label}</span>
@@ -62,9 +64,9 @@ export function CodeLanguagePicker({
       </PopoverTrigger>
       <PopoverContent side="top" align="end" className="flex w-56 flex-col gap-1 p-1.5">
         <SearchField
-          label="Search languages"
+          label={t("Search languages")}
           hideLabel
-          placeholder="Search languages"
+          placeholder={t("Search languages")}
           autoFocus
           role="combobox"
           aria-expanded="true"
@@ -90,12 +92,12 @@ export function CodeLanguagePicker({
           }}
         />
         {items.length === 0 ? (
-          <p className="px-2 py-1.5 text-xs text-secondary">No matching languages.</p>
+          <p className="px-2 py-1.5 text-xs text-secondary">{t("No matching languages.")}</p>
         ) : (
           <div
             id={listId}
             role="listbox"
-            aria-label="Code languages"
+            aria-label={t("Code languages")}
             className="max-h-56 overflow-y-auto overscroll-contain"
           >
             {items.map((entry, at) => (
@@ -111,7 +113,7 @@ export function CodeLanguagePicker({
                 }}
                 onClick={() => choose(entry.id)}
               >
-                <span className="min-w-0 flex-1 truncate">{entry.label}</span>
+                <span className="min-w-0 flex-1 truncate">{entry.id ? entry.label : t(entry.label)}</span>
                 {entry.id === current ? <Icon name="check" className="size-3.5 shrink-0" /> : null}
               </div>
             ))}

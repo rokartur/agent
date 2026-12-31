@@ -1,0 +1,61 @@
+/* The page's plain checkboxes and `<details>` in the kit's look, 14 px: any class of a control wins over these. */
+@layer base {
+  input[type="checkbox"]:not([role="switch"]) {
+    appearance: none;
+    display: inline-block;
+    flex: none;
+    width: 14px;
+    height: 14px;
+    margin: 0;
+    vertical-align: -2px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    color: var(--control-glyph);
+    background: color-mix(in oklab, var(--control-track) 90%, transparent);
+    background-clip: border-box;
+  }
+  input[type="checkbox"]:not([role="switch"]):enabled:hover {
+    border-color: var(--border-strong);
+  }
+  input[type="checkbox"]:not([role="switch"]):is(:checked, :indeterminate) {
+    border-color: transparent;
+    background: var(--control-on) border-box;
+  }
+  input[type="checkbox"]:not([role="switch"]):is(:checked, :indeterminate)::before {
+    content: "";
+    display: block;
+    width: 14px;
+    height: 14px;
+    margin: -1px;
+    background: currentColor;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='none' stroke='black' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.25 9.25 7.25 12.25 13.75 5.75'/%3E%3C/svg%3E")
+      center / 100% no-repeat;
+  }
+  input[type="checkbox"]:not([role="switch"]):indeterminate::before {
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='none' stroke='black' stroke-width='2.25' stroke-linecap='round'%3E%3Cpath d='M4.75 9h8.5'/%3E%3C/svg%3E");
+  }
+  input[type="checkbox"]:not([role="switch"]):disabled {
+    opacity: 0.45;
+  }
+
+  summary {
+    list-style: none;
+  }
+  summary::-webkit-details-marker {
+    display: none;
+  }
+  summary:not(.list-none, .automations-deliveries summary)::before {
+    content: "";
+    display: inline-block;
+    width: 14px;
+    height: 14px;
+    margin-inline-end: 4px;
+    vertical-align: -2px;
+    background: currentColor;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 6 6 6-6 6'/%3E%3C/svg%3E")
+      center / 100% no-repeat;
+  }
+  details[open] > summary:not(.list-none)::before {
+    rotate: 90deg;
+  }
+}

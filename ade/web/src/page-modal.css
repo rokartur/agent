@@ -1,0 +1,49 @@
+/* A page over the window: at most 1280 by 960 px, 24 or 40 px from the edges, and below the window's own buttons. */
+.page-modal {
+  --beside: 24px;
+  --above: var(--beside);
+  position: fixed;
+  z-index: 40;
+  inset: var(--above) var(--beside) var(--beside);
+  display: flex;
+  flex-direction: column;
+  width: min(100dvw - 2 * var(--beside), 1280px);
+  height: min(100dvh - var(--above) - var(--beside), 960px);
+  margin: auto;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-surface);
+  background: var(--background);
+  box-shadow: 0 25px 50px -12px rgb(0 0 0 / 40%);
+  font: 400 14px/20px var(--window-font);
+}
+.page-modal:focus-visible {
+  --focus-outline-width: 0px;
+}
+@media (min-width: 1024px) {
+  .page-modal {
+    --beside: 40px;
+  }
+}
+.workspace[data-mac="true"] .page-modal {
+  --above: 52px;
+}
+.page-modal-strip {
+  display: none;
+}
+@media (max-width: 639px) {
+  .page-modal,
+  .workspace[data-mac="true"] .page-modal {
+    --above: 0px;
+    --beside: 0px;
+    height: 100dvh;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .workspace[data-mac="true"] .page-modal-strip {
+    display: block;
+    flex: none;
+    height: 52px;
+  }
+}

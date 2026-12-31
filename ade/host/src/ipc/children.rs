@@ -12,6 +12,7 @@ fn parent_ok(parent: &SessionMeta) -> Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
 pub fn child_sessions(store: State<Mutex<Store>>, id: String) -> Option<Vec<(String, String, bool)>> {
     let store = store.lock().unwrap();
     parent_ok(&store.session(&id)?).ok()?;
@@ -105,6 +106,7 @@ pub(super) fn enforce(app: &AppHandle, store: &Store, id: &str, records: &[Recor
     }
 }
 
+#[tauri::command]
 pub async fn start_child(app: AppHandle, id: String, provider: Option<String>, mode: String, review: bool, model: Option<String>, worktree: Option<bool>) -> Result<String, String> {
     let choice = provider
         .map(|key| {

@@ -11,8 +11,9 @@ use std::time::Duration;
 use ade_host::shell::Url;
 use ade_host::view::{Cookie, Heard, Listener};
 use base64::Engine as _;
-use gpui_kit::AsyncApp;
 use serde_json::{Value, json};
+
+use crate::turns::Turns;
 
 pub type Answer<T> = Box<dyn FnOnce(Result<T, Failed>)>;
 type Reply = async_channel::Sender<Result<Value, String>>;
@@ -220,7 +221,7 @@ pub struct Webkit {
     state: RefCell<State>,
     /// How much smaller than laid out an emulated size is drawn.
     pub fit: Cell<f64>,
-    cx: AsyncApp,
+    turns: Turns,
     this: Weak<Webkit>,
 }
 
@@ -239,9 +240,9 @@ impl Deref for Webkit {
 }
 
 impl Webkit {
-    pub fn new(heard: Listener, cx: AsyncApp, outside: impl Fn(Outside) + 'static, native: impl FnOnce(Weak<Webkit>) -> Box<dyn Native>) -> Rc<Webkit> {
+    pub fn new(heard: Listener, turns: Turns, outside: impl Fn(Outside) + 'static, native: impl FnOnce(Weak<Webkit>) -> Box<dyn Native>) -> Rc<Webkit> {
         let engine =
-            Rc::new_cyclic(|this: &Weak<Webkit>| Webkit { native: native(this.clone()), heard, outside: Box::new(outside), state: RefCell::default(), fit: Cell::new(1.), cx, this: this.clone() });
+            Rc::new_cyclic(|this: &Weak<Webkit>| Webkit { native: native(this.clone()), heard, outside: Box::new(outside), state: RefCell::default(), fit: Cell::new(1.), turns, this: this.clone() });
         engine.listen(OWN, TELL);
         for source in [PICK_SCRIPT, DRAG_SCRIPT] {
             engine.native.script(OWN, source, true);
@@ -259,7 +260,7 @@ impl Webkit {
 
     /// Waits away from the caller, and goes on with what came.
     pub fn later<T: 'static>(&self, wait: impl Future<Output = T> + 'static, then: impl FnOnce(T) + 'static) {
-        self.cx.spawn(async move |_| then(wait.await)).detach();
+        self.turns.spawn(async move { then(wait.await) });
     }
 
     /// The main frame has another document now.
@@ -271,14 +272,13 @@ impl Webkit {
             std::mem::take(&mut state.running)
         };
         if left.iter().any(|one| one.strong_count() > 0) {
-            self.cx
-                .spawn(async move |cx| {
-                    cx.background_executor().timer(LATE).await;
-                    for answer in left.iter().filter_map(|one| one.upgrade()?.take()) {
-                        answer(Err(Failed::Other("The page changed meanwhile.".into())));
-                    }
-                })
-                .detach();
+            let turns = self.turns.clone();
+            self.turns.spawn(async move {
+                turns.wait(LATE).await;
+                for answer in left.iter().filter_map(|one| one.upgrade()?.take()) {
+                    answer(Err(Failed::Other("The page changed meanwhile.".into())));
+                }
+            });
         }
         self.protocol("Page.frameNavigated", json!({ "frame": { "id": "main", "url": url } }));
     }
@@ -718,15 +718,14 @@ impl Webkit {
         }
         self.native.run(&world, &format!("{input} input.click(); return \"\";"), Box::new(|_| {}));
         let this = self.this.clone();
-        self.cx
-            .spawn(async move |cx| {
-                cx.background_executor().timer(TAKES).await;
-                let late = this.upgrade().and_then(|this| this.state.borrow_mut().prepared.take());
-                if let Some(late) = late {
-                    let _ = late.reply.try_send(Err("The page did not take the files.".into()));
-                }
-            })
-            .detach();
+        let turns = self.turns.clone();
+        self.turns.spawn(async move {
+            turns.wait(TAKES).await;
+            let late = this.upgrade().and_then(|this| this.state.borrow_mut().prepared.take());
+            if let Some(late) = late {
+                let _ = late.reply.try_send(Err("The page did not take the files.".into()));
+            }
+        });
     }
 }
 

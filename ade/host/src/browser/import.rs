@@ -274,6 +274,7 @@ fn read(
 }
 
 /// The browsers this computer has, or the one asked for, with their profiles.
+#[tauri::command]
 pub async fn browser_import_sources(webview: Window, store: State<'_, Mutex<Store>>, only: Option<BrowserImportSourceId>) -> Result<BrowserImportSources, String> {
     own_window(&webview)?;
     let (root, denied_by) = {
@@ -288,6 +289,7 @@ pub async fn browser_import_sources(webview: Window, store: State<'_, Mutex<Stor
 }
 
 /// Copies the cookies of profile `directory` of `source` into Agent's browser profile `profile`.
+#[tauri::command]
 pub async fn browser_import_cookies(
     webview: Window,
     browsers: State<'_, Browsers>,

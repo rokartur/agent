@@ -6,6 +6,7 @@ import type { Block, Cue, Page } from "./file-document-xml";
 import type { PageSet } from "./file-package.worker";
 import { formatBytes } from "./file-preview-binary";
 import { mimeOf } from "./file-preview-kind";
+import { useTranslation } from "./internationalization";
 
 type Media = Map<string, Uint8Array<ArrayBuffer>>;
 type Sources = Map<string, string>;
@@ -31,6 +32,7 @@ function useSources(page: Page, assets: Media) {
 /** An EPUB overlay can contain many adjacent clips of one local track.
  * Start only from a user gesture and release the player on chapter changes. */
 function Narration({ cues, urls, mark }: { cues: Cue[]; urls: Sources; mark: (id: string | undefined) => void }) {
+  const t = useTranslation();
   const audio = useRef<HTMLAudioElement>(null);
   const [current, setCurrent] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -91,11 +93,11 @@ function Narration({ cues, urls, mark }: { cues: Cue[]; urls: Sources; mark: (id
           setPlaying(!playing);
         }}
       >
-        {playing ? "Pause narration" : "Read aloud"}
+        {playing ? t("Pause narration") : t("Read aloud")}
       </Button>
       {failed && (
         <span role="status" className="text-xs">
-          Could not play narration.
+          {t("Could not play narration.")}
         </span>
       )}
       <audio ref={audio} preload="none" />
@@ -104,6 +106,7 @@ function Narration({ cues, urls, mark }: { cues: Cue[]; urls: Sources; mark: (id
 }
 
 function Content({ block, urls, active }: { block: Block; urls: Sources; active?: string }) {
+  const t = useTranslation();
   if (block.kind === "text") {
     const selected = !!active && active === block.anchor;
     return (
@@ -171,7 +174,7 @@ function Content({ block, urls, active }: { block: Block; urls: Sources; active?
         controls
         preload="metadata"
         src={src}
-        aria-label={block.alt || "Embedded video"}
+        aria-label={block.alt || t("Embedded video")}
         className="my-2 max-h-[75vh] max-w-full"
       />
     );
@@ -180,7 +183,7 @@ function Content({ block, urls, active }: { block: Block; urls: Sources; active?
       controls
       preload="metadata"
       src={src}
-      aria-label={block.alt || "Embedded audio"}
+      aria-label={block.alt || t("Embedded audio")}
       className="my-2 max-w-full"
     />
   );
@@ -197,6 +200,7 @@ function PageContent({
   zoom: number;
   format: PageSet["format"];
 }) {
+  const t = useTranslation();
   const urls = useSources(page, assets);
   const [active, mark] = useState<string>();
   const scroll = useRef<HTMLDivElement>(null);
@@ -253,7 +257,7 @@ function PageContent({
           ) : (
             page.blocks.map((block, i) => <Content key={i} block={block} urls={urls} active={active} />)
           )}
-          {!page.blocks.length && <p className="text-xs text-secondary">No readable content on this page.</p>}
+          {!page.blocks.length && <p className="text-xs text-secondary">{t("No readable content on this page.")}</p>}
         </div>
       </div>
     </>
@@ -261,6 +265,7 @@ function PageContent({
 }
 
 export function Pages({ view, assets, size }: { view: PageSet; assets: Media; size: number }) {
+  const t = useTranslation();
   const [index, select] = useState(0);
   const [zoom, setZoom] = useState(1);
   const book = view.format === "book";
@@ -295,7 +300,7 @@ export function Pages({ view, assets, size }: { view: PageSet; assets: Media; si
           click={() => setZoom(zoom + 0.25)}
         />
         <DocumentButton
-          label={book ? "Reset reading size" : "Reset zoom"}
+          label={book ? "Reset reading size" : t("Reset zoom")}
           icon="refresh-cw"
           disabled={zoom === 1}
           click={() => setZoom(1)}

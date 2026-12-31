@@ -1,5 +1,5 @@
 // Loaded only for a formula in a thread with math enabled. Each shadow root shares
-// the same stylesheet. Chromium resolves @font-face in the containing document.
+// the same stylesheet. @font-face is resolved in the containing document.
 import katex from "katex";
 import css from "katex/dist/katex.min.css?inline";
 

@@ -1,19 +1,22 @@
 // The parts the bots' pages share.
 import { Button } from "@rokartur/ui/button";
-import { Markdown } from "@rokartur/ui/markdown";
+import { Markdown, MarkdownLink } from "@rokartur/ui/markdown";
 import { SelectControl, SelectPopup, SelectRoot, SelectTrigger } from "@rokartur/ui/select";
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useState, type ComponentProps, type ReactNode } from "react";
 import { errorText } from "./automations-model";
+import { followSessionLink } from "./bots-events";
 import { Figure } from "./bots-figure";
 import { BOTS_KEY, changeBots, type Bot, type BotChange, type BotsView } from "./bots-ipc";
 import type { BotPlace } from "./bots-model";
+import { useTranslation } from "./internationalization";
 
 /** What every page gets: the view, where to go, and changes with their error shown on the page. */
 export type PageProps = {
   view: BotsView;
   now: number;
   go: (place: BotPlace) => void;
+  close: () => void;
   openSession: (id: string) => void;
   acts: Acts;
 };
@@ -116,12 +119,13 @@ export function PageHead({ title, note, children }: { title: ReactNode; note?: R
 }
 
 export function Notices({ acts }: { acts: Acts }) {
+  const t = useTranslation();
   if (!acts.error && !acts.note) return null;
   return (
     <p role={acts.error ? "alert" : "status"} className="bots-notice" data-tone={acts.error ? "danger" : undefined}>
       <span className="flex-1">{acts.error || acts.note}</span>
       <Button variant="ghost" size="sm" onClick={acts.dismiss}>
-        Dismiss
+        {t("Dismiss")}
       </Button>
     </p>
   );
@@ -136,12 +140,18 @@ export function Empty({ title, children }: { title: string; children?: ReactNode
   );
 }
 
+const LINKS = {
+  a: (props: ComponentProps<"a">) => (
+    <MarkdownLink {...props} onClick={(event) => followSessionLink(props.href, event)} />
+  ),
+};
+
 /** What a bot wrote, or was told. */
 export function Text({ text }: { text: string }) {
   if (!text.trim()) return null;
   return (
     <div className="bots-text">
-      <Markdown>{text}</Markdown>
+      <Markdown components={LINKS}>{text}</Markdown>
     </div>
   );
 }

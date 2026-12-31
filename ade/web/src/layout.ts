@@ -7,7 +7,19 @@ export type Split = { kind: "split"; id: string; axis: "row" | "column"; sizes: 
 export type Node = Group | Split;
 export type Dock = { node: Node; size: number; open: boolean };
 export type Region = "center" | "left" | "right" | "bottom";
-export type Workspace = { center: Node; left: Dock | null; right: Dock | null; bottom: Dock | null };
+/** The right panel of a thread that is not in front. `live` once it was, so its pages and editors have a state to keep. */
+export type Panel = { dock: Dock | null; maximized: boolean; live: boolean };
+export type Workspace = {
+  center: Node;
+  left: Dock | null;
+  /** The panel of `thread`; that of a window without a thread goes to the first one that comes. */
+  right: Dock | null;
+  bottom: Dock | null;
+  thread?: string;
+  maximized?: boolean;
+  /** The right panels of the threads that are not in front, by their session. */
+  panels: Record<string, Panel>;
+};
 /** Where a dragged tab lands in a group: among its tabs, or in a new group on one side of it. */
 export type Zone = "center" | "left" | "right" | "top" | "bottom";
 
@@ -30,6 +42,12 @@ export function tabKey(tab: Tab) {
 /** What starts the instance of a tab an agent opened: the rest is the id of its native view. */
 const AGENT = "agent-";
 export const agentTab = (id: string, profile: string): Tab => ({ kind: "browser", instance: AGENT + id, profile });
+/** The tab links open in; every thread has one of its own. */
+const MAIN = "main-";
+export const isMainBrowser = (tab: Tab) => tab.kind === "browser" && !!tab.instance?.startsWith(MAIN);
+export const mainBrowser = (workspace: Workspace): Tab =>
+  allTabs(workspace).find(isMainBrowser) ?? { kind: "browser", instance: MAIN + crypto.randomUUID() };
+
 /** The native view of a tab an agent opened; undefined for any other tab. */
 export const agentTabId = (tab: Tab) =>
   tab.kind === "browser" && tab.instance?.startsWith(AGENT) ? tab.instance.slice(AGENT.length) : undefined;
@@ -53,19 +71,93 @@ export function followAgents(workspace: Workspace, tabs: readonly Tab[]): Worksp
 export const inFront = (workspace: Workspace, key: string) =>
   shownGroups(workspace).some((group) => group.tabs[group.active] && tabKey(group.tabs[group.active]!) === key);
 
+/** Before each thread had a page for its links, the one of the window had no name. */
+const named = (tab: Tab): Tab =>
+  tab.kind === "browser" && !tab.instance ? { ...tab, instance: MAIN + crypto.randomUUID() } : tab;
+
 export function fromSaved(layout: Layout): Workspace {
   const node = (saved: SavedNode): Node =>
     saved.kind === "tabs"
-      ? { kind: "group", id: nextId(), tabs: saved.tabs, active: saved.active }
+      ? { kind: "group", id: nextId(), tabs: saved.tabs.map(named), active: saved.active }
       : { kind: "split", id: nextId(), axis: saved.axis, sizes: saved.sizes, children: saved.children.map(node) };
   const dock = (saved: Layout["right"]): Dock | null =>
     saved && { node: node(saved.node), size: saved.size, open: saved.open };
+  const panels: Workspace["panels"] = {};
+  for (const [thread, saved] of Object.entries(layout.panels ?? {}))
+    panels[thread] = { dock: dock(saved), maximized: false, live: false };
   return {
     center: node(layout.center),
     left: dock(layout.left),
-    right: dock(layout.right),
+    // A layout without panels of threads has one, which goes to the thread in front.
+    right: layout.panels && Object.keys(layout.panels).length ? null : dock(layout.right),
     bottom: dock(layout.bottom),
+    panels,
   };
+}
+
+/** The panes with another right panel. A tab that is elsewhere in the window already stays there. */
+function withRight(workspace: Workspace, right: Dock | null): Workspace {
+  const rest = { ...workspace, right: null };
+  const twice = right ? groups(right.node).flatMap((group) => group.tabs.map(tabKey)) : [];
+  let only: Workspace = { center: empty(), left: null, right, bottom: null, panels: {} };
+  for (const key of twice) if (contains(rest, key)) only = removeTab(only, key);
+  return { ...rest, right: only.right };
+}
+
+/** Puts the panel of the thread that was in front away and brings that of `thread`. */
+export function frontPanel(workspace: Workspace, thread: string | undefined): Workspace {
+  if (workspace.thread === thread) return workspace;
+  const next = thread === undefined ? undefined : workspace.panels[thread];
+  if (workspace.thread === undefined && !next) return { ...workspace, thread };
+  const panels = { ...workspace.panels };
+  if (thread !== undefined) delete panels[thread];
+  if (workspace.thread !== undefined)
+    panels[workspace.thread] = { dock: workspace.right, maximized: !!workspace.maximized, live: true };
+  return { ...withRight(workspace, next?.dock ?? null), thread, maximized: next?.maximized, panels };
+}
+
+/** The tabs of threads that are not in front whose view holds what a new one would not have: a page, a screen, a place. */
+export function awayTabs(workspace: Workspace) {
+  const seen = new Set(allTabs(workspace).map(tabKey));
+  const first = (tab: Tab) => !seen.has(tabKey(tab)) && !!seen.add(tabKey(tab));
+  return Object.entries(workspace.panels).flatMap(([thread, { dock, live }]) =>
+    !live || !dock
+      ? []
+      : groups(dock.node)
+          .flatMap((group) => group.tabs)
+          .filter((tab) => ["terminal", "browser", "file", "lane"].includes(tab.kind))
+          .filter((tab) => !agentTabId(tab) && first(tab))
+          .map((tab) => ({ thread, tab })),
+  );
+}
+
+/** The shells of the window, those in the panels of other threads included. */
+export function terminals(workspace: Workspace) {
+  const away = Object.values(workspace.panels).flatMap(({ dock }) => (dock ? groups(dock.node) : []));
+  return [...allTabs(workspace), ...away.flatMap((group) => group.tabs)].flatMap((tab) =>
+    tab.kind === "terminal" ? [tab.terminal] : [],
+  );
+}
+
+/** Takes a tab out of the window, or of the panel of a thread that is not in front. */
+export function dropTab(workspace: Workspace, key: string): Workspace {
+  if (contains(workspace, key)) return removeTab(workspace, key);
+  for (const [thread, panel] of Object.entries(workspace.panels)) {
+    if (!panel.dock || !groups(panel.dock.node).some((group) => group.tabs.some((tab) => tabKey(tab) === key)))
+      continue;
+    const dock = removeTab(withRight(workspace, panel.dock), key).right;
+    return { ...workspace, panels: { ...workspace.panels, [thread]: { ...panel, dock } } };
+  }
+  return workspace;
+}
+
+/** A tab that had a window of its own comes home, to the panel of the thread it left when that is not in front. */
+export function returnTab(workspace: Workspace, tab: Tab, origin?: Detached): Workspace {
+  const thread = origin?.before.thread;
+  const panel = thread === undefined || thread === workspace.thread ? undefined : workspace.panels[thread];
+  if (!panel || groupOf(origin!.before, tabKey(tab))?.region !== "right") return restoreTab(workspace, tab, origin);
+  const dock = restoreTab(setDock(withRight(workspace, panel.dock), "right", { open: true }), tab, origin).right;
+  return { ...workspace, panels: { ...workspace.panels, [thread!]: { ...panel, dock } } };
 }
 
 export function toSaved(shown: Workspace): Layout {
@@ -76,17 +168,24 @@ export function toSaved(shown: Workspace): Layout {
       ? { kind: "tabs", tabs: node.tabs, active: node.active }
       : { kind: "split", axis: node.axis, sizes: node.sizes, children: node.children.map(save) };
   const dock = (dock: Dock | null) => dock && { node: save(dock.node), size: dock.size, open: dock.open };
-  return {
+  const panels: NonNullable<Layout["panels"]> = {};
+  const own = shown.thread === undefined ? {} : { [shown.thread]: { dock: shown.right } };
+  for (const [thread, panel] of Object.entries({ ...shown.panels, ...own })) {
+    const right = panel.dock && followAgents({ ...withRight(shown, panel.dock), panels: {} }, []).right;
+    if (right && (right.open || groups(right.node).some((group) => group.tabs.length))) panels[thread] = dock(right)!;
+  }
+  const layout = {
     center: save(workspace.center),
     left: dock(workspace.left),
     right: dock(workspace.right),
     bottom: dock(workspace.bottom),
   };
+  return Object.keys(panels).length ? { ...layout, panels } : layout;
 }
 
 /** A resize may queue many edits. A pop-out or quit needs the last one confirmed,
  * including writes the debounce timer already handed to IPC. */
-export function createLayoutWriter(save: (layout: Layout) => Promise<unknown>) {
+export function createLayoutWriter(save: (layout: Layout) => Promise<unknown>, tell?: (unsaved: boolean) => void) {
   let latest: Workspace | undefined;
   let committed: Workspace | undefined;
   let pending = Promise.resolve();
@@ -96,10 +195,12 @@ export function createLayoutWriter(save: (layout: Layout) => Promise<unknown>) {
       await save(toSaved(current));
       committed = current;
     }
+    tell?.(false);
   };
   return {
     stage(workspace: Workspace) {
       latest = workspace;
+      tell?.(latest !== committed);
     },
     flush() {
       pending = pending.then(drain, drain);
@@ -142,7 +243,8 @@ export function activate(workspace: Workspace, id: string, index: number): Works
   return edit(workspace, (group) => (group.id === id ? { ...group, active: index } : group));
 }
 
-/** The workspace without the tab `key`; a group it empties goes, except the one group a dock always has. */
+/** The workspace without the tab `key`; a group it empties goes, except the one group a dock always has. The right panel
+ * closes with its last tab. */
 export function removeTab(workspace: Workspace, key: string): Workspace {
   const removed = edit(workspace, (group) => {
     const at = group.tabs.findIndex((tab) => tabKey(tab) === key);
@@ -151,7 +253,10 @@ export function removeTab(workspace: Workspace, key: string): Workspace {
     const active = Math.max(0, Math.min(at < group.active ? group.active - 1 : group.active, tabs.length - 1));
     return { ...group, tabs, active };
   });
-  return prune(removed);
+  const left = prune(removed);
+  if (groupOf(workspace, key)?.region !== "right" || !left.right) return left;
+  const open = left.right.open && groups(left.right.node).some((group) => group.tabs.length > 0);
+  return { ...left, right: { ...left.right, open } };
 }
 
 /** Moves the tab `key` into group `id`: among its tabs at `index` (the end by default), or beside it on `zone`'s side. */
@@ -224,25 +329,24 @@ export function terminalOwner(terminal: string) {
   return /^(.+)-[a-z0-9]+$/.exec(terminal)?.[1];
 }
 
-/** Follow a worktree only in panes already showing a terminal. Keep every other tab and its process alive. */
+/** Follow a worktree in the bottom dock where it shows a terminal already. Keep every other tab and its process alive. */
 export function followTerminals(
   workspace: Workspace,
   owners: ReadonlySet<string>,
   recent: readonly string[],
   opening = false,
 ): Workspace {
+  const dock = workspace.bottom;
+  if (!dock || (!opening && !dock.open)) return workspace;
   let next = workspace;
-  for (const dock of opening ? [workspace.bottom] : [workspace.bottom, workspace.right]) {
-    if (!dock || (!opening && !dock.open)) continue;
-    for (const group of groups(dock.node)) {
-      const current = group.tabs[group.active];
-      const matches = (tab: Tab) => tab.kind === "terminal" && owners.has(terminalOwner(tab.terminal) ?? "");
-      if ((!opening && current?.kind !== "terminal") || (current && matches(current))) continue;
-      const candidates = group.tabs.filter(matches);
-      const target =
-        recent.map((key) => candidates.find((tab) => tabKey(tab) === key)).find(Boolean) ?? candidates.at(-1);
-      if (target) next = activate(next, group.id, group.tabs.indexOf(target));
-    }
+  for (const group of groups(dock.node)) {
+    const current = group.tabs[group.active];
+    const matches = (tab: Tab) => tab.kind === "terminal" && owners.has(terminalOwner(tab.terminal) ?? "");
+    if ((!opening && current?.kind !== "terminal") || (current && matches(current))) continue;
+    const candidates = group.tabs.filter(matches);
+    const target =
+      recent.map((key) => candidates.find((tab) => tabKey(tab) === key)).find(Boolean) ?? candidates.at(-1);
+    if (target) next = activate(next, group.id, group.tabs.indexOf(target));
   }
   return next;
 }
@@ -406,7 +510,10 @@ function splitBeside(workspace: Workspace, id: string, zone: Exclude<Zone, "cent
   return mapRoots(workspace, walk);
 }
 
-/** Drops empty groups and collapses a split left with one child; a dock keeps one group, even empty. */
+const empty = (id = nextId()): Group => ({ kind: "group", id, tabs: [], active: 0 });
+
+/** Drops empty groups and collapses a split left with one child. A dock keeps one group, even empty, under the id a tab may
+ * be on its way to. */
 function prune(workspace: Workspace): Workspace {
   const walk = (node: Node): Node | null => {
     if (node.kind === "group") return node.tabs.length > 0 ? node : null;
@@ -418,10 +525,11 @@ function prune(workspace: Workspace): Workspace {
     if (kept.length === 1) return kept[0]!.child;
     return { ...node, children: kept.map((entry) => entry.child), sizes: kept.map((entry) => entry.size) };
   };
-  const empty = (): Group => ({ kind: "group", id: nextId(), tabs: [], active: 0 });
-  const dock = (dock: Dock | null) => dock && { ...dock, node: walk(dock.node) ?? empty() };
+  const kept = (node: Node) => walk(node) ?? empty(groups(node)[0]!.id);
+  const dock = (dock: Dock | null) => dock && { ...dock, node: kept(dock.node) };
   return {
-    center: walk(workspace.center) ?? empty(),
+    ...workspace,
+    center: kept(workspace.center),
     left: dock(workspace.left),
     right: dock(workspace.right),
     bottom: dock(workspace.bottom),
@@ -460,6 +568,7 @@ function edit(workspace: Workspace, change: (group: Group) => Group): Workspace 
 function mapRoots(workspace: Workspace, walk: (node: Node) => Node): Workspace {
   const dock = (dock: Dock | null) => dock && { ...dock, node: walk(dock.node) };
   return {
+    ...workspace,
     center: walk(workspace.center),
     left: dock(workspace.left),
     right: dock(workspace.right),

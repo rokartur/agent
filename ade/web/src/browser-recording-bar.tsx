@@ -1,3 +1,4 @@
+import { ChoiceSelect } from "./choice-select";
 import { Button } from "@rokartur/ui/button";
 import { useEffect, useRef, useState } from "react";
 import { recordTab, revealRecording, type Options } from "./browser-recording";
@@ -145,20 +146,13 @@ export function RecordingControls() {
   const t = useTranslation();
   return (
     <div className="flex flex-wrap items-center gap-2 text-xs">
-      <select
-        aria-label={t("Frames per second")}
-        value={options.fps}
-        onChange={(event) =>
-          browserPreferences.set({ browserRecordingFrameRate: event.target.value === "60" ? 60 : 30 })
-        }
-        className="rounded border border-border bg-surface p-1"
-      >
-        {[30, 60].map((fps) => (
-          <option key={fps} value={fps}>
-            {fps} FPS
-          </option>
-        ))}
-      </select>
+      <ChoiceSelect
+        small
+        label={t("Frames per second")}
+        value={String(options.fps)}
+        options={["30", "60"].map((fps) => ({ value: fps, label: `${fps} FPS` }))}
+        onChange={(fps) => browserPreferences.set({ browserRecordingFrameRate: fps === "60" ? 60 : 30 })}
+      />
       {(["cursor", "clicks", "shortcuts"] as const).map((key) => (
         <label key={key} className="flex items-center gap-1">
           <input

@@ -384,6 +384,7 @@ fn store_root(app: &AppHandle) -> Option<PathBuf> {
 }
 
 /// Opens tab `id` of the calling window at `address`, or sends the open tab there, as `opening` says.
+#[tauri::command]
 pub async fn browser_open(webview: Window, id: String, address: BrowserAddress, bounds: BrowserBounds, opening: BrowserOpening) -> Result<(), String> {
     // Sessions work with the main window's tabs only.
     let agent = (own_window(&webview)? == automation::WINDOW).then(|| {
@@ -865,6 +866,7 @@ fn drawn(app: &AppHandle, id: &str) -> f64 {
 }
 
 /// Shows tab `id` at `bounds`, or hides it while something covers its place.
+#[tauri::command]
 pub async fn browser_place(webview: Window, browsers: State<'_, Browsers>, id: String, bounds: Option<BrowserBounds>) -> Result<(), String> {
     let window = own_window(&webview)?;
     let label = policy::tab_label(&window, &id)?;
@@ -912,6 +914,7 @@ pub enum BrowserAction {
     DevTools,
 }
 
+#[tauri::command]
 pub async fn browser_action(webview: Window, browsers: State<'_, Browsers>, pages: State<'_, LocalPages>, id: String, action: BrowserAction) -> Result<(), String> {
     if let BrowserAction::Close = action {
         let window = own_window(&webview)?;
@@ -1005,6 +1008,7 @@ async fn clear_closed_profile(owner: &Window, profile: &Profile) -> Result<(), S
 /// profile is one of the user's and goes for good: no tab opens in it again, and its directory is deleted, at once when
 /// no tab opened in it during this run of the app and the next time the app runs otherwise. Tabs open in it stay as
 /// they are until the window closes them.
+#[tauri::command]
 pub async fn browser_profile_clear(webview: Window, browsers: State<'_, Browsers>, profile: String, remove: bool) -> Result<(), String> {
     own_window(&webview)?;
     let app = webview.app_handle().clone();
@@ -1144,6 +1148,7 @@ pub struct FindResult {
 
 /// Finds `query` in tab `id`'s page and marks the matches; `next` moves to the next one, or the previous one
 /// without `forward`. An empty query clears the marks.
+#[tauri::command]
 pub async fn browser_find(webview: Window, browsers: State<'_, Browsers>, id: String, query: String, forward: bool, next: bool) -> Result<FindResult, String> {
     let (tab, child) = tab_of(&webview, &browsers, &id)?;
     let query: String = query.chars().take(500).collect();
@@ -1164,6 +1169,7 @@ pub async fn browser_find(webview: Window, browsers: State<'_, Browsers>, id: St
 }
 
 /// Starts or stops picking an element in tab `id`. The element comes back on `browser-pick`.
+#[tauri::command]
 pub async fn browser_pick(webview: Window, browsers: State<'_, Browsers>, id: String, on: bool) -> Result<(), String> {
     let (tab, child) = tab_of(&webview, &browsers, &id)?;
     if !on {
@@ -1194,6 +1200,7 @@ pub struct BrowserCapture {
 }
 
 /// A picture of what tab `id` shows.
+#[tauri::command]
 pub async fn browser_capture(webview: Window, browsers: State<'_, Browsers>, id: String) -> Result<BrowserCapture, String> {
     let (tab, child) = tab_of(&webview, &browsers, &id)?;
     let shot = tab.cdp.call(&child, "Page.captureScreenshot", json!({ "format": "png", "fromSurface": true })).await?;
@@ -1224,22 +1231,26 @@ fn server_folder(store: &Mutex<Store>, id: &str) -> Result<Option<PathBuf>, Stri
 }
 
 /// Remote worktrees cannot own a listener on this computer.
+#[tauri::command]
 pub async fn browser_servers(store: State<'_, Mutex<Store>>, id: String) -> Result<Vec<LocalServer>, String> {
     let Some(folder) = server_folder(&store, &id)? else { return Ok(Vec::new()) };
     crate::shell::task::spawn_blocking(move || servers::list(&folder)).await.map_err(|error| error.to_string())
 }
 
+#[tauri::command]
 pub async fn stop_browser_server(store: State<'_, Mutex<Store>>, id: String, port: u16, pid: u32, started: u64) -> Result<(), String> {
     let folder = server_folder(&store, &id)?.ok_or("Cannot stop a remote server.")?;
     crate::shell::task::spawn_blocking(move || servers::stop(&folder, port, pid, started)).await.map_err(|error| error.to_string())?
 }
 
 /// The recent pages, most recent first.
+#[tauri::command]
 pub fn browser_recent(store: State<Mutex<Store>>) -> Result<Vec<RecentPage>, String> {
     history::read(&store.lock().unwrap().root)
 }
 
 /// Forgets recent page `url`, or every page.
+#[tauri::command]
 pub fn browser_forget(store: State<Mutex<Store>>, url: Option<String>) -> Result<(), String> {
     history::forget(&store.lock().unwrap().root, url.as_deref())
 }

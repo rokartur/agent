@@ -117,37 +117,45 @@ fn switch(store: &mut Store, change: impl FnOnce(&mut Settings)) -> Result<(), S
 }
 
 /// The profile, the switches and what this start resumed. Runs no system tool.
+#[tauri::command]
 pub fn background_state(app: AppHandle) -> BackgroundState {
     current(&app)
 }
 
+#[tauri::command]
 pub fn background_set_profile(app: AppHandle, profile: Profile) -> Result<BackgroundState, String> {
     apply(&app, |store| save_activity(store, |stored| activity::choose(stored, profile)))
 }
 
 /// Saves the user's own values and picks Custom.
+#[tauri::command]
 pub fn background_set_custom(app: AppHandle, values: Values) -> Result<BackgroundState, String> {
     apply(&app, |store| save_activity(store, |_| activity::customize(values)))
 }
 
 /// Back to Balanced, without the user's own values.
+#[tauri::command]
 pub fn background_reset_activity(app: AppHandle) -> Result<BackgroundState, String> {
     apply(&app, |store| save_activity(store, |_| activity::Stored::default()))
 }
 
+#[tauri::command]
 pub fn background_set_keep_awake(app: AppHandle, enabled: bool) -> Result<BackgroundState, String> {
     apply(&app, |store| switch(store, |settings| settings.keep_awake = enabled))
 }
 
+#[tauri::command]
 pub fn background_set_resume(app: AppHandle, enabled: bool) -> Result<BackgroundState, String> {
     apply(&app, |store| switch(store, |settings| settings.resume_on_start = enabled))
 }
 
+#[tauri::command]
 pub fn background_set_stay(app: AppHandle, enabled: bool) -> Result<BackgroundState, String> {
     apply(&app, |store| switch(store, |settings| settings.run_in_background = enabled))
 }
 
 /// Starts Agent at login, without its window, or no longer. The setting is the login item itself.
+#[tauri::command]
 pub async fn background_set_login(app: AppHandle, enabled: bool) -> Result<BackgroundState, String> {
     crate::shell::task::spawn_blocking(move || stay::set_at_login(enabled)).await.map_err(|error| error.to_string())??;
     Ok(publish(&app))
@@ -160,6 +168,7 @@ pub fn stays(app: &AppHandle) -> bool {
 
 /// The schedule in effect, for the page's own probes and for the settings page, which shows a pause. This is the one
 /// command that may run `pmset` and `ioreg`, so it works off the main thread.
+#[tauri::command]
 pub async fn background_schedule(app: AppHandle) -> Result<Schedule, String> {
     crate::shell::task::spawn_blocking(move || schedule(&app)).await.map_err(|error| format!("Agent could not read the power state ({error}). Background probes keep their last schedule. Try again."))
 }

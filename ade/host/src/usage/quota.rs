@@ -68,10 +68,12 @@ fn sources(root: &Path) -> Result<Vec<QuotaSource>, String> {
     Ok(entries)
 }
 
+#[tauri::command]
 pub fn quota_sources(store: State<Mutex<Store>>) -> Result<Vec<QuotaSource>, String> {
     sources(&store.lock().unwrap().root)
 }
 
+#[tauri::command]
 pub fn quota_change(store: State<Mutex<Store>>, remove: Option<String>, url: Option<String>, bearer: Option<String>) -> Result<Vec<QuotaSource>, String> {
     let store = store.lock().unwrap();
     let mut list = sources(&store.root)?;
@@ -177,6 +179,7 @@ fn fetch(source: QuotaSource) -> Result<Vec<QuotaAccount>, String> {
     parse(bytes.strip_suffix(b"200").ok_or(unavailable)?)
 }
 
+#[tauri::command]
 pub async fn quota_read(store: State<'_, Mutex<Store>>, id: String) -> Result<Vec<QuotaAccount>, String> {
     let source = quota_sources(store)?.into_iter().find(|e| e.id == id).ok_or("Unknown usage provider.")?;
     crate::shell::task::spawn_blocking(move || fetch(source)).await.map_err(|_| "Quota read interrupted.")?

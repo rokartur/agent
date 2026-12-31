@@ -1,5 +1,10 @@
 import { describe, expect, test } from "vitest";
-import { createDevicePreferencesStore, DEVICE_PREFERENCES_KEY } from "./settings-store";
+import {
+  changedDevicePreferences,
+  createDevicePreferencesStore,
+  DEVICE_PREFERENCES_KEY,
+  parseDevicePreferences,
+} from "./settings-store";
 
 function memory(initial: Record<string, string> = {}) {
   const values = new Map(Object.entries(initial));
@@ -23,5 +28,14 @@ describe("device preferences", () => {
     expect(written.from_a_newer_build).toEqual({ kept: true });
     expect(written.language).toBe("tlh");
     expect(written.timestampFormat).toBe("12-hour");
+  });
+
+  test("a file link opens in the dialog until this device picks the side panel", () => {
+    const opens = (stored: unknown) =>
+      parseDevicePreferences(JSON.stringify({ fileLinkOpenTarget: stored })).preferences;
+    expect(opens(undefined).fileLinkOpenTarget).toBe("dialog");
+    expect(opens("window").fileLinkOpenTarget).toBe("dialog");
+    expect(opens("panel").fileLinkOpenTarget).toBe("panel");
+    expect(changedDevicePreferences(opens("panel"))).toEqual(["Open file links in"]);
   });
 });

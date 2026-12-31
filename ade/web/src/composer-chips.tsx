@@ -5,6 +5,7 @@ import type { IconName } from "../icons";
 import { chipOf, chipsOf, type Chip, type ChipKind, type KnownMentions } from "./composer-mentions";
 import { promptParts } from "./composer-tokens";
 import { Icon } from "./icon";
+import { useTranslation } from "./internationalization";
 
 const ICONS: Record<ChipKind, IconName> = {
   project: "folder",
@@ -38,13 +39,14 @@ type ChipProps = {
 };
 
 export function MentionChip({ chip, onOpen, onRemove }: ChipProps) {
+  const t = useTranslation();
   const face = (
     <>
       <Icon name={ICONS[chip.kind]} className="size-3.5 shrink-0" />
       <span className="min-w-0 truncate">{chip.label}</span>
     </>
   );
-  const title = chip.unavailable ? "This session is not in this window" : chip.title;
+  const title = chip.unavailable ? t("This session is not in this window") : chip.title;
   return (
     <span
       data-chip={chip.kind}
@@ -90,6 +92,7 @@ export function ChipsRow({
   onOpen?: (chip: Chip) => void;
   onRemove?: (chip: Chip) => void;
 }) {
+  const t = useTranslation();
   const chips = useMemo(
     () => (text.length > CHIPS_LIMIT ? [] : chipsOf(promptParts(text, known.projects), known)),
     [text, known],
@@ -98,7 +101,7 @@ export function ChipsRow({
   return (
     <ul
       data-slot="composer-chips"
-      aria-label="Mentions"
+      aria-label={t("Mentions")}
       className="order-first flex min-w-0 basis-full flex-wrap gap-1 px-1 pb-1"
     >
       {chips.map((chip) => (

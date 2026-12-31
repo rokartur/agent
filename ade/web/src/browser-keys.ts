@@ -49,7 +49,7 @@ export function keyOfEvent(event: Stroke, mac: boolean): BrowserKey | null {
 
 /**
  * Where a mouse's thumb button steps the page's history, as browsers have it: the fourth button back, the fifth
- * forward. Over the page Chromium does this itself; over the tab's own controls the window gets the press.
+ * forward. Over the page WebView2 does this itself; over the tab's own controls the window gets the press.
  * After T3 Code's apps/web/src/components/preview/thumbButtons.ts at 3f4e5a218213c8885d9fe10f2c4478829385e5fc.
  * Copyright (c) 2026 T3 Tools Inc. MIT license in public/licenses/t3-code-MIT.txt.
  */

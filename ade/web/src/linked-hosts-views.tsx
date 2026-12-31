@@ -11,6 +11,7 @@ import { Input } from "@rokartur/ui/input";
 import { Switch } from "@rokartur/ui/switch";
 import { Textarea } from "@rokartur/ui/textarea";
 import { useId, type ReactNode } from "react";
+import { ChoiceSelect } from "./choice-select";
 import { pairingLink } from "./desktop-prompt-link";
 import { EnvironmentIcon } from "./environment-icons";
 import { useTranslation } from "./internationalization";
@@ -53,9 +54,6 @@ import {
   weightTitle,
 } from "./linked-hosts-model";
 import { PanelText } from "./panel-text";
-
-const SELECT =
-  "min-w-0 rounded-md border border-border bg-background px-2 py-1 text-sm disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-accent";
 
 /** A part of the page: its title, what it does, a control beside the title, and what it holds. */
 export function Part({
@@ -101,10 +99,11 @@ export function LinkedSwitch({
   busy: boolean;
   onToggle: (enabled: boolean) => void;
 }) {
+  const t = useTranslation();
   return (
     <div className="flex flex-col gap-2">
       <Switch
-        label="Linked environments"
+        label={t("Linked environments")}
         checked={view.enabled}
         disabled={busy || !!view.locked}
         onCheckedChange={(enabled) => onToggle(enabled)}
@@ -191,21 +190,7 @@ export function PrSelect({
   busy: boolean;
   onChange: (pr: Pr) => void;
 }) {
-  return (
-    <select
-      aria-label={label}
-      className={SELECT}
-      value={value}
-      disabled={busy}
-      onChange={(event) => onChange(event.target.value as Pr)}
-    >
-      {PR_OPTIONS.map((option) => (
-        <option key={option.value} value={option.value}>
-          {option.label}
-        </option>
-      ))}
-    </select>
-  );
+  return <ChoiceSelect label={label} value={value} disabled={busy} options={PR_OPTIONS} onChange={onChange} />;
 }
 
 const STATUS_BADGES: Record<LinkView["status"], string> = {
@@ -251,6 +236,7 @@ export function LinkRow({
   onRelink: () => void;
   onForget: () => void;
 }) {
+  const t = useTranslation();
   const status = linkStatus(link);
   const gone = ended(link);
   // A change of this computer's own settings waits only for a managed policy; what reaches the computer needs linked
@@ -316,7 +302,7 @@ export function LinkRow({
                 aria-label={`Try ${each.origin} sooner`}
                 onClick={() => onMoveRoute(each.origin, -1)}
               >
-                Up
+                {t("Up")}
               </Button>
               <Button
                 size="sm"
@@ -325,16 +311,16 @@ export function LinkRow({
                 aria-label={`Try ${each.origin} later`}
                 onClick={() => onMoveRoute(each.origin, 1)}
               >
-                Down
+                {t("Down")}
               </Button>
               <Button
                 size="sm"
                 variant="ghost"
                 disabled={locked || link.routes.length < 2}
-                aria-label={`Remove ${each.origin}`}
+                aria-label={t("Remove {name}", { name: each.origin })}
                 onClick={() => onRemoveRoute(each.origin)}
               >
-                Remove
+                {t("Remove")}
               </Button>
             </li>
           ))}
@@ -369,7 +355,7 @@ export function LinkRow({
       </div>
       {!gone && (
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-medium text-secondary">Pull requests</span>
+          <span className="text-xs font-medium text-secondary">{t("Pull requests")}</span>
           <PrSelect label={`Pull request sharing with ${link.label}`} value={link.pr} busy={locked} onChange={onPr} />
           <span className={`text-xs ${sharing.tone === "warning" ? "text-warning" : "text-secondary"}`}>
             {sharing.text}
@@ -383,13 +369,25 @@ export function LinkRow({
           </Button>
         ) : (
           <Button size="sm" variant="secondary" disabled={off} onClick={onSessions}>
-            Sessions
+            {t("Sessions")}
           </Button>
         )}
-        <Button size="sm" variant="ghost" disabled={locked} aria-label={`Rename ${link.label}`} onClick={onDescribe}>
-          Rename
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={locked}
+          aria-label={t("Rename {name}", { name: link.label })}
+          onClick={onDescribe}
+        >
+          {t("Rename")}
         </Button>
-        <Button size="sm" variant="danger" disabled={busy} aria-label={`Forget ${link.label}`} onClick={onForget}>
+        <Button
+          size="sm"
+          variant="danger"
+          disabled={busy}
+          aria-label={t("Forget {name}", { name: link.label })}
+          onClick={onForget}
+        >
           Forget
         </Button>
       </div>
@@ -413,6 +411,7 @@ export function InboundRow({
   onWithdraw: () => void;
   onRevoke: () => void;
 }) {
+  const t = useTranslation();
   const locked = busy || !!view.locked;
   return (
     <li aria-label={inbound.label} className="flex flex-col gap-1 px-3 py-2">
@@ -428,7 +427,7 @@ export function InboundRow({
       </div>
       <p className="text-xs text-secondary">{inboundStatus(inbound, view.now)}</p>
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-xs font-medium text-secondary">Pull requests</span>
+        <span className="text-xs font-medium text-secondary">{t("Pull requests")}</span>
         <PrSelect
           label={`Pull request sharing with ${inbound.label}`}
           value={inbound.pr}
@@ -447,7 +446,7 @@ export function InboundRow({
             title="It is allowed again only with a new pairing code."
             onClick={onWithdraw}
           >
-            Stop
+            {t("Stop")}
           </Button>
         </div>
       )}
@@ -467,19 +466,20 @@ export function InvitationRow({
   busy: boolean;
   onCancel: () => void;
 }) {
+  const t = useTranslation();
   const name = invitation.label || "Pairing code";
   return (
     <li aria-label={name} className="flex flex-wrap items-center gap-2 px-3 py-2">
       <span className="min-w-0 flex-1 truncate text-sm font-medium">{name}</span>
       <Badge tone="info" size="sm">
-        Waiting
+        {t("Waiting")}
       </Badge>
       <Badge tone="neutral" size="sm">
         {accessTitle(invitation.access)}
       </Badge>
       <span className="text-xs text-secondary">{invitationLeft(invitation, view.now)}</span>
       <Button size="sm" variant="ghost" disabled={busy} aria-label={`Cancel ${name}`} onClick={onCancel}>
-        Cancel
+        {t("Cancel")}
       </Button>
     </li>
   );
@@ -515,6 +515,7 @@ export function LinkForm({
   onSubmit: () => void;
   onCancel: () => void;
 }) {
+  const t = useTranslation();
   const target = draft.name.trim() || "that computer";
   const source = view.name || "this computer";
   const addressHint = addressProblem(draft.address);
@@ -530,7 +531,7 @@ export function LinkForm({
       }}
     >
       <Input
-        label="Address"
+        label={t("Address")}
         autoFocus={!draft.address}
         placeholder="https://build-box.example.ts.net"
         description="Where that computer's client access answers: its Tailscale HTTPS name, or another address you route to it."
@@ -564,7 +565,7 @@ export function LinkForm({
         onChange={(access) => onDraft({ ...draft, access })}
       />
       <label className="flex flex-wrap items-center gap-2 text-sm">
-        <span>Pull requests</span>
+        <span>{t("Pull requests")}</span>
         <PrSelect
           label="Pull request sharing"
           value={draft.pr}
@@ -593,10 +594,10 @@ export function LinkForm({
       <Problem text={error} />
       <div className="flex justify-end gap-2">
         <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>
-          Cancel
+          {t("Cancel")}
         </Button>
         <Button type="submit" variant="primary" disabled={busy || !ready}>
-          {busy ? "Linking…" : "Link"}
+          {busy ? "Linking…" : t("Link")}
         </Button>
       </div>
     </form>
@@ -624,6 +625,7 @@ export function InviteForm({
   onSubmit: () => void;
   onCancel: () => void;
 }) {
+  const t = useTranslation();
   return (
     <form
       className="grid gap-4"
@@ -649,7 +651,7 @@ export function InviteForm({
         onChange={(access) => onDraft({ ...draft, access })}
       />
       <label className="flex flex-wrap items-center gap-2 text-sm">
-        <span>Pull requests</span>
+        <span>{t("Pull requests")}</span>
         <PrSelect
           label="Pull request sharing"
           value={draft.pr}
@@ -671,7 +673,7 @@ export function InviteForm({
       <Problem text={error} />
       <div className="flex justify-end gap-2">
         <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>
-          Cancel
+          {t("Cancel")}
         </Button>
         <Button type="submit" variant="primary" disabled={busy}>
           {busy ? "Creating…" : "Create code"}
@@ -708,7 +710,7 @@ export function InvitationCode({
         </p>
         <div className="flex justify-end">
           <Button variant="primary" onClick={onDone}>
-            Done
+            {t("Done")}
           </Button>
         </div>
       </div>
@@ -726,7 +728,7 @@ export function InvitationCode({
         <code className="text-lg tracking-widest select-all">{ticket.code}</code>
         <div>
           <Button size="sm" variant="secondary" onClick={() => onCopy(ticket.code)}>
-            {copied === ticket.code ? "Copied" : "Copy code"}
+            {copied === ticket.code ? t("Copied") : "Copy code"}
           </Button>
         </div>
       </div>
@@ -760,14 +762,14 @@ export function InvitationCode({
       </div>
       <p className="flex flex-wrap gap-2 text-xs text-secondary">
         <span>At most {accessTitle(ticket.access)}</span>
-        <span>· Pull requests: {PR_OPTIONS.find((option) => option.value === ticket.pr)?.label ?? "Off"}</span>
+        <span>· Pull requests: {PR_OPTIONS.find((option) => option.value === ticket.pr)?.label ?? t("Off")}</span>
         <span>
           · {ticket.settings ? "May change this computer's settings" : "May not change this computer's settings"}
         </span>
       </p>
       <div className="flex justify-end">
         <Button variant="primary" onClick={onDone}>
-          Done
+          {t("Done")}
         </Button>
       </div>
     </div>
@@ -802,6 +804,7 @@ export function LinkSeveralForm({
   onSubmit: () => void;
   onCancel: () => void;
 }) {
+  const t = useTranslation();
   return (
     <form
       className="grid gap-4"
@@ -811,7 +814,7 @@ export function LinkSeveralForm({
       }}
     >
       <Textarea
-        label="Computers"
+        label={t("Computers")}
         description="One a line: its address, a space, then a pairing code made on it. A computer already linked stays as it is."
         rows={5}
         spellCheck={false}
@@ -829,7 +832,7 @@ export function LinkSeveralForm({
         onChange={onAccess}
       />
       <label className="flex flex-wrap items-center gap-2 text-sm">
-        <span>Pull requests</span>
+        <span>{t("Pull requests")}</span>
         <PrSelect label="Pull request sharing" value={pr} busy={busy} onChange={onPr} />
       </label>
       {report && (
@@ -840,7 +843,7 @@ export function LinkSeveralForm({
           <ul aria-label="What each line did" className="grid gap-1">
             {report.reports.map((line) => (
               <li key={line.line} className="flex flex-wrap items-center gap-2 text-sm">
-                <span className="text-xs text-secondary">Line {line.line}</span>
+                <span className="text-xs text-secondary">{t("Line {line}", { line: line.line })}</span>
                 <code className="min-w-0 flex-1 text-xs break-all">{line.origin || "—"}</code>
                 <Badge tone={outcomeTone(line.outcome)} size="sm">
                   {outcomeText(line.outcome)}
@@ -854,10 +857,10 @@ export function LinkSeveralForm({
       <Problem text={error} />
       <div className="flex justify-end gap-2">
         <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>
-          {report ? "Done" : "Cancel"}
+          {report ? t("Done") : t("Cancel")}
         </Button>
         <Button type="submit" variant="primary" disabled={busy || !text.trim()}>
-          {busy ? "Linking…" : "Link"}
+          {busy ? "Linking…" : t("Link")}
         </Button>
       </div>
     </form>
@@ -879,9 +882,10 @@ export function Balancing({
   onToggle: (enabled: boolean) => void;
   onWeigh: (id: string, weight: number) => void;
 }) {
+  const t = useTranslation();
   const locked = busy || !!view.locked;
   const rows = [
-    { id: "local", label: "This computer", weight: view.local_weight, busy: view.local_busy, note: "" },
+    { id: "local", label: t("This computer"), weight: view.local_weight, busy: view.local_busy, note: "" },
     ...view.links
       .filter((link) => !ended(link))
       .map((link) => ({
@@ -917,22 +921,18 @@ export function Balancing({
             <li key={row.id} className="flex items-center gap-2 text-sm">
               <span className="min-w-0 flex-1 truncate">
                 {row.label}
-                <span className="ml-1 text-xs text-secondary">{row.busy ? `${row.busy} working` : "idle"}</span>
+                <span className="ml-1 text-xs text-secondary">
+                  {row.busy ? t("{count} working", { count: row.busy }) : "idle"}
+                </span>
                 {row.note && <span className="block truncate text-xs text-secondary">{row.note}</span>}
               </span>
-              <select
-                aria-label={`${row.label} load preference`}
-                className={SELECT}
-                value={foldWeight(row.weight)}
+              <ChoiceSelect
+                label={`${row.label} load preference`}
+                value={String(foldWeight(row.weight))}
                 disabled={locked}
-                onChange={(event) => onWeigh(row.id, Number(event.target.value))}
-              >
-                {WEIGHTS.map((weight) => (
-                  <option key={weight.value} value={weight.value}>
-                    {weight.label}
-                  </option>
-                ))}
-              </select>
+                options={WEIGHTS.map((weight) => ({ value: String(weight.value), label: weight.label }))}
+                onChange={(weight) => onWeigh(row.id, Number(weight))}
+              />
             </li>
           ))}
         </ul>
@@ -1000,6 +1000,7 @@ export function RequestCard({
   onReview: () => void;
   onDecline: () => void;
 }) {
+  const t = useTranslation();
   const outcome = requestOutcome(request);
   return (
     <div
@@ -1024,7 +1025,7 @@ export function RequestCard({
             </span>
           )}
           <Button size="sm" variant="ghost" disabled={busy} onClick={onDecline}>
-            Decline
+            {t("Decline")}
           </Button>
           <Button size="sm" variant="primary" disabled={busy || !reviewable} onClick={onReview}>
             Review link…
@@ -1064,28 +1065,25 @@ export function RequestForm({
   onSubmit: () => void;
   onCancel: () => void;
 }) {
+  const t = useTranslation();
   const usable = view.links.filter((link) => !ended(link));
   return (
     <div className="grid gap-4">
       {request.reason.trim() && <p className="text-sm text-secondary">{request.reason}</p>}
       {usable.length > 0 && (
-        <label className="flex flex-wrap items-center gap-2 text-sm">
+        <div className="flex flex-wrap items-center gap-2 text-sm">
           <span>Answer with</span>
-          <select
-            aria-label="Answer with"
-            className={SELECT}
+          <ChoiceSelect
+            label="Answer with"
             value={existing}
             disabled={busy}
-            onChange={(event) => onExisting(event.target.value)}
-          >
-            <option value="">A new link</option>
-            {usable.map((link) => (
-              <option key={link.id} value={link.id}>
-                {link.label} ({accessTitle(link.access)})
-              </option>
-            ))}
-          </select>
-        </label>
+            options={[
+              { value: "", label: "A new link" },
+              ...usable.map((link) => ({ value: link.id, label: `${link.label} (${accessTitle(link.access)})` })),
+            ]}
+            onChange={onExisting}
+          />
+        </div>
       )}
       {existing ? (
         <div className="grid gap-4">
@@ -1095,7 +1093,7 @@ export function RequestForm({
           <Problem text={error} />
           <div className="flex justify-end gap-2">
             <Button variant="ghost" disabled={busy} onClick={onCancel}>
-              Cancel
+              {t("Cancel")}
             </Button>
             <Button variant="primary" disabled={busy} onClick={onSubmit}>
               {busy ? "Linking…" : "Use this link"}

@@ -42,6 +42,7 @@ import {
   type ViewportSize,
 } from "./browser-viewport";
 import { Icon } from "./icon";
+import { useTranslation } from "./internationalization";
 
 const RESPONSIVE = "responsive";
 
@@ -139,11 +140,12 @@ export function DeviceToolbar({
   onAspectRatioChange: (aspectRatio: number | null) => void;
   onChange: (setting: ViewportSetting) => void;
 }) {
+  const t = useTranslation();
   const [typed, setTyped] = useState<TypedSize | null>(null);
   const presented = typed ?? { width: String(setting.width), height: String(setting.height) };
   const custom = typedViewportSize(presented, aspectRatio);
   const options = [
-    { value: RESPONSIVE, label: "Responsive" },
+    { value: RESPONSIVE, label: t("Responsive") },
     ...VIEWPORT_PRESETS.map((preset) => ({ value: preset.id, label: preset.label })),
   ];
 
@@ -173,7 +175,7 @@ export function DeviceToolbar({
   return (
     <div
       role="toolbar"
-      aria-label="Browser device toolbar"
+      aria-label={t("Browser device toolbar")}
       data-browser-device-toolbar=""
       className="absolute top-0 left-0 z-10 flex items-center gap-0.5 overflow-x-auto border-b border-border-subtle bg-background px-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       style={{ width, height: DEVICE_TOOLBAR_HEIGHT }}
@@ -187,9 +189,9 @@ export function DeviceToolbar({
         applyTyped();
       }}
     >
-      {width >= 560 && <span className="mr-0.5 shrink-0 text-[11px] font-medium text-muted">Dimensions</span>}
+      {width >= 560 && <span className="mr-0.5 shrink-0 text-[11px] font-medium text-muted">{t("Dimensions")}</span>}
       <SelectRoot
-        label="Browser device preset"
+        label={t("Browser device preset")}
         options={options}
         value={selectedPreset(setting)}
         onValueChange={selectViewport}
@@ -202,7 +204,7 @@ export function DeviceToolbar({
             <SelectList>
               <SelectItem option={options[0]!} />
               <SelectGroup>
-                <SelectGroupLabel className="px-2.5 pt-1.5 pb-1 text-xs text-muted">Standard</SelectGroupLabel>
+                <SelectGroupLabel className="px-2.5 pt-1.5 pb-1 text-xs text-muted">{t("Standard")}</SelectGroupLabel>
                 {VIEWPORT_PRESETS.map((preset) => (
                   <SelectItem key={preset.id} label={preset.label} option={{ value: preset.id, label: preset.label }}>
                     {`${preset.label}  ${preset.detail}`}
@@ -216,7 +218,7 @@ export function DeviceToolbar({
 
       <form
         className="m-0 flex min-w-0 shrink-0 items-center gap-0.5 border-0 p-0"
-        aria-label="Viewport dimensions"
+        aria-label={t("Viewport dimensions")}
         onSubmit={(event) => {
           event.preventDefault();
           applyTyped();
@@ -234,7 +236,7 @@ export function DeviceToolbar({
               onChange={(event) =>
                 setTyped((current) => typeViewportDimension(setting, current, axis, event.target.value, aspectRatio))
               }
-              aria-label={axis === "width" ? "Viewport width" : "Viewport height"}
+              aria-label={axis === "width" ? t("Viewport width") : t("Viewport height")}
               aria-invalid={!custom.valid}
               className={cn(SIZE_FIELD, width >= 360 ? "w-14" : "w-13")}
             />

@@ -98,6 +98,7 @@ fn configure(row: &mut Value, id: &str, key: &str) -> Result<(), String> {
     row["oauth"] = oauth;
     Ok(())
 }
+#[tauri::command]
 pub async fn mcp_oauth(app: crate::shell::AppHandle, input: Value) -> Result<Value, String> {
     super::blocking("MCP sign-in", move || {
         let field = |key: &str| input[key].as_str().unwrap_or_default();

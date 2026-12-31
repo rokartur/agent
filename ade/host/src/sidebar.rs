@@ -31,6 +31,7 @@ pub struct Notice {
     pub text: String,
 }
 
+#[tauri::command]
 pub fn sidebar(store: State<Mutex<Store>>, sessions: State<crate::ipc::Sessions>, missing: State<Missing>, view: View) -> Listing {
     let store = store.lock().unwrap();
     let live = sessions.statuses(store.running());
@@ -46,6 +47,7 @@ pub fn sidebar(store: State<Mutex<Store>>, sessions: State<crate::ipc::Sessions>
 }
 
 /// The activity feed, and through its unread entries the bell.
+#[tauri::command]
 pub async fn activity(store: State<'_, Mutex<Store>>, sessions: State<'_, crate::ipc::Sessions>) -> Result<Vec<Entry>, String> {
     let feed = {
         let store = store.lock().unwrap();
@@ -68,6 +70,7 @@ fn versions<'a>(store: &Store, sessions: &crate::ipc::Sessions, ids: impl IntoIt
 /// Files sessions into `section`, or each keeps its own on none, and in or out of the archive; returns how they were.
 /// `seen` holds each row's `version` as an offline device last read it: a session that changed since is left alone,
 /// and missing from the answer.
+#[tauri::command]
 pub fn file_sessions(
     app: AppHandle,
     store: State<Mutex<Store>>,
@@ -100,6 +103,7 @@ pub fn file_sessions(
 }
 
 /// Undoes `file_sessions`; returns each session's `version` after it.
+#[tauri::command]
 pub fn restore_sessions(app: AppHandle, store: State<Mutex<Store>>, sessions: State<crate::ipc::Sessions>, filed: Vec<Filed>) -> Result<HashMap<String, String>, String> {
     let now = {
         let mut store = store.lock().unwrap();
@@ -110,6 +114,7 @@ pub fn restore_sessions(app: AppHandle, store: State<Mutex<Store>>, sessions: St
     Ok(now)
 }
 
+#[tauri::command]
 pub fn can_mark_unread(store: State<Mutex<Store>>, sessions: State<crate::ipc::Sessions>, id: String) -> bool {
     let store = store.lock().unwrap();
     store.session(&id).is_some_and(|meta| sessions.can_mark_unread(&store, &meta))
@@ -117,6 +122,7 @@ pub fn can_mark_unread(store: State<Mutex<Store>>, sessions: State<crate::ipc::S
 
 /// A second shortcut can arrive before the first change reaches the window.
 /// Read and invert the current value under the same lock as the write.
+#[tauri::command]
 pub fn toggle_thread_read(store: State<Mutex<Store>>, sessions: State<crate::ipc::Sessions>, id: String) -> Result<(), String> {
     let mut store = store.lock().unwrap();
     let Some(mut meta) = store.session(&id) else { return Ok(()) };
@@ -127,6 +133,7 @@ pub fn toggle_thread_read(store: State<Mutex<Store>>, sessions: State<crate::ipc
     store.save_session(meta)
 }
 
+#[tauri::command]
 pub fn set_unread(store: State<Mutex<Store>>, sessions: State<crate::ipc::Sessions>, ids: Vec<String>, unread: bool) -> Result<(), String> {
     let mut store = store.lock().unwrap();
     for id in ids {
@@ -144,6 +151,7 @@ pub fn set_unread(store: State<Mutex<Store>>, sessions: State<crate::ipc::Sessio
 /// Puts `dragged` just above `target`, or with `after` just below it. `from` is the section the row was shown in.
 /// Returns its `version` after that.
 #[allow(clippy::too_many_arguments, reason = "each is one argument of the page's call")]
+#[tauri::command]
 pub fn drop_session(
     app: AppHandle,
     store: State<Mutex<Store>>,
@@ -169,6 +177,7 @@ pub fn drop_session(
 }
 
 /// Hides or shows a project under "Hidden projects", or pins it above the others.
+#[tauri::command]
 pub async fn set_project(store: State<'_, Mutex<Store>>, path: String, hidden: Option<bool>, pinned: Option<bool>) -> Result<(), String> {
     // Look at every session, including those filtered out of the window. Local projects never need host discovery.
     let machines = |store: &Store| {
@@ -202,6 +211,7 @@ pub async fn set_project(store: State<'_, Mutex<Store>>, path: String, hidden: O
 }
 
 /// Check the branch independently so a slow gh never hides the local preview.
+#[tauri::command]
 pub async fn session_card(cwd: String, branch_only: Option<bool>) -> Result<Card, String> {
     crate::shell::task::spawn_blocking(move || {
         let cwd = PathBuf::from(cwd);
@@ -212,6 +222,7 @@ pub async fn session_card(cwd: String, branch_only: Option<bool>) -> Result<Card
 }
 
 /// The name of the model a session's agent runs, None before the agent has told of any.
+#[tauri::command]
 pub async fn session_model(app: crate::shell::AppHandle, id: String) -> Result<Option<String>, String> {
     crate::shell::task::spawn_blocking(move || {
         let store = app.state::<Mutex<Store>>().inner().lock().unwrap();

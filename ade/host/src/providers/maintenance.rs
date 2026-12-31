@@ -195,6 +195,7 @@ fn execute(app: &AppHandle, request: &Value) -> Result<Value, String> {
     Ok(Value::Array(rows))
 }
 
+#[tauri::command]
 pub async fn provider_maintenance(app: AppHandle, request: Value) -> Result<Value, String> {
     match request["action"].as_str() {
         Some("read") => Ok(values(&app.state::<Mutex<Store>>().lock().unwrap())),

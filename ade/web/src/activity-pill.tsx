@@ -4,7 +4,7 @@ import type { IconName } from "../icons";
 import "./activity-pill.css";
 import { Icon } from "./icon";
 
-/** One thing that goes on in the thread, over the composer: a label, a detail beside it, and content that unfolds. */
+/** One thing that goes on in the thread: a label, a detail beside it, and content that unfolds. */
 export function ActivityPill({
   icon,
   iconClass = "text-muted",
@@ -14,6 +14,9 @@ export function ActivityPill({
   defaultOpen = false,
   fixed = false,
   wide = false,
+  drops = false,
+  open: shown,
+  onToggle,
 }: {
   icon?: IconName;
   iconClass?: string;
@@ -24,10 +27,15 @@ export function ActivityPill({
   /** The content waits for an answer: it cannot be folded away. */
   fixed?: boolean;
   wide?: boolean;
+  /** At the top of the thread: the content opens under the label. */
+  drops?: boolean;
+  /** With `onToggle`, the caller keeps whether it is open. */
+  open?: boolean;
+  onToggle?: () => void;
 }) {
   const panel = useId();
   const [unfolded, setUnfolded] = useState(defaultOpen);
-  const open = !!children && (fixed || unfolded);
+  const open = !!children && (fixed || (shown ?? unfolded));
   const summary = (
     <>
       {icon && <Icon name={icon} className={cn("size-3.5", iconClass)} />}
@@ -35,13 +43,19 @@ export function ActivityPill({
       {detail && <span className="activity-pill-detail">{detail}</span>}
     </>
   );
+  const content = children && (
+    <div id={panel} hidden={!open} className="activity-pill-panel">
+      {children}
+    </div>
+  );
   return (
-    <div className="activity-pill" data-open={open ? "" : undefined} data-wide={wide ? "" : undefined}>
-      {children && (
-        <div id={panel} hidden={!open} className="activity-pill-panel">
-          {children}
-        </div>
-      )}
+    <div
+      className="activity-pill"
+      data-open={open ? "" : undefined}
+      data-wide={wide ? "" : undefined}
+      data-drops={drops ? "" : undefined}
+    >
+      {!drops && content}
       {children && !fixed ? (
         <button
           type="button"
@@ -49,16 +63,17 @@ export function ActivityPill({
           aria-expanded={open}
           aria-controls={panel}
           className="activity-pill-summary"
-          onClick={() => setUnfolded(!unfolded)}
+          onClick={onToggle ?? (() => setUnfolded(!unfolded))}
         >
           {summary}
-          <Icon name="chevron-down" className={cn("size-3 text-muted", !open && "rotate-180")} />
+          <Icon name="chevron-down" className={cn("size-3 text-muted", open === drops && "rotate-180")} />
         </button>
       ) : (
         <div data-status-line="" className="activity-pill-summary">
           {summary}
         </div>
       )}
+      {drops && content}
     </div>
   );
 }

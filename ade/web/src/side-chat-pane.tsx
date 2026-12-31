@@ -7,6 +7,7 @@ import { useState, type MouseEvent, type ReactNode } from "react";
 import type { IconName } from "../icons";
 import { notify } from "./add-project-toasts";
 import { Icon } from "./icon";
+import { useTranslation } from "./internationalization";
 import { ConfirmDialog } from "./sidebar-dialogs";
 import {
   MENTION_KEY,
@@ -30,7 +31,8 @@ export function ContextLink({
   context: Related;
   onOpen: (id: string, at: Opener) => void;
 }) {
-  const label = context.kind === "side" ? TEXT.contextFrom : TEXT.forkedFrom;
+  const t = useTranslation();
+  const label = context.kind === "side" ? t(TEXT.contextFrom) : t(TEXT.forkedFrom);
   const title = titleOf(context, true);
   if (context.missing)
     return (
@@ -125,29 +127,30 @@ export function SideChatHead({
   onClose,
   children,
 }: SideChatHeadProps) {
+  const t = useTranslation();
   return (
     <header
-      aria-label={TEXT.sideChat}
+      aria-label={t(TEXT.sideChat)}
       className="flex min-w-0 flex-none items-center gap-2 border-b border-border px-2 py-1"
     >
       <Icon name="message-circle" className="size-3.5 flex-none text-secondary" />
       <div className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-sm font-medium">{title.trim() || SIDE_CHAT_TITLE}</span>
+        <span className="truncate text-sm font-medium">{title.trim() || t(SIDE_CHAT_TITLE)}</span>
         {context && <ContextLink context={context} onOpen={onOpenContext} />}
       </div>
       {children}
       {onAddToChat && (
         <HeadButton
           icon="plus"
-          label={TEXT.addToChat}
-          hint={addToChatReason || TEXT.addToChatHint}
+          label={t(TEXT.addToChat)}
+          hint={addToChatReason || t(TEXT.addToChatHint)}
           unavailable={addToChatReason !== ""}
           onClick={onAddToChat}
         />
       )}
-      {inPanel && onOpenInMain && <HeadButton icon="maximize" label={TEXT.openInMain} onClick={onOpenInMain} />}
-      <HeadButton icon="delete" label={TEXT.deleteSideChat} onClick={onDelete} />
-      {inPanel && onClose && <HeadButton icon="close" label={TEXT.closeSideChat} onClick={onClose} />}
+      {inPanel && onOpenInMain && <HeadButton icon="maximize" label={t(TEXT.openInMain)} onClick={onOpenInMain} />}
+      <HeadButton icon="delete" label={t(TEXT.deleteSideChat)} onClick={onDelete} />
+      {inPanel && onClose && <HeadButton icon="close" label={t(TEXT.closeSideChat)} onClick={onClose} />}
     </header>
   );
 }
@@ -184,6 +187,7 @@ export function SideChatPane({
   onAddToChat,
   notify: tell = notify,
 }: SideChatPaneProps) {
+  const t = useTranslation();
   const client = useQueryClient();
   const relations = useQuery({
     queryKey: [RELATIONS_KEY, session],
@@ -201,7 +205,7 @@ export function SideChatPane({
   if (relations.isError)
     return (
       <header className="flex-none border-b border-border px-2 py-1 text-sm text-secondary" role="status">
-        {TEXT.deleted}
+        {t(TEXT.deleted)}
       </header>
     );
 
@@ -211,7 +215,7 @@ export function SideChatPane({
     try {
       await branchDelete(session);
     } catch (error) {
-      tell({ type: "error", title: TEXT.deleteFailed, description: reasonOf(error) });
+      tell({ type: "error", title: t(TEXT.deleteFailed), description: reasonOf(error) });
       return;
     }
     branchesChanged(client);
@@ -222,7 +226,7 @@ export function SideChatPane({
       // Asked again at the click: the answer shown may be from before the side chat's last message.
       onAddToChat?.(await branchMention(session));
     } catch (error) {
-      tell({ type: "error", title: TEXT.addToChat, description: reasonOf(error) });
+      tell({ type: "error", title: t(TEXT.addToChat), description: reasonOf(error) });
     }
   };
   return (
@@ -230,7 +234,7 @@ export function SideChatPane({
       <SideChatHead
         title={title}
         context={relations.data?.context ?? null}
-        addToChatReason={mention.isError ? reasonOf(mention.error) : mention.data ? "" : TEXT.addToChatEarly}
+        addToChatReason={mention.isError ? reasonOf(mention.error) : mention.data ? "" : t(TEXT.addToChatEarly)}
         inPanel={inPanel}
         // The source is a thread of its own: it shows in the main view unless the click asks for the panel.
         onOpenContext={(id, at) => onOpen(id, openTargetFor(at, panelAvailable, "main"))}
@@ -244,7 +248,7 @@ export function SideChatPane({
           confirming
             ? {
                 title: deleteTitle(title.trim() || SIDE_CHAT_TITLE),
-                description: TEXT.deleteDescription,
+                description: t(TEXT.deleteDescription),
                 action: "Delete",
                 destructive: true,
               }

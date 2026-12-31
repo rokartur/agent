@@ -83,7 +83,13 @@ function draw(value: unknown, depth: number): ReactNode {
     content = (
       <label className="flex items-center gap-2">
         {label}
-        <progress className="min-w-0 flex-1" value={fraction} max={1} />
+        <span
+          role="progressbar"
+          aria-valuenow={Math.round(fraction * 100)}
+          className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-control-track"
+        >
+          <span className="block h-full rounded-full bg-accent" style={{ width: `${fraction * 100}%` }} />
+        </span>
         {Math.round(fraction * 100)}%
       </label>
     );

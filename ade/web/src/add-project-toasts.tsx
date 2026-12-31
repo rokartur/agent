@@ -14,6 +14,7 @@ import {
 } from "@rokartur/ui/toast-stack";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
+import { useTranslation } from "./internationalization";
 import { cancelClone, clones, errorText, retryClone } from "./project-sources-ipc";
 import {
   cloneDisplayName,
@@ -169,6 +170,22 @@ export function AddProjectToaster({
         <ToastStackText />
         <ToastStackAction />
         <RecordedClose onClose={recordClose} />
+      </ToastStackViewport>
+    </ToastStackProvider>
+  );
+}
+
+/** The same stack without the clones, for a tab's own window: the main one reports those. */
+export function NoticeToaster() {
+  const t = useTranslation();
+  return (
+    <ToastStackProvider limit={5}>
+      <NoticeBridge />
+      <ToastStackViewport label={t("Notifications")} className="add-project-toasts">
+        <ToastStackIcon />
+        <ToastStackText />
+        <ToastStackAction />
+        <ToastStackClose />
       </ToastStackViewport>
     </ToastStackProvider>
   );

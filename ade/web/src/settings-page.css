@@ -353,7 +353,7 @@
 .settings-fill-top:empty {
   display: none;
 }
-/* The section itself: it scrolls its own content, as Tools and Appearance do. */
+/* The section itself: it scrolls its own content, as Tools does. */
 .settings-fill-body {
   display: flex;
   min-width: 0;
@@ -546,6 +546,7 @@
   color: var(--text-muted);
 }
 .settings-group {
+  --settings-hairline: color-mix(in srgb, var(--border) 50%, transparent);
   position: relative;
   overflow: visible;
   border: 1px solid color-mix(in srgb, var(--border) 60%, transparent);

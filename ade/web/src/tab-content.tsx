@@ -7,13 +7,17 @@ import { RewindDialog, RewindPicker } from "./rewind-picker";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { useProjectClone, cloneBannerFor, cloneSendBlockReason, CLONES_KEY } from "./add-project-toasts";
 import { ActivityPill } from "./activity-pill";
+import { crewGoesOn } from "./crew";
+import { CrewPill } from "./crew-pill";
 import { dispatchQueue } from "./composer-queue-store";
 import { recoverFolder } from "./sidebar-ipc";
 import { pickFolder, cancelClone, discardClone, retryClone, errorText } from "./project-sources-ipc";
+import { useSidebarPrefs } from "./sidebar-prefs";
+import { GroupMark } from "./sidebar-row";
 import { useSkillVisibility } from "./skill-visibility";
 import { useTurnDetail, type ReaderState } from "./turn-announcements";
 import { runModelCommand } from "./model-picker";
-import { useDevicePreferences } from "./settings-store";
+import { devicePreferences, useDevicePreferences } from "./settings-store";
 import { flushDrafts } from "./drafts";
 import type { ForgeKind } from "./forge-ipc";
 import { forgetFreshSession, rememberFreshSession } from "./fresh-session";
@@ -68,6 +72,7 @@ import { ThreadView, type ThreadViewHandle } from "./thread-view";
 import { NoActiveThreadState, NoProjects } from "./window-controls";
 import { ChatBackdrop } from "./backdrop";
 import { isTriagePrompt, TriageHero } from "./diagnostics-triage";
+import { useTranslation } from "./internationalization";
 
 export const DevicePanel = lazy(async () => ({ default: (await import("./device-panel")).DevicePanel }));
 const SideChatPane = lazy(async () => ({ default: (await import("./side-chat-pane")).SideChatPane }));
@@ -83,6 +88,7 @@ const DiffTab = lazy(async () => ({ default: (await import("./diff-tab")).DiffTa
 const FilesTab = lazy(async () => ({ default: (await import("./files-tab")).FilesTab }));
 const WorkspaceHtmlDocument = lazy(async () => ({ default: (await import("./file-preview")).WorkspaceHtmlDocument }));
 const OutsideFilePreview = lazy(() => import("./outside-file"));
+const FileLinkDialog = lazy(() => import("./file-link-dialog"));
 
 export type ThreadActions = {
   id: string;
@@ -101,6 +107,7 @@ type Actions = {
   subagentRequest?: { session: string; call: string; automatic: boolean };
   /** The linked pull request or issue the panel should show, a new object for each ask. */
   linkedRequest?: { session: string; kind: ForgeKind; number: number };
+  handOff?: (session: string, text: string) => void;
   onSendIntent?: (intent: "background" | "new" | "next", nextId?: string) => void;
   openDiff?: (request: DiffRequest) => void;
   onReaderState?: (state: ReaderState) => void;
@@ -119,7 +126,10 @@ type Actions = {
   start?: () => void;
   mentionProject?: (path: string) => void;
   mentionEnvironment?: () => void;
+  /** Adds a project, where a window has none. */
   projects?: () => void;
+  /** Shows the projects, from the name of a new thread's own. */
+  openProjects?: () => void;
   providers?: () => void;
   windowAction?: (command: string) => boolean | Promise<boolean>;
 };
@@ -188,6 +198,7 @@ function TabBody({
   chatInset,
   ...actions
 }: Props) {
+  const t = useTranslation();
   const request = useMemo(
     (): OpenFile | undefined =>
       tab.kind !== "file"
@@ -214,7 +225,7 @@ function TabBody({
             : undefined
         }
       >
-        {tab.kind === "chat" && <h1 className="sr-only">{session.title || "Agent"}</h1>}
+        {tab.kind === "chat" && <h1 className="sr-only">{session.title || t("Agent")}</h1>}
         <SessionThread
           {...actions}
           visible={visible}
@@ -238,6 +249,7 @@ function TabBody({
           active={visible}
           close={onClose}
           openSession={session.remote_cwd || session.remote_host ? undefined : openSession}
+          handOff={actions.handOff}
         />
       </Suspense>
     );
@@ -330,12 +342,12 @@ function TabBody({
   if (tab.kind === "overview" && session) {
     return (
       <div data-testid={label} className="p-5 text-sm">
-        <h2 className="mb-5 font-medium">{session.title || "New session"}</h2>
+        <h2 className="mb-5 font-medium">{session.title || t("New session")}</h2>
         <dl className="grid gap-4">
           {[
             ["Folder", session.folder],
-            ["Branch", session.branch],
-            ["Agent", session.command[0] || "agent"],
+            [t("Branch"), session.branch],
+            [t("Agent"), session.command[0] || "agent"],
           ].map(
             ([label, value]) =>
               value && (
@@ -357,19 +369,29 @@ function TabBody({
       ) : tab.kind === "chat" && actions.start && actions.projects ? (
         <NoProjects start={actions.start} add={actions.projects} />
       ) : (
-        <p className="text-sm text-secondary">Select a session</p>
+        <p className="text-sm text-secondary">{t("Select a session")}</p>
       )}
     </div>
   );
 }
 
 function Welcome({ session, projects }: { session: SessionInfo; projects?: () => void }) {
+  const t = useTranslation();
   const name = isScratch(session)
-    ? "No project"
+    ? t("No project")
     : session.project.split(/[\\/]/).filter(Boolean).at(-1) || session.folder;
+  const [prefs, , views] = useSidebarPrefs();
+  const groupId = views?.sessions.find((view) => view.id === session.id)?.sidebar.group;
+  const group = prefs.groupsEnabled ? prefs.groups.find((each) => each.id === groupId) : undefined;
   return (
     <div className="welcome">
-      <h1>What should we work on?</h1>
+      {group && (
+        <span className="welcome-group">
+          <GroupMark icon={group.icon} color={group.color} />
+          <span className="truncate">{group.name}</span>
+        </span>
+      )}
+      <h1>{t("What should we work on?")}</h1>
       {projects ? (
         <button type="button" className="truncate" onClick={projects} title={session.folder}>
           {name}
@@ -399,7 +421,7 @@ function SessionThread({
   session,
   openSession,
   openInTab,
-  projects,
+  openProjects,
   mentionProject,
   mentionEnvironment,
   providers,
@@ -415,6 +437,7 @@ function SessionThread({
   openSession?: (id: string) => void;
   openInTab?: Props["openInTab"];
 }) {
+  const t = useTranslation();
   const id = session.id;
   const moveBlock = handoffSendBlock(session.transfer);
   const view = useId();
@@ -675,13 +698,14 @@ function SessionThread({
     [id, client],
   );
   const [outside, setOutside] = useState<OutsideFile>();
+  const [linkedFile, setLinkedFile] = useState<OpenFile>();
   const [preview, setPreview] = useState<{ session: string; url: string } | null>(null);
   const onLink = (url: string, modified = false) => {
     if (modified && session.remote_host && openBrowser && loopbackLink(url)) return setPreview({ session: id, url });
     if (url.startsWith("ade://session/")) return openSession?.(url.slice("ade://session/".length));
     const kind = linkKind(url);
     if (kind === "web" || kind === "mail") {
-      void openLink(id, url).catch(() => setNotice("Could not open this link."));
+      void openLink(id, url).catch(() => setNotice(t("Could not open this link.")));
       return;
     }
     if (kind !== "file" && kind !== "app") return;
@@ -691,8 +715,10 @@ function SessionThread({
     if ("outside" in target) {
       if (remote) setNotice("This file is outside the remote workspace.");
       else setOutside(target);
-    } else if (openInTab) openInTab(target);
-    else setNotice("Open this conversation in the workspace to view files.");
+    } else if (openInTab) {
+      if (devicePreferences.get().fileLinkOpenTarget === "panel") openInTab(target);
+      else setLinkedFile(target);
+    } else setNotice("Open this conversation in the workspace to view files.");
   };
   const reload = () => client.invalidateQueries({ queryKey: ["records", id] });
   const leaveSession = async (stop: boolean) => {
@@ -895,9 +921,19 @@ function SessionThread({
           <OutsideFilePreview target={outside} close={() => setOutside(undefined)} />
         </Suspense>
       )}
+      {linkedFile && openInTab && (
+        <Suspense fallback={null}>
+          <FileLinkDialog
+            session={session}
+            file={linkedFile}
+            openInTab={openInTab}
+            close={() => setLinkedFile(undefined)}
+          />
+        </Suspense>
+      )}
       {/* Read by VoiceOver, NVDA and Orca as the turn's status changes, without moving focus. */}
       <p role="status" aria-live="polite" aria-atomic="true" className="sr-only">
-        {said}
+        {said && t(said)}
       </p>
       <p data-turn-detail aria-live="polite" aria-atomic="true" className="sr-only">
         {detail}
@@ -936,7 +972,7 @@ function SessionThread({
         <div role="alert" className="px-4 py-2 text-sm break-words text-danger">
           {String(warm.error)}{" "}
           <Button variant="ghost" size="sm" onClick={() => void warm.refetch()}>
-            Retry
+            {t("Retry")}
           </Button>
         </div>
       )}
@@ -954,7 +990,7 @@ function SessionThread({
         <p role="status" className="activity-note my-2">
           {notice}
           <Button variant="ghost" size="sm" onClick={() => setNotice("")}>
-            Dismiss
+            {t("Dismiss")}
           </Button>
         </p>
       )}
@@ -981,6 +1017,14 @@ function SessionThread({
         />
       )}
       {previousControls}
+      {!detached && !moveBlock && crewGoesOn(current.thread.crew) && (
+        <CrewPill
+          id={id}
+          crew={current.thread.crew}
+          answer={async (option) => composer.current?.retry(option, 0)}
+          openSession={openSession}
+        />
+      )}
       <div className="transcript relative min-h-0 flex-1">
         {records.isError && (
           <p role="alert" className="p-4 text-sm text-danger">
@@ -991,7 +1035,7 @@ function SessionThread({
           (isScratch(session) && isTriagePrompt(records.data?.draft ?? "") ? (
             <TriageHero />
           ) : (
-            <Welcome session={session} projects={projects} />
+            <Welcome session={session} projects={openProjects} />
           ))}
         <ThreadView
           openSubagent={openSubagent}
@@ -1019,7 +1063,9 @@ function SessionThread({
           onLink={onLink}
           hostPreferences={records.data?.served ? current.thread.transcript : undefined}
           settings={{ toolCalls: records.data?.tool_calls }}
-          onCite={canCompose ? (citation) => composer.current?.cite(citation) ?? false : undefined}
+          onCite={
+            canCompose ? (citation, cited) => composer.current?.cite(citation, "quote", cited) ?? false : undefined
+          }
           onReply={canCompose ? (citation) => void composer.current?.cite(citation, "reply") : undefined}
           onRetry={
             canCompose && !current.working
@@ -1038,13 +1084,13 @@ function SessionThread({
       {missingFolder && (
         <section
           aria-label="Missing folder"
-          className="flex flex-wrap items-center gap-2 border-t border-torder px-4 py-2 text-sm"
+          className="flex flex-wrap items-center gap-2 border-t border-border px-4 py-2 text-sm"
         >
           <p role="alert" className="min-w-0 flex-1 break-all">
             Folder {session.cwd} is missing.
           </p>
           <Button size="sm" variant="secondary" disabled={choosing} onClick={() => void recover("check")}>
-            Check again
+            {t("Check again")}
           </Button>
           <Button
             size="sm"
@@ -1063,7 +1109,7 @@ function SessionThread({
             Continue without project
           </Button>
           {projectFolder && (
-            <p className="w-full text-xs text-muted-foreground">
+            <p className="w-full text-xs text-muted">
               Changing the project folder updates conversations using that folder. Continuing without a project moves
               only this conversation to a new empty folder.
             </p>
@@ -1128,7 +1174,7 @@ function SessionThread({
                       <p className="mb-3 text-sm break-all">{clone.path}</p>
                       <div className="flex flex-wrap justify-end gap-2">
                         <Button variant="secondary" onClick={() => setDiscarding(undefined)}>
-                          Cancel
+                          {t("Cancel")}
                         </Button>
                         <Button disabled={changingClone} onClick={() => void changeClone(true)}>
                           Discard clone

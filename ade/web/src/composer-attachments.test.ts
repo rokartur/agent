@@ -15,3 +15,16 @@ test("files reach the composer of their session only (AT-07)", () => {
   stop();
   stopOther();
 });
+
+test("files wait for a composer, folders need one that is mounted", () => {
+  attachToComposer("bus-c", [file("one.txt")]);
+  attachToComposer("bus-c", [], ["/tmp/early"]);
+  const got: [string[], string[]][] = [];
+  const stop = onComposerAttach("bus-c", (files, folders) => got.push([names(files), folders]));
+  attachToComposer("bus-c", [], ["/tmp/late"]);
+  expect(got).toEqual([
+    [["one.txt"], []],
+    [[], ["/tmp/late"]],
+  ]);
+  stop();
+});

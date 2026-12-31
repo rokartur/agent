@@ -85,6 +85,12 @@ export function keyInput(event: KeyEvent): { text: string } | { key: DeviceKey }
   return [...event.key].length === 1 ? { text: event.key } : null;
 }
 
+/** Ctrl+V and Shift+Insert, which paste over a screen on every system. WebKit on macOS raises no paste for them. */
+export function pasteChord(event: KeyEvent) {
+  if (event.metaKey || event.altKey) return false;
+  return event.ctrlKey ? !event.shiftKey && event.key.toLowerCase() === "v" : event.shiftKey && event.key === "Insert";
+}
+
 /** The most characters the app types at a time. */
 export const MAX_TEXT = 2000;
 

@@ -1,7 +1,7 @@
 name: ade
 
-# The desktop app: lint, the tests on each system, the page phones get, and the package for each system with a first
-# frame. release-ade.yml calls it with `release` to sign the packages, and attaches them to the release.
+# The desktop app: lint and the tests of its Rust on each system, the checks of its page (ade/web), and the package for
+# each system with a first frame. release-ade.yml calls it with `release` to sign the packages, and attaches them to the release.
 on:
   push:
     branches: [main]
@@ -43,8 +43,6 @@ jobs:
         os: ${{ fromJSON(inputs.os || '["macos-latest", "windows-latest", "ubuntu-24.04"]') }}
     name: ${{ matrix.task }}-${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    env:
-      ICONS_DEPLOY_KEY: ${{ secrets.ICONS_DEPLOY_KEY }}
     defaults:
       run:
         working-directory: ade
@@ -52,9 +50,6 @@ jobs:
     steps:
       - &checkout
         uses: actions/checkout@v7
-      # A fork's pull request gets no secrets, so it builds and tests with the kit's Lucide icons.
-      - if: env.ICONS_DEPLOY_KEY != ''
-        run: scripts/iconly.sh
       # C: is slow on Windows runners and D: holds the checkout, as in cli.yml.
       - &windows_drive
         if: runner.os == 'Windows'
@@ -62,13 +57,13 @@ jobs:
       # ade/rust-toolchain.toml pins the version; rustup installs it on the first cargo call.
       - if: matrix.task == 'lint'
         run: rustup component add clippy rustfmt
-      # The window, its system web view for the browser tab, sound, and Xvfb with Mesa's software Vulkan for a first
-      # frame. ade_core::ports reads a worktree's servers from lsof, which the runner's list of tools does not name.
+      # The window's system web view, Xvfb for a first frame, and what installer.sh packs with. ade_core::ports reads a
+      # worktree's servers from lsof, which the runner's list of tools does not name.
       - &linux_packages
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends lsof libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev libvulkan-dev libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev xvfb mesa-vulkan-drivers squashfs-tools rpm
+          sudo apt-get install -y --no-install-recommends lsof libgtk-3-dev libwebkit2gtk-4.1-dev xvfb squashfs-tools rpm
       # libghostty-vt-sys builds Ghostty with Zig; revision 2ebb50d needs 0.17.x.
       - &zig
         uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
@@ -81,6 +76,8 @@ jobs:
           key: ${{ matrix.task }}
       - if: matrix.task == 'lint' && runner.os == 'macOS'
         run: cargo fmt --check
+      # Without the feature custom-protocol the binary holds no page (devUrl in tauri.conf.json), so neither clippy nor the
+      # tests need ade/web built.
       - if: matrix.task == 'lint'
         run: cargo clippy --all-targets --locked -- -D warnings
       - if: matrix.task == 'test'
@@ -92,7 +89,7 @@ jobs:
       - if: steps.cache.outputs.cache-hit != 'true'
         run: rm -rf target/debug/build/libghostty-vt-sys/*/out/{ghostty-src,zig-cache}
 
-  # The page phones and browsers get from the app.
+  # The page: the window's, and the one phones and browsers get from the app.
   web:
     if: ${{ !inputs.release }}
     timeout-minutes: 30
@@ -184,8 +181,9 @@ jobs:
       - *npm_token
       - run: bun install --frozen-lockfile && bun run build
         working-directory: ade/web
+      # custom-protocol puts the page built above into the binary; without it the window asks for Vite's dev server.
       # Ghostty's build takes a tag of the repository around it for its own and stops at v0.1.166-beta.1.
-      - run: cargo build --release --locked -p ade -p ade-agent -p ade-host --bins
+      - run: cargo build --release --locked --features custom-protocol -p ade -p ade-agent -p ade-host --bins
         env:
           GIT_CEILING_DIRECTORIES: ${{ github.workspace }}
       - if: inputs.release && runner.os == 'macOS'
@@ -228,9 +226,10 @@ jobs:
           key=$ADE_WINDOWS_SIGNING_KEY
           unset ADE_WINDOWS_SIGNING_KEY
           ADE_UPDATE_SIGNING_KEY=$key scripts/package.sh | tee -a "$GITHUB_STEP_SUMMARY"
-      # --bench-start prints the milliseconds to the first frame on screen and quits, so a window that never draws fails
-      # here.
+      # --bench-start prints the milliseconds to the first frame on screen and quits, so a page that never draws fails
+      # here. macOS has no `timeout`.
       - name: First frame
+        timeout-minutes: 5
         run: |
           case "$RUNNER_OS" in
             macOS) dist/Agent.app/Contents/MacOS/ade-tauri --bench-start ;;
@@ -279,6 +278,7 @@ jobs:
         env: *certum
         run: scripts/sign-windows.ps1 dist/Agent.exe
       - name: First frame of the installed app
+        timeout-minutes: 15
         run: |
           case "$RUNNER_OS" in
             macOS)
@@ -302,7 +302,7 @@ jobs:
         if: runner.os == 'Linux' && !inputs.release
         run: |
           docker run --rm -v "$PWD/dist:/dist:ro" fedora:latest sh -ec '
-            dnf install -y -q /dist/Agent.rpm xorg-x11-server-Xvfb mesa-vulkan-drivers
+            dnf install -y -q /dist/Agent.rpm xorg-x11-server-Xvfb mesa-dri-drivers
             timeout 120 xvfb-run -a -s "-screen 0 1280x800x24" /usr/lib/agent/ade-tauri --bench-start' | tee first-frame.json
           jq -erR 'fromjson? | .first_paint_ms | "fedora_first_frame_ms \(.)"' first-frame.json | tee -a "$GITHUB_STEP_SUMMARY"
       # The release's gate, right before the upload: a Windows or Linux package goes up only as an installed Agent will

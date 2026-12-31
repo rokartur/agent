@@ -5,10 +5,6 @@ import type { DiffSearchMatch } from "./review-model";
 // and per-line comment targets. One visual line can have two cells in split mode.
 const LINES_PER_BLOCK = 80;
 
-export function needsVirtualDiff(files: readonly ReviewFile[]): boolean {
-  return files.length > 16 || files.reduce((total, file) => total + file.rows + file.hunks.length * 2, 0) > 400;
-}
-
 export type DiffBlock = {
   key: string;
   file: ReviewFile;
@@ -118,4 +114,11 @@ export function blockForMatch(blocks: readonly DiffBlock[], match: DiffSearchMat
       block.hunkIndex === match.hunkIndex &&
       block.file.hunks[0]?.rows.some((row) => row[match.side] === match.lineNumber),
   );
+}
+
+/** The unchanged lines between the hunk at `index` and the one before it. */
+export function linesBefore(hunks: DiffHunk[], index: number): number {
+  const before = hunks[index - 1];
+  const start = hunks[index]!.newStart;
+  return Math.max(0, before ? start - before.newStart - before.newLines : start - 1);
 }

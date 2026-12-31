@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use crate::shell::{AppHandle, State};
+use crate::shell::{AppHandle, State, Upload};
 use ade_core::store::Store;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -339,7 +339,8 @@ fn provider(engine: &str) -> Result<Provider, String> {
 
 /// `text` as a WAV, in the voice of `engine`: `local`, `xai`, `openrouter` or `elevenlabs`. `reading` is the window's name
 /// for the reply being read, which `read_aloud_stop` ends.
-pub async fn read_aloud_speak(app: AppHandle, reading: String, engine: String, model: Option<String>, voice: Option<String>, text: String) -> Result<Vec<u8>, String> {
+#[tauri::command]
+pub async fn read_aloud_speak(app: AppHandle, reading: String, engine: String, model: Option<String>, voice: Option<String>, text: String) -> Result<tauri::ipc::Response, String> {
     if text.trim().is_empty() || text.len() > MOST_TEXT {
         return Err("There is nothing to read here, or too much at once.".into());
     }
@@ -358,7 +359,7 @@ pub async fn read_aloud_speak(app: AppHandle, reading: String, engine: String, m
             let piece = Piece { text, model, voice };
             own.key(&reading, provider, &reference).and_then(|key| own.cloud(&setup.client().map_err(|_| Why::NoCurl)?, provider, &key, &piece, &cancelled)).map_err(|why| provider.unread(why))?
         };
-        said.ok_or_else(|| "The reading was stopped.".to_string())
+        said.map(tauri::ipc::Response::new).ok_or_else(|| "The reading was stopped.".to_string())
     })
     .await
     .map_err(|error| error.to_string())?
@@ -367,7 +368,10 @@ pub async fn read_aloud_speak(app: AppHandle, reading: String, engine: String, m
 /// Where words are in the sound that comes as the body, each as the seconds it starts and ends at. The header `words` has
 /// them as the window spells them for the model, and `reading` the reading they are of. None without the word timing on
 /// this device or a place for each word: the window then estimates.
-pub async fn read_aloud_words(app: AppHandle, reading: String, words: String, sound: Vec<u8>) -> Result<Option<Vec<Span>>, String> {
+#[tauri::command]
+pub async fn read_aloud_words(app: AppHandle, sound: Upload) -> Result<Option<Vec<Span>>, String> {
+    let header = |name: &str| sound.note(name).unwrap_or_default().to_string();
+    let (reading, words) = (header("reading"), header("words"));
     if !is_spelled(&words) {
         return Err("These are not words the timing can find.".into());
     }
@@ -376,7 +380,7 @@ pub async fn read_aloud_words(app: AppHandle, reading: String, words: String, so
     let Some((engine, model)) = voices::word_timing(&home) else { return Ok(None) };
     crate::shell::task::spawn_blocking(move || {
         let own = &app.state::<Speech>().reading;
-        own.words(&speaker::program(setup.app.as_deref().ok_or("The app does not know where it is.")?), &engine, &model, &words, &sound, &|| own.stopped(&reading))
+        own.words(&speaker::program(setup.app.as_deref().ok_or("The app does not know where it is.")?), &engine, &model, &words, &sound.bytes, &|| own.stopped(&reading))
             .map_err(|error| own.mended(&home, error))
             .inspect_err(|error| eprintln!("ade: word timing: {}", ade_core::log::redact(error)))
     })
@@ -390,11 +394,13 @@ fn is_spelled(words: &str) -> bool {
 }
 
 /// Ends the work on the reading `reading`.
+#[tauri::command]
 pub fn read_aloud_stop(speech: State<Speech>, reading: String) {
     speech.reading.stop(reading);
 }
 
 /// The voices and models of a cloud provider, for the settings page.
+#[tauri::command]
 pub async fn read_aloud_choices(app: AppHandle, engine: String) -> Result<SpeechChoices, String> {
     crate::shell::task::spawn_blocking(move || {
         let provider = provider(&engine)?;
@@ -413,17 +419,20 @@ fn models(speech: &Speech) -> ReadingModels {
     voices::list(Setup::read().home.as_deref(), &speech.reading.downloads)
 }
 
+#[tauri::command]
 pub fn read_aloud_models(speech: State<Speech>) -> ReadingModels {
     models(&speech)
 }
 
 /// Starts fetching a local voice, or what a cut download still needs; `read_aloud_models` tells how far it is.
+#[tauri::command]
 pub fn read_aloud_model_download(speech: State<Speech>, id: String) -> Result<ReadingModels, String> {
     let setup = Setup::read();
     speech.reading.downloads.start(setup.home.as_deref().ok_or(NO_HOME)?, setup.curl.as_deref(), &id)?;
     Ok(models(&speech))
 }
 
+#[tauri::command]
 pub fn read_aloud_model_cancel(speech: State<Speech>, id: String) -> ReadingModels {
     speech.reading.downloads.cancel(&id);
     models(&speech)
@@ -431,6 +440,7 @@ pub fn read_aloud_model_cancel(speech: State<Speech>, id: String) -> ReadingMode
 
 /// Takes a model file the user picks, and fetches what it needs beside it. Answers with the model it is; None when
 /// nothing was picked. As with a speech model, the path comes from the native file chooser alone.
+#[tauri::command]
 pub async fn read_aloud_model_import(app: AppHandle, webview: crate::shell::Window) -> Result<Option<(String, ReadingModels)>, String> {
     let Some(source) = crate::folder_dialog::pick_model(&webview).await? else {
         return Ok(None);
@@ -448,6 +458,7 @@ pub async fn read_aloud_model_import(app: AppHandle, webview: crate::shell::Wind
 }
 
 /// Removes a local voice, or what a cut download left of it.
+#[tauri::command]
 pub async fn read_aloud_model_delete(app: AppHandle, id: String) -> Result<ReadingModels, String> {
     crate::shell::task::spawn_blocking(move || {
         let speech = app.state::<Speech>();

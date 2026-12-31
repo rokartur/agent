@@ -168,18 +168,20 @@ fn is_executable(_: &std::fs::Metadata) -> bool {
     false
 }
 
+#[tauri::command]
 pub async fn preview_stat(store: State<'_, Mutex<Store>>, id: String, path: String) -> Result<PreviewStat, String> {
     let root = folder_of(&store, &id)?;
     crate::shell::task::spawn_blocking(move || stat(&root, &path)).await.map_err(|error| error.to_string())?
 }
 
 /// Raw bytes of a file inside the session's folder: at most 16 MiB from `offset`, none past its end.
-pub async fn preview_read(store: State<'_, Mutex<Store>>, id: String, path: String, offset: u64, length: u32) -> Result<Vec<u8>, String> {
+#[tauri::command]
+pub async fn preview_read(store: State<'_, Mutex<Store>>, id: String, path: String, offset: u64, length: u32) -> Result<tauri::ipc::Response, String> {
     let root = folder_of(&store, &id)?;
     crate::shell::task::spawn_blocking(move || {
         let located = paths::locate(&root, &path)?;
         let bytes = paths::read_range(&located.absolute, offset, length).map_err(|error| format!("Cannot read {path}: {error}"))?;
-        Ok(bytes)
+        Ok(tauri::ipc::Response::new(bytes))
     })
     .await
     .map_err(|error| error.to_string())?
@@ -223,6 +225,7 @@ impl PreviewCopy {
 }
 
 /// Save a workspace file to the application's Downloads directory, never to a renderer-supplied destination.
+#[tauri::command]
 pub async fn preview_save(store: State<'_, Mutex<Store>>, id: String, path: String) -> Result<String, String> {
     let root = folder_of(&store, &id)?;
     crate::shell::task::spawn_blocking(move || {
@@ -234,20 +237,24 @@ pub async fn preview_save(store: State<'_, Mutex<Store>>, id: String, path: Stri
     .map_err(|error| error.to_string())?
 }
 
+#[tauri::command]
 pub async fn external_editors(editors: State<'_, Editors>, refresh: bool) -> Result<EditorsInfo, String> {
     Ok(editors.get(refresh).await?.info.clone())
 }
 
 /// Each operation uses only the requesting session's own authenticated transport.
+#[tauri::command]
 pub async fn remote_workspace(app: crate::shell::AppHandle, id: String) -> Result<RemoteWorkspace, String> {
     remote::list(&app, &id).await
 }
 
+#[tauri::command]
 pub async fn remote_read(app: crate::shell::AppHandle, id: String, path: String, allow_large: bool) -> Result<RemoteRead, String> {
     remote::read(&app, &id, &path, allow_large).await
 }
 
 /// Replacing an existing remote document requires a grant on the host and the revision returned by a read.
+#[tauri::command]
 pub async fn remote_write(app: crate::shell::AppHandle, id: String, path: String, revision: String, text: String) -> Result<String, String> {
     remote::write(&app, &id, &path, &revision, &text).await
 }
@@ -329,6 +336,7 @@ fn run(launch: &editors::Launch) -> Result<(), String> {
 }
 
 /// Opens `target` in the editor it names. Errors read `code: message` (plans/ade-t3-evidence/file-previews.md).
+#[tauri::command]
 pub async fn open_in_editor(app: crate::shell::AppHandle, store: State<'_, Mutex<Store>>, editors: State<'_, Editors>, id: String, target: OpenTarget) -> Result<(), String> {
     let workspace = remote::Workspace::for_session(&store, &id)?;
     let detected = editors.get(false).await?;

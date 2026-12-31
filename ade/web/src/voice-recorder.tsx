@@ -5,6 +5,7 @@ import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dial
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useMemo, useRef } from "react";
 import { LevelMeter, VoiceNote, holdsVoice, openVoiceSettings, startVoice, useElapsed, useVoice } from "./dictation";
+import { useTranslation } from "./internationalization";
 import { formatDuration } from "./media";
 import { voiceStatus } from "./media-ipc";
 import type { VoiceError, VoicePhase, VoiceSink } from "./voice";
@@ -37,32 +38,33 @@ export function RecorderFace({
   onSettings?: () => void;
   onDismiss: () => void;
 }) {
+  const t = useTranslation();
   const recording = phase === "preparing" || phase === "recording";
   return (
     <div className="flex flex-col gap-3">
       {blocked && <p role="alert">{blocked}</p>}
-      {busy && <p role="status">Voice input is recording in another thread. Stop it to record audio.</p>}
+      {busy && <p role="status">{t("Voice input is recording in another thread. Stop it to record audio.")}</p>}
       {error && <VoiceNote error={error} onSettings={onSettings} onDismiss={onDismiss} />}
       {error && error.message !== error.label && <p className="text-sm text-secondary">{error.message}</p>}
       {recording && (
-        <div className="flex items-center gap-3 text-sm" role="group" aria-label="Audio recording">
+        <div className="flex items-center gap-3 text-sm" role="group" aria-label={t("Audio recording")}>
           <LevelMeter levels={levels} className="text-[#ef4444]" />
-          <span role="status">{phase === "preparing" ? "Starting…" : "Recording…"}</span>
+          <span role="status">{phase === "preparing" ? t("Starting…") : t("Recording…")}</span>
           <span className="tabular-nums text-secondary">{formatDuration(elapsed)}</span>
         </div>
       )}
-      {phase === "transcribing" && <p role="status">Saving the recording…</p>}
+      {phase === "transcribing" && <p role="status">{t("Saving the recording…")}</p>}
       <div className="flex justify-end gap-2">
         <Button variant="ghost" onClick={onCancel}>
-          {recording ? "Discard" : "Cancel"}
+          {recording ? t("Discard") : t("Cancel")}
         </Button>
         {recording ? (
           <Button variant="primary" disabled={phase === "preparing"} onClick={onStop}>
-            Stop and attach
+            {t("Stop and attach")}
           </Button>
         ) : (
           <Button variant="primary" disabled={Boolean(blocked) || busy || phase === "transcribing"} onClick={onStart}>
-            Start recording
+            {t("Start recording")}
           </Button>
         )}
       </div>
@@ -79,6 +81,7 @@ type Props = {
 
 /** Records the microphone into a file for the draft. Nothing records before "Start recording" is pressed. */
 export function RecordAudioDialog({ open, onClose, onAudio }: Props) {
+  const t = useTranslation();
   const owner = useId();
   const { voice, mine, state, busy } = useVoice(owner);
   const elapsed = useElapsed(mine ? state.startedAt : null);
@@ -107,7 +110,7 @@ export function RecordAudioDialog({ open, onClose, onAudio }: Props) {
     },
     [owner, voice],
   );
-  const blocked = status.error ? "This build of Agent cannot record audio yet." : (status.data?.recorder ?? "");
+  const blocked = status.error ? t("This build of Agent cannot record audio yet.") : (status.data?.recorder ?? "");
   return (
     <Dialog
       open={open}
@@ -117,8 +120,8 @@ export function RecordAudioDialog({ open, onClose, onAudio }: Props) {
     >
       <DialogPopup>
         <DialogHeader
-          title="Record audio"
-          description="Record from the microphone and attach the recording to this message."
+          title={t("Record audio")}
+          description={t("Record from the microphone and attach the recording to this message.")}
         />
         <DialogBody>
           <RecorderFace

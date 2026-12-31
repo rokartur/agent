@@ -93,6 +93,7 @@ fn read(exe: &Path, root: &Path) -> Result<Value, String> {
     windows(&data)
 }
 
+#[tauri::command]
 pub async fn provider_antigravity_usage(store: State<'_, Mutex<Store>>, account: String, confirmed: bool) -> Result<Value, String> {
     if !confirmed {
         return Err("Request limits for this account first.".into());
@@ -102,7 +103,8 @@ pub async fn provider_antigravity_usage(store: State<'_, Mutex<Store>>, account:
 }
 
 /// The limits of the account Antigravity's models run on first; the caller has the user's word to ask for them.
-pub async fn default_usage(store: State<'_, Mutex<Store>>) -> Result<Value, String> {
+#[tauri::command]
+pub async fn provider_antigravity_default_usage(store: State<'_, Mutex<Store>>) -> Result<Value, String> {
     let account = store.lock().unwrap().settings(None).agents.get(super::NAME).map(|agent| agent.account.clone()).unwrap_or_default();
     provider_antigravity_usage(store, account, true).await
 }

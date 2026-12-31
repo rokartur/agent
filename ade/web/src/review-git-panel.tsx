@@ -1,36 +1,14 @@
 import { Button } from "@rokartur/ui/button";
+import type { ReviewFile } from "@rokartur/ui/diff-review";
+import { cn } from "cn";
 import { useState, type ReactNode } from "react";
+import type { IconName } from "../icons";
 import type { DiffBlock } from "./diff-large-model";
+import { GlyphButton, SmallButton } from "./forge-panel-parts";
 import { Icon } from "./icon";
-import type { CheckoutInfo, DiffScope, FileStatusEntry, HunkAction } from "./review-ipc";
-import type { ParsedGitFile } from "./review-model";
-
-type CheckoutProps = {
-  checkouts: CheckoutInfo[];
-  selectedCheckout: string | null;
-  onSelectCheckout: (path: string | null) => void;
-};
-
-/** Keep checkout selection available even when a narrow or clean diff has no file tree. */
-export function ReviewCheckout({ checkouts, selectedCheckout, onSelectCheckout }: CheckoutProps) {
-  if (checkouts.length < 2) return null;
-  return (
-    <select
-      aria-label="Repository checkout"
-      value={selectedCheckout ?? checkouts.find((c) => c.is_current)?.path ?? ""}
-      onChange={(event) => onSelectCheckout(event.target.value || null)}
-      className="min-w-0 max-w-52 rounded border border-border bg-background px-2 py-1 text-xs text-foreground"
-    >
-      {checkouts.map((checkout) => (
-        <option key={checkout.path} value={checkout.path}>
-          {checkout.repo_name} ({checkout.detached ? "detached" : checkout.branch || "HEAD"})
-          {checkout.linked ? " [worktree]" : ""}
-          {checkout.changed_count > 0 ? ` · ${checkout.changed_count}` : ""}
-        </option>
-      ))}
-    </select>
-  );
-}
+import { useTranslation } from "./internationalization";
+import type { DiffScope, FileStatusEntry, HunkAction } from "./review-ipc";
+import { plural, type ParsedGitFile } from "./review-model";
 
 type GitSidebarProps = {
   filtered: boolean;
@@ -170,8 +148,12 @@ function FileTree({
     <>
       {[...folders].map(([name, group]) => (
         <details key={name} open>
-          <summary className="cursor-pointer truncate px-1 py-1 text-secondary" title={name}>
-            {name}
+          <summary
+            className="flex min-w-0 list-none items-center gap-1 rounded-sm px-1 py-1 text-secondary"
+            title={name}
+          >
+            <Icon name="chevron-right" className="size-3 flex-none in-[details[open]>summary]:rotate-90" />
+            <span className="truncate">{name}</span>
           </summary>
           <div className="ms-2 border-s border-border ps-1">
             <FileTree files={group} depth={depth + 1}>
@@ -210,6 +192,7 @@ function FileRow({
   onConfirmDiscard: (() => void) | null;
   onCancelDiscard: (() => void) | null;
 }) {
+  const t = useTranslation();
   const badge = file.conflicted
     ? { text: "U", cls: "text-danger font-semibold" }
     : file.untracked
@@ -265,16 +248,23 @@ function FileRow({
             {file.untracked ? "Delete file?" : "Discard changes?"}
           </span>
           <Button variant="ghost" size="sm" onClick={onCancelDiscard}>
-            Cancel
+            {t("Cancel")}
           </Button>
           <Button variant="danger" size="sm" disabled={busy} onClick={onConfirmDiscard}>
-            Confirm
+            {t("Confirm")}
           </Button>
         </div>
       )}
     </div>
   );
 }
+
+const STATUS: Record<ReviewFile["status"], [IconName, string]> = {
+  added: ["file-plus", "text-success"],
+  deleted: ["file-minus", "text-danger"],
+  renamed: ["file-symlink", "text-accent"],
+  modified: ["diff", "text-muted"],
+};
 
 type FileActionStripProps = {
   path: string;
@@ -285,11 +275,11 @@ type FileActionStripProps = {
   busy: boolean;
   onStageFile: (path: string, staged: boolean) => void;
   onApplyHunk: (patch: string, action: HunkAction) => void;
-  block?: DiffBlock;
-  onToggle?: () => void;
+  block: DiffBlock;
+  onToggle: () => void;
 };
 
-/** Per-file and per-hunk control strip rendered directly above each `DiffReviewFile`. */
+/** The head of a file with what is said and done of it, and over each of its changes what Git can do with that one. */
 export function ReviewFileActionsStrip({
   path,
   scope,
@@ -302,6 +292,7 @@ export function ReviewFileActionsStrip({
   block,
   onToggle,
 }: FileActionStripProps) {
+  const t = useTranslation();
   const [copied, setCopied] = useState(false);
   const [confirmDiscardHunk, setConfirmDiscardHunk] = useState<number | null>(null);
 
@@ -312,9 +303,7 @@ export function ReviewFileActionsStrip({
   const canUnstageHunk = scope.kind === "staged" && !parsedFile?.binary;
   const canDiscardHunk = scope.kind === "unstaged" && !fileStatus?.untracked && !parsedFile?.binary;
   const allHunks = parsedFile?.hunks ?? [];
-  const hunks = block ? (block.showHunkActions ? allHunks.slice(block.hunkIndex, block.hunkIndex + 1) : []) : allHunks;
-  const showFile = !block || block.first;
-  if (!showFile && (!hunks.length || !(canStageHunk || canUnstageHunk))) return null;
+  const hunk = block.showHunkActions && (canStageHunk || canUnstageHunk) ? allHunks[block.hunkIndex] : undefined;
 
   const copyPath = async () => {
     try {
@@ -326,147 +315,144 @@ export function ReviewFileActionsStrip({
     }
   };
 
+  const { file, expanded } = block;
+  const slash = path.lastIndexOf("/") + 1;
   return (
-    <div
-      data-testid={showFile ? `review-file-actions-${path}` : undefined}
-      className="flex flex-wrap items-center gap-1.5 border-t border-border bg-surface/60 px-3 py-1.5 text-xs"
-    >
-      {showFile && (
-        <>
-          {block && (
-            <button
-              type="button"
-              aria-expanded={block.expanded}
-              aria-label={`${block.expanded ? "Collapse" : "Expand"} ${path}`}
-              onClick={onToggle}
-              className="flex min-w-0 items-center gap-1 rounded px-1 py-0.5 text-left hover:bg-surface-muted"
-            >
-              <Icon name={block.expanded ? "chevron-down" : "chevron-right"} className="size-3.5 shrink-0" />
-              <span className="truncate font-mono text-[11px] font-medium text-foreground">
-                {block.file.oldPath && `${block.file.oldPath} → `}
-                {path}
-              </span>
-              {block.file.status === "deleted" && <span>Deleted</span>}
-              {!block.file.binary && (
-                <>
-                  <span className="text-success">+{block.file.added}</span>
-                  <span className="text-danger">−{block.file.removed}</span>
-                </>
-              )}
-            </button>
-          )}
-          {!block && <span className="font-mono text-[11px] font-medium text-foreground">{path}</span>}
+    <>
+      {block.first && (
+        <div
+          data-testid={`review-file-actions-${path}`}
+          className="flex h-8 items-center gap-1.5 bg-background pr-3 pl-2 text-xs"
+        >
           <button
             type="button"
-            aria-label={`Copy path ${path}`}
-            onClick={() => void copyPath()}
-            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-secondary hover:bg-surface-muted hover:text-foreground"
+            aria-expanded={expanded}
+            aria-label={`${expanded ? "Collapse" : "Expand"} ${path}`}
+            onClick={onToggle}
+            className="flex size-5 flex-none items-center justify-center rounded-md text-muted hover:bg-surface-muted"
           >
-            <Icon name="copy" className="size-3" />
-            {copied ? "Copied" : "Copy"}
+            <Icon name="chevron-right" className={cn("size-3.5 transition-transform", expanded && "rotate-90")} />
           </button>
-
+          <span className="flex min-w-0 items-center gap-2">
+            <Icon name={STATUS[file.status][0]} className={cn("size-4 flex-none", STATUS[file.status][1])} />
+            <span className="flex min-w-0" title={path}>
+              <span className="truncate">{path.slice(0, slash)}</span>
+              <span className="max-w-full flex-none truncate">{path.slice(slash)}</span>
+              {file.oldPath && <span className="ml-2 truncate text-muted">from {file.oldPath}</span>}
+            </span>
+          </span>
+          <GlyphButton
+            icon={copied ? "check" : "copy"}
+            label={`Copy path ${path}`}
+            title={copied ? t("Copied") : t("Copy path")}
+            onClick={() => void copyPath()}
+            className="size-5 min-h-5 text-muted"
+          />
           {fileStatus?.conflicted && (
-            <span className="rounded bg-danger/15 px-1.5 py-0.5 text-[11px] font-medium text-danger">Conflicted</span>
+            <span className="flex-none rounded bg-danger/15 px-1.5 py-0.5 text-[11px] font-medium text-danger">
+              Conflicted
+            </span>
           )}
           {fileStatus?.staged && fileStatus.unstaged && (
-            <span className="rounded bg-surface-muted px-1.5 py-0.5 text-[11px] text-secondary">Partially staged</span>
+            <span className="flex-none rounded bg-surface-muted px-1.5 py-0.5 text-[11px] text-secondary">
+              Partially staged
+            </span>
           )}
           {agentLines && agentLines.length > 0 && (
             <span
               data-testid={`agent-attribution-${path}`}
-              className="rounded bg-surface-muted px-1.5 py-0.5 text-[11px] text-secondary"
+              className="flex-none rounded bg-surface-muted px-1.5 py-0.5 text-[11px] text-secondary"
               title={`Agent-authored lines: ${agentLines.join(", ")}`}
             >
-              Agent: {agentLines.length === 1 ? "1 line" : `${agentLines.length} lines`}
+              Agent: {plural(agentLines.length, "line")}
             </span>
           )}
-
           <span className="flex-1" />
-
           {canStageWhole && (fileStatus?.unstaged || fileStatus?.untracked) && (
-            <Button variant="ghost" size="sm" disabled={busy} onClick={() => onStageFile(path, true)}>
+            <SmallButton icon="plus" disabled={busy} onClick={() => onStageFile(path, true)} className="flex-none">
               Stage file
-            </Button>
+            </SmallButton>
           )}
           {canUnstageWhole && fileStatus?.staged && (
-            <Button variant="ghost" size="sm" disabled={busy} onClick={() => onStageFile(path, false)}>
+            <SmallButton icon="minus" disabled={busy} onClick={() => onStageFile(path, false)} className="flex-none">
               Unstage file
-            </Button>
+            </SmallButton>
           )}
-        </>
+          {file.binary ? (
+            <span className="flex-none text-muted">Binary</span>
+          ) : (
+            <span className="flex flex-none gap-1 font-mono text-[11px] tabular-nums">
+              <span className="text-success">+{file.added.toLocaleString()}</span>
+              <span className="text-danger">−{file.removed.toLocaleString()}</span>
+            </span>
+          )}
+        </div>
       )}
-
-      {(canStageHunk || canUnstageHunk) && hunks.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1" aria-label={`Hunk actions for ${path}`}>
-          {hunks.map((hunk) => (
-            <span
-              key={hunk.index}
-              className="inline-flex items-center gap-0.5 rounded border border-border bg-background px-1 py-0.5"
-            >
-              <span className="px-1 font-mono text-[10px] text-secondary">
-                H{hunk.index + 1} (L{hunk.newStart})
-              </span>
-              {canStageHunk && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  aria-label={`Stage hunk ${hunk.index + 1} in ${path}`}
-                  onClick={() => onApplyHunk(hunk.hunkPatch, "stage")}
-                  className="rounded px-1.5 py-0.5 text-[11px] text-foreground hover:bg-surface-muted disabled:opacity-50"
-                >
-                  Stage
-                </button>
-              )}
-              {canUnstageHunk && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  aria-label={`Unstage hunk ${hunk.index + 1} in ${path}`}
-                  onClick={() => onApplyHunk(hunk.hunkPatch, "unstage")}
-                  className="rounded px-1.5 py-0.5 text-[11px] text-foreground hover:bg-surface-muted disabled:opacity-50"
-                >
-                  Unstage
-                </button>
-              )}
-              {canDiscardHunk &&
-                (confirmDiscardHunk === hunk.index ? (
-                  <>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      aria-label={`Confirm discard hunk ${hunk.index + 1} in ${path}`}
-                      onClick={() => {
-                        setConfirmDiscardHunk(null);
-                        onApplyHunk(hunk.hunkPatch, "discard");
-                      }}
-                      className="rounded bg-danger px-1.5 py-0.5 text-[11px] text-white"
-                    >
-                      Confirm
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDiscardHunk(null)}
-                      className="rounded px-1 py-0.5 text-[11px] text-secondary hover:bg-surface-muted"
-                    >
-                      Cancel
-                    </button>
-                  </>
-                ) : (
+      {hunk && (
+        <div role="group" aria-label={`Hunk actions for ${path}`} className="flex px-3 py-1 text-xs">
+          <span className="inline-flex items-center gap-0.5 rounded border border-border bg-background px-1 py-0.5">
+            <span className="px-1 font-mono text-[10px] text-secondary">
+              H{hunk.index + 1} (L{hunk.newStart})
+            </span>
+            {canStageHunk && (
+              <button
+                type="button"
+                disabled={busy}
+                aria-label={`Stage hunk ${hunk.index + 1} in ${path}`}
+                onClick={() => onApplyHunk(hunk.hunkPatch, "stage")}
+                className="rounded px-1.5 py-0.5 text-[11px] text-foreground hover:bg-surface-muted disabled:opacity-50"
+              >
+                Stage
+              </button>
+            )}
+            {canUnstageHunk && (
+              <button
+                type="button"
+                disabled={busy}
+                aria-label={`Unstage hunk ${hunk.index + 1} in ${path}`}
+                onClick={() => onApplyHunk(hunk.hunkPatch, "unstage")}
+                className="rounded px-1.5 py-0.5 text-[11px] text-foreground hover:bg-surface-muted disabled:opacity-50"
+              >
+                Unstage
+              </button>
+            )}
+            {canDiscardHunk &&
+              (confirmDiscardHunk === hunk.index ? (
+                <>
                   <button
                     type="button"
                     disabled={busy}
-                    aria-label={`Discard hunk ${hunk.index + 1} in ${path}`}
-                    onClick={() => setConfirmDiscardHunk(hunk.index)}
-                    className="rounded px-1.5 py-0.5 text-[11px] text-danger hover:bg-danger/10 disabled:opacity-50"
+                    aria-label={`Confirm discard hunk ${hunk.index + 1} in ${path}`}
+                    onClick={() => {
+                      setConfirmDiscardHunk(null);
+                      onApplyHunk(hunk.hunkPatch, "discard");
+                    }}
+                    className="rounded bg-danger px-1.5 py-0.5 text-[11px] text-white"
                   >
-                    Discard
+                    {t("Confirm")}
                   </button>
-                ))}
-            </span>
-          ))}
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDiscardHunk(null)}
+                    className="rounded px-1 py-0.5 text-[11px] text-secondary hover:bg-surface-muted"
+                  >
+                    {t("Cancel")}
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  disabled={busy}
+                  aria-label={`Discard hunk ${hunk.index + 1} in ${path}`}
+                  onClick={() => setConfirmDiscardHunk(hunk.index)}
+                  className="rounded px-1.5 py-0.5 text-[11px] text-danger hover:bg-danger/10 disabled:opacity-50"
+                >
+                  {t("Discard")}
+                </button>
+              ))}
+          </span>
         </div>
       )}
-    </div>
+    </>
   );
 }

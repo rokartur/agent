@@ -51,6 +51,7 @@ fn ensure_idle_for_mutation(store: &Store, id: &str, target: &Path, session_cwd:
     Ok(())
 }
 
+#[tauri::command]
 pub async fn review_image(store: State<'_, Mutex<Store>>, id: String, scope: DiffScope, checkout: Option<String>, path: String, old_path: Option<String>) -> Result<serde_json::Value, String> {
     use base64::Engine as _;
     let meta = store.lock().unwrap().session(&id).ok_or("The session is closed.")?;
@@ -71,6 +72,7 @@ pub async fn review_image(store: State<'_, Mutex<Store>>, id: String, scope: Dif
 }
 
 /// Reads a full `/changes` or `/git` review snapshot for session `id`.
+#[tauri::command]
 pub async fn review_snapshot(
     store: State<'_, Mutex<Store>>,
     sessions: State<'_, crate::ipc::Sessions>,
@@ -97,6 +99,7 @@ pub async fn review_snapshot(
 }
 
 /// The changed lines of session `id`'s checkout; none when its folder is gone or not in a git repository.
+#[tauri::command]
 pub async fn review_line_counts(store: State<'_, Mutex<Store>>, id: String) -> Result<Option<LineCounts>, String> {
     let cwd = PathBuf::from(store.lock().unwrap().session(&id).ok_or_else(|| format!("no session {id}"))?.cwd);
     crate::shell::task::spawn_blocking(move || {
@@ -110,6 +113,7 @@ pub async fn review_line_counts(store: State<'_, Mutex<Store>>, id: String) -> R
 }
 
 /// Lists every repository checkout and linked worktree visible from session `id`'s folder (`/git`).
+#[tauri::command]
 pub async fn review_checkouts(store: State<'_, Mutex<Store>>, id: String) -> Result<Vec<CheckoutInfo>, String> {
     let cwd = PathBuf::from(store.lock().unwrap().session(&id).ok_or_else(|| format!("no session {id}"))?.cwd);
     crate::shell::task::spawn_blocking(move || {
@@ -123,6 +127,7 @@ pub async fn review_checkouts(store: State<'_, Mutex<Store>>, id: String) -> Res
 }
 
 /// Stages or unstages all changes of a single file.
+#[tauri::command]
 pub async fn review_stage_file(store: State<'_, Mutex<Store>>, id: String, checkout: Option<String>, path: String, staged: bool) -> Result<(), String> {
     let (session_cwd, running) = {
         let store = store.lock().unwrap();
@@ -141,6 +146,7 @@ pub async fn review_stage_file(store: State<'_, Mutex<Store>>, id: String, check
 }
 
 /// Stages or unstages every changed file in the checkout.
+#[tauri::command]
 pub async fn review_stage_all(store: State<'_, Mutex<Store>>, id: String, checkout: Option<String>, staged: bool) -> Result<(), String> {
     let (session_cwd, running) = {
         let store = store.lock().unwrap();
@@ -159,6 +165,7 @@ pub async fn review_stage_all(store: State<'_, Mutex<Store>>, id: String, checko
 }
 
 /// Discards working-tree changes for a single file (or deletes an untracked file).
+#[tauri::command]
 pub async fn review_discard_file(store: State<'_, Mutex<Store>>, id: String, checkout: Option<String>, path: String, untracked: bool) -> Result<(), String> {
     let (session_cwd, running) = {
         let store = store.lock().unwrap();
@@ -177,6 +184,7 @@ pub async fn review_discard_file(store: State<'_, Mutex<Store>>, id: String, che
 }
 
 /// Stages, unstages, or discards a single unified hunk patch.
+#[tauri::command]
 pub async fn review_apply_hunk(store: State<'_, Mutex<Store>>, id: String, checkout: Option<String>, patch: String, action: HunkAction) -> Result<(), String> {
     let (session_cwd, running) = {
         let store = store.lock().unwrap();
@@ -195,6 +203,7 @@ pub async fn review_apply_hunk(store: State<'_, Mutex<Store>>, id: String, check
 }
 
 /// Commits staged, all, or selected paths with branch/conflict/confirmation guards and structured error recovery.
+#[tauri::command]
 pub async fn review_commit(store: State<'_, Mutex<Store>>, id: String, checkout: Option<String>, request: CommitRequest) -> Result<ReviewCommitResponse, String> {
     let session_cwd = {
         let store = store.lock().unwrap();

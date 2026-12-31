@@ -243,6 +243,7 @@ fn options(store: &Store, meta: &SessionMeta, started: bool) -> BranchOptions {
 
 /// What session `id` can branch into. `started` is whether the window shows a prompt in it: a hint for the reasons
 /// here, while each command reads the log again.
+#[tauri::command]
 pub fn branch_options(store: State<Mutex<Store>>, id: String, started: bool) -> Result<BranchOptions, String> {
     let store = store.lock().unwrap();
     let meta = store.session(&id).ok_or(CLOSED)?;
@@ -278,6 +279,7 @@ async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) 
 }
 
 /// Where a fork of session `id` would work, and the setup script to show before it is made. Writes nothing.
+#[tauri::command]
 pub async fn branch_fork_plan(app: AppHandle, id: String) -> Result<ForkPlan, String> {
     let (root, cwd, project, layers, limited) = {
         let store = app.state::<Mutex<Store>>().inner().lock().unwrap();
@@ -472,6 +474,7 @@ async fn side_turn(agent: &(Vec<String>, agents::Launch), cwd: &str, ask: String
 
 /// Forks a session as `request` says: its first prompts with their replies, or its agent's summary of them, in a
 /// worktree of its own from the commit the source is on.
+#[tauri::command]
 pub async fn branch_fork(app: AppHandle, request: ForkArguments) -> Result<Branch, String> {
     let ForkArguments { source, id, turns, expected, summary, quote, consent } = request;
     let store = app.state::<Mutex<Store>>();
@@ -537,6 +540,7 @@ pub async fn branch_fork(app: AppHandle, request: ForkArguments) -> Result<Branc
 }
 
 /// Opens a side chat of session `source` as session `id`, with `quote` as its draft, unsent.
+#[tauri::command]
 pub async fn branch_side_chat(app: AppHandle, source: String, id: String, quote: Option<String>) -> Result<Branch, String> {
     let (meta, all) = {
         let mut store = app.state::<Mutex<Store>>().inner().lock().unwrap();
@@ -564,6 +568,7 @@ async fn pause(time: Duration) {
 
 /// Starts side chat `id`'s agent and sets its model, effort and mode to its source's, where the agent offers them
 /// and the session's limit allows. The mode is the one the user chose for the source, read from its log here.
+#[tauri::command]
 pub async fn branch_inherit(app: AppHandle, id: String) -> Result<Inherited, String> {
     match inherit(&app, &id).await {
         // Closed meanwhile, as an unused side chat is with its tab: nothing is left to set and nobody to tell.
@@ -663,6 +668,7 @@ fn relations(store: &Store, sessions: &Sessions, id: &str) -> Result<Relations, 
 }
 
 /// The session `id` was made from, and the side chats and forks made from it, newest first.
+#[tauri::command]
 pub fn branch_relations(store: State<Mutex<Store>>, sessions: State<Sessions>, id: String) -> Result<Relations, String> {
     relations(&store.lock().unwrap(), &sessions, &id)
 }
@@ -679,6 +685,7 @@ fn close(store: &mut Store, sessions: &Sessions, id: &str) -> Result<bool, Strin
 
 /// The tab of side chat `id` closed: a side chat nobody wrote in is deleted, and the answer says so. Any other
 /// session is left as it is.
+#[tauri::command]
 pub fn branch_close(store: State<Mutex<Store>>, sessions: State<Sessions>, id: String) -> Result<bool, String> {
     close(&mut store.lock().unwrap(), &sessions, &id)
 }
@@ -697,6 +704,7 @@ fn delete(store: &mut Store, sessions: &Sessions, id: &str) -> Result<(), String
 
 /// Deletes side chat `id` for good, as the sidebar deletes a session: its index record, its log and the files its
 /// draft attached. Its folder is its source's and stays.
+#[tauri::command]
 pub fn branch_delete(store: State<Mutex<Store>>, sessions: State<Sessions>, id: String) -> Result<(), String> {
     delete(&mut store.lock().unwrap(), &sessions, &id)
 }
@@ -716,6 +724,7 @@ fn mention(store: &Store, sessions: &Sessions, id: &str) -> Result<Mention, Stri
 }
 
 /// "Add to chat": how the next message of side chat `id`'s source names it. Available after its first message.
+#[tauri::command]
 pub fn branch_mention(store: State<Mutex<Store>>, sessions: State<Sessions>, id: String) -> Result<Mention, String> {
     mention(&store.lock().unwrap(), &sessions, &id)
 }

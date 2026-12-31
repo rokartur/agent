@@ -12,13 +12,12 @@ use std::sync::Arc;
 use ade_host::shell::{Url, task};
 use ade_host::view::{Cookie, Frame, Heard, Listener, SameSite};
 use block2::{DynBlock, RcBlock};
-use gpui_kit::AsyncApp;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool, NSObject, ProtocolObject};
 use objc2::{AllocAnyThread as _, DefinedClass as _, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAlert, NSAlertFirstButtonReturn, NSBitmapImageFileType, NSBitmapImageRep, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSImage, NSModalResponse, NSModalResponseOK, NSOpenPanel,
-    NSTextField,
+    NSAlert, NSAlertFirstButtonReturn, NSAppearance, NSAppearanceCustomization as _, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSBitmapImageFileType, NSBitmapImageRep, NSEvent, NSEventMask,
+    NSEventModifierFlags, NSEventType, NSImage, NSModalResponse, NSModalResponseOK, NSOpenPanel, NSTextField,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{
@@ -33,6 +32,8 @@ use objc2_web_kit::{
 use serde_json::{Value, json};
 use wry::{WebViewBuilder, WebViewBuilderExtDarwin as _, WebViewExtMacOS as _};
 
+use crate::turns::Turns;
+
 use super::webkit::{Answer, Button, Clip, DialogAnswer, Failed, FilesAnswer, KeyPress, Kind, Native, Outside, Pointer, Press, Webkit};
 
 type Allows = Arc<dyn Fn(&Url) -> bool + Send + Sync>;
@@ -45,7 +46,7 @@ fn main_thread() -> MainThreadMarker {
 }
 
 /// The store a profile's folder stands for: WebKit names its stores itself, by an id.
-fn store_id(profile: &std::path::Path) -> [u8; 16] {
+pub fn store_id(profile: &std::path::Path) -> [u8; 16] {
     // FNV-1a over the path with each of two seeds: it has to be the same in every version of the app.
     let hash = |seed: u64| profile.as_os_str().as_encoded_bytes().iter().fold(seed, |hash, byte| (hash ^ u64::from(*byte)).wrapping_mul(0x100_0000_01b3));
     let mut id = [0; 16];
@@ -67,7 +68,6 @@ fn user_agent() -> String {
 thread_local! {
     /// The cookies of a session last as long as its store, and WebKit drops that with the profile's last page.
     static STORES: RefCell<HashMap<[u8; 16], Retained<WKWebsiteDataStore>>> = RefCell::default();
-    static SAVES: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Writes a store's cookies to the disk now: WebKit does it a while after they came, and an app that quits before that
@@ -99,21 +99,19 @@ pub fn builder<'a>(profile: Option<&std::path::Path>) -> Result<WebViewBuilder<'
     })
 }
 
-pub fn engine(view: &wry::WebView, allows: Allows, heard: Listener, cx: AsyncApp, outside: impl Fn(Outside) + 'static) -> Result<Rc<Webkit>, String> {
-    if !SAVES.replace(true) {
-        // The app is busy opening the page.
-        cx.spawn(async move |cx| {
-            cx.update(|cx| {
-                let save = |_: &mut gpui_kit::App| {
-                    STORES.with_borrow(|stores| stores.values().for_each(|store| save_cookies(store)));
-                    async {}
-                };
-                cx.on_app_quit(save).detach();
-            });
-        })
-        .detach();
-    }
-    Ok(Webkit::new(heard, cx, outside, |engine| Box::new(Mac::new(view, allows, engine))))
+pub fn engine(view: &wry::WebView, allows: Allows, heard: Listener, turns: Turns, outside: impl Fn(Outside) + 'static) -> Result<Rc<Webkit>, String> {
+    Ok(Webkit::new(heard, turns, outside, |engine| Box::new(Mac::new(view, allows, engine))))
+}
+
+/// The app ends: see `save_cookies`.
+pub fn save_all_cookies() {
+    STORES.with_borrow(|stores| stores.values().for_each(|store| save_cookies(store)));
+}
+
+pub fn paint(view: &wry::WebView, dark: bool) {
+    // SAFETY: constants of AppKit.
+    let name = unsafe { if dark { NSAppearanceNameDarkAqua } else { NSAppearanceNameAqua } };
+    view.webview().setAppearance(NSAppearance::appearanceNamed(name).as_deref());
 }
 
 pub fn forget(profile: &std::path::Path) {
@@ -343,7 +341,6 @@ fn address(view: &WKWebView) -> Option<Url> {
     unsafe { view.URL() }.and_then(|url| parsed(&url))
 }
 
-/// A load another one replaced, one the user stopped, or one a delegate of ours refused.
 /// Why a load failed, by the name every agent and developer knows from Chromium; WebKit's words, in the system's
 /// language, for the rest.
 fn reason(error: &NSError) -> String {
@@ -364,6 +361,7 @@ fn reason(error: &NSError) -> String {
     if name.is_empty() { error.localizedDescription().to_string() } else { format!("net::ERR_{name}") }
 }
 
+/// A load another one replaced, one the user stopped, or one a delegate of ours refused.
 fn is_cancelled(error: &NSError) -> bool {
     let domain = error.domain().to_string();
     (domain == "NSURLErrorDomain" && error.code() == -999) || (domain == "WebKitErrorDomain" && error.code() == 102)

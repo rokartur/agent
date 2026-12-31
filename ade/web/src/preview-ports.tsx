@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { Button } from "@rokartur/ui/button";
 import { Input } from "@rokartur/ui/input";
 import { Dialog, DialogHeader, DialogPopup, DialogBody } from "@rokartur/ui/dialog";
+import { useTranslation } from "./internationalization";
 
 type Port = { port: number; local: number };
 type Ports = { reason: string | null; items: Port[] };
@@ -51,6 +52,7 @@ export function ForwardedPorts({
   open: (url: string) => void;
   close: () => void;
 }) {
+  const t = useTranslation();
   const client = useQueryClient();
   const state = usePreviewPorts(id, true);
   const initial = url ? loopbackLink(url) : null;
@@ -91,18 +93,17 @@ export function ForwardedPorts({
     >
       <DialogPopup className="w-[30rem] max-w-[94vw]">
         <DialogHeader
-          title="Forwarded ports"
-          description={
-            "Preview a web server running on " +
-            host +
-            ". The local port is accessible to other apps on this computer until you stop it or close this window."
-          }
+          title={t("Forwarded ports")}
+          description={t(
+            "Preview a web server running on {host}. The local port is accessible to other apps on this computer until you stop it or close this window.",
+            { host },
+          )}
         />
         <DialogBody>
           {state.isLoading ? (
-            <p role="status">Checking the SSH route…</p>
+            <p role="status">{t("Checking the SSH route…")}</p>
           ) : state.isError ? (
-            <p role="alert">This device cannot forward ports.</p>
+            <p role="alert">{t("This device cannot forward ports.")}</p>
           ) : state.data?.reason ? (
             <p role="status">{state.data.reason}</p>
           ) : (
@@ -116,7 +117,7 @@ export function ForwardedPorts({
               >
                 <div className="flex-1 text-sm">
                   <Input
-                    label="Remote port"
+                    label={t("Remote port")}
                     type="number"
                     min={1}
                     max={65535}
@@ -128,7 +129,7 @@ export function ForwardedPorts({
                   />
                 </div>
                 <Button type="submit" disabled={busy || !Number.isInteger(port) || port < 1 || port > 65535}>
-                  Forward and open
+                  {t("Forward and open")}
                 </Button>
               </form>
               {state.data?.items.map((item) => (
@@ -137,10 +138,10 @@ export function ForwardedPorts({
                     :{item.port} → 127.0.0.1:{item.local}
                   </span>
                   <Button size="sm" disabled={busy} onClick={() => show(item)}>
-                    Open
+                    {t("Open")}
                   </Button>
                   <Button size="sm" variant="secondary" disabled={busy} onClick={() => void change("stop", item.port)}>
-                    Stop
+                    {t("Stop")}
                   </Button>
                 </div>
               ))}

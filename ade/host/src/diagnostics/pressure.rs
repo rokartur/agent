@@ -211,6 +211,7 @@ pub(crate) fn notices(app: &AppHandle) -> Vec<PressureNotice> {
     locked(&diagnostics.0.pressure).sample(&diagnostics)
 }
 
+#[tauri::command]
 pub async fn host_pressure(app: AppHandle, link: Option<String>) -> Result<HostPressure, String> {
     super::blocking(move || {
         if let Some(link) = link {

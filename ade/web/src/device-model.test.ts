@@ -1,5 +1,17 @@
 import { describe, expect, test } from "vitest";
-import { parseLocation, sshDraftError, validAppId, validUrl } from "./device-model";
+import { parseLocation, pasteChord, sshDraftError, validAppId, validUrl } from "./device-model";
+
+test("Ctrl+V and Shift+Insert paste over a screen, other chords do not", () => {
+  const press = (key: string, held: object = {}) =>
+    pasteChord({ key, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...held });
+  expect(press("v", { ctrlKey: true })).toBe(true);
+  expect(press("Insert", { shiftKey: true })).toBe(true);
+  expect(press("v")).toBe(false);
+  expect(press("Insert")).toBe(false);
+  expect(press("c", { ctrlKey: true })).toBe(false);
+  expect(press("v", { metaKey: true })).toBe(false);
+  expect(press("v", { ctrlKey: true, altKey: true })).toBe(false);
+});
 
 describe("tools", () => {
   test("locations, app ids and links are checked before they are sent", () => {

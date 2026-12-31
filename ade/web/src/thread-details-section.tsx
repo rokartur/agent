@@ -8,6 +8,7 @@ import type { ComponentProps, ReactElement, ReactNode } from "react";
 import { surface } from "virtual:icons";
 import type { SurfaceIcon } from "../icons";
 import { Icon } from "./icon";
+import { useTranslation } from "./internationalization";
 
 const HOVER = "hover:bg-black/[0.035] dark:hover:bg-white/[0.08]";
 const FOCUS = "focus-visible:[--focus-outline-offset:-2px]";
@@ -121,6 +122,7 @@ export function StopAction({ label, ...props }: { label: string; disabled?: bool
 
 /** "Show 4 more" and "Show less". */
 export function MoreRow({ hidden, onClick }: { hidden: number; onClick: () => void }) {
+  const t = useTranslation();
   return (
     <button
       type="button"
@@ -129,7 +131,7 @@ export function MoreRow({ hidden, onClick }: { hidden: number; onClick: () => vo
       onClick={onClick}
     >
       <Icon name={hidden ? "chevron-down" : "chevron-up"} />
-      {hidden ? `Show ${hidden} more` : "Show less"}
+      {hidden ? t("Show {count} more", { count: hidden }) : t("Show less")}
     </button>
   );
 }

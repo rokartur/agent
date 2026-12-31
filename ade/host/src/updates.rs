@@ -522,17 +522,20 @@ async fn blocking<T: Send + 'static>(run: impl FnOnce() -> Result<T, String> + S
     crate::shell::task::spawn_blocking(run).await.map_err(|error| format!("The update step stopped early ({error}). Agent keeps running; try again."))?
 }
 
+#[tauri::command]
 pub fn update_state(updater: State<'_, Updater>) -> UpdateState {
     updater.state()
 }
 
 /// The window calls this once it is on screen: the version runs, so an install's backup can go. Off the main thread,
 /// since that removes a whole app.
+#[tauri::command]
 pub async fn update_confirm_launch(updater: State<'_, Updater>) -> Result<UpdateState, String> {
     let updater = updater.inner().clone();
     blocking(move || Ok(updater.confirm_launch())).await
 }
 
+#[tauri::command]
 pub async fn update_check(updater: State<'_, Updater>) -> Result<UpdateState, String> {
     let updater = updater.inner().clone();
     blocking(move || updater.check()).await
@@ -540,6 +543,7 @@ pub async fn update_check(updater: State<'_, Updater>) -> Result<UpdateState, St
 
 /// Takes the download's slot and answers at once with its first state; the `update-state` events follow its progress.
 /// Why it cannot start, another step running for one, is the answer instead.
+#[tauri::command]
 pub fn update_download(updater: State<'_, Updater>) -> Result<UpdateState, String> {
     let Some((offer, guard, started)) = updater.begin_download()? else {
         return Ok(updater.state());
@@ -556,11 +560,13 @@ pub fn update_download(updater: State<'_, Updater>) -> Result<UpdateState, Strin
     Ok(started)
 }
 
+#[tauri::command]
 pub fn update_cancel(updater: State<'_, Updater>) -> UpdateState {
     updater.cancel()
 }
 
 /// Installs the download and restarts into it. The app exits when the swap is done; an error leaves it running.
+#[tauri::command]
 pub async fn update_install(app: AppHandle, updater: State<'_, Updater>) -> Result<UpdateState, String> {
     if crate::window::working(app.state()) {
         return Err("A turn is still running. Your update is ready. Restart after the turn finishes.".to_string());
@@ -575,21 +581,24 @@ pub async fn update_install(app: AppHandle, updater: State<'_, Updater>) -> Resu
     let exiting = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(300));
-        crate::window::quit(&exiting);
+        crate::window::quit(exiting);
     });
     Ok(state)
 }
 
+#[tauri::command]
 pub async fn update_set_channel(updater: State<'_, Updater>, channel: Channel) -> Result<UpdateState, String> {
     let updater = updater.inner().clone();
     blocking(move || updater.set_channel(channel)).await
 }
 
+#[tauri::command]
 pub fn update_cli_state(updater: State<'_, Updater>) -> CliUpdate {
     updater.cli_state()
 }
 
 /// Whether the CLI has a newer release, asked by the CLI itself on its own channel.
+#[tauri::command]
 pub async fn update_cli_check(updater: State<'_, Updater>) -> Result<CliCheck, String> {
     if let Some(blocked) = updater.managed_cli() {
         return Ok(CliCheck { message: blocked.message, ..CliCheck::default() });
@@ -598,6 +607,7 @@ pub async fn update_cli_check(updater: State<'_, Updater>) -> Result<CliCheck, S
 }
 
 /// Answers at once: the job reads the CLI's version and runs the update on threads of its own.
+#[tauri::command]
 pub fn update_cli_start(app: AppHandle, updater: State<'_, Updater>) -> CliUpdate {
     let emitter = app.clone();
     if let Some(blocked) = updater.managed_cli() {
@@ -614,6 +624,7 @@ pub fn update_cli_start(app: AppHandle, updater: State<'_, Updater>) -> CliUpdat
     state
 }
 
+#[tauri::command]
 pub fn update_cli_cancel(app: AppHandle, updater: State<'_, Updater>) -> CliUpdate {
     let state = updater.0.cli.cancel();
     let _ = app.emit(CLI_EVENT, &state);

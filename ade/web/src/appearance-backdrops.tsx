@@ -3,6 +3,7 @@ import { useRef } from "react";
 import type { Backdrop as Choice } from "./appearance-model";
 import { Backdrop } from "./backdrop";
 import { BACKDROPS, SCENE_IDS } from "./backdrops";
+import { useTranslation } from "./internationalization";
 
 const CARDS: readonly { id: Choice; name: string }[] = [
   { id: "none", name: "None" },
@@ -11,9 +12,10 @@ const CARDS: readonly { id: Choice; name: string }[] = [
 const STEPS: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
 
 export function BackdropCards({ current, choose }: { current: Choice; choose: (id: Choice, name: string) => void }) {
+  const t = useTranslation();
   const group = useRef<HTMLDivElement>(null);
   return (
-    <div ref={group} className="appearance-backdrops" role="radiogroup" aria-label="New session background">
+    <div ref={group} className="appearance-backdrops" role="radiogroup" aria-label={t("New session background")}>
       {CARDS.map(({ id, name }, index) => (
         <button
           key={id}

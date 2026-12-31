@@ -28,6 +28,10 @@ import { VIM_START, vimKey, vimNormal, vimOnTags } from "./composer-vim";
 import { expandPastes, pasteAt, pasteEdit, pasteKey, wholeTags, type Pastes } from "./composer-pastes";
 import { PastePreview } from "./composer-paste-preview";
 import { enterIntent, isEditQueuedKey, isStashKey, type EnterIntent, type SendShortcut } from "./composer-send";
+import { sortDropped } from "./file-drop";
+import { useTranslation } from "./internationalization";
+import { copiedFiles } from "./ipc";
+import { copiedForMessage, hidesFiles } from "./question-files";
 
 /** The ways Enter sends: as the setting says, the other follow-up, or with what happens to the window after. */
 export type SendIntent = Extract<
@@ -122,6 +126,7 @@ export function ComposerField({
   vim: vimOn = false,
   children,
 }: Props) {
+  const t = useTranslation();
   const prompt = usePromptInput("ComposerField");
   const { text, caret, files, textareaRef } = prompt;
   // The predicted prompt shows only in a composer at rest: empty, with no turn running and nothing being edited.
@@ -386,10 +391,26 @@ export function ComposerField({
 
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
     const data = event.clipboardData;
-    // Pasted files are attached by the field itself.
-    if (data.files.length > 0) return;
-    const plain = data.getData("text/plain");
     const field = event.currentTarget;
+    if (data.files.length > 0) {
+      const { files, folders } = sortDropped(data);
+      // Pasted files are attached by the field itself, which would attach a folder as a file that cannot be read.
+      if (!folders.length) return;
+      event.preventDefault();
+      if (files.length) prompt.addFiles(files);
+      else
+        void copiedFiles().then((paths) => insertAt(field, paths.join(" "), field.selectionStart, field.selectionEnd));
+      return;
+    }
+    if (hidesFiles(data)) {
+      event.preventDefault();
+      void copiedForMessage().then(({ files, paths }) => {
+        if (files.length) prompt.addFiles(files);
+        if (paths.length) insertAt(field, paths.join(" "), field.selectionStart, field.selectionEnd);
+      });
+      return;
+    }
+    const plain = data.getData("text/plain");
     const { value, selectionStart: start, selectionEnd: end } = field;
     const length = (part: string) => expandPastes(part, pastes).length;
     const disposition = pasteDisposition({
@@ -474,7 +495,7 @@ export function ComposerField({
             <button
               type="button"
               tabIndex={-1}
-              aria-label="Use suggested prompt"
+              aria-label={t("Use suggested prompt")}
               // The field keeps the focus: the click only fills it.
               onPointerDown={(event) => event.preventDefault()}
               onClick={accept}
@@ -484,7 +505,7 @@ export function ComposerField({
           </div>
         )}
         {vimOn && (
-          <p role="status" aria-label="Vim mode" className="composer-vim">
+          <p role="status" aria-label={t("Vim mode")} className="composer-vim">
             {normal ? "-- NORMAL --" : "-- INSERT --"}
           </p>
         )}

@@ -163,11 +163,13 @@ fn view(app: &AppHandle) -> MobileTerminalsView {
     }
 }
 
+#[tauri::command]
 pub async fn mobile_terminal_view(app: AppHandle) -> Result<MobileTerminalsView, String> {
     Ok(view(&app))
 }
 
 /// The owner ends one terminal of a paired device: its shell is hung up and the device is told why.
+#[tauri::command]
 pub async fn mobile_terminal_end(app: AppHandle, terminal: String) -> Result<MobileTerminalsView, String> {
     if let Some(state) = app.try_state::<Terminals>() {
         state.0.registry().end(&terminal);
@@ -176,6 +178,7 @@ pub async fn mobile_terminal_end(app: AppHandle, terminal: String) -> Result<Mob
 }
 
 /// The owner ends every terminal of every paired device. The devices stay paired.
+#[tauri::command]
 pub async fn mobile_terminal_end_all(app: AppHandle) -> Result<MobileTerminalsView, String> {
     if let Some(state) = app.try_state::<Terminals>() {
         state.0.registry().end_all(Gone::Ended);

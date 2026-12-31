@@ -19,7 +19,7 @@ const KEPT = 24;
 /** How often the word that sounds is looked for. */
 const LOOK = 60;
 /** How long a sound that plays may stay at one place, in milliseconds. Opening the output of a computer without a
- * working sound device can hang for minutes, and Chromium says nothing of it. */
+ * working sound device can hang for minutes, and the web view says nothing of it. */
 const STUCK = 10_000;
 /** How long a reading that starts amid a piece waits for the places of its words, in milliseconds. */
 const PLACING = 3000;

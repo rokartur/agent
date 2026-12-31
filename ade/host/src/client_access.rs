@@ -485,16 +485,19 @@ pub struct QueuedMessage {
     pub error: String,
 }
 
+#[tauri::command]
 pub fn queued_messages(state: State<'_, ClientAccess>, session: String) -> Vec<QueuedMessage> {
     state.context.waiting(&session)
 }
 
 /// Takes a waiting message out of its session's queue.
+#[tauri::command]
 pub fn queued_message_cancel(state: State<'_, ClientAccess>, session: String, id: String) -> Result<(), String> {
     state.context.cancel_waiting(&session, &id)
 }
 
 /// Sends a waiting message now: into the turn that runs, or as the session's next.
+#[tauri::command]
 pub async fn queued_message_send(app: AppHandle, session: String, id: String) -> Result<(), String> {
     let context = app.state::<ClientAccess>().context.clone();
     crate::shell::task::spawn_blocking(move || context.send_waiting(&session, &id)).await.map_err(|error| error.to_string())?
@@ -588,12 +591,14 @@ fn changed(app: &AppHandle, state: &ClientAccess) -> ClientAccessView {
     state.view()
 }
 
+#[tauri::command]
 pub async fn client_access_view(state: State<'_, ClientAccess>) -> Result<ClientAccessView, String> {
     Ok(state.view())
 }
 
 /// Turns client access on or off. Off closes the port at once and ends every live connection; the paired devices stay
 /// paired and reach this computer again when it is turned back on.
+#[tauri::command]
 pub async fn client_access_enable(app: AppHandle, state: State<'_, ClientAccess>, enabled: bool) -> Result<ClientAccessView, String> {
     if enabled {
         if !state.context.attached() {
@@ -609,6 +614,7 @@ pub async fn client_access_enable(app: AppHandle, state: State<'_, ClientAccess>
 
 /// Moves the listener to `port`. A running listener restarts there: live connections end, and a forward or a proxy
 /// to the old port has to be pointed at the new one. When the new port cannot be used, nothing changes.
+#[tauri::command]
 pub async fn client_access_set_port(app: AppHandle, state: State<'_, ClientAccess>, port: u16) -> Result<ClientAccessView, String> {
     if port < 1024 {
         return Err("Choose a port from 1024 to 65535. Nothing was changed.".into());
@@ -635,12 +641,14 @@ pub async fn client_access_set_port(app: AppHandle, state: State<'_, ClientAcces
 
 /// Lets the devices of the local networks `networks` reach client access, as `NetworkAddressView::network` names them,
 /// or turns network access off when there are none: the port closes there with the call and what is open ends.
+#[tauri::command]
 pub async fn client_access_set_networks(app: AppHandle, state: State<'_, ClientAccess>, networks: Vec<String>) -> Result<ClientAccessView, String> {
     state.set_networks(&networks)?;
     Ok(changed(&app, &state))
 }
 
 /// Declares an address devices use to reach this computer: requests under it are answered from now on.
+#[tauri::command]
 pub async fn client_access_add_address(app: AppHandle, state: State<'_, ClientAccess>, url: String) -> Result<ClientAccessView, String> {
     state.context.access.lock().unwrap().add_address(&url)?;
     Ok(changed(&app, &state))
@@ -648,6 +656,7 @@ pub async fn client_access_add_address(app: AppHandle, state: State<'_, ClientAc
 
 /// Removes a declared address: requests under it are refused from now on, its waiting pairing links are cancelled,
 /// and the live connections end. Devices that paired through it stay paired and work through any other address.
+#[tauri::command]
 pub async fn client_access_remove_address(app: AppHandle, state: State<'_, ClientAccess>, url: String) -> Result<ClientAccessView, String> {
     state.context.access.lock().unwrap().remove_address(&url)?;
     state.context.reconfigured();
@@ -656,6 +665,7 @@ pub async fn client_access_remove_address(app: AppHandle, state: State<'_, Clien
 
 /// Makes a pairing for one device with `scopes`, and returns its code, link and QR code. The link opens `address`: a
 /// declared one, or this computer's own when none is given.
+#[tauri::command]
 pub async fn client_access_pair(app: AppHandle, state: State<'_, ClientAccess>, label: String, scopes: Vec<String>, address: Option<String>) -> Result<PairingTicket, String> {
     if state.running.lock().unwrap().is_none() {
         return Err("Turn client access on first. Nothing was created.".into());
@@ -667,6 +677,7 @@ pub async fn client_access_pair(app: AppHandle, state: State<'_, ClientAccess>, 
 }
 
 /// A separate opt-in. Turning it off retires all waiting and active terminal grants.
+#[tauri::command]
 pub async fn client_access_set_terminals(app: AppHandle, state: State<'_, ClientAccess>, enabled: bool, confirmed: bool) -> Result<ClientAccessView, String> {
     if enabled && (state.running.lock().unwrap().is_none() || !state.context.offers_as("", "terminal_open")) {
         return Err("Turn on client access with terminal support first.".into());
@@ -676,6 +687,7 @@ pub async fn client_access_set_terminals(app: AppHandle, state: State<'_, Client
 }
 
 /// Issues a browser code for viewing sessions and operating terminals only.
+#[tauri::command]
 pub async fn client_access_pair_terminal(app: AppHandle, state: State<'_, ClientAccess>, label: String, address: Option<String>, confirmed: bool) -> Result<PairingTicket, String> {
     if state.running.lock().unwrap().is_none() || !state.context.offers_as("", "terminal_open") {
         return Err("Turn on client access with terminal support first.".into());
@@ -686,18 +698,21 @@ pub async fn client_access_pair_terminal(app: AppHandle, state: State<'_, Client
 }
 
 /// The code, link and QR code of a device pairing that still waits, to show them again.
+#[tauri::command]
 pub async fn client_access_ticket(state: State<'_, ClientAccess>, id: String) -> Result<PairingTicket, String> {
     let now = state.context.now();
     let mut access = state.context.access.lock().unwrap();
     access.pairing(&id, now).filter(|pairing| pairing.kind.is_empty()).map(ClientAccess::ticket).ok_or_else(|| "This pairing link was used or has expired. Create a new one.".to_string())
 }
 
+#[tauri::command]
 pub async fn client_access_cancel_pairing(app: AppHandle, state: State<'_, ClientAccess>, id: String) -> Result<ClientAccessView, String> {
     state.context.access.lock().unwrap().cancel_pairing(&id);
     Ok(changed(&app, &state))
 }
 
 /// Revokes a device: its token stops working with this call and what it has open ends.
+#[tauri::command]
 pub async fn client_access_revoke(app: AppHandle, state: State<'_, ClientAccess>, id: String) -> Result<ClientAccessView, String> {
     let now = state.context.now();
     state.context.access.lock().unwrap().revoke(&id, now)?;
@@ -706,6 +721,7 @@ pub async fn client_access_revoke(app: AppHandle, state: State<'_, ClientAccess>
 }
 
 /// Revokes every device and cancels every waiting pairing.
+#[tauri::command]
 pub async fn client_access_revoke_all(app: AppHandle, state: State<'_, ClientAccess>) -> Result<ClientAccessView, String> {
     let now = state.context.now();
     let ids = state.context.access.lock().unwrap().revoke_all(now)?;
@@ -715,6 +731,7 @@ pub async fn client_access_revoke_all(app: AppHandle, state: State<'_, ClientAcc
     Ok(changed(&app, &state))
 }
 
+#[tauri::command]
 pub async fn client_access_rename(app: AppHandle, state: State<'_, ClientAccess>, id: String, label: String) -> Result<ClientAccessView, String> {
     state.context.access.lock().unwrap().rename(&id, &label)?;
     Ok(changed(&app, &state))

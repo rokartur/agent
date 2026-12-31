@@ -49,7 +49,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::shell::Channel;
-use crate::shell::{AppHandle, State};
+use crate::shell::{AppHandle, State, Window};
 use serde::{Deserialize, Serialize};
 
 use ade_core::store::Store;
@@ -538,6 +538,8 @@ fn choose(setup: &Setup, options: &DictationOptions) -> Result<Engine, Failure> 
 pub struct Speech {
     available: Mutex<Option<(bool, Instant)>>,
     active: Mutex<Option<Active>>,
+    /// The window the recording was started in.
+    holder: Mutex<String>,
     clip: Clip,
     downloads: models::Downloads,
     models: whisper::runtime::Cache,
@@ -640,6 +642,13 @@ impl Speech {
         Ok(())
     }
 
+    /// A window that closes or loads anew takes its recording along: its page can no longer end it.
+    pub fn forget_window(&self, label: &str) {
+        if *self.holder.lock().unwrap() == label {
+            self.cancel();
+        }
+    }
+
     fn stop(&self) {
         if let Some(active) = self.active.lock().unwrap().as_ref() {
             let _ = active.control.send(Control::Stop);
@@ -652,10 +661,12 @@ impl Speech {
 }
 
 /// Whether any engine can hear the user now, or could if the user allowed it. Asking never opens a system prompt.
+#[tauri::command]
 pub fn dictation_available(app: AppHandle, speech: State<Speech>) -> bool {
     speech.available_with(Instant::now(), || offered(&engines(&Setup::of(&app))))
 }
 
+#[tauri::command]
 pub fn voice_status(app: AppHandle, speech: State<Speech>) -> VoiceStatus {
     status(&Setup::of(&app), &speech.downloads)
 }
@@ -664,6 +675,7 @@ const NO_HOME: &str = "Voice settings need a home folder, and this account has n
 
 /// Sets the language, shared with the CLI, and the model in use; what is None stays as it is. Answers with the state
 /// after it.
+#[tauri::command]
 pub fn voice_settings_set(app: AppHandle, speech: State<Speech>, language: Option<String>, model: Option<String>) -> Result<VoiceStatus, String> {
     let home = Setup::read().home.ok_or(NO_HOME)?;
     use_voice(&app.state::<Mutex<Store>>(), &home, language.as_deref(), model.as_deref())?;
@@ -675,6 +687,7 @@ pub fn voice_settings_set(app: AppHandle, speech: State<Speech>, language: Optio
 
 /// Starts fetching a model of the list; `voice_status` then reports how far it is, and why it stopped if it did.
 /// Once here it is the model in use.
+#[tauri::command]
 pub fn voice_model_download(app: AppHandle, speech: State<Speech>, name: String) -> Result<VoiceStatus, String> {
     let setup = Setup::of(&app);
     let home = setup.home.clone().ok_or(NO_HOME)?;
@@ -684,12 +697,14 @@ pub fn voice_model_download(app: AppHandle, speech: State<Speech>, name: String)
 }
 
 /// Ends the fetch of a model and removes what it had so far.
+#[tauri::command]
 pub fn voice_model_cancel(app: AppHandle, speech: State<Speech>, name: String) -> VoiceStatus {
     speech.downloads.cancel(&name);
     status(&Setup::of(&app), &speech.downloads)
 }
 
 /// Only the native file chooser may supply the source path, never a renderer or a paired device.
+#[tauri::command]
 pub async fn voice_model_import(app: AppHandle, speech: State<'_, Speech>, webview: crate::shell::Window) -> Result<Option<VoiceStatus>, String> {
     let Some(source) = crate::folder_dialog::pick_model(&webview).await? else {
         return Ok(None);
@@ -706,9 +721,11 @@ pub async fn voice_model_import(app: AppHandle, speech: State<'_, Speech>, webvi
     Ok(Some(status(&Setup::of(&app), &speech.downloads)))
 }
 
+#[tauri::command]
 pub async fn voice_cleanup_models() -> Result<Vec<String>, String> {
     crate::shell::task::spawn_blocking(|| cleanup::models(Setup::read().curl.as_deref().ok_or("Local cleanup needs curl.")?)).await.map_err(|e| e.to_string())?
 }
+#[tauri::command]
 pub async fn voice_cleanup(store: crate::shell::State<'_, Mutex<ade_core::store::Store>>, model: String, text: String, prompt: String, correction: String) -> Result<String, String> {
     if model == "ade:text-generator" {
         if text.trim().is_empty() || text.len() > 65536 || prompt.len() > 8192 || correction.len() > 256 {
@@ -724,6 +741,7 @@ pub async fn voice_cleanup(store: crate::shell::State<'_, Mutex<ade_core::store:
 }
 
 /// A query never downloads. Installation requires the explicit settings action.
+#[tauri::command]
 pub async fn voice_silence_model(install: bool) -> Result<bool, String> {
     crate::shell::task::spawn_blocking(move || {
         let setup = Setup::read();
@@ -742,17 +760,20 @@ pub async fn voice_silence_model(install: bool) -> Result<bool, String> {
 }
 
 /// List input devices on request. No audio is recorded during discovery.
+#[tauri::command]
 pub async fn voice_inputs() -> Result<Vec<String>, String> {
     crate::shell::task::spawn_blocking(|| inputs::available(&Setup::read()).map(|devices| devices.into_iter().map(|(name, _)| name).collect())).await.map_err(|e| e.to_string())?
 }
 
 /// Releases the idle speech model and the local voice, and invalidates the current recording's cache lease.
+#[tauri::command]
 pub fn voice_model_unload(speech: State<Speech>) {
     speech.reading.unload();
     speech.models.unload();
 }
 
 /// Removes a model, or what a cut download left of it. The model in use stays.
+#[tauri::command]
 pub fn voice_model_delete(app: AppHandle, speech: State<Speech>, name: String) -> Result<VoiceStatus, String> {
     let setup = Setup::of(&app);
     models::delete(setup.home.as_deref().ok_or(NO_HOME)?, &setup.model, &setup.cli_model, &name, &speech.downloads)?;
@@ -760,7 +781,9 @@ pub fn voice_model_delete(app: AppHandle, speech: State<Speech>, name: String) -
 }
 
 /// Starts a recording. A start that fails says why as `code: message`.
-pub fn dictation_start(app: AppHandle, speech: State<Speech>, channel: Channel<DictationEvent>, options: DictationOptions) -> Result<(), String> {
+#[tauri::command]
+pub fn dictation_start(window: Window, app: AppHandle, speech: State<Speech>, channel: Channel<DictationEvent>, options: DictationOptions) -> Result<(), String> {
+    *speech.holder.lock().unwrap() = window.label().to_string();
     // Behind a lock, so the sink is shared between the recording's threads whatever the channel itself allows.
     let channel = Mutex::new(channel);
     let events = Events::new(move |event| {
@@ -770,18 +793,21 @@ pub fn dictation_start(app: AppHandle, speech: State<Speech>, channel: Channel<D
 }
 
 /// Ends the recording: `Transcribing`, then its text or audio or the reason there is none, then `Stopped`.
+#[tauri::command]
 pub fn dictation_stop(speech: State<Speech>) {
     speech.stop();
 }
 
 /// Drops the recording: `Stopped` and nothing else.
+#[tauri::command]
 pub fn dictation_cancel(speech: State<Speech>) {
     speech.cancel();
 }
 
 /// The WAV of the recording an `Audio` event announced, once.
-pub fn dictation_audio(speech: State<Speech>) -> Result<Vec<u8>, String> {
-    speech.clip.lock().unwrap().take().ok_or_else(|| "There is no recording to attach.".to_string())
+#[tauri::command]
+pub fn dictation_audio(speech: State<Speech>) -> Result<tauri::ipc::Response, String> {
+    speech.clip.lock().unwrap().take().map(tauri::ipc::Response::new).ok_or_else(|| "There is no recording to attach.".to_string())
 }
 
 async fn cloud_change(app: AppHandle, change: impl FnOnce(&Mutex<Store>) -> Result<(), String> + Send + 'static) -> Result<keys::CloudVoice, String> {
@@ -800,20 +826,24 @@ async fn cloud_change(app: AppHandle, change: impl FnOnce(&Mutex<Store>) -> Resu
 }
 
 /// The cloud providers and whether each has a key; never the keys.
+#[tauri::command]
 pub async fn voice_cloud(app: AppHandle) -> Result<keys::CloudVoice, String> {
     cloud_change(app, |_| Ok(())).await
 }
 
 /// Keeps `key` for `provider`: a key in the system's keychain, or a `keychain:` or `op://` reference as it is.
+#[tauri::command]
 pub async fn voice_cloud_key_set(app: AppHandle, provider: Provider, key: String) -> Result<keys::CloudVoice, String> {
     cloud_change(app, move |store| keys::save(store, provider, &key)).await
 }
 
+#[tauri::command]
 pub async fn voice_cloud_key_remove(app: AppHandle, provider: Provider) -> Result<keys::CloudVoice, String> {
     cloud_change(app, move |store| keys::forget(store, provider)).await
 }
 
 /// The transcription models OpenRouter runs with zero data retention.
+#[tauri::command]
 pub async fn voice_cloud_models(app: AppHandle) -> Result<Vec<cloud::CloudModel>, String> {
     crate::shell::task::spawn_blocking(move || app.state::<Speech>().listed.read(&Setup::read().client()?).map_err(|failure| failure.message)).await.map_err(|error| error.to_string())?
 }
@@ -833,6 +863,7 @@ fn signing_in(app: &AppHandle) -> sign_in::Finish {
 }
 
 /// Opens OpenRouter's sign-in page. It comes back by itself, or with `paste` shows a code for `voice_openrouter_finish`.
+#[tauri::command]
 pub async fn voice_openrouter_sign_in(app: AppHandle, paste: bool) -> Result<sign_in::SignIn, String> {
     let locked = keys::view(&app.state::<Mutex<Store>>().lock().unwrap()).locked;
     if let Some(reason) = locked {
@@ -848,16 +879,19 @@ pub async fn voice_openrouter_sign_in(app: AppHandle, paste: bool) -> Result<sig
 }
 
 /// Where a sign-in stands, and why it failed if it did.
+#[tauri::command]
 pub fn voice_openrouter_status(speech: State<Speech>, id: String) -> (sign_in::SignInStatus, Option<String>) {
     let (status, problem) = speech.sign_ins.status(&id);
     let problem = problem.or_else(|| (status == sign_in::SignInStatus::Expired).then(|| sign_in::sentence(status).to_string()));
     (status, problem)
 }
 
+#[tauri::command]
 pub async fn voice_openrouter_finish(app: AppHandle, id: String, code: String) -> Result<(), String> {
     crate::shell::task::spawn_blocking(move || app.state::<Speech>().sign_ins.clone().finish(&id, None, &code, &signing_in(&app))).await.map_err(|error| error.to_string())?
 }
 
+#[tauri::command]
 pub fn voice_openrouter_cancel(speech: State<Speech>, id: String) {
     speech.sign_ins.cancel(&id);
 }
@@ -993,5 +1027,19 @@ mod tests {
         private_file(&file).unwrap();
         assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
         assert!(private_file(&file).is_err(), "an existing file is never written through");
+    }
+
+    #[test]
+    fn a_recording_ends_with_the_window_it_was_started_in() {
+        let speech = Speech::default();
+        let setup = Setup { fake: Some("words".into()), ..Setup::default() };
+        let options = serde_json::from_value(serde_json::json!({"mode": "transcribe"})).unwrap();
+        let reach = Reach { key_place: Arc::new(|_| None), ask: Arc::new(|_, _, _| Err(String::new())) };
+        *speech.holder.lock().unwrap() = "pop-1".into();
+        speech.start(&setup, &options, &reach, Events::new(|_| {})).unwrap();
+        speech.forget_window("main");
+        assert!(speech.active.lock().unwrap().is_some());
+        speech.forget_window("pop-1");
+        assert!(speech.active.lock().unwrap().is_none());
     }
 }

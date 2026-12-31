@@ -48,7 +48,7 @@ const SELECTORS = {
   composerForm: '[data-slot="prompt-input"]',
   // T3 Code's lib/editableFocus.ts.
   editable:
-    'input, textarea, select, [contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"], [role="textbox"]',
+    'input, textarea, select, [contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"], [role="textbox"], [role="spinbutton"]',
   menu: '[role="menu"], [role="menubar"], [role="listbox"]',
 } as const;
 

@@ -45,6 +45,7 @@ pub struct SessionInfo {
 }
 
 /// The saved layout made fit to show, or the default one.
+#[tauri::command]
 pub fn layout(store: State<Mutex<Store>>) -> Layout {
     let store = store.lock().unwrap();
     let saved = store.layout().and_then(|record| Layout::read(&record)).unwrap_or_default();
@@ -52,6 +53,7 @@ pub fn layout(store: State<Mutex<Store>>) -> Layout {
     saved.restored(live, |terminal| terminal.rsplit_once('-').is_some_and(|(owner, _)| live(owner)) && crate::term::kept_output(&store.root, terminal))
 }
 
+#[tauri::command]
 pub fn save_layout(store: State<Mutex<Store>>, layout: Layout) -> Result<(), String> {
     let mut store = store.lock().unwrap();
     let persistent = layout.for_storage(|id| store.session(id).is_some_and(|session| !session.private));
@@ -60,6 +62,7 @@ pub fn save_layout(store: State<Mutex<Store>>, layout: Layout) -> Result<(), Str
 
 /// Agent 0.1.138 and older store a command id to its key, or to null for no key. A newer entry
 /// must not invalidate the other commands or be converted to an unassigned key.
+#[tauri::command]
 pub fn keybindings(store: State<Mutex<Store>>) -> BTreeMap<String, Option<String>> {
     let path = store.lock().unwrap().root.join("keybindings.json");
     shortcut_document(&path).map(|values| known_shortcuts(&values)).unwrap_or_else(|error| {
@@ -70,6 +73,7 @@ pub fn keybindings(store: State<Mutex<Store>>) -> BTreeMap<String, Option<String
 
 /// Sets command `id`'s key in `keybindings.json`: `key`, or none when null; `default` drops the line, back to the
 /// default key. A broken file stays as it is and the error says why.
+#[tauri::command]
 pub fn set_keybinding(store: State<Mutex<Store>>, id: String, key: Option<String>, default: bool) -> Result<BTreeMap<String, Option<String>>, String> {
     let path = store.lock().unwrap().root.join("keybindings.json");
     update_shortcut(&path, id, key, default)
@@ -104,6 +108,7 @@ fn update_shortcut(path: &Path, id: String, key: Option<String>, default: bool) 
 }
 
 /// The sessions not archived, the most recently updated first.
+#[tauri::command]
 pub async fn sessions(app: AppHandle) -> Vec<SessionInfo> {
     let metas = app.state::<Mutex<Store>>().lock().unwrap().sessions();
     // One `git` per folder: many sessions share one.
@@ -146,6 +151,7 @@ pub async fn sessions(app: AppHandle) -> Vec<SessionInfo> {
 }
 
 /// Whether a turn runs: quitting then waits for a held key.
+#[tauri::command]
 pub fn working(store: State<Mutex<Store>>) -> bool {
     !store.lock().unwrap().running().is_empty()
 }
@@ -162,7 +168,8 @@ pub fn is_exiting() -> bool {
     EXITING.load(Ordering::Relaxed)
 }
 
-pub fn quit(app: &AppHandle) {
+#[tauri::command]
+pub fn quit(app: AppHandle) {
     exiting();
     app.exit(0);
 }

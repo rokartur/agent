@@ -7,6 +7,7 @@ import { flushDrafts } from "./drafts";
 import { environmentsView } from "./environment-ipc";
 import { ThreadHandoffBanner, ThreadHandoffDialog } from "./environment-handoff";
 import { transferState, type HandoffControl, type HandoffDestination } from "./environment-handoff-model";
+import { useTranslation } from "./internationalization";
 import { openCliSession, sessionHandoff, sessionHandoffStatus, type SessionInfo } from "./ipc";
 import { isScratch } from "./navigation";
 
@@ -22,6 +23,7 @@ type Props = {
 };
 
 export function HandoffWindow({ session, detached, close, manage, onOpen, onError, defer }: Props) {
+  const t = useTranslation();
   const client = useQueryClient();
   const status = transferState(session.transfer);
   const mayChange = !detached && status?.kind !== "moved" && status?.kind !== "unreadable";
@@ -80,7 +82,7 @@ export function HandoffWindow({ session, detached, close, manage, onOpen, onErro
               <>
                 <p role="alert">{String(support.error)}</p>
                 <Button variant="secondary" disabled={support.isFetching} onClick={() => void support.refetch()}>
-                  Retry
+                  {t("Retry")}
                 </Button>
               </>
             ) : (
@@ -91,7 +93,7 @@ export function HandoffWindow({ session, detached, close, manage, onOpen, onErro
               </p>
             )}
             <Button variant="ghost" onClick={close}>
-              Cancel
+              {t("Cancel")}
             </Button>
           </DialogBody>
         </DialogPopup>

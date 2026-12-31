@@ -20,6 +20,16 @@ export type QuoteSource = {
 /** A quote of the draft: its lines, from the first `>` to the end of the last one. */
 export type QuoteBlock = { start: number; end: number; markdown: string };
 
+/** A comment being written: on which quote, what it said when its panel opened, and where the panel opens. */
+export type OpenComment = {
+  quote: QuoteBlock;
+  /** Null under a quote that was just made. */
+  was: string | null;
+  rect: DOMRect;
+  /** The cited text in the thread, marked while the panel is open. */
+  cited?: Range;
+};
+
 /** A quote the window knows the source of: what its chip shows. */
 export type CitedQuote = QuoteBlock & {
   source: QuoteSource;
@@ -129,6 +139,22 @@ export function commentPlace(draft: string, block: { end: number }) {
   }
   const stop = next.search(/\n[ \t]*\n/u);
   return { text: draft, start: from, end: stop < 0 ? draft.length : from + stop, empty: false };
+}
+
+/**
+ * The draft with `comment` as the paragraph under a quote, and where the caret goes. A comment is one paragraph, so its
+ * empty lines go. Without `replaces`, what stands under the quote was typed for something else and stays.
+ */
+export function withComment(draft: string, block: { end: number }, comment: string, replaces: boolean) {
+  const paragraph = comment
+    .trim()
+    .split("\n")
+    .filter((line) => line.trim())
+    .join("\n");
+  const place = commentPlace(draft, block);
+  const rest = place.text.slice(replaces ? place.end : place.start).replace(/^\n+/u, "");
+  const head = place.text.slice(0, place.start) + paragraph;
+  return { text: head + (rest && paragraph ? "\n\n" : "") + rest, caret: head.length };
 }
 
 /** The draft without the quote and the blank line that set it apart, and where the caret goes. What was typed stays. */

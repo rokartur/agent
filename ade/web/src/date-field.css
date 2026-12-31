@@ -1,0 +1,271 @@
+/* A date or time field and what it opens (date-field.tsx, date-picker.tsx), in Chromium's sizes. */
+.date-input {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  cursor: default;
+  -webkit-user-select: none;
+  user-select: none;
+}
+/* The field has the ring however it was reached, as every field that is typed in. */
+.date-input:has(> .date-parts > :focus, > .date-indicator:focus) {
+  outline: var(--focus-outline-width, 2px) solid var(--focus-outline);
+  outline-offset: var(--focus-outline-offset);
+}
+/* WebKit keeps the field as wide as it was with the picker in it until the kit places it. */
+.date-input > [role="dialog"] {
+  position: fixed;
+}
+@layer components {
+  .date-input {
+    line-height: 20px;
+  }
+  .date-box {
+    border-color: transparent;
+    transition:
+      border-color var(--duration-fast),
+      background-color var(--duration-fast);
+  }
+  .date-box:not([aria-invalid], [aria-disabled]):hover {
+    border-color: var(--border-strong);
+  }
+  .date-box:not([aria-invalid]):has(> .date-parts > :focus, > .date-indicator:focus) {
+    border-color: var(--ring);
+  }
+  .date-box[aria-invalid] {
+    border-color: var(--danger);
+  }
+  .date-box[aria-disabled] {
+    opacity: 0.45;
+  }
+}
+.date-parts {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  white-space: pre;
+}
+.date-parts > [data-part] {
+  padding-inline: 1px;
+}
+.date-parts > :focus {
+  --focus-outline-width: 0px;
+  border-radius: 0;
+  background: linear-gradient(var(--selection) 0 0) 0 1.5px / 100% 16.5px no-repeat;
+}
+
+.date-glyph {
+  flex: none;
+  fill: currentColor;
+}
+.date-indicator {
+  --focus-outline-offset: -2px;
+  display: flex;
+  flex: none;
+  justify-content: center;
+  width: calc(1em + 4px);
+  height: calc(1em + 4px);
+  padding: 2px 0 0;
+  color: var(--text-secondary);
+}
+.date-indicator .date-glyph {
+  width: 0.9375em;
+  height: 0.9375em;
+}
+.date-indicator[data-kind="time"] {
+  width: calc(1.05em + 6px);
+  height: calc(1.05em + 6px);
+  margin-inline-start: 8px;
+  padding-top: 3px;
+}
+.date-indicator[data-kind="time"] .date-glyph {
+  width: 1.05em;
+  height: 1.05em;
+}
+
+.date-picker {
+  position: relative;
+  display: flex;
+  color: var(--foreground);
+  font: 400 12px/16px var(--window-font, system-ui);
+  cursor: default;
+}
+.date-picker[data-kind="datetime"] {
+  width: 336px;
+  height: 282px;
+  padding: 1px;
+}
+.date-picker[data-kind="datetime"][data-twelve] {
+  width: 392px;
+}
+.date-calendar {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 216px;
+  height: 279px;
+  padding: 10px;
+}
+.date-picker[data-kind="datetime"] .date-calendar {
+  width: 217px;
+  height: 280px;
+  border-right: 1px solid var(--border);
+}
+.date-picker button {
+  --focus-outline-offset: -2px;
+}
+.date-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+}
+.date-button:hover {
+  background: var(--surface-muted);
+}
+.date-head {
+  display: flex;
+  height: 24px;
+  margin-bottom: 10px;
+}
+.date-title {
+  display: flex;
+  align-items: center;
+  height: 24px;
+  margin-inline-end: auto;
+  font-weight: 700;
+}
+.date-title[data-open] {
+  opacity: 0.7;
+}
+.date-glyph-months {
+  width: 7px;
+  height: 7px;
+  margin-inline: 4px 1px;
+}
+.date-turn {
+  width: 28px;
+  height: 24px;
+  margin-inline-start: 4px;
+}
+.date-turn .date-glyph {
+  width: 16px;
+  height: 16px;
+}
+.date-table,
+.date-column {
+  --focus-outline-width: 0px;
+  border-radius: 0;
+}
+.date-week {
+  display: flex;
+}
+.date-weekday {
+  width: 28px;
+  height: 29px;
+  padding-top: 1px;
+  line-height: 28px;
+  text-align: center;
+}
+.date-cell {
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  text-align: center;
+}
+.date-cell:hover {
+  background: var(--surface-muted);
+}
+.date-cell[data-other] {
+  color: var(--text-muted);
+}
+.date-cell[data-today] {
+  border-color: var(--border-strong);
+}
+.date-cell[data-chosen] {
+  background: var(--control-on);
+  color: var(--control-glyph);
+  font-weight: 700;
+}
+.date-day {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+}
+.date-foot {
+  position: absolute;
+  bottom: 12px;
+  height: 20px;
+  padding-inline: 4px;
+}
+.date-clear {
+  left: 16px;
+}
+.date-today {
+  right: 16px;
+}
+
+.date-years {
+  position: relative;
+  width: 196px;
+  height: 227px;
+  overflow: hidden;
+}
+.date-year {
+  position: absolute;
+  left: 0;
+  right: 0;
+}
+.date-year-name {
+  display: block;
+  width: 100%;
+  height: 24px;
+  margin-bottom: 1px;
+  padding-inline-start: 8px;
+  border-bottom: 1px solid var(--border);
+  line-height: 23px;
+  text-align: start;
+}
+.date-months {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+}
+.date-month {
+  height: 32px;
+  line-height: 30px;
+}
+
+.date-times {
+  display: flex;
+  padding: 1px;
+}
+.date-picker[data-kind="time"] .date-times {
+  height: 258px;
+}
+.date-picker[data-kind="datetime"] .date-times {
+  position: absolute;
+  top: 13px;
+  right: 4px;
+  height: 254px;
+}
+.date-column {
+  position: relative;
+  width: 52px;
+  height: 248px;
+  margin: 2px;
+  overflow: hidden;
+}
+.date-time {
+  position: absolute;
+  width: 52px;
+  height: 36px;
+  border-width: 2px;
+  font-size: 14px;
+  line-height: 32px;
+}
+.date-column:focus > [data-chosen] {
+  border-color: var(--focus-outline);
+}

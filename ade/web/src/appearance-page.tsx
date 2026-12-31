@@ -7,7 +7,7 @@
 import { Button } from "@rokartur/ui/button";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { BackdropCards } from "./appearance-backdrops";
-import { AccentPicker } from "./appearance-icons";
+import { AccentPicker, AppIconPicker } from "./appearance-icons";
 import { Choice, Fold, FontField, Range, Row, Section, Select, Toggle } from "./appearance-controls";
 import { appearanceStore, useAppearance } from "./appearance";
 import { readEnv } from "./appearance-apply";
@@ -15,6 +15,8 @@ import { DEFAULT_SETTINGS, LIMITS, ROWS, resolveEffective, revealOf, type Settin
 import { knownThemes } from "./appearance-store";
 import { ExportDialog, ImportDialog, ThemeCards, ThemeEditor, slotOf } from "./appearance-themes-panel";
 import { supportsMode, type Mode, type Theme } from "./appearance-themes";
+import { useTranslation } from "./internationalization";
+import { platformContext } from "./keys-context";
 
 const SANS = ["Inter", "SF Pro Text", "Segoe UI", "Roboto", "Helvetica Neue", "Arial", "Noto Sans", "Georgia"];
 const MONO = [
@@ -48,7 +50,7 @@ const ms = (value: number) => (value === 0 ? "Off" : `${value} ms`);
 const percent = (value: number) => `${value}%`;
 
 /** What keeps Escape while it is open: the page's own dialogs close on it. */
-const DIALOG = '[role="dialog"], [role="alertdialog"]';
+const DIALOG = '[role="dialog"]:not(.page-modal), [role="alertdialog"]';
 
 /** Escape pressed once, that nothing has taken yet and no dialog is waiting for. */
 const leaves = (event: KeyboardEvent) =>
@@ -74,6 +76,7 @@ export function AppearancePage({
   /** The row a link or a settings search result asked for, by its id in `ROWS`; empty when none was. */
   target?: string;
 }) {
+  const t = useTranslation();
   const store = appearanceStore();
   const state = useAppearance();
   const env = readEnv();
@@ -162,20 +165,20 @@ export function AppearancePage({
   const themeOptions = (forMode: Mode) =>
     themes.filter((theme) => supportsMode(theme, forMode)).map((theme) => ({ value: theme.id, label: theme.name }));
 
-  const undoLabel = useMemo(() => (state.canUndo ? "Undo" : "Nothing to undo"), [state.canUndo]);
+  const undoLabel = useMemo(() => (state.canUndo ? t("Undo") : "Nothing to undo"), [state.canUndo, t]);
 
   return (
     <section
       ref={page}
-      aria-label="Appearance"
-      className="appearance-page flex min-h-0 flex-1 flex-col gap-3 p-4"
+      aria-label={t("Appearance")}
+      className="appearance-page flex flex-col gap-3"
       onKeyDown={(event) => {
         if (leaves(event.nativeEvent)) leave(event);
       }}
     >
       <header className="flex flex-wrap items-center gap-2">
         <h1 ref={heading} tabIndex={-1} className="text-lg font-medium">
-          Appearance
+          {t("Appearance")}
         </h1>
         <div className="flex-1" />
         <Button
@@ -187,7 +190,7 @@ export function AppearancePage({
             say("Undone.");
           }}
         >
-          Undo
+          {t("Undo")}
         </Button>
         <Button
           variant="ghost"
@@ -200,7 +203,7 @@ export function AppearancePage({
           Redo
         </Button>
         <Button variant="ghost" onClick={close}>
-          Done
+          {t("Done")}
         </Button>
       </header>
       <div role="status" aria-live="polite" className="min-h-5 text-sm text-secondary">
@@ -217,326 +220,334 @@ export function AppearancePage({
         </p>
       )}
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-        <div className="appearance-body">
-          <Section title="Color">
-            <Row
-              id={ROWS.scheme}
-              title="Color scheme"
-              description="System follows the light or dark setting of your computer."
+      <div className="appearance-body">
+        <Section title="Color">
+          <Row
+            id={ROWS.scheme}
+            title={t("Color scheme")}
+            description="System follows the light or dark setting of your computer."
+          >
+            <Choice
+              label={t("Color scheme")}
+              options={[
+                { value: "system", label: "System" },
+                { value: "light", label: t("Light") },
+                { value: "dark", label: t("Dark") },
+              ]}
+              value={state.shown.scheme}
+              onChange={(scheme) => set({ scheme })}
+            />
+          </Row>
+          <Row
+            id={ROWS.accent}
+            title={t("Accent color")}
+            description="Buttons, switches, links, the text selection and the focus ring. Auto takes the theme's color or your computer's."
+          >
+            <AccentPicker
+              current={state.settings.accent}
+              choose={(accent, name) => {
+                set({ accent });
+                say(`${name} is the accent color.`);
+              }}
+            />
+          </Row>
+          <Row title="Light theme" description="Used when the interface is light.">
+            <Select
+              label="Light theme"
+              options={themeOptions("light")}
+              value={state.shown.lightTheme}
+              onChange={(lightTheme) => set({ lightTheme })}
+            />
+          </Row>
+          <Row title="Dark theme" description="Used when the interface is dark.">
+            <Select
+              label="Dark theme"
+              options={themeOptions("dark")}
+              value={state.shown.darkTheme}
+              onChange={(darkTheme) => set({ darkTheme })}
+            />
+          </Row>
+          <Row
+            id={ROWS.contrast}
+            title={t("Contrast")}
+            description={`Text and borders, ${LIMITS.contrast[0]}–${LIMITS.contrast[1]}%. 100% is the theme as designed.`}
+          >
+            <Range
+              label={t("Contrast")}
+              value={state.shown.contrast}
+              min={LIMITS.contrast[0]}
+              max={LIMITS.contrast[1]}
+              format={percent}
+              onPreview={(contrast) => preview({ contrast })}
+              onCommit={(contrast) => set({ contrast })}
+            />
+          </Row>
+          <Row
+            title="High contrast"
+            description={
+              effective.highContrast
+                ? "On: contrast is at least 150% and the focus ring is heavier."
+                : "Follows your system's high-contrast setting."
+            }
+          >
+            <Choice
+              label="High contrast"
+              options={[
+                { value: "system", label: "System" },
+                { value: "on", label: t("On") },
+              ]}
+              value={state.shown.highContrast}
+              onChange={(highContrast) => set({ highContrast })}
+            />
+          </Row>
+          <Row
+            id={ROWS.glass}
+            title="Glass"
+            description="How solid menus and panels are, 40–100%. At 100% they are opaque."
+          >
+            <Range
+              label="Glass"
+              value={state.shown.glass}
+              min={LIMITS.glass[0]}
+              max={LIMITS.glass[1]}
+              format={percent}
+              onPreview={(glass) => preview({ glass })}
+              onCommit={(glass) => set({ glass })}
+            />
+          </Row>
+          <div className="appearance-row" data-stack="false">
+            <Button
+              variant="ghost"
+              onClick={() => {
+                store.reset(["scheme", "accent", "lightTheme", "darkTheme", "contrast", "highContrast", "glass"]);
+                say("Color settings reset.");
+              }}
             >
-              <Choice
-                label="Color scheme"
-                options={[
-                  { value: "system", label: "System" },
-                  { value: "light", label: "Light" },
-                  { value: "dark", label: "Dark" },
-                ]}
-                value={state.shown.scheme}
-                onChange={(scheme) => set({ scheme })}
-              />
-            </Row>
-            <Row
-              id={ROWS.accent}
-              title="Accent color"
-              description="Buttons, switches, links, the text selection and the focus ring. Auto takes the theme's color or your computer's."
-            >
-              <AccentPicker
-                current={state.settings.accent}
-                choose={(accent, name) => {
-                  set({ accent });
-                  say(`${name} is the accent color.`);
-                }}
-              />
-            </Row>
-            <Row title="Light theme" description="Used when the interface is light.">
-              <Select
-                label="Light theme"
-                options={themeOptions("light")}
-                value={state.shown.lightTheme}
-                onChange={(lightTheme) => set({ lightTheme })}
-              />
-            </Row>
-            <Row title="Dark theme" description="Used when the interface is dark.">
-              <Select
-                label="Dark theme"
-                options={themeOptions("dark")}
-                value={state.shown.darkTheme}
-                onChange={(darkTheme) => set({ darkTheme })}
-              />
-            </Row>
-            <Row
-              id={ROWS.contrast}
-              title="Contrast"
-              description={`Text and borders, ${LIMITS.contrast[0]}–${LIMITS.contrast[1]}%. 100% is the theme as designed.`}
-            >
-              <Range
-                label="Contrast"
-                value={state.shown.contrast}
-                min={LIMITS.contrast[0]}
-                max={LIMITS.contrast[1]}
-                format={percent}
-                onPreview={(contrast) => preview({ contrast })}
-                onCommit={(contrast) => set({ contrast })}
-              />
-            </Row>
-            <Row
-              title="High contrast"
-              description={
-                effective.highContrast
-                  ? "On: contrast is at least 150% and the focus ring is heavier."
-                  : "Follows your system's high-contrast setting."
-              }
-            >
-              <Choice
-                label="High contrast"
-                options={[
-                  { value: "system", label: "System" },
-                  { value: "on", label: "On" },
-                ]}
-                value={state.shown.highContrast}
-                onChange={(highContrast) => set({ highContrast })}
-              />
-            </Row>
-            <Row
-              id={ROWS.glass}
-              title="Glass"
-              description="How solid menus and panels are, 40–100%. At 100% they are opaque."
-            >
-              <Range
-                label="Glass"
-                value={state.shown.glass}
-                min={LIMITS.glass[0]}
-                max={LIMITS.glass[1]}
-                format={percent}
-                onPreview={(glass) => preview({ glass })}
-                onCommit={(glass) => set({ glass })}
-              />
-            </Row>
-            <div className="appearance-row" data-stack="false">
-              <Button
-                variant="ghost"
-                onClick={() => {
-                  store.reset(["scheme", "accent", "lightTheme", "darkTheme", "contrast", "highContrast", "glass"]);
-                  say("Color settings reset.");
-                }}
-              >
-                Reset color settings
-              </Button>
-            </div>
-          </Section>
+              Reset color settings
+            </Button>
+          </div>
+        </Section>
 
-          <Section title="Themes" id={ROWS.themes}>
-            <div className="appearance-row" data-stack="true">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="min-w-0 text-sm text-secondary">
-                  Pick a theme for {mode} mode. Hover or focus one to preview it.
-                </span>
-                <div className="ml-auto flex flex-wrap gap-2">
-                  <Button variant="secondary" size="sm" onClick={() => setImporting(true)}>
-                    Import theme…
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    aria-keyshortcuts={`${env.mac ? "Meta" : "Control"}+Alt+Shift+T`}
-                    onClick={() => edit(editing ? null : (state.shown[slotOf(mode)] ?? "agent"))}
-                  >
-                    {editing ? "Close the editor" : "Theme editor"}
-                  </Button>
-                </div>
+        <Section title={t("Themes")} id={ROWS.themes}>
+          <div className="appearance-row" data-stack="true">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="min-w-0 text-sm text-secondary">
+                Pick a theme for {mode} mode. Hover or focus one to preview it.
+              </span>
+              <div className="ml-auto flex flex-wrap gap-2">
+                <Button variant="secondary" size="sm" onClick={() => setImporting(true)}>
+                  Import theme…
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  aria-keyshortcuts={`${env.mac ? "Meta" : "Control"}+Alt+Shift+T`}
+                  onClick={() => edit(editing ? null : (state.shown[slotOf(mode)] ?? "agent"))}
+                >
+                  {editing ? "Close the editor" : "Theme editor"}
+                </Button>
               </div>
             </div>
-            <ThemeCards
-              state={state}
-              store={store}
-              mode={mode}
-              disabled={!!editing}
-              say={say}
-              onEdit={edit}
-              onExport={setExporting}
-            />
-          </Section>
+          </div>
+          <ThemeCards
+            state={state}
+            store={store}
+            mode={mode}
+            disabled={!!editing}
+            say={say}
+            onEdit={edit}
+            onExport={setExporting}
+          />
+        </Section>
 
-          {editing && editedTheme && (
-            <ThemeEditor
-              key={editedTheme.id + mode}
-              state={state}
-              store={store}
-              theme={editedTheme}
-              initialMode={mode}
-              mod={mod}
-              onClose={() => edit(null)}
-              say={say}
-            />
-          )}
+        {editing && editedTheme && (
+          <ThemeEditor
+            key={editedTheme.id + mode}
+            state={state}
+            store={store}
+            theme={editedTheme}
+            initialMode={mode}
+            mod={mod}
+            onClose={() => edit(null)}
+            say={say}
+          />
+        )}
 
-          <Section title="New session background" id={ROWS.backdrop}>
-            <div className="appearance-row" data-stack="true">
-              <span className="min-w-0 text-sm text-secondary">
-                {effective.highContrast || effective.forcedColors
-                  ? "High contrast is on, so an empty session stays plain whatever is chosen here."
-                  : "What an empty session shows until its first message."}
-              </span>
-            </div>
-            <BackdropCards
-              current={state.settings.backdrop}
-              choose={(backdrop, name) => {
-                set({ backdrop });
-                say(
-                  backdrop === "none"
-                    ? "New sessions have no background."
-                    : `${name} is the background of new sessions.`,
-                );
+        <Section title={t("New session background")} id={ROWS.backdrop}>
+          <div className="appearance-row" data-stack="true">
+            <span className="min-w-0 text-sm text-secondary">
+              {effective.highContrast || effective.forcedColors
+                ? "High contrast is on, so an empty session stays plain whatever is chosen here."
+                : "What an empty session shows until its first message."}
+            </span>
+          </div>
+          <BackdropCards
+            current={state.settings.backdrop}
+            choose={(backdrop, name) => {
+              set({ backdrop });
+              say(
+                backdrop === "none" ? "New sessions have no background." : `${name} is the background of new sessions.`,
+              );
+            }}
+          />
+        </Section>
+
+        {platformContext().isDesktop && (
+          <Section title={t("App icon")} id={ROWS.appIcon}>
+            <AppIconPicker
+              current={state.settings.appIcon}
+              choose={(appIcon, name) => {
+                set({ appIcon });
+                say(`${name} is the app icon.`);
               }}
             />
           </Section>
+        )}
 
-          <Section title="Layout and motion">
-            <Row id={ROWS.chatWidth} title="Chat width" description="How wide the conversation and the composer are.">
-              <Choice
-                label="Chat width"
-                options={[
-                  { value: "comfortable", label: "Comfortable" },
-                  { value: "wide", label: "Wide" },
-                  { value: "full", label: "Full" },
-                ]}
-                value={state.shown.chatWidth}
-                onChange={(chatWidth) => set({ chatWidth })}
-              />
-            </Row>
+        <Section title="Layout and motion">
+          <Row id={ROWS.chatWidth} title="Chat width" description="How wide the conversation and the composer are.">
+            <Choice
+              label="Chat width"
+              options={[
+                { value: "comfortable", label: "Comfortable" },
+                { value: "wide", label: t("Wide") },
+                { value: "full", label: "Full" },
+              ]}
+              value={state.shown.chatWidth}
+              onChange={(chatWidth) => set({ chatWidth })}
+            />
+          </Row>
+          <Row
+            id={ROWS.htmlPreviewWidth}
+            title="HTML preview width"
+            description="How much space visual replies use in a conversation."
+          >
+            <Choice
+              label="HTML preview width"
+              options={[
+                { value: "chat", label: t("Chat") },
+                { value: "wide", label: t("Wide") },
+                { value: "full", label: "Full" },
+              ]}
+              value={state.shown.htmlPreviewWidth}
+              onChange={(htmlPreviewWidth) => set({ htmlPreviewWidth })}
+            />
+          </Row>
+          <Row
+            id={ROWS.sharedPanelWidth}
+            title="Share the panel width"
+            description="The right panel keeps one width in every session, instead of one per session."
+          >
+            <Toggle
+              label="Share the panel width"
+              checked={state.shown.sharedPanelWidth}
+              onChange={(sharedPanelWidth) => set({ sharedPanelWidth })}
+            />
+          </Row>
+          <Row
+            title="Reduce motion"
+            description={
+              effective.reducedMotion
+                ? "On: nothing animates, and panels open at once."
+                : "Follows your system's reduce-motion setting."
+            }
+          >
+            <Choice
+              label="Reduce motion"
+              options={[
+                { value: "system", label: "System" },
+                { value: "on", label: t("On") },
+              ]}
+              value={state.shown.reducedMotion}
+              onChange={(reducedMotion) => set({ reducedMotion })}
+            />
+          </Row>
+          <Fold open={advanced} onOpen={setAdvanced}>
             <Row
-              id={ROWS.htmlPreviewWidth}
-              title="HTML preview width"
-              description="How much space visual replies use in a conversation."
-            >
-              <Choice
-                label="HTML preview width"
-                options={[
-                  { value: "chat", label: "Chat" },
-                  { value: "wide", label: "Wide" },
-                  { value: "full", label: "Full" },
-                ]}
-                value={state.shown.htmlPreviewWidth}
-                onChange={(htmlPreviewWidth) => set({ htmlPreviewWidth })}
-              />
-            </Row>
-            <Row
-              id={ROWS.sharedPanelWidth}
-              title="Share the panel width"
-              description="The right panel keeps one width in every session, instead of one per session."
-            >
-              <Toggle
-                label="Share the panel width"
-                checked={state.shown.sharedPanelWidth}
-                onChange={(sharedPanelWidth) => set({ sharedPanelWidth })}
-              />
-            </Row>
-            <Row
-              title="Reduce motion"
+              id={ROWS.panelAnimation}
+              title="Panel animation"
               description={
                 effective.reducedMotion
-                  ? "On: nothing animates, and panels open at once."
-                  : "Follows your system's reduce-motion setting."
+                  ? "Motion is reduced, so panels do not animate whatever this says."
+                  : "How long panels take to open and close. 0 turns it off."
               }
             >
-              <Choice
-                label="Reduce motion"
-                options={[
-                  { value: "system", label: "System" },
-                  { value: "on", label: "On" },
-                ]}
-                value={state.shown.reducedMotion}
-                onChange={(reducedMotion) => set({ reducedMotion })}
+              <Range
+                label="Panel animation"
+                value={state.shown.panelMotionMs}
+                min={LIMITS.panelMotionMs[0]}
+                max={LIMITS.panelMotionMs[1]}
+                step={10}
+                format={ms}
+                onPreview={(panelMotionMs) => preview({ panelMotionMs })}
+                onCommit={(panelMotionMs) => set({ panelMotionMs })}
               />
             </Row>
-            <Fold open={advanced} onOpen={setAdvanced}>
-              <Row
-                id={ROWS.panelAnimation}
-                title="Panel animation"
-                description={
-                  effective.reducedMotion
-                    ? "Motion is reduced, so panels do not animate whatever this says."
-                    : "How long panels take to open and close. 0 turns it off."
-                }
+            <div className="appearance-row" data-stack="true">
+              <div
+                className="appearance-stage"
+                data-open={demoOpen ? "true" : "false"}
+                data-testid="panel-demo"
+                aria-hidden="true"
               >
-                <Range
-                  label="Panel animation"
-                  value={state.shown.panelMotionMs}
-                  min={LIMITS.panelMotionMs[0]}
-                  max={LIMITS.panelMotionMs[1]}
-                  step={10}
-                  format={ms}
-                  onPreview={(panelMotionMs) => preview({ panelMotionMs })}
-                  onCommit={(panelMotionMs) => set({ panelMotionMs })}
-                />
-              </Row>
-              <div className="appearance-row" data-stack="true">
-                <div
-                  className="appearance-stage"
-                  data-open={demoOpen ? "true" : "false"}
-                  data-testid="panel-demo"
-                  aria-hidden="true"
-                >
-                  <div className="appearance-panel-demo" />
-                </div>
-                <div className="flex gap-2">
-                  <Button variant="secondary" size="sm" onClick={() => setDemoOpen(!demoOpen)}>
-                    Preview the animation
-                  </Button>
-                </div>
+                <div className="appearance-panel-demo" />
               </div>
-              <Row
-                id={ROWS.environmentIdentification}
-                title="Mark environments"
-                description="How a session shows which environment it runs in."
-              >
-                <Choice
-                  label="Mark environments"
-                  options={[
-                    { value: "artwork", label: "Artwork" },
-                    { value: "pill", label: "Pill" },
-                    { value: "none", label: "None" },
-                  ]}
-                  value={state.shown.environmentIdentification}
-                  onChange={(environmentIdentification) => set({ environmentIdentification })}
-                />
-              </Row>
-              <Row
-                id={ROWS.composerContext}
-                title="Composer context"
-                description="Keep branch and worktree controls below the composer after a thread starts."
-              >
-                <Toggle
-                  label="Keep composer context visible in active threads"
-                  checked={state.shown.persistComposerContextStrip}
-                  onChange={(persistComposerContextStrip) => set({ persistComposerContextStrip })}
-                />
-              </Row>
-            </Fold>
-            <div className="appearance-row">
-              <Button
-                variant="ghost"
-                onClick={() => {
-                  store.reset([
-                    "chatWidth",
-                    "htmlPreviewWidth",
-                    "sharedPanelWidth",
-                    "persistComposerContextStrip",
-                    "environmentIdentification",
-                    "reducedMotion",
-                    "panelMotionMs",
-                  ]);
-                  say("Layout and motion reset.");
-                }}
-              >
-                Reset layout and motion
-              </Button>
+              <div className="flex gap-2">
+                <Button variant="secondary" size="sm" onClick={() => setDemoOpen(!demoOpen)}>
+                  Preview the animation
+                </Button>
+              </div>
             </div>
-          </Section>
+            <Row
+              id={ROWS.environmentIdentification}
+              title="Mark environments"
+              description="How a session shows which environment it runs in."
+            >
+              <Choice
+                label="Mark environments"
+                options={[
+                  { value: "artwork", label: "Artwork" },
+                  { value: "pill", label: "Pill" },
+                  { value: "none", label: t("None") },
+                ]}
+                value={state.shown.environmentIdentification}
+                onChange={(environmentIdentification) => set({ environmentIdentification })}
+              />
+            </Row>
+            <Row
+              id={ROWS.composerContext}
+              title="Composer context"
+              description="Keep branch and worktree controls below the composer after a thread starts."
+            >
+              <Toggle
+                label="Keep composer context visible in active threads"
+                checked={state.shown.persistComposerContextStrip}
+                onChange={(persistComposerContextStrip) => set({ persistComposerContextStrip })}
+              />
+            </Row>
+          </Fold>
+          <div className="appearance-row">
+            <Button
+              variant="ghost"
+              onClick={() => {
+                store.reset([
+                  "chatWidth",
+                  "htmlPreviewWidth",
+                  "sharedPanelWidth",
+                  "persistComposerContextStrip",
+                  "environmentIdentification",
+                  "reducedMotion",
+                  "panelMotionMs",
+                ]);
+                say("Layout and motion reset.");
+              }}
+            >
+              Reset layout and motion
+            </Button>
+          </div>
+        </Section>
 
-          <Typography state={state} store={store} mac={env.mac} say={say} target={target} />
-        </div>
+        <Typography state={state} store={store} mac={env.mac} say={say} target={target} />
       </div>
 
       {importing && (
@@ -560,6 +571,7 @@ function Typography({
   say: (text: string) => void;
   target: string;
 }) {
+  const t = useTranslation();
   const s = state.shown;
   const set = (patch: Partial<Settings>) => store.update(patch);
   const preview = (patch: Partial<Settings>) => store.preview(patch);
@@ -604,7 +616,7 @@ function Typography({
         <FontField
           label={`${title} font family`}
           value={s[family.key]}
-          placeholder="Default"
+          placeholder={t("Default")}
           suggestions={family.suggestions}
           onPreview={(text) => preview({ [family.key]: text })}
           onCommit={(text) => set({ [family.key]: text })}
@@ -627,7 +639,7 @@ function Typography({
         { key: "fontFamilySans", suggestions: SANS },
       )}
       {sizeRow(
-        "Code",
+        t("Code"),
         "fontSizeCode",
         "Code blocks, files and diffs, 10–18 px.",
         "const answer = 42; // diff and editor text\nfunction add(a, b) { return a + b }",
@@ -637,35 +649,42 @@ function Typography({
       <Fold open={advanced} onOpen={setAdvanced}>
         <Row
           id={ROWS.separateFonts}
-          title="Separate fonts"
+          title={t("Separate fonts")}
           description="Give the composer and the terminal fonts of their own. Off, the composer uses the interface font and the terminal uses the code font, or the one of your Ghostty config while the code font is the default."
         >
-          <Toggle label="Separate fonts" checked={separate} onChange={(separateFonts) => set({ separateFonts })} />
+          <Toggle label={t("Separate fonts")} checked={separate} onChange={(separateFonts) => set({ separateFonts })} />
         </Row>
         {separate && (
           <>
             {sizeRow(
-              "Composer",
+              t("Composer"),
               "fontSizePrompt",
               "The prompt you type, 12–20 px.",
               "Explain why the build fails on Windows.",
               "prompt",
               { key: "fontFamilyComposer", suggestions: SANS },
             )}
-            {sizeRow("Terminal", "fontSizeTerminal", "The terminal, 8–20 px.", "$ agent --resume\nready", "terminal", {
-              key: "fontFamilyTerminal",
-              suggestions: MONO,
-            })}
+            {sizeRow(
+              t("Terminal"),
+              "fontSizeTerminal",
+              "The terminal, 8–20 px.",
+              "$ agent --resume\nready",
+              "terminal",
+              {
+                key: "fontFamilyTerminal",
+                suggestions: MONO,
+              },
+            )}
           </>
         )}
         {mac && (
           <Row
             id={ROWS.fontSmoothing}
-            title="Font smoothing"
+            title={t("Font smoothing")}
             description="Antialiased text, as macOS draws light text on dark. Applies on macOS only."
           >
             <Toggle
-              label="Font smoothing"
+              label={t("Font smoothing")}
               checked={s.fontSmoothing}
               onChange={(fontSmoothing) => set({ fontSmoothing })}
             />

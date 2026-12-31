@@ -33,7 +33,7 @@ export function selectedRange(group: Group, range: TabRange): Tab[] {
 }
 
 export function closable(tab: Tab) {
-  return tab.kind === "terminal" || "session" in tab || tab.kind === "browser" || tab.kind === "device";
+  return tab.kind !== "chat";
 }
 
 export type CloseAction = "close" | "all" | "right" | "others";

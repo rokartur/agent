@@ -1,0 +1,147 @@
+/* The right panel's strip, plus menu and launcher, after T3 Code's RightPanelTabs. */
+[data-panels] {
+  --panel-accent: var(--surface-muted);
+  --panel-hover: color-mix(in srgb, var(--panel-accent) 60%, transparent);
+}
+:root[data-theme="dark"] [data-panels] {
+  --panel-accent: rgb(255 255 255 / 4%);
+}
+.panel-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+}
+.panel-button:enabled:hover,
+.panel-button[aria-expanded="true"] {
+  background: var(--panel-accent);
+}
+.panel-button:disabled {
+  opacity: 0.5;
+}
+.panel-strip {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+}
+.panel-strip [data-strip] {
+  flex: 0 1 auto;
+  height: 40px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  scrollbar-width: none;
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black calc(24px * var(--before, 0)),
+    black calc(100% - 24px * var(--after, 0)),
+    transparent
+  );
+}
+.panel-strip [data-tab] {
+  position: relative;
+  flex: none;
+  height: 24px;
+  max-width: 144px;
+  padding: 0 8px 0 6px;
+  gap: 2px;
+  border-radius: 6px;
+  color: var(--text-muted);
+  background: transparent;
+  font: 400 12px/16px var(--window-font);
+}
+.panel-strip [data-tab]:is(:hover, [aria-selected="true"]) {
+  color: var(--foreground);
+}
+.panel-strip [data-tab]:hover {
+  background: var(--panel-hover);
+}
+.panel-strip [data-tab][aria-selected="true"] {
+  background: var(--panel-accent);
+}
+.panel-strip [data-tab][data-in-range] {
+  background: color-mix(in srgb, var(--window-primary) 15%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--window-primary) 50%, transparent);
+}
+.panel-strip [data-tab][data-in-range]:hover {
+  background: color-mix(in srgb, var(--window-primary) 20%, transparent);
+}
+.panel-tab-mark {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+}
+button.panel-tab-mark:hover {
+  background: var(--surface-muted);
+}
+.panel-tab-mark > .panel-tab-close {
+  position: absolute;
+  opacity: 0;
+}
+[data-tab]:hover > button.panel-tab-mark > *,
+button.panel-tab-mark:focus-visible > * {
+  opacity: 0;
+}
+[data-tab]:hover > button.panel-tab-mark > .panel-tab-close,
+button.panel-tab-mark:focus-visible > .panel-tab-close {
+  opacity: 1;
+}
+.panel-tab-dot {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+.panel-launcher {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  align-items: center;
+  justify-content: center;
+  overflow-y: auto;
+  padding: 0 24px var(--title-height);
+  color: var(--foreground);
+  font: 400 14px/20px var(--window-font);
+}
+.panel-launch {
+  display: flex;
+  width: 100%;
+  height: 32px;
+  align-items: center;
+  gap: 10px;
+  padding: 0 10px;
+  border-radius: 8px;
+}
+.panel-launch[aria-disabled="true"] {
+  opacity: 0.5;
+}
+.panel-launch:not([aria-disabled="true"]):is([data-lit], :hover, :focus-visible) {
+  background: var(--panel-hover);
+}
+.panel-launch > kbd {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
+  border-radius: 4px;
+  color: var(--text-muted);
+  background: color-mix(in srgb, var(--foreground) 7%, transparent);
+  font: 500 12px/16px var(--window-font);
+}

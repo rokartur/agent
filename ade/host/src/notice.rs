@@ -66,7 +66,7 @@ mod imp {
     }
 }
 
-/// Toasts of our own: gpui's leave the screen after a few seconds, and Windows drops a click on one that did. One
+/// Toasts of our own: the system's leave the screen after a few seconds, and Windows drops a click on one that did. One
 /// posted while the user is away stays until it is answered or the user comes back to a window of Agent, as in T3 Code's
 /// `ThreadNotificationCoordinator` at 3f4e5a2. T3 Code posts none while its window is in front; ours, which people who turned
 /// the in-app notices off rely on, then leaves on its own. A session has one of each `About` at a time: its turn

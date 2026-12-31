@@ -19,7 +19,7 @@ timeout = 3600
 
 [[gate]]
 name = "ade"
-run = "offload 'cd ade && cargo fmt --check && cargo gc clippy --all-targets --locked -- -D warnings && cargo gc nextest run --locked'"
+run = "offload '(cd ade/web && bun install --frozen-lockfile && bun run lint && bun run fmt && bun run typecheck && bun run test && bun run build) && cd ade && cargo fmt --check && cargo gc clippy --all-targets --locked -- -D warnings && cargo gc nextest run --locked'"
 # cli/Cargo.toml: ade/Cargo.lock names the crates of cli/, which the app's own agent is made of.
 paths = ["ade/**", "cli/Cargo.toml", ".runway.toml"]
 timeout = 3600

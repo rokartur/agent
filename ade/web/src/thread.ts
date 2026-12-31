@@ -1,5 +1,6 @@
 // The transcript's rows, folded from a session's records. Which rows are open, and how far streamed text is revealed, live in the view.
 import { mentionRanges } from "./composer-tokens";
+import { crewAfter, NO_CREW, type Crew } from "./crew";
 import type {
   AgentMember,
   AgentPhase,
@@ -117,6 +118,8 @@ export type Thread = {
   commands: Command[];
   transcript?: Extract<Event, { type: "commands" }>["transcript"];
   nextId: number;
+  /** A coordinator's tasks, and the question that holds them back. */
+  crew: Crew;
   /** A prompt came since the last turn started or ended, so the next `turn_start` is that prompt's turn. */
   prompted?: boolean;
   /** Rows with a lower id came with a replay of the history; `Infinity` while it runs. */
@@ -133,6 +136,7 @@ export const emptyThread: Thread = {
   usage: null,
   commands: [],
   nextId: 0,
+  crew: NO_CREW,
 };
 
 export const VISIT = "New since your last visit";
@@ -202,6 +206,7 @@ export function applyRecords(
   const next = { ...thread, rows: [...thread.rows] };
   for (const { at, event, seq } of records) {
     applyOne(next, at, event, seq);
+    next.crew = crewAfter(next.crew, event);
   }
   return next;
 }

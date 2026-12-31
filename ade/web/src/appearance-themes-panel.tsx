@@ -3,6 +3,7 @@ import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { Input } from "@rokartur/ui/input";
 import { Textarea } from "@rokartur/ui/textarea";
+import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { OpenVsxPanel } from "./open-vsx-panel";
 import { ColorField, Choice, Row, Toggle } from "./appearance-controls";
@@ -158,7 +159,9 @@ export function ThemeCards({
         ref={actions}
         className="appearance-theme-actions"
         role="group"
-        aria-label={`Actions for ${themes.find((theme) => theme.id === current)?.name ?? "the theme"}`}
+        aria-label={t("Actions for {command}", {
+          command: themes.find((theme) => theme.id === current)?.name ?? "the theme",
+        })}
       >
         {(() => {
           const theme = themes.find((item) => item.id === current);
@@ -242,7 +245,7 @@ export function ThemeCards({
                 }}
               >
                 <Input
-                  label="Name"
+                  label={t("Name")}
                   value={renaming.name}
                   maxLength={60}
                   autoFocus
@@ -255,9 +258,9 @@ export function ThemeCards({
                 )}
                 <div className="flex justify-end gap-2">
                   <Button variant="ghost" type="button" onClick={() => setRenaming(null)}>
-                    Cancel
+                    {t("Cancel")}
                   </Button>
-                  <Button type="submit">Rename</Button>
+                  <Button type="submit">{t("Rename")}</Button>
                 </div>
               </form>
             </DialogBody>
@@ -303,6 +306,7 @@ export function ImportDialog({
   onClose: () => void;
   say: (text: string) => void;
 }) {
+  const t = useTranslation();
   const [text, setText] = useState("");
   const [error, setError] = useState("");
   const [notes, setNotes] = useState<string[]>([]);
@@ -411,11 +415,11 @@ export function ImportDialog({
             )}
             <div className="flex justify-end gap-2">
               <Button variant="ghost" onClick={onClose}>
-                {notes.length ? "Done" : "Cancel"}
+                {notes.length ? t("Done") : t("Cancel")}
               </Button>
               {!notes.length && (
                 <Button onClick={run} disabled={!text.trim()}>
-                  Import
+                  {t("Import")}
                 </Button>
               )}
             </div>
@@ -437,6 +441,7 @@ export function ExportDialog({
   onClose: () => void;
   say: (text: string) => void;
 }) {
+  const t = useTranslation();
   const text = useMemo(() => exportTheme(theme), [theme]);
   const [problem, setProblem] = useState("");
   const copy = async () => {
@@ -448,15 +453,12 @@ export function ExportDialog({
       setProblem("The clipboard refused the copy. Select the text and copy it by hand.");
     }
   };
-  const download = () => {
+  const download = async () => {
     try {
-      const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `${theme.id}.json`;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-      say(`Saved ${theme.id}.json.`);
+      const name = await invoke<string | null>("save_text_file", { name: `${theme.id}.json`, text });
+      if (name === null) return;
+      setProblem("");
+      say(`Saved ${name}.`);
     } catch {
       setProblem("The file could not be saved. Copy the text instead.");
     }
@@ -486,10 +488,10 @@ export function ExportDialog({
             )}
             <div className="flex justify-end gap-2">
               <Button variant="ghost" onClick={onClose}>
-                Close
+                {t("Close")}
               </Button>
-              <Button variant="secondary" onClick={download}>
-                Download
+              <Button variant="secondary" onClick={() => void download()}>
+                {t("Download")}
               </Button>
               <Button onClick={() => void copy()}>Copy JSON</Button>
             </div>
@@ -561,11 +563,13 @@ export function ThemeEditor({
   // Picking: the next click anywhere names the tokens that paint it, and the editor takes the user to them.
   useEffect(() => {
     if (!picking) return;
-    const onClick = (event: MouseEvent) => {
+    // Only the button that cancels keeps its press: every other control is a thing to point at.
+    const onPointer = (event: MouseEvent) => {
       const target = event.target as Element | null;
-      if (!target || target.closest(".appearance-page")) return;
+      if (!target || target.closest("[data-pick-toggle]")) return;
       event.preventDefault();
       event.stopPropagation();
+      if (event.type !== "click") return;
       setPicked(inspect(target));
       setPicking(false);
     };
@@ -575,10 +579,14 @@ export function ThemeEditor({
         setPicking(false);
       }
     };
-    document.addEventListener("click", onClick, true);
+    // index.css takes the backdrop of the page away meanwhile.
+    document.documentElement.dataset.picking = "";
+    const presses = ["pointerdown", "mousedown", "click"] as const;
+    for (const press of presses) document.addEventListener(press, onPointer, true);
     document.addEventListener("keydown", onKey, true);
     return () => {
-      document.removeEventListener("click", onClick, true);
+      delete document.documentElement.dataset.picking;
+      for (const press of presses) document.removeEventListener(press, onPointer, true);
       document.removeEventListener("keydown", onKey, true);
     };
   }, [picking]);
@@ -626,13 +634,19 @@ export function ThemeEditor({
           {modes.length > 1 && (
             <Choice
               label="Palette being edited"
-              options={modes.map((value) => ({ value, label: value === "dark" ? "Dark" : "Light" }))}
+              options={modes.map((value) => ({ value, label: value === "dark" ? t("Dark") : t("Light") }))}
               value={mode}
               onChange={switchMode}
             />
           )}
           <div className="ml-auto flex gap-2">
-            <Button variant="secondary" size="sm" aria-pressed={picking} onClick={() => setPicking(!picking)}>
+            <Button
+              variant="secondary"
+              size="sm"
+              aria-pressed={picking}
+              data-pick-toggle=""
+              onClick={() => setPicking(!picking)}
+            >
               {picking ? "Click the interface… (Esc cancels)" : "Pick from the interface"}
             </Button>
           </div>
@@ -656,7 +670,11 @@ export function ThemeEditor({
           </p>
         )}
       </div>
-      <div className="appearance-tokens" role="group" aria-label={`${mode === "dark" ? "Dark" : "Light"} palette`}>
+      <div
+        className="appearance-tokens"
+        role="group"
+        aria-label={`${mode === "dark" ? t("Dark") : t("Light")} palette`}
+      >
         {KIT_TOKENS.map(([token, , label]) => (
           <ColorField
             key={token}
@@ -682,7 +700,7 @@ export function ThemeEditor({
           Reset to saved
         </Button>
         <Button variant="ghost" onClick={onClose}>
-          Cancel
+          {t("Cancel")}
         </Button>
       </div>
 

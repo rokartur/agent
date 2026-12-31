@@ -24,6 +24,7 @@ import {
 } from "react";
 import { EnvironmentIcon } from "./environment-icons";
 import { Icon } from "./icon";
+import { useTranslation } from "./internationalization";
 import type { LinkedHostsView } from "./linked-hosts-ipc";
 import {
   LOCAL_NODE,
@@ -86,6 +87,7 @@ export function LinkedMap({
   /** What shows under the map for the computer in focus. */
   details?: ReactNode;
 }) {
+  const t = useTranslation();
   const layout = useMemo(() => mapOf(view), [view]);
   const [size, setSize] = useState(DEFAULT_SIZE);
   const [manual, setManual] = useState<View | null>(null);
@@ -276,9 +278,9 @@ export function LinkedMap({
         <div className="ml-auto flex items-center gap-2">
           {selected.size > 0 && (
             <span className="flex items-center gap-1 text-xs">
-              <span role="status">{selected.size} selected</span>
+              <span role="status">{t("{n} selected", { n: selected.size })}</span>
               <Button size="sm" variant="ghost" onClick={() => onSelect([])}>
-                Clear
+                {t("Clear")}
               </Button>
             </span>
           )}
@@ -468,9 +470,10 @@ function Node({
   target: boolean;
   onClick: (shift: boolean) => void;
 }) {
+  const t = useTranslation();
   const role =
     node.kind === "local"
-      ? "This computer"
+      ? t("This computer")
       : node.kind === "in"
         ? "Links to this computer"
         : node.kind === "both"

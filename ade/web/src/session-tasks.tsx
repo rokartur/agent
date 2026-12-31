@@ -3,6 +3,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@rokartur/ui/tabs";
 import { SearchField } from "@rokartur/ui/search-field";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { type KeyboardEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "./internationalization";
 import { composing } from "./keys";
 import type { SessionReply } from "./ipc";
 
@@ -16,6 +17,7 @@ const labels = new Map([
 
 /** Match actions by their protocol target, never by a title or a line of output. */
 export function SessionTasks({ initialScope, reply, run, pending }: Props) {
+  const t = useTranslation();
   const [query, filter] = useState("");
   const list = useRef<HTMLDivElement>(null);
   const [scope, setScope] = useState(initialScope ?? "all");
@@ -99,17 +101,17 @@ export function SessionTasks({ initialScope, reply, run, pending }: Props) {
       {groups.length > 1 && (
         <TabsList aria-label="Task groups">
           <TabsTrigger value="all" disabled={pending}>
-            All
+            {t("All")}
           </TabsTrigger>
           {groups.map((kind) => (
             <TabsTrigger key={kind} value={kind} disabled={pending}>
-              {labels.get(kind)}
+              {t(labels.get(kind)!)}
             </TabsTrigger>
           ))}
         </TabsList>
       )}
       <TabsContent value={active}>
-        <div role="list" aria-label="Tasks" ref={list} className="relative min-h-10 max-h-[54vh] overflow-auto">
+        <div role="list" aria-label={t("Tasks")} ref={list} className="relative min-h-10 max-h-[54vh] overflow-auto">
           <div className="relative" style={{ height: virtual.getTotalSize() }}>
             {virtual.getVirtualItems().map((item) => {
               const task = cards[item.index];

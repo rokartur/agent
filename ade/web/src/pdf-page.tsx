@@ -1,8 +1,15 @@
-import { AnnotationMode, TextLayer, type PDFDocumentProxy, type PDFPageProxy, type RenderTask } from "pdfjs-dist";
+import {
+  AnnotationMode,
+  TextLayer,
+  type PDFDocumentProxy,
+  type PDFPageProxy,
+  type RenderTask,
+} from "pdfjs-dist/legacy/build/pdf.mjs";
 import { useEffect, useRef, useState } from "react";
 import { openLink } from "./ipc";
 import { canvasScale, validLink } from "./pdf-model";
 import { findPattern } from "./file-preview-find";
+import { useTranslation } from "./internationalization";
 import "./pdf-page.css";
 
 type Box = { left: number; top: number; width: number; height: number };
@@ -58,6 +65,7 @@ export function PdfPage({
   query: string;
   jump: (index: number) => void;
 }) {
+  const t = useTranslation();
   const canvas = useRef<HTMLDivElement>(null);
   const text = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(width * ratio);
@@ -103,7 +111,7 @@ export function PdfPage({
       if (active) setPainted((n) => n + 1);
     };
     void draw().catch(() => {
-      if (active) setError("Could not display page " + (index + 1) + ". Open it in another app.");
+      if (active) setError(t("Could not display page {page}. Open it in another app.", { page: index + 1 }));
     });
     void links(pdf, index, width).then(
       (result) => {
@@ -137,7 +145,7 @@ export function PdfPage({
   return (
     <div className="relative overflow-hidden bg-white shadow-sm" style={{ width, height }}>
       <div className="absolute inset-0" ref={canvas} />
-      <div className="pdf-text" ref={text} />
+      <div className="pdf-text" data-row-text="" ref={text} />
       {targets.map(({ left, top, width: w, height: h, ...target }, i) => (
         <button
           key={i}
@@ -145,7 +153,7 @@ export function PdfPage({
           role={"href" in target ? "link" : undefined}
           className="absolute cursor-pointer hover:bg-blue-500/10 focus-visible:outline-2 focus-visible:outline-blue-500"
           style={{ left, top, width: w, height: h }}
-          aria-label={"href" in target ? target.href : "Go to page " + (target.page + 1)}
+          aria-label={"href" in target ? target.href : t("Go to page {page}", { page: target.page + 1 })}
           onClick={() => {
             if ("page" in target) jump(target.page);
             else

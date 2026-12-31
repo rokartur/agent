@@ -4,6 +4,7 @@
 //
 // A session served by `agent serve` queues on its server instead (`session_action`); this queue is for every other
 // adapter, and for messages with attachments, whose files live in this window.
+import { interpolate, type Translate } from "./internationalization";
 
 export type QueuedEntry<F = unknown> = {
   id: string;
@@ -126,9 +127,10 @@ export function nextToSend<F>(state: QueueState<F>, idle: boolean): QueuedEntry<
   return first;
 }
 
-export const queueHeader = (count: number) => `${count} queued`;
+export const queueHeader = (count: number, t: Translate = interpolate) => t("{count} queued", { count });
 export const queueRegionLabel = (count: number) => `${count} queued ${count === 1 ? "message" : "messages"}`;
-export const entryLabel = (position: number, total: number) => `Queued message ${position} of ${total}, not sent`;
+export const entryLabel = (position: number, total: number, t: Translate = interpolate) =>
+  t("Queued message {position} of {total}, not sent", { position, total });
 
 /** A queue longer than this folds: it shows its first messages and a button that shows the rest. */
 export const QUEUE_VISIBLE_ROWS = 3;
@@ -141,4 +143,5 @@ export function visibleEntries<T>(entries: readonly T[], expanded: boolean) {
   return expanded || !foldsQueue(entries.length) ? [...entries] : entries.slice(0, QUEUE_VISIBLE_ROWS - 1);
 }
 
-export const foldLabel = (count: number, expanded: boolean) => (expanded ? "Show fewer" : `Show all ${count} queued`);
+export const foldLabel = (count: number, expanded: boolean, t: Translate = interpolate) =>
+  expanded ? t("Show fewer") : t("Show all {count} queued", { count });

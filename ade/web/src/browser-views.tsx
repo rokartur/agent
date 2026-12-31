@@ -12,9 +12,10 @@ import {
   EmptyStateRoot,
   EmptyStateTitle,
 } from "@rokartur/ui/empty-state";
-import { useId } from "react";
+import { useId, type ReactNode } from "react";
 import type { BrowserProblem, LocalServer, RecentPage } from "./browser-ipc";
-import { Icon, IconButton } from "./icon";
+import { ago, GlyphButton, SmallButton } from "./forge-panel-parts";
+import { Icon, IconButton, ToolbarGlyph } from "./icon";
 
 /** How many recent pages the start page lists. */
 export const RECENT_SHOWN = 8;
@@ -75,97 +76,148 @@ export function StartPage({
   /** Forgets one page, or every page for null. */
   onForget: (url: string | null) => void;
 }) {
+  const t = useTranslation();
   const shown = recent.slice(0, RECENT_SHOWN);
-  // A panel may show several tabs' start pages at once: each names its sections by ids of its own.
-  const id = useId();
-  const serversId = `${id}-servers`;
-  const recentId = `${id}-recent`;
+  if (!shown.length && !servers?.length)
+    return (
+      <div
+        role="group"
+        aria-label={t("Browser start page")}
+        className="flex h-full flex-col items-center justify-center p-6 text-center"
+      >
+        <div className="relative mb-6 size-9 *:absolute *:size-9 *:rounded-md *:border *:border-border *:bg-surface">
+          <span className="bottom-0.5 -left-1.5 scale-84" />
+          <span className="bottom-0.5 left-1.5 scale-84" />
+          <span className="bottom-0 left-0 flex items-center justify-center text-muted">
+            <Icon name="globe" className="size-4.5" />
+          </span>
+        </div>
+        <h2 className="text-xl font-semibold">{t("No preview yet")}</h2>
+        <p className="mt-1 max-w-96 text-sm text-muted">
+          {t(
+            "Type a URL above, or run a dev script. Local servers this thread starts will show up here automatically.",
+          )}
+        </p>
+      </div>
+    );
   return (
-    <div className="flex h-full flex-col gap-6 overflow-auto p-4 text-sm">
-      <EmptyStateRoot aria-label="Browser start page">
-        <EmptyStateIcon>
-          <Icon name="globe" className="size-6" />
-        </EmptyStateIcon>
-        <EmptyStateBody>
-          <EmptyStateTitle>Open a page</EmptyStateTitle>
-          <EmptyStateDescription>
-            Type an address, a search or a file path above, or open a server running in this worktree.
-          </EmptyStateDescription>
-        </EmptyStateBody>
-      </EmptyStateRoot>
-      <section aria-labelledby={serversId} className="flex flex-col gap-1">
-        <h2 id={serversId} className="font-medium">
-          Local servers
-        </h2>
-        {servers === undefined ? (
-          <p role="status" className="text-secondary">
-            Looking for servers…
-          </p>
-        ) : servers.length === 0 ? (
-          <p className="text-secondary">No local servers found in this worktree.</p>
-        ) : (
-          <ul className="flex flex-wrap gap-2">
-            {servers.map((server) => (
-              <li key={server.port}>
-                <Button variant="secondary" size="sm" onClick={() => onOpen(`http://localhost:${server.port}`)}>
-                  {`localhost:${server.port} · ${server.command}`}
-                </Button>
-              </li>
-            ))}
-          </ul>
+    <div role="group" aria-label={t("Browser start page")} className="h-full overflow-y-auto px-5 py-8 text-sm">
+      <div className="mx-auto flex max-w-xl flex-col gap-6">
+        {shown.length > 0 && (
+          <Listed
+            name={t("Recently used")}
+            icon={<Icon name="clock" />}
+            action={
+              <SmallButton icon="close" onClick={() => onForget(null)}>
+                {t("Clear")}
+              </SmallButton>
+            }
+          >
+            {shown.map((page) => {
+              const place = shortAddress(page.url);
+              const name = page.title || place;
+              const detail = [page.title && place, page.visited > 0 && ago(page.visited, t)].filter(Boolean);
+              return (
+                <li key={page.url} className="group/visited relative">
+                  <Opens name={name} detail={detail.join(" · ")} title={page.url} onOpen={() => onOpen(page.url)} />
+                  <GlyphButton
+                    icon="close"
+                    label={t("Forget {name}", { name })}
+                    onClick={() => onForget(page.url)}
+                    className="absolute top-1/2 right-3 -translate-y-1/2 opacity-0 group-hover/visited:opacity-100 focus-visible:opacity-100"
+                  />
+                </li>
+              );
+            })}
+          </Listed>
         )}
-      </section>
-      {shown.length > 0 && (
-        <section aria-labelledby={recentId} className="flex flex-col gap-1">
-          <div className="flex items-center justify-between">
-            <h2 id={recentId} className="font-medium">
-              Recently visited
-            </h2>
-            <Button variant="ghost" size="sm" onClick={() => onForget(null)}>
-              Clear
-            </Button>
-          </div>
-          <ul className="flex flex-col">
-            {shown.map((page) => (
-              <li key={page.url} className="flex items-center gap-1 rounded-md hover:bg-surface-muted">
-                <button
-                  type="button"
-                  title={page.url}
-                  className="min-w-0 flex-1 px-2 py-1 text-left"
-                  onClick={() => onOpen(page.url)}
-                >
-                  <span className="block truncate">{page.title || page.url}</span>
-                  {page.title && <span className="block truncate text-xs text-secondary">{page.url}</span>}
-                </button>
-                <IconButton
-                  label={`Forget ${page.title || page.url}`}
-                  icon="close"
-                  onClick={() => onForget(page.url)}
-                />
+        {!!servers?.length && (
+          <Listed
+            name={t("Local servers")}
+            icon={<ToolbarGlyph name="server" />}
+            note={t("Select a live local server to open it in this browser tab.")}
+          >
+            {servers.map(({ port, command }) => (
+              <li key={port}>
+                <Opens name={command} detail={`localhost:${port}`} onOpen={() => onOpen(`http://localhost:${port}`)} />
               </li>
             ))}
-          </ul>
-        </section>
-      )}
+          </Listed>
+        )}
+      </div>
     </div>
+  );
+}
+
+/** An address without its scheme, as it stands under a page's title. */
+export const shortAddress = (url: string) => url.replace(/^[^:/]+:\/\//, "").replace(/\/+$/, "");
+
+/** A framed list under its name. */
+function Listed({
+  name,
+  icon,
+  action,
+  note,
+  children,
+}: {
+  name: string;
+  icon: ReactNode;
+  action?: ReactNode;
+  note?: string;
+  children: ReactNode;
+}) {
+  // A panel may show several tabs' start pages at once: each names its lists by ids of its own.
+  const id = useId();
+  return (
+    <section aria-labelledby={id} className="flex flex-col gap-3">
+      <div className="flex h-5 items-center gap-2 text-muted">
+        {icon}
+        <h2 id={id} className="flex-1 font-medium">
+          {name}
+        </h2>
+        {action}
+      </div>
+      <ul className="divide-y divide-border/60 overflow-hidden rounded-xl border border-border/70 bg-background">
+        {children}
+      </ul>
+      {note && <p className="px-1 text-xs text-muted">{note}</p>}
+    </section>
+  );
+}
+
+function Opens({ name, detail, title, onOpen }: { name: string; detail: string; title?: string; onOpen: () => void }) {
+  return (
+    <button
+      type="button"
+      title={title}
+      onClick={onOpen}
+      className="flex w-full min-w-0 items-center gap-3 p-3 text-left group-hover/visited:pr-10 hover:bg-surface-muted/40"
+    >
+      <Icon name="globe" className="size-4 flex-none text-muted" />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate font-medium">{name}</span>
+        <span className="truncate text-xs text-muted">{detail}</span>
+      </span>
+    </button>
   );
 }
 
 /** A page that failed or crashed, in its place. */
 export function ProblemView({ problem, onRetry }: { problem: BrowserProblem; onRetry: () => void }) {
+  const t = useTranslation();
   const copy = problemCopy(problem);
   return (
-    <EmptyStateRoot className="h-full" aria-label="Page problem">
+    <EmptyStateRoot className="h-full" aria-label={t("Page problem")}>
       <EmptyStateIcon>
         <Icon name={problem.kind === "crashed" ? "circle-alert" : "triangle-alert"} className="size-6" />
       </EmptyStateIcon>
       <EmptyStateBody>
-        <EmptyStateTitle>{copy.title}</EmptyStateTitle>
-        <EmptyStateDescription>{copy.description}</EmptyStateDescription>
+        <EmptyStateTitle>{t(copy.title)}</EmptyStateTitle>
+        <EmptyStateDescription>{t(copy.description)}</EmptyStateDescription>
       </EmptyStateBody>
       <EmptyStateActions>
         <Button variant="secondary" onClick={onRetry}>
-          {problem.kind === "crashed" ? "Reload" : "Try again"}
+          {problem.kind === "crashed" ? t("Reload") : t("Try again")}
         </Button>
       </EmptyStateActions>
     </EmptyStateRoot>
@@ -183,19 +235,20 @@ export function NoticeBar({
   onOpenOutside: (url: string) => void;
   onDismiss: () => void;
 }) {
+  const t = useTranslation();
   const copy = problemCopy(problem);
   return (
     <div role="status" className="flex flex-none items-center gap-2 border-b border-border-subtle px-3 py-1 text-xs">
       <Icon name={problem.kind === "download" ? "info" : "triangle-alert"} className="size-3.5 text-secondary" />
       <span className="min-w-0 flex-1 truncate" title={problem.url}>
-        <span className="font-medium">{copy.title}.</span> {copy.description}
+        <span className="font-medium">{t(copy.title)}.</span> {t(copy.description)}
       </span>
       {problem.kind === "download" && isWeb(problem.url) && (
         <Button variant="ghost" size="sm" onClick={() => onOpenOutside(problem.url)}>
-          Open in your browser
+          {t("Open in your browser")}
         </Button>
       )}
-      <IconButton label="Dismiss" icon="close" onClick={onDismiss} />
+      <IconButton label={t("Dismiss")} icon="close" onClick={onDismiss} />
     </div>
   );
 }

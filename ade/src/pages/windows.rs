@@ -9,7 +9,6 @@ use std::sync::Arc;
 
 use ade_host::shell::Url;
 use ade_host::view::{Cookie, Frame, Heard, Listener, SameSite};
-use gpui_kit::AsyncApp;
 use serde_json::{Value, json};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
@@ -20,6 +19,8 @@ use webview2_com::{
 use windows::Win32::UI::WindowsAndMessaging::HWND_MESSAGE;
 use windows::core::{BOOL, HSTRING, Interface as _, PWSTR};
 use wry::{WebContext, WebViewBuilder, WebViewBuilderExtWindows as _, WebViewExtWindows as _};
+
+use crate::turns::Turns;
 
 type Allows = Arc<dyn Fn(&Url) -> bool + Send + Sync>;
 type Reply = async_channel::Sender<Result<Value, String>>;
@@ -93,6 +94,12 @@ pub fn keep(profile: &Path, view: &wry::WebView) {
     said(unsafe { view.environment().CreateCoreWebView2Controller(HWND_MESSAGE, &made) });
 }
 
+pub fn paint(view: &wry::WebView, dark: bool) {
+    if let Err(error) = view.set_theme(if dark { wry::Theme::Dark } else { wry::Theme::Light }) {
+        eprintln!("ade: a web page's colors: {error}");
+    }
+}
+
 /// Deletes the data of a profile no page is open in. Its processes hold the files a while longer.
 pub fn forget(profile: &Path) {
     if let Some(held) = KEPT.with_borrow_mut(|kept| kept.remove(profile)).flatten() {
@@ -140,7 +147,7 @@ fn flag(read: impl FnOnce(*mut BOOL) -> windows::core::Result<()>) -> bool {
     read(&mut flag).is_ok() && flag.as_bool()
 }
 
-pub fn engine(view: &wry::WebView, allows: Allows, heard: Listener, _: AsyncApp, _: impl Fn(Outside) + 'static) -> Result<Rc<Engine>, String> {
+pub fn engine(view: &wry::WebView, allows: Allows, heard: Listener, _: Turns, _: impl Fn(Outside) + 'static) -> Result<Rc<Engine>, String> {
     let engine = Rc::new(Engine {
         view: view.webview(),
         allows,

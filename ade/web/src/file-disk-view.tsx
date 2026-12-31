@@ -3,6 +3,7 @@ import { ArchiveEntryPreview, ArchiveRows } from "./file-archive";
 import { diskSource, DISK_IMAGE_REQUEST_LIMIT } from "./file-disk-source";
 import type { DiskCommand, DiskMessage } from "./file-disk.worker";
 import { previewRead, type PreviewStat } from "./file-preview-ipc";
+import { useTranslation } from "./internationalization";
 
 const messages: Record<string, string> = {
   "disk-image-encrypted": "This disk image is encrypted. Open it in its original app.",
@@ -22,6 +23,7 @@ const messages: Record<string, string> = {
 type State = { name: string; bytes?: Uint8Array; error?: string };
 
 export default function DiskImageView({ session, stat, hex }: { session: string; stat: PreviewStat; hex: ReactNode }) {
+  const t = useTranslation();
   const [listing, setListing] = useState<Extract<DiskMessage, { type: "listing" }>>();
   const [error, setError] = useState<string>();
   const [selection, setSelection] = useState<State>();
@@ -112,14 +114,14 @@ export default function DiskImageView({ session, stat, hex }: { session: string;
           {error}
         </p>
         <button className="mt-2 rounded-md p-1 hover:bg-surface-muted" type="button" onClick={() => setShowHex(true)}>
-          Show bytes
+          {t("Show bytes")}
         </button>
       </div>
     );
   if (!listing)
     return (
       <p role="status" className="p-4 text-sm text-secondary">
-        Opening disk image…
+        {t("Opening disk image…")}
       </p>
     );
   return (

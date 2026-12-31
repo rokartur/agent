@@ -40,9 +40,11 @@ import { toolbar } from "virtual:icons";
 import { MidTurn, PrimaryAction } from "./composer-actions";
 import { TerminalContextInlineChip } from "./terminal-context";
 import { attachmentMention, linkedAttachments, mentionableAttachments } from "./composer-attachment-mentions";
+import { useFieldHeight } from "./field-height";
 import { usePromptSuggestion } from "./composer-suggestion";
 import { useMentionSources } from "./composer-sources";
 import { ChipsRow } from "./composer-chips";
+import { CitationComment, type CommentEnd } from "./citation-comment";
 import { CitationsRow } from "./composer-citation-chips";
 import { citations } from "./composer-citation-store";
 import {
@@ -53,7 +55,9 @@ import {
   quoteMarkdown,
   removeQuote,
   replyOpening,
+  withComment,
   type CitedQuote,
+  type OpenComment,
   type QuoteBlock,
 } from "./composer-citations";
 import { CollapsedComposer } from "./composer-collapsed";
@@ -62,6 +66,7 @@ import { useChatGptPlan } from "./chatgpt-plan";
 import { ComposerControls, effortChoice, harnessChoices, openEffort } from "./composer-controls";
 import { applyEdit } from "./composer-editor";
 import { ComposerBackground, backgroundRows, type BackgroundTarget } from "./composer-background";
+import { useFileDrops } from "./composer-drop";
 import { ComposerField, type SendIntent } from "./composer-field";
 import { historySearch, type PromptHistory } from "./composer-history";
 import { isOptionKey } from "./composer-line-keys";
@@ -137,7 +142,7 @@ import { providerAgents } from "./providers";
 import { providersView } from "./providers-ipc";
 import { ReadAloudBar } from "./read-aloud-bar";
 import { useServeSideQuestion } from "./serve-side-question";
-import { ImagePreviews } from "./composer-image-preview";
+import { FilePreviews } from "./composer-image-preview";
 import { PermissionCard } from "./permission-card";
 import { secretRequest } from "./secret-request";
 import { SecretRequestCard } from "./secret-request-card";
@@ -146,8 +151,9 @@ import { SessionReplyDialog } from "./session-reply";
 import { RELATIONS_KEY } from "./side-chat-actions";
 import { branchRelations } from "./side-chat-ipc";
 import { MENTION, mentionChoices, withMention } from "./side-chat-model";
-import { useComposerMouse } from "./composer-mouse";
+import { createPressGuard, useComposerMouse } from "./composer-mouse";
 import { ChildApprovals } from "./child-approvals";
+import { useTranslation } from "./internationalization";
 import type { openRequest, Row, Thread } from "./thread";
 import type { Citation } from "./transcript-model";
 import { ComposerAddMenu } from "./window-snapshot";
@@ -173,9 +179,10 @@ export type ComposerHandle = {
   /**
    * Quotes a reply in the draft: a block quote where the caret is, drawn as a chip that leads back to the reply.
    * `"reply"` quotes how the response starts, before the draft, in place of an earlier reply's quote. False when the
-   * composer cannot take the quote: the caller then keeps its selection.
+   * composer cannot take the quote: the caller then keeps its selection. With `cited`, the text a quote was taken
+   * from, a panel beside that text asks for a comment.
    */
-  cite: (citation: Citation, as?: "quote" | "reply") => boolean;
+  cite: (citation: Citation, as?: "quote" | "reply", cited?: Range) => boolean;
   /**
    * Sends `prompt` again by the rules a typed message is sent by, without touching the draft. `attachments` are the
    * stored paths that went with it; one that is gone is asked about, never left out. Resolves with whether it went.
@@ -272,6 +279,7 @@ type Prompt = ReturnType<typeof usePromptInput>;
 
 // A turn's footer moves before its rows on completion. CLI notices on either side are not an answer.
 function ComposerTodos({ rows }: { rows?: readonly Row[] }) {
+  const t = useTranslation();
   const plan = useMemo(() => rows?.findLast((row) => row.kind === "plan"), [rows]);
   if (!plan?.entries.length) return null;
   const { entries } = plan;
@@ -282,7 +290,7 @@ function ComposerTodos({ rows }: { rows?: readonly Row[] }) {
     <details data-slot="composer-todos" className="mx-3 mb-1 text-[13px] text-secondary">
       <summary className="cursor-pointer truncate rounded px-2 py-1 hover:bg-surface-muted">
         <span className="font-medium tabular-nums">
-          Tasks {completed}/{entries.length}
+          {t("Tasks")} {completed}/{entries.length}
         </span>
         {next && <span className="ml-2">{next.content}</span>}
       </summary>
@@ -407,6 +415,7 @@ export function Composer({
   onSidePrompt,
   onRevealCitation,
 }: Props) {
+  const t = useTranslation();
   const client = useQueryClient();
   const goals = goalAdapter(agent, served, agentVersion, availableCommands);
   const commands = useMemo(() => goalMenu(goals, availableCommands), [goals, availableCommands]);
@@ -534,6 +543,10 @@ export function Composer({
   );
   const root = useRef<HTMLDivElement>(null);
   useComposerMouse(root, hostPreferences);
+  const [dropping, setDropping] = useState(false);
+  useFileDrops(root, id, setDropping);
+  const [presses] = useState(createPressGuard);
+  const requestKey = request ? JSON.stringify(request.request) : null;
   // What the form's own parts share: the files, the menu that has the keys, `submit`. Set while the form renders.
   const prompt = useRef<Prompt | null>(null);
   // A field nobody has put the caret in reports a selection at its start: a mention then belongs at its end.
@@ -616,7 +629,7 @@ export function Composer({
     () => ({
       busy: () => acts.current.busy(),
       effort: (direction) => acts.current.effort(direction),
-      cite: (citation, as) => acts.current.cite(citation, as),
+      cite: (citation, as, cited) => acts.current.cite(citation, as, cited),
       retry: (again, nth, attachments) => acts.current.retry(again, nth, attachments),
       editPrompt(prompt) {
         setText(prompt);
@@ -1307,8 +1320,30 @@ export function Composer({
     }
   };
 
+  const [comment, setComment] = useState<OpenComment | null>(null);
+  const endComment = (how: CommentEnd, text: string | null) => {
+    if (!comment) return;
+    setComment(null);
+    if (how === "beside" && text === null) return;
+    withField((field) => {
+      // The draft may have changed while the panel was open: the quote is the nearest one with its lines.
+      const away = (block: QuoteBlock) => Math.abs(block.start - comment.quote.start);
+      const [quote] = quoteBlocks(field.value)
+        .filter((block) => block.markdown === comment.quote.markdown)
+        .sort((a, b) => away(a) - away(b));
+      if (quote && text !== null) {
+        const next = withComment(field.value, quote, text, comment.was !== null);
+        applyEdit(field, { text: next.text, start: next.caret, end: next.caret });
+      }
+      if (how === "beside") return;
+      field.focus({ preventScroll: true });
+      // The form sends the text of its last render.
+      if (how === "send") setTimeout(() => prompt.current?.submit(), 0);
+    });
+  };
+
   /** Quotes a reply in the draft: a citation where the caret is, a reply's quote before the draft, one at a time. */
-  const cite = (citation: Citation, as: "quote" | "reply" = "quote") => {
+  const cite = (citation: Citation, as: "quote" | "reply" = "quote", cited?: Range) => {
     if (!messageField() || prompt.current?.disabled) return false;
     // Only "Reply to this response" hands over more than a selection may hold: it is answered by how it starts.
     const reply = as === "reply" || citation.text.length > CITATION_MAX_CHARS;
@@ -1322,10 +1357,16 @@ export function Composer({
     );
     setProblem("");
     setNotice("");
+    const rect = cited?.getBoundingClientRect();
     withField((field) => {
       let draft = field.value;
       let caret: number;
       const same = quoteBlocks(draft).find((block) => block.markdown === markdown);
+      if (same && !reply && rect) {
+        const place = commentPlace(draft, same);
+        setComment({ quote: same, was: place.text.slice(place.start, place.end), rect, cited });
+        return;
+      }
       if (same) {
         // Quoted already: the caret goes to what is typed about it.
         const place = commentPlace(draft, same);
@@ -1344,6 +1385,8 @@ export function Composer({
       }
       applyEdit(field, { text: draft, start: caret, end: caret });
       field.focus({ preventScroll: true });
+      const made = quoteBlocks(draft).findLast((block) => block.markdown === markdown && block.end <= caret);
+      if (made && !reply && rect) setComment({ quote: made, was: null, rect, cited });
     });
     return true;
   };
@@ -1384,7 +1427,7 @@ export function Composer({
     setNotice("");
     const { session, row } = quote.source;
     if (session !== id) {
-      onOpenMention?.({ kind: "thread", label: known.sessions?.get(session) || "Session", value: session });
+      onOpenMention?.({ kind: "thread", label: known.sessions?.get(session) || t("Session"), value: session });
       return;
     }
     if (onRevealCitation?.(row) === false) setNotice("The quoted response is no longer shown in this thread.");
@@ -1757,7 +1800,9 @@ export function Composer({
         const document = pullRequestDocument(pullRequestOf(number, item.item, item.patch, item.state));
         input.addFiles([new File([document], name, { type: "text/markdown" })]);
         if (!item.patch.trim())
-          setNotice(`No diff was returned for #${number}. The attachment contains only the pull request details.`);
+          setNotice(
+            t("No diff was returned for #{number}. The attachment contains only the pull request details.", { number }),
+          );
       })
       .catch((error) => {
         if (current()) report(error);
@@ -1840,6 +1885,12 @@ export function Composer({
         const input = event.target;
         if (input instanceof HTMLInputElement && input.type === "file" && input.files?.length) setLostStash(null);
       }}
+      onMouseDownCapture={(event) => presses.press(event.detail, requestKey)}
+      onClickCapture={(event) => {
+        if (!presses.isStale(event.detail, requestKey)) return;
+        event.preventDefault();
+        event.stopPropagation();
+      }}
       onDragEnterCapture={claimMention}
       onDragOverCapture={(event) => {
         if (claimMention(event)) event.dataTransfer.dropEffect = "move";
@@ -1862,7 +1913,7 @@ export function Composer({
       <ReadAloudBar />
       {destination && (
         <div role="status" className="flex items-center gap-2 text-sm">
-          Session {destination.session} is saved.
+          {t("Session {session} is saved.", { session: destination.session })}
           <Button
             size="sm"
             disabled={waiting}
@@ -1871,7 +1922,7 @@ export function Composer({
             Retry opening
           </Button>
           <Button size="sm" variant="ghost" onClick={() => setDestination(null)}>
-            Dismiss
+            {t("Dismiss")}
           </Button>
         </div>
       )}
@@ -1883,20 +1934,22 @@ export function Composer({
       {lostRetry && (
         <div role="alert" data-composer-retry-lost="" className="flex flex-wrap items-center gap-2 text-sm">
           <span className="min-w-0 flex-1 break-words text-danger">
-            The attachments of that prompt are no longer available, so it was not sent again. Your draft is unchanged.
+            {t(
+              "The attachments of that prompt are no longer available, so it was not sent again. Your draft is unchanged.",
+            )}
           </span>
           <Button size="sm" variant="secondary" onClick={() => void retryPrompt(lostRetry.prompt, lostRetry.nth)}>
             Send without attachments
           </Button>
           <Button size="sm" variant="ghost" onClick={() => setLostRetry(null)}>
-            Dismiss
+            {t("Dismiss")}
           </Button>
         </div>
       )}
       {lostStash !== null && (
         <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
           <span className="min-w-0 flex-1 break-words">
-            Attachments unavailable after a restart or 24 hours: {lostStash}
+            {t("Attachments unavailable after a restart or 24 hours: {names}", { names: lostStash })}
           </span>
           <Button size="sm" onClick={() => prompt.current?.openFileDialog()}>
             Attach again
@@ -1926,7 +1979,7 @@ export function Composer({
       {!privateSession && !offline && <ChildApprovals key={id} parent={id} rows={turnRows} open={request} />}
       {request && (
         <Request
-          key={JSON.stringify(request.request)}
+          key={requestKey}
           id={id}
           request={request}
           enterSends={enterSends}
@@ -1959,7 +2012,7 @@ export function Composer({
         >
           <DialogPopup>
             <DialogHeader
-              title="Send feedback to OpenAI?"
+              title={t("Send feedback to OpenAI?")}
               description="Codex will upload this conversation, Codex logs and your description to OpenAI. They may include private data."
             />
             <DialogBody>
@@ -1967,7 +2020,7 @@ export function Composer({
               {feedbackFailure && <p role="alert">{feedbackFailure}</p>}
               <div className="flex justify-end gap-2">
                 <Button variant="secondary" disabled={posting} onClick={() => setFeedback(null)}>
-                  Cancel
+                  {t("Cancel")}
                 </Button>
                 <Button variant="primary" disabled={posting} onClick={() => void submitFeedback()}>
                   {posting ? "Sending…" : "Send to OpenAI"}
@@ -1986,16 +2039,16 @@ export function Composer({
         >
           <DialogPopup>
             <DialogHeader
-              title="Allow full access?"
-              description="The agent may change files and run commands without asking you first."
+              title={t("Allow full access?")}
+              description={t("The agent may change files and run commands without asking you first.")}
             />
             <DialogBody>
               <div className="flex justify-end gap-2">
                 <Button variant="secondary" onClick={() => setDangerous(null)}>
-                  Cancel
+                  {t("Cancel")}
                 </Button>
                 <Button variant="primary" onClick={() => void select(dangerous.option, dangerous.value, true)}>
-                  Allow full access
+                  {t("Allow full access")}
                 </Button>
               </div>
             </DialogBody>
@@ -2032,7 +2085,7 @@ export function Composer({
         </div>
       )}
       <PromptInput
-        aria-label="Composer"
+        aria-label={t("Composer")}
         data-cli-worktree={served && commands.some((c) => c.name === "worktree") ? "" : undefined}
         data-cli-turn={live ? "" : undefined}
         disabled={!!fresh.held}
@@ -2058,7 +2111,7 @@ export function Composer({
         pasteLimit={false}
         upload={uploadWithinLimits}
         onReject={(_, reason) => setProblem(reason)}
-        globalDrop
+        dragging={dropping}
         onKeyDownCapture={(event) => {
           const key = event.nativeEvent;
           if (
@@ -2066,7 +2119,9 @@ export function Composer({
             key.isComposing ||
             key.keyCode === 229 ||
             key.defaultPrevented ||
-            !(event.target instanceof HTMLTextAreaElement)
+            !(event.target instanceof HTMLTextAreaElement) ||
+            // React also hands over the keys of a popover's field, such as a citation's comment.
+            !event.currentTarget.contains(event.target)
           )
             return;
           if (key.isTrusted && key.key === "Enter" && !key.repeat) armShell();
@@ -2260,6 +2315,9 @@ export function Composer({
           onOpenMention={onOpenMention}
           canOpenCitation={canOpenCitation}
           onOpenCitation={openCitation}
+          comment={comment}
+          onComment={setComment}
+          onCommentEnd={endComment}
           onSend={send}
           onArm={armIntent}
           onStop={stopTurn}
@@ -2290,9 +2348,9 @@ export function Composer({
           <div className="composer-meta">
             {workspaceControls}
             {missingAgent && providers && (
-              <button type="button" onClick={providers} title="Configure an agent before selecting permissions">
+              <button type="button" onClick={providers} title={t("Configure an agent before selecting permissions")}>
                 <ToolbarGlyph name="shield" className="size-3" />
-                Permissions
+                {t("Permissions")}
               </button>
             )}
           </div>
@@ -2373,6 +2431,9 @@ type SurfaceProps = {
   /** Whether the window can show where a quote of the draft came from. */
   canOpenCitation: (quote: CitedQuote) => boolean;
   onOpenCitation: (quote: CitedQuote) => void;
+  comment: OpenComment | null;
+  onComment: (comment: OpenComment) => void;
+  onCommentEnd: (how: CommentEnd, text: string | null) => void;
   onSend: (intent: SendIntent) => void;
   onArm: (alternate: boolean) => void;
   onStop: () => void;
@@ -2437,6 +2498,9 @@ function Surface({
   onOpenMention,
   canOpenCitation,
   onOpenCitation,
+  comment,
+  onComment,
+  onCommentEnd,
   onSend,
   onArm,
   onStop,
@@ -2452,6 +2516,7 @@ function Surface({
   onExpand,
   report,
 }: SurfaceProps) {
+  const t = useTranslation();
   const prompt = usePromptInput("Composer");
   handle.current = prompt;
   const { text, files, textareaRef } = prompt;
@@ -2482,6 +2547,7 @@ function Surface({
     queued,
     followUp: followUpSetting,
   });
+  useFieldHeight(textareaRef, text);
   // The kit remembers an expanded layout until the field is emptied. A draft can fit again
   // after a deletion, a font change or a resize, so measure its current lines before folding.
   const [wrapped, setWrapped] = useState(false);
@@ -2513,20 +2579,20 @@ function Surface({
     dictating: dictation.current?.recording() ?? false,
     editing,
   });
-  const placeholder = missingAgent ? "Enable a provider in Settings to send a message" : PLACEHOLDER;
+  const placeholder = missingAgent ? t("Enable a provider in Settings to send a message") : t(PLACEHOLDER);
   const modifier = mac ? "⌘" : "Ctrl";
   const bothWays = (served || trySteer) && files.length === 0;
   if (trySteer && action.kind === "steer") action.label = "Steer Claude or queue message";
   const hint =
     action.kind === "steer"
-      ? `Click to steer, ${modifier}-click to queue`
+      ? t("Click to steer, {modifier}-click to queue", { modifier })
       : action.kind === "queue" && bothWays
-        ? `Click to queue, ${modifier}-click to steer`
+        ? t("Click to queue, {modifier}-click to steer", { modifier })
         : undefined;
   const sendKey = requiresModifier(shortcut, text) ? (mac ? "mod+enter" : "ctrl+enter") : "enter";
   const primary = (
     <PrimaryAction
-      action={action}
+      action={{ ...action, label: t(action.label) }}
       working={busy}
       hint={hint}
       shortcut={sendKey}
@@ -2542,6 +2608,7 @@ function Surface({
   const chatgpt = useChatGptPlan(id, agent);
   const pickers = (
     <ComposerControls
+      session={id}
       parallel={parallel}
       compact={compact}
       agents={agents}
@@ -2550,6 +2617,7 @@ function Surface({
       chatgpt={chatgpt}
       onAgent={onAgent}
       onOption={onOption}
+      onProviders={providers}
     />
   );
   const answerFocus = () => {
@@ -2574,13 +2642,9 @@ function Surface({
     const next = removeQuote(field.value, quote);
     applyEdit(field, { text: next.text, start: next.caret, end: next.caret });
   };
-  /** The comment on a quote is what is typed under it: the caret goes to its end. */
-  const commentCitation = (quote: CitedQuote) => {
-    const field = fieldWith(quote);
-    if (!field) return;
-    const place = commentPlace(field.value, quote);
-    applyEdit(field, { text: place.text, start: place.end, end: place.end });
-    field.focus({ preventScroll: true });
+  const commentCitation = (quote: CitedQuote, rect: DOMRect) => {
+    const place = commentPlace(text, quote);
+    onComment({ quote, was: place.text.slice(place.start, place.end), rect });
   };
   const form = textareaRef.current?.form ?? null;
   return (
@@ -2594,8 +2658,15 @@ function Surface({
           onExpand={onExpand}
         />
       )}
+      {comment && (
+        <CitationComment
+          key={`${comment.quote.start} ${comment.quote.markdown}`}
+          comment={comment}
+          onEnd={onCommentEnd}
+        />
+      )}
       <PromptInputAttachments />
-      <ImagePreviews />
+      <FilePreviews />
       <PromptInputBody hidden={collapsed}>
         <TerminalContextInlineChip text={text} remove={removeCitation} />
         <CitationsRow
@@ -2661,7 +2732,7 @@ function Surface({
                   );
                 }}
               >
-                Mention {file.name}
+                {t("Mention {file}", { file: file.name })}
               </MenuItem>
             ))}
           </ComposerAddMenu>
@@ -2671,7 +2742,7 @@ function Surface({
           {missingAgent && providers && (
             <button className="provider-settings" type="button" onClick={providers}>
               <ToolbarGlyph name="circle-alert" className="size-4" />
-              Open provider settings
+              {t("Open provider settings")}
             </button>
           )}
           <div className="composer-send-group">
@@ -2800,6 +2871,7 @@ function CommandInput({
   /** Messages waiting in the window's queue of this session. */
   queued: number;
 }) {
+  const t = useTranslation();
   const prompt = usePromptInput();
   const handling = useRef(false);
   const [exitHint, setExitHint] = useState(false);
@@ -2975,7 +3047,7 @@ function CommandInput({
   // text that has just come in.
   return exitHint && !prompt.text ? (
     <p role="status" className="text-sm text-secondary">
-      Press Ctrl+C again to exit
+      {t("Press Ctrl+C again to exit")}
     </p>
   ) : null;
 }

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { parseGitPatch, parseGitPatchWithHunks } from "./review-model";
+import { modeOf, parseGitPatch, parseGitPatchWithHunks, sameScope, snapshotNotes } from "./review-model";
 
 const SQL_PATCH = [
   "diff --git a/query.sql b/query.sql",
@@ -57,4 +57,18 @@ describe("parseGitPatch and parseGitPatchWithHunks", () => {
     expect(parsed[0]!.hunks[1]!.hunkPatch).toContain("+Y");
     expect(parsed[0]!.hunks[1]!.hunkPatch).not.toContain("+B");
   });
+});
+
+test("a scope is read from the agent or from Git, and its base or turn tells it from another", () => {
+  expect(modeOf({ kind: "turn", turn_index: 1 })).toBe("changes");
+  expect(modeOf({ kind: "branch", against: null })).toBe("git");
+  expect(sameScope({ kind: "branch", against: "main" }, { kind: "branch", against: null })).toBe(false);
+  expect(sameScope({ kind: "turn", turn_index: 0 }, { kind: "turn", turn_index: 0 })).toBe(true);
+});
+
+test("what the diff leaves out is told", () => {
+  expect(snapshotNotes({ detached: false, conflicts: ["a"], truncated: false, omitted: 2 })).toBe(
+    "1 file conflicted. 2 untracked files left out.",
+  );
+  expect(snapshotNotes({ detached: false, conflicts: [], truncated: false, omitted: 0 })).toBe("");
 });

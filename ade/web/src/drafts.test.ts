@@ -1,4 +1,8 @@
 import { expect, test, vi } from "vitest";
+
+const tellUnsaved = vi.hoisted(() => vi.fn());
+vi.mock("./unsaved", () => ({ tellUnsaved }));
+
 import { DraftWriter, flushDrafts, type Draft } from "./drafts";
 
 const draft = (text: string, ...paths: string[]): Draft => ({ text, paths });
@@ -49,4 +53,16 @@ test("a failed immediate save stays retryable without losing a later edit", asyn
   await flushDrafts();
   expect(save).toHaveBeenCalledTimes(2);
   expect(save).toHaveBeenLastCalledWith(draft("last"), draft("before"));
+});
+
+test("a draft is told as unsaved from its first edit until it is on disk", async () => {
+  const writer = new DraftWriter(
+    draft("old"),
+    async () => {},
+    () => {},
+  );
+  writer.update(draft("new"));
+  expect(tellUnsaved).toHaveBeenLastCalledWith("drafts", true);
+  await writer.flush();
+  expect(tellUnsaved).toHaveBeenLastCalledWith("drafts", false);
 });

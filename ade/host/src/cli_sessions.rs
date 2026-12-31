@@ -66,6 +66,7 @@ fn connect(arguments: &[&str], operation: &str) -> Result<Vec<u8>, String> {
 }
 
 /// Host discovery can contact Tailscale. Never run it to list local sessions.
+#[tauri::command]
 pub async fn cli_hosts() -> Result<Vec<(String, bool)>, String> {
     crate::shell::task::spawn_blocking(|| {
         let bytes = connect(&["--hosts"], "list hosts")?;
@@ -121,6 +122,7 @@ async fn discover(host: Option<String>, source: Option<SessionMeta>) -> Result<V
     .map_err(|error| error.to_string())?
 }
 
+#[tauri::command]
 pub async fn cli_sessions(store: State<'_, Mutex<Store>>, host: Option<String>, source: Option<String>) -> Result<Vec<CliSession>, String> {
     let current = source.as_deref().map(|id| store.lock().unwrap().session(id).ok_or("The current conversation is closed. Reopen it and try again.")).transpose()?;
     discover(host, current).await
@@ -134,6 +136,7 @@ fn can_stop(rows: &[CliSession], session: &str, server: u32) -> bool {
     server > 1 && valid_session(session) && rows.iter().any(|row| row.session == session && row.running && !row.current && row.pid == Some(server))
 }
 
+#[tauri::command]
 pub async fn stop_cli_session(store: State<'_, Mutex<Store>>, source: String, host: Option<String>, session: String, server: u32) -> Result<(), String> {
     let source = store.lock().unwrap().session(&source).filter(|meta| agents::attaches(&meta.command)).ok_or("The current conversation is closed. Reopen it and try again.")?;
     // Both checks matter. The user may still see a stale picker row, and a process can
@@ -158,6 +161,7 @@ pub async fn stop_cli_session(store: State<'_, Mutex<Store>>, source: String, ho
     .map_err(|error| error.to_string())?
 }
 
+#[tauri::command]
 pub async fn open_cli_session(store: State<'_, Mutex<Store>>, sessions: State<'_, crate::ipc::Sessions>, host: Option<String>, session: String, fresh_from: Option<String>) -> Result<String, String> {
     // Recheck the index. Neither the directory to run in nor the executable comes from page input.
     let entry = discover(host.clone(), None).await?.into_iter().find(|row| row.session == session).ok_or("This session is no longer on the selected host. Refresh to see the available sessions.")?;

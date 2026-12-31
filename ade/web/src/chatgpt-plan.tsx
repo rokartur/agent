@@ -1,7 +1,6 @@
 // What Agent shows for a Codex account on its ChatGPT connection: there are no speed tiers and no limit windows, so a
 // link to ChatGPT's own usage page stands in their place, as in T3 Code's ChatGptSharingControl and ChatGptUsageButton.
 import { Button } from "@rokartur/ui/button";
-import { MenuItem, MenuSeparator } from "@rokartur/ui/menu";
 import { TooltipContent, TooltipRoot, TooltipTrigger } from "@rokartur/ui/tooltip";
 import { useQuery } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
@@ -15,7 +14,7 @@ import { ProviderMark } from "./usage-mark";
 
 const USAGE_URL = "https://chatgpt.com/#settings/Usage";
 
-function openUsage() {
+export function openUsage() {
   // A paired phone opens the page itself, not on the computer.
   if (!platformContext().isDesktop) return void window.open(USAGE_URL, "_blank", "noopener");
   void invoke("provider_chatgpt", { account: "", action: "usage" }).catch((failure: unknown) =>
@@ -46,7 +45,7 @@ export function ChatGptUsageButton({ variant = "ghost" }: { variant?: "ghost" | 
 }
 
 /** The label that says why the speed options are missing, on hover, on focus and to a screen reader. */
-function PlanLabel() {
+export function PlanLabel() {
   const t = useTranslation();
   const id = useId();
   const notice = t(
@@ -77,23 +76,6 @@ export function ChatGptPlan() {
       <PlanLabel />
       <ChatGptUsageButton />
     </div>
-  );
-}
-
-/** The end of the model menu, where the speed options would be. The link is a menu item, so the arrow keys reach it. */
-export function ChatGptPlanItems() {
-  const t = useTranslation();
-  return (
-    <>
-      <MenuSeparator />
-      <div className="px-2 py-1">
-        <PlanLabel />
-      </div>
-      <MenuItem onSelect={openUsage}>
-        <Icon name="external-link" className="size-3.5" />
-        {t("Manage usage")}
-      </MenuItem>
-    </>
   );
 }
 

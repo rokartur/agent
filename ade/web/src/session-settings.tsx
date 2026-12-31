@@ -3,6 +3,7 @@ import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dial
 import { Input } from "@rokartur/ui/input";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { type KeyboardEvent, useLayoutEffect, useRef, useState } from "react";
+import { useTranslation } from "./internationalization";
 import { sessionAction, type SessionReply } from "./ipc";
 import { composing } from "./keys";
 
@@ -46,6 +47,7 @@ export function SessionSettings({
   error: string;
   close: () => void;
 }) {
+  const t = useTranslation();
   const [page, setPage] = useState(reply);
   const [tab, setTab] = useState(1);
   const [list, setList] = useState("");
@@ -351,11 +353,11 @@ export function SessionSettings({
               ? "Provider order"
               : naming !== null
                 ? naming
-                  ? "Rename " + naming
+                  ? t("Rename {name}", { name: naming })
                   : "New skill profile"
                 : editing
                   ? "Skills in " + editing
-                  : tabs[tab]
+                  : t(tabs[tab]!)
           }
         />
         <DialogBody>
@@ -380,10 +382,10 @@ export function SessionSettings({
                   onChange={(event) => setName(event.target.value)}
                 />
                 <Button disabled={busy || !name.trim()} type="submit">
-                  Save
+                  {t("Save")}
                 </Button>
                 <Button type="button" variant="secondary" onClick={back}>
-                  Cancel
+                  {t("Cancel")}
                 </Button>
               </form>
             ) : (
@@ -400,7 +402,7 @@ export function SessionSettings({
                         disabled={busy}
                         onClick={() => (list ? providers(i ? "web" : "models") : open(i))}
                       >
-                        {text}
+                        {t(text)}
                       </Button>
                     ))}
                   </div>
@@ -448,9 +450,7 @@ export function SessionSettings({
                               }}
                             >
                               {row.label}
-                              {skill && repos.has(skill) && (
-                                <span className="text-muted-foreground">{repos.get(skill)}</span>
-                              )}
+                              {skill && repos.has(skill) && <span className="text-muted">{repos.get(skill)}</span>}
                             </button>
                           );
                         })}
@@ -479,7 +479,7 @@ export function SessionSettings({
                             aria-pressed={i === period}
                             onClick={() => showReport(i, false)}
                           >
-                            {label}
+                            {t(label)}
                           </Button>
                         ))}
                       </div>
@@ -510,7 +510,7 @@ export function SessionSettings({
                   </>
                 )}
                 <Button variant="secondary" onClick={back}>
-                  {list || editing ? "Back" : "Done"}
+                  {list || editing ? t("Back") : t("Done")}
                 </Button>
               </>
             )}

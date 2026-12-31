@@ -20,6 +20,7 @@ import {
   type AttachmentAction,
 } from "./media";
 import { Icon } from "./icon";
+import { useTranslation } from "./internationalization";
 import { mediaAttachment, mediaOpen, mediaSave } from "./media-ipc";
 
 /** A picture as a PNG for the clipboard, which takes no other image type. */
@@ -40,7 +41,8 @@ async function pngBlob(dataUrl: string) {
 }
 
 async function copyImage(dataUrl: string) {
-  await navigator.clipboard.write([new ClipboardItem({ "image/png": await pngBlob(dataUrl) })]);
+  // WebKit writes only during the click: the picture is handed over as a promise.
+  await navigator.clipboard.write([new ClipboardItem({ "image/png": pngBlob(dataUrl) })]);
   return "Copied the image.";
 }
 
@@ -281,10 +283,11 @@ export function FileChip({ name, icon, children }: { name: string; icon?: ReactN
 
 /** A picture an agent sent, or any picture given as a `data:` URL: click to view it large. */
 export function MediaImage({ src, name = "image.png", className }: { src: string; name?: string; className?: string }) {
+  const t = useTranslation();
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button type="button" aria-label={`Open ${name}`} onClick={() => setOpen(true)}>
+      <button type="button" aria-label={t("Open {name}", { name })} onClick={() => setOpen(true)}>
         <img src={src} alt={name} className={className ?? "max-h-[360px] max-w-[480px] rounded-md"} />
       </button>
       {open && <Lightbox src={src} name={name} onClose={() => setOpen(false)} />}
@@ -295,6 +298,7 @@ export function MediaImage({ src, name = "image.png", className }: { src: string
 /** A video attachment: a tile until it is asked for, then the player. Where the app's policy or the codec refuses the
  * file, the tile stays and offers the system's player. */
 function VideoPreview({ name, path, onOpen }: { name: string; path: string; onOpen: () => void }) {
+  const t = useTranslation();
   const [url, setUrl] = useState("");
   const [state, setState] = useState<"tile" | "loading" | "playing" | "refused">("tile");
   const release = useRef(() => {});
@@ -338,7 +342,7 @@ function VideoPreview({ name, path, onOpen }: { name: string; path: string; onOp
         <>
           <span role="status">cannot be played here</span>
           <Button variant="ghost" size="sm" onClick={onOpen}>
-            Open
+            {t("Open")}
           </Button>
         </>
       ) : (
@@ -351,10 +355,11 @@ function VideoPreview({ name, path, onOpen }: { name: string; path: string; onOp
 }
 
 function ImageThumb({ name, src }: { name: string; src: string }) {
+  const t = useTranslation();
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button type="button" aria-label={`Open ${name}`} onClick={() => setOpen(true)}>
+      <button type="button" aria-label={t("Open {name}", { name })} onClick={() => setOpen(true)}>
         <img src={src} alt={name} className="size-16 rounded-lg object-cover" />
       </button>
       {open && <Lightbox src={src} name={name} onClose={() => setOpen(false)} />}
@@ -364,6 +369,7 @@ function ImageThumb({ name, src }: { name: string; src: string }) {
 
 /** An attachment of a sent prompt, by the path the app's store keeps it at. */
 export function MediaAttachment({ path, cwd }: { path: string; cwd?: string }) {
+  const t = useTranslation();
   const relative = relativeMediaPath(path, cwd);
   const name = baseName(path);
   const kind = mediaKind(name);
@@ -389,7 +395,7 @@ export function MediaAttachment({ path, cwd }: { path: string; cwd?: string }) {
   };
   const items: ContextMenuItem[] = attachmentActions(name, undefined, relative).map((action) => ({
     id: action.id,
-    label: action.label,
+    label: t(action.label),
     disabled:
       action.id === "copy-image" &&
       (!preview.data ||

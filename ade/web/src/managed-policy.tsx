@@ -48,7 +48,7 @@ export function ManagedByFace({ policy }: { policy: Pick<ManagedPolicy, "owner" 
             className="text-foreground underline underline-offset-2"
             onClick={(event) => {
               event.preventDefault();
-              void openLink("", url).catch(() => notify({ type: "warning", title: "Could not open this link." }));
+              void openLink("", url).catch(() => notify({ type: "warning", title: t("Could not open this link.") }));
             }}
           >
             {t("Get help")}

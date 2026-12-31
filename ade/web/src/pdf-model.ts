@@ -1,3 +1,5 @@
+import { spanText, type Place, type RowSpan } from "./file-row-text";
+
 /** Limits keep a small file with a huge declared page or an oversized bitmap out of a giant canvas. */
 export const PDF_MAX_PAGES = 2_000;
 export const PDF_SEARCH_LIMIT = 4 * 1024 * 1024;
@@ -27,6 +29,18 @@ export function pdfText(items: readonly unknown[]) {
       text += item.str + ("hasEOL" in item && item.hasEOL ? "\n" : "");
   }
   return text;
+}
+
+/** The text of a selection over several pages. Its columns count the characters of a page's text layer, which has no
+ * character where `pdfText` puts a line break. */
+export function pdfSelection(pages: string[], { from, to }: RowSpan) {
+  const place = ({ row, column }: Place) => {
+    const text = pages[row]!;
+    let at = 0;
+    for (let left = column; at < text.length && left > 0; at++) if (text[at] !== "\n") left--;
+    return { row, column: at };
+  };
+  return spanText({ from: place(from), to: place(to) }, (row) => pages[row]!);
 }
 
 const normalize = (value: string) => value.trim().replace(/\s+/gu, " ").toLowerCase();

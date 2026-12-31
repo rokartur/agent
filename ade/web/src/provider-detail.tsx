@@ -12,6 +12,7 @@ import { cn } from "cn";
 import { useRef, useState, type ReactNode } from "react";
 import type { SessionReply } from "./bindings";
 import { Brand, Icon } from "./icon";
+import { useTranslation } from "./internationalization";
 import {
   accountLabel,
   authText,
@@ -91,6 +92,7 @@ const FILL: Record<Tone, string> = {
 const MODEL_ROW = 56;
 
 export function ProviderDetail(props: ProviderDetailProps) {
+  const t = useTranslation();
   const { entry, status, now } = props;
   const row = rowStatus(entry, status, props.failure);
   const runnable = entry.enabled && entry.path !== null;
@@ -161,7 +163,10 @@ export function ProviderDetail(props: ProviderDetailProps) {
       )}
       <Diagnostics entry={entry} status={status} />
       {entry.custom && entry.command[0] !== "ade-acp-registry" && (
-        <Section title="Remove" description="Takes the command off this list. Sessions that ran it keep their history.">
+        <Section
+          title={t("Remove")}
+          description="Takes the command off this list. Sessions that ran it keep their history."
+        >
           <div>
             <Button
               size="sm"
@@ -169,7 +174,7 @@ export function ProviderDetail(props: ProviderDetailProps) {
               disabled={props.providersLocked}
               onClick={() => void props.onChange({ type: "remove_custom", name: entry.id.slice("custom:".length) })}
             >
-              Remove {entry.name}
+              {t("Remove {name}", { name: entry.name })}
             </Button>
           </div>
         </Section>
@@ -272,12 +277,13 @@ function Group({ children, className }: { children: ReactNode; className?: strin
 }
 
 function About({ entry }: { entry: ProviderEntry }) {
+  const t = useTranslation();
   return (
     <div className="space-y-2">
       <dl className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-sm">
         <dt className="text-secondary">Runs as</dt>
         <dd>{RUN_PATH[entry.run]}</dd>
-        <dt className="text-secondary">Command</dt>
+        <dt className="text-secondary">{t("Command")}</dt>
         <dd className="font-mono text-xs break-all">{entry.runs.join(" ")}</dd>
         <dt className="text-secondary">Program</dt>
         <dd className="font-mono text-xs break-all">{entry.path ?? `${entry.program}, not on PATH`}</dd>
@@ -294,6 +300,7 @@ function About({ entry }: { entry: ProviderEntry }) {
 }
 
 function Install({ entry, onInstall, disabled }: { entry: ProviderEntry; onInstall?: () => void; disabled?: boolean }) {
+  const t = useTranslation();
   return (
     <Section
       title="Install"
@@ -311,7 +318,7 @@ function Install({ entry, onInstall, disabled }: { entry: ProviderEntry; onInsta
               Install with npm
             </Button>
           )}
-          <CopyText text={entry.install} label="Copy" />
+          <CopyText text={entry.install} label={t("Copy")} />
         </div>
       </Group>
     </Section>
@@ -391,6 +398,7 @@ function Accounts({
   onChange,
   onSwitchAccount,
 }: ProviderDetailProps) {
+  const t = useTranslation();
   const [name, setName] = useState("");
   const names = ["", ...entry.accounts];
   // Switching applies to a session of this provider's agent only; Agent CLI switches its own.
@@ -400,7 +408,7 @@ function Accounts({
   };
   return (
     <Section
-      title="Accounts"
+      title={t("Accounts")}
       description={
         entry.id === "antigravity"
           ? "Each account keeps its own login in a folder of its own. Threads use the default first and move down this list when a plan runs out."
@@ -424,7 +432,7 @@ function Accounts({
               <button
                 type="button"
                 className="min-w-0 flex-1 text-left outline-none focus-visible:underline"
-                aria-label={`Show ${label}`}
+                aria-label={t("Show {label}", { label })}
                 onClick={() => onAccount(listed)}
               >
                 <span className="block truncate text-sm font-medium">{label}</span>
@@ -432,7 +440,7 @@ function Accounts({
               </button>
               {entry.default_account === listed && (
                 <Badge size="sm" tone="info">
-                  Default
+                  {t("Default")}
                 </Badge>
               )}
               {own?.account === listed && (
@@ -467,7 +475,7 @@ function Accounts({
                     <Button
                       size="sm"
                       variant="ghost"
-                      aria-label={`Move ${label} up`}
+                      aria-label={t("Move {name} up", { name: label })}
                       disabled={agentsLocked || place === 0}
                       onClick={() => void onChange({ type: "move_account", id: entry.id, name: listed, to: place - 1 })}
                     >
@@ -476,7 +484,7 @@ function Accounts({
                     <Button
                       size="sm"
                       variant="ghost"
-                      aria-label={`Move ${label} down`}
+                      aria-label={t("Move {name} down", { name: label })}
                       disabled={agentsLocked || place === entry.accounts.length - 1}
                       onClick={() => void onChange({ type: "move_account", id: entry.id, name: listed, to: place + 1 })}
                     >
@@ -488,7 +496,7 @@ function Accounts({
                       disabled={agentsLocked}
                       onClick={() => void onChange({ type: "remove_account", id: entry.id, name: listed })}
                     >
-                      Remove
+                      {t("Remove")}
                     </Button>
                   </>
                 )}
@@ -604,6 +612,7 @@ function VirtualModels({ models }: { models: Model[] }) {
 }
 
 function ModelRow({ model }: { model: Model }) {
+  const t = useTranslation();
   const efforts = effortsText(model);
   const line = [model.description, efforts].filter(Boolean).join(" · ");
   return (
@@ -612,7 +621,7 @@ function ModelRow({ model }: { model: Model }) {
         <span className="truncate text-sm font-medium">{model.name || model.id}</span>
         {model.default && (
           <Badge size="sm" tone="info">
-            Default
+            {t("Default")}
           </Badge>
         )}
         <span className="ml-auto max-w-[50%] truncate font-mono text-xs text-secondary">{model.id}</span>
@@ -631,6 +640,7 @@ function Variables({
   locked: boolean;
   onChange: (change: ProviderChange) => Promise<boolean>;
 }) {
+  const t = useTranslation();
   const [name, setName] = useState("");
   const [value, setValue] = useState("");
   const sensitive = /KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH|COOKIE/i.test(name);
@@ -644,7 +654,7 @@ function Variables({
   };
   return (
     <Section
-      title="Environment"
+      title={t("Environment")}
       description="Variables the agent starts with. A secret is never written here: give keychain:<service> or op://<vault>/<item>/<field>, and the window reads it when a session starts."
     >
       {entry.env.length > 0 && (
@@ -658,11 +668,11 @@ function Variables({
               <Button
                 size="sm"
                 variant="ghost"
-                aria-label={`Remove ${variable.name}`}
+                aria-label={t("Remove {name}", { name: variable.name })}
                 disabled={locked}
                 onClick={() => void onChange({ type: "remove_env", id: entry.id, name: variable.name })}
               >
-                Remove
+                {t("Remove")}
               </Button>
             </div>
           ))}
@@ -706,8 +716,9 @@ function Variables({
 }
 
 function Diagnostics({ entry, status }: { entry: ProviderEntry; status: ProviderStatus | undefined }) {
+  const t = useTranslation();
   return (
-    <Section title="Diagnostics" action={<CopyText text={diagnostics(entry, status)} label="Copy diagnostics" />}>
+    <Section title={t("Diagnostics")} action={<CopyText text={diagnostics(entry, status)} label="Copy diagnostics" />}>
       {status && status.steps.length > 0 ? (
         <Group>
           {status.steps.map((step, index) => (
@@ -745,13 +756,14 @@ function AgentCli({
   session: SessionLink | null;
   onCliCommand: (text: string) => Promise<SessionReply>;
 }) {
+  const t = useTranslation();
   const plugins = useSessionPlugins(session?.id);
   const [panel, setPanel] = useState<CliPanel | null>(null);
   const [said, setSaid] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   if (!session?.slashCommands) {
-    return <Section title="Agent" description="Open a thread to see its models, limits and plugins here." />;
+    return <Section title={t("Agent")} description="Open a thread to see its models, limits and plugins here." />;
   }
   const ask = async (kind: CliPanel["kind"], text: string) => {
     setBusy(true);
@@ -780,16 +792,16 @@ function AgentCli({
   const accounts = panel?.kind === "accounts" ? cliAccounts(panel.reply) : [];
   const models = panel?.kind === "models" ? cliModels(panel.reply) : [];
   return (
-    <Section title="Agent" description="Read from this session with /account, /model and /usage.">
+    <Section title={t("Agent")} description="Read from this session with /account, /model and /usage.">
       <div className="flex flex-wrap gap-2">
         <Button size="sm" variant="secondary" disabled={busy} onClick={() => void ask("accounts", "/account")}>
-          Accounts
+          {t("Accounts")}
         </Button>
         <Button size="sm" variant="secondary" disabled={busy} onClick={() => void ask("models", "/model")}>
           Models
         </Button>
         <Button size="sm" variant="secondary" disabled={busy} onClick={() => void ask("usage", "/usage")}>
-          Usage
+          {t("Usage")}
         </Button>
       </div>
       {error && (
@@ -862,6 +874,7 @@ function AgentCli({
 }
 
 function CopyText({ text, label }: { text: string; label: string }) {
+  const t = useTranslation();
   const [copied, setCopied] = useState(false);
   return (
     <Button
@@ -874,7 +887,7 @@ function CopyText({ text, label }: { text: string; label: string }) {
         );
       }}
     >
-      {copied ? "Copied" : label}
+      {copied ? t("Copied") : label}
     </Button>
   );
 }

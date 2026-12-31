@@ -397,6 +397,7 @@ impl Sessions {
     }
 }
 
+#[tauri::command]
 pub fn subscribe(window: Window, sessions: State<Sessions>, channel: Channel<Vec<Update>>) {
     let received = sessions.tap(window.label());
     std::thread::spawn(move || coalesce(&received, &channel));
@@ -409,6 +410,7 @@ fn initial_account(store: &Store, project: &str, command: &[String]) -> String {
 }
 
 /// Makes a new session for `command` in `cwd`; its agent starts with the first prompt.
+#[tauri::command]
 pub fn start_session(store: State<Mutex<Store>>, command: Vec<String>, cwd: String) -> Result<String, String> {
     create_session(&store, command, cwd, String::new())
 }
@@ -471,6 +473,7 @@ fn can_reuse_checkout(meta: &SessionMeta) -> bool {
     !meta.archived && meta.remote_host().is_none() && transfer::stored(meta).is_none() && setup_refusal(meta.extra.get("setup_status").and_then(Value::as_str)).is_none()
 }
 
+#[tauri::command]
 pub async fn can_start_session_on_branch(app: AppHandle, source: String, branch: String) -> bool {
     if crate::environments::require_local_host(&app.state::<Mutex<Store>>().lock().unwrap().root).is_err() {
         return false;
@@ -484,6 +487,7 @@ pub async fn can_start_session_on_branch(app: AppHandle, source: String, branch:
 
 /// A new conversation in the existing checkout. It never switches branches, moves a
 /// draft, shares the parent log or reuses the server's session ID.
+#[tauri::command]
 pub async fn start_session_on_branch(app: AppHandle, source: String, branch: String) -> Result<String, String> {
     crate::environments::require_local_host(&app.state::<Mutex<Store>>().lock().unwrap().root)?;
     let store = app.state::<Mutex<Store>>();
@@ -525,9 +529,12 @@ fn thread_on_branch(from: &SessionMeta, cwd: &str, actual: Option<&str>, expecte
 }
 
 /// Return a session-scoped memory handle for private attachments, a blob path otherwise.
-pub fn save_attachment(store: State<Mutex<Store>>, sessions: State<Sessions>, diagnostics: State<crate::diagnostics::Diagnostics>, upload: &crate::shell::Upload) -> Result<String, String> {
+#[tauri::command]
+pub fn save_attachment(store: State<Mutex<Store>>, sessions: State<Sessions>, diagnostics: State<crate::diagnostics::Diagnostics>, upload: crate::shell::Upload) -> Result<String, String> {
     let bytes = &upload.bytes;
-    let name = upload.note("name").unwrap_or("file");
+    // A header holds no letter past ASCII, so the page sends the name as Base64.
+    let unicode = upload.note("name-base64").and_then(|name| base64::engine::general_purpose::STANDARD.decode(name).ok()).and_then(|bytes| String::from_utf8(bytes).ok());
+    let name = unicode.as_deref().or_else(|| upload.note("name")).unwrap_or("file");
     let name = name.rsplit(['/', '\\']).next().and_then(|name| Path::new(name).file_name()).and_then(|name| name.to_str()).unwrap_or("file");
     if name.contains(':') || name.chars().any(char::is_control) {
         return Err("The file name contains unsupported characters. Rename the file and attach it again.".into());
@@ -617,6 +624,7 @@ pub fn save_attachment(store: State<Mutex<Store>>, sessions: State<Sessions>, di
 }
 
 /// The known agents on `PATH`, for the composer's agent picker.
+#[tauri::command]
 pub async fn agents_on_path(store: State<'_, Mutex<Store>>) -> Result<Vec<AgentChoice>, String> {
     let mut list = agents::on_path();
     list.retain(|known| known.name != "Grok Build");
@@ -636,11 +644,13 @@ pub async fn agents_on_path(store: State<'_, Mutex<Store>>) -> Result<Vec<AgentC
 
 /// Runs session `id` on `command` from its next start, under that agent's account. After a prompt no agent session
 /// carries over, so the next prompt carries the history (mechanic 16).
+#[tauri::command]
 pub fn switch_agent(app: AppHandle, id: String, command: Vec<String>) -> Result<(), String> {
     change_agent(app, id, Some(command), false)
 }
 
 /// Restart a local ACP or Codex session without asking for native resume.
+#[tauri::command]
 pub fn restart_provider(app: AppHandle, id: String, terminal: Option<String>, fresh: Option<bool>) -> Result<(), String> {
     if let Some(action) = terminal {
         return tui::restart(&app, &id, &action);
@@ -720,6 +730,7 @@ pub fn new_id() -> String {
 }
 
 /// The setup script of `project`'s repository when the user has not approved it in this text.
+#[tauri::command]
 pub fn setup_to_ask(store: State<Mutex<Store>>, project: String) -> Result<Option<SetupAsk>, String> {
     let store = store.lock().unwrap();
     let repo = workspace::repo_of(Path::new(&project))?;
@@ -728,6 +739,7 @@ pub fn setup_to_ask(store: State<Mutex<Store>>, project: String) -> Result<Optio
 }
 
 /// The project menu uses the configured default base and prefix.
+#[tauri::command]
 pub async fn start_in_worktree(app: AppHandle, project: String, consent: Option<String>, pr_head: Option<String>, pr_branch: Option<String>) -> Result<String, String> {
     crate::environments::require_local_host(&app.state::<Mutex<Store>>().lock().unwrap().root)?;
     let review_only = pr_head.is_some();
@@ -741,6 +753,7 @@ pub async fn start_in_worktree(app: AppHandle, project: String, consent: Option<
 
 /// A new thread starts in the selected checkout. Its transcript is independent,
 /// and the original draft and attachments remain accessible on Back.
+#[tauri::command]
 pub async fn workspace_session(app: AppHandle, source: String, id: String, pick: Pick, consent: Option<String>) -> Result<String, String> {
     let project = {
         let store = app.state::<Mutex<Store>>().inner().lock().unwrap();
@@ -845,6 +858,7 @@ fn check_parallel(store: &Store, app: &AppHandle, meta: &SessionMeta) -> Result<
     crate::providers::require_enabled(store, &command_of(meta), meta.project())
 }
 
+#[tauri::command]
 pub async fn send_to_model(app: AppHandle, id: String, option: ConfigOption, value: String, text: String, attachments: Vec<String>) -> Result<String, String> {
     if text.trim().is_empty() && attachments.is_empty() {
         return Err("Enter a prompt before starting a worktree.".into());
@@ -1154,6 +1168,7 @@ fn verify_setup_folder(root: &Path, meta: &SessionMeta) -> Result<(), String> {
 }
 
 /// A failed bootstrap script must not trigger the pending prompt without a fresh decision.
+#[tauri::command]
 pub fn continue_after_setup(store: State<Mutex<Store>>, sessions: State<Sessions>, id: String) -> Result<(), String> {
     let mut store = store.lock().unwrap();
     let mut meta = store.session(&id).ok_or("This session is closed.")?;
@@ -1202,6 +1217,7 @@ fn eligible_suggestion(text: &str) -> bool {
 
 /// False means the window still owns this follow-up and can queue it.
 /// A transport error has an uncertain outcome and must never be auto-retried.
+#[tauri::command]
 pub async fn claude_steer(app: AppHandle, id: String, text: String) -> Result<bool, String> {
     if text.trim().is_empty() || text.trim_start().starts_with('/') || text.len() > 1024 * 1024 {
         return Ok(false);
@@ -1244,6 +1260,7 @@ struct NativeGoal {
 }
 
 /// A local composer request only. Peers, tools and queued recovery never enter native goal mode.
+#[tauri::command]
 pub async fn codex_goal(app: AppHandle, id: String, action: String, objective: String) -> Result<String, String> {
     let (meta, launch, live) = prepare(&app, &id)?;
     if !agents::speaks_codex(&meta.command) || agents::attaches(&meta.command) || meta.coordinator {
@@ -1278,6 +1295,7 @@ pub async fn codex_goal(app: AppHandle, id: String, action: String, objective: S
 
 /// Only the local, active Codex thread may upload its own feedback. Do not
 /// create a new conversation, persist the reason or include it in diagnostics.
+#[tauri::command]
 pub async fn codex_upload_feedback(app: AppHandle, id: String, reason: String, confirmed: bool) -> Result<String, String> {
     if !confirmed || reason.len() > 4096 || ade_core::log::redact(&reason) != reason {
         return Err("Confirm sending this thread and Codex logs to OpenAI. Keep the description under 4 KiB and remove credentials.".into());
@@ -1311,6 +1329,7 @@ pub(crate) fn app_heard(app: &AppHandle, id: &str, call: &str) -> Result<(), Str
 
 /// A prediction is ephemeral. It can only come from the already running adapter, once per turn.
 /// This command never invokes a tool or starts a conversation.
+#[tauri::command]
 pub async fn prompt_suggestion(app: AppHandle, id: String) -> Option<String> {
     let store = app.state::<Mutex<Store>>();
     let sessions = app.state::<Sessions>();
@@ -1341,6 +1360,7 @@ pub async fn prompt_suggestion(app: AppHandle, id: String) -> Option<String> {
 
 /// Sends a text prompt to session `id`, starting or resuming its agent, and resolves with the stop reason when the turn
 /// ends. Refused while a turn runs.
+#[tauri::command]
 pub async fn send_prompt(app: AppHandle, id: String, text: String, attachments: Vec<String>) -> Result<String, String> {
     send_as(app, id, text, attachments, None).await
 }
@@ -1680,6 +1700,7 @@ async fn prompt_with_goal(agent: &Agent, blocks: Vec<Value>, stopped: async_chan
 }
 
 /// Starts session `id`'s agent before its first prompt, so the composer shows its pickers (mechanic 22).
+#[tauri::command]
 pub async fn warm_session(app: AppHandle, id: String) -> Result<(), String> {
     let (meta, launch, live) = prepare(&app, &id)?;
     let after_failure = meta.extra.get("setup_status").and_then(Value::as_str) == Some("failed");
@@ -1774,6 +1795,7 @@ async fn until_shown_for(live: &Arc<Live>, limit: Duration, shown: impl Fn(&Sess
 }
 
 /// Sets the agent's picker `option` to `value`, starting the agent when it is not running.
+#[tauri::command]
 pub async fn set_option(app: AppHandle, id: String, option: ConfigOption, value: String, confirmed: Option<bool>) -> Result<(), String> {
     let (meta, launch, live) = prepare(&app, &id)?;
     let agent = agent(&live, &meta, &launch).await?;
@@ -2137,6 +2159,7 @@ pub enum SessionAction {
 
 /// Only an attached, writable session on an upgraded host can authorize a move.
 /// Recheck this on every command too, as the session can reconnect in between.
+#[tauri::command]
 pub async fn session_handoff_status(app: AppHandle, id: String, wait_for_idle: Option<bool>) -> Result<Option<bool>, String> {
     // Only the manual picker waits. An agent suggestion has its own confirmation ticket
     // and may be reviewed while the reply is streaming. Never queue a move or retry it.
@@ -2161,11 +2184,13 @@ pub async fn session_handoff_status(app: AppHandle, id: String, wait_for_idle: O
     Ok(Some(attach.supports_handoff()))
 }
 
+#[tauri::command]
 pub async fn session_handoff(app: AppHandle, id: String, text: String, handoff: Option<HandoffOptions>) -> Result<SessionReply, String> {
     control(&app, &id, transfer::command(&text, handoff)?).await
 }
 
 /// Use a closed set of operations. The window cannot override protocol ids, limits, or session routing.
+#[tauri::command]
 pub async fn session_action(app: AppHandle, id: String, action: SessionAction, text: String) -> Result<SessionReply, String> {
     let method = match action {
         SessionAction::Command if text.trim_start().starts_with('/') => "command",
@@ -2186,6 +2211,7 @@ pub async fn session_action(app: AppHandle, id: String, action: SessionAction, t
 
 /// Only the local composer reviews a shell escape. This is deliberately separate from
 /// session_action, automation, mobile controls and slash commands suggested by plugins.
+#[tauri::command]
 pub async fn session_shell(app: AppHandle, id: String, text: Option<String>, ticket: Option<u64>) -> Result<Value, String> {
     let request = match (text, ticket) {
         (Some(text), None) if text.starts_with('!') && ade_core::log::redact(&text) == text => json!({"method":"shell_preview","text":text}),
@@ -2203,6 +2229,7 @@ pub async fn session_shell(app: AppHandle, id: String, text: Option<String>, tic
     Ok(reply)
 }
 
+#[tauri::command]
 pub async fn session_save_memory(app: AppHandle, id: String, ticket: u64, text: String) -> Result<String, String> {
     if ade_core::log::redact(&text) != text {
         return Err("The document may contain credentials. It was not saved.".into());
@@ -2303,6 +2330,7 @@ fn prepare(app: &AppHandle, id: &str) -> Result<(SessionMeta, Launch, Arc<Live>)
     Ok((SessionMeta { command, ..meta }, launch, live))
 }
 
+#[tauri::command]
 pub fn codex_visual_approvals(store: State<Mutex<Store>>, project: String, revoke: Option<String>) -> Result<Vec<String>, String> {
     let store = store.lock().unwrap();
     if store.project(&project).is_none() && !store.sessions().iter().any(|session| !session.private && session.remote_host().is_none() && session.project() == project) {
@@ -2520,6 +2548,7 @@ pub fn launch_of(store: &Store, meta: &SessionMeta) -> (Vec<String>, Launch) {
 
 /// The user's Stop: cancels session `id`'s turn and ends its pull request watches, so nothing wakes it on its own.
 /// With `replace` the turn only makes room for the user's next message, which is no Stop: the watches go on.
+#[tauri::command]
 pub fn cancel_turn(app: AppHandle, id: String, replace: Option<bool>) -> Result<(), String> {
     if replace != Some(true) {
         stop_watches(&app, &id);
@@ -2634,6 +2663,7 @@ fn pressure_roots(sessions: &Sessions, store: &Mutex<Store>, pid: impl Fn(&Agent
 
 /// Only child processes owned by the desktop can be terminated. No PID or executable comes from the caller.
 /// An attached CLI server can be shared with other clients and has its own guarded stop protocol.
+#[tauri::command]
 pub fn force_stop_turn(app: AppHandle, sessions: State<Sessions>, id: String, expected: Option<String>) -> Result<String, String> {
     let live = sessions.live.lock().unwrap().get(&id).cloned().ok_or("The session is not running.")?;
     if !live.state.lock().unwrap().turn.open {
@@ -2663,12 +2693,14 @@ pub fn force_stop_turn(app: AppHandle, sessions: State<Sessions>, id: String, ex
 }
 
 /// Live permission requests of this conversation's direct children, including those outside visible tabs.
+#[tauri::command]
 pub fn child_approvals(store: State<Mutex<Store>>, sessions: State<Sessions>, parent: String, include_own: Option<bool>) -> Vec<ChildApproval> {
     approvals::list(&store.lock().unwrap(), &sessions, &parent, include_own.unwrap_or_default())
 }
 
 /// Revalidate both ends and the generation under the store lock. Never let a stale parent card
 /// approve a new turn with the same JSON-RPC id, or a request belonging to a sibling.
+#[tauri::command]
 pub async fn answer_child_approval(store: State<'_, Mutex<Store>>, sessions: State<'_, Sessions>, parent: String, child: String, token: String, option: String) -> Result<(), String> {
     let (live, agent, request, answer) = approvals::reserve(&store.lock().unwrap(), &sessions, &parent, &child, &token, option)?;
     if let Agent::Attach(attach) = &*agent
@@ -2685,6 +2717,7 @@ pub async fn answer_child_approval(store: State<'_, Mutex<Store>>, sessions: Sta
 
 /// Only an explicit user submission may pair a Claude refusal with text. No queue, follow-up
 /// turn, shell interpretation, or implicit fallback to the parent if a child disappeared.
+#[tauri::command]
 pub async fn reject_with_feedback(store: State<'_, Mutex<Store>>, sessions: State<'_, Sessions>, parent: String, child: String, token: String, text: String) -> Result<(), String> {
     let text = text.trim();
     if text.is_empty() || text.len() > 32_768 || text.starts_with(['/', '!']) {
@@ -2716,6 +2749,7 @@ pub(crate) fn cancel_work(sessions: State<Sessions>, id: &str, mine: impl Fn(&st
 }
 
 /// Answers the permission request or question `request` of an `Event::Permission` or `Event::Question`.
+#[tauri::command]
 pub async fn answer(sessions: State<'_, Sessions>, id: String, request: Value, answer: Value) -> Result<(), String> {
     let live = sessions.live.lock().unwrap().get(&id).cloned().ok_or("The agent that asked has ended.")?;
     let adapter = live.agent.lock().unwrap().clone();
@@ -2732,6 +2766,7 @@ pub async fn answer(sessions: State<'_, Sessions>, id: String, request: Value, a
 }
 
 /// Shows or hides session `id` in a window: showing it reads it, and a turn that ends while shown is seen, not unread.
+#[tauri::command]
 pub fn show_thread(window: Window, store: State<Mutex<Store>>, sessions: State<Sessions>, id: String, shown: bool, view: Option<String>) -> Result<(), String> {
     let owner = (window.label().to_string(), view.unwrap_or_else(|| id.clone()));
     if !shown {
@@ -2800,6 +2835,7 @@ fn close_local(app: &AppHandle, owner: &str, id: &str) -> Result<(), String> {
 
 /// An explicit detach releases this view only. Other windows may still share the connection.
 /// In particular a pending prompt must not hold its connection open or receive Cancel on drop.
+#[tauri::command]
 pub async fn close_session(window: Window, store: State<'_, Mutex<Store>>, sessions: State<'_, Sessions>, id: String, detach_view: Option<String>, stop_if_alone: Option<bool>) -> Result<(), String> {
     let stop = stop_if_alone.unwrap_or(false);
     let Some(view) = detach_view else {
@@ -2859,6 +2895,7 @@ pub fn command_of(meta: &SessionMeta) -> Vec<String> {
 }
 
 /// Only the latest pending request for this item can be answered, even from two windows.
+#[tauri::command]
 pub fn forge_answer_link(app: AppHandle, store: State<Mutex<Store>>, id: String, kind: String, number: u64, seq: u64, linked: bool) -> Result<(), String> {
     use crate::forge::{self, ForgeKind};
     let item = match kind.as_str() {

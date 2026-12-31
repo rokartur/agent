@@ -25,11 +25,11 @@
 @media (forced-colors: none) {
   /* A field in a frame lights the frame, which has the corners. `.rounded-control` is the frame of the kit's search
      field and combobox. */
-  :is([data-focus-frame], .rounded-control, .session-search label, .settings-nav-search) > input:focus-visible,
+  :is([data-focus-frame], .rounded-control, .settings-nav-search) > input:focus-visible,
   :is(.question-composer, [data-slot="prompt-input"]) textarea:focus-visible {
     --focus-outline-width: 0px;
   }
-  :is([data-focus-frame], .rounded-control, .session-search label, .settings-nav-search):has(> input:focus-visible) {
+  :is([data-focus-frame], .rounded-control, .settings-nav-search):has(> input:focus-visible) {
     outline: 2px solid var(--focus-outline);
     outline-offset: 0;
   }

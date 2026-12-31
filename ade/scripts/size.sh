@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prints the download and installed size of a package, the numbers ADR 0011 tracks.
+# Prints the download and installed size of a package, the numbers ADR 0013 tracks.
 set -euo pipefail
 
 if [ "$#" -ne 2 ]; then

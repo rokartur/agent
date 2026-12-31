@@ -1,6 +1,7 @@
 // Drafts set aside with mod+S, after T3 Code's `useComposerStash.ts`, `ComposerStashBadge.tsx` and
 // `docs/user/composer.md` at 3f4e5a2. The list is the window's: a draft stashed in one session can be taken out in
 // another. What is stored outlives a restart; the files of a stashed draft live only as long as the window does.
+import { interpolate, type Translate } from "./internationalization";
 import { namesSavedKey } from "./pasted-keys";
 import { ATTACHMENT_LIMITS, checkAttachments, largeAttachmentsAllowed, type Sized } from "./media";
 
@@ -33,7 +34,8 @@ export function stashRemove(list: StashEntry[], id: string) {
   return list.filter((entry) => entry.id !== id);
 }
 
-export const stashBadgeLabel = (count: number) => `Stashed prompts: ${count}. Open stash.`;
+export const stashBadgeLabel = (count: number, t: Translate = interpolate) =>
+  t("Stashed prompts: {count}. Open stash.", { count });
 
 const PREVIEW_CHARS = 90;
 
@@ -58,12 +60,12 @@ export function stashPreview(entry: StashEntry) {
 }
 
 /** How long ago a draft was stashed, short enough for the end of a row. */
-export function stashAge(at: number, now: number) {
+export function stashAge(at: number, now: number, t: Translate = interpolate) {
   const minutes = Math.floor(Math.max(0, now - at) / 60_000);
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes}m ago`;
+  if (minutes < 1) return t("just now");
+  if (minutes < 60) return t("{count}m ago", { count: minutes });
   const hours = Math.floor(minutes / 60);
-  return hours < 24 ? `${hours}h ago` : `${Math.floor(hours / 24)}d ago`;
+  return hours < 24 ? t("{count}h ago", { count: hours }) : t("{count}d ago", { count: Math.floor(hours / 24) });
 }
 
 /**

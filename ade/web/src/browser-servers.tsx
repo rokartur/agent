@@ -7,6 +7,7 @@ import type { SessionInfo } from "./ipc";
 import { usePreviewPorts } from "./preview-ports";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { browserServers } from "./browser-ipc";
+import { useTranslation } from "./internationalization";
 
 export function useServers(session: string | undefined, enabled: boolean) {
   const remote = useQueryClient()
@@ -30,6 +31,7 @@ export function useServers(session: string | undefined, enabled: boolean) {
 
 /** The worktree's servers in the workspace's footer, each opening in the browser tab. Nothing while there are none. */
 export function ServersStatus({ session, open }: { session?: string; open: (url: string) => void }) {
+  const t = useTranslation();
   const { data } = useServers(session, true);
   const servers = data ?? [];
   if (servers.length === 0) return null;
@@ -40,10 +42,10 @@ export function ServersStatus({ session, open }: { session?: string; open: (url:
   }));
   return (
     <footer
-      aria-label="Worktree status"
+      aria-label={t("Worktree status")}
       className="flex h-5 flex-none justify-end border-t border-border-subtle px-3 text-xs"
     >
-      <ContextMenuRoot label="Local servers in this worktree" items={items}>
+      <ContextMenuRoot label={t("Local servers in this worktree")} items={items}>
         {/* The trigger is the control itself: a button inside it would be a second stop for the same menu. */}
         <ContextMenuTrigger role="button" className="cursor-default rounded px-1 hover:bg-surface-muted">
           {`:${servers[0]!.port}${servers.length > 1 ? ` +${servers.length - 1}` : ""}`}

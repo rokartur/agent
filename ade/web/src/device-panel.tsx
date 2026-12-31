@@ -11,6 +11,8 @@ import { useHotkey } from "@tanstack/react-hotkeys";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode, type RefObject } from "react";
 import type { IconName } from "../icons";
+import { notify } from "./add-project-toasts";
+import { isMac } from "./browser-keys";
 import {
   DEVICE_QUERY,
   deviceClose,
@@ -35,6 +37,7 @@ import {
   hostStatus,
   incompleteNote,
   keyInput,
+  pasteChord,
   pastedText,
   platformName,
   screenLabel,
@@ -47,6 +50,7 @@ import {
 import { DeviceTools, rotateDevice, useDeviceDetail } from "./device-tools";
 import { Icon } from "./icon";
 import "./device-panel.css";
+import { useTranslation } from "./internationalization";
 
 /** The panel's tab kind beside a thread's chat. */
 export const DEVICE_TAB = "device";
@@ -104,13 +108,15 @@ function Problem({ title, text, onDismiss }: { title: string; text: string; onDi
 }
 
 export function DevicePanel({ threadId, active = true, floating = false, onFloat, onClose }: Props) {
+  const t = useTranslation();
   const ref = useRef<HTMLElement>(null);
   const client = useQueryClient();
   const state = useDeviceState();
   const [error, setError] = useState("");
   const [shown, setShown] = useState<string | null>(null);
   const view = state.data;
-  const show = (next: DeviceState) => client.setQueryData(DEVICE_QUERY, next);
+  // A change's own answer may be older than an event heard meanwhile, so the state is asked for again.
+  const reread = () => void client.invalidateQueries({ queryKey: DEVICE_QUERY });
   /** Runs a change and shows its error over the panel. */
   const run = async <T,>(work: Promise<T>) => {
     try {
@@ -126,13 +132,13 @@ export function DevicePanel({ threadId, active = true, floating = false, onFloat
   const listed = view?.enabled && view.listed_at !== null;
   const busy = view?.hosts.some((host) => host.status === "starting");
   useEffect(() => {
-    if (active && view?.enabled && !listed && !busy) void run(deviceRefresh()).then((next) => next && show(next));
+    if (active && view?.enabled && !listed && !busy) void run(deviceRefresh()).then((next) => next && reread());
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- listing starts on these, not on every state
   }, [active, view?.enabled, listed]);
 
   if (state.isPending) {
     return (
-      <section ref={ref} aria-label="Device" className="device-panel">
+      <section ref={ref} aria-label={t("Device")} className="device-panel">
         <p role="status" className="p-4 text-sm text-secondary">
           Reading devices…
         </p>
@@ -141,7 +147,7 @@ export function DevicePanel({ threadId, active = true, floating = false, onFloat
   }
   if (!view) {
     return (
-      <section ref={ref} aria-label="Device" className="device-panel p-3">
+      <section ref={ref} aria-label={t("Device")} className="device-panel p-3">
         <Problem title="Device support could not start." text={String(state.error)} />
       </section>
     );
@@ -149,7 +155,7 @@ export function DevicePanel({ threadId, active = true, floating = false, onFloat
   const sessions = threadSessions(view, threadId);
   const session = sessions.find((entry) => `${entry.host}/${entry.device}` === shown) ?? sessions.at(-1);
   return (
-    <section ref={ref} aria-label="Device" className="device-panel" data-floating={floating || undefined}>
+    <section ref={ref} aria-label={t("Device")} className="device-panel" data-floating={floating || undefined}>
       {view.notice && (
         <div className="p-3">
           <Problem title="Device settings could not be read" text={view.notice} />
@@ -164,7 +170,7 @@ export function DevicePanel({ threadId, active = true, floating = false, onFloat
         <DeviceSetup
           onEnable={(agents) =>
             void run(deviceConfigure({ enabled: true, agent_access: agents, onboarding_completed: true })).then(
-              (next) => next && show(next),
+              (next) => next && reread(),
             )
           }
           disabled={!!view.notice}
@@ -182,7 +188,7 @@ export function DevicePanel({ threadId, active = true, floating = false, onFloat
           onPick={setShown}
           onClose={onClose}
           run={run}
-          show={show}
+          reread={reread}
         />
       ) : (
         <DeviceList
@@ -192,7 +198,7 @@ export function DevicePanel({ threadId, active = true, floating = false, onFloat
           active={active}
           onClose={onClose}
           run={run}
-          show={show}
+          reread={reread}
         />
       )}
     </section>
@@ -202,6 +208,7 @@ export function DevicePanel({ threadId, active = true, floating = false, onFloat
 type Run = <T>(work: Promise<T>) => Promise<T | undefined>;
 
 function DeviceSetup({ onEnable, disabled }: { onEnable: (agents: boolean) => void; disabled: boolean }) {
+  const t = useTranslation();
   const [agents, setAgents] = useState(false);
   return (
     <div className="flex flex-col gap-3 p-4 text-sm">
@@ -219,7 +226,7 @@ function DeviceSetup({ onEnable, disabled }: { onEnable: (agents: boolean) => vo
       <p className="text-secondary">Leave this off to keep manual device controls without giving agents access.</p>
       <div>
         <Button variant="primary" disabled={disabled} onClick={() => onEnable(agents)}>
-          Use devices
+          {t("Use devices")}
         </Button>
       </div>
     </div>
@@ -227,6 +234,7 @@ function DeviceSetup({ onEnable, disabled }: { onEnable: (agents: boolean) => vo
 }
 
 function HostHeader({ host, onRetry }: { host: HostSummary; onRetry: () => void }) {
+  const t = useTranslation();
   const note = incompleteNote(host);
   const missing = host.platforms.filter((platform) => !platform.available);
   return (
@@ -238,7 +246,7 @@ function HostHeader({ host, onRetry }: { host: HostSummary; onRetry: () => void 
         </Badge>
         {host.status === "failed" && (
           <Button size="sm" variant="ghost" aria-label={`Retry device discovery on ${host.label}`} onClick={onRetry}>
-            Retry
+            {t("Retry")}
           </Button>
         )}
       </div>
@@ -249,7 +257,8 @@ function HostHeader({ host, onRetry }: { host: HostSummary; onRetry: () => void 
       {host.status === "ready" &&
         missing.map((platform) => (
           <p key={platform.platform} className="text-xs text-secondary">
-            {platformName(platform.platform)} unavailable{platform.reason ? `: ${platform.reason}` : ""}
+            {platformName(platform.platform)} {t("unavailable")}
+            {platform.reason ? `: ${platform.reason}` : ""}
           </p>
         ))}
     </div>
@@ -263,7 +272,7 @@ function DeviceList({
   active,
   onClose,
   run,
-  show,
+  reread,
 }: {
   panel: RefObject<HTMLElement | null>;
   view: DeviceState;
@@ -271,10 +280,11 @@ function DeviceList({
   active: boolean;
   onClose?: () => void;
   run: Run;
-  show: (state: DeviceState) => void;
+  reread: () => void;
 }) {
+  const t = useTranslation();
   const refreshing = view.hosts.some((host) => host.status === "starting");
-  const refresh = (host?: string) => void run(deviceRefresh(host)).then((next) => next && show(next));
+  const refresh = (host?: string) => void run(deviceRefresh(host)).then((next) => next && reread());
   useHotkey(
     "Mod+Shift+R",
     (event) => {
@@ -288,7 +298,7 @@ function DeviceList({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex items-center gap-1 border-b border-border px-3 py-2">
-        <h2 className="flex-1 text-sm font-medium">Devices</h2>
+        <h2 className="flex-1 text-sm font-medium">{t("Devices")}</h2>
         <ToolButton label="Refresh devices" icon="refresh-cw" disabled={refreshing} onClick={() => refresh()} />
         {running.length > 1 && (
           <Button
@@ -323,9 +333,7 @@ function DeviceList({
                         device={device}
                         starting={booting(view, device)}
                         onOpen={() => open(device)}
-                        onStop={() =>
-                          void run(deviceShutdown(device.host, device.id)).then((next) => next && show(next))
-                        }
+                        onStop={() => void run(deviceShutdown(device.host, device.id)).then((next) => next && reread())}
                       />
                     ))}
                   </ul>
@@ -353,6 +361,7 @@ function DeviceRow({
   onOpen: () => void;
   onStop: () => void;
 }) {
+  const t = useTranslation();
   return (
     <li className="flex items-center gap-2 rounded-md px-2 py-1 hover:bg-surface-muted">
       <span className="min-w-0 flex-1 truncate text-sm">
@@ -371,10 +380,10 @@ function DeviceRow({
           <Button
             size="sm"
             variant={device.booted ? "secondary" : "ghost"}
-            aria-label={`${device.booted ? "Open" : "Start"} ${device.name}`}
+            aria-label={`${device.booted ? t("Open") : "Start"} ${device.name}`}
             onClick={onOpen}
           >
-            {device.booted ? "Open" : "Start"}
+            {device.booted ? t("Open") : "Start"}
           </Button>
         </>
       )}
@@ -399,7 +408,7 @@ function OpenDevice({
   onPick,
   onClose,
   run,
-  show,
+  reread,
 }: {
   panel: RefObject<HTMLElement | null>;
   view: DeviceState;
@@ -411,8 +420,9 @@ function OpenDevice({
   onPick: (key: string) => void;
   onClose?: () => void;
   run: Run;
-  show: (state: DeviceState) => void;
+  reread: () => void;
 }) {
+  const t = useTranslation();
   const device = sessionDevice(view, session) ?? {
     host: session.host,
     id: session.device,
@@ -458,7 +468,7 @@ function OpenDevice({
     { target: panel, enabled: active },
   );
   const close = (shutdown: boolean) =>
-    void run(deviceClose(session.thread, session.host, session.device, shutdown)).then((next) => next && show(next));
+    void run(deviceClose(session.thread, session.host, session.device, shutdown)).then((next) => next && reread());
   const has = (name: DeviceButton) => !!input?.buttons.includes(name);
   const hosts = view.hosts.length > 1 ? view.hosts.find((host) => host.id === device.host)?.label : undefined;
   return (
@@ -468,7 +478,7 @@ function OpenDevice({
         <div className="min-w-0 flex-1 px-1">
           {sessions.length > 1 ? (
             <SelectRoot
-              label="Device"
+              label={t("Device")}
               options={sessions.map((entry) => ({
                 value: `${entry.host}/${entry.device}`,
                 label: sessionDevice(view, entry)?.name ?? entry.device,
@@ -490,18 +500,18 @@ function OpenDevice({
             </p>
           )}
         </div>
-        {has("home") && <ToolButton label="Home" icon="layout-dashboard" onClick={() => button("home")} />}
-        {has("back") && <ToolButton label="Back" icon="chevron-left" onClick={() => button("back")} />}
+        {has("home") && <ToolButton label={t("Home")} icon="layout-dashboard" onClick={() => button("home")} />}
+        {has("back") && <ToolButton label={t("Back")} icon="chevron-left" onClick={() => button("back")} />}
         {has("recents") && <ToolButton label="Recent apps" icon="square" onClick={() => button("recents")} />}
         {input?.rotate && <RotateButton host={device.host} device={device.id} run={run} />}
         <ToolButton
-          label={saving ? "Saving…" : "Save screenshot"}
+          label={saving ? t("Saving…") : "Save screenshot"}
           icon="camera"
           disabled={saving}
           onClick={() => void save()}
         />
         {supports.length > 0 && (
-          <ToolButton label="Tools" icon="settings-2" pressed={tools} onClick={() => setTools(!tools)} />
+          <ToolButton label={t("Tools")} icon="settings-2" pressed={tools} onClick={() => setTools(!tools)} />
         )}
         {onFloat && (
           <ToolButton
@@ -615,6 +625,10 @@ function Screen({
     if (typed.current.text) onInput({ type: "text", text: typed.current.text });
     typed.current.text = "";
   };
+  const paste = (raw: string) => {
+    flush();
+    for (const piece of pastedText(raw)) onInput({ type: "text", text: piece });
+  };
   const point = (event: PointerEvent<HTMLCanvasElement>) =>
     screenPoint(event.clientX, event.clientY, event.currentTarget.getBoundingClientRect());
   return (
@@ -650,6 +664,16 @@ function Screen({
         }}
         onKeyDown={(event) => {
           if (!text && !touch) return;
+          if (text && isMac() && pasteChord(event)) {
+            event.preventDefault();
+            void navigator.clipboard
+              .readText()
+              .then(paste)
+              .catch(() =>
+                notify({ type: "warning", title: "Could not paste. Check clipboard access and try again." }),
+              );
+            return;
+          }
           const sent = keyInput(event);
           if (!sent) return;
           event.preventDefault();
@@ -667,9 +691,7 @@ function Screen({
           // As in T3 Code, Cmd+V, Ctrl+V or Shift+Insert over the screen types the pasted text on the device.
           if (!text) return;
           event.preventDefault();
-          flush();
-          for (const piece of pastedText(event.clipboardData.getData("text/plain")))
-            onInput({ type: "text", text: piece });
+          paste(event.clipboardData.getData("text/plain"));
         }}
         onBlur={flush}
       />

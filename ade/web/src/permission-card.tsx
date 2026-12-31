@@ -4,8 +4,10 @@ import { cn } from "cn";
 import { useRef, useState, type KeyboardEvent } from "react";
 import type { PermissionOption_Serialize as PermissionOption } from "./bindings";
 import { notify } from "./add-project-toasts";
+import { useFieldHeight } from "./field-height";
 import { panelCancel } from "./panel-keys";
 import { ActivityPill } from "./activity-pill";
+import { useTranslation } from "./internationalization";
 import { REJECT_WITH_NOTE, usePermissionKeys } from "./permission-keys";
 import { ToolPreview } from "./tool-preview";
 
@@ -17,6 +19,7 @@ export function PermissionCard({
   request: { title: string; subagent?: string; options: PermissionOption[]; tool: unknown };
   onReply: (value: unknown) => Promise<unknown>;
 }) {
+  const t = useTranslation();
   const { options } = request;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -42,6 +45,8 @@ export function PermissionCard({
   const openNote = (id: string) => setNoted(options.find((option) => option.id === id) ?? null);
   const panel = usePermissionKeys(options, busy, (id) => void choose(id), openNote);
   const last = useRef<string | null>(null);
+  const noteField = useRef<HTMLTextAreaElement>(null);
+  useFieldHeight(noteField, note);
   last.current = noted?.id ?? last.current;
   const back = () => {
     setNoted(null);
@@ -82,7 +87,7 @@ export function PermissionCard({
       aria-label={request.subagent ? request.subagent + " · " + request.title : request.title}
       className="mx-auto flex max-w-full shrink-0 flex-col rounded-[18px] will-change-transform"
     >
-      <ActivityPill icon="triangle-alert" iconClass="text-warning" label="Waiting for approval" fixed wide>
+      <ActivityPill icon="triangle-alert" iconClass="text-warning" label={t("Waiting for approval")} fixed wide>
         {/* A command taller than this scrolls here, so the answers below it stay on screen. */}
         <div
           data-permission-text=""
@@ -102,6 +107,7 @@ export function PermissionCard({
           <div className="flex w-full flex-wrap items-end gap-2" onKeyDown={onNoteKey}>
             <div className="min-w-48 flex-1">
               <Textarea
+                ref={noteField}
                 autoFocus
                 rows={1}
                 label={
@@ -116,7 +122,7 @@ export function PermissionCard({
               />
             </div>
             <Button size="sm" variant="secondary" disabled={busy} onClick={back}>
-              Back
+              {t("Back")}
             </Button>
             <Button size="sm" variant="primary" disabled={busy} onClick={() => void choose(noted.id, note)}>
               Send

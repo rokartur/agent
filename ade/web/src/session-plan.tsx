@@ -1,6 +1,7 @@
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { useLayoutEffect, useRef, useState } from "react";
+import { useTranslation } from "./internationalization";
 import { sessionAction, type SessionReply } from "./ipc";
 import { composing } from "./keys";
 
@@ -28,6 +29,7 @@ export function SessionPlan({
   error: string;
   close: () => void;
 }) {
+  const t = useTranslation();
   const [step, show] = useState<"plan" | "fresh" | "model">("plan");
   const [models, setModels] = useState<Choices>([]);
   const [levels, setLevels] = useState<Choices>([]);
@@ -170,7 +172,7 @@ export function SessionPlan({
                 </>
               )}
             </div>
-            {busy && <p role="status">Waiting for Agent…</p>}
+            {busy && <p role="status">{t("Waiting for Agent…")}</p>}
             {(error || failure) && (
               <p role="alert" className="text-danger">
                 {error || failure}
@@ -192,11 +194,11 @@ export function SessionPlan({
                     void navigator.clipboard.writeText(reply.text).catch(() => setFailure("Could not copy the plan."))
                   }
                 >
-                  Copy
+                  {t("Copy")}
                 </Button>
               )}
               <Button disabled={busy} onClick={ready ? close : back}>
-                {ready ? "Done" : "Back"}
+                {ready ? t("Done") : t("Back")}
               </Button>
             </div>
           </div>

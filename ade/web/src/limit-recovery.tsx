@@ -70,6 +70,7 @@ export function LimitRecoverySettings() {
 
 type Status = { due: number; attempt: number; canSnooze: boolean; reason: string | null };
 export function LimitRecovery({ id, seq, running }: { id: string; seq: number; running: boolean }) {
+  const t = useTranslation();
   const client = useQueryClient();
   const status = useQuery({
     queryKey: ["limit-recovery", id, seq],
@@ -97,7 +98,7 @@ export function LimitRecovery({ id, seq, running }: { id: string; seq: number; r
     <div className="mt-2 flex flex-col gap-2">
       {due > 0 ? (
         <p role="status">
-          Retry {attempt} of 3 scheduled for {new Date(due).toLocaleString()}. Keep the app open.
+          {t("Retry")} {attempt} of 3 scheduled for {new Date(due).toLocaleString()}. Keep the app open.
         </p>
       ) : (
         reason && <p>{reason}</p>
@@ -105,7 +106,7 @@ export function LimitRecovery({ id, seq, running }: { id: string; seq: number; r
       <div className="flex flex-wrap gap-2">
         {!reason && (
           <Button size="sm" disabled={act.isPending} onClick={() => act.mutate("resume")}>
-            Resume
+            {t("Resume")}
           </Button>
         )}
         {due > 0 ? (

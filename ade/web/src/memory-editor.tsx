@@ -2,6 +2,7 @@ import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { useHotkey } from "@tanstack/react-hotkeys";
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useTranslation } from "./internationalization";
 import { saveMemory } from "./ipc";
 import {
   closeMemory,
@@ -18,6 +19,7 @@ export function MemoryEditor() {
 }
 
 function Editor({ edit }: { edit: MemoryEdit }) {
+  const t = useTranslation();
   const file = edit.document;
   const [original] = useState(() => previewMemory(file.content));
   const [text, setText] = useState(original);
@@ -133,15 +135,15 @@ function Editor({ edit }: { edit: MemoryEdit }) {
               <div className="flex justify-end gap-2">
                 {error && (
                   <Button size="sm" variant="secondary" onClick={() => void copy()}>
-                    {copied ? "Copied" : "Copy edits"}
+                    {copied ? t("Copied") : "Copy edits"}
                   </Button>
                 )}
                 <Button size="sm" variant="secondary" disabled={saving} onClick={requestClose}>
-                  {status ? "Done" : "Cancel"}
+                  {status ? t("Done") : t("Cancel")}
                 </Button>
                 {!status && (
                   <Button size="sm" disabled={!changed || saving || !!error} onClick={() => void save()}>
-                    Save
+                    {t("Save")}
                   </Button>
                 )}
               </div>

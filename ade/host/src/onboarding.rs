@@ -117,6 +117,7 @@ fn update(app: &AppHandle, change: impl FnOnce(&mut Map<String, Value>) -> bool)
 
 /// Whether "/" shows the welcome page, with what the page keeps. A store already in use counts as set up and is
 /// recorded so, as T3 Code records it for a server that has projects.
+#[tauri::command]
 pub fn onboarding_state(app: AppHandle) -> Result<OnboardingState, String> {
     let onboarding = app.state::<Onboarding>();
     let _file = onboarding.file.lock().unwrap();
@@ -131,11 +132,13 @@ pub fn onboarding_state(app: AppHandle) -> Result<OnboardingState, String> {
 }
 
 /// Records the welcome page as done; the first time stays.
+#[tauri::command]
 pub fn onboarding_complete(app: AppHandle, keep_choices: Option<bool>) -> Result<OnboardingState, String> {
     update(&app, |state| state::finish(state, &clock::iso(store::now_ms()), keep_choices.unwrap_or(true)))
 }
 
 /// Keeps which found projects the user picked to import, so a later visit shows them picked.
+#[tauri::command]
 pub fn onboarding_selection_save(app: AppHandle, selection: ImportSelection) -> Result<OnboardingState, String> {
     let keys = || selection.keys.iter().chain(&selection.known_keys);
     if selection.keys.len().max(selection.known_keys.len()) > MAX_SELECTION_KEYS || keys().any(|key| key.len() > MAX_KEY_LENGTH) {
@@ -185,6 +188,7 @@ fn exclusions(store: &Store, home: &Path) -> scan::Exclusions {
 
 /// Reads the session history of the agents in `sources` (`claudeAgent`, `codex`, `pi`) for the folders worked in,
 /// newest first. Only what the user asked to look at is read, and nothing leaves the computer.
+#[tauri::command]
 pub async fn onboarding_scan(app: AppHandle, sources: Vec<String>) -> Result<ProjectScan, String> {
     let sources = self::sources(&sources)?;
     let home = std::env::home_dir().ok_or(NO_HOME)?;
@@ -212,6 +216,7 @@ fn commands(app: &AppHandle) -> Vec<(String, Vec<String>)> {
 
 /// Adds the folder at `path` as a project and brings in its conversations of the last 30 days from the agents in
 /// `sources`, each as an Agent thread that resumes the agent's own session by its id.
+#[tauri::command]
 pub async fn onboarding_import(app: AppHandle, path: String, sources: Vec<String>) -> Result<ImportOutcome, String> {
     let sources = self::sources(&sources)?;
     let home = std::env::home_dir().ok_or(NO_HOME)?;
@@ -298,6 +303,7 @@ fn provider(app: &AppHandle, id: &str) -> Result<crate::providers::ProviderEntry
 }
 
 /// Runs provider `id`'s install line, the one Settings → Providers shows, from Agent's catalog.
+#[tauri::command]
 pub fn onboarding_install_start(app: AppHandle, id: String) -> Result<InstallState, String> {
     let entry = provider(&app, &id)?;
     if entry.install.trim().is_empty() {
@@ -312,10 +318,12 @@ pub fn onboarding_install_start(app: AppHandle, id: String) -> Result<InstallSta
     Ok(onboarding.installs.start(&id, &entry.install, ade_core::log::redact))
 }
 
+#[tauri::command]
 pub fn onboarding_install_state(app: AppHandle, id: String) -> Option<InstallState> {
     app.state::<Onboarding>().installs.state(&id)
 }
 
+#[tauri::command]
 pub fn onboarding_install_cancel(app: AppHandle, id: String) -> Option<InstallState> {
     app.state::<Onboarding>().installs.cancel(&id)
 }
@@ -333,6 +341,7 @@ fn antigravity_answers(app: &AppHandle, account: &str) -> Result<(), String> {
 }
 
 /// Starts signing provider `id` in with `method` (its first way when None), under the account new sessions use.
+#[tauri::command]
 pub fn onboarding_auth_start(app: AppHandle, id: String, method: Option<String>) -> Result<AuthFlow, String> {
     let entry = provider(&app, &id)?;
     let command = crate::providers::provider_auth_command(app.state(), app.state(), app.state(), id.clone(), entry.default_account.clone(), crate::providers::AuthAction::Login, None)?;
@@ -345,20 +354,24 @@ pub fn onboarding_auth_start(app: AppHandle, id: String, method: Option<String>)
     app.state::<Onboarding>().flows.start_checked(&id, method.as_deref(), launch, sending, move || antigravity_answers(&handle, &account))
 }
 
+#[tauri::command]
 pub fn onboarding_auth_state(app: AppHandle, flow: String) -> Option<AuthFlow> {
     app.state::<Onboarding>().flows.state(&flow)
 }
 
 /// Opens the sign-in page the agent's CLI gave, on the user's click: only the link Rust holds opens.
+#[tauri::command]
 pub fn onboarding_auth_open(app: AppHandle, flow: String) -> Result<AuthFlow, String> {
     app.state::<Onboarding>().flows.open(&flow, &open_url)
 }
 
 /// Gives a waiting sign-in the code its page showed, or a key. Neither is kept or written anywhere but to the CLI.
+#[tauri::command]
 pub fn onboarding_auth_submit(app: AppHandle, flow: String, input: AuthInput) -> Result<AuthFlow, String> {
     app.state::<Onboarding>().flows.submit(&flow, input)
 }
 
+#[tauri::command]
 pub fn onboarding_auth_cancel(app: AppHandle, flow: String) -> Option<AuthFlow> {
     app.state::<Onboarding>().flows.cancel(&flow)
 }
@@ -376,6 +389,7 @@ pub(crate) fn open_url(url: &str) -> Result<(), String> {
 
 /// The star prompt's check, its Star and its Dismiss. A star found, a star made and the page opened all close the
 /// prompt for good, in every window.
+#[tauri::command]
 pub async fn onboarding_star(app: AppHandle, action: StarAction) -> Result<StarOutcome, String> {
     let closed = |starred: bool, opened: bool| StarOutcome { dismissed: true, starred, opened };
     match action {

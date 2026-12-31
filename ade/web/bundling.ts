@@ -4,6 +4,17 @@ import type { Plugin, Rolldown } from "vite";
 
 // How ade/web is split into files, and a check of every build against plans/ade-t3-evidence/bundling.md.
 
+/** `ADE_GALLERY`: 1 builds the @rokartur/ui gallery (`#/components`, NAV-20) into the app, 0 leaves it out, and
+ * without a value the command decides: the dev server has it, a build does not. */
+export function galleryFlag(value: string | undefined): boolean | undefined {
+  if (value === undefined || value === "") return undefined;
+  if (value === "1") return true;
+  if (value === "0") return false;
+  throw new Error(
+    `ADE_GALLERY is 1 to build the @rokartur/ui gallery or 0 to leave it out, not ${JSON.stringify(value)}`,
+  );
+}
+
 /** Matches a JavaScript module of one of `names`, packages or scopes (`@scope/*`). A package's CSS stays with the
  * module that imports it, so the cascade keeps the order it has without groups. */
 export function packages(...names: string[]) {
@@ -168,7 +179,7 @@ export type BundleReport = {
   outputs: Output[];
   /** Outputs over Vite's `chunkSizeWarningLimit`, JavaScript assets and CSS included. */
   over: (Output & { importers: string[] })[];
-  /** Properties a build must keep (no demos, grammars on demand, each page's own code and style order); a build fails
+  /** Properties a build must keep (NAV-20, grammars on demand, each page's own code and style order); a build fails
    * on any. */
   errors: string[];
 };
@@ -184,7 +195,7 @@ export type ModuleGraph = (id: string) => Pick<Rolldown.ModuleInfo, "importedIds
  * static imports of those scripts. A dynamic import is on demand. */
 export function bundleReport(
   bundle: Record<string, Chunk | Asset>,
-  { limit, graph }: { limit: number; graph?: ModuleGraph },
+  { limit, gallery, graph }: { limit: number; gallery: boolean; graph?: ModuleGraph },
 ): BundleReport {
   const files = Object.values(bundle);
   const chunks = new Map(files.filter((file): file is Chunk => file.type === "chunk").map((c) => [c.fileName, c]));
@@ -234,10 +245,18 @@ export function bundleReport(
   const errors: string[] = [];
   for (const chunk of chunks.values()) {
     const demo = chunk.moduleIds.find((id) => /[\\/]@rokartur[\\/]ui[\\/]demos[\\/]/.test(id));
-    if (demo) errors.push(`${chunk.fileName} carries ${demo}: a build leaves out the demos of @rokartur/ui`);
+    if (!gallery && demo)
+      errors.push(`${chunk.fileName} carries the gallery's ${demo}: a production build leaves out NAV-20's demos`);
     const grammar = chunk.moduleIds.find((id) => /[\\/]@shikijs[\\/](?:langs|themes)[\\/]/.test(id));
     if (startup.has(chunk.fileName) && grammar)
       errors.push(`${chunk.fileName} loads ${grammar} at startup: Shiki's grammars and themes load on demand`);
+  }
+  if (!gallery) {
+    for (const file of files) {
+      if (/(?:^|\/)components-page[-.]/.test(file.fileName) && file.fileName.endsWith(".css")) {
+        errors.push(`${file.fileName} is the gallery's style sheet: a production build leaves out NAV-20's demos`);
+      }
+    }
   }
   if (graph) for (const page of pages) errors.push(...pageErrors(page, chunks, graph));
   return { pages, outputs, over, errors };
@@ -318,10 +337,10 @@ function pageErrors(page: Page, chunks: Map<string, Chunk>, graph: ModuleGraph) 
 const kB = (bytes: number) => `${(bytes / 1000).toFixed(1)} kB`;
 
 /** After every build: what each page loads before its first frame, every output over Vite's chunk limit with the files
- * that load it, and a failed build when a demo or a grammar reaches a bundle where it does not belong,
+ * that load it, and a failed build when the gallery or a grammar reaches a production bundle where it does not belong,
  * a page loads another page's code or runs code early, or its style sheets change order. `ADE_BUNDLE_REPORT=<path>`
  * also writes the whole report as JSON there. */
-export function bundleCheck(): Plugin {
+export function bundleCheck({ gallery }: { gallery: boolean }): Plugin {
   let limit = 500;
   return {
     name: "ade-bundle-check",
@@ -330,7 +349,7 @@ export function bundleCheck(): Plugin {
       limit = config.build.chunkSizeWarningLimit;
     },
     writeBundle(_options, bundle) {
-      const report = bundleReport(bundle, { limit, graph: (id) => this.getModuleInfo(id) });
+      const report = bundleReport(bundle, { limit, gallery, graph: (id) => this.getModuleInfo(id) });
       const lines = report.pages.map(
         (page) =>
           `${page.html} loads ${page.js.length} scripts, ${kB(page.jsBytes)} (gzip ${kB(gzip(bundle, page.js))}), and ` +
@@ -344,6 +363,7 @@ export function bundleCheck(): Plugin {
               : ""),
         );
       }
+      lines.push(`gallery (NAV-20) ${gallery ? "built in: ADE_GALLERY=1 or the dev server" : "left out"}`);
       this.environment.logger.info(`\n[ade-bundle-check]\n${lines.join("\n")}`);
       // Vite warns about JavaScript chunks only; a style sheet the first frame waits for counts the same.
       for (const output of report.over) {

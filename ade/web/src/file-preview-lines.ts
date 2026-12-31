@@ -82,10 +82,6 @@ export class LineIndex {
     return this.closed + (open ? 1 : 0);
   }
 
-  get bytes() {
-    return this.total;
-  }
-
   get complete() {
     return this.done;
   }

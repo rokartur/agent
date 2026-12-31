@@ -115,6 +115,7 @@ fn denied(settings: bool, policy: &ade_core::policy::Policy) -> Option<String> {
 
 /// Returns the forwards this window owns in the chosen session. Starting one requires a known SSH route.
 /// A stop never needs that route to still work.
+#[tauri::command]
 pub fn browser_forward(
     webview: Window,
     browsers: State<Browsers>,

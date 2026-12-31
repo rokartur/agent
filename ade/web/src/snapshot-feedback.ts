@@ -83,7 +83,7 @@ export function snapshotSound(prefs: SnapPreferences) {
 
 /** The thumbnail is short lived. Do not retain the captured image in storage or browser history. */
 export function flySnapshot(file: File, target: HTMLElement | null) {
-  if (!target || !target.isConnected || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  if (!target || !target.isConnected || document.documentElement.dataset.reducedMotion === "true") return;
   const image = new Image();
   image.alt = "";
   image.setAttribute("aria-hidden", "true");

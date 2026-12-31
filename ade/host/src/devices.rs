@@ -812,11 +812,13 @@ async fn blocking<T: Send + 'static>(app: AppHandle, work: impl FnOnce(&Devices,
 }
 
 /// The settings, hosts, devices and open devices. Runs no device tool.
+#[tauri::command]
 pub async fn device_state(app: AppHandle) -> Result<DeviceState, String> {
     blocking(app, |devices, env| Ok(devices.state(env))).await
 }
 
 /// Changes "Use devices", "Agents can use devices" or the first run's state. Turning devices on lists them.
+#[tauri::command]
 pub async fn device_configure(app: AppHandle, change: DeviceConfigure) -> Result<DeviceState, String> {
     let listing = app.clone();
     let state = blocking(app, move |devices, env| devices.configure(env, &change)).await?;
@@ -829,15 +831,18 @@ pub async fn device_configure(app: AppHandle, change: DeviceConfigure) -> Result
     Ok(state)
 }
 
+#[tauri::command]
 pub async fn device_refresh(app: AppHandle, host: Option<String>) -> Result<DeviceState, String> {
     blocking(app, move |devices, env| devices.refresh(env, host.as_deref())).await
 }
 
+#[tauri::command]
 pub async fn device_open(app: AppHandle, thread: String, host: String, device: String, boot: Option<bool>) -> Result<DeviceSession, String> {
     blocking(app, move |devices, env| devices.open(env, &thread, &host, &device, boot.unwrap_or(true), false)).await
 }
 
 /// Closes a thread's device, or all of them; the device keeps running unless `shutdown`.
+#[tauri::command]
 pub async fn device_close(app: AppHandle, thread: String, host: Option<String>, device: Option<String>, shutdown: Option<bool>) -> Result<DeviceState, String> {
     blocking(app, move |devices, env| {
         devices.close(env, &thread, host.as_deref(), device.as_deref(), shutdown.unwrap_or(false))?;
@@ -846,6 +851,7 @@ pub async fn device_close(app: AppHandle, thread: String, host: Option<String>, 
     .await
 }
 
+#[tauri::command]
 pub async fn device_shutdown(app: AppHandle, host: String, device: String) -> Result<DeviceState, String> {
     blocking(app, move |devices, env| {
         devices.shutdown(env, &host, &device)?;
@@ -855,6 +861,7 @@ pub async fn device_shutdown(app: AppHandle, host: String, device: String) -> Re
 }
 
 /// Streams an opened device's screen to the calling window; the stream's id, for `device_stream_stop`.
+#[tauri::command]
 pub async fn device_stream_start(window: Window, app: AppHandle, thread: String, host: String, device: String, frames: Channel<Vec<u8>>, events: Channel<StreamEvent>) -> Result<u32, String> {
     let label = window.label().to_string();
     blocking(app, move |devices, env| {
@@ -864,37 +871,45 @@ pub async fn device_stream_start(window: Window, app: AppHandle, thread: String,
     .await
 }
 
+#[tauri::command]
 pub fn device_stream_stop(app: AppHandle, stream: u32) {
     app.state::<Devices>().stream_stop(stream);
 }
 
+#[tauri::command]
 pub async fn device_input(app: AppHandle, host: String, device: String, input: DeviceInput) -> Result<(), String> {
     blocking(app, move |devices, env| devices.input(env, &host, &device, &input)).await
 }
 
+#[tauri::command]
 pub async fn device_action(app: AppHandle, host: String, device: String, action: DeviceAction) -> Result<DeviceDetail, String> {
     blocking(app, move |devices, env| devices.action(env, &host, &device, &action)).await
 }
 
+#[tauri::command]
 pub async fn device_detail(app: AppHandle, host: String, device: String) -> Result<DeviceDetail, String> {
     blocking(app, move |devices, env| devices.detail(env, &host, &device)).await
 }
 
 /// Saves the screen as a PNG in Downloads.
+#[tauri::command]
 pub async fn device_screenshot(app: AppHandle, host: String, device: String) -> Result<Screenshot, String> {
     let downloads = app.downloads().ok_or("Agent cannot find your Downloads folder.")?;
     blocking(app, move |devices, env| devices.screenshot(env, &host, &device, &downloads)).await
 }
 
+#[tauri::command]
 pub async fn device_versions(app: AppHandle) -> Result<Vec<ToolVersion>, String> {
     blocking(app, |devices, env| devices.versions(env)).await
 }
 
 /// Logs in to a host once and says what it can run; a passed test carries the ticket `device_host_save` takes.
+#[tauri::command]
 pub async fn device_host_test(app: AppHandle, host: HostConfig) -> Result<HostTest, String> {
     blocking(app, move |devices, env| devices.host_test(env, &host)).await
 }
 
+#[tauri::command]
 pub async fn device_host_save(app: AppHandle, ticket: String) -> Result<DeviceState, String> {
     let listing = app.clone();
     let state = blocking(app, move |devices, env| devices.host_save(env, &ticket)).await?;
@@ -907,6 +922,7 @@ pub async fn device_host_save(app: AppHandle, ticket: String) -> Result<DeviceSt
     Ok(state)
 }
 
+#[tauri::command]
 pub async fn device_host_remove(app: AppHandle, id: String) -> Result<DeviceState, String> {
     blocking(app, move |devices, env| devices.host_remove(env, &id)).await
 }

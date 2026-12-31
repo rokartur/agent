@@ -72,6 +72,7 @@ fn active_project(cwd: Option<&str>) -> Option<&Path> {
     cwd.map(str::trim).filter(|cwd| !cwd.is_empty()).map(Path::new)
 }
 
+#[tauri::command]
 pub fn project_sources_info(store: State<Mutex<Store>>) -> SourcesInfo {
     let home = paths::home().map(|home| paths::display(&home)).unwrap_or_default();
     let store = store.lock().unwrap();
@@ -84,12 +85,14 @@ pub fn project_sources_info(store: State<Mutex<Store>>) -> SourcesInfo {
 }
 
 /// The subfolders of the folder `partial_path` names (`~/code/`), resolved like a typed project path.
+#[tauri::command]
 pub async fn project_browse(partial_path: String, cwd: Option<String>) -> Result<Listing, String> {
     let dir = paths::resolve(&partial_path, &paths::home()?, active_project(cwd.as_deref()))?;
     blocking(move || browse::list(&dir)).await?
 }
 
 /// Adds folder `path` as a project, making it first when `create` and it is missing.
+#[tauri::command]
 pub async fn project_add_folder(app: AppHandle, path: String, cwd: Option<String>, create: bool) -> Result<AddedFolder, String> {
     let folder = paths::resolve(&path, &paths::home()?, active_project(cwd.as_deref()))?;
     let shown = paths::display(&folder);
@@ -113,6 +116,7 @@ pub async fn project_add_folder(app: AppHandle, path: String, cwd: Option<String
 }
 
 /// Creates project `name` in a new repository under the projects root; `folder` is the palette's slug of the name.
+#[tauri::command]
 pub async fn project_create_new(app: AppHandle, name: String, folder: String, exact_folder: Option<bool>) -> Result<NewProject, String> {
     let root = projects_root(&app);
     let shown_name = name.trim().to_string();
@@ -127,6 +131,7 @@ pub async fn project_create_new(app: AppHandle, name: String, folder: String, ex
 }
 
 /// Registers the project at `destination` and starts cloning `remote_url` into it in the background.
+#[tauri::command]
 pub async fn project_clone_start(app: AppHandle, remote_url: String, destination: String, cwd: Option<String>, repository: Option<String>) -> Result<CloneSnapshot, String> {
     if destination.trim().is_empty() {
         return Err("Choose a destination path before cloning.".into());
@@ -145,11 +150,13 @@ pub async fn project_clone_start(app: AppHandle, remote_url: String, destination
 
 /// Every clone running, failed or cancelled (a restart's interrupted ones among them), and those done in the last 30
 /// seconds.
+#[tauri::command]
 pub async fn project_clones(app: AppHandle) -> Result<Vec<CloneSnapshot>, String> {
     let root = store_root(&app);
     blocking(move || clone::list(&root)).await
 }
 
+#[tauri::command]
 pub async fn project_clone_cancel(app: AppHandle, path: String) -> Result<CloneSnapshot, String> {
     let root = store_root(&app);
     blocking(move || {
@@ -159,6 +166,7 @@ pub async fn project_clone_cancel(app: AppHandle, path: String) -> Result<CloneS
     .await?
 }
 
+#[tauri::command]
 pub async fn project_clone_retry(app: AppHandle, path: String) -> Result<CloneSnapshot, String> {
     let root = store_root(&app);
     blocking(move || {
@@ -170,6 +178,7 @@ pub async fn project_clone_retry(app: AppHandle, path: String) -> Result<CloneSn
 
 /// Stops tracking a clone; an unfinished checkout is emptied. The project stays. A folder that also holds files the
 /// clone did not write keeps everything, and the clone stays, with the reason as the error.
+#[tauri::command]
 pub async fn project_clone_discard(app: AppHandle, path: String) -> Result<(), String> {
     let root = store_root(&app);
     blocking(move || {
@@ -180,15 +189,18 @@ pub async fn project_clone_discard(app: AppHandle, path: String) -> Result<(), S
 }
 
 /// Why a session in project `path` cannot start yet, for the composer: T3 Code's dispatch gate.
+#[tauri::command]
 pub async fn project_clone_block_reason(app: AppHandle, path: String) -> Result<Option<String>, String> {
     let root = store_root(&app);
     blocking(move || clone_block_reason(&root, &path).map(String::from)).await
 }
 
+#[tauri::command]
 pub async fn project_github_status() -> Result<GithubStatus, String> {
     blocking(|| github::status(&github::gh())).await
 }
 
+#[tauri::command]
 pub async fn project_github_lookup(repository: String) -> Result<GithubRepository, String> {
     blocking(move || github::lookup(&github::gh(), &repository)).await?
 }

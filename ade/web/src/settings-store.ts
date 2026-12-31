@@ -58,6 +58,8 @@ export interface DevicePreferences {
   readonly math: boolean;
   /** Whether a thread opens with its last prompt at the top (T3 Code's `openThreadsAtLastUserMessage`). */
   readonly openAtLastPrompt: boolean;
+  /** Where a click on a file in the chat opens it. */
+  readonly fileLinkOpenTarget: "dialog" | "panel";
   /**
    * Whether the sidebar shows the bots' panel over the sessions. The bots work on either way. While bots were in Labs
    * this was `bots`, off until turned on; that field stays unread, since its false was mostly nobody's choice.
@@ -99,6 +101,7 @@ export const DEFAULT_DEVICE_PREFERENCES: DevicePreferences = Object.freeze({
   wordWrap: true,
   math: false,
   openAtLastPrompt: false,
+  fileLinkOpenTarget: "dialog",
   showBots: true,
 });
 
@@ -148,6 +151,7 @@ export function parseDevicePreferences(text: string | null | undefined): {
     wordWrap,
     math,
     openAtLastPrompt,
+    fileLinkOpenTarget,
     showBots,
     version,
     ...rest
@@ -196,6 +200,7 @@ export function parseDevicePreferences(text: string | null | undefined): {
       wordWrap: wordWrap !== false,
       math: math === true,
       openAtLastPrompt: openAtLastPrompt === true,
+      fileLinkOpenTarget: fileLinkOpenTarget === "panel" ? "panel" : "dialog",
       showBots: showBots !== false,
     },
     rest,
@@ -351,6 +356,7 @@ const RESTORED: readonly (readonly [keyof DevicePreferences, string])[] = [
   ["resizeImageAttachments", "Resize image attachments"],
   ["sendShortcut", "Send shortcut"],
   ["followUpBehavior", "Follow-up behavior"],
+  ["fileLinkOpenTarget", "Open file links in"],
   ["openAtLastPrompt", "Open threads at your last message"],
   ["responseStreamingMode", "Response streaming"],
 ];

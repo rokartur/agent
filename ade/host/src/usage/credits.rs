@@ -139,6 +139,7 @@ fn outcome(value: &Value) -> Result<Value, String> {
     }
 }
 
+#[tauri::command]
 pub async fn usage_credits(store: State<'_, Mutex<Store>>, request: Value) -> Result<Value, String> {
     let name = request["account"].as_str().unwrap_or_default();
     let is_claude = request["provider"] == "claude";

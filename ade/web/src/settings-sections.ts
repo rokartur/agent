@@ -59,7 +59,7 @@ export interface SettingsSectionContext {
 export interface SettingsSectionDefinition extends SettingsSectionMeta {
   /** The section's content, under the page's scope sentence and generated rows. */
   readonly render?: (context: SettingsSectionContext) => ReactNode;
-  /** "fill" hands the section the whole column and its own scrolling, as Tools and Appearance take it. */
+  /** "fill" hands the section the whole column and its own scrolling, as Tools takes it. */
   readonly layout?: "page" | "fill";
   /** Whether Escape pressed inside the section is the section's own to handle. */
   readonly ownsEscape?: boolean;
@@ -188,8 +188,7 @@ const BUILT_IN: readonly SettingsSectionDefinition[] = [
     icon: "palette",
     scope: "device",
     generated: "Appearance",
-    // The appearance page scrolls itself and closes its editor, then the page, on Escape.
-    layout: "fill",
+    // The appearance page closes its editor, then the page, on Escape.
     ownsEscape: true,
     search: [
       {
@@ -285,6 +284,11 @@ const BUILT_IN: readonly SettingsSectionDefinition[] = [
         title: msg("Word wrap"),
         searchTerms: [msg("long lines code blocks diffs file previews")],
       },
+      {
+        id: "sidebar-row-layout",
+        title: msg("Sidebar thread rows"),
+        searchTerms: [msg("customize layout items branch environment provider pull request time spacer")],
+      },
     ],
   },
   {
@@ -352,6 +356,11 @@ const BUILT_IN: readonly SettingsSectionDefinition[] = [
         searchTerms: [
           msg("subagent side chat linked thread click right panel side panel main view command ctrl middle click"),
         ],
+      },
+      {
+        id: "file-link-open-target",
+        title: msg("Open file links in"),
+        searchTerms: [msg("click file path chip preview dialog popup modal right panel side panel")],
       },
       {
         id: "open-threads-at-last-user-message",
@@ -1110,6 +1119,7 @@ export function isAdvancedField(field: SettingField): boolean {
  */
 export const REPLACED_FIELDS: readonly string[] = [
   "language",
+  "appearance",
   "thread_details",
   "keep_awake",
   "resume_on_start",

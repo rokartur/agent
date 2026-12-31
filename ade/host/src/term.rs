@@ -199,11 +199,13 @@ fn plain_name(id: &str) -> bool {
 }
 
 /// Deletes what every terminal tab but `tabs` kept on disk.
+#[tauri::command]
 pub async fn term_forget(window: Window, tabs: Vec<String>) -> Result<(), String> {
     ade_core::terminal::forget_scrollback(&history_dir(&window), &tabs).map_err(|error| error.to_string())
 }
 
 /// The colors and font of the user's Ghostty, null without a config of it.
+#[tauri::command]
 pub async fn ghostty_look() -> Option<ade_core::ghostty::GhosttyLook> {
     ade_core::ghostty::load()
 }
@@ -212,6 +214,7 @@ pub async fn ghostty_look() -> Option<ade_core::ghostty::GhosttyLook> {
 /// `history`. An empty command is the user's login shell. When the program ends, after its last output, `exited` gets
 /// how: "Exited with code 0.".
 #[allow(clippy::too_many_arguments)]
+#[tauri::command]
 pub fn term_open(
     window: Window,
     terminals: State<Terminals>,
@@ -409,6 +412,7 @@ fn how_it_ended(status: std::io::Result<portable_pty::ExitStatus>) -> String {
     }
 }
 
+#[tauri::command]
 pub fn term_write(window: Window, terminals: State<Terminals>, id: u32, data: String) -> Result<(), String> {
     if let Some(term) = terminals.agent(&window, id) {
         term.write(data.as_bytes());
@@ -424,6 +428,7 @@ pub fn term_write(window: Window, terminals: State<Terminals>, id: u32, data: St
     pty.writer.write_all(data.as_bytes()).map_err(|error| error.to_string())
 }
 
+#[tauri::command]
 pub fn term_resize(window: Window, terminals: State<Terminals>, id: u32, cols: u16, rows: u16) -> Result<(), String> {
     if let Some(term) = terminals.agent(&window, id) {
         term.resize(cols, rows, 0, 0);
@@ -455,6 +460,7 @@ fn idle_shell(snapshot: &str, pid: u32) -> bool {
 }
 
 /// Check and close in one operation. Unknown process state keeps the terminal open.
+#[tauri::command]
 pub async fn term_settle(window: Window, terminals: State<'_, Terminals>, ids: Vec<u32>) -> Result<Vec<u32>, String> {
     #[cfg(not(unix))]
     {
@@ -502,6 +508,7 @@ pub async fn term_settle(window: Window, terminals: State<'_, Terminals>, ids: V
 }
 
 /// Dropping the PTY master hangs up its program.
+#[tauri::command]
 pub fn term_close(window: Window, terminals: State<Terminals>, id: u32) {
     terminals.1.lock().unwrap().remove(&(window.label().to_owned(), id));
     terminals.0.lock().unwrap().remove(&(window.label().to_owned(), id));

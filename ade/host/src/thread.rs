@@ -37,6 +37,7 @@ pub struct Transcript {
 }
 
 /// The records of session `id`, without those a rewind retired.
+#[tauri::command]
 pub fn session_records(store: State<Mutex<Store>>, sessions: State<crate::ipc::Sessions>, id: String) -> Result<Transcript, String> {
     let store = store.lock().unwrap();
     // The id names a file under the store, so only an indexed session's log is read.
@@ -65,6 +66,7 @@ pub fn session_records(store: State<Mutex<Store>>, sessions: State<crate::ipc::S
 }
 
 /// Remembers `seq` as the last record session `id`'s thread showed, when the thread is left.
+#[tauri::command]
 pub fn mark_seen(store: State<Mutex<Store>>, id: String, seq: u64) -> Result<(), String> {
     let mut store = store.lock().unwrap();
     let Some(mut meta) = store.session(&id) else { return Ok(()) };
@@ -75,6 +77,7 @@ pub fn mark_seen(store: State<Mutex<Store>>, id: String, seq: u64) -> Result<(),
     store.save_session(meta)
 }
 
+#[tauri::command]
 pub fn rename_session(store: State<Mutex<Store>>, id: String, title: String) -> Result<(), String> {
     let mut store = store.lock().unwrap();
     let mut meta = store.session(&id).ok_or_else(|| format!("no session {id}"))?;
@@ -83,12 +86,14 @@ pub fn rename_session(store: State<Mutex<Store>>, id: String, title: String) -> 
 }
 
 /// The files of session `id`'s folder, for the composer's `@` menu.
+#[tauri::command]
 pub async fn session_files(store: State<'_, Mutex<Store>>, id: String) -> Result<Vec<String>, String> {
     let cwd = store.lock().unwrap().session(&id).ok_or_else(|| format!("no session {id}"))?.cwd;
     ade_core::files::list(Path::new(&cwd))
 }
 
 /// An image attachment as a data URL, for its preview in a prompt's row; None for any other file.
+#[tauri::command]
 pub async fn attachment_preview(store: State<'_, Mutex<Store>>, path: String) -> Result<Option<String>, String> {
     let blobs = store.lock().unwrap().blobs();
     // Only the store's own attachments: a stored prompt must not read any file the window names.
@@ -130,7 +135,8 @@ pub fn draft_bytes(path: &str, offset: Option<u64>) -> Result<Vec<u8>, String> {
 }
 
 /// A stored upload is private to the draft that references it. A restored preview must not upload it twice.
-pub async fn draft_attachment(store: State<'_, Mutex<Store>>, sessions: State<'_, crate::ipc::Sessions>, id: String, path: String, offset: Option<u64>) -> Result<Vec<u8>, String> {
+#[tauri::command]
+pub async fn draft_attachment(store: State<'_, Mutex<Store>>, sessions: State<'_, crate::ipc::Sessions>, id: String, path: String, offset: Option<u64>) -> Result<tauri::ipc::Response, String> {
     {
         let store = store.lock().unwrap();
         let meta = store.session(&id).ok_or("This session is closed.")?;
@@ -145,12 +151,11 @@ pub async fn draft_attachment(store: State<'_, Mutex<Store>>, sessions: State<'_
             } else {
                 &bytes[..]
             };
-            return Ok(chunk.to_vec());
+            return Ok(tauri::ipc::Response::new(chunk.to_vec()));
         }
         crate::ipc::validate_attachments(&store, std::slice::from_ref(&path))?;
     }
-    let bytes = draft_bytes(&path, offset)?;
-    Ok(bytes)
+    draft_bytes(&path, offset).map(tauri::ipc::Response::new)
 }
 
 const DRAFT_FRESH: &str = "draft_fresh";
@@ -174,6 +179,7 @@ pub struct DraftFresh {
     pub value: bool,
 }
 
+#[tauri::command]
 pub fn save_draft(
     app: AppHandle,
     id: String,
@@ -228,6 +234,7 @@ pub enum RewindScope {
 
 /// A server owns its rewind points and file snapshots. For adapters with a local log the next
 /// prompt hands the remaining context to a new agent session.
+#[tauri::command]
 pub async fn rewind_session(app: AppHandle, id: String, nth: usize, scope: RewindScope, expected: String) -> Result<String, String> {
     let files = matches!(scope, RewindScope::Both | RewindScope::Code);
     let store = app.state::<Mutex<Store>>();
@@ -301,6 +308,7 @@ pub async fn rewind_session(app: AppHandle, id: String, nth: usize, scope: Rewin
 
 /// Ends "Summarize from here" while the model still writes. The conversation stays as it is, and so do the session's
 /// children and pull request watches, which a Stop of its turn would end.
+#[tauri::command]
 pub fn cancel_rewind(app: AppHandle, id: String) -> Result<(), String> {
     crate::ipc::cancel_one(&app.state::<crate::ipc::Sessions>(), &id)
 }
@@ -379,6 +387,7 @@ fn rewind_local(store: &mut Store, sessions: &crate::ipc::Sessions, mut meta: st
 
 /// Opens a link from session `id`'s thread: a web or mail link in the browser, a document in its app, any other file
 /// that exists only in its folder. `ade://session/` links the window opens itself.
+#[tauri::command]
 pub async fn open_link(store: State<'_, Mutex<Store>>, id: String, url: String) -> Result<(), String> {
     if ["https://", "http://", "mailto:"].iter().any(|scheme| url.starts_with(scheme)) {
         return crate::media::open_target(url.as_ref(), false);
@@ -389,6 +398,7 @@ pub async fn open_link(store: State<'_, Mutex<Store>>, id: String, url: String) 
 }
 
 /// Opens a link a terminal in `cwd` printed, as `open_link` opens one from a thread.
+#[tauri::command]
 pub async fn open_terminal_link(cwd: String, url: String) -> Result<(), String> {
     if url.starts_with("https://") || url.starts_with("http://") {
         return crate::media::open_target(url.as_ref(), false);

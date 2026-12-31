@@ -1,5 +1,7 @@
+import { getIndentUnit, indentString } from "@codemirror/language";
+import { EditorState } from "@codemirror/state";
 import { beforeEach, expect, test, vi } from "vitest";
-import { flushEditorDrafts, recoveryWriter } from "./file-editor";
+import { flushEditorDrafts, indentation, recoveryWriter } from "./file-editor";
 import { readEditorDraft, saveEditorDraft } from "./ipc";
 
 vi.mock("./ipc", () => ({ saveEditorDraft: vi.fn(), readEditorDraft: vi.fn() }));
@@ -8,6 +10,15 @@ const save = vi.mocked(saveEditorDraft);
 beforeEach(() => {
   save.mockReset();
   vi.mocked(readEditorDraft).mockReset();
+});
+
+test("a file indented with tabs goes on with tabs", () => {
+  const indent = (text: string) => {
+    const state = EditorState.create({ extensions: indentation(text) });
+    return indentString(state, getIndentUnit(state));
+  };
+  expect(indent("all:\n\tgo build\n")).toBe("\t");
+  expect(indent("a:\n  b: 1\n")).toBe("  ");
 });
 
 test("choosing disk releases a stale local copy without erasing a newer draft from another window", async () => {

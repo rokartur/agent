@@ -20,6 +20,7 @@ import {
 import type { BrowserAppearance } from "./browser-ipc";
 import { zoomLabel } from "./browser-keys";
 import { Icon } from "./icon";
+import { useTranslation } from "./internationalization";
 
 export const APPEARANCES: readonly { value: BrowserAppearance; label: string }[] = [
   { value: "system", label: "System" },
@@ -75,7 +76,7 @@ export function browserMenuEntries(tab: {
     { kind: "separator" },
     { kind: "zoom", label: "Zoom", disabled },
     { kind: "separator" },
-    ...(tab.profile ? [{ kind: "label", label: `Profile: ${tab.profile}` } as const] : []),
+    ...(tab.profile ? [{ kind: "label", label: tab.profile } as const] : []),
     item("clearCookies", "Clear cookies"),
     item("clearCache", "Clear cache"),
     { kind: "separator" },
@@ -103,14 +104,15 @@ export function BrowserMenu({
   /** One level in, one out, or back to 100% for 0. */
   onZoom: (step: 1 | -1 | 0) => void;
 }) {
+  const t = useTranslation();
   return (
     <Menu>
       <MenuTrigger
-        aria-label="More browser actions"
-        title="More"
-        className="rounded-md p-1.5 text-secondary hover:bg-surface-muted hover:text-foreground"
+        aria-label={t("More browser actions")}
+        title={t("More")}
+        className="flex size-6 flex-none items-center justify-center rounded-md text-secondary hover:bg-surface-muted hover:text-foreground aria-expanded:bg-surface-muted"
       >
-        <Icon name="ellipsis-vertical" />
+        <Icon name="ellipsis-vertical" className="size-3.5" />
       </MenuTrigger>
       <MenuContent align="end">
         {entries.map((entry, index) => {
@@ -121,13 +123,13 @@ export function BrowserMenu({
             case "label":
               return (
                 <MenuGroup key={key}>
-                  <MenuLabel className="max-w-64 truncate">{entry.label}</MenuLabel>
+                  <MenuLabel className="max-w-64 truncate">{t("Profile: {name}", { name: entry.label })}</MenuLabel>
                 </MenuGroup>
               );
             case "appearance":
               return (
                 <MenuSub key={key}>
-                  <MenuSubTrigger disabled={entry.disabled}>{entry.label}</MenuSubTrigger>
+                  <MenuSubTrigger disabled={entry.disabled}>{t(entry.label)}</MenuSubTrigger>
                   <MenuSubContent>
                     <MenuRadioGroup
                       value={appearance}
@@ -138,7 +140,7 @@ export function BrowserMenu({
                     >
                       {APPEARANCES.map((choice) => (
                         <MenuRadioItem key={choice.value} value={choice.value} closeOnSelect>
-                          {choice.label}
+                          {t(choice.label)}
                         </MenuRadioItem>
                       ))}
                     </MenuRadioGroup>
@@ -151,12 +153,12 @@ export function BrowserMenu({
                 <MenuItem
                   key={key}
                   value="zoom"
-                  label={entry.label}
+                  label={t(entry.label)}
                   disabled={entry.disabled}
                   closeOnSelect={false}
                   className="justify-between"
                 >
-                  <span>{entry.label}</span>
+                  <span>{t(entry.label)}</span>
                   <span className="flex items-center gap-1">
                     <button
                       type="button"
@@ -179,7 +181,7 @@ export function BrowserMenu({
                     </button>
                     <button
                       type="button"
-                      aria-label="Reset zoom"
+                      aria-label={t("Reset zoom")}
                       disabled={entry.disabled}
                       onClick={() => onZoom(0)}
                       className={ZOOM_BUTTON.replace("border border-border-subtle ", "")}
@@ -194,11 +196,11 @@ export function BrowserMenu({
                 <MenuItem
                   key={key}
                   value={entry.id}
-                  label={entry.label}
+                  label={t(entry.label)}
                   disabled={entry.disabled}
                   onSelect={() => onAction(entry.id)}
                 >
-                  {entry.label}
+                  {t(entry.label)}
                   {entry.shortcut && <MenuShortcut aria-hidden>{entry.shortcut}</MenuShortcut>}
                 </MenuItem>
               );

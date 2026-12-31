@@ -1,6 +1,10 @@
+import { tellUnsaved } from "./unsaved";
+
 /** A confirmed copy and the latest edit. Only one write per composer may be in flight, including on quit. */
 export type Draft = { text: string; paths: string[]; fresh?: boolean };
 const pending = new Set<DraftWriter>();
+const tellPending = () => tellUnsaved("drafts", pending.size > 0);
+tellPending();
 
 export async function flushDrafts() {
   await Promise.all([...pending].map((writer) => writer.flush()));
@@ -41,6 +45,7 @@ export class DraftWriter {
     if (sameDraft(this.latest, next)) return;
     this.latest = next;
     pending.add(this);
+    tellPending();
     // A native close can destroy a detached renderer before its timers or
     // pagehide run. Start IPC now. An in-flight flush drains the latest edit.
     if (timing === "immediate") {
@@ -70,5 +75,6 @@ export class DraftWriter {
       }
     }
     pending.delete(this);
+    tellPending();
   }
 }

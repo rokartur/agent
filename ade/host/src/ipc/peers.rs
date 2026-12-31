@@ -90,6 +90,7 @@ pub(super) fn require_target(meta: &SessionMeta) -> Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
 pub fn start_coordinator(store: State<Mutex<Store>>, source: String) -> Result<String, String> {
     let mut store = store.lock().unwrap();
     let from = store.session(&source).ok_or("Choose a project first.")?;

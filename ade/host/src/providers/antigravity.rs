@@ -254,6 +254,7 @@ fn download(app: &AppHandle, stopped: impl Fn() -> bool) -> Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
 pub async fn provider_antigravity_runtime(app: AppHandle, action: String, confirmed: bool) -> Result<Value, String> {
     crate::shell::task::spawn_blocking(move || {
         let state = app.state::<Mutex<Store>>();

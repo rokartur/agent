@@ -9,6 +9,7 @@ import {
   Fragment,
   useEffect,
   useRef,
+  type CSSProperties,
   type KeyboardEvent,
   type MouseEvent,
   type PointerEvent,
@@ -16,8 +17,10 @@ import {
 } from "react";
 import { Figure } from "./bots-figure";
 import { brands } from "./brands";
-import { projectGlyphs } from "./project-glyphs";
+import { groupGlyphs, projectGlyphs } from "./project-glyphs";
 import { Brand, Icon } from "./icon";
+import { useLocale, useTranslation } from "./internationalization";
+import type { IconName } from "../icons";
 import type { Status } from "./ipc";
 import {
   projectColor,
@@ -51,7 +54,7 @@ export type RowHandlers = {
   onRename: (id: string, title: string | null) => void;
   onStartRename?: (id: string) => void;
   onToggleChildren: (id: string, expand?: boolean) => void;
-  onDropFiles: (id: string, files: File[]) => void;
+  onDropFiles: (id: string, event: DragEvent) => void;
   /** A press on Settle, Un-settle or Wake, which a drag over more rows turns into a sweep (BAR-32). */
   onSweepStart: (id: string, action: SweepAction, event: PointerEvent) => void;
 };
@@ -67,6 +70,17 @@ export const STATUS_LABELS: Record<Status, string> = {
   asleep: "Asleep",
 };
 
+const STATUS_ICONS: Record<Status, [icon: IconName | null, tone: string]> = {
+  working: [null, "sb-tone-muted"],
+  starting: ["loader", "sb-tone-strong"],
+  needs_you: ["circle-question-mark", "sb-tone-warning"],
+  done: ["circle-check", "sb-tone-strong"],
+  failed: ["circle-x", "sb-tone-danger"],
+  waiting: ["bell", "sb-tone-muted"],
+  idle: ["message-circle", "sb-tone-muted"],
+  asleep: ["moon", "sb-tone-muted"],
+};
+
 /** `now`, `5m`, `3h`, `2d`: core's `ago`, for times the client keeps. */
 export function compactAgo(at: number, now: number) {
   const minutes = Math.max(0, Math.floor((now - at) / 60_000));
@@ -78,30 +92,11 @@ export function compactAgo(at: number, now: number) {
 
 /** One glyph per status, the same in a row, a card and the bell (BAR-26). */
 export function StatusGlyph({ status }: { status: Status }) {
-  const dot = (tone: string) => <span className={cn("sb-dot", tone)} />;
-  const ring = (tone: string) => <span className={cn("sb-ring", tone)} />;
-  const glyph = {
-    working: <Spinner />,
-    starting: ring("sb-tone-strong"),
-    needs_you: dot("sb-tone-warning"),
-    done: dot("sb-tone-strong"),
-    failed: dot("sb-tone-danger"),
-    waiting: <Icon name="bell" className="size-3.5" />,
-    idle: ring("sb-tone-muted"),
-    asleep: <Icon name="moon" className="size-3.5" />,
-  }[status];
+  const t = useTranslation();
+  const [icon, tone] = STATUS_ICONS[status];
   return (
-    <span
-      role="img"
-      aria-label={STATUS_LABELS[status]}
-      data-status={status}
-      className={cn(
-        "sb-glyph",
-        status === "working" && "sb-tone-info",
-        (status === "waiting" || status === "asleep") && "sb-tone-muted",
-      )}
-    >
-      {glyph}
+    <span role="img" aria-label={t(STATUS_LABELS[status])} data-status={status} className={cn("sb-glyph", tone)}>
+      {icon ? <Icon name={icon} className="size-3.5" /> : <Spinner />}
     </span>
   );
 }
@@ -218,8 +213,34 @@ export function ProjectMark({
   );
 }
 
+/** A color picked outside the palette, as the variable the palette's names set in sidebar.css. */
+export const customColor = (color: string | null | undefined) =>
+  color && /^#[a-f0-9]{6}$/i.test(color) ? ({ "--sb-color": color } as CSSProperties) : undefined;
+
+/** A thread group's icon in its color: a glyph, an emoji or a monogram. */
+export function GroupMark({ icon, color, className }: Pick<ThreadGroup, "icon" | "color"> & { className?: string }) {
+  const glyph = Object.values(groupGlyphs)
+    .flat()
+    .find((name) => icon === "iconly:" + name);
+  return (
+    <span
+      className={cn("sb-group-icon", className)}
+      data-color={color ?? undefined}
+      data-glyph={glyph}
+      style={customColor(color)}
+      aria-hidden
+    >
+      {icon && !icon.startsWith("iconly:") ? icon : <Icon name={glyph ?? "layers"} className="size-[1.15em]" />}
+    </span>
+  );
+}
+
+/** The accent a session kept for its agent, when it is a color. */
+export const agentColor = (accent: unknown) =>
+  typeof accent === "string" && /^#[a-f0-9]{6}$/i.test(accent) ? accent : undefined;
+
 function AgentMark({ agent, accent }: { agent: string; accent?: unknown }) {
-  const color = typeof accent === "string" && /^#[a-fA-F0-9]{6}$/.test(accent) ? accent : undefined;
+  const color = agentColor(accent);
   return (
     <span
       className="sb-agent"
@@ -242,6 +263,7 @@ function stopped(handler: () => void) {
 
 /** The title's field while renaming: Enter or leaving it saves, Escape keeps the old title (BAR-45). */
 function RenameField({ id, title, onRename }: { id: string; title: string; onRename: RowHandlers["onRename"] }) {
+  const t = useTranslation();
   const done = useRef(false);
   const finish = (value: string | null) => {
     if (done.current) return;
@@ -251,7 +273,7 @@ function RenameField({ id, title, onRename }: { id: string; title: string; onRen
   };
   return (
     <input
-      aria-label="Thread title"
+      aria-label={t("Thread title")}
       dir="auto"
       className="sb-rename"
       defaultValue={title}
@@ -289,6 +311,10 @@ export type ThreadCardProps = {
   /** The group's color behind an outline row (`sidebarThreadGroupTint`). */
   tint?: string | null;
   lastInGroup?: boolean;
+  /** The group's line leads through this row to the open thread, or ends at it. */
+  trail?: "through" | "end";
+  /** The open thread a folded group keeps, over the others. */
+  stacked?: boolean;
   /** ADE's toggle under a parent: its crew, or its folded children. */
   childToggle?: string | null;
   /** Picked by a settle sweep, or the row a drag lands on. */
@@ -302,7 +328,9 @@ export type ThreadCardProps = {
 };
 
 export function ThreadCard(props: ThreadCardProps) {
+  const t = useTranslation();
   const { row, section, variant, handlers, current } = props;
+  const locale = useLocale();
   const info = row.info;
   // A turn that runs, failed or needs the user outranks the wake that let it back.
   const woke = props.woke && (row.status === "idle" || row.status === "asleep" || row.status === "done");
@@ -311,12 +339,12 @@ export function ThreadCard(props: ThreadCardProps) {
   const recede = recedes(row, { current, picked: props.picked, woke: props.woke });
   const time =
     section === "snoozed"
-      ? snoozeWakeLabel(info?.sidebar.snoozedUntil, props.now)
+      ? snoozeWakeLabel(info?.sidebar.snoozedUntil, props.now, locale)
       : section === "settled" && typeof info?.sidebar.settledAt === "string"
         ? compactAgo(Date.parse(info.sidebar.settledAt), props.now)
         : row.ago;
   const glyph = woke ? (
-    <span role="img" aria-label="Woke" className="sb-glyph sb-tone-info">
+    <span role="img" aria-label={t("Woke")} className="sb-glyph sb-tone-info">
       <Icon name="bell" className="size-3" />
     </span>
   ) : (
@@ -328,8 +356,8 @@ export function ThreadCard(props: ThreadCardProps) {
   const controls = props.readOnly ? null : section === "snoozed" ? (
     <button
       type="button"
-      aria-label="Wake thread now"
-      title="Wake thread now"
+      aria-label={t("Wake thread now")}
+      title={t("Wake thread now")}
       className="sb-control"
       onPointerDown={sweep("unsnooze")}
       onClick={stopped(() => handlers.onWake(row.id))}
@@ -339,8 +367,8 @@ export function ThreadCard(props: ThreadCardProps) {
   ) : section === "settled" ? (
     <button
       type="button"
-      aria-label="Un-settle thread"
-      title="Un-settle thread"
+      aria-label={t("Un-settle thread")}
+      title={t("Un-settle thread")}
       className="sb-control"
       onPointerDown={sweep("unsettle")}
       onClick={stopped(() => handlers.onUnsettle(row.id))}
@@ -352,8 +380,8 @@ export function ThreadCard(props: ThreadCardProps) {
       {unsentDraft && (
         <button
           type="button"
-          aria-label="Discard draft"
-          title="Discard draft"
+          aria-label={t("Discard draft")}
+          title={t("Discard draft")}
           className="sb-control"
           onClick={stopped(() => handlers.onDiscard(row.id))}
         >
@@ -376,8 +404,8 @@ export function ThreadCard(props: ThreadCardProps) {
       </button>
       <button
         type="button"
-        aria-label="Settle thread"
-        title="Settle thread"
+        aria-label={t("Settle thread")}
+        title={t("Settle thread")}
         className="sb-control sb-settle"
         onPointerDown={sweep("settle")}
         onClick={stopped(() => handlers.onSettle(row.id))}
@@ -389,14 +417,14 @@ export function ThreadCard(props: ThreadCardProps) {
   const pin =
     pinned &&
     (props.readOnly ? (
-      <span role="img" aria-label="Pinned" className="sb-pin">
+      <span role="img" aria-label={t("Pinned")} className="sb-pin">
         <Icon name="pin" className="size-3" />
       </span>
     ) : (
       <button
         type="button"
-        aria-label="Unpin thread"
-        title="Unpin thread"
+        aria-label={t("Unpin thread")}
+        title={t("Unpin thread")}
         className="sb-pin"
         onClick={stopped(() => handlers.onUnpin(row.id))}
       >
@@ -404,7 +432,7 @@ export function ThreadCard(props: ThreadCardProps) {
       </button>
     ));
   const draftMark = unsentDraft && (
-    <span role="img" aria-label="Unsent draft" title="Unsent draft" className="sb-pen">
+    <span role="img" aria-label={t("Unsent draft")} title={t("Unsent draft")} className="sb-pen">
       <Icon name="pencil" className="size-3" />
     </span>
   );
@@ -415,7 +443,7 @@ export function ThreadCard(props: ThreadCardProps) {
   );
   const extraState = row.state && row.state !== STATUS_LABELS[row.status] ? row.state : null;
   const pressureMark = handlers.pressure?.includes(row.id) && (
-    <span role="img" aria-label="High resource use" title="High resource use">
+    <span role="img" aria-label={t("High resource use")} title={t("High resource use")}>
       <Icon name="triangle-alert" className="size-3.5 text-warning" />
     </span>
   );
@@ -495,7 +523,10 @@ export function ThreadCard(props: ThreadCardProps) {
       className={cn("sb-item", variant === "outline" && "sb-outline-item")}
       data-depth={props.depth ?? 0}
       data-last={props.lastInGroup ? "true" : undefined}
-      data-tint={props.tint ?? undefined}
+      data-color={props.tint ?? undefined}
+      data-trail={props.trail}
+      data-stacked={props.stacked ? "true" : undefined}
+      style={customColor(props.tint)}
     >
       {variant === "outline" && <span aria-hidden className="sb-connector" />}
       {node}
@@ -598,7 +629,7 @@ export function ThreadCard(props: ThreadCardProps) {
           )
         );
       case "subagents":
-        return row.childCount > 0 && <span>{row.childCount} subagents</span>;
+        return row.childCount > 0 && <span>{t("{count} subagents", { count: row.childCount })}</span>;
       case "pullRequest":
         return review ?? refs("pr");
       case "issues":
@@ -668,6 +699,7 @@ export function DraftRow({
   projectIcon?: string | null;
   handlers: RowHandlers;
 }) {
+  const t = useTranslation();
   const info = row.info;
   const count = info?.attachments ?? 0;
   const preview = info?.preview.trim() || (count ? `${count} ${count === 1 ? "attachment" : "attachments"}` : "");
@@ -715,8 +747,8 @@ export function DraftRow({
             <span className="sb-controls">
               <button
                 type="button"
-                aria-label="Discard draft"
-                title="Discard draft"
+                aria-label={t("Discard draft")}
+                title={t("Discard draft")}
                 className="sb-control"
                 onClick={stopped(() => handlers.onDiscard(row.id))}
               >
@@ -739,10 +771,11 @@ function Chevron({ expanded }: { expanded: boolean }) {
 }
 
 function Urgency({ status }: { status: Status }) {
+  const t = useTranslation();
   return (
     <span className="sb-urgency">
       <StatusGlyph status={status} />
-      <span className="sr-only">{STATUS_LABELS[status]}</span>
+      <span className="sr-only">{t(STATUS_LABELS[status])}</span>
     </span>
   );
 }
@@ -798,6 +831,7 @@ export function FolderHeader(props: {
   onMenu: (anchor: MenuAnchor) => void;
   onNewThread: () => void;
 }) {
+  const t = useTranslation();
   return (
     <div
       className="sb-folder"
@@ -824,14 +858,14 @@ export function FolderHeader(props: {
         <ProjectMark label={props.label} icon={props.icon} scratch={props.monogram === null} />
         {/* Named by what it shows, so the folded folder's status is heard too; an aria-label would hide it. */}
         <span className="sb-folder-name">{props.label}</span>
-        <span className="sr-only"> project</span>
+        <span className="sr-only"> {t("project")}</span>
         {props.pinned && (
-          <span role="img" aria-label="Pinned" className="sb-folder-pin">
+          <span role="img" aria-label={t("Pinned")} className="sb-folder-pin">
             <Icon name="pin" className="size-3" />
           </span>
         )}
         {props.hidden && (
-          <span role="img" aria-label="Hidden" className="sb-folder-pin">
+          <span role="img" aria-label={t("Hidden")} className="sb-folder-pin">
             <Icon name="eye-off" className="size-3" />
           </span>
         )}
@@ -845,8 +879,8 @@ export function FolderHeader(props: {
       </button>
       <button
         type="button"
-        aria-label={`New thread in ${props.label}`}
-        title={`New thread in ${props.label}`}
+        aria-label={t("New thread in {project}", { project: props.label })}
+        title={t("New thread in {project}", { project: props.label })}
         className="sb-folder-new"
         onClick={props.onNewThread}
       >
@@ -862,19 +896,25 @@ export function GroupHeader(props: {
   count: number;
   urgency: Status | null;
   tint: boolean;
+  /** Rows follow under the heading. */
+  open?: boolean;
   target?: boolean;
   /** In Pinned and Active a drag of the heading moves the group with its members (BAR-60). */
   draggable?: boolean;
   onToggle: () => void;
   onMenu: (anchor: MenuAnchor) => void;
 }) {
+  const t = useTranslation();
   const { group } = props;
   return (
     <div
       className="sb-group"
       data-group={group.id}
-      data-color={props.tint && group.color ? group.color : undefined}
+      data-color={group.color ?? undefined}
+      data-tint={props.tint && group.color ? "true" : undefined}
+      data-open={props.open ? "true" : undefined}
       data-drop={props.target ? "true" : undefined}
+      style={customColor(group.color)}
       draggable={props.draggable}
     >
       <button
@@ -887,21 +927,19 @@ export function GroupHeader(props: {
           props.onMenu({ x: event.clientX, y: event.clientY });
         }}
       >
-        <span className="sb-group-icon" aria-hidden>
-          {group.icon ?? <Icon name="layers" className="size-3.5" />}
-        </span>
+        <Chevron expanded={!group.collapsed} />
+        <GroupMark icon={group.icon} color={group.color} />
         <span className="sb-group-name">{group.name}</span>
         {group.collapsed && props.urgency ? (
           <Urgency status={props.urgency} />
         ) : (
           <span className="sb-count">{props.count}</span>
         )}
-        <Chevron expanded={!group.collapsed} />
       </button>
       <button
         type="button"
-        aria-label={`Group actions for ${group.name}`}
-        title={`Group actions for ${group.name}`}
+        aria-label={t("Group actions for {name}", { name: group.name })}
+        title={t("Group actions for {name}", { name: group.name })}
         className="sb-group-actions"
         onClick={(event) => props.onMenu(event.currentTarget)}
       >

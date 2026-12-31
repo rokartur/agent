@@ -632,7 +632,7 @@ const NUMPAD_OFF = [
 export function mainCode({ code, key }: { code: string; key: string }) {
   const digit = /^Numpad([0-9])$/.exec(code)?.[1];
   if (!digit) return code;
-  // Chromium on Wayland names a numpad digit "Unidentified" while Ctrl is held (pingdotgg/t3code#58050).
+  // On Wayland a numpad digit can come as "Unidentified" while Ctrl is held (pingdotgg/t3code#58050).
   return key === digit || key === "Unidentified" ? `Digit${digit}` : NUMPAD_OFF[Number(digit)]!;
 }
 

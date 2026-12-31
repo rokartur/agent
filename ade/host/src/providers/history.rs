@@ -56,6 +56,7 @@ impl Drop for Changing {
     }
 }
 
+#[tauri::command]
 pub async fn provider_sessions(store: State<'_, Mutex<Store>>, provider: String, account: String, cwd: String, selection: Option<String>, remove: Option<bool>) -> Result<Vec<NativeSession>, String> {
     let remove = remove.unwrap_or(false);
     let _changing = if selection.is_some() {

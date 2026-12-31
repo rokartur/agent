@@ -1,17 +1,21 @@
 import { Button } from "@rokartur/ui/button";
-import { useVirtualizer } from "@tanstack/react-virtual";
-import { PasswordResponses, type PDFDocumentProxy } from "pdfjs-dist";
+import { useVirtualizer, type Range as VisibleRange } from "@tanstack/react-virtual";
+import { PasswordResponses, type PDFDocumentProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { SaveFile } from "./file-download";
 import { Unlock, type Password } from "./file-password";
 import { stepMatch } from "./file-preview-find";
 import { findKeyHandler, usePreviewFocus } from "./file-preview-text";
+import { useRowCopy, withPinned } from "./file-row-copy";
 import { Icon } from "./icon";
+import { useTranslation } from "./internationalization";
+import { titledKey } from "./key-title";
 import {
   changeZoom,
   MAX_ZOOM,
   MIN_ZOOM,
   pageWidth,
+  pdfSelection,
   PDF_GAP,
   PDF_MAX_PAGES,
   PDF_SEARCH_LIMIT,
@@ -25,6 +29,7 @@ type Ready = { pdf: PDFDocumentProxy; width: number; ratio: number };
 type Status = { error: string } | { locked: Password } | { ready: Ready } | null;
 
 export default function PdfView({ session, path, bytes }: { session: string; path: string; bytes: Uint8Array }) {
+  const t = useTranslation();
   const [status, setStatus] = useState<Status>(null);
   useEffect(() => {
     let source: ReturnType<typeof openPdf> | undefined;
@@ -72,7 +77,7 @@ export default function PdfView({ session, path, bytes }: { session: string; pat
   if (!status)
     return (
       <p role="status" className="p-4 text-sm text-secondary">
-        Opening PDF…
+        {t("Opening PDF…")}
       </p>
     );
   if ("error" in status)
@@ -130,6 +135,7 @@ function Reader({
   path: string;
   document: Ready;
 }) {
+  const t = useTranslation();
   const identity = JSON.stringify([session, path]);
   const initial = useRef(positions.get(identity));
   const [zoom, setZoom] = useState(initial.current?.zoom ?? null);
@@ -142,6 +148,19 @@ function Reader({
   const [match, setMatch] = useState<number | null>(null);
   const [status, setStatus] = useState("");
   const index = useRef<Promise<string[]> | null>(null);
+  const pageTexts = useCallback(() => {
+    index.current ??= collectText(pdf).catch((error: unknown) => {
+      index.current = null;
+      throw error;
+    });
+    return index.current;
+  }, [pdf]);
+  const pinned = useRowCopy(scroller, {
+    count: pdf.numPages,
+    rows: "[data-index]",
+    rowOf: (row) => Number(row.dataset.index),
+    text: (span) => pageTexts().then((pages) => pdfSelection(pages, span)),
+  });
   usePreviewFocus(scroller, true, search);
   useLayoutEffect(() => {
     const node = scroller.current!;
@@ -157,6 +176,7 @@ function Reader({
   const scale = width / original;
   const rows = useVirtualizer({
     count: pdf.numPages,
+    rangeExtractor: useCallback((range: VisibleRange) => withPinned(range, pinned), [pinned]),
     estimateSize: () => Math.min(15_000, Math.max(32, width * ratio)) + PDF_GAP,
     getScrollElement: () => scroller.current,
     overscan: 1,
@@ -187,8 +207,7 @@ function Reader({
     }
     jump(position.current);
   }, [width, rows, jump, viewport]);
-  // CEF turns a trackpad pinch into a ctrl-wheel gesture. Only a non-passive
-  // wheel listener can keep it from also changing the zoom of the whole app.
+  // A trackpad pinch comes as a wheel turn with Ctrl (native.ts). Only a non-passive listener can take it.
   useLayoutEffect(() => {
     const node = scroller.current!;
     const wheel = (event: WheelEvent) => {
@@ -237,8 +256,7 @@ function Reader({
     let live = true;
     setStatus("Searching…");
     const timer = setTimeout(() => {
-      index.current ??= collectText(pdf);
-      void index.current.then(
+      void pageTexts().then(
         (text) => {
           if (!live) return;
           const found = searchablePages(text, query);
@@ -251,7 +269,6 @@ function Reader({
         },
         () => {
           if (!live) return;
-          index.current = null;
           setStatus("Could not search this PDF. Search supports up to 4 MiB of text.");
         },
       );
@@ -260,7 +277,7 @@ function Reader({
       live = false;
       clearTimeout(timer);
     };
-  }, [pdf, query, jump]);
+  }, [pageTexts, query, jump]);
   const move = (offset: number) => {
     const next = stepMatch(match, offset > 0 ? 1 : -1, results.length);
     if (next === null) return;
@@ -314,20 +331,20 @@ function Reader({
     >
       <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-y-1 border-b border-border px-1 py-1 text-xs">
         <span aria-live="polite" className="mr-auto px-1 whitespace-nowrap tabular-nums">
-          {current + 1} / {pdf.numPages} {pdf.numPages === 1 ? "page" : "pages"}
+          {current + 1} / {pdf.numPages} {pdf.numPages === 1 ? t("page") : t("pages")}
         </span>
         {controls.slice(0, 3).map(control)}
         <Button
           size="sm"
           variant="ghost"
           className="h-6! min-h-0! shrink-0 rounded-lg px-[7px] text-xs"
-          aria-label="Fit width"
+          aria-label={t("Fit width")}
           onClick={() => {
             setZoom(null);
             scroller.current?.scrollTo({ left: 0 });
           }}
         >
-          {zoom === null ? "Fit width" : Math.round(scale * 100) + "%"}
+          {zoom === null ? t("Fit width") : Math.round(scale * 100) + "%"}
         </Button>
         {control(controls[3])}
         <SaveFile session={session} path={path} />
@@ -337,15 +354,15 @@ function Reader({
           <div className="absolute right-3 top-2 w-[min(18rem,calc(100%-1.5rem))]">
             <div
               role="search"
-              aria-label="Find in PDF"
+              aria-label={t("Find in PDF")}
               className="flex h-9 min-w-0 items-center rounded-2xl border border-foreground/18 bg-surface-raised/84 pr-1 text-sm shadow-md backdrop-blur-md"
             >
               <input
                 ref={input}
                 role="searchbox"
                 type="text"
-                aria-label="Find in PDF"
-                placeholder="Find in PDF"
+                aria-label={t("Find in PDF")}
+                placeholder={t("Find in PDF")}
                 spellCheck={false}
                 autoComplete="off"
                 className="h-[26px] min-w-0 flex-1 bg-transparent pr-1.5 pl-[15px] text-sm outline-none"
@@ -368,7 +385,8 @@ function Reader({
                   <button
                     type="button"
                     className="ml-0.5 grid size-6 shrink-0 place-items-center rounded-full hover:bg-surface-muted disabled:opacity-50"
-                    aria-label="Next matching page"
+                    aria-label={t("Next matching page")}
+                    title={titledKey(t("Next matching page"), "enter")}
                     disabled={!results.length}
                     onClick={() => move(1)}
                   >
@@ -379,7 +397,8 @@ function Reader({
               <button
                 type="button"
                 className="ml-0.5 grid size-6 shrink-0 place-items-center rounded-full hover:bg-surface-muted"
-                aria-label="Close find"
+                aria-label={t("Close find")}
+                title={titledKey(t("Close find"), "escape")}
                 onClick={closeFind}
               >
                 <Icon name="close" />
@@ -397,6 +416,7 @@ function Reader({
         ref={scroller}
         tabIndex={0}
         role="region"
+        data-select-scope=""
         aria-keyshortcuts="Space Shift+Space"
         aria-label={path}
         className="min-h-0 min-w-0 flex-1 overflow-auto bg-foreground/[0.012] outline-none [scrollbar-gutter:stable] [scrollbar-width:thin]"

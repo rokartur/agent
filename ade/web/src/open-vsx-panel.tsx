@@ -4,8 +4,10 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { installThemes, searchThemes, type Extension } from "./open-vsx";
 import type { Theme } from "./appearance-themes";
+import { useTranslation } from "./internationalization";
 
 export function OpenVsxPanel({ existing, install }: { existing: Theme[]; install: (themes: Theme[]) => void }) {
+  const t = useTranslation();
   const [text, setText] = useState("");
   const [term, setTerm] = useState("");
   const [busy, setBusy] = useState<Extension | null>(null);
@@ -60,7 +62,7 @@ export function OpenVsxPanel({ existing, install }: { existing: Theme[]; install
           }}
         />
         <Button variant="secondary" size="sm" disabled={!text.trim() || !!busy || search.isFetching} onClick={submit}>
-          {search.isFetching ? "Searching…" : "Search"}
+          {search.isFetching ? "Searching…" : t("Search")}
         </Button>
       </div>
       {(error || search.error) && (
@@ -81,7 +83,7 @@ export function OpenVsxPanel({ existing, install }: { existing: Theme[]; install
               </div>
               {row === busy ? (
                 <Button variant="ghost" size="sm" onClick={() => active.current?.abort()}>
-                  Cancel
+                  {t("Cancel")}
                 </Button>
               ) : (
                 <Button

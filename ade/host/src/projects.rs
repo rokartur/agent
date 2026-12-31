@@ -15,6 +15,7 @@ pub struct ProjectEntry {
     pub pinned: bool,
 }
 
+#[tauri::command]
 pub fn projects(store: State<Mutex<Store>>, archived: Option<bool>) -> Vec<ProjectEntry> {
     let store = store.lock().unwrap();
     let pinned = store.settings(None).pinned_projects;
@@ -26,15 +27,18 @@ pub fn projects(store: State<Mutex<Store>>, archived: Option<bool>) -> Vec<Proje
         .collect()
 }
 
+#[tauri::command]
 pub fn set_project_archived(store: State<Mutex<Store>>, path: String, archived: bool) -> Result<bool, String> {
     ade_core::projects::set_archived(&mut store.lock().unwrap(), &path, archived)
 }
 
 /// The folders the user hid, also those only bots have.
+#[tauri::command]
 pub fn hidden_projects(store: State<Mutex<Store>>) -> Vec<String> {
     store.lock().unwrap().settings(None).hidden_projects
 }
 
+#[tauri::command]
 pub fn project_form(store: State<Mutex<Store>>, path: String) -> Form {
     ade_core::projects::form(&store.lock().unwrap(), &path)
 }
@@ -58,6 +62,7 @@ pub(super) fn check_parent(folder: &std::path::Path) -> Result<(), String> {
 }
 
 /// Adds folder `path` as a project with no session; its path as stored, which the window then shows.
+#[tauri::command]
 pub async fn add_project(store: State<'_, Mutex<Store>>, path: String) -> Result<String, String> {
     // Not canonicalize: the path of a link's target would match no session's folder.
     let folder = std::path::Path::new(path.trim());
@@ -79,6 +84,7 @@ pub async fn add_project(store: State<'_, Mutex<Store>>, path: String) -> Result
 
 /// Writes project `path`'s name (`field` None) or the override of its field `field`; empty text removes it. Whether
 /// anything was written.
+#[tauri::command]
 pub fn save_project_field(store: State<Mutex<Store>>, path: String, field: Option<u32>, text: String) -> Result<bool, String> {
     if field.is_some_and(|field| field as usize >= ade_core::projects::FIELDS.len()) {
         return Err(format!("No project field {field:?}"));
@@ -216,6 +222,7 @@ fn inspect_folders(project: &str, previous: Vec<String>, preview: Option<String>
 }
 
 /// A preview never attaches paths. Only the exact selection the user reviewed is saved.
+#[tauri::command]
 pub async fn project_folders(store: State<'_, Mutex<Store>>, project: String, preview: Option<String>, add: Option<Vec<String>>, remove: Option<String>) -> Result<Folders, String> {
     let previous = |store: &Store| -> Result<Vec<String>, String> {
         let settings = store.layers(&project).project;

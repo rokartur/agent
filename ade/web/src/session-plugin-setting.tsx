@@ -2,6 +2,7 @@ import { Button } from "@rokartur/ui/button";
 import { Input } from "@rokartur/ui/input";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { useRef, useState } from "react";
+import { useTranslation } from "./internationalization";
 import { composing } from "./keys";
 
 // CLI edit replies carry a command draft. Only open a field for the exact setting
@@ -38,6 +39,7 @@ export function PluginSetting({
   pending: boolean;
   error: string;
 }) {
+  const t = useTranslation();
   const [value, setValue] = useState(field.value);
   const input = useRef<HTMLInputElement>(null);
   const cancel = () => {
@@ -77,10 +79,10 @@ export function PluginSetting({
             )}
             <div className="flex justify-end gap-2">
               <Button type="button" disabled={pending} variant="secondary" onClick={cancel}>
-                Cancel
+                {t("Cancel")}
               </Button>
               <Button type="submit" disabled={pending}>
-                Save
+                {t("Save")}
               </Button>
             </div>
           </form>

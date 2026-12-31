@@ -88,7 +88,6 @@ export function useDiffDecoration(
   marks: boolean,
   match: DiffSearchMatch | null,
   authors: Record<string, number[]>,
-  virtual: boolean,
 ) {
   useLayoutEffect(() => {
     const list = listRef.current;
@@ -161,5 +160,5 @@ export function useDiffDecoration(
       clearMarks?.();
       if (active) current.delete(active);
     };
-  }, [listRef, needle, marks, match, authors, virtual]);
+  }, [listRef, needle, marks, match, authors]);
 }

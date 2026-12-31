@@ -1,12 +1,15 @@
 import { usePromptInput } from "@rokartur/ui/prompt-input";
-import { useLayoutEffect, useState } from "react";
+import { lazy, Suspense, useLayoutEffect, useState } from "react";
 import { createPortal } from "react-dom";
+import { cn } from "cn";
 import { Lightbox } from "./media-view";
 
-/** Opens a picture of the draft from its thumbnail, as a sent one opens. The library's strip has a preview only for
- * pasted text, so the button is put into each picture's card. */
-export function ImagePreviews() {
-  const { files, t, textareaRef } = usePromptInput("ImagePreviews");
+const AttachedFile = lazy(() => import("./attached-file"));
+
+/** Opens a file of the draft from its card: a picture as a sent one opens, any other as text. The library's strip has
+ * a preview only for pasted text, so the button is put into every other card. */
+export function FilePreviews() {
+  const { files, t, textareaRef } = usePromptInput("FilePreviews");
   const [cards, setCards] = useState<Element[]>([]);
   const [open, setOpen] = useState<string | null>(null);
   useLayoutEffect(() => {
@@ -23,13 +26,13 @@ export function ImagePreviews() {
       {cards.length === files.length &&
         files.map(
           (file, ix) =>
-            file.preview &&
+            !file.pasted &&
             createPortal(
               <button
                 type="button"
                 data-slot="attachment-trigger"
                 aria-label={t.preview(file.name)}
-                className="absolute inset-0 z-10 cursor-zoom-in rounded-[inherit]"
+                className={cn("absolute inset-0 z-10 rounded-[inherit]", file.preview && "cursor-zoom-in")}
                 onClick={() => setOpen(file.id)}
               />,
               cards[ix],
@@ -37,6 +40,11 @@ export function ImagePreviews() {
             ),
         )}
       {shown?.preview && <Lightbox src={shown.preview} name={shown.name} onClose={() => setOpen(null)} />}
+      {shown && !shown.preview && (
+        <Suspense fallback={null}>
+          <AttachedFile file={shown.file} close={() => setOpen(null)} />
+        </Suspense>
+      )}
     </>
   );
 }

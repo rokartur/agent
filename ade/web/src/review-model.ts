@@ -1,6 +1,8 @@
 import { normalizeFile, parsePatch, type DiffComment, type DiffFile, type DiffStatus } from "@rokartur/ui/diff-review";
 import type {
+  CheckoutInfo,
   CommitMode,
+  CommitSummary,
   DiffScope,
   EvalBuilderMode,
   EvalBuilderRequest,
@@ -229,6 +231,51 @@ export function scopeKey(mode: ReviewMode, scope: DiffScope, checkout: string | 
 /** Default scope when switching between `/changes` and `/git`. */
 export function defaultScopeForMode(mode: ReviewMode): DiffScope {
   return mode === "changes" ? { kind: "turn", turn_index: null } : { kind: "uncommitted" };
+}
+
+export const plural = (count: number, word: string) => `${count.toLocaleString()} ${word}${count === 1 ? "" : "s"}`;
+
+/** Changes of the agent and those of Git are read in different ways. */
+export const modeOf = (scope: DiffScope): ReviewMode =>
+  scope.kind === "turn" || scope.kind === "session" ? "changes" : "git";
+
+export const sameScope = (a: DiffScope, b: DiffScope) => scopeKey("git", a, null) === scopeKey("git", b, null);
+
+export function scopeName(scope: DiffScope, commits: CommitSummary[]): string {
+  switch (scope.kind) {
+    case "turn":
+      return scope.turn_index == null ? "Latest turn" : `Turn ${scope.turn_index + 1}`;
+    case "session":
+      return "This thread";
+    case "unstaged":
+      return "Unstaged";
+    case "staged":
+      return "Staged";
+    case "uncommitted":
+      return "Uncommitted";
+    case "branch":
+      return "Changes";
+    case "commit":
+      return commits.find(({ sha }) => sha === scope.sha)?.subject ?? "Commit";
+  }
+}
+
+/** "name (branch) [worktree] · 3", as a checkout is listed. */
+export function checkoutName(checkout: CheckoutInfo) {
+  const branch = checkout.detached ? "detached" : checkout.branch || "HEAD";
+  const linked = checkout.linked ? " [worktree]" : "";
+  const count = checkout.changed_count > 0 ? ` · ${checkout.changed_count}` : "";
+  return `${checkout.repo_name} (${branch})${linked}${count}`;
+}
+
+/** What cannot be seen in the diff itself. */
+export function snapshotNotes(snapshot: Pick<ReviewSnapshot, "detached" | "conflicts" | "truncated" | "omitted">) {
+  const notes: string[] = [];
+  if (snapshot.detached) notes.push("Detached HEAD.");
+  if (snapshot.conflicts.length) notes.push(`${plural(snapshot.conflicts.length, "file")} conflicted.`);
+  if (snapshot.truncated) notes.push("This preview exceeds the size limit. Changes shown are incomplete.");
+  if (snapshot.omitted > 0) notes.push(`${plural(snapshot.omitted, "untracked file")} left out.`);
+  return notes.join(" ");
 }
 
 /** Relocates draft line comments when a refreshed diff shifts line numbers while preserving excerpt text. */

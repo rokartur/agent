@@ -1,5 +1,5 @@
-// The browser tab: T3 Code's preview as a tab of the session's dock. The page is a native view that ade/host/src/
-// browser.rs lays over this tab's empty viewport, in a profile of its own and with no way into the app; this component
+// The browser tab: T3 Code's preview as a tab of the session's dock. The page is a native view that ade/src/
+// pages.rs lays over this tab's empty viewport, in a profile of its own and with no way into the app; this component
 // is its address bar, its buttons and what shows while there is no page. Anything that would overlap the page (a menu,
 // a dialog, a covered tab) hides it, since a native view always draws above the window's DOM.
 //
@@ -9,8 +9,8 @@
 
 import { Button } from "@rokartur/ui/button";
 import type { IconName } from "../icons";
-import { Input } from "@rokartur/ui/input";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { cn } from "cn";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { AnnotateDialog } from "./annotate-dialog";
 import {
@@ -76,11 +76,16 @@ import {
   type ViewportSetting,
   type ViewportSize,
 } from "./browser-viewport";
+import { usePageStill } from "./browser-still";
+import { isObscured, OVERLAY, tellPage } from "./browser-overlap";
 import { NoticeBar, PickBar, ProblemView, replacesPage, StartPage } from "./browser-views";
 import { attachToComposer } from "./composer-attachments";
 import { FindBar } from "./find-bar";
+import { GlyphButton } from "./forge-panel-parts";
 import { Icon, IconButton } from "./icon";
+import { useTranslation, interpolate, type Translate } from "./internationalization";
 import { openLink } from "./ipc";
+import { titledKey } from "./key-title";
 
 /**
  * A page to open in the tab, from a link or the footer's servers; `consumed` once the tab took it. `remember` puts it
@@ -137,8 +142,6 @@ export type BrowserTabProps = {
   agents?: readonly AgentBrowser[];
 };
 
-/** What a native view must not cover: the window's popups and dialogs. */
-const OVERLAY = '[role="dialog"]:not([data-panels]), [role="alertdialog"], [role="menu"], [role="listbox"]';
 const NOTICE_MS = 4_000;
 /** How long a page that was started again has to show itself before the tab says it stopped working. */
 const RECOVERY_SETTLE_MS = 5_000;
@@ -188,9 +191,9 @@ export function pagePlacement(
 }
 
 /** The find bar's count, as other find bars in the app show it. */
-export function findCount(query: string, found: FindResult | null) {
+export function findCount(query: string, found: FindResult | null, t: Translate = interpolate) {
   if (!query || !found) return "";
-  return found.matches === 0 ? "No matches" : `${found.active} of ${found.matches}`;
+  return found.matches === 0 ? t("No matches") : `${found.active} of ${found.matches}`;
 }
 
 export function BrowserTab({
@@ -208,6 +211,7 @@ export function BrowserTab({
   agent,
   agents,
 }: BrowserTabProps) {
+  const t = useTranslation();
   const front = active ?? true;
   const silent = muted ?? !!agent;
   // A new id for each native view: one closing frees its label only after a while.
@@ -265,7 +269,8 @@ export function BrowserTab({
   /** What the native view was last told to lay out at, as JSON; "null" is its own size, as a new view has it, and nothing is not known. */
   const emulated = useRef(agent ? "" : "null");
   /** Where the native view goes next, and what it lays out at then. A drag passes through many; only the last counts. */
-  const wanted = useRef<{ rect: BrowserBounds | null; size: string } | null>(null);
+  const wanted = useRef<{ rect: BrowserBounds | null; size: string; pictured: boolean } | null>(null);
+  const still = usePageStill(id);
   const recovery = useRef(INITIAL_CRASH_RECOVERY);
   const zoom = useRef(1);
   const timers = useRef<{ zoom?: ReturnType<typeof setTimeout>; notice?: ReturnType<typeof setTimeout> }>({});
@@ -381,6 +386,8 @@ export function BrowserTab({
         );
         sound.current = quiet;
         setOpened(true);
+        // The user asked for this page, so the keyboard goes into it. A tab put back leaves it where it is.
+        if (remember) await browserAction(id, { kind: "focus" });
       } finally {
         setArriving(false);
       }
@@ -440,7 +447,7 @@ export function BrowserTab({
     );
   const attach = (files: File[], done: string) => {
     const target = sessionRef.current;
-    if (!target) return setError("Open the browser from a session to attach to its message.");
+    if (!target) return setError(t("Open the browser from a session to attach to its message."));
     attachToComposer(target, files);
     show(done);
   };
@@ -566,6 +573,7 @@ export function BrowserTab({
     const pendingTimers = timers.current;
     const queue = pending;
     return () => {
+      tellPage(id, null);
       listeners.forEach(stopListening);
       clearTimeout(pendingTimers.zoom);
       clearTimeout(pendingTimers.notice);
@@ -632,6 +640,9 @@ export function BrowserTab({
   useEffect(() => {
     setFound(null);
   }, [url]);
+  const replaced = replacesPage(state?.problem ?? null);
+  // The picture is of the page that went out of sight, not of the next one.
+  useEffect(still.drop, [url, front, replaced, still.drop]);
 
   /** Runs `start` once the page has a place of some size: a tab that just came in front may not be laid out yet. */
   const whenPlaced = (start: () => void) => {
@@ -711,16 +722,15 @@ export function BrowserTab({
   }, [title]);
 
   const problem = state?.problem ?? null;
-  const hidden = covered || !front || !!drawing || !!comment || replacesPage(problem);
+  const hidden = covered || !front || !!drawing || !!comment || replaced;
   const place = () => {
     if (!opened) return;
-    const obscured = Array.from(document.querySelectorAll(OVERLAY)).some(
-      (element) => element.getClientRects().length > 0,
-    );
     const next = placement();
+    const obscured = !!next && isObscured(next.bounds);
     // On narrow windows the dock itself is a dialog. Only tabs behind its sheet are inert.
     const behindSheet = stage.current?.closest("[data-tab-content][inert]");
     const rect = hidden || behindSheet || obscured ? null : (next?.bounds ?? null);
+    tellPage(id, rect);
     // A page without a place keeps the size it was last laid out at. So does one an agent has out of sight, which the agent
     // may resize itself, and one a dialog holds, which answers nothing.
     const measured = next && (!shared || (rect && !shared.dialog));
@@ -732,7 +742,7 @@ export function BrowserTab({
       ? [JSON.stringify(ahead.rect), ahead.size]
       : [placed.current, emulated.current];
     if (aheadWhere === where && aheadSize === size) return;
-    wanted.current = { rect, size };
+    wanted.current = { rect, size, pictured: !!next && front && !behindSheet && !replaced };
     // The one already queued takes it.
     if (ahead) return;
     enqueue(async () => {
@@ -741,7 +751,7 @@ export function BrowserTab({
       // refused is not asked for again, and does not keep the place or a later size from it.
       for (let next = wanted.current; next; next = wanted.current) {
         wanted.current = null;
-        const { rect, size } = next;
+        const { rect, size, pictured } = next;
         const where = JSON.stringify(rect);
         try {
           if (emulated.current !== size) {
@@ -754,8 +764,17 @@ export function BrowserTab({
         try {
           if (placed.current !== where) {
             placed.current = where;
+            if (!rect && pictured) {
+              await still.take(id);
+              // What covered the page may have gone away meanwhile.
+              if (wanted.current) {
+                placed.current = "";
+                continue;
+              }
+            }
             await browserPlace(id, rect);
           }
+          if (rect) still.drop();
         } catch (cause) {
           failure ??= cause;
         }
@@ -796,9 +815,16 @@ export function BrowserTab({
     // rectangle disappears without a childList mutation, just as on reopen
     // it can acquire a rectangle without adding any nodes.
     const overlaySize = new ResizeObserver(again);
+    // It is put in its place after it was added.
+    const overlayPlace = new MutationObserver(again);
     const observeOverlays = () => {
       overlaySize.disconnect();
-      document.querySelectorAll(OVERLAY).forEach((overlay) => overlaySize.observe(overlay));
+      overlayPlace.disconnect();
+      for (const overlay of document.querySelectorAll(OVERLAY)) {
+        overlaySize.observe(overlay);
+        for (const placed of [overlay, overlay.parentElement!])
+          overlayPlace.observe(placed, { attributes: true, attributeFilter: ["style"] });
+      }
     };
     observeOverlays();
     const popups = new MutationObserver((changes) => {
@@ -817,6 +843,7 @@ export function BrowserTab({
     return () => {
       size.disconnect();
       overlaySize.disconnect();
+      overlayPlace.disconnect();
       position.disconnect();
       popups.disconnect();
       window.removeEventListener("resize", again);
@@ -920,8 +947,8 @@ export function BrowserTab({
         onMouseDown={(event) => {
           if (thumbDirection(event.button)) event.preventDefault();
         }}
-        // Chromium steps the window's own history on a thumb button unless the press is taken. Over the tab it is
-        // the page's, as it is over the page itself.
+        // WebView2 steps the window's own history on a thumb button unless the press is taken. Over the tab it is the
+        // page's.
         onMouseUp={(event) => {
           const direction = thumbDirection(event.button);
           if (!direction || event.defaultPrevented) return;
@@ -936,24 +963,34 @@ export function BrowserTab({
         data-browser-profile={(opened && viewProfile) || undefined}
         data-browser-device={opened && shownDevice ? `${shownDevice.width}x${shownDevice.height}` : undefined}
       >
-        <div className="flex flex-none items-center gap-1 border-b border-border-subtle px-2 py-1">
-          <ToolButton
-            label="Back"
-            icon="arrow-left"
-            disabled={!state?.canGoBack}
-            onClick={() => act({ kind: "back" })}
-          />
-          <ToolButton
-            label="Forward"
-            icon="arrow-right"
-            disabled={!state?.canGoForward}
-            onClick={() => act({ kind: "forward" })}
-          />
-          {loading ? (
-            <ToolButton label="Stop loading" icon="close" onClick={() => act({ kind: "stop" })} />
-          ) : (
-            <ToolButton label="Reload" icon="rotate-cw" disabled={!opened} onClick={() => act({ kind: "reload" })} />
-          )}
+        <div className="mb-3 flex h-7 flex-none items-center gap-1 px-2">
+          <div role="group" aria-label={t("Navigation")} className="flex flex-none gap-0.5">
+            <ToolButton
+              label={t("Back")}
+              keys={isMac() ? "mod+[" : "alt+left"}
+              icon="arrow-left"
+              disabled={!state?.canGoBack}
+              onClick={() => act({ kind: "back" })}
+            />
+            <ToolButton
+              label={t("Forward")}
+              keys={isMac() ? "mod+]" : "alt+right"}
+              icon="arrow-right"
+              disabled={!state?.canGoForward}
+              onClick={() => act({ kind: "forward" })}
+            />
+            {loading ? (
+              <ToolButton label={t("Stop loading")} icon="close" onClick={() => act({ kind: "stop" })} />
+            ) : (
+              <ToolButton
+                label={t("Reload")}
+                keys="mod+r"
+                icon="rotate-cw"
+                disabled={!opened}
+                onClick={() => act({ kind: "reload" })}
+              />
+            )}
+          </div>
           <form
             className="group/address relative min-w-0 flex-1"
             onSubmit={(event) => {
@@ -961,11 +998,10 @@ export function BrowserTab({
               open(address);
             }}
           >
-            <Input
+            <input
               ref={addressField}
-              label="Address"
-              hideLabel
-              placeholder="Search, or type an address or a file path"
+              aria-label={t("Address")}
+              placeholder={t("Search or enter URL")}
               spellCheck={false}
               autoCapitalize="off"
               autoCorrect="off"
@@ -975,20 +1011,23 @@ export function BrowserTab({
               onInput={() => (addressTyped.current = true)}
               onFocus={(event) => event.currentTarget.select()}
               onKeyDown={(event) => {
-                if (event.key !== "Escape") return;
+                if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
                 event.preventDefault();
                 setAddress(state?.shown ?? "");
                 addressTyped.current = false;
                 if (opened) act({ kind: "focus" });
                 else event.currentTarget.blur();
               }}
-              className={outsideAddress ? "min-h-7 pr-8 text-[13px]" : "min-h-7 text-[13px]"}
+              className={cn(
+                "h-7 w-full rounded-control border border-transparent bg-transparent px-2 text-sm text-foreground outline-none placeholder:text-muted hover:bg-surface-muted/40 focus:border-ring focus:bg-background",
+                outsideAddress && "pr-8",
+              )}
             />
             {outsideAddress && (
               <button
                 type="button"
-                aria-label="Open in system browser"
-                title="Open in system browser"
+                aria-label={t("Open in system browser")}
+                title={t("Open in system browser")}
                 onClick={() => outside(outsideAddress)}
                 className="absolute top-1/2 right-1 -translate-y-1/2 rounded-md p-1 text-secondary opacity-0 group-focus-within/address:opacity-100 group-hover/address:opacity-100 hover:bg-surface-muted hover:text-foreground focus-visible:opacity-100"
               >
@@ -1000,7 +1039,7 @@ export function BrowserTab({
             <Button
               variant="ghost"
               size="sm"
-              aria-label={`Reset zoom (${zoomLabel(currentZoom)})`}
+              aria-label={`${t("Reset zoom")} (${zoomLabel(currentZoom)})`}
               onClick={() => zoomTo(1)}
             >
               {zoomLabel(currentZoom)}
@@ -1009,19 +1048,19 @@ export function BrowserTab({
           {session && opened && (
             <>
               <ToolButton
-                label={picking ? "Stop picking an element" : "Pick an element for the message"}
+                label={picking ? t("Stop picking an element") : t("Pick an element for the message")}
                 icon="inspector"
                 pressed={picking}
                 onClick={() => togglePick(!picking)}
               />
               <ToolButton
-                label="Attach a screenshot"
+                label={t("Attach a screenshot")}
                 icon="camera"
                 disabled={capturing}
                 onClick={() => capture(false)}
               />
               <ToolButton
-                label="Draw on a screenshot"
+                label={t("Draw on a screenshot")}
                 icon="pencil"
                 disabled={capturing}
                 onClick={() => capture(true)}
@@ -1029,7 +1068,7 @@ export function BrowserTab({
             </>
           )}
           <span role="status" className="max-w-48 truncate text-xs text-secondary">
-            {capturing ? "Taking a screenshot…" : attached}
+            {capturing ? t("Taking a screenshot…") : attached}
           </span>
           <BrowserMenu
             entries={more}
@@ -1051,7 +1090,7 @@ export function BrowserTab({
             <span className="min-w-0 flex-1 truncate" title={error}>
               {error}
             </span>
-            <IconButton label="Dismiss" icon="close" onClick={() => setError("")} />
+            <IconButton label={t("Dismiss")} icon="close" onClick={() => setError("")} />
           </div>
         )}
         {picking && (
@@ -1069,7 +1108,7 @@ export function BrowserTab({
               label="Find in page"
               inputRef={findField}
               query={query}
-              count={findCount(query, found)}
+              count={findCount(query, found, t)}
               onQuery={(text) => {
                 setQuery(text);
                 find(text, true, false);
@@ -1112,6 +1151,23 @@ export function BrowserTab({
               />
             </>
           )}
+          {opened && still.url && !inPlace && (
+            <img
+              alt=""
+              src={still.url}
+              className="pointer-events-none absolute object-cover object-left-top"
+              style={
+                deviceLayout
+                  ? {
+                      left: deviceLayout.viewportX,
+                      top: deviceLayout.viewportY,
+                      width: deviceLayout.viewportWidth,
+                      height: deviceLayout.viewportHeight,
+                    }
+                  : { inset: 0, width: "100%", height: "100%" }
+              }
+            />
+          )}
           {!opened && (
             <StartPage
               recent={recent.data ?? []}
@@ -1135,7 +1191,7 @@ export function BrowserTab({
           onAttach={(files) => {
             setComment(null);
             if (sessionRef.current === comment.owner)
-              attach(files, "Attached the comment and screenshot to the message.");
+              attach(files, t("Attached the comment and screenshot to the message."));
           }}
         />
       )}
@@ -1153,31 +1209,31 @@ export function BrowserTab({
   );
 }
 
-/** An icon button that can be off, as the browser's history buttons are when there is nowhere to go. */
+/** A 24 px button whose tooltip names the key that does the same. */
 function ToolButton({
   label,
+  keys,
   icon,
   pressed,
   disabled,
   onClick,
 }: {
   label: string;
+  keys?: string;
   icon: IconName;
   pressed?: boolean;
   disabled?: boolean;
   onClick: () => void;
 }) {
   return (
-    <button
-      type="button"
-      aria-label={label}
-      title={label}
+    <GlyphButton
+      label={label}
+      title={keys ? titledKey(label, keys) : label}
+      icon={icon}
       aria-pressed={pressed}
       disabled={disabled}
       onClick={onClick}
-      className="rounded-md p-1.5 text-secondary hover:bg-surface-muted hover:text-foreground disabled:opacity-40 disabled:hover:bg-transparent aria-pressed:text-foreground"
-    >
-      <Icon name={icon} />
-    </button>
+      className="aria-pressed:text-foreground"
+    />
   );
 }

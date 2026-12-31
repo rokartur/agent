@@ -1,159 +1,49 @@
-//! What this device alone keeps of the interface, by key: which panels are open, widths, preferences, a page's last
-//! view. The keys and their JSON are those the interface always had, since it was a web page with `localStorage`; the
-//! first launch without one takes them over from there (`chromium`). Every window shares one store.
+//! What the interface kept on this device before it was a page in the system's web view: `window.json` of the versions on
+//! GPUI, the `localStorage` in Chromium's profile of those before. The page takes it over once, as it was.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
-
-use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, Global, Subscription, Task};
-use serde::{Serialize, de::DeserializeOwned};
+use std::path::Path;
 
 const FILE: &str = "window.json";
-/// A drag writes a width many times a second; the disk hears of the last.
-const SETTLE: Duration = Duration::from_millis(250);
+/// The file under this name has been taken over.
+const TAKEN: &str = "window.json.imported";
 
-pub struct Storage {
-    /// None keeps everything in memory: a bench or a test.
-    file: Option<PathBuf>,
-    values: BTreeMap<String, String>,
-    /// Gone when the window closes, as `sessionStorage` was.
-    passing: BTreeMap<String, String>,
-    saving: Option<Task<()>>,
-}
-
-/// The value of this key changed.
-pub struct Changed(pub String);
-
-impl EventEmitter<Changed> for Storage {}
-
-struct Shared(Entity<Storage>);
-
-impl Global for Shared {}
-
-/// Reads the store in `root`, None for one that only this process keeps.
-pub fn install(root: Option<&Path>, cx: &mut App) {
-    let file = root.map(|root| root.join(FILE));
-    let values = file.as_deref().map(read).unwrap_or_default();
-    let kept = cx.new(|_| Storage { file, values, passing: BTreeMap::new(), saving: None });
-    cx.on_app_quit(|cx| {
-        storage(cx).update(cx, |storage, _| storage.save());
-        async {}
-    })
-    .detach();
-    cx.set_global(Shared(kept));
-}
-
-fn read(file: &Path) -> BTreeMap<String, String> {
-    match ade_core::store::read_json::<BTreeMap<String, String>>(file) {
-        Ok(Some(values)) => values,
-        Ok(None) => {
-            let values = chromium::values().unwrap_or_else(|error| {
-                eprintln!("ade: the window's earlier choices could not be read: {error}");
-                BTreeMap::new()
-            });
-            // Written even when empty: the import happens once.
-            write(file, &values);
-            values
-        }
-        Err(error) => {
-            // The broken file stays for whoever repairs it, under another name: the next change writes a new one.
-            eprintln!("ade: {error}");
-            let _ = std::fs::rename(file, file.with_extension("json.broken"));
-            BTreeMap::new()
-        }
-    }
-}
-
-fn write(file: &Path, values: &BTreeMap<String, String>) {
-    let written = serde_json::to_value(values).map_err(|error| error.to_string()).and_then(|values| ade_core::store::write_json(file, &values));
-    if let Err(error) = written {
+/// A script that gives the page the values it has none of its own for; None when there is nothing to take over.
+pub fn takeover(root: &Path) -> Option<String> {
+    let file = root.join(FILE);
+    let kept = ade_core::store::read_json::<BTreeMap<String, String>>(&file).unwrap_or_else(|error| {
         eprintln!("ade: {error}");
-    }
-}
-
-pub fn storage(cx: &App) -> Entity<Storage> {
-    cx.global::<Shared>().0.clone()
-}
-
-pub fn get(key: &str, cx: &App) -> Option<String> {
-    cx.global::<Shared>().0.read(cx).values.get(key).cloned()
-}
-
-/// The value as JSON of `T`; None for none, or one another build wrote in a way this one cannot read.
-pub fn load<T: DeserializeOwned>(key: &str, cx: &App) -> Option<T> {
-    serde_json::from_str(&get(key, cx)?).ok()
-}
-
-pub fn set(key: &str, value: impl Into<String>, cx: &mut App) {
-    let value = value.into();
-    storage(cx).update(cx, |storage, cx| {
-        if storage.values.get(key) != Some(&value) {
-            storage.values.insert(key.into(), value);
-            storage.changed(key, cx);
-        }
+        None
     });
+    let values = match kept {
+        Some(values) => values,
+        None if root.join(TAKEN).exists() => return None,
+        None => chromium::values().unwrap_or_else(|error| {
+            eprintln!("ade: the window's earlier choices could not be read: {error}");
+            BTreeMap::new()
+        }),
+    };
+    (!values.is_empty()).then(|| script(&values))
 }
 
-pub fn save<T: Serialize>(key: &str, value: &T, cx: &mut App) {
-    match serde_json::to_string(value) {
-        Ok(value) => set(key, value, cx),
-        Err(error) => eprintln!("ade: {key}: {error}"),
+fn script(values: &BTreeMap<String, String>) -> String {
+    let values = serde_json::to_string(values).expect("texts are JSON");
+    format!("for (const [key, value] of Object.entries({values})) if (localStorage.getItem(key) === null) localStorage.setItem(key, value);")
+}
+
+/// The page has run the script.
+pub fn taken(root: &Path) {
+    let (file, taken) = (root.join(FILE), root.join(TAKEN));
+    if taken.exists() {
+        return;
+    }
+    let done = if file.exists() { std::fs::rename(&file, &taken) } else { std::fs::write(&taken, "{}") };
+    if let Err(error) = done {
+        eprintln!("ade: {}: {error}", taken.display());
     }
 }
 
-pub fn remove(key: &str, cx: &mut App) {
-    storage(cx).update(cx, |storage, cx| {
-        if storage.values.remove(key).is_some() {
-            storage.changed(key, cx);
-        }
-    });
-}
-
-/// Until the app quits: what a view keeps between two showings and no later run needs.
-pub fn passing(key: &str, cx: &App) -> Option<String> {
-    cx.global::<Shared>().0.read(cx).passing.get(key).cloned()
-}
-
-pub fn set_passing(key: &str, value: Option<String>, cx: &mut App) {
-    storage(cx).update(cx, |storage, _| match value {
-        Some(value) => drop(storage.passing.insert(key.into(), value)),
-        None => drop(storage.passing.remove(key)),
-    });
-}
-
-/// Calls `changed` whenever a key that starts with `prefix` changes.
-pub fn observe<V: 'static>(prefix: &'static str, cx: &mut Context<V>, mut changed: impl FnMut(&mut V, &str, &mut Context<V>) + 'static) -> Subscription {
-    let storage = storage(cx);
-    cx.subscribe(&storage, move |view, _, Changed(key), cx| {
-        if key.starts_with(prefix) {
-            changed(view, key, cx);
-        }
-    })
-}
-
-impl Storage {
-    fn changed(&mut self, key: &str, cx: &mut Context<Storage>) {
-        cx.emit(Changed(key.into()));
-        if self.file.is_none() || self.saving.is_some() {
-            return;
-        }
-        self.saving = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(SETTLE).await;
-            let _ = this.update(cx, |storage, _| storage.save());
-        }));
-    }
-
-    fn save(&mut self) {
-        if self.saving.take().is_some()
-            && let Some(file) = &self.file
-        {
-            write(file, &self.values);
-        }
-    }
-}
-
-/// The page's `localStorage` of the versions before, in the profile of the Chromium they ran in.
+/// The page's `localStorage` of the versions on Chromium, in the profile it ran in.
 mod chromium {
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
@@ -231,45 +121,15 @@ mod chromium {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
-    use std::rc::Rc;
-
-    use gpui_kit::TestAppContext;
-
     use super::*;
 
-    #[gpui_kit::test]
-    fn a_change_is_heard_and_reaches_the_disk(cx: &mut TestAppContext) {
-        let root = tempfile::tempdir().unwrap();
-        ade_core::store::write_json(&root.path().join(FILE), &serde_json::json!({ "kept": "1" })).unwrap();
-        cx.update(|cx| install(Some(root.path()), cx));
-        let heard = Rc::new(RefCell::new(Vec::new()));
-        let log = heard.clone();
-        let listener = cx.new(|cx| observe("panel:", cx, move |_: &mut Subscription, key, _| log.borrow_mut().push(key.to_string())));
-        cx.update(|cx| {
-            assert_eq!(get("kept", cx).as_deref(), Some("1"));
-            save("panel:a", &vec![1, 2], cx);
-            set("panel:a", "[1,2]", cx);
-            set("other", "x", cx);
-            assert_eq!(load::<Vec<u8>>("panel:a", cx), Some(vec![1, 2]));
-            assert_eq!(load::<bool>("panel:a", cx), None);
-            set_passing("p", Some("y".into()), cx);
-        });
-        cx.run_until_parked();
-        assert_eq!(*heard.borrow(), ["panel:a"]);
-        cx.executor().advance_clock(SETTLE * 2);
-        cx.run_until_parked();
-        let saved: BTreeMap<String, String> = ade_core::store::read_json(&root.path().join(FILE)).unwrap().unwrap();
-        assert_eq!(saved.keys().collect::<Vec<_>>(), ["kept", "other", "panel:a"]);
-        drop(listener);
-    }
-
     #[test]
-    fn a_broken_file_is_set_aside() {
+    fn the_windows_file_is_taken_over_once() {
         let root = tempfile::tempdir().unwrap();
-        let file = root.path().join(FILE);
-        std::fs::write(&file, "{").unwrap();
-        assert!(read(&file).is_empty());
-        assert_eq!(std::fs::read_to_string(root.path().join("window.json.broken")).unwrap(), "{");
+        ade_core::store::write_json(&root.path().join(FILE), &serde_json::json!({ "panel:open": "true" })).unwrap();
+        assert!(takeover(root.path()).unwrap().contains(r#"{"panel:open":"true"}"#));
+        taken(root.path());
+        assert!(!root.path().join(FILE).exists());
+        assert_eq!(takeover(root.path()), None);
     }
 }

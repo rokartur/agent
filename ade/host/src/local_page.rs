@@ -121,6 +121,7 @@ pub struct McpAppDocument {
 
 /// Serves an MCP App's document, as ade/web/src/mcp-app.ts built it with its policy and bootstraps, to a frame of the
 /// window that asks. The header repeats the policy with the sandbox and lets only the window's page frame it.
+#[tauri::command]
 pub async fn mcp_app_document(webview: Window, pages: State<'_, LocalPages>, html: String, csp: Option<McpAppCsp>) -> Result<McpAppDocument, String> {
     let window = own_window(&webview)?;
     if html.len() > MAX_DOCUMENT_BYTES {
@@ -144,6 +145,7 @@ pub async fn mcp_app_page(webview: Window, pages: State<'_, LocalPages>, html: S
 }
 
 /// Stops serving a document `mcp_app_document` or `mcp_app_page` gave the window.
+#[tauri::command]
 pub async fn mcp_app_release(webview: Window, pages: State<'_, LocalPages>, url: String) -> Result<(), String> {
     let window = own_window(&webview)?;
     let Some(server) = pages.running() else { return Ok(()) };

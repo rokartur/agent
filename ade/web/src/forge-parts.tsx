@@ -4,8 +4,10 @@ import { Button } from "@rokartur/ui/button";
 import { Input } from "@rokartur/ui/input";
 import { Markdown } from "@rokartur/ui/markdown";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ChoiceSelect } from "./choice-select";
 import type { ForgeConfirm } from "./forge-ipc";
 import { isWeb } from "./forge-model";
+import { useTranslation } from "./internationalization";
 import { openLink } from "./ipc";
 
 type Asked = { done: boolean; confirm: ForgeConfirm | null; message: string; posted?: number };
@@ -18,8 +20,11 @@ export type Confirmed = {
   message: string;
   /** The question Rust asked; nothing was done yet. */
   ask: ForgeConfirm | null;
-  /** Runs `call`; when Rust asks first, the bar shows and `confirm` runs it again with the token. */
-  run: <T extends Asked>(call: Call<T>, after?: (outcome: T) => void | Promise<void>) => Promise<void>;
+  /**
+   * Runs `call`; when Rust asks first, the bar shows and `confirm` runs it again with the token. One that is `sure` was
+   * confirmed on the page already, so the question is answered with yes.
+   */
+  run: <T extends Asked>(call: Call<T>, after?: (outcome: T) => void | Promise<void>, sure?: boolean) => Promise<void>;
   confirm: () => Promise<void>;
   cancel: () => void;
 };
@@ -30,14 +35,19 @@ export function useConfirmed(): Confirmed {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [ask, setAsk] = useState<ForgeConfirm | null>(null);
-  const pending = useRef<{ call: Call<Asked>; after?: (outcome: Asked) => void | Promise<void> } | null>(null);
+  const pending = useRef<{
+    call: Call<Asked>;
+    after?: (outcome: Asked) => void | Promise<void>;
+    sure?: boolean;
+  } | null>(null);
   const perform = useCallback(async (token?: string) => {
     const waiting = pending.current;
     if (!waiting) return;
     setBusy(true);
     setError("");
     try {
-      const outcome = await waiting.call(token);
+      let outcome = await waiting.call(token);
+      if (outcome.confirm && waiting.sure) outcome = await waiting.call(outcome.confirm.token);
       if (outcome.confirm) {
         setAsk(outcome.confirm);
       } else {
@@ -57,8 +67,8 @@ export function useConfirmed(): Confirmed {
     setBusy(false);
   }, []);
   const run = useCallback(
-    async <T extends Asked>(call: Call<T>, after?: (outcome: T) => void | Promise<void>) => {
-      pending.current = { call, after: after as (outcome: Asked) => void | Promise<void> };
+    async <T extends Asked>(call: Call<T>, after?: (outcome: T) => void | Promise<void>, sure?: boolean) => {
+      pending.current = { call, after: after as (outcome: Asked) => void | Promise<void>, sure };
       setMessage("");
       await perform();
     },
@@ -73,6 +83,7 @@ export function useConfirmed(): Confirmed {
 
 /** The question an action asks before it merges, closes, deletes or publishes. Escape cancels. */
 export function ConfirmBar({ state }: { state: Confirmed }) {
+  const t = useTranslation();
   const { ask, cancel } = state;
   useEffect(() => {
     if (!ask) return;
@@ -97,6 +108,7 @@ export function ConfirmBar({ state }: { state: Confirmed }) {
       {ask && (
         <div
           role="alertdialog"
+          data-takes-escape
           aria-label={ask.title}
           className="flex flex-wrap items-center gap-2 rounded-md border border-border p-2"
         >
@@ -105,10 +117,10 @@ export function ConfirmBar({ state }: { state: Confirmed }) {
             <span className="text-xs wrap-anywhere whitespace-pre-wrap text-secondary">{ask.detail}</span>
           </span>
           <Button variant="primary" disabled={state.busy} onClick={() => void state.confirm()}>
-            Confirm
+            {t("Confirm")}
           </Button>
           <Button variant="ghost" onClick={cancel}>
-            Cancel
+            {t("Cancel")}
           </Button>
         </div>
       )}
@@ -184,7 +196,7 @@ export function KindTab({ label, selected, onSelect }: { label: string; selected
   );
 }
 
-/** A native select with its options, as the page's filters are. */
+/** A select of the page's filters. */
 export function Pick({
   label,
   value,
@@ -196,16 +208,15 @@ export function Pick({
   options: (string | [value: string, label: string])[];
   onChange: (value: string) => void;
 }) {
+  const t = useTranslation();
   return (
-    <select aria-label={label} value={value} onChange={(event) => onChange(event.target.value)}>
-      {options.map((option) => {
-        const [each, shown] = typeof option === "string" ? [option, option] : option;
-        return (
-          <option key={each} value={each}>
-            {shown}
-          </option>
-        );
-      })}
-    </select>
+    <ChoiceSelect
+      label={label}
+      value={value}
+      options={options.map((option) =>
+        typeof option === "string" ? { value: option, label: option } : { value: option[0], label: t(option[1]) },
+      )}
+      onChange={onChange}
+    />
   );
 }

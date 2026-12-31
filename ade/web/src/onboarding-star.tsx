@@ -15,6 +15,7 @@ import {
   type ToastOptions,
 } from "@rokartur/ui/toast-stack";
 import { useEffect, useRef } from "react";
+import { useTranslation } from "./internationalization";
 import { onboardingError, onboardingState, starPrompt } from "./onboarding-ipc";
 import { starPromptSession } from "./onboarding-model";
 import { useOnboarding } from "./onboarding-route";
@@ -91,6 +92,7 @@ export function GitHubStarPrompt() {
 
 /** The prompt's own Dismiss, beside Star, as T3 Code shows it; the close button and Escape dismiss as well. */
 function DismissButton() {
+  const t = useTranslation();
   const { toast, dismiss } = useToastStackItem();
   if (toast.id !== TOAST_ID || toast.type !== "info") return null;
   return (
@@ -99,7 +101,7 @@ function DismissButton() {
       onClick={dismiss}
       className="-mt-1 h-7 flex-none rounded-full px-2.5 text-sm font-medium whitespace-nowrap text-secondary hover:bg-surface-muted hover:text-foreground"
     >
-      Dismiss
+      {t("Dismiss")}
     </button>
   );
 }
@@ -107,6 +109,7 @@ function DismissButton() {
 type Phase = "closed" | "asking" | "starring" | "done";
 
 function StarPromptHost() {
+  const t = useTranslation();
   const { toast, update, dismiss, count } = useToastStack();
   const onboarding = useOnboarding();
   const phase = useRef<Phase>("closed");
@@ -136,7 +139,7 @@ function StarPromptHost() {
     const star = (id: string) => {
       phase.current = "starring";
       // Updating the toast keeps it open after its action, which shows the work under way.
-      update(id, { type: "loading", title: "Starring…", action: undefined });
+      update(id, { type: "loading", title: t("Starring…"), action: undefined });
       void starPrompt("star").then(
         (outcome) => {
           if (phase.current !== "starring") return;
@@ -145,8 +148,8 @@ function StarPromptHost() {
           if (outcome.starred) {
             update(id, {
               type: "success",
-              title: "Thanks for the star!",
-              description: "It really helps Agent grow.",
+              title: t("Thanks for the star!"),
+              description: t("It really helps Agent grow."),
               duration: THANKS_MS,
               action: undefined,
             });
@@ -160,10 +163,10 @@ function StarPromptHost() {
           phase.current = "asking";
           update(id, {
             type: "info",
-            title: "Could not star Agent",
+            title: t("Could not star Agent"),
             description: onboardingError(error),
             duration: Infinity,
-            action: { label: "Try again", onClick: star },
+            action: { label: t("Try again"), onClick: star },
           });
         },
       );
@@ -171,10 +174,10 @@ function StarPromptHost() {
     const prompt: ToastOptions = {
       id: TOAST_ID,
       type: "info",
-      title: "Enjoying Agent?",
-      description: "Give us a star on GitHub to let us know!",
+      title: t("Enjoying Agent?"),
+      description: t("Give us a star on GitHub to let us know!"),
       duration: Infinity,
-      action: { label: "Star on GitHub", onClick: star },
+      action: { label: t("Star on GitHub"), onClick: star },
     };
     ask = () => {
       if (phase.current !== "closed" || starSession().isDismissed()) return false;
@@ -185,7 +188,7 @@ function StarPromptHost() {
     return () => {
       ask = null;
     };
-  }, [toast, update, dismiss]);
+  }, [toast, update, dismiss, t]);
 
   return null;
 }

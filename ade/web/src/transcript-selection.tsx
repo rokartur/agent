@@ -4,6 +4,7 @@ import { useEffect, useRef, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { IconName } from "../icons";
 import { Icon } from "./icon";
+import { useTranslation } from "./internationalization";
 import { loadPrefs } from "./media-prefs";
 import { CITATION_MAX } from "./transcript-model";
 
@@ -17,6 +18,7 @@ export type Picked = {
   /** From the selection's start to the end of its row's text: what "Read from here" reads. */
   rest: string;
   rect: { top: number; bottom: number; left: number; right: number };
+  range: Range;
 };
 
 /** KaTeX renders a formula as many text nodes. A drag can start or end inside any one of them.
@@ -61,6 +63,7 @@ export function pickSelection(scroller: HTMLElement): Picked | null {
     text,
     rest: selectionText(fragment),
     rect: { top: box.top, bottom: box.bottom, left: box.left, right: box.right },
+    range,
   };
 }
 
@@ -126,6 +129,7 @@ export function SelectionToolbar({
   actions: SelectionActions;
   toolbarRef: RefObject<HTMLDivElement | null>;
 }) {
+  const t = useTranslation();
   const tooLong = picked.text.length > CITATION_MAX;
   const above = picked.rect.top > 56;
   const center = (picked.rect.left + picked.rect.right) / 2;
@@ -159,7 +163,7 @@ export function SelectionToolbar({
     >
       {actions.onCite && (
         <ToolbarButton
-          icon="paperclip"
+          icon="quote"
           label={tooLong ? "Shorten selection" : "Cite"}
           name={tooLong ? "Selection is too long to cite" : "Cite selection in composer"}
           disabled={tooLong}
@@ -175,7 +179,7 @@ export function SelectionToolbar({
         />
       )}
       {actions.onReadFrom && <ToolbarButton icon="volume-2" label="Read from here" onClick={actions.onReadFrom} />}
-      <ToolbarButton icon="copy" label="Copy" onClick={actions.onCopy} />
+      <ToolbarButton icon="copy" label={t("Copy")} onClick={actions.onCopy} />
     </div>,
     document.body,
   );

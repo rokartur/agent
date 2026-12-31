@@ -1,3 +1,4 @@
+import { copiedFile, copiedFiles } from "./ipc";
 import { ATTACHMENT_LIMITS as limits, MIB as MiB, mediaKind, mimeFor } from "./media";
 const chunkSize = 256 * 1024;
 export type AnswerFilePolicy = { private: boolean; maxTotalBytes: number };
@@ -63,6 +64,48 @@ export function fileProblem(
     return "Private answers accept images and up to 1 MiB of UTF-8 text across all questions.";
   }
   return null;
+}
+
+/** WebKitGTK names a list of copied files and gives neither the files nor their addresses: only the host reads them. */
+export const hidesFiles = (data: DataTransfer) =>
+  !data.files.length &&
+  data.types.includes("text/uri-list") &&
+  !data.getData("text/uri-list") &&
+  !data.getData("text/plain");
+
+/** The copied files a message can carry, and the paths of the rest: folders, and files too large to read here. */
+export async function copiedForMessage(): Promise<{ files: File[]; paths: string[] }> {
+  const files: File[] = [];
+  const paths: string[] = [];
+  for (const path of await copiedFiles()) {
+    const bytes = await copiedFile(path).catch(() => null);
+    // `copied_file` stops one byte after the limit.
+    if (!bytes || bytes.byteLength > limits.other) paths.push(path);
+    else {
+      const name = path.slice(path.lastIndexOf("/") + 1);
+      files.push(new File([bytes], name, { type: mimeFor(name) }));
+    }
+  }
+  return { files, paths };
+}
+
+/** The files a file manager copied, else the clipboard's pictures. Folders and what cannot be read are left out. */
+export async function clipboardFiles(): Promise<File[]> {
+  // The mobile page has no `copied_files`; its clipboard still has pictures.
+  const paths = await copiedFiles().catch(() => []);
+  const files: File[] = [];
+  for (const path of paths) {
+    const bytes = await copiedFile(path).catch(() => null);
+    const name = path.slice(path.lastIndexOf("/") + 1);
+    if (bytes) files.push(new File([bytes], name, { type: mimeFor(name) }));
+  }
+  // Finder also puts the icon of a copied file on the clipboard, as a picture.
+  if (paths.length) return files;
+  for (const item of await navigator.clipboard.read()) {
+    const type = item.types.find((type) => type.startsWith("image/"));
+    if (type) files.push(new File([await item.getType(type)], "clipboard." + type.slice(6), { type }));
+  }
+  return files;
 }
 
 export type AnswerChunk = {

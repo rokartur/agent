@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { initialSession, rememberSession } from "./navigation";
+import { bottomLimits, clampWidth, initialSession, rememberSession } from "./navigation";
 
 test("the selected session wins over a newer terminal message after a restart", () => {
   const values = new Map<string, string>();
@@ -31,4 +31,20 @@ test("the selected session wins over a newer terminal message after a restart", 
   };
   expect(initialSession([side, source, main], broken)).toBe("source");
   expect(() => rememberSession(source, broken)).not.toThrow();
+});
+
+test("the sidebar leaves the panes 640 px and keeps its foot in one line", () => {
+  expect(clampWidth(100, 1440)).toBe(276);
+  expect(clampWidth(2000, 1440)).toBe(800);
+  expect(clampWidth(500, 700)).toBe(276);
+});
+
+test("the dock below leaves the conversation room in a low window", () => {
+  const limits = [780, 360, 1000, 240].map((viewport) => bottomLimits(viewport, viewport - 52));
+  expect(limits).toEqual([
+    [180, 568],
+    [148, 148],
+    [180, 750],
+    [28, 28],
+  ]);
 });

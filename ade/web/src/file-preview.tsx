@@ -35,6 +35,7 @@ import { parseNotebook, type Notebook } from "./file-preview-notebook";
 import { MarkdownReview } from "./file-review";
 import { findKeyHandler, usePreviewFocus } from "./file-preview-text";
 import { FindBar } from "./find-bar";
+import { useTranslation } from "./internationalization";
 
 /** Opens another project file from a preview (a Markdown link). */
 export type OpenPath = (path: string, line?: number, column?: number) => void;
@@ -55,10 +56,11 @@ function Failure({ children }: { children: ReactNode }) {
   );
 }
 
-function Loading({ label = "Loading…" }: { label?: string }) {
+function Loading({ label }: { label?: string }) {
+  const t = useTranslation();
   return (
     <p role="status" className="p-4 text-sm text-secondary">
-      {label}
+      {label ?? t("Loading…")}
     </p>
   );
 }
@@ -187,6 +189,9 @@ export function FontViewer({ session, stat, revision }: { session: string; stat:
   return (
     <div
       data-file-preview="font"
+      tabIndex={0}
+      role="group"
+      aria-label="Font preview"
       className="min-h-0 flex-1 overflow-auto p-8 leading-[1.4] [overflow-wrap:anywhere]"
       style={style}
     >
@@ -381,8 +386,14 @@ const FileHtml = lazy(() => import("./file-html"));
 const FileMermaid = lazy(() => import("./file-mermaid"));
 
 export function MermaidViewer({ session, stat, revision }: { session: string; stat: PreviewStat; revision: number }) {
+  const t = useTranslation();
   const { bytes, error } = useBytes(session, stat.path, stat.size, revision, 65536);
-  if (error) return <Failure>{error} Show Mermaid source to inspect it.</Failure>;
+  if (error)
+    return (
+      <Failure>
+        {error} {t("Show Mermaid source to inspect it.")}
+      </Failure>
+    );
   if (!bytes) return <Loading />;
   return (
     <Suspense fallback={<Loading />}>

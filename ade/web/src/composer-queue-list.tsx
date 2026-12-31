@@ -15,6 +15,7 @@ import {
   type QueuedEntry,
 } from "./composer-queue";
 import { Icon } from "./icon";
+import { useTranslation } from "./internationalization";
 
 type Props<F> = {
   state: QueueState<F>;
@@ -70,6 +71,7 @@ export function QueueList<F>({
   onMove,
   onResume,
 }: Props<F>) {
+  const t = useTranslation();
   const listId = useId();
   const [unfolded, unfold] = useState(false);
   const total = state.entries.length;
@@ -87,26 +89,26 @@ export function QueueList<F>({
       className="composer-queue flex min-w-0 flex-col gap-1 px-1 pt-1"
     >
       <div className="flex min-h-6 items-center gap-2 px-2 text-xs text-muted">
-        <span aria-live="polite">{queueHeader(total)}</span>
+        <span aria-live="polite">{queueHeader(total, t)}</span>
         {state.paused && (
           <>
             <span data-queue-paused="" className="rounded-full border border-border px-1.5 text-secondary">
-              Paused
+              {t("Paused")}
             </span>
             <Button size="xs" variant="ghost" className="ms-auto" onClick={onResume}>
-              Resume
+              {t("Resume")}
             </Button>
           </>
         )}
       </div>
-      <ol id={listId} aria-label="Queued messages" className="flex min-w-0 flex-col gap-1">
+      <ol id={listId} aria-label={t("Queued messages")} className="flex min-w-0 flex-col gap-1">
         {shown.map((entry) => {
           const position = state.entries.indexOf(entry) + 1;
           const editing = state.editing?.id === entry.id;
           return (
             <li
               key={entry.id}
-              aria-label={entryLabel(position, total)}
+              aria-label={entryLabel(position, total, t)}
               aria-posinset={position}
               aria-setsize={total}
               aria-current={editing ? "true" : undefined}
@@ -131,9 +133,14 @@ export function QueueList<F>({
               <div className="flex shrink-0 items-center gap-0.5">
                 {editing ? (
                   <>
-                    <span className="px-1 text-xs text-muted">Editing in the composer</span>
-                    <Button size="xs" variant="ghost" aria-label="Cancel editing queued message" onClick={onCancelEdit}>
-                      Cancel
+                    <span className="px-1 text-xs text-muted">{t("Editing in the composer")}</span>
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      aria-label={t("Cancel editing queued message")}
+                      onClick={onCancelEdit}
+                    >
+                      {t("Cancel")}
                     </Button>
                   </>
                 ) : (
@@ -141,13 +148,13 @@ export function QueueList<F>({
                     {total > 1 && (
                       <>
                         <Tool
-                          label="Move queued message up"
+                          label={t("Move queued message up")}
                           icon="arrow-up"
                           disabled={position === 1}
                           onClick={() => onMove(entry.id, -1)}
                         />
                         <Tool
-                          label="Move queued message down"
+                          label={t("Move queued message down")}
                           icon="arrow-down"
                           disabled={position === total}
                           onClick={() => onMove(entry.id, 1)}
@@ -157,21 +164,21 @@ export function QueueList<F>({
                     <Button
                       size="xs"
                       variant="ghost"
-                      aria-label="Send now"
+                      aria-label={t("Send now")}
                       title={sendNowTitle(entry)}
                       onClick={() => onSendNow(entry)}
                     >
-                      Send now
+                      {t("Send now")}
                       {position === 1 && shortcut ? <KbdGroup keys={shortcut} className="ms-1" /> : null}
                     </Button>
                     <Tool
-                      label="Edit queued message"
-                      title="Edit in the composer"
+                      label={t("Edit queued message")}
+                      title={t("Edit in the composer")}
                       icon="pencil"
                       disabled={state.editing !== null}
                       onClick={() => onEdit(entry)}
                     />
-                    <Tool label="Remove from queue" icon="close" onClick={() => onRemove(entry.id)} />
+                    <Tool label={t("Remove from queue")} icon="close" onClick={() => onRemove(entry.id)} />
                   </>
                 )}
               </div>
@@ -189,7 +196,7 @@ export function QueueList<F>({
           className="self-start rounded-md px-2 py-0.5 text-xs text-secondary hover:bg-surface-muted hover:text-foreground disabled:opacity-50"
           onClick={() => unfold(!open)}
         >
-          {foldLabel(total, open)}
+          {foldLabel(total, open, t)}
         </button>
       )}
     </section>

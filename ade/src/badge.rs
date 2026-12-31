@@ -1,22 +1,18 @@
 //! The unread count on the app's icon: the Dock badge on macOS, the launcher's count on Linux desktops that show one
 //! (the Unity launcher API), a dot over the taskbar button on Windows.
 
-use gpui_kit::App;
+use tauri::AppHandle;
 
 /// None and 0 clear it.
 #[cfg(target_os = "macos")]
-pub fn set(count: Option<u32>, _: &mut App) {
-    // A test's process is no app with an icon.
-    if cfg!(test) {
-        return;
-    }
-    let app = objc2_app_kit::NSApplication::sharedApplication(objc2_foundation::MainThreadMarker::new().expect("gpui runs on the main thread"));
+pub fn set(count: Option<u32>, _: &AppHandle) {
+    let app = objc2_app_kit::NSApplication::sharedApplication(objc2_foundation::MainThreadMarker::new().expect("requests are served on the main thread"));
     let label = count.filter(|count| *count > 0).map(|count| objc2_foundation::NSString::from_str(&count.to_string()));
     app.dockTile().setBadgeLabel(label.as_deref());
 }
 
 #[cfg(target_os = "linux")]
-pub fn set(count: Option<u32>, _: &mut App) {
+pub fn set(count: Option<u32>, _: &AppHandle) {
     use std::collections::HashMap;
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicU32, Ordering};
@@ -45,40 +41,17 @@ pub fn set(count: Option<u32>, _: &mut App) {
 
 // shortcut: no digits, Windows draws the overlay at 16 px where a count barely reads; draw one if users ask.
 #[cfg(windows)]
-pub fn set(count: Option<u32>, cx: &mut App) {
-    use windows::Win32::Foundation::HWND;
-    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
-    use windows::Win32::UI::Shell::{ITaskbarList3, TaskbarList};
-    use windows::Win32::UI::WindowsAndMessaging::{CreateIcon, DestroyIcon, HICON};
-    use windows::core::w;
-    use wry::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-
-    let unread = count.is_some_and(|count| count > 0);
-    let Some(main) = crate::host::window("main", cx) else { return };
-    // In the next turn: the window may be the one that asked.
-    cx.defer(move |cx| {
-        let _ = main.update(cx, |_, window, _| {
-            let Ok(RawWindowHandle::Win32(own)) = HasWindowHandle::window_handle(window).map(|handle| handle.as_raw()) else { return };
-            // SAFETY: the window is open, the main thread has COM, and the taskbar copies the icon.
-            let set = unsafe {
-                CoCreateInstance::<_, ITaskbarList3>(&TaskbarList, None, CLSCTX_INPROC_SERVER).and_then(|taskbar| {
-                    let dot = if unread { CreateIcon(None, SIZE as i32, SIZE as i32, 1, 32, [0; SIZE * SIZE / 8].as_ptr(), dot().as_ptr().cast())? } else { HICON::default() };
-                    let set = taskbar.SetOverlayIcon(HWND(own.hwnd.get() as *mut _), dot, w!(""));
-                    let _ = DestroyIcon(dot);
-                    set
-                })
-            };
-            if let Err(error) = set {
-                eprintln!("ade: the taskbar shows no unread messages: {error}");
-            }
-        });
-    });
+pub fn set(count: Option<u32>, app: &AppHandle) {
+    use tauri::Manager as _;
+    use tauri::image::Image;
 
     const SIZE: usize = 16;
 
-    /// A red dot, in blue, green, red and alpha.
-    fn dot() -> Vec<[u8; 4]> {
-        let place = |at: usize| (at as f32 - 7.5) * (at as f32 - 7.5);
-        (0..SIZE * SIZE).map(|at| if place(at % SIZE) + place(at / SIZE) <= 7.5 * 7.5 { [0x4d, 0x48, 0xe5, 0xff] } else { [0; 4] }).collect()
+    let unread = count.is_some_and(|count| count > 0);
+    let Some(main) = app.get_webview_window("main") else { return };
+    let place = |at: usize| (at as f32 - 7.5) * (at as f32 - 7.5);
+    let dot = (0..SIZE * SIZE).flat_map(|at| if place(at % SIZE) + place(at / SIZE) <= 7.5 * 7.5 { [0xe5, 0x48, 0x4d, 0xff] } else { [0; 4] }).collect();
+    if let Err(error) = main.set_overlay_icon(unread.then(|| Image::new_owned(dot, SIZE as u32, SIZE as u32))) {
+        eprintln!("ade: the taskbar shows no unread messages: {error}");
     }
 }

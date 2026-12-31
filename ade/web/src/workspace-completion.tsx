@@ -3,12 +3,25 @@ import { usePromptInput, type MenuHandle } from "@rokartur/ui/prompt-input";
 import { useQuery } from "@tanstack/react-query";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useTranslation } from "./internationalization";
 import { sessionAction } from "./ipc";
 
 /** Path discovery belongs to the host of the conversation, including removal and its completion rules. */
 export function WorkspaceCompletion({ session }: { session: string }) {
-  const { text, files, caret, focused, disabled, textareaRef, setText, setCaret, setMenu, announce, t } =
-    usePromptInput();
+  const {
+    text,
+    files,
+    caret,
+    focused,
+    disabled,
+    textareaRef,
+    setText,
+    setCaret,
+    setMenu,
+    announce,
+    t: kit,
+  } = usePromptInput();
+  const t = useTranslation();
   const [dismissed, dismiss] = useState<string>();
   const [index, select] = useState(0);
   const [query, request] = useState("");
@@ -111,8 +124,8 @@ export function WorkspaceCompletion({ session }: { session: string }) {
     if (open) return () => setMenu(null);
   }, [open, setMenu]);
   useEffect(() => {
-    if (open) announce(t.suggestions(rows.length));
-  }, [open, rows.length, announce, t]);
+    if (open) announce(kit.suggestions(rows.length));
+  }, [open, rows.length, announce, kit]);
 
   const field = textareaRef.current;
   if (!wanted || query !== text || !field || (!open && !suggestions.isError)) return null;
@@ -133,7 +146,7 @@ export function WorkspaceCompletion({ session }: { session: string }) {
         container={field.ownerDocument.body}
         initialFocus="none"
         finalFocus="none"
-        aria-label="Workspace directory suggestions"
+        aria-label={t("Workspace directory suggestions")}
         className="flex w-(--anchor-width) max-w-(--available-width) min-w-0 flex-col p-1"
         // The SDK exposes --available-height only on the positioned element.
         style={{ maxHeight: "min(14rem, var(--available-height, 40vh))" }}
@@ -146,7 +159,7 @@ export function WorkspaceCompletion({ session }: { session: string }) {
           <div
             id={id}
             role="listbox"
-            aria-label="Workspace directories"
+            aria-label={t("Workspace directories")}
             aria-activedescendant={id + "-" + selected}
             tabIndex={0}
             // A scrollable listbox needs a keyboard entry point in Safari. The editor

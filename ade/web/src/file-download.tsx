@@ -2,9 +2,11 @@ import { Button } from "@rokartur/ui/button";
 import { useState } from "react";
 import { Icon } from "./icon";
 import { previewSave } from "./file-preview-ipc";
+import { useTranslation } from "./internationalization";
 
 /** Copy the original on disk to Downloads, never a partial browser buffer or unconfirmed editor draft. */
 export function useFileDownload(session: string) {
+  const t = useTranslation();
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<{ error: boolean; text: string }>();
   const save = async (path: string) => {
@@ -13,10 +15,10 @@ export function useFileDownload(session: string) {
     setNotice(undefined);
     try {
       const file = await previewSave(session, path);
-      const name = file.split(/[\\/]/).at(-1);
-      setNotice({ error: false, text: "Saved " + name + " to Downloads." });
+      const name = file.split(/[\\/]/).at(-1)!;
+      setNotice({ error: false, text: t("Saved {name} to Downloads.", { name }) });
     } catch (error) {
-      setNotice({ error: true, text: "Could not save this file. " + String(error) });
+      setNotice({ error: true, text: t("Could not save this file. {error}", { error: String(error) }) });
     } finally {
       setSaving(false);
     }
@@ -29,7 +31,7 @@ export function useFileDownload(session: string) {
       <span className={"min-w-0 flex-1 py-1 break-words " + (notice.error ? "text-danger" : "text-foreground")}>
         {notice.text}
       </span>
-      <Button size="sm" variant="ghost" aria-label="Dismiss download message" onClick={() => setNotice(undefined)}>
+      <Button size="sm" variant="ghost" aria-label={t("Dismiss download message")} onClick={() => setNotice(undefined)}>
         <Icon name="close" />
       </Button>
     </div>
@@ -38,8 +40,9 @@ export function useFileDownload(session: string) {
 }
 
 export function SaveFile({ session, path }: { session: string; path: string }) {
+  const t = useTranslation();
   const download = useFileDownload(session);
-  const label = download.saving ? "Preparing file…" : "Save file";
+  const label = download.saving ? t("Preparing file…") : t("Save file");
   return (
     <>
       <Button

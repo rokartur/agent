@@ -3,6 +3,7 @@
 import { indexDelimited } from "./file-preview-csv";
 import { findPattern } from "./file-preview-find";
 import { LineIndex } from "./file-preview-lines";
+import { spanText } from "./file-row-text";
 import { PAGE_ROWS as PAGE, type TextRequest, type TextResult } from "./file-preview-text-protocol";
 
 /** Finding stops counting here so one letter in a huge file stays responsive. */
@@ -48,6 +49,16 @@ function slice(start: number, end: number): Uint8Array {
 function line(row: number) {
   const [start, end] = index.range(row);
   return decoder.decode(slice(start, end));
+}
+
+/** Rows as a spreadsheet pastes them. */
+function tableLines(table: ReturnType<typeof indexDelimited>) {
+  let at = -1;
+  let page: string[][] = [];
+  return (row: number) => {
+    if (Math.floor(row / PAGE) !== at) page = table.page((at = Math.floor(row / PAGE)));
+    return page[row % PAGE]!.join("\t");
+  };
 }
 
 self.onmessage = (event: MessageEvent<TextRequest>) => {
@@ -117,10 +128,7 @@ self.onmessage = (event: MessageEvent<TextRequest>) => {
         break;
       }
       case "copy":
-        post({
-          type: "copy",
-          text: table?.text ?? decoder.decode(slice(0, index.bytes)),
-        });
+        post({ type: "copy", text: spanText(request.span, table ? tableLines(table) : line) });
         break;
     }
   } catch (error) {

@@ -5,6 +5,8 @@ import { notify } from "./add-project-toasts";
 import { quoteBlocks, quoteMarkdown, type QuoteBlock } from "./composer-citations";
 import { ContextTarget } from "./context-target";
 import { Icon } from "./icon";
+import { useTranslation } from "./internationalization";
+import { copiedFiles } from "./ipc";
 
 type Selection = { text: string; first: number; last: number };
 
@@ -24,6 +26,7 @@ export function terminalQuote({ text, first, last }: Selection) {
 }
 
 export function TerminalContextInlineChip({ text, remove }: { text: string; remove: (block: QuoteBlock) => void }) {
+  const t = useTranslation();
   if (!text.includes("> Terminal output (")) return null;
   return quoteBlocks(text).map((block) => {
     const label = /^> (Terminal output \(lines? \d+(?:–\d+)?\)):\n/u.exec(block.markdown)?.[1];
@@ -38,7 +41,7 @@ export function TerminalContextInlineChip({ text, remove }: { text: string; remo
         {label}
         <button
           type="button"
-          aria-label={"Remove " + label}
+          aria-label={t("Remove {label}", { label })}
           className="rounded-full hover:bg-surface-muted"
           onClick={() => remove(block)}
         >
@@ -49,6 +52,9 @@ export function TerminalContextInlineChip({ text, remove }: { text: string; remo
   });
 }
 
+/** Copied files are pasted as their paths, which a web view does not tell. */
+const clipboardText = async () => (await copiedFiles()).join(" ") || navigator.clipboard.readText();
+
 export function TerminalMenu({
   term,
   add,
@@ -58,12 +64,13 @@ export function TerminalMenu({
   add?: (markdown: string) => void;
   children: ReactNode;
 }) {
+  const t = useTranslation();
   // Snapshot once when the menu opens. A live program can redraw its selection before the user chooses an action.
   const [picked, setPicked] = useState<Selection>();
   const items: ContextMenuItem[] = [
     {
       id: "add-to-chat",
-      label: "Add to chat",
+      label: t("Add to chat"),
       disabled: !picked || !add,
       onSelect: () => {
         if (picked) add?.(terminalQuote(picked));
@@ -71,39 +78,42 @@ export function TerminalMenu({
     },
     {
       id: "copy",
-      label: "Copy",
+      label: t("Copy"),
       disabled: !picked,
       onSelect: () => {
         if (picked)
           void navigator.clipboard
             .writeText(picked.text)
-            .catch(() => notify({ type: "warning", title: "Could not copy the terminal selection." }));
+            .catch(() => notify({ type: "warning", title: t("Could not copy the terminal selection.") }));
       },
     },
     {
       id: "paste",
-      label: "Paste",
+      label: t("Paste"),
       disabled: term.options.disableStdin,
       onSelect: () => {
-        void navigator.clipboard
-          .readText()
+        void clipboardText()
           .then((text) => {
             if (term.element?.isConnected && !term.options.disableStdin) term.paste(text);
           })
-          .catch(() => notify({ type: "warning", title: "Could not paste into the terminal." }));
+          .catch(() => notify({ type: "warning", title: t("Could not paste into the terminal.") }));
       },
     },
-    { id: "select-all", label: "Select all", onSelect: () => term.selectAll() },
-    { id: "scroll-to-bottom", label: "Scroll to bottom", onSelect: () => term.scrollToBottom() },
+    { id: "select-all", label: t("Select all"), onSelect: () => term.selectAll() },
+    { id: "scroll-to-bottom", label: t("Scroll to bottom"), onSelect: () => term.scrollToBottom() },
   ];
   return (
-    <ContextMenuRoot label="Terminal" items={items}>
+    <ContextMenuRoot label={t("Terminal")} items={items}>
       <ContextTarget>
         {(target) => (
           <div
             {...target}
             className="contents"
-            onContextMenuCapture={() => setPicked(selection(term))}
+            // Not in the capture phase: on macOS xterm first selects the word under the pointer.
+            onContextMenu={(event) => {
+              setPicked(selection(term));
+              target.onContextMenu?.(event);
+            }}
             onKeyDownCapture={(event) => {
               if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) setPicked(selection(term));
               target.onKeyDownCapture?.(event);

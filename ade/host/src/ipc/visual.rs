@@ -58,6 +58,7 @@ fn image(root: &Path, raw: &str, budget: &mut usize) -> Option<String> {
     matches.then(|| format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
 }
 
+#[tauri::command]
 pub async fn visual_images(app: AppHandle, id: String, paths: Vec<String>) -> Result<HashMap<String, String>, String> {
     if paths.is_empty() || paths.len() > MAX_IMAGES {
         return Err("Invalid image count".into());

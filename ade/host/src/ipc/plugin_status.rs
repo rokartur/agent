@@ -54,6 +54,7 @@ pub(super) fn replace(store: &Store, id: &str, live: &super::Live, mut next: Vec
     true
 }
 
+#[tauri::command]
 pub fn session_plugin_status(store: State<Mutex<Store>>, sessions: State<Sessions>, id: String) -> Vec<PluginStatus> {
     let store = store.lock().unwrap();
     if !store.session(&id).is_some_and(|meta| allowed(&meta, &store.policy.max_mode)) {

@@ -18,17 +18,20 @@ fn path(store: &Mutex<Store>) -> PathBuf {
 }
 
 /// keybindings.json now: its text, none when there is no file, or why it cannot be read.
+#[tauri::command]
 pub fn keybinding_file(store: State<Mutex<Store>>) -> KeyFile {
     file::read(&path(&store))
 }
 
 /// Replaces keybindings.json with `text` if it still holds `expected`, the text the editor read (none: there was no
 /// file). Text that is no keybindings document, or a file that changed meanwhile, leaves the file as it is.
+#[tauri::command]
 pub fn write_keybinding_file(store: State<Mutex<Store>>, expected: Option<String>, text: String) -> Result<KeyFile, String> {
     file::write(&path(&store), expected.as_deref(), &text)
 }
 
 /// Opens keybindings.json in the system's editor for it, writing an empty object first where there is no file.
+#[tauri::command]
 pub fn open_keybinding_file(store: State<Mutex<Store>>) -> Result<(), String> {
     let path = path(&store);
     file::create_if_missing(&path)?;

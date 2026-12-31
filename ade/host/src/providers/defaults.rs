@@ -121,6 +121,7 @@ fn save_instance(store: &mut Store, id: &str, value: Value) -> Result<Value, Str
     Ok(instance(store, id))
 }
 
+#[tauri::command]
 pub fn provider_agent_defaults(store: State<Mutex<Store>>, id: String, models: Option<bool>) -> Result<Value, String> {
     if models.unwrap_or(false) {
         let store = store.lock().unwrap();
@@ -133,6 +134,7 @@ pub fn provider_agent_defaults(store: State<Mutex<Store>>, id: String, models: O
     read(&store.lock().unwrap(), name)
 }
 
+#[tauri::command]
 pub fn provider_save_agent_defaults(store: State<Mutex<Store>>, probes: State<Probes>, id: String, value: Value) -> Result<Value, String> {
     let mut store = store.lock().unwrap();
 

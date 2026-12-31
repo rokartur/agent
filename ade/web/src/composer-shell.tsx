@@ -1,12 +1,14 @@
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { useEffect, useRef, useState } from "react";
+import { useTranslation } from "./internationalization";
 import { previewShell, runShell } from "./ipc";
 
 type Review = Awaited<ReturnType<typeof previewShell>> & { finish: (confirmed: boolean) => void };
 
 /** Hold the queue until the user reviews the exact command and directory on the live CLI connection. */
 export function useShellReview(id: string) {
+  const t = useTranslation();
   const [review, setReview] = useState<Review | null>(null);
   const pending = useRef<Review | null>(null);
   const mounted = useRef(false);
@@ -55,7 +57,7 @@ export function useShellReview(id: string) {
     >
       <DialogPopup>
         <DialogHeader
-          title="Run local command?"
+          title={t("Run local command?")}
           description={
             review.keep
               ? "The command and its output will be included in the next message to the model."
@@ -65,7 +67,7 @@ export function useShellReview(id: string) {
         <DialogBody>
           <div className="space-y-3">
             <div className="break-all text-sm text-secondary">
-              Working directory <code>{review.cwd}</code>
+              {t("Working directory")} <code>{review.cwd}</code>
             </div>
             <pre
               dir="ltr"
@@ -75,7 +77,7 @@ export function useShellReview(id: string) {
             </pre>
             <div className="flex justify-end gap-2">
               <Button variant="secondary" onClick={() => review.finish(false)}>
-                Cancel
+                {t("Cancel")}
               </Button>
               <Button
                 variant="primary"
@@ -83,7 +85,7 @@ export function useShellReview(id: string) {
                   if (event.isTrusted) review.finish(true);
                 }}
               >
-                Run command
+                {t("Run command")}
               </Button>
             </div>
           </div>

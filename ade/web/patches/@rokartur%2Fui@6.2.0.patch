@@ -1,5 +1,214 @@
+diff --git a/components/ui/button.tsx b/components/ui/button.tsx
+index 1ae9ae1..a903e5b 100644
+--- a/components/ui/button.tsx
++++ b/components/ui/button.tsx
+@@ -174,6 +174,7 @@ export function Button({
+   return (
+     <SdkButton
+       tabIndex={0}
++      data-variant={variant}
+       render={
+         <motion.button
+           ref={buttonRef}
+diff --git a/components/ui/code-viewer.tsx b/components/ui/code-viewer.tsx
+index 50e95b1..2603de0 100644
+--- a/components/ui/code-viewer.tsx
++++ b/components/ui/code-viewer.tsx
+@@ -866,7 +866,7 @@ function ApplyButton({ onApply, disabled }: { onApply: () => unknown; disabled:
+   useEffect(() => () => timers.current.forEach(clearTimeout), []);
+ 
+   useEffect(() => {
+-    if (status !== "error" || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
++    if (status !== "error" || document.documentElement.dataset.reducedMotion === "true") return;
+     buttonRef.current?.animate(
+       { translate: ["0", "-3px", "3px", "-2px", "2px", "0"] },
+       { duration: 280, easing: "cubic-bezier(0.36, 0.07, 0.19, 0.97)" },
+diff --git a/components/ui/context-menu.tsx b/components/ui/context-menu.tsx
+index 9b0bb88..4ae74e2 100644
+--- a/components/ui/context-menu.tsx
++++ b/components/ui/context-menu.tsx
+@@ -46,6 +46,9 @@ function useContextMenuState(items: ContextMenuItem[], label: string) {
+   const [highlighted, setHighlighted] = useState<number | null>(null);
+   const menuRef = useRef<HTMLDivElement | null>(null);
+   const targetRef = useRef<HTMLDivElement>(null);
++  const returnTo = useRef<HTMLElement | null>(null);
++  const typed = useRef({ text: "", at: 0 });
++  const openedAt = useRef({ x: 0, y: 0 });
+   const pointer = useRef(false);
+   // A primary press on the target while the menu is open closes it; the click that follows must not reopen it.
+   const pressedWhileOpen = useRef(false);
+@@ -75,28 +78,59 @@ function useContextMenuState(items: ContextMenuItem[], label: string) {
+   useEffect(() => {
+     const menu = menuRef.current;
+     if (!open || !menu) return;
+-    menu
+-      .querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)')
+-      ?.focus({ preventScroll: true });
+-    const closeOnPointerDown = (event: PointerEvent) => {
+-      if (!(event.target instanceof Node) || !menu.contains(event.target)) setOpen(false);
++    // The menu itself, so that no row is chosen yet and the first arrow goes to the first or the last one.
++    menu.focus({ preventScroll: true });
++    const outside = (event: Event) => !(event.target instanceof Node) || !menu.contains(event.target);
++    const leave = () => setOpen(false);
++    // The press that closes a menu does nothing to what is under it, and the page behind it does not scroll.
++    const press = (event: PointerEvent) => {
++      if (!outside(event)) return;
++      event.preventDefault();
++      event.stopImmediatePropagation();
++      if (event.button === 0) {
++        const swallow = (click: Event) => {
++          click.preventDefault();
++          click.stopImmediatePropagation();
++        };
++        window.addEventListener("click", swallow, { capture: true, once: true });
++        window.addEventListener(
++          "pointerup",
++          () => setTimeout(() => window.removeEventListener("click", swallow, true)),
++          { capture: true, once: true },
++        );
++      }
++      leave();
++      returnTo.current?.focus({ preventScroll: true });
+     };
+-    const closeOnViewportChange = (event: Event) => {
+-      if (event.target instanceof Node && menu.contains(event.target)) return;
+-      setOpen(false);
++    const wheel = (event: WheelEvent) => {
++      if (outside(event)) event.preventDefault();
+     };
+-    document.addEventListener("pointerdown", closeOnPointerDown);
+-    window.addEventListener("scroll", closeOnViewportChange, true);
+-    window.addEventListener("resize", closeOnViewportChange);
++    // Held down, the press that opened the menu picks the row it is let go on.
++    const release = (event: PointerEvent) => {
++      if (outside(event) || !isDragRelease(openedAt.current, event)) return;
++      (event.target as Element).closest<HTMLElement>('[role="menuitem"]')?.click();
++    };
++    window.addEventListener("pointerup", release, true);
++    window.addEventListener("pointerdown", press, true);
++    window.addEventListener("wheel", wheel, { capture: true, passive: false });
++    window.addEventListener("resize", leave);
++    window.addEventListener("blur", leave);
+     return () => {
+-      document.removeEventListener("pointerdown", closeOnPointerDown);
+-      window.removeEventListener("scroll", closeOnViewportChange, true);
+-      window.removeEventListener("resize", closeOnViewportChange);
++      window.removeEventListener("pointerup", release, true);
++      window.removeEventListener("pointerdown", press, true);
++      window.removeEventListener("wheel", wheel, true);
++      window.removeEventListener("resize", leave);
++      window.removeEventListener("blur", leave);
+     };
+   }, [open, point.key]);
+ 
+   function showMenu(x: number, y: number) {
++    if (!live.current) {
++      const focused = document.activeElement;
++      returnTo.current = focused instanceof HTMLElement && focused !== document.body ? focused : targetRef.current;
++    }
+     anchor.current = { x, y };
++    openedAt.current = { x, y };
+     const estimate = clampTo(x, y, MENU_WIDTH, Math.min(300, items.length * 34 + 12));
+     setPoint((current) => ({ ...estimate, key: current.key + 1 }));
+     pointer.current = false;
+@@ -120,12 +154,14 @@ function useContextMenuState(items: ContextMenuItem[], label: string) {
+     const enabled = items.flatMap((item, index) => (item.disabled ? [] : [index]));
+     const current = document.activeElement?.getAttribute("data-index");
+     const position = enabled.findIndex((index) => String(index) === current);
+-    let next: number | undefined;
+-    if (event.key === "ArrowDown") next = (position + 1) % enabled.length;
+-    if (event.key === "ArrowUp")
+-      next = position < 0 ? enabled.length - 1 : (position - 1 + enabled.length) % enabled.length;
+-    if (event.key === "Home") next = 0;
+-    if (event.key === "End") next = enabled.length - 1;
++    if (event.key === "Tab") event.preventDefault();
++    let next = rowForKey(event.key, position, enabled.length);
++    if (event.key.length === 1 && event.key !== " " && !event.metaKey && !event.ctrlKey && !event.altKey) {
++      const { text, at } = typed.current;
++      const search = (event.timeStamp - at < 500 ? text : "") + event.key;
++      typed.current = { text: search, at: event.timeStamp };
++      next = rowForText(search, position, enabled.map((index) => items[index]!.label));
++    }
+     if (next !== undefined && enabled.length > 0) {
+       event.preventDefault();
+       event.currentTarget.querySelector<HTMLElement>(`[data-index="${enabled[next]}"]`)?.focus();
+@@ -133,7 +169,7 @@ function useContextMenuState(items: ContextMenuItem[], label: string) {
+     if (event.key === "Escape") {
+       event.preventDefault();
+       setOpen(false);
+-      targetRef.current?.focus();
++      returnTo.current?.focus({ preventScroll: true });
+     }
+   }
+ 
+@@ -155,7 +191,7 @@ function useContextMenuState(items: ContextMenuItem[], label: string) {
+     live.current = false;
+     item.onSelect?.();
+     setOpen(false);
+-    targetRef.current?.focus();
++    returnTo.current?.focus({ preventScroll: true });
+   }
+ 
+   return {
+@@ -177,6 +213,35 @@ function useContextMenuState(items: ContextMenuItem[], label: string) {
+   };
+ }
+ 
++/** The row an arrow, Home, End or Page key goes to. A native menu stops at its ends. */
++export function rowForKey(key: string, position: number, count: number) {
++  if (key === "ArrowDown") return Math.min(position + 1, count - 1);
++  if (key === "ArrowUp") return position < 0 ? count - 1 : Math.max(position - 1, 0);
++  if (key === "Home" || key === "PageUp") return 0;
++  if (key === "End" || key === "PageDown") return count - 1;
++}
++
++// Letters that no Unicode decomposition splits into a plain letter and a mark.
++const PLAIN: Record<string, string> = { ł: "l", đ: "d", ø: "o", ŧ: "t", ı: "i", ŀ: "l" };
++
++/** Lower case without the marks over Latin letters, so that "z" finds "Żółty". */
++const fold = (text: string) =>
++  text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replace(/[łđøŧıŀ]/g, (letter) => PLAIN[letter]!);
++
++/** The row typed letters go to: the first letter moves on from the row it is on, more letters may stay on it. */
++export function rowForText(text: string, position: number, labels: string[]) {
++  const search = fold(text);
++  const from = position < 0 ? 0 : position + (search.length === 1 ? 1 : 0);
++  return labels
++    .map((_, step) => (from + step) % labels.length)
++    .find((row) => fold(labels[row]!).startsWith(search));
++}
++
++/** Whether letting go of the button that opened a menu picks a row: a quick click, or none of that button, leaves it open. */
++export function isDragRelease(from: { x: number; y: number }, event: PointerEvent) {
++  return event.button !== 0 && Math.hypot(event.clientX - from.x, event.clientY - from.y) > 4;
++}
++
+ type ContextMenuTriggerProps = Omit<ComponentProps<"div">, "ref">;
+ 
+ // The element a right click, Shift+F10 or the ContextMenu key opens the menu from.
+@@ -236,7 +301,7 @@ export function ContextMenuPanel({
+           aria-label={label}
+           tabIndex={-1}
+           className={cn(
+-            "fixed z-100 max-h-[min(300px,calc(100dvh-16px))] max-w-[calc(100dvw-16px)] min-w-[min(13rem,calc(100dvw-16px))] overflow-y-auto overscroll-contain rounded-panel border bg-surface-raised p-1.25 text-foreground shadow-floating",
++            "fixed z-100 max-h-[min(300px,calc(100dvh-16px))] max-w-[calc(100dvw-16px)] min-w-[min(13rem,calc(100dvw-16px))] overflow-y-auto overscroll-contain rounded-panel [--focus-outline-width:0px] border bg-surface-raised p-1.25 text-foreground shadow-floating",
+             className,
+           )}
+           style={{
+diff --git a/components/ui/dialog.tsx b/components/ui/dialog.tsx
+index ea04258..0d6370f 100644
+--- a/components/ui/dialog.tsx
++++ b/components/ui/dialog.tsx
+@@ -127,6 +127,7 @@ export function DialogDismiss({ className }: { className?: string }) {
+   return (
+     <DialogClose
+       aria-label={messages.dialog.close}
++      data-dialog-dismiss=""
+       className={cn(
+         "-my-[calc((1.75rem-var(--text-base)*var(--text-base--line-height))/2)] grid size-7 flex-none place-items-center rounded-control border border-transparent bg-surface-muted text-secondary [transition:background-color_var(--duration-fast)_var(--ease-standard),color_var(--duration-fast)_var(--ease-standard),scale_var(--duration-spring)_var(--ease-spring)] hover:bg-surface-pressed hover:text-foreground active:[transition-duration:110ms,110ms,85ms] active:ease-standard motion-safe:active:scale-96",
+         className,
 diff --git a/components/ui/diff-review.tsx b/components/ui/diff-review.tsx
-index 4f83f021060993ecef547f6d5fe8e7909dbcba5a..95a34f60997d052a2866152f64bbc5521eda6eb0 100644
+index 4f83f02..0a2b90b 100644
 --- a/components/ui/diff-review.tsx
 +++ b/components/ui/diff-review.tsx
 @@ -90,6 +90,7 @@ export type DiffComment = {
@@ -28,26 +237,310 @@ index 4f83f021060993ecef547f6d5fe8e7909dbcba5a..95a34f60997d052a2866152f64bbc552
      </li>
    );
  }
+@@ -3031,7 +3032,7 @@ function matches(event: KeyboardEvent, hotkey: string) {
+ }
+ 
+ function reducedMotion() {
+-  return matchMedia("(prefers-reduced-motion: reduce)").matches;
++  return document.documentElement.dataset.reducedMotion === "true";
+ }
+ 
+ export type DiffReviewProps = Partial<DiffReviewOptions> & {
+diff --git a/components/ui/dropdown-menu.tsx b/components/ui/dropdown-menu.tsx
+index fb23325..18a4406 100644
+--- a/components/ui/dropdown-menu.tsx
++++ b/components/ui/dropdown-menu.tsx
+@@ -19,7 +19,7 @@ export type DropdownItem = {
+ const { blur, duration, ease, spring, stagger } = motionTokens;
+ 
+ export function DropdownMenuRoot(props: ComponentProps<typeof Menu>) {
+-  return <Menu {...props} />;
++  return <Menu loop={false} {...props} />;
+ }
+ 
+ type DropdownMenuTriggerProps = Omit<ComponentProps<typeof MenuTrigger>, "className" | "children"> & {
+diff --git a/components/ui/menu.tsx b/components/ui/menu.tsx
+index 54d4732..e430216 100644
+--- a/components/ui/menu.tsx
++++ b/components/ui/menu.tsx
+@@ -21,11 +21,12 @@ import type { ComponentProps, ReactNode } from "react";
+ import { menuItem, popupSurface } from "./surface";
+ 
+ // Composable parts for menus the item list of dropdown-menu cannot express: checkbox and radio items, submenus, any trigger.
+-export const Menu = SdkMenu;
++// A native menu stops at its first and last row.
++export const Menu = ((props) => <SdkMenu loop={false} {...props} />) as typeof SdkMenu;
+ export const MenuTrigger = SdkMenuTrigger;
+ export const MenuGroup = SdkMenuGroup;
+ export const MenuRadioGroup = SdkMenuRadioGroup;
+-export const MenuSub = SdkMenuSub;
++export const MenuSub = ((props) => <SdkMenuSub loop={false} {...props} />) as typeof SdkMenuSub;
+ 
+ type MenuContentProps = ComponentProps<typeof SdkMenuContent>;
+ 
+diff --git a/components/ui/prompt-input.tsx b/components/ui/prompt-input.tsx
+index a849680..eb5d58a 100644
+--- a/components/ui/prompt-input.tsx
++++ b/components/ui/prompt-input.tsx
+@@ -55,7 +55,7 @@ import { TooltipContent, TooltipRoot, TooltipTrigger } from "./tooltip";
+ export const easeOut = "cubic-bezier(0.16, 1, 0.3, 1)";
+ 
+ export function prefersReducedMotion() {
+-  return typeof window === "undefined" || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
++  return typeof window === "undefined" || document.documentElement.dataset.reducedMotion === "true";
+ }
+ 
+ // The source's pulse (2 s, opacity 1 to 0.5) as a ref callback, so it stops under reduced motion.
+@@ -833,6 +833,8 @@ export type PromptInputProps = Omit<ComponentProps<"form">, "onSubmit" | "defaul
+     maxLength?: number;
+     draftKey?: string;
+     globalDrop?: boolean;
++    /** Whether files are over the composer, from an app that takes the dropped files itself. */
++    dragging?: boolean;
+     focusOnType?: boolean;
+     disabled?: boolean;
+     layout?: "auto" | "compact" | "expanded";
+@@ -851,6 +853,7 @@ export function PromptInput({
+   maxLength,
+   draftKey,
+   globalDrop = false,
++  dragging: draggingOutside,
+   focusOnType = false,
+   disabled = false,
+   layout = "auto",
+@@ -878,7 +881,9 @@ export function PromptInput({
+   const [queue, setQueue] = useState<QueuedMessage[]>([]);
+   const [menu, setMenu] = useState<MenuHandle | null>(null);
+   const [tools, setTools] = useState(0);
+-  const [dragging, setDragging] = useState(false);
++  const [ownDragging, setDragging] = useState(false);
++  const dragging = draggingOutside ?? ownDragging;
++  const takesDrops = !globalDrop && draggingOutside === undefined;
+   const [announcement, setAnnouncement] = useState("");
+   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+   const groupRef = useRef<HTMLDivElement | null>(null);
+@@ -1142,23 +1147,23 @@ export function PromptInput({
+         }}
+         onDragEnter={(event) => {
+           onDragEnter?.(event);
+-          if (globalDrop || disabled || !hasFiles(event)) return;
++          if (!takesDrops || disabled || !hasFiles(event)) return;
+           dragDepth.current++;
+           setDragging(true);
+         }}
+         onDragOver={(event) => {
+           onDragOver?.(event);
+-          if (!globalDrop && hasFiles(event)) event.preventDefault();
++          if (takesDrops && hasFiles(event)) event.preventDefault();
+         }}
+         onDragLeave={(event) => {
+           onDragLeave?.(event);
+-          if (globalDrop || !hasFiles(event)) return;
++          if (!takesDrops || !hasFiles(event)) return;
+           dragDepth.current = Math.max(0, dragDepth.current - 1);
+           if (dragDepth.current === 0) setDragging(false);
+         }}
+         onDrop={(event) => {
+           onDrop?.(event);
+-          if (globalDrop || disabled || !hasFiles(event)) return;
++          if (!takesDrops || disabled || !hasFiles(event)) return;
+           event.preventDefault();
+           dragDepth.current = 0;
+           setDragging(false);
+diff --git a/components/ui/scroll-area.tsx b/components/ui/scroll-area.tsx
+index ed621a8..60c30de 100644
+--- a/components/ui/scroll-area.tsx
++++ b/components/ui/scroll-area.tsx
+@@ -266,7 +266,7 @@ export function ScrollArea({
+     const rect = thumb.getBoundingClientRect();
+     const before = axis === "y" ? event.clientY < rect.top : event.clientX < rect.left;
+     const page = (axis === "y" ? node.clientHeight : node.clientWidth) * 0.9 * (before ? -1 : 1);
+-    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
++    const reduce = document.documentElement.dataset.reducedMotion === "true";
+     node.scrollBy({ [axis === "y" ? "top" : "left"]: page, behavior: reduce ? "auto" : "smooth" });
+   }
+ 
 diff --git a/components/ui/select.tsx b/components/ui/select.tsx
-index 118c11abc15f0fe46ffa2284f219abd8e39c4482..99216ae79c7479f9e0667807290025129055c7b7 100644
+index 118c11a..a04d78f 100644
 --- a/components/ui/select.tsx
 +++ b/components/ui/select.tsx
-@@ -163,8 +163,11 @@ export function SelectControl({ children, ...rootProps }: SelectControlProps) {
+@@ -17,6 +17,7 @@ import { cn } from "cn";
+ import { AnimatePresence, motion, useReducedMotion, type Variants } from "motion/react";
+ import { type ComponentProps, createContext, Fragment, type ReactNode, use, useId, useState } from "react";
+ import { motionTokens } from "../../lib/motion";
++import { isMacPlatform } from "./host";
+ import { useUiLocale } from "./locale";
+ 
+ export type SelectOption = { value: string; label: string; disabled?: boolean };
+@@ -154,6 +155,7 @@ export function SelectControl({ children, ...rootProps }: SelectControlProps) {
+     // Radix's select is modal: the page scroll locks and outside presses only close the list.
+     <SdkSelect
+       modal
++      loop={false}
+       {...rootProps}
+       items={state.options}
+       value={state.value || null}
+@@ -162,9 +164,11 @@ export function SelectControl({ children, ...rootProps }: SelectControlProps) {
+         actions.setValue(next ?? "");
        }}
        onOpenChangeComplete={(open) => {
-         // Radix refocuses the trigger after the exit with a visible ring, after a pointer close too.
+-        // Radix refocuses the trigger after the exit with a visible ring, after a pointer close too.
 -        if (!open)
 -          document.getElementById(state.controlId)?.focus({ preventScroll: true, focusVisible: true });
 +        // Focus the user moved to another field while the list faded stays there.
 +        const trigger = document.getElementById(state.controlId);
 +        const active = document.activeElement;
 +        if (!open && (!active || active === document.body || active === trigger || active.closest('[role="listbox"]')))
-+          trigger?.focus({ preventScroll: true, focusVisible: true });
++          trigger?.focus({ preventScroll: true });
          rootProps.onOpenChangeComplete?.(open);
        }}
      >
+@@ -250,6 +254,8 @@ export function SelectPopup({ className, children, ...props }: SelectPopupProps)
+     <SdkSelectContent
+       sideOffset={4}
+       collisionPadding={12}
++      // A pop-up button of macOS opens with the chosen row over it.
++      alignItemWithTrigger={isMacPlatform()}
+       {...props}
+       className={cn(
+         "flex max-h-[min(320px,var(--available-height))] min-w-(--anchor-width) w-max max-w-[min(22rem,var(--available-width))] origin-(--transform-origin) flex-col rounded-panel border border-border bg-surface-raised p-1 text-foreground shadow-raised transition-[opacity,translate,scale] duration-(--duration-standard) ease-enter data-ending-style:-translate-y-0.75 data-ending-style:scale-98 data-ending-style:opacity-0 data-ending-style:duration-(--duration-instant) data-ending-style:ease-standard data-starting-style:-translate-y-1.5 data-starting-style:scale-97 data-starting-style:opacity-0 data-[side=top]:data-ending-style:translate-y-0.75 data-[side=top]:data-starting-style:translate-y-1.5",
+diff --git a/components/ui/tooltip.tsx b/components/ui/tooltip.tsx
+index f992a31..912bb16 100644
+--- a/components/ui/tooltip.tsx
++++ b/components/ui/tooltip.tsx
+@@ -2,14 +2,12 @@
+ import { Tooltip, TooltipContent as SdkTooltipContent, TooltipTrigger as SdkTooltipTrigger } from "@ui-sdk/react/tooltip";
+ import { cn } from "cn";
+ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+-import { createContext, use, useLayoutEffect, useRef, useState } from "react";
++import { createContext, use, useEffect, useLayoutEffect, useRef, useState } from "react";
+ import type { ReactElement, ReactNode } from "react";
+ import { motionTokens } from "../../lib/motion";
++import { isMacPlatform } from "./host";
+ 
+-type TooltipContextValue = {
+-  state: { open: boolean };
+-  actions: { show: () => void; markPressed: () => void; isPressing: () => boolean };
+-};
++type TooltipContextValue = { state: { open: boolean } };
+ 
+ const TooltipContext = createContext<TooltipContextValue | null>(null);
+ 
+@@ -22,30 +20,15 @@ export function useTooltip() {
+ // ui-sdk groups tooltips itself: while one is open, or just closed, the next opens at once with data-instant.
+ export function TooltipRoot({ children }: { children: ReactNode }) {
+   const [open, setOpen] = useState(false);
+-  const pressing = useRef<AbortController | null>(null);
+-  useLayoutEffect(() => () => pressing.current?.abort(), []);
+-  const context: TooltipContextValue = {
+-    state: { open },
+-    actions: {
+-      show: () => setOpen(true),
+-      markPressed() {
+-        pressing.current?.abort();
+-        const controller = new AbortController();
+-        pressing.current = controller;
+-        const release = () => {
+-          controller.abort();
+-          pressing.current = null;
+-        };
+-        for (const event of ["pointerup", "pointercancel", "blur"]) {
+-          window.addEventListener(event, release, { capture: true, signal: controller.signal });
+-        }
+-      },
+-      isPressing: () => pressing.current !== null,
+-    },
+-  };
++  useEffect(() => {
++    if (!open) return;
++    const hide = () => setOpen(false);
++    window.addEventListener("scroll", hide, true);
++    return () => window.removeEventListener("scroll", hide, true);
++  }, [open]);
+   return (
+-    <TooltipContext value={context}>
+-      <Tooltip open={open} onOpenChange={setOpen} delay={340} closeDelay={100}>
++    <TooltipContext value={{ state: { open } }}>
++      <Tooltip open={open} onOpenChange={setOpen} delay={isMacPlatform() ? 1000 : 500} closeDelay={100}>
+         {children}
+       </Tooltip>
+     </TooltipContext>
+@@ -54,18 +37,7 @@ export function TooltipRoot({ children }: { children: ReactNode }) {
+ 
+ // `children` is the element that opens the tooltip; it renders as the trigger itself.
+ export function TooltipTrigger({ children }: { children: ReactElement }) {
+-  const { actions } = useTooltip();
+-  return (
+-    <SdkTooltipTrigger
+-      render={children}
+-      onPointerDown={actions.markPressed}
+-      // Arc's Radix tooltip also opens when code moves focus here after a click elsewhere, not only on :focus-visible.
+-      onFocus={(event) => {
+-        if (actions.isPressing() || event.currentTarget.matches(":focus-visible")) return;
+-        actions.show();
+-      }}
+-    />
+-  );
++  return <SdkTooltipTrigger render={children} />;
+ }
+ 
+ export function TooltipContent({
+diff --git a/components/ui/tree-view.tsx b/components/ui/tree-view.tsx
+index 2bb4c77..1e3182b 100644
+--- a/components/ui/tree-view.tsx
++++ b/components/ui/tree-view.tsx
+@@ -19,6 +19,7 @@ import {
+   useState,
+ } from "react";
+ import { motionTokens } from "../../lib/motion";
++import { rowForText } from "./context-menu";
+ 
+ export type TreeNode = {
+   id: string;
+@@ -107,6 +108,7 @@ export function TreeView({
+   // The folder that opened last; its new children fade in one after another, then everything else stays still.
+   const [openedId, setOpenedId] = useState<string | null>(null);
+   const refs = useRef(new Map<string, HTMLButtonElement>());
++  const typed = useRef({ text: "", at: 0 });
+   const expanded = expandedIds ? new Set(expandedIds) : internalExpanded;
+   const visible = flatten(nodes, expanded);
+   const focusableId = visible.some(({ node }) => node.id === focusedId)
+@@ -182,7 +184,13 @@ export function TreeView({
+       event.preventDefault();
+       select(node);
+       if (node.children?.length) toggle(node);
++      return;
+     }
++    if (event.key.length !== 1 || event.metaKey || event.ctrlKey || event.altKey) return;
++    const { text, at } = typed.current;
++    typed.current = { text: (event.timeStamp - at < 500 ? text : "") + event.key, at: event.timeStamp };
++    const found = rowForText(typed.current.text, index, visible.map((each) => each.node.label));
++    if (found !== undefined) focus(visible[found].node.id);
+   }
+ 
+   return (
+diff --git a/types/components/ui/context-menu.d.ts b/types/components/ui/context-menu.d.ts
+index 8f95ef7..7b70160 100644
+--- a/types/components/ui/context-menu.d.ts
++++ b/types/components/ui/context-menu.d.ts
+@@ -45,6 +45,15 @@ type ContextMenuRootProps = {
+     children: ReactNode;
+ };
+ export declare function ContextMenuRoot({ items, label, children }: ContextMenuRootProps): import("react").JSX.Element;
++/** The row an arrow, Home, End or Page key goes to. A native menu stops at its ends. */
++export declare function rowForKey(key: string, position: number, count: number): number | undefined;
++/** The row typed letters go to: the first letter moves on from the row it is on, more letters may stay on it. */
++export declare function rowForText(text: string, position: number, labels: string[]): number | undefined;
++/** Whether letting go of the button that opened a menu picks a row: a quick click, or none of that button, leaves it open. */
++export declare function isDragRelease(from: {
++    x: number;
++    y: number;
++}, event: PointerEvent): boolean;
+ type ContextMenuTriggerProps = Omit<ComponentProps<"div">, "ref">;
+ export declare function ContextMenuTrigger({ children, ...props }: ContextMenuTriggerProps): import("react").JSX.Element;
+ type ContextMenuPanelProps = {
 diff --git a/types/components/ui/diff-review.d.ts b/types/components/ui/diff-review.d.ts
-index afbded3cfc1d32a0c06c874c5040686464b0de5b..0b7f03de443c65a5d565db573c057c00856efee5 100644
+index afbded3..0b7f03d 100644
 --- a/types/components/ui/diff-review.d.ts
 +++ b/types/components/ui/diff-review.d.ts
 @@ -31,6 +31,7 @@ export type DiffComment = {
@@ -58,3 +551,38 @@ index afbded3cfc1d32a0c06c874c5040686464b0de5b..0b7f03de443c65a5d565db573c057c00
  };
  export type DiffDecideEvent = {
      decision: DiffDecision | "pending";
+diff --git a/types/components/ui/prompt-input.d.ts b/types/components/ui/prompt-input.d.ts
+index 23b5047..da0f82a 100644
+--- a/types/components/ui/prompt-input.d.ts
++++ b/types/components/ui/prompt-input.d.ts
+@@ -203,11 +203,13 @@ export type PromptInputProps = Omit<ComponentProps<"form">, "onSubmit" | "defaul
+     maxLength?: number;
+     draftKey?: string;
+     globalDrop?: boolean;
++    /** Whether files are over the composer, from an app that takes the dropped files itself. */
++    dragging?: boolean;
+     focusOnType?: boolean;
+     disabled?: boolean;
+     layout?: "auto" | "compact" | "expanded";
+ };
+-export declare function PromptInput({ onSubmit, status, onStop, onEditLast, value, defaultValue, onValueChange, submitOn, pasteLimit, maxLength, draftKey, globalDrop, focusOnType, disabled, layout, accept, maxFiles, maxFileSize, upload, onReject, className, children, onDragEnter, onDragOver, onDragLeave, onDrop, ...props }: PromptInputProps): import("react").JSX.Element;
++export declare function PromptInput({ onSubmit, status, onStop, onEditLast, value, defaultValue, onValueChange, submitOn, pasteLimit, maxLength, draftKey, globalDrop, dragging: draggingOutside, focusOnType, disabled, layout, accept, maxFiles, maxFileSize, upload, onReject, className, children, onDragEnter, onDragOver, onDragLeave, onDrop, ...props }: PromptInputProps): import("react").JSX.Element;
+ export declare function PromptInputBody({ className, children, onMouseDown, ...props }: ComponentProps<"div">): import("react").JSX.Element;
+ export declare function PromptInputTextarea({ className, autoFocus, onKeyDown, onPaste, onSelect, onFocus, onBlur, placeholder, ...props }: ComponentProps<"textarea">): import("react").JSX.Element;
+ export declare function PromptInputTools({ className, ...props }: ComponentProps<"div">): import("react").JSX.Element;
+diff --git a/types/components/ui/tooltip.d.ts b/types/components/ui/tooltip.d.ts
+index dc7df0f..c3b285e 100644
+--- a/types/components/ui/tooltip.d.ts
++++ b/types/components/ui/tooltip.d.ts
+@@ -3,11 +3,6 @@ type TooltipContextValue = {
+     state: {
+         open: boolean;
+     };
+-    actions: {
+-        show: () => void;
+-        markPressed: () => void;
+-        isPressing: () => boolean;
+-    };
+ };
+ export declare function useTooltip(): TooltipContextValue;
+ export declare function TooltipRoot({ children }: {

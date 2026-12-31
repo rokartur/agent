@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { browserCapture, type BrowserKey } from "./browser-ipc";
 import { isMac } from "./browser-keys";
 import { captureFile } from "./browser-capture";
+import { webmBytes, webmCluster, webmHead } from "./browser-webm";
 
 export type Options = { fps: number; cursor: boolean; clicks: boolean; shortcuts: boolean };
 type Point = [number, number];
@@ -88,6 +89,50 @@ export async function saveVideo(chunks: Blob[], frames: number, save = saveDownl
 
 /** How long a stopped recording waits for its first encoded picture. */
 const FIRST_DATA_MS = 5000;
+const WEBM = "video/webm;codecs=vp8";
+const BITRATE = 4_000_000;
+
+type Encoder = { state: string; stop: () => void; picture?: () => void };
+type Heard = { data: (blob: Blob) => void; failed: () => void; done: () => void };
+
+function mediaRecorder(stream: MediaStream, heard: Heard): Encoder {
+  const recorder = new MediaRecorder(stream, { mimeType: WEBM, videoBitsPerSecond: BITRATE });
+  recorder.ondataavailable = (event) => heard.data(event.data);
+  recorder.onerror = heard.failed;
+  recorder.onstop = heard.done;
+  recorder.start(500);
+  return recorder;
+}
+
+/** WebKitGTK on Ubuntu records only MP4 but encodes VP8, so its pictures are put in a WebM here. */
+function vp8Encoder(canvas: HTMLCanvasElement, chunks: Blob[], heard: Heard): Encoder {
+  const { width, height } = canvas;
+  let pictures = 0;
+  const encoder = new VideoEncoder({ output: (chunk) => heard.data(webmCluster(chunk)), error: heard.failed });
+  encoder.configure({ codec: "vp8", width, height, bitrate: BITRATE, latencyMode: "realtime" });
+  heard.data(webmHead(width, height));
+  const began = performance.now();
+  const self = {
+    state: "recording",
+    picture() {
+      const picture = new VideoFrame(canvas, { timestamp: Math.round((performance.now() - began) * 1000) });
+      encoder.encode(picture, { keyFrame: pictures++ % 50 === 0 });
+      picture.close();
+    },
+    stop() {
+      self.state = "inactive";
+      // The last picture shows until the end.
+      self.picture();
+      const lasts = performance.now() - began;
+      encoder.flush().then(() => {
+        // WebKitGTK stops a film early that does not say how long it is.
+        chunks[0] = webmHead(width, height, { lasts, bytes: webmBytes(chunks) });
+        heard.done();
+      }, heard.failed);
+    },
+  };
+  return self;
+}
 
 // One request at a time. Never queue screenshots behind a busy or navigating tab.
 export function recordTab(
@@ -98,12 +143,8 @@ export function recordTab(
 ) {
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d", { alpha: false });
-  if (
-    !ctx ||
-    !canvas.captureStream ||
-    typeof MediaRecorder === "undefined" ||
-    !MediaRecorder.isTypeSupported("video/webm;codecs=vp8")
-  )
+  const records = !!canvas.captureStream && typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(WEBM);
+  if (!ctx || (!records && typeof VideoEncoder === "undefined"))
     throw new Error("WebM recording is unavailable in this browser.");
   let frames = 0,
     bytes = 0,
@@ -112,9 +153,10 @@ export function recordTab(
     stop = false,
     timer: number | undefined;
   let shortcut = "",
-    until = 0;
+    until = 0,
+    told = true;
   const chunks: Blob[] = [];
-  let recorder: MediaRecorder | undefined;
+  let recorder: Encoder | undefined;
   let stream: MediaStream | undefined;
   let failure: unknown;
   let finish!: () => void;
@@ -132,6 +174,7 @@ export function recordTab(
     let repaint: number | undefined;
     let giveUp: number | undefined;
     close = () => {
+      close = () => {};
       clearInterval(repaint);
       clearTimeout(giveUp);
       if (recorder?.state === "recording") recorder.stop();
@@ -157,19 +200,23 @@ export function recordTab(
       if (stop) return;
       if (!frames) {
         [canvas.width, canvas.height] = videoSize(bitmap.width, bitmap.height);
-        stream = canvas.captureStream(opts.fps);
-        recorder = new MediaRecorder(stream, { mimeType: "video/webm;codecs=vp8", videoBitsPerSecond: 4_000_000 });
-        recorder.ondataavailable = (event) => {
-          if (event.data.size) {
-            chunks.push(event.data);
-            bytes += event.data.size;
-          }
-          if (stop && event.data.size) close();
-          else if (bytes >= limit) halt();
+        const heard = {
+          data: (blob: Blob) => {
+            if (!blob.size) return;
+            chunks.push(blob);
+            bytes += blob.size;
+            if (stop) close();
+            else if (bytes >= limit) halt();
+          },
+          failed: () => {
+            failure ??= new Error("Video encoding failed.");
+            halt(failure);
+            finish();
+          },
+          done: finish,
         };
-        recorder.onerror = () => halt(new Error("Video encoding failed."));
-        recorder.onstop = finish;
-        recorder.start(500);
+        if (records) recorder = mediaRecorder((stream = canvas.captureStream(opts.fps)), heard);
+        else recorder = vp8Encoder(canvas, chunks, heard);
         started = performance.now();
       }
       const scale = Math.min(canvas.width / bitmap.width, canvas.height / bitmap.height);
@@ -178,7 +225,10 @@ export function recordTab(
       ctx.fillStyle = "black";
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       ctx.drawImage(bitmap, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
-      drawOverlay(ctx, point, opts, performance.now() < until ? shortcut : "", w, h);
+      // On a slow computer the next picture comes after `until`: each shortcut is on one at least.
+      drawOverlay(ctx, point, opts, !told || performance.now() < until ? shortcut : "", w, h);
+      told = true;
+      recorder!.picture?.();
       failures = 0;
       progress(++frames, performance.now() - started);
     } catch (error) {
@@ -196,6 +246,7 @@ export function recordTab(
     key: (key: BrowserKey) => {
       shortcut = shortcutLabel(key, isMac());
       until = performance.now() + 1200;
+      told = false;
     },
     saved: ended.then(() => {
       if (failure) throw failure;

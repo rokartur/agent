@@ -83,8 +83,7 @@ export function parseDelimited(text: string, delimiter: "," | "\t", limits: Limi
 }
 
 /** Retain one string and a page offset per 200 rows, instead of allocating
- * millions of arrays. The untouched string also preserves source quoting,
- * original line endings and columns beyond the viewing limit on copy. */
+ * millions of arrays. */
 export function indexDelimited(text: string, delimiter: "," | "\t", pageRows: number, limits: Limits = {}) {
   const starts = [0];
   const { end, ...meta } = scan(text, delimiter, limits, {
@@ -94,7 +93,6 @@ export function indexDelimited(text: string, delimiter: "," | "\t", pageRows: nu
   });
   return {
     ...meta,
-    text,
     page(index: number) {
       const start = starts[index];
       if (start === undefined || start >= end) return [];

@@ -2,6 +2,7 @@ import DOMPurify from "dompurify";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { useEffect, useState } from "react";
 import { subscribeAppearance } from "./appearance";
+import { useTranslation } from "./internationalization";
 
 const unsupported =
   /%%\s*\{|^\s*---|<[/!a-z?]|@\s*\{|\b(?:img|image)\s*:|url\s*\(|@import|(?:https?|data|file|blob):/im;
@@ -44,6 +45,7 @@ function asImage(source: string) {
 
 /** The file is never mounted as live SVG. A generated, sanitized image is inert. */
 export default function FileMermaid({ text }: { text: string }) {
+  const t = useTranslation();
   const [url, setUrl] = useState<string>();
   const [problem, setProblem] = useState("");
   const [expanded, setExpanded] = useState(false);
@@ -102,20 +104,20 @@ export default function FileMermaid({ text }: { text: string }) {
   if (!url)
     return (
       <p role="status" className="p-6 text-xs text-secondary">
-        Rendering diagram…
+        {t("Rendering diagram…")}
       </p>
     );
   return (
     <div data-file-preview="mermaid" className="min-h-0 flex-1 overflow-auto p-6">
       <button
         type="button"
-        aria-label="Expand diagram"
+        aria-label={t("Expand diagram")}
         className="block max-w-full cursor-zoom-in"
         onClick={() => setExpanded(true)}
       >
         <img
           src={url}
-          alt="Mermaid diagram"
+          alt={t("Mermaid diagram")}
           className="max-w-full"
           onError={() => setProblem("Unable to display this diagram. Show Mermaid source to inspect it.")}
         />
@@ -123,9 +125,9 @@ export default function FileMermaid({ text }: { text: string }) {
       {expanded && (
         <Dialog open onOpenChange={setExpanded}>
           <DialogPopup className="max-h-[94vh] max-w-[94vw] w-max">
-            <DialogHeader title="Mermaid diagram" />
-            <DialogBody className="max-h-[78vh] overflow-auto">
-              <img src={url} alt="Mermaid diagram" className="max-w-none" />
+            <DialogHeader title={t("Mermaid diagram")} />
+            <DialogBody tabIndex={0} role="group" aria-label="Expanded diagram" className="max-h-[78vh] overflow-auto">
+              <img src={url} alt={t("Mermaid diagram")} className="max-w-none" />
             </DialogBody>
           </DialogPopup>
         </Dialog>

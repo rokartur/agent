@@ -1,21 +1,23 @@
 import { Button } from "@rokartur/ui/button";
 import { Component, type ReactNode } from "react";
+import { useTranslation } from "./internationalization";
 
 /** Show the message only on request. Render errors can include the user's own file names and text. */
 export function RenderFailure({ error, reset }: { error: unknown; reset: () => void }) {
+  const t = useTranslation();
   const detail = error instanceof Error ? error.message : typeof error === "string" ? error : "";
   return (
     <section role="alert" className="flex h-full flex-col items-start justify-center gap-3 overflow-auto p-5 text-sm">
-      <h2 className="font-medium">Could not display this view</h2>
-      <p className="text-secondary">Try opening this view again. You can still use the other panels.</p>
+      <h2 className="font-medium">{t("Could not display this view")}</h2>
+      <p className="text-secondary">{t("Try opening this view again. You can still use the other panels.")}</p>
       {detail && (
         <details className="w-full">
-          <summary className="cursor-pointer">Error details</summary>
+          <summary className="cursor-pointer">{t("Error details")}</summary>
           <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words">{detail}</pre>
         </details>
       )}
       <Button size="sm" onClick={reset}>
-        Try again
+        {t("Try again")}
       </Button>
     </section>
   );

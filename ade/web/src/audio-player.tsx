@@ -27,6 +27,7 @@ export function AudioPlayerFace({
   const bars = state.peaks.length ? state.peaks : FLAT;
   const played = loaded ? state.position / state.duration : 0;
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
     const frame = event.currentTarget.getBoundingClientRect();
     if (loaded && frame.width) onSeek(((event.clientX - frame.left) / frame.width) * state.duration);
   };

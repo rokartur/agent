@@ -10,6 +10,7 @@ fn names(store: &Store) -> Result<BTreeSet<String>, String> {
     let settings = if store.locked(&[KEY]) { &layers.policy } else { &layers.user };
     settings.get(KEY).cloned().map(serde_json::from_value).transpose().map(Option::unwrap_or_default).map_err(|_| "Check disabledAgentMcpServers in device settings.".into())
 }
+#[tauri::command]
 pub fn provider_mcp_switches(store: crate::shell::State<'_, std::sync::Mutex<Store>>, name: Option<String>, disabled: Option<bool>) -> Result<Value, String> {
     let mut store = store.lock().unwrap();
     let mut off = names(&store)?;

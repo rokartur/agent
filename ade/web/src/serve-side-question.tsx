@@ -2,6 +2,7 @@ import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { Input } from "@rokartur/ui/input";
 import { useLayoutEffect, useRef, useState } from "react";
+import { useTranslation } from "./internationalization";
 import { sessionAction, type SessionReply } from "./ipc";
 import { panelCancel } from "./panel-keys";
 import { composing } from "./keys";
@@ -11,6 +12,7 @@ type Question = { id: string; text: string; answer?: SessionReply; error?: strin
 
 /** /btw has its own request lifetime. It never submits a prompt to the main conversation. */
 export function useServeSideQuestion(id: string, insert: (draft: string) => void, report: (error: unknown) => void) {
+  const t = useTranslation();
   const [shown, show] = useState<Question | null>(null);
   const active = useRef<Question | null>(null);
   const revision = useRef(0);
@@ -68,7 +70,7 @@ export function useServeSideQuestion(id: string, insert: (draft: string) => void
         interrupt={() => {
           const current = ++revision.current;
           active.current = null;
-          show({ ...shown, error: "Side question interrupted." });
+          show({ ...shown, error: t("Side question interrupted.") });
           void sessionAction(id, "command", "/btw cancel").catch((error) => {
             if (revision.current === current) show({ ...shown, error: String(error) });
           });
@@ -89,6 +91,7 @@ function SideQuestion({
   send: (text: string) => Promise<void>;
   close: () => void;
 }) {
+  const t = useTranslation();
   const { answer, error } = question;
   const [follow, edit] = useState("");
   const history = useRef<HTMLPreElement>(null);
@@ -135,7 +138,7 @@ function SideQuestion({
           }
         }}
       >
-        <DialogHeader title="/btw" description="This side question stays out of the main conversation." />
+        <DialogHeader title="/btw" description={t("This side question stays out of the main conversation.")} />
         <DialogBody>
           <div className="flex max-h-[72vh] flex-col gap-3 text-sm">
             {(answer?.text || question.text) && (
@@ -147,7 +150,7 @@ function SideQuestion({
                 <PanelText session={question.id} text={answer?.text ?? question.text} />
               </pre>
             )}
-            {waiting && <p role="status">Waiting for Agent…</p>}
+            {waiting && <p role="status">{t("Waiting for Agent…")}</p>}
             {error && (
               <p role="alert" className="break-words text-danger">
                 {error}
@@ -156,9 +159,9 @@ function SideQuestion({
             {!waiting && (
               <div className="flex items-center gap-2">
                 <Input
-                  label={canFollow ? "Ask a follow-up" : "Ask a side question"}
+                  label={canFollow ? t("Ask a follow-up") : t("Ask a side question")}
                   hideLabel
-                  placeholder={canFollow ? "Ask a follow-up" : "Ask a side question"}
+                  placeholder={canFollow ? t("Ask a follow-up") : t("Ask a side question")}
                   value={follow}
                   onChange={(event) => edit(event.target.value)}
                   onKeyDown={(event) => {
@@ -168,7 +171,7 @@ function SideQuestion({
                   }}
                 />
                 <Button size="sm" disabled={!follow.trim()} onClick={ask}>
-                  Ask
+                  {t("Ask")}
                 </Button>
               </div>
             )}
@@ -179,7 +182,7 @@ function SideQuestion({
                 </Button>
               )}
               <Button size="sm" onClick={close}>
-                {waiting ? "Cancel" : "Done"}
+                {waiting ? t("Cancel") : t("Done")}
               </Button>
             </div>
           </div>

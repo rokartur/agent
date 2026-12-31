@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import { PromptText } from "./composer-chips";
 import type { KnownMentions } from "./composer-mentions";
+import { useTranslation } from "./internationalization";
 
 export function CollapsedComposer({
   text,
@@ -19,12 +20,13 @@ export function CollapsedComposer({
   action: ReactNode;
   onExpand: () => void;
 }) {
+  const t = useTranslation();
   const draft = text.trim() !== "";
   return (
     <div data-slot="composer-collapsed" className="composer-collapsed">
       <button
         type="button"
-        aria-label="Expand composer"
+        aria-label={t("Expand composer")}
         data-empty={draft ? undefined : ""}
         className="min-w-0 flex-1 truncate bg-transparent p-0 text-start text-sm data-empty:text-muted"
         // The click opens the composer and puts the caret in it; taking the focus here first would lose it again.

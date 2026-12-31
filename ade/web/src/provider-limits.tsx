@@ -190,6 +190,7 @@ const COPY: Record<Copy, string> = { idle: "Copy prompt", done: "Copied", failed
 /** The prompt a limit stopped: whether it goes once more, with what its turn already did, or why it could not go. A
  * copy goes to the clipboard, never into the composer, whose draft stays as the user left it. */
 export function StoppedPrompt({ resend, failed, onSend, onClose }: StoppedPromptProps) {
+  const t = useTranslation();
   const [copied, setCopied] = useState<Copy>("idle");
   const copy = () => {
     void navigator.clipboard.writeText(resend.text).then(
@@ -230,7 +231,7 @@ export function StoppedPrompt({ resend, failed, onSend, onClose }: StoppedPrompt
             {COPY[copied]}
           </Button>
           <Button size="sm" variant="ghost" onClick={onClose}>
-            {failed ? "Close" : "Don't send"}
+            {failed ? t("Close") : "Don't send"}
           </Button>
         </div>
       </AlertContent>
@@ -350,7 +351,7 @@ export function LimitBanner({
             </div>
           )}
           <Button size="sm" variant="ghost" className="mt-2" onClick={onDismiss}>
-            Dismiss
+            {t("Dismiss")}
           </Button>
         </div>
       </ActivityPill>

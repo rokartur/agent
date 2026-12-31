@@ -16,6 +16,7 @@
 @import "@rokartur/ui/sources/command-palette.css";
 @import "@rokartur/ui/sources/dialog.css";
 @import "@rokartur/ui/sources/popover.css";
+@import "@rokartur/ui/sources/emoji-picker.css";
 @import "@rokartur/ui/sources/dropdown-menu.css";
 @import "@rokartur/ui/sources/host.css";
 @import "@rokartur/ui/sources/streaming.css";
@@ -39,6 +40,9 @@
 @import "@rokartur/ui/sources/radio-cards.css";
 @import "./window.css";
 @import "./focus.css";
+@import "./raw-controls.css";
+@import "./native.css";
+@import "./date-field.css";
 @source "./";
 /* Tailwind negates hover for the library's pressed state. Group the two
    media features so the negation covers the entire feature condition. */
@@ -88,6 +92,12 @@
   }
 }
 
+/* WebKit gives a flex item with a basis of 0% no height in a fixed box that is as high as its content: off macOS every
+   select opened as two scroll arrows without a row. */
+[data-slot="select-list"] {
+  flex-basis: auto;
+}
+
 /* The chosen accent, or the OS's, tints the text selection, at 0x5c alpha; theme.ts sets
    --system-accent. */
 :root {
@@ -103,6 +113,17 @@
   background-color: var(--selection);
 }
 
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+
+/* The backdrop of page-modal.tsx, while the theme editor waits for a click on the interface behind it. */
+:root[data-picking] div:has(+ span + .page-modal) {
+  visibility: hidden;
+}
+
 /* Find in thread, the warning color at 25% and 60%. */
 ::highlight(diff-whitespace) {
   background-color: color-mix(in srgb, var(--color-danger) 25%, transparent);
@@ -111,6 +132,11 @@
 ::highlight(diff-find),
 ::highlight(find) {
   background-color: color-mix(in srgb, var(--color-warning) 25%, transparent);
+}
+
+/* The cited text while its comment is written. */
+::highlight(cited) {
+  background-color: var(--selection);
 }
 
 ::highlight(read-aloud) {
@@ -221,6 +247,12 @@ main header button[aria-pressed="true"] {
   font: 500 14px/20px var(--window-font, system-ui);
   border-radius: 4px;
 }
+.welcome-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary);
+}
 .welcome button:hover {
   background: var(--surface-muted);
 }
@@ -266,6 +298,13 @@ main header button[aria-pressed="true"] {
 }
 :root[data-high-contrast="true"] .composer-wrap [data-slot="prompt-input"]:focus-within {
   border-color: var(--foreground);
+}
+/* The caret shows where the focus is. */
+.composer-wrap [data-slot="prompt-input"]:focus-within {
+  border-color: transparent;
+}
+.composer-wrap [data-slot="prompt-input-textarea"] {
+  --focus-outline-width: 0px;
 }
 .composer-wrap [data-slot="prompt-input"] > * {
   grid-column: 1 / -1;
@@ -388,6 +427,11 @@ main header button[aria-pressed="true"] {
   align-items: center;
   min-width: 0;
   margin-inline-start: auto;
+  gap: 2px;
+}
+/* The kit places a popover only once it is mounted, and WebKit keeps the row as wide as it was with one in it. */
+.composer-pickers [role="dialog"] {
+  position: fixed;
 }
 .composer-meta {
   display: flex;
@@ -497,18 +541,38 @@ main header button[aria-pressed="true"] {
     padding-bottom: 6px;
   }
 }
-.composer-pickers button:not(:where([data-slot$="-content"] *)),
-.composer-wrap [data-slot="prompt-input-select"] {
-  color: var(--text-secondary);
-  font-size: 12px;
-  gap: 6px;
+[data-slot="composer-picker"] {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  max-width: min(200px, 48cqw);
   height: 24px;
+  gap: 6px;
   padding-inline: 7px;
   border-radius: 6px;
-  font-weight: 400;
-  max-width: min(200px, 48cqw);
+  color: var(--text-secondary);
+  font: 400 12px/16px var(--window-font, system-ui);
+  transition:
+    color var(--duration-fast),
+    background-color var(--duration-fast);
 }
-/* The tray's pickers are words, as the workspace beside them. */
-.composer-pickers button:not(:where([data-slot$="-content"] *)) > svg:last-child:not(:first-child) {
-  display: none;
+[data-slot="composer-picker"]:is(:hover, [aria-expanded="true"]):not(:disabled) {
+  background: var(--surface-muted);
+  color: var(--foreground);
+}
+[data-slot="composer-picker"]:disabled {
+  opacity: 0.45;
+}
+
+/* pele draws light diagrams until it is told its colors. */
+[data-mermaid] {
+  --pele-bg: var(--color-background);
+  --pele-fg: var(--color-foreground);
+  --pele-line: var(--color-foreground);
+  --pele-surface: var(--color-surface);
+  --pele-surface-alt: var(--color-surface-muted);
+  --pele-border: var(--color-border);
+  --pele-accent: var(--color-accent);
+  --pele-muted: var(--color-secondary);
+  --pele-font-mono: var(--font-mono);
 }

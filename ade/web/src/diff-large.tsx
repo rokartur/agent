@@ -1,6 +1,12 @@
 import { canCompare } from "./review-image";
-import { DiffReviewFile, useDiffReviewSurface, type ReviewFile } from "@rokartur/ui/diff-review";
-import { useVirtualizer } from "@tanstack/react-virtual";
+import {
+  DiffReviewFile,
+  useDiffReviewSurface,
+  type DiffHunk,
+  type DiffView,
+  type ReviewFile,
+} from "@rokartur/ui/diff-review";
+import { useVirtualizer, type Range as VisibleRange } from "@tanstack/react-virtual";
 import {
   useCallback,
   useLayoutEffect,
@@ -11,8 +17,10 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import { blockForMatch, diffBlocks, type DiffBlock } from "./diff-large-model";
-import type { DiffSearchMatch } from "./review-model";
+import { blockForMatch, diffBlocks, linesBefore, type DiffBlock } from "./diff-large-model";
+import { useRowCopy, withPinned } from "./file-row-copy";
+import { spanText } from "./file-row-text";
+import { plural, type DiffSearchMatch } from "./review-model";
 
 type Controls = (file: ReviewFile, block: DiffBlock, toggle: () => void) => ReactNode;
 
@@ -35,6 +43,34 @@ export function findReviewLine(root: HTMLElement, match: DiffSearchMatch): HTMLE
   }
 }
 
+/** The text of each line `DiffReviewFile` shows for `rows`; the two sides of a split line with a tab between. */
+export function copiedLines(rows: DiffHunk["rows"], view: DiffView, hideWhitespace: boolean) {
+  const lines: string[] = [];
+  const context = (text: string) => lines.push(view === "split" ? `${text}\t${text}` : text);
+  const bare = (text: string) => text.replace(/\s+/g, "");
+  let at = 0;
+  while (at < rows.length) {
+    if (rows[at]!.kind === "context") {
+      context(rows[at++]!.text);
+      continue;
+    }
+    const removed: string[] = [];
+    const added: string[] = [];
+    while (rows[at]?.kind === "remove") removed.push(rows[at++]!.text);
+    while (rows[at]?.kind === "add") added.push(rows[at++]!.text);
+    const same = removed.length === added.length && removed.every((text, i) => bare(text) === bare(added[i]!));
+    if (hideWhitespace && same) added.forEach(context);
+    else if (view === "unified") lines.push(...removed, ...added);
+    else
+      for (let i = 0; i < Math.max(removed.length, added.length); i++)
+        lines.push([removed[i], added[i]].filter((text) => text !== undefined).join("\t"));
+  }
+  return lines;
+}
+
+const HEADER = 32;
+const GAP = 24;
+
 /** DiffReviewRoot owns all files, their counts, hunk ids and comments. Only
  * actual rows in and around the viewport need DOM nodes and syntax tokens. */
 export function LargeDiffFiles({
@@ -49,20 +85,48 @@ export function LargeDiffFiles({
   selected: { path: string } | null;
 }) {
   const { state, actions } = useDiffReviewSurface();
-  const { review, layout, paneWidth, listRef, contentRef, followRef } = state;
+  const { review, layout, hideWhitespace, paneWidth, listRef, contentRef, followRef } = state;
   const [open, setOpen] = useState<ReadonlyMap<string, boolean>>(new Map());
   const blocks = useMemo(
     () => diffBlocks(review.files, layout, open, collapsed),
     [review.files, layout, open, collapsed],
   );
+  const hidden = useMemo(() => {
+    const files = new Map(review.files.map((file) => [file.id, file]));
+    return blocks.map(({ file, hunkIndex, continuation, expanded }) => {
+      const hunks = files.get(file.id)!.hunks;
+      return expanded && !continuation && hunks[hunkIndex] ? linesBefore(hunks, hunkIndex) : 0;
+    });
+  }, [review.files, blocks]);
+  const copied = useMemo(() => {
+    const starts: number[] = [];
+    const lines: string[] = [];
+    for (const { file, expanded } of blocks) {
+      starts.push(lines.length);
+      if (!expanded || canCompare(file)) continue;
+      for (const hunk of file.hunks)
+        for (const line of copiedLines(hunk.rows, layout, hideWhitespace)) lines.push(line);
+    }
+    return { starts, lines };
+  }, [blocks, layout, hideWhitespace]);
+  const pinned = useRowCopy(listRef, {
+    count: copied.lines.length,
+    rows: "[data-line]",
+    rowOf: (row) =>
+      copied.starts[Number(row.closest<HTMLElement>("[data-index]")!.dataset.index)]! +
+      Number(row.dataset.line!.split(":")[1]),
+    whole: layout === "split",
+    text: (span) => spanText(span, (row) => copied.lines[row]!),
+  });
   const list = useVirtualizer({
     count: blocks.length,
+    rangeExtractor: useCallback((range: VisibleRange) => withPinned(range, pinned), [pinned]),
     getScrollElement: () => listRef.current,
     getItemKey: useCallback((index: number) => blocks[index]!.key, [blocks]),
     estimateSize: (index) => {
       const block = blocks[index]!;
-      if (!block.expanded) return 40;
-      return (block.first ? 40 : 0) + (block.continuation ? 0 : 36) + 8 + Math.max(1, block.file.rows) * 24;
+      if (!block.expanded) return HEADER;
+      return (block.first ? HEADER : 0) + (hidden[index] ? GAP : 0) + 8 + Math.max(1, block.file.rows) * 24;
     },
     overscan: 1,
     paddingEnd: 64,
@@ -198,6 +262,7 @@ export function LargeDiffFiles({
           const { file, expanded } = block;
           // The file strip owns disclosure for the entire file. A deletion's
           // individual fragments must be open once the user expands it.
+          const gap = hidden[item.index]!;
           const body: ReviewFile = file.status === "deleted" ? { ...file, status: "modified" } : file;
           return (
             <div
@@ -209,10 +274,15 @@ export function LargeDiffFiles({
               style={{ transform: `translateY(${item.start}px)` }}
             >
               {controls(file, block, () => setOpen((old) => new Map(old).set(file.id, !expanded)))}
+              {gap > 0 && (
+                <p className="flex h-6 items-center bg-foreground/3 px-3 text-[11px] leading-4 text-foreground/50">
+                  {plural(gap, "unmodified line")}
+                </p>
+              )}
               {expanded && !canCompare(file) && (
                 <DiffReviewFile
                   file={body}
-                  className={`transition-none starting:grid-rows-[1fr] starting:opacity-100 [&_[data-slot=diff-review-file-header]]:hidden [&_[data-slot=diff-review-gap]]:hidden [&_[data-slot=diff-review-hunk-header]]:top-0 ${block.continuation ? "[&_[data-slot=diff-review-hunk-header]]:hidden" : ""}`}
+                  className="transition-none starting:grid-rows-[1fr] starting:opacity-100 [&_[data-slot=diff-review-file-header]]:hidden [&_[data-slot=diff-review-gap]]:hidden [&_[data-slot=diff-review-hunk-header]]:hidden"
                 />
               )}
             </div>

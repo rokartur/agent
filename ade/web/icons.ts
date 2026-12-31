@@ -11,7 +11,8 @@ const MIRRORED = "matrix(-1 0 0 1 24 0)";
 const TURNED_LEFT = "rotate(-90 12 12)";
 const TURNED_RIGHT = "rotate(90 12 12)";
 
-// The Lucide name, the Iconly file and the transform that turns an Iconly icon into its mirrored or turned twin.
+// The Lucide name, the Iconly file and the transform that turns an Iconly icon into its mirrored or turned twin. A name
+// Iconly has nothing for has no file, and is Lucide's.
 export const ICONLY = {
   "a-large-small": ["Light/Editor/Type.svg"],
   "archive-restore": ["Light/Arrow Actions/Unarchive.svg"],
@@ -199,6 +200,7 @@ export const ICONLY = {
   package: ["Outline/Delivery/Delivery Box 64612.svg"],
   plug: ["Outline/Electricity/Connecting Cable circle.svg"],
   presentation: ["Outline/Chart & Analytics/presentation chart 61729.svg"],
+  quote: ["Outline/Editor/Quote Block Close.svg"],
   "rotate-ccw": ["Outline/Arrow/Refresh left.svg"],
   "rotate-cw-square": ["Outline/Mobile/rotate phone 3.svg"],
   "rows-2": ["Outline/Grids & Layout/Grid interface 65337.svg"],
@@ -206,6 +208,29 @@ export const ICONLY = {
   smartphone: ["Outline/Mobile/Smart phone.svg"],
   stethoscope: ["Outline/Health/Stethoscope 65474.svg"],
   variable: ["Outline/Development/Code 64663.svg"],
+  car: ["Outline/Transport/Car 66820.svg"],
+  flag: ["Outline/Location/Flag 65658.svg"],
+  flame: ["Outline/Weather/Fire 62867.svg"],
+  gift: ["Light/E-commerce/Gift 56059.svg"],
+  "graduation-cap": ["Outline/School & Learning/Graduated 66396.svg"],
+  orbit: ["Outline/Space & Galaxy/Planet 66516.svg"],
+  plane: ["Outline/Travel/plane up.svg"],
+  rocket: ["Outline/Transport/Rocket 66863.svg"],
+  "shopping-bag": ["Outline/Shopping/Shopping bag 62785.svg"],
+  store: ["Outline/Building/Store 63565.svg"],
+  target: ["Outline/Security/Target 62704.svg"],
+  coffee: ["Outline/Food/Hot Drink 65231.svg"],
+  leaf: ["Outline/Nature/Leaves 11588.svg"],
+  smile: ["Outline/Emoji/Happy.svg"],
+  triangle: ["Outline/Shape/Triangle.svg"],
+  volleyball: ["Outline/Sport/ball volleyball.svg"],
+  "chevrons-down-up": ["Outline/Arrow/chevron contract vertical 54442.svg"],
+  "file-diff": ["Outline/Documentation/Document transfer.svg"],
+  files: ["Outline/Documentation/Document copy.svg"],
+  tag: ["Light/E-commerce/Tag 56050.svg"],
+  "user-plus": ["Outline/Essential/Add User.svg"],
+  pilcrow: [""],
+  "messages-square": [""],
   "wrap-text": ["Outline/Arrow/corner left down 54469.svg"],
   wrench: ["Outline/Filter & Setting/Wrench 61804.svg"],
 } satisfies Record<string, [file: string, transform?: string]>;
@@ -367,6 +392,7 @@ export const KIT = {
   IconArrowUp: "arrow-up",
   IconArrowUpRight: "arrow-up-right",
   IconArrowsVertical: "move-vertical",
+  IconBallVolleyball: "volleyball",
   IconBook: "book-open",
   IconBulb: "lightbulb",
   IconCheck: "check",
@@ -378,7 +404,9 @@ export const KIT = {
   IconCircleHalf2: "contrast",
   IconCircleX: "circle-x",
   IconClearAll: "brush-cleaning",
+  IconClock: "clock",
   IconCode: "code-xml",
+  IconCoffee: "coffee",
   IconCommand: "command",
   IconCopy: "copy",
   IconDatabaseFilled: "database",
@@ -392,6 +420,7 @@ export const KIT = {
   IconFileMinus: "file-minus",
   IconFilePlus: "file-plus",
   IconFileText: "file-text",
+  IconFlag: "flag",
   IconFolder: "folder",
   IconFolderOpen: "folder-open",
   IconGitCompare: "diff",
@@ -405,15 +434,19 @@ export const KIT = {
   IconMapPin: "map-pin",
   IconMessageExclamation: "message-square-warning",
   IconMicrophone: "mic",
+  IconMoodSmile: "smile",
   IconOctagon: "octagon-alert",
   IconPaperclip: "paperclip",
+  IconPaw: "leaf",
   IconPencil: "pencil",
+  IconPlaneTilt: "plane",
   IconPlayerStopFilled: "square",
   IconPlus: "plus",
   IconRefresh: "refresh-cw",
   IconSearch: "search",
   IconTextWrap: "wrap-text",
   IconTrash: "delete",
+  IconTriangleSquareCircle: "triangle",
   IconWorld: "globe",
   IconX: "close",
 } satisfies Record<string, IconName>;
@@ -457,7 +490,7 @@ export function icons(): Plugin {
       const urls: Record<string, string> = {};
       for (const [name, [file, transform]] of Object.entries(ICONLY) as [IconName, [string, string?]][]) {
         const svg =
-          set === "iconly"
+          set === "iconly" && file
             ? transformed(readFileSync(join(iconly, file), "utf8"), transform)
             : readFileSync(join(lucide, `${LUCIDE_TWINS[name] ?? name}.svg`), "utf8");
         urls[name] = `data:image/svg+xml,${encodeURIComponent(svg)}`;

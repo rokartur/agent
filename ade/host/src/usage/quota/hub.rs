@@ -255,6 +255,7 @@ fn windows(url: &str, data: &Value) -> Vec<Value> {
     out
 }
 
+#[tauri::command]
 pub async fn usage_hub(store: State<'_, Mutex<Store>>, request: Value) -> Result<Value, String> {
     let action = field(&request, "action").ok_or(UNAVAILABLE)?;
     let source = {

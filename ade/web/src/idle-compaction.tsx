@@ -2,6 +2,7 @@ import { Button } from "@rokartur/ui/button";
 import { useQuery } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
+import { useTranslation } from "./internationalization";
 import { sendPrompt, type SessionRecord } from "./ipc";
 import { sessionLimits } from "./providers-ipc";
 import type { ProviderProfileView } from "./provider-profile";
@@ -33,6 +34,7 @@ export function IdleCompaction({
 }
 
 function Choice({ id, ended }: { id: string; ended: number }) {
+  const t = useTranslation();
   const key = "ade:idle-kept:" + id;
   const [dismissed, dismiss] = useState(() => sessionStorage.getItem(key) === String(ended));
   const [busy, setBusy] = useState(false);
@@ -71,7 +73,7 @@ function Choice({ id, ended }: { id: string; ended: number }) {
     >
       <span>This long thread was idle for over an hour. Compact its context?</span>
       <Button size="sm" disabled={busy} onClick={() => void compact()}>
-        Compact
+        {t("Compact")}
       </Button>
       <Button
         size="sm"

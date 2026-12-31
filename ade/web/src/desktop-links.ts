@@ -3,7 +3,7 @@
 // ever opens a session and fills its draft: nothing here sends, picks a permission mode or switches a branch.
 //
 // The decisions are plain functions over what the window knows (its sessions, its projects and their remotes), so the
-// tests drive them without a window.
+// tests drive them without a window. `desktop-shell.tsx` carries them out.
 
 import {
   pairingCode,

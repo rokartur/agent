@@ -56,6 +56,7 @@ pub(crate) fn resolve(reference: &str) -> Result<String, String> {
     onepassword::read(std::process::Command::new("op"), reference)
 }
 
+#[tauri::command]
 pub async fn secret_provider(app: AppHandle, request: Value) -> Result<Value, String> {
     let action = request["action"].as_str().unwrap_or_default();
     let mode = {

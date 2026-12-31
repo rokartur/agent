@@ -5,7 +5,8 @@ import { SelectControl, SelectPopup, SelectRoot, SelectTrigger } from "@rokartur
 import { Switch } from "@rokartur/ui/switch";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { sanitizeFontFamilies } from "./appearance-model";
-import { isThemeColor } from "./appearance-themes";
+import { isThemeColor, resolveAccent } from "./appearance-themes";
+import { useTranslation } from "./internationalization";
 
 export function Section({ title, children, id }: { title: string; children: ReactNode; id?: string }) {
   const heading = useId();
@@ -54,6 +55,7 @@ export function Fold({
   onOpen: (open: boolean) => void;
   children: ReactNode;
 }) {
+  const t = useTranslation();
   return (
     <details
       className="appearance-row"
@@ -61,7 +63,7 @@ export function Fold({
       open={open}
       onToggle={(event) => onOpen(event.currentTarget.open)}
     >
-      <summary className="cursor-pointer text-sm font-medium">Advanced</summary>
+      <summary className="cursor-pointer text-sm font-medium">{t("Advanced")}</summary>
       <div className="mt-3 flex flex-col gap-3">{children}</div>
     </details>
   );
@@ -306,7 +308,22 @@ export function chipColor(value: string): string {
   return isThemeColor(value) ? value : "transparent";
 }
 
-const hexOf = (value: string) => (/^#[0-9a-f]{6}$/i.test(value) ? value : "#000000");
+let pixel: CanvasRenderingContext2D | null | undefined;
+
+/** Any palette value as the `#rrggbb` a color input takes: the browser paints one pixel with it. */
+function hexOf(value: string): string {
+  if (/^#[0-9a-f]{6}$/i.test(value)) return value;
+  pixel ??= document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+  if (!pixel) return "#000000";
+  const accent = getComputedStyle(document.documentElement).getPropertyValue("--system-accent").trim();
+  pixel.clearRect(0, 0, 1, 1);
+  // The canvas keeps its last color when it cannot read the new one.
+  pixel.fillStyle = "#000000";
+  pixel.fillStyle = resolveAccent(value, accent);
+  pixel.fillRect(0, 0, 1, 1);
+  const [red, green, blue] = pixel.getImageData(0, 0, 1, 1).data;
+  return `#${[red!, green!, blue!].map((part) => part.toString(16).padStart(2, "0")).join("")}`;
+}
 
 export function ColorField({
   token,
@@ -329,13 +346,14 @@ export function ColorField({
     if (picked) ref.current?.scrollIntoView({ block: "nearest" });
   }, [picked]);
   const invalid = value !== "" && !isThemeColor(value);
+  const hex = useMemo(() => hexOf(value || inherited), [value, inherited]);
   return (
     <div className="appearance-token" data-token={token} data-picked={picked ? "true" : undefined} ref={ref}>
       <span className="appearance-chip" style={{ background: chipColor(value || inherited) }}>
         <input
           type="color"
           aria-label={`Pick ${label} color`}
-          value={hexOf(value)}
+          value={hex}
           onChange={(event) => onChange(event.target.value)}
         />
       </span>

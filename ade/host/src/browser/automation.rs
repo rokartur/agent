@@ -15,7 +15,7 @@ use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use crate::shell::{AppHandle, State, Window};
+use crate::shell::{AppHandle, State, Upload, Window};
 use crate::view::View;
 use ade_core::store::{SessionMeta, Store};
 use serde::{Deserialize, Serialize};
@@ -548,6 +548,7 @@ pub enum AgentBrowserAction {
 }
 
 /// The tabs agents have, and what new ones start with from now on.
+#[tauri::command]
 pub fn agent_browsers(webview: Window, browsers: State<Browsers>, defaults: Defaults) -> Result<Vec<AgentBrowser>, String> {
     own_window(&webview)?;
     *browsers.agents.defaults.lock().unwrap() = defaults;
@@ -559,12 +560,14 @@ fn tab(browsers: &Browsers, id: &str) -> Result<Arc<AgentTab>, String> {
 }
 
 /// An agent's tab as the window finds it: the tab opened before the window heard of it.
+#[tauri::command]
 pub fn agent_browser_state(webview: Window, browsers: State<Browsers>, id: String) -> Result<BrowserState, String> {
     let known = browsers.get(&policy::tab_label(&own_window(&webview)?, &id)?).ok_or("This tab has closed.")?;
     let view = known.inner.lock().unwrap().view.clone();
     Ok(view)
 }
 
+#[tauri::command]
 pub async fn agent_browser_action(webview: Window, browsers: State<'_, Browsers>, id: String, action: AgentBrowserAction) -> Result<(), String> {
     let (native, child) = super::tab_of(&webview, &browsers, &id)?;
     let agent = tab(&browsers, &id)?;
@@ -595,11 +598,12 @@ pub async fn agent_browser_action(webview: Window, browsers: State<'_, Browsers>
 }
 
 /// Keeps the recording the window made of an agent's tab `id`, for the session to read.
-pub fn agent_browser_recorded(webview: Window, browsers: State<Browsers>, id: String, bytes: &[u8]) -> Result<(), String> {
+#[tauri::command(async)]
+pub fn agent_browser_recorded(webview: Window, browsers: State<Browsers>, video: Upload) -> Result<(), String> {
     own_window(&webview)?;
-    let agent = tab(&browsers, &id)?;
+    let agent = tab(&browsers, video.note("tab").unwrap_or_default())?;
     let root = super::store_root(webview.app_handle()).ok_or("Agent's store is not open.")?;
-    let saved = act::artifacts(&root).and_then(|folder| super::recording::save(&folder, bytes)).map(|path| (path, bytes.len() as u64));
+    let saved = act::artifacts(&root).and_then(|folder| super::recording::save(&folder, &video.bytes)).map(|path| (path, video.bytes.len() as u64));
     if let Some(recording) = &agent.inner.lock().unwrap().recording {
         let _ = recording.done.try_send(saved);
     }

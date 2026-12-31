@@ -41,17 +41,17 @@
   --window-secondary: rgb(255 255 255 / 5%);
 }
 
+/* The lights of a macOS window need more of it (native.css). */
+:root {
+  --window-inset: 12px;
+}
 .workspace {
   --window-font: -apple-system, "system-ui", "Inter Variable", "Segoe UI", system-ui, sans-serif;
-  --window-inset: 12px;
   --title-height: 52px;
   font-family: var(--window-font);
   letter-spacing: normal;
   background: var(--background);
   color: var(--foreground);
-}
-.workspace[data-mac="true"] {
-  --window-inset: 90px;
 }
 .window-content [data-group]:has(> div > [data-inline="true"]) > [data-slot] {
   background: var(--background);
@@ -76,8 +76,9 @@
   transition: --shown var(--appearance-panel-duration, 0ms) var(--ease-standard);
 }
 [hidden] > .session-list,
-[data-dock][inert],
-[data-dock][inert] .panel-controls {
+/* Not `[inert]`: an open modal dialog puts that on the docks behind it. */
+[data-dock][data-closed],
+[data-dock][data-closed] .panel-controls {
   --shown: 0;
 }
 [data-slides] :is(.session-list, [data-dock], [data-dock] .panel-controls) {
@@ -132,6 +133,9 @@
   background-size: 256px 256px;
   color: var(--foreground);
   border-right: 1px solid var(--border);
+}
+.sidebar-overlay:focus {
+  --focus-outline-width: 0px;
 }
 .sidebar-overlay .session-list {
   /* T3 Code 6517 leaves a 12 px strip of the backdrop beside the mobile drawer. */
@@ -233,48 +237,6 @@
   gap: 4px;
   color: var(--text-secondary);
 }
-.session-search > label {
-  position: relative;
-  display: flex;
-  min-width: 28px;
-  height: 28px;
-  flex: 0 1 28px;
-  align-items: center;
-  overflow: hidden;
-  border-radius: 8px;
-}
-.session-search > label > span {
-  position: absolute;
-  left: 6px;
-  pointer-events: none;
-}
-/* An icon until it is used: the field opens over the room the title bar leaves. */
-.session-search > label:is(:focus-within, :has(input:not(:placeholder-shown))) {
-  flex-grow: 1;
-}
-.session-search > label:hover,
-.session-search > label:focus-within {
-  background: var(--surface-muted);
-}
-/* At 256 px the title bar has room for three letters: while it is typed in, the field covers the buttons after it. */
-.session-search > label:focus-within {
-  position: absolute;
-  z-index: 1;
-  inset: 0;
-}
-.session-search > label > input {
-  flex: 1;
-  min-width: 0;
-  height: 100%;
-  padding-left: 28px;
-  font: 500 14px/21px var(--window-font);
-  background: transparent;
-  color: var(--foreground);
-  outline: none;
-}
-.session-search > label > input::placeholder {
-  color: var(--text-muted);
-}
 .sidebar-empty {
   display: flex;
   flex-direction: column;
@@ -328,7 +290,7 @@
 .home-actions .home-secondary [aria-hidden] {
   color: var(--text-muted);
 }
-/* At 256 px the update pill has no room beside the page buttons: the status buttons wrap to a second row. */
+/* The words of an update leave no room for all of them in one line of the narrowest sidebar. */
 .sidebar-tools {
   flex-wrap: wrap;
   min-height: 44px;
@@ -532,7 +494,6 @@
   min-width: 0;
   max-width: 100%;
   gap: 4px;
-  cursor: pointer;
   border-radius: var(--radius-sm);
   text-align: start;
 }
@@ -660,36 +621,13 @@
 [data-panel-header] {
   flex: 0 0 var(--title-height);
   min-width: 0;
-  gap: 2px;
-  padding-inline: 8px 13px;
-  -webkit-app-region: drag;
-}
-[data-panel-header] :is(button, [role="tab"], [role="tablist"]) {
-  -webkit-app-region: no-drag;
-}
-[data-panel-header] [data-strip] {
-  flex: 0 1 auto;
-  padding: 0;
-  background: transparent;
-  border: none;
-  scrollbar-width: none;
-}
-[data-panel-header] [data-tab] {
-  height: 24px;
-  padding-inline: 8px;
-  font-size: 13px;
   gap: 4px;
-  flex: none;
-}
-[data-panel-header] [aria-selected="true"] {
-  color: var(--foreground);
-  font-weight: 400;
-  background: color-mix(in srgb, var(--foreground) 3%, transparent);
+  padding-inline: 8px 12px;
 }
 .panel-controls {
   position: relative;
-  /* In place while their dock slides: 22px is its border and the padding of its header. */
-  right: calc((100% + 22px) * (1 - var(--shown)));
+  /* In place while their dock slides: 21px is its border and the padding of its header. */
+  right: calc((100% + 21px) * (1 - var(--shown)));
   display: flex;
   align-items: center;
   gap: 4px;
@@ -702,10 +640,10 @@
   position: fixed;
   z-index: 1;
   top: 0;
-  right: 13px;
+  right: 12px;
   height: var(--title-height);
 }
-[data-dock][inert] .panel-controls {
+[data-dock][data-closed] .panel-controls {
   visibility: hidden;
 }
 .workspace-divider {
@@ -717,7 +655,6 @@
   cursor: col-resize;
   z-index: 4;
   touch-action: none;
-  -webkit-app-region: no-drag;
 }
 .workspace-divider:is(:focus-visible, :hover, :active)::before {
   content: "";

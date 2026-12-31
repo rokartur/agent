@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Icon } from "./icon";
+import { useTranslation } from "./internationalization";
 import { sessionAction, type SessionReply } from "./ipc";
 import { composing } from "./keys";
 
@@ -32,6 +33,7 @@ function visibleRows(list: Listing, folded: Set<string>) {
 /** All paths in this view belong to the attached CLI, including a remote host.
  * Only the CLI's read-only, path-checked /git diff command can open a preview. */
 export function SessionGitPanel({ session, initial, close }: Props) {
+  const t = useTranslation();
   const tree = useRef<HTMLDivElement>(null);
   const popup = useRef<HTMLDivElement>(null);
   const patch = useRef<HTMLPreElement>(null);
@@ -354,7 +356,7 @@ export function SessionGitPanel({ session, initial, close }: Props) {
                 if (present && preview.isError) void preview.refetch();
               }}
             >
-              Refresh
+              {t("Refresh")}
             </Button>
             <Button
               size="sm"
@@ -362,10 +364,10 @@ export function SessionGitPanel({ session, initial, close }: Props) {
               disabled={!content || copy === "working"}
               onClick={() => void copyText()}
             >
-              {copy === "done" ? "Copied" : copy === "failed" ? "Retry copy" : "Copy"}
+              {copy === "done" ? t("Copied") : copy === "failed" ? "Retry copy" : t("Copy")}
             </Button>
             <Button size="sm" onClick={close}>
-              Done
+              {t("Done")}
             </Button>
           </div>
         </DialogBody>

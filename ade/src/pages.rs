@@ -1,17 +1,17 @@
-//! The web pages over a window (`ade_host::view`): browser tabs, rendered HTML and the sign-in pages, each in the
-//! system's own web view.
-//!
-//! The host says where a page is (`Act::Bounds`), which is what a page nobody sees goes by. Whatever shows one also
-//! puts `Page::view` in its layout, so the page moves with it and has the window's keyboard.
+//! The web pages over a window (`ade_host::view`): browser tabs, rendered HTML and the sign-in pages, each in a web view
+//! of its own that lies over the interface's. The interface says where, in its own pixels, and hides one that something
+//! of its own has to cover.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
 
 use ade_host::view::{Act, Rect, Spec};
-use gpui_kit::{AnyWindowHandle, App, AppContext as _, Entity, Focusable as _, Global, Subscription};
-use gpui_webview::WebView;
+use tauri::{AppHandle, Manager as _, WebviewWindow};
+
+use crate::shell::host;
+use crate::turns::Turns;
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -26,72 +26,62 @@ mod windows;
 use linux as platform;
 #[cfg(target_os = "macos")]
 use mac as platform;
+#[cfg(target_os = "macos")]
+pub use mac::store_id;
 #[cfg(not(windows))]
 use webkit::{Metrics, Outside, Webkit as Engine};
 #[cfg(windows)]
 use windows::{self as platform, Engine, Metrics, Outside};
 
 struct Page {
-    view: Entity<WebView>,
-    window: AnyWindowHandle,
+    view: wry::WebView,
+    window: String,
     engine: Rc<Engine>,
     bounds: Rect,
     zoom: f64,
     metrics: Option<Metrics>,
     /// The colors the page is told of: dark, light, or the app's.
     scheme: Option<bool>,
-    /// A view has it in its layout, which places it.
-    shown: bool,
 }
 
-#[derive(Default)]
-struct Pages {
-    open: HashMap<String, Page>,
-    _look: Option<Subscription>,
+thread_local! {
+    static PAGES: RefCell<HashMap<String, Page>> = RefCell::default();
+    /// The size of the interface, 1 is the actual one.
+    static SCALE: Cell<f64> = const { Cell::new(1.) };
+    static DARK: Cell<bool> = const { Cell::new(false) };
 }
 
-impl Global for Pages {}
-
-fn rect(bounds: Rect) -> wry::Rect {
-    wry::Rect { position: wry::dpi::LogicalPosition::new(bounds.x, bounds.y).into(), size: wry::dpi::LogicalSize::new(bounds.width, bounds.height).into() }
+pub fn scale() -> f64 {
+    SCALE.get()
 }
 
 impl Page {
-    /// Where the page lies: at the size it is told to have, which may differ from its place.
-    fn bounds(&self) -> Rect {
-        match self.metrics {
-            Some(metrics) => Rect { width: (metrics.width * metrics.scale - 1e-6).ceil(), height: (metrics.height * metrics.scale - 1e-6).ceil(), ..self.bounds },
-            None => self.bounds,
-        }
+    /// Where the page lies, in the window's pixels: at the size it is told to have, which may differ from its place.
+    fn place(&self) -> wry::Rect {
+        let Rect { x, y, width, height } = self.bounds;
+        let (width, height) = match self.metrics {
+            Some(metrics) => ((metrics.width * metrics.scale - 1e-6).ceil(), (metrics.height * metrics.scale - 1e-6).ceil()),
+            None => (width, height),
+        };
+        let scale = SCALE.get();
+        wry::Rect { position: wry::dpi::LogicalPosition::new(x * scale, y * scale).into(), size: wry::dpi::LogicalSize::new(width * scale, height * scale).into() }
     }
 
-    fn lay_out(&self, cx: &App) {
+    fn lay_out(&self) {
         // WebView2 counts what its protocol says in the page's own pixels by itself.
         #[cfg(not(windows))]
         self.engine.fit.set(self.metrics.map_or(1., |metrics| metrics.scale));
-        // The page's own size is what its view's counts at the zoom, cut off: a hair less keeps a whole one whole.
-        let zoom = self.zoom * self.drawn(cx);
-        said(self.view.read(cx).set_zoom(told(if self.metrics.is_some() && zoom != 1. { zoom * (1. - 1e-6) } else { zoom }, cx)));
-        if !self.shown {
-            said(self.view.read(cx).set_bounds(rect(self.bounds())));
-        }
+        // A page keeps the screen's pixels while the interface grows; a size it is told to have grows with its place. That
+        // size is what its view's counts at the zoom, cut off: a hair less keeps a whole one whole.
+        let drawn = self.metrics.map_or(1., |metrics| metrics.scale * SCALE.get());
+        let zoom = self.zoom * drawn;
+        said(self.view.zoom(if self.metrics.is_some() && zoom != 1. { zoom * (1. - 1e-6) } else { zoom }));
+        said(self.view.set_bounds(self.place()));
     }
 
-    /// How much larger than laid out the page is drawn, its zoom aside. Its pixels stay the screen's while the interface
-    /// grows; a size it is told to have grows with its place.
-    fn drawn(&self, cx: &App) -> f64 {
-        self.metrics.map_or(1., |metrics| metrics.scale * f64::from(crate::look::scale(cx)))
+    fn paint(&self) {
+        platform::paint(&self.view, self.scheme.unwrap_or(DARK.get()));
     }
-
-    fn paint(&self, cx: &App) {
-        let dark = self.scheme.unwrap_or(crate::look::look(cx).dark);
-        said(self.view.read(cx).set_theme(if dark { wry::Theme::Dark } else { wry::Theme::Light }));
-    }
-}
-
-/// `zoom` as a web view is told it: on Linux GPUI's own adds the size of the interface.
-fn told(zoom: f64, cx: &App) -> f64 {
-    if cfg!(target_os = "linux") { zoom / f64::from(crate::look::scale(cx)) } else { zoom }
 }
 
 fn said(result: wry::Result<()>) {
@@ -100,174 +90,174 @@ fn said(result: wry::Result<()>) {
     }
 }
 
-pub fn open(spec: Spec, answer: async_channel::Sender<Result<(), String>>, cx: &mut App) {
-    let _ = answer.try_send(opened(spec, cx));
+pub fn open(app: &AppHandle, spec: Spec, answer: &async_channel::Sender<Result<(), String>>) {
+    let _ = answer.try_send(opened(app, spec));
 }
 
-fn opened(spec: Spec, cx: &mut App) -> Result<(), String> {
-    let window = crate::host::window(&spec.window, cx).ok_or("The window has closed.")?;
-    if cx.default_global::<Pages>()._look.is_none() {
-        let look = cx.observe_global::<crate::look::Look>(|cx| {
-            for page in cx.global::<Pages>().open.values() {
-                page.lay_out(cx);
-                page.paint(cx);
-            }
-        });
-        cx.global_mut::<Pages>()._look = Some(look);
-    }
-    let Spec { label, url, bounds, hidden, profile, allows, heard, .. } = spec;
-    let builder = platform::builder(profile.as_deref())?.with_bounds(rect(bounds)).with_visible(!hidden);
-    let made = window.update(cx, |_, window, cx| WebView::build(builder, window, cx).map(|view| cx.new(|_| view)));
-    let view = made.map_err(|error| error.to_string())?.map_err(|error| error.to_string())?;
+fn opened(app: &AppHandle, spec: Spec) -> Result<(), String> {
+    let window = app.get_webview_window(&spec.window).ok_or("The window has closed.")?;
+    let Spec { label, url, bounds, hidden, profile, allows, heard, window: owner } = spec;
+    let turns = Turns::new(&host(app));
     let outside = {
-        let (label, cx) = (label.clone(), RefCell::new(cx.to_async()));
+        let (label, turns) = (label.clone(), turns.clone());
         move |change: Outside| {
-            // A call may come from the middle of an update, so the change waits for its end.
+            // A call may come from the middle of another one's, so the change waits for its end.
             let label = label.clone();
-            cx.borrow().spawn(async move |cx| cx.update(|cx| changed(&label, change, cx))).detach();
+            turns.spawn(async move { changed(&label, change) });
         }
     };
+    let view = attach(platform::builder(profile.as_deref())?.with_visible(!hidden), &window)?;
     #[cfg(windows)]
     if let Some(profile) = &profile {
-        platform::keep(profile, view.read(cx).raw());
+        platform::keep(profile, &view);
     }
-    let engine = platform::engine(view.read(cx).raw(), allows, heard, cx.to_async(), outside)?;
-    let page = Page { view, window, engine, bounds, zoom: 1., metrics: None, scheme: None, shown: false };
-    if hidden {
-        said(page.view.read(cx).set_visible(false));
-    }
-    page.lay_out(cx);
-    page.paint(cx);
+    let engine = platform::engine(&view, allows, heard, turns, outside)?;
+    let page = Page { view, window: owner, engine, bounds, zoom: 1., metrics: None, scheme: None };
+    page.lay_out();
+    page.paint();
     page.engine.load(&url);
-    cx.global_mut::<Pages>().open.insert(label, page);
-    // Whoever shows the page waits for its view.
-    cx.refresh_windows();
+    PAGES.with_borrow_mut(|pages| pages.insert(label, page));
     Ok(())
 }
 
-fn changed(label: &str, change: Outside, cx: &mut App) {
-    let Some(page) = cx.default_global::<Pages>().open.get_mut(label) else { return };
-    match change {
-        Outside::Metrics(metrics) => page.metrics = metrics,
-        Outside::Scheme(scheme) => page.scheme = scheme,
-    }
-    let page = &cx.global::<Pages>().open[label];
-    match change {
-        Outside::Metrics(_) => page.lay_out(cx),
-        Outside::Scheme(_) => page.paint(cx),
-    }
-    cx.refresh_windows();
-}
-
-/// The web view of the page `label`, for the element it lies in.
-pub fn view(label: &str, cx: &App) -> Option<Entity<WebView>> {
-    cx.try_global::<Pages>()?.open.get(label).map(|page| page.view.clone())
-}
-
-/// Holds `view`, a page the interface shows as a part of itself, and draws it as large as the interface.
-pub fn part(view: WebView, cx: &mut App) -> Entity<WebView> {
-    cx.new(|cx| {
-        let as_drawn = |cx: &App| told(crate::look::scale(cx).into(), cx);
-        let mut drawn = as_drawn(cx);
-        if drawn != 1. {
-            said(view.set_zoom(drawn));
+/// Tauri moves the window's own view into a content view of its own, which tao's handle does not name.
+#[cfg(target_os = "macos")]
+fn attach(builder: wry::WebViewBuilder, window: &WebviewWindow) -> Result<wry::WebView, String> {
+    use wry::raw_window_handle::{AppKitWindowHandle, HandleError, HasWindowHandle, WindowHandle};
+    struct Content(std::ptr::NonNull<std::ffi::c_void>);
+    impl HasWindowHandle for Content {
+        fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+            // SAFETY: the window's content view, which its window holds while the page is attached.
+            Ok(unsafe { WindowHandle::borrow_raw(AppKitWindowHandle::new(self.0).into()) })
         }
-        cx.observe_global::<crate::look::Look>(move |view: &mut WebView, cx| {
-            let now = as_drawn(cx);
-            if std::mem::replace(&mut drawn, now) != now {
-                said(view.set_zoom(now));
+    }
+    // SAFETY: the open window's own NSWindow, on the main thread.
+    let window = unsafe { window.ns_window().map_err(|error| error.to_string())?.cast::<objc2_app_kit::NSWindow>().as_ref() };
+    let content = window.and_then(|window| window.contentView()).ok_or("The window has closed.")?;
+    builder.build_as_child(&Content(std::ptr::NonNull::from(&*content).cast())).map_err(|error| error.to_string())
+}
+
+#[cfg(windows)]
+fn attach(builder: wry::WebViewBuilder, window: &WebviewWindow) -> Result<wry::WebView, String> {
+    builder.build_as_child(window).map_err(|error| error.to_string())
+}
+
+/// Lays the pages over the interface's view, so they also work on Wayland, where one window cannot lie in another.
+#[cfg(target_os = "linux")]
+fn attach(builder: wry::WebViewBuilder, window: &WebviewWindow) -> Result<wry::WebView, String> {
+    use gtk::prelude::*;
+    use wry::WebViewBuilderExtUnix as _;
+    let content = window.default_vbox().map_err(|error| error.to_string())?;
+    let children = content.children();
+    let over = children.iter().find_map(|child| child.downcast_ref::<gtk::Overlay>()?.children().into_iter().find_map(|child| child.downcast::<gtk::Fixed>().ok()));
+    let over = match over {
+        Some(over) => over,
+        None => {
+            let own = children.last().ok_or("The window has closed.")?;
+            let (overlay, over) = (gtk::Overlay::new(), gtk::Fixed::new());
+            content.remove(own);
+            overlay.add(own);
+            overlay.add_overlay(&over);
+            overlay.set_overlay_pass_through(&over, true);
+            content.pack_start(&overlay, true, true, 0);
+            overlay.show_all();
+            over
+        }
+    };
+    builder.build_gtk(&over).map_err(|error| error.to_string())
+}
+
+fn changed(label: &str, change: Outside) {
+    PAGES.with_borrow_mut(|pages| {
+        let Some(page) = pages.get_mut(label) else { return };
+        match change {
+            Outside::Metrics(metrics) => {
+                page.metrics = metrics;
+                page.lay_out();
             }
-        })
-        .detach();
-        view
-    })
-}
-
-/// Hides a drawn `part` while a menu is open that it would show through: on Windows its view draws above all the window
-/// draws. A dialog may be what the page stands in, so it hides nothing.
-pub fn step_aside(view: &Entity<WebView>, window: &gpui_kit::Window, cx: &App) {
-    let shows = !(cfg!(windows) && crate::ui::kit::overlay::any_open(window, cx));
-    let view = view.read(cx);
-    if view.visible() != shows {
-        said(view.set_visible(shows));
-    }
-}
-
-/// A view takes the page into its layout, or lets go of it. A page let go of leaves the window's sight at once: the host
-/// hides it only after what it does for the page now.
-pub fn show(label: &str, shown: bool, cx: &mut App) {
-    let Some(page) = cx.default_global::<Pages>().open.get_mut(label) else { return };
-    if std::mem::replace(&mut page.shown, shown) != shown && !shown {
-        let page = &cx.global::<Pages>().open[label];
-        said(page.view.read(cx).set_bounds(rect(Rect { x: AWAY, ..page.bounds() })));
-    }
-}
-
-/// Left of every screen: a page there still draws.
-const AWAY: f64 = -10_000.;
-
-/// A page of the app's own that works out of sight, `html` with what it posts sent to `said`: the encoder of a tab's
-/// recording. It ends with its view.
-pub fn helper(html: &str, said: async_channel::Sender<String>, window: &mut gpui_kit::Window, cx: &mut App) -> Result<Entity<WebView>, String> {
-    let away = Rect { x: AWAY, y: 0., width: 64., height: 64. };
-    let builder = platform::builder(None)?.with_html(html).with_bounds(rect(away)).with_ipc_handler(move |request| {
-        let _ = said.try_send(request.into_body());
+            Outside::Scheme(scheme) => {
+                page.scheme = scheme;
+                page.paint();
+            }
+        }
     });
-    let view = WebView::build(builder, window, cx).map_err(|error| error.to_string())?;
-    self::said(view.set_bounds(rect(away)));
-    Ok(cx.new(|_| view))
 }
 
-pub fn act(label: &str, act: Act, cx: &mut App) {
+/// The interface has another size.
+pub fn interface(app: &AppHandle, scale: f64) {
+    if SCALE.replace(scale) != scale {
+        look(app);
+        PAGES.with_borrow(|pages| pages.values().for_each(Page::lay_out));
+    }
+}
+
+/// The interface may have turned dark or light.
+pub fn look(app: &AppHandle) {
+    let app = app.clone();
+    let _ = app.clone().run_on_main_thread(move || {
+        let dark = app.get_webview_window("main").and_then(|window| window.theme().ok()) == Some(tauri::Theme::Dark);
+        if DARK.replace(dark) != dark {
+            PAGES.with_borrow(|pages| pages.values().for_each(Page::paint));
+        }
+    });
+}
+
+pub fn act(label: &str, act: Act) {
     if let Act::Close = act {
-        // Its view goes with the last hold on it, which the engine's delegate must not outlive.
-        if let Some(page) = cx.default_global::<Pages>().open.remove(label) {
+        // Out of the borrow first: what ends with the page may call back.
+        let page = PAGES.with_borrow_mut(|pages| pages.remove(label));
+        if let Some(page) = page {
             page.engine.let_go();
         }
-        return cx.refresh_windows();
+        return;
     }
     // A page that is gone drops the answer someone waits for, which says so.
-    let Some(page) = cx.default_global::<Pages>().open.get_mut(label) else { return };
-    match act {
-        Act::Zoom(zoom) => page.zoom = zoom,
-        Act::Bounds(bounds) => page.bounds = bounds,
-        _ => {}
-    }
-    let page = &cx.global::<Pages>().open[label];
-    match act {
-        Act::Navigate(url) => page.engine.load(&url),
-        Act::Back => page.engine.back(),
-        Act::Forward => page.engine.forward(),
-        Act::Reload => page.engine.reload(),
-        Act::Zoom(_) | Act::Bounds(_) => page.lay_out(cx),
-        Act::Visible(visible) => {
-            if page.view.read(cx).visible() != visible {
-                said(page.view.read(cx).set_visible(visible));
-                // What shows it places it again in its next frame.
-                cx.refresh_windows();
+    let engine = PAGES.with_borrow_mut(|pages| {
+        let page = pages.get_mut(label)?;
+        match &act {
+            Act::Zoom(zoom) => {
+                page.zoom = *zoom;
+                page.lay_out();
             }
+            Act::Bounds(bounds) => {
+                page.bounds = *bounds;
+                page.lay_out();
+            }
+            Act::Visible(visible) => said(page.view.set_visible(*visible)),
+            Act::Focus => said(page.view.focus()),
+            _ => {}
         }
-        Act::Focus => {
-            let (view, window) = (page.view.clone(), page.window);
-            let _ = window.update(cx, |_, window, cx| {
-                window.focus(&view.focus_handle(cx), cx);
-                said(view.read(cx).focus());
-            });
-        }
-        Act::DevTools => page.engine.inspect(),
-        Act::QuietDialogs => page.engine.quiet_dialogs(),
-        Act::Mute(muted, answer) => drop(answer.try_send(page.engine.mute(muted))),
-        Act::Cookies(cookies, answer) => page.engine.store_cookies(cookies, answer),
-        Act::Call { method, params, answer } => {
-            let engine = page.engine.clone();
-            engine.call(&method, &params, answer);
-        }
-        Act::Close => {}
+        Some(page.engine.clone())
+    });
+    let Some(engine) = engine else { return };
+    match act {
+        Act::Navigate(url) => engine.load(&url),
+        Act::Back => engine.back(),
+        Act::Forward => engine.forward(),
+        Act::Reload => engine.reload(),
+        Act::DevTools => engine.inspect(),
+        Act::QuietDialogs => engine.quiet_dialogs(),
+        Act::Mute(muted, answer) => drop(answer.try_send(engine.mute(muted))),
+        Act::Cookies(cookies, answer) => engine.store_cookies(cookies, answer),
+        Act::Call { method, params, answer } => engine.call(&method, &params, answer),
+        Act::Zoom(_) | Act::Bounds(_) | Act::Visible(_) | Act::Focus | Act::Close => {}
     }
 }
 
-#[cfg(target_os = "linux")]
-pub use linux::start_gtk;
+/// The pages over `window` go with it.
+pub fn window_closed(app: &AppHandle, window: &str) {
+    let gone: Vec<String> = PAGES.with_borrow(|pages| pages.iter().filter(|(_, page)| page.window == window).map(|(label, _)| label.clone()).collect());
+    for label in gone {
+        act(&label, Act::Close);
+        host(app).view_closed(&label);
+    }
+}
+
+/// Before the app ends.
+pub fn settle() {
+    #[cfg(target_os = "macos")]
+    mac::save_all_cookies();
+}
 
 /// Deletes what a profile kept; no page is open in it any more.
 pub fn forget_profile(folder: &Path) {

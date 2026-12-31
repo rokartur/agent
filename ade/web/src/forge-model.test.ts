@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { artifactDocument, isWeb } from "./forge-model";
+import { artifactDocument, isWeb, linkRefusal } from "./forge-model";
 
 describe("links", () => {
   test("only web links open", () => {
@@ -7,6 +7,12 @@ describe("links", () => {
     expect(isWeb("file:///Applications/Calculator.app")).toBe(false);
     expect(isWeb("javascript:alert(1)")).toBe(false);
   });
+});
+
+test("the dialog that links an item takes a number or an address of one", () => {
+  expect(linkRefusal("  ")).toMatch(/^Paste/);
+  expect(linkRefusal("main")).toMatch(/^Use/);
+  for (const fine of ["7", "#7", "https://github.com/me/api/pull/7"]) expect(linkRefusal(fine)).toBe("");
 });
 
 describe("a pull request", () => {

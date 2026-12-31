@@ -1,5 +1,5 @@
 // Draws every body of `web/src/app-icons.ts` as an Icon Composer document and renders its Liquid Glass into
-// `ade/assets/app-icons`. macOS gives an app's other icons no live glass, only a bitmap of 1.6 MB each, so the
+// `web/public/app-icons`. macOS gives an app's other icons no live glass, only a bitmap of 1.6 MB each, so the
 // rendered pictures ship instead, 7 KB each, and the app puts the eyes on them. The document of the icon Agent is built
 // with has its eyes and stays in `Icon`: the macOS build compiles it, the other systems take their icons from
 // `Icon/export`, and the README shows `site/icon-*.png`.
@@ -110,7 +110,7 @@ const ictool = join(xcode, "../Applications/Icon Composer.app/Contents/Executabl
 const ade = join(import.meta.dir, "..");
 const work = await mkdtemp(join(tmpdir(), "app-icons-"));
 
-const out = join(ade, "assets/app-icons");
+const out = join(ade, "web/public/app-icons");
 await rm(out, { recursive: true, force: true });
 await $`mkdir -p ${out}`;
 const left = ICON_BODIES.values();
@@ -119,7 +119,7 @@ const drawBodies = async () => {
     const document = join(work, `${body}.icon`);
     const picture = join(work, `${body}.png`);
     await compose(document, partsOf(`${body}-calm`), false);
-    // The size it has inside the margin of the 512 pixels that `icons.rs` makes for the Dock.
+    // The size it has inside the margin of the 512 pixels that `app-icon.ts` hands to the Dock.
     await render(document, picture, 412);
     // ictool writes Display P3. Read as sRGB its values are a little softer, and those are the colors that were picked.
     await $`magick ${picture} -strip -quality 88 ${join(out, `${body}.webp`)}`;

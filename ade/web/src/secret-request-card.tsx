@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { notify } from "./add-project-toasts";
 import { ActivityPill } from "./activity-pill";
 import { Icon } from "./icon";
+import { useTranslation } from "./internationalization";
 import { openLink } from "./ipc";
 import { DECLINE } from "./question";
 import { acceptPastedKey, type SecretField, type SecretRequest } from "./secret-request";
@@ -26,6 +27,7 @@ export function SecretRequestCard({
   request: SecretRequest;
   onReply: (value: unknown) => Promise<unknown>;
 }) {
+  const t = useTranslation();
   const id = useId();
   const nodes = useRef(new Map<string, HTMLInputElement>());
   const [filled, setFilled] = useState<Record<string, boolean>>({});
@@ -74,7 +76,7 @@ export function SecretRequestCard({
         if (node) node.value = value;
       }
       const said = String(reason);
-      setError(typed.some(([, value]) => value && said.includes(value)) ? "The value was not saved." : said);
+      setError(typed.some(([, value]) => value && said.includes(value)) ? t("The value was not saved.") : said);
       sending.current = false;
       setBusy(false);
     }
@@ -94,7 +96,7 @@ export function SecretRequestCard({
       onSubmit={submit}
       className="mx-auto flex max-w-full shrink-0 flex-col"
     >
-      <ActivityPill icon="eye-off" label="Waiting for a secret" fixed wide>
+      <ActivityPill icon="eye-off" label={t("Waiting for a secret")} fixed wide>
         <div className="flex min-w-0 flex-col gap-2 px-1 text-[13px]/5">
           <strong className="font-medium wrap-anywhere">
             <bdi>{request.label}</bdi>
@@ -108,11 +110,11 @@ export function SecretRequestCard({
               onClick={(event) => {
                 event.preventDefault();
                 void openLink(session, request.url).catch(() =>
-                  notify({ type: "warning", title: "Could not open this link." }),
+                  notify({ type: "warning", title: t("Could not open this link.") }),
                 );
               }}
             >
-              Open {new URL(request.url).host}
+              {t("Open {host}", { host: new URL(request.url).host })}
             </a>
           )}
           {fields.map((field) => (
@@ -156,10 +158,10 @@ export function SecretRequestCard({
               </Button>
             )}
             <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void send(false)}>
-              Decline
+              {t("Decline")}
             </Button>
             <Button type="submit" size="sm" variant="primary" disabled={busy || !ready}>
-              {busy ? "Saving…" : "Save securely"}
+              {busy ? t("Saving…") : t("Save securely")}
             </Button>
           </div>
         </div>
@@ -185,6 +187,7 @@ function SecretInput({
   onInput: (value: string) => void;
   node: (node: HTMLInputElement | null) => void;
 }) {
+  const t = useTranslation();
   const id = useId();
   const [revealed, setRevealed] = useState(false);
   return (
@@ -215,7 +218,7 @@ function SecretInput({
         {field.secret && (
           <button
             type="button"
-            aria-label={"Show " + field.label}
+            aria-label={t("Show {label}", { label: field.label })}
             aria-pressed={revealed}
             disabled={disabled}
             // The caret stays in the field.

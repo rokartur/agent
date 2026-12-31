@@ -5,12 +5,16 @@
 import { CleanupRules, useCleanupRules } from "./cleanup-rules";
 import { visibleScript } from "./desktop-prompt-link";
 import { BranchMenu } from "./branch-menu";
+import { titled } from "./key-title";
+import { useKeyState } from "./keys";
+import { never } from "./keys-rules";
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { Input } from "@rokartur/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@rokartur/ui/popover";
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "./internationalization";
 import {
   onWorktreeJob,
   worktreeActions,
@@ -172,6 +176,7 @@ export function BaseRefPicker({
   onChange: (ref: string) => void;
   disabled?: boolean;
 }) {
+  const t = useTranslation();
   const [open, setOpen] = useState(false);
   // Let the parent workspace dialog claim focus before opening its nested popover.
   useEffect(() => {
@@ -185,7 +190,14 @@ export function BaseRefPicker({
     <Popover open={open} onOpenChange={setOpen}>
       <BranchMenu branch={shown}>
         <PopoverTrigger
-          render={<Button size="sm" variant="ghost" disabled={disabled} aria-label={`Base branch: ${shown}`} />}
+          render={
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={disabled}
+              aria-label={t("Base branch: {base}", { base: shown })}
+            />
+          }
         >
           <span className="font-mono">{shown || "base branch"}</span>
         </PopoverTrigger>
@@ -348,13 +360,14 @@ export function PreviousWorktreeList({
 
 /** What a creation would do, from the dry run: where, from what, which files, which script. */
 export function PlanSummary({ plan }: { plan: Plan }) {
+  const t = useTranslation();
   return (
     <dl aria-label="What will be created" className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
-      <dt className="text-secondary">Branch</dt>
+      <dt className="text-secondary">{t("Branch")}</dt>
       <dd className="font-mono">{plan.branch}</dd>
       <dt className="text-secondary">Folder</dt>
       <dd className="font-mono break-all">{plan.path}</dd>
-      <dt className="text-secondary">From</dt>
+      <dt className="text-secondary">{t("From")}</dt>
       <dd className="font-mono">
         {plan.start_from} <span className="text-secondary">{plan.base_commit.slice(0, 8)}</span>
       </dd>
@@ -419,6 +432,7 @@ export function ScriptApprovalBody({
   onSkip: () => void;
   onCancel: () => void;
 }) {
+  const t = useTranslation();
   return (
     <div className="flex flex-col gap-3">
       <p className="text-sm">
@@ -426,7 +440,7 @@ export function ScriptApprovalBody({
         permissions, so read it first. Approving covers exactly this text: if the file changes, you are asked again.
       </p>
       <p className="text-xs text-secondary">
-        From <span className="font-mono">{script.file}</span> · fingerprint{" "}
+        {t("From")} <span className="font-mono">{script.file}</span> · fingerprint{" "}
         <span className="font-mono">{shortHash(script.hash)}</span>
       </p>
       <pre
@@ -437,7 +451,7 @@ export function ScriptApprovalBody({
       </pre>
       <div className="flex items-center justify-end gap-2">
         <Button variant="ghost" size="sm" onClick={onCancel}>
-          Cancel
+          {t("Cancel")}
         </Button>
         <Button variant="secondary" size="sm" onClick={onSkip}>
           Create without running it
@@ -491,6 +505,7 @@ export function JobView({
   onRetry?: () => void;
   logPath?: string | null;
 }) {
+  const t = useTranslation();
   const status = statusOf(state);
   const outcome = state.outcome;
   const failure =
@@ -508,7 +523,7 @@ export function JobView({
       <header className="flex items-center justify-between gap-2">
         <span role="status" className="font-medium">
           {status === "running"
-            ? (last ?? "Starting…")
+            ? (last ?? t("Starting…"))
             : status === "failed"
               ? "Creation failed"
               : status === "cancelled"
@@ -519,12 +534,12 @@ export function JobView({
         </span>
         {status === "running" && onCancel && (
           <Button size="sm" variant="ghost" onClick={onCancel}>
-            Cancel
+            {t("Cancel")}
           </Button>
         )}
         {(status === "failed" || (status === "created" && failure)) && onRetry && (
           <Button size="sm" variant="secondary" onClick={onRetry}>
-            Retry
+            {t("Retry")}
           </Button>
         )}
       </header>
@@ -593,6 +608,7 @@ export function InventoryView({
   onAdopt: (entry: Entry) => void;
   onPrune: () => void;
 }) {
+  const t = useTranslation();
   if (entries.length === 0)
     return <p className="p-2 text-sm text-secondary">No worktrees besides the main checkout.</p>;
   const prunable = entries.some((entry) => actionsFor(entry).includes("prune"));
@@ -626,7 +642,7 @@ export function InventoryView({
                 )}
                 {actions.includes("remove") && (
                   <Button size="sm" variant="ghost" disabled={busy} onClick={() => onRemove(entry)}>
-                    Remove
+                    {t("Remove")}
                   </Button>
                 )}
               </div>
@@ -694,6 +710,7 @@ export function ApprovalsView({
   onApprove: (script: ScriptStatus) => void;
   onRevoke: (script: ScriptStatus) => void;
 }) {
+  const t = useTranslation();
   if (scripts.length === 0) return <p className="p-2 text-sm text-secondary">This project has no scripts.</p>;
   return (
     <ul aria-label="Repository scripts" className="flex flex-col gap-2">
@@ -708,11 +725,11 @@ export function ApprovalsView({
             </span>
             {script.approved ? (
               <Button size="sm" variant="ghost" onClick={() => onRevoke(script)}>
-                Revoke approval
+                {t("Revoke approval")}
               </Button>
             ) : (
               <Button size="sm" variant="secondary" onClick={() => onApprove(script)}>
-                Approve
+                {t("Approve")}
               </Button>
             )}
           </div>
@@ -720,7 +737,7 @@ export function ApprovalsView({
             {visibleScript(script.script)}
           </pre>
           <p className="text-xs text-secondary">
-            {script.file} · {shortHash(script.hash)} · {script.approved ? "approved" : "not approved"}
+            {script.file} · {shortHash(script.hash)} · {script.approved ? t("approved") : "not approved"}
           </p>
         </li>
       ))}
@@ -730,21 +747,26 @@ export function ApprovalsView({
 
 /** The project's scripts as a menu: a run button for the primary one and the others behind it. */
 export function ProjectActionsView({ actions, onRun }: { actions: Action[]; onRun: (action: Action) => void }) {
+  const t = useTranslation();
+  const { rules } = useKeyState();
   const manual = actions.filter((action) => !action.run_on_worktree_create && !action.run_on_settle);
   if (manual.length === 0) return null;
   const primary = primaryAction(manual);
+  const key = rules.findLast((rule) => rule.command === `script.${primary?.id}.run` && !never(rule.when));
   return (
-    <div role="group" aria-label="Project actions" className="flex items-center gap-1">
+    <div role="group" aria-label={t("Project actions")} className="flex items-center gap-1">
       {primary && (
-        <Button size="sm" variant="ghost" onClick={() => onRun(primary)} title={primary.command}>
+        <Button size="sm" variant="ghost" onClick={() => onRun(primary)} title={titled(primary.command, key?.stroke)}>
           {primary.name}
         </Button>
       )}
       {manual.length > 1 && (
         <Popover>
-          <PopoverTrigger render={<Button size="sm" variant="ghost" aria-label="More actions" />}>…</PopoverTrigger>
+          <PopoverTrigger render={<Button size="sm" variant="ghost" aria-label={t("More actions")} />}>
+            …
+          </PopoverTrigger>
           <PopoverContent>
-            <ul aria-label="Actions" className="flex w-60 flex-col gap-0.5">
+            <ul aria-label={t("Actions")} className="flex w-60 flex-col gap-0.5">
               {manual.map((action) => (
                 <li key={action.id}>
                   <button
@@ -1001,6 +1023,7 @@ export function ProjectActionsMenu({ project, onRun }: { project: string | null;
 }
 
 function CleanupReview({ project, busy, refresh }: { project: string; busy: boolean; refresh: () => void }) {
+  const t = useTranslation();
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [stage, setStage] = useState<"review" | "confirm" | "done">("review");
@@ -1101,7 +1124,7 @@ function CleanupReview({ project, busy, refresh }: { project: string; busy: bool
             </ul>
             <div className="flex justify-end gap-2">
               <Button size="sm" variant="secondary" disabled={sweep.isPending} onClick={() => setOpen(false)}>
-                {stage === "done" || sweep.isError ? "Close" : "Cancel"}
+                {stage === "done" || sweep.isError ? t("Close") : t("Cancel")}
               </Button>
               {stage === "review" && (
                 <Button size="sm" disabled={!selected.length || sweep.isPending} onClick={() => setStage("confirm")}>
@@ -1236,6 +1259,7 @@ export function WorktreeInventory({ project }: { project: string }) {
 
 /** Add a linked checkout to this layout without creating another conversation. */
 export function OtherRepositories({ id, project, className }: { id: string; project: string; className?: string }) {
+  const t = useTranslation();
   const client = useQueryClient();
   const [open, setOpen] = useState(false);
   const key = ["other-repositories", id, project];
@@ -1289,7 +1313,7 @@ export function OtherRepositories({ id, project, className }: { id: string; proj
                   aria-label={"Add " + path}
                   onClick={() => add.mutate(path)}
                 >
-                  Add
+                  {t("Add")}
                 </Button>
               </div>
             ))}
@@ -1297,7 +1321,7 @@ export function OtherRepositories({ id, project, className }: { id: string; proj
             {add.isError && <p role="alert">{String(add.error)}</p>}
             {add.isSuccess && <p role="status">Added {add.variables}.</p>}
             <Button size="sm" variant="secondary" disabled={add.isPending} onClick={() => setOpen(false)}>
-              Done
+              {t("Done")}
             </Button>
           </DialogBody>
         </DialogPopup>

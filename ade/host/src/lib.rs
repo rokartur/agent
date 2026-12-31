@@ -22,6 +22,7 @@ pub mod files;
 pub mod folder_dialog;
 pub mod forge;
 pub mod host_cli;
+mod invoke;
 pub mod ipc;
 pub mod keybindings;
 pub mod linked_hosts;
@@ -315,6 +316,7 @@ pub fn window_closed(app: &AppHandle, label: &str) {
     app.state::<files::Watches>().forget(label, None);
     devices::forget_window(app, label);
     browser::forget_window(app, label);
+    app.state::<speech::Speech>().forget_window(label);
     app.state::<local_page::LocalPages>().close_window(label);
 }
 

@@ -3,6 +3,7 @@
 // `apps/web/src/components/threadActionMenu.logic.ts` for the menus, `packages/shared/src/projectMonogram.ts` and the
 // defaults of `packages/contracts/src/settings.ts`. ADE's own rows come from ade-core's sidebar module; what T3 keeps
 // per thread and ADE has no field for lives in the session's `sidebar` extension, written by `sidebar_views`.
+import type { LocaleState } from "./internationalization";
 import type { Row, SidebarGroup, Status } from "./ipc";
 import type { SessionView_Serialize } from "./sidebar-bindings";
 
@@ -12,6 +13,11 @@ export const SETTLED_PAGE_COUNT = 25;
 export const FOLDER_PREVIEW_COUNT = 6;
 export const MAX_SNOOZE_PRESETS = 8;
 export const MAX_SNOOZE_PRESET_MINUTES = 43_200;
+export const SNOOZE_UNITS = [
+  { value: "minutes", label: "Minutes" },
+  { value: "hours", label: "Hours" },
+  { value: "days", label: "Days" },
+] as const;
 export const INDEFINITE_SNOOZE_UNTIL = "9999-12-31T23:59:59.000Z";
 export const LOCAL_ENVIRONMENT = "local";
 const DAY_MS = 86_400_000;
@@ -305,10 +311,15 @@ function presetLabel(setting: SnoozePresetSetting, ahead: number) {
   return ahead === 7 ? `Next ${capitalized(setting.day)}` : capitalized(setting.day);
 }
 
-const timeOfDay = (date: Date) => date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+/** How moments are written: in the language and clock chosen in the app. */
+type Written = Pick<LocaleState, "time" | "formattingLocale">;
 
 /** One preset's wake, or null for a today option whose time has passed. */
-export function resolveSnoozePreset(setting: SnoozePresetSetting, now: Date): ResolvedSnoozePreset | null {
+export function resolveSnoozePreset(
+  setting: SnoozePresetSetting,
+  now: Date,
+  written: Written,
+): ResolvedSnoozePreset | null {
   let wake: Date;
   let ahead = 0;
   if (setting.kind === "after") {
@@ -330,24 +341,28 @@ export function resolveSnoozePreset(setting: SnoozePresetSetting, now: Date): Re
     wake < weekOut
       ? { weekday: "short" }
       : { month: "short", day: "numeric", year: wake.getFullYear() === now.getFullYear() ? undefined : "numeric" };
-  const time = timeOfDay(wake);
+  const time = written.time(wake);
   return {
     id: setting.kind === "after" ? `after:${setting.minutes}` : `at:${setting.day}:${setting.time}`,
     label: presetLabel(setting, ahead),
     when:
       namesDay || wake.toDateString() === now.toDateString()
         ? time
-        : `${wake.toLocaleDateString(undefined, day)} ${time}`,
+        : `${wake.toLocaleDateString(written.formattingLocale, day)} ${time}`,
     until: wake.toISOString(),
   };
 }
 
 /** The snooze menu: soonest first, one row per wake minute, then Indefinitely. */
-export function resolveSnoozePresets(now: Date, settings: SnoozePresetSetting[]): ResolvedSnoozePreset[] {
+export function resolveSnoozePresets(
+  now: Date,
+  settings: SnoozePresetSetting[],
+  written: Written,
+): ResolvedSnoozePreset[] {
   const minute = (preset: ResolvedSnoozePreset) => Math.floor(Date.parse(preset.until) / 60_000);
   const seen = new Set<number>();
   return settings
-    .flatMap((setting) => resolveSnoozePreset(setting, now) ?? [])
+    .flatMap((setting) => resolveSnoozePreset(setting, now, written) ?? [])
     .sort((a, b) => minute(a) - minute(b))
     .filter((preset) => !seen.has(minute(preset)) && !!seen.add(minute(preset)))
     .concat({ id: "indefinite", label: "Indefinitely", when: "", until: INDEFINITE_SNOOZE_UNTIL });
@@ -398,22 +413,23 @@ export function customSnoozeUntil(choice: CustomSnooze, now: Date): { until: str
 }
 
 /** "Until 6:00 PM", "Until Thu 9:00 AM", or "Until woken" for a hand-woken snooze. */
-export function snoozeWakeLabel(until: string | undefined, now: number) {
+export function snoozeWakeLabel(until: string | undefined, now: number, written: Written) {
   if (!until || until === INDEFINITE_SNOOZE_UNTIL) return "Until woken";
   const wake = new Date(until);
   if (Number.isNaN(wake.getTime())) return "Until woken";
   const today = new Date(now).toDateString() === wake.toDateString();
-  return `Until ${today ? "" : `${wake.toLocaleDateString(undefined, { weekday: "short" })} `}${timeOfDay(wake)}`;
+  const day = today ? "" : `${wake.toLocaleDateString(written.formattingLocale, { weekday: "short" })} `;
+  return `Until ${day}${written.time(wake)}`;
 }
 
 export type SnoozePresetPreview = { label: string; when: string } | { text: string };
 
 /** What each option of the settings list adds to the menu today, or why it adds nothing: T3's `SnoozePresetList`. */
-export function snoozePresetPreviews(list: SnoozePresetSetting[], now: Date): SnoozePresetPreview[] {
+export function snoozePresetPreviews(list: SnoozePresetSetting[], now: Date, written: Written): SnoozePresetPreview[] {
   const ids = new Set<string>();
   const wakes = new Set<string>();
   return list.map((setting) => {
-    const resolved = resolveSnoozePreset(setting, now);
+    const resolved = resolveSnoozePreset(setting, now, written);
     if (resolved === null) return { text: "Passed for today" };
     if (ids.has(resolved.id)) return { text: "Duplicate of an option above" };
     if (wakes.has(resolved.until)) return { text: "Same time as an option above" };
@@ -424,8 +440,8 @@ export function snoozePresetPreviews(list: SnoozePresetSetting[], now: Date): Sn
 }
 
 /** The menu's entries in order, a label shared by two entries followed by its time. */
-export function snoozeMenuSummary(list: SnoozePresetSetting[], now: Date) {
-  const menu = resolveSnoozePresets(now, list);
+export function snoozeMenuSummary(list: SnoozePresetSetting[], now: Date, written: Written) {
+  const menu = resolveSnoozePresets(now, list, written);
   const labels = menu.map((preset) => preset.label);
   const repeated = new Set(labels.filter((label, index) => labels.indexOf(label) !== index));
   const order = menu.map((preset) => (repeated.has(preset.label) ? `${preset.label} ${preset.when}` : preset.label));
@@ -819,7 +835,6 @@ export type BuildOptions = PartitionOptions & {
   current: string | undefined;
   dragging?: boolean;
   settledLimit?: number;
-  query?: string;
   showHidden?: boolean;
   showArchived?: boolean;
   /** Projects core lists, empty ones too, for the boring sidebar's folders. */
@@ -851,8 +866,7 @@ const SHELF_LABELS: Record<ShelfKey, string> = {
 
 export function buildItems(parts: Partition, options: BuildOptions): Item[] {
   const { prefs, current } = options;
-  const searching = !!options.query?.trim();
-  const shown = (row: ThreadRow) => searching || !hiddenByTags(row, prefs);
+  const shown = (row: ThreadRow) => !hiddenByTags(row, prefs);
   const groupsById = new Map(prefs.groupsEnabled ? prefs.groups.map((group) => [group.id, group]) : []);
   const items: Item[] = [];
   const pushRow = (
@@ -1246,17 +1260,6 @@ export function parentKey(items: Item[], index: number) {
 // The keys that open the next or previous thread: T3's `thread.next` and `thread.previous`.
 
 export type TraversalDirection = "previous" | "next";
-
-/**
- * The threads the keys walk, in the list's order: T3's `orderedRowKeys`. The drafts come first, as they sit on top,
- * but drop out while a search is open, as T3's search hides them. A folded group, shelf or folder gives only the open
- * thread it keeps listed, and a crew comes after its coordinator while the list shows it.
- */
-export function traversalOrder(items: Item[], searching: boolean): string[] {
-  return items.flatMap((item) =>
-    item.kind === "row" && !(searching && item.section === "drafts") ? [item.row.id] : [],
-  );
-}
 
 /**
  * The row the open thread stands at (T3's `resolveListedAncestorThreadRef`): its own, else the nearest thread it was

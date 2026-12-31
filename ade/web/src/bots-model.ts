@@ -3,7 +3,7 @@
 // the list on the page cannot differ: both come from `activeWork` with the same filter.
 import type { Approval, Bot, BotSession, BotsView, Import, Job, JobState, Memory, Room } from "./bots-ipc";
 
-/** Where the bots' pages are open, beside the panel. */
+/** Where the bots' pages are open. */
 export type BotPlace =
   | { page: "inbox" }
   | { page: "work" }
@@ -13,6 +13,33 @@ export type BotPlace =
   | { page: "edit"; id: string; project?: string }
   | { page: "room"; id: string }
   | { page: "import"; id: string };
+
+/** Whether a place opens over the window. Only a bot and a group conversation are pages to stay in. */
+export const isModalPlace = (place: BotPlace) => place.page !== "bot" && !(place.page === "room" && place.id);
+
+/** What the title bar calls a place, and a screen reader the modal it is in. */
+export function placeName(place: BotPlace, view: Pick<BotsView, "bots" | "rooms"> | undefined): string {
+  const bot = "id" in place && view?.bots.find((one) => one.id === place.id)?.name;
+  switch (place.page) {
+    case "inbox":
+      return "Inbox";
+    case "work":
+      return "Active work";
+    case "calendar":
+      return "Calendar";
+    case "bot":
+      return bot || "Bot";
+    case "edit":
+      if (!place.id) return "New bot";
+      return bot ? `Edit ${bot}` : "Edit bot";
+    case "room":
+      if (!place.id) return "New group conversation";
+      return view?.rooms.find((room) => room.id === place.id)?.name ?? "Group conversation";
+    case "import":
+      return "Import from Grok Bot";
+  }
+}
+
 export type BotTab = "chats" | "work" | "memory" | "routines" | "computer" | "activity";
 
 // The most urgent first: a question or an error stands before running work, and that before a result.
@@ -223,17 +250,12 @@ const captainsFirst = (bots: readonly Bot[]) => [
   ...bots.filter((bot) => !bot.captain),
 ];
 
-/** The bots listed among their project's sessions, by project. A search keeps those it names. */
-export function projectBots(bots: readonly Bot[], query = ""): Map<string, Bot[]> {
+/** The bots listed among their project's sessions, by project. */
+export function projectBots(bots: readonly Bot[]): Map<string, Bot[]> {
   const projects = new Map<string, Bot[]>();
-  for (const bot of captainsFirst(named(bots, query)))
+  for (const bot of captainsFirst(bots))
     if (bot.project) projects.set(bot.project, [...(projects.get(bot.project) ?? []), bot]);
   return projects;
-}
-
-export function named(bots: readonly Bot[], query: string) {
-  const words = query.trim().toLowerCase();
-  return words ? bots.filter((bot) => `${bot.name} ${bot.role}`.toLowerCase().includes(words)) : bots;
 }
 
 export type PanelInput = {
@@ -242,7 +264,6 @@ export type PanelInput = {
   collapsed: readonly string[];
   /** The sidebar lists the projects, each with its bots; otherwise the panel does, under a heading for each. */
   projects: boolean;
-  query?: string;
   /** Only the bots with something new. */
   unread?: boolean;
   /** Projects the user hid: their bots go with them. */
@@ -259,7 +280,6 @@ export function panelItems({
   filter,
   collapsed,
   projects,
-  query = "",
   unread,
   hidden,
   columns = 0,
@@ -267,7 +287,7 @@ export function panelItems({
   of = byBot(view),
 }: PanelInput): PanelItem[] {
   const all = shownBots(view, filter, of, unread, hidden);
-  const shown = captainsFirst(named(all, query));
+  const shown = captainsFirst(all);
   const items: PanelItem[] = [];
   const free = shown.filter((bot) => !bot.project);
   const stand = (bots: Bot[]) => {
@@ -300,7 +320,7 @@ export function panelItems({
   if (!projects)
     for (const [project, bots] of projectBots(shown))
       heading(`project:${project}`, project.split(/[\\/]/).findLast(Boolean) ?? project, project, bots);
-  if (!shown.length && !query.trim())
+  if (!shown.length)
     items.push({
       kind: "note",
       key: "note:bots",
@@ -329,14 +349,8 @@ export function stepFrom(items: readonly PanelItem[], key: string, to: "up" | "d
 export const groupNames = (bots: readonly Bot[]) =>
   [...new Set(bots.map((bot) => bot.group).filter(Boolean))].sort((a, b) => a.localeCompare(b));
 
-/** The group conversations, the newest first; a search finds them by name and by member. */
-export function roomsOf(view: BotsView, search = ""): Room[] {
-  const names = new Map(view.bots.map((bot) => [bot.id, bot.name]));
-  const words = search.trim().toLowerCase();
-  return view.rooms
-    .filter((room) => [room.name, ...room.members.map((id) => names.get(id))].join(" ").toLowerCase().includes(words))
-    .sort((a, b) => roomAt(b) - roomAt(a));
-}
+/** The group conversations, the newest first. */
+export const roomsOf = (view: BotsView): Room[] => [...view.rooms].sort((a, b) => roomAt(b) - roomAt(a));
 export const roomAt = (room: Room) => room.messages.at(-1)?.at ?? room.created;
 
 /** What dropping a bot on a place of the sidebar changes: `group:<name>`, empty for none, or `project:<folder>`. */
@@ -632,8 +646,8 @@ export function dayIn(at: number, zone: string): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: zone || undefined, dateStyle: "short" }).format(at);
 }
 
-export const timeIn = (at: number, zone: string) =>
-  new Intl.DateTimeFormat(undefined, { timeZone: zone || undefined, hour: "2-digit", minute: "2-digit" }).format(at);
+export const timeIn = (at: number, zone: string, locale: string) =>
+  new Intl.DateTimeFormat(locale, { timeZone: zone || undefined, hour: "2-digit", minute: "2-digit" }).format(at);
 
 /** The seven days of the week `ahead` weeks after the day of `from`, by the calendar: a clock change loses none. */
 export function week(from: number, zone: string, ahead = 0): string[] {

@@ -1,4 +1,4 @@
-//! WebKitGTK as `Webkit` drives it. wry makes the view, gpui-webview places it and turns GTK's loop.
+//! WebKitGTK as `Webkit` drives it. wry makes and places the view.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -8,9 +8,8 @@ use std::sync::Arc;
 
 use ade_host::shell::{Url, task};
 use ade_host::view::{Cookie, Frame, Heard, Listener, SameSite};
-use gpui_kit::AsyncApp;
 use gtk::cairo::ImageSurface;
-use gtk::gdk::EventType;
+
 use gtk::gdk::ffi as gdk;
 use gtk::gio::{Cancellable, IOErrorEnum, ResolverError, TlsError};
 use gtk::glib::translate::ToGlibPtr as _;
@@ -26,6 +25,8 @@ use webkit2gtk::{
 };
 use wry::{WebContext, WebViewBuilder, WebViewExtUnix as _};
 
+use crate::turns::Turns;
+
 use super::webkit::{Answer, Button, Clip, DialogAnswer, Failed, FilesAnswer, KeyPress, Kind, Native, Outside, Pointer, Press, Webkit};
 
 type Allows = Arc<dyn Fn(&Url) -> bool + Send + Sync>;
@@ -39,19 +40,9 @@ fn folder(profile: &Path) -> PathBuf {
     profile.join("webkit")
 }
 
-/// gpui-webview does this too, but only with the first view, and a profile's context panics without GTK.
-pub fn start_gtk() -> Result<(), String> {
-    if gtk::is_initialized_main_thread() {
-        return Ok(());
-    }
-    gtk::gdk::set_allowed_backends("x11");
-    gtk::init().map_err(|error| error.to_string())
-}
-
 pub fn builder<'a>(profile: Option<&Path>) -> Result<WebViewBuilder<'a>, String> {
     let builder = match profile {
         Some(profile) => {
-            start_gtk()?;
             let folder = folder(profile);
             let context = CONTEXTS.with_borrow_mut(|contexts| *contexts.entry(folder.clone()).or_insert_with(|| Box::leak(Box::new(RefCell::new(WebContext::new(Some(folder)))))));
             // SAFETY: it lives as long as the program, on this thread, and a builder is used up before the next is made.
@@ -62,8 +53,15 @@ pub fn builder<'a>(profile: Option<&Path>) -> Result<WebViewBuilder<'a>, String>
     Ok(builder.with_focused(false))
 }
 
-pub fn engine(view: &wry::WebView, allows: Allows, heard: Listener, cx: AsyncApp, outside: impl Fn(Outside) + 'static) -> Result<Rc<Webkit>, String> {
-    Ok(Webkit::new(heard, cx, outside, |engine| Box::new(Linux::new(view.webview(), allows, engine))))
+pub fn engine(view: &wry::WebView, allows: Allows, heard: Listener, turns: Turns, outside: impl Fn(Outside) + 'static) -> Result<Rc<Webkit>, String> {
+    Ok(Webkit::new(heard, turns, outside, |engine| Box::new(Linux::new(view.webview(), allows, engine))))
+}
+
+/// GTK has one such setting for all its views.
+pub fn paint(_: &wry::WebView, dark: bool) {
+    if let Some(settings) = gtk::Settings::default() {
+        settings.set_gtk_application_prefer_dark_theme(dark);
+    }
 }
 
 pub fn forget(profile: &Path) {
@@ -293,16 +291,6 @@ impl Linux {
             }
             glib::Propagation::Stop
         });
-        if let Some(window) = view.toplevel() {
-            // WebKit sends a key the page left alone once more, and takes the next one for it unless it comes back.
-            let page = view.downgrade();
-            window.connect_event(move |_, event| {
-                let Some(page) = page.upgrade().filter(|_| event.event_type() == EventType::KeyPress && event.as_ref().send_event != 0) else { return glib::Propagation::Proceed };
-                // SAFETY: the event GTK hands around, which outlives the call.
-                unsafe { press_key(&page, std::ptr::from_ref::<gdk::GdkEventAny>(event.as_ref()).cast_mut().cast()) };
-                glib::Propagation::Stop
-            });
-        }
         view.connect_permission_request(|_, request| {
             request.deny();
             true
@@ -384,23 +372,6 @@ impl Linux {
     }
 }
 
-/// Hands the view a key past its signals: gpui-webview has one that gives the window the keys of a page without the X
-/// input focus.
-///
-/// # Safety
-/// `event` is a live key event.
-unsafe fn press_key(view: &WebView, event: *mut gdk::GdkEvent) {
-    let widget: *mut gtk::ffi::GtkWidget = view.upcast_ref::<gtk::Widget>().to_glib_none().0;
-    // SAFETY: every widget starts with its class, and the caller vouches for the event.
-    unsafe {
-        let class = &*(*widget.cast::<glib::gobject_ffi::GTypeInstance>()).g_class.cast::<gtk::ffi::GtkWidgetClass>();
-        let take = if (*event).type_ == gdk::GDK_KEY_PRESS { class.key_press_event } else { class.key_release_event };
-        if let Some(take) = take {
-            take(widget, event.cast());
-        }
-    }
-}
-
 /// Hands the view an event as if GDK had sent it: `fill` completes one of its kind.
 fn event(view: &WebView, kind: gdk::GdkEventType, fill: impl FnOnce(*mut gdk::GdkEvent, *mut gdk::GdkDevice)) {
     let (Some(window), Some(seat)) = (view.window(), view.display().default_seat()) else { return };
@@ -414,11 +385,7 @@ fn event(view: &WebView, kind: gdk::GdkEventType, fill: impl FnOnce(*mut gdk::Gd
         (*event).any.send_event = 1;
         fill(event, device);
         gdk::gdk_event_set_device(event, device);
-        if matches!(kind, gdk::GDK_KEY_PRESS | gdk::GDK_KEY_RELEASE) {
-            press_key(view, event);
-        } else {
-            gtk::ffi::gtk_widget_event(view.upcast_ref::<gtk::Widget>().to_glib_none().0, event);
-        }
+        gtk::ffi::gtk_widget_event(view.upcast_ref::<gtk::Widget>().to_glib_none().0, event);
         gdk::gdk_event_free(event);
     }
 }

@@ -6,6 +6,7 @@ import { Textarea } from "@rokartur/ui/textarea";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { ReviewDrafts, markdownReviews, reviewLabel, type ReviewAnchor, type ReviewMessage } from "./file-comments";
 import { Icon } from "./icon";
+import { useTranslation } from "./internationalization";
 import { tauriReviewClient, type ReviewClient } from "./review-ipc";
 import { defaultScopeForMode, scopeKey } from "./review-model";
 
@@ -78,6 +79,7 @@ export function FileReview({
   selection: () => ReviewAnchor | undefined;
   children?: React.ReactNode;
 }) {
+  const t = useTranslation();
   const review = useReviewQueue(session);
   const [at, setAt] = useState<ReviewAnchor>();
   const [text, setText] = useState("");
@@ -95,7 +97,7 @@ export function FileReview({
   return (
     <div className="shrink-0 border-t border-border-subtle bg-surface px-2 py-1 text-xs">
       {local.length > 0 && (
-        <ul className="max-h-24 overflow-y-auto" aria-label="Draft review comments">
+        <ul className="max-h-24 overflow-y-auto" aria-label={t("Draft review comments")}>
           {local.map((item) => (
             <li key={item.id} className="flex items-start gap-1">
               <span className="min-w-0 flex-1 py-1 break-words">
@@ -115,7 +117,7 @@ export function FileReview({
       )}
       {review.sendError && (
         <span role="alert" className="block text-danger">
-          Could not send comments ({review.sendError}). Your draft comments were preserved.
+          {t("Could not send comments ({error}). Your draft comments were preserved.", { error: review.sendError })}
         </span>
       )}
       <div className="flex flex-wrap items-center gap-1">
@@ -128,15 +130,15 @@ export function FileReview({
           aria-label={label}
           title={label}
         >
-          <Icon name="plus" className="size-3.5" /> Comment
+          <Icon name="plus" className="size-3.5" /> {t("Comment")}
         </Button>
         {review.comments.length > 0 && (
           <Button size="sm" disabled={review.busy} onClick={() => void review.send(review.comments)}>
             {review.sendError
-              ? "Retry send"
+              ? t("Retry send")
               : review.comments.length === 1
-                ? "Send 1 comment"
-                : "Send " + review.comments.length + " comments"}
+                ? t("Send 1 comment")
+                : t("Send {count} comments", { count: review.comments.length })}
           </Button>
         )}
       </div>
@@ -145,12 +147,17 @@ export function FileReview({
           <DialogPopup className="w-[28rem] max-w-[94vw]" initialFocus={() => field}>
             <DialogHeader title="Add review comment" description={reviewLabel(at)} />
             <DialogBody className="flex flex-col gap-3">
-              <pre className="max-h-28 overflow-auto rounded-md bg-surface-muted p-2 text-xs whitespace-pre-wrap">
+              <pre
+                tabIndex={0}
+                role="group"
+                aria-label="Selected lines"
+                className="max-h-28 overflow-auto rounded-md bg-surface-muted p-2 text-xs whitespace-pre-wrap"
+              >
                 {at.excerpt}
               </pre>
               <Textarea
                 ref={setField}
-                label="Review comment"
+                label={t("Review comment")}
                 value={text}
                 onChange={(event) => setText(event.target.value)}
                 onKeyDown={(event) => {
@@ -164,7 +171,7 @@ export function FileReview({
               <div className="flex justify-end gap-2">
                 <CommentVoice field={field} />
                 <Button variant="secondary" onClick={close}>
-                  Cancel
+                  {t("Cancel")}
                 </Button>
                 <Button disabled={!text.trim()} onClick={add}>
                   Add comment
@@ -190,6 +197,7 @@ export function MarkdownReview({
   source: string;
   body: RefObject<HTMLDivElement | null>;
 }) {
+  const t = useTranslation();
   const anchors = useMemo(() => markdownReviews(path, source), [path, source]);
   const [selected, setSelected] = useState(0);
   const elements = useRef<HTMLElement[]>([]);
@@ -244,7 +252,9 @@ export function MarkdownReview({
         <Icon name="chevron-up" className="size-3.5" />
       </Button>
       <span className="text-secondary tabular-nums">
-        {at.lines.start === at.lines.end ? "Line " + at.lines.start : "Lines " + at.lines.start + "–" + at.lines.end}
+        {at.lines.start === at.lines.end
+          ? t("Line {line}", { line: at.lines.start })
+          : t("Lines {start}–{end}", { start: at.lines.start, end: at.lines.end })}
       </span>
       <Button
         size="sm"
@@ -262,11 +272,12 @@ export function MarkdownReview({
 // A composer follows one session across checkouts and scopes. Keep each group's
 // delivery separate so a send in one checkout cannot consume another's notes.
 export function ReviewChips({ session }: { session: string }) {
+  const t = useTranslation();
   useSyncExternalStore(drafts.subscribeAll, drafts.version, drafts.version);
   const groups = drafts.forSession(session);
   if (!groups.length) return null;
   return (
-    <section className="flex max-h-32 flex-col gap-1 overflow-y-auto p-1" aria-label="Pending review comments">
+    <section className="flex max-h-32 flex-col gap-1 overflow-y-auto p-1" aria-label={t("Pending review comments")}>
       {groups.map(([key]) => (
         <ChipGroup key={key} session={session} scope={JSON.parse(key)[1]} />
       ))}
@@ -274,6 +285,7 @@ export function ReviewChips({ session }: { session: string }) {
   );
 }
 function ChipGroup({ session, scope }: { session: string; scope: string }) {
+  const t = useTranslation();
   const review = useReviewQueue(session, scope);
   const [editing, setEditing] = useState<DiffComment>();
   const [text, setText] = useState("");
@@ -309,7 +321,7 @@ function ChipGroup({ session, scope }: { session: string; scope: string }) {
         );
       })}
       <Button size="sm" disabled={review.busy} onClick={() => void review.send(review.comments)}>
-        Send review
+        {t("Send review")}
       </Button>
       {review.sendError && <span role="alert">{review.sendError}</span>}
       {editing && (
@@ -324,14 +336,14 @@ function ChipGroup({ session, scope }: { session: string; scope: string }) {
             <DialogBody>
               <Textarea
                 ref={setField}
-                label="Review comment"
+                label={t("Review comment")}
                 value={text}
                 onChange={(event) => setText(event.target.value)}
               />
               <div className="flex justify-end gap-2">
                 <CommentVoice field={field} />
                 <Button variant="secondary" onClick={close}>
-                  Cancel
+                  {t("Cancel")}
                 </Button>
                 <Button
                   disabled={!text.trim() || !review.comments.includes(editing)}
@@ -342,11 +354,11 @@ function ChipGroup({ session, scope }: { session: string; scope: string }) {
                     close();
                   }}
                 >
-                  Save comment
+                  {t("Save comment")}
                 </Button>
               </div>
               {!review.comments.includes(editing) && (
-                <span role="alert">This comment changed elsewhere. Reopen it to edit the latest version.</span>
+                <span role="alert">{t("This comment changed elsewhere. Reopen it to edit the latest version.")}</span>
               )}
             </DialogBody>
           </DialogPopup>
