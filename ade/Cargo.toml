@@ -87,6 +87,10 @@ strip = true
 [profile.dev]
 debug = "line-tables-only"
 
+# Unset, it follows the crates a command selects, so clippy, the tests and the app each ran Ghostty's 88 s build.
+[profile.dev.build-override]
+debug = false
+
 # Its build script picks Zig's ReleaseFast only without debug info; in Debug, parsing 6,000 lines takes about 5 s.
 [profile.dev.package]
 libghostty-vt-sys = { opt-level = 3, debug = false }

@@ -46,7 +46,7 @@ bun run test
 bun run build
 ```
 
-A debug build of the app loads the interface from Vite's dev server, so keep `bun run dev` running in `ade/web` and start `cargo run -p ade` in `ade`.
+A debug build of the app loads the interface from Vite's dev server, so keep `bun run dev` running in `ade/web` and start `cargo run --bin ade` in `ade` (`-p ade` compiles a second set of dependencies).
 
 To package the app, build the page as above, then:
 
