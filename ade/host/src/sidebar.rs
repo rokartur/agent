@@ -54,7 +54,8 @@ pub async fn activity(store: State<'_, Mutex<Store>>, sessions: State<'_, crate:
         let statuses = sessions.statuses(store.running());
         Feed::capture(&store, &statuses, |id| sessions.activity_summary(id))
     };
-    crate::shell::task::spawn_blocking(move || feed.read()).await.map_err(|error| error.to_string())
+    let kept = sessions.activity_logs.clone();
+    crate::shell::task::spawn_blocking(move || feed.read(&mut kept.lock().unwrap())).await.map_err(|error| error.to_string())
 }
 
 /// Tells the app's windows and the paired devices to read the list again.

@@ -12,7 +12,8 @@ import { StatusGlyph } from "./sidebar-row";
 export function Bell({ open, showActivity }: { open: (id: string) => void; showActivity: () => void }) {
   const t = useTranslation();
   const [shown, setShown] = useState(false);
-  const feed = useQuery({ queryKey: ["activity"], queryFn: activity });
+  // At start the workspace has read the feed a moment before the sidebar shows.
+  const feed = useQuery({ queryKey: ["activity"], queryFn: activity, staleTime: 5_000 });
   const client = useQueryClient();
   const unread = feed.data?.filter((entry) => entry.unread) ?? [];
   const waiting = [

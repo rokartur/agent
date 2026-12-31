@@ -1,13 +1,14 @@
 //! The activity feed: each session's latest finished turn, request waiting on the user or new worktree, newest first,
-//! with the reply it left. A view over the index, the sessions waiting on the user and the session logs; it keeps no
-//! data of its own.
+//! with the reply it left. A view over the index, the sessions waiting on the user and the session logs. Its caller
+//! keeps what a read took from each log (`Kept`), so the next one reads only what was written since.
 
 use std::collections::HashMap;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::event::{self, Event, Record};
 use crate::sidebar::Status;
-use crate::store::{SessionMeta, Store, read_records};
+use crate::store::{self, SessionMeta, Stamp, Store};
 
 /// Why a session waits on the user.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,27 +61,77 @@ pub struct Entry {
 pub struct Summary {
     ended: Option<u64>,
     reply: String,
+    /// The next agent text goes on with `reply`.
+    replying: bool,
     started: Option<u64>,
+    handoff: bool,
 }
 
-/// The reply is the last unbroken run of agent text: a tool call or thought before it ends it, and a prompt after it
-/// leaves none.
-pub fn summary(records: &[Record]) -> Summary {
-    let records = records.rsplit(|record| matches!(record.event, Event::Replay)).next().unwrap_or_default();
-    let ended = records.iter().rev().find(|record| matches!(record.event, Event::TurnEnd { .. })).map(|record| record.at);
-    let mut chunks = Vec::new();
-    for record in records.iter().rev() {
-        match &record.event {
-            Event::AgentText { text } => chunks.push(text.as_str()),
-            // A background agent reports at any moment, also in the middle of the reply.
-            Event::Agents { .. } => {}
-            Event::User { .. } | Event::TurnStart => break,
-            _ if !chunks.is_empty() => break,
-            _ => {}
+impl Summary {
+    /// The reply is the last unbroken run of agent text: a tool call or thought before it ends it, and a prompt after it
+    /// leaves none.
+    fn add(&mut self, records: &[Record]) {
+        for record in records {
+            if matches!(record.event, Event::Replay) {
+                *self = Self { handoff: self.handoff, ..Self::default() };
+                continue;
+            }
+            self.started.get_or_insert(record.at);
+            match &record.event {
+                Event::AgentText { text } => {
+                    if !self.replying {
+                        self.reply = String::new();
+                    }
+                    self.reply.push_str(text);
+                    self.replying = true;
+                    continue;
+                }
+                // A background agent reports at any moment, also in the middle of the reply.
+                Event::Agents { .. } => continue,
+                Event::User { .. } | Event::TurnStart => self.reply = String::new(),
+                Event::TurnEnd { .. } => self.ended = Some(record.at),
+                Event::Handoff { .. } => self.handoff = true,
+                _ => {}
+            }
+            self.replying = false;
         }
     }
-    chunks.reverse();
-    Summary { ended, reply: chunks.concat().trim().to_string(), started: records.first().map(|record| record.at) }
+}
+
+pub fn summary(records: &[Record]) -> Summary {
+    let mut summary = Summary::default();
+    summary.add(records);
+    summary
+}
+
+/// What the last read of the feed took from each log it lists, by path. A log that left the list is forgotten.
+pub type Kept = HashMap<PathBuf, KeptLog>;
+
+pub struct KeptLog {
+    stamp: Stamp,
+    /// Where the last record that `summary` holds ends.
+    end: u64,
+    summary: Summary,
+}
+
+fn read_log(path: &Path, old: Option<KeptLog>) -> io::Result<KeptLog> {
+    let stamp = store::stamp(path)?;
+    if let Some(mut old) = old {
+        if old.stamp == stamp {
+            return Ok(old);
+        }
+        if old.stamp.len < stamp.len {
+            let (records, end) = store::read_records(path, old.end, stamp.len)?;
+            // In a log that was cut or replaced meanwhile no record starts at the old end, so its checksum fails.
+            // A rewind takes back records from before it.
+            if end == stamp.len && !records.iter().any(|record| matches!(record.event, Event::Rewind { .. })) {
+                old.summary.add(&event::retire(records));
+                return Ok(KeptLog { stamp, end, summary: old.summary });
+            }
+        }
+    }
+    let (records, end) = store::read_records(path, 0, stamp.len)?;
+    Ok(KeptLog { stamp, end, summary: summary(&event::retire(records)) })
 }
 
 /// The feed, newest first: a session waiting on a request, else its last finished turn, else its new worktree. A session
@@ -109,7 +160,7 @@ pub fn entries(metas: &[SessionMeta], waiting: &[(String, Attention)], summaries
             at,
             ago: crate::sidebar::ago(at),
             unread: attention.is_some(),
-            reply: summary.reply.clone(),
+            reply: summary.reply.trim().to_string(),
         });
     }
     entries.sort_by_key(|entry| std::cmp::Reverse(entry.at));
@@ -146,14 +197,111 @@ impl Feed {
         feed
     }
 
-    pub fn read(mut self) -> Vec<Entry> {
+    pub fn read(mut self, kept: &mut Kept) -> Vec<Entry> {
+        store::settle();
+        let mut read = Kept::new();
         for (id, path, served) in self.logs {
-            let records = event::retire(read_records(&path));
+            let Ok(log) = read_log(&path, kept.remove(&path)) else { continue };
             // A serve session has no local transcript, except a previous adapter's handoff.
-            if !served || records.iter().any(|record| matches!(record.event, Event::Handoff { .. })) {
-                self.summaries.insert(id, summary(&records));
+            if !served || log.summary.handoff {
+                self.summaries.insert(id, log.summary.clone());
             }
+            read.insert(path, log);
         }
+        *kept = read;
         entries(&self.metas, &self.waiting, &self.summaries, &self.root)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::Log;
+
+    fn text(text: &str) -> Event {
+        Event::AgentText { text: text.into() }
+    }
+
+    fn end() -> Event {
+        Event::TurnEnd { stop_reason: "end_turn".into(), tokens: None }
+    }
+
+    fn prompt() -> Event {
+        Event::User { text: "Go".into(), attachments: Vec::new() }
+    }
+
+    fn records(events: Vec<Event>) -> Vec<Record> {
+        (0..).zip(events).map(|(seq, event)| Record { seq, at: seq, event }).collect()
+    }
+
+    fn store_with(command: &str) -> (tempfile::TempDir, Store, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path()).unwrap();
+        store.save_session(SessionMeta { id: "s".into(), cwd: "/code/app".into(), command: command.split(' ').map(Into::into).collect(), ..Default::default() }).unwrap();
+        let path = store.session_log("s");
+        (dir, store, path)
+    }
+
+    fn read(store: &Store, kept: &mut Kept) -> Vec<(u64, String)> {
+        Feed::capture(store, &HashMap::new(), |_| None).read(kept).into_iter().map(|entry| (entry.at, entry.reply)).collect()
+    }
+
+    #[test]
+    fn the_reply_is_the_last_run_of_agent_text() {
+        let reply = |events| summary(&records(events)).reply;
+        let agents = Event::Agents { id: String::new(), name: String::new(), task: String::new(), status: String::new(), phases: Vec::new(), agents: Vec::new() };
+        assert_eq!(reply(vec![prompt(), text("Look"), Event::Thought { text: "Hm".into() }, text("Do"), agents, text("ne"), end()]), "Done");
+        assert_eq!(reply(vec![text("Done"), end(), prompt()]), "", "a new prompt leaves none");
+        let replayed = summary(&records(vec![prompt(), text("Old"), end(), Event::Replay, prompt()]));
+        assert_eq!((replayed.reply.as_str(), replayed.ended, replayed.started), ("", None, Some(4)));
+    }
+
+    #[test]
+    fn a_read_takes_only_what_was_written_since_the_last_one() {
+        let (_dir, mut store, path) = store_with("codex-acp");
+        let mut kept = Kept::new();
+        let (mut log, _) = Log::open::<Record>(&path).unwrap();
+        log.append(&records(vec![prompt(), text("Do"), end()])).unwrap();
+        assert_eq!(read(&store, &mut kept), [(2, "Do".into())]);
+
+        kept.get_mut(&path).unwrap().summary.reply = "Kept".into();
+        assert_eq!(read(&store, &mut kept), [(2, "Kept".into())], "an unchanged log is not read");
+
+        log.append(&[Record { seq: 3, at: 3, event: end() }]).unwrap();
+        assert_eq!(read(&store, &mut kept), [(3, "Kept".into())], "of a log that grew only the new records are");
+
+        log.append(&[Record { seq: 4, at: 4, event: Event::Rewind { from: 2 } }, Record { seq: 5, at: 5, event: end() }]).unwrap();
+        assert_eq!(read(&store, &mut kept), [(5, "Do".into())], "a rewind takes back older records");
+
+        store.delete_session("s").unwrap();
+        assert!(read(&store, &mut kept).is_empty());
+        assert!(kept.is_empty(), "nothing of a deleted session stays");
+    }
+
+    #[test]
+    fn a_rewritten_log_is_read_whole() {
+        let (_dir, store, path) = store_with("codex-acp");
+        let mut kept = Kept::new();
+        let mut write = |reply: &str| {
+            // Kept aside: Linux gives a deleted file's inode to the next one.
+            let _ = std::fs::rename(&path, path.with_extension(reply));
+            Log::open::<Record>(&path).unwrap().0.append(&records(vec![text(reply), end()])).unwrap();
+            read(&store, &mut kept)
+        };
+        assert_eq!(write("One"), [(1, "One".into())]);
+        assert_eq!(write("Two"), [(1, "Two".into())], "as long as before");
+        assert_eq!(write("Three"), [(1, "Three".into())], "longer");
+        assert_eq!(write("4"), [(1, "4".into())], "shorter");
+    }
+
+    #[test]
+    fn a_served_session_has_a_reply_only_after_a_handoff() {
+        let (_dir, store, path) = store_with("agent serve");
+        let mut kept = Kept::new();
+        let (mut log, _) = Log::open::<Record>(&path).unwrap();
+        log.append(&records(vec![text("Done"), end()])).unwrap();
+        assert!(read(&store, &mut kept).is_empty());
+        log.append(&[Record { seq: 2, at: 2, event: Event::Handoff { from: String::new(), to: String::new(), fresh: false } }]).unwrap();
+        assert_eq!(read(&store, &mut kept), [(1, "Done".into())]);
     }
 }

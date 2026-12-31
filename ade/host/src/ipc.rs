@@ -72,6 +72,8 @@ pub struct Sessions {
     windows: Mutex<HashMap<String, async_channel::Sender<Update>>>,
     /// The sessions a window shows: a turn that ends there is seen, elsewhere it is unread.
     shown: Mutex<HashMap<(String, String), String>>,
+    /// What the activity feed took from the sessions' logs, for its next read.
+    pub(crate) activity_logs: Arc<Mutex<ade_core::activity::Kept>>,
 }
 
 /// The prompt this app sends to a session, until its turn ends.

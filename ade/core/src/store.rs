@@ -2120,10 +2120,38 @@ impl Store {
     }
 }
 
-/// The whole records in the log at `path`, read only: unlike `Log::open` it never cuts a torn tail, since the session
-/// may be appending to it right now. A missing or unreadable log has none.
-pub fn read_records(path: &Path) -> Vec<Record> {
-    try_read_records(path).unwrap_or_default()
+/// What tells that a file changed without reading it. Take it before the read, so a write that lands meanwhile shows
+/// the next time.
+/// shortcut: outside Unix a file replaced by one of the same size and time passes for the old one, until Rust can read its file index.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Stamp {
+    pub len: u64,
+    modified: std::time::SystemTime,
+    #[cfg(unix)]
+    inode: (u64, i64, i64),
+}
+
+pub fn stamp(path: &Path) -> io::Result<Stamp> {
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt;
+    let meta = path.metadata()?;
+    Ok(Stamp {
+        len: meta.len(),
+        modified: meta.modified()?,
+        #[cfg(unix)]
+        inode: (meta.ino(), meta.ctime(), meta.ctime_nsec()),
+    })
+}
+
+/// The whole records in the bytes `from..to` of the log at `path`, and the byte where the last of them ends. Read only:
+/// unlike `Log::open` it never cuts a torn tail, since the session may be appending to it right now.
+pub fn read_records(path: &Path, from: u64, to: u64) -> io::Result<(Vec<Record>, u64)> {
+    let mut file = File::open(path)?;
+    file.seek(io::SeekFrom::Start(from))?;
+    let mut bytes = Vec::new();
+    file.take(to - from).read_to_end(&mut bytes)?;
+    let (records, _, whole) = parse(&bytes);
+    Ok((records, from + whole as u64))
 }
 
 fn unsupported_history(path: &Path) -> String {
