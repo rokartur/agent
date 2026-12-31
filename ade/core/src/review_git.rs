@@ -23,6 +23,8 @@ const SKIPPED_DIRS: [&str; 3] = ["node_modules", "target", "vendor"];
 const GIT_TIMEOUT: Duration = Duration::from_secs(30);
 /// Git processes that diff untracked files at the same time.
 const UNTRACKED_AT_ONCE: usize = 8;
+/// Checkouts whose changes are counted at the same time.
+const CHECKOUTS_AT_ONCE: usize = 4;
 
 /// Distinguishes `/changes` (session & turn agent edits) from `/git` (repository & worktree state).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -319,6 +321,27 @@ fn validate_repo_relative_path(rel: &str) -> Result<PathBuf, String> {
 ///
 /// Mirrors CLI `/git` (`git_sidebar.rs`) and T3 Code multi-repo discovery; runs git with `-c core.fsmonitor=false`.
 pub fn discover_checkouts(cwd: &Path) -> Vec<CheckoutInfo> {
+    let mut checkouts = list_checkouts(cwd);
+    for batch in checkouts.chunks_mut(CHECKOUTS_AT_ONCE) {
+        std::thread::scope(|scope| {
+            for checkout in batch {
+                scope.spawn(|| count_changes(checkout));
+            }
+        });
+    }
+    checkouts
+}
+
+fn count_changes(checkout: &mut CheckoutInfo) {
+    let files = changed_files(Path::new(&checkout.path)).unwrap_or_default();
+    checkout.changed_count = files.len() as u32;
+    checkout.staged_count = files.iter().filter(|f| f.staged).count() as u32;
+    checkout.unstaged_count = files.iter().filter(|f| f.unstaged || f.untracked).count() as u32;
+    checkout.conflicted_count = files.iter().filter(|f| f.conflicted).count() as u32;
+}
+
+/// The checkouts of `discover_checkouts` with every count left at zero, so no worktree is read.
+pub fn list_checkouts(cwd: &Path) -> Vec<CheckoutInfo> {
     let mut roots: Vec<PathBuf> = Vec::new();
     if let Ok(top) = guarded_git(cwd, &["rev-parse", "--show-toplevel"]) {
         let trimmed = top.trim();
@@ -349,11 +372,6 @@ pub fn discover_checkouts(cwd: &Path) -> Vec<CheckoutInfo> {
             if !seen.insert(canon.clone()) {
                 continue;
             }
-            let statuses = file_statuses(&canon).unwrap_or_default();
-            let changed_count = statuses.len() as u32;
-            let staged_count = statuses.iter().filter(|f| f.staged).count() as u32;
-            let unstaged_count = statuses.iter().filter(|f| f.unstaged || f.untracked).count() as u32;
-            let conflicted_count = statuses.iter().filter(|f| f.conflicted).count() as u32;
             let is_current = current_canon == canon || current_canon.starts_with(&canon);
             checkouts.push(CheckoutInfo {
                 repo_name: repo_name.clone(),
@@ -363,10 +381,10 @@ pub fn discover_checkouts(cwd: &Path) -> Vec<CheckoutInfo> {
                 detached,
                 linked: index > 0,
                 is_current,
-                changed_count,
-                staged_count,
-                unstaged_count,
-                conflicted_count,
+                changed_count: 0,
+                staged_count: 0,
+                unstaged_count: 0,
+                conflicted_count: 0,
             });
         }
     }
@@ -439,7 +457,7 @@ fn parse_worktree_list(repo: &Path) -> Vec<(PathBuf, String, bool)> {
 
 /// Returns detailed staged, unstaged, untracked, and conflict status for every changed file in `dir`.
 pub fn file_statuses(dir: &Path) -> Result<Vec<FileStatusEntry>, String> {
-    let status = guarded_git(dir, &["status", "--porcelain=v1", "-z", "--untracked-files=all"])?;
+    let mut files = changed_files(dir)?;
     let unborn = !has_head(dir);
     let staged_numstat = if unborn {
         guarded_git(dir, &["diff", "--cached", "--no-ext-diff", "--no-textconv", "--numstat", "-z", EMPTY_TREE_SHA]).unwrap_or_default()
@@ -451,6 +469,34 @@ pub fn file_statuses(dir: &Path) -> Result<Vec<FileStatusEntry>, String> {
     let staged_counts = parse_numstat_z(&staged_numstat);
     let unstaged_counts = parse_numstat_z(&unstaged_numstat);
 
+    for file in &mut files {
+        let (staged_additions, staged_deletions, staged_bin) = staged_counts.get(&file.path).copied().unwrap_or((0, 0, false));
+        let (mut unstaged_additions, unstaged_deletions, mut unstaged_bin) = unstaged_counts.get(&file.path).copied().unwrap_or((0, 0, false));
+        if file.untracked {
+            let full = dir.join(&file.path);
+            if std::fs::metadata(&full).is_ok_and(|meta| meta.is_file() && meta.len() <= COUNTED_BYTES)
+                && let Ok(bytes) = std::fs::read(&full)
+            {
+                if bytes.contains(&0) {
+                    unstaged_bin = true;
+                } else {
+                    let count = bytes.iter().filter(|&&b| b == b'\n').count() + usize::from(!bytes.is_empty() && !bytes.ends_with(b"\n"));
+                    unstaged_additions = count as u32;
+                }
+            }
+        }
+        file.binary = staged_bin || unstaged_bin;
+        file.staged_additions = staged_additions;
+        file.staged_deletions = staged_deletions;
+        file.unstaged_additions = unstaged_additions;
+        file.unstaged_deletions = unstaged_deletions;
+    }
+    Ok(files)
+}
+
+/// The changed files of `dir` by path, without their lines: one `git status`.
+fn changed_files(dir: &Path) -> Result<Vec<FileStatusEntry>, String> {
+    let status = guarded_git(dir, &["status", "--porcelain=v1", "-z", "--untracked-files=all"])?;
     let mut entries = status.split('\0').filter(|entry| !entry.is_empty());
     let mut files: Vec<FileStatusEntry> = Vec::new();
     while let Some(entry) = entries.next() {
@@ -468,22 +514,6 @@ pub fn file_statuses(dir: &Path) -> Result<Vec<FileStatusEntry>, String> {
         let conflicted = matches!((x, y), ('D', 'D') | ('A', 'U') | ('U', 'D') | ('U', 'A') | ('D', 'U') | ('A', 'A') | ('U', 'U'));
         let staged = !untracked && !conflicted && x != ' ';
         let unstaged = !untracked && !conflicted && y != ' ';
-
-        let (staged_additions, staged_deletions, staged_bin) = staged_counts.get(&path).copied().unwrap_or((0, 0, false));
-        let (mut unstaged_additions, unstaged_deletions, mut unstaged_bin) = unstaged_counts.get(&path).copied().unwrap_or((0, 0, false));
-        if untracked {
-            let full = dir.join(&path);
-            if std::fs::metadata(&full).is_ok_and(|meta| meta.is_file() && meta.len() <= COUNTED_BYTES)
-                && let Ok(bytes) = std::fs::read(&full)
-            {
-                if bytes.contains(&0) {
-                    unstaged_bin = true;
-                } else {
-                    let count = bytes.iter().filter(|&&b| b == b'\n').count() + usize::from(!bytes.is_empty() && !bytes.ends_with(b"\n"));
-                    unstaged_additions = count as u32;
-                }
-            }
-        }
         files.push(FileStatusEntry {
             path,
             old_path,
@@ -493,11 +523,11 @@ pub fn file_statuses(dir: &Path) -> Result<Vec<FileStatusEntry>, String> {
             unstaged,
             untracked,
             conflicted,
-            binary: staged_bin || unstaged_bin,
-            staged_additions,
-            staged_deletions,
-            unstaged_additions,
-            unstaged_deletions,
+            binary: false,
+            staged_additions: 0,
+            staged_deletions: 0,
+            unstaged_additions: 0,
+            unstaged_deletions: 0,
         });
     }
     files.sort_by(|a, b| a.path.cmp(&b.path));
@@ -1265,6 +1295,52 @@ mod tests {
         assert_eq!(commits[0].sha, ok.sha);
         let commit_diff = snapshot(&repo, &DiffScope::Commit { sha: ok.sha.clone() }, &[], false).unwrap();
         assert!(commit_diff.patch.contains("+v2"));
+    }
+
+    #[test]
+    fn a_checkout_counts_its_changes_by_state() {
+        let repo = test_support::repo("ade-review-checkout-counts");
+        for name in ["long name", "both", "clash"] {
+            std::fs::write(repo.join(name), format!("{name}\n").repeat(9)).unwrap();
+        }
+        test_support::commit_all(&repo, "files");
+        git(&repo, &["switch", "--quiet", "--create", "other"]).unwrap();
+        std::fs::write(repo.join("clash"), "theirs\n").unwrap();
+        test_support::commit_all(&repo, "theirs");
+        git(&repo, &["switch", "--quiet", "main"]).unwrap();
+        std::fs::write(repo.join("clash"), "ours\n").unwrap();
+        test_support::commit_all(&repo, "ours");
+        assert!(git(&repo, &["merge", "other"]).is_err());
+        git(&repo, &["mv", "long name", "b"]).unwrap();
+        std::fs::write(repo.join("both"), "staged\n").unwrap();
+        git(&repo, &["add", "both"]).unwrap();
+        std::fs::write(repo.join("both"), "edited\n").unwrap();
+        std::fs::write(repo.join("new file"), "new\n").unwrap();
+
+        let checkouts = discover_checkouts(&repo);
+        let counts: Vec<_> = checkouts.iter().map(|c| (c.changed_count, c.staged_count, c.unstaged_count, c.conflicted_count)).collect();
+        assert_eq!(counts, [(4, 2, 2, 1)]);
+    }
+
+    #[test]
+    fn checkouts_are_counted_side_by_side_by_one_process_each() {
+        let repo = test_support::repo("ade-review-checkouts-together");
+        let linked = repo.with_file_name("linked");
+        git(&repo, &["worktree", "add", "--quiet", "--detach", &linked.to_string_lossy()]).unwrap();
+        // The clean filter names the git process that reads the edited file, then waits until the other checkout is read too.
+        let meet = "cat >/dev/null; echo $PPID >> \"../met-${PWD##*/}\"; n=0; until [ -e ../met-repo ] && [ -e ../met-linked ] || [ $n -ge 200 ]; do sleep 0.1; n=$((n+1)); done; [ $n -lt 200 ] || touch ../alone";
+        git(&repo, &["config", "filter.meet.clean", meet]).unwrap();
+        std::fs::write(repo.join(".git/info/attributes"), "* filter=meet\n").unwrap();
+        for checkout in [&repo, &linked] {
+            std::fs::write(checkout.join("README.md"), "two\none\n").unwrap();
+        }
+
+        assert_eq!(discover_checkouts(&repo).iter().map(|c| c.changed_count).collect::<Vec<_>>(), [1, 1]);
+        assert!(!repo.with_file_name("alone").exists());
+        for met in ["met-repo", "met-linked"] {
+            let readers = std::fs::read_to_string(repo.with_file_name(met)).unwrap();
+            assert_eq!(readers.lines().collect::<HashSet<_>>().len(), 1, "{met}: {readers}");
+        }
     }
 
     #[test]
