@@ -865,9 +865,13 @@ fn pool_turns(name: &str, turns: usize, replies: &[(u16, &'static str, &str)]) -
 #[test]
 fn a_pool_that_takes_gzip_and_threads_gets_only_the_new_messages_from_the_second_request_on() {
     let (first, second, third) = (ended_turn("msg_1"), ended_turn("msg_2"), ended_turn("msg_3"));
-    // A gateway's 502 says nothing about the server; the 404 is the pool moving the session to another subscription.
-    let sent = pool_turns("threads", 3, &[(200, NEW_POOL, &first), (502, "", "Bad gateway"), (200, NEW_POOL, &second), (404, NEW_POOL, THREAD_NOT_FOUND), (200, NEW_POOL, &third)]);
-    assert_eq!(sent, json!([[true, "create", 1], [true, "continue", 1], [true, "continue", 1], [true, "continue", 1], [true, "create", 5]]));
+    let limited = r#"{"type":"error","error":{"type":"rate_limit_error","message":"Every anthropic account of the pool is out of its limit."}}"#;
+    // A gateway's 502 says nothing about the server; a 429 means no other subscription could take the conversation, so the
+    // thread stays; the 404 is the pool moving the session to another subscription.
+    let replies = [(200, NEW_POOL, &*first), (502, "", "Bad gateway"), (429, NEW_POOL, limited), (200, NEW_POOL, &second), (404, NEW_POOL, THREAD_NOT_FOUND), (200, NEW_POOL, &third)];
+    let sent = pool_turns("threads", 3, &replies);
+    let again = json!([true, "continue", 1]);
+    assert_eq!(sent, json!([[true, "create", 1], again, again, again, again, [true, "create", 5]]));
 }
 
 #[test]
