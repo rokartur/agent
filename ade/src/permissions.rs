@@ -1,11 +1,6 @@
-macro_rules! name {
-    ($head:ident :: $($rest:ident)::+) => { name!($($rest)::+) };
-    ($command:ident) => { stringify!($command) };
-}
-
 macro_rules! names {
-    ($($($command:ident)::+),* $(,)?) => {
-        &[$(name!($($command)::+)),*]
+    ($([$($($command:ident)::+),* $(,)?]),*) => {
+        &[$($(crate::commands::name!($($command)::+)),*),*]
     };
 }
 pub const NAMES: &[&str] = crate::commands::all!(names);

@@ -33,6 +33,7 @@ use ade_host::shell::AppHandle as Host;
 use ade_host::{Refused, desktop};
 use serde::Serialize;
 use serde_json::{Value, json};
+use tauri::ipc::Invoke;
 use tauri::{RunEvent, State};
 
 /// A bench the page runs, then reports with `first_paint` or `finish_bench`, and the app quits. `web/bench/run.ts` reads
@@ -113,6 +114,21 @@ async fn system_accent() -> Option<String> {
     ade_host::system_accent().await
 }
 
+macro_rules! handler {
+    ($([$($($command:ident)::+),* $(,)?]),*) => {
+        |invoke: Invoke| match invoke.message.command() {
+            $($(commands::name!($($command)::+))|* => {
+                fn bracket(invoke: Invoke) -> bool {
+                    let handler: fn(Invoke) -> bool = tauri::generate_handler![$($($command)::+),*];
+                    handler(invoke)
+                }
+                bracket(invoke)
+            })*
+            _ => false,
+        }
+    };
+}
+
 fn main() {
     let started = Instant::now();
     #[cfg(target_os = "macos")]
@@ -157,7 +173,7 @@ fn main() {
             eprintln!("ade: the web view of {} ended and starts again", webview.label());
             let _ = webview.reload();
         })
-        .invoke_handler(commands::all!(tauri::generate_handler))
+        .invoke_handler(commands::all!(handler))
         .setup(move |app| {
             let app = app.handle();
             shell::serve(app, requests);

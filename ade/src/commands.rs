@@ -1,7 +1,8 @@
 // The invoke handler and build.rs share this list. Each command also needs its line in capabilities/default.json.
+// Each bracket becomes one function: a line moved in one command's file compiles its bracket again, not all of them.
 macro_rules! all {
     ($($receiver:ident)::+) => {
-        $($receiver)::+![
+        $($receiver)::+![[
             version,
             launch,
             first_paint,
@@ -26,6 +27,7 @@ macro_rules! all {
             window::unsaved,
             window::press_title_twice,
             theme::window_theme,
+        ], [
             ade_host::cli_sessions::cli_hosts,
             ade_host::cli_sessions::cli_sessions,
             ade_host::cli_sessions::open_cli_session,
@@ -59,6 +61,7 @@ macro_rules! all {
             ade_host::background::background_set_stay,
             ade_host::background::background_set_login,
             ade_host::background::background_schedule,
+        ], [
             ade_host::linked_hosts::linked_hosts_view,
             ade_host::linked_hosts::linked_hosts_enable,
             ade_host::linked_hosts::linked_hosts_link,
@@ -92,6 +95,7 @@ macro_rules! all {
             ade_host::linked_hosts::linked_hosts_answer_request,
             ade_host::linked_hosts::linked_hosts_pr,
             ade_host::linked_hosts::linked_hosts_connect,
+        ], [
             ade_host::sidebar::views::sidebar_views_state,
             ade_host::sidebar::views::sidebar_repositories,
             ade_host::sidebar::views::sidebar_views_recover_folder,
@@ -103,6 +107,7 @@ macro_rules! all {
             ade_host::sidebar::views::sidebar_views_move,
             ade_host::sidebar::views::sidebar_views_turn_into_project,
             ade_host::sidebar::views::sidebar_views_attach,
+        ], [
             ade_host::ipc::start_session,
             ade_host::ipc::peers::start_coordinator,
             ade_host::ipc::children::start_child,
@@ -144,6 +149,7 @@ macro_rules! all {
             ade_host::ipc::switch_agent,
             ade_host::ipc::restart_provider,
             ade_host::thread::open_terminal_link,
+        ], [
             ade_host::review::session_changes,
             ade_host::review::commands::review_snapshot,
             ade_host::review::commands::review_line_counts,
@@ -169,6 +175,7 @@ macro_rules! all {
             ade_host::files::search_files,
             ade_host::files::search_sessions,
             ade_host::review::review_prompt,
+        ], [
             ade_host::term::term_open,
             ade_host::term::term_write,
             ade_host::term::term_settle,
@@ -191,6 +198,7 @@ macro_rules! all {
             ade_host::settings::add_mcp_server,
             ade_host::settings::remove_mcp_server,
             ade_host::settings::start_triage,
+        ], [
             ade_host::forge::forge_list,
             ade_host::forge::forge_item,
             ade_host::forge::forge_act,
@@ -207,6 +215,7 @@ macro_rules! all {
             ade_host::window::sessions,
             ade_host::window::working,
             ade_host::window::quit,
+        ], [
             ade_host::sidebar::sidebar,
             ade_host::sidebar::file_sessions,
             ade_host::sidebar::restore_sessions,
@@ -228,6 +237,7 @@ macro_rules! all {
             ade_host::thread::draft_attachment,
             ade_host::thread::session_files,
             ade_host::thread::attachment_preview,
+        ], [
             ade_host::worktrees::worktree_options,
             ade_host::worktrees::worktree_plan,
             ade_host::worktrees::worktree_branch_preview,
@@ -252,6 +262,7 @@ macro_rules! all {
             ade_host::worktrees::worktree_layout_discard,
             ade_host::worktrees::worktree_sweep,
             ade_host::worktrees::worktree_settle,
+        ], [
             ade_host::usage::usage_summary,
             ade_host::usage::usage_limits,
             ade_host::project_sources::project_sources_info,
@@ -267,6 +278,7 @@ macro_rules! all {
             ade_host::project_sources::project_github_status,
             ade_host::project_sources::project_github_lookup,
             ade_host::folder_dialog::project_pick_folder,
+        ], [
             ade_host::providers::providers_view,
             ade_host::providers::defaults::provider_agent_defaults,
             ade_host::providers::defaults::provider_save_agent_defaults,
@@ -297,6 +309,7 @@ macro_rules! all {
             ade_host::providers::recovery::limit_recovery_preferences,
             ade_host::providers::session_failover,
             ade_host::providers::session_switch_account,
+        ], [
             ade_host::speech::dictation_available,
             ade_host::speech::voice_status,
             ade_host::speech::dictation_start,
@@ -316,6 +329,7 @@ macro_rules! all {
             ade_host::media::media_save,
             ade_host::media::media_permissions,
             ade_host::media::media_open_privacy,
+        ], [
             ade_host::browser::browser_open,
             ade_host::browser::browser_place,
             ade_host::browser::browser_action,
@@ -344,6 +358,7 @@ macro_rules! all {
             ade_host::mcp_apps::mcp_app_call,
             ade_host::mcp_apps::mcp_app_read,
             ade_host::mcp_apps::mcp_app_context,
+        ], [
             ade_host::environments::environments_view,
             ade_host::environments::environments_refresh,
             ade_host::environments::environment_save,
@@ -367,6 +382,7 @@ macro_rules! all {
             ade_host::environments::environment_launch,
             ade_host::environments::environment_place,
             ade_host::environments::environment_handoff,
+        ], [
             ade_host::updates::update_state,
             ade_host::updates::update_confirm_launch,
             ade_host::updates::update_check,
@@ -385,6 +401,7 @@ macro_rules! all {
             ade_host::usage::quota::quota_change,
             ade_host::usage::credits::usage_credits,
             ade_host::usage::quota::hub::usage_hub,
+        ], [
             ade_host::tool_settings::tool_settings_view,
             ade_host::tool_settings::tool_settings_mcp_save,
             ade_host::tool_settings::tool_settings_mcp_remove,
@@ -418,6 +435,7 @@ macro_rules! all {
             ade_host::tool_settings::account_login::account_login_cancel,
             ade_host::tool_settings::tool_settings_set_trust,
             ade_host::tool_settings::tool_settings_set_external_imports,
+        ], [
             ade_host::file_preview::preview_stat,
             ade_host::file_preview::preview_read,
             ade_host::file_preview::preview_save,
@@ -448,6 +466,7 @@ macro_rules! all {
             ade_host::automations::workflow_run_answer,
             ade_host::automations::workflow_run_resume,
             ade_host::automations::workflow_run_cancel,
+        ], [
             ade_host::bots::bots_view,
             ade_host::bots::bots_change,
             ade_host::bots::bots_log,
@@ -466,6 +485,7 @@ macro_rules! all {
             ade_host::bots::bots_import_history,
             ade_host::bots::bots_import_prompt,
             ade_host::bots::bots_browser,
+        ], [
             ade_host::forge::forge_query,
             ade_host::forge::unlink_session,
             ade_host::forge::forge_links,
@@ -488,6 +508,7 @@ macro_rules! all {
             ade_host::forge::forge_watch,
             ade_host::forge::forge_watches,
             ade_host::forge::forge_tracker,
+        ], [
             ade_host::project_settings::project_settings_read,
             ade_host::project_settings::project_settings_preview,
             ade_host::project_settings::project_settings_apply,
@@ -520,6 +541,7 @@ macro_rules! all {
             ade_host::speech::reading::read_aloud_model_cancel,
             ade_host::speech::reading::read_aloud_model_import,
             ade_host::speech::reading::read_aloud_model_delete,
+        ], [
             ade_host::devices::device_state,
             ade_host::devices::device_configure,
             ade_host::devices::device_refresh,
@@ -536,6 +558,7 @@ macro_rules! all {
             ade_host::devices::device_host_test,
             ade_host::devices::device_host_save,
             ade_host::devices::device_host_remove,
+        ], [
             ade_host::onboarding::onboarding_state,
             ade_host::onboarding::onboarding_complete,
             ade_host::onboarding::onboarding_selection_save,
@@ -551,6 +574,7 @@ macro_rules! all {
             ade_host::onboarding::onboarding_auth_cancel,
             ade_host::onboarding::onboarding_star,
             ade_host::cli_sessions::stop_cli_session,
+        ], [
             ade_host::diagnostics::diagnostics_about,
             ade_host::diagnostics::diagnostics_logs,
             ade_host::diagnostics::diagnostics_open_logs,
@@ -570,6 +594,7 @@ macro_rules! all {
             ade_host::diagnostics::feedback_reports,
             ade_host::diagnostics::feedback_answer,
             ade_host::diagnostics::triage_prepare,
+        ], [
             ade_host::branches::branch_options,
             ade_host::branches::branch_fork_plan,
             ade_host::branches::branch_fork,
@@ -594,6 +619,7 @@ macro_rules! all {
             ade_host::client_access::queued_messages,
             ade_host::client_access::queued_message_cancel,
             ade_host::client_access::queued_message_send,
+        ], [
             ade_host::desktop::desktop_state,
             ade_host::desktop::desktop_menu_action,
             ade_host::desktop::desktop_menu_locale,
@@ -615,7 +641,14 @@ macro_rules! all {
             ade_host::doctor::doctor_repair,
             ade_host::doctor::doctor_accounts,
             ade_host::thread::open_link,
-        ]
+        ]]
     };
 }
 pub(crate) use all;
+
+/// The name the page calls a command by: the last part of its path.
+macro_rules! name {
+    ($head:ident :: $($rest:ident)::+) => { $crate::commands::name!($($rest)::+) };
+    ($command:ident) => { stringify!($command) };
+}
+pub(crate) use name;
