@@ -13,6 +13,8 @@ export type Host = { id: string; name: string; version: string; features?: strin
 export const PRIVATE_ATTACHMENTS = "private-attachments";
 /** The computer takes a file in pieces and says how much of it arrived, so a lost connection resumes the file. */
 export const RESUMABLE_UPLOADS = "resumable-uploads";
+/** The computer checks the copy of a transcript this device has and sends only what came after it. */
+export const KNOWN_RECORDS = "known-records";
 export type Client = {
   id: string;
   label: string;
@@ -145,6 +147,8 @@ const TIMEOUTS: Record<string, number> = {
 const DEFAULT_TIMEOUT = 60_000;
 /** Silence after which the stream counts as lost: the computer sends `ping` every 15 s. */
 const SILENCE_MS = 45_000;
+/** The same for a page that just came back to the front: one missed ping, with time for a slow link. */
+const WAKE_SILENCE_MS = 20_000;
 const BACKOFF = [1000, 2000, 5000, 10_000, 30_000];
 const ME_KEY = "agent-mobile:me";
 /** A piece of a file sent in pieces: small enough that a phone's lost connection costs little of it. */
@@ -186,7 +190,9 @@ export function createTransport(options: TransportOptions = {}) {
   let stream: EventStream | null = null;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let silence: ReturnType<typeof setTimeout> | undefined;
+  let heardAt = 0;
   let attempt = 0;
+  let connects = 0;
   let running = false;
   let known: Me | null = readKnown();
 
@@ -273,15 +279,17 @@ export function createTransport(options: TransportOptions = {}) {
   function stop() {
     running = false;
     clearTimeout(retry);
+    closeStream();
+  }
+
+  function closeStream() {
     clearTimeout(silence);
     stream?.close();
     stream = null;
   }
 
   function schedule(problem: string) {
-    stream?.close();
-    stream = null;
-    clearTimeout(silence);
+    closeStream();
     if (connection.state !== "offline") set({ state: "offline", me: known, since: now(), problem });
     const delay = BACKOFF[Math.min(attempt, BACKOFF.length - 1)];
     attempt++;
@@ -290,6 +298,7 @@ export function createTransport(options: TransportOptions = {}) {
   }
 
   function heard() {
+    heardAt = now();
     clearTimeout(silence);
     silence = setTimeout(() => schedule("The connection went quiet."), SILENCE_MS);
   }
@@ -297,14 +306,18 @@ export function createTransport(options: TransportOptions = {}) {
   async function connect() {
     if (!running) return;
     clearTimeout(retry);
+    closeStream();
+    const own = ++connects;
     if (connection.state !== "offline") set({ state: "connecting", me: known });
+    let problem = "";
     try {
       await me();
     } catch (error) {
-      if (connection.state === "unpaired") return;
-      schedule(error instanceof Error ? error.message : String(error));
-      return;
+      problem = error instanceof Error ? error.message : String(error);
     }
+    // A page coming back can wake twice, for its visibility and for its network: only the last try goes on.
+    if (!running || own !== connects) return;
+    if (problem) return schedule(problem);
     const events = openEvents(base + "/events");
     stream = events;
     const on = <K extends keyof StreamEvents>(type: K, apply?: (data: StreamEvents[K]) => void) =>
@@ -369,6 +382,23 @@ export function createTransport(options: TransportOptions = {}) {
     heard();
   }
 
+  /**
+   * The page came back to the front or the network returned: tries now instead of at the next backoff step. A stream
+   * that still looks open may have died with the network it was on, so it has to be heard soon.
+   */
+  function wake() {
+    if (!running || connection.state === "unpaired") return;
+    // Never negative: the device's clock may have been set back.
+    const quiet = Math.max(0, now() - heardAt);
+    if (connection.state === "online" && quiet < WAKE_SILENCE_MS) {
+      clearTimeout(silence);
+      silence = setTimeout(wake, WAKE_SILENCE_MS - quiet);
+      return;
+    }
+    attempt = 0;
+    void connect();
+  }
+
   return {
     get connection() {
       return connection;
@@ -399,12 +429,7 @@ export function createTransport(options: TransportOptions = {}) {
       void connect();
     },
     stop,
-    /** Tries now instead of at the next backoff step: the page came back to the front or the network returned. */
-    wake() {
-      if (!running || connection.state === "online" || connection.state === "unpaired") return;
-      attempt = 0;
-      void connect();
-    },
+    wake,
     /** The browser lost its network: the stream would say so only after a silence. */
     lost() {
       if (running && connection.state === "online") schedule("This device has no network connection.");

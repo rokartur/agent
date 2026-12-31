@@ -236,6 +236,80 @@ describe("the paired device's IPC", () => {
     expect(calls).toEqual([]);
   });
 
+  /** A computer that knows which copy is the start of its records, as `compared` in backend.rs does. */
+  function growing(privateServer = false) {
+    const name = (records: unknown[]) => `${records.length}-${JSON.stringify(records)}`;
+    const computer = {
+      records: transcript(PUBLIC, privateServer, "first words").records as { seq: number; event: unknown }[],
+      sent: 0,
+      add(text: string) {
+        computer.records = [...computer.records, { seq: computer.records.length + 1, event: { type: "user", text } }];
+      },
+      session_records({ known }: Record<string, unknown>) {
+        const at = computer.records.findIndex((_, index) => name(computer.records.slice(0, index + 1)) === known);
+        const records = computer.records.slice(at + 1);
+        computer.sent = records.length;
+        const state = { ...transcript(PUBLIC, privateServer, ""), records, seen: computer.records.length };
+        return known === undefined ? state : { ...state, same: at + 1, known: name(computer.records) };
+      },
+    };
+    return computer;
+  }
+  type Read = { records: unknown[]; seen: number };
+
+  it("asks only for what follows its copy of a transcript, and takes the whole when the copy no longer fits", async () => {
+    const computer = growing();
+    const { ipc, ...fake } = setup({ ...answers, session_records: computer.session_records }, me(["known-records"]));
+    const read = async () => {
+      const shown = (await ipc.invoke("session_records", { id: PUBLIC })) as Read;
+      expect(shown.records).toEqual(computer.records);
+      expect(shown.seen).toBe(computer.records.length);
+      await settle();
+      return computer.sent;
+    };
+    expect(await read()).toBe(2);
+    computer.add("second words");
+    expect(await read()).toBe(1);
+    expect(await read()).toBe(0);
+    // Rewound on the computer: its last record is another one now, under the same number.
+    computer.records = computer.records.slice(0, 2);
+    computer.add("other words");
+    expect(await read()).toBe(3);
+    // Another tab wrote its own, older copy meanwhile: a copy names itself, whoever kept it.
+    const old = await fake.offline.cached(HOST, "session_records", { id: PUBLIC });
+    computer.add("third words");
+    expect(await read()).toBe(1);
+    await fake.offline.keep(HOST, "session_records", { id: PUBLIC }, old!.value);
+    expect(await read()).toBe(1);
+    fake.disconnect();
+    expect(((await ipc.invoke("session_records", { id: PUBLIC })) as Read).records).toEqual(computer.records);
+  });
+
+  it("reads a transcript whole from a computer that cannot check a copy, and when the copy does not read", async () => {
+    const computer = growing();
+    const old = setup({ ...answers, session_records: computer.session_records });
+    for (let round = 0; round < 2; round++) {
+      await old.ipc.invoke("session_records", { id: PUBLIC });
+      await settle();
+    }
+    expect(old.calls.map((call) => call.args)).toEqual([{ id: PUBLIC }, { id: PUBLIC }]);
+
+    const broken = setup({ ...answers, session_records: computer.session_records }, me(["known-records"]));
+    broken.offline.cached = () => Promise.reject(new Error("Failed to read large IndexedDB value"));
+    expect(((await broken.ipc.invoke("session_records", { id: PUBLIC })) as Read).records).toEqual(computer.records);
+  });
+
+  it("reads a private session's transcript whole each time: no copy of it stays here", async () => {
+    const computer = growing(true);
+    const { ipc, store } = setup({ session_records: computer.session_records }, me(["known-records"]));
+    for (let round = 0; round < 2; round++) {
+      await ipc.invoke("session_records", { id: PUBLIC });
+      await settle();
+      expect(computer.sent).toBe(2);
+      expect(await kept(store)).toBe("");
+    }
+  });
+
   it("sends offline messages in order with their own keys once the computer is back", async () => {
     const { ipc, offline, calls, ...fake } = setup({ ...answers, send_prompt: () => "sent" });
     await ipc.invoke("session_records", { id: PUBLIC });

@@ -7,6 +7,7 @@ import type { Filed, Listing, Row, Section, Update } from "./ipc";
 import {
   DIAGNOSTICS,
   FILES,
+  KNOWN_RECORDS,
   OPERATE,
   READ,
   RESUMABLE_UPLOADS,
@@ -821,6 +822,8 @@ export function createMobileIpc(options: MobileIpcOptions) {
       draft_attachments: string[];
       enter_sends: boolean;
       working: boolean;
+      /** The computer's name for exactly these records. */
+      known?: string;
     };
     let transcript: Transcript;
     const fromCache = async (error: unknown) => {
@@ -833,11 +836,23 @@ export function createMobileIpc(options: MobileIpcOptions) {
       // What was running then may have ended: offline nothing shows as working.
       return { ...cached.value, working: false };
     };
+    /** The computer's transcript, without sending again what the copy here already has. */
+    const fetched = async () => {
+      if (!transport.known?.host.features?.includes(KNOWN_RECORDS))
+        return transport.call<Transcript>("session_records", { id });
+      // Chrome can lose a large value it kept, and then every read of it fails: the whole transcript replaces it.
+      const kept = (await offline.cached<Transcript>(host(), "session_records", { id }).catch(() => undefined))?.value;
+      const answer = await transport.call<Transcript & { same: number }>("session_records", {
+        id,
+        known: kept?.known ?? "",
+      });
+      return kept && answer.same ? { ...answer, records: [...kept.records, ...answer.records] } : answer;
+    };
     if (!online()) await settled();
     if (!online() && transport.connection.state === "offline") transcript = await fromCache(offlineError());
     else {
       try {
-        transcript = (await transport.call("session_records", { id })) as Transcript;
+        transcript = await fetched();
         markStale(key, null);
         if (transcript.records.some((record) => startedPrivate(record.event))) learnPrivate(id);
         else if (transcript.records.some((record) => isStarted(record.event))) publicSessions.add(id);

@@ -188,7 +188,7 @@ pub fn local(client: &str) -> bool {
 }
 
 /// What this computer offers beyond the first contract, for a client that asks before it relies on it.
-const FEATURES: &[&str] = &["draft-chunks", "resumable-uploads", "prompt-keys", "followed-sessions"];
+const FEATURES: &[&str] = &["draft-chunks", "resumable-uploads", "prompt-keys", "followed-sessions", "known-records"];
 
 /// A prompt a client sent, by the key the client gave it.
 #[derive(Clone, Debug, PartialEq)]

@@ -1,6 +1,6 @@
 // The device's link to the computer (MOB-01, MOB-02): pairing once, calls under /client/v1 with their errors, the
 // event stream that brings the device online, and the end of a pairing the computer revoked. Fake host only.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createTransport, isNetworkError, type EventStream, type Me } from "./mobile-transport";
 
 const ME: Me = {
@@ -153,6 +153,65 @@ describe("transport", () => {
     expect(transport.connection).toEqual({ state: "unpaired", reason: "expired" });
     expect(transport.known).toBeNull();
     transport.stop();
+  });
+
+  it("does not trust a stream that went quiet once the page is back in front", async () => {
+    vi.useFakeTimers();
+    try {
+      const streams: FakeStream[] = [];
+      const answers: (() => void)[] = [];
+      let hold = false;
+      const transport = createTransport({
+        origin: "https://computer.test",
+        memory: memory(),
+        fetch: (async () => {
+          if (hold) await new Promise<void>((resolve) => answers.push(resolve));
+          return json({ result: ME });
+        }) as unknown as typeof fetch,
+        events: () => {
+          const stream = new FakeStream();
+          streams.push(stream);
+          return stream;
+        },
+      });
+      const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+      const hello = () => streams.at(-1)?.send("hello", { ...ME, epoch: "epoch-1" });
+      transport.start();
+      await wait(0);
+      hello();
+      // Heard a moment ago, and it goes on being heard: the stream stays.
+      await wait(14_000);
+      transport.wake();
+      await wait(1_000);
+      streams[0]?.send("ping", {});
+      await wait(30_000);
+      expect(streams).toHaveLength(1);
+      expect(transport.connection.state).toBe("online");
+      // Longer than a ping may take: a new stream at once, and one only, though the page wakes twice.
+      hold = true;
+      transport.wake();
+      transport.wake();
+      expect(streams[0]?.closed).toBe(true);
+      expect(transport.connection.state).toBe("connecting");
+      await wait(0);
+      for (const answer of answers) answer();
+      hold = false;
+      await wait(0);
+      expect(streams).toHaveLength(2);
+      hello();
+      // The network changed just after a ping: the next one is due soon and does not come.
+      await wait(5_000);
+      transport.wake();
+      await wait(14_999);
+      expect(streams).toHaveLength(2);
+      await wait(1);
+      expect(streams).toHaveLength(3);
+      hello();
+      expect(transport.connection.state).toBe("online");
+      transport.stop();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("sends a file in pieces and resumes it where the computer says it ends", async () => {
