@@ -204,3 +204,10 @@
 .transcript-code [data-slot="code-line-content"] {
   min-height: 0;
 }
+
+/* The kit writes this on a code block's scroller at every resize. While it inherits, WebKit restyles every line of the
+   block: a 50 KB block streams at 33 frames a second, not 60. */
+@property --content-height {
+  syntax: "*";
+  inherits: false;
+}
