@@ -71,14 +71,20 @@ impl Agent {
         } else if let Some(error) = tools::undeclared_params(&self.tools, name, input) {
             (format!("{error} The call did not run; send it again with only the parameters its schema lists."), true, Vec::new())
         } else if let Some(path) = self.requested_image(name, input) {
-            match crate::image::block(&path) {
+            let (output, is_error, blocks) = match crate::image::block(&path) {
                 Ok(block) => (format!("[{} is attached as an image.]", path.display()), false, vec![block]),
                 Err(error) => (error, true, Vec::new()),
-            }
+            };
+            self.post_tool_hooks(&self.hook_config(), name, input, &output, is_error);
+            (output, is_error, blocks)
         } else {
             let (output, is_error) = self.run_tool_with_checkpoint(id, name, input, &targets, emit)?;
             (output, is_error, std::mem::take(&mut self.result_blocks))
         };
+        // A script parses what its calls return, so what their hooks say waits for the result of the script itself.
+        if !self.in_script {
+            output = self.with_hook_context(output);
+        }
         if !is_error {
             for file in &targets {
                 match self.lsp.after_edit(file, &self.cwd, &self.abort) {
@@ -142,7 +148,8 @@ impl Agent {
             let (output, is_error) = self.run_tool(id, "Read", &read, &[], emit);
             return (format!("Ran as read, so these anchors are what edits use.\n{output}"), is_error);
         }
-        if let Some(reason) = self.refusal(id, name, input, targets, emit) {
+        let hooks = self.hook_config();
+        if let Some(reason) = self.refusal(&hooks, id, name, input, targets, emit) {
             return (reason, true);
         }
         let sandbox = match self.sandbox_for(id, name, input, emit) {
@@ -208,32 +215,21 @@ impl Agent {
             "WidgetSet" | "WidgetList" | "WidgetDelete" => tools::widgets::run(name, input, &self.home, self.session.path.is_some().then_some(self.session.id.as_str())),
             _ => {
                 let plan = *self.plan.lock().unwrap() != Plan::Off;
-                return self
+                let (output, is_error) = self
                     .plugins
                     .tool(name, input, &self.plugin_context(), &self.abort)
                     .or_else(|| self.mcp.tool_with_progress(name, input, plan, &self.abort, &mut |text| emit(Event::ToolProgress { id: id.into(), text })))
                     .unwrap_or_else(|| self.run_file_tool(id, name, input, &sandbox, emit));
+                if is_error { Err(output) } else { Ok(output) }
             }
         };
-        let (mut output, is_error) = match result {
+        let (output, is_error) = match result {
             Ok(text) => (text, false),
             Err(text) => (text, true),
         };
-        let hooks = self.hook_config();
-        if hooks.has_active("PostToolUse") {
-            let payload = json!({
-                "session_id": self.session.id,
-                "transcript_path": self.session.display_path(),
-                "tool_name": name,
-                "tool_input": input,
-                "tool_response": { "output": output, "is_error": is_error },
-            });
-            let outcome = hooks.run("PostToolUse", Some(name), &payload, &self.cwd);
-            if !outcome.additional_context.is_empty() {
-                output.push_str("\n\n");
-                output.push_str(&outcome.additional_context.join("\n"));
-            }
-        }
+        // These two moved the session: the hooks of its new directory run, and only if that one is trusted.
+        let hooks = if matches!(name, "EnterWorktree" | "ExitWorktree") { self.hook_config() } else { hooks };
+        self.post_tool_hooks(&hooks, name, input, &output, is_error);
         (output, is_error)
     }
 
@@ -247,6 +243,32 @@ impl Agent {
         if replaced { guard::file_read(input["command"].as_str().unwrap_or_default()) } else { None }
     }
 
+    /// Runs the PostToolUse hooks of a call that ran, failed or not; what they say to the model waits in `hook_context`.
+    pub(super) fn post_tool_hooks(&mut self, hooks: &hooks::HookConfig, name: &str, input: &Value, output: &str, is_error: bool) {
+        // Esc during a call cancels its hooks too, as in Claude Code.
+        if !hooks.has_active("PostToolUse") || self.abort.load(Ordering::Relaxed) || crate::process::exiting() {
+            return;
+        }
+        let payload = json!({
+            "session_id": self.session.id,
+            "transcript_path": self.session.display_path(),
+            "tool_name": name,
+            "tool_input": input,
+            "tool_response": { "output": output, "is_error": is_error },
+        });
+        self.hook_context.extend(hooks.run("PostToolUse", Some(name), &payload, &self.cwd).additional_context);
+    }
+
+    /// `output` with what the hooks said since the last result.
+    pub(super) fn with_hook_context(&mut self, output: String) -> String {
+        if self.hook_context.is_empty() {
+            return output;
+        }
+        let context = std::mem::take(&mut self.hook_context).join("\n");
+        // A script's calls can add up to thousands of notes.
+        format!("{output}\n\n{}", tools::truncate_head(context, "hooks"))
+    }
+
     /// Why the turn's state keeps a call from running: the user stopped the turn, or plan mode blocks the call.
     pub(super) fn stopped(&self, name: &str, input: &Value) -> Option<String> {
         if self.abort.load(Ordering::Relaxed) || crate::process::exiting() {
@@ -256,7 +278,7 @@ impl Agent {
     }
 
     /// Why a call `stopped` let through may not run: a Bash guard or the permission check.
-    pub(super) fn refusal(&mut self, id: &str, name: &str, input: &Value, targets: &[PathBuf], emit: &mut dyn FnMut(Event)) -> Option<String> {
+    pub(super) fn refusal(&mut self, hooks: &hooks::HookConfig, id: &str, name: &str, input: &Value, targets: &[PathBuf], emit: &mut dyn FnMut(Event)) -> Option<String> {
         if name == "Bash" {
             let command = input["command"].as_str().unwrap_or_default();
             // Only a script gets here with a plain `cat`: it parses what `cat` prints (`JSON.parse`), so there it stays a command.
@@ -275,7 +297,6 @@ impl Agent {
             return Some(reason);
         }
         let mut allowed = false;
-        let hooks = self.hook_config();
         if hooks.has_active("PreToolUse") {
             let payload = json!({
                 "session_id": self.session.id,

@@ -97,7 +97,8 @@ impl Agent {
     /// The parent allowed the whole script, so its calls skip the reviewer; rules and hooks still see each one.
     pub fn background_script(&mut self, code: &str, emit: &mut dyn FnMut(Event)) -> Result<String, String> {
         self.script_reviewed = true;
-        let value = self.run_script("script", code, BACKGROUND_LIMIT, emit)?;
+        let value = self.run_script("script", code, BACKGROUND_LIMIT, emit);
+        let value = value.map(|value| self.with_hook_context(value)).map_err(|error| self.with_hook_context(error))?;
         let failures = self.run_edit_hooks(self.edited.clone(), emit);
         Ok(if failures.is_empty() { value } else { format!("{value}\n\n{}", failures.join("\n\n")) })
     }
@@ -207,16 +208,25 @@ impl Agent {
     /// then the ones let through run at the same time, between one pair of rewind snapshots.
     fn bash_together(&mut self, id: &str, ran: &mut Vec<String>, group: &[Call], emit: &mut dyn FnMut(Event)) -> Result<Vec<Result<String, String>>, String> {
         let first = ran.len();
+        let hooks = self.hook_config();
         let mut calls = Vec::new();
         for (_, _, input) in group {
             ran.push(self.call_line("Bash", input));
             let call = format!("{id}-{}", ran.len());
             let started = self.start_call(&call, "Bash", input, &[], emit);
-            let refusal = self.stopped("Bash", input).or_else(|| self.refusal(&call, "Bash", input, &[], emit));
+            let refusal = self.stopped("Bash", input).or_else(|| self.refusal(&hooks, &call, "Bash", input, &[], emit));
             calls.push((call, input, started, refusal));
         }
         let allowed: Vec<&Value> = calls.iter().filter(|(.., refusal)| refusal.is_none()).map(|(_, input, ..)| *input).collect();
-        let mut results = self.checkpointed("Bash", &[], emit, |agent, _| bash_at_once(&allowed, &agent.cwd, &agent.abort))?.into_iter();
+        let results = self.checkpointed("Bash", &[], emit, |agent, _| {
+            let results = bash_at_once(&allowed, &agent.cwd, &agent.abort);
+            for (input, result) in allowed.iter().zip(&results) {
+                let (Ok(output) | Err(output)) = result;
+                agent.post_tool_hooks(&hooks, "Bash", input, output, result.is_err());
+            }
+            results
+        })?;
+        let mut results = results.into_iter();
         let mut outcomes = Vec::new();
         for (line, (call, input, started, refusal)) in ran[first..].iter_mut().zip(calls) {
             let outcome = match refusal {
@@ -577,6 +587,32 @@ mod tests {
         assert_eq!(serde_json::from_str::<Value>(&kept.unwrap()).unwrap(), json!(["a\n", "Denied by the permission rule \"Bash(rm *)\" in settings.json.", "c\n"]));
         assert_eq!(denied.unwrap_err(), ABORTED);
         assert_eq!((asked, made), (2, [false, false]), "the call allowed first must not run once the user denies the next");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_a_hook_says_about_a_scripts_calls_goes_to_the_model_and_not_into_the_script() {
+        let (mut agent, home) = agent("hooks");
+        let log = home.join("hooks.log");
+        let command = format!(r#"echo ran >> {}; echo '{{"additionalContext":"from the hook"}}'"#, log.display());
+        agent.hooks = json!({"PostToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": command}]}]});
+        agent.permission_rules.deny = vec!["Bash(rm *)".into()];
+        let ran = || std::fs::read_to_string(&log).unwrap_or_default().lines().count();
+        let code = r#"
+            const print = () => $`echo '{"n": 1}'`;
+            const alone = await print();
+            const together = await Promise.all([print(), print(), $`rm -r x`.nothrow()]);
+            return [alone, ...together.slice(0, 2)].map((text) => JSON.parse(text).n);
+        "#;
+        let (_, direct, failed) = agent.run_call("c1", "Code", &json!({"code": code}), None, &mut |_| {}).unwrap();
+        let ran_direct = ran();
+        let background = agent.background_script("return JSON.parse(await $`echo 1`);", &mut |_| {}).unwrap();
+        let ran_background = ran() - ran_direct;
+        let (_, next, _) = agent.run_call("c2", "Code", &json!({"code": "return 1"}), None, &mut |_| {}).unwrap();
+        std::fs::remove_dir_all(&home).unwrap();
+        assert_eq!((direct.as_str(), failed), ("[1,1,1]\n\nfrom the hook\nfrom the hook\nfrom the hook", false));
+        assert_eq!((ran_direct, ran_background), (3, 1), "not after the refused call");
+        assert_eq!((background.as_str(), next.as_str()), ("1\n\nfrom the hook", "1"));
     }
 
     #[test]
