@@ -13,7 +13,12 @@ case "$(uname -s)" in
         mkdir dmg
         ditto Agent.app dmg/Agent.app
         ln -s /Applications dmg/Applications
-        hdiutil create -volname Agent -srcfolder dmg -format UDZO -ov Agent.dmg
+        # On GitHub's runner it can fail with "Resource busy" while macOS scans the new volume (run 52975437852).
+        for try in 1 2 3 4 5; do
+            hdiutil create -volname Agent -srcfolder dmg -format UDZO -ov Agent.dmg && break
+            [ "$try" -lt 5 ] || exit 1
+            sleep 10
+        done
         ;;
     MINGW* | MSYS*)
         MSYS_NO_PATHCONV=1 "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" /Q "/DVersion=$version" ../scripts/installer.iss
