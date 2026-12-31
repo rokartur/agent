@@ -432,7 +432,7 @@ export function SidebarLabsSettings({ prefs, set }: { prefs: SidebarPrefs; set: 
       {prefs.boring && (
         <SwitchRow
           title={t("Two-line folder rows")}
-          description="Show folder threads on two lines: the title, then the machine and the agent."
+          description="Show folder threads on two lines: the title, then the branch or what went wrong, the pull request and the agent."
           checked={prefs.multiline}
           onChange={(on) => set("multiline", on)}
         />

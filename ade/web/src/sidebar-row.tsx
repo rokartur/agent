@@ -546,9 +546,23 @@ export function ThreadCard(props: ThreadCardProps) {
         {"waiting" in pr && typeof pr.waiting === "string" && <span className="ml-auto truncate">{pr.waiting}</span>}
       </div>
     ) : null;
+  const refs = (kind: string) =>
+    info?.links
+      .filter(([type]) => type === kind)
+      .map(([, number]) => "#" + number)
+      .join(", ");
+  const branch = (compact: boolean) =>
+    info?.branch && (
+      <span className="sb-environment" title={info.branch}>
+        <Icon name="git-branch" className="size-3.5" />
+        {!compact && <span className="truncate">{info.branch}</span>}
+      </span>
+    );
   const custom = !!props.rowLayout && Object.keys(props.rowLayout).length > 0;
   if (variant === "outline" || (variant === "folder" && !custom)) {
     const multiline = variant === "outline" || !!props.multiline || !!review || !!extraState;
+    const failure = row.status === "failed" && !props.bot && (extraState ?? t(STATUS_LABELS.failed));
+    const pulls = !review && refs("pr");
     return wrap(
       <div
         {...surface}
@@ -566,9 +580,22 @@ export function ThreadCard(props: ThreadCardProps) {
         </div>
         {multiline && (
           <div className="sb-line sb-meta">
-            {context}
+            {failure ? (
+              <span className="sb-project sb-tone-danger">{failure}</span>
+            ) : variant === "folder" && !extraState && !props.bot ? (
+              branch(false)
+            ) : (
+              context
+            )}
             <span className="sb-spacer" />
             {environment}
+            {pulls && (
+              <span className="sb-environment max-w-1/2 shrink-0">
+                <Icon name="git-pull-request" className="size-3.5" />
+                <span className="truncate">{pulls}</span>
+              </span>
+            )}
+            <AgentMark agent={row.agent} accent={info?.sidebar.agentAccent} />
           </div>
         )}
         {review}
@@ -576,11 +603,6 @@ export function ThreadCard(props: ThreadCardProps) {
     );
   }
   const layout = resolveLayout(props.rowLayout ?? {});
-  const refs = (kind: string) =>
-    info?.links
-      .filter(([type]) => type === kind)
-      .map(([, number]) => "#" + number)
-      .join(", ");
   const terminals = info?.sidebar.terminalCount;
   const content = (token: string): ReactNode => {
     const compact = token.endsWith(":compact");
@@ -610,14 +632,7 @@ export function ThreadCard(props: ThreadCardProps) {
           environment
         );
       case "branch":
-        return (
-          info?.branch && (
-            <span className="sb-environment" title={info.branch}>
-              <Icon name="git-branch" className="size-3.5" />
-              {!compact && <span className="truncate">{info.branch}</span>}
-            </span>
-          )
-        );
+        return branch(compact);
       case "terminals":
         return (
           typeof terminals === "number" &&

@@ -3354,10 +3354,15 @@ fn update_meta(store: &mut Store, id: &str, records: &[Record], effects: &[Effec
                 meta.worked = store::now_ms();
                 store.set_running(id, *running);
             }
-            Effect::Failed(failed) => meta.failed = *failed,
+            Effect::Failed(failed) => {
+                meta.failed = *failed;
+                if meta.bot.is_empty() {
+                    meta.said.clear();
+                }
+            }
             Effect::Unread => meta.unread = readable && !crate::bots::looks(&store.root, &meta),
             Effect::Seen(seq) => meta.seen = Some(*seq),
-            Effect::Said(text) if !meta.bot.is_empty() && !meta.private => meta.said.clone_from(text),
+            Effect::Said(text) if (!meta.bot.is_empty() || meta.failed) && !meta.private => meta.said.clone_from(text),
             Effect::Said(_) => {}
         }
     }
@@ -3466,6 +3471,26 @@ fn coalesce(updates: &async_channel::Receiver<Update>, channel: &Channel<Vec<Upd
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_turn_leaves_its_reason_in_the_sessions_row_until_the_next_turn() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path()).unwrap();
+        store.save_session(store::SessionMeta { id: "s1".into(), cwd: "/scratch/1a2c".into(), title: "1a2c｜Greeting".into(), ..Default::default() }).unwrap();
+        let mut turn = ade_core::turn::Turn::default();
+        let mut row_after = |events: Vec<Event>| {
+            let records: Vec<Record> = events.into_iter().map(|event| Record { seq: 0, at: 0, event }).collect();
+            let effects = turn.apply(&records, true);
+            update_meta(&mut store, "s1", &records, &effects, true, None).unwrap();
+            let row = ade_core::sidebar::groups(&store, &HashMap::new(), &Default::default()).remove(0).rows.remove(0);
+            (row.title, row.state)
+        };
+        let end = |reason: &str| Event::TurnEnd { stop_reason: reason.into(), tokens: None };
+        let row = |state: &str| ("Greeting".to_string(), state.to_string());
+        assert_eq!(row_after(vec![Event::TurnStart, Event::Error { text: "Usage limit reached".into() }, end("error")]), row("Usage limit reached"));
+        assert_eq!(row_after(vec![Event::TurnStart, end("error")]), row("Failed"), "an older reason does not stay");
+        assert_eq!(row_after(vec![Event::TurnStart, Event::AgentText { text: "Hello".into() }, end("end_turn")]), row("Idle"));
+    }
 
     const BINDINGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../web/src/bindings.ts");
 

@@ -205,7 +205,7 @@ const SPEC: { [K in Field]: [string, Parse<SidebarPrefs[K]>, SidebarPrefs[K]] } 
   pullRequestCards: ["pullRequestCards", bool, false],
   workingShelf: ["sidebarWorkingShelfEnabled", bool, true],
   boring: ["boringSidebarEnabled", bool, false],
-  multiline: ["boringSidebarMultilineRows", bool, false],
+  multiline: ["boringSidebarMultilineRows", bool, true],
   groupsEnabled: ["threadGroupsEnabled", bool, false],
   groupTint: ["sidebarThreadGroupTint", bool, false],
   confirmUnpin: ["confirmThreadUnpin", bool, false],

@@ -258,7 +258,7 @@ fn unfolded(rows: Rows, view: &View, root: &Path) -> Vec<Row> {
         }
         shown.push(Row {
             children: children.get(&meta.id).copied().unwrap_or(0),
-            title: title(&meta),
+            title: row_title(&meta),
             project_label: label_of(meta.project(), root),
             monogram: monogram(meta.project(), root),
             ago: ago(meta.updated),
@@ -593,9 +593,11 @@ pub fn missing(store: &Store) -> HashSet<String> {
     store.sessions().into_iter().filter(|meta| !meta.archived && meta.remote_cwd().is_none() && !Path::new(&meta.cwd).is_dir()).map(|meta| meta.id).collect()
 }
 
-/// A row's third line: the tool the agent runs, else the last `agent status` from its folder, else its status.
+/// A row's third line: the tool the agent runs, else why its last turn failed, else the last `agent status` from its
+/// folder, else its status. A bot's `said` can be an older answer, so its row does not take it for a failure.
 pub fn state_line(meta: &SessionMeta, status: Status, doing: Option<String>) -> String {
-    doing.or_else(|| crate::terminal::status_for(&meta.cwd)).unwrap_or_else(|| status.label().to_string())
+    let failure = (status == Status::Failed && meta.bot.is_empty() && !meta.said.is_empty()).then(|| meta.said.clone());
+    doing.or(failure).or_else(|| crate::terminal::status_for(&meta.cwd)).unwrap_or_else(|| status.label().to_string())
 }
 
 /// What a row's hover card adds to the index record, read when the card opens.
@@ -642,6 +644,16 @@ pub(crate) fn place(meta: &SessionMeta) -> i64 {
 
 pub fn title(meta: &SessionMeta) -> String {
     if meta.title.is_empty() { "New session".into() } else { meta.title.clone() }
+}
+
+/// The title without the folder the CLI puts before it, `agent｜Fix the queue`: for a scratch session that is an id.
+fn row_title(meta: &SessionMeta) -> String {
+    let title = title(meta);
+    let folder = Path::new(&meta.cwd).file_name().unwrap_or_default().to_string_lossy();
+    match title.strip_prefix(&format!("{folder}｜")) {
+        Some(topic) if !topic.is_empty() => topic.into(),
+        _ => title,
+    }
 }
 
 /// The name of the session's agent program.

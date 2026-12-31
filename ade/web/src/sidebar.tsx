@@ -505,14 +505,13 @@ export function Sidebar(props: Props) {
   }, [client]);
   const infos = useMemo(() => {
     const rows = views?.sessions ?? [];
-    if (!Object.keys(prefs.rowLayout).length) return rows;
     const branches = new Map(props.sessionInfo?.map((item) => [item.id, item.branch]));
     return rows.map((row) => ({
       ...row,
       branch: branches.get(row.id) ?? row.branch,
       sidebar: { ...row.sidebar, terminalCount: props.terminalCounts?.get(row.id) ?? 0 },
     }));
-  }, [views, prefs.rowLayout, props.sessionInfo, props.terminalCounts]);
+  }, [views, props.sessionInfo, props.terminalCounts]);
   const allGroups = useMemo(() => listing.data?.groups ?? [], [listing.data]);
   // Turns running in any listed thread, filtered out or not: the keep awake button reads the hold again as it changes.
   const working = useMemo(
