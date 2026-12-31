@@ -57,7 +57,19 @@ export function ProjectsPage({ selected: first, close }: { selected: string | un
   };
   const shown = form.data;
   return (
-    <section aria-label={t("Projects")} className="flex min-h-0 flex-1 flex-col gap-3 p-4">
+    <section
+      aria-label={t("Projects")}
+      className="flex min-h-0 flex-1 flex-col gap-3 p-4"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+        const target = event.target as HTMLElement;
+        // React sends the keys of the worktree dialogs here too, though they stand outside the page.
+        if (!event.currentTarget.contains(target)) return;
+        // A field saves as it loses the focus.
+        target.blur();
+        close();
+      }}
+    >
       <header className="flex items-end gap-2">
         <h1 className="flex-1 text-lg font-medium">{t("Projects")}</h1>
         {/* shortcut: a typed path stands in for the folder picker until the Tauri app has a native dialog. */}

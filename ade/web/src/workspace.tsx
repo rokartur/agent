@@ -278,7 +278,7 @@ export function WorkspacePage() {
   const showConversation = () => {
     focusAfterVisit.current = panel.compact && panel.shown;
     panel.closeMobile();
-    setPage(null);
+    setModal(null);
     setBotPlace(null);
     setBotModal(null);
   };
@@ -323,12 +323,12 @@ export function WorkspacePage() {
   const settings = (title?: string) => {
     panel.closeMobile();
     setInitialSettings(title);
-    setPage("settings");
+    setModal("settings");
   };
   useEffect(() => {
     const showAppearance = () => {
       setInitialSettings("Appearance");
-      setPage("settings");
+      setModal("settings");
     };
     window.addEventListener("appearance:select-theme", showAppearance);
     return () => window.removeEventListener("appearance:select-theme", showAppearance);
@@ -336,17 +336,9 @@ export function WorkspacePage() {
   const [adding, setAdding] = useState(false);
   const [cliDialog, setCliDialog] = useState<false | "open" | "resume" | "attach">(false);
   const [sheet, setSheet] = useState(false);
-  // One page at a time, over the panes; the settings, the usage, pull requests and issues open in a modal
-  // and leave the page under them.
-  const [page, showPage] = useState<"projects" | "activity" | "workflows" | null>(null);
-  const [modal, setModal] = useState<"settings" | "usage" | ForgeKind | null>(null);
-  const setPage = (next: typeof page | typeof modal) => {
-    if (next === "projects" || next === "activity" || next === "workflows" || !next) {
-      setModal(null);
-      return showPage(next);
-    }
-    setModal(next);
-  };
+  const [modal, setModal] = useState<"settings" | "usage" | "projects" | "activity" | "workflows" | ForgeKind | null>(
+    null,
+  );
   /** The pull request a link opened the view at; without one the view is the session's in front. */
   const [pullRequest, setPullRequest] = useState<{ session: string; project: string; number: number }>();
   if (pullRequest && modal !== "pull_requests") setPullRequest(undefined);
@@ -354,14 +346,14 @@ export function WorkspacePage() {
   const [botPlace, setBotPlace] = useState<BotPlace | null>(null);
   /** The bots' list or form in a modal over the window. */
   const [botModal, setBotModal] = useState<BotPlace | null>(null);
-  if (botModal && (page || modal)) setBotModal(null);
+  if (botModal && modal) setBotModal(null);
   const botsOn = useDevicePreferences().showBots;
   useBotEvents(botsOn);
   const bots = useBots(botsOn).data;
-  const botPage = botsOn && !page ? botPlace : null;
+  const botPage = botsOn ? botPlace : null;
   const openBots = (place: BotPlace) => {
     panel.closeMobile();
-    setPage(null);
+    setModal(null);
     if (isModalPlace(place)) return setBotModal(place);
     setBotModal(null);
     setBotPlace(place);
@@ -940,8 +932,8 @@ export function WorkspacePage() {
     if (id === "ade::AddProject") return addProject();
     if (id === "ade::ScheduledTasks" || id === "ade::ShowSchedules") return settings("Scheduled tasks");
     if (id === "ade::ShowHistory") return settings("/settings/projects#import-projects");
-    if (id === "ade::OpenWorkflows") return setPage("workflows");
-    if (id === "ade::ShowUsage") return setPage("usage");
+    if (id === "ade::OpenWorkflows") return setModal("workflows");
+    if (id === "ade::ShowUsage") return setModal("usage");
     if (id === "ade::OpenCliSession") return setCliDialog("open");
     if (id === "ade::CommandPalette") return setPalette((old) => (old === "commands" ? null : "commands"));
     if (id === "ade::JumpPalette") return setPalette("sessions");
@@ -973,16 +965,16 @@ export function WorkspacePage() {
       else problem("Open a conversation before continuing on another machine.");
       return;
     }
-    if (id === "ade::ShowPullRequests") return setPage("pull_requests");
-    if (id === "ade::ShowIssues") return setPage("issues");
-    if (id === "ade::ShowActivity") return setPage("activity");
+    if (id === "ade::ShowPullRequests") return setModal("pull_requests");
+    if (id === "ade::ShowIssues") return setModal("issues");
+    if (id === "ade::ShowActivity") return setModal("activity");
     if (id === "ade::QuickOpen") return setPalette("files");
     if (id === "ade::SearchFiles") return setPalette("search");
     if (id === "ade::SearchSessions") return setPalette("found");
     if (id === "ade::ToggleSidebar") return panel.toggle();
     if (id === "ade::GoBack") return back?.();
     if (id === "ade::GoForward") return forward?.();
-    if (id === "ade::ShowProjects") return setPage("projects");
+    if (id === "ade::ShowProjects") return setModal("projects");
     if (id === "ade::OpenBrowser") {
       const main = workspace && allTabs(workspace).find(isMainBrowser);
       const browser = main && groupOf(workspace, tabKey(main));
@@ -1149,7 +1141,6 @@ export function WorkspacePage() {
   const openWebPage = async (url: string) => {
     const beside =
       !!chat &&
-      !page &&
       !modal &&
       !botPlace &&
       !botModal &&
@@ -1171,7 +1162,7 @@ export function WorkspacePage() {
     setBotPlace(null);
     setBotModal(null);
     setPullRequest({ session: owner, project: path, number });
-    setPage("pull_requests");
+    setModal("pull_requests");
   };
   const startThread = async (here = false) => {
     try {
@@ -1240,7 +1231,7 @@ export function WorkspacePage() {
   const landAfterWelcome = useEffectEvent(() => {
     const landing = takeWelcomeExit();
     if (!landing) return;
-    if ("page" in landing) return setPage(landing.page);
+    if ("page" in landing) return setModal(landing.page);
     // Opening a conversation closes settings. Wait for the selected project before showing pairing.
     if ("project" in landing) {
       void newSession(landing.project).then(() => {
@@ -1336,7 +1327,7 @@ export function WorkspacePage() {
   };
   const showRelated = (id: string, target: SideThreadOpenTarget) => {
     if (target === "panel" && !panel.compact && chat?.id !== id) {
-      setPage(null);
+      setModal(null);
       setWorkspace((old) => old && showSessionPanel(old, id));
       return;
     }
@@ -1390,7 +1381,7 @@ export function WorkspacePage() {
         else return false;
         break;
       case "/stats":
-        setPage("usage");
+        setModal("usage");
         break;
       case "/voice settings":
         settings("Voice");
@@ -1468,7 +1459,7 @@ export function WorkspacePage() {
       case "project":
         return void openProject(asked.path).catch((error) => problem(String(error)));
       case "projects":
-        return setPage("projects");
+        return setModal("projects");
       case "script": {
         if (!owner) return;
         const { action, preview } = asked;
@@ -1487,7 +1478,7 @@ export function WorkspacePage() {
       case "settings":
         return settings(asked.place);
       case "usage":
-        return setPage("usage");
+        return setModal("usage");
       case "command":
         return void runWindowCommand(owner, asked.command).catch((error) => problem(String(error)));
     }
@@ -1634,7 +1625,6 @@ export function WorkspacePage() {
     !!scriptEditor ||
     (detailsOpen && !canvas.inline) ||
     panelMenu ||
-    !!page ||
     !!modal ||
     (botsOn && (!!botPlace || !!botModal)) ||
     !!palette ||
@@ -1773,7 +1763,7 @@ export function WorkspacePage() {
               if (next === "settings") settings();
               else if (next === "schedules") settings("Scheduled tasks");
               else if (next === "history") settings("/settings/projects#import-projects");
-              else setPage(next);
+              else setModal(next);
             }}
           />
         </RenderErrorBoundary>
@@ -1955,7 +1945,7 @@ export function WorkspacePage() {
                         tab.kind === "chat" && visible
                           ? () => {
                               const due = focusAfterVisit.current;
-                              const covered = (panel.compact && panel.shown) || page || modal;
+                              const covered = (panel.compact && panel.shown) || modal;
                               if (!chat || covered || (due !== true && due !== chat.id)) return false;
                               focusAfterVisit.current = false;
                               return true;
@@ -1971,7 +1961,7 @@ export function WorkspacePage() {
                         void client.invalidateQueries({ queryKey: ["sidebar"] });
                       }}
                       projects={addProject}
-                      openProjects={() => setPage("projects")}
+                      openProjects={() => setModal("projects")}
                       mentionProject={(path) => void openProject(path).catch((e) => problem(String(e)))}
                       mentionEnvironment={() => settings("Environments")}
                       providers={() => settings("Providers")}
@@ -2105,7 +2095,7 @@ export function WorkspacePage() {
                           key={chat.id}
                           threadId={chat.id}
                           floating
-                          active={!page && !modal && !panelSheet}
+                          active={!modal && !panelSheet}
                           onFloat={openDevice}
                           onClose={() => device.position(false)}
                         />
@@ -2126,7 +2116,7 @@ export function WorkspacePage() {
                         key={chat.id}
                         session={chat}
                         showRelated={showRelated}
-                        openUsage={() => setPage("usage")}
+                        openUsage={() => setModal("usage")}
                         repositories={hasLayout(chat) && <RepositoriesRow session={chat} />}
                         openLink={(kind, number) => {
                           setLinkedRequest({ session: chat.id, kind, number });
@@ -2189,39 +2179,32 @@ export function WorkspacePage() {
             </RenderErrorBoundary>
           </div>
         )}
-        {page && (
-          // Over the panes rather than in their place: the tabs' content, a terminal's program included, stays alive.
-          <div
-            data-covering-page
-            tabIndex={-1}
-            className="fixed top-[52px] right-0 bottom-0 left-0 z-20 flex bg-background outline-none"
-          >
-            <RenderErrorBoundary resetKey={page}>
-              <Suspense fallback={<p role="status">Opening…</p>}>
-                {page === "projects" && <ProjectsPage selected={chat?.project} close={() => setPage(null)} />}
-                {page === "workflows" && (
-                  <Suspense fallback={<p role="status">Reading workflows…</p>}>
-                    <WorkflowsPage
-                      project={projectOf(chat) || undefined}
-                      agent={chat?.command}
-                      close={() => setPage(null)}
-                      openSession={setCurrent}
-                    />
-                  </Suspense>
-                )}
-                {page === "activity" && (
-                  <ActivityPage
-                    open={(id) => {
-                      setPage(null);
-                      setCurrent(id);
-                    }}
-                    close={() => setPage(null)}
-                  />
-                )}
-              </Suspense>
-            </RenderErrorBoundary>
-          </div>
-        )}
+        <PageModal open={modal === "projects"} name={t("Projects")} close={() => setModal(null)}>
+          <RenderErrorBoundary resetKey="">
+            <Suspense fallback={<p role="status">Opening…</p>}>
+              <ProjectsPage selected={projectOf(chat) || undefined} close={() => setModal(null)} />
+            </Suspense>
+          </RenderErrorBoundary>
+        </PageModal>
+        <PageModal open={modal === "workflows"} name={t("Workflows")} close={() => setModal(null)}>
+          <RenderErrorBoundary resetKey="">
+            <Suspense fallback={<p role="status">Reading workflows…</p>}>
+              <WorkflowsPage
+                project={projectOf(chat) || undefined}
+                agent={chat?.command}
+                close={() => setModal(null)}
+                openSession={setCurrent}
+              />
+            </Suspense>
+          </RenderErrorBoundary>
+        </PageModal>
+        <PageModal open={modal === "activity"} name="Activity" close={() => setModal(null)}>
+          <RenderErrorBoundary resetKey="">
+            <Suspense fallback={<p role="status">Opening…</p>}>
+              <ActivityPage open={setCurrent} close={() => setModal(null)} />
+            </Suspense>
+          </RenderErrorBoundary>
+        </PageModal>
         <PageModal open={modal === "settings"} name={t("Settings")} close={() => setModal(null)}>
           <RenderErrorBoundary resetKey={initialSettings ?? ""}>
             <Suspense fallback={<p role="status">Opening…</p>}>
@@ -2229,7 +2212,7 @@ export function WorkspacePage() {
                 key={initialSettings}
                 sessionTitle={chat?.title}
                 skillScope={chat && !chat.private ? chat : undefined}
-                openWorkflows={() => setPage("workflows")}
+                openWorkflows={() => setModal("workflows")}
                 initialPage={initialSettings}
                 project={projectOf(chat) || undefined}
                 session={chat?.id}
@@ -2533,7 +2516,7 @@ export function WorkspacePage() {
               await Promise.all(
                 ["sidebar", "sessions", "activity"].map((key) => client.invalidateQueries({ queryKey: [key] })),
               );
-              setPage(null);
+              setModal(null);
               setCurrent(id);
               setWorkspace((old) => old && showTab(old, { kind: "chat" }));
               setCliDialog(false);

@@ -468,6 +468,8 @@ export function Palette({
       <Dialog open={kind !== null} onOpenChange={(open) => !open && close()}>
         <DialogPopup
           className="w-[36rem] max-w-[90vw] rounded-2xl border-0 p-0"
+          // The page a command opened in a modal keeps the focus: it closes after the modal has taken it.
+          finalFocus=".page-modal:not([inert])"
           onKeyDownCapture={(event) => {
             if (event.key === "Escape" && (kind === "commands" || kind === "sessions"))
               requestAnimationFrame(restorePaletteFocus);

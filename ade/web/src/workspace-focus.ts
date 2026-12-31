@@ -6,7 +6,7 @@ const composer = chat + " .composer-wrap";
 const sidebar = ".session-list";
 const panes = '[data-tab-content]:not([data-tab-content="chat"])';
 const settings = [".settings-nav", ".settings-main"];
-/** A page over the panes, and one in a modal over the window. */
+/** The bots' page over the panes, and a page in a modal over the window. */
 const page = "[data-covering-page]";
 const modal = ".page-modal";
 const areas = [sidebar, conversation, composer, ...settings, panes, page, modal].join(",");
@@ -31,9 +31,7 @@ function findStops() {
     const parts = find(...settings);
     return parts.length ? parts : over;
   }
-  const covering = find(page);
-  // The bots' page stands beside the sidebar, the others cover it too.
-  if (covering.length) return covering[0]!.matches(".beside-sidebar") ? find(sidebar, page) : covering;
+  if (find(page).length) return find(sidebar, page);
   return find(sidebar, conversation, composer, panes);
 }
 

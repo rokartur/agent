@@ -151,7 +151,7 @@ export function WorkflowsPage({
   const onKey = (event: KeyboardEvent) => {
     if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
     // A dialog of the page takes its own keys.
-    if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+    if (document.querySelector('[role="dialog"]:not(.page-modal), [role="alertdialog"]')) return;
     const typing =
       event.target instanceof HTMLElement && event.target.closest("input, textarea, select, [contenteditable]");
     if (event.key === "Escape") {
@@ -226,6 +226,8 @@ export function WorkflowsPage({
       aria-label={t("Workflows")}
       tabIndex={-1}
       className="automations-page min-h-0 flex-1 overflow-y-auto bg-background outline-none"
+      // TanStack Hotkeys leaves Escape to the dialog that has the focus, here the modal around the page.
+      onKeyDown={(event) => event.key === "Escape" && onKey(event.nativeEvent)}
     >
       <div className="automations-column">
         <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
