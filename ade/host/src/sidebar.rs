@@ -12,6 +12,7 @@ use crate::shell::{AppHandle, State};
 use ade_core::activity::{Entry, Feed};
 use ade_core::event::{Event, Record};
 use ade_core::sidebar::{self, Card, Filed, Group, Landing, View};
+use ade_core::store::tail::Tail;
 use ade_core::store::{Section, Store};
 use serde::Serialize;
 
@@ -115,9 +116,8 @@ pub fn restore_sessions(app: AppHandle, store: State<Mutex<Store>>, sessions: St
 }
 
 #[tauri::command]
-pub fn can_mark_unread(store: State<Mutex<Store>>, sessions: State<crate::ipc::Sessions>, id: String) -> bool {
-    let store = store.lock().unwrap();
-    store.session(&id).is_some_and(|meta| sessions.can_mark_unread(&store, &meta))
+pub async fn can_mark_unread(app: AppHandle, id: String) -> Result<bool, String> {
+    crate::shell::task::spawn_blocking(move || crate::ipc::Sessions::offers_unread(&app, &id)).await.map_err(|error| error.to_string())
 }
 
 /// A second shortcut can arrive before the first change reaches the window.
@@ -224,13 +224,7 @@ pub async fn session_card(cwd: String, branch_only: Option<bool>) -> Result<Card
 /// The name of the model a session's agent runs, None before the agent has told of any.
 #[tauri::command]
 pub async fn session_model(app: crate::shell::AppHandle, id: String) -> Result<Option<String>, String> {
-    crate::shell::task::spawn_blocking(move || {
-        let store = app.state::<Mutex<Store>>().inner().lock().unwrap();
-        let meta = store.session(&id).ok_or("Session no longer available.")?;
-        Ok(model_name(&app.state::<crate::ipc::Sessions>().records(&store, &meta)?))
-    })
-    .await
-    .map_err(|error| error.to_string())?
+    crate::shell::task::spawn_blocking(move || crate::ipc::Sessions::look(&app, &id, &mut Tail::default(), |records, _| model_name(records))).await.map_err(|error| error.to_string())?
 }
 
 fn model_name(records: &[Record]) -> Option<String> {

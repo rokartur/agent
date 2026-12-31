@@ -37,6 +37,7 @@ use ade_core::agents::{self, Agent, Launch};
 use ade_core::event::{self, ConfigOption, Event, Record};
 use ade_core::prompt::prompt_blocks;
 use ade_core::sidebar::Status;
+use ade_core::store::tail::Tail;
 use ade_core::store::{self, Log, SessionMeta, Store};
 use ade_core::turn::Effect;
 use ade_core::workspace::job::{Event as JobEvent, Outcome};
@@ -375,16 +376,58 @@ impl Sessions {
 
     /// Only inspect the requested session. Opening the sidebar must not load every transcript.
     pub fn can_mark_unread(&self, store: &Store, meta: &SessionMeta) -> bool {
+        self.known_unread(store, meta).unwrap_or_else(|| local_records(store, meta).is_ok_and(|records| state::LatestRun::from_records(&records).readable))
+    }
+
+    /// `can_mark_unread` without its log. None when only the log can tell.
+    fn known_unread(&self, store: &Store, meta: &SessionMeta) -> Option<bool> {
         if store.running().contains(&meta.id) || meta.working {
-            return false;
+            return Some(false);
         }
         if let Some(live) = self.live.lock().unwrap().get(&meta.id) {
-            return live.state.lock().unwrap().latest.readable;
+            return Some(live.state.lock().unwrap().latest.readable);
         }
-        if agents::attaches(&command_of(meta)) {
-            return meta.extra.get("latest_run_readable").and_then(Value::as_bool).unwrap_or(false);
+        agents::attaches(&command_of(meta)).then(|| meta.extra.get("latest_run_readable").and_then(Value::as_bool).unwrap_or(false))
+    }
+
+    /// `can_mark_unread` for a menu, which reads the log without the store's lock.
+    pub fn offers_unread(app: &AppHandle, id: &str) -> bool {
+        let known = {
+            let store = app.state::<Mutex<Store>>().inner().lock().unwrap();
+            let Some(meta) = store.session(id) else { return false };
+            app.state::<Sessions>().known_unread(&store, &meta)
+        };
+        known.unwrap_or_else(|| Self::look(app, id, &mut Tail::default(), |records, _| state::LatestRun::from_records(records).readable).unwrap_or(false))
+    }
+
+    /// `read` gets the session's records after those `tail` dropped, and how many it dropped. The store's lock, which every
+    /// command waits for, is free while the log is read. `read` can run under the lock of the session's state: it takes none.
+    pub fn look<T>(app: &AppHandle, id: &str, tail: &mut Tail, read: impl FnOnce(&[Record], usize) -> T) -> Result<T, String> {
+        let store = app.state::<Mutex<Store>>();
+        let find = || {
+            let store = store.lock().unwrap();
+            store.session(id).map(|meta| (meta, store.session_log(id))).ok_or("Session no longer available.")
+        };
+        let (meta, log) = find()?;
+        let live = app.state::<Sessions>().live.lock().unwrap().get(id).cloned();
+        if let Some(live) = live
+            && let Some(history) = &live.state.lock().unwrap().mirror
+        {
+            *tail = Tail::default();
+            return Ok(read(history, 0));
         }
-        local_records(store, meta).is_ok_and(|records| state::LatestRun::from_records(&records).readable)
+        let short;
+        let (records, dropped) = if meta.private || agents::attaches(&command_of(&meta)) {
+            *tail = Tail::default();
+            short = log_records(&log, &meta)?;
+            (&short, 0)
+        } else {
+            tail.read(&log)?;
+            (&tail.records, tail.dropped)
+        };
+        // Deleted meanwhile, its log reads as that of a session where nothing was said.
+        find()?;
+        Ok(read(records, dropped))
     }
 
     pub fn records(&self, store: &Store, meta: &SessionMeta) -> Result<Vec<Record>, String> {
@@ -2945,10 +2988,14 @@ fn send_reserved(live: &Live, agent: &Agent, request: Value, answer: Value, sche
 
 /// A CLI session's only local transcript is a previous adapter's handoff, if one exists.
 fn local_records(store: &Store, meta: &SessionMeta) -> Result<Vec<Record>, String> {
+    log_records(&store.session_log(&meta.id), meta)
+}
+
+fn log_records(log: &Path, meta: &SessionMeta) -> Result<Vec<Record>, String> {
     if meta.private {
         return Ok(Vec::new());
     }
-    let records = event::retire(store::try_read_records(&store.session_log(&meta.id))?);
+    let records = event::retire(store::try_read_records(log)?);
     if agents::attaches(&command_of(meta)) && !records.iter().any(|item| matches!(item.event, Event::Handoff { .. })) {
         return Ok(records.into_iter().filter(|r| matches!(r.event, Event::Report { .. })).collect());
     }
@@ -3471,6 +3518,50 @@ fn coalesce(updates: &async_channel::Receiver<Update>, channel: &Channel<Vec<Upd
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A session whose log is a pipe, so a read of it waits until `meanwhile` is over and the log is written.
+    #[cfg(unix)]
+    fn while_the_log_is_read<T: Send>(read: impl FnOnce(&AppHandle) -> T + Send, meanwhile: impl FnOnce(&mut Store)) -> T {
+        use std::io::Write as _;
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path()).unwrap();
+        store.save_session(SessionMeta { id: "s".into(), ..Default::default() }).unwrap();
+        let (mut log, _) = store.open_session("s").unwrap();
+        let events = [Event::User { text: "Go".into(), attachments: Vec::new() }, Event::TurnStart, Event::TurnEnd { stop_reason: "end_turn".into(), tokens: None }];
+        log.append(&events.into_iter().zip(0..).map(|(event, seq)| Record { seq, at: 0, event }).collect::<Vec<_>>()).unwrap();
+        let path = store.session_log("s");
+        let bytes = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let name = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
+        // SAFETY: `name` is a valid C string that outlives the call.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let (app, _requests) = crate::shell::app();
+        app.manage(Mutex::new(store));
+        app.manage(Sessions::default());
+        std::thread::scope(|scope| {
+            let reader = scope.spawn(|| read(&app));
+            // Opens once the reader has the other end.
+            let mut pipe = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+            let free = app.state::<Mutex<Store>>().inner().try_lock().map(|mut store| meanwhile(&mut store)).is_ok();
+            pipe.write_all(&bytes).unwrap();
+            drop(pipe);
+            let read = reader.join().unwrap();
+            assert!(free, "the store was locked while the log was read");
+            read
+        })
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_look_at_a_session_does_not_hold_the_store_while_it_reads_the_log() {
+        assert_eq!(while_the_log_is_read(|app| Sessions::look(app, "s", &mut Tail::default(), |records, _| records.len()), |_| {}), Ok(3));
+        assert!(while_the_log_is_read(|app| Sessions::offers_unread(app, "s"), |_| {}));
+        let deleted = |store: &mut Store| {
+            std::fs::remove_file(store.session_log("s")).unwrap();
+            store.delete_session("s").unwrap();
+        };
+        assert!(while_the_log_is_read(|app| Sessions::look(app, "s", &mut Tail::default(), |_, _| ()), deleted).is_err(), "deleted while it was read");
+    }
 
     #[test]
     fn a_failed_turn_leaves_its_reason_in_the_sessions_row_until_the_next_turn() {

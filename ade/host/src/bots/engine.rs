@@ -2,13 +2,15 @@
 //! scheduled runs, and what it is to be told waits in the job (`Job::next`) until the records show it, so a restart
 //! neither loses nor repeats a message. The file is written only when something changed.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
 
 use crate::shell::AppHandle;
 use ade_core::bots::{Bot, BotState, Bots as File, Job, JobState, Link, Notify, Progress, Used, delivered, progress, used};
-use ade_core::event::Record;
+use ade_core::event::{Event, Record};
+use ade_core::store::tail::Tail;
 use ade_core::store::{SessionMeta, Store, now_ms};
 
 use super::{Bots, report, state};
@@ -37,9 +39,10 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
     std::thread::Builder::new()
         .name("ade-bots".into())
         .spawn(move || {
+            let mut tails = Tails::new();
             loop {
                 let bots = state(&app);
-                let active = step(&app, &bots).unwrap_or_else(|error| {
+                let active = step(&app, &bots, &mut tails).unwrap_or_else(|error| {
                     report(&error);
                     true
                 });
@@ -53,11 +56,15 @@ pub fn start(app: &AppHandle) -> Result<(), String> {
         .map_err(|error| format!("the bots' engine did not start: {error}"))
 }
 
-fn records(app: &AppHandle, session: &str) -> Option<Vec<Record>> {
-    let store = app.state::<Mutex<Store>>();
-    let store = store.lock().unwrap();
-    let meta = store.session(session)?;
-    app.state::<Sessions>().records(&store, &meta).ok()
+/// What the engine read of the sessions' logs, by the job at work in each.
+type Tails = HashMap<String, Tail>;
+
+/// How many of the first `records` a job that began at record `from` needs no more. `progress` counts the cost from the
+/// last price before the job, and `after` needs the last record. A job's `seq` only goes up while its log is the same.
+fn unneeded(records: &[Record], from: u64) -> usize {
+    let before = records.iter().position(|record| record.seq >= from).unwrap_or(records.len());
+    let priced = records[..before].iter().rposition(|record| matches!(record.event, Event::Usage { cost: Some(_), .. }));
+    priced.unwrap_or(before).min(records.len().saturating_sub(1))
 }
 
 fn after(records: &[Record]) -> u64 {
@@ -65,7 +72,7 @@ fn after(records: &[Record]) -> u64 {
 }
 
 pub fn next_seq(app: &AppHandle, session: &str) -> u64 {
-    records(app, session).map_or(0, |records| after(&records))
+    Sessions::look(app, session, &mut Tail::default(), |records, _| after(records)).unwrap_or(0)
 }
 
 fn running(app: &AppHandle, session: &str) -> bool {
@@ -73,7 +80,7 @@ fn running(app: &AppHandle, session: &str) -> bool {
 }
 
 /// One look at every job. True while one is at work, so the next look comes soon.
-fn step(app: &AppHandle, bots: &Bots) -> Result<bool, String> {
+fn step(app: &AppHandle, bots: &Bots, tails: &mut Tails) -> Result<bool, String> {
     let _gate = bots.gate.lock().unwrap();
     let now = now_ms();
     let mut file = bots.load()?;
@@ -98,14 +105,20 @@ fn step(app: &AppHandle, bots: &Bots) -> Result<bool, String> {
             finish(app, bots, &job.id, JobState::Failed, &error, Used::default())?;
         }
     }
-    for job in file.jobs.iter().filter(|job| matches!(job.state, JobState::Working | JobState::Waiting)) {
-        follow(app, bots, &file, job)?;
+    for job in file.jobs.iter().filter(|job| at_work(job)) {
+        follow(app, bots, tails, &file, job)?;
     }
     if !file.read_only {
-        tell(app, bots)?;
+        tell(app, bots, tails)?;
     }
+    let file = bots.load()?;
+    tails.retain(|id, _| file.job(id).is_ok_and(at_work));
     // A job that only waits, for its bot or for tomorrow's tokens, is looked at with the slow beat.
-    Ok(!ready.is_empty() || bots.load()?.jobs.iter().any(|job| matches!(job.state, JobState::Working | JobState::Waiting)))
+    Ok(!ready.is_empty() || file.jobs.iter().any(at_work))
+}
+
+fn at_work(job: &Job) -> bool {
+    matches!(job.state, JobState::Working | JobState::Waiting)
 }
 
 /// Starts job `id` now when it may start, and returns its session.
@@ -293,7 +306,7 @@ fn send(app: &AppHandle, bots: &Bots, bot: &Bot, job: &Job) {
                 let _gate = bots.gate.lock().unwrap();
                 // The user's own turn was quicker: the job is told after it.
                 let job = bots.load().ok().and_then(|file| file.job(&id).ok().cloned()).unwrap_or_default();
-                let unsent = !job.next.is_empty() && records(&app, &session).is_none_or(|records| delivered(&records, job.seq, &job.next).is_none());
+                let unsent = !job.next.is_empty() && Sessions::look(&app, &session, &mut Tail::default(), |records, _| delivered(records, job.seq, &job.next).is_none()).unwrap_or(true);
                 if unsent
                     && !running(&app, &session)
                     && let Err(error) = finish(&app, &bots, &id, JobState::Failed, &error, Used::default())
@@ -308,17 +321,22 @@ fn send(app: &AppHandle, bots: &Bots, bot: &Bot, job: &Job) {
     });
 }
 
-fn follow(app: &AppHandle, bots: &Bots, file: &File, job: &Job) -> Result<(), String> {
+fn follow(app: &AppHandle, bots: &Bots, tails: &mut Tails, file: &File, job: &Job) -> Result<(), String> {
     let now = now_ms();
     // Before the records: a turn that ends in between would look unsent and be sent again.
     let sending = bots.sending.lock().unwrap().contains(&job.id);
     let busy = sending || running(app, &job.session);
-    let Some(records) = records(app, &job.session) else {
+    let tail = tails.entry(job.id.clone()).or_default();
+    let looked = Sessions::look(app, &job.session, tail, |records, _| {
+        // Until its own message shows, whatever else was said there is the user's.
+        let from = if job.next.is_empty() { Some(job.seq) } else { delivered(records, job.seq, &job.next) };
+        let seen = from.map_or(Progress::Unsent, |from| progress(records, from));
+        (from, seen, used(records, from.unwrap_or(job.seq)), after(records))
+    });
+    let Ok((from, seen, spent, seq)) = looked else {
         return finish(app, bots, &job.id, JobState::Failed, "Its session was deleted.", Used::default());
     };
-    // Until its own message shows, whatever else was said there is the user's.
-    let from = if job.next.is_empty() { Some(job.seq) } else { delivered(&records, job.seq, &job.next) };
-    let seen = from.map_or(Progress::Unsent, |from| progress(&records, from));
+    tail.drop_first(unneeded(&tail.records, job.seq));
     // The turn's last records arrive a moment after it stopped: only a few looks in a row say it was cut off.
     let lost = {
         let mut idle = bots.idle.lock().unwrap();
@@ -334,9 +352,8 @@ fn follow(app: &AppHandle, bots: &Bots, file: &File, job: &Job) -> Result<(), St
     if let Some(from) = from.filter(|_| !job.next.is_empty()) {
         bots.change(app, |bots| bots.sent(&job.id, from))?;
     }
-    let cut = |from: Option<u64>| cut(app, bots, job, &records, from.unwrap_or(job.seq));
     match seen {
-        _ if lost => cut(from),
+        _ if lost => cut(app, bots, job, seq, spent),
         Progress::Unsent if busy || file.read_only => Ok(()),
         // Sent and gone: the conversation was rewound past it.
         Progress::Unsent if job.next.is_empty() => finish(app, bots, &job.id, JobState::Cancelled, "The conversation was taken back to before this job.", Used::default()),
@@ -361,7 +378,7 @@ fn follow(app: &AppHandle, bots: &Bots, file: &File, job: &Job) -> Result<(), St
             Ok(())
         }
         Progress::Ended { .. } if busy => Ok(()),
-        Progress::Ended { cut: true, .. } => cut(from),
+        Progress::Ended { cut: true, .. } => cut(app, bots, job, seq, spent),
         Progress::Ended { state: JobState::Done, report, used, .. } => {
             if job.state == JobState::Waiting {
                 bots.change(app, |bots| bots.waiting(&job.id, false, now))?;
@@ -381,11 +398,10 @@ fn watched(app: &AppHandle, session: &str) -> bool {
     crate::forge::watching(&root, session)
 }
 
-fn cut(app: &AppHandle, bots: &Bots, job: &Job, records: &[Record], from: u64) -> Result<(), String> {
+fn cut(app: &AppHandle, bots: &Bots, job: &Job, seq: u64, used: Used) -> Result<(), String> {
     bots.idle.lock().unwrap().remove(&job.id);
-    let seq = after(records);
     let ended = bots.change(app, |bots| {
-        bots.cut(&job.id, GO_ON, seq, used(records, from), now_ms())?;
+        bots.cut(&job.id, GO_ON, seq, used, now_ms())?;
         Ok(bots.job(&job.id)?.state.ended())
     })?;
     if ended {
@@ -450,21 +466,22 @@ fn tell_task(app: &AppHandle, file: &File, id: &str) {
 }
 
 /// Gives the captains their parts' reports and every job the user's decisions, once each and between turns.
-fn tell(app: &AppHandle, bots: &Bots) -> Result<(), String> {
+fn tell(app: &AppHandle, bots: &Bots, tails: &mut Tails) -> Result<(), String> {
     let file = bots.load()?;
     let mut news: Vec<(String, String, u64, Used)> = Vec::new();
     let mut looked = file.clone();
     let reports = looked.reports();
-    for job in file.jobs.iter().filter(|job| matches!(job.state, JobState::Working | JobState::Waiting) && job.next.is_empty()) {
+    for job in file.jobs.iter().filter(|job| at_work(job) && job.next.is_empty()) {
         let report = reports.iter().find(|(id, _)| *id == job.id).map(|(_, text)| text.clone());
         let verdicts = looked.verdicts(&job.id);
         let text: Vec<String> = report.into_iter().chain(verdicts).collect();
         if text.is_empty() || running(app, &job.session) || bots.sending.lock().unwrap().contains(&job.id) {
             continue;
         }
-        let Some(records) = records(app, &job.session) else { continue };
-        let Progress::Ended { used, cut: false, .. } = progress(&records, job.seq) else { continue };
-        news.push((job.id.clone(), text.join("\n\n"), after(&records), used));
+        let tail = tails.entry(job.id.clone()).or_default();
+        let Ok((seen, seq)) = Sessions::look(app, &job.session, tail, |records, _| (progress(records, job.seq), after(records))) else { continue };
+        let Progress::Ended { used, cut: false, .. } = seen else { continue };
+        news.push((job.id.clone(), text.join("\n\n"), seq, used));
     }
     if news.is_empty() {
         return Ok(());
@@ -480,4 +497,27 @@ fn tell(app: &AppHandle, bots: &Bots) -> Result<(), String> {
         }
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_job_reads_the_same_without_the_records_it_needs_no_more() {
+        let user = |text: &str| Event::User { text: text.into(), attachments: Vec::new() };
+        let cost = |cost| Event::Usage { used: 1, size: 2, cost: Some(cost) };
+        let end = || Event::TurnEnd { stop_reason: "end_turn".into(), tokens: None };
+        let events = [user("a"), cost(1.), end(), user("b"), cost(3.), Event::TurnStart, end(), user("job"), cost(7.), Event::AgentText { text: "Done".into() }, end()];
+        let records: Vec<Record> = events.into_iter().zip(0..).map(|(event, seq)| Record { seq, at: 0, event }).collect();
+        let look = |records: &[Record], from| (progress(records, from), used(records, from), delivered(records, from, "job"), after(records));
+        for now in 0..=records.len() {
+            for from in 0..=now as u64 {
+                let needed = unneeded(&records[..now], from);
+                assert_eq!(look(&records[needed..now], from), look(&records[..now], from), "{now} records, a job from {from}");
+                assert_eq!(look(&records[needed..], from), look(&records, from), "{now} records, a job from {from}, and what came after");
+            }
+        }
+        assert_eq!(unneeded(&records, 7), 4);
+    }
 }

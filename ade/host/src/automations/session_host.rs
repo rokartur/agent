@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use crate::shell::AppHandle;
 use ade_core::event::{Event, Record};
+use ade_core::store::tail::Tail;
 use ade_core::store::{Section, SessionMeta, Store};
 use serde_json::{Map, Value, json};
 
@@ -36,13 +37,6 @@ impl SessionHost {
         SessionHost { app, queues: Arc::default() }
     }
 
-    fn records(app: &AppHandle, session: &str) -> Option<Vec<Record>> {
-        let store = app.state::<Mutex<Store>>();
-        let store = store.lock().unwrap();
-        let meta = store.session(session)?;
-        app.state::<Sessions>().records(&store, &meta).ok()
-    }
-
     /// The bot the session belongs to, empty for none; None for a session that is gone.
     fn bot_of(&self, session: &str) -> Option<String> {
         self.app.state::<Mutex<Store>>().lock().unwrap().session(session).map(|meta| meta.bot)
@@ -63,8 +57,8 @@ impl SessionHost {
 
     /// Follows the run's turn in its session's records and reports it, until the turn ends or the run does. `queued`:
     /// the prompt, when it waits in the server's queue. It cannot be taken out of there, so once the run is cancelled
-    /// its turn is stopped as it begins.
-    fn watch(&self, run: String, session: String, mut scan: Scan, queued: Option<String>) {
+    /// its turn is stopped as it begins. `tail`: what was read of the session as the run began.
+    fn watch(&self, run: String, session: String, mut tail: Tail, mut scan: Scan, queued: Option<String>) {
         let mark = scan.cursor;
         let app = self.app.clone();
         let mut place = queued.is_some().then(|| {
@@ -79,8 +73,8 @@ impl SessionHost {
                 if !automations.run_open(&run) {
                     // Its turn may have begun as the run was cancelled, so it is looked at even once the scan saw it.
                     let Some(prompt) = &queued else { return };
-                    let Some(records) = Self::records(&app, &session) else { return };
-                    match at_work(&records, mark, prompt) {
+                    let Ok(runs) = Sessions::look(&app, &session, &mut tail, |records, dropped| at_work(records, mark - dropped, prompt)) else { return };
+                    match runs {
                         Some(true) => {
                             if let Err(error) = ipc::end_turn(&app.state::<Sessions>(), &session) {
                                 eprintln!("ade: automations: a cancelled run goes on: {error}");
@@ -96,8 +90,9 @@ impl SessionHost {
                     continue;
                 }
                 // A session that is gone is found by the engine's own check of the sessions its tasks use.
-                let Some(records) = Self::records(&app, &session) else { return };
-                for seen in scan.read(&records) {
+                let Ok(seen) = Sessions::look(&app, &session, &mut tail, |records, dropped| scan.read(records, dropped)) else { return };
+                tail.drop_first(unneeded(&tail.records, mark - tail.dropped));
+                for seen in seen {
                     let (event, last) = match seen {
                         Seen::Started => {
                             drop(place.take());
@@ -105,13 +100,7 @@ impl SessionHost {
                         }
                         Seen::Asked(question) => (SessionEvent::Asked { run: run.clone(), question }, false),
                         Seen::Answered(question) => (SessionEvent::Answered { run: run.clone(), question }, false),
-                        Seen::Ended { replied, error } => {
-                            let reply = records[..scan.cursor].iter().rev().take_while(|record| !matches!(record.event, Event::TurnStart)).find_map(|record| match &record.event {
-                                Event::AgentText { text } if !text.trim().is_empty() => Some(text.clone()),
-                                _ => None,
-                            });
-                            (SessionEvent::TurnEnded { run: run.clone(), replied, reply, error }, true)
-                        }
+                        Seen::Ended { replied, reply, error } => (SessionEvent::TurnEnded { run: run.clone(), replied, reply, error }, true),
                     };
                     automations.report(&app, event);
                     if last {
@@ -133,6 +122,12 @@ impl Drop for Queued {
     fn drop(&mut self) {
         self.0.lock().unwrap().remove(&self.1);
     }
+}
+
+/// How many of the first `records` a run that began after `mark` of them needs no more: those before the turn it may have
+/// joined, whose last words can be its reply.
+fn unneeded(records: &[Record], mark: usize) -> usize {
+    records[..mark.min(records.len())].iter().rposition(|record| matches!(record.event, Event::TurnStart)).unwrap_or(0)
 }
 
 /// Whether the turn of `prompt`, sent after the first `mark` records, runs. None before it began.
@@ -206,7 +201,8 @@ impl Host for SessionHost {
                 (id.clone(), *via)
             }
         };
-        let mark = Self::records(&self.app, &session).map_or(0, |records| records.len());
+        let mut tail = Tail::default();
+        let mark = Sessions::look(&self.app, &session, &mut tail, |records, _| records.len()).unwrap_or(0);
         let (app, id, text, run) = (self.app.clone(), session.clone(), launch.prompt.clone(), launch.run.clone());
         match via {
             Via::Start => {
@@ -225,7 +221,7 @@ impl Host for SessionHost {
         }
         // A steered prompt joins the turn that runs; any other waits for a turn to start after it.
         let queued = (via == Via::Queue).then(|| launch.prompt.clone());
-        self.watch(launch.run.clone(), session.clone(), Scan { cursor: mark, armed: via == Via::Steer, replied: false, error: None }, queued);
+        self.watch(launch.run.clone(), session.clone(), tail, Scan { cursor: mark, armed: via == Via::Steer, replied: false, error: None }, queued);
         Ok(Launched { session, queued: via == Via::Queue })
     }
 
@@ -351,16 +347,17 @@ enum Seen {
     Started,
     Asked(Box<Question>),
     Answered(String),
-    Ended { replied: bool, error: Option<String> },
+    Ended { replied: bool, reply: Option<String>, error: Option<String> },
 }
 
 impl Scan {
-    /// What the records after the cursor say about the run's turn, in order. Nothing follows an end.
-    fn read(&mut self, records: &[Record]) -> Vec<Seen> {
+    /// What the records after the cursor say about the run's turn, in order. Nothing follows an end. `dropped` of the
+    /// session's records are missing before `records`, none that the cursor was not past.
+    fn read(&mut self, records: &[Record], dropped: usize) -> Vec<Seen> {
         let mut seen = Vec::new();
         // A rewind made the list shorter: go on from its end.
-        self.cursor = self.cursor.min(records.len());
-        for record in &records[self.cursor..] {
+        self.cursor = self.cursor.min(dropped + records.len());
+        for record in &records[self.cursor - dropped..] {
             self.cursor += 1;
             match &record.event {
                 Event::TurnStart if !self.armed => {
@@ -378,7 +375,11 @@ impl Scan {
                         "cancelled" => Some("The turn was stopped.".to_string()),
                         _ => None,
                     });
-                    seen.push(Seen::Ended { replied: self.replied, error });
+                    let reply = records[..self.cursor - dropped].iter().rev().take_while(|record| !matches!(record.event, Event::TurnStart)).find_map(|record| match &record.event {
+                        Event::AgentText { text } if !text.trim().is_empty() => Some(text.clone()),
+                        _ => None,
+                    });
+                    seen.push(Seen::Ended { replied: self.replied, reply, error });
                     return seen;
                 }
                 _ => {}
@@ -427,13 +428,36 @@ mod tests {
     #[test]
     fn an_error_or_a_stop_is_the_turns_error_without_credentials() {
         let failed = records(vec![Event::TurnStart, Event::Error { text: "401 for key sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".into() }, end("error")]);
-        let [Seen::Started, Seen::Ended { replied: false, error: Some(error) }] = &scan(0, false).read(&failed)[..] else { panic!("an error was expected") };
+        let [Seen::Started, Seen::Ended { replied: false, error: Some(error), .. }] = &scan(0, false).read(&failed, 0)[..] else { panic!("an error was expected") };
         assert!(error.starts_with("401 for key") && !error.contains("AAAAAAAA"), "{error}");
         let bare = records(vec![Event::TurnStart, end("error")]);
-        assert_eq!(scan(0, false).read(&bare)[1], Seen::Ended { replied: false, error: Some("The turn ended with an error. Open the session to see it.".into()) });
+        assert_eq!(scan(0, false).read(&bare, 0)[1], Seen::Ended { replied: false, reply: None, error: Some("The turn ended with an error. Open the session to see it.".into()) });
         let stopped = records(vec![Event::TurnStart, text("half"), end("cancelled")]);
-        assert_eq!(scan(0, false).read(&stopped)[1], Seen::Ended { replied: true, error: Some("The turn was stopped.".into()) });
+        assert_eq!(scan(0, false).read(&stopped, 0)[1], Seen::Ended { replied: true, reply: Some("half".into()), error: Some("The turn was stopped.".into()) });
         // After a rewind the list is shorter than what was read.
-        assert!(scan(9, true).read(&bare).is_empty());
+        assert!(scan(9, true).read(&bare, 0).is_empty());
+    }
+
+    #[test]
+    fn a_run_reads_the_same_without_the_records_it_needs_no_more() {
+        let user = |text: &str| Event::User { text: text.into(), attachments: Vec::new() };
+        let asked = Event::Question { request: json!(7), message: "Which?".into(), schema: json!({}) };
+        let before = [user("a"), Event::TurnStart, text("1"), end("end_turn"), user("b"), Event::TurnStart, text("2")];
+        let mark = before.len();
+        let steered = vec![user("run"), asked, end("end_turn")];
+        let queued = vec![text("3"), end("end_turn"), user("run"), Event::TurnStart, text("4"), end("end_turn"), user("c"), Event::TurnStart];
+        for (added, armed, said) in [(steered, true, "2"), (queued, false, "4")] {
+            let all = records(before.iter().cloned().chain(added).collect());
+            let dropped = unneeded(&all, mark);
+            assert_eq!(dropped, 5);
+            for first in mark..=all.len() {
+                let (mut whole, mut rest) = (scan(mark, armed), scan(mark, armed));
+                let seen = whole.read(&all[..first], 0);
+                assert_eq!(rest.read(&all[dropped..first], dropped), seen);
+                assert_eq!(at_work(&all[dropped..first], mark - dropped, "run"), at_work(&all[..first], mark, "run"));
+                let last = if matches!(seen.last(), Some(Seen::Ended { .. })) { seen } else { rest.read(&all[dropped..], dropped) };
+                assert!(matches!(last.last(), Some(Seen::Ended { reply: Some(reply), .. }) if reply == said), "{last:?}");
+            }
+        }
     }
 }
