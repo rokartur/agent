@@ -436,6 +436,7 @@ pub fn main() {
         Some("message") => Some(message::command(&args[1..])),
         Some("crew") => Some(crew::command(&args[1..])),
         Some("--external-imports") if args.len() == 2 => Some(external_imports_command(&args[1])),
+        Some("--login-stdio") if args.len() == 1 => Some(api::login::login_stdio()),
         Some("--account-usage") if args.len() == 1 => Some(account_usage_command()),
         Some("--workflow-evaluate") if args.len() == 1 => Some(agent::workflow::durable::command()),
         Some("eval-reviewer") => Some(eval_reviewer::command(&args[1..])),

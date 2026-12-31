@@ -13,6 +13,7 @@ pub mod codex;
 pub mod copilot;
 pub mod device;
 pub mod images;
+pub mod login;
 pub mod meta;
 pub mod models;
 pub mod muse;
