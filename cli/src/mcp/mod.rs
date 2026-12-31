@@ -9,7 +9,7 @@ mod oauth;
 mod vault;
 pub(crate) use oauth::login_stdio;
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -361,11 +361,49 @@ fn offered(server: &str, tools: Vec<Value>) -> Vec<Tool> {
         let schema = json!({
             "name": tool_name(server, name),
             "description": description.trim_end(),
-            "input_schema": if tool["inputSchema"].is_object() { tool["inputSchema"].clone() } else { json!({"type": "object", "properties": {}}) },
+            "input_schema": input_schema(&tool["inputSchema"]),
         });
         offered.push(Tool { name: name.to_string(), schema, read_only: tool["annotations"]["readOnlyHint"] == true });
     }
     offered
+}
+
+/// The schema `declared` as model APIs take it. Anthropic and OpenAI answer 400 to a whole request when one tool has
+/// `oneOf`, `anyOf` or `allOf` at the top, so the parameters of every branch are offered and the tool checks the call.
+pub(crate) fn input_schema(declared: &Value) -> Value {
+    let Some(mut schema) = declared.as_object().cloned() else { return json!({"type": "object", "properties": {}}) };
+    schema.entry("type").or_insert(json!("object"));
+    let mut found = BTreeMap::new();
+    branch_properties(declared, declared, &mut HashSet::new(), &mut found);
+    UNIONS.iter().for_each(|union| _ = schema.remove(*union));
+    if !found.is_empty() {
+        let mut properties = schema.get("properties").and_then(Value::as_object).cloned().unwrap_or_default();
+        for (name, variants) in found {
+            properties.entry(name).or_insert_with(|| if let [only] = variants[..] { only.clone() } else { json!({"anyOf": variants}) });
+        }
+        schema.insert("properties".into(), Value::Object(properties));
+    }
+    Value::Object(schema)
+}
+
+const UNIONS: [&str; 3] = ["oneOf", "anyOf", "allOf"];
+
+/// Adds the properties of every branch under `schema` to `found`. Each `$ref` is followed once, so one that leads back to itself ends.
+fn branch_properties<'a>(root: &'a Value, schema: &'a Value, followed: &mut HashSet<&'a str>, found: &mut BTreeMap<&'a str, Vec<&'a Value>>) {
+    for mut branch in UNIONS.iter().filter_map(|union| schema[*union].as_array()).flatten() {
+        if let Some(path) = branch["$ref"].as_str() {
+            let target = path.strip_prefix('#').and_then(|path| root.pointer(path));
+            let Some(target) = target.filter(|_| followed.insert(path)) else { continue };
+            branch = target;
+        }
+        for (name, property) in branch["properties"].as_object().into_iter().flatten() {
+            let variants = found.entry(name.as_str()).or_default();
+            if !variants.contains(&property) {
+                variants.push(property);
+            }
+        }
+        branch_properties(root, branch, followed, found);
+    }
 }
 
 /// Model APIs take `[A-Za-z0-9_-]{1,64}` as tool names.
@@ -498,6 +536,34 @@ for line in sys.stdin:
         let targets = |views: &[View]| views.iter().map(|view| view.target.clone()).collect::<Vec<_>>();
         assert_eq!(targets(&views), ["python3"]);
         assert_eq!(targets(&views_after), ["false"]);
+    }
+
+    #[test]
+    fn a_union_at_the_top_of_a_schema_becomes_plain_properties() {
+        let either =
+            json!({"type": "object", "properties": {"url": {"type": "string"}, "key": {"type": "string"}}, "additionalProperties": false, "anyOf": [{"required": ["url"]}, {"required": ["key"]}]});
+        assert_eq!(input_schema(&either), json!({"type": "object", "properties": {"url": {"type": "string"}, "key": {"type": "string"}}, "additionalProperties": false}));
+
+        let actions = json!({
+            "$defs": {"stop": {"properties": {"action": {"const": "stop"}, "id": {"type": "string"}}}},
+            "oneOf": [{"properties": {"action": {"const": "start"}, "id": {"type": "string"}}, "required": ["action"]}, {"$ref": "#/$defs/stop"}],
+        });
+        let offered = input_schema(&actions);
+        assert_eq!(offered["type"], "object");
+        assert!(offered.get("oneOf").is_none());
+        assert_eq!(offered["properties"], json!({"action": {"anyOf": [{"const": "start"}, {"const": "stop"}]}, "id": {"type": "string"}}));
+
+        let nested = json!({"allOf": [{"anyOf": [{"properties": {"path": {"type": "string"}}}, {"$ref": "#"}]}, {"properties": {"depth": {"type": "integer"}}}], "properties": "broken"});
+        assert_eq!(input_schema(&nested), json!({"type": "object", "properties": {"depth": {"type": "integer"}, "path": {"type": "string"}}}));
+
+        let inside = json!({"type": "object", "properties": {"at": {"anyOf": [{"type": "string"}, {"type": "integer"}]}}});
+        assert_eq!(input_schema(&inside), inside);
+    }
+
+    #[test]
+    fn a_servers_tool_with_a_union_at_the_top_is_offered_without_it() {
+        let tools = vec![json!({"name": "parse", "inputSchema": {"type": "object", "oneOf": [{"properties": {"path": {"type": "string"}}}]}})];
+        assert_eq!(offered("cua", tools)[0].schema["input_schema"], json!({"type": "object", "properties": {"path": {"type": "string"}}}));
     }
 
     #[test]

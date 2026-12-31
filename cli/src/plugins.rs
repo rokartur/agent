@@ -793,8 +793,7 @@ fn parse_manifest(text: &str) -> Result<Manifest, String> {
         // The API takes 64 characters of [a-zA-Z0-9_-] per name, and `__` separates the plugin.
         let name = entry["name"].as_str().filter(|name| !name.is_empty() && !name.contains("__") && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'));
         let name = name.ok_or("every entry in `tools` needs a `name` of letters, digits, `_` and `-`, without `__`.")?;
-        let schema = if entry["input_schema"].is_object() { entry["input_schema"].clone() } else { json!({"type": "object", "properties": {}}) };
-        tools.push(json!({"name": name, "description": entry["description"].as_str().unwrap_or_default(), "input_schema": schema}));
+        tools.push(json!({"name": name, "description": entry["description"].as_str().unwrap_or_default(), "input_schema": crate::mcp::input_schema(&entry["input_schema"])}));
     }
     let settings: Vec<Value> = json["settings"].as_array().cloned().unwrap_or_default();
     if settings.iter().any(|entry| !entry["key"].is_string() || !(entry["default"].is_boolean() || entry["default"].is_string())) {
