@@ -114,6 +114,12 @@ A rule is `Tool` or `Tool(pattern)`; `*` in the tool name matches any run of cha
 
 `match` is a permission rule, matched the way a deny rule is. The command runs in the session's directory with a 10 s limit, in every mode and for tools that never ask. `{call}` is the path of a private file holding `{"tool", "input", "cwd"}`, removed when the command ends. Exit 0 lets the call go on to the rules and the mode. Any other exit, or the time limit, refuses it: the model reads `Blocked by the before_tool hook "<command>":` and the first 4000 characters of the output. The hook's own command is not permission-checked (`Agent::before_tool_refusal`).
 
+### PostToolUse hooks
+
+`PostToolUse` under `hooks` in `settings.json`, in Claude Code's format, runs a command after each tool call that ran (`Agent::post_tool_hooks`). It gets the call as JSON on stdin; `tool_response` holds `output` and `is_error`, because it also runs after a call that failed. It does not run after a call that a rule, a hook, plan mode or the user refused, nor once Esc stopped the turn. A background command counts as done when it starts. A `cat FILE` that runs as `Read` is `Read` to both `PreToolUse` and `PostToolUse`.
+
+The hook's `additionalContext`, its stderr on exit 2 and the `reason` of `"decision": "block"` go to the model after the tool result. For a call inside a `Code` script they follow the result of the script, so the script parses only what the tool returned. What a hook changes after a `Bash` or edit call is inside that call's rewind snapshots, so a rewind undoes it too.
+
 ## Edit hooks and language servers
 
 After each edit the result carries two kinds of feedback: new diagnostics from a language server started for the file's language (`agent/lsp.rs`, configured in settings), and the output of the `onStop` commands in the nearest `.agents/edit-hooks.json` (`agent/edit_hooks.rs`, format in [configuration.md](configuration.md)). Hooks for every file edited this prompt run again when the turn ends; failures go back to the model for a bounded number of fix rounds (`edit_hooks::report`).

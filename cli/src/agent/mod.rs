@@ -254,6 +254,8 @@ pub struct Agent {
     pub steering: Steering,
     /// Blocks the running call returns after its text: AskUserQuestion's pasted images, or Video's frames and the speech between them.
     result_blocks: Vec<Value>,
+    /// What PostToolUse hooks said to the model and no tool result has carried yet.
+    hook_context: Vec<String>,
     /// Late results of async calls that finished while idle, sent ahead of the next prompt.
     late_results: Vec<Value>,
     /// Files the tool calls of the prompt in progress edited, for the edit hooks at its end.
@@ -662,6 +664,7 @@ impl Agent {
             between_requests: None,
             steering: Arc::new(Mutex::new(Vec::new())),
             result_blocks: Vec::new(),
+            hook_context: Vec::new(),
             late_results: Vec::new(),
             edited: Vec::new(),
             code_mode: settings.code_mode,

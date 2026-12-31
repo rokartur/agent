@@ -83,6 +83,8 @@ impl HookConfig {
                         outcome.allow = true;
                     }
                 }
+                // The call already ran: the reason only goes to the model, and the hooks after this one still run.
+                OneResult::Block(reason) if event == "PostToolUse" => outcome.additional_context.push(reason),
                 OneResult::Block(reason) => {
                     outcome.blocked = Some(reason);
                     return outcome;

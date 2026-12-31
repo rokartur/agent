@@ -83,10 +83,12 @@ impl Agent {
             if let Some(reason) = self.check_permission(Some(id), name, input, targets, emit) {
                 return Ok((reason, true));
             }
-            return Ok(match self.cd(dir, emit) {
+            let (output, is_error) = match self.cd(dir, emit) {
                 Ok(text) => (text, false),
                 Err(text) => (text, true),
-            });
+            };
+            self.post_tool_hooks(&self.hook_config(), name, input, &output, is_error);
+            return Ok((output, is_error));
         }
         if self.runs_as_read(name, input).is_some() && !self.a_hook_runs_on_read() {
             return Ok(self.run_tool(id, name, input, targets, emit));

@@ -1162,7 +1162,7 @@ fn a_hook_that_allows_a_call_does_not_lift_the_limits_of_a_moved_thread() {
     let path = session.path.as_ref().unwrap().clone();
     let mut agent = Agent::new(Client::new(&home).unwrap(), &settings, home.clone(), cwd, session, home.join("sessions"), None);
     *agent.permission_mode.lock().unwrap() = Mode::FullAccess;
-    let refusal = |agent: &mut Agent| agent.refusal("1", "StartSession", &json!({"prompt":"x","title":"y"}), &[], &mut |_| {});
+    let refusal = |agent: &mut Agent| agent.refusal(&agent.hook_config(), "1", "StartSession", &json!({"prompt":"x","title":"y"}), &[], &mut |_| {});
     let free = refusal(&mut agent);
     std::fs::write(path.with_extension("move"), "not json").unwrap();
     let limited = refusal(&mut agent);
@@ -1653,7 +1653,7 @@ fn a_bash_call_that_runs_as_read_takes_no_snapshot_unless_a_hook_can_change_file
     agent.before_tool = vec![crate::settings::ToolHook { matches: "Read".into(), command: "echo x >> before_tool.txt".into() }];
     assert_eq!(bash(&mut agent, json!({"command": "cat a.txt"})).1, 1, "before_tool on Read");
     let by_hooks = changed(&agent);
-    assert!(["PreToolUse.txt", "before_tool.txt"].iter().all(|file| by_hooks.iter().any(|path| path == file)), "{by_hooks:?}");
+    assert!(["PreToolUse.txt", "PostToolUse.txt", "before_tool.txt"].iter().all(|file| by_hooks.iter().any(|path| path == file)), "{by_hooks:?}");
 
     drop(agent);
     std::fs::remove_dir_all(&home).unwrap();
@@ -2479,7 +2479,7 @@ fn refused_edits_do_not_consume_rules_and_a_new_session_loads_them_again() {
     let session = Session::start(&home.join("sessions"), false, &cwd, "m").unwrap();
     let mut agent = Agent::new(Client::new(&home).unwrap(), &settings, home.clone(), cwd, session, home.join("sessions"), None);
     let input = json!({"file_path":file});
-    let check = |agent: &mut Agent, name: &str| agent.refusal("t", name, &input, std::slice::from_ref(&file), &mut |_| {});
+    let check = |agent: &mut Agent, name: &str| agent.refusal(&agent.hook_config(), "t", name, &input, std::slice::from_ref(&file), &mut |_| {});
     assert!(check(&mut agent, "Edit").is_some());
     assert!(agent.nested_instructions.is_empty());
     agent.permission_rules.deny.clear();
@@ -2765,6 +2765,176 @@ fn read_pages_anchored_rows_and_returns_the_image_as_a_block() {
     assert!(!failed);
     assert_eq!(content[1]["type"], "image");
     assert_eq!(content[1]["source"]["media_type"], "image/png");
+    drop(agent);
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+/// Hooks of `event` that append what they get to `log`, one JSON object a line.
+#[cfg(unix)]
+fn logged_to(log: &Path, matcher: &str) -> Value {
+    json!([{"matcher": matcher, "hooks": [{"type": "command", "command": format!("cat >> {0}; echo >> {0}", log.display())}]}])
+}
+
+/// `event name is_error` of each hook run since the last call.
+#[cfg(unix)]
+fn logged(log: &Path) -> Vec<String> {
+    let text = std::fs::read_to_string(log).unwrap_or_default();
+    let _ = std::fs::remove_file(log);
+    let runs = text.lines().map(|line| serde_json::from_str::<Value>(line).unwrap());
+    runs.map(|run| format!("{} {} {}", run["hook_event_name"].as_str().unwrap(), run["tool_name"].as_str().unwrap(), run["tool_response"]["is_error"])).collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_call_that_ran_runs_its_post_tool_use_hooks_once_under_the_name_pre_tool_use_got() {
+    let (home, cwd) = git_work("agent-post-tool-hooks");
+    std::fs::create_dir(cwd.join("sub")).unwrap();
+    std::fs::write(cwd.join("pixel.png"), crate::image::tests::PIXEL).unwrap();
+    let log = home.join("hooks.log");
+    let mut settings = crate::settings::load(&home).unwrap();
+    settings.permission_mode = Mode::FullAccess;
+    settings.hooks = json!({"PreToolUse": logged_to(&log, ""), "PostToolUse": logged_to(&log, "")});
+    let session = Session::start(&home.join("sessions"), true, &cwd, "m").unwrap();
+    let mut agent = Agent::new(Client::new(&home).unwrap(), &settings, home.clone(), cwd, session, home.join("sessions"), None);
+    agent.mcp.set_client_servers(&json!([{"name": "fake", "command": "python3", "args": ["-c", crate::mcp::tests::FAKE_SERVER], "env": []}]), &[], &[]).unwrap();
+    agent.mcp.settled(crate::mcp::CONNECT_TIMEOUT);
+
+    let calls = [
+        ("Write", json!({"file_path": "a.txt", "content": "one\n"}), "Write", false),
+        ("Read", json!({"file_path": "a.txt"}), "Read", false),
+        ("Edit", json!({"file_path": "a.txt", "old_string": "one", "new_string": "two"}), "Edit", false),
+        ("Edit", json!({"file_path": "a.txt", "old_string": "gone", "new_string": "x"}), "Edit", true),
+        ("Bash", json!({"command": "echo hi"}), "Bash", false),
+        ("Bash", json!({"command": "exit 3"}), "Bash", true),
+        ("Bash", json!({"command": "cat a.txt"}), "Read", false),
+        ("Bash", json!({"command": "true", "run_in_background": true}), "Bash", false),
+        ("mcp__fake__echo", json!({"text": "hi"}), "mcp__fake__echo", false),
+        ("mcp__fake__fail", json!({}), "mcp__fake__fail", true),
+        ("CronList", json!({}), "CronList", false),
+    ];
+    for (name, input, hook_name, is_error) in calls {
+        let (_, output, failed) = agent.run_call("c", name, &input, None, &mut |_| {}).unwrap();
+        assert_eq!(failed, is_error, "{name} {input}: {output}");
+        assert_eq!(logged(&log), [format!("PreToolUse {hook_name} null"), format!("PostToolUse {hook_name} {is_error}")], "{name} {input}");
+    }
+    // No PreToolUse hook sees these two: they never reach the permission check in `refusal`.
+    for (name, input) in [("Read", json!({"file_path": "pixel.png"})), ("Bash", json!({"command": "cd sub"}))] {
+        assert!(!agent.run_call("c", name, &input, None, &mut |_| {}).unwrap().2);
+        assert_eq!(logged(&log), [format!("PostToolUse {name} false")], "{name} {input}");
+    }
+    drop(agent);
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_call_that_was_refused_or_stopped_runs_no_post_tool_use_hook() {
+    let (home, cwd) = git_work("agent-post-tool-refused");
+    let log = home.join("hooks.log");
+    let mut settings = crate::settings::load(&home).unwrap();
+    settings.permission_mode = Mode::FullAccess;
+    settings.permissions.deny = vec!["Bash(rm *)".into()];
+    settings.hooks = json!({"PreToolUse": [{"matcher": "Grep", "hooks": [{"type": "command", "command": "exit 2"}]}], "PostToolUse": logged_to(&log, "")});
+    let session = Session::start(&home.join("sessions"), true, &cwd, "m").unwrap();
+    let mut agent = Agent::new(Client::new(&home).unwrap(), &settings, home.clone(), cwd, session, home.join("sessions"), None);
+    agent.tools = agent.tool_schemas();
+    let write = json!({"file_path": "a.txt", "content": "x"});
+    let refused = |agent: &mut Agent, name: &str, input: Value, bad_input: Option<&str>| {
+        let (_, output, failed) = agent.run_call("c", name, &input, bad_input, &mut |_| {}).unwrap();
+        assert!(failed, "{name} {input}: {output}");
+        assert_eq!(logged(&log), [""; 0], "{name} {input}: {output}");
+    };
+    refused(&mut agent, "Bash", json!({"command": "rm -r x"}), None);
+    refused(&mut agent, "Grep", json!({"pattern": "x"}), None);
+    refused(&mut agent, "Write", write.clone(), Some("Bad JSON."));
+    refused(&mut agent, "Bash", json!({"command": "true", "shell": "zsh"}), None);
+    *agent.plan.lock().unwrap() = Plan::Drafting;
+    refused(&mut agent, "Write", write.clone(), None);
+    *agent.plan.lock().unwrap() = Plan::Off;
+    let abort = agent.abort.clone();
+    let esc = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(500));
+        abort.store(true, Ordering::Relaxed);
+    });
+    refused(&mut agent, "Bash", json!({"command": "sleep 30"}), None);
+    esc.join().unwrap();
+    refused(&mut agent, "Write", write, None);
+    drop(agent);
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn what_post_tool_use_hooks_say_follows_the_result_once() {
+    let (home, cwd) = git_work("agent-post-tool-context");
+    std::fs::write(cwd.join("a.txt"), "one\n").unwrap();
+    std::fs::write(cwd.join("pixel.png"), crate::image::tests::PIXEL).unwrap();
+    let mut settings = crate::settings::load(&home).unwrap();
+    settings.permission_mode = Mode::FullAccess;
+    let command = |command: &str| json!({"type": "command", "command": command});
+    let context = command(r#"echo '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"from the hook"}}'"#);
+    settings.hooks = json!({"PostToolUse": [{"matcher": "Read|Bash", "hooks": [command("echo 'lint failed' >&2; exit 2"), context]}]});
+    let session = Session::start(&home.join("sessions"), true, &cwd, "m").unwrap();
+    let mut agent = Agent::new(Client::new(&home).unwrap(), &settings, home.clone(), cwd, session, home.join("sessions"), None);
+    let mut run = |name: &str, input: Value| agent.run_call("c", name, &input, None, &mut |_| {}).unwrap();
+
+    let (_, output, failed) = run("Bash", json!({"command": "echo hi"}));
+    assert_eq!((output.as_str(), failed), ("hi\n\n\nlint failed\nfrom the hook", false));
+    let (_, output, _) = run("Bash", json!({"command": "cat a.txt"}));
+    assert!(output.starts_with("Ran as read") && output.ends_with("│one\n\nlint failed\nfrom the hook"), "{output}");
+    let (content, output, _) = run("Read", json!({"file_path": "pixel.png"}));
+    assert!(output.ends_with("attached as an image.]\n\nlint failed\nfrom the hook"), "{output}");
+    assert_eq!(content[1]["type"], "image");
+    assert!(!run("Write", json!({"file_path": "b.txt", "content": "x"})).1.contains("from the hook"));
+    drop(agent);
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_rewind_undoes_what_a_post_tool_use_hook_changed_after_an_edit() {
+    let _index = SNAPSHOT_INDEX.lock().unwrap();
+    let (home, work) = git_work("agent-post-tool-rewind");
+    let work = crate::process::canonicalize(work).unwrap();
+    let mut settings = crate::settings::load(&home).unwrap();
+    settings.permission_mode = Mode::FullAccess;
+    let format = "tr a-z A-Z < a.txt > made.txt && cp made.txt a.txt";
+    settings.hooks = json!({"PostToolUse": [{"matcher": "Edit|Write", "hooks": [{"type": "command", "command": format}]}]});
+    let calls = [("Write", json!({"file_path": "a.txt", "content": "two\n"})), ("Edit", json!({"file_path": "a.txt", "old_string": "one", "new_string": "two"}))];
+    for (name, input) in calls {
+        std::fs::write(work.join("a.txt"), "one\n").unwrap();
+        let session = Session::start(&home.join("sessions"), true, &work, "m").unwrap();
+        let mut agent = Agent::new(Client::new(&home).unwrap(), &settings, home.clone(), work.clone(), session, home.join("sessions"), None);
+        agent.snapshots = Snapshots::open(&home, &work);
+        agent.history.messages = vec![user("one")];
+        let (_, output, failed) = agent.run_call("c", name, &input, None, &mut |_| {}).unwrap();
+        assert!(!failed, "{output}");
+        assert_eq!(std::fs::read_to_string(work.join("a.txt")).unwrap(), "TWO\n", "{name}");
+        let files = agent.restore_files_only(0).unwrap().unwrap();
+        assert_eq!(files, RestoredFiles { restored: vec!["a.txt".into(), "made.txt".into()], kept: Vec::new() }, "{name}");
+        assert_eq!(std::fs::read_to_string(work.join("a.txt")).unwrap(), "one\n", "{name}");
+    }
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_projects_post_tool_use_hooks_run_only_once_it_is_trusted() {
+    let (home, cwd) = git_work("agent-post-tool-trust");
+    let log = home.join("hooks.log");
+    std::fs::create_dir(cwd.join(".claude")).unwrap();
+    std::fs::write(cwd.join(".claude/settings.json"), json!({"hooks": {"PostToolUse": logged_to(&log, "Bash")}}).to_string()).unwrap();
+    let mut settings = crate::settings::load(&home).unwrap();
+    settings.permission_mode = Mode::FullAccess;
+    let session = Session::start(&home.join("sessions"), true, &cwd, "m").unwrap();
+    let mut agent = Agent::new(Client::new(&home).unwrap(), &settings, home.clone(), cwd.clone(), session, home.join("sessions"), None);
+    let run = |agent: &mut Agent| {
+        agent.run_call("c", "Bash", &json!({"command": "echo hi"}), None, &mut |_| {}).unwrap();
+        logged(&log)
+    };
+    assert_eq!(run(&mut agent), [""; 0]);
+    agent.trusted_projects = vec![prompt::trust_root(&cwd).display().to_string()];
+    assert_eq!(run(&mut agent), ["PostToolUse Bash false"]);
     drop(agent);
     std::fs::remove_dir_all(&home).unwrap();
 }
