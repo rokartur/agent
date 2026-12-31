@@ -1331,16 +1331,17 @@ mod tests {
         let meet = "cat >/dev/null; echo $PPID >> \"../met-${PWD##*/}\"; n=0; until [ -e ../met-repo ] && [ -e ../met-linked ] || [ $n -ge 200 ]; do sleep 0.1; n=$((n+1)); done; [ $n -lt 200 ] || touch ../alone";
         git(&repo, &["config", "filter.meet.clean", meet]).unwrap();
         std::fs::write(repo.join(".git/info/attributes"), "* filter=meet\n").unwrap();
-        for checkout in [&repo, &linked] {
-            std::fs::write(checkout.join("README.md"), "two\none\n").unwrap();
+        // Git 2.54 reports a file of another size without running the filter, and Windows checks README.md out with CRLF.
+        for readme in [repo.join("README.md"), linked.join("README.md")] {
+            std::fs::write(&readme, std::fs::read_to_string(&readme).unwrap().replace("one", "six")).unwrap();
         }
 
         assert_eq!(discover_checkouts(&repo).iter().map(|c| c.changed_count).collect::<Vec<_>>(), [1, 1]);
-        assert!(!repo.with_file_name("alone").exists());
         for met in ["met-repo", "met-linked"] {
-            let readers = std::fs::read_to_string(repo.with_file_name(met)).unwrap();
+            let readers = std::fs::read_to_string(repo.with_file_name(met)).expect(met);
             assert_eq!(readers.lines().collect::<HashSet<_>>().len(), 1, "{met}: {readers}");
         }
+        assert!(!repo.with_file_name("alone").exists());
     }
 
     #[test]

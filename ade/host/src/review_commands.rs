@@ -289,10 +289,11 @@ mod tests {
         let repo = test_support::repo("review-allowed-unread");
         let linked = repo.with_file_name("linked");
         git(&repo, &["worktree", "add", "--quiet", "--detach", &linked.to_string_lossy()]).unwrap();
-        // Git runs a clean filter when it compares an edited file of the same size.
         git(&repo, &["config", "filter.mark.clean", "touch ../read; cat"]).unwrap();
         std::fs::write(repo.join(".git/info/attributes"), "* filter=mark\n").unwrap();
-        std::fs::write(linked.join("README.md"), "two\none\n").unwrap();
+        // Git 2.54 reports a file of another size without running the filter, and Windows checks README.md out with CRLF.
+        let readme = linked.join("README.md");
+        std::fs::write(&readme, std::fs::read_to_string(&readme).unwrap().replace("one", "six")).unwrap();
 
         resolve_allowed_checkout(&repo, Some(&linked.to_string_lossy())).unwrap();
         assert!(!repo.with_file_name("read").exists());
