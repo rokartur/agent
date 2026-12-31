@@ -30,8 +30,7 @@ pub(crate) fn resolve_allowed_checkout(session_cwd: &Path, checkout: Option<&str
     if session_canon.as_deref() == Some(requested_canon.as_path()) {
         return Ok(requested_canon);
     }
-    let discovered = git::discover_checkouts(session_cwd);
-    if discovered.iter().any(|item| Path::new(&item.path) == requested_canon) {
+    if git::list_checkouts(session_cwd).iter().any(|item| Path::new(&item.path) == requested_canon) {
         return Ok(requested_canon);
     }
     Err(format!("Checkout '{requested}' is outside this session's workspace repositories."))
@@ -242,5 +241,62 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn resolve_allowed_checkout_takes_only_the_checkouts_of_the_session() {
+        use ade_core::workspace::{git, test_support};
+        let add = |repo: &Path, path: &Path| git(repo, &["worktree", "add", "--quiet", "--detach", &path.to_string_lossy()]).unwrap();
+        let repo = test_support::repo("review-allowed");
+        let root = repo.parent().unwrap();
+        let [linked, gone, bare, of_bare, of_bare_too] = ["linked", "gone", "bare.git", "of-bare", "of-bare-too"].map(|name| root.join(name));
+        add(&repo, &linked);
+        add(&repo, &gone);
+        std::fs::remove_dir_all(&gone).unwrap();
+        let (nested, folder) = (repo.join("nested"), repo.join("folder"));
+        for dir in [&nested, &folder] {
+            std::fs::create_dir(dir).unwrap();
+        }
+        git(&nested, &["init", "--quiet"]).unwrap();
+        let other = test_support::repo("review-allowed-other");
+        let of_other = other.with_file_name("linked");
+        add(&other, &of_other);
+        git(root, &["clone", "--quiet", "--bare", &repo.to_string_lossy(), &bare.to_string_lossy()]).unwrap();
+        add(&bare, &of_bare);
+        add(&bare, &of_bare_too);
+
+        let taken = |session: &Path, path: &Path| resolve_allowed_checkout(session, Some(&path.to_string_lossy()));
+        for (session, path, real) in [(&repo, &linked, &linked), (&linked, &repo, &repo), (&repo, &nested, &nested), (&repo, &repo.join("../linked"), &linked), (&of_bare, &of_bare_too, &of_bare_too)]
+        {
+            assert_eq!(taken(session, path), Ok(ade_core::workspace::canonicalize(real).unwrap()), "{}", path.display());
+        }
+        for (session, path) in [(&repo, &folder), (&repo, &gone), (&repo, &other), (&repo, &of_other), (&repo, &repo.join("../bare.git")), (&repo, &of_bare), (&of_bare, &bare)] {
+            assert!(taken(session, path).is_err(), "{}", path.display());
+        }
+        #[cfg(unix)]
+        {
+            let (inwards, outwards) = (root.join("inwards"), repo.join("outwards"));
+            std::os::unix::fs::symlink(&linked, &inwards).unwrap();
+            std::os::unix::fs::symlink(&other, &outwards).unwrap();
+            assert_eq!(taken(&repo, &inwards), Ok(linked));
+            assert!(taken(&repo, &outwards).is_err());
+        }
+    }
+
+    #[test]
+    fn resolve_allowed_checkout_reads_no_worktree() {
+        use ade_core::workspace::{git, test_support};
+        let repo = test_support::repo("review-allowed-unread");
+        let linked = repo.with_file_name("linked");
+        git(&repo, &["worktree", "add", "--quiet", "--detach", &linked.to_string_lossy()]).unwrap();
+        // Git runs a clean filter when it compares an edited file of the same size.
+        git(&repo, &["config", "filter.mark.clean", "touch ../read; cat"]).unwrap();
+        std::fs::write(repo.join(".git/info/attributes"), "* filter=mark\n").unwrap();
+        std::fs::write(linked.join("README.md"), "two\none\n").unwrap();
+
+        resolve_allowed_checkout(&repo, Some(&linked.to_string_lossy())).unwrap();
+        assert!(!repo.with_file_name("read").exists());
+        git::discover_checkouts(&repo);
+        assert!(repo.with_file_name("read").exists());
     }
 }
