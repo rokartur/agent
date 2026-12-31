@@ -146,7 +146,7 @@ export function useSessionSearch(
           rows.get(session.id)?.project_label ?? session.folder,
           current?.local.get(session.id),
         );
-        return item ? [{ ...item, select: () => openSession(session.id) }] : [];
+        return item ? [{ ...item, session, select: () => openSession(session.id) }] : [];
       })
     : [];
   return { matches: [...matches, ...(current?.remote ?? [])], error: current?.error };

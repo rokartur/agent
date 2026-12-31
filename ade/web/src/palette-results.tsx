@@ -1,15 +1,15 @@
 import {
   CommandPaletteEmpty,
-  CommandPaletteGroupLabel,
   CommandPaletteHeader,
   CommandPaletteInput,
   CommandPaletteItem,
   CommandPaletteSearchIcon,
   useCommandPalette,
-  type CommandItem,
 } from "@rokartur/ui/command-palette";
+import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
 import { cn } from "cn";
-import { useLayoutEffect, type ReactNode } from "react";
+import { motion } from "motion/react";
+import { useCallback, useLayoutEffect, useState, type ReactNode } from "react";
 import { icons, surface, toolbar } from "virtual:icons";
 import type { IconName, SurfaceIcon, ToolbarIcon } from "../icons";
 import { brands } from "./brands";
@@ -53,7 +53,7 @@ export function PaletteResults({
 }) {
   const t = useTranslation();
   const { state } = useCommandPalette();
-  const { query, inputRef, filtered, safeActiveIndex, inputId } = state;
+  const { query, inputRef, filtered, safeActiveIndex } = state;
   useLayoutEffect(() => queryChanged(query), [query, queryChanged]);
   useLayoutEffect(() => {
     const input = inputRef.current;
@@ -85,36 +85,7 @@ export function PaletteResults({
           ← Back
         </button>
       )}
-      <div
-        ref={state.listRef}
-        id={inputId + "-results"}
-        role="listbox"
-        aria-label={t("Command results")}
-        className={cn("relative overflow-auto overscroll-contain", LIST)}
-      >
-        {!filtered.length && <PaletteEmpty>{t("No matching commands, projects, or threads.")}</PaletteEmpty>}
-        {[...state.groups].map(([group, rows]) => (
-          <div key={group} role="group" aria-label={t(group)} className="[&+&]:mt-1.5">
-            <CommandPaletteGroupLabel>{t(group)}</CommandPaletteGroupLabel>
-            {rows.map(({ item, index }) => {
-              const { reason, submenu } = item as Entry;
-              return (
-                <CommandPaletteItem
-                  key={item.id}
-                  item={item}
-                  index={index}
-                  disabled={!!reason}
-                  aria-disabled={!!reason}
-                  aria-haspopup={submenu ? "listbox" : undefined}
-                  title={reason}
-                >
-                  {paletteRow(item)}
-                </CommandPaletteItem>
-              );
-            })}
-          </div>
-        ))}
-      </div>
+      <PaletteList empty={t("No matching commands, projects, or threads.")} />
       {warning && (
         <p role="status" className="px-3 text-xs text-secondary">
           Some sessions could not be searched.
@@ -124,11 +95,97 @@ export function PaletteResults({
   );
 }
 
-export const paletteRow = (item: CommandItem) => <Row entry={item as Entry} />;
+/** In rem, as `Row` and palette.css draw them. */
+const TWO_LINES = 3;
+const ONE_LINE = 2;
+const HEADING = 1.75;
+const GROUP_GAP = 0.375;
+
+/** The rows in sight and those in `kept`, in their order. */
+export const drawnRows = (range: Range, kept: number[]) =>
+  [...new Set([...kept, ...defaultRangeExtractor(range)])]
+    .filter((index) => index >= 0 && index < range.count)
+    .sort((a, b) => a - b);
+
+/** The results under their headings. Only the rows near the visible ones are in the page. */
+export function PaletteList({ empty }: { empty?: string }) {
+  const t = useTranslation();
+  const { filtered, groups, safeActiveIndex, listRef, inputId } = useCommandPalette().state;
+  const [rem] = useState(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
+  // A heading is a part of its first row, so that the two are drawn together.
+  const above = new Map([...groups.values()].map((rows, at) => [rows[0]!.index, HEADING + (at && GROUP_GAP)]));
+  const virtual = useVirtualizer({
+    count: filtered.length,
+    getScrollElement: () => listRef.current,
+    estimateSize: (index) => rem * ((above.get(index) ?? 0) + rowHeight(filtered[index] as Entry)),
+    // The old heights stay until this function changes, so a new list of the same length needs a new one.
+    getItemKey: useCallback((index: number) => filtered[index]!.id, [filtered]),
+    overscan: 10,
+    initialRect: { width: 0, height: 330 },
+    // The field names the lit row, and mod-1 to mod-9 count the first nine in the page.
+    rangeExtractor: (range) => drawnRows(range, [...Array(9).keys(), safeActiveIndex]),
+  });
+  const ends = new Map(virtual.getVirtualItems().map(({ index, end }) => [index, end]));
+  return (
+    <motion.div
+      ref={listRef}
+      // Without it the kit's rows slide in from where the list was before End or Home scrolled it.
+      layoutScroll
+      id={inputId + "-results"}
+      role="listbox"
+      aria-label={t("Command results")}
+      className={cn("relative overflow-auto overscroll-contain", LIST)}
+    >
+      {!filtered.length && <PaletteEmpty>{empty}</PaletteEmpty>}
+      <div className="relative" style={{ height: virtual.getTotalSize() }}>
+        {[...groups].map(([group, all]) => {
+          const rows = all.filter(({ index }) => ends.has(index));
+          if (!rows.length) return null;
+          return (
+            <div key={group} role="group" aria-label={t(group)}>
+              {rows[0] === all[0] && (
+                <span
+                  aria-hidden
+                  className="absolute text-xs font-medium text-muted"
+                  style={{ top: ends.get(rows[0]!.index)! - rem * (rowHeight(rows[0]!.item as Entry) + HEADING) }}
+                >
+                  {t(group)}
+                </span>
+              )}
+              {rows.map(({ item, index }) => {
+                const entry = item as Entry;
+                const height = rem * rowHeight(entry);
+                return (
+                  <CommandPaletteItem
+                    key={item.id}
+                    item={item}
+                    index={index}
+                    aria-posinset={index + 1}
+                    aria-setsize={filtered.length}
+                    style={{ position: "absolute", top: ends.get(index)! - height, height }}
+                    disabled={!!entry.reason}
+                    aria-disabled={!!entry.reason}
+                    aria-haspopup={entry.submenu ? "listbox" : undefined}
+                    title={entry.reason}
+                  >
+                    <Row entry={entry} />
+                  </CommandPaletteItem>
+                );
+              })}
+            </div>
+          );
+        })}
+      </div>
+    </motion.div>
+  );
+}
+
+const isTall = ({ reason, place, under }: Entry) => !!(reason || place || under);
+const rowHeight = (entry: Entry) => (isTall(entry) ? TWO_LINES : ONE_LINE);
 
 function Row({ entry }: { entry: Entry }) {
   const { icon, label, description, reason, place, under, time, keys, submenu } = entry;
-  const tall = reason || place || under;
+  const tall = isTall(entry);
   return (
     <>
       {icon && (
