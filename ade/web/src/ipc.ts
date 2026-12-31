@@ -273,7 +273,12 @@ export const sessionHandoff = (id: string, text: string, handoff?: import("./bin
 
 /** A stored session's records, without those a rewind retired, and the last one its thread showed. */
 export const composerSkill = (id: string, name: string) => invoke<string>("composer_skill", { id, name });
-export const sessionRecords = (id: string) => invoke<Transcript>("session_records", { id });
+/**
+ * With `lastTurns` a paired device may get only the end of a long transcript: `turns_from` is set then, and the records
+ * before that one only say how the thread stands. `fresh` takes no copy the device kept.
+ */
+export const sessionRecords = (id: string, options?: { lastTurns?: boolean; fresh?: boolean }) =>
+  invoke<Transcript & { turns_from?: number }>("session_records", { id, ...options });
 export const previousHistory = (id: string) => invoke<PreviousHistory>("previous_history", { id });
 
 /** Remembers `seq` as the last record session `id`'s thread showed. */

@@ -8,6 +8,7 @@ import {
   DIAGNOSTICS,
   FILES,
   KNOWN_RECORDS,
+  LAST_TURNS,
   OPERATE,
   READ,
   RESUMABLE_UPLOADS,
@@ -824,10 +825,12 @@ export function createMobileIpc(options: MobileIpcOptions) {
       working: boolean;
       /** The computer's name for exactly these records. */
       known?: string;
+      /** Only the last turns came. */
+      turns_from?: number;
     };
     let transcript: Transcript;
     const fromCache = async (error: unknown) => {
-      if (isPrivate(id)) throw error;
+      if (isPrivate(id) || args.fresh) throw error;
       const cached = await offline.cached<Transcript>(host(), "session_records", { id });
       if (!cached) throw error;
       // Only a session known not to be private was ever kept.
@@ -845,6 +848,7 @@ export function createMobileIpc(options: MobileIpcOptions) {
       const answer = await transport.call<Transcript & { same: number }>("session_records", {
         id,
         known: kept?.known ?? "",
+        ...(args.lastTurns && transport.known.host.features.includes(LAST_TURNS) ? { last_turns: true } : {}),
       });
       return kept && answer.same ? { ...answer, records: [...kept.records, ...answer.records] } : answer;
     };
@@ -856,7 +860,7 @@ export function createMobileIpc(options: MobileIpcOptions) {
         markStale(key, null);
         if (transcript.records.some((record) => startedPrivate(record.event))) learnPrivate(id);
         else if (transcript.records.some((record) => isStarted(record.event))) publicSessions.add(id);
-        if (mayKeep(id)) keep("session_records", { id }, transcript);
+        if (mayKeep(id) && transcript.turns_from === undefined) keep("session_records", { id }, transcript);
       } catch (error) {
         if (!isNetworkError(error)) throw error;
         transcript = await fromCache(error);

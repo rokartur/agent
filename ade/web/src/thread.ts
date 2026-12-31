@@ -141,6 +141,9 @@ export const emptyThread: Thread = {
 
 export const VISIT = "New since your last visit";
 
+/** More than one record adds, a call's frames included. */
+const ROWS_PER_RECORD = 32;
+
 /** The events that draw a row the user reads, the ones the visit line can sit before. */
 const SHOWN = new Set([
   "user",
@@ -154,13 +157,17 @@ const SHOWN = new Set([
 ]);
 
 /** A stored session's thread, with the visit line before the first shown record after `seen`, the last seq the user
- * had in view. */
-export function storedThread(records: SessionRecord[], seen: number | null) {
-  const visit = seen === null ? -1 : records.findIndex((record) => record.seq > seen && SHOWN.has(record.event.type));
-  if (visit < 0) return applyRecords(emptyThread, records);
-  const before = applyRecords(emptyThread, records.slice(0, visit));
+ * had in view. `turnsFrom` is set when only the last turns came: of the records before it only the plan has a row. */
+export function storedThread(records: SessionRecord[], seen: number | null, turnsFrom?: number) {
+  const stands = applyRecords(emptyThread, records.slice(0, turnsFrom ?? 0));
+  stands.rows = stands.rows.filter((row) => row.kind === "plan");
+  const turns = records.slice(turnsFrom ?? 0);
+  const visit = seen === null ? -1 : turns.findIndex((record) => record.seq > seen && SHOWN.has(record.event.type));
+  // Before the first of the last turns the line may belong further up.
+  if (visit < 0 || (visit === 0 && turnsFrom !== undefined)) return applyRecords(stands, turns);
+  const before = applyRecords(stands, turns.slice(0, visit));
   before.rows.splice(tailOf(before.rows), 0, { kind: "divider", text: VISIT, id: before.nextId++ });
-  return applyRecords(before, records.slice(visit));
+  return applyRecords(before, turns.slice(visit));
 }
 
 /** The last permission request or question the agent has no answer to. */
@@ -205,6 +212,8 @@ export function applyRecords(
 ): Thread {
   const next = { ...thread, rows: [...thread.rows] };
   for (const { at, event, seq } of records) {
+    // A row keeps its id, and with it its place on the screen, when the turns before it load later.
+    if (seq !== undefined) next.nextId = Math.max(next.nextId, seq * ROWS_PER_RECORD);
     applyOne(next, at, event, seq);
     next.crew = crewAfter(next.crew, event);
   }

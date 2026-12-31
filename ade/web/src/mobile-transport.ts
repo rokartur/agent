@@ -15,6 +15,8 @@ export const PRIVATE_ATTACHMENTS = "private-attachments";
 export const RESUMABLE_UPLOADS = "resumable-uploads";
 /** The computer checks the copy of a transcript this device has and sends only what came after it. */
 export const KNOWN_RECORDS = "known-records";
+/** The computer sends the last turns of a long transcript alone, when it is asked for them. */
+export const LAST_TURNS = "last-turns";
 export type Client = {
   id: string;
   label: string;

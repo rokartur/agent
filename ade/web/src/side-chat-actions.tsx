@@ -107,6 +107,8 @@ export type SideChatOptions = {
   session: string;
   /** Its rows, as the thread view draws them. */
   rows: readonly { kind: string; id: number; text?: string }[];
+  /** Only the last turns are there: a fork counts its place from the first. */
+  partial?: boolean;
   /** A session server's: its `/btw` is the server's own, and the server makes the copies. */
   served: boolean;
   /** A turn runs in it. A fork waits for it; a side chat does not. */
@@ -133,6 +135,7 @@ type Question = { session: string; setup: BranchSetup };
 export function useSideChat({
   session,
   rows,
+  partial,
   served,
   working = false,
   setup,
@@ -214,6 +217,7 @@ export function useSideChat({
 
   /** The composer's `/fork`. The store refuses while a turn runs, so the last reply is a finished one. */
   const forkLastReply = async (attachments: string[]): Promise<true> => {
+    if (partial) throw new Error(t(TEXT.earlierLoading));
     const turns = turnsToLastReply(rows);
     if (!turns) throw new Error(t(TEXT.nothingToFork));
     if (attachments.length) throw new Error(t(TEXT.forkAlone));

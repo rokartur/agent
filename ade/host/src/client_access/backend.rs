@@ -28,6 +28,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use super::last_turns;
 use crate::sidebar::Listing;
 
 /// Called once with how a turn ended: the stop reason, or why it failed.
@@ -180,6 +181,9 @@ struct Records {
     /// For who keeps a copy: the `known` that came with it, empty without one. Of a copy that still is the start of the
     /// records only the rest is sent, and `same` says how many were left out.
     known: Option<String>,
+    /// With `known`, when much is to be sent: only the last turns, for who shows them and asks again for the rest.
+    #[serde(default)]
+    last_turns: bool,
 }
 
 #[derive(Deserialize)]
@@ -456,6 +460,15 @@ struct Joined {
     transcript: crate::thread::Transcript,
     same: usize,
     known: String,
+}
+
+/// A transcript without a `known`: nobody keeps a part of one as their copy.
+#[derive(serde::Serialize)]
+struct LastTurns {
+    #[serde(flatten)]
+    transcript: crate::thread::Transcript,
+    /// The records before this one only say how the thread stands.
+    turns_from: usize,
 }
 
 /// How many of `records` the copy named `known` holds, and the name of a copy of them all: their count and a digest of
@@ -827,7 +840,7 @@ impl Backend for App {
                 written(Ok(hits.into_iter().filter(|hit| !is_private(&store, &hit.id)).collect::<Vec<_>>()))
             }
             "session_records" => {
-                let Records { id, after, saved, current, known } = read(params)?;
+                let Records { id, after, saved, current, known, last_turns } = read(params)?;
                 let (joining, thread) = (app.clone(), id.clone());
                 if current {
                     wait(LIMIT, crate::ipc::join(joining, thread, false)).map_err(Failure::Refused)?;
@@ -851,6 +864,10 @@ impl Backend for App {
                 }
                 let Some(known) = known else { return written(Ok(transcript)) };
                 let (same, known) = compared(&transcript.records, &known).map_err(|error| Failure::Refused(error.to_string()))?;
+                if let Some((records, turns_from)) = last_turns.then(|| last_turns::of(&transcript.records, same)).flatten() {
+                    transcript.records = records;
+                    return written(Ok(LastTurns { transcript, turns_from }));
+                }
                 transcript.records.drain(..same);
                 written(Ok(Joined { transcript, same, known }))
             }
