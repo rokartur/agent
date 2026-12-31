@@ -980,7 +980,7 @@ ADE never runs an ad-hoc query. It needs four operations: append an event, read 
 ```
 
 - Record: `[u32 length][u32 crc32][JSON payload]`. `crc32fast` and `serde_json` are already in the kit's graph, so the store adds no crate.
-- `index.log` holds last-write-wins records keyed by id. It is replayed into a map at start and rewritten (temp file, then rename) when it grows past four times its live size.
+- `index.log` holds last-write-wins records keyed by id. It is replayed into a map at start and rewritten (temp file, then rename) when it grows past 1 MiB and four times its live size.
 - Appends are coalesced once per frame, the same tick that notifies the UI. `sync_data` runs at the end of a turn and on quit.
 - A crash can tear the last record. On open, reading stops at the first record whose length or checksum fails and the file is truncated there.
 - Delete a session: unlink its file. Archive: a flag in the index.

@@ -622,6 +622,17 @@ mod tests {
     }
 
     #[test]
+    fn reclaim_is_recommended_only_past_the_length_agent_itself_lets_the_index_reach() {
+        let (_dir, paths) = scratch();
+        let recommended = |saves: usize| {
+            write(&paths.root.join("index.log"), &index(&vec![session("a", &"long title ".repeat(100)); saves]));
+            report::repairs(&inspect(&paths)).iter().find(|repair| repair.id == RepairId::Reclaim).unwrap().recommended
+        };
+        assert!(!recommended(20), "a few saves over 4 times the one record it needs");
+        assert!(recommended(1000), "over a mebibyte");
+    }
+
+    #[test]
     fn a_store_changed_after_the_check_is_not_repaired() {
         let (_dir, paths) = scratch();
         let path = paths.root.join("index.log");

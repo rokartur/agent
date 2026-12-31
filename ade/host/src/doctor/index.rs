@@ -119,18 +119,8 @@ pub fn read(bytes: &[u8]) -> Index {
 }
 
 impl Index {
-    /// Sessions, projects and the layout this build shows.
-    pub fn live(&self) -> usize {
-        self.sessions.len() + self.projects.len() + usize::from(self.layout.is_some())
-    }
-
-    /// Records this build reads: `written` in `Store`, which compacts once it passes 4× `live`.
-    pub fn readable(&self) -> usize {
-        self.entries.iter().filter(|entry| matches!(entry.kind, Kind::Readable(_))).count()
-    }
-
     pub fn newer(&self) -> usize {
-        self.entries.len() - self.readable()
+        self.entries.iter().filter(|entry| matches!(entry.kind, Kind::Newer(_))).count()
     }
 
     /// The entries `reclaimed` keeps, in the order it writes them: `Store::compact`'s, newer records first.

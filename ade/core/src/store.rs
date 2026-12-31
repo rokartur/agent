@@ -6,7 +6,7 @@ pub mod tail;
 mod thread_groups;
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
@@ -1361,7 +1361,8 @@ pub struct Store {
     private_editor_drafts: BTreeMap<String, PrivateEditorDrafts>,
     projects: Vec<Project>,
     layout: Option<Box<Layout>>,
-    written: usize,
+    /// `index_limit` when the live records were last measured.
+    index_limit: u64,
     /// Settings errors already printed, so a broken file is reported once, not on every lookup.
     reported: RefCell<HashSet<String>>,
     /// The sessions whose turn runs in this process now: unlike `working` in the index, never left set by a crash.
@@ -1372,9 +1373,22 @@ pub struct Store {
     awake: Option<crate::awake::Hold>,
     /// The peer card listing the threads, `~/.agents/peers/<pid>.json`, and the socket that takes their messages.
     peer_card: Option<(PathBuf, PathBuf)>,
+    /// The last write of the card failed, on a full disk say: the next save tries again.
+    card_stale: bool,
     schedules: Vec<crate::wake::Schedule>,
     pub policy: crate::policy::Policy,
     on_list_change: Option<Box<dyn Fn() + Send>>,
+}
+
+/// The bytes the index may grow to before it is rewritten to the `live` ones. Not records: one layout can weigh as much
+/// as a hundred sessions. The floor spares a small index a rewrite, and its disk flush, every few keystrokes.
+pub fn index_limit(live: u64) -> u64 {
+    (4 * live).max(1 << 20)
+}
+
+/// What the peer card says of a session or orders it by.
+fn on_card(meta: &SessionMeta) -> (&str, &str, bool, u64) {
+    (&meta.title, &meta.cwd, meta.archived, meta.updated)
 }
 
 /// `meta` without what no session list shows, so typing a draft or reading on is no change of the list.
@@ -1387,8 +1401,8 @@ impl Store {
     /// `root` is `~/.agents/app` in use, a temporary directory in tests.
     pub fn open(root: &Path) -> Result<Store, String> {
         let (index, records) = Log::open::<IndexRecord>(&root.join("index.log"))?;
-        let written = records.len();
         let (mut sessions, mut projects): (Vec<SessionMeta>, Vec<Project>) = (Vec::new(), Vec::new());
+        let mut places = HashMap::new();
         let mut layout = None;
         let mut incompatible = Incompatible::default();
         let mut unreadable = index.unknown.iter().peekable();
@@ -1399,9 +1413,12 @@ impl Store {
             match record {
                 IndexRecord::Session(record) => {
                     incompatible.sessions.remove(&record.id);
-                    match sessions.iter_mut().find(|session| session.id == record.id) {
-                        Some(session) => *session = *record,
-                        None => sessions.push(*record),
+                    match places.get(&record.id) {
+                        Some(&place) => sessions[place] = *record,
+                        None => {
+                            places.insert(record.id.clone(), sessions.len());
+                            sessions.push(*record);
+                        }
                     }
                 }
                 IndexRecord::Project(record) => {
@@ -1431,7 +1448,7 @@ impl Store {
         let user = read_device_settings(&root.join("settings.json"))?;
         let schedules = crate::wake::load(root)?;
         let policy = crate::policy::read(&crate::policy::file())?;
-        Ok(Store {
+        let mut store = Store {
             root: root.to_path_buf(),
             user,
             index,
@@ -1441,16 +1458,22 @@ impl Store {
             private_editor_drafts: BTreeMap::new(),
             projects,
             layout,
-            written,
+            index_limit: index_limit(0),
             reported: RefCell::default(),
             running: HashSet::new(),
             unreachable: HashSet::new(),
             awake: None,
             peer_card: None,
+            card_stale: false,
             schedules,
             policy,
             on_list_change: None,
-        })
+        };
+        // Measured here for a large index, or the first keystroke would: 60 ms at 20,000 sessions.
+        if store.index.file.length.load(Ordering::Relaxed) > store.index_limit {
+            store.index_limit = index_limit(store.live_records()?.len() as u64);
+        }
+        Ok(store)
     }
 
     /// Where each agent account keeps its config directory, `<agent>/<account>`.
@@ -1585,7 +1608,6 @@ impl Store {
             return Err("The list of project overrides changed. Review it before resetting.".into());
         }
         self.index.append(&edits.iter().map(|(_, record)| record).collect::<Vec<_>>())?;
-        self.written += edits.len();
         for (index, record) in edits {
             self.projects[index] = record;
         }
@@ -1718,7 +1740,6 @@ impl Store {
             keep_extensions(&mut project.extra, &saved.extra);
         }
         self.index.file.append_with(&framed(&payloads(std::slice::from_ref(&project))?), commit)?;
-        self.written += 1;
         match known {
             Some(known) => *known = project,
             None => self.projects.push(project),
@@ -1759,18 +1780,19 @@ impl Store {
         let extra = self.layout.as_ref().map(|record| record.extra.clone()).unwrap_or_default();
         let record = Box::new(Layout { kind: LayoutKind::Layout, id: (), dock, extra });
         self.index.append(std::slice::from_ref(&record))?;
-        self.written += 1;
         self.layout = Some(record);
         self.compact_when_grown()
     }
 
-    fn live(&self) -> usize {
-        self.sessions.len() + self.projects.len() + usize::from(self.layout.is_some())
-    }
-
     fn compact_when_grown(&mut self) -> Result<(), String> {
-        if self.written > 4 * self.live()
-            && let Err(error) = self.compact()
+        let length = self.index.file.length.load(Ordering::Relaxed);
+        if length <= self.index_limit {
+            return Ok(());
+        }
+        let live = self.live_records()?;
+        self.index_limit = index_limit(live.len() as u64);
+        if length > self.index_limit
+            && let Err(error) = self.rewrite_index(live)
         {
             self.report(format!("The change was saved but the index could not be compacted. {error}"));
         }
@@ -1883,14 +1905,18 @@ impl Store {
         Ok(())
     }
 
-    fn write_peer_card(&self) {
+    fn write_peer_card(&mut self) {
         let Some((card, socket)) = &self.peer_card else { return };
-        let listed = self.sessions().into_iter().filter(|meta| !meta.archived && !meta.private).take(PEER_THREADS);
-        let sessions: Vec<Value> = listed.map(|meta| json!({"session": meta.id, "title": meta.title, "cwd": meta.cwd, "busy": self.running.contains(&meta.id)})).collect();
+        let mut listed: Vec<_> = self.sessions.iter().filter(|meta| !meta.archived && !meta.private && !self.temporary.contains_key(&meta.id)).collect();
+        listed.sort_by_key(|meta| std::cmp::Reverse(meta.updated));
+        let sessions: Vec<Value> =
+            listed.into_iter().take(PEER_THREADS).map(|meta| json!({"session": meta.id, "title": meta.title, "cwd": meta.cwd, "busy": self.running.contains(&meta.id)})).collect();
         let text = json!({"pid": std::process::id(), "socket": socket, "sessions": sessions}).to_string();
         // Moved into place: a reader of a half-written card would find none of the threads.
         let temporary = card.with_extension("tmp");
-        if let Err(error) = fs::write(&temporary, text).and_then(|()| fs::rename(&temporary, card)) {
+        let written = fs::write(&temporary, text).and_then(|()| fs::rename(&temporary, card));
+        self.card_stale = written.is_err();
+        if let Err(error) = written {
             eprintln!("ade: cannot write {}: {error}", card.display());
         }
     }
@@ -1961,7 +1987,26 @@ impl Store {
         }
     }
 
-    pub fn save_session(&mut self, mut meta: SessionMeta) -> Result<(), String> {
+    pub fn save_session(&mut self, meta: SessionMeta) -> Result<(), String> {
+        self.save_sessions([meta])
+    }
+
+    /// Saves in order and stops at the first that fails. The peer card is written once, also for those saved before it.
+    pub fn save_sessions(&mut self, metas: impl IntoIterator<Item = SessionMeta>) -> Result<(), String> {
+        let mut card_changed = self.card_stale;
+        let saved = metas.into_iter().try_for_each(|meta| {
+            card_changed |= self.append_session(meta)?;
+            Ok(())
+        });
+        if card_changed {
+            self.write_peer_card();
+        }
+        self.compact_when_grown()?;
+        saved
+    }
+
+    /// Whether the peer card has to change too.
+    fn append_session(&mut self, mut meta: SessionMeta) -> Result<bool, String> {
         self.incompatible.check_session(&meta.id)?;
         // A stale view must not make an already private conversation durable again.
         if meta.private || self.temporary.contains_key(&meta.id) || crate::agents::attach::private_command(&meta.command) {
@@ -1973,10 +2018,9 @@ impl Store {
             }
             let first = self.temporary.insert(meta.id.clone(), meta).is_none();
             if first {
-                self.write_peer_card();
                 self.list_changed();
             }
-            return Ok(());
+            return Ok(first);
         }
         let known = self.sessions.iter().position(|session| session.id == meta.id);
         let previous = known.map(|index| &self.sessions[index]);
@@ -1985,26 +2029,24 @@ impl Store {
             self.return_from_working(saved, &mut meta);
         }
         let listed = previous.is_none_or(|saved| as_listed(saved) != as_listed(&meta));
+        let card_changed = previous.is_none_or(|saved| on_card(saved) != on_card(&meta));
         if let Some((parent, groups)) = self.group_new_thread(&mut meta, previous) {
             self.incompatible.check_session(&parent.id)?;
             let index = self.sessions.iter().position(|session| session.id == parent.id).ok_or("The source session is no longer available.")?;
             let records = framed(&payloads(&[&parent, &meta])?);
             self.index.file.clone().append_with(&records, || self.set_key(None, &["sidebar", "threadGroups"], Some(groups)))?;
             self.sessions[index] = parent;
-            self.written += 1;
         } else {
             self.index.append(std::slice::from_ref(&meta))?;
         }
-        self.written += 1;
         match known {
             Some(index) => self.sessions[index] = meta,
             None => self.sessions.push(meta),
         }
-        self.write_peer_card();
         if listed {
             self.list_changed();
         }
-        self.compact_when_grown()
+        Ok(card_changed)
     }
 
     /// Rebind idle conversations together. Preserve session IDs and transcripts, but
@@ -2055,20 +2097,29 @@ impl Store {
         Ok(())
     }
 
-    /// Rewrites the index with one record per project and session: a temporary file, then a rename.
-    fn compact(&mut self) -> Result<(), String> {
-        let current = self.index.file.clone();
-        let _guard = current.lock()?;
-        let path = self.root.join("index.log");
+    /// The index with one record per project and session.
+    fn live_records(&self) -> Result<Vec<u8>, String> {
         let mut bytes = framed(self.index.unknown.iter().map(|record| &record.bytes));
         bytes.extend(framed(&payloads(&self.projects)?));
         bytes.extend(framed(&payloads(&self.sessions)?));
         if let Some(layout) = &self.layout {
             bytes.extend(framed(&payloads(std::slice::from_ref(layout))?));
         }
+        Ok(bytes)
+    }
+
+    fn compact(&mut self) -> Result<(), String> {
+        self.rewrite_index(self.live_records()?)
+    }
+
+    /// Replaces the index with `bytes`: a temporary file, then a rename.
+    fn rewrite_index(&mut self, bytes: Vec<u8>) -> Result<(), String> {
+        let current = self.index.file.clone();
+        let _guard = current.lock()?;
+        let path = self.root.join("index.log");
         let file = replace(&path, |file| file.write_all(&bytes))?;
         self.index.file = Arc::new(LogFile { file, path, length: AtomicU64::new(bytes.len() as u64), failure: OnceLock::new() });
-        self.written = self.live();
+        self.index_limit = index_limit(bytes.len() as u64);
         Ok(())
     }
 
@@ -2515,6 +2566,65 @@ mod tests {
         assert_eq!(told.load(Ordering::Relaxed), 0, "nothing the list shows changed");
         store.delete_session("s1").unwrap();
         assert!(told.load(Ordering::Relaxed) > 0, "a deleted session");
+    }
+
+    #[test]
+    fn a_small_index_is_not_rewritten_while_typing_and_a_large_one_stays_within_its_limit() {
+        let dir = temp_dir("index-limit");
+        let index = dir.join("index.log");
+        let mut store = Store::open(&dir).unwrap();
+        let draft = |n: usize| SessionMeta { id: "s1".into(), draft: format!("draft {n}"), ..SessionMeta::default() };
+        (0..200).for_each(|n| store.save_session(draft(n)).unwrap());
+        assert_eq!(parse::<IndexRecord>(&fs::read(&index).unwrap()).0.len(), 200, "every save was appended");
+        // A layout record outweighs the session here, so the count of records says little about the length.
+        let layout = |n: usize| json!({"n": n, "wide": "x".repeat(400_000)});
+        for n in 0..18 {
+            store.save_layout(layout(n)).unwrap();
+            assert!(fs::metadata(&index).unwrap().len() < 5 * 400_000, "after layout {n}");
+        }
+        let mut reopened = Store::open(&dir).unwrap();
+        assert_eq!((reopened.session("s1"), reopened.layout()), (Some(draft(199)), Some(layout(17))));
+        // A store opened on an index past the floor but within its limit leaves it alone.
+        let before = fs::metadata(&index).unwrap().len();
+        assert!(before > 1 << 20);
+        reopened.save_session(draft(200)).unwrap();
+        assert!(fs::metadata(&index).unwrap().len() > before);
+    }
+
+    #[test]
+    fn the_peer_card_follows_what_it_shows_and_ignores_a_draft() {
+        let dir = temp_dir("peer-card");
+        let mut store = Store::open(&dir).unwrap();
+        let session = |id: &str| SessionMeta { id: id.into(), ..SessionMeta::default() };
+        store.save_sessions(["a", "b", "c"].map(session)).unwrap();
+        store.publish_peers(&dir.join("peers"), dir.join("ade.sock")).unwrap();
+        let card = store.peer_card.clone().unwrap().0;
+        let listed = || -> Vec<String> {
+            let card: Value = serde_json::from_slice(&fs::read(&card).unwrap()).unwrap();
+            card["sessions"].as_array().unwrap().iter().map(|row| format!("{}{}{}", row["session"].as_str().unwrap(), row["title"].as_str().unwrap(), row["cwd"].as_str().unwrap())).collect()
+        };
+        assert_eq!(listed(), ["a", "b", "c"]);
+        fs::remove_file(&card).unwrap();
+        store.save_session(SessionMeta { draft: "typing".into(), ..session("b") }).unwrap();
+        assert!(!card.exists(), "a draft wrote the card");
+        store.save_session(SessionMeta { updated: 9, ..session("c") }).unwrap();
+        assert_eq!(listed(), ["c", "a", "b"]);
+        store.save_session(SessionMeta { title: "T".into(), ..session("a") }).unwrap();
+        store.save_session(SessionMeta { cwd: "/w".into(), ..session("b") }).unwrap();
+        assert_eq!(listed(), ["c", "aT", "b/w"]);
+        // The second of three saves fails: the first is archived, and the card says so.
+        let archived = |id: &str| SessionMeta { archived: true, ..session(id) };
+        assert!(store.save_sessions([archived("c"), archived(".."), archived("a")]).is_err());
+        assert_eq!(listed(), ["aT", "b/w"]);
+        store.save_session(SessionMeta { private: true, ..session("a") }).unwrap();
+        assert_eq!(listed(), ["b/w"]);
+        // A folder in the way of the temporary file, as a full disk would be.
+        fs::create_dir(card.with_extension("tmp")).unwrap();
+        store.save_session(archived("b")).unwrap();
+        assert_eq!(listed(), ["b/w"]);
+        fs::remove_dir(card.with_extension("tmp")).unwrap();
+        store.save_session(SessionMeta { draft: "typing".into(), ..archived("b") }).unwrap();
+        assert!(listed().is_empty(), "the next save writes the card that failed");
     }
 
     #[test]
