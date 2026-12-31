@@ -230,6 +230,8 @@ impl Terminal {
 
     /// The shell ended by itself. The terminal stays listed, for its last output.
     fn finish(&self, how: String) {
+        // Before the end is told: a device that heard it must not have what it types next accepted and lost.
+        self.shut_input();
         let control = {
             let mut state = self.state.lock().unwrap();
             if state.how.is_some() || state.gone.is_some() {
@@ -240,7 +242,6 @@ impl Terminal {
             state.control.take()
         };
         drop(control);
-        self.shut_input();
         self.news.notify_all();
         (self.changed)();
     }
