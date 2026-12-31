@@ -18,9 +18,12 @@ use std::time::Duration;
 
 use crate::shell::AppHandle;
 use ade_core::agents;
+use ade_core::event::Record;
 use ade_core::sidebar::{Kind, Status, View};
 use ade_core::store::{Section, Store, read_json, write_json};
 use ade_core::workspace::plan::Pick;
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -174,6 +177,9 @@ struct Records {
     /// question that was open before the app started is there.
     #[serde(default)]
     current: bool,
+    /// For who keeps a copy: the `known` that came with it, empty without one. Of a copy that still is the start of the
+    /// records only the rest is sent, and `same` says how many were left out.
+    known: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -442,6 +448,30 @@ pub(super) fn read<T: DeserializeOwned>(params: Value) -> Result<T, Failure> {
 fn written<T: serde::Serialize>(result: Result<T, String>) -> Result<Reply, Failure> {
     let value = result.map_err(Failure::Refused)?;
     serde_json::to_value(value).map(Reply::Json).map_err(|error| Failure::Refused(error.to_string()))
+}
+
+#[derive(serde::Serialize)]
+struct Joined {
+    #[serde(flatten)]
+    transcript: crate::thread::Transcript,
+    same: usize,
+    known: String,
+}
+
+/// How many of `records` the copy named `known` holds, and the name of a copy of them all: their count and a digest of
+/// their content. A `seq` proves nothing: a session server's replay starts them over, and a log cut by a crash reuses them.
+fn compared(records: &[Record], known: &str) -> serde_json::Result<(usize, String)> {
+    let count = known.split_once('-').and_then(|(count, _)| count.parse().ok()).unwrap_or(0);
+    let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
+    let name = |count: usize, digest: &ring::digest::Context| format!("{count}-{}", URL_SAFE_NO_PAD.encode(digest.clone().finish()));
+    let mut same = 0;
+    for (index, record) in records.iter().enumerate() {
+        digest.update(&serde_json::to_vec(record)?);
+        if index + 1 == count && name(count, &digest) == known {
+            same = count;
+        }
+    }
+    Ok((same, name(records.len(), &digest)))
 }
 
 /// Runs a command's future on the app's runtime and waits for it at most `limit`.
@@ -797,7 +827,7 @@ impl Backend for App {
                 written(Ok(hits.into_iter().filter(|hit| !is_private(&store, &hit.id)).collect::<Vec<_>>()))
             }
             "session_records" => {
-                let Records { id, after, saved, current } = read(params)?;
+                let Records { id, after, saved, current, known } = read(params)?;
                 let (joining, thread) = (app.clone(), id.clone());
                 if current {
                     wait(LIMIT, crate::ipc::join(joining, thread, false)).map_err(Failure::Refused)?;
@@ -819,7 +849,10 @@ impl Backend for App {
                 if let Some(after) = after {
                     transcript.records.retain(|record| record.seq > after);
                 }
-                written(Ok(transcript))
+                let Some(known) = known else { return written(Ok(transcript)) };
+                let (same, known) = compared(&transcript.records, &known).map_err(|error| Failure::Refused(error.to_string()))?;
+                transcript.records.drain(..same);
+                written(Ok(Joined { transcript, same, known }))
             }
             "mark_seen" => {
                 let Seen { id, seq } = read(params)?;
@@ -1120,6 +1153,39 @@ mod tests {
             let refused = known_command(&known(), &words(command)).unwrap_err();
             assert!(refused.contains("not an agent installed") && refused.contains("Nothing was changed"), "{command:?}: {refused}");
         }
+    }
+
+    #[test]
+    fn a_copy_that_is_not_the_start_of_the_records_counts_for_nothing() {
+        let records =
+            |texts: &[&str]| -> Vec<Record> { texts.iter().zip(0..).map(|(text, seq)| Record { seq, at: 1_000 + seq, event: ade_core::event::Event::AgentText { text: (*text).into() } }).collect() };
+        let compared = |records: &[Record], known: &str| super::compared(records, known).unwrap();
+        let old = records(&["one", "two", "three"]);
+        let (same, known) = compared(&old, "");
+        assert_eq!(same, 0, "without a copy everything is sent");
+
+        assert_eq!(compared(&old, &known), (3, known.clone()), "nothing came since");
+        let longer = records(&["one", "two", "three", "four"]);
+        let (same, next) = compared(&longer, &known);
+        assert_eq!(same, 3);
+        assert_eq!(compared(&longer, &next), (4, next.clone()));
+
+        // A rewind took the last one back, and the session went on.
+        let mut rewound = records(&["one", "two", "gone", "rewind", "other"]);
+        rewound.remove(2);
+        assert_eq!(compared(&rewound, &known).0, 0);
+        assert_eq!(compared(&old[..2], &known).0, 0, "fewer than the copy has");
+        // The same number of records with the same seqs, as after a crash that lost the end of the log.
+        assert_eq!(compared(&records(&["one", "two", "else", "four"]), &known).0, 0);
+        assert_eq!(compared(&records(&["one", "zwei", "three", "four"]), &known).0, 0, "a change before the last one");
+        // A session server's history read again: the same words at another time.
+        let mut replayed = longer.clone();
+        replayed.iter_mut().for_each(|record| record.at += 60_000);
+        assert_eq!(compared(&replayed, &known).0, 0);
+        for forged in ["3", "3-", "-", "4-x", "99999999999999999999-x", &known.replacen('3', "2", 1)] {
+            assert_eq!(compared(&longer, forged).0, 0, "{forged}");
+        }
+        assert_eq!(compared(&[], &known).0, 0);
     }
 
     /// The app's words for what it did not let through.
