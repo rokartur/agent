@@ -2,6 +2,7 @@
 //! `sessions/<id>.log` holds one session's records; `index.log` holds last-write-wins session metadata.
 
 mod coordinator;
+pub mod tail;
 mod thread_groups;
 
 use std::cell::RefCell;
@@ -2158,6 +2159,10 @@ fn unsupported_history(path: &Path) -> String {
     format!("Cannot read this session history in {}. Open it with a compatible Agent or restore its backup before continuing.", path.display())
 }
 
+fn unreadable(path: &Path, error: &io::Error) -> String {
+    format!("Cannot read {}: {error}. Check the folder and file permissions before continuing.", path.display())
+}
+
 /// Read history without attempting a repair. An absent log is normal for new
 /// and server-backed sessions. An unreadable one must never look like a new chat.
 pub fn try_read_records(path: &Path) -> Result<Vec<Record>, String> {
@@ -2165,7 +2170,7 @@ pub fn try_read_records(path: &Path) -> Result<Vec<Record>, String> {
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(format!("Cannot read {}: {error}. Check the folder and file permissions before continuing.", path.display())),
+        Err(error) => return Err(unreadable(path, &error)),
     };
     let (records, _, _) = parse(&bytes);
     if records.is_empty() && !bytes.is_empty() {
