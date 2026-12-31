@@ -3,6 +3,7 @@ import {
   choiceLabel,
   effortLevel,
   makerOf,
+  modeIcon,
   modelProvider,
   neighbour,
   sortedOptions,
@@ -19,6 +20,21 @@ const option = (id: string, category = ""): ConfigOption => ({
   current: "",
   choices: [],
   via_mode: false,
+});
+
+test("each permission mode has its own icon, Claude's names included", () => {
+  expect(["ask", "accept-edits", "full-access", "plan", "auto"].map(modeIcon)).toEqual([
+    "mode-supervised",
+    "mode-accept-edits",
+    "mode-full-access",
+    "mode-plan",
+    "mode-auto",
+  ]);
+  expect(["default", "acceptEdits", "bypassPermissions"].map(modeIcon)).toEqual([
+    "mode-supervised",
+    "mode-accept-edits",
+    "mode-full-access",
+  ]);
 });
 
 test("a model belongs to the provider its agent names, else to the one its name tells", () => {

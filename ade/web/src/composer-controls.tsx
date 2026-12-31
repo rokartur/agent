@@ -16,7 +16,7 @@ import {
 import { usePromptInput } from "@rokartur/ui/prompt-input";
 import { useHotkey } from "@tanstack/react-hotkeys";
 import { useState, type ReactNode } from "react";
-import { choiceLabel, effortLevel, sortedOptions } from "./composer-models";
+import { choiceLabel, effortLevel, modeIcon, sortedOptions } from "./composer-models";
 import { Icon, SurfaceGlyph } from "./icon";
 import { useTranslation } from "./internationalization";
 import type { ConfigOption } from "./ipc";
@@ -26,8 +26,6 @@ import { ParallelContext, type Parallel } from "./parallel-models";
 import { PickerButton } from "./picker-button";
 import { useDevicePreferences } from "./settings-store";
 import { Tip } from "./tooltip";
-
-const FULL_ACCESS = new Set(["full-access", "bypassPermissions"]);
 
 type Agent = { name: string; command: readonly string[] };
 
@@ -256,8 +254,7 @@ function OptionPicker({
   let icon: ReactNode;
   if (drawn) icon = <EffortBars option={option} value={option.current} />;
   else if (effort) icon = <SurfaceGlyph name="gauge" className="size-3.5" />;
-  else if (mode)
-    icon = <Icon name={FULL_ACCESS.has(option.current) ? "mode-full-access" : "mode-auto"} className="size-3.5" />;
+  else if (mode) icon = <Icon name={modeIcon(option.current)} className="size-3.5" />;
   else if (compact) icon = <Icon name="settings-2" className="size-3.5" />;
   return (
     <PickerMenu
@@ -314,6 +311,7 @@ function Choices({ option, bars, onOption }: { option: ConfigOption; bars?: bool
             className={description ? "h-auto py-1.5" : undefined}
           >
             {bars && <EffortBars option={option} value={choice.value} />}
+            {option.category === "mode" && <Icon name={modeIcon(choice.value)} className="size-3.5" />}
             <span className="flex min-w-0 flex-col">
               <span className="truncate">{choiceLabel(choice)}</span>
               {description && <span className="truncate text-xs text-muted">{description}</span>}

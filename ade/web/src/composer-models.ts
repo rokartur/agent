@@ -1,3 +1,4 @@
+import type { IconName } from "../icons";
 import type { ConfigOption } from "./ipc";
 
 export type Choice = ConfigOption["choices"][number];
@@ -55,6 +56,18 @@ export function choiceLabel({ name, value }: Pick<Choice, "name" | "value">) {
   const own = name || value;
   return Object.hasOwn(LABELS, own) ? LABELS[own]! : own;
 }
+
+// Agent's modes and Claude's names for the same ones.
+const MODE_ICONS: Record<string, IconName> = {
+  ask: "mode-supervised",
+  default: "mode-supervised",
+  "accept-edits": "mode-accept-edits",
+  acceptEdits: "mode-accept-edits",
+  "full-access": "mode-full-access",
+  bypassPermissions: "mode-full-access",
+  plan: "mode-plan",
+};
+export const modeIcon = (mode: string): IconName => MODE_ICONS[mode] ?? "mode-auto";
 
 /** How many of the five bars stand for `value`; null for one the picker does not offer. */
 export function effortLevel(choices: readonly Choice[], value: string) {
