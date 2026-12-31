@@ -111,7 +111,7 @@ fn update_shortcut(path: &Path, id: String, key: Option<String>, default: bool) 
 #[tauri::command]
 pub async fn sessions(app: AppHandle) -> Vec<SessionInfo> {
     let metas = app.state::<Mutex<Store>>().lock().unwrap().sessions();
-    // One `git` per folder: many sessions share one.
+    // Asked once per folder: many sessions share one.
     let mut branches: HashMap<String, Option<String>> = HashMap::new();
     let home = std::env::home_dir().map(|home| home.to_string_lossy().into_owned()).unwrap_or_default();
     let mut sessions = Vec::new();
