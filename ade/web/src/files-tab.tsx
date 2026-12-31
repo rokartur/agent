@@ -20,7 +20,7 @@ import {
   type OpenPath,
 } from "./file-preview";
 import { previewReadAll, previewStat, type PreviewStat } from "./file-preview-ipc";
-import { useSessionListing } from "./file-listing";
+import { oneAtATime, useSessionListing } from "./file-listing";
 import { RemoteFiles } from "./file-remote";
 import {
   delimiterOf,
@@ -149,9 +149,10 @@ export function FilesTab({
     if (!visible || remote || listing.isError) return;
     // A hidden editor can miss changes while its root has no listeners.
     setRevision((n) => n + 1);
-    return watchFiles(session.id, () => {
+    const list = oneAtATime(() => client.invalidateQueries({ queryKey: ["listing", session.id] }));
+    return watchFiles(session.id, (listed) => {
       setRevision((n) => n + 1);
-      void client.invalidateQueries({ queryKey: ["listing", session.id] });
+      if (listed) void list();
     });
   }, [session.id, client, visible, listing.isError, remote, cwd]);
   useEffect(() => {

@@ -363,9 +363,9 @@ export const sessionChanges = (id: string, against: string | null = null) =>
 
 /** Session `id`'s files with the git status of each changed one. */
 let watchToken = 0;
-export function watchFiles(id: string, notify: () => void) {
+export function watchFiles(id: string, notify: (listed: boolean) => void) {
   const token = ++watchToken;
-  const changed = new Channel<void>();
+  const changed = new Channel<boolean>();
   changed.onmessage = notify;
   // An error may contain a private path. File-listing failures are already
   // shown by the panel where the user can act on them.

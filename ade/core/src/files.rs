@@ -156,7 +156,7 @@ impl Change {
 pub struct Listing {
     pub paths: Vec<String>,
     pub changes: HashMap<String, Change>,
-    /// Ignored files and folders (`target/`), whose writes the watcher skips.
+    /// Ignored files and folders (`target/`), whose writes change nothing here. One with a tracked file inside is not named.
     pub ignored: Vec<String>,
 }
 

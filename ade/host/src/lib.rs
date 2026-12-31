@@ -223,6 +223,7 @@ pub fn start(app: &AppHandle, root: &Path, store: Store, args: &[String], bench:
     app.manage(ipc::Sessions::default());
     app.manage(term::Terminals::default());
     app.manage(files::Watches::default());
+    app.manage(files::Listings::default());
     app.manage(clients);
     app.manage(onboarding::Onboarding::default());
     app.manage(devices::Devices::default());

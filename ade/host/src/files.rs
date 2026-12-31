@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use crate::shell::State;
 pub use ade_core::store::EditorDraft;
@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 /// Past this a file does not open in the editor.
 const EDITOR_LIMIT: u64 = 4 << 20;
 
-#[derive(Debug, Serialize, specta::Type)]
+#[derive(Clone, Debug, Serialize, specta::Type)]
 pub struct FileListing {
     /// Relative to the session's folder, `/`-separated.
     pub paths: Vec<String>,
@@ -22,12 +22,44 @@ pub struct FileListing {
     pub folders: Vec<String>,
     /// Each changed path's `git status` letter: A, M, D, U (untracked) or ! (conflicted).
     pub changes: HashMap<String, String>,
+    /// For the folder's watcher.
+    #[serde(skip)]
+    ignored: Vec<String>,
+}
+
+/// The listings of each session's folder: one runs and one waits at most. Whoever asks before the waiting one begins
+/// shares it, so nobody gets a listing older than their question.
+#[derive(Default)]
+pub struct Listings(Mutex<HashMap<(String, PathBuf), Turns>>);
+
+#[derive(Clone, Default)]
+struct Turns {
+    running: Arc<crate::shell::task::Mutex<()>>,
+    waiting: Arc<async_lock::OnceCell<Result<FileListing, String>>>,
+}
+
+impl Listings {
+    async fn list(&self, of: (String, PathBuf), read: impl FnOnce() -> Result<FileListing, String> + Send + 'static) -> Result<FileListing, String> {
+        let turns = self.0.lock().unwrap().entry(of.clone()).or_default().clone();
+        let listed = turns.waiting.get_or_init(|| async {
+            let running = turns.running.lock_arc().await;
+            self.0.lock().unwrap().entry(of).or_default().waiting = Arc::default();
+            // The thread keeps the turn: a caller that goes away does not stop its Git.
+            let read = move || {
+                let _running = running;
+                read()
+            };
+            crate::shell::task::spawn_blocking(read).await.unwrap_or_else(|error| Err(error.to_string()))
+        });
+        listed.await.clone()
+    }
 }
 
 #[tauri::command]
-pub async fn session_listing(store: State<'_, Mutex<Store>>, id: String) -> Result<FileListing, String> {
+pub async fn session_listing(store: State<'_, Mutex<Store>>, listings: State<'_, Listings>, watches: State<'_, Watches>, id: String) -> Result<FileListing, String> {
     let (cwd, drafts) = draft_location(&store, &id)?;
-    crate::shell::task::spawn_blocking(move || {
+    let folder = cwd.clone();
+    let read = move || {
         let listing = ade_core::files::read(&cwd)?;
         let folders = ade_core::files::extra_folders(&cwd, &listing);
         let mut paths = listing.paths;
@@ -41,10 +73,11 @@ pub async fn session_listing(store: State<'_, Mutex<Store>>, id: String) -> Resu
                 }
             }
         }
-        Ok(FileListing { paths, folders, changes })
-    })
-    .await
-    .map_err(|error| error.to_string())?
+        Ok(FileListing { paths, folders, changes, ignored: listing.ignored })
+    };
+    let listing = listings.list((id, folder.clone()), read).await?;
+    watches.ignore(&folder, &listing.ignored);
+    Ok(listing)
 }
 
 /// The lines of session `id`'s files that hold `query`, case aside, through `git grep`.
@@ -434,32 +467,40 @@ pub(crate) fn inside(cwd: &Path, path: &str) -> Result<PathBuf, String> {
 #[derive(Default)]
 pub struct Watches(Mutex<HashMap<PathBuf, WatchedFolder>>);
 
-type Listeners = std::sync::Arc<Mutex<HashMap<(String, u32), crate::shell::Channel<()>>>>;
+type Listeners = Arc<Mutex<HashMap<(String, u32), crate::shell::Channel<bool>>>>;
 
 struct WatchedFolder {
-    _watch: ade_core::file_watch::FileWatch,
+    watch: ade_core::file_watch::FileWatch,
     listeners: Listeners,
 }
 
+/// `changed` gets whether the listing may differ too, or only files git ignores.
 #[tauri::command]
-pub fn watch_files(window: crate::shell::Window, store: State<Mutex<Store>>, watches: State<Watches>, id: String, token: u32, changed: crate::shell::Channel<()>) -> Result<(), String> {
+pub fn watch_files(window: crate::shell::Window, store: State<Mutex<Store>>, watches: State<Watches>, id: String, token: u32, changed: crate::shell::Channel<bool>) -> Result<(), String> {
     watches.listen(&cwd_of(&store, &id)?, window.label(), token, changed)
 }
 
 impl Watches {
-    fn listen(&self, path: &Path, window: &str, token: u32, changed: crate::shell::Channel<()>) -> Result<(), String> {
+    fn listen(&self, path: &Path, window: &str, token: u32, changed: crate::shell::Channel<bool>) -> Result<(), String> {
         let path = ade_core::workspace::canonicalize(path).map_err(|error| error.to_string())?;
         let mut folders = self.0.lock().unwrap();
         let folder = folders.entry(path.clone()).or_insert_with(|| {
             let listeners = Listeners::default();
             let targets = listeners.clone();
-            let watch = ade_core::file_watch::FileWatch::start(&path, move || {
-                targets.lock().unwrap().retain(|_, channel| channel.send(()).is_ok());
+            let watch = ade_core::file_watch::FileWatch::start(&path, move |listed| {
+                targets.lock().unwrap().retain(|_, channel| channel.send(listed).is_ok());
             });
-            WatchedFolder { _watch: watch, listeners }
+            WatchedFolder { watch, listeners }
         });
         folder.listeners.lock().unwrap().insert((window.to_owned(), token), changed);
         Ok(())
+    }
+
+    fn ignore(&self, path: &Path, ignored: &[String]) {
+        let Ok(path) = ade_core::workspace::canonicalize(path) else { return };
+        if let Some(folder) = self.0.lock().unwrap().get(&path) {
+            folder.watch.ignore(ignored.iter().map(|name| path.join(name)).collect());
+        }
     }
 
     pub fn forget(&self, window: &str, token: Option<u32>) {
@@ -478,8 +519,49 @@ pub fn unwatch_files(window: crate::shell::Window, watches: State<Watches>, toke
 
 #[cfg(test)]
 mod tests {
-    use super::{copy_into, copy_new, replace_text, write_editor_text};
+    use super::{FileListing, Listings, copy_into, copy_new, replace_text, write_editor_text};
     use std::io::Write;
+    use std::sync::{Arc, Mutex, mpsc};
+    use std::time::Duration;
+
+    #[test]
+    fn listings_of_one_folder_take_turns_and_whoever_waits_shares_the_next() {
+        let listings = Arc::new(Listings::default());
+        let (begun, begins) = mpsc::channel();
+        let (go, gate) = mpsc::channel::<()>();
+        let gate = Arc::new(Mutex::new(gate));
+        let ask = |folder: &str, name: &'static str| {
+            let (listings, begun, gate) = (listings.clone(), begun.clone(), gate.clone());
+            let of = ("s".to_string(), folder.into());
+            let read = move || {
+                begun.send(name).unwrap();
+                let _ = gate.lock().unwrap().recv();
+                Ok(FileListing { paths: vec![name.into()], folders: vec![], changes: Default::default(), ignored: vec![] })
+            };
+            crate::shell::task::spawn(async move { listings.list(of, read).await.unwrap().paths })
+        };
+        let soon = Duration::from_secs(10);
+        let first = ask("/a", "first");
+        assert_eq!(begins.recv_timeout(soon), Ok("first"));
+        let waiting: Vec<_> = (0..20).map(|_| ask("/a", "second")).collect();
+        assert!(begins.recv_timeout(Duration::from_millis(300)).is_err(), "nothing else begins while one runs");
+        go.send(()).unwrap();
+        assert_eq!(crate::shell::task::block_on(first).unwrap(), ["first"]);
+        assert_eq!(begins.recv_timeout(soon), Ok("second"));
+        let late = ask("/a", "third");
+        let moved = ask("/b", "moved");
+        go.send(()).unwrap();
+        for one in waiting {
+            assert_eq!(crate::shell::task::block_on(one).unwrap(), ["second"]);
+        }
+        for _ in 0..2 {
+            go.send(()).unwrap();
+        }
+        assert_eq!(crate::shell::task::block_on(late).unwrap(), ["third"], "a listing that had begun does not answer a later question");
+        assert_eq!(crate::shell::task::block_on(moved).unwrap(), ["moved"]);
+        drop(begun);
+        assert_eq!(begins.iter().count(), 2);
+    }
 
     #[test]
     fn a_full_device_or_external_edit_during_save_never_truncates_the_worktree_file() {
