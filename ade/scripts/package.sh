@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Packages into dist the app that these two built, in this order:
 #   (cd web && bun run build)
-#   cargo build --release --locked --features custom-protocol -p ade -p ade-agent -p ade-host --bins
+#   CARGO_INCREMENTAL=0 cargo build --release --locked --features custom-protocol -p ade -p ade-agent -p ade-host --bins
 # macOS gets Agent.app signed by sign.sh and zipped; Windows and Linux an ADE folder with the binary, zipped or tarred.
 # The binary holds the window's page. Beside it go ade-agent, the agent the app brings of its own, the command-line tools
 # it runs (tools.sh), and web, the same build again, of which phones and browsers get their page.

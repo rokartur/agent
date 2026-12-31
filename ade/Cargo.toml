@@ -80,6 +80,8 @@ ade-core = { path = "core", features = ["test-support"] }
 opt-level = "s"
 lto = "off"
 codegen-units = 64
+# For rebuilds on one computer: CI, which builds the releases, turns it off (rust-cache sets CARGO_INCREMENTAL=0).
+incremental = true
 # A worktree job that panics fails alone: core/src/workspace/job.rs catches it.
 panic = "unwind"
 strip = true

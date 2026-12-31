@@ -52,7 +52,7 @@ To package the app, build the page as above, then:
 
 ```sh
 cd ade
-cargo build --release --locked --features custom-protocol -p ade -p ade-agent -p ade-host --bins
+CARGO_INCREMENTAL=0 cargo build --release --locked --features custom-protocol -p ade -p ade-agent -p ade-host --bins
 scripts/package.sh
 ```
 
