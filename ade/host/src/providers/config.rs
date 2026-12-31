@@ -86,6 +86,10 @@ pub(super) fn read(store: &Store) -> Config {
     if layer["museEnabled"] != true && !config.disabled.iter().any(|id| id == "muse") {
         config.disabled.push("muse".into());
     }
+    // Agent is built in, so only a policy turns it off.
+    if !store.locked(&["providers"]) {
+        config.disabled.retain(|id| id != "agent-serve");
+    }
     // Most end-to-end suites reach the other agents through the window.
     config.all |= crate::onboarding::harness_var("ADE_ALL_PROVIDERS").as_deref() == Some("on");
     config

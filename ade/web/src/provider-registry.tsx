@@ -2,12 +2,11 @@ import { Button } from "@rokartur/ui/button";
 import { Input } from "@rokartur/ui/input";
 import { Switch } from "@rokartur/ui/switch";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useVirtualizer } from "@tanstack/react-virtual";
 import { invoke } from "@tauri-apps/api/core";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "./internationalization";
 
-type Release = {
+export type Release = {
   id: string;
   name: string;
   version: string;
@@ -19,8 +18,8 @@ type Release = {
 };
 type Managed = { id: string; version: string; executable: string; auto: boolean };
 const call = <T,>(request: Record<string, unknown>) => invoke<T>("provider_acp_registry", { request });
-const search = (query: string) => call<Release[]>({ action: "search", query });
-function useChange() {
+export const searchRegistry = (query: string) => call<Release[]>({ action: "search", query });
+export function useRegistryChange() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (request: Record<string, unknown>) => call<string | null>({ ...request, confirmed: true }),
@@ -40,11 +39,11 @@ function Problem({ error }: { error: unknown }) {
     </p>
   ) : null;
 }
-function Install({ entry, current, onAdded }: { entry: Release; current?: Managed; onAdded: (id: string) => void }) {
+function Install({ entry, current, onAdded }: { entry: Release; current: Managed; onAdded: (id: string) => void }) {
   const t = useTranslation();
-  const [path, setPath] = useState(current?.executable ?? "");
-  const [auto, setAuto] = useState(current?.auto ?? false);
-  const update = useChange();
+  const [path, setPath] = useState(current.executable);
+  const [auto, setAuto] = useState(current.auto);
+  const update = useRegistryChange();
   const executable = path.trim();
   return (
     <div className="flex flex-col gap-3 text-sm">
@@ -89,87 +88,8 @@ function Install({ entry, current, onAdded }: { entry: Release; current?: Manage
           )
         }
       >
-        {update.isPending
-          ? t("Saving…")
-          : executable
-            ? "Use this executable"
-            : current
-              ? "Apply version and settings"
-              : "Install and add provider"}
+        {update.isPending ? t("Saving…") : executable ? "Use this executable" : "Apply version and settings"}
       </Button>
-    </div>
-  );
-}
-export function AcpRegistry({ onAdded }: { onAdded: (id: string) => void }) {
-  const t = useTranslation();
-  const [term, setTerm] = useState("");
-  const [chosen, setChosen] = useState<Release>();
-  const results = useQuery({ queryKey: ["acp-registry"], queryFn: () => search(""), retry: false, staleTime: 60000 });
-  const rows = (results.data ?? []).filter((entry) =>
-    [entry.id, entry.description, entry.name].join(" ").toLowerCase().includes(term.trim().toLowerCase()),
-  );
-  const root = useRef<HTMLDivElement>(null);
-  const virtual = useVirtualizer({
-    count: rows.length,
-    getScrollElement: () => root.current,
-    estimateSize: () => 58,
-    overscan: 5,
-  });
-  if (chosen)
-    return (
-      <div className="flex flex-col gap-3">
-        <Button type="button" variant="ghost" onClick={() => setChosen(undefined)}>
-          Back to results
-        </Button>
-        <Install entry={chosen} onAdded={onAdded} />
-      </div>
-    );
-  return (
-    <div className="flex flex-col gap-3">
-      <Input
-        label="Search registry agents"
-        value={term}
-        onChange={(event) => {
-          setTerm(event.target.value);
-          root.current?.scrollTo(0, 0);
-        }}
-      />
-      <Problem error={results.error} />
-      {results.error && (
-        <Button type="button" variant="secondary" onClick={() => void results.refetch()}>
-          {t("Retry")}
-        </Button>
-      )}
-      {results.isPending && <p role="status">Loading registry…</p>}
-      {results.isSuccess && !rows.length && <p role="status">No matching agents.</p>}
-      <div ref={root} role="list" aria-label="Registry agents" className="max-h-72 overflow-auto">
-        <div className="relative" style={{ height: virtual.getTotalSize() }}>
-          {virtual.getVirtualItems().map((item) => {
-            const entry = rows[item.index];
-            return (
-              <div
-                key={entry.id}
-                role="listitem"
-                className="absolute inset-x-0 top-0"
-                style={{ transform: "translateY(" + item.start + "px)", height: item.size }}
-              >
-                <button
-                  type="button"
-                  className="flex h-full w-full flex-col justify-center gap-1 border-b border-border/40 px-2 text-left text-sm hover:bg-foreground/5"
-                  onClick={() => setChosen(entry)}
-                >
-                  <span className="truncate">
-                    {entry.name} · {entry.version}
-                  </span>
-                  <span className="max-w-full truncate text-xs text-secondary">
-                    {entry.verified ? "Verified download" : "Local executable required"} · {entry.description}
-                  </span>
-                </button>
-              </div>
-            );
-          })}
-        </div>
-      </div>
     </div>
   );
 }
@@ -182,12 +102,12 @@ export function RegistryInstallation({ id, locked }: { id: string; locked: boole
   });
   const update = useMutation({
     mutationFn: async () => {
-      const entry = (await search(id)).find((r) => r.id === id);
+      const entry = (await searchRegistry(id)).find((r) => r.id === id);
       if (!entry) throw Error("This agent is no longer listed.");
       return entry;
     },
   });
-  const remove = useChange();
+  const remove = useRegistryChange();
   return (
     <fieldset disabled={locked || remove.isPending} className="flex flex-col gap-3 py-3 text-sm">
       <legend>

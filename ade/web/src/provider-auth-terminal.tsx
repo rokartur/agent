@@ -5,12 +5,8 @@ import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "./internationalization";
-import type { TerminalCommand } from "./providers";
+import { KEEPS_SIGN_IN_OPEN, type TerminalCommand } from "./providers";
 import { TerminalView, useTerminalExited } from "./terminal-view";
-
-/** Closes the dialog ignores: the browser of an OAuth sign-in takes the focus, and a press beside the dialog is no
- * request to end a sign-in half done. Its close button and Escape outside the terminal still close it. */
-const KEEPS_OPEN = new Set(["outside-press", "window-blur", "focus-out"]);
 
 /** The terminal of `command` in a dialog while `command` is set. Closing it ends the command when it still runs. */
 export function ProviderAuthTerminal({
@@ -25,7 +21,7 @@ export function ProviderAuthTerminal({
     <Dialog
       open={command !== null}
       onOpenChange={(shown, details) => {
-        if (!shown && !KEEPS_OPEN.has(details.reason)) onClose();
+        if (!shown && !KEEPS_SIGN_IN_OPEN.has(details.reason)) onClose();
       }}
     >
       <DialogPopup

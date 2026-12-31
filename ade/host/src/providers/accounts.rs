@@ -387,6 +387,18 @@ mod tests {
     }
 
     #[test]
+    fn only_a_policy_turns_the_built_in_agent_off() {
+        let (_dir, mut store) = store();
+        for id in ["agent-serve", "antigravity"] {
+            change(&mut store, ProviderChange::Enable { id: id.into(), enabled: false }).unwrap();
+        }
+        let enabled = |store: &Store, id: &str| catalog::view(store).providers.iter().find(|entry| entry.id == id).unwrap().enabled;
+        assert!(enabled(&store, "agent-serve") && !enabled(&store, "antigravity"));
+        store.policy.settings = json!({"providers": {"disabled": ["agent-serve"]}});
+        assert!(!enabled(&store, "agent-serve"));
+    }
+
+    #[test]
     fn a_secret_variable_takes_only_a_reference_and_the_failover_a_listed_fallback() {
         let (_dir, mut store) = store();
         let set = |name: &str, value: &str| ProviderChange::SetEnv { id: "claudeAgent".into(), name: name.into(), value: value.into() };

@@ -121,6 +121,10 @@ export type ProviderChange =
   | { type: "set_env"; id: string; name: string; value: string }
   | { type: "remove_env"; id: string; name: string };
 
+/** Closes a sign-in's dialog ignores: the browser of an OAuth sign-in takes the focus, and a press beside the dialog is
+ * no request to end a sign-in half done. Its close button and Escape still close it. */
+export const KEEPS_SIGN_IN_OPEN = new Set(["outside-press", "window-blur", "focus-out"]);
+
 /** The agent's own CLI for an app terminal: it holds no secret. */
 export interface TerminalCommand {
   command: string[];

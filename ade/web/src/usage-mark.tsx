@@ -8,7 +8,9 @@ const BRAND: Record<string, string> = {
   anthropic: "claude",
   "openai-codex": "openai",
   codex: "openai",
+  "github-copilot": "copilot",
   xai: "grok",
+  "xai-grok": "grok",
   google: "gemini",
   agent: "agent",
 };

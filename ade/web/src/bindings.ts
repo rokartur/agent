@@ -24,6 +24,21 @@ export type AccountLimits_Serialize = {
 	resets_at: number,
 };
 
+/**  The page to sign in on, and the code to type there when the provider gives one. */
+export type AccountLoginPage = AccountLoginPage_Serialize | AccountLoginPage_Deserialize;
+
+/**  The page to sign in on, and the code to type there when the provider gives one. */
+export type AccountLoginPage_Deserialize = {
+	url: string,
+	code?: string | null,
+};
+
+/**  The page to sign in on, and the code to type there when the provider gives one. */
+export type AccountLoginPage_Serialize = {
+	url: string,
+	code: string | null,
+};
+
 /**  One row of `agent --account-usage`. */
 export type AccountUsage = AccountUsage_Serialize | AccountUsage_Deserialize;
 

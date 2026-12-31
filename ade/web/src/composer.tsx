@@ -2274,6 +2274,7 @@ export function Composer({
           cloneReason={cloneReason}
           missingAgent={missingAgent}
           providers={providers}
+          addProvider={served && windowAction ? () => void runCommand("/login") : providers}
           retry={retry}
           // The window says "no request" with undefined (`openRequest`), not with null.
           request={!!request}
@@ -2397,6 +2398,8 @@ type SurfaceProps = {
   cloneReason: string | null;
   missingAgent: boolean;
   providers?: () => void;
+  /** Adds an account beside the thread; another agent's thread goes to the settings instead. */
+  addProvider?: () => void;
   retry: () => void;
   request: boolean;
   rich: boolean;
@@ -2466,6 +2469,7 @@ function Surface({
   cloneReason,
   missingAgent,
   providers,
+  addProvider,
   retry,
   request,
   rich,
@@ -2617,7 +2621,7 @@ function Surface({
       chatgpt={chatgpt}
       onAgent={onAgent}
       onOption={onOption}
-      onProviders={providers}
+      onProviders={addProvider}
     />
   );
   const answerFocus = () => {

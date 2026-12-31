@@ -134,7 +134,7 @@ const KEYS: [&str; 43] = [
 
 pub(super) const USAGE_FLAG: &str = "--account-usage";
 
-fn public(value: &str) -> bool {
+pub(super) fn public(value: &str) -> bool {
     !value.trim().is_empty() && !value.contains(char::is_control) && ade_core::log::redact(value) == value
 }
 

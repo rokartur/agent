@@ -57,7 +57,7 @@ const ProviderAuthTerminal = lazy(async () => ({
   default: (await import("./provider-auth-terminal")).ProviderAuthTerminal,
 }));
 const ProvidersPage = lazy(async () => ({ default: (await import("./providers-page")).ProvidersPage }));
-const AddProvider = lazy(async () => ({ default: (await import("./providers-page")).AddProvider }));
+const AddProviderDialog = lazy(() => import("./add-provider-dialog"));
 
 /** The providers page's keys, so both pages share one check of each agent. */
 export const PROVIDERS_KEY = ["providers"] as const;
@@ -769,20 +769,7 @@ export function AgentsSection({
             {terminal !== null ? (
               <ProviderAuthTerminal command={terminal.command} onClose={() => closeTerminalFor(terminal.id)} />
             ) : null}
-            {adding ? (
-              <AddProvider
-                open
-                onClose={() => setAdding(false)}
-                onAdd={async (name, command) => {
-                  try {
-                    client.setQueryData(PROVIDERS_KEY, await providerChange({ type: "add_custom", name, command }));
-                    return "";
-                  } catch (error) {
-                    return onboardingError(error);
-                  }
-                }}
-              />
-            ) : null}
+            {adding ? <AddProviderDialog searching close={() => setAdding(false)} /> : null}
           </Suspense>
           <ProvidersDialog
             open={details}

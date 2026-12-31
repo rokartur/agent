@@ -4,6 +4,7 @@
 //! keeps every other key, so the terminal and the window see one configuration. Contract:
 //! `plans/ade-t3-evidence/tool-settings.md`.
 
+pub mod account_login;
 mod device_accounts;
 pub mod documents;
 mod files;

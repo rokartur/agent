@@ -2,39 +2,34 @@ import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogHeader, DialogPopup, DialogBody } from "@rokartur/ui/dialog";
 import { Input } from "@rokartur/ui/input";
 import { invoke } from "@tauri-apps/api/core";
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { DeviceAccounts, DeviceAccountEdit, DeviceLogin, DeviceAccount } from "./bindings";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import AddProviderDialog from "./add-provider-dialog";
+import type { DeviceAccounts, DeviceAccountEdit, DeviceAccount } from "./bindings";
 import { useTranslation } from "./internationalization";
 import { sessionAction } from "./ipc";
-import { providerAuthCommand } from "./providers-ipc";
-import type { TerminalCommand } from "./providers";
 import { composing } from "./keys";
 
-const Terminal = lazy(async () => ({ default: (await import("./provider-auth-terminal")).ProviderAuthTerminal }));
 const load = (change: DeviceAccountEdit | null) => invoke<DeviceAccounts>("device_accounts", { change });
 export type AccountMode = "/login" | "/logout" | "/usagefleet";
 
-export default function DeviceAccountDialog({
-  mode,
-  session,
-  close,
-}: {
-  mode: AccountMode;
-  session?: string;
-  close: () => void;
-}) {
+type Props = { mode: AccountMode; session?: string; close: () => void };
+
+/** What an account command of a thread opens. */
+export default function DeviceAccountDialog({ mode, session, close }: Props) {
+  if (mode === "/login") return <AddProviderDialog session={session} close={close} />;
+  return <SavedAccounts mode={mode} session={session} close={close} />;
+}
+
+/** Removes an account, or gives a UsageFleet pool a new token. */
+function SavedAccounts({ mode, session, close }: Props) {
   const t = useTranslation();
   const [view, setView] = useState<DeviceAccounts>();
-  const [choice, choose] = useState<DeviceLogin>();
   const [account, pick] = useState<DeviceAccount>();
-  const [terminal, setTerminal] = useState<TerminalCommand>();
   const [error, fail] = useState("");
   const [result, done] = useState("");
   const [busy, working] = useState(false);
-  const [replace, confirm] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const saving = useRef(false);
-  const login = mode === "/login";
   const logout = mode === "/logout";
   const rows = view?.accounts.filter((a) => logout || a.pool) ?? [];
   useEffect(() => {
@@ -54,9 +49,9 @@ export default function DeviceAccountDialog({
   const first = () => root.current?.querySelector<HTMLElement>("input,button") ?? null;
   // Before the step is painted, never a frame later: a token typed on a slow computer would land in the server's field.
   useLayoutEffect(() => {
-    if (!terminal) first()?.focus();
+    first()?.focus();
     // "Done" takes the focus only once the session has the accounts.
-  }, [view, terminal, choice, account, result, result !== "" && busy]);
+  }, [view, account, result, result !== "" && busy]);
   const sync = async () => {
     if (!session) return;
     try {
@@ -81,26 +76,6 @@ export default function DeviceAccountDialog({
       working(false);
     }
   };
-  const other = async () => {
-    try {
-      setTerminal(await providerAuthCommand("agent-serve", "", "login"));
-    } catch (cause) {
-      fail(String(cause));
-    }
-  };
-  if (terminal)
-    return (
-      <Suspense fallback={null}>
-        <Terminal
-          command={terminal}
-          onClose={() => {
-            setTerminal(undefined);
-            done("Sign-in closed. Check saved accounts with /account.");
-            void sync();
-          }}
-        />
-      </Suspense>
-    );
   return (
     <Dialog
       open
@@ -139,67 +114,23 @@ export default function DeviceAccountDialog({
               </>
             ) : !view ? (
               !error && <p role="status">Reading accounts…</p>
-            ) : choice || account ? (
+            ) : account ? (
               <form
                 className="space-y-3"
                 autoComplete="off"
-                onChange={() => confirm(false)}
                 onSubmit={(event) => {
                   event.preventDefault();
                   const data = new FormData(event.currentTarget);
-                  const value = (key: string) => String(data.get(key) ?? "").trim();
-                  if (choice) {
-                    const name = value("name");
-                    if (!replace && view.accounts.some((a) => a.provider === "usagefleet" && a.name === name)) {
-                      confirm(true);
-                      return;
-                    }
-                    void submit(
-                      {
-                        type: "login",
-                        plugin: choice.plugin,
-                        method: choice.name,
-                        server: value("server"),
-                        name,
-                        token: value("token"),
-                        replace,
-                      },
-                      "Saved UsageFleet account " + name + ".",
-                    );
-                  } else if (account)
-                    void submit(
-                      { type: "rotate", name: account.name, server: account.server, token: value("token") },
-                      "Updated the token for " + account.name + ".",
-                    );
+                  const token = String(data.get("token") ?? "").trim();
+                  void submit(
+                    { type: "rotate", name: account.name, server: account.server, token },
+                    "Updated the token for " + account.name + ".",
+                  );
                 }}
               >
-                {choice ? (
-                  <>
-                    <p>
-                      {choice.name} · {choice.plugin}
-                    </p>
-                    <Input
-                      required
-                      label="UsageFleet server"
-                      name="server"
-                      defaultValue={choice.url}
-                      autoComplete="off"
-                      spellCheck={false}
-                    />
-                    <Input
-                      required
-                      label="Account name"
-                      name="name"
-                      defaultValue="usagefleet"
-                      autoComplete="off"
-                      spellCheck={false}
-                    />
-                  </>
-                ) : (
-                  <p>
-                    {account?.name} · {account?.server}
-                  </p>
-                )}
+                <p>
+                  {account.name} · {account.server}
+                </p>
                 <Input
                   required
                   label="UsageFleet device token"
@@ -208,24 +139,10 @@ export default function DeviceAccountDialog({
                   autoComplete="new-password"
                   spellCheck={false}
                 />
-                {replace && <p role="alert">This account already exists. Press Enter again to replace it.</p>}
                 <Button type="submit" disabled={busy}>
-                  {replace ? "Replace account" : choice ? "Save account" : "Update token"}
+                  Update token
                 </Button>
               </form>
-            ) : login ? (
-              <>
-                <h3>Account (subscription)</h3>
-                {view.methods.map((method, index) => (
-                  <Button data-login-option="" variant="secondary" key={index} onClick={() => choose(method)}>
-                    {method.name} · {method.plugin}
-                  </Button>
-                ))}
-                <Button data-login-option="" variant="secondary" onClick={() => void other()}>
-                  Other subscriptions and API keys
-                </Button>
-                <p className="text-secondary">For browser sign-in, Ctrl+Y copies the login address from the CLI.</p>
-              </>
             ) : (
               <>
                 <p>
