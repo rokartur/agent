@@ -116,7 +116,7 @@ impl FileWatch {
         Self { wake, stopped, ignored }
     }
 
-    /// The files and folders git ignores, as the last listing found them.
+    /// The files and folders a rule of git ignores, as the last listing found them.
     pub fn ignore(&self, paths: HashSet<PathBuf>) {
         *self.ignored.lock().unwrap() = paths;
     }
@@ -145,7 +145,7 @@ mod tests {
             let watch = FileWatch::start(repo, move |listed| {
                 let _ = send.send(listed);
             });
-            watch.ignore(crate::files::read(repo).unwrap().ignored.iter().map(|name| repo.join(name)).collect());
+            watch.ignore(crate::files::read(repo).unwrap().by_rule.iter().map(|name| repo.join(name)).collect());
             std::thread::sleep(Duration::from_millis(2300));
             settle(&wakes);
             std::fs::write(repo.join("target/debug/proof"), "x").unwrap();
@@ -168,15 +168,15 @@ mod tests {
             std::fs::create_dir_all(repo.join(name).parent().unwrap()).unwrap();
             std::fs::write(repo.join(name), format!("{:?}", Instant::now())).unwrap();
         };
-        for name in ["target/debug/a.o", "out/kept", "out/deep/a.o"] {
+        for name in ["target/debug/a.o", "out/kept", "out/deep/a.o", "logs/a.log"] {
             write(name);
         }
-        std::fs::write(repo.join(".gitignore"), "target/\nout/\n").unwrap();
+        std::fs::write(repo.join(".gitignore"), "target/\nout/\n*.log\n").unwrap();
         git(&repo, &["add", "--force", "out/kept", ".gitignore"]).unwrap();
         let (_watch, wakes) = watch(&repo);
 
-        // A file added by force stays listed, and so does what was not ignored when the folder was last listed.
-        for name in ["README.md", "out/kept", ".gitignore", "new/a", "target.txt"] {
+        // A file added by force stays listed, and `logs` holds only ignored files but no rule names it.
+        for name in ["README.md", "out/kept", "logs/new.txt", ".gitignore", "new/a", "target.txt"] {
             write(name);
             assert_eq!(wakes.recv_timeout(SOON), Ok(true), "{name}");
             settle(&wakes);

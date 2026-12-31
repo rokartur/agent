@@ -156,15 +156,18 @@ impl Change {
 pub struct Listing {
     pub paths: Vec<String>,
     pub changes: HashMap<String, Change>,
-    /// Ignored files and folders (`target/`), whose writes change nothing here. One with a tracked file inside is not named.
+    /// Ignored files and folders (`target/`). A folder with a tracked file inside is not named, one whose files all
+    /// happen to be ignored (`logs/` of `*.log`) is.
     pub ignored: Vec<String>,
+    /// The `ignored` ones a rule matches: a new file inside is ignored too, so the watcher need not list at once.
+    pub by_rule: Vec<String>,
 }
 
 /// The listing, the status of each changed file, and what git ignores. Outside a repository every file under `cwd`.
 pub fn read(cwd: &Path) -> Result<Listing, String> {
     let paths = list(cwd)?;
     let Ok(status) = workspace::git(cwd, &["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames", "--", "."]) else {
-        return Ok(Listing { paths, changes: HashMap::new(), ignored: vec!["node_modules/".into()] });
+        return Ok(Listing { paths, changes: HashMap::new(), ignored: vec!["node_modules/".into()], by_rule: vec!["node_modules/".into()] });
     };
     // Porcelain always names paths relative to the repository root, even
     // with an explicit pathspec. The tree and editor use the session root.
@@ -180,7 +183,10 @@ pub fn read(cwd: &Path) -> Result<Listing, String> {
         })
         .collect();
     let ignored = workspace::git(cwd, &["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"])?;
-    Ok(Listing { paths, changes, ignored: ignored.split('\0').filter(|path| !path.is_empty()).map(String::from).collect() })
+    // `--no-index`: no tracked file is among them, and Git would look for each in the whole index.
+    let by_rule = workspace::run(workspace::git_command(cwd, &["check-ignore", "--no-index", "-z", "--stdin"]), Some(ignored.as_bytes()), workspace::LOCAL_LIMIT)?;
+    let names = |listed: &str| listed.split('\0').filter(|path| !path.is_empty()).map(String::from).collect();
+    Ok(Listing { paths, changes, ignored: names(&ignored), by_rule: names(&String::from_utf8_lossy(&by_rule.stdout)) })
 }
 
 /// Tracked files and untracked ones not ignored, dot folders such as `.claude/` and `.agents/` included. Outside a
