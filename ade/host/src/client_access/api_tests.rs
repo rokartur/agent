@@ -396,6 +396,30 @@ fn a_code_pairs_one_browser_once_and_its_token_is_a_cookie_no_script_reads() {
     assert!(response.header("Set-Cookie").unwrap().ends_with("; Secure"));
 }
 
+/// Compressed, an answer's size tells how much of it repeats: one with a token, a cookie or a code goes as it is.
+#[test]
+fn a_methods_answer_is_compressed_and_one_that_carries_a_token_is_not() {
+    let lab = Lab::new();
+    let scopes = [Scope::Read, Scope::Operate, Scope::SourceControl, Scope::Diagnostics, Scope::Files];
+    let gzip = |request: Request| lab.send(request.header("Accept-Encoding", "gzip")).2;
+    for bearer in [true, false] {
+        let paired = gzip(request("POST", "pair").json(json!({"code": lab.code(&scopes), "label": "Phone", "bearer": bearer})));
+        assert_eq!((paired.status, paired.header("Content-Encoding")), (200, None));
+        assert!(paired.body.len() > 1024, "large enough to be compressed otherwise");
+    }
+    let cookie = lab.browser(&scopes);
+    let me = gzip(request("GET", "me").cookie(&cookie));
+    assert!(me.header("Set-Cookie").is_some() && me.header("Content-Encoding").is_none() && me.body.len() > 1024);
+
+    let records = || request("POST", "call/session_records").cookie(&cookie).json(json!({"id": "open", "text": "a word ".repeat(1000)}));
+    let (_, plain, response) = lab.send(records());
+    assert_eq!((response.header("Content-Encoding"), response.header("Vary")), (None, Some("Accept-Encoding")));
+    let packed = gzip(records());
+    assert_eq!((packed.header("Content-Encoding"), packed.header("Vary"), packed.header("Cache-Control")), (Some("gzip"), Some("Accept-Encoding"), Some("no-store")));
+    assert!(packed.body.len() * 10 < response.body.len());
+    assert_eq!(serde_json::from_reader::<_, Value>(flate2::read::GzDecoder::new(&packed.body[..])).unwrap(), plain);
+}
+
 #[test]
 fn a_cookie_alone_changes_nothing_without_the_pages_own_header() {
     let lab = Lab::new();

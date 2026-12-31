@@ -4,7 +4,7 @@
 //! API, as the client it is. The window's own page (`index.html`) is not among them.
 
 use super::api::Context;
-use super::http::{Head, Response};
+use super::http::{Head, Response, gzip};
 
 const PAIR_HTML: &str = include_str!("pair.html");
 const PAIR_CSS: &str = include_str!("pair.css");
@@ -96,11 +96,15 @@ pub fn serve(context: &Context, head: &Head) -> Response {
         Served::Page => match context.asset(MOBILE) {
             Some((bytes, _)) => html(bytes, MOBILE_CSP),
             None => html(PAIR_HTML.as_bytes().to_vec(), PAIR_CSP),
-        },
-        Served::Own(mime, text) => Response::bytes(mime, text.as_bytes().to_vec()).with("Cache-Control", "no-cache"),
+        }
+        .packed(head, gzip),
+        Served::Own(mime, text) => Response::bytes(mime, text.as_bytes().to_vec()).with("Cache-Control", "no-cache").packed(head, gzip),
         Served::Bundle(path) => match context.asset(&path) {
             Some((bytes, guessed)) => {
-                let response = Response::bytes(&mime_of(&path, &guessed), bytes).with("Cache-Control", if path.starts_with("assets/") { HASHED } else { "no-cache" });
+                let hashed = path.starts_with("assets/");
+                let response = Response::bytes(&mime_of(&path, &guessed), bytes)
+                    .with("Cache-Control", if hashed { HASHED } else { "no-cache" })
+                    .packed(head, |body| if hashed { context.packed(&path, body) } else { gzip(body) });
                 // A page of the bundle gets the page's rules, whichever name it has.
                 if path.ends_with(".html") { response.with("Content-Security-Policy", MOBILE_CSP) } else { response }
             }
@@ -146,11 +150,11 @@ mod tests {
     }
 
     fn get(context: &Context, path: &str) -> Response {
-        post(context, "GET", path)
+        ask(context, "GET", path, "")
     }
 
-    fn post(context: &Context, method: &str, path: &str) -> Response {
-        let request = format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:4000\r\n\r\n");
+    fn ask(context: &Context, method: &str, path: &str, headers: &str) -> Response {
+        let request = format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:4000\r\n{headers}\r\n");
         let head = crate::client_access::http::read_head(&mut request.as_bytes()).unwrap();
         serve(context, &head)
     }
@@ -213,5 +217,27 @@ mod tests {
         }
         assert_eq!(get(&context, "/assets/missing.js").status, 404);
         assert_eq!(get(&context, "/mobile-share").status, 404, "the share target is the service worker's");
+    }
+
+    #[test]
+    fn a_page_and_its_scripts_are_compressed_for_a_client_that_takes_it() {
+        let root = tempfile::tempdir().unwrap();
+        let context = context(root.path(), &[("mobile.html", PAIR_JS), ("mobile-sw.js", PAIR_JS), ("assets/a-1.js", PAIR_JS), ("assets/b-1.js", PAIR_CSS), ("assets/a-1.woff2", PAIR_JS)]);
+        let gzip = "Accept-Encoding: gzip, br\r\n";
+        // Twice: a hashed file is kept from its first use, under its own name.
+        for (path, text) in [("/", PAIR_JS), ("/mobile-sw.js", PAIR_JS), ("/client-access/pair.css", PAIR_CSS), ("/assets/a-1.js", PAIR_JS), ("/assets/b-1.js", PAIR_CSS)].repeat(2) {
+            let (plain, packed, head) = (get(&context, path), ask(&context, "GET", path, gzip), ask(&context, "HEAD", path, gzip));
+            assert_eq!((plain.header("Content-Encoding"), plain.header("Vary")), (None, Some("Accept-Encoding")), "{path}");
+            assert_eq!(String::from_utf8_lossy(&plain.body), text, "{path}");
+            assert_eq!((packed.header("Content-Encoding"), packed.header("Vary")), (Some("gzip"), Some("Accept-Encoding")), "{path}");
+            for name in ["Content-Type", "Cache-Control", "Content-Security-Policy"] {
+                assert_eq!(packed.header(name), plain.header(name), "{path} {name}");
+            }
+            let mut unpacked = String::new();
+            std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(&packed.body[..]), &mut unpacked).unwrap();
+            assert_eq!(unpacked, text, "{path}");
+            assert_eq!((&head.headers, head.body.len()), (&packed.headers, packed.body.len()), "a HEAD request learns the length a GET gets: {path}");
+        }
+        assert_eq!(ask(&context, "GET", "/assets/a-1.woff2", gzip).header("Content-Encoding"), None);
     }
 }

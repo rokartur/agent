@@ -249,6 +249,8 @@ pub struct Context {
     privacy: Mutex<HashMap<String, bool>>,
     backend: RwLock<Option<Arc<dyn Backend>>>,
     assets: RwLock<Option<Assets>>,
+    /// The bundle's hashed files as they are sent compressed, each made once: at most what the bundle holds of them.
+    packed: Mutex<HashMap<String, Vec<u8>>>,
     routes: RwLock<Vec<Arc<dyn Routes>>>,
     /// Told when what the owner's settings show changed: a device paired, connected, left or expired.
     changed: RwLock<Option<Box<dyn Fn() + Send + Sync>>>,
@@ -305,6 +307,7 @@ impl Context {
             privacy: Mutex::default(),
             backend: RwLock::default(),
             assets: RwLock::default(),
+            packed: Mutex::default(),
             routes: RwLock::default(),
             changed: RwLock::default(),
             // An id needs no secrecy; without random bytes the time still tells one start from the next.
@@ -347,6 +350,11 @@ impl Context {
 
     pub fn asset(&self, path: &str) -> Option<(Vec<u8>, String)> {
         self.assets.read().unwrap().as_ref().and_then(|assets| assets(path))
+    }
+
+    /// Hashed file `path` of the bundle, compressed. Its name changes with its content, so one kept never goes stale.
+    pub fn packed(&self, path: &str, body: &[u8]) -> Vec<u8> {
+        self.packed.lock().unwrap().entry(path.to_string()).or_insert_with(|| http::gzip(body)).clone()
     }
 
     /// Whether `session` is private, or unknown, which is the same from outside. A private session stays private;
@@ -982,7 +990,7 @@ fn rpc(gate: &Gate<'_>, head: &mut Head, body: &mut dyn Read, client: &Client, n
         return lacking(method.scope);
     }
     match head.json(body, MAX_JSON_BYTES).and_then(|params| gate.call(client, name, params)) {
-        Ok(reply) => replied(reply),
+        Ok(reply) => replied(reply).packed(head, http::gzip),
         Err(refused) => refused,
     }
 }
