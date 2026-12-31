@@ -71,29 +71,41 @@ impl Summary {
     /// The reply is the last unbroken run of agent text: a tool call or thought before it ends it, and a prompt after it
     /// leaves none.
     fn add(&mut self, records: &[Record]) {
-        for record in records {
+        // Copied once at the end: the older replies of a long conversation are not.
+        let mut run = 0..0;
+        for (at, record) in records.iter().enumerate() {
             if matches!(record.event, Event::Replay) {
                 *self = Self { handoff: self.handoff, ..Self::default() };
+                run = 0..0;
                 continue;
             }
             self.started.get_or_insert(record.at);
             match &record.event {
-                Event::AgentText { text } => {
+                Event::AgentText { .. } => {
                     if !self.replying {
                         self.reply = String::new();
+                        run.start = at;
                     }
-                    self.reply.push_str(text);
+                    run.end = at + 1;
                     self.replying = true;
                     continue;
                 }
                 // A background agent reports at any moment, also in the middle of the reply.
                 Event::Agents { .. } => continue,
-                Event::User { .. } | Event::TurnStart => self.reply = String::new(),
+                Event::User { .. } | Event::TurnStart => {
+                    self.reply = String::new();
+                    run = 0..0;
+                }
                 Event::TurnEnd { .. } => self.ended = Some(record.at),
                 Event::Handoff { .. } => self.handoff = true,
                 _ => {}
             }
             self.replying = false;
+        }
+        for record in &records[run] {
+            if let Event::AgentText { text } = &record.event {
+                self.reply.push_str(text);
+            }
         }
     }
 }
