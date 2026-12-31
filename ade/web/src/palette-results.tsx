@@ -9,9 +9,10 @@ import {
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
 import { cn } from "cn";
 import { motion } from "motion/react";
-import { useCallback, useLayoutEffect, useState, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, type ReactNode } from "react";
 import { icons, surface, toolbar } from "virtual:icons";
 import type { IconName, SurfaceIcon, ToolbarIcon } from "../icons";
+import { useAppearance } from "./appearance";
 import { brands } from "./brands";
 import { Brand, Icon, SurfaceGlyph, ToolbarGlyph } from "./icon";
 import { useTranslation } from "./internationalization";
@@ -111,15 +112,15 @@ export const drawnRows = (range: Range, kept: number[]) =>
 export function PaletteList({ empty }: { empty?: string }) {
   const t = useTranslation();
   const { filtered, groups, safeActiveIndex, listRef, inputId } = useCommandPalette().state;
-  const [rem] = useState(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
+  const rem = useAppearance().shown.fontSizeInterface;
   // A heading is a part of its first row, so that the two are drawn together.
   const above = new Map([...groups.values()].map((rows, at) => [rows[0]!.index, HEADING + (at && GROUP_GAP)]));
   const virtual = useVirtualizer({
     count: filtered.length,
     getScrollElement: () => listRef.current,
     estimateSize: (index) => rem * ((above.get(index) ?? 0) + rowHeight(filtered[index] as Entry)),
-    // The old heights stay until this function changes, so a new list of the same length needs a new one.
-    getItemKey: useCallback((index: number) => filtered[index]!.id, [filtered]),
+    // The old heights stay until this function changes, so a new list or font size needs a new one.
+    getItemKey: useCallback((index: number) => filtered[index]!.id, [filtered, rem]),
     overscan: 10,
     initialRect: { width: 0, height: 330 },
     // The field names the lit row, and mod-1 to mod-9 count the first nine in the page.

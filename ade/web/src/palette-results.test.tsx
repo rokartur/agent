@@ -1,14 +1,14 @@
 import { CommandPaletteRoot, type CommandItem } from "@rokartur/ui/command-palette";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, expect, test, vi } from "vitest";
+import { expect, test, vi } from "vitest";
 import type { Entry } from "./palette-model";
 import { drawnRows, PaletteList } from "./palette-results";
 
-afterEach(() => vi.unstubAllGlobals());
+const shown = vi.hoisted(() => ({ fontSizeInterface: 16 }));
+vi.mock("./appearance", () => ({ useAppearance: () => ({ shown }) }));
 
 function draw(items: Entry[], fontSize = 16) {
-  vi.stubGlobal("document", { documentElement: null });
-  vi.stubGlobal("getComputedStyle", () => ({ fontSize: `${fontSize}px` }));
+  shown.fontSizeInterface = fontSize;
   const markup = renderToStaticMarkup(
     <CommandPaletteRoot items={items as CommandItem[]}>
       <PaletteList />
