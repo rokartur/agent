@@ -138,13 +138,7 @@ impl Agent {
         if let Some(reason) = self.stopped(name, input) {
             return (reason, true);
         }
-        if name == "Bash"
-            && crate::process::Shell::active() == crate::process::Shell::Bash
-            && !self.in_script
-            // Read runs outside the sandbox, so it would open a path that asks.
-            && !(self.sandbox.enabled() && !self.sandbox.ask.is_empty())
-            && let Some(read) = guard::file_read(input["command"].as_str().unwrap_or_default())
-        {
+        if let Some(read) = self.runs_as_read(name, input) {
             let (output, is_error) = self.run_tool(id, "Read", &read, &[], emit);
             return (format!("Ran as read, so these anchors are what edits use.\n{output}"), is_error);
         }
@@ -241,6 +235,16 @@ impl Agent {
             }
         }
         (output, is_error)
+    }
+
+    /// The Read input that runs in place of a Bash call which only prints files; None when the call goes on as it is.
+    pub(super) fn runs_as_read(&self, name: &str, input: &Value) -> Option<Value> {
+        let replaced = name == "Bash"
+            && crate::process::Shell::active() == crate::process::Shell::Bash
+            && !self.in_script
+            // Read runs outside the sandbox, so it would open a path that asks.
+            && !(self.sandbox.enabled() && !self.sandbox.ask.is_empty());
+        if replaced { guard::file_read(input["command"].as_str().unwrap_or_default()) } else { None }
     }
 
     /// Why the turn's state keeps a call from running: the user stopped the turn, or plan mode blocks the call.

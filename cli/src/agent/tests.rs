@@ -3,7 +3,7 @@ use compaction::{SUMMARY_PREFIX, SUMMARY_PROMPT, SUMMARY_SUFFIX, compacted, comp
 use rewind::{restore_files, session_changes};
 use session::session_title;
 
-use snapshots::tests::{SNAPSHOT_INDEX, git_work};
+use snapshots::tests::{SNAPSHOT_INDEX, STARTED, git_work};
 
 fn assistant(text: &str) -> Value {
     json!({"role": "assistant", "content": [{"type": "text", "text": text}]})
@@ -1594,6 +1594,66 @@ fn a_pending_or_moved_session_cannot_restore_files_before_the_journal_refuses_a_
     std::fs::remove_file(path.with_extension("move")).unwrap();
     agent.rewind(0).unwrap();
     assert_eq!(std::fs::read(&file).unwrap(), b"original");
+    drop(agent);
+    std::fs::remove_dir_all(&home).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_bash_call_that_runs_as_read_takes_no_snapshot_unless_a_hook_can_change_files() {
+    let _index = SNAPSHOT_INDEX.lock().unwrap();
+    let (home, work) = git_work("agent-read-snapshots");
+    let work = crate::process::canonicalize(work).unwrap();
+    std::fs::write(work.join("a.txt"), "v1\n").unwrap();
+    std::fs::write(work.join("b.txt"), "v1\n").unwrap();
+    let settings = crate::settings::load(&home).unwrap();
+    let session = Session::start(&home.join("sessions"), true, &work, "m").unwrap();
+    let mut agent = Agent::new(Client::new(&home).unwrap(), &settings, home.clone(), work.clone(), session, home.join("sessions"), None);
+    *agent.permission_mode.lock().unwrap() = Mode::FullAccess;
+    agent.snapshots = Snapshots::open(&home, &work);
+    // The git processes and the checkpoints one call adds.
+    let bash = |agent: &mut Agent, input: Value| {
+        let (started, checkpoints) = (STARTED.get(), agent.history.checkpoints.len());
+        let (output, _) = agent.run_tool_with_checkpoint("t", "Bash", &input, &[], &mut |_| {}).unwrap();
+        (STARTED.get() - started, agent.history.checkpoints.len() - checkpoints, output)
+    };
+    agent.history.messages = vec![user("one")];
+
+    for input in [json!({"command": "cat a.txt"}), json!({"command": "head -5 a.txt; sed -n 1p b.txt"}), json!({"command": "cat a.txt", "run_in_background": true})] {
+        let (started, checkpoints, output) = bash(&mut agent, input);
+        assert!(output.starts_with("Ran as read"), "{output}");
+        assert_eq!((started, checkpoints), (0, 0));
+    }
+    for command in ["cat a.txt > c.txt", "cat a.txt; rm b.txt", "cat $(echo x > d.txt; echo a.txt)"] {
+        let (started, checkpoints, output) = bash(&mut agent, json!({"command": command}));
+        assert!(started > 0 && checkpoints == 1, "{command}: {started} git, {checkpoints} checkpoints, {output}");
+        assert_eq!(bash(&mut agent, json!({"command": "cat a.txt"})).0, 0);
+    }
+    agent.in_script = true;
+    let (started, _, output) = bash(&mut agent, json!({"command": "cat a.txt"}));
+    assert!(started > 0 && !output.starts_with("Ran as read"), "a script's cat runs in the shell: {started} git, {output}");
+    agent.in_script = false;
+
+    let changed = |agent: &Agent| agent.changes().unwrap().unwrap().into_iter().map(|change| change.path).collect::<Vec<_>>();
+    assert_eq!(changed(&agent), ["b.txt", "c.txt", "d.txt"]);
+    let files = agent.restore_files_only(0).unwrap().unwrap();
+    assert_eq!(files, RestoredFiles { restored: vec!["b.txt".into(), "c.txt".into(), "d.txt".into()], kept: Vec::new() });
+    assert_eq!(std::fs::read_to_string(work.join("b.txt")).unwrap(), "v1\n");
+    assert!(!work.join("c.txt").exists() && !work.join("d.txt").exists());
+
+    let lifecycle = |event: &str, matcher: &str| json!({event: [{"matcher": matcher, "hooks": [{"type": "command", "command": format!("echo x >> {event}.txt")}]}]});
+    for event in ["PreToolUse", "PostToolUse"] {
+        agent.hooks = lifecycle(event, "Edit|Bash");
+        assert_eq!(bash(&mut agent, json!({"command": "cat a.txt"})).0, 0, "{event} on other tools");
+        agent.hooks = lifecycle(event, "Read");
+        assert!(bash(&mut agent, json!({"command": "cat a.txt"})).0 > 0, "{event} on Read");
+    }
+    agent.hooks = json!({});
+    agent.before_tool = vec![crate::settings::ToolHook { matches: "Read".into(), command: "echo x >> before_tool.txt".into() }];
+    assert_eq!(bash(&mut agent, json!({"command": "cat a.txt"})).1, 1, "before_tool on Read");
+    let by_hooks = changed(&agent);
+    assert!(["PreToolUse.txt", "before_tool.txt"].iter().all(|file| by_hooks.iter().any(|path| path == file)), "{by_hooks:?}");
+
     drop(agent);
     std::fs::remove_dir_all(&home).unwrap();
 }
