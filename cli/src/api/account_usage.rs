@@ -82,7 +82,7 @@ mod tests {
     use super::*;
 
     fn account(name: &str, id: &str) -> Account {
-        let tokens = Tokens { access: "secret-access".into(), refresh: "secret-refresh".into(), expires: 1, account_id: Some(id.into()) };
+        let tokens = Tokens { access: "secret-access".into(), refresh: "secret-refresh".into(), expires: 1, account_id: Some(id.into()), enterprise: None };
         Account { provider: "anthropic".into(), name: name.into(), secret: Secret::OAuth(tokens) }
     }
 

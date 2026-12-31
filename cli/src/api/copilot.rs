@@ -10,9 +10,6 @@ use super::oauth::{self, Tokens};
 pub const PROVIDER: &str = "github-copilot";
 /// The VS Code Copilot Chat app, the client id pi and opencode sign in with.
 const CLIENT_ID: &str = "Iv1.b507a08c87ecfe98";
-const DEVICE_CODE_URL: &str = "https://github.com/login/device/code";
-const ACCESS_TOKEN_URL: &str = "https://github.com/login/oauth/access_token";
-const COPILOT_TOKEN_URL: &str = "https://api.github.com/copilot_internal/v2/token";
 const DEFAULT_BASE: &str = "https://api.individual.githubcopilot.com";
 /// Copilot only serves editors it knows.
 pub const HEADERS: [(&str, &str); 5] = [
@@ -23,19 +20,33 @@ pub const HEADERS: [(&str, &str); 5] = [
     ("x-github-api-version", "2026-06-01"),
 ];
 
-pub fn start() -> Result<Device, String> {
-    device::start(PROVIDER, DEVICE_CODE_URL, &oauth::form(&[("client_id", CLIENT_ID), ("scope", "read:user")]))
+/// The `<company>.ghe.com` in what the user typed. A self-hosted GitHub server has no Copilot, and the account's tokens go
+/// to this host, so nothing else passes.
+pub fn enterprise_host(typed: &str) -> Option<String> {
+    let host = typed.trim().to_ascii_lowercase();
+    let host = host.strip_prefix("https://").unwrap_or(&host).trim_end_matches('/');
+    let company = host.strip_suffix(".ghe.com")?;
+    let named = !company.is_empty() && !company.starts_with('-') && !company.ends_with('-');
+    (named && company.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')).then(|| host.into())
+}
+
+/// Signs in at github.com, or at the `enterprise` host.
+pub fn start(enterprise: Option<&str>) -> Result<Device, String> {
+    let host = enterprise.unwrap_or("github.com");
+    device::start(PROVIDER, &format!("https://{host}/login/device/code"), &oauth::form(&[("client_id", CLIENT_ID), ("scope", "read:user")]))
 }
 
 /// Polls until the user approves the device, then trades the GitHub token for a Copilot one.
-pub fn finish(device: &Device, abort: &AtomicBool) -> Result<Tokens, String> {
-    let data = device::finish(device, ACCESS_TOKEN_URL, CLIENT_ID, abort)?;
-    refresh(data["access_token"].as_str().expect("device::finish returns a token"))
+pub fn finish(device: &Device, enterprise: Option<&str>, abort: &AtomicBool) -> Result<Tokens, String> {
+    let host = enterprise.unwrap_or("github.com");
+    let data = device::finish(device, &format!("https://{host}/login/oauth/access_token"), CLIENT_ID, abort)?;
+    refresh(data["access_token"].as_str().expect("device::finish returns a token"), enterprise)
 }
 
 /// A Copilot token for the GitHub token kept as `refresh`; it lasts about 30 minutes.
-pub fn refresh(github_token: &str) -> Result<Tokens, String> {
-    let mut request = super::models_agent().get(COPILOT_TOKEN_URL).header("authorization", format!("Bearer {github_token}")).header("accept", "application/json");
+pub fn refresh(github_token: &str, enterprise: Option<&str>) -> Result<Tokens, String> {
+    let url = format!("https://api.{}/copilot_internal/v2/token", enterprise.unwrap_or("github.com"));
+    let mut request = super::models_agent().get(url).header("authorization", format!("Bearer {github_token}")).header("accept", "application/json");
     for (name, value) in HEADERS {
         request = request.header(name, value);
     }
@@ -47,16 +58,16 @@ pub fn refresh(github_token: &str) -> Result<Tokens, String> {
     }
     let data: Value = serde_json::from_str(&text).map_err(|e| format!("Copilot token response is not JSON: {e}."))?;
     let (Some(access), Some(expires_at)) = (data["token"].as_str(), data["expires_at"].as_u64()) else { return Err("The Copilot token response is missing fields.".into()) };
-    Ok(Tokens { access: access.into(), refresh: github_token.into(), expires: expires_at * 1000, account_id: None })
+    Ok(Tokens { access: access.into(), refresh: github_token.into(), expires: expires_at * 1000, account_id: None, enterprise: enterprise.map(String::from) })
 }
 
-/// The API host the token names as `proxy-ep=proxy.…`, served at `api.…`.
-pub fn base_url(token: &str) -> String {
+/// The API host the token names as `proxy-ep=proxy.…`, served at `api.…`; without one, the host of the plan.
+pub fn base_url(token: &str, enterprise: Option<&str>) -> String {
     let proxy = token.split(';').find_map(|field| field.strip_prefix("proxy-ep="));
     // A hostname only: the token comes from GitHub, but the API key is sent wherever it points.
     match proxy.filter(|host| !host.is_empty() && host.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')) {
         Some(host) => format!("https://{}", host.strip_prefix("proxy.").map_or(host.to_string(), |rest| format!("api.{rest}"))),
-        None => DEFAULT_BASE.into(),
+        None => enterprise.map_or(DEFAULT_BASE.into(), |host| format!("https://copilot-api.{host}")),
     }
 }
 
@@ -107,9 +118,20 @@ mod tests {
 
     #[test]
     fn the_base_url_comes_from_the_token_and_only_as_a_hostname() {
-        assert_eq!(base_url("tid=1;exp=2;proxy-ep=proxy.business.githubcopilot.com;st=dotcom"), "https://api.business.githubcopilot.com");
-        assert_eq!(base_url("tid=1;exp=2"), DEFAULT_BASE);
-        assert_eq!(base_url("tid=1;proxy-ep=evil.com/x?"), DEFAULT_BASE);
+        assert_eq!(base_url("tid=1;exp=2;proxy-ep=proxy.business.githubcopilot.com;st=dotcom", None), "https://api.business.githubcopilot.com");
+        assert_eq!(base_url("tid=1;exp=2", None), DEFAULT_BASE);
+        assert_eq!(base_url("tid=1;proxy-ep=evil.com/x?", None), DEFAULT_BASE);
+        assert_eq!(base_url("tid=1;exp=2", Some("acme.ghe.com")), "https://copilot-api.acme.ghe.com");
+    }
+
+    #[test]
+    fn an_enterprise_host_is_a_company_on_ghe_com() {
+        for typed in ["acme.ghe.com", " https://Acme.ghe.com/ "] {
+            assert_eq!(enterprise_host(typed).as_deref(), Some("acme.ghe.com"));
+        }
+        for typed in ["", ".ghe.com", "github.acme.com", "evil.com/acme.ghe.com", "a.b.ghe.com", "acme.ghe.com.evil.com", "http://acme.ghe.com", "x@acme.ghe.com"] {
+            assert_eq!(enterprise_host(typed), None, "{typed}");
+        }
     }
 
     #[test]

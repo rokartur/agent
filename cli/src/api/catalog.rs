@@ -218,7 +218,7 @@ impl Client {
                 .header("authorization", format!("Bearer {}", tokens.access))
                 .header("anthropic-beta", "oauth-2025-04-20"),
             (Secret::OAuth(tokens), copilot::PROVIDER) => {
-                let mut request = http.get(format!("{}/models", copilot::base_url(&tokens.access))).header("authorization", format!("Bearer {}", tokens.access));
+                let mut request = http.get(format!("{}/models", copilot::base_url(&tokens.access, tokens.enterprise.as_deref()))).header("authorization", format!("Bearer {}", tokens.access));
                 for (name, value) in copilot::HEADERS {
                     request = request.header(name, value);
                 }

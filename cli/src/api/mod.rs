@@ -756,7 +756,7 @@ impl Client {
                 let refreshed = match slot.provider.as_str() {
                     "anthropic" => oauth::refresh_claude(&tokens.refresh),
                     "openai-codex" => oauth::refresh_codex(&tokens.refresh),
-                    copilot::PROVIDER => copilot::refresh(&tokens.refresh),
+                    copilot::PROVIDER => copilot::refresh(&tokens.refresh, tokens.enterprise.as_deref()),
                     xai::PROVIDER => xai::refresh(&tokens.refresh),
                     other => Err(format!("{other} has no OAuth refresh.")),
                 }
@@ -1019,7 +1019,7 @@ impl Client {
                 let body = openai_chat::request(request, id.strip_prefix("github-copilot/").unwrap_or(id));
                 let mut call = self
                     .http
-                    .post(format!("{}/chat/completions", copilot::base_url(&tokens.access)))
+                    .post(format!("{}/chat/completions", copilot::base_url(&tokens.access, tokens.enterprise.as_deref())))
                     .header("accept", "text/event-stream")
                     .header("authorization", format!("Bearer {}", tokens.access));
                 for (name, value) in copilot::HEADERS.into_iter().chain(copilot::request_headers(&body)) {

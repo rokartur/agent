@@ -96,6 +96,7 @@ pub fn load(home: &Path) -> Result<Vec<Account>, String> {
                     refresh: text("refresh")?,
                     expires: entry["expires"].as_u64().ok_or_else(|| broken(&format!("a {provider} entry has no expires")))?,
                     account_id: entry["accountId"].as_str().map(String::from),
+                    enterprise: entry["enterprise"].as_str().map(String::from),
                 }),
                 _ => return Err(broken(&format!("a {provider} entry has an unknown type"))),
             };
@@ -140,7 +141,7 @@ fn save(home: &Path, accounts: &[Account]) -> Result<(), String> {
             Secret::ApiKey(key) => json!({"name": account.name, "type": "api_key", "key": key}),
             Secret::Pool { url, token } => json!({"name": account.name, "type": "usagefleet", "url": url, "token": token}),
             Secret::Agy(_) => continue,
-            Secret::OAuth(t) => json!({"name": account.name, "type": "oauth", "access": t.access, "refresh": t.refresh, "expires": t.expires, "accountId": t.account_id}),
+            Secret::OAuth(t) => json!({"name": account.name, "type": "oauth", "access": t.access, "refresh": t.refresh, "expires": t.expires, "accountId": t.account_id, "enterprise": t.enterprise}),
         };
         match file[&account.provider].as_array_mut() {
             Some(list) => list.push(entry),
@@ -709,7 +710,7 @@ mod tests {
     #[test]
     fn file_round_trips_with_owner_only_access() {
         let home = std::env::temp_dir().join(format!("agent-accounts-{}", std::process::id()));
-        let tokens = Tokens { access: "a".into(), refresh: "r".into(), expires: 5, account_id: Some("acc".into()) };
+        let tokens = Tokens { access: "a".into(), refresh: "r".into(), expires: 5, account_id: Some("acc".into()), enterprise: Some("acme.ghe.com".into()) };
         let accounts = [
             Account { provider: "openai-codex".into(), name: "work".into(), secret: Secret::OAuth(tokens) },
             Account { provider: "anthropic".into(), name: "key".into(), secret: Secret::ApiKey("sk".into()) },

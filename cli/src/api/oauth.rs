@@ -9,6 +9,8 @@ use crate::process::now_ms;
 // Client ids, endpoints and scopes are pi-ai's (auth/oauth/anthropic.js and openai-codex.js).
 const CLAUDE_CLIENT_ID: &str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
 const CLAUDE_AUTHORIZE_URL: &str = "https://claude.ai/oauth/authorize";
+const CLAUDE_CONSOLE_AUTHORIZE_URL: &str = "https://platform.claude.com/oauth/authorize";
+const CLAUDE_CONSOLE_KEY_URL: &str = "https://api.anthropic.com/api/oauth/claude_cli/create_api_key";
 const CLAUDE_TOKEN_URL: &str = "https://platform.claude.com/v1/oauth/token";
 const CLAUDE_REDIRECT_URI: &str = "https://platform.claude.com/oauth/code/callback";
 const CLAUDE_SCOPES: &str = "org:create_api_key user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload";
@@ -31,6 +33,8 @@ pub struct Tokens {
     pub expires: u64,
     /// ChatGPT account read from the Codex access token, or the Claude account uuid from the token response.
     pub account_id: Option<String>,
+    /// The `<company>.ghe.com` a Copilot account signed in at; None is github.com.
+    pub enterprise: Option<String>,
 }
 
 /// Redacted, so a failing assert or a `{:?}` in a log never prints a token.
@@ -48,10 +52,12 @@ pub struct Pending {
     pub(crate) state: String,
 }
 
-pub fn start_claude() -> Pending {
+/// `method` is named as Claude Code's flag: `console` bills an Anthropic Console account, `sso` starts at the
+/// organization's sign-in, anything else is the subscription.
+pub fn start_claude(method: &str) -> Pending {
     let (verifier, challenge) = pkce();
     let state = random_hex(32);
-    let query = [
+    let mut query = vec![
         ("code", "true"),
         ("client_id", CLAUDE_CLIENT_ID),
         ("response_type", "code"),
@@ -61,7 +67,11 @@ pub fn start_claude() -> Pending {
         ("code_challenge_method", "S256"),
         ("state", &state),
     ];
-    Pending { url: format!("{CLAUDE_AUTHORIZE_URL}?{}", form(&query)), verifier, state }
+    if method == "sso" {
+        query.push(("login_method", "sso"));
+    }
+    let page = if method == "console" { CLAUDE_CONSOLE_AUTHORIZE_URL } else { CLAUDE_AUTHORIZE_URL };
+    Pending { url: format!("{page}?{}", form(&query)), verifier, state }
 }
 
 /// Exchanges the `code#state` Anthropic shows after sign-in.
@@ -77,6 +87,12 @@ pub fn finish_claude(pending: &Pending, pasted: &str) -> Result<Tokens, String> 
     claude_tokens(post(CLAUDE_TOKEN_URL, "application/json", &body.to_string())?)
 }
 
+/// The API key a Console sign-in is for: its tokens only make the key.
+pub fn claude_console_key(access: &str) -> Result<String, String> {
+    let data = post_as(CLAUDE_CONSOLE_KEY_URL, "application/json", "", Some(access))?;
+    data["raw_key"].as_str().filter(|key| !key.is_empty()).map(String::from).ok_or("Anthropic Console made no API key.".into())
+}
+
 pub fn refresh_claude(refresh: &str) -> Result<Tokens, String> {
     let body = json!({"grant_type": "refresh_token", "client_id": CLAUDE_CLIENT_ID, "refresh_token": refresh});
     // A debug build refreshes at the server a test names; a release build knows only Anthropic's.
@@ -89,7 +105,7 @@ fn claude_tokens(data: Value) -> Result<Tokens, String> {
         return Err("The token response is missing fields.".into());
     };
     let account_id = data["account"]["uuid"].as_str().map(String::from);
-    Ok(Tokens { access: access.into(), refresh: refresh.into(), expires: expires_at(expires_in), account_id })
+    Ok(Tokens { access: access.into(), refresh: refresh.into(), expires: expires_at(expires_in), account_id, enterprise: None })
 }
 
 /// `fresh` in api/mod.rs applies `REFRESH_MARGIN_MS`, so the stored expiry is the server's.
@@ -115,10 +131,11 @@ pub fn start_codex() -> Pending {
     Pending { url: format!("{CODEX_AUTHORIZE_URL}?{}", form(&query)), verifier, state }
 }
 
-/// Waits for the browser to reach the local callback, then exchanges its code. `abort` (Esc) gives up.
-pub fn finish_codex(pending: &Pending, abort: &AtomicBool) -> Result<Tokens, String> {
+/// Waits for the browser to reach the local callback, or for `paste` to bring the address it could not load, then
+/// exchanges its code. `abort` (Esc) gives up.
+pub fn finish_codex(pending: &Pending, paste: Option<&std::sync::mpsc::Receiver<String>>, abort: &AtomicBool) -> Result<Tokens, String> {
     let listener = TcpListener::bind(CODEX_CALLBACK_ADDRESS).map_err(|e| format!("Cannot listen on {CODEX_CALLBACK_ADDRESS} ({e}). Close the Codex CLI login and try again."))?;
-    let code = callback_code(&listener, "/auth/callback?", &pending.state, abort)?;
+    let code = callback_with_paste(&listener, "/auth/callback?", &pending.state, abort, paste)?;
     let body = form(&[("grant_type", "authorization_code"), ("client_id", CODEX_CLIENT_ID), ("code", &code), ("code_verifier", &pending.verifier), ("redirect_uri", CODEX_REDIRECT_URI)]);
     codex_tokens(post(CODEX_TOKEN_URL, "application/x-www-form-urlencoded", &body)?)
 }
@@ -204,7 +221,7 @@ fn codex_tokens(data: Value) -> Result<Tokens, String> {
         return Err("The token response is missing fields.".into());
     };
     let account_id = codex_account_id(access).ok_or("The token has no ChatGPT account id.")?;
-    Ok(Tokens { access: access.into(), refresh: refresh.into(), expires: expires_at(expires_in), account_id: Some(account_id) })
+    Ok(Tokens { access: access.into(), refresh: refresh.into(), expires: expires_at(expires_in), account_id: Some(account_id), enterprise: None })
 }
 
 /// The ChatGPT account id from the access token's JWT payload.
@@ -253,8 +270,16 @@ pub fn spawn_browser(url: &str) -> Result<(), String> {
 /// POSTs to a token or client registration endpoint. The error carries the status and body, never the request,
 /// which holds the secrets.
 pub fn post(url: &str, content_type: &str, body: &str) -> Result<Value, String> {
+    post_as(url, content_type, body, None)
+}
+
+fn post_as(url: &str, content_type: &str, body: &str, bearer: Option<&str>) -> Result<Value, String> {
     let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).timeout_global(Some(Duration::from_secs(30))).build().into();
-    let mut response = agent.post(url).header("content-type", content_type).header("accept", "application/json").send(body).map_err(|e| format!("Token request failed: {e}."))?;
+    let mut request = agent.post(url).header("content-type", content_type).header("accept", "application/json");
+    if let Some(token) = bearer {
+        request = request.header("authorization", format!("Bearer {token}"));
+    }
+    let mut response = request.send(body).map_err(|e| format!("Token request failed: {e}."))?;
     let status = response.status();
     let text = response.body_mut().read_to_string().map_err(|e| format!("Token response unreadable: {e}."))?;
     if !status.is_success() {
@@ -375,6 +400,14 @@ mod tests {
         let pending = Pending { url: String::new(), verifier: "v".into(), state: "s".into() };
         assert_eq!(finish_claude(&pending, "abc").unwrap_err(), "Paste the whole code#state Anthropic shows.");
         assert_eq!(finish_claude(&pending, "abc#other").unwrap_err(), "OAuth state mismatch. Start /login again.");
+    }
+
+    #[test]
+    fn each_claude_method_opens_its_own_page() {
+        assert!(start_claude("claudeai").url.starts_with("https://claude.ai/oauth/authorize?"));
+        assert!(!start_claude("claudeai").url.contains("login_method"));
+        assert!(start_claude("sso").url.starts_with("https://claude.ai/oauth/authorize?") && start_claude("sso").url.contains("&login_method=sso"));
+        assert!(start_claude("console").url.starts_with("https://platform.claude.com/oauth/authorize?"));
     }
 
     #[test]

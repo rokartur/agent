@@ -1505,7 +1505,7 @@ impl App {
             login::Action::StartDevice { provider, cancel } => {
                 let events = self.events.clone();
                 std::thread::spawn(move || {
-                    let started = if provider == crate::api::xai::PROVIDER { crate::api::xai::start() } else { crate::api::copilot::start() };
+                    let started = if provider == crate::api::xai::PROVIDER { crate::api::xai::start() } else { crate::api::copilot::start(None) };
                     let _ = match started {
                         Ok(device) => events.send(Msg::Device { cancel, device }),
                         Err(error) => events.send(Msg::LoginFinished { provider, cancel, result: Err(error) }),

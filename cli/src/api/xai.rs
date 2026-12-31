@@ -45,7 +45,7 @@ fn tokens(data: Value, previous: &str) -> Result<Tokens, String> {
     if refresh.is_empty() {
         return Err("The token response has no refresh token.".into());
     }
-    Ok(Tokens { access: access.into(), refresh: refresh.into(), expires: expires_at(expires_in), account_id: None })
+    Ok(Tokens { access: access.into(), refresh: refresh.into(), expires: expires_at(expires_in), account_id: None, enterprise: None })
 }
 
 /// The Codex Responses body without its OpenAI-only fields: xAI rejects a reasoning summary, and takes the cache key

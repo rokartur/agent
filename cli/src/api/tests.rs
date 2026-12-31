@@ -133,7 +133,7 @@ fn a_remote_headroom_gets_the_requests_with_the_proxy_token() {
 fn a_failed_token_refresh_moves_the_request_to_the_next_account() {
     let home = std::env::temp_dir().join(format!("agent-refresh-{}", std::process::id()));
     let client = Client::new(&home).unwrap();
-    let expired = oauth::Tokens { access: "a".into(), refresh: "r".into(), expires: 0, account_id: None };
+    let expired = oauth::Tokens { access: "a".into(), refresh: "r".into(), expires: 0, account_id: None, enterprise: None };
     let account = |name: &str| Account { provider: "anthropic".into(), name: name.into(), secret: Secret::OAuth(expired.clone()) };
     client.reload(vec![account("home"), account("work")]);
     *client.catalog.write().unwrap() = vec![Model { provider: "anthropic".into(), id: "claude".into(), ..Model::default() }].into();
@@ -158,7 +158,7 @@ fn account_names_maps_saved_account_ids_to_names() {
     let saved = |name: &str, id: &str| Account {
         provider: "anthropic".into(),
         name: name.into(),
-        secret: Secret::OAuth(oauth::Tokens { access: "a".into(), refresh: "r".into(), expires: 5, account_id: Some(id.into()) }),
+        secret: Secret::OAuth(oauth::Tokens { access: "a".into(), refresh: "r".into(), expires: 5, account_id: Some(id.into()), enterprise: None }),
     };
     client.reload(vec![saved("home", "uuid-home"), saved("work", "uuid-work")]);
 
@@ -496,7 +496,7 @@ fn a_claude_subscription_takes_its_usage_from_the_reply_headers_without_polling(
     let home = std::env::temp_dir().join(format!("agent-usage-headers-{}", std::process::id()));
     let mut client = Client::new(&home).unwrap();
     client.anthropic_base = base;
-    let tokens = oauth::Tokens { access: "a".into(), refresh: "r".into(), expires: u64::MAX, account_id: None };
+    let tokens = oauth::Tokens { access: "a".into(), refresh: "r".into(), expires: u64::MAX, account_id: None, enterprise: None };
     client.reload(vec![Account { provider: "anthropic".into(), name: "max".into(), secret: Secret::OAuth(tokens) }]);
     *client.catalog.write().unwrap() = vec![Model { provider: "anthropic".into(), id: "claude".into(), ..Model::default() }].into();
 
@@ -524,7 +524,7 @@ fn an_open_window_asks_once_for_the_week_of_one_model() {
         assert!(lines[0].starts_with("GET /api/oauth/usage "), "{lines:?}");
         write!(stream, "HTTP/1.1 200 X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}", reply.len()).unwrap();
     });
-    let tokens = oauth::Tokens { access: "a".into(), refresh: "r".into(), expires: u64::MAX, account_id: None };
+    let tokens = oauth::Tokens { access: "a".into(), refresh: "r".into(), expires: u64::MAX, account_id: None, enterprise: None };
     client.reload(vec![Account { provider: "anthropic".into(), name: "max".into(), secret: Secret::OAuth(tokens) }]);
     let model = |provider: &str, id: &str| Model { provider: provider.into(), id: id.into(), ..Model::default() };
     *client.catalog.write().unwrap() = vec![model("anthropic", "claude"), model("xai", "grok")].into();
@@ -614,7 +614,7 @@ fn each_provider_gets_its_endpoint_and_parser() {
         let account = Account { provider: "anthropic".into(), name: "work".into(), secret: Secret::ApiKey("test".into()) };
         assert_eq!(client.outgoing(&account, &fast).map_err(|e| e.message).unwrap().body["speed"], "fast");
     }
-    let tokens = oauth::Tokens { access: "a".into(), refresh: "r".into(), expires: u64::MAX, account_id: Some("p".into()) };
+    let tokens = oauth::Tokens { access: "a".into(), refresh: "r".into(), expires: u64::MAX, account_id: Some("p".into()), enterprise: None };
     let rows = [
         ("own-anthropic", Secret::ApiKey("k".into()), Parser::Messages, "max_tokens"),
         ("own-openai", Secret::ApiKey("k".into()), Parser::OpenAiChat, "stream_options"),
@@ -979,7 +979,7 @@ fn a_saved_google_account_lists_no_models_and_never_reaches_codex() {
     let (base, requests) = mock_provider(&[(200, r#"{"models":[]}"#)]);
     client.chatgpt_base = base;
     // Expired, as a saved one is by now: the check must come before a refresh its provider no longer has.
-    let tokens = oauth::Tokens { access: "a".into(), refresh: "r".into(), expires: 0, account_id: None };
+    let tokens = oauth::Tokens { access: "a".into(), refresh: "r".into(), expires: 0, account_id: None, enterprise: None };
     let listed = |provider: &str| client.list_models(&Account { provider: provider.into(), name: "gemini".into(), secret: Secret::OAuth(tokens.clone()) }).err().unwrap();
     let errors = [listed("google-gemini-cli"), listed("google-antigravity")];
     std::fs::remove_dir_all(&home).ok();
@@ -994,7 +994,7 @@ fn a_rejected_codex_tier_retries_once_at_standard_speed() {
     let mut client = Client::new(&home).unwrap();
     let (base, requests) = mock_provider(&[(400, r#"{"error":{"message":"Unsupported service_tier: ultrafast"}}"#)]);
     client.chatgpt_base = base;
-    let tokens = oauth::Tokens { access: "a".into(), refresh: "r".into(), expires: u64::MAX, account_id: None };
+    let tokens = oauth::Tokens { access: "a".into(), refresh: "r".into(), expires: u64::MAX, account_id: None, enterprise: None };
     client.reload(vec![Account { provider: "openai-codex".into(), name: "pro".into(), secret: Secret::OAuth(tokens) }]);
     *client.catalog.write().unwrap() = vec![Model { provider: "openai-codex".into(), id: "gpt".into(), ..Model::default() }].into();
     let mut request = plain_request("gpt", "Be brief.", "ping", 10);
@@ -1022,7 +1022,7 @@ fn a_grok_model_that_rejects_the_effort_retries_once_without_it() {
     let (base, requests) = mock_provider(&[(400, r#"{"code":"Client specified an invalid argument","error":"Model grok-build does not support parameter reasoningEffort."}"#)]);
     client.xai_billing_base = base.clone();
     client.xai_base = base;
-    let tokens = oauth::Tokens { access: "a".into(), refresh: "r".into(), expires: u64::MAX, account_id: None };
+    let tokens = oauth::Tokens { access: "a".into(), refresh: "r".into(), expires: u64::MAX, account_id: None, enterprise: None };
     client.reload(vec![Account { provider: xai::PROVIDER.into(), name: "grok".into(), secret: Secret::OAuth(tokens) }]);
     *client.catalog.write().unwrap() = vec![Model { provider: xai::PROVIDER.into(), id: "xai-grok/grok-build".into(), ..Model::default() }].into();
     let mut request = plain_request("xai-grok/grok-build", "Be brief.", "ping", 10);
@@ -1060,7 +1060,7 @@ fn codex_client(home: &Path, replies: &[(u16, &str)], efforts: &[&str]) -> (Clie
     let mut client = Client::new(home).unwrap();
     let (base, requests) = mock_provider(replies);
     client.chatgpt_base = base;
-    let tokens = oauth::Tokens { access: "a".into(), refresh: "r".into(), expires: u64::MAX, account_id: None };
+    let tokens = oauth::Tokens { access: "a".into(), refresh: "r".into(), expires: u64::MAX, account_id: None, enterprise: None };
     client.reload(vec![Account { provider: "openai-codex".into(), name: "pro".into(), secret: Secret::OAuth(tokens) }]);
     let efforts = efforts.iter().map(|e| e.to_string()).collect();
     *client.catalog.write().unwrap() = vec![Model { provider: "openai-codex".into(), id: "gpt".into(), efforts, ..Model::default() }].into();
@@ -1073,7 +1073,7 @@ fn the_chatgpt_catalog_lists_and_sends_the_latest_models() {
     let mut client = Client::new(&home).unwrap();
     let (base, requests) = mock_provider(&[(200, RESPONSE_DONE)]);
     (client.chatgpt_base, client.openrouter_base, client.ollama_base) = (base.clone(), base, "http://127.0.0.1:1/v1".into());
-    let tokens = oauth::Tokens { access: "a".into(), refresh: "r".into(), expires: u64::MAX, account_id: Some("account".into()) };
+    let tokens = oauth::Tokens { access: "a".into(), refresh: "r".into(), expires: u64::MAX, account_id: Some("account".into()), enterprise: None };
     client.reload(vec![Account { provider: "openai-codex".into(), name: "pro".into(), secret: Secret::OAuth(tokens) }]);
 
     let errors = client.load_catalog();
@@ -1398,7 +1398,7 @@ fn a_thread_goes_on_while_max_tokens_falls_and_a_lost_one_is_replayed_with_the_c
 fn an_oauth_thread_names_claude_code_only_in_its_create() {
     let home = std::env::temp_dir().join(format!("agent-thread-oauth-{}", std::process::id()));
     let (client, requests) = threaded_client(&home, &[(200, &ended_turn("msg_1")), (200, &ended_turn("msg_2"))]);
-    let tokens = oauth::Tokens { access: "a".into(), refresh: "r".into(), expires: u64::MAX, account_id: None };
+    let tokens = oauth::Tokens { access: "a".into(), refresh: "r".into(), expires: u64::MAX, account_id: None, enterprise: None };
     client.reload(vec![Account { provider: "anthropic".into(), name: "pro".into(), secret: Secret::OAuth(tokens) }]);
     let mut thread = MessageThread::default();
 
@@ -1651,7 +1651,7 @@ fn cached_usage_comes_from_an_account_that_serves_the_model() {
 fn a_new_session_starts_by_the_usage_another_one_saved_and_keeps_its_account() {
     let home = std::env::temp_dir().join(format!("agent-start-on-{}", std::process::id()));
     let subscription = |name: &str| {
-        let tokens = oauth::Tokens { access: "a".into(), refresh: "r".into(), expires: u64::MAX, account_id: Some(name.into()) };
+        let tokens = oauth::Tokens { access: "a".into(), refresh: "r".into(), expires: u64::MAX, account_id: Some(name.into()), enterprise: None };
         Account { provider: "anthropic".into(), name: name.into(), secret: Secret::OAuth(tokens) }
     };
     let saved = || vec![Account { provider: "anthropic".into(), name: "key".into(), secret: Secret::ApiKey("sk".into()) }, subscription("home"), subscription("work")];
@@ -1931,7 +1931,7 @@ fn a_limit_of_a_replaced_login_does_not_count_for_the_new_one() {
     std::fs::remove_dir_all(&home).ok();
     let keyed = |key: &str| Account { provider: "groq".into(), name: "work".into(), secret: Secret::ApiKey(key.into()) };
     let signed = |access: &str, id: &str| {
-        let tokens = oauth::Tokens { access: access.into(), refresh: "r".into(), expires: u64::MAX, account_id: Some(id.into()) };
+        let tokens = oauth::Tokens { access: access.into(), refresh: "r".into(), expires: u64::MAX, account_id: Some(id.into()), enterprise: None };
         Account { provider: "anthropic".into(), name: "max".into(), secret: Secret::OAuth(tokens) }
     };
     let limited = || client.state.lock().unwrap().limited.len();
@@ -1962,7 +1962,7 @@ fn only_a_spent_plan_moves_an_antigravity_turn() {
 
 #[test]
 fn a_request_asks_each_model_only_for_the_effort_speed_and_access_it_lists() {
-    let tokens = oauth::Tokens { access: "a".into(), refresh: "r".into(), expires: u64::MAX, account_id: None };
+    let tokens = oauth::Tokens { access: "a".into(), refresh: "r".into(), expires: u64::MAX, account_id: None, enterprise: None };
     let account = |provider: &str, secret: Secret| Account { provider: provider.into(), name: "work".into(), secret };
     let words = |list: &[&str]| list.iter().map(|word| word.to_string()).collect::<Vec<_>>();
     let model = |efforts: &[&str], speeds: &[&str], cyber: &[&str]| Model { efforts: words(efforts), speeds: words(speeds), cyber: words(cyber), ..Model::default() };

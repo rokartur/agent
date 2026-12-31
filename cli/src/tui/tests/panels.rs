@@ -349,7 +349,7 @@ fn usagefleet_updates_the_picked_pool_while_the_model_stays_on_anthropic() {
     let claude = Account {
         provider: "anthropic".into(),
         name: "rokartur".into(),
-        secret: Secret::OAuth(Tokens { access: "access".into(), refresh: "refresh".into(), expires: 0, account_id: Some("uuid".into()) }),
+        secret: Secret::OAuth(Tokens { access: "access".into(), refresh: "refresh".into(), expires: 0, account_id: Some("uuid".into()), enterprise: None }),
     };
     let pool = |name: &str, token: &str| Account { provider: accounts::POOL.into(), name: name.into(), secret: Secret::Pool { url: "https://fleet.example".into(), token: token.into() } };
     let saved = vec![claude.clone(), pool("adescom", "old"), pool("other", "untouched")];

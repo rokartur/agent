@@ -213,7 +213,7 @@ impl Login {
         *url = Some(device.verification_uri.clone());
         *code = Some(device.user_code.clone());
         let provider = device.provider;
-        let exchange: Exchange = if provider == xai::PROVIDER { Box::new(move |cancel| xai::finish(&device, cancel)) } else { Box::new(move |cancel| copilot::finish(&device, cancel)) };
+        let exchange: Exchange = if provider == xai::PROVIDER { Box::new(move |cancel| xai::finish(&device, cancel)) } else { Box::new(move |cancel| copilot::finish(&device, None, cancel)) };
         Action::Exchange { provider, cancel: cancel.clone(), exchange }
     }
 
@@ -235,7 +235,7 @@ impl Login {
         let Some(method) = methods(*api, query, providers).into_iter().nth(*index) else { return Action::None };
         match method {
             Method::ClaudeMax => {
-                let pending = oauth::start_claude();
+                let pending = oauth::start_claude("claudeai");
                 let url = pending.url.clone();
                 oauth::open_browser(&url);
                 *self = Login::PasteCode { provider: "anthropic", cancel: Arc::default(), pending, input: Editor::new() };
@@ -267,7 +267,7 @@ impl Login {
                 oauth::open_browser(&url);
                 let cancel = Arc::new(AtomicBool::new(false));
                 *self = Login::Waiting { cancel: cancel.clone(), url: Some(url), code: None };
-                Action::Exchange { provider: "openai-codex", cancel, exchange: Box::new(move |cancel| oauth::finish_codex(&pending, cancel)) }
+                Action::Exchange { provider: "openai-codex", cancel, exchange: Box::new(move |cancel| oauth::finish_codex(&pending, None, cancel)) }
             }
             Method::Copilot | Method::Grok => {
                 let cancel = Arc::new(AtomicBool::new(false));

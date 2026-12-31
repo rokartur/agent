@@ -17,6 +17,11 @@ struct Asked {
     replace: bool,
 }
 
+/// The localhost address ChatGPT's page could not load, as the callback reads it.
+fn callback(pasted: &str) -> String {
+    pasted.trim().replacen("http://localhost:", "http://127.0.0.1:", 1)
+}
+
 pub fn login_stdio() -> Result<(), String> {
     let home = crate::home()?;
     let line: Value = serde_json::from_str(&next_line()?).map_err(|_| "Name the provider and the account to sign in.")?;
@@ -24,27 +29,39 @@ pub fn login_stdio() -> Result<(), String> {
     let asked = Asked { provider: text("provider"), name: text("name"), replace: line["replace"] == true };
     // Before the browser opens: a taken name must not cost the user a finished sign-in.
     check(&accounts::load(&home)?, &asked)?;
+    let method = text("method");
     let cancel = Arc::new(AtomicBool::new(false));
     let tokens = if asked.provider == "anthropic" {
-        let pending = oauth::start_claude();
+        let pending = oauth::start_claude(&method);
         show(&pending.url, None);
-        oauth::finish_claude(&pending, &next_line()?)?
+        let tokens = oauth::finish_claude(&pending, &next_line()?)?;
+        if method == "console" {
+            return save(&home, &asked, Secret::ApiKey(oauth::claude_console_key(&tokens.access)?));
+        }
+        tokens
     } else {
         let closed = cancel.clone();
+        let (paste, pasted) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            while next_line().is_ok() {}
+            while let Ok(line) = next_line() {
+                let _ = paste.send(callback(&line));
+            }
             closed.store(true, Ordering::Relaxed);
         });
         match asked.provider.as_str() {
             "openai-codex" => {
                 let pending = oauth::start_codex();
                 show(&pending.url, None);
-                oauth::finish_codex(&pending, &cancel)?
+                oauth::finish_codex(&pending, Some(&pasted), &cancel)?
             }
             copilot::PROVIDER => {
-                let device = copilot::start()?;
+                let host = match method.as_str() {
+                    "enterprise" => Some(copilot::enterprise_host(&text("host")).ok_or("Enter an address that ends in .ghe.com, such as acme.ghe.com.")?),
+                    _ => None,
+                };
+                let device = copilot::start(host.as_deref())?;
                 show(&device.verification_uri, Some(&device.user_code));
-                copilot::finish(&device, &cancel)?
+                copilot::finish(&device, host.as_deref(), &cancel)?
             }
             xai::PROVIDER => {
                 let device = xai::start()?;
@@ -100,11 +117,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_pasted_localhost_page_finishes_a_chatgpt_sign_in() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (paste, pasted) = std::sync::mpsc::channel();
+        paste.send(callback(&format!(" http://localhost:{port}/auth/callback?code=ok&state=nonce\n"))).unwrap();
+        assert_eq!(oauth::callback_with_paste(&listener, "/auth/callback?", "nonce", &AtomicBool::new(false), Some(&pasted)).unwrap(), "ok");
+    }
+
+    #[test]
     fn a_new_sign_in_replaces_only_the_subscription_it_was_asked_to() {
         let home = std::env::temp_dir().join(format!("agent-login-stdio-{}", std::process::id()));
         std::fs::create_dir_all(home.join(".agents")).unwrap();
         let asked = |name: &str, replace| Asked { provider: "anthropic".into(), name: name.into(), replace };
-        let tokens = |access: &str| Secret::OAuth(oauth::Tokens { access: access.into(), refresh: "r".into(), expires: 1, account_id: None });
+        let tokens = |access: &str| Secret::OAuth(oauth::Tokens { access: access.into(), refresh: "r".into(), expires: 1, account_id: None, enterprise: None });
         accounts::update(&home, |list| {
             list.push(Account { provider: "anthropic".into(), name: "key".into(), secret: Secret::ApiKey("sk".into()) });
             Ok(())
