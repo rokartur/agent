@@ -29,6 +29,8 @@ struct Program {
     typed: Arc<Mutex<Vec<u8>>>,
     /// While a test holds this, the program does not read what is typed.
     reading: Arc<Mutex<()>>,
+    /// While a test holds this, hanging up does not return.
+    hanging_up: Arc<Mutex<()>>,
     hung_up: Arc<AtomicBool>,
 }
 
@@ -68,6 +70,7 @@ impl Control for Handle {
 impl Drop for Handle {
     fn drop(&mut self) {
         self.0.hung_up.store(true, Ordering::SeqCst);
+        drop(self.0.hanging_up.lock());
     }
 }
 
@@ -75,16 +78,18 @@ impl Drop for Handle {
 #[derive(Default)]
 struct Script {
     programs: Mutex<Vec<Program>>,
+    sinks: Mutex<Vec<Sink>>,
     refuse: Mutex<Option<String>>,
 }
 
 impl Spawn for Script {
-    fn spawn(&self, _folder: &Path, cols: u16, rows: u16, _sink: Sink) -> Result<Shell, String> {
+    fn spawn(&self, _folder: &Path, cols: u16, rows: u16, sink: Sink) -> Result<Shell, String> {
         if let Some(reason) = self.refuse.lock().unwrap().clone() {
             return Err(reason);
         }
-        let program = Program { size: Arc::new(Mutex::new((cols, rows))), typed: Arc::default(), reading: Arc::default(), hung_up: Arc::default() };
+        let program = Program { size: Arc::new(Mutex::new((cols, rows))), typed: Arc::default(), reading: Arc::default(), hanging_up: Arc::default(), hung_up: Arc::default() };
         self.programs.lock().unwrap().push(program.clone());
+        self.sinks.lock().unwrap().push(sink);
         Ok(Shell { input: Box::new(Keys(program.clone())), control: Box::new(Handle(program)) })
     }
 }
@@ -248,6 +253,22 @@ fn a_stream_gives_its_place_back_before_it_tells_the_device_to_come_again() {
 }
 
 // Every way a terminal ends.
+
+#[test]
+fn a_device_that_heard_the_shell_end_has_nothing_more_accepted() {
+    let lab = lab();
+    let terminal = lab.open(PHONE);
+    let (mut follower, _) = lab.registry().follow("phone", &terminal, None).unwrap();
+    let program = lab.program(0);
+    let hanging_up = program.hanging_up.lock().unwrap();
+    let sink = lab.script.sinks.lock().unwrap()[0].clone();
+    let ended = std::thread::spawn(move || sink.ended("Exited with code 0.".into()));
+    let step = (0..500).map(|_| follower.next(Duration::from_millis(20))).find(|step| *step != Step::Quiet);
+    assert_eq!(step, Some(Step::Exited { seq: 0, how: "Exited with code 0.".into() }));
+    assert_eq!(lab.registry().write("phone", &terminal, b"ls\r"), Err(Refusal::Over));
+    drop(hanging_up);
+    ended.join().unwrap();
+}
 
 #[test]
 fn a_revoked_device_loses_its_terminals_at_once_and_other_devices_keep_theirs() {
