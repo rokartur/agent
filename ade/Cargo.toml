@@ -3,6 +3,11 @@ members = [".", "agent", "core", "host"]
 # Plain cargo commands in ade/ (the gate, CI) cover every crate's tests.
 default-members = [".", "agent", "core", "host"]
 
+# shortcut: only ~/.forge/port-forge on Artur's Studio reads this, to build ade with LLVM. Drop it once Forge rebuilds
+# ade after an edit as fast: on 2026-12-31 it took 2.5 to 3.5 times the CPU time.
+[workspace.metadata.forge]
+llvm = true
+
 # One version for all: the update check and the ACP client info read CARGO_PKG_VERSION in each crate.
 [workspace.package]
 version = "0.1.0-beta.3"
