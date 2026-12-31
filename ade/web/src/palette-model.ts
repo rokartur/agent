@@ -28,6 +28,8 @@ export type Entry = Omit<CommandItem, "icon" | "shortcut"> & {
   submenu?: Entry[];
   select?: () => void;
   linked?: LinkedCall;
+  /** The session on this computer it opens. */
+  session?: SessionInfo;
   place?: Place;
   /** Its description stands under the label, not beside it. */
   under?: boolean;

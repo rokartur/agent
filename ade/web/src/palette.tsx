@@ -2,7 +2,6 @@
 import { restorePaletteFocus } from "./workspace-focus";
 import {
   CommandPaletteItem,
-  CommandPaletteList,
   CommandPaletteRoot,
   useCommandPalette,
   type CommandItem,
@@ -23,7 +22,7 @@ import { TRIAGE_ACTION, useStartTriage } from "./diagnostics-triage";
 import { useTranslation } from "./internationalization";
 
 import { useSessionSearch } from "./palette-search";
-import { LIST, PaletteEmpty, PaletteFooter, PaletteHeader, paletteRow, PaletteResults } from "./palette-results";
+import { LIST, PaletteEmpty, PaletteFooter, PaletteHeader, PaletteList, PaletteResults } from "./palette-results";
 import { usePhones } from "./phones";
 import {
   actionGroup,
@@ -189,7 +188,7 @@ export function Palette({
   });
   const paths = useMemo(() => (kind === "files" ? quickOpenFiles(files, query) : []), [kind, files, query]);
   const placed = (entry: Entry): Entry => {
-    const session = sessions.find(({ id }) => entry.id === sessionRow({ id, title: "", folder: "" }, "").id);
+    const { session } = entry;
     if (!session) return entry;
     const row = rows.get(session.id);
     if (entry.under) return { ...entry, time: row?.ago };
@@ -396,7 +395,7 @@ export function Palette({
   const first = [
     ...firstActions(all, projectName && `${t("New session in")} ${projectName}`),
     ...recentSessions(sessions).map((session) =>
-      placed({ ...sessionRow(session, "Recent threads"), select: () => openSession(session.id) }),
+      placed({ ...sessionRow(session, "Recent threads"), session, select: () => openSession(session.id) }),
     ),
   ];
   const byGroup = new Map<string, Entry[]>();
@@ -505,7 +504,7 @@ export function Palette({
               ) : kind === "search" ? (
                 <FileResults />
               ) : (
-                <CommandPaletteList className={LIST} renderItem={paletteRow} empty={<PaletteEmpty key="empty" />} />
+                <PaletteList />
               )}
               <PaletteFooter
                 nested={!!menu}
