@@ -32,13 +32,14 @@ import {
 } from "./agent-accounts-model";
 import type { AccountLoginPage, DeviceAccounts } from "./bindings";
 import { Icon } from "./icon";
-import { useTranslation } from "./internationalization";
+import { msg, useTranslation } from "./internationalization";
 import { openLink, sessionAction } from "./ipc";
 import { composing } from "./keys";
 import { searchRegistry, useRegistryChange, type Release } from "./provider-registry";
 import { commandLines, KEEPS_SIGN_IN_OPEN, type ProvidersView } from "./providers";
 import { providerChange, providersView } from "./providers-ipc";
 import { AdvancedSettings, SettingsGroup, SettingsRow } from "./settings-layout";
+import { AccountRow, DeviceCode, RunningSignIn, SignInForm, StartSignIn } from "./sign-in-row";
 import { ProviderMark } from "./usage-mark";
 
 interface AddProviderProps {
@@ -714,6 +715,16 @@ function AgentHead({ release }: { release: Release }) {
   );
 }
 
+/** What a page's end can ask to be pasted back. Half of it would end the sign-in, so `takes` refuses that. */
+const PASTES: Record<string, { label: string; secret: boolean; takes: (value: string) => boolean }> = {
+  anthropic: { label: msg("Paste the code"), secret: true, takes: (value) => value.includes("#") },
+  "openai-codex": {
+    label: msg("If the final localhost page does not load, paste its full URL here."),
+    secret: false,
+    takes: (value) => value.startsWith("http://localhost:1455/auth/callback?"),
+  },
+};
+
 /** Signs a subscription in. The CLI saves the account at the end, so leaving before that adds nothing. */
 function SignIn({
   provider,
@@ -734,22 +745,21 @@ function SignIn({
   close: () => void;
 }) {
   const t = useTranslation();
-  const pastes = provider === "anthropic";
-  const [phase, setPhase] = useState<"idle" | "starting" | "waiting" | "verifying" | "done">("idle");
+  const paste = PASTES[provider];
+  // The Console makes an API key, which cannot renew a subscription.
+  const methods = subscriptionOf(provider)!.methods?.filter(({ id }) => !(again && id === "console"));
+  const [phase, setPhase] = useState<"idle" | "host" | "starting" | "waiting" | "verifying" | "done">("idle");
   const [page, setPage] = useState<AccountLoginPage>();
-  const [code, setCode] = useState("");
   const [error, fail] = useState("");
-  const [copied, setCopied] = useState(false);
   /** The sign-in on its way; unset once it ended or the dialog closed. */
   const flow = useRef<string>(undefined);
-  const active = phase === "starting" || phase === "waiting" || phase === "verifying";
+  const active = phase !== "idle" && phase !== "done";
 
   const cancel = () => {
     if (flow.current) void invoke("account_login_cancel", { id: flow.current });
     flow.current = undefined;
     setPhase("idle");
     setPage(undefined);
-    setCode("");
   };
   useEffect(
     () => () => {
@@ -758,39 +768,34 @@ function SignIn({
     },
     [],
   );
-  const run = async (id: string, work: () => Promise<unknown>) => {
+  const start = async (method?: string, host?: string) => {
     fail("");
+    if (method === "enterprise" && !host) return setPhase("host");
+    const id = crypto.randomUUID();
+    flow.current = id;
+    setPhase("starting");
     try {
-      await work();
+      const login = { provider, name, replace: again, method, host };
+      const next = await invoke<AccountLoginPage>("account_login_start", { id, login });
+      // Closed meanwhile: that cancel can have come before there was a sign-in to end.
+      if (flow.current !== id) return void invoke("account_login_cancel", { id });
+      setPage(next);
+      setPhase("waiting");
+      await invoke("account_login_finish", { id });
+      if (flow.current !== id) return;
+      flow.current = undefined;
+      setPage(undefined);
+      setPhase("done");
+      onSignedIn();
     } catch (cause) {
       if (flow.current !== id) return;
       cancel();
       fail(String(cause));
     }
   };
-  const finish = async (id: string, pasted: string | null) => {
-    await invoke("account_login_finish", { id, code: pasted });
-    flow.current = undefined;
-    setPage(undefined);
-    setPhase("done");
-    onSignedIn();
-  };
-  const start = () => {
-    const id = crypto.randomUUID();
-    flow.current = id;
-    setPhase("starting");
-    void run(id, async () => {
-      const next = await invoke<AccountLoginPage>("account_login_start", { id, provider, name, replace: again });
-      // Closed meanwhile: that cancel can have come before there was a sign-in to end.
-      if (flow.current !== id) return invoke("account_login_cancel", { id });
-      setCopied(false);
-      setPage(next);
-      setPhase("waiting");
-      if (!pastes) await finish(id, null);
-    });
-  };
   const status = {
-    idle: onKey ? t("Sign in, or use an API key.") : t("Not signed in"),
+    idle: onKey ? t("Sign in, or use an API key.") : t("Sign in to use it here."),
+    host: t("Enter your credentials below."),
     starting: t("Starting sign-in…"),
     waiting: t("Waiting for you to finish in your browser…"),
     verifying: t("Checking your account…"),
@@ -801,64 +806,19 @@ function SignIn({
     <>
       <Panel>
         <div className="min-h-60">
-          <SettingsRow
-            title={t("Account")}
-            description={
-              <span role="status" className="flex items-start gap-1.5">
-                {active && (
-                  <Icon
-                    name="loader-circle"
-                    className="mt-0.5 size-3.5 shrink-0 animate-spin motion-reduce:animate-none"
-                  />
-                )}
-                {status[phase]}
-              </span>
-            }
-            status={
-              error && (
-                <span role="alert" className="text-danger">
-                  {error}
-                </span>
-              )
-            }
+          <AccountRow
+            busy={active && phase !== "host"}
+            status={status[phase]}
+            error={error}
             control={
               active ? (
-                <>
-                  {page && (
-                    <>
-                      <Button
-                        type="button"
-                        size="sm"
-                        autoFocus
-                        onClick={() =>
-                          void invoke("account_login_open", { id: flow.current }).catch(() =>
-                            fail(t("Could not open the sign-in page. Copy the link and open it in your browser.")),
-                          )
-                        }
-                      >
-                        {t("Open sign-in page")}
-                        <Icon name="external-link" className="size-3.5" />
-                      </Button>
-                      <button
-                        type="button"
-                        aria-label={copied ? t("Copied") : t("Copy sign-in link")}
-                        title={t("Copy sign-in link")}
-                        className="grid size-7 shrink-0 place-items-center rounded-md text-secondary hover:bg-foreground/[0.06] hover:text-foreground"
-                        onClick={() =>
-                          void navigator.clipboard.writeText(page.url).then(
-                            () => setCopied(true),
-                            () => fail(t("Could not copy the sign-in link.")),
-                          )
-                        }
-                      >
-                        <Icon name={copied ? "check" : "copy"} className="size-4" />
-                      </button>
-                    </>
-                  )}
-                  <Button type="button" size="sm" variant="ghost" aria-label={t("Cancel sign-in")} onClick={cancel}>
-                    {t("Cancel")}
-                  </Button>
-                </>
+                <RunningSignIn
+                  key={page?.url}
+                  url={page?.url}
+                  open={() => invoke("account_login_open", { id: flow.current })}
+                  cancel={cancel}
+                  fail={fail}
+                />
               ) : phase === "idle" ? (
                 <>
                   {onKey && (
@@ -866,54 +826,39 @@ function SignIn({
                       {t("Use API key")}
                     </Button>
                   )}
-                  <Button type="button" size="sm" autoFocus onClick={start}>
-                    {error ? t("Retry sign-in") : t("Sign in")}
-                  </Button>
+                  <StartSignIn
+                    label={error ? t("Retry sign-in") : t("Sign in")}
+                    methods={methods}
+                    focus
+                    onStart={(method) => void start(method)}
+                  />
                 </>
               ) : undefined
             }
           >
-            {phase === "waiting" && page?.code && (
-              <p className="py-2 text-sm text-secondary">
-                {t("Enter this code in your browser:")}{" "}
-                <code className="font-mono text-foreground select-all">{page.code}</code>
-              </p>
+            {phase === "host" && (
+              <SignInForm
+                fields={[{ name: "host", label: t("ghe.com address"), secret: false }]}
+                action={t("Connect")}
+                primary
+                onSend={([host]) => void start("enterprise", host!.value)}
+              />
             )}
-            {page && pastes && (
-              <form
-                className="grid gap-2 py-2"
-                autoComplete="off"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  const id = flow.current;
-                  if (!id || phase !== "waiting" || !code.includes("#")) return;
+            {page?.code && <DeviceCode code={page.code} />}
+            {page && paste && (
+              <SignInForm
+                fields={[{ name: "paste", label: t(paste.label), secret: paste.secret }]}
+                action={t("Continue")}
+                loading={phase === "verifying"}
+                takes={paste.takes}
+                onSend={([pasted]) => {
                   setPhase("verifying");
-                  void run(id, () => finish(id, code.trim()));
+                  // A sign-in that ended says why itself.
+                  void invoke("account_login_paste", { id: flow.current, text: pasted!.value }).catch(() => {});
                 }}
-              >
-                <Input
-                  label={t("Paste the code")}
-                  type="password"
-                  autoComplete="off"
-                  value={code}
-                  spellCheck={false}
-                  disabled={phase === "verifying"}
-                  onChange={(event) => setCode(event.target.value)}
-                />
-                {/* Claude's page shows code#state; half of it would end the sign-in. */}
-                <Button
-                  type="submit"
-                  size="sm"
-                  variant="secondary"
-                  className="w-fit"
-                  loading={phase === "verifying"}
-                  disabled={!code.includes("#")}
-                >
-                  {t("Continue")}
-                </Button>
-              </form>
+              />
             )}
-          </SettingsRow>
+          </AccountRow>
         </div>
       </Panel>
       <Footer>

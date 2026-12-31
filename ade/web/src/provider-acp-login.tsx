@@ -1,12 +1,15 @@
 import { SecretSource } from "./secret-provider";
 import { Button } from "@rokartur/ui/button";
 import { Input } from "@rokartur/ui/input";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useState } from "react";
-import { useTranslation } from "./internationalization";
+import { Icon } from "./icon";
+import { msg, useTranslation } from "./internationalization";
 import type { TerminalCommand } from "./providers";
+import { SettingsGroup } from "./settings-layout";
+import { AccountRow, StartSignIn } from "./sign-in-row";
 
 type Method = {
   id: string;
@@ -32,7 +35,13 @@ export function AcpLogin({
   const [credentials, setCredentials] = useState<Record<string, string>>({});
   const [pending, setPending] = useState<Consent>();
   const call = <T,>(request: Record<string, unknown>) => invoke<T>("provider_acp_login", { id, request });
-  const methods = useMutation({ mutationFn: () => call<Method[]>({ action: "discover" }) });
+  // Asks the agent what it offers, as the status check does; it signs nothing in and stops no thread.
+  const methods = useQuery({
+    queryKey: ["acp-sign-in", id],
+    queryFn: () => call<Method[]>({ action: "discover" }),
+    retry: false,
+    staleTime: 5 * 60_000,
+  });
   const login = useMutation({
     mutationFn: async (method: Method) => {
       const stop = await listen<Consent>("acp-login-consent", (event) => {
@@ -66,107 +75,106 @@ export function AcpLogin({
     },
   });
   const error = methods.error || login.error || answer.error;
+  const choices = methods.data?.map((method) => ({
+    id: method.id,
+    name: method.name || method.id,
+    description:
+      method.kind === "terminal" ? msg("Terminal") : method.kind === "env_var" ? msg("API key") : msg("Browser"),
+  }));
   const valid =
-    chosen?.kind !== "env_var" ||
-    (!locked &&
-      chosen.vars.length > 0 &&
-      chosen.vars.every((name) => {
-        const value = credentials[name]?.trim();
-        return value ? /^(keychain:.+|op:\/\/.+)$/.test(value) : chosen.configured.includes(name);
-      }));
+    !!chosen &&
+    !locked &&
+    chosen.vars.length > 0 &&
+    chosen.vars.every((name) => {
+      const value = credentials[name]?.trim();
+      return value ? /^(keychain:.+|op:\/\/.+)$/.test(value) : chosen.configured.includes(name);
+    });
+  const start = (picked?: string) => {
+    const method = methods.data?.find((known) => known.id === picked);
+    if (!method) return;
+    login.reset();
+    setCredentials({});
+    if (method.kind === "env_var") setChosen(method);
+    else login.mutate(method);
+  };
+  const status = () => {
+    if (pending) return t("{origin} opens in your browser to sign in.", { origin: pending.origin });
+    if (login.isPending) return t("Starting sign-in…");
+    if (chosen) return t("Enter your credentials below.");
+    if (methods.isPending) return t("Checking how to sign in…");
+    if (login.isSuccess && !login.data) return t("Signed in.");
+    if (methods.data?.length === 0) return t("If this agent needs an account, sign in outside Agent.");
+    return t("Signing in stops local threads that run this agent. Their history is kept.");
+  };
   return (
-    <section aria-label="ACP sign-in" className="flex flex-col gap-3 border-t py-3 text-sm">
-      <Button
-        size="sm"
-        variant="secondary"
-        disabled={methods.isPending || login.isPending}
-        onClick={() => {
-          setChosen(undefined);
-          setCredentials({});
-          login.reset();
-          methods.mutate();
-        }}
-      >
-        Find sign-in methods
-      </Button>
-      {methods.data?.length === 0 && (
-        <p>No ACP sign-in methods were advertised. Check the agent’s setup instructions.</p>
-      )}
-      {methods.data?.map((method) => (
-        <Button
-          key={method.id}
-          size="sm"
-          variant="secondary"
-          disabled={login.isPending}
-          aria-pressed={chosen === method}
-          onClick={() => {
-            setChosen(method);
-            setCredentials({});
-            login.reset();
-          }}
-        >
-          {method.name || method.id} ·{" "}
-          {method.kind === "terminal" ? t("Terminal") : method.kind === "env_var" ? "API key" : t("Browser")}
-        </Button>
-      ))}
-      {chosen && !login.isPending && (
-        <>
-          <p>Signing in stops local sessions using this command. Their history stays available.</p>
-          {chosen.kind === "env_var" && (
+    <SettingsGroup>
+      <AccountRow
+        busy={methods.isPending || (login.isPending && !pending)}
+        status={status()}
+        error={error ? String(error) : ""}
+        control={
+          pending ? (
             <>
-              {!chosen.vars.length && <p>This method needs settings in the agent’s own application.</p>}
-              {chosen.vars.map((name) => (
-                <div key={name}>
-                  <Input
-                    label={name + " reference"}
-                    disabled={locked}
-                    autoComplete="off"
-                    placeholder="keychain:service or op://vault/item/field"
-                    description={
-                      chosen.configured.includes(name)
-                        ? "Configured. Leave blank to remove the reference."
-                        : "Enter a reference only. Keep the key in Keychain or 1Password."
-                    }
-                    value={credentials[name] ?? ""}
-                    onChange={(event) => setCredentials({ ...credentials, [name]: event.target.value })}
-                  />
-                  <SecretSource
-                    value={credentials[name] ?? ""}
-                    set={(value) => setCredentials({ ...credentials, [name]: value })}
-                    disabled={locked}
-                    onlyReferences
-                  />
-                </div>
-              ))}
+              <Button size="sm" disabled={answer.isPending} onClick={() => answer.mutate(true)}>
+                {t("Open sign-in page")}
+                <Icon name="external-link" className="size-3.5" />
+              </Button>
+              <Button size="sm" variant="ghost" disabled={answer.isPending} onClick={() => answer.mutate(false)}>
+                {t("Cancel")}
+              </Button>
             </>
-          )}
-          <Button size="sm" variant="primary" disabled={!valid} onClick={() => login.mutate(chosen)}>
-            {chosen.kind === "env_var" ? "Save key references" : "Continue sign-in"}
-          </Button>
-        </>
-      )}
-      {login.isPending && !pending && <p role="status">Waiting for the ACP agent…</p>}
-      {pending && (
-        <div className="flex flex-col gap-2">
-          <p className="break-all">
-            {t("Open")} {pending.origin} in your browser to sign in?
-          </p>
-          <div className="flex gap-2">
-            <Button size="sm" variant="primary" disabled={answer.isPending} onClick={() => answer.mutate(true)}>
-              Open browser
+          ) : login.isPending ? undefined : chosen ? (
+            <Button size="sm" variant="ghost" onClick={() => setChosen(undefined)}>
+              {t("Cancel")}
             </Button>
-            <Button size="sm" variant="secondary" disabled={answer.isPending} onClick={() => answer.mutate(false)}>
-              {t("Decline")}
+          ) : methods.error ? (
+            <Button size="sm" variant="secondary" loading={methods.isFetching} onClick={() => void methods.refetch()}>
+              {t("Retry")}
             </Button>
-          </div>
-        </div>
-      )}
-      {error && (
-        <p role="alert" className="text-danger">
-          {String(error)}
-        </p>
-      )}
-      {login.isSuccess && !login.data && <p role="status">Request complete. Check the refreshed provider status.</p>}
-    </section>
+          ) : choices?.length ? (
+            <StartSignIn label={login.error ? t("Retry sign-in") : t("Sign in")} methods={choices} onStart={start} />
+          ) : undefined
+        }
+      >
+        {chosen && !login.isPending && (
+          <form
+            className="grid gap-2 py-2"
+            autoComplete="off"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (valid) login.mutate(chosen);
+            }}
+          >
+            {!chosen.vars.length && <p>This method needs settings in the agent’s own application.</p>}
+            {chosen.vars.map((name) => (
+              <div key={name}>
+                <Input
+                  label={name + " reference"}
+                  disabled={locked}
+                  autoComplete="off"
+                  placeholder="keychain:service or op://vault/item/field"
+                  description={
+                    chosen.configured.includes(name)
+                      ? "Configured. Leave blank to remove the reference."
+                      : "Enter a reference only. Keep the key in Keychain or 1Password."
+                  }
+                  value={credentials[name] ?? ""}
+                  onChange={(event) => setCredentials({ ...credentials, [name]: event.target.value })}
+                />
+                <SecretSource
+                  value={credentials[name] ?? ""}
+                  set={(value) => setCredentials({ ...credentials, [name]: value })}
+                  disabled={locked}
+                  onlyReferences
+                />
+              </div>
+            ))}
+            <Button type="submit" size="sm" className="w-fit" disabled={!valid}>
+              {t("Connect")}
+            </Button>
+          </form>
+        )}
+      </AccountRow>
+    </SettingsGroup>
   );
 }

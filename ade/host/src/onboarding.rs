@@ -340,15 +340,15 @@ fn antigravity_answers(app: &AppHandle, account: &str) -> Result<(), String> {
     }
 }
 
-/// Starts signing provider `id` in with `method` (its first way when None), under the account new sessions use.
+/// Starts signing provider `id` in with `method` (its first way when None), under `account` or the one new sessions use.
 #[tauri::command]
-pub fn onboarding_auth_start(app: AppHandle, id: String, method: Option<String>) -> Result<AuthFlow, String> {
+pub fn onboarding_auth_start(app: AppHandle, id: String, method: Option<String>, account: Option<String>) -> Result<AuthFlow, String> {
     let entry = provider(&app, &id)?;
-    let command = crate::providers::provider_auth_command(app.state(), app.state(), app.state(), id.clone(), entry.default_account.clone(), crate::providers::AuthAction::Login, None)?;
+    let account = account.unwrap_or_else(|| entry.default_account.clone());
+    let command = crate::providers::provider_auth_command(app.state(), app.state(), app.state(), id.clone(), account.clone(), crate::providers::AuthAction::Login, None)?;
     let home = std::env::home_dir().ok_or("Agent cannot find your home folder. Sign in from Settings → Providers instead.")?;
     let launch = view::launch(&command.command, &home).ok_or_else(|| format!("{} signs in from a terminal here: use Open terminal.", entry.name))?;
     let handle = app.clone();
-    let account = entry.default_account.clone();
     let (marking, marked) = (app.clone(), account.clone());
     let sending = move || crate::providers::antigravity_auth::unverified(&marking.state::<Mutex<Store>>().lock().unwrap(), &marked);
     app.state::<Onboarding>().flows.start_checked(&id, method.as_deref(), launch, sending, move || antigravity_answers(&handle, &account))

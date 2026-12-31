@@ -331,6 +331,14 @@ export function ProvidersPage({
       setSetupBusy(false);
     }
   };
+  // The CLI may have signed in or out: check again rather than show what was.
+  const signInChanged = (id: string, account: string) => {
+    void client.invalidateQueries({ queryKey: ["providers"] });
+    // The check writes the account file the thread then reads.
+    void check(id, account).then(() => {
+      if (id === "antigravity") syncThread();
+    });
+  };
   const endSignIn = (success?: boolean) => {
     const ended = signIn;
     setSignIn(null);
@@ -338,14 +346,7 @@ export function ProvidersPage({
       if (success) void chatGpt("activate", ended.account);
       return;
     }
-    // The CLI may have signed in or out: check again rather than show what was.
-    if (ended) {
-      void client.invalidateQueries({ queryKey: ["providers"] });
-      // The check writes the account file the thread then reads.
-      void check(ended.id, ended.account).then(() => {
-        if (ended.id === "antigravity") syncThread();
-      });
-    }
+    if (ended) signInChanged(ended.id, ended.account);
   };
   const switchSession = async (to: string) => {
     if (!session) return;
@@ -409,6 +410,7 @@ export function ProvidersPage({
         onRefresh={() => void check(entry.id, account)}
         onLoadModels={() => void check(entry.id, account, true)}
         onAuth={(action, method) => void auth(entry.id, account, action, method)}
+        onSignedIn={() => signInChanged(entry.id, account)}
         setupBusy={setupBusy}
         onInstall={() => void setup("install")}
         onKeyLogin={managed ? undefined : () => void setup("key")}
@@ -530,7 +532,7 @@ export function ProvidersPage({
                 )}
                 {selected.custom && selected.run === "acp" && runnable && (
                   <AcpLogin
-                    key={selected.id}
+                    key={"sign-in:" + selected.id}
                     id={selected.id}
                     locked={locked}
                     onTerminal={(command) => setSignIn({ command, id: selected.id, account })}
@@ -541,10 +543,11 @@ export function ProvidersPage({
                 {selected.id === "antigravity" && (
                   <AntigravityAuth
                     key={"antigravity:" + account}
+                    entry={selected}
                     account={account}
-                    enabled={selected.enabled}
-                    installed={selected.path !== null}
+                    auth={detail.data?.auth}
                     locked={locked}
+                    onSignedIn={() => signInChanged(selected.id, account)}
                     onAuth={(action) => void auth(selected.id, account, action, null)}
                     onSaved={syncThread}
                   />

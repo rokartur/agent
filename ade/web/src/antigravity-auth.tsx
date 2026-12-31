@@ -5,16 +5,19 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
 import { useLocale, useTranslation } from "./internationalization";
-import type { AuthAction } from "./providers";
+import { CliSignIn } from "./cli-sign-in";
+import type { Auth, AuthAction, ProviderEntry } from "./providers";
 import { SecretSource } from "./secret-provider";
+import { SettingsGroup } from "./settings-layout";
 
 type UsageWindow = { family: string; kind: string; used: number; reset: string | null };
 type Profile = { globalMcp: boolean; method: string; project: string; location: string; key: string };
 type Props = {
+  entry: ProviderEntry;
   account: string;
-  enabled: boolean;
-  installed: boolean;
+  auth: Auth | undefined;
   locked: boolean;
+  onSignedIn: () => void;
   onAuth: (action: AuthAction) => void;
   /** The connection was written: the open thread reads the accounts again. */
   onSaved?: () => void;
@@ -25,8 +28,10 @@ const methods = [
   { value: "gemini-api-key", label: "Gemini API key" },
   { value: "agent-platform", label: "Vertex AI" },
 ];
-export function AntigravityAuth({ account, enabled, installed, locked, onAuth, onSaved }: Props) {
+export function AntigravityAuth({ entry, account, auth, locked, onSignedIn, onAuth, onSaved }: Props) {
   const t = useTranslation();
+  const { enabled } = entry;
+  const installed = entry.path !== null;
   const client = useQueryClient();
   const queryKey = ["antigravity-auth", account];
   const read = (value?: Profile) => invoke<Profile>("provider_antigravity_auth", { account, value });
@@ -53,6 +58,19 @@ export function AntigravityAuth({ account, enabled, installed, locked, onAuth, o
   const google = enterprise || form.method === "oauth-personal";
   return (
     <section className="space-y-3 border-t py-3" aria-label="Antigravity connection">
+      {google && (
+        <SettingsGroup>
+          <CliSignIn
+            entry={entry}
+            account={account}
+            auth={auth}
+            disabled={!!draft || !installed || !enabled}
+            onSignedIn={onSignedIn}
+            onSignOut={() => onAuth("logout")}
+            onTerminal={() => onAuth("login")}
+          />
+        </SettingsGroup>
+      )}
       <h3 className="text-sm font-medium">Connection · {account || t("Default")}</h3>
       <fieldset disabled={locked || !enabled || save.isPending} className="flex flex-col gap-3">
         <SelectRoot
@@ -131,28 +149,7 @@ export function AntigravityAuth({ account, enabled, installed, locked, onAuth, o
           Connection saved for new sessions.
         </p>
       )}
-      {google && (
-        <>
-          <p className="text-xs text-muted">
-            Each account has a separate Google profile. For remote sign-in, follow the link and paste the returned code
-            at the CLI prompt.
-          </p>
-          <div className="flex gap-2">
-            <Button size="sm" disabled={!!draft || !installed || !enabled} onClick={() => onAuth("login")}>
-              Sign in with Google
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={!!draft || !installed || !enabled}
-              onClick={() => onAuth("logout")}
-            >
-              Sign out
-            </Button>
-          </div>
-          {!draft && installed && enabled && <AntigravityLimits key={account} account={account} />}
-        </>
-      )}
+      {google && !draft && installed && enabled && <AntigravityLimits key={account} account={account} />}
     </section>
   );
 }

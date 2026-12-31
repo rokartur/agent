@@ -68,9 +68,9 @@ export const installState = (id: string) => invoke<InstallState | null>("onboard
 /** Stops the install of provider `id`. */
 export const cancelInstall = (id: string) => invoke<InstallState | null>("onboarding_install_cancel", { id });
 
-/** Starts signing provider `id` in with `method`, its first way when null. */
-export const startSignIn = (id: string, method: string | null) =>
-  invoke<AuthFlow>("onboarding_auth_start", { id, method });
+/** Starts signing provider `id` in with `method`, its first way when null, under `account` or the default one. */
+export const startSignIn = (id: string, method: string | null, account?: string) =>
+  invoke<AuthFlow>("onboarding_auth_start", { id, method, account });
 
 export const signInState = (flow: string) => invoke<AuthFlow | null>("onboarding_auth_state", { flow });
 

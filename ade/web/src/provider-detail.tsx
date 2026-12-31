@@ -11,8 +11,10 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { cn } from "cn";
 import { useRef, useState, type ReactNode } from "react";
 import type { SessionReply } from "./bindings";
+import { CliSignIn } from "./cli-sign-in";
 import { Brand, Icon } from "./icon";
 import { useTranslation } from "./internationalization";
+import { SIGNS_IN_HERE } from "./onboarding-model";
 import {
   accountLabel,
   authText,
@@ -42,6 +44,8 @@ import {
   type SessionLink,
   type Tone,
 } from "./providers";
+import { SettingsGroup } from "./settings-layout";
+import { AccountRow, ManageAccount, StartSignIn } from "./sign-in-row";
 
 export interface ProviderDetailProps {
   children?: ReactNode;
@@ -62,6 +66,8 @@ export interface ProviderDetailProps {
   onRefresh: () => void;
   onLoadModels: () => void;
   onAuth: (action: AuthAction, method: string | null) => void;
+  /** A sign-in in the window ended: the page checks the provider again. */
+  onSignedIn: () => void;
   setupBusy?: boolean;
   onInstall?: () => void;
   onKeyLogin?: () => void;
@@ -130,14 +136,7 @@ export function ProviderDetail(props: ProviderDetailProps) {
         />
       )}
       {entry.id !== "antigravity" && entry.id !== "agent-serve" && (entry.can_login || entry.can_logout) && (
-        <SignIn
-          entry={entry}
-          account={props.account}
-          status={status}
-          onAuth={props.onAuth}
-          onKeyLogin={props.onKeyLogin}
-          setupBusy={props.setupBusy}
-        />
+        <SignIn {...props} />
       )}
       {entry.accounts_supported && <Accounts {...props} />}
       {props.children}
@@ -325,62 +324,61 @@ function Install({ entry, onInstall, disabled }: { entry: ProviderEntry; onInsta
   );
 }
 
-function SignIn({
-  entry,
-  account,
-  status,
-  onAuth,
-  onKeyLogin,
-  setupBusy,
-}: {
-  entry: ProviderEntry;
-  account: string;
-  status: ProviderStatus | undefined;
-  onAuth: (action: AuthAction, method: string | null) => void;
-  onKeyLogin?: () => void;
-  setupBusy?: boolean;
-}) {
+function SignIn({ entry, account, status, onAuth, onSignedIn, onKeyLogin, setupBusy }: ProviderDetailProps) {
+  const t = useTranslation();
   const hasKey = entry.env.some(
     (variable) =>
       variable.name === "OPENAI_API_KEY" && (variable.source === "keychain" || variable.source === "1password"),
   );
-  const runnable = entry.enabled && entry.path !== null && !setupBusy;
+  const disabled = !entry.enabled || entry.path === null || !!setupBusy;
   const title = entry.accounts_supported ? `Sign-in · ${accountLabel(account)}` : "Sign-in";
+  const terminal = (method?: string) => onAuth("login", method ?? null);
+  const signOut = entry.can_logout ? () => onAuth("logout", null) : undefined;
+  const methods = entry.login_methods.map((id) => ({ id, name: methodLabel(id) }));
+  // A Codex account on a ChatGPT connection takes no key login, and its sign-in still runs in a terminal.
+  const inWindow = SIGNS_IN_HERE.has(entry.id) && (entry.id !== "codex" || !!onKeyLogin);
   return (
-    <Section title={title} description={authText(status?.auth)}>
-      <div className="flex flex-wrap gap-2">
-        {entry.can_login && (
-          <Button size="sm" variant="secondary" disabled={!runnable} onClick={() => onAuth("login", null)}>
-            Sign in
-          </Button>
+    <Section title={title}>
+      <SettingsGroup>
+        {inWindow ? (
+          <CliSignIn
+            key={account}
+            entry={entry}
+            account={account}
+            auth={status?.auth}
+            disabled={disabled}
+            onKey={hasKey ? onKeyLogin : undefined}
+            onSignedIn={onSignedIn}
+            onSignOut={() => onAuth("logout", null)}
+            onTerminal={terminal}
+          />
+        ) : (
+          <AccountRow
+            status={authText(status?.auth)}
+            control={
+              status?.auth.state === "signed_in" ? (
+                <ManageAccount
+                  methods={methods}
+                  disabled={disabled}
+                  onSwitch={entry.can_login ? terminal : undefined}
+                  onSignOut={signOut}
+                />
+              ) : (
+                <>
+                  {signOut && (
+                    <Button size="sm" variant="ghost" disabled={disabled} onClick={signOut}>
+                      {t("Sign out")}
+                    </Button>
+                  )}
+                  {entry.can_login && (
+                    <StartSignIn label={t("Sign in")} methods={methods} disabled={disabled} onStart={terminal} />
+                  )}
+                </>
+              )
+            }
+          />
         )}
-        {entry.login_methods.map((method) => (
-          <Button key={method} size="sm" variant="ghost" disabled={!runnable} onClick={() => onAuth("login", method)}>
-            {methodLabel(method)}
-          </Button>
-        ))}
-        {entry.id === "codex" && onKeyLogin && (
-          <Button size="sm" variant="ghost" loading={setupBusy} disabled={!runnable || !hasKey} onClick={onKeyLogin}>
-            Sign in with API key
-          </Button>
-        )}
-        {entry.can_logout && (
-          <Button size="sm" variant="ghost" disabled={!runnable} onClick={() => onAuth("logout", null)}>
-            Sign out
-          </Button>
-        )}
-      </div>
-      {entry.id === "codex" && onKeyLogin && !hasKey && (
-        <p className="text-xs text-secondary">
-          For API key sign-in, add an OPENAI_API_KEY reference to Keychain or 1Password in Variables.
-        </p>
-      )}
-      {entry.id === "claudeAgent" && status?.auth.state === "signed_out" && (
-        <p className="text-xs text-secondary">
-          Choose Claude.ai or the Anthropic Console to try again, or run <code>claude auth login</code> in a terminal
-          and refresh the status.
-        </p>
-      )}
+      </SettingsGroup>
       {entry.can_login && !entry.can_logout && (
         <p className="text-xs text-secondary">The CLI has no sign-out command: it signs out on its own screen.</p>
       )}

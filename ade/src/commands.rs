@@ -414,6 +414,7 @@ macro_rules! all {
             ade_host::tool_settings::account_login::account_login_start,
             ade_host::tool_settings::account_login::account_login_open,
             ade_host::tool_settings::account_login::account_login_finish,
+            ade_host::tool_settings::account_login::account_login_paste,
             ade_host::tool_settings::account_login::account_login_cancel,
             ade_host::tool_settings::tool_settings_set_trust,
             ade_host::tool_settings::tool_settings_set_external_imports,

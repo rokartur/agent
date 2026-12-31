@@ -57,11 +57,41 @@ export const accountProvider = (id: string) => NAMES[id] ?? id;
 /** The name in the key form: an OpenAI key can serve the models of a ChatGPT subscription or OpenAI's own list. */
 export const keyProvider = (id: string) => (id === "openai-codex" ? "OpenAI (Codex models)" : accountProvider(id));
 
-/** The subscriptions `agent --login-stdio` signs in, with the name `/login` suggests for a first account. */
-export const SUBSCRIPTIONS = [
-  { provider: "anthropic", name: "Claude", account: "claude" },
+export interface SignInMethod {
+  id: string;
+  name: string;
+  description?: string;
+}
+
+/** Named as the flags of `claude auth login`. */
+export const CLAUDE_METHODS: readonly SignInMethod[] = [
+  {
+    id: "claudeai",
+    name: msg("Claude subscription"),
+    description: msg("Use a Claude Pro, Max, Team, or Enterprise plan."),
+  },
+  {
+    id: "console",
+    name: msg("Anthropic Console"),
+    description: msg("Use API usage billing from an Anthropic Console account."),
+  },
+  { id: "sso", name: msg("Single sign-on"), description: msg("Use your organization's SSO.") },
+];
+
+/** The subscriptions `agent --login-stdio` signs in, with the name `/login` suggests for a first account. The ids of
+ * `methods` are the CLI's. */
+export const SUBSCRIPTIONS: { provider: string; name: string; account: string; methods?: readonly SignInMethod[] }[] = [
+  { provider: "anthropic", name: "Claude", account: "claude", methods: CLAUDE_METHODS },
   { provider: "openai-codex", name: "ChatGPT", account: "codex" },
-  { provider: "github-copilot", name: "GitHub Copilot", account: "copilot" },
+  {
+    provider: "github-copilot",
+    name: "GitHub Copilot",
+    account: "copilot",
+    methods: [
+      { id: "github", name: "GitHub.com" },
+      { id: "enterprise", name: "GitHub Enterprise Cloud (ghe.com)" },
+    ],
+  },
   { provider: "xai-grok", name: "Grok", account: "grok" },
 ];
 export const subscriptionOf = (provider: string) => SUBSCRIPTIONS.find((known) => known.provider === provider);

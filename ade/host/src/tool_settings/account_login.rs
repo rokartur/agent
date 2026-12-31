@@ -70,12 +70,14 @@ fn take(id: &str) -> Result<Pending, String> {
     PENDING.lock().unwrap().take_if(|job| job.id == id).ok_or_else(|| STOPPED.into())
 }
 
-fn finish(id: &str, code: Option<&str>) -> Result<(), String> {
-    if let Some(code) = code {
-        let mut pending = PENDING.lock().unwrap();
-        let job = pending.as_mut().filter(|job| job.id == id).ok_or(STOPPED)?;
-        writeln!(job.child.stdin.take().ok_or(STOPPED)?, "{}", code.trim()).map_err(|_| STOPPED)?;
-    }
+/// Gives the CLI what the user pasted. Its stdin stays open, since closing it cancels the sign-in.
+fn paste(id: &str, text: &str) -> Result<(), String> {
+    let mut pending = PENDING.lock().unwrap();
+    let job = pending.as_mut().filter(|job| job.id == id).ok_or(STOPPED)?;
+    writeln!(job.child.stdin.as_mut().expect("piped"), "{}", text.trim()).map_err(|_| STOPPED.into())
+}
+
+fn finish(id: &str) -> Result<(), String> {
     loop {
         {
             let mut pending = PENDING.lock().unwrap();
@@ -92,12 +94,22 @@ fn finish(id: &str, code: Option<&str>) -> Result<(), String> {
 
 type Store = Mutex<ade_core::store::Store>;
 
-/// Starts the sign-in `id` of an account of `provider` under `name`; `replace` signs a saved one in again.
+/// The account to sign in; `replace` signs a saved one in again. `method` and `host` are what the CLI knows them as.
+#[derive(Deserialize, Serialize)]
+pub struct AccountLogin {
+    provider: String,
+    name: String,
+    replace: bool,
+    method: Option<String>,
+    host: Option<String>,
+}
+
+/// Starts the sign-in `id`.
 #[tauri::command]
-pub async fn account_login_start(store: crate::shell::State<'_, Store>, id: String, provider: String, name: String, replace: bool) -> Result<AccountLoginPage, String> {
+pub async fn account_login_start(store: crate::shell::State<'_, Store>, id: String, login: AccountLogin) -> Result<AccountLoginPage, String> {
     super::accounts_unlocked(&store)?;
     super::blocking("The sign-in", move || {
-        if !super::device_accounts::public(&name) {
+        if !super::device_accounts::public(&login.name) {
             return Err("Enter an account name.".into());
         }
         let child = ade_core::agents::attach::isolated("agent")
@@ -108,7 +120,7 @@ pub async fn account_login_start(store: crate::shell::State<'_, Store>, id: Stri
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|error| format!("Cannot start agent: {error}"))?;
-        start(&id, child, &json!({"provider": provider, "name": name, "replace": replace}))
+        start(&id, child, &json!(login))
     })
     .await
 }
@@ -120,10 +132,16 @@ pub fn account_login_open(id: String) -> Result<(), String> {
     crate::onboarding::open_url(&url)
 }
 
-/// Waits until the account is saved; `code` is what Claude's page showed.
+/// Waits until the account is saved.
 #[tauri::command]
-pub async fn account_login_finish(id: String, code: Option<String>) -> Result<(), String> {
-    super::blocking("The sign-in", move || finish(&id, code.as_deref())).await
+pub async fn account_login_finish(id: String) -> Result<(), String> {
+    super::blocking("The sign-in", move || finish(&id)).await
+}
+
+/// Takes the code Claude's page showed, or the localhost address ChatGPT's page could not load.
+#[tauri::command]
+pub fn account_login_paste(id: String, text: String) -> Result<(), String> {
+    paste(&id, &text)
 }
 
 #[tauri::command]
@@ -157,17 +175,20 @@ mod tests {
         const PAGE: &str = r#"read asked; echo '{"url":"https://example.com","code":null}';"#;
         let asked = json!({"provider": "anthropic"});
         assert_eq!(start("a", cli(&format!("{PAGE} read code; test \"$code\" = a#b")), &asked).unwrap().url, "https://example.com");
-        assert_eq!(finish("a", Some(" a#b ")), Ok(()));
+        let waits = std::thread::spawn(|| finish("a"));
+        paste("a", " a#b ").unwrap();
+        assert_eq!(waits.join().unwrap(), Ok(()));
+        assert_eq!(paste("a", "a#b"), Err(STOPPED.into()));
 
         start("b", cli(&format!("{PAGE} echo 'error: OAuth state mismatch. Start /login again.' >&2; exit 1")), &asked).unwrap();
-        assert_eq!(finish("b", None), Err("OAuth state mismatch. Start again.".into()));
+        assert_eq!(finish("b"), Err("OAuth state mismatch. Start again.".into()));
 
         assert_eq!(start("c", cli("echo 'error: An account named work already exists.' >&2; exit 1"), &asked), Err("An account named work already exists.".into()));
         assert!(start("d", cli("echo 'Unknown option --login-stdio.' >&2; exit 2"), &asked).unwrap_err().contains("Update it"));
 
         start("e", cli(&format!("{PAGE} exec sleep 60")), &asked).unwrap();
-        assert_eq!(finish("another", None), Err(STOPPED.into()));
-        let waits = std::thread::spawn(|| finish("e", None));
+        assert_eq!(finish("another"), Err(STOPPED.into()));
+        let waits = std::thread::spawn(|| finish("e"));
         take("e").unwrap();
         assert_eq!(waits.join().unwrap(), Err(STOPPED.into()));
     }

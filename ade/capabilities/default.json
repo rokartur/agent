@@ -423,6 +423,7 @@
     "allow-account-login-start",
     "allow-account-login-open",
     "allow-account-login-finish",
+    "allow-account-login-paste",
     "allow-account-login-cancel",
     "allow-tool-settings-set-trust",
     "allow-tool-settings-set-external-imports",
