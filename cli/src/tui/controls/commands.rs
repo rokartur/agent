@@ -408,7 +408,7 @@ impl App {
                 let mark = if id == current { "✓ " } else { "" };
                 let detail = row["description"].as_str().map_or_else(String::new, |description| format!(" · {description}"));
                 let label = format!("{mark}{}{detail}", row["name"].as_str().unwrap_or(id));
-                if option == "model" && !args.is_empty() && list::search_rank(&label, args).is_none() {
+                if option == "model" && !args.is_empty() && list::search_rank(&format!("{id} {label}"), args).is_none() {
                     return None;
                 }
                 Some(choice(label, format!("/{command} {id}")))

@@ -163,7 +163,7 @@ impl App {
             .into_iter()
             .flatten()
             .filter(|model| usable(model))
-            .map(|model| json!({"value": model.id, "name": model.id, "description": model_description(&self.settings, model)}))
+            .map(|model| json!({"value": model.id, "name": model.name, "description": model_description(&self.settings, model)}))
             .collect::<Vec<_>>();
         let mut options = Vec::new();
         if self.catalog_ready && !models.is_empty() {

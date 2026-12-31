@@ -11,6 +11,7 @@ fn load_models(app: &mut App) {
     let cache = app.home.join(".agents/cache");
     let models = ["a", "b", "unavailable"].map(|name| Model {
         id: format!("openai-codex/{name}"),
+        name: format!("Model {name}"),
         provider: "openai-codex".into(),
         accounts: if name == "unavailable" { vec![] } else { vec!["work".into()] },
         efforts: vec!["low".into(), "high".into()],
@@ -374,7 +375,7 @@ fn commands_return_actionable_panels_without_opening_a_terminal_or_exposing_secr
         app.editor.insert("typing");
         let run = |app: &mut App, text: &str| reply(app, &inbox, &lines, json!({"id":8,"method":"command","text":text}));
         let models = run(app, "/model");
-        let choose = models["result"]["choices"].as_array().expect("model choices").iter().find(|row| row["label"].as_str().unwrap().contains("openai-codex/b")).unwrap();
+        let choose = models["result"]["choices"].as_array().expect("model choices").iter().find(|row| row["label"].as_str().unwrap().contains("Model b")).unwrap();
         assert!(run(app, choose["command"].as_str().unwrap())["result"]["text"].is_string());
         assert_eq!(app.settings.model, "openai-codex/b");
         let _ = receive(&other);
@@ -1910,7 +1911,7 @@ fn model_picker_filters_exact_ids_without_switching_and_shows_accounts_and_effec
         let choices = result["result"]["choices"].as_array().unwrap();
         assert_eq!(choices.len(), 1);
         assert_eq!(choices[0]["command"], "/model set openai-codex/b");
-        assert_eq!(choices[0]["label"], "openai-codex/b · openai-codex · work · 128k context");
+        assert_eq!(choices[0]["label"], "Model b · openai-codex · work · 128k context");
         assert_eq!(app.settings.model, "openai-codex/a");
         let result = run(app, "/model work");
         let choices = result["result"]["choices"].as_array().unwrap();
