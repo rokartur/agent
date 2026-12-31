@@ -3,7 +3,7 @@ use compaction::{SUMMARY_PREFIX, SUMMARY_PROMPT, SUMMARY_SUFFIX, compacted, comp
 use rewind::{restore_files, session_changes};
 use session::session_title;
 
-use snapshots::tests::{SNAPSHOT_INDEX, STARTED, git_work};
+use snapshots::tests::{SNAPSHOT_INDEX, git_work};
 
 fn assistant(text: &str) -> Value {
     json!({"role": "assistant", "content": [{"type": "text", "text": text}]})
@@ -1601,6 +1601,7 @@ fn a_pending_or_moved_session_cannot_restore_files_before_the_journal_refuses_a_
 #[cfg(unix)]
 #[test]
 fn a_bash_call_that_runs_as_read_takes_no_snapshot_unless_a_hook_can_change_files() {
+    use snapshots::tests::STARTED;
     let _index = SNAPSHOT_INDEX.lock().unwrap();
     let (home, work) = git_work("agent-read-snapshots");
     let work = crate::process::canonicalize(work).unwrap();
