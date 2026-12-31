@@ -73,7 +73,7 @@ pub async fn session_listing(store: State<'_, Mutex<Store>>, listings: State<'_,
                 }
             }
         }
-        Ok(FileListing { paths, folders, changes, ignored: listing.ignored })
+        Ok(FileListing { paths, folders, changes, ignored: listing.by_rule })
     };
     let listing = listings.list((id, folder.clone()), read).await?;
     watches.ignore(&folder, &listing.ignored);

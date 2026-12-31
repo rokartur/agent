@@ -54,7 +54,7 @@ const START_KEY: &str = "adeStartFrom";
 /// In ADE's root: the scripts the user allowed to run, each as its repo and the git hash of its text.
 const APPROVALS: &str = "script-approvals.json";
 /// Local git commands and scripts: room for `worktree add` on a big repo or a cold `bun install`.
-const LOCAL_LIMIT: Duration = Duration::from_secs(900);
+pub(crate) const LOCAL_LIMIT: Duration = Duration::from_secs(900);
 /// Held while a repo's branches, config and exclude file are written: two writers at once fail on git's config lock.
 static GIT_WRITES: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// Held while the approvals file is read, changed and replaced, so two approvals never lose one.
@@ -228,7 +228,7 @@ pub fn settings_layer(repo: &Path) -> Result<Value, String> {
 /// A git command that cannot prompt and ignores the repository of a hook ADE was started from. `git status` holds a
 /// lock on the checkout while it looks through it, unless told not to: a `git commit` the user runs meanwhile would fail
 /// with "index.lock: File exists".
-fn git_command(dir: &Path, args: &[&str]) -> Command {
+pub(crate) fn git_command(dir: &Path, args: &[&str]) -> Command {
     let mut command = Command::new("git");
     command.args(args).current_dir(dir).env("GIT_TERMINAL_PROMPT", "0").env("GIT_OPTIONAL_LOCKS", "0").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_INDEX_FILE");
     command
