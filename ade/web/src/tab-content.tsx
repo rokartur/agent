@@ -27,7 +27,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, type ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { isScratch } from "./navigation";
 import { useSideChat, type Opener } from "./side-chat-actions";
-import type { SideThreadOpenTarget } from "./side-chat-model";
+import { TEXT, type SideThreadOpenTarget } from "./side-chat-model";
 import type { Mention, RewindScope } from "./bindings";
 import { handoffSendBlock, transferState } from "./environment-handoff-model";
 import { ThreadNow } from "./thread-now";
@@ -498,24 +498,38 @@ function SessionThread({
     showSkillsInSlashMenu,
   } = useDevicePreferences();
   const visibility = useSkillVisibility(session);
+  const client = useQueryClient();
+  const wholeTries = useRef(0);
   const records = useQuery({
     queryKey: ["records", id],
     enabled: !detached,
     queryFn: async () => {
-      arriving.current = [];
+      const arrived: SessionRecord[] = [];
+      arriving.current = arrived;
       await connected();
-      return sessionRecords(id);
+      const shown = client.getQueryData<Records>(["records", id]);
+      if (shown && shown.turns_from === undefined) return sessionRecords(id);
+      const last = await sessionRecords(id, { lastTurns: true, fresh: !!shown });
+      // A later read took over, or the link drops each time before the whole arrives.
+      if (last.turns_from === undefined || arriving.current !== arrived || wholeTries.current === WHOLE_TRIES)
+        return last;
+      client.setQueryData<Records>(["records", id], last);
+      wholeTries.current++;
+      const whole = await sessionRecords(id, { fresh: true });
+      wholeTries.current = 0;
+      return whole;
     },
     refetchOnWindowFocus: false,
     gcTime: 0,
     refetchInterval: (query) => (query.state.data?.setup_status === "preparing" ? 500 : false),
   });
-  const client = useQueryClient();
+  /** The turns before those shown are not here yet. */
+  const partial = records.data?.turns_from !== undefined;
   const stored = useMemo<LiveThread>(
     () =>
       foldLive(
         {
-          thread: storedThread(records.data?.records ?? [], records.data?.seen ?? null),
+          thread: storedThread(records.data?.records ?? [], records.data?.seen ?? null, records.data?.turns_from),
           seq: records.data?.records.at(-1)?.seq ?? -1,
           working: records.data?.working ?? false,
         },
@@ -643,7 +657,12 @@ function SessionThread({
     hasPrevious,
     controls: previousControls,
     promptHistory,
-  } = usePreviousSession(id, records.data?.previous_session, !detached && warm.isSuccess, current.thread.rows);
+  } = usePreviousSession(
+    id,
+    records.data?.previous_session,
+    !detached && !partial && warm.isSuccess,
+    current.thread.rows,
+  );
   // The registry can include private plugin names. Only the requesting tab may show
   // this result. Never append it to the shared session, exports or the model context.
   const [commandText, setCommandText] = useState<{ command: string; text: string; prompt?: number }>();
@@ -652,6 +671,7 @@ function SessionThread({
   const branch = useSideChat({
     session: id,
     rows: visibleRows,
+    partial,
     served: records.data?.served ?? false,
     working: current.working,
     panelAvailable,
@@ -735,6 +755,10 @@ function SessionThread({
   };
   const action = async (command: string) => {
     if (command === "/rewind" && records.data?.served) {
+      if (partial) {
+        setNotice(t(TEXT.earlierLoading));
+        return true;
+      }
       const prompts = current.thread.rows.flatMap((row) => (row.kind === "user" ? [row.text] : []));
       if (prompts.length) setRewindOptions(prompts);
       else setNotice("Nothing to rewind yet");
@@ -865,6 +889,7 @@ function SessionThread({
         }
         if (
           current.working ||
+          partial ||
           rewind ||
           rewinding ||
           rewindOptions ||
@@ -1026,7 +1051,29 @@ function SessionThread({
         />
       )}
       <div className="transcript relative min-h-0 flex-1">
-        {records.isError && (
+        {partial && (
+          <div className="pointer-events-none absolute inset-x-0 top-2 z-10 flex justify-center">
+            <div
+              role="status"
+              className="pointer-events-auto flex items-center gap-2 rounded-full border border-border bg-surface px-3 py-1 text-xs text-secondary"
+            >
+              {records.isFetching ? "Loading earlier messages…" : "Earlier messages did not load."}
+              {!records.isFetching && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    wholeTries.current = 0;
+                    void records.refetch();
+                  }}
+                >
+                  {t("Retry")}
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
+        {records.isError && !partial && (
           <p role="alert" className="p-4 text-sm text-danger">
             {String(records.error)}
           </p>
@@ -1057,6 +1104,7 @@ function SessionThread({
           rows={visibleRows}
           commandText={commandText?.prompt === promptId ? commandText : undefined}
           loaded={!!records.data}
+          partial={partial}
           replayedTo={current.thread.replayedTo}
           onOpenDiff={openDiff ? (path, change) => openDiff({ owner: id, path, change }) : undefined}
           live={!detached && current.working}
@@ -1068,17 +1116,17 @@ function SessionThread({
           }
           onReply={canCompose ? (citation) => void composer.current?.cite(citation, "reply") : undefined}
           onRetry={
-            canCompose && !current.working
+            canCompose && !partial && !current.working
               ? (prompt, nth, files) => void composer.current?.retry(prompt, nth, files)
               : undefined
           }
-          onFork={canBranch && !branch.forkReason ? (fork) => void branch.fork(fork) : undefined}
+          onFork={canBranch && !partial && !branch.forkReason ? (fork) => void branch.fork(fork) : undefined}
           canSummarizeFork={!branch.summaryReason}
           onAskInSideChat={
             canBranch && !branch.sideChatReason ? (citation) => void branch.sideChat(citation) : undefined
           }
           onEditPrompt={!canCompose ? undefined : (text) => composer.current?.editPrompt(text)}
-          onRewind={!canCompose || current.working ? undefined : onRewind}
+          onRewind={!canCompose || partial || current.working ? undefined : onRewind}
         />
       </div>
       {missingFolder && (
@@ -1369,6 +1417,10 @@ export function nextSaid(said: Said, status: TurnStatus, ended: number): Said {
 
 // Orca reads the region about 200 ms after it changes: a text replaced sooner is lost and the next one said twice.
 const HOLD_MS = 500;
+
+type Records = Awaited<ReturnType<typeof sessionRecords>>;
+/** How often the whole transcript is asked for by itself while its last turns show: each try costs mobile data. */
+const WHOLE_TRIES = 4;
 
 /** The last announcement; it changes only on a change of status worth saying, so the live region speaks once. */
 function useAnnouncement(status: TurnStatus, ended: number) {

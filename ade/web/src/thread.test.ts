@@ -2,7 +2,16 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import type { Event } from "./ipc";
-import { applyRecords, emptyThread, foldLive, storedThread, type LiveThread, type Row } from "./thread";
+import {
+  applyRecords,
+  emptyThread,
+  foldLive,
+  openRequest,
+  storedThread,
+  VISIT,
+  type LiveThread,
+  type Row,
+} from "./thread";
 
 const fixture = (name: string): Event[] =>
   readFileSync(join(import.meta.dirname, "../../tests", name), "utf8")
@@ -72,6 +81,37 @@ describe("the recorded agents' events", () => {
     const streamed = events.flatMap((event) => (event.type === "agent_text" ? [event.text] : [])).join("");
     expect(texts.map((row) => (row.kind === "text" ? row.text : "")).join("")).toBe(streamed);
   });
+});
+
+test("the last turns alone draw the rows, and stand, as they do in the whole thread", () => {
+  const events: Event[] = [
+    { type: "mode", id: "plan" },
+    { type: "usage", used: 1, size: 10, cost: 1 },
+    { type: "plan", entries: [{ content: "Do it", status: "pending" }] as never },
+    { type: "task", name: "one", prompt: "" },
+    { type: "user", text: "first", attachments: [] },
+    { type: "turn_start" },
+    { type: "agent_text", text: "one" },
+    { type: "turn_end", stop_reason: "end_turn", tokens: null },
+    { type: "user", text: "second", attachments: [] },
+    { type: "turn_start" },
+    { type: "permission", request: 7, title: "Run?", options: [], tool: null },
+    { type: "usage", used: 2, size: 10, cost: 3 },
+  ];
+  const whole = events.map((event, seq) => ({ seq, at: seq, event }));
+  const last = [...whole.slice(0, 4), ...whole.slice(8)];
+  const [all, part] = [storedThread(whole, null), storedThread(last, null, 4)];
+  const ids = (rows: Row[]) => rows.map((row) => [row.kind, row.id]);
+  expect(part.rows.map((row) => row.kind)).toEqual(["plan", "user", "permission", "footer"]);
+  expect(ids(all.rows)).toEqual(expect.arrayContaining(ids(part.rows)));
+  expect(part.rows.at(-1)).toMatchObject({ costBefore: 1 });
+  expect(openRequest(part.rows)).toEqual(openRequest(all.rows));
+  for (const key of ["config", "cost", "usage", "crew"] as const) expect(part[key]).toEqual(all[key]);
+
+  const visits = (thread: { rows: Row[] }) => thread.rows.filter((row) => row.kind === "divider" && row.text === VISIT);
+  expect(visits(storedThread(last, 5, 4))).toEqual([]);
+  expect(visits(storedThread(last, 8, 4))).toEqual(visits(storedThread(whole, 8)));
+  expect(visits(storedThread(last, 8, 4))).toHaveLength(1);
 });
 
 test("live records fold once: those a refetch already holds are skipped, and a turn's bounds set working", () => {

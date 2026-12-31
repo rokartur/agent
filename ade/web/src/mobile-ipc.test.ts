@@ -285,6 +285,41 @@ describe("the paired device's IPC", () => {
     expect(((await ipc.invoke("session_records", { id: PUBLIC })) as Read).records).toEqual(computer.records);
   });
 
+  it("takes the last turns alone, keeps no copy of them, and never puts an older copy in their place", async () => {
+    const computer = growing();
+    let last = true;
+    const answers = {
+      session_records: (args: Record<string, unknown>) =>
+        args.last_turns && last
+          ? { ...transcript(PUBLIC, false, ""), records: computer.records.slice(-1), turns_from: 0 }
+          : computer.session_records(args),
+    };
+    const { ipc, calls, offline, ...fake } = setup(answers, me(["known-records", "last-turns"]));
+    const read = async (options = {}) => {
+      const shown = (await ipc.invoke("session_records", { id: PUBLIC, ...options })) as Read & { turns_from?: number };
+      await settle();
+      return shown;
+    };
+    const copy = () => offline.cached<Read>(HOST, "session_records", { id: PUBLIC });
+    expect(await read({ lastTurns: true })).toMatchObject({ records: computer.records.slice(-1), turns_from: 0 });
+    expect(await copy()).toBeUndefined();
+    expect((await read({ fresh: true })).turns_from).toBeUndefined();
+    expect((await copy())!.value.records).toEqual(computer.records);
+    expect(calls.map((call) => call.args)).toEqual([
+      { id: PUBLIC, known: "", last_turns: true },
+      { id: PUBLIC, known: "" },
+    ]);
+    last = false;
+    expect((await read({ lastTurns: true })).records).toEqual(computer.records);
+    fake.disconnect();
+    await expect(read({ fresh: true })).rejects.toMatchObject({ code: "network" });
+    expect((await read({ lastTurns: true })).records).toEqual(computer.records);
+
+    const old = setup({ session_records: computer.session_records }, me(["known-records"]));
+    await old.ipc.invoke("session_records", { id: PUBLIC, lastTurns: true });
+    expect(old.calls[0].args).toEqual({ id: PUBLIC, known: "" });
+  });
+
   it("reads a transcript whole from a computer that cannot check a copy, and when the copy does not read", async () => {
     const computer = growing();
     const old = setup({ ...answers, session_records: computer.session_records });

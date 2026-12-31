@@ -186,6 +186,7 @@ export const TEXT = {
   deleteFailed: "Could not delete the side chat",
   forkFailed: "Could not fork the thread.",
   nothingToFork: "There is no reply to fork from yet.",
+  earlierLoading: "Earlier messages are still loading.",
   forkAlone: "/fork takes no attachments. Remove them and send it again.",
   deleteDescription: "This permanently clears its conversation history.",
 } as const;

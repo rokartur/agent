@@ -182,6 +182,8 @@ type Props = {
   /** The session's stored records are read. Rows empty then are a new thread's, whose first prompt is held at the top
    * as any later one; rows empty before are only not read yet, and the history that comes holds nothing. */
   loaded?: boolean;
+  /** Only the last turns are in `rows` so far. */
+  partial?: boolean;
   /** `Thread.replayedTo`: a prompt under it is one of the history, not one just sent. */
   replayedTo?: number;
 };
@@ -199,6 +201,7 @@ export function ThreadView(props: Props) {
     onEditPrompt,
     ref,
     loaded = false,
+    partial = false,
     replayedTo = 0,
   } = props;
   const settings = { ...transcriptPreferences(useDevicePreferences()), ...props.settings };
@@ -318,6 +321,10 @@ export function ThreadView(props: Props) {
   const current = find ? matches[find.at] : undefined;
   // Keep the text between both ends of a native drag in the DOM, even after it leaves the overscan.
   const [selectedRows, setSelectedRows] = useState<[number, number] | null>(null);
+  const wasPartial = useRef(false);
+  useEffect(() => {
+    wasPartial.current = partial;
+  }, [partial]);
   const virtual = useVirtualizer({
     rangeExtractor: useCallback(
       (range: Parameters<typeof defaultRangeExtractor>[0]) => {
@@ -330,6 +337,8 @@ export function ThreadView(props: Props) {
       },
       [selectedRows],
     ),
+    // The earlier turns come in above the rows on the screen, which stay where they are.
+    anchorTo: wasPartial.current && !partial ? "end" : "start",
     count: list.length,
     getScrollElement: () => scroller.current,
     estimateSize: () => 64,
