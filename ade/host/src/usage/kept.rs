@@ -5,7 +5,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::SystemTime;
+
+use ade_core::store::{Stamp, stamp};
 
 use super::{Journal, Rec, UsageAccess, UsageAgent, codex, files};
 
@@ -27,27 +28,6 @@ impl Parsed {
     }
 }
 
-/// shortcut: outside Unix a file replaced by one of the same size and time passes for the old one, until Rust can read its file index.
-#[derive(Clone, Copy, PartialEq)]
-struct Stamp {
-    len: u64,
-    modified: SystemTime,
-    #[cfg(unix)]
-    inode: (u64, i64, i64),
-}
-
-fn stamp(path: &Path) -> std::io::Result<Stamp> {
-    #[cfg(unix)]
-    use std::os::unix::fs::MetadataExt;
-    let meta = path.metadata()?;
-    Ok(Stamp {
-        len: meta.len(),
-        modified: meta.modified()?,
-        #[cfg(unix)]
-        inode: (meta.ino(), meta.ctime(), meta.ctime_nsec()),
-    })
-}
-
 type ByPath = HashMap<PathBuf, (Stamp, Arc<Parsed>)>;
 
 #[derive(Clone, Default)]
@@ -56,7 +36,6 @@ pub struct Files(Arc<Mutex<ByPath>>);
 impl Files {
     /// The lock is not held while a file is read, so two reads at once may both parse it.
     pub fn read(&self, path: &Path, parse: impl FnOnce(&Path) -> std::io::Result<Parsed>) -> std::io::Result<Arc<Parsed>> {
-        // Taken before the read: a write that lands meanwhile makes the next read parse the file again.
         let stamp = stamp(path)?;
         let found = self.0.lock().unwrap().get(path).filter(|(kept, _)| *kept == stamp).map(|(_, parsed)| parsed.clone());
         if let Some(parsed) = found {
