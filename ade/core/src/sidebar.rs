@@ -536,7 +536,7 @@ pub fn file(store: &mut Store, ids: &[String], section: Option<Section>, archive
     if archived {
         require_idle_children(store, ids)?;
     }
-    let mut before = Vec::new();
+    let (mut before, mut changed) = (Vec::new(), Vec::new());
     for id in ids {
         let Some(mut meta) = store.session(id) else { continue };
         before.push(Filed::of(&meta));
@@ -544,15 +544,16 @@ pub fn file(store: &mut Store, ids: &[String], section: Option<Section>, archive
             refile(&mut meta, section, store.running().contains(id));
         }
         meta.archived = archived;
-        store.save_session(meta)?;
+        changed.push(meta);
     }
     for mut child in side_chats_of(store, ids) {
         if child.archived != archived {
             before.push(Filed::of(&child));
             child.archived = archived;
-            store.save_session(child)?;
+            changed.push(child);
         }
     }
+    store.save_sessions(changed)?;
     for filed in &mut before {
         filed.after = store.session(&filed.id).map(|meta| filed_as(&meta)).unwrap_or_default();
     }
@@ -562,15 +563,16 @@ pub fn file(store: &mut Store, ids: &[String], section: Option<Section>, archive
 pub fn restore(store: &mut Store, filed: &[Filed]) -> Result<(), String> {
     require_undoable(store, filed.iter().map(|was| (was.id.as_str(), was.after.as_str())))?;
     require_idle_children(store, &filed.iter().filter(|m| m.archived).map(|m| m.id.clone()).collect::<Vec<_>>())?;
+    let mut changed = Vec::new();
     for was in filed {
         let Some(mut meta) = store.session(&was.id) else { continue };
         if let Some(times) = was.times.as_object() {
             set_filing(&mut meta, times);
         }
         (meta.section, meta.archived) = (was.section, was.archived);
-        store.save_session(meta)?;
+        changed.push(meta);
     }
-    Ok(())
+    store.save_sessions(changed)
 }
 
 /// Each callout line's session and text, sorted: open sessions' setup notices, then the sessions whose folder was gone

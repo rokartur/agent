@@ -338,12 +338,12 @@ pub fn repairs(inspection: &Inspection) -> Vec<Repair> {
             offered.push(offer(
                 RepairId::Reclaim,
                 format!(
-                    "Rewrites index.log without {} newer ones replaced: {} -> {}. Copies it to index.log.pre-repair first.\n  Agent does this itself once the index holds over 4 times as many records as it lists.",
+                    "Rewrites index.log without {} newer ones replaced: {} -> {}. Copies it to index.log.pre-repair first.\n  Agent does this itself once the index is over 1 MiB and 4 times as long as the records it needs.",
                     count(superseded, "record", "records"),
                     bytes(index.seen.len),
                     bytes(after)
                 ),
-                reclaim_recommended(index.index.readable(), index.index.live(), freed),
+                reclaim_recommended(index.seen.len, after, freed),
                 true,
             ));
         }
@@ -368,8 +368,8 @@ pub fn repairs(inspection: &Inspection) -> Vec<Repair> {
 }
 
 /// `--fix` rewrites the index only when Agent's own threshold did not, or for a gibibyte, as T3 Code's doctor does.
-fn reclaim_recommended(readable: usize, live: usize, freed: u64) -> bool {
-    readable > 4 * live || freed >= GIB
+fn reclaim_recommended(length: u64, live: u64, freed: u64) -> bool {
+    length > ade_core::store::index_limit(live) || freed >= GIB
 }
 
 pub fn report(inspection: &Inspection, command: &str) -> Report {

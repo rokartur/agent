@@ -213,7 +213,7 @@ pub fn update(store: &mut Store, ids: &[String], patch: &Map<String, Value>, sec
     if archived == Some(true) {
         ade_core::sidebar::require_idle_children(store, ids)?;
     }
-    let mut before = Vec::new();
+    let (mut before, mut changed) = (Vec::new(), Vec::new());
     for id in ids {
         let Some(mut meta) = store.session(id) else { continue };
         before.push(previous(&meta));
@@ -230,17 +230,18 @@ pub fn update(store: &mut Store, ids: &[String], patch: &Map<String, Value>, sec
         if *before.last().expect("pushed above") == previous(&meta) {
             continue;
         }
-        store.save_session(meta)?;
+        changed.push(meta);
     }
     if let Some(archived) = archived {
         for mut child in ade_core::sidebar::side_chats_of(store, ids) {
             if child.archived != archived {
                 before.push(previous(&child));
                 child.archived = archived;
-                store.save_session(child)?;
+                changed.push(child);
             }
         }
     }
+    store.save_sessions(changed)?;
     for was in &mut before {
         was.after = store.session(&was.id).map(|meta| ade_core::sidebar::filed_as(&meta)).unwrap_or_default();
     }
@@ -280,15 +281,16 @@ pub fn join_group(store: &mut Store, id: &str, name: &str) -> Result<(), String>
 pub fn restore(store: &mut Store, previous: &[Previous]) -> Result<(), String> {
     ade_core::sidebar::require_undoable(store, previous.iter().map(|was| (was.id.as_str(), was.after.as_str())))?;
     ade_core::sidebar::require_idle_children(store, &previous.iter().filter(|m| m.archived).map(|m| m.id.clone()).collect::<Vec<_>>())?;
+    let mut changed = Vec::new();
     for was in previous {
         let Some(mut meta) = store.session(&was.id) else { continue };
         (meta.section, meta.archived, meta.unread, meta.order) = (was.section, was.archived, was.unread, was.order);
         // An empty object, not a removal: the store keeps an extension the new record leaves out.
         let sidebar = if was.sidebar.is_object() { was.sidebar.clone() } else { Value::Object(Map::new()) };
         meta.extra.insert(KEY.into(), sidebar);
-        store.save_session(meta)?;
+        changed.push(meta);
     }
-    Ok(())
+    store.save_sessions(changed)
 }
 
 /// Removes a draft attachment the store copied, and its folder once empty; nothing outside the store's blobs.
