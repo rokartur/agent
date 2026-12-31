@@ -71,7 +71,7 @@ export function GlyphButton({
       title={label}
       aria-label={label}
       {...props}
-      className={cn("size-6 min-h-6 flex-none px-0", className)}
+      className={cn("size-6 min-h-6! flex-none px-0", className)}
     >
       <Icon name={icon} className={size === 14 ? "size-3.5" : "size-4"} />
     </Button>

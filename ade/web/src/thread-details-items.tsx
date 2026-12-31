@@ -1,4 +1,5 @@
 import { Popover, PopoverTrigger, PopoverContent } from "@rokartur/ui/popover";
+import { cn } from "cn";
 import { useRef } from "react";
 import { Icon } from "./icon";
 import { useTranslation } from "./internationalization";
@@ -19,7 +20,7 @@ export function DetailsItems({ settings = false }: { settings?: boolean }) {
         aria-label={t("Customize thread details")}
         title={t("Customize")}
         disabled={!prefs.ready}
-        className="thread-action shrink-0 text-secondary"
+        className={cn("thread-action shrink-0 text-secondary", !settings && "w-8 justify-center px-0!")}
       >
         {settings ? t("Customize") : <Icon name="settings-2" className="size-4" />}
       </PopoverTrigger>

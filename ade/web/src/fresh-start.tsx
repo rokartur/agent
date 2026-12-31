@@ -274,7 +274,7 @@ export function useFreshStart(
           type="button"
           aria-label="Keep the current session"
           title="Keep the current session"
-          className="size-6 min-h-0 shrink-0 rounded-xl p-0 text-secondary"
+          className="size-6 min-h-0! shrink-0 rounded-xl p-0 text-secondary"
           disabled={!!held}
           onClick={() => change(null)}
         >

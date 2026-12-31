@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { ChoiceSelect } from "./choice-select";
+import { Icon } from "./icon";
 import { SettingResetButton, SettingsGroup, SettingsRow, SettingsSection } from "./settings-layout";
 import { isKnown, itemId, lines, moveLayoutItem, resolveLayout, type StoredLayout } from "./sidebar-layout";
 import { useSidebarPrefs } from "./sidebar-prefs";
@@ -138,7 +139,7 @@ function Fields({ stored, busy, save }: { stored: StoredLayout; busy: boolean; s
                   disabled={!index}
                   onClick={() => save(moveLayoutItem(layout, line, index, line, index - 1))}
                 >
-                  ↑
+                  <Icon name="arrow-up" className="size-3.5" />
                 </Button>
                 <Button
                   size="sm"
@@ -147,7 +148,7 @@ function Fields({ stored, busy, save }: { stored: StoredLayout; busy: boolean; s
                   disabled={index === layout[line].length - 1}
                   onClick={() => save(moveLayoutItem(layout, line, index, line, index + 1))}
                 >
-                  ↓
+                  <Icon name="arrow-down" className="size-3.5" />
                 </Button>
                 {id === "spacer" && (
                   <Button
@@ -160,7 +161,7 @@ function Fields({ stored, busy, save }: { stored: StoredLayout; busy: boolean; s
                       save(next);
                     }}
                   >
-                    ×
+                    <Icon name="close" className="size-3.5" />
                   </Button>
                 )}
               </div>

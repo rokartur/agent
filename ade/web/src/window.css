@@ -450,7 +450,7 @@
 }
 .thread-location-folder {
   justify-content: center;
-  width: 2.375rem;
+  width: 2rem;
 }
 .thread-action {
   transition: scale 150ms;

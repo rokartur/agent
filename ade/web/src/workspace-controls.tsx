@@ -54,6 +54,7 @@ export function WorkspaceControls({
       </BranchMenu>
       <button
         type="button"
+        className="w-6 shrink-0 px-0!"
         aria-label="Choose host"
         title={titled("Start a session on another environment", keys.get("ade::EnvironmentPicker"))}
         onClick={chooseHost}

@@ -599,7 +599,7 @@ function GroupView({
             <DropdownMenuTrigger
               aria-label={t("New tab")}
               label={t("New tab")}
-              className="me-1 border-0 bg-transparent p-1.5"
+              className="me-1 w-8 justify-center border-0 bg-transparent p-0"
             >
               <Icon name="plus" className="size-4" />
             </DropdownMenuTrigger>

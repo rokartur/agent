@@ -91,7 +91,7 @@ export function ThreadDetails({
       <DetailsItems />
       <button
         type="button"
-        className="thread-action"
+        className="thread-action w-8 justify-center px-0!"
         aria-label="Close thread details"
         onClick={() => {
           close();

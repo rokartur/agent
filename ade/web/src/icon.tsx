@@ -50,7 +50,8 @@ function Glyph({ url, className }: { url: string; className?: string }) {
   return (
     <span
       aria-hidden
-      className={cn("inline-block size-4 shrink-0 bg-current", className)}
+      // Inline, the glyph stands on a line of text, which made a button of a glyph alone 28 by 36 px.
+      className={cn("inline-block size-4 shrink-0 bg-current [button[aria-label]>&:only-child]:block", className)}
       style={{ maskImage: `url("${url}")`, maskSize: "100% 100%" }}
     />
   );

@@ -386,10 +386,10 @@ export function LinkedMap({
         </p>
         <div className="flex shrink-0 items-center gap-1">
           <Button size="sm" variant="ghost" aria-label="Zoom out" onClick={() => zoomBy(0.8)}>
-            −
+            <Icon name="minus" className="size-3.5" />
           </Button>
           <Button size="sm" variant="ghost" aria-label="Zoom in" onClick={() => zoomBy(1.25)}>
-            +
+            <Icon name="plus" className="size-3.5" />
           </Button>
           <Button
             size="sm"

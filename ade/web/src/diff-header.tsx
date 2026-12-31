@@ -174,7 +174,7 @@ function LayoutButton({
       title={label}
       aria-pressed={pressed}
       {...props}
-      className="flex h-6 items-center justify-center rounded-sm px-2.25 text-muted enabled:hover:text-foreground disabled:opacity-50 aria-pressed:bg-background aria-pressed:text-foreground dark:aria-pressed:bg-foreground/12"
+      className="flex size-6 items-center justify-center rounded-sm text-muted enabled:hover:text-foreground disabled:opacity-50 aria-pressed:bg-background aria-pressed:text-foreground dark:aria-pressed:bg-foreground/12"
     >
       <Icon name={icon} className="size-3.5" />
     </button>
