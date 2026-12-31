@@ -264,7 +264,7 @@ fn create(scope: &Scope, kind: AgentDocumentKind, name: &str, global: bool) -> R
         return Err(format!("{} already exists.", path.display()));
     }
     write(&path, None, &text)?;
-    Ok(path.display().to_string())
+    Ok(native(&path))
 }
 
 fn delete(document: &AgentDocument) -> Result<(), String> {
