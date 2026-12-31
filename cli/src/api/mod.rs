@@ -469,6 +469,8 @@ impl Client {
                 Err(error) => error,
             };
             if error.code == GZIP_REFUSED {
+                // Another request may hear from a newer server meanwhile, but this one goes to an older server whole.
+                thread = None;
                 continue;
             }
             // A retry streams the whole reply again, and text already shown (stdout in --print) cannot be taken back.
@@ -1422,7 +1424,8 @@ impl Client {
             }
         };
         let started = Instant::now();
-        self.try_send(&account, &request, &AtomicBool::new(false), &mut |_| {}).map_err(|e| e.message)?;
+        let ping = || self.try_send(&account, &request, &AtomicBool::new(false), &mut |_| {});
+        ping().or_else(|error| if error.code == GZIP_REFUSED { ping() } else { Err(error) }).map_err(|e| e.message)?;
         let pinged = format!("{} in {:.1}s", request["model"].as_str().unwrap_or_default(), started.elapsed().as_secs_f64());
         if !account.is_oauth() && !account.is_pool() {
             return Ok(pinged);

@@ -873,10 +873,24 @@ fn a_pool_that_takes_gzip_and_threads_gets_only_the_new_messages_from_the_second
 #[test]
 fn an_older_server_in_a_pools_place_gets_the_whole_conversation_plain_and_no_gzip_again() {
     let (first, second, third) = (ended_turn("msg_1"), ended_turn("msg_2"), ended_turn("msg_3"));
-    for (name, status) in [("bad-json", 400), ("bad-encoding", 415)] {
-        let sent = pool_turns(name, 3, &[(200, NEW_POOL, &first), (status, "", r#"{"error":"invalid json"}"#), (200, NEW_POOL, &second), (200, NEW_POOL, &third)]);
-        assert_eq!(sent, json!([[true, "create", 1], [true, "continue", 1], [false, null, 3], [false, "create", 5]]), "{status}");
+    // The last one still names threads, as when another request heard from a newer server behind the same URL.
+    for (name, status, headers) in [("bad-json", 400, ""), ("bad-encoding", 415, ""), ("mixed", 400, "x-usagefleet-pool-accepts: message-threads\r\n")] {
+        let sent = pool_turns(name, 3, &[(200, NEW_POOL, &first), (status, headers, r#"{"error":"invalid json"}"#), (200, NEW_POOL, &second), (200, NEW_POOL, &third)]);
+        assert_eq!(sent, json!([[true, "create", 1], [true, "continue", 1], [false, null, 3], [false, "create", 5]]), "{name}");
     }
+}
+
+#[test]
+fn an_account_check_pings_an_older_pool_server_again_without_gzip() {
+    let home = std::env::temp_dir().join(format!("agent-pool-check-{}", std::process::id()));
+    let list = r#"{"data":[{"id":"gpt-9","owned_by":"codex"}]}"#;
+    let done = "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":{}}}\n\n";
+    let (client, requests) = pool_client(&home, &[(200, NEW_POOL, list), (400, "", r#"{"error":"invalid json"}"#), (200, "", done)]);
+    let checked = client.doctor(None);
+    std::fs::remove_dir_all(&home).ok();
+
+    assert!(checked[0].is_ok(), "{checked:?}");
+    assert_eq!(requests.try_iter().map(|(gzip, _)| gzip).collect::<Vec<_>>(), [true, false]);
 }
 
 #[test]

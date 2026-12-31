@@ -717,7 +717,7 @@ impl App {
             }
             Setting::MessageThreads => {
                 if s.message_threads && !self.client.message_threads() {
-                    [on_off(true), vec![span("  unused behind headroom or ANTHROPIC_BASE_URL", MUTED)]].concat()
+                    [on_off(true), vec![span("  Anthropic accounts: unused behind headroom or ANTHROPIC_BASE_URL", MUTED)]].concat()
                 } else {
                     on_off(s.message_threads)
                 }
