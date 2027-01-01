@@ -114,6 +114,22 @@ test("the last turns alone draw the rows, and stand, as they do in the whole thr
   expect(visits(storedThread(last, 8, 4))).toHaveLength(1);
 });
 
+test("a row keeps its id however many frames an earlier record added", () => {
+  const document = (_: unknown, ix: number) => ({
+    content: { type: "resource", resource: { mimeType: "text/html", text: `<p>${ix}</p>` } },
+  });
+  const content = Array.from({ length: 110 }, document);
+  const events = [
+    { type: "user", text: "first", attachments: [] },
+    { type: "tool_call", id: "a", title: "show", kind: "other", status: "completed", input: null, content },
+    { type: "user", text: "second", attachments: [] },
+  ] as Event[];
+  const whole = events.map((event, seq) => ({ seq, at: seq, event }));
+  const all = storedThread(whole, null);
+  expect(all.rows.filter((row) => row.kind === "html")).toHaveLength(110);
+  expect(storedThread(whole.slice(2), null, 0).rows).toEqual([all.rows.findLast((row) => row.kind === "user")]);
+});
+
 test("live records fold once: those a refetch already holds are skipped, and a turn's bounds set working", () => {
   const record = (seq: number, event: Event) => ({ seq, at: seq, event });
   const stored = storedThread([record(0, { type: "user", text: "go", attachments: [] })], null);

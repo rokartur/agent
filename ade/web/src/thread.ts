@@ -141,8 +141,8 @@ export const emptyThread: Thread = {
 
 export const VISIT = "New since your last visit";
 
-/** More than one record adds, a call's frames included. */
-const ROWS_PER_RECORD = 32;
+/** More than one record adds: a call's update can bring a frame for each of 100 documents. */
+const ROWS_PER_RECORD = 1024;
 
 /** The events that draw a row the user reads, the ones the visit line can sit before. */
 const SHOWN = new Set([
