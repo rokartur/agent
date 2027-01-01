@@ -658,6 +658,8 @@ export function createMobileIpc(options: MobileIpcOptions) {
         const interrupted = plainText && args.previous === "" && local.text ? { previous: "" } : undefined;
         await offline.keepDraft({ ...local, interrupted });
       }
+      // Kept while a flush was running, this edit started none of its own.
+      retryFlush();
       return null;
     }
   }
