@@ -82,6 +82,7 @@ dependencies = [
  "url",
  "windows-registry",
  "windows-sys 0.101.0",
+ "xxhash-rust",
 ]
 
 [[package]]
