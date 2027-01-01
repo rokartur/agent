@@ -76,7 +76,7 @@ export function McpSignIn({ name, url }: { name: string; url: string }) {
     <>
       <Button
         size="sm"
-        variant="ghost"
+        variant={status.data?.dismissed ? "ghost" : "secondary"}
         onClick={() => {
           setClientId(status.data?.clientId ?? "");
           setVariable("");
@@ -92,11 +92,15 @@ export function McpSignIn({ name, url }: { name: string; url: string }) {
             if (!open) close();
           }}
         >
-          <DialogPopup className="w-[min(96vw,34rem)]">
+          <DialogPopup size="lg" data-no-default={!waiting || undefined}>
             <DialogHeader title={"Sign in to " + name} description={url} />
             <DialogBody>
               <div className="flex flex-col gap-3 text-sm">
-                {error && <p role="alert">{error}</p>}
+                {error && (
+                  <p role="alert" className="break-words text-danger">
+                    {error}
+                  </p>
+                )}
                 {waiting ? (
                   <form
                     className="flex flex-col gap-3"
@@ -160,6 +164,7 @@ export function McpSignIn({ name, url }: { name: string; url: string }) {
                               in trusted projects. Each agent handles its own sign-in.
                             </p>
                             <Button
+                              variant="secondary"
                               disabled={saving}
                               onClick={() =>
                                 void update("share", { clientId: status.data?.clientId, enabled: !status.data?.shared })
@@ -174,7 +179,11 @@ export function McpSignIn({ name, url }: { name: string; url: string }) {
                         {status.data?.hasSecret && (
                           <p>Saving replaces the configured secret. Leaving the variable blank removes it.</p>
                         )}
-                        <Button disabled={saving} onClick={() => void update("configure", { clientId, variable })}>
+                        <Button
+                          variant="secondary"
+                          disabled={saving}
+                          onClick={() => void update("configure", { clientId, variable })}
+                        >
                           Save OAuth client
                         </Button>
                       </div>
@@ -217,10 +226,10 @@ export function McpSignInCard({ session }: { session: string }) {
   return (
     <section
       aria-label="MCP sign-in"
-      className="mx-auto flex w-full max-w-3xl items-center gap-3 rounded-xl border border-border bg-surface p-3 text-sm"
+      className="mx-auto flex w-(--content-width) items-center gap-3 rounded-panel border border-border bg-surface p-3 text-sm"
     >
       <div className="min-w-0 flex-1">
-        <strong>{server.name} needs a login</strong>
+        <strong className="font-medium">{server.name} needs a login</strong>
         <p className="truncate text-xs text-muted" title={server.url}>
           {server.url}
         </p>

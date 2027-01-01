@@ -1,3 +1,4 @@
+import { Kbd } from "@rokartur/ui/kbd";
 import { TooltipContent, TooltipRoot, TooltipTrigger } from "@rokartur/ui/tooltip";
 import { cn } from "cn";
 import type { ComponentProps, ReactElement, ReactNode } from "react";
@@ -28,21 +29,17 @@ export function Tip({ label, command, keys, side, className, off = false, childr
         // A click goes through it to the button it covers.
         <TooltipContent side={side} className={cn("pointer-events-none", className)}>
           {label}
-          {stroke && <Keys parts={labelParts(stroke)} />}
+          {stroke && (
+            <span className="ms-1.5 inline-flex gap-0.5 align-middle text-secondary">
+              {labelParts(stroke).map((part) => (
+                <Kbd key={part} size="sm">
+                  {part}
+                </Kbd>
+              ))}
+            </span>
+          )}
         </TooltipContent>
       )}
     </TooltipRoot>
-  );
-}
-
-function Keys({ parts }: { parts: string[] }) {
-  return (
-    <span className="ms-1.5 inline-flex gap-px text-[color-mix(in_oklab,var(--background)_58%,var(--foreground))]">
-      {parts.map((part) => (
-        <kbd key={part} className="min-w-[1.05em] text-center font-sans">
-          {part}
-        </kbd>
-      ))}
-    </span>
   );
 }

@@ -96,7 +96,7 @@ export function SessionModels({
               // The filter keeps the focus and steps through these with Shift+Tab, as the CLI does.
               tabIndex={-1}
               aria-pressed={name === provider}
-              className="min-h-7 rounded-md px-2 text-xs hover:bg-surface-muted aria-pressed:bg-surface-muted aria-pressed:font-medium"
+              className="press min-h-control-sm rounded-md px-2 text-xs font-medium text-secondary hover:bg-hover hover:text-foreground aria-pressed:bg-selected aria-pressed:text-foreground"
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => show(name)}
             >
@@ -114,7 +114,7 @@ export function SessionModels({
         type="text"
         aria-label="Filter models"
         placeholder="Filter models"
-        className="rounded-md border p-2"
+        className="field h-control-md rounded-control border px-2.5"
         value={query}
         onChange={(event) => {
           filter(event.target.value);
@@ -178,7 +178,7 @@ export function SessionModels({
                 aria-selected={active}
                 data-index={item.index}
                 ref={virtual.measureElement}
-                className="absolute inset-x-0 top-0 cursor-pointer rounded-md p-2 break-words hover:bg-surface-muted aria-selected:bg-surface-muted"
+                className="absolute inset-x-0 top-0 cursor-pointer rounded-md p-2 break-words hover:bg-hover aria-selected:bg-selected"
                 style={{ transform: "translateY(" + item.start + "px)" }}
                 onClick={() => pick(item.index)}
               >

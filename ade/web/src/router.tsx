@@ -75,7 +75,13 @@ const appearanceRoute = createRoute({
     const t = useTranslation();
     const navigate = appearanceRoute.useNavigate();
     return (
-      <Suspense fallback={<p role="status">{t("Reading appearance…")}</p>}>
+      <Suspense
+        fallback={
+          <p role="status" className="p-4 text-sm text-secondary">
+            {t("Reading appearance…")}
+          </p>
+        }
+      >
         <div className="h-dvh overflow-y-auto p-4">
           <AppearancePage close={() => void navigate({ to: "/" })} />
         </div>
@@ -121,7 +127,7 @@ const terminalBenchRoute = createRoute({
   component: lazyRouteComponent(() => import("./terminal-bench"), "TerminalBench"),
 });
 
-// NAV-20: the @rokartur/ui gallery, 412 demos in chunks of their own, is a test page. Only a build with
+// NAV-20: the @rokartur/ui gallery, with its demos in chunks of their own, is a test page. Only a build with
 // ADE_GALLERY=1 or the dev server has the route; a production build drops it with its page, demos and styles.
 const componentsRoute = () =>
   createRoute({

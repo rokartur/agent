@@ -1,3 +1,4 @@
+import { RowLight } from "@rokartur/ui/row-light";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useEffect, useMemo, useLayoutEffect, useRef, useState } from "react";
 import type { SessionInfo } from "./bindings";
@@ -72,14 +73,15 @@ export function useRecentThreads(
   return {
     step,
     overlay: switcher && (
-      <div className="fixed inset-0 z-50 grid place-items-center bg-black/20" onPointerDown={() => setSwitcher(null)}>
+      <div className="scrim fixed inset-0 z-50 grid place-items-center" onPointerDown={() => setSwitcher(null)}>
         <div
           ref={scroll}
           role="listbox"
           aria-label="Recent sessions"
-          className="max-h-[60vh] w-80 max-w-full overflow-auto rounded-xl border bg-popover p-1 text-popover-foreground shadow-lg"
+          className="panel max-h-[60vh] w-80 max-w-full overflow-auto shadow-floating"
         >
           <div className="relative" style={{ height: rows.getTotalSize() }}>
+            <RowLight />
             {rows.getVirtualItems().map((row) => {
               const id = switcher.order[row.index]!;
               return (
@@ -88,10 +90,11 @@ export function useRecentThreads(
                   key={id}
                   role="option"
                   aria-selected={switcher.selected === id}
+                  data-active={switcher.selected === id || undefined}
                   aria-setsize={switcher.order.length}
                   aria-posinset={row.index + 1}
                   style={{ position: "absolute", top: row.start, height: row.size }}
-                  className="block w-full truncate rounded-lg px-3 py-2 text-left hover:bg-accent aria-selected:bg-accent"
+                  className="block w-full truncate rounded-md px-2 text-left text-sm hover:bg-hover"
                   onPointerDown={(e) => e.stopPropagation()}
                   onClick={() => {
                     setSwitcher(null);

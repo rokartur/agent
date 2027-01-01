@@ -113,7 +113,7 @@ export default function DatabaseView({ session, stat, hex }: { session: string; 
               {t("Try again")}
             </Button>
           )}
-          <Button size="sm" onClick={() => setBytes(true)}>
+          <Button size="sm" variant="secondary" onClick={() => setBytes(true)}>
             {t("Show bytes")}
           </Button>
         </div>
@@ -143,39 +143,36 @@ export default function DatabaseView({ session, stat, hex }: { session: string; 
             }}
           >
             <SelectControl>
-              <SelectTrigger
-                aria-label={t("Table")}
-                aria-disabled={busy}
-                aria-busy={busy}
-                className="h-6! min-h-0! w-full gap-1 px-2 text-xs"
-              />
+              <SelectTrigger size="xs" aria-label={t("Table")} aria-disabled={busy} aria-busy={busy} />
               <SelectPopup />
             </SelectControl>
           </SelectRoot>
         </div>
-        <button
+        <Button
+          size="icon-xs"
+          variant="ghost"
           type="button"
-          className="grid size-6 place-items-center rounded hover:bg-surface-muted disabled:opacity-40"
           aria-label="Previous rows"
           disabled={busy || first === 0}
           onClick={() => select.current(data.table, data.page - 1)}
         >
           <Icon name="chevron-left" className="size-3.5" />
-        </button>
+        </Button>
         <span className="shrink-0 tabular-nums" aria-live="polite">
           {table.count === 0
             ? "0 rows"
             : count(first + 1) + "–" + count(Math.min(first + PAGE_ROWS, table.count)) + " of " + count(table.count)}
         </span>
-        <button
+        <Button
+          size="icon-xs"
+          variant="ghost"
           type="button"
-          className="grid size-6 place-items-center rounded hover:bg-surface-muted disabled:opacity-40"
           aria-label="Next rows"
           disabled={busy || first + PAGE_ROWS >= table.count}
           onClick={() => select.current(data.table, data.page + 1)}
         >
           <Icon name="chevron-right" className="size-3.5" />
-        </button>
+        </Button>
       </div>
       <div role="status" className="shrink-0 border-b border-border-subtle px-3 py-2 text-secondary tabular-nums">
         {rowCount(table.count)} · {data.columns.length} {data.columns.length === 1 ? "column" : "columns"} ·{" "}
@@ -185,7 +182,7 @@ export default function DatabaseView({ session, stat, hex }: { session: string; 
         {t("Read-only. Up to 50 columns and 1,024 characters per cell. Blob contents are omitted.")}
       </p>
       <div
-        className="min-h-0 flex-1 overflow-auto select-text [scrollbar-gutter:stable_both-edges]"
+        className="min-h-0 flex-1 overflow-auto select-text [--focus-outline-offset:-2px] [scrollbar-gutter:stable_both-edges]"
         key={data.table + ":" + data.page}
         tabIndex={0}
         role="region"
@@ -193,7 +190,7 @@ export default function DatabaseView({ session, stat, hex }: { session: string; 
         aria-busy={busy}
       >
         <table className="min-w-full border-separate border-spacing-0 text-xs" aria-label={path + ": " + table.name}>
-          <thead className="sticky top-0 bg-background">
+          <thead className="sticky top-0 bg-surface-muted">
             <tr>
               {data.columns.map((name, i) => (
                 <th

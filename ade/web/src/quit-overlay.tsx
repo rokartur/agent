@@ -116,7 +116,7 @@ export function QuitOverlay({ hint }: { hint: QuitHint | null }) {
           aria-label={t("Quitting")}
           className="fixed inset-0 z-100 flex items-center justify-center"
         >
-          <p className="rounded-full border border-border bg-surface-raised px-4 py-2 text-sm shadow-lg">
+          <p className="rounded-full border border-border bg-surface-raised px-4 py-2 text-sm shadow-floating">
             {textOf(hint, t)}
           </p>
         </div>

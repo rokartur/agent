@@ -7,6 +7,7 @@ import { UsageProviders } from "./usage-quota";
 import { AlertContent, AlertDescription, AlertDismiss, AlertIcon, AlertRoot, AlertTitle } from "@rokartur/ui/alert";
 import { Button } from "@rokartur/ui/button";
 import { RegistryInstallation } from "./provider-registry";
+import { RowLight } from "@rokartur/ui/row-light";
 import { SegmentedControlList, SegmentedControlRoot } from "@rokartur/ui/segmented-control";
 import { SelectControl, SelectPopup, SelectRoot, SelectTrigger, type SelectOption } from "@rokartur/ui/select";
 import { Switch } from "@rokartur/ui/switch";
@@ -474,7 +475,7 @@ export function ProvidersPage({
       <UsageProviders />
       {view.data && <Locks view={view.data} />}
       {view.data && ready && (
-        <div className="shrink-0 overflow-hidden rounded-xl border border-border/60 bg-surface @min-[48rem]/providers:grid @min-[48rem]/providers:grid-cols-[17rem_minmax(0,1fr)]">
+        <div className="shrink-0 overflow-hidden rounded-surface border bg-surface shadow-resting @min-[48rem]/providers:grid @min-[48rem]/providers:grid-cols-[17rem_minmax(0,1fr)]">
           <ProviderList
             rows={rows}
             selected={shown}
@@ -715,10 +716,17 @@ export function ProviderList({ rows, selected, locked, onSelect, onToggle, onAdd
     focus(next);
   };
   return (
-    <div className="border-b border-border/60 bg-surface-muted/30 @min-[48rem]/providers:border-r @min-[48rem]/providers:border-b-0">
-      <div ref={list} role="list" aria-label={t("Providers")} onKeyDown={onKeyDown}>
+    <div className="flex flex-col gap-0.5 border-b p-1.5 @min-[48rem]/providers:border-r @min-[48rem]/providers:border-b-0">
+      <div
+        ref={list}
+        role="list"
+        aria-label={t("Providers")}
+        className="relative flex flex-col gap-0.5"
+        onKeyDown={onKeyDown}
+      >
+        <RowLight className="bg-selected" />
         {rows.map((row) => (
-          <div key={row.id} role="listitem" className="border-b border-border/40">
+          <div key={row.id} role="listitem">
             <ProviderRow
               row={row}
               selected={row.id === selected}
@@ -733,7 +741,7 @@ export function ProviderList({ rows, selected, locked, onSelect, onToggle, onAdd
         type="button"
         disabled={!onAdd}
         onClick={onAdd}
-        className="flex min-h-12 w-full items-center gap-3 px-3 text-left text-sm text-secondary outline-none hover:bg-foreground/[0.04] focus-visible:bg-foreground/[0.06] disabled:opacity-50 sm:px-4"
+        className="flex min-h-control-lg w-full press items-center gap-3 rounded-control px-2.5 text-left text-sm text-muted hover:bg-hover hover:text-foreground disabled:opacity-50"
       >
         <Icon name="plus" className="mx-0.5" />
         {t("Add provider")}
@@ -758,10 +766,8 @@ function ProviderRow({
   const { entry } = row;
   return (
     <div
-      className={cn(
-        "group relative flex min-h-18 items-center gap-3 px-3 py-3 sm:px-4",
-        selected && "bg-foreground/[0.06]",
-      )}
+      data-active={selected || undefined}
+      className="group relative flex min-h-14 items-center gap-3 rounded-control px-2.5 py-2 not-data-active:hover:bg-hover"
     >
       <button
         type="button"
@@ -853,7 +859,7 @@ export function FailoverSettings({
       <div className="flex min-h-7 items-center px-3 sm:px-4">
         <h2 className="text-base font-semibold">When a limit is reached</h2>
       </div>
-      <div className="rounded-xl border border-border/60 bg-surface *:not-first:border-t *:not-first:border-border/50">
+      <div className="rounded-surface border bg-surface shadow-resting *:not-first:border-t *:not-first:border-border/60">
         <SettingRow title="Next account" description={MODE_TEXT[policy.mode]}>
           {locked ? (
             <span className="text-sm">{mode}</span>
@@ -948,7 +954,7 @@ function Pick({
   return (
     <SelectRoot label={label} options={options} value={value} onValueChange={onChange}>
       <SelectControl>
-        <SelectTrigger aria-label={label} className="w-auto gap-1 px-2" />
+        <SelectTrigger aria-label={label} className="w-auto" />
         <SelectPopup />
       </SelectControl>
     </SelectRoot>

@@ -37,7 +37,7 @@ export function FileGlyph({ name }: { name: string }) {
     return (
       <span
         aria-hidden
-        className="grid size-3.5 shrink-0 place-items-center rounded-[4px] text-[9px] leading-none font-bold"
+        className="grid size-3.5 shrink-0 place-items-center rounded-sm text-[9px] leading-none font-semibold"
         style={{
           color,
           backgroundColor: label === "M↓" ? undefined : "color-mix(in srgb, currentColor 20%, transparent)",

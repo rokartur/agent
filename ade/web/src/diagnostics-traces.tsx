@@ -3,6 +3,8 @@
 // `diagnostics_resource_history` and `diagnostics_traces` return. Adapted from T3 Code,
 // apps/web/src/components/settings/DiagnosticsSettings.tsx at 3f4e5a218213c8885d9fe10f2c4478829385e5fc.
 // Copyright (c) 2026 T3 Tools Inc. MIT license in public/licenses/t3-code-MIT.txt.
+import { Badge } from "@rokartur/ui/badge";
+import { Button } from "@rokartur/ui/button";
 import { ScrollArea } from "@rokartur/ui/scroll-area";
 import { cn } from "cn";
 import { useState } from "react";
@@ -48,7 +50,7 @@ import { WindowSelector } from "./diagnostics-resources";
 import { useTranslation } from "./internationalization";
 import { SettingsGroup, SettingsSection } from "./settings-layout";
 
-const HEAD = "diagnostics-thead diagnostics-2xs border-b border-border/60 uppercase tracking-widest text-muted/70";
+const HEAD = "diagnostics-thead text-2xs border-b border-border/60 text-muted";
 const NUMBER = "px-3 py-2 text-right align-middle font-mono tabular-nums";
 
 function ProcessNameCell({
@@ -71,15 +73,15 @@ function ProcessNameCell({
       style={{ paddingLeft: `${Math.min(Math.max(process.depth - 1, 0), 6) * 10}px` }}
     >
       {folds ? (
-        <button
-          type="button"
+        <Button
+          variant="ghost"
+          size="icon-2xs"
           aria-expanded={expanded}
           aria-label={expanded ? t("Collapse {name}", { name }) : t("Expand {name}", { name })}
-          className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted hover:bg-surface-muted hover:text-foreground"
           onClick={() => onToggle(process)}
         >
           <DiagnosticsIcon name={expanded ? "chevron-down" : "chevron-right"} className="size-3.5" />
-        </button>
+        </Button>
       ) : (
         <span className="size-5 shrink-0" aria-hidden />
       )}
@@ -135,25 +137,25 @@ function ProcessDiagnosticsTable({
           </colgroup>
           <thead className={HEAD}>
             <tr>
-              <th scope="col" className="px-4 py-2 font-semibold sm:pl-5">
+              <th scope="col" className="px-4 py-2 font-medium sm:pl-5">
                 {t("Name")}
               </th>
-              <th scope="col" className="px-3 py-2 text-right font-semibold">
+              <th scope="col" className="px-3 py-2 text-right font-medium">
                 {t("CPU")}
               </th>
-              <th scope="col" className="px-3 py-2 text-right font-semibold">
+              <th scope="col" className="px-3 py-2 text-right font-medium">
                 {t("Memory")}
               </th>
-              <th scope="col" className="px-3 py-2 font-semibold">
+              <th scope="col" className="px-3 py-2 font-medium">
                 {t("Command")}
               </th>
-              <th scope="col" className="px-3 py-2 text-right font-semibold">
+              <th scope="col" className="px-3 py-2 text-right font-medium">
                 {t("PID")}
               </th>
-              <th scope="col" className="px-3 py-2 font-semibold">
+              <th scope="col" className="px-3 py-2 font-medium">
                 {t("Type")}
               </th>
-              <th scope="col" className="p-2 text-right font-semibold sm:pr-4">
+              <th scope="col" className="p-2 text-right font-medium sm:pr-4">
                 {t("Kill")}
               </th>
             </tr>
@@ -169,7 +171,7 @@ function ProcessDiagnosticsTable({
             {visible.map((process) => {
               const key = processKey(process);
               return (
-                <tr key={key} className="hover:bg-surface-muted/20">
+                <tr key={key} className="hover:bg-hover">
                   <td className="px-4 py-2 align-middle sm:pl-5">
                     <ProcessNameCell
                       process={process}
@@ -280,7 +282,7 @@ function ProcessResourceHistoryChart({ buckets }: { buckets: readonly HistoryBuc
   const maxCpu = Math.max(1, ...buckets.map((bucket) => bucket.cpu_percent_peak ?? 0));
   return (
     <div className="border-t border-border/60 px-4 py-3 sm:px-5">
-      <div className="flex h-28 items-end gap-1 overflow-hidden rounded-sm bg-surface-muted/10 p-2">
+      <div className="flex h-28 items-end gap-1 overflow-hidden rounded-control bg-surface-muted/40 p-2">
         {buckets.map((bucket) => {
           const values = {
             average: format.cpu(bucket.cpu_percent_average),
@@ -358,28 +360,28 @@ function ProcessResourceHistoryTable({
           </colgroup>
           <thead className={HEAD}>
             <tr>
-              <th scope="col" className="px-4 py-2 font-semibold sm:pl-5">
+              <th scope="col" className="px-4 py-2 font-medium sm:pl-5">
                 {t("Process")}
               </th>
-              <th scope="col" className="px-3 py-2 text-right font-semibold">
+              <th scope="col" className="px-3 py-2 text-right font-medium">
                 {t("CPU Time")}
               </th>
-              <th scope="col" className="px-3 py-2 text-right font-semibold">
+              <th scope="col" className="px-3 py-2 text-right font-medium">
                 {t("Current")}
               </th>
-              <th scope="col" className="px-3 py-2 text-right font-semibold">
+              <th scope="col" className="px-3 py-2 text-right font-medium">
                 {t("Average")}
               </th>
-              <th scope="col" className="px-3 py-2 text-right font-semibold">
+              <th scope="col" className="px-3 py-2 text-right font-medium">
                 {t("Peak")}
               </th>
-              <th scope="col" className="px-3 py-2 text-right font-semibold">
+              <th scope="col" className="px-3 py-2 text-right font-medium">
                 {t("Max Mem")}
               </th>
-              <th scope="col" className="px-3 py-2 font-semibold">
+              <th scope="col" className="px-3 py-2 font-medium">
                 {t("Command")}
               </th>
-              <th scope="col" className="px-3 py-2 text-right font-semibold sm:pr-5">
+              <th scope="col" className="px-3 py-2 text-right font-medium sm:pr-5">
                 {t("PID")}
               </th>
             </tr>
@@ -393,7 +395,7 @@ function ProcessResourceHistoryTable({
               </tr>
             ) : null}
             {processes.map((process) => (
-              <tr key={processKey(process)} className="hover:bg-surface-muted/20">
+              <tr key={processKey(process)} className="hover:bg-hover">
                 <td className="px-4 py-2 align-middle sm:pl-5">
                   <ResourceHistoryProcessNameCell process={process} />
                 </td>
@@ -686,15 +688,15 @@ export function TraceSections({
                 {data.latest_logs.map((event) => (
                   <tr
                     key={`${event.trace_id}:${event.span_id}:${event.at}:${event.message}`}
-                    className="hover:bg-surface-muted/15"
+                    className="hover:bg-hover"
                   >
                     <td className="whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums text-muted sm:pl-5">
                       <RelativeTimeNoWrap at={event.at} />
                     </td>
                     <td className="px-4 py-3 align-top">
-                      <span className="diagnostics-2xs inline-flex rounded bg-surface-muted px-1.5 py-0.5 font-mono font-medium uppercase text-foreground/80">
+                      <Badge size="sm" className="font-mono uppercase">
                         {event.level}
-                      </span>
+                      </Badge>
                     </td>
                     <td className="px-4 py-3 align-top">
                       <div className="truncate font-medium text-foreground">{event.span}</div>

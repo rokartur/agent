@@ -1,11 +1,4 @@
 /* The right panel's strip, plus menu and launcher, after T3 Code's RightPanelTabs. */
-[data-panels] {
-  --panel-accent: var(--surface-muted);
-  --panel-hover: color-mix(in srgb, var(--panel-accent) 60%, transparent);
-}
-:root[data-theme="dark"] [data-panels] {
-  --panel-accent: rgb(255 255 255 / 4%);
-}
 .panel-button {
   display: inline-flex;
   flex: none;
@@ -13,11 +6,15 @@
   justify-content: center;
   width: 24px;
   height: 24px;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
 }
-.panel-button:enabled:hover,
+.panel-button:enabled:hover {
+  color: var(--foreground);
+  background: var(--state-hover);
+}
 .panel-button[aria-expanded="true"] {
-  background: var(--panel-accent);
+  color: var(--foreground);
+  background: var(--state-selected);
 }
 .panel-button:disabled {
   opacity: 0.5;
@@ -45,13 +42,11 @@
   );
 }
 .panel-strip [data-tab] {
-  position: relative;
   flex: none;
   height: 24px;
   max-width: 144px;
   padding: 0 8px 0 6px;
   gap: 2px;
-  border-radius: 6px;
   color: var(--text-muted);
   background: transparent;
   font: 400 12px/16px var(--window-font);
@@ -59,18 +54,15 @@
 .panel-strip [data-tab]:is(:hover, [aria-selected="true"]) {
   color: var(--foreground);
 }
-.panel-strip [data-tab]:hover {
-  background: var(--panel-hover);
-}
-.panel-strip [data-tab][aria-selected="true"] {
-  background: var(--panel-accent);
+.panel-strip [data-tab]:not([aria-selected="true"]):hover {
+  background: var(--state-hover);
 }
 .panel-strip [data-tab][data-in-range] {
-  background: color-mix(in srgb, var(--window-primary) 15%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--window-primary) 50%, transparent);
+  background: var(--accent-subtle);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 50%, transparent);
 }
 .panel-strip [data-tab][data-in-range]:hover {
-  background: color-mix(in srgb, var(--window-primary) 20%, transparent);
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
 }
 .panel-tab-mark {
   position: relative;
@@ -80,14 +72,20 @@
   justify-content: center;
   width: 16px;
   height: 16px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 }
 button.panel-tab-mark:hover {
-  background: var(--surface-muted);
+  background: var(--surface-pressed);
+}
+.panel-tab-mark > * {
+  transition:
+    opacity var(--duration-fast) var(--ease-standard),
+    scale var(--duration-spring) var(--ease-lively);
 }
 .panel-tab-mark > .panel-tab-close {
   position: absolute;
   opacity: 0;
+  scale: 0.6;
 }
 [data-tab]:hover > button.panel-tab-mark > *,
 button.panel-tab-mark:focus-visible > * {
@@ -96,6 +94,7 @@ button.panel-tab-mark:focus-visible > * {
 [data-tab]:hover > button.panel-tab-mark > .panel-tab-close,
 button.panel-tab-mark:focus-visible > .panel-tab-close {
   opacity: 1;
+  scale: 1;
 }
 .panel-tab-dot {
   position: absolute;
@@ -117,6 +116,7 @@ button.panel-tab-mark:focus-visible > .panel-tab-close {
   color: var(--foreground);
   font: 400 14px/20px var(--window-font);
 }
+/* Its highlight is the list's RowLight, which slides to it. */
 .panel-launch {
   display: flex;
   width: 100%;
@@ -124,24 +124,8 @@ button.panel-tab-mark:focus-visible > .panel-tab-close {
   align-items: center;
   gap: 10px;
   padding: 0 10px;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
 }
 .panel-launch[aria-disabled="true"] {
   opacity: 0.5;
-}
-.panel-launch:not([aria-disabled="true"]):is([data-lit], :hover, :focus-visible) {
-  background: var(--panel-hover);
-}
-.panel-launch > kbd {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  min-width: 20px;
-  height: 20px;
-  padding: 0 4px;
-  border-radius: 4px;
-  color: var(--text-muted);
-  background: color-mix(in srgb, var(--foreground) 7%, transparent);
-  font: 500 12px/16px var(--window-font);
 }

@@ -81,7 +81,7 @@ function Narration({ cues, urls, mark }: { cues: Cue[]; urls: Sources; mark: (id
     };
   }, [cue, cues, current, playing, urls, mark]);
   return (
-    <div className="flex min-h-11 shrink-0 flex-wrap items-center gap-2 border-b border-border/60 px-3 py-1">
+    <div className="flex min-h-11 shrink-0 flex-wrap items-center gap-2 border-b border-border-subtle px-3 py-1">
       <Button
         size="sm"
         type="button"
@@ -115,7 +115,7 @@ function Content({ block, urls, active }: { block: Block; urls: Sources; active?
         aria-level={block.heading}
         dir="auto"
         data-narrating={selected || undefined}
-        className="my-[0.55em] whitespace-pre-wrap [overflow-wrap:anywhere] data-[narrating]:bg-accent/20"
+        className="my-[0.55em] whitespace-pre-wrap [overflow-wrap:anywhere] data-[narrating]:bg-accent-subtle"
         style={
           block.heading
             ? { fontWeight: 650, fontSize: Math.max(1.05, 1.9 - 0.18 * block.heading) + "em", lineHeight: 1.28 }
@@ -230,10 +230,10 @@ function PageContent({
         tabIndex={0}
         aria-label={page.title}
         ref={scroll}
-        className="min-h-0 flex-1 overflow-auto bg-surface-muted p-3 text-foreground select-text focus-visible:outline-accent"
+        className="min-h-0 flex-1 overflow-auto p-3 text-foreground select-text [--focus-outline-offset:-2px]"
       >
         <div
-          className="relative mx-auto max-w-[48rem] overflow-hidden rounded-sm bg-surface p-[1.4em] leading-relaxed shadow-sm"
+          className="relative mx-auto max-w-[48rem] overflow-hidden rounded-sm border border-border bg-surface p-[1.4em] leading-relaxed shadow-resting"
           style={{
             fontSize: zoom * (format === "slides" ? 19 : 15),
             minHeight: format === "slides" ? undefined : "100%",
@@ -281,7 +281,7 @@ export function Pages({ view, assets, size }: { view: PageSet; assets: Media; si
           select={select}
         />
       )}
-      <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-1 border-b border-border/60 px-3 py-1 text-xs text-secondary">
+      <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-1 border-b border-border-subtle px-3 py-1 text-xs text-secondary">
         <span role="status" className="min-w-0 flex-1 tabular-nums">
           {book && "Chapter " + (index + 1) + " of " + view.pages.length + " · "}
           {formatBytes(size)}

@@ -3,6 +3,7 @@
 // wide as the composer, with every row reachable: the list is virtual, not cut at a count.
 import { Popover, PopoverContent } from "@rokartur/ui/popover";
 import { usePromptInput, type MenuHandle } from "@rokartur/ui/prompt-input";
+import { RowLight } from "@rokartur/ui/row-light";
 import { useQuery } from "@tanstack/react-query";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -68,8 +69,10 @@ const ICONS: Record<ComposerMenuItem["kind"], IconName> = {
 /** The room around the rows of the list, as T3 Code's `CommandList` has it (`p-2`). */
 const LIST_PADDING = 8;
 
-/** A row is 28 px high, and 32 px in a narrow view, as T3 Code's `AutocompleteItem` is (`min-h-8 sm:min-h-7`). */
-export function menuRowHeight(narrow: boolean) {
+/** A row is 28 px high, and 32 px in a narrow view, as T3 Code's `AutocompleteItem` is (`min-h-8 sm:min-h-7`); 44 px
+ * under a finger. */
+export function menuRowHeight(narrow: boolean, touch: boolean) {
+  if (touch) return 44;
   return narrow ? 32 : 28;
 }
 
@@ -274,7 +277,8 @@ export function ComposerMenu({
   const first = items.findIndex((item) => !item.disabled);
   const pickedItem = items[picked];
   const active = pickedItem && !pickedItem.disabled ? picked : first;
-  const rowHeight = menuRowHeight(typeof matchMedia === "function" && matchMedia(NARROW_VIEW).matches);
+  const media = (rule: string) => typeof matchMedia === "function" && matchMedia(rule).matches;
+  const rowHeight = menuRowHeight(media(NARROW_VIEW), media("(pointer: coarse)"));
 
   // One flat list, as T3 Code's: the kinds are told apart by their icons, not by headings.
   const virtual = useVirtualizer({
@@ -465,10 +469,11 @@ export function ComposerMenu({
             className="relative min-h-0 flex-auto overflow-y-auto overscroll-contain"
           >
             <div className="relative" style={{ height: virtual.getTotalSize() }}>
+              <RowLight className="rounded-control" />
               {virtual.getVirtualItems().map((entry) => {
                 const item = items[entry.index]!;
                 const at = entry.index;
-                const style = { height: rowHeight, transform: `translateY(${entry.start}px)` };
+                const style = { height: rowHeight, top: entry.start };
                 return (
                   <div
                     id={`${listId}-${at}`}
@@ -479,9 +484,10 @@ export function ComposerMenu({
                     aria-disabled={item.disabled || undefined}
                     aria-posinset={at + 1}
                     aria-setsize={items.length}
+                    data-highlighted={at === active ? "" : undefined}
                     data-kind={item.kind}
                     data-group={item.group}
-                    className="composer-menu-row absolute inset-x-2 top-0 flex cursor-pointer items-center gap-2 rounded-lg px-2 text-xs select-none"
+                    className="composer-menu-row absolute inset-x-2 flex cursor-pointer items-center gap-2 rounded-control px-2 text-xs select-none"
                     style={style}
                     onMouseMove={() => {
                       if (!item.disabled && at !== active) select(at);

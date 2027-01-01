@@ -1,9 +1,8 @@
 /* One focus ring for every control: round, in the accent or the theme's own ring color, and only for the
-   keyboard. The kit draws it as an `!important` outline of these variables, so a rule or class of a control changes a
+   keyboard. The kit draws it as an `!important` outline of `--focus-outline*`, so a rule or class of a control changes a
    variable (`--focus-outline-offset: -2px` where a scroller would cut the ring off) and never the outline itself. */
 :root {
-  --focus-outline: color-mix(in oklab, var(--accent-ink) 80%, var(--foreground));
-  --focus-outline-offset: 1px;
+  --focus-outline: var(--ring);
 }
 :root[data-high-contrast="true"] {
   --focus-outline: var(--foreground);
@@ -33,9 +32,7 @@
     outline: 2px solid var(--focus-outline);
     outline-offset: 0;
   }
-  /* The message field has the focus most of the time, so its frame glows instead of drawing a hard line. */
-  .question-composer:has(textarea:focus-visible),
-  .composer-wrap [data-slot="prompt-input"]:has([data-slot="prompt-input-textarea"]:focus-visible) {
+  .question-composer:has(textarea:focus-visible) {
     border-color: color-mix(in oklab, var(--focus-outline) 65%, transparent);
     box-shadow:
       var(--composer-shadow),

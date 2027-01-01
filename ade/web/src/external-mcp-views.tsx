@@ -37,10 +37,9 @@ export type Choice = McpApp | "other";
 
 export const WIZARD_STEPS = ["App", "Access", "Connect"] as const;
 
-const CARD =
-  "rounded-lg border border-border text-left outline-none hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-accent";
-const PICKED = "aria-pressed:border-accent aria-pressed:bg-surface-muted";
-const CHECKED = "aria-checked:border-accent aria-checked:bg-surface-muted";
+const CARD = "rounded-panel border border-border text-left press";
+const PICKED = "not-aria-pressed:hover:bg-hover aria-pressed:border-accent-ink aria-pressed:bg-accent-subtle";
+const CHECKED = "not-aria-checked:hover:bg-hover aria-checked:border-accent-ink aria-checked:bg-accent-subtle";
 
 /** Why the wizard cannot run, and what to do about it. */
 export function GateMessage({
@@ -54,7 +53,7 @@ export function GateMessage({
 }) {
   return (
     <section className="grid gap-3">
-      <h3 className="text-base font-medium">{title}</h3>
+      <h3 className="text-base font-semibold">{title}</h3>
       {lines.filter(Boolean).map((line) => (
         <p key={line} className="text-sm break-words text-secondary">
           {line}
@@ -76,15 +75,17 @@ export function WizardSteps({ current, onStep }: { current: number; onStep: (ste
               ›
             </span>
           )}
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="xs"
             aria-current={index === current ? "step" : undefined}
             disabled={index > current}
             onClick={() => onStep(index)}
-            className="rounded-md px-2 py-1 text-secondary outline-none hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50 disabled:hover:bg-transparent aria-[current=step]:font-medium aria-[current=step]:text-foreground"
+            className="aria-[current=step]:bg-selected aria-[current=step]:text-foreground"
           >
             {index + 1}. {label}
-          </button>
+          </Button>
         </li>
       ))}
     </ol>
@@ -99,7 +100,7 @@ function AppMark({ app, marks }: { app: McpApp; marks: Record<string, string> })
   ) : (
     <span
       aria-hidden
-      className="flex size-8 items-center justify-center rounded-md bg-surface-muted text-sm font-medium"
+      className="flex size-8 items-center justify-center rounded-control bg-selected text-sm font-medium"
     >
       {app.name.slice(0, 1)}
     </span>
@@ -204,7 +205,7 @@ export function CopyRow({
 }) {
   const t = useTranslation();
   return (
-    <div className="flex min-w-0 items-center gap-2 rounded-lg border border-border px-3 py-2">
+    <div className="flex min-w-0 items-center gap-2 rounded-panel border border-border bg-surface px-3 py-2">
       <span className="shrink-0 text-xs text-secondary">{label}</span>
       <code className="min-w-0 flex-1 text-sm break-all select-all">{value}</code>
       <Button size="sm" variant="ghost" aria-label={t("Copy {line}", { line: label })} onClick={onCopy}>
@@ -325,7 +326,7 @@ export function ConnectStep({
     <section className="grid gap-4">
       {reaches.length > 1 && (
         <fieldset className="grid gap-2">
-          <legend className="text-sm font-medium">Reach this computer via</legend>
+          <legend className="mb-2 text-sm font-medium">Reach this computer via</legend>
           <div role="radiogroup" aria-label="Reach this computer via" className="grid gap-1">
             {reaches.map((option) => (
               <button
@@ -365,7 +366,10 @@ export function ConnectStep({
         <div className="grid gap-2">
           <ol aria-label={`Commands for ${app.name}`} className="grid gap-1">
             {commands.map((command) => (
-              <li key={command} className="flex min-w-0 items-center gap-2 rounded-lg border border-border px-3 py-2">
+              <li
+                key={command}
+                className="flex min-w-0 items-center gap-2 rounded-panel border border-border bg-surface px-3 py-2"
+              >
                 <code className="min-w-0 flex-1 text-xs break-all select-all">{command}</code>
                 <Button
                   size="sm"
@@ -470,7 +474,7 @@ export function ApprovalCard({
       }}
     >
       <div className="grid gap-1">
-        <h3 className="text-base font-medium break-words">Connect {pending.app}</h3>
+        <h3 className="text-base font-semibold break-words">Connect {pending.app}</h3>
         <p className="text-sm text-secondary">This app wants to use the threads in every project on this computer.</p>
       </div>
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
@@ -543,7 +547,7 @@ export function PendingRow({ pending, now, onReview }: { pending: PendingView; n
         </span>
       </div>
       <Badge tone="info">{t("Waiting")}</Badge>
-      <Button size="sm" variant="primary" aria-label={`Review ${pending.app}`} onClick={onReview}>
+      <Button size="sm" variant="secondary" aria-label={`Review ${pending.app}`} onClick={onReview}>
         {t("Review")}
       </Button>
     </li>
@@ -563,7 +567,7 @@ export function PendingList({
   return (
     <ul
       aria-label="Sign-ins waiting for your approval"
-      className="flex flex-col divide-y divide-border rounded-lg border border-border"
+      className="flex flex-col divide-y divide-border rounded-panel border border-border bg-surface"
     >
       {pending.map((waiting) => (
         <PendingRow key={waiting.id} pending={waiting} now={now} onReview={() => onReview(waiting.id)} />
@@ -643,7 +647,7 @@ export function WebhooksPanel({
       ) : (
         <ul
           aria-label="Webhook receivers"
-          className="flex flex-col divide-y divide-border rounded-lg border border-border"
+          className="flex flex-col divide-y divide-border rounded-panel border border-border bg-surface"
         >
           {webhooks.origins.map((origin) => (
             <li key={origin} className="flex flex-wrap items-center gap-2 px-3 py-2">
@@ -684,7 +688,7 @@ export function WebhooksPanel({
       {webhooks.subscriptions.length > 0 && (
         <ul
           aria-label="Webhook subscriptions"
-          className="flex flex-col divide-y divide-border rounded-lg border border-border"
+          className="flex flex-col divide-y divide-border rounded-panel border border-border bg-surface"
         >
           {webhooks.subscriptions.map((subscription) => (
             <li key={subscription.id} className="flex flex-wrap items-center gap-2 px-3 py-2">

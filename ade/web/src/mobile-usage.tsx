@@ -19,7 +19,7 @@ export function UsageScreen() {
         actions={
           <Button
             variant="ghost"
-            size="sm"
+            size="icon-sm"
             aria-label="Read the limits again"
             loading={limits.isFetching}
             onClick={() => void limits.refetch()}

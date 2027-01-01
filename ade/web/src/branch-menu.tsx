@@ -1,4 +1,5 @@
 import { ContextMenuRow, ContextMenuRoot, useContextMenu } from "@rokartur/ui/context-menu";
+import { RowLight } from "@rokartur/ui/row-light";
 import type { ReactNode } from "react";
 import { notify } from "./add-project-toasts";
 import { ContextTarget } from "./context-target";
@@ -48,11 +49,12 @@ function BranchMenuPanel() {
       aria-label={label}
       tabIndex={-1}
       popover="manual"
-      className="fixed inset-auto m-0 rounded-panel border bg-surface-raised p-1.25 text-foreground shadow-floating"
+      className="fixed inset-auto m-0 panel [--focus-outline-width:0px]"
       style={{ left: point.x, top: point.y }}
       onKeyDown={actions.onMenuKeyDown}
       onFocus={actions.onMenuFocus}
     >
+      <RowLight />
       {items.map((item, index) => (
         <ContextMenuRow key={item.id} item={item} index={index} />
       ))}

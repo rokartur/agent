@@ -1,8 +1,12 @@
 // What narrows the list and what acts on a selection: T3 Code 0.1.18's project scope menu with its environment
 // filter (`SidebarProjectScopeMenu.tsx`, `SidebarEnvironmentFilter.tsx`, MIT), ADE's status, agent and project chips,
 // the bar over picked rows and the undo notice above the footer (`SidebarThreadUndoNotice.tsx`).
+import { Button } from "@rokartur/ui/button";
+import { motionTokens } from "@rokartur/ui/motion";
 import { Popover, PopoverContent, PopoverTrigger } from "@rokartur/ui/popover";
+import { RowLight } from "@rokartur/ui/row-light";
 import { cn } from "cn";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { ChoiceSelect } from "./choice-select";
 import { Icon, IconButton, ToolbarGlyph } from "./icon";
@@ -164,10 +168,10 @@ export function ProjectScopeMenu({
         )}
         {filtered && <span aria-hidden className="sb-scope-dot" />}
       </PopoverTrigger>
-      <PopoverContent>
+      <PopoverContent className="p-1">
         <div className="sb-scope" aria-label={t("Projects")} role="dialog">
           <input
-            className="sb-scope-search"
+            className="sb-scope-search field rounded-md border"
             aria-label={t("Search projects")}
             placeholder={t("Search projects...")}
             value={query}
@@ -183,6 +187,7 @@ export function ProjectScopeMenu({
             <p className="sb-scope-empty">{t("No matching projects.")}</p>
           ) : (
             <div ref={list} role="listbox" aria-label={t("Projects")} aria-multiselectable className="sb-scope-list">
+              <RowLight />
               {keys.map((key, index) => {
                 const project = byPath.get(key);
                 const selected = project ? scope.includes(key) : key === ALL && scope.length === 0;
@@ -199,7 +204,7 @@ export function ProjectScopeMenu({
                     data-index={index}
                     aria-selected={key === ADD ? undefined : selected}
                     data-highlighted={index === highlight ? "true" : undefined}
-                    className="sb-scope-item"
+                    className="sb-scope-item row"
                     onMouseMove={() => setHighlight(index)}
                     onClick={pick}
                     onContextMenu={(event) => {
@@ -293,13 +298,15 @@ export function SpaceForm({
     return (
       <div className="sb-space-form">
         <span className="sb-scope-name">{active.name}</span>
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="xs"
           className="sb-text-button"
           onClick={() => onChange(spaces.filter((space) => space !== active))}
         >
           {t("Delete space")}
-        </button>
+        </Button>
       </div>
     );
   return (
@@ -313,16 +320,16 @@ export function SpaceForm({
       }}
     >
       <input
-        className="sb-scope-search sb-scope-name"
+        className="sb-scope-search sb-scope-name field rounded-md border"
         aria-label={t("Space name")}
         placeholder={t("Save these projects as a space")}
         maxLength={40}
         value={name}
         onChange={(event) => setName(event.target.value)}
       />
-      <button type="submit" className="sb-text-button" disabled={!name.trim()}>
+      <Button type="submit" variant="secondary" size="sm" className="sb-text-button" disabled={!name.trim()}>
         {t("Save")}
-      </button>
+      </Button>
     </form>
   );
 }
@@ -345,7 +352,7 @@ export function SpaceBar({
       <button
         type="button"
         aria-pressed={!scope.length}
-        className={cn("sb-chip", !scope.length && "sb-chip-on")}
+        className={cn("sb-chip press", !scope.length && "sb-chip-on")}
         onClick={() => onScope([])}
       >
         {t("All")}
@@ -356,7 +363,7 @@ export function SpaceBar({
           type="button"
           aria-pressed={space === active}
           title={space.name}
-          className={cn("sb-chip sb-space", space === active && "sb-chip-on")}
+          className={cn("sb-chip sb-space press", space === active && "sb-chip-on")}
           onClick={() => onScope(space.projects)}
         >
           {space.name}
@@ -465,13 +472,15 @@ export function Chips({ view, rows, setView }: { view: View; rows: Row[]; setVie
         ]),
       )}
       {(view.status || view.agent || view.project) && (
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="xs"
           className="sb-text-button"
           onClick={() => setView({ ...view, status: null, agent: null, project: null })}
         >
           {t("Clear filters")}
-        </button>
+        </Button>
       )}
     </div>
   );
@@ -502,8 +511,16 @@ export function SelectionBar({
   onClear: () => void;
 }) {
   const t = useTranslation();
+  const still = useReducedMotion();
   return (
-    <div role="toolbar" aria-label={t("Selected sessions")} className="sb-selection">
+    <motion.div
+      initial={still ? false : { opacity: 0, y: -4 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={motionTokens.spring.smooth}
+      role="toolbar"
+      aria-label={t("Selected sessions")}
+      className="sb-selection"
+    >
       <span className="sb-grow">{t("{n} selected", { n: count })}</span>
       {!archived && (
         <>
@@ -512,12 +529,19 @@ export function SelectionBar({
           <IconButton label={t(settled ? "Un-settle selected" : "Settle selected")} icon="check" onClick={onSettle} />
         </>
       )}
-      <button type="button" data-testid="archive-selected" className="sb-text-button" onClick={onArchive}>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        data-testid="archive-selected"
+        className="sb-text-button"
+        onClick={onArchive}
+      >
         {t(archived ? "Unarchive" : "Archive")}
-      </button>
+      </Button>
       <IconButton label={t("Mark read")} icon="eye" onClick={onMarkRead} />
       <IconButton label={t("Clear selection")} icon="close" onClick={onClear} />
-    </div>
+    </motion.div>
   );
 }
 
@@ -552,35 +576,49 @@ export function UndoNotice({
     const timer = setTimeout(() => onDone(entry.key), UNDO_MS);
     return () => clearTimeout(timer);
   }, [entry, onDone]);
-  if (!entry) return null;
-  const { undo } = entry;
+  const still = useReducedMotion();
+  const undo = entry?.undo;
   return (
-    <div role="status" aria-label={entry.message} className="sb-undo">
-      <span className="sb-undo-text" title={entry.message}>
-        {error ?? entry.summary}
-      </span>
-      {undo && (
-        <button
-          type="button"
-          className="sb-undo-button"
-          title={shortcut ? `${t("Undo")} (${shortcut})` : undefined}
-          disabled={busy}
-          onClick={async () => {
-            setBusy(true);
-            try {
-              await undo();
-              onDone(entry.key);
-            } catch (reason) {
-              setError(`Undo failed: ${String(reason)}`);
-            } finally {
-              setBusy(false);
-            }
-          }}
+    <AnimatePresence>
+      {entry && (
+        <motion.div
+          initial={still ? false : { opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, transition: { duration: motionTokens.duration.exit } }}
+          transition={motionTokens.spring.smooth}
+          role="status"
+          aria-label={entry.message}
+          className="sb-undo"
         >
-          <Icon name="undo-2" className="size-3.5" />
-          {t("Undo")}
-        </button>
+          <span className="sb-undo-text" title={entry.message}>
+            {error ?? entry.summary}
+          </span>
+          {undo && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              className="sb-undo-button"
+              title={shortcut ? `${t("Undo")} (${shortcut})` : undefined}
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  await undo();
+                  onDone(entry.key);
+                } catch (reason) {
+                  setError(`Undo failed: ${String(reason)}`);
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              <Icon name="undo-2" className="size-3.5" />
+              {t("Undo")}
+            </Button>
+          )}
+        </motion.div>
       )}
-    </div>
+    </AnimatePresence>
   );
 }

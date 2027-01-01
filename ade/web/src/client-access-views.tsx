@@ -144,7 +144,7 @@ export function NetworkAccess({
       {enabled && addresses.length > 0 && (
         <ul
           aria-label="Network addresses"
-          className="flex flex-col divide-y divide-border rounded-lg border border-border"
+          className="flex flex-col divide-y divide-border rounded-panel border border-border bg-surface"
         >
           {addresses.map((address) => (
             <li key={address.origin} className="flex flex-wrap items-center gap-2 px-3 py-2">
@@ -267,7 +267,10 @@ export function Addresses({
           server.
         </p>
       ) : (
-        <ul aria-label="Addresses" className="flex flex-col divide-y divide-border rounded-lg border border-border">
+        <ul
+          aria-label="Addresses"
+          className="flex flex-col divide-y divide-border rounded-panel border border-border bg-surface"
+        >
           {view.addresses.map((address) => (
             <li key={address.origin} className="flex flex-wrap items-center gap-2 px-3 py-2">
               <code className="min-w-0 flex-1 break-all text-sm select-all">{address.origin}</code>
@@ -631,7 +634,7 @@ export function PairingForm({
               role="radio"
               aria-checked={address === choice.value}
               onClick={() => onAddress(choice.value)}
-              className="rounded-md border border-border px-3 py-1.5 text-left text-sm break-all hover:bg-surface-muted aria-checked:border-accent aria-checked:bg-surface-muted focus-visible:outline-2 focus-visible:outline-accent"
+              className="press rounded-control border border-border px-3 py-1.5 text-left text-sm break-all hover:bg-hover aria-checked:border-accent aria-checked:bg-accent-subtle"
             >
               {choice.label}
             </button>
@@ -730,7 +733,7 @@ export function Ticket({
           aria-label="Pairing link. Scan to open on another device"
           viewBox={qrViewBox(ticket.qr)}
           shapeRendering="crispEdges"
-          className="mx-auto size-56 rounded-md"
+          className="mx-auto size-56 rounded-panel"
         >
           <rect width="100%" height="100%" fill="#ffffff" />
           <path d={ticket.qr.path} fill="#000000" />
@@ -740,7 +743,7 @@ export function Ticket({
       )}
       <div className="grid gap-1">
         <span className="text-sm font-medium">Pairing link</span>
-        <code className="rounded-md border border-border px-2 py-1 text-xs break-all select-all">{ticket.link}</code>
+        <code className="rounded-control bg-surface-muted px-2 py-1 text-xs break-all select-all">{ticket.link}</code>
         <div>
           <Button size="sm" variant="secondary" onClick={() => onCopy("link", ticket.link)}>
             {copied === "link" ? t("Copied") : t("Copy link")}
@@ -837,7 +840,7 @@ export function Confirm({
         <Button variant="ghost" disabled={busy} onClick={onCancel}>
           {t("Cancel")}
         </Button>
-        <Button variant={danger ? "danger" : "primary"} disabled={busy || !ready} onClick={onConfirm}>
+        <Button variant={danger ? "danger-solid" : "primary"} disabled={busy || !ready} onClick={onConfirm}>
           {action}
         </Button>
       </div>

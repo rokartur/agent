@@ -47,7 +47,7 @@ export function ServersStatus({ session, open }: { session?: string; open: (url:
     >
       <ContextMenuRoot label={t("Local servers in this worktree")} items={items}>
         {/* The trigger is the control itself: a button inside it would be a second stop for the same menu. */}
-        <ContextMenuTrigger role="button" className="cursor-default rounded px-1 hover:bg-surface-muted">
+        <ContextMenuTrigger role="button" className="cursor-default rounded-sm px-1 hover:bg-hover">
           {`:${servers[0]!.port}${servers.length > 1 ? ` +${servers.length - 1}` : ""}`}
         </ContextMenuTrigger>
         <ContextMenuPanel />

@@ -3,6 +3,7 @@
 // it: the arrows, Enter to take a draft out, mod+Backspace to delete one, Escape to close.
 import { Popover, PopoverContent } from "@rokartur/ui/popover";
 import { Button, KbdGroup } from "@rokartur/ui/prompt-input";
+import { RowLight } from "@rokartur/ui/row-light";
 import { useEffect, useRef, useState } from "react";
 import { stashAge, stashBadgeLabel, stashPreview, type StashEntry } from "./composer-stash";
 import { Icon } from "./icon";
@@ -28,7 +29,7 @@ export function StashBadge({ count, open, onToggle }: { count: number; open: boo
         data-prompt-stash-badge=""
         aria-label={stashBadgeLabel(count, t)}
         aria-expanded={open}
-        className={`${ROW} cursor-pointer rounded-xl text-muted transition-colors duration-200 hover:bg-foreground/5 hover:text-foreground aria-expanded:text-foreground`}
+        className={`${ROW} press cursor-pointer rounded-control text-muted hover:bg-hover hover:text-foreground aria-expanded:text-foreground`}
         // The message field keeps the focus: the drawer is steered from it.
         onPointerDown={(event) => event.preventDefault()}
         onClick={onToggle}
@@ -85,7 +86,7 @@ export function StashList({
         type="button"
         aria-label={t("Close stash")}
         aria-expanded="true"
-        className={`${ROW} shrink-0 cursor-pointer rounded-xl hover:bg-foreground/5`}
+        className={`${ROW} press shrink-0 cursor-pointer rounded-control hover:bg-hover`}
         onPointerDown={keepFocus}
         onClick={onClose}
       >
@@ -104,9 +105,10 @@ export function StashList({
       </button>
       <ul
         aria-label={t("Stashed prompts")}
-        className="grid min-h-0 flex-auto gap-px overflow-y-auto overscroll-contain"
+        className="relative grid min-h-0 flex-auto gap-px overflow-y-auto overscroll-contain"
         style={{ maxHeight: "min(24rem, 40dvh)" }}
       >
+        <RowLight className="rounded-control" />
         {entries.length === 0 ? (
           <li className={ROW}>
             <span aria-hidden="true" className={ROW_ICON} />
@@ -129,7 +131,7 @@ export function StashList({
                 key={entry.id}
                 data-stash-entry={entry.id}
                 data-highlighted={active ? "" : undefined}
-                className={`composer-stash-row relative rounded-sm ${ROW}`}
+                className={`composer-stash-row relative rounded-control ${ROW}`}
                 onMouseMove={() => {
                   if (!active) onHighlight(entry.id);
                 }}
@@ -144,7 +146,7 @@ export function StashList({
                     data-stash-restore={entry.id}
                     dir="auto"
                     aria-label={t("Restore stashed prompt: {prompt}", { prompt: snippet })}
-                    className="min-w-0 flex-1 cursor-pointer truncate text-start text-foreground/80 outline-none before:absolute before:inset-0 before:rounded-sm focus-visible:before:ring-2 focus-visible:before:ring-system-accent focus-visible:before:ring-inset"
+                    className="min-w-0 flex-1 cursor-pointer truncate text-start text-foreground/80 outline-none before:absolute before:inset-0 before:rounded-control focus-visible:before:ring-2 focus-visible:before:ring-ring focus-visible:before:ring-inset"
                     onPointerDown={keepFocus}
                     onClick={() => onRestore(entry)}
                   >

@@ -153,7 +153,7 @@ export function HistorySwipe(actions: Partial<Record<Direction, () => void>>) {
       <div
         data-history-swipe={direction}
         data-armed={progress === 1}
-        className={`absolute flex size-14 items-center rounded-full bg-muted text-foreground dark:bg-black dark:text-white ${back ? "left-0 justify-end pr-2" : "right-0 justify-start pl-2"} ${visible ? "" : "transition-[opacity,transform] duration-200 ease-out"}`}
+        className={`absolute flex size-14 items-center rounded-full border border-border bg-surface-raised text-foreground shadow-raised ${back ? "left-0 justify-end pr-2" : "right-0 justify-start pl-2"} ${visible ? "" : "transition-[opacity,transform] duration-(--duration-exit) ease-exit"}`}
         style={{
           top: Math.max(0, Math.min(bounds.height - 56, y - bounds.top - 28)),
           opacity: visible ? 1 : 0,
@@ -162,7 +162,7 @@ export function HistorySwipe(actions: Partial<Record<Direction, () => void>>) {
       >
         <ToolbarGlyph
           name={back ? "arrow-left" : "arrow-right"}
-          className={progress === 1 ? "size-4" : "size-4 opacity-40"}
+          className={`size-4 transition-[opacity,scale] duration-(--duration-spring) ease-lively ${progress === 1 ? "" : "scale-80 opacity-40"}`}
         />
       </div>
     </div>

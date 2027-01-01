@@ -104,7 +104,11 @@ export function GeneratorChoice({ task }: { task: Task }) {
           }[task]
         }
       </p>
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <p role="alert" className="break-words text-danger">
+          {error}
+        </p>
+      )}
     </div>
   );
 }
@@ -157,6 +161,7 @@ function Entry({ g }: { g: Generator }) {
       </p>
       <div className="flex flex-wrap gap-2">
         <Button
+          variant="secondary"
           size="sm"
           disabled={busy || !g.enabled}
           onClick={() => {
@@ -217,7 +222,11 @@ function Entry({ g }: { g: Generator }) {
           onChange={(model) => void run("model", { id: g.id, model }, () => setPassed(false))}
         />
       )}
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <p role="alert" className="break-words text-danger">
+          {error}
+        </p>
+      )}
     </section>
   );
 }
@@ -239,7 +248,11 @@ export function TextGenerators() {
   return (
     <details className="mx-3 space-y-3 text-sm sm:mx-4">
       <summary className="cursor-pointer font-medium">Text generators</summary>
-      {readError && <p role="alert">{String(readError)}</p>}
+      {readError && (
+        <p role="alert" className="break-words text-danger">
+          {String(readError)}
+        </p>
+      )}
       {data?.locked ? (
         <ManagedBy />
       ) : (
@@ -296,7 +309,11 @@ export function TextGenerators() {
                     {t("Cancel")}
                   </Button>
                 </div>
-                {error && <p role="alert">{error}</p>}
+                {error && (
+                  <p role="alert" className="break-words text-danger">
+                    {error}
+                  </p>
+                )}
               </>
             )}
           </>
@@ -329,7 +346,11 @@ export function ThreadGenerator({ project }: { project?: string }) {
           >
             Save title instructions
           </Button>
-          {error && <p role="alert">{error}</p>}
+          {error && (
+            <p role="alert" className="break-words text-danger">
+              {error}
+            </p>
+          )}
         </>
       )}
     </section>

@@ -38,7 +38,7 @@
   -webkit-appearance: none;
   width: 1rem;
   height: 100%;
-  border-radius: 0.25rem;
+  border-radius: var(--radius-sm);
   background: linear-gradient(var(--foreground), var(--foreground)) center / 2px 100% no-repeat;
   cursor: ew-resize;
   /* Only the line is grabbed: a click on a bar must not move it. */
@@ -47,9 +47,6 @@
 .account-threshold input:disabled::-webkit-slider-thumb {
   cursor: default;
   pointer-events: none;
-}
-.account-threshold input:focus-visible {
-  outline: none;
 }
 .account-threshold input:focus-visible::-webkit-slider-thumb {
   outline: 2px solid var(--focus-outline, var(--accent));

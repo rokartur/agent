@@ -98,7 +98,7 @@ export function SessionGitPanel({ session, initial, close }: Props) {
   useEffect(() => {
     setCopy(undefined);
   }, [command, text, preview.data]);
-  const height = 34;
+  const height = 32;
   const virtual = useVirtualizer({
     count: rows.length,
     getScrollElement: () => tree.current,
@@ -234,17 +234,12 @@ export function SessionGitPanel({ session, initial, close }: Props) {
         close();
       }}
     >
-      <DialogPopup
-        ref={popup}
-        initialFocus={() => tree.current}
-        data-testid="session-git"
-        className="w-[60rem] max-w-[94vw]"
-      >
+      <DialogPopup ref={popup} size="2xl" initialFocus={() => tree.current} data-testid="session-git">
         <DialogHeader title="/git" />
         <DialogBody className="p-0">
           <div className="grid h-[min(60vh,32rem)] min-h-0 grid-rows-2 sm:grid-cols-[minmax(16rem,35%)_1fr] sm:grid-rows-1">
             <div
-              className="relative min-h-0 overflow-auto border-b border-border bg-background focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-foreground sm:border-e sm:border-b-0"
+              className="relative min-h-0 overflow-auto border-b border-border-subtle [--focus-outline-offset:-2px] sm:border-e sm:border-b-0"
               ref={bindTree}
               role="tree"
               tabIndex={0}
@@ -275,7 +270,7 @@ export function SessionGitPanel({ session, initial, close }: Props) {
                       aria-selected={item.index === active}
                       aria-disabled={file && !file.command ? true : undefined}
                       title={file?.path ?? checkout.path}
-                      className="absolute inset-x-0 top-0 flex cursor-pointer items-center gap-1.5 px-2 text-xs hover:bg-surface-muted aria-selected:bg-surface-muted aria-selected:font-medium"
+                      className="absolute inset-x-0 top-0 flex cursor-pointer items-center gap-1.5 px-2 text-xs hover:bg-hover aria-selected:bg-selected"
                       style={{ height, transform: "translateY(" + item.start + "px)" }}
                       onClick={() => choose(item.index, true)}
                     >
@@ -308,7 +303,10 @@ export function SessionGitPanel({ session, initial, close }: Props) {
             </div>
             {present && opened ? (
               <section role="region" aria-label={"Diff for " + opened.path} className="flex min-h-0 min-w-0 flex-col">
-                <h3 className="truncate border-b border-border px-4 py-2 text-xs font-medium" title={opened.path}>
+                <h3
+                  className="truncate border-b border-border-subtle px-4 py-2 text-xs font-medium"
+                  title={opened.path}
+                >
                   {opened.path}
                 </h3>
                 {preview.isPending ? (
@@ -345,7 +343,7 @@ export function SessionGitPanel({ session, initial, close }: Props) {
               Could not write to the clipboard. Allow clipboard access and try again.
             </p>
           )}
-          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border p-3">
+          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border-subtle p-3">
             <span className="me-auto text-xs text-secondary">← → Fold · Enter Open · Q Close</span>
             <Button
               size="sm"

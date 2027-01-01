@@ -579,10 +579,10 @@ function Terminals({ id, host, canAttach }: { id: string; host: string; canAttac
         backable
         actions={
           <>
-            <Button variant="ghost" size="sm" aria-label="Select text" disabled={!surface} onClick={select}>
+            <Button variant="ghost" size="icon-sm" aria-label="Select text" disabled={!surface} onClick={select}>
               <Icon name="file-text" />
             </Button>
-            <Button variant="ghost" size="sm" aria-label="Terminal options" onClick={() => setSheet("options")}>
+            <Button variant="ghost" size="icon-sm" aria-label="Terminal options" onClick={() => setSheet("options")}>
               <Icon name="ellipsis" />
             </Button>
           </>
@@ -765,7 +765,7 @@ function PasteSheet({ close, send }: { close: () => void; send: (text: string) =
     <Dialog open onOpenChange={(open) => !open && close()}>
       <DialogPopup className="m-sheet">
         <DialogHeader title="Paste into the terminal" description="Paste here with a long press, then send it." />
-        <DialogBody>
+        <DialogBody className="m-form">
           <Textarea
             label="Text"
             hideLabel
@@ -804,7 +804,7 @@ function SelectSheet({ text, close }: { text: string; close: () => void }) {
     <Dialog open onOpenChange={(open) => !open && close()}>
       <DialogPopup className="m-sheet m-sheet-tall">
         <DialogHeader title="Select text" description="Select with a long press, or copy all of it." />
-        <DialogBody>
+        <DialogBody className="m-form">
           <pre ref={end} className="m-pre m-terminal-text" tabIndex={0} aria-label="Terminal output">
             {text || "Nothing shown yet."}
           </pre>

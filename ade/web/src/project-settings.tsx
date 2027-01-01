@@ -350,7 +350,7 @@ export function ProjectScriptDialog(props: ProjectScriptDialogProps) {
   const snapshot = query.data;
   return (
     <Dialog open onOpenChange={(open) => !open && request()}>
-      <DialogPopup className="w-[min(96vw,38rem)]">
+      <DialogPopup size="lg">
         <DialogHeader
           title={props.mode === "manage" ? t("Actions") : "Add action"}
           description="Actions are project-scoped commands you can run from the actions menu, the palette or a shortcut."

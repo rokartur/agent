@@ -4,6 +4,7 @@
 // AdvancedSettings.tsx at 3f4e5a218213c8885d9fe10f2c4478829385e5fc.
 // Copyright (c) 2026 T3 Tools Inc. MIT license in public/licenses/t3-code-MIT.txt.
 import "./settings-page.css";
+import { Button } from "@rokartur/ui/button";
 import { TooltipContent, TooltipRoot, TooltipTrigger } from "@rokartur/ui/tooltip";
 import { createContext, use, useId, useState, type MouseEvent, type ReactElement, type ReactNode } from "react";
 import { ManagedBy } from "./managed-policy";
@@ -111,13 +112,7 @@ export function SettingsRow({
   children?: ReactNode;
 }) {
   return (
-    <div
-      id={id}
-      tabIndex={-1}
-      data-slot="settings-row"
-      data-has-children={children ? "" : undefined}
-      className="settings-row"
-    >
+    <div id={id} tabIndex={-1} data-slot="settings-row" className="settings-row">
       <div className="settings-row-main">
         <div className="settings-row-text">
           <div className="settings-row-head">
@@ -188,14 +183,15 @@ export function SettingsMicroButton({
   label: string;
   describedBy?: string;
   accent?: boolean;
-  onClick?: (event: MouseEvent<HTMLButtonElement>) => void;
+  onClick?: (event: MouseEvent<HTMLElement>) => void;
 }) {
   return (
     <TooltipRoot>
       <TooltipTrigger>
-        <button
+        <Button
           {...rest}
-          type="button"
+          variant="ghost"
+          size="icon-2xs"
           aria-label={label}
           aria-describedby={describedBy}
           data-accent={accent ? "" : undefined}
@@ -203,7 +199,7 @@ export function SettingsMicroButton({
           onClick={onClick}
         >
           <SettingsIcon name={icon} />
-        </button>
+        </Button>
       </TooltipTrigger>
       <TooltipContent side="top">{label}</TooltipContent>
     </TooltipRoot>

@@ -1,3 +1,4 @@
+import { Button } from "@rokartur/ui/button";
 import { Popover, PopoverTrigger, PopoverContent } from "@rokartur/ui/popover";
 import { cn } from "cn";
 import { useRef } from "react";
@@ -36,7 +37,7 @@ export function DetailsItems({ settings = false }: { settings?: boolean }) {
               key={id}
               data-details-option={id}
               draggable
-              className="flex cursor-grab items-center gap-1 rounded px-1 hover:bg-surface-muted"
+              className="flex cursor-grab items-center gap-1 rounded-md px-1 hover:bg-hover"
               onDragStart={(event) => {
                 dragging.current = id;
                 event.dataTransfer.effectAllowed = "move";
@@ -59,23 +60,24 @@ export function DetailsItems({ settings = false }: { settings?: boolean }) {
                 {t(items[id])}
               </label>
               {([-1, 1] as const).map((offset) => (
-                <button
+                <Button
                   type="button"
-                  className="rounded p-1.5 hover:bg-surface disabled:opacity-30"
+                  variant="ghost"
+                  size="icon-xs"
                   key={offset}
                   disabled={!prefs.order[index + offset]}
                   aria-label={`Move ${t(items[id])} ${offset < 0 ? "up" : "down"}`}
                   onClick={() => move(id, index + offset)}
                 >
                   <Icon name={offset < 0 ? "chevron-up" : "chevron-down"} className="size-3.5" />
-                </button>
+                </Button>
               ))}
             </li>
           ))}
         </ol>
-        <button type="button" className="rounded p-1.5 text-left hover:bg-surface-muted" onClick={prefs.reset}>
+        <Button type="button" variant="ghost" size="sm" className="self-start" onClick={prefs.reset}>
           Reset to defaults
-        </button>
+        </Button>
       </PopoverContent>
     </Popover>
   );

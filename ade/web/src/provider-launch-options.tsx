@@ -108,7 +108,7 @@ function Form({ id, locked, defaults }: Props & { defaults: Defaults }) {
             }}
           >
             <SelectControl>
-              <SelectTrigger aria-label="Starting mode" className="w-auto gap-1 px-2" />
+              <SelectTrigger aria-label="Starting mode" className="w-auto" />
               <SelectPopup />
             </SelectControl>
           </SelectRoot>
@@ -127,7 +127,7 @@ function Form({ id, locked, defaults }: Props & { defaults: Defaults }) {
             </p>
           )}
           {saved && <p role="status">Agent defaults saved.</p>}
-          <Button type="submit" size="sm" className="self-start">
+          <Button type="submit" size="sm" variant="secondary" className="self-start">
             Save agent defaults
           </Button>
         </fieldset>
@@ -245,7 +245,7 @@ function LocalForm({ id, locked, project, defaults }: Props & { defaults: LocalD
                 }}
               >
                 <SelectControl>
-                  <SelectTrigger aria-label="Project availability" className="w-auto gap-1 px-2" />
+                  <SelectTrigger aria-label="Project availability" className="w-auto" />
                   <SelectPopup />
                 </SelectControl>
               </SelectRoot>

@@ -88,7 +88,7 @@ function Editor({ edit }: { edit: MemoryEdit }) {
         if (!shown) requestClose();
       }}
     >
-      <DialogPopup className="w-[44rem] max-w-[94vw]" initialFocus={() => input.current}>
+      <DialogPopup size="xl" initialFocus={() => input.current}>
         <DialogHeader title={file.title ?? "Edit memory document"} description={file.path} />
         <DialogBody>
           <div className="flex flex-col gap-3 text-sm" ref={region}>
@@ -100,7 +100,7 @@ function Editor({ edit }: { edit: MemoryEdit }) {
                 aria-label={file.title ? "Document" : "Memory document"}
                 spellCheck={false}
                 readOnly={saving || confirm}
-                className="h-[44vh] w-full resize-y rounded-md border border-border bg-background p-3 font-mono text-sm leading-5"
+                className="field h-[44vh] w-full resize-y rounded-control border p-3 font-mono text-sm leading-5"
                 value={text}
                 onChange={(event) => {
                   setText(event.target.value);
@@ -127,7 +127,7 @@ function Editor({ edit }: { edit: MemoryEdit }) {
                 <Button size="sm" variant="secondary" ref={keep} onClick={() => setConfirm(false)}>
                   Keep editing
                 </Button>
-                <Button size="sm" onClick={() => closeMemory(edit)}>
+                <Button size="sm" className="[--lit:var(--danger-fill)]" onClick={() => closeMemory(edit)}>
                   Discard changes
                 </Button>
               </div>

@@ -62,10 +62,7 @@ export function ThreadChanges({ session, open }: { session: string; open: () => 
   return (
     <TooltipRoot>
       <TooltipTrigger>{row}</TooltipTrigger>
-      <TooltipContent
-        side="left"
-        className="max-w-80 border-border bg-[var(--surface-raised)] px-2 py-1 text-foreground"
-      >
+      <TooltipContent side="left" className="max-w-80">
         <span className="grid grid-cols-[auto_auto_auto] justify-start gap-x-4 gap-y-1 py-0.5 font-mono tabular-nums">
           {kinds.map(([kind, lines]) => (
             <BreakdownRow key={kind} label={LABELS[kind]} lines={lines} />

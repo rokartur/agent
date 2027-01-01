@@ -1,3 +1,6 @@
+import { Badge } from "@rokartur/ui/badge";
+import { Button } from "@rokartur/ui/button";
+import { RowLight } from "@rokartur/ui/row-light";
 import { useVirtualizer, type Range as VisibleRange } from "@tanstack/react-virtual";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
@@ -45,7 +48,7 @@ function EntryTextOrBytes({ name, bytes }: { name: string; bytes: Uint8Array }) 
       aria-label={name}
       ref={scroll}
       tabIndex={0}
-      className="min-h-0 flex-1 overflow-auto p-3 font-mono text-xs leading-[18px] select-text"
+      className="min-h-0 flex-1 overflow-auto p-3 font-mono text-xs leading-[18px] select-text [--focus-outline-offset:-2px]"
     >
       {text !== undefined ? (
         <pre className="whitespace-pre">{text}</pre>
@@ -97,6 +100,7 @@ export function ArchiveRows({
   const parent = useRef<HTMLButtonElement>(null);
   const origin = useRef<HTMLButtonElement>(null);
   const [folder, setFolder] = useState("");
+  const [highlighted, setHighlighted] = useState<string>();
   const displayed = useMemo(() => archiveFolder(entries, folder), [entries, folder]);
   const pending = useRef<{ folder: string; row: number; from: EventTarget } | null>(null);
   const rows = useVirtualizer({
@@ -146,17 +150,19 @@ export function ArchiveRows({
   const bottom = rows.getTotalSize() - (visible.at(-1)?.end ?? 0);
   return (
     <div data-file-preview="archive" className="flex min-h-0 flex-1 flex-col">
-      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border-subtle px-3 text-xs">
-        <button
+      <div className="flex h-10 shrink-0 items-center gap-1 border-b border-border-subtle px-1.5 text-xs">
+        <Button
           ref={parent}
+          size="icon-xs"
+          variant="ghost"
           type="button"
-          className="grid size-6 shrink-0 place-items-center rounded-md hover:bg-surface-muted disabled:opacity-40"
+          className="shrink-0"
           disabled={!folder && selected === undefined}
           aria-label={selected === undefined ? t("Parent folder") : t("Back to archive")}
           onClick={ascend}
         >
           <Icon name="chevron-left" className="size-3.5" />
-        </button>
+        </Button>
         <span className="min-w-0 flex-1 truncate" title={current} dir="auto">
           {current}
         </span>
@@ -165,9 +171,11 @@ export function ArchiveRows({
           {previewSize(stat.size)}
         </span>
         {encrypted && <span className="sr-only">{t("Password-protected entries")}</span>}
-        <button
+        <Button
+          size="icon-xs"
+          variant="ghost"
           type="button"
-          className="shrink-0 rounded-md px-1.5 py-0.5 text-secondary hover:bg-surface-muted"
+          className="shrink-0"
           title={t("Show bytes")}
           aria-label={t("Show bytes")}
           onClick={showBytes}
@@ -175,7 +183,7 @@ export function ArchiveRows({
           <span aria-hidden className="font-mono">
             01
           </span>
-        </button>
+        </Button>
       </div>
       <div className="relative min-h-0 flex-1">
         {/* Keep the scroll track mounted behind the selected entry. A failed
@@ -212,21 +220,29 @@ export function ArchiveRows({
             pending.current = { row, folder, from: event.target };
             rows.scrollToIndex(row, { align: "center" });
           }}
+          onPointerLeave={() => setHighlighted(undefined)}
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) setHighlighted(undefined);
+          }}
         >
+          <RowLight className="rounded-none" />
           <table
-            className="w-full border-separate border-spacing-0 text-xs"
+            className="relative w-full min-w-56 border-separate border-spacing-0 text-xs"
             aria-label={`Entries of ${stat.path}`}
             aria-rowcount={displayed.length + 1}
           >
-            <thead className="sticky top-0 z-10 bg-background text-secondary">
+            <thead
+              className="sticky top-0 z-10 bg-surface-muted text-secondary"
+              onPointerEnter={() => setHighlighted(undefined)}
+            >
               <tr>
                 <th scope="col" className="py-2 px-3 text-left font-normal">
                   {t("Name")}
                 </th>
-                <th scope="col" className="w-20 py-2 px-3 text-right font-normal">
+                <th scope="col" className="w-14 py-2 px-1.5 text-right font-normal">
                   {t("Size")}
                 </th>
-                <th scope="col" className="w-28 py-2 px-3 text-right font-normal">
+                <th scope="col" className="w-20 py-2 px-2 text-right font-normal">
                   {t("Modified")}
                 </th>
               </tr>
@@ -239,13 +255,16 @@ export function ArchiveRows({
               )}
               {visible.map((row) => {
                 const entry = displayed[row.index]!;
+                const key = (entry.folder ? "dir:" : "file:") + entry.name;
                 return (
                   <tr
-                    key={(entry.folder ? "dir:" : "file:") + entry.name}
+                    key={key}
                     aria-rowindex={row.index + 2}
-                    className="hover:bg-surface-muted"
+                    data-highlighted={key === highlighted || undefined}
+                    onPointerEnter={() => setHighlighted(key)}
+                    onFocus={() => setHighlighted(key)}
                   >
-                    <td className="max-w-0 border-b border-border-subtle">
+                    <td className="max-w-0 overflow-hidden border-b border-border-subtle">
                       {entry.link !== undefined ? (
                         <span className="flex items-center gap-2 px-3 py-2" title={entry.label + " → " + entry.link}>
                           <Icon name="file-text" className="size-4 text-secondary" />
@@ -257,8 +276,8 @@ export function ArchiveRows({
                         <button
                           type="button"
                           aria-label={t("Open {name}", { name: entry.name })}
-                          title={entry.name}
-                          className="flex w-full scroll-mt-8 items-center gap-2 px-3 py-2 text-left hover:text-primary focus-visible:[--focus-outline-offset:-2px]"
+                          title={entry.encrypted ? entry.name + " · " + t("Encrypted") : entry.name}
+                          className="@container flex w-full scroll-mt-8 items-center gap-2 px-3 py-2 text-left focus-visible:[--focus-outline-offset:-2px]"
                           onClick={(event) => {
                             if (entry.folder) return enter(entry.name);
                             origin.current = event.currentTarget;
@@ -266,18 +285,25 @@ export function ArchiveRows({
                             parent.current?.focus({ preventScroll: true });
                           }}
                         >
-                          <Icon name={entry.folder ? "folder" : "file-text"} className="size-4 text-secondary" />
+                          <Icon
+                            name={entry.folder ? "folder" : entry.encrypted ? "lock" : "file-text"}
+                            className="size-4 shrink-0 text-secondary"
+                          />
                           <span className="truncate" dir="auto">
                             {entry.label}
                           </span>
-                          {entry.encrypted && <span className="text-secondary">{t("Encrypted")}</span>}
+                          {entry.encrypted && (
+                            <Badge size="sm" className="hidden shrink-0 @[10rem]:inline-flex">
+                              {t("Encrypted")}
+                            </Badge>
+                          )}
                         </button>
                       )}
                     </td>
-                    <td className="border-b border-border-subtle px-3 py-2 text-right whitespace-nowrap text-secondary tabular-nums">
+                    <td className="border-b border-border-subtle px-1.5 py-2 text-right whitespace-nowrap text-secondary tabular-nums">
                       {previewSize(entry.size)}
                     </td>
-                    <td className="border-b border-border-subtle px-3 py-2 text-right whitespace-nowrap text-secondary">
+                    <td className="border-b border-border-subtle px-2 py-2 text-right whitespace-nowrap text-secondary">
                       {modified(entry.modified)}
                     </td>
                   </tr>

@@ -451,7 +451,7 @@ export function McpAppFrame({
       className={
         full
           ? "fixed inset-0 z-50 flex flex-col bg-background"
-          : `my-2 flex flex-col overflow-hidden rounded-lg ${app.prefersBorder === false ? "" : "border border-border"}`
+          : `my-2 flex flex-col overflow-hidden rounded-panel ${app.prefersBorder === false ? "" : "border border-border"}`
       }
     >
       <div className="flex flex-none items-center gap-1 border-b border-border-subtle px-2 py-1 text-xs text-secondary">

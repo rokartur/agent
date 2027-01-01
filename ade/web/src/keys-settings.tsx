@@ -270,7 +270,7 @@ export function KeybindingsSettings() {
           spellCheck={false}
           autoComplete="off"
           onChange={(event) => setDraft(id, { when: event.currentTarget.value }, draft)}
-          className="h-6 w-56 min-w-0 rounded-md border border-border bg-transparent px-1.5 font-mono text-xs text-foreground placeholder:text-muted disabled:opacity-60"
+          className="field h-6 w-56 min-w-0 rounded-md border px-1.5 font-mono text-xs text-foreground placeholder:text-muted disabled:opacity-60"
         />
       </label>
     );
@@ -320,7 +320,7 @@ export function KeybindingsSettings() {
           aria-label={caps ? undefined : spelled}
           onClick={() => (active ? recorder.stopRecording() : record(id))}
           onBlur={() => active && recorder.stopRecording()}
-          className="relative inline-flex h-7 min-w-24 items-center justify-center rounded-md border border-transparent px-1.5 text-sm text-secondary outline-none transition-colors hover:border-border hover:bg-surface-muted focus-visible:border-ring disabled:opacity-60 data-recording:w-44 data-recording:justify-start data-recording:border-border data-recording:font-mono data-recording:text-xs data-recording:text-muted"
+          className="press relative inline-flex h-7 min-w-24 items-center justify-center rounded-md border border-transparent px-1.5 text-sm text-secondary hover:border-border hover:bg-hover disabled:opacity-60 data-recording:w-44 data-recording:justify-start data-recording:border-accent data-recording:bg-accent-subtle data-recording:font-mono data-recording:text-xs data-recording:text-accent-ink"
         >
           {caps ? (
             <>
@@ -345,9 +345,9 @@ export function KeybindingsSettings() {
       <span className="flex items-center opacity-0 transition-opacity group-hover/row:opacity-100 group-focus-within/row:opacity-100 has-[[aria-expanded=true]]:opacity-100 pointer-coarse:opacity-100">
         <Menu>
           <MenuTrigger
+            render={<Button variant="ghost" size="icon-sm" />}
             disabled={busy}
             aria-label={t("Actions for {command}", { command: row.title })}
-            className="grid size-7 place-items-center rounded-md text-secondary hover:bg-surface-muted hover:text-foreground"
           >
             <Icon name="ellipsis" className="size-4" />
           </MenuTrigger>
@@ -471,15 +471,15 @@ export function KeybindingsSettings() {
             {keyControl(null, newCommand)}
             <TooltipRoot>
               <TooltipTrigger>
-                <button
-                  type="button"
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
                   disabled={saving === NEW}
                   aria-label={t("Cancel new keybinding")}
                   onClick={cancelNew}
-                  className="grid size-7 place-items-center rounded-md text-secondary hover:bg-surface-muted hover:text-foreground disabled:opacity-60"
                 >
                   <Icon name="close" className="size-3.5" />
-                </button>
+                </Button>
               </TooltipTrigger>
               <TooltipContent>{t("Cancel")}</TooltipContent>
             </TooltipRoot>
@@ -535,7 +535,7 @@ export function KeybindingsSettings() {
           </p>
         )}
         <div className="flex flex-wrap items-center gap-2 px-3">
-          <div className="group flex min-h-control-sm min-w-0 basis-full items-center gap-2 rounded-control border border-transparent bg-control-surface px-2.5 transition-[border-color] focus-within:border-ring hover:not-focus-within:border-border-strong sm:flex-1 sm:basis-0">
+          <div className="group field flex h-control-sm min-w-0 basis-full items-center gap-2 rounded-control border px-2.5 sm:flex-1 sm:basis-0">
             <Icon name="search" className="size-4 flex-none text-muted group-focus-within:text-foreground" />
             {/* Text rather than search: a search field clears itself on Escape, even in an input method's composition. */}
             <input
@@ -549,7 +549,7 @@ export function KeybindingsSettings() {
               autoComplete="off"
               onChange={(event) => setQuery(event.currentTarget.value)}
               onKeyDown={searchKeys}
-              className="h-8 w-full min-w-0 border-0 bg-transparent text-sm text-foreground outline-none placeholder:text-muted"
+              className="h-full w-full min-w-0 border-0 bg-transparent text-sm text-foreground outline-none placeholder:text-muted"
             />
           </div>
           <Button size="sm" variant="secondary" disabled={readOnly || adding} onClick={() => setAdding(true)}>
@@ -559,7 +559,7 @@ export function KeybindingsSettings() {
           <TooltipRoot>
             <TooltipTrigger>
               <Button
-                size="sm"
+                size="icon-sm"
                 variant="secondary"
                 disabled={legacy}
                 aria-label={t("Open keybindings.json")}

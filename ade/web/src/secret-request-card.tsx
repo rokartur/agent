@@ -97,7 +97,7 @@ export function SecretRequestCard({
       className="mx-auto flex max-w-full shrink-0 flex-col"
     >
       <ActivityPill icon="eye-off" label={t("Waiting for a secret")} fixed wide>
-        <div className="flex min-w-0 flex-col gap-2 px-1 text-[13px]/5">
+        <div className="flex min-w-0 flex-col gap-2 px-1 text-sm">
           <strong className="font-medium wrap-anywhere">
             <bdi>{request.label}</bdi>
           </strong>
@@ -106,7 +106,7 @@ export function SecretRequestCard({
             <a
               href={request.url}
               title={request.url}
-              className="self-start text-primary underline wrap-anywhere"
+              className="self-start text-accent-ink underline wrap-anywhere"
               onClick={(event) => {
                 event.preventDefault();
                 void openLink(session, request.url).catch(() =>
@@ -196,7 +196,7 @@ function SecretInput({
         {field.label}
         {field.optional && " (optional)"}
       </label>
-      <div data-focus-frame="" className="flex items-center gap-1 rounded-md border border-border bg-background pe-1">
+      <div className="field flex items-center gap-1 rounded-control border pe-1">
         <input
           id={id}
           ref={node}
@@ -216,18 +216,19 @@ function SecretInput({
           className="min-w-0 flex-1 bg-transparent px-2.5 py-1.5 font-mono text-sm outline-none"
         />
         {field.secret && (
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="icon-xs"
             aria-label={t("Show {label}", { label: field.label })}
             aria-pressed={revealed}
             disabled={disabled}
             // The caret stays in the field.
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => setRevealed(!revealed)}
-            className="rounded p-1 text-secondary hover:text-foreground"
           >
             <Icon name={revealed ? "eye-off" : "eye"} />
-          </button>
+          </Button>
         )}
       </div>
     </div>

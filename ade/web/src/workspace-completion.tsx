@@ -178,7 +178,7 @@ export function WorkspaceCompletion({ session }: { session: string }) {
                   aria-selected={item.index === selected}
                   aria-posinset={item.index + 1}
                   aria-setsize={rows.length}
-                  className="absolute inset-x-0 top-0 h-8 cursor-pointer truncate rounded-lg px-2 leading-8 aria-selected:bg-surface-muted"
+                  className="absolute inset-x-0 top-0 h-8 cursor-pointer truncate rounded-md px-2 leading-8 aria-selected:bg-hover"
                   style={{ transform: "translateY(" + item.start + "px)" }}
                   onMouseMove={() => select(item.index)}
                   onClick={() => accept(item.index)}

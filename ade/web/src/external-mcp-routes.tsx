@@ -17,7 +17,7 @@ function Page({ title, close, children }: { title: string; close: () => void; ch
   return (
     <section aria-label={title} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
       <header className="flex items-center gap-2">
-        <h1 className="flex-1 text-lg font-medium">{title}</h1>
+        <h1 className="flex-1 text-lg font-semibold">{title}</h1>
         <Button variant="ghost" onClick={close}>
           {t("Close")}
         </Button>

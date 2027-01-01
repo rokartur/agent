@@ -397,8 +397,11 @@ export function FileEditor({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {status === "conflict" && (
-        <div role="alert" className="flex flex-none flex-wrap items-center gap-2 bg-surface-raised px-3 py-1 text-xs">
-          <span className="flex-1">
+        <div
+          role="alert"
+          className="flex flex-none flex-wrap items-center gap-2 border-b border-border-subtle bg-warning/8 px-3 py-1.5 text-xs transition-opacity duration-(--duration-standard) dark:bg-warning/16 starting:opacity-0"
+        >
+          <span className="min-w-48 flex-1">
             {recovered && t("Recovered an unsaved edit. ")}
             {deleted && t("This file was deleted on disk. ")}
             {error ??
@@ -409,14 +412,14 @@ export function FileEditor({
                     ? t("The file changed on the host.")
                     : t("The file changed on disk while it had unsaved edits.")))}
           </span>
-          <Button size="sm" variant="secondary" onClick={() => void takeDisk()}>
+          <Button size="xs" variant="secondary" onClick={() => void takeDisk()}>
             {deleted ? "Discard and close" : remote ? "Use the host's version" : "Use the disk's version"}
           </Button>
-          <Button size="sm" variant="secondary" onClick={() => void keepMine()}>
+          <Button size="xs" variant="secondary" onClick={() => void keepMine()}>
             {deleted ? "Restore my version" : "Keep mine"}
           </Button>
           {remote && (
-            <Button size="sm" variant="ghost" onClick={() => void discardRemote()}>
+            <Button size="xs" variant="ghost" onClick={() => void discardRemote()}>
               Discard and close
             </Button>
           )}
@@ -434,7 +437,7 @@ export function FileEditor({
       )}
       <div ref={host} data-editor={path} className="min-h-0 flex-1 overflow-auto" />
       {attribution && (
-        <p className="flex-none truncate px-3 text-xs text-secondary">
+        <p className="flex-none truncate px-3 py-1 text-xs text-secondary">
           {t("Line {line}: {attribution}", { line, attribution })}
         </p>
       )}

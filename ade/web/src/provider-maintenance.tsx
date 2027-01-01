@@ -139,7 +139,7 @@ export function ProviderMaintenance({ compact = false }: { compact?: boolean }) 
           }}
         >
           <SelectControl>
-            <SelectTrigger disabled={disabled} aria-label="Health refresh interval" className="w-auto gap-1 px-2" />
+            <SelectTrigger disabled={disabled} aria-label="Health refresh interval" className="w-auto" />
             <SelectPopup />
           </SelectControl>
         </SelectRoot>
@@ -170,7 +170,12 @@ export function ProviderMaintenance({ compact = false }: { compact?: boolean }) 
               Check for CLI updates
             </Button>
             {available.length > 0 && (
-              <Button size="sm" disabled={disabled || !!confirm} onClick={() => setConfirm(available)}>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={disabled || !!confirm}
+                onClick={() => setConfirm(available)}
+              >
                 Update all
               </Button>
             )}
@@ -200,7 +205,7 @@ export function ProviderMaintenance({ compact = false }: { compact?: boolean }) 
             </div>
           ))}
           {confirm && (
-            <div className="space-y-2 rounded-md border p-3" role="group" aria-label="Confirm provider updates">
+            <div className="space-y-2 rounded-panel border p-3" role="group" aria-label="Confirm provider updates">
               <p>
                 {confirm === "auto"
                   ? "Install global npm updates automatically after 24 hours, only while agents are idle? Failed updates retry once a day later."

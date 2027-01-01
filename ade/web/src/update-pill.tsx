@@ -3,7 +3,7 @@
 // the release notes, the progress and the one action that fits, and counts down a restart that Later stops. Mounting it
 // also tells the app its window is up after an update. While a command runs its buttons wait, and the state shown is
 // the newest Rust sent, whichever of answer and event came last.
-import { Button } from "@rokartur/ui/button";
+import { Button, buttonClass } from "@rokartur/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@rokartur/ui/popover";
 import { skipToken, useQuery } from "@tanstack/react-query";
 import { cn } from "cn";
@@ -154,10 +154,7 @@ export function UpdatePillFace(props: FaceProps) {
         aria-label={`${view.title}${countdown === null ? "" : `, ${countdownLabel(countdown)}`}`}
         title={view.title}
         data-testid="update-pill"
-        className={cn(
-          "flex h-7 items-center gap-1 rounded-lg px-1.5 text-xs hover:bg-surface-muted hover:text-foreground",
-          TONE[view.tone],
-        )}
+        className={cn(buttonClass({ variant: "ghost", size: "sm" }), "gap-1 px-1.5 text-xs", TONE[view.tone])}
       >
         <Icon
           name={TONE_ICON[view.tone]}
@@ -206,10 +203,10 @@ export function UpdatePanel({
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={view.percent}
-          className="h-1 overflow-hidden rounded-full bg-surface-muted"
+          className="h-1 overflow-hidden rounded-full bg-control-track"
         >
           <div
-            className="h-full bg-foreground transition-[width] motion-reduce:transition-none"
+            className="h-full rounded-full bg-accent transition-[width] motion-reduce:transition-none"
             style={{ width: `${view.percent}%` }}
           />
         </div>

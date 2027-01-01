@@ -722,7 +722,7 @@ export function AgentsSection({
               type="button"
               aria-expanded={showMore}
               onClick={() => setMoreOpen(!showMore)}
-              className="group flex min-h-10 w-full items-center gap-3 rounded-md text-left"
+              className="group press flex min-h-10 w-full items-center gap-3 rounded-md text-left"
             >
               <RowIcon>
                 <Icon name="plus" className="size-4" />
@@ -736,7 +736,13 @@ export function AgentsSection({
                 {listsAgents ? "Add more agents" : "Set up an agent"}
               </span>
               {showMore ? null : <AgentMarks agents={available} />}
-              <Icon name="chevron-down" className={cn("ml-auto size-4 text-secondary", showMore && "rotate-180")} />
+              <Icon
+                name="chevron-down"
+                className={cn(
+                  "ml-auto size-4 text-secondary transition-[rotate] duration-(--duration-spring) ease-lively",
+                  showMore && "rotate-180",
+                )}
+              />
             </button>
           ) : null}
           {all && showMore ? (
@@ -1044,7 +1050,7 @@ function StepItem({
           status === "done"
             ? "text-success"
             : status === "current"
-              ? "bg-foreground font-semibold text-background"
+              ? "bg-accent font-semibold text-accent-foreground"
               : "border border-border text-secondary",
         )}
       >
@@ -1080,15 +1086,9 @@ export function InlineButton({
   readonly expanded?: boolean;
 }) {
   return (
-    <button
-      type="button"
-      disabled={disabled}
-      aria-expanded={expanded}
-      onClick={onClick}
-      className="text-sm text-secondary underline-offset-2 hover:text-foreground hover:underline disabled:opacity-50"
-    >
+    <Button variant="ghost" size="sm" disabled={disabled} aria-expanded={expanded} onClick={onClick}>
       {children}
-    </button>
+    </Button>
   );
 }
 
@@ -1243,7 +1243,7 @@ function StepBody({
           {output.length > 0 ? (
             <pre
               aria-label={`${name} installer output`}
-              className="mt-2 max-h-40 overflow-auto rounded-md bg-surface-muted p-2 text-xs whitespace-pre-wrap"
+              className="mt-2 max-h-40 overflow-auto rounded-control border bg-surface p-2 text-xs whitespace-pre-wrap"
             >
               {output.join("\n")}
             </pre>
@@ -1267,7 +1267,7 @@ function StepBody({
           {showCommand && command ? (
             <code
               aria-label={`${name} install command`}
-              className="mt-2 block rounded-md bg-surface-muted p-2 font-mono text-xs break-all select-text"
+              className="mt-2 block rounded-control border bg-surface p-2 font-mono text-xs break-all select-text"
             >
               {command}
             </code>
@@ -1342,7 +1342,10 @@ function StepBody({
           <StepTitle done>
             {`${host} opened`}{" "}
             <span className="text-secondary">
-              · <InlineButton onClick={openPage}>Open again</InlineButton>
+              ·{" "}
+              <Button variant="ghost" size="xs" className="-my-1" onClick={openPage}>
+                Open again
+              </Button>
             </span>
           </StepTitle>
         );

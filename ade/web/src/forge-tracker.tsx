@@ -180,9 +180,9 @@ export function TrackerPage({ session, tracker, project }: { session: string; tr
               key={row.id}
               aria-current={shown === row.id ? "true" : undefined}
               onClick={() => setShown(row.id)}
-              className="flex flex-col gap-0.5 rounded-md px-2 py-1 text-left aria-current:bg-surface-muted"
+              className="flex flex-col gap-0.5 rounded-control px-2 py-1.5 text-left transition-colors [--focus-outline-offset:-2px] hover:bg-hover aria-current:bg-selected"
             >
-              <span className="flex gap-2 text-sm">
+              <span className="flex items-baseline gap-2 text-sm">
                 <span className="text-xs text-secondary">{row.id}</span>
                 <span className="flex-1 truncate">{row.title}</span>
               </span>
@@ -229,7 +229,7 @@ function NewTrackerIssue({
       role="group"
       aria-label={t("New issue")}
       data-unsaved={title || body ? true : undefined}
-      className="flex flex-col gap-2 rounded-md border border-border p-2"
+      className="flex flex-col gap-2 rounded-panel border border-border bg-surface p-3"
     >
       <Input label={t("Issue title")} value={title} onChange={(event) => setTitle(event.target.value)} />
       <Textarea
@@ -324,7 +324,7 @@ function TrackerDetail({
       <Body session={session} text={issue.body} />
       <ul aria-label={t("Comments")} className="flex flex-col gap-2">
         {issue.comments.map((each, at) => (
-          <li key={at} className="flex flex-col gap-1 rounded-md border border-border p-2">
+          <li key={at} className="flex flex-col gap-1 rounded-panel border border-border bg-surface px-3 py-2">
             <span className="text-xs text-secondary">{each.author}</span>
             <p className="text-sm whitespace-pre-wrap">{each.body}</p>
           </li>

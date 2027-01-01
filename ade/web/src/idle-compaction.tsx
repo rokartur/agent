@@ -69,10 +69,10 @@ function Choice({ id, ended }: { id: string; ended: number }) {
     <div
       role="group"
       aria-label="Compact idle thread"
-      className="mx-auto flex flex-wrap items-center gap-2 rounded-lg border px-3 py-1 text-sm"
+      className="mx-auto flex flex-wrap items-center gap-2 rounded-panel border bg-surface px-3 py-1 text-sm"
     >
       <span>This long thread was idle for over an hour. Compact its context?</span>
-      <Button size="sm" disabled={busy} onClick={() => void compact()}>
+      <Button size="sm" variant="secondary" disabled={busy} onClick={() => void compact()}>
         {t("Compact")}
       </Button>
       <Button

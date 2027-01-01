@@ -17,6 +17,8 @@ import {
   MenuSubTrigger,
   MenuTrigger,
 } from "@rokartur/ui/menu";
+import { Button, buttonClass } from "@rokartur/ui/button";
+import { cn } from "cn";
 import type { BrowserAppearance } from "./browser-ipc";
 import { zoomLabel } from "./browser-keys";
 import { Icon } from "./icon";
@@ -85,9 +87,6 @@ export function browserMenuEntries(tab: {
   ];
 }
 
-const ZOOM_BUTTON =
-  "flex size-6 items-center justify-center rounded-md border border-border-subtle text-secondary hover:bg-surface-muted hover:text-foreground disabled:opacity-40";
-
 export function BrowserMenu({
   entries,
   zoom,
@@ -110,7 +109,10 @@ export function BrowserMenu({
       <MenuTrigger
         aria-label={t("More browser actions")}
         title={t("More")}
-        className="flex size-6 flex-none items-center justify-center rounded-md text-secondary hover:bg-surface-muted hover:text-foreground aria-expanded:bg-surface-muted"
+        className={cn(
+          buttonClass({ variant: "ghost", size: "icon-xs" }),
+          "flex-none aria-expanded:bg-selected aria-expanded:text-foreground",
+        )}
       >
         <Icon name="ellipsis-vertical" className="size-3.5" />
       </MenuTrigger>
@@ -160,34 +162,34 @@ export function BrowserMenu({
                 >
                   <span>{t(entry.label)}</span>
                   <span className="flex items-center gap-1">
-                    <button
-                      type="button"
+                    <Button
+                      variant="secondary"
+                      size="icon-xs"
                       aria-label="Zoom out"
                       disabled={entry.disabled}
                       onClick={() => onZoom(-1)}
-                      className={ZOOM_BUTTON}
                     >
                       <Icon name="minus" className="size-3.5" />
-                    </button>
+                    </Button>
                     <span className="min-w-12 text-center text-xs text-muted tabular-nums">{zoomLabel(zoom)}</span>
-                    <button
-                      type="button"
+                    <Button
+                      variant="secondary"
+                      size="icon-xs"
                       aria-label="Zoom in"
                       disabled={entry.disabled}
                       onClick={() => onZoom(1)}
-                      className={ZOOM_BUTTON}
                     >
                       <Icon name="plus" className="size-3.5" />
-                    </button>
-                    <button
-                      type="button"
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon-xs"
                       aria-label={t("Reset zoom")}
                       disabled={entry.disabled}
                       onClick={() => onZoom(0)}
-                      className={ZOOM_BUTTON.replace("border border-border-subtle ", "")}
                     >
                       <Icon name="rotate-cw" className="size-3.5 -scale-x-100" />
-                    </button>
+                    </Button>
                   </span>
                 </MenuItem>
               );

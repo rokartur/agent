@@ -1,3 +1,4 @@
+import { Button } from "@rokartur/ui/button";
 import type { RefObject } from "react";
 import type { IconName } from "../icons";
 import { Icon } from "./icon";
@@ -26,11 +27,13 @@ export function FindBar({
   return (
     <div
       role="search"
-      className="absolute top-2 right-4 flex items-center gap-1 rounded-lg border border-border bg-surface p-1 shadow-md"
+      aria-label={label}
+      data-focus-frame=""
+      className="panel absolute top-2 right-3 flex w-[min(24rem,calc(100%-1.5rem))] items-center gap-1 transition-[opacity,translate] duration-(--duration-standard) ease-enter starting:-translate-y-2 starting:opacity-0"
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing) return;
         if (event.key === "Escape") onClose();
-        else if (event.key === "Enter") onStep(event.shiftKey ? -1 : 1);
+        else if (event.key === "Enter" && event.target === inputRef.current) onStep(event.shiftKey ? -1 : 1);
         else return;
         event.preventDefault();
       }}
@@ -41,9 +44,9 @@ export function FindBar({
         placeholder={label}
         value={query}
         onChange={(event) => onQuery(event.target.value)}
-        className="w-[200px] bg-transparent px-2 text-[13px] outline-none"
+        className="h-control-xs min-w-0 flex-1 bg-transparent px-2 text-sm placeholder:text-muted"
       />
-      <span aria-live="polite" className="w-[72px] text-xs text-secondary">
+      <span aria-live="polite" className="max-w-24 truncate text-xs text-secondary tabular-nums">
         {count}
       </span>
       <FindButton label="Previous match" keys="shift+enter" icon="chevron-up" onClick={() => onStep(-1)} />
@@ -65,14 +68,15 @@ function FindButton({
   onClick: () => void;
 }) {
   return (
-    <button
+    <Button
       type="button"
+      variant="ghost"
+      size="icon-xs"
       aria-label={label}
       title={titledKey(label, keys)}
       onClick={onClick}
-      className="rounded-md p-1.5 text-secondary hover:bg-surface-muted hover:text-foreground"
     >
       <Icon name={icon} />
-    </button>
+    </Button>
   );
 }

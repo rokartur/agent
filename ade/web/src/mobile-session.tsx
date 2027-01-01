@@ -4,6 +4,7 @@
 import { Badge } from "@rokartur/ui/badge";
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
+import { Textarea } from "@rokartur/ui/textarea";
 import { useToastStack } from "@rokartur/ui/toast-stack";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -72,9 +73,9 @@ export function SessionScreen({ id, wide }: { id: string; wide: boolean }) {
     <section className="m-screen m-session" aria-label={title}>
       <div className="m-screen-head">
         {!wide && (
-          <button type="button" className="m-icon-button" aria-label="Back" onClick={() => back(screen)}>
+          <Button variant="ghost" size="icon-sm" className="m-back" aria-label="Back" onClick={() => back(screen)}>
             <Icon name="arrow-left" />
-          </button>
+          </Button>
         )}
         <div className="m-session-title">
           <h1 className="m-title">{title}</h1>
@@ -85,15 +86,15 @@ export function SessionScreen({ id, wide }: { id: string; wide: boolean }) {
           )}
           {pending && <PendingBadge />}
         </div>
-        <button
-          type="button"
-          className="m-icon-button"
+        <Button
+          variant="ghost"
+          size="icon-sm"
           aria-label="Session actions"
           aria-haspopup="dialog"
           onClick={() => setMenu(true)}
         >
           <Icon name="ellipsis-vertical" />
-        </button>
+        </Button>
       </div>
       {secret && (
         <div className="m-banner" data-tone="info" role="note" data-testid="private-session">
@@ -307,15 +308,7 @@ function EditQueued({ item, close }: { item: Queued; close: () => void }) {
               void offline.update({ ...item, text, state: "waiting", problem: "" }).then(close);
             }}
           >
-            <label className="m-field">
-              <span>Message</span>
-              <textarea
-                className="m-textarea"
-                value={text}
-                rows={5}
-                onChange={(event) => setText(event.currentTarget.value)}
-              />
-            </label>
+            <Textarea label="Message" value={text} rows={5} onChange={(event) => setText(event.currentTarget.value)} />
             <div className="m-form-actions">
               <Button type="button" variant="ghost" onClick={close}>
                 Cancel

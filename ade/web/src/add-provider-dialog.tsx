@@ -7,12 +7,14 @@
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { Input } from "@rokartur/ui/input";
+import { motionTokens, prefersReducedMotion } from "@rokartur/ui/motion";
 import { SelectControl, SelectPopup, SelectRoot, SelectTrigger } from "@rokartur/ui/select";
 import { Switch } from "@rokartur/ui/switch";
 import { Textarea } from "@rokartur/ui/textarea";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import { cn } from "cn";
+import { motion } from "motion/react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { notify } from "./add-project-toasts";
 import { ACCOUNTS_KEY, deviceAccounts } from "./agent-accounts";
@@ -70,7 +72,7 @@ export default function AddProviderDialog(props: AddProviderProps) {
     return <Wizard {...props} view={view.data} saved={takesAccounts ? saved.data : undefined} />;
   return (
     <Dialog open onOpenChange={(shown) => !shown && props.close()}>
-      <DialogPopup className="w-[48rem] max-w-[94vw]">
+      <DialogPopup size="2xl">
         <DialogHeader title={t("Add provider")} />
         <DialogBody>
           <p role={error ? "alert" : "status"}>{error ? String(error) : t("Reading providers…")}</p>
@@ -278,7 +280,7 @@ function Wizard({
         if (!open && !(step === 2 && KEEPS_SIGN_IN_OPEN.has(change.reason))) leave();
       }}
     >
-      <DialogPopup initialFocus={first} className="w-[48rem] max-w-[94vw]">
+      <DialogPopup size="2xl" initialFocus={first}>
         <div ref={root}>
           <DialogHeader
             className="border-b-0 pb-3"
@@ -369,7 +371,7 @@ function Wizard({
                               onValueChange={(provider) => edit({ provider, name: undefined })}
                             >
                               <SelectControl disabled={again !== undefined}>
-                                <SelectTrigger aria-label={t("Provider")} className="w-56 gap-1 px-2" />
+                                <SelectTrigger aria-label={t("Provider")} className="w-56" />
                                 <SelectPopup />
                               </SelectControl>
                             </SelectRoot>
@@ -494,10 +496,10 @@ function Panel({ children }: { children: ReactNode }) {
     return () => watch.disconnect();
   }, []);
   return (
-    <div className="border-y border-border/50 bg-surface-muted/40">
+    <div className="border-y border-border/60">
       <div
         style={{ height }}
-        className="max-h-[calc(100dvh-16rem)] overflow-x-hidden overflow-y-auto transition-[height] duration-200 ease-out motion-reduce:transition-none"
+        className="max-h-[calc(100dvh-16rem)] overflow-x-hidden overflow-y-auto transition-[height] duration-(--duration-standard) ease-enter motion-reduce:transition-none"
       >
         <div ref={content} className="px-4 py-5 text-sm">
           {children}
@@ -521,10 +523,7 @@ function Steps({
 }) {
   const t = useTranslation();
   return (
-    <ol
-      aria-label={t("Setup progress")}
-      className="mx-4 mb-4 grid grid-cols-2 gap-1 rounded-xl bg-surface-muted p-1 ring-1 ring-foreground/5"
-    >
+    <ol aria-label={t("Setup progress")} className="track mx-4 mb-4 grid grid-cols-2 gap-1 p-1">
       {[t("Provider"), t("Details")].map((step, index) => (
         <li key={step} className="min-w-0">
           <button
@@ -532,20 +531,28 @@ function Steps({
             disabled={disabled(index)}
             aria-current={index === current ? "step" : undefined}
             onClick={() => go(index)}
-            className="flex w-full min-w-0 items-center gap-2 rounded-lg px-2.5 py-2 text-left text-secondary outline-none hover:bg-surface focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset disabled:hover:bg-transparent aria-[current=step]:bg-surface aria-[current=step]:text-foreground aria-[current=step]:shadow-xs aria-[current=step]:ring-1 aria-[current=step]:ring-foreground/5 aria-[current=step]:ring-inset"
+            className="press relative flex h-control-md w-full min-w-0 items-center gap-2 rounded-md px-2.5 text-left text-muted enabled:hover:text-foreground aria-[current=step]:text-foreground"
           >
+            {index === current && (
+              <motion.span
+                layoutId="add-provider-step"
+                aria-hidden
+                className="thumb absolute inset-0"
+                transition={prefersReducedMotion() ? { duration: 0 } : motionTokens.spring.snappy}
+              />
+            )}
             <span
               aria-hidden
               className={cn(
-                "grid size-5 shrink-0 place-items-center rounded-full text-sm font-medium ring-1",
-                index < current && "bg-accent text-accent-foreground ring-accent",
-                index === current && "bg-accent/10 text-accent ring-accent/30",
-                index > current && "bg-surface text-secondary ring-foreground/10",
+                "relative grid size-5 shrink-0 place-items-center rounded-full text-xs font-medium transition-colors duration-(--duration-standard)",
+                index < current && "bg-accent text-accent-foreground",
+                index === current && "bg-accent-subtle text-accent-ink",
+                index > current && "bg-foreground/10",
               )}
             >
               {index < current ? <Icon name="check" className="size-3.5" /> : index + 1}
             </span>
-            <span className="min-w-0 truncate text-sm font-medium">
+            <span className="relative min-w-0 truncate text-sm font-medium">
               {step}
               {index < current && `: ${picked}`}
             </span>
@@ -570,22 +577,25 @@ function Tile({
   const t = useTranslation();
   const mark = choiceProvider(choice, {});
   return (
-    <label className="relative flex min-h-11 cursor-pointer items-center gap-3 rounded-lg bg-surface px-3 py-2 ring-1 ring-foreground/5 hover:bg-foreground/[0.04] has-checked:bg-accent/8 has-checked:ring-2 has-checked:ring-accent has-checked:ring-inset has-focus-visible:ring-2 has-focus-visible:ring-accent has-focus-visible:ring-inset dark:has-checked:bg-accent/15">
+    <label className="bevel press relative flex min-h-11 cursor-pointer items-center gap-3 rounded-control border px-3 py-2 has-checked:border-accent has-checked:bg-accent-subtle has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-[color:var(--focus-outline)]">
       <input type="radio" name="provider" className="sr-only" checked={checked} onChange={pick} />
       {choice.kind === "key" ? (
         <Icon name="key-round" className="size-4" />
       ) : (
-        <ProviderMark provider={mark!} className="size-4 flex-none text-[10px]" />
+        <ProviderMark provider={mark!} className="size-4 flex-none text-2xs" />
       )}
       <span className="min-w-0 flex-1 truncate text-sm font-medium">{choiceName(choice, t)}</span>
       {added && <span className="text-xs text-secondary">{t("Added")}</span>}
       {checked && (
-        <span
+        <motion.span
           aria-hidden
           className="grid size-5 shrink-0 place-items-center rounded-full bg-accent text-accent-foreground"
+          initial={prefersReducedMotion() ? false : { scale: 0.5 }}
+          animate={{ scale: 1 }}
+          transition={motionTokens.spring.lively}
         >
           <Icon name="check" className="size-3.5" />
-        </span>
+        </motion.span>
       )}
     </label>
   );
@@ -647,7 +657,10 @@ function MoreAgents({ view, choose }: { view: ProvidersView; choose: (choice: Ch
         </p>
       )}
       {rows?.length === 0 && (
-        <div role="status" className="grid min-h-28 place-content-center rounded-2xl border border-dashed text-center">
+        <div
+          role="status"
+          className="grid min-h-28 place-content-center rounded-panel border border-dashed text-center"
+        >
           <p className="font-medium">{t("No compatible agents found")}</p>
           <p className="mt-1 text-xs text-secondary">{t("Try a broader search.")}</p>
         </div>

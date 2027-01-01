@@ -65,7 +65,7 @@ export function ModelLine({
     <li
       aria-label={model.name}
       tabIndex={-1}
-      className="flex flex-col gap-1 rounded-md px-2 py-1.5 hover:bg-surface-muted focus:bg-surface-muted"
+      className="flex flex-col gap-1 rounded-md px-2 py-1.5 transition-colors duration-(--duration-fast) hover:bg-hover focus:bg-selected"
     >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className="min-w-44 flex-1 font-mono text-xs">{model.name}</span>

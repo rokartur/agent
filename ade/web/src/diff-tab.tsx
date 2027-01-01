@@ -488,16 +488,16 @@ export function DiffTab({
           <div
             role="alert"
             data-testid="review-action-error"
-            className="flex flex-none items-center gap-2 border-b border-danger/30 bg-danger/10 px-3 py-1.5 text-xs text-danger"
+            className="flex flex-none items-center gap-2 border-b border-danger/30 bg-danger/8 px-3 py-1.5 text-xs text-danger dark:bg-danger/16"
           >
             <Icon name="circle-alert" className="size-3.5 shrink-0" />
             <span className="min-w-0 flex-1 whitespace-pre-wrap">{problem}</span>
-            <Button variant="ghost" size="sm" onClick={refreshAll}>
+            <Button variant="ghost" size="xs" onClick={refreshAll}>
               {t("Refresh")}
             </Button>
             <Button
               variant="ghost"
-              size="sm"
+              size="xs"
               onClick={() => {
                 setActionError(null);
                 finish.forget();
@@ -509,10 +509,7 @@ export function DiffTab({
         )}
         {recorded}
         {notes && (
-          <p
-            role="status"
-            className="flex-none border-b border-border/70 bg-surface-muted/40 px-3 py-1.5 text-[11px] text-muted"
-          >
+          <p role="status" className="flex-none border-b border-border-subtle px-3 py-1.5 text-2xs text-muted">
             {notes}
           </p>
         )}
@@ -565,7 +562,7 @@ export function DiffTab({
       {comments.length > 0 && (
         <div
           data-testid="review-comments-bar"
-          className="flex flex-none flex-wrap items-center gap-2 border-t border-border-subtle bg-surface px-3 py-2 text-xs"
+          className="flex flex-none flex-wrap items-center gap-2 border-t border-border-subtle px-3 py-2 text-xs"
         >
           <span className={`min-w-0 flex-1 ${sendError ? "text-danger" : "text-secondary"}`}>
             {sendError
@@ -575,7 +572,12 @@ export function DiffTab({
           <Button variant="ghost" size="sm" onClick={() => setComments([])}>
             {t("Clear")}
           </Button>
-          <Button size="sm" disabled={review.busy} onClick={() => void handleSendComments()}>
+          <Button
+            variant={showCommitBar ? "secondary" : "primary"}
+            size="sm"
+            disabled={review.busy}
+            onClick={() => void handleSendComments()}
+          >
             {sendError
               ? t("Retry send")
               : comments.length === 1

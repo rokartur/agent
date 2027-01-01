@@ -65,7 +65,7 @@ export function NewSessionProjectMenu({
   };
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
-      <DialogPopup className="w-[36rem] max-w-[90vw] p-0">
+      <DialogPopup size="lg" className="p-0">
         <DialogTitle className="sr-only">New session in…</DialogTitle>
         {open ? (
           <CommandPaletteRoot autoFocus items={items} onClose={onClose} onSelect={pick}>

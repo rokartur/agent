@@ -7,11 +7,12 @@
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { Input } from "@rokartur/ui/input";
-import { SegmentedControlItem, SegmentedControlList, SegmentedControlRoot } from "@rokartur/ui/segmented-control";
+import { SegmentedControlList, SegmentedControlRoot } from "@rokartur/ui/segmented-control";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { AnimatePresence } from "motion/react";
 import { useState } from "react";
 import { Confirm } from "./client-access-views";
-import { EnvironmentIcon } from "./environment-icons";
+import { EnvironmentIconPicker } from "./environment-icons";
 import { useTranslation } from "./internationalization";
 import {
   LINKED_HOSTS_QUERY,
@@ -354,7 +355,7 @@ export function LinkedHostsSettings() {
   );
   const details =
     focus && focus !== LOCAL_NODE && (focusLink || focusInbound.length) ? (
-      <ul aria-label="Details" className="flex flex-col divide-y divide-border rounded-lg border border-border">
+      <ul aria-label="Details" className="flex flex-col divide-y divide-border border-t border-border">
         {focusLink && linkRow(focusLink)}
         {focusInbound.map(inboundRow)}
       </ul>
@@ -438,7 +439,12 @@ export function LinkedHostsSettings() {
               <Button size="sm" variant="secondary" disabled={off} onClick={() => openSeveral([])}>
                 Link several…
               </Button>
-              <Button size="sm" variant="primary" disabled={off} onClick={() => openLink(null)}>
+              <Button
+                size="sm"
+                variant={pending.length ? "secondary" : "primary"}
+                disabled={off}
+                onClick={() => openLink(null)}
+              >
                 Link…
               </Button>
             </div>
@@ -446,6 +452,7 @@ export function LinkedHostsSettings() {
         >
           <SegmentedControlRoot
             label="Show computers as"
+            className="justify-self-start"
             options={[
               { value: "list", label: t("List") },
               { value: "map", label: "Map" },
@@ -453,11 +460,7 @@ export function LinkedHostsSettings() {
             value={shownAs}
             onValueChange={(next) => setShownAs(next === "map" ? "map" : "list")}
           >
-            <SegmentedControlList
-              renderItem={(option) => (
-                <SegmentedControlItem key={option.value} option={option} className="text-secondary" />
-              )}
-            />
+            <SegmentedControlList />
           </SegmentedControlRoot>
           {shownAs === "map" ? (
             <LinkedMap
@@ -478,9 +481,9 @@ export function LinkedHostsSettings() {
                 {view.links.length ? (
                   <ul
                     aria-label="Linked from here"
-                    className="flex flex-col divide-y divide-border rounded-lg border border-border"
+                    className="flex flex-col divide-y divide-border rounded-panel border border-border bg-surface"
                   >
-                    {view.links.map(linkRow)}
+                    <AnimatePresence initial={false}>{view.links.map(linkRow)}</AnimatePresence>
                   </ul>
                 ) : (
                   <p className="text-sm text-secondary">No computer yet. Link one with a pairing code made on it.</p>
@@ -491,18 +494,20 @@ export function LinkedHostsSettings() {
                 {view.inbound.length || view.invitations.length ? (
                   <ul
                     aria-label="Linked to this computer"
-                    className="flex flex-col divide-y divide-border rounded-lg border border-border"
+                    className="flex flex-col divide-y divide-border rounded-panel border border-border bg-surface"
                   >
-                    {view.inbound.map(inboundRow)}
-                    {view.invitations.map((invitation) => (
-                      <InvitationRow
-                        key={invitation.id}
-                        invitation={invitation}
-                        view={view}
-                        busy={busy}
-                        onCancel={() => void run(() => linkedHostsCancelInvite(invitation.id))}
-                      />
-                    ))}
+                    <AnimatePresence initial={false}>
+                      {view.inbound.map(inboundRow)}
+                      {view.invitations.map((invitation) => (
+                        <InvitationRow
+                          key={invitation.id}
+                          invitation={invitation}
+                          view={view}
+                          busy={busy}
+                          onCancel={() => void run(() => linkedHostsCancelInvite(invitation.id))}
+                        />
+                      ))}
+                    </AnimatePresence>
                   </ul>
                 ) : (
                   <p className="text-sm text-secondary">
@@ -761,22 +766,7 @@ function DescribeForm({
         disabled={busy}
         onChange={(event) => onName(event.target.value)}
       />
-      <div role="radiogroup" aria-label="Icon" className="flex flex-wrap gap-1">
-        {icons.map((each) => (
-          <button
-            key={each || "default"}
-            type="button"
-            role="radio"
-            aria-checked={icon === each}
-            aria-label={each || "Default icon"}
-            disabled={busy}
-            onClick={() => onIcon(each)}
-            className="rounded-md border border-transparent p-2 hover:bg-surface-muted aria-checked:border-accent aria-checked:bg-surface-muted focus-visible:outline-2 focus-visible:outline-accent"
-          >
-            <EnvironmentIcon name={each} fallback="desktop" />
-          </button>
-        ))}
-      </div>
+      <EnvironmentIconPicker value={icon} icons={icons} fallback="desktop" disabled={busy} onChange={onIcon} />
       {error && (
         <p role="alert" className="text-sm break-words text-danger">
           {error}
@@ -879,7 +869,7 @@ export function LinkRequests({ session }: { session: string }) {
   };
   return (
     // Above the composer, as wide as the thread's other banners.
-    <section aria-label="Requests to link a computer" className="mx-auto grid w-full max-w-3xl gap-2 px-3 pb-2">
+    <section aria-label="Requests to link a computer" className="mx-auto grid w-(--content-width) gap-2 pb-2">
       {requests.data.map((request) => (
         <RequestCard
           key={request.id}
@@ -893,7 +883,7 @@ export function LinkRequests({ session }: { session: string }) {
       ))}
       {answering && (
         <Dialog open onOpenChange={(shown) => !shown && setAnswering(null)}>
-          <DialogPopup className="w-[32rem] max-w-[94vw]">
+          <DialogPopup>
             <RequestDialogBody view={view} request={answering} onDone={() => setAnswering(null)} />
           </DialogPopup>
         </Dialog>

@@ -113,10 +113,7 @@ export function ComposerAddMenu({ sessionId, remote = false, children }: Props) 
       {notice && (
         // Anchored to the menu's place in the toolbar without taking room in it.
         <span className="relative w-0">
-          <span
-            role="status"
-            className="absolute bottom-full left-0 z-10 mb-2 w-72 rounded-lg bg-surface-raised p-2 text-xs text-secondary shadow-md"
-          >
+          <span role="status" className="panel absolute bottom-full left-0 z-10 mb-2 w-72 p-2 text-xs text-secondary">
             {notice}
           </span>
         </span>

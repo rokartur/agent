@@ -27,8 +27,8 @@ const WORD: Record<Status, string> = {
   stopped: "Stopped",
 };
 
-export const TINY = "text-[11px]/4 text-muted";
-export const ROW_HOVER = "hover:bg-surface-muted/60 dark:hover:bg-white/[0.024]";
+export const TINY = "text-2xs text-muted";
+export const ROW_HOVER = "transition-colors duration-(--duration-fast) hover:bg-hover";
 
 /** Where the content of a row at this depth starts, in pixels. */
 export const indent = (depth: number) => 8 + 20 * Math.min(depth, 3);
@@ -111,7 +111,7 @@ export function SubagentRow({
         depth > 0 && (
           <span
             aria-hidden
-            className="absolute top-0 h-6 w-2 rounded-bl-[2px] border-b border-l border-border/70"
+            className="absolute top-0 h-6 w-2 border-b border-l border-border/70"
             style={{ left: 20 * Math.min(depth, 3) }}
           />
         )
@@ -146,7 +146,7 @@ export function SubagentRow({
             <span className={cn("flex min-w-0 items-center gap-1.5", TINY)}>
               {model && <span className="shrink-0">{model}</span>}
               {preview && (
-                <span className={cn("min-w-0 flex-1 truncate", failed ? "text-danger/90" : "text-muted/85")}>
+                <span className={cn("min-w-0 flex-1 truncate", failed ? "text-danger/90" : "text-muted")}>
                   {model && "· "}
                   {preview}
                 </span>
@@ -160,7 +160,7 @@ export function SubagentRow({
       </button>
       {stop && (
         <span className="absolute inset-y-0 right-1 flex items-center opacity-0 group-hover:opacity-100 has-focus-visible:opacity-100">
-          <IconAction label={`Stop subagent ${title}`} danger className="size-5 rounded-sm" {...stop}>
+          <IconAction label={`Stop subagent ${title}`} danger size="icon-2xs" {...stop}>
             <span aria-hidden className="size-2.5 rounded-[2px] bg-current" />
           </IconAction>
         </span>

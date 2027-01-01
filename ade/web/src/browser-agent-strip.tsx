@@ -17,12 +17,12 @@ export function AgentStrip({ agent, act }: { agent: AgentBrowser; act: Act }) {
         role="group"
         aria-label={t("Agent browser")}
         data-agent-control={agent.human ? "human" : "agent"}
-        className="flex flex-none items-center gap-2 border-b border-border-subtle bg-surface px-3 py-1 text-xs"
+        className="flex flex-none items-center gap-2 border-b border-border-subtle px-3 py-1 text-xs transition-opacity duration-(--duration-standard) starting:opacity-0"
       >
         <span role="status" className="min-w-0 flex-1 truncate text-secondary">
           {agent.human ? t("You have control") : t("Agent has control")}
         </span>
-        <Button size="sm" variant="secondary" onClick={() => act({ kind: "control", human: !agent.human })}>
+        <Button size="xs" variant="secondary" onClick={() => act({ kind: "control", human: !agent.human })}>
           {agent.human ? t("Release control") : t("Take control")}
         </Button>
       </div>
@@ -49,7 +49,7 @@ function PageDialog({ dialog, human, act }: { dialog: AgentDialog; human: boolea
     <form
       role="group"
       aria-label={t("Browser dialog")}
-      className="flex flex-none flex-col gap-2 border-b border-border-subtle bg-surface px-3 py-2 text-xs"
+      className="flex flex-none flex-col gap-2 border-b border-border-subtle px-3 py-2 text-xs transition-opacity duration-(--duration-standard) starting:opacity-0"
       onSubmit={(event) => {
         event.preventDefault();
         if (human) reply(true);

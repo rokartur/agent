@@ -45,8 +45,6 @@ const TOOL_ICONS = {
   text: () => <Icon name="a-large-small" className="size-4" />,
   erase: () => <Icon name="eraser" className="size-4" />,
 };
-const toolButton =
-  "inline-flex size-8 items-center justify-center rounded-md text-secondary hover:bg-surface-muted hover:text-foreground aria-pressed:bg-surface-muted aria-pressed:text-foreground disabled:opacity-40";
 
 /** The tools, colours and the buttons that end the drawing. */
 export function AnnotateToolbar({
@@ -80,18 +78,19 @@ export function AnnotateToolbar({
         {TOOLS.map((entry) => {
           const Glyph = TOOL_ICONS[entry.tool];
           return (
-            <button
+            <Button
               key={entry.tool}
               type="button"
+              variant="ghost"
+              size="icon"
               aria-label={entry.label}
               title={`${entry.label} (${entry.key})`}
               aria-pressed={tool === entry.tool}
               disabled={!ready}
               onClick={() => onTool(entry.tool)}
-              className={toolButton}
             >
               <Glyph />
-            </button>
+            </Button>
           );
         })}
       </div>
@@ -105,21 +104,22 @@ export function AnnotateToolbar({
             aria-pressed={color === value}
             disabled={!ready}
             onClick={() => onColor(value)}
-            className="size-5 rounded-full border border-black/20 outline-offset-2 aria-pressed:outline-2 aria-pressed:outline-[var(--system-accent)] disabled:opacity-40"
+            className="press size-5 rounded-full border border-black/20 outline-offset-2 aria-pressed:outline-2 aria-pressed:outline-[var(--system-accent)] disabled:opacity-40"
             style={{ background: value }}
           />
         ))}
       </div>
-      <button
+      <Button
         type="button"
+        variant="ghost"
+        size="icon"
         aria-label={t("Undo")}
         title={titledKey(t("Undo"), "mod+z")}
         disabled={!canUndo}
         onClick={onUndo}
-        className={toolButton}
       >
         <Icon name="undo-2" className="size-4" />
-      </button>
+      </Button>
       <span className="flex-1" />
       <Button variant="ghost" disabled={saving} onClick={onCancel}>
         {t("Cancel")}
@@ -401,7 +401,7 @@ export function AnnotateDialog({ file, onDone, onCancel }: Props) {
                     onBlur={() => {
                       if (!labelEnded.current) endLabel(true);
                     }}
-                    className="absolute min-w-24 rounded border border-white/60 bg-black/40 px-1 font-semibold outline-none"
+                    className="absolute min-w-24 rounded-sm border border-white/60 bg-black/40 px-1 font-semibold outline-none"
                     style={{ left: label.left, top: label.top, fontSize: LABEL_CSS_PX, color: resolve(color) }}
                   />
                 )}

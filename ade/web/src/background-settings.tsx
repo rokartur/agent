@@ -327,7 +327,7 @@ export function BackgroundSettingsFace({
                 <div className="flex items-center gap-2">
                   <Button
                     variant="secondary"
-                    size="sm"
+                    size="icon-sm"
                     aria-label={t("Configure background activity")}
                     title={t("Configure background activity")}
                     onClick={() => setConfiguring(true)}
@@ -344,7 +344,7 @@ export function BackgroundSettingsFace({
         </SettingsGroup>
       </SettingsSection>
       <Dialog open={configuring && custom} onOpenChange={setConfiguring}>
-        <DialogPopup className="w-[min(96vw,640px)]">
+        <DialogPopup size="xl">
           <DialogHeader title={title} description={t("Set how often the background checks run and when they pause.")} />
           <DialogBody>
             <div className="flex flex-col gap-3">

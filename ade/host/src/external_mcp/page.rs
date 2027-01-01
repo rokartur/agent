@@ -8,7 +8,7 @@ use crate::client_access::Response;
 
 const HTML: &str = include_str!("connect.html");
 const SCRIPT: &str = include_str!("connect.js");
-const STYLE: &str = include_str!("connect.css");
+const STYLE: &str = concat!(include_str!("../standalone.css"), include_str!("connect.css"));
 const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'";
 /// A page that only says something: it runs no script at all.
 const QUIET_POLICY: &str = "default-src 'none'; style-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'";

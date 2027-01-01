@@ -1,3 +1,4 @@
+import { Button } from "@rokartur/ui/button";
 import { useEffect, useRef, useState } from "react";
 import type { Row } from "./thread";
 import { useTranslation } from "./internationalization";
@@ -45,7 +46,7 @@ export function SubagentBar({
       {(expanded ? agents : agents.slice(0, 3)).map(({ call }) => (
         <button
           type="button"
-          className="max-w-48 truncate rounded-full border border-border-subtle px-2 py-1 hover:bg-surface"
+          className="press h-6 max-w-48 truncate rounded-md bg-hover px-2 hover:bg-selected"
           key={call.id}
           onClick={() => open(session, call.id)}
         >
@@ -53,14 +54,9 @@ export function SubagentBar({
         </button>
       ))}
       {agents.length > 3 && (
-        <button
-          type="button"
-          aria-expanded={expanded}
-          className="text-secondary hover:underline"
-          onClick={() => setExpanded(!expanded)}
-        >
+        <Button type="button" variant="ghost" size="xs" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
           {expanded ? t("Show less") : t("Show more")}
-        </button>
+        </Button>
       )}
     </section>
   );

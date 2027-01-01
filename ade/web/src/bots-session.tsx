@@ -37,7 +37,7 @@ export function SessionBot({ session, project }: { session: string; project: str
       .then((done) => done !== null && to === "" && setOpen(false));
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger className="bots-chip" title={bot ? `${bot.name} works here` : "Give this session to a bot"}>
+      <PopoverTrigger className="bots-chip press" title={bot ? `${bot.name} works here` : "Give this session to a bot"}>
         {bot ? <Figure avatar={bot.avatar} size={14} /> : <Icon name="bot" className="size-3.5" />}
         <span>{bot?.name ?? "No bot"}</span>
       </PopoverTrigger>
@@ -257,7 +257,7 @@ export function GiveSession({
   };
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogPopup className="w-[min(96vw,32rem)]">
+      <DialogPopup>
         <DialogHeader title="Give to a bot" description={title} />
         <DialogBody>
           <form
@@ -395,7 +395,7 @@ function Order({
   const what = `${kind === "pr" ? t("Pull request") : t("Issue")} #${number}`;
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogPopup className="w-[min(96vw,32rem)]">
+      <DialogPopup>
         <DialogHeader title={`Give ${what.toLowerCase()} to a bot`} description={title} />
         <DialogBody>
           <form

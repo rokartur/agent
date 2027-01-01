@@ -117,7 +117,10 @@ export function FeedbackRequestCardView({
           <span className="min-w-0 truncate">
             {t(TITLE)} · {display.label}
           </span>
-          <DiagnosticsIcon name="chevron-down" className="size-3.5 shrink-0 -rotate-90 group-open:rotate-0" />
+          <DiagnosticsIcon
+            name="chevron-down"
+            className="size-3.5 shrink-0 -rotate-90 transition-transform group-open:rotate-0"
+          />
         </summary>
         <div className="flex min-w-0 flex-col gap-2 pt-2 pb-1 pl-5">
           <FeedbackPreviewView preview={request.preview} />
@@ -131,7 +134,7 @@ export function FeedbackRequestCardView({
       aria-label={t(TITLE)}
       data-feedback-request={request.id}
       data-status={request.status}
-      className="flex min-w-0 flex-col rounded-xl border border-border/60 bg-surface-raised p-1"
+      className="flex min-w-0 flex-col rounded-surface border border-border bg-surface p-1 shadow-resting"
     >
       <div className="flex min-h-9 min-w-0 items-center gap-2 px-2.5 pb-1">
         <DiagnosticsIcon name="message-square" className="size-4 shrink-0 text-muted" />
@@ -139,7 +142,7 @@ export function FeedbackRequestCardView({
           {t("Save this report for the Agent team?")}
         </h3>
       </div>
-      <div className="flex min-w-0 flex-col gap-2.5 rounded-lg border border-border bg-background px-2.5 pt-2 pb-2.5">
+      <div className="flex min-w-0 flex-col gap-2.5 rounded-panel border border-border bg-background px-2.5 pt-2 pb-2.5">
         <p className="min-w-0 px-1 text-xs text-muted">
           {t(
             "This is everything the report holds. Save keeps it in a file on this machine. Nothing is sent anywhere, and nothing is kept unless you press Save.",

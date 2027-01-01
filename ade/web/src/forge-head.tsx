@@ -1,7 +1,7 @@
 // The head of a pull request: where it stands, the button of its next step, the menu of the rest, and the line it folds
 // into once the text under it scrolls. Ported from T3 Code (PullRequestDetail.tsx and pullRequestPresentation.tsx at
 // 60c5cdd4). Copyright (c) 2026 T3 Tools Inc. MIT license in public/licenses/t3-code-MIT.txt.
-import { Button } from "@rokartur/ui/button";
+import { Button, buttonClass } from "@rokartur/ui/button";
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuShortcut, MenuTrigger } from "@rokartur/ui/menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@rokartur/ui/popover";
 import { cn } from "cn";
@@ -78,7 +78,10 @@ export function PullHead(props: Props) {
             type="button"
             title={open}
             disabled={!isWeb(url)}
-            className={cn("flex flex-none items-center gap-0.5 rounded-sm hover:underline", toneOf(shown))}
+            className={cn(
+              "flex flex-none items-center gap-0.5 rounded-sm hover:underline pointer-coarse:min-h-11",
+              toneOf(shown),
+            )}
             onClick={() => void openLink(session, url)}
           >
             #{number}
@@ -143,7 +146,7 @@ function Whole(props: Props) {
             )}
           </div>
         )}
-        <div className="mt-2 flex min-h-5 items-center gap-1.5 text-xs text-muted">
+        <div className="mt-2 flex min-h-5 items-center gap-1.5 text-xs text-muted pointer-coarse:mt-1 pointer-coarse:flex-wrap">
           <Face login={item.author?.login ?? ""} size={16} />
           <span className="truncate font-medium text-foreground">{item.author?.login}</span>
           {updated > 0 && (
@@ -157,14 +160,14 @@ function Whole(props: Props) {
               type="button"
               title={t("Copy")}
               aria-label={t("Copy {line}", { line: command })}
-              className="flex-none rounded-sm font-mono hover:text-foreground"
+              className="flex-none rounded-sm font-mono hover:text-foreground pointer-coarse:min-h-11"
               onClick={() => copy(command, t)}
             >
               {command}
             </button>
           )}
         </div>
-        <Branches {...props} className="mt-4 text-xs" words />
+        <Branches {...props} className="mt-4 text-xs pointer-coarse:mt-0" words />
       </div>
     </div>
   );
@@ -185,7 +188,7 @@ function Line(props: Props) {
             <span className="h-3 w-px flex-none bg-border" />
           </>
         )}
-        <Branches {...props} className="flex-1 text-[11px] leading-4" />
+        <Branches {...props} className="flex-1 text-2xs" />
       </div>
     </div>
   );
@@ -209,21 +212,17 @@ function Branches({ shown, busy, act, showCode, className, words }: Props & { cl
   const files = sum("files");
   const parts = shown.breakdown.filter((part) => part.files > 0);
   return (
-    <div className={cn("flex min-w-0 items-center gap-2 font-mono text-muted/70", className)}>
+    <div className={cn("flex min-w-0 items-center gap-2 font-mono text-muted", className)}>
       {updates || can(shown, "base") ? (
         <Popover>
           <PopoverTrigger
             aria-label={t("Base branch: {base}", { base })}
-            className={cn(look, "rounded-sm hover:underline")}
+            className={cn(look, "rounded-sm hover:underline pointer-coarse:min-h-11 pointer-coarse:min-w-11")}
           >
             {place}
           </PopoverTrigger>
           <PopoverContent className="flex flex-col gap-2 p-3 font-sans">
-            {behind && (
-              <p className="text-[13px] leading-4.5 font-medium">
-                {t("This branch is out-of-date with {base}.", { base })}
-              </p>
-            )}
+            {behind && <p className="text-sm font-medium">{t("This branch is out-of-date with {base}.", { base })}</p>}
             {behind && item.mergeable === "MERGEABLE" && (
               <p className="text-xs text-muted">{t("Changes can be cleanly merged.")}</p>
             )}
@@ -273,7 +272,7 @@ function Branches({ shown, busy, act, showCode, className, words }: Props & { cl
           <button
             type="button"
             aria-label={`${t("Changes")}: ${parts.map((part) => `${part.kind} ${part.files} files +${part.added} -${part.removed}`).join(", ")}`}
-            className="flex flex-none items-center gap-1 rounded-sm text-muted tabular-nums"
+            className="flex flex-none items-center gap-1 rounded-sm text-muted tabular-nums pointer-coarse:min-h-11"
             onClick={showCode}
           >
             <Icon name="file-text" className="size-3.5" />
@@ -288,9 +287,9 @@ function Branches({ shown, busy, act, showCode, className, words }: Props & { cl
 }
 
 const STATES: Partial<Record<Primary, [string, string]>> = {
-  merged: ["Merged", "bg-[#8250df]/14 text-[#8250df] dark:bg-[#a371f7]/14 dark:text-[#a371f7]"],
-  closed: ["Closed", "bg-danger/14 text-danger"],
-  queued: ["Auto-merge on", "bg-[color-mix(in_srgb,var(--info)_14%,transparent)] text-[var(--info)]"],
+  merged: ["Merged", "bg-tone-violet/8 text-tone-violet dark:bg-tone-violet/16"],
+  closed: ["Closed", "bg-danger/8 text-danger dark:bg-danger/16"],
+  queued: ["Auto-merge on", "bg-accent-ink/8 text-accent-ink dark:bg-accent-ink/16"],
 };
 
 function PrimaryButton({
@@ -365,9 +364,8 @@ function PrimaryButton({
     <span ref={holder} className="flex-none" data-takes-escape={waits || undefined}>
       <Button
         variant={what === "ready" || what === "resolve" ? "secondary" : "primary"}
-        size="sm"
+        size="xs"
         disabled={busy || (what === "merge" && shown.blocked !== null)}
-        className="h-6 min-h-6 gap-1 rounded-md px-2 text-xs"
         onClick={() => void press()}
       >
         <Icon name={icon} className="size-3.5" />
@@ -455,7 +453,7 @@ function MoreMenu({
       <Icon name={icon} className="mt-0.5 size-4" />
       <span className="flex min-w-0 flex-col">
         {t(name)}
-        <span className="text-[11px] leading-3.5 text-muted">{t(line)}</span>
+        <span className="text-2xs text-muted">{t(line)}</span>
       </span>
     </MenuItem>
   );
@@ -469,7 +467,10 @@ function MoreMenu({
       <MenuTrigger
         aria-label={t("More")}
         title={t("More")}
-        className="flex size-6 flex-none items-center justify-center rounded-md text-secondary hover:bg-surface-muted hover:text-foreground aria-expanded:bg-surface-muted"
+        className={cn(
+          buttonClass({ variant: "ghost", size: "icon-xs" }),
+          "flex-none aria-expanded:bg-selected aria-expanded:text-foreground",
+        )}
       >
         <Icon name="ellipsis" className="size-4" />
       </MenuTrigger>

@@ -68,7 +68,7 @@ export function ProjectIconPicker({ path, label }: { path: string; label: string
               key={name}
               aria-label={`Use ${name} icon`}
               aria-pressed={icon === "iconly:" + name}
-              className="rounded-md p-2 hover:bg-surface-muted aria-pressed:bg-surface-muted"
+              className="grid size-control-md place-items-center rounded-control text-secondary press hover:bg-hover hover:text-foreground aria-pressed:bg-selected aria-pressed:text-foreground"
               onClick={() => save.mutate("iconly:" + name)}
             >
               <Icon name={name} className="size-4" />

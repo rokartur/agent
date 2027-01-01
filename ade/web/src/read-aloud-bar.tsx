@@ -1,5 +1,6 @@
 // The controls of read-aloud: a button beside a reply, and a bar above the composer while a reply is read, with pause,
 // the speed and stop (T3 Code's ReadAloudButton and ReadAloudBar). Both show the window's one reader.
+import { Button, buttonClass } from "@rokartur/ui/button";
 import { ChoiceSelect } from "./choice-select";
 import { useTranslation } from "./internationalization";
 import { cn } from "cn";
@@ -14,9 +15,6 @@ import {
   wordAt,
   type ReadAloudState,
 } from "./read-aloud";
-
-const iconButton =
-  "inline-flex size-7 shrink-0 items-center justify-center rounded-md text-secondary hover:bg-surface-muted hover:text-foreground aria-pressed:text-foreground";
 
 /** What the button beside a reply says and shows for the reader's state. */
 export function readButtonLabel(state: Pick<ReadAloudState, "status" | "owner">, id: string) {
@@ -49,16 +47,16 @@ export function ReadAloudButtonFace({
         title={label}
         aria-pressed={mine}
         onClick={onClick}
-        className={cn(iconButton, className)}
+        className={cn(buttonClass({ variant: "ghost", size: "icon-xs" }), "press shrink-0", className)}
       >
         {!mine ? (
-          <Icon name="volume-2" className="size-4" />
+          <Icon name="volume-2" />
         ) : state.status === "paused" ? (
-          <Icon name="play" className="size-4" />
+          <Icon name="play" />
         ) : state.status === "loading" ? (
-          <Icon name="loader-circle" className="size-4 animate-spin motion-reduce:animate-none" />
+          <Icon name="loader-circle" className="animate-spin motion-reduce:animate-none" />
         ) : (
-          <Icon name="square" className="size-4" />
+          <Icon name="square" />
         )}
       </button>
       {note && (
@@ -125,18 +123,19 @@ export function ReadAloudBarFace({
     <div
       role="toolbar"
       aria-label={t("Read aloud")}
-      className="flex min-w-0 items-center gap-2 rounded-xl bg-surface-muted px-2 py-1 text-xs text-secondary"
+      className="flex min-w-0 items-center gap-2 rounded-panel bg-surface-raised px-2 py-1 text-xs text-secondary shadow-raised transition-[opacity,translate] duration-(--duration-standard) ease-enter starting:translate-y-2 starting:opacity-0"
     >
       {!failed && (
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="icon-sm"
           aria-label={paused ? "Resume reading" : "Pause reading"}
           title={paused ? "Resume reading" : "Pause reading"}
           onClick={onToggle}
-          className={iconButton}
         >
           {paused ? <Icon name="play" className="size-4" /> : <Icon name="pause" className="size-4" />}
-        </button>
+        </Button>
       )}
       <span role={failed ? "alert" : "status"} className={cn(failed ? "min-w-0 text-foreground" : "shrink-0")}>
         {(failed && t(state.error)) || t(STATUS[state.status])}
@@ -148,9 +147,9 @@ export function ReadAloudBarFace({
       {!failed && (
         <>
           {state.detached && (
-            <button type="button" className="rounded px-1 hover:bg-surface" onClick={() => readAloud().follow(true)}>
+            <Button type="button" variant="ghost" size="xs" onClick={() => readAloud().follow(true)}>
               {t("Return to word")}
-            </button>
+            </Button>
           )}
           <label className="flex shrink-0 items-center gap-1">
             <input type="checkbox" checked={skipCodeBlocks} onChange={(event) => onSkipCode(event.target.checked)} />
@@ -166,15 +165,16 @@ export function ReadAloudBarFace({
           />
         </>
       )}
-      <button
+      <Button
         type="button"
+        variant="ghost"
+        size="icon-sm"
         aria-label={failed ? t("Dismiss") : "Stop reading"}
         title={failed ? t("Dismiss") : "Stop reading"}
         onClick={onStop}
-        className={iconButton}
       >
         <Icon name="close" className="size-4" />
-      </button>
+      </Button>
     </div>
   );
 }

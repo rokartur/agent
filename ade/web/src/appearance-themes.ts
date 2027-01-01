@@ -26,7 +26,7 @@ export type Theme = {
 export const KIT_TOKENS: ReadonlyArray<readonly [token: string, variable: string, label: string]> = [
   ["background", "--background", "Background"],
   ["foreground", "--foreground", "Text"],
-  ["sidebar.background", "--surface", "Sidebar"],
+  ["sidebar.background", "--sidebar", "Sidebar"],
   ["popover.background", "--surface-raised", "Menus and panels"],
   ["muted.background", "--surface-muted", "Muted surface"],
   ["secondary.foreground", "--text-secondary", "Secondary text"],

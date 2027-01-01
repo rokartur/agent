@@ -205,8 +205,8 @@ function EditorGlyph({ id, className }: { id: string; className?: string }) {
 }
 
 const ROW =
-  "flex h-8 min-w-0 items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] font-medium text-foreground/80";
-const HOVER = "hover:bg-black/[0.035] dark:hover:bg-white/[0.08]";
+  "flex h-8 min-w-0 items-center gap-2.5 rounded-control px-2.5 text-left text-sm font-medium text-foreground/80";
+const HOVER = "hover:bg-hover";
 
 /** T3's OpenInPicker. `panel` (default): the split row of the thread details panel, "Open in VS Code" and a chevron
  * that chooses the editor; `toolbar`: a compact "Open" button and chevron. Without `path` it opens the session's
@@ -268,9 +268,8 @@ export function OpenInPicker({
         role="group"
         aria-label={t("Open in editor")}
         className={cn(
-          "group/details-split flex items-center rounded-lg",
-          panel ? cn("w-full", HOVER) : "h-6 w-[50px] border border-border",
-          "has-[[data-popup-open]]:bg-black/[0.035] dark:has-[[data-popup-open]]:bg-white/[0.08]",
+          "group/details-split flex items-center has-data-open:bg-selected",
+          panel ? cn("w-full rounded-control", HOVER) : "h-control-xs w-[50px] rounded-md border bevel",
         )}
       >
         <button
@@ -280,22 +279,26 @@ export function OpenInPicker({
           data-open-favorite-editor=""
           disabled={!primary || (primary.id === "file-manager" && blockDefaultApp)}
           onClick={() => primary && open(primary.id)}
-          className={cn(ROW, "flex-1 rounded-e-none disabled:opacity-50", panel ? HOVER : "h-6 justify-center px-0")}
+          className={cn(
+            ROW,
+            "flex-1 rounded-e-none disabled:opacity-50",
+            panel ? HOVER : "h-full justify-center rounded-md px-0",
+          )}
         >
           <EditorGlyph id={primary?.id ?? ""} className="size-4 shrink-0 text-secondary" />
           {panel && <span className="min-w-0 truncate">{label}</span>}
         </button>
         <span
           aria-hidden
-          className="h-4 w-px shrink-0 bg-transparent group-hover/details-split:bg-border/65 group-has-[[data-popup-open]]/details-split:bg-border/65"
+          className="h-4 w-px shrink-0 bg-transparent group-hover/details-split:bg-border/65 group-has-data-open/details-split:bg-border/65"
         />
         <DropdownMenuRoot>
           <DropdownMenuTrigger
             label={t("Choose editor")}
             aria-label={t("Choose editor")}
             className={cn(
-              "flex items-center justify-center self-stretch rounded-s-none rounded-e-lg border-0 bg-transparent p-0 dark:bg-transparent",
-              panel ? "min-h-8 w-8" : "min-h-0! w-6",
+              "flex items-center justify-center self-stretch rounded-s-none border-0 bg-transparent p-0 dark:bg-transparent",
+              panel ? "min-h-8 w-8 rounded-e-control" : "min-h-0! w-6 rounded-e-md",
               HOVER,
             )}
           >

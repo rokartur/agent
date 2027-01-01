@@ -1,3 +1,4 @@
+import { Button } from "@rokartur/ui/button";
 import { cn } from "cn";
 import { icons, surface, toolbar } from "virtual:icons";
 import type { IconName, SurfaceIcon, ToolbarIcon } from "../icons";
@@ -34,15 +35,9 @@ export function IconButton({
   onClick: () => void;
 }) {
   return (
-    <button
-      aria-label={label}
-      title={label}
-      aria-pressed={pressed}
-      onClick={onClick}
-      className="rounded-md p-1.5 text-secondary hover:bg-surface-muted hover:text-foreground aria-pressed:text-foreground"
-    >
+    <Button size="icon-sm" variant="ghost" aria-label={label} title={label} aria-pressed={pressed} onClick={onClick}>
       <Icon name={icon} />
-    </button>
+    </Button>
   );
 }
 

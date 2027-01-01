@@ -341,7 +341,7 @@ function TextField({
   if (field.path[0] === "defaultProjectScripts")
     return (
       <textarea
-        className="min-h-24 w-full rounded-md border border-border p-2 font-mono text-xs"
+        className="field min-h-24 w-full rounded-control border p-2 font-mono text-xs"
         aria-label={field.label}
         aria-describedby={describedBy}
         spellCheck={false}

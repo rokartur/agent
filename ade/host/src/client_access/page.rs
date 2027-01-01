@@ -7,7 +7,7 @@ use super::api::Context;
 use super::http::{Head, Response, gzip};
 
 const PAIR_HTML: &str = include_str!("pair.html");
-const PAIR_CSS: &str = include_str!("pair.css");
+const PAIR_CSS: &str = concat!(include_str!("../standalone.css"), include_str!("pair.css"));
 const PAIR_JS: &str = include_str!("pair.js");
 
 /// The mobile client's page in the bundle.

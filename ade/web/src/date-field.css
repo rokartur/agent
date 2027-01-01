@@ -10,7 +10,14 @@
 /* The field has the ring however it was reached, as every field that is typed in. */
 .date-input:has(> .date-parts > :focus, > .date-indicator:focus) {
   outline: var(--focus-outline-width, 2px) solid var(--focus-outline);
-  outline-offset: var(--focus-outline-offset);
+  outline-offset: var(--focus-outline-offset, 1px);
+}
+.date-box:has(> .date-parts > :focus, > .date-indicator:focus) {
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--focus-outline) 14%, transparent);
+}
+.date-box[aria-disabled] {
+  border-color: var(--border-control);
+  opacity: 0.5;
 }
 /* WebKit keeps the field as wide as it was with the picker in it until the kit places it. */
 .date-input > [role="dialog"] {
@@ -19,24 +26,6 @@
 @layer components {
   .date-input {
     line-height: 20px;
-  }
-  .date-box {
-    border-color: transparent;
-    transition:
-      border-color var(--duration-fast),
-      background-color var(--duration-fast);
-  }
-  .date-box:not([aria-invalid], [aria-disabled]):hover {
-    border-color: var(--border-strong);
-  }
-  .date-box:not([aria-invalid]):has(> .date-parts > :focus, > .date-indicator:focus) {
-    border-color: var(--ring);
-  }
-  .date-box[aria-invalid] {
-    border-color: var(--danger);
-  }
-  .date-box[aria-disabled] {
-    opacity: 0.45;
   }
 }
 .date-parts {
@@ -67,7 +56,11 @@
   width: calc(1em + 4px);
   height: calc(1em + 4px);
   padding: 2px 0 0;
+  border-radius: var(--radius-sm);
   color: var(--text-secondary);
+}
+.date-indicator:hover {
+  color: var(--foreground);
 }
 .date-indicator .date-glyph {
   width: 0.9375em;
@@ -120,10 +113,15 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
 }
 .date-button:hover {
-  background: var(--surface-muted);
+  background: var(--state-hover);
+  color: var(--foreground);
+}
+.date-button:active {
+  background: var(--surface-pressed);
 }
 .date-head {
   display: flex;
@@ -135,7 +133,12 @@
   align-items: center;
   height: 24px;
   margin-inline-end: auto;
-  font-weight: 700;
+  padding-inline: 6px;
+  border-radius: var(--radius-md);
+  font-weight: 600;
+}
+.date-title:hover {
+  background: var(--state-hover);
 }
 .date-title[data-open] {
   opacity: 0.7;
@@ -151,8 +154,8 @@
   margin-inline-start: 4px;
 }
 .date-turn .date-glyph {
-  width: 16px;
-  height: 16px;
+  width: 14px;
+  height: 14px;
 }
 .date-table,
 .date-column {
@@ -166,16 +169,18 @@
   width: 28px;
   height: 29px;
   padding-top: 1px;
+  color: var(--text-muted);
   line-height: 28px;
   text-align: center;
 }
 .date-cell {
   border: 1px solid transparent;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
+  font-variant-numeric: tabular-nums;
   text-align: center;
 }
-.date-cell:hover {
-  background: var(--surface-muted);
+.date-cell:not([data-chosen]):hover {
+  background: var(--state-hover);
 }
 .date-cell[data-other] {
   color: var(--text-muted);
@@ -184,28 +189,41 @@
   border-color: var(--border-strong);
 }
 .date-cell[data-chosen] {
-  background: var(--control-on);
-  color: var(--control-glyph);
-  font-weight: 700;
+  background: var(--accent);
+  color: var(--accent-foreground);
+  font-weight: 500;
 }
 .date-day {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
   width: 28px;
   height: 28px;
 }
+/* The fill of the chosen day is an element of its own, which slides from day to day. */
+.date-day[data-chosen] {
+  isolation: isolate;
+  background: none;
+}
+.date-mark {
+  position: absolute;
+  z-index: -1;
+  inset: -1px;
+  background: var(--accent);
+}
 .date-foot {
   position: absolute;
-  bottom: 12px;
-  height: 20px;
-  padding-inline: 4px;
+  bottom: 10px;
+  height: 24px;
+  padding-inline: 6px;
+  font-weight: 500;
 }
 .date-clear {
-  left: 16px;
+  left: 10px;
 }
 .date-today {
-  right: 16px;
+  right: 10px;
 }
 
 .date-years {
@@ -228,6 +246,9 @@
   border-bottom: 1px solid var(--border);
   line-height: 23px;
   text-align: start;
+}
+.date-year-name:hover {
+  background: var(--state-hover);
 }
 .date-months {
   display: grid;

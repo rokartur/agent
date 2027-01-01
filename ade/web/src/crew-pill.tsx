@@ -85,9 +85,7 @@ function Gate({
   const waiting = queue.entries.some((entry) => options.includes(entry.text));
   return (
     <section role="group" aria-label={t("Needs your decision")} className="flex flex-col gap-2">
-      <p className="max-h-40 overflow-y-auto px-1 text-[13px]/5 wrap-anywhere whitespace-pre-wrap select-text">
-        {question}
-      </p>
+      <p className="max-h-40 overflow-y-auto px-1 text-sm wrap-anywhere whitespace-pre-wrap select-text">{question}</p>
       {options.length ? (
         <div className="flex flex-wrap gap-1">
           {options.map((option) => (
@@ -143,7 +141,7 @@ function TaskRow({
       {session && openSession ? (
         <button
           type="button"
-          className="activity-pill-row w-full rounded-md hover:bg-surface"
+          className="activity-pill-row press w-full rounded-md hover:bg-hover"
           onClick={() => openSession(session)}
         >
           {row}

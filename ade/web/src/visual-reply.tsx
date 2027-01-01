@@ -82,11 +82,11 @@ export default function VisualReply({
       data-visual-reply={mini ? "mini" : htmlPreviewWidth}
       className={
         mini
-          ? "absolute right-4 bottom-4 z-20 flex h-48 w-80 max-w-[90%] flex-col overflow-hidden rounded-lg border bg-background shadow-lg"
-          : "mx-auto flex h-[360px] flex-col overflow-hidden rounded-lg border " + width
+          ? "absolute right-4 bottom-4 z-20 flex h-48 w-80 max-w-[90%] flex-col overflow-hidden rounded-panel border bg-surface-raised shadow-raised transition-[opacity,translate] duration-(--duration-standard) ease-enter starting:translate-y-2 starting:opacity-0"
+          : "mx-auto flex h-[360px] flex-col overflow-hidden rounded-panel border " + width
       }
     >
-      <div className="flex items-center justify-end gap-1 bg-surface-muted p-1">
+      <div className="flex items-center justify-end gap-1 border-b border-border-subtle p-1">
         {mini && <IconButton label="Scroll to preview" icon="arrow-up" onClick={mini.back} />}
         <IconButton label={t("Expand preview")} icon="maximize" onClick={() => setExpanded(true)} />
         {mini && <IconButton label="Close mini preview" icon="close" onClick={mini.close} />}

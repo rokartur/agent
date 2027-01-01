@@ -19,10 +19,13 @@ import {
 import { DropdownMenuPanel, DropdownMenuRoot, DropdownMenuTrigger } from "@rokartur/ui/dropdown-menu";
 import { ContextMenuPanel, ContextMenuRoot } from "@rokartur/ui/context-menu";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
+import { motionTokens } from "@rokartur/ui/motion";
+import { motion, useReducedMotion } from "motion/react";
 import {
   createContext,
   Fragment,
   useContext,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -348,6 +351,8 @@ function GroupView({
   const forgeItems = useTabItems();
   const preview = useContext(OpenFilePath);
   const [renaming, setRenaming] = useState(false);
+  const reduced = useReducedMotion();
+  const light = useId();
   const selected = new Set(selectedRange(group, commands.selection));
   const activeKey = shown && tabKey(shown);
   useLayoutEffect(() => {
@@ -359,8 +364,12 @@ function GroupView({
       if (list.querySelector('[aria-expanded="true"]')) return;
       const item = active.getBoundingClientRect();
       const viewport = list.getBoundingClientRect();
-      if (item.left < viewport.left) list.scrollLeft += item.left - viewport.left;
-      else if (item.right > viewport.right) list.scrollLeft += item.right - viewport.right;
+      // The strip fades over 24px at an edge it can scroll past (panel.css). Too narrow for both, it centers the tab.
+      const fade = Math.min(24, (viewport.width - item.width) / 2);
+      const left = item.left - viewport.left - fade;
+      const right = item.right - viewport.right + fade;
+      if (left < 0) list.scrollLeft += left;
+      else if (right > 0) list.scrollLeft += right;
     };
     reveal();
     const observer = new ResizeObserver(reveal);
@@ -391,13 +400,14 @@ function GroupView({
           count={group.tabs.length}
           after={rightHeader && panelMenu}
         >
-          <div
+          <motion.div
             ref={strip}
+            layoutScroll
             aria-multiselectable="true"
             data-strip={group.id}
             data-inline={inline}
             role="tablist"
-            className="flex h-10 min-w-0 flex-1 items-center gap-1 overflow-x-auto border-b border-border-subtle bg-surface-raised px-2"
+            className="flex h-10 min-w-0 flex-1 items-center gap-1 overflow-x-auto border-b border-border-subtle bg-background px-2"
           >
             {!inline &&
               group.tabs.map((tab, index) => {
@@ -492,7 +502,7 @@ function GroupView({
                   <button
                     type="button"
                     className={cn(
-                      "relative shrink-0 rounded-sm hover:bg-foreground/10",
+                      "press relative shrink-0 rounded-sm hover:bg-hover",
                       right && "grid size-4 place-items-center",
                     )}
                     aria-label={(browser.muted ? "Unmute " : "Mute ") + (browser.title || t("Browser"))}
@@ -547,14 +557,23 @@ function GroupView({
                             activateTab(event.shiftKey);
                           }}
                           className={cn(
-                            "flex items-center select-none",
-                            !right && "h-7 max-w-48 gap-1.5 rounded-md px-2.5 text-[13px]",
-                            !right &&
-                              (chosen
-                                ? "bg-foreground/7 font-medium text-foreground"
-                                : "text-secondary hover:text-foreground"),
+                            "relative isolate flex items-center rounded-md select-none",
+                            !right && "h-7 max-w-48 gap-1.5 px-2.5 text-xs font-medium",
+                            !right && (chosen ? "text-foreground" : "text-muted hover:bg-hover hover:text-foreground"),
+                            !right && selected.has(tab) && "bg-selected",
                           )}
                         >
+                          {group.active === index && !selected.has(tab) && (
+                            <motion.span
+                              aria-hidden
+                              layoutId={light}
+                              layoutDependency={activeKey}
+                              transition={reduced ? { duration: 0 } : motionTokens.spring.snappy}
+                              // Inline, so Motion keeps the corners round while the fill changes width.
+                              style={{ borderRadius: 6 }}
+                              className="absolute inset-0 -z-1 bg-selected"
+                            />
+                          )}
                           {right ? (
                             <TabMark
                               tab={tab}
@@ -592,14 +611,14 @@ function GroupView({
                 {session.branch ?? session.folder}
               </span>
             )}
-          </div>
+          </motion.div>
         </TabStrip>
         {shown?.kind === "lane" && !right && (
           <DropdownMenuRoot>
             <DropdownMenuTrigger
               aria-label={t("New tab")}
               label={t("New tab")}
-              className="me-1 w-8 justify-center border-0 bg-transparent p-0"
+              className="me-1 size-7 min-h-0! justify-center border-0 bg-transparent p-0 text-secondary shadow-none hover:bg-hover hover:text-foreground"
             >
               <Icon name="plus" className="size-4" />
             </DropdownMenuTrigger>
@@ -627,13 +646,7 @@ function GroupView({
         )}
         {rightHeader && panelControls}
       </div>
-      <div
-        data-slot={group.id}
-        className={cn(
-          "flex min-h-0 flex-1 flex-col justify-center overflow-y-auto",
-          right ? "bg-background" : "bg-surface-raised",
-        )}
-      >
+      <div data-slot={group.id} className="flex min-h-0 flex-1 flex-col justify-center overflow-y-auto bg-background">
         {!shown && (emptyPanel ?? <p className="p-4 text-sm text-secondary">{t("Drop a tab here.")}</p>)}
       </div>
     </section>
@@ -662,7 +675,7 @@ function RenameDevice({ name, finish }: { name: string; finish: (name?: string) 
       ref={input}
       label={t("Device tab name")}
       hideLabel
-      className="h-7 w-40 text-[13px]"
+      className="min-h-control-sm! w-40 px-2 text-xs"
       defaultValue={name}
       maxLength={120}
       onBlur={(event) => commit(event.currentTarget.value)}
@@ -682,7 +695,7 @@ export function CloseTerminalDialog({ finish, count = 1 }: { finish: (confirmed:
   const keep = useRef<HTMLButtonElement>(null);
   return (
     <Dialog open onOpenChange={(visible) => !visible && finish(false)}>
-      <DialogPopup className="w-96 max-w-[94vw]" initialFocus={() => keep.current}>
+      <DialogPopup size="sm" initialFocus={() => keep.current}>
         <DialogHeader
           title={count > 1 ? t("Close {count} tabs?", { count }) : t("Close this terminal?")}
           description={
@@ -695,7 +708,7 @@ export function CloseTerminalDialog({ finish, count = 1 }: { finish: (confirmed:
           <Button ref={keep} variant="secondary" onClick={() => finish(false)}>
             {t("Keep open")}
           </Button>
-          <Button variant="danger" onClick={() => finish(true)}>
+          <Button variant="danger-solid" onClick={() => finish(true)}>
             {count > 1 ? t("Close tabs") : t("Close terminal")}
           </Button>
         </DialogBody>
@@ -1042,9 +1055,10 @@ function TabStrip({
       {(hidden.before || hidden.after) && (
         <div role="group" aria-label={t("Scroll panel tabs")} className="flex flex-none items-center gap-0.5">
           {ends.map(({ name, icon, way, on }) => (
-            <button
+            <Button
               key={name}
-              type="button"
+              variant="ghost"
+              size="icon-xs"
               className="panel-button"
               aria-label={t(name)}
               title={t(name)}
@@ -1052,7 +1066,7 @@ function TabStrip({
               onClick={() => step(way)}
             >
               <Icon name={icon} />
-            </button>
+            </Button>
           ))}
         </div>
       )}
@@ -1085,7 +1099,11 @@ function TerminalTitle({ terminal, initial, dot }: { terminal: string; initial?:
   return (
     <>
       {dot && working && (
-        <span role="img" aria-label={t("Agent working")} className="me-1 inline-block size-2 rounded-full bg-accent" />
+        <span
+          role="img"
+          aria-label={t("Agent working")}
+          className="me-1 inline-block size-2 rounded-full bg-current text-accent glow"
+        />
       )}
       <span title={directory}>{title}</span>
     </>

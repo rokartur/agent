@@ -16,7 +16,7 @@ export function PanelText({ text, session }: { text: string; session?: string })
       <a
         key={start}
         href={url}
-        className="text-primary underline"
+        className="text-accent-ink underline"
         onClick={(event) => {
           if (session === undefined) return;
           event.preventDefault();

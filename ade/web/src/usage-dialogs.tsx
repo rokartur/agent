@@ -91,7 +91,7 @@ function ShareToggle({ segment }: { segment: SplitSegment }) {
         if (on && event.pointerType === "mouse") actions.setActiveId(segment.id);
       }}
       onPointerLeave={() => actions.setActiveId(null)}
-      className="gap-2 aria-pressed:bg-transparent hover:aria-pressed:bg-surface-muted"
+      className="gap-2 aria-pressed:bg-transparent hover:aria-pressed:bg-hover"
     >
       <span
         className="inline-flex items-center gap-2 text-secondary"
@@ -146,7 +146,7 @@ export function ModelDialog({
   const t = useTranslation();
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogPopup className="w-[min(96vw,44rem)]">
+      <DialogPopup size="xl">
         <DialogHeader
           title={model.model}
           description={`${providerLabel(model.provider)} · ${formatCount(model.records, locale)} requests`}
@@ -295,7 +295,7 @@ export function PricesDialog({
   };
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogPopup className="w-[min(96vw,34rem)]">
+      <DialogPopup size="lg">
         <DialogHeader
           title="Model prices"
           description="Dollars per million tokens, for requests no provider billed and no catalog priced. Kept on this device."

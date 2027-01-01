@@ -1,9 +1,9 @@
 import { ChoiceSelect } from "./choice-select";
 import { Button } from "@rokartur/ui/button";
 import { Icon } from "./icon";
+import type { IconName } from "../icons";
 import { useTranslation } from "./internationalization";
 
-type IconName = "chevron-left" | "chevron-right" | "plus" | "minus" | "refresh-cw";
 export function DocumentButton({
   label,
   icon,
@@ -17,8 +17,8 @@ export function DocumentButton({
 }) {
   return (
     <Button
-      size="sm"
-      className="size-7 min-w-7 shrink-0 rounded-lg p-0"
+      size="icon-xs"
+      className="shrink-0"
       variant="ghost"
       type="button"
       aria-label={label}
@@ -46,7 +46,7 @@ export function DocumentNavigation({
 }) {
   const t = useTranslation();
   return (
-    <div className="flex min-h-10 shrink-0 items-center gap-2 border-b border-border/60 px-3 text-xs">
+    <div className="flex min-h-10 shrink-0 items-center gap-2 border-b border-border-subtle px-3 text-xs">
       <DocumentButton
         label={t("Previous {lower}", { lower: name.toLowerCase() })}
         icon="chevron-left"
@@ -60,7 +60,7 @@ export function DocumentNavigation({
           value={String(index)}
           options={titles.map((title, n) => ({ value: String(n), label: title }))}
           onChange={(n) => select(Number(n))}
-          className="min-w-0 flex-1"
+          className="min-h-control-xs min-w-0 rounded-md px-2 text-xs"
         />
       ) : (
         <span aria-live="polite" className="flex-1 text-center tabular-nums">

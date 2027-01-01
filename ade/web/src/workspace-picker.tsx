@@ -48,7 +48,7 @@ export function WorkspacePicker(props: Props) {
         if (!shown && !busy) props.close();
       }}
     >
-      <DialogPopup className="w-[38rem] max-w-[94vw]">
+      <DialogPopup size="lg">
         <DialogHeader title="New session workspace" description={props.source.project} />
         <DialogBody>
           {options.isPending ? (
@@ -169,7 +169,10 @@ function Choose({
         {choice.mode !== "local" && plan.isFetching && <span role="status">Checking the checkout…</span>}
         {plan.isError && (
           <p role="alert" className="text-danger">
-            {String(plan.error)} <button onClick={() => void plan.refetch()}>{t("Retry")}</button>
+            {String(plan.error)}{" "}
+            <Button variant="ghost" size="xs" onClick={() => void plan.refetch()}>
+              {t("Retry")}
+            </Button>
           </p>
         )}
         {plan.data && <PlanSummary plan={plan.data} />}

@@ -467,7 +467,7 @@ function Notice({
     <section aria-label="Thread transfer" className="mx-auto w-full max-w-3xl px-3 pt-3">
       <div
         className={cn(
-          "flex items-start gap-2.5 rounded-control border bg-surface p-3 text-sm shadow-resting",
+          "flex items-start gap-2.5 rounded-panel border bg-surface p-3 text-sm shadow-resting",
           danger && "border-danger/32",
         )}
       >
@@ -682,7 +682,7 @@ export function ThreadHandoffDialog(props: ThreadHandoffDialogProps) {
     });
   return (
     <Dialog open onOpenChange={(shown) => !shown && act.close()}>
-      <DialogPopup className="w-[min(100%-2rem,32rem)]">
+      <DialogPopup>
         <DialogHeader title={header.title} description={header.description} />
         <DialogBody>
           <HandoffPanel

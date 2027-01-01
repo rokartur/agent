@@ -80,7 +80,7 @@ export function LimitLine({ choice, limits }: { choice: Choice; limits: ReturnTy
           type="button"
           disabled={limits.checking}
           onClick={limits.check}
-          className="-ml-1.5 flex h-6 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-muted hover:bg-foreground/10 hover:text-foreground disabled:opacity-50"
+          className="press -ml-1.5 flex h-6 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-muted hover:bg-hover hover:text-foreground disabled:opacity-50"
         >
           <ModelLogo choice={choice} size={12} />
           {t("Check limit")}

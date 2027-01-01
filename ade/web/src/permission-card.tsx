@@ -85,13 +85,13 @@ export function PermissionCard({
       ref={panel}
       tabIndex={-1}
       aria-label={request.subagent ? request.subagent + " · " + request.title : request.title}
-      className="mx-auto flex max-w-full shrink-0 flex-col rounded-[18px] will-change-transform"
+      className="mx-auto flex max-w-full shrink-0 flex-col rounded-surface will-change-transform"
     >
       <ActivityPill icon="triangle-alert" iconClass="text-warning" label={t("Waiting for approval")} fixed wide>
         {/* A command taller than this scrolls here, so the answers below it stay on screen. */}
         <div
           data-permission-text=""
-          className="mb-2 flex max-h-[min(20rem,40dvh)] flex-col gap-2 overflow-y-auto px-1 text-[13px]/5 break-words"
+          className="mb-2 flex max-h-[min(20rem,40dvh)] flex-col gap-2 overflow-y-auto px-1 text-sm break-words"
         >
           <p className={cn("whitespace-pre-wrap", isCommand && "font-mono text-xs/5")}>
             {request.subagent && (

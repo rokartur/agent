@@ -1,3 +1,4 @@
+import { Button } from "@rokartur/ui/button";
 import {
   CommandPaletteEmpty,
   CommandPaletteHeader,
@@ -6,6 +7,8 @@ import {
   CommandPaletteSearchIcon,
   useCommandPalette,
 } from "@rokartur/ui/command-palette";
+import { Kbd } from "@rokartur/ui/kbd";
+import { RowLight } from "@rokartur/ui/row-light";
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
 import { cn } from "cn";
 import { motion } from "motion/react";
@@ -78,13 +81,9 @@ export function PaletteResults({
   return (
     <>
       {back && (
-        <button
-          type="button"
-          className="self-start px-4 py-1 text-xs text-secondary hover:text-foreground"
-          onClick={back}
-        >
+        <Button type="button" variant="ghost" size="xs" className="ml-2 self-start" onClick={back}>
           ← Back
-        </button>
+        </Button>
       )}
       <PaletteList empty={t("No matching commands, projects, or threads.")} />
       {warning && (
@@ -139,6 +138,7 @@ export function PaletteList({ empty }: { empty?: string }) {
     >
       {!filtered.length && <PaletteEmpty>{empty}</PaletteEmpty>}
       <div className="relative" style={{ height: virtual.getTotalSize() }}>
+        <RowLight className="rounded-control!" />
         {[...groups].map(([group, all]) => {
           const rows = all.filter(({ index }) => ends.has(index));
           if (!rows.length) return null;
@@ -198,29 +198,27 @@ function Row({ entry }: { entry: Entry }) {
         <span className="flex min-w-0 items-center gap-1.5">
           <span className="truncate text-sm">{label}</span>
           {!tall && description && (
-            <span className="max-w-[45%] shrink-0 truncate text-xs text-muted/80">{description}</span>
+            <span className="max-w-[45%] shrink-0 truncate text-xs text-muted">{description}</span>
           )}
         </span>
         {reason ? (
-          <span className="truncate text-xs text-muted/80">{reason}</span>
+          <span className="truncate text-xs text-muted">{reason}</span>
         ) : place ? (
           <PlaceLine place={place} />
         ) : (
-          under && <span className="truncate text-xs text-muted/80">{description}</span>
+          under && <span className="truncate text-xs text-muted">{description}</span>
         )}
       </span>
-      {time && <span className="min-w-12 shrink-0 text-right text-xs text-muted/80 tabular-nums">{time}</span>}
+      {time && <span className="min-w-12 shrink-0 text-right text-xs text-muted tabular-nums">{time}</span>}
       {keys && (
         <span className="flex shrink-0 items-center gap-1">
           {keys.map((key) => (
-            <Cap key={key} className="bg-foreground/7 text-muted">
-              {key}
-            </Cap>
+            <Cap key={key}>{key}</Cap>
           ))}
         </span>
       )}
       {submenu && (
-        <span className="-mr-0.5 flex text-muted/80">
+        <span className="-mr-0.5 flex text-muted">
           <Icon name="chevron-right" />
         </span>
       )}
@@ -237,7 +235,7 @@ function Glyph({ name }: { name: PaletteIcon }) {
 function PlaceLine({ place }: { place: Place }) {
   const t = useTranslation();
   return (
-    <span className="palette-place flex min-w-0 items-center gap-1 text-xs text-muted/80">
+    <span className="palette-place flex min-w-0 items-center gap-1 text-xs text-muted">
       {place.project && (
         <Part>
           <ProjectMark label={place.project} icon={place.mark} scratch={place.scratch} className="size-3" />
@@ -277,18 +275,12 @@ const Part = ({ children }: { children: ReactNode }) => (
   <span className="flex min-w-0 items-center gap-1">{children}</span>
 );
 
-function Cap({ className, children }: { className?: string; children: ReactNode }) {
-  return (
-    <kbd
-      className={cn(
-        "flex h-5 min-w-5 shrink-0 items-center justify-center rounded-sm bg-foreground/8 px-1 font-sans text-xs font-medium text-foreground",
-        className,
-      )}
-    >
-      {children}
-    </kbd>
-  );
-}
+// A fragment, as the kit draws a plain "Enter" as its symbol.
+const Cap = ({ children }: { children: ReactNode }) => (
+  <Kbd>
+    <>{children}</>
+  </Kbd>
+);
 
 export function PaletteFooter({ nested, close }: { nested?: boolean; close: () => void }) {
   const t = useTranslation();
@@ -299,7 +291,7 @@ export function PaletteFooter({ nested, close }: { nested?: boolean; close: () =
     if (unlit) actions.setActiveIndex(0);
   });
   return (
-    <footer className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-foreground/7 bg-foreground/2.5 px-4 py-2.5 text-sm font-medium text-muted">
+    <footer className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-border-subtle px-4 py-2.5 text-xs text-muted">
       <span className="flex items-center gap-1">
         <Cap>
           <Icon name="arrow-up" className="size-3" />
@@ -322,7 +314,7 @@ export function PaletteFooter({ nested, close }: { nested?: boolean; close: () =
       <button
         type="button"
         aria-label={t("Close command palette")}
-        className="flex items-center gap-1 rounded-sm"
+        className="press flex items-center gap-1 rounded-sm hover:text-foreground"
         onClick={close}
       >
         <Cap>Esc</Cap>

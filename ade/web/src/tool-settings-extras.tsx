@@ -145,7 +145,7 @@ function Plugins({ view, act }: { view: ToolSettingsView["plugins"]; act: Act })
         <GroupNote>
           <span className="flex items-start justify-between gap-2">
             <span className="tool-settings-mono whitespace-pre-wrap">{output}</span>
-            <Button variant="ghost" size="sm" aria-label="Hide the output" onClick={() => setOutput(null)}>
+            <Button variant="ghost" size="icon-sm" aria-label="Hide the output" onClick={() => setOutput(null)}>
               <Icon name="close" />
             </Button>
           </span>
@@ -260,7 +260,7 @@ function PluginSettings({ plugin, act, onClose }: { plugin: PluginRow; act: Act;
   const t = useTranslation();
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogPopup className="w-[min(96vw,32rem)]">
+      <DialogPopup>
         <DialogHeader
           title={`${plugin.name} settings`}
           description="Saved in plugin_settings of ~/.agents/settings.json."
@@ -436,7 +436,7 @@ function Hooks({ view, project, act }: { view: ToolSettingsView["hooks"]; projec
                   />
                   <Button
                     variant="ghost"
-                    size="sm"
+                    size="icon-sm"
                     aria-label={`Remove hook ${hook.match}`}
                     onClick={() => setHooks(hooks.filter((item) => item.id !== hook.id))}
                   >
@@ -715,7 +715,7 @@ function LspDialog({
   };
   return (
     <Dialog open onOpenChange={(open) => !open && !saving && onClose()}>
-      <DialogPopup className="w-[min(96vw,32rem)]">
+      <DialogPopup>
         <DialogHeader
           title={edit.adding ? "Add a language server" : `${edit.language} server`}
           description="Saved in lsp of ~/.agents/settings.json. The command speaks LSP on stdin and stdout."

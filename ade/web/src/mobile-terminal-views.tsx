@@ -334,7 +334,7 @@ export function CloseBody({
         <Button variant="ghost" disabled={busy} onClick={onCancel}>
           Cancel
         </Button>
-        <Button variant="danger" disabled={busy} onClick={onConfirm}>
+        <Button variant="danger-solid" disabled={busy} onClick={onConfirm}>
           {busy ? "Closing…" : "Close terminal"}
         </Button>
       </div>

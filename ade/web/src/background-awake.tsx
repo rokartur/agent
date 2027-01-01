@@ -1,5 +1,6 @@
 // The keep awake button of the sidebar's footer: pressed while `keep_awake` is on and warm while the app holds the computer awake. A click flips
 // the setting, and the app takes or drops the hold at once; the hold itself ends with the last turn or the window.
+import { Button } from "@rokartur/ui/button";
 import { cn } from "cn";
 import { useEffect, useState } from "react";
 import { useManagedPolicy } from "./managed-policy";
@@ -56,8 +57,9 @@ export function KeepAwakeFace({
   const policy = useManagedPolicy();
   return (
     <>
-      <button
-        type="button"
+      <Button
+        variant="ghost"
+        size="icon-sm"
         aria-label={t("Keep awake while agents work")}
         aria-pressed={awake.enabled}
         // Not `disabled`: the button keeps the focus and its tooltip, which says the policy sets it.
@@ -73,15 +75,14 @@ export function KeepAwakeFace({
         onPointerEnter={onLook}
         onFocus={onLook}
         className={cn(
-          "inline-flex size-7 items-center justify-center rounded-lg text-secondary hover:bg-surface-muted hover:text-foreground",
-          awake.held && "text-warning hover:text-warning",
+          awake.held && "text-warning hover:text-warning [&_svg]:glow",
           failure && "text-danger hover:text-danger",
           !awake.enabled && "opacity-50",
           awake.locked && "cursor-not-allowed",
         )}
       >
         <Icon name="sun" />
-      </button>
+      </Button>
       {failure && (
         <span role="alert" className="sr-only">
           {failure}

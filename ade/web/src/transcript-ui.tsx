@@ -127,7 +127,7 @@ function draw(value: unknown, depth: number): ReactNode {
             <span>{name}</span>
             <div className="bg-secondary">
               <div
-                className="h-2 min-w-px rounded bg-tone-sky"
+                className="h-2 min-w-px rounded-full bg-tone-sky"
                 style={{ marginLeft: (100 * (start - low)) / span + "%", width: (100 * (end - start)) / span + "%" }}
               />
             </div>

@@ -1,8 +1,10 @@
 // The sidebar's settings, with T3 Code 0.1.18's names (`SidebarNavigationSettings.tsx`, `SnoozePresetsSettings.tsx`,
 // `SettingsPanels.tsx`, `LabsSettingsPanel.tsx`). Each part is a control for a settings row; settings-page.tsx places
 // them, and `useSidebarPrefs` gives them the device's values and the setter.
+import { Button, buttonClass } from "@rokartur/ui/button";
 import { Menu, MenuCheckboxItem, MenuContent, MenuTrigger } from "@rokartur/ui/menu";
 import { Switch } from "@rokartur/ui/switch";
+import { cn } from "cn";
 import { useState, type ReactNode } from "react";
 import { ChoiceSelect } from "./choice-select";
 import { DateField } from "./date-field";
@@ -61,9 +63,17 @@ export function SettingRow({
 
 function ResetButton({ label, onClick }: { label: string; onClick: () => void }) {
   return (
-    <button type="button" aria-label={label} title={label} className="sb-setting-reset" onClick={onClick}>
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon-xs"
+      aria-label={label}
+      title={label}
+      className="sb-setting-reset"
+      onClick={onClick}
+    >
       <Icon name="undo-2" className="size-3.5" />
-    </button>
+    </Button>
   );
 }
 
@@ -82,7 +92,10 @@ export function NavigationEntries({
     <div className="sb-setting-control">
       {hidden.length > 0 && <ResetButton label="Show all navigation entries" onClick={() => onChange([])} />}
       <Menu>
-        <MenuTrigger aria-label={t("Navigation entries: {summary}", { summary })} className="sb-select-trigger">
+        <MenuTrigger
+          aria-label={t("Navigation entries: {summary}", { summary })}
+          className={cn(buttonClass({ variant: "secondary" }), "sb-select-trigger")}
+        >
           {summary}
           <Icon name="chevron-down" className="size-3.5" />
         </MenuTrigger>
@@ -140,7 +153,7 @@ function NumberField({
   return (
     <input
       aria-label={label}
-      className="sb-input sb-input-number"
+      className="sb-input sb-input-number field"
       type="number"
       min={min}
       max={max}
@@ -268,28 +281,32 @@ export function SnoozePresetList({
                 </>
               )}
             </span>
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="icon-xs"
               aria-label={`Remove snooze option ${index + 1}`}
               className="sb-setting-reset"
               onClick={() => onChange(presets.filter((_, at) => at !== index))}
             >
               <Icon name="close" className="size-3.5" />
-            </button>
+            </Button>
           </div>
         );
       })}
       <p className="sb-setting-description">{snoozeMenuSummary(presets, now, locale)}</p>
       <div className="sb-preset-add">
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="xs"
           className="sb-text-button"
           aria-disabled={full || undefined}
           onClick={full ? undefined : () => onChange([...presets, next()])}
         >
           <Icon name="plus" className="size-3.5" />
           Add option
-        </button>
+        </Button>
         {full && (
           <span className="sb-setting-description">
             Up to {MAX_SNOOZE_PRESETS} {t("options")}

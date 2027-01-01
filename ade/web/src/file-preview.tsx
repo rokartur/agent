@@ -41,8 +41,8 @@ import { useTranslation } from "./internationalization";
 /** Opens another project file from a preview (a Markdown link). */
 export type OpenPath = (path: string, line?: number, column?: number) => void;
 
-const HIGHLIGHT_CSS = `::highlight(ade-file-find){background:color-mix(in oklab, var(--color-warning, #f5c542) 35%, transparent)}
-::highlight(ade-file-find-current){background:color-mix(in oklab, var(--color-warning, #f5c542) 80%, transparent);color:inherit}`;
+const HIGHLIGHT_CSS = `::highlight(ade-file-find){background:color-mix(in oklab, var(--warning) 35%, transparent)}
+::highlight(ade-file-find-current){background:color-mix(in oklab, var(--warning) 80%, transparent);color:inherit}`;
 
 /** The highlight colors find paints with; once per preview, so the shared stylesheet stays untouched. */
 export function FindHighlightStyle() {
@@ -194,7 +194,7 @@ export function FontViewer({ session, stat, revision }: { session: string; stat:
       tabIndex={0}
       role="group"
       aria-label="Font preview"
-      className="min-h-0 flex-1 overflow-auto p-8 leading-[1.4] [overflow-wrap:anywhere]"
+      className="min-h-0 flex-1 overflow-auto p-8 leading-[1.4] [overflow-wrap:anywhere] [--focus-outline-offset:-2px]"
       style={style}
     >
       <h2 className="my-[0.67em] text-[40px] leading-[normal] font-normal">Font preview</h2>
@@ -374,7 +374,7 @@ export function MarkdownViewer({
       <FindHighlightStyle />
       {find.bar}
       {preview}
-      <div ref={body} tabIndex={0} className="min-h-0 flex-1 overflow-auto outline-none">
+      <div ref={body} tabIndex={0} className="min-h-0 flex-1 overflow-auto [--focus-outline-offset:-2px]">
         <div className="mx-auto max-w-4xl px-6 py-5">
           <Markdown text={maskFrontmatter(text)} size="base" anchors components={components} />
         </div>
@@ -484,7 +484,7 @@ export function NotebookViewer({
       <FindHighlightStyle />
       {find.bar}
       {preview}
-      <div ref={body} tabIndex={0} className="min-h-0 flex-1 overflow-auto outline-none">
+      <div ref={body} tabIndex={0} className="min-h-0 flex-1 overflow-auto [--focus-outline-offset:-2px]">
         <div className="mx-auto flex max-w-4xl flex-col gap-3 px-6 py-5">
           {notebook.cells.map((cell, index) =>
             cell.kind === "markdown" ? (
@@ -500,7 +500,7 @@ export function NotebookViewer({
                   <span data-find-skip className="w-12 shrink-0 pt-2 text-right font-mono text-xs text-muted">
                     {cell.kind === "code" ? `[${cell.count ?? " "}]` : ""}
                   </span>
-                  <pre className="min-w-0 flex-1 overflow-x-auto rounded-md border border-border-subtle bg-surface-muted p-2 font-mono text-xs">
+                  <pre className="min-w-0 flex-1 overflow-x-auto rounded-control border border-border bg-surface p-2 font-mono text-xs">
                     <code>{cell.source}</code>
                   </pre>
                 </div>
@@ -661,7 +661,7 @@ export function HexViewer({ session, stat, revision }: { session: string; stat: 
         tabIndex={0}
         role="document"
         aria-label={`Bytes of ${stat.path}`}
-        className="min-h-0 flex-1 overflow-auto font-mono text-xs leading-[18px] outline-none"
+        className="min-h-0 flex-1 overflow-auto font-mono text-xs leading-[18px] [--focus-outline-offset:-2px]"
       >
         <div className="relative w-max min-w-full" style={{ height: rows.getTotalSize() }}>
           {visible.map((item) => (

@@ -158,7 +158,7 @@ export function DiagnosticsPage() {
       </div>
       {confirming ? (
         <Dialog open onOpenChange={(open) => !open && cancelKill()}>
-          <DialogPopup className="w-[min(96vw,30rem)]">
+          <DialogPopup>
             <DialogHeader
               title={t("Send SIGKILL to process {pid}?", { pid: confirming.pid })}
               description={t("This cannot be handled by the process.")}
@@ -168,7 +168,7 @@ export function DiagnosticsPage() {
                 <Button type="button" variant="ghost" onClick={cancelKill}>
                   {t("Cancel")}
                 </Button>
-                <Button type="button" variant="danger" onClick={confirmKill}>
+                <Button type="button" variant="danger-solid" onClick={confirmKill}>
                   {t("Send SIGKILL")}
                 </Button>
               </div>

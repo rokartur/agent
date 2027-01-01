@@ -76,7 +76,7 @@ function PlanDialog({ plan, cancel, confirm }: { plan: Plan; cancel: () => void;
   const t = useTranslation();
   return (
     <Dialog open onOpenChange={(shown) => !shown && cancel()}>
-      <DialogPopup className="w-[34rem] max-w-[94vw]">
+      <DialogPopup size="lg">
         <DialogHeader title={plan.title} description="Nothing has changed yet. This is what continuing does:" />
         <DialogBody>
           <ol aria-label={t("What this does")} className="grid list-decimal gap-2 pl-5 text-sm">
@@ -184,7 +184,7 @@ export function JobDialog({ job, title, close }: { job: string; title: string; c
   return (
     // A running job stays open: its questions are answered here, and closing would hide them.
     <Dialog open onOpenChange={(shown) => !shown && state.end && close()}>
-      <DialogPopup className="w-[40rem] max-w-[94vw]">
+      <DialogPopup size="xl">
         <DialogHeader title={title} />
         <DialogBody>
           <div className="grid gap-3">
@@ -193,7 +193,7 @@ export function JobDialog({ job, title, close }: { job: string; title: string; c
               role="log"
               aria-label="Output"
               tabIndex={0}
-              className="max-h-[40vh] min-h-16 overflow-auto rounded-md border border-border bg-surface-muted p-2 font-mono text-xs whitespace-pre-wrap"
+              className="max-h-[40vh] min-h-16 overflow-auto rounded-control border border-border bg-surface-muted p-2 font-mono text-xs whitespace-pre-wrap"
             >
               {state.lines.length === 0 && !state.end && <span className="text-secondary">{t("Starting…")}</span>}
               {state.lines.map((line) => (
@@ -260,7 +260,7 @@ export function PromptForm({
   };
   if (prompt.confirm)
     return (
-      <section aria-label="Question from ssh" className="grid gap-2 rounded-md border border-border p-3">
+      <section aria-label="Question from ssh" className="grid gap-2 rounded-panel border border-border p-3">
         <p className="text-sm font-medium">ssh asks before it continues</p>
         <pre className="text-xs whitespace-pre-wrap">{prompt.text}</pre>
         <p className="text-xs text-secondary">
@@ -279,7 +279,7 @@ export function PromptForm({
     );
   if (!prompt.secret)
     return (
-      <section aria-label="Message from ssh" className="grid gap-2 rounded-md border border-border p-3">
+      <section aria-label="Message from ssh" className="grid gap-2 rounded-panel border border-border p-3">
         <pre className="text-xs whitespace-pre-wrap">{prompt.text}</pre>
         <div className="flex justify-end">
           <Button variant="secondary" disabled={sending} onClick={() => void send("")}>
@@ -291,7 +291,7 @@ export function PromptForm({
   return (
     <form
       aria-label="Question from ssh"
-      className="grid gap-2 rounded-md border border-border p-3"
+      className="grid gap-2 rounded-panel border border-border p-3"
       onSubmit={(event) => {
         event.preventDefault();
         void send(typed);

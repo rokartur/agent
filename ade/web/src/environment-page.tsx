@@ -4,8 +4,10 @@
 // Settings; `EnvironmentsPage` wraps it as a page of its own.
 import { Badge } from "@rokartur/ui/badge";
 import { Button } from "@rokartur/ui/button";
+import { motionTokens } from "@rokartur/ui/motion";
 import { Switch } from "@rokartur/ui/switch";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChoiceSelect } from "./choice-select";
 import { AddEnvironmentDialog, DescribeDialog } from "./environment-add";
@@ -41,7 +43,7 @@ export function EnvironmentsPage({ close, ...props }: Props & { close: () => voi
   return (
     <section aria-label={t("Environments")} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
       <header className="flex items-center gap-2">
-        <h1 className="flex-1 text-lg font-medium">{t("Environments")}</h1>
+        <h1 className="flex-1 text-lg font-semibold">{t("Environments")}</h1>
         <Button variant="ghost" onClick={close}>
           {t("Done")}
         </Button>
@@ -179,21 +181,23 @@ export function EnvironmentsSettings({ start }: Props) {
               : "No other computer yet. Add one by its Tailscale name, or set one up over ssh."}
           </p>
         ) : (
-          <ul aria-label={t("Environments")} className="grid gap-1">
-            {shown.hosts.map((host) => (
-              <HostRow
-                key={host.id}
-                host={host}
-                checked={shown.checked !== null}
-                busy={action.busy}
-                run={action.start}
-                start={start && host.name ? () => void startOn(host.id) : undefined}
-                keep={() => void change(environmentSave(host.id))}
-                forget={() => void change(environmentForget(host.id))}
-                makeDefault={(on) => void change(environmentDefault(on ? host.id : shown.remote_only ? AUTO : LOCAL))}
-                describe={() => setDescribing(host)}
-              />
-            ))}
+          <ul aria-label={t("Environments")} className="grid grid-cols-1 gap-1">
+            <AnimatePresence initial={false}>
+              {shown.hosts.map((host) => (
+                <HostRow
+                  key={host.id}
+                  host={host}
+                  checked={shown.checked !== null}
+                  busy={action.busy}
+                  run={action.start}
+                  start={start && host.name ? () => void startOn(host.id) : undefined}
+                  keep={() => void change(environmentSave(host.id))}
+                  forget={() => void change(environmentForget(host.id))}
+                  makeDefault={(on) => void change(environmentDefault(on ? host.id : shown.remote_only ? AUTO : LOCAL))}
+                  describe={() => setDescribing(host)}
+                />
+              ))}
+            </AnimatePresence>
           </ul>
         )}
         <div className="flex items-center gap-2 text-sm">
@@ -297,10 +301,10 @@ function Section({
   children: ReactNode;
 }) {
   return (
-    <section aria-label={title} className="grid gap-2">
+    <section aria-label={title} className="grid grid-cols-1 gap-2">
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
-          <h2 className="text-sm font-medium">{title}</h2>
+          <h2 className="text-sm font-semibold">{title}</h2>
           <p className="text-xs text-secondary">{description}</p>
         </div>
         {control}
@@ -309,6 +313,15 @@ function Section({
     </section>
   );
 }
+
+// A row makes room for a new one and glides over the place of one that left.
+const ROW = {
+  layout: "position",
+  initial: { opacity: 0, y: -4 },
+  animate: { opacity: 1, y: 0 },
+  exit: { opacity: 0, transition: { duration: motionTokens.duration.exit } },
+  transition: motionTokens.spring.smooth,
+} as const;
 
 type Run = ReturnType<typeof useHostAction>["start"];
 
@@ -333,7 +346,7 @@ function LocalSection({
       title={t("This computer")}
       description="Off by default: until you turn it on, this computer opens no network port and accepts no session from another computer."
     >
-      <div className="flex items-start gap-3 rounded-md border border-border p-3">
+      <div className="flex items-start gap-3 rounded-panel border border-border bg-surface p-3">
         <EnvironmentIcon name="" fallback="laptop" className="mt-0.5 size-5 flex-none" />
         <div className="grid min-w-0 flex-1 gap-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -445,8 +458,8 @@ function HostRow({
       : "";
   const facts = host.facts;
   return (
-    <li aria-label={host.label} className="rounded-md border border-border">
-      <div className="flex items-center gap-2 p-2">
+    <motion.li {...ROW} aria-label={host.label} className="rounded-panel border border-border bg-surface">
+      <div className="flex items-center gap-2 px-3 py-2">
         <EnvironmentIcon
           name={host.icon}
           fallback={host.kind === "tailnet" ? "desktop" : host.kind === "wsl" ? "box" : "terminal"}
@@ -489,7 +502,12 @@ function HostRow({
         </Button>
       </div>
       {open && (
-        <div className="grid gap-2 border-t border-border p-2">
+        <motion.div
+          initial={{ opacity: 0, y: -4 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={motionTokens.spring.smooth}
+          className="grid gap-2 border-t border-border px-3 py-2"
+        >
           <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-xs">
             {via && (
               <>
@@ -578,9 +596,9 @@ function HostRow({
               sessions, stop its listener first.
             </p>
           ) : null}
-        </div>
+        </motion.div>
       )}
-    </li>
+    </motion.li>
   );
 }
 
@@ -607,7 +625,7 @@ function AccessSection({ view }: { view: EnvironmentsView }) {
       ) : (
         <ul aria-label={t("Devices")} className="grid gap-0.5">
           {[...admitted, ...refused].map((device) => (
-            <li key={device.name} className="flex items-center gap-2 rounded-md px-2 py-1 text-sm">
+            <li key={device.name} className="flex items-center gap-2 rounded-md py-1 text-sm">
               <span className="min-w-0 flex-1 truncate">
                 {device.name}
                 <span className="ml-2 text-xs text-secondary">

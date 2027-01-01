@@ -5,7 +5,9 @@
 // Copyright (c) 2026 T3 Tools Inc. MIT license in public/licenses/t3-code-MIT.txt.
 // T3 Code's footer, the T3 Connect account, has no counterpart here.
 import "./settings-page.css";
+import { Button } from "@rokartur/ui/button";
 import { Kbd } from "@rokartur/ui/kbd";
+import { RowLight } from "@rokartur/ui/row-light";
 import { HotkeysProvider, useHotkeys } from "@tanstack/react-hotkeys";
 import {
   useEffect,
@@ -227,7 +229,7 @@ function Navigation({ mcpErrors = 0, groups, sections, items, current, open }: S
     >
       <div className="settings-nav-scroll">
         <div className="settings-nav-stack">
-          <div className="settings-nav-search">
+          <div className="settings-nav-search field border">
             <SettingsIcon name="search" />
             <input
               ref={input}
@@ -250,8 +252,9 @@ function Navigation({ mcpErrors = 0, groups, sections, items, current, open }: S
               onKeyDown={onSearchKeyDown}
             />
             {searching ? (
-              <button
-                type="button"
+              <Button
+                variant="ghost"
+                size="icon-2xs"
                 aria-label={t("Clear settings search")}
                 className="settings-nav-clear"
                 onClick={() => {
@@ -259,8 +262,8 @@ function Navigation({ mcpErrors = 0, groups, sections, items, current, open }: S
                   input.current?.focus();
                 }}
               >
-                <SettingsIcon name="x" />
-              </button>
+                <SettingsIcon name="x" className="size-3" />
+              </Button>
             ) : (
               <Kbd size="sm" aria-hidden>
                 /
@@ -273,41 +276,46 @@ function Navigation({ mcpErrors = 0, groups, sections, items, current, open }: S
                 {t("No settings found")}
               </p>
             ) : (
-              <ul
-                id="settings-search-results"
-                role="listbox"
-                aria-label={t("Settings search results")}
-                className="settings-nav-list"
-              >
-                {results.map((item, index) => {
-                  const section = sections.find((known) => known.id === item.section);
-                  return (
-                    <li key={`${item.section}:${item.id}`} role="presentation">
-                      <button
-                        type="button"
-                        id={resultId(item)}
-                        role="option"
-                        aria-selected={index === shown}
-                        tabIndex={-1}
-                        className="settings-nav-item settings-nav-result"
-                        onMouseMove={() => {
-                          if (index !== shown) setActive(index);
-                        }}
-                        onClick={() => choose(item.section, item.targetId ?? item.id)}
-                      >
-                        <SettingsIcon name={section?.icon ?? "settings-2"} />
-                        <span className="settings-nav-result-text">
-                          <span className="settings-nav-label">{t(item.title)}</span>
-                          <span className="settings-nav-result-section">{t(section?.title ?? item.section)}</span>
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
+              <div className="relative">
+                <RowLight className="bg-selected" />
+                <ul
+                  id="settings-search-results"
+                  role="listbox"
+                  aria-label={t("Settings search results")}
+                  className="settings-nav-list"
+                >
+                  {results.map((item, index) => {
+                    const section = sections.find((known) => known.id === item.section);
+                    return (
+                      <li key={`${item.section}:${item.id}`} role="presentation">
+                        <button
+                          type="button"
+                          id={resultId(item)}
+                          role="option"
+                          aria-selected={index === shown}
+                          data-highlighted={index === shown ? "" : undefined}
+                          tabIndex={-1}
+                          className="settings-nav-item settings-nav-result"
+                          onMouseMove={() => {
+                            if (index !== shown) setActive(index);
+                          }}
+                          onClick={() => choose(item.section, item.targetId ?? item.id)}
+                        >
+                          <SettingsIcon name={section?.icon ?? "settings-2"} />
+                          <span className="settings-nav-result-text">
+                            <span className="settings-nav-label">{t(item.title)}</span>
+                            <span className="settings-nav-result-section">{t(section?.title ?? item.section)}</span>
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
             )
           ) : (
             <div className="settings-nav-groups">
+              <RowLight className="bg-selected" />
               <button
                 type="button"
                 aria-label={t("Search settings")}
@@ -319,7 +327,7 @@ function Navigation({ mcpErrors = 0, groups, sections, items, current, open }: S
               {mcpErrors > 0 && groups.some((group) => group.sections.some((section) => section.id === "tools")) && (
                 <button
                   type="button"
-                  className="settings-nav-item bg-danger/10 text-danger"
+                  className="settings-nav-item bg-danger/10 text-danger!"
                   aria-label="Review MCP errors"
                   title="Review MCP errors"
                   onClick={() => open("tools", "tools-mcp")}
@@ -344,6 +352,7 @@ function Navigation({ mcpErrors = 0, groups, sections, items, current, open }: S
                             type="button"
                             data-settings-section={`/settings/${section.id}`}
                             aria-current={section.id === current ? "page" : undefined}
+                            data-active={section.id === current ? "" : undefined}
                             title={expanded || !narrow ? undefined : t(section.title)}
                             className="settings-nav-item"
                             onClick={() => choose(section.id)}

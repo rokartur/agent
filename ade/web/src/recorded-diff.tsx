@@ -1,3 +1,4 @@
+import { Button } from "@rokartur/ui/button";
 import { cn } from "cn";
 import { diffLines } from "./thread";
 import type { RecordedDiff as Diff } from "./diff-request";
@@ -21,17 +22,13 @@ export function DiffPreview({
 }) {
   const rest = lines.length - limit;
   return (
-    <div className="overflow-x-auto rounded-md bg-surface-muted font-mono text-xs">
+    <div className="overflow-x-auto rounded-panel border border-border-subtle bg-surface font-mono text-xs">
       <div className="flex items-center gap-2 px-2 py-1">
         <p className="min-w-0 flex-1 truncate text-secondary">{diff.path}</p>
         {onOpen && (
-          <button
-            type="button"
-            onClick={onOpen}
-            className="shrink-0 rounded px-1.5 py-0.5 font-sans text-xs text-foreground hover:bg-surface"
-          >
+          <Button variant="ghost" size="xs" onClick={onOpen} className="flex-none font-sans">
             Open diff
-          </button>
+          </Button>
         )}
       </div>
       {lines.slice(0, limit).map(([mark, line], ix) => (
@@ -46,13 +43,9 @@ export function DiffPreview({
         </p>
       ))}
       {rest > 0 && (
-        <button
-          type="button"
-          onClick={onMore}
-          className="px-2 py-0.5 font-sans text-xs text-secondary hover:text-foreground"
-        >
+        <Button variant="ghost" size="xs" onClick={onMore} className="font-sans">
           {rest === 1 ? "+1 line" : `+${rest} lines`}
-        </button>
+        </Button>
       )}
     </div>
   );

@@ -1,5 +1,6 @@
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
+import { RowLight } from "@rokartur/ui/row-light";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useId, useRef, useState } from "react";
 import type { RewindScope } from "./bindings";
@@ -75,6 +76,7 @@ export function RewindPicker({
             }}
           >
             <div className="relative" style={{ height: rows.getTotalSize() }}>
+              <RowLight className="rounded-control" />
               {rows.getVirtualItems().map(({ index, start }) => (
                 <button
                   type="button"
@@ -82,9 +84,10 @@ export function RewindPicker({
                   id={id + index}
                   role="option"
                   aria-selected={index === active}
+                  data-highlighted={index === active ? "" : undefined}
                   tabIndex={-1}
-                  className="absolute inset-x-0 top-0 h-10 truncate rounded-md px-2 text-start text-sm hover:bg-surface-muted aria-selected:bg-surface-muted"
-                  style={{ transform: `translateY(${start}px)` }}
+                  className="absolute inset-x-0 h-10 truncate rounded-control px-2 text-start text-sm hover:bg-hover"
+                  style={{ top: start }}
                   onClick={() => pick(index)}
                 >
                   {prompts[prompts.length - 1 - index] || t("Attachment")}
@@ -130,7 +133,7 @@ export function RewindDialog({
         if (!shown && (!busy || summarizing)) cancel();
       }}
     >
-      <DialogPopup className="w-[36rem] max-w-[94vw]">
+      <DialogPopup size="lg">
         <DialogHeader
           title={t("Rewind session")}
           description={t(

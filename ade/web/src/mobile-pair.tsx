@@ -1,8 +1,9 @@
 // Pairing this device with the computer that serves the page (MOB-01). The code from the computer's link or QR code
 // is sent once, only after the user confirms it here, under a name for the device that says nothing about the person.
 // The computer decides what the device may do; this screen shows what it granted and what it did not.
-import { Button } from "@rokartur/ui/button";
+import { Button, buttonClass } from "@rokartur/ui/button";
 import { Input } from "@rokartur/ui/input";
+import { cn } from "cn";
 import { useId, useState, type FormEvent } from "react";
 import { Icon } from "./icon";
 import { SECURITY_NOTES, deviceLabel, parsePairingInput, securityOf } from "./mobile-pairing";
@@ -125,7 +126,9 @@ export function PairScreen({
   return (
     <main className="m-pair" aria-labelledby="pair-title">
       <div className="m-pair-card">
-        <Icon name="scan" className="m-pair-icon" />
+        <span className="m-pair-icon">
+          <Icon name="scan" className="size-7" />
+        </span>
         {step.name === "paired" ? (
           <Paired me={step.me} done={done} />
         ) : (
@@ -208,7 +211,7 @@ export function PairScreen({
                     Back
                   </Button>
                   <a
-                    className="m-link-button"
+                    className={cn(buttonClass({ variant: "primary" }), "press")}
                     href={`${step.origin}/mobile.html#token=${encodeURIComponent(step.code)}`}
                     rel="noreferrer"
                   >

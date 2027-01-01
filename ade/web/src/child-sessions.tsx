@@ -89,9 +89,9 @@ export function StartChild({ sessions, variant }: { sessions: ChildSessions; var
   const { data, busy, editing, setEditing } = sessions;
   return (
     <Button
-      size="sm"
+      size="xs"
       variant={variant}
-      className="min-h-6 gap-1 px-2 text-xs/4 font-medium"
+      className="text-xs/4 font-medium"
       disabled={busy || (data?.length ?? 0) >= 8}
       aria-expanded={editing}
       onClick={() => setEditing(!editing)}
@@ -142,7 +142,7 @@ export function ChildForm({ sessions, config }: { sessions: ChildSessions; confi
   return (
     <section
       aria-label={t("Child sessions")}
-      className="m-0.5 mb-1.5 flex flex-col gap-2 rounded-lg border border-border-subtle p-2"
+      className="m-0.5 mb-1.5 flex flex-col gap-2 rounded-panel border border-border-subtle p-2"
     >
       <Pick
         label={t("Provider")}
@@ -201,7 +201,12 @@ export function ChildForm({ sessions, config }: { sessions: ChildSessions; confi
       >
         {t("Start subagent")}
       </Button>
-      <Button size="sm" disabled={busy || !parentMode || worktree || !!prompt.trim()} onClick={() => start(true)}>
+      <Button
+        size="sm"
+        variant="secondary"
+        disabled={busy || !parentMode || worktree || !!prompt.trim()}
+        onClick={() => start(true)}
+      >
         {t("Review changes in plan mode")}
       </Button>
     </section>

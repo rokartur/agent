@@ -1,13 +1,3 @@
-/* The rows and headings of the kit's palette, at the size T3 Code draws them. */
-.palette [role="option"] {
-  min-height: 2rem;
-  gap: 0.5rem;
-  padding: 0 0.5rem;
-  border-radius: 0.5rem;
-}
-.palette [role="option"][aria-selected="true"] {
-  background: color-mix(in srgb, var(--foreground) 8%, transparent);
-}
 .palette [role="option"]:disabled {
   opacity: 0.64;
   cursor: not-allowed;

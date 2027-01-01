@@ -8,8 +8,8 @@
   "display": "standalone",
   "display_override": ["window-controls-overlay", "standalone"],
   "orientation": "any",
-  "background_color": "#17171a",
-  "theme_color": "#17171a",
+  "background_color": "#0a0a0a",
+  "theme_color": "#000000",
   "categories": ["developer", "productivity"],
   "icons": [
     { "src": "/mobile-icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },

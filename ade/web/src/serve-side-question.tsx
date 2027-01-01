@@ -111,8 +111,10 @@ function SideQuestion({
       }}
     >
       <DialogPopup
+        size="xl"
         data-side-question=""
-        className="w-[42rem] max-w-[94vw]"
+        // Ask turns primary once something is typed: Return outside the field must not send it.
+        data-no-default={follow.trim() ? "" : undefined}
         onKeyDownCapture={(event) => {
           if (composing(event.nativeEvent) || event.defaultPrevented) return;
           if (panelCancel(event.nativeEvent)) {
@@ -158,19 +160,21 @@ function SideQuestion({
             )}
             {!waiting && (
               <div className="flex items-center gap-2">
-                <Input
-                  label={canFollow ? t("Ask a follow-up") : t("Ask a side question")}
-                  hideLabel
-                  placeholder={canFollow ? t("Ask a follow-up") : t("Ask a side question")}
-                  value={follow}
-                  onChange={(event) => edit(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key !== "Enter" || event.repeat || composing(event.nativeEvent)) return;
-                    event.preventDefault();
-                    ask();
-                  }}
-                />
-                <Button size="sm" disabled={!follow.trim()} onClick={ask}>
+                <div className="min-w-0 flex-1">
+                  <Input
+                    label={canFollow ? t("Ask a follow-up") : t("Ask a side question")}
+                    hideLabel
+                    placeholder={canFollow ? t("Ask a follow-up") : t("Ask a side question")}
+                    value={follow}
+                    onChange={(event) => edit(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key !== "Enter" || event.repeat || composing(event.nativeEvent)) return;
+                      event.preventDefault();
+                      ask();
+                    }}
+                  />
+                </div>
+                <Button variant={follow.trim() ? "primary" : "secondary"} disabled={!follow.trim()} onClick={ask}>
                   {t("Ask")}
                 </Button>
               </div>
@@ -181,7 +185,7 @@ function SideQuestion({
                   {insert.label}
                 </Button>
               )}
-              <Button size="sm" onClick={close}>
+              <Button size="sm" variant={!waiting && follow.trim() ? "secondary" : "primary"} onClick={close}>
                 {waiting ? t("Cancel") : t("Done")}
               </Button>
             </div>

@@ -45,7 +45,7 @@ export function ProjectActionDialog({
         if (!shown && !busy) close();
       }}
     >
-      <DialogPopup className="w-[36rem] max-w-[94vw]">
+      <DialogPopup size="lg">
         <DialogHeader
           title={"Run " + action.name + "?"}
           description={"From " + action.source + " in " + session.project}
@@ -56,7 +56,7 @@ export function ProjectActionDialog({
               Review the command first. It will run with your permissions in{" "}
               <span className="font-mono break-all">{session.cwd}</span>.
             </p>
-            <pre className="max-h-72 overflow-auto rounded-md border border-border p-3 font-mono text-xs whitespace-pre-wrap select-text">
+            <pre className="max-h-72 overflow-auto rounded-control border border-border bg-surface-muted p-3 font-mono text-xs whitespace-pre-wrap select-text">
               {visibleScript(action.command)}
             </pre>
             {url && (

@@ -4,6 +4,7 @@
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { Input } from "@rokartur/ui/input";
+import { Kbd } from "@rokartur/ui/kbd";
 import { SearchField } from "@rokartur/ui/search-field";
 import { SegmentedControlList, SegmentedControlRoot } from "@rokartur/ui/segmented-control";
 import { useMediaPrefs, savePrefs } from "./media-prefs";
@@ -123,19 +124,21 @@ function SettingsIndex() {
         value={query}
         onValueChange={setQuery}
       />
-      <ul className="m-list" aria-label="Settings">
-        {shown.map((each) => (
-          <li key={each.page}>
-            <button type="button" className="m-row" onClick={() => go({ name: "settings", page: each.page })}>
-              <Icon name={each.icon} />
-              <span className="m-row-main">
-                <span className="m-row-title">{each.title}</span>
-              </span>
-              <Icon name="chevron-right" />
-            </button>
-          </li>
-        ))}
-      </ul>
+      {shown.length > 0 && (
+        <ul className="m-list m-list-card" aria-label="Settings">
+          {shown.map((each) => (
+            <li key={each.page}>
+              <button type="button" className="m-row" onClick={() => go({ name: "settings", page: each.page })}>
+                <Icon name={each.icon} />
+                <span className="m-row-main">
+                  <span className="m-row-title">{each.title}</span>
+                </span>
+                <Icon name="chevron-right" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
       {!shown.length && <p className="m-hint">No setting matches “{query}”.</p>}
     </section>
   );
@@ -150,7 +153,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function Fact({ label, children }: { label: string; children: ReactNode }) {
+function Fact({ label, children }: { label: ReactNode; children: ReactNode }) {
   return (
     <div className="m-fact">
       <dt>{label}</dt>
@@ -183,7 +186,7 @@ function Confirm({
               Cancel
             </Button>
             <Button
-              variant="danger"
+              variant="danger-solid"
               loading={busy}
               onClick={async () => {
                 setBusy(true);
@@ -431,9 +434,13 @@ function Keyboard() {
             <Fact
               key={command.type}
               label={
-                command.type === "jump"
-                  ? `${shortcutLabel("jump", apple, 0)}…${shortcutLabel("jump", apple, 8)}`
-                  : shortcutLabel(command.type, apple)
+                command.type === "jump" ? (
+                  <>
+                    <Kbd>{shortcutLabel("jump", apple, 0)}</Kbd>…<Kbd>{shortcutLabel("jump", apple, 8)}</Kbd>
+                  </>
+                ) : (
+                  <Kbd>{shortcutLabel(command.type, apple)}</Kbd>
+                )
               }
             >
               {command.text}

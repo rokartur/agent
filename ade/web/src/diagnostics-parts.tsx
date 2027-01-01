@@ -4,6 +4,7 @@
 // 3f4e5a218213c8885d9fe10f2c4478829385e5fc. Copyright (c) 2026 T3 Tools Inc. MIT license in
 // public/licenses/t3-code-MIT.txt.
 import "./diagnostics.css";
+import { Button } from "@rokartur/ui/button";
 import { ScrollArea } from "@rokartur/ui/scroll-area";
 import { TooltipContent, TooltipRoot, TooltipTrigger } from "@rokartur/ui/tooltip";
 import { cn } from "cn";
@@ -87,9 +88,8 @@ export function MicroButton({
   tip = label,
   size = "micro",
   spinning,
-  className,
   ...props
-}: Omit<ComponentProps<"button">, "children" | "aria-label"> & {
+}: Omit<ComponentProps<typeof Button>, "children" | "aria-label" | "size" | "variant"> & {
   icon: DiagnosticsIconName;
   label: string;
   tip?: ReactNode;
@@ -98,21 +98,12 @@ export function MicroButton({
 }) {
   return (
     <Tip label={tip}>
-      <button
-        type="button"
-        aria-label={label}
-        className={cn(
-          "inline-flex shrink-0 cursor-pointer items-center justify-center text-muted hover:bg-surface-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-50",
-          size === "micro" ? "size-5 rounded-sm" : "size-6 rounded-md",
-          className,
-        )}
-        {...props}
-      >
+      <Button variant="ghost" size={size === "micro" ? "icon-2xs" : "icon-xs"} aria-label={label} {...props}>
         <DiagnosticsIcon
           name={icon}
           className={cn("size-3.5", size === "micro" && "size-3", spinning && "diagnostics-spin")}
         />
-      </button>
+      </Button>
     </Tip>
   );
 }
@@ -129,8 +120,8 @@ export function InlineButton({
       type="button"
       className={cn(
         "inline-flex cursor-pointer items-center rounded-sm px-1 font-medium underline-offset-2 hover:underline disabled:pointer-events-none disabled:opacity-50",
-        size === "2xs" && "diagnostics-2xs",
-        tone === "destructive" ? "text-danger/80 hover:text-danger" : "text-muted hover:text-foreground",
+        size === "2xs" && "text-2xs",
+        tone === "destructive" ? "text-danger" : "text-muted hover:text-foreground",
         className,
       )}
       {...props}
@@ -168,7 +159,7 @@ export function RefreshButton({
 export function LastChecked({ at }: { at: number | null }) {
   const t = useTranslation();
   const relative = useRelativeTime(at);
-  if (relative === null) return <span className="diagnostics-2xs text-muted/50">{t("Checking")}</span>;
+  if (relative === null) return <span className="text-2xs text-muted">{t("Checking")}</span>;
   return <Elapsed relative={relative} withSuffix="Checked {time} ago" bare="Checked {time}" />;
 }
 
@@ -176,7 +167,7 @@ export function LastChecked({ at }: { at: number | null }) {
 export function LastSample({ at }: { at: number | null }) {
   const t = useTranslation();
   const relative = useRelativeTime(at);
-  if (relative === null) return <span className="diagnostics-2xs text-muted/55">{t("Waiting for sample")}</span>;
+  if (relative === null) return <span className="text-2xs text-muted">{t("Waiting for sample")}</span>;
   return <Elapsed relative={relative} withSuffix="Updated {time} ago" bare="Updated {time}" />;
 }
 
@@ -184,7 +175,7 @@ function Elapsed({ relative, withSuffix, bare }: { relative: RelativeTime; withS
   const t = useTranslation();
   const [before, after] = aroundValue(t, relative.suffix ? withSuffix : bare, "time");
   return (
-    <span className="diagnostics-2xs text-muted/60">
+    <span className="text-2xs text-muted">
       {before}
       <span className="font-mono tabular-nums">{relative.value}</span>
       {after}
@@ -212,17 +203,18 @@ export function StatBlock({
   const t = useTranslation();
   return (
     <div className="min-w-0 border-border/60 px-4 py-3 sm:px-5">
-      <div className="diagnostics-2xs flex min-w-0 items-center gap-1.5 font-medium uppercase tracking-widest text-muted/70">
+      <div className="text-2xs flex min-w-0 items-center gap-1.5 font-medium text-muted">
         <span className="min-w-0 truncate">{label}</span>
         {tooltip ? (
           <Tip label={tooltip}>
-            <button
-              type="button"
-              className="inline-flex size-3.5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted/60 hover:text-foreground"
+            <Button
+              variant="ghost"
+              size="icon-2xs"
+              className="-my-0.5 -ml-1"
               aria-label={t("{label} details", { label })}
             >
               <DiagnosticsIcon name="info" className="size-3" />
-            </button>
+            </Button>
           </Tip>
         ) : null}
       </div>
@@ -292,14 +284,14 @@ export function DiagnosticsTable({
             ))}
           </colgroup>
         ) : null}
-        <thead className="diagnostics-2xs border-b border-border/60 uppercase tracking-widest text-muted/70">
+        <thead className="text-2xs border-b border-border/60 text-muted">
           <tr>
             {headers.map((header, index) => (
               <th
                 key={header}
                 scope="col"
                 className={cn(
-                  "whitespace-nowrap px-4 py-2.5 font-semibold first:sm:pl-5 last:sm:pr-5",
+                  "whitespace-nowrap px-4 py-2.5 font-medium first:sm:pl-5 last:sm:pr-5",
                   !columnWidths && index === headers.length - 1 && "w-px",
                 )}
               >
@@ -342,7 +334,7 @@ export function TraceIdCell({ traceId }: { traceId: string }) {
   return (
     <div className="flex w-full min-w-0 max-w-full items-center gap-2">
       <Tip label={traceId} code>
-        <span className="diagnostics-2xs min-w-0 flex-1 truncate font-mono">{shortenTraceId(traceId)}</span>
+        <span className="text-2xs min-w-0 flex-1 truncate font-mono">{shortenTraceId(traceId)}</span>
       </Tip>
       <MicroButton
         icon={copied ? "check" : "copy"}

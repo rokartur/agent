@@ -222,7 +222,7 @@ export function PopOut({ tab, owner }: { tab: Tab; owner: string | null }) {
         {thread && session && (
           <>
             <Button
-              size="sm"
+              size="icon-sm"
               variant="ghost"
               aria-label={t("Toggle terminal")}
               aria-pressed={showTerminal}
@@ -231,7 +231,7 @@ export function PopOut({ tab, owner }: { tab: Tab; owner: string | null }) {
               <ToolbarGlyph name="square-terminal" className="size-4" />
             </Button>
             <Button
-              size="sm"
+              size="icon-sm"
               variant="ghost"
               aria-label={t("Toggle thread details panel")}
               aria-pressed={details}
@@ -240,7 +240,7 @@ export function PopOut({ tab, owner }: { tab: Tab; owner: string | null }) {
               <ToolbarGlyph name="square-menu" className="size-4" />
             </Button>
             <Button
-              size="sm"
+              size="icon-sm"
               variant="ghost"
               aria-label={t("Toggle right panel")}
               aria-pressed={!!panel}

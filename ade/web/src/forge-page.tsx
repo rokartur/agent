@@ -4,6 +4,7 @@
 // session's linked items, with the watch on each pull request, sit above the list.
 import { Button } from "@rokartur/ui/button";
 import { Input } from "@rokartur/ui/input";
+import { Tabs, TabsList, TabsTrigger } from "@rokartur/ui/tabs";
 import { cn } from "cn";
 import { useHotkey } from "@tanstack/react-hotkeys";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -37,7 +38,7 @@ import {
 } from "./forge-model";
 import { ForgeLinkedItems } from "./forge-links";
 import { NewIssue } from "./forge-new-issue";
-import { ConfirmBar, KindTab, Pick, useConfirmed } from "./forge-parts";
+import { ConfirmBar, Pick, useConfirmed } from "./forge-parts";
 import type { ForgeItemRef } from "./forge-tab-item";
 import { TrackerPage, type Tracker } from "./forge-tracker";
 import { Icon } from "./icon";
@@ -403,26 +404,29 @@ export function ForgePage({
     <section {...ground} className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 p-4">
       <header className="flex flex-none flex-col gap-3">
         <div className="flex items-center gap-1">
-          <div role="tablist" aria-label={t("Kind")} className="flex min-w-0 flex-1 flex-wrap gap-1">
-            <KindTab
-              label={t("Pull requests")}
-              selected={source.type === "host" && prs}
-              onSelect={() => pick("pull_requests")}
-            />
-            <KindTab label={t("Issues")} selected={source.type === "host" && !prs} onSelect={() => pick("issues")} />
-            {trackers.map((tracker) => (
-              <KindTab
-                key={sourceKey(tracker)}
-                label={tracker.type === "linear" ? `Linear: ${tracker.account}` : `Jira: ${tracker.site}`}
-                selected={sourceKey(source) === sourceKey(tracker)}
-                onSelect={() => {
-                  setSource(tracker);
-                  setShown(undefined);
-                  setPicked([]);
-                }}
-              />
-            ))}
-          </div>
+          <Tabs value={source.type === "host" ? kind : sourceKey(source)} className="flex min-w-0 flex-1">
+            <TabsList aria-label={t("Kind")}>
+              <TabsTrigger value="pull_requests" onClick={() => pick("pull_requests")}>
+                {t("Pull requests")}
+              </TabsTrigger>
+              <TabsTrigger value="issues" onClick={() => pick("issues")}>
+                {t("Issues")}
+              </TabsTrigger>
+              {trackers.map((tracker) => (
+                <TabsTrigger
+                  key={sourceKey(tracker)}
+                  value={sourceKey(tracker)}
+                  onClick={() => {
+                    setSource(tracker);
+                    setShown(undefined);
+                    setPicked([]);
+                  }}
+                >
+                  {tracker.type === "linear" ? `Linear: ${tracker.account}` : `Jira: ${tracker.site}`}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
           {source.type === "host" && (
             <>
               {!prs && repo.data?.can.includes("issue_write") && (
@@ -435,7 +439,7 @@ export function ForgePage({
               </Button>
             </>
           )}
-          <Button variant="ghost" size="sm" title={t("Done")} aria-label={t("Done")} onClick={close}>
+          <Button variant="ghost" size="icon-sm" title={t("Done")} aria-label={t("Done")} onClick={close}>
             <Icon name="close" className="size-4" />
           </Button>
         </div>
@@ -621,7 +625,7 @@ export function ForgePage({
                 {groups.map((each) => (
                   <div key={each.name} className="flex flex-col gap-0.5">
                     {each.name && (
-                      <p className="pt-2 pb-1 text-xs font-medium text-secondary">{`${each.name} (${each.rows.length})`}</p>
+                      <p className="px-2 pt-2 pb-1 text-xs font-medium text-muted">{`${each.name} (${each.rows.length})`}</p>
                     )}
                     {each.rows.map((row) => (
                       <ListRow key={row.number} {...rowProps(row)} />
@@ -672,9 +676,9 @@ function ListRow({
       onClick={open}
       onPointerDown={down}
       onPointerEnter={enter}
-      className="flex flex-col gap-0.5 rounded-md px-2 py-1 text-left aria-current:bg-surface-muted aria-pressed:bg-surface-muted aria-pressed:outline aria-pressed:outline-border"
+      className="flex flex-col gap-0.5 rounded-control px-2 py-1.5 text-left transition-colors [--focus-outline-offset:-2px] hover:bg-hover aria-current:bg-selected aria-pressed:bg-selected aria-pressed:outline aria-pressed:-outline-offset-1 aria-pressed:outline-border"
     >
-      <span className="flex gap-2 text-sm">
+      <span className="flex items-baseline gap-2 text-sm">
         <span className="text-xs text-secondary">#{row.number}</span>
         <span className="flex-1 truncate">{row.title}</span>
         {row.stack.length > 1 && <span className="text-xs text-secondary">{`${place}/${row.stack.length}`}</span>}

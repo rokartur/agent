@@ -29,7 +29,7 @@ export function CodexVisualApprovals({ project }: { project: string }) {
           title={t("Display HTML in chat")}
           description={account || t("Default Codex account")}
           control={
-            <Button size="sm" disabled={change.isPending} onClick={() => change.mutate(account)}>
+            <Button size="sm" variant="secondary" disabled={change.isPending} onClick={() => change.mutate(account)}>
               {t("Revoke approval")}
             </Button>
           }

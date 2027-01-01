@@ -209,7 +209,11 @@ export function ForgeGitActions({ session, visible = true }: { session: string; 
       </div>
       {(offers.blocked || now.warning) && <p className="text-xs text-warning">{offers.blocked || now.warning}</p>}
       {committing && (
-        <div role="group" aria-label={t("Commit")} className="flex flex-col gap-2 rounded-md border border-border p-2">
+        <div
+          role="group"
+          aria-label={t("Commit")}
+          className="flex flex-col gap-2 rounded-panel border border-border bg-surface p-3"
+        >
           <ul aria-label={t("Files to commit")} className="flex max-h-40 flex-col overflow-y-auto">
             {now.files.map((file) => (
               <li key={file.path}>
@@ -324,7 +328,7 @@ export function ForgeGitActions({ session, visible = true }: { session: string; 
         <div
           role="group"
           aria-label={t("Create pull request")}
-          className="flex flex-col gap-2 rounded-md border border-border p-2"
+          className="flex flex-col gap-2 rounded-panel border border-border bg-surface p-3"
         >
           <Input
             label={t("Pull request title")}
@@ -372,7 +376,10 @@ export function ForgeGitActions({ session, visible = true }: { session: string; 
       )}
       <ConfirmBar state={state} />
       {url && (
-        <button className="self-start text-xs underline" onClick={() => void openLink(session, url)}>
+        <button
+          className="self-start rounded-sm text-xs text-accent-ink underline"
+          onClick={() => void openLink(session, url)}
+        >
           {url}
         </button>
       )}

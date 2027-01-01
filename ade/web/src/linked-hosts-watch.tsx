@@ -15,7 +15,7 @@ export function WatchLinkedSession({ started, onClose }: { started: LinkedCall; 
   const link = hosts.data ? linkNamed(hosts.data.links, started.environment) : null;
   return (
     <Dialog open onOpenChange={(shown) => !shown && onClose()}>
-      <DialogPopup className="w-[40rem] max-w-[94vw]">
+      <DialogPopup size="xl">
         <DialogHeader
           title={`Session on ${link?.label ?? started.environment}`}
           description="Read only, as that computer sends it. The agent here works in it through its own tools, within the link's access."

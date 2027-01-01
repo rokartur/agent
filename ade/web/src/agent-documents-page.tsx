@@ -1,6 +1,7 @@
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { Input } from "@rokartur/ui/input";
+import { RowLight } from "@rokartur/ui/row-light";
 import { Switch } from "@rokartur/ui/switch";
 import { useHotkey } from "@tanstack/react-hotkeys";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -101,7 +102,8 @@ export function AgentDocumentsPage({ project }: { project: string | null }) {
               {t("New")}
             </Button>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto">
+          <div className="relative min-h-0 flex-1 overflow-y-auto">
+            <RowLight className="bg-selected" />
             {view.data.untrusted && (
               <p className="p-2 text-xs text-secondary">
                 {t("Trust this project in Settings, Tools to see its files here.")}
@@ -121,7 +123,8 @@ export function AgentDocumentsPage({ project }: { project: string | null }) {
                           type="button"
                           title={document.path}
                           aria-current={document === open ? "true" : undefined}
-                          className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-sm hover:bg-surface-muted aria-[current]:bg-surface-muted"
+                          data-active={document === open || undefined}
+                          className="relative flex h-control-sm w-full items-center gap-2 rounded-md px-2 text-left text-sm not-data-active:hover:bg-hover"
                           onClick={() => setPicked(document.path)}
                         >
                           <span
@@ -221,7 +224,7 @@ function Editor({ document, project }: { document: AgentDocument; project: strin
         spellCheck={false}
         readOnly={!ready || document.read_only || act.isPending}
         placeholder={document.missing ? t("This file does not exist yet. Type its text and save.") : undefined}
-        className="min-h-0 w-full flex-1 resize-none rounded-md border border-border bg-background p-3 font-mono text-sm leading-5"
+        className="field min-h-0 w-full flex-1 resize-none rounded-control border p-3 font-mono text-sm leading-5"
         value={draft ? draft.text : previewMemory(source ?? "")}
         onChange={(event) => {
           const text = event.target.value;
@@ -329,7 +332,7 @@ function NewDocument({
   });
   return (
     <Dialog open onOpenChange={(open) => !open && !create.isPending && onClose()}>
-      <DialogPopup className="w-[min(96vw,28rem)]">
+      <DialogPopup size="sm">
         <DialogHeader title={t("New file")} description={t("It starts from a short template you then edit.")} />
         <DialogBody>
           <form

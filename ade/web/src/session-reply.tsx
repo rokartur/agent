@@ -435,7 +435,10 @@ export function SessionReplyDialog({
       }}
     >
       <DialogPopup
+        size="xl"
         ref={dialog}
+        // Return in the filter field must not save the import.
+        data-no-default={importing || effort || undefined}
         onKeyDownCapture={(event) => {
           if (
             command === "/hotkeys" &&
@@ -482,7 +485,6 @@ export function SessionReplyDialog({
             notify({ type: "warning", title: "Project files stay unloaded for now. /trust loads them." });
           }
         }}
-        className="w-[42rem] max-w-[94vw]"
         initialFocus={
           trust
             ? () => controls.current
@@ -565,7 +567,7 @@ export function SessionReplyDialog({
                       tabIndex={active === index ? 0 : -1}
                       aria-pressed={row.label.startsWith("[x]")}
                       disabled={pending}
-                      className="block w-full rounded-md p-2 text-start break-words hover:bg-surface-muted focus-visible:bg-surface-muted"
+                      className="block w-full rounded-md p-2 text-start break-words [--focus-outline-offset:-2px] hover:bg-hover focus-visible:bg-selected active:bg-surface-pressed aria-pressed:bg-selected"
                       onClick={() => run(row.command)}
                       onKeyDown={(event) => {
                         if (event.altKey || event.ctrlKey || event.metaKey || composing(event.nativeEvent)) return;
@@ -592,7 +594,13 @@ export function SessionReplyDialog({
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {actions.map((row) => (
-                    <Button key={row.command} size="sm" disabled={pending} onClick={() => run(row.command)}>
+                    <Button
+                      key={row.command}
+                      size="sm"
+                      variant={row.command.endsWith(" save") ? "primary" : "secondary"}
+                      disabled={pending}
+                      onClick={() => run(row.command)}
+                    >
                       {row.label}
                     </Button>
                   ))}
@@ -626,7 +634,7 @@ export function SessionReplyDialog({
                       >
                         <button
                           disabled={pending}
-                          className="min-w-0 flex-1 rounded-md p-2 text-start break-words hover:bg-surface-muted focus-visible:bg-surface-muted"
+                          className="min-w-0 flex-1 rounded-md p-2 text-start break-words [--focus-outline-offset:-2px] hover:bg-hover focus-visible:bg-selected active:bg-surface-pressed"
                           onClick={() => run(choice.command)}
                         >
                           {choice.label}
@@ -685,7 +693,7 @@ export function SessionReplyDialog({
                       ? t("Copying…")
                       : t("Copy")}
               </Button>
-              <Button size="sm" onClick={close}>
+              <Button size="sm" variant={importing || effort ? "secondary" : "primary"} onClick={close}>
                 {t("Done")}
               </Button>
             </div>

@@ -3,6 +3,7 @@ import { Badge } from "@rokartur/ui/badge";
 import { Button } from "@rokartur/ui/button";
 import { Checkbox } from "@rokartur/ui/checkbox";
 import { Input } from "@rokartur/ui/input";
+import { RowLight } from "@rokartur/ui/row-light";
 import { Textarea } from "@rokartur/ui/textarea";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { folderName, relativeTime } from "./automations-model";
@@ -200,7 +201,8 @@ function Message({
       }}
     >
       {found.length > 0 && (
-        <ul id={list} role="listbox" aria-label={t("Bots")} className="bots-mentions">
+        <ul id={list} role="listbox" aria-label={t("Bots")} className="bots-mentions panel">
+          <RowLight />
           {found.map((bot, index) => (
             // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- the field's keys pick it
             <li
@@ -208,6 +210,8 @@ function Message({
               id={`${list}-${index}`}
               role="option"
               aria-selected={index === at % found.length}
+              data-active={index === at % found.length || undefined}
+              className="row"
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => pick(bot)}
             >

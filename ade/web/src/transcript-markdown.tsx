@@ -161,7 +161,7 @@ function Part({ part, options, streaming }: { part: Segment; options: MarkdownOp
       return <MathView tex={part.tex} display />;
     case "details":
       return (
-        <details open={part.open || undefined} className="rounded-lg border border-border px-3 py-2">
+        <details open={part.open || undefined} className="rounded-panel border border-border px-3 py-2">
           <summary className="cursor-pointer text-sm font-medium select-none">{part.summary || "Details"}</summary>
           <div className="pt-2">
             <TranscriptMarkdown text={part.body} options={options} streaming={streaming} />
@@ -187,7 +187,7 @@ function InlineCode({ children, className, ...props }: ComponentProps<"code">) {
   if (math) return <MathView tex={math.tex} display={math.display} />;
   return (
     <code
-      className={cn("rounded-[6px] bg-foreground/6.5 px-[0.38em] py-[0.1em] font-mono text-[0.86em]", className)}
+      className={cn("rounded-sm bg-foreground/6.5 px-[0.38em] py-[0.1em] font-mono text-[0.86em]", className)}
       {...props}
     >
       {children}
@@ -222,7 +222,7 @@ function Fence({
       className="transcript-code"
     >
       <CodeViewerHeader data-find-ignore="" className="transcript-code-header">
-        <span className="inline-flex min-w-0 items-center gap-1.5 font-mono text-[0.6875rem]">
+        <span className="inline-flex min-w-0 items-center gap-1.5 font-mono text-2xs">
           <CodeViewerIcon className="size-3.5" />
           {filename && <CodeViewerTitle className="ms-0 text-inherit" />}
         </span>
@@ -271,7 +271,7 @@ export function MathView({ tex, display }: MathSpan) {
       data-display={display ? "" : undefined}
       className={cn(
         "font-mono text-[0.9em] text-foreground",
-        display ? "block overflow-x-auto rounded-lg bg-surface-muted px-3 py-2 whitespace-pre-wrap" : "inline",
+        display ? "block overflow-x-auto rounded-control bg-surface-muted px-3 py-2 whitespace-pre-wrap" : "inline",
       )}
     >
       {tex}

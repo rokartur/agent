@@ -1,6 +1,8 @@
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { Input } from "@rokartur/ui/input";
+import { SegmentedControlList, SegmentedControlRoot } from "@rokartur/ui/segmented-control";
+import { Tabs, TabsList, TabsTrigger } from "@rokartur/ui/tabs";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { type KeyboardEvent, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "./internationalization";
@@ -116,6 +118,8 @@ export function SessionSettings({
   });
   useLayoutEffect(() => {
     if (busy) return;
+    // Keep repeated arrow presses on the same report control after its data arrives.
+    if (body.current?.querySelector("[data-report-options] :focus")) return;
     if (naming !== null) {
       field.current?.focus();
       field.current?.select();
@@ -267,6 +271,12 @@ export function SessionSettings({
     }
     if (naming !== null) return;
     const target = event.target as HTMLElement;
+    // The range and breakdown controls handle these keys before the surrounding report can scroll or switch tabs.
+    if (
+      target.closest('[data-report-options], [role="tablist"]') &&
+      (key.startsWith("Arrow") || key === "Home" || key === "End")
+    )
+      return;
     const button = target.closest("button");
     if (button && (key === " " || key === "Enter") && !button.hasAttribute("data-row-index")) return;
     if (confirm && !event.repeat) setConfirm("");
@@ -341,11 +351,7 @@ export function SessionSettings({
         if (!shown) back();
       }}
     >
-      <DialogPopup
-        className="w-[44rem] max-w-[94vw]"
-        initialFocus={() => field.current ?? body.current}
-        onKeyDownCapture={onKey}
-      >
+      <DialogPopup size="xl" initialFocus={() => field.current ?? body.current} onKeyDownCapture={onKey}>
         <DialogHeader
           title="/settings"
           description={
@@ -391,21 +397,19 @@ export function SessionSettings({
             ) : (
               <>
                 {!editing && (
-                  <div role="tablist" className="flex flex-wrap gap-1">
-                    {(list ? ["Models", "Web search"] : tabs).map((text, i) => (
-                      <Button
-                        key={text}
-                        variant="secondary"
-                        role="tab"
-                        aria-selected={list ? list === (i ? "web" : "models") : i === tab}
-                        className="aria-selected:bg-accent aria-selected:font-bold"
-                        disabled={busy}
-                        onClick={() => (list ? providers(i ? "web" : "models") : open(i))}
-                      >
-                        {t(text)}
-                      </Button>
-                    ))}
-                  </div>
+                  <Tabs
+                    className="max-w-full self-start"
+                    value={list || String(tab)}
+                    onValueChange={(value) => (list ? providers(value) : open(Number(value)))}
+                  >
+                    <TabsList aria-label={list ? "Provider order" : "/settings"}>
+                      {(list ? ["Models", "Web search"] : tabs).map((text, i) => (
+                        <TabsTrigger key={text} value={list ? (i ? "web" : "models") : String(i)} disabled={busy}>
+                          {t(text)}
+                        </TabsTrigger>
+                      ))}
+                    </TabsList>
+                  </Tabs>
                 )}
                 {searching && (
                   <Input
@@ -438,7 +442,7 @@ export function SessionSettings({
                               key={row.command}
                               aria-current={index === item.index}
                               disabled={busy}
-                              className="absolute inset-x-0 top-0 flex items-center justify-between truncate rounded-md px-3 text-left hover:bg-accent aria-current:bg-accent aria-current:font-semibold"
+                              className="absolute inset-x-0 top-0 flex items-center justify-between truncate rounded-md px-3 text-left [--focus-outline-offset:-2px] hover:bg-hover active:bg-surface-pressed aria-current:bg-selected aria-current:font-medium"
                               style={{ height: item.size, transform: "translateY(" + item.start + "px)" }}
                               onFocus={() => {
                                 search(false);
@@ -471,45 +475,52 @@ export function SessionSettings({
                 ) : (
                   <>
                     {tab === 2 && (
-                      <div className="flex gap-1">
-                        {["Day", "Week"].map((label, i) => (
-                          <Button
-                            key={label}
-                            variant="secondary"
-                            aria-pressed={i === period}
-                            onClick={() => showReport(i, false)}
-                          >
-                            {t(label)}
-                          </Button>
-                        ))}
-                      </div>
+                      <SegmentedControlRoot
+                        data-report-options=""
+                        className="self-start"
+                        label={t("Usage")}
+                        options={[
+                          { value: "day", label: t("Day") },
+                          { value: "week", label: t("Week") },
+                        ]}
+                        value={period ? "week" : "day"}
+                        onValueChange={(value) => showReport(value === "week" ? 1 : 0, false)}
+                      >
+                        <SegmentedControlList />
+                      </SegmentedControlRoot>
                     )}
                     {tab === 3 && (
-                      <div className={"flex gap-1 rounded-md " + (focused ? "ring-2 ring-ring" : "")}>
-                        <Button variant="secondary" onClick={() => showReport((period + 1) % 3, models)}>
+                      <div
+                        className={
+                          "flex flex-wrap items-center gap-2 rounded-control " + (focused ? "ring-2 ring-ring" : "")
+                        }
+                      >
+                        <Button size="sm" variant="secondary" onClick={() => showReport((period + 1) % 3, models)}>
                           {["All time", "Last 7 days", "Last 30 days"][period]}
                         </Button>
-                        {["Overview", "Models"].map((label, i) => (
-                          <Button
-                            key={label}
-                            variant="secondary"
-                            aria-pressed={!!i === models}
-                            onClick={() => showReport(period, !!i)}
-                          >
-                            {label}
-                          </Button>
-                        ))}
+                        <SegmentedControlRoot
+                          data-report-options=""
+                          label={t("Stats")}
+                          options={[
+                            { value: "overview", label: t("Overview") },
+                            { value: "models", label: t("Models") },
+                          ]}
+                          value={models ? "models" : "overview"}
+                          onValueChange={(value) => showReport(period, value === "models")}
+                        >
+                          <SegmentedControlList />
+                        </SegmentedControlRoot>
                       </div>
                     )}
                     <pre ref={summary} className="max-h-[48vh] overflow-auto font-mono text-xs leading-5 select-text">
                       {page.text}
                     </pre>
-                    <Button variant="secondary" onClick={() => void copy()}>
+                    <Button size="sm" variant="secondary" className="self-start" onClick={() => void copy()}>
                       Copy · Ctrl+S
                     </Button>
                   </>
                 )}
-                <Button variant="secondary" onClick={back}>
+                <Button size="sm" variant="secondary" className="self-end" onClick={back}>
                   {list || editing ? t("Back") : t("Done")}
                 </Button>
               </>

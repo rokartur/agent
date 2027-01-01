@@ -2,6 +2,7 @@ import { Button } from "@rokartur/ui/button";
 import { useVirtualizer, type Range as VisibleRange } from "@tanstack/react-virtual";
 import { PasswordResponses, type PDFDocumentProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { DocumentButton } from "./file-document-navigation";
 import { SaveFile } from "./file-download";
 import { Unlock, type Password } from "./file-password";
 import { stepMatch } from "./file-preview-find";
@@ -88,7 +89,7 @@ export default function PdfView({ session, path, bytes }: { session: string; pat
     );
   if ("locked" in status)
     return (
-      <div className="flex min-h-0 flex-1 flex-col bg-foreground/[0.012] pr-1.5">
+      <div className="flex min-h-0 flex-1 flex-col">
         <Unlock lock={status.locked} />
       </div>
     );
@@ -299,21 +300,6 @@ function Reader({
     { label: "Zoom out", icon: "minus", disabled: scale <= MIN_ZOOM, click: () => setZoom(changeZoom(scale, -1)) },
     { label: "Zoom in", icon: "plus", disabled: scale >= MAX_ZOOM, click: () => setZoom(changeZoom(scale, 1)) },
   ] as const;
-  const control = ({ label, icon, disabled, click }: (typeof controls)[number]) => (
-    <Button
-      key={label}
-      size="sm"
-      className="size-7 min-w-7 shrink-0 rounded-lg p-0"
-      variant="ghost"
-      type="button"
-      aria-label={label}
-      title={label}
-      disabled={disabled}
-      onClick={click}
-    >
-      <Icon name={icon} className="size-3.5" />
-    </Button>
-  );
   return (
     <div
       data-file-preview="pdf"
@@ -329,15 +315,17 @@ function Reader({
         findKeyHandler(showFind)(event);
       }}
     >
-      <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-y-1 border-b border-border px-1 py-1 text-xs">
+      <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-y-1 border-b border-border-subtle px-1 py-1 text-xs">
         <span aria-live="polite" className="mr-auto px-1 whitespace-nowrap tabular-nums">
           {current + 1} / {pdf.numPages} {pdf.numPages === 1 ? t("page") : t("pages")}
         </span>
-        {controls.slice(0, 3).map(control)}
+        {controls.slice(0, 3).map((control) => (
+          <DocumentButton key={control.label} {...control} />
+        ))}
         <Button
-          size="sm"
+          size="xs"
           variant="ghost"
-          className="h-6! min-h-0! shrink-0 rounded-lg px-[7px] text-xs"
+          className="shrink-0 px-1 tabular-nums"
           aria-label={t("Fit width")}
           onClick={() => {
             setZoom(null);
@@ -346,16 +334,17 @@ function Reader({
         >
           {zoom === null ? t("Fit width") : Math.round(scale * 100) + "%"}
         </Button>
-        {control(controls[3])}
+        <DocumentButton {...controls[3]} />
         <SaveFile session={session} path={path} />
       </div>
       {search && (
         <div className="relative z-10">
-          <div className="absolute right-3 top-2 w-[min(18rem,calc(100%-1.5rem))]">
+          <div className="absolute top-2 right-3 w-[min(18rem,calc(100%-1.5rem))] transition-[opacity,translate] duration-(--duration-standard) ease-enter starting:-translate-y-1 starting:opacity-0">
             <div
               role="search"
               aria-label={t("Find in PDF")}
-              className="flex h-9 min-w-0 items-center rounded-2xl border border-foreground/18 bg-surface-raised/84 pr-1 text-sm shadow-md backdrop-blur-md"
+              data-focus-frame=""
+              className="panel flex min-w-0 items-center gap-1 text-sm"
             >
               <input
                 ref={input}
@@ -365,7 +354,7 @@ function Reader({
                 placeholder={t("Find in PDF")}
                 spellCheck={false}
                 autoComplete="off"
-                className="h-[26px] min-w-0 flex-1 bg-transparent pr-1.5 pl-[15px] text-sm outline-none"
+                className="h-6 min-w-0 flex-1 bg-transparent px-2 text-sm outline-none placeholder:text-muted"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 onKeyDown={(event) => {
@@ -378,34 +367,38 @@ function Reader({
               {query && (
                 <>
                   {(!status || status === "Searching…") && (
-                    <span role="status" className="pr-1 text-xs tabular-nums text-secondary">
+                    <span role="status" className="text-xs text-secondary tabular-nums">
                       {status || (match ?? -1) + 1 + "/" + results.length}
                     </span>
                   )}
-                  <button
+                  <Button
+                    size="icon-xs"
+                    variant="ghost"
                     type="button"
-                    className="ml-0.5 grid size-6 shrink-0 place-items-center rounded-full hover:bg-surface-muted disabled:opacity-50"
+                    className="shrink-0"
                     aria-label={t("Next matching page")}
                     title={titledKey(t("Next matching page"), "enter")}
                     disabled={!results.length}
                     onClick={() => move(1)}
                   >
-                    <Icon name="chevron-down" />
-                  </button>
+                    <Icon name="chevron-down" className="size-3.5" />
+                  </Button>
                 </>
               )}
-              <button
+              <Button
+                size="icon-xs"
+                variant="ghost"
                 type="button"
-                className="ml-0.5 grid size-6 shrink-0 place-items-center rounded-full hover:bg-surface-muted"
+                className="shrink-0"
                 aria-label={t("Close find")}
                 title={titledKey(t("Close find"), "escape")}
                 onClick={closeFind}
               >
-                <Icon name="close" />
-              </button>
+                <Icon name="close" className="size-3.5" />
+              </Button>
             </div>
             {status && status !== "Searching…" && (
-              <p role="status" className="mt-1 rounded-md bg-surface p-2 text-xs text-danger">
+              <p role="status" className="panel mt-1 p-2 text-xs text-danger">
                 {status}
               </p>
             )}
@@ -419,7 +412,7 @@ function Reader({
         data-select-scope=""
         aria-keyshortcuts="Space Shift+Space"
         aria-label={path}
-        className="min-h-0 min-w-0 flex-1 overflow-auto bg-foreground/[0.012] outline-none [scrollbar-gutter:stable] [scrollbar-width:thin]"
+        className="min-h-0 min-w-0 flex-1 overflow-auto [--focus-outline-offset:-2px] [scrollbar-gutter:stable] [scrollbar-width:thin]"
       >
         {viewport > 0 && (
           <div

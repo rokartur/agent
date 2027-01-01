@@ -77,7 +77,7 @@ export function ScriptList({
   return (
     <div className="flex flex-col gap-3">
       {scripts.length === 0 ? (
-        <p className="rounded-md border border-border p-3 text-sm text-secondary">
+        <p className="rounded-panel border border-dashed p-3 text-sm text-secondary">
           This project has no actions yet. An action is a command you run from the actions menu, the palette or a
           shortcut.
         </p>
@@ -88,7 +88,7 @@ export function ScriptList({
             return (
               <li
                 key={`${script.source}:${script.id}`}
-                className="flex flex-col gap-1 rounded-md border border-border p-2 text-sm"
+                className="flex flex-col gap-1 rounded-control border p-2 text-sm"
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="flex min-w-0 items-center gap-2">
@@ -192,7 +192,7 @@ export function IconPicker({
                 type="button"
                 aria-pressed={icon.id === value}
                 onClick={() => onChange(icon.id)}
-                className="w-full rounded-md border border-border px-2 py-2 text-xs hover:bg-surface-muted aria-pressed:bg-surface-muted"
+                className="press h-control-md w-full rounded-md border px-2 text-xs hover:bg-hover aria-pressed:border-accent aria-pressed:bg-accent-subtle"
               >
                 {t(icon.label)}
               </button>
@@ -217,7 +217,7 @@ function SwitchRow({
 }) {
   return (
     <div
-      className={`flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2 text-sm ${disabled ? "opacity-60" : ""}`}
+      className={`flex items-center justify-between gap-3 rounded-control border px-3 py-2 text-sm ${disabled ? "opacity-60" : ""}`}
     >
       <span>{label}</span>
       <Switch label={label} checked={checked} disabled={disabled} onCheckedChange={onChange} />
@@ -392,7 +392,7 @@ export function ReviewView({
         <div
           role="group"
           aria-label={`Changes to ${preview.file}`}
-          className="max-h-72 overflow-auto rounded-md border border-border bg-surface p-2 font-mono text-xs"
+          className="max-h-72 overflow-auto rounded-control border bg-background p-2 font-mono text-xs"
         >
           {preview.diff.map((line, at) => {
             const { mark, label } = diffMark(line);
@@ -453,7 +453,7 @@ export function SourcesView({ snapshot }: { snapshot: Snapshot }) {
       </p>
       <ul aria-label={t("Files")} className="flex flex-col gap-2">
         {snapshot.sources.map((source) => (
-          <li key={source.file} className="flex flex-col gap-0.5 rounded-md border border-border p-2 text-sm">
+          <li key={source.file} className="flex flex-col gap-0.5 rounded-control border p-2 text-sm">
             <span className="flex items-center justify-between gap-2">
               <span className="font-mono">{source.file}</span>
               <Badge
@@ -492,7 +492,7 @@ function SetupRow({ label, setup }: { label: string; setup: Snapshot["setup"] })
   const t = useTranslation();
   if (!setup) return <p className="text-sm text-secondary">{label}: none.</p>;
   return (
-    <div className="flex flex-col gap-1 rounded-md border border-border p-2 text-sm">
+    <div className="flex flex-col gap-1 rounded-control border p-2 text-sm">
       <span className="flex items-center justify-between gap-2">
         <span>
           {label} <span className="text-xs text-secondary">from {setup.file}</span>

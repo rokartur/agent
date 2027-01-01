@@ -12,7 +12,7 @@ import { DEFAULT_PREFERENCES, formatResetsIn, readPreferences, savePreferences, 
 import { limitReading, upcoming, type CardLimit, type Reading, type Tone } from "./thread-usage-model";
 
 const PACE: Record<Pace, string> = { ahead: "Ahead of pace", on: "On pace", under: "Under pace" };
-const HOVER = "hover:bg-black/[0.035] focus-visible:[--focus-outline-offset:-2px] dark:hover:bg-white/[0.08]";
+const HOVER = "hover:bg-hover focus-visible:[--focus-outline-offset:-2px]";
 const valueColor = (tone: Tone) =>
   tone === "error" ? "text-danger" : tone === "warning" ? "text-warning" : "text-foreground";
 
@@ -123,7 +123,7 @@ export function RowTooltip({
   details: readonly (string | false | null | undefined)[];
 }) {
   return (
-    <TooltipContent side="left" className="max-w-80 border-border bg-[var(--surface-raised)] px-2 py-1 text-foreground">
+    <TooltipContent side="left" className="max-w-80">
       <span className="flex flex-col gap-0.5 text-muted">
         <span className="text-foreground">{title}</span>
         {details.map((detail) => detail && <span key={detail}>{detail}</span>)}
@@ -134,7 +134,7 @@ export function RowTooltip({
 
 /** Rows whose labels, bars and values line up. */
 export function UsageRows({ children }: { children: ReactNode }) {
-  return <div className="grid grid-cols-[auto_minmax(1.5rem,1fr)_auto] gap-x-3 text-[13px]">{children}</div>;
+  return <div className="grid grid-cols-[auto_minmax(1.5rem,1fr)_auto] gap-x-3 text-sm">{children}</div>;
 }
 
 const nearlyFull = (percent: number): Tone => (percent >= 90 ? "error" : percent >= 80 ? "warning" : null);
@@ -169,7 +169,7 @@ export function UsageRow({
           aria-valuenow={percent}
           aria-valuetext={[title, ...details].join(". ")}
           className={cn(
-            "col-span-3 grid h-8 cursor-default grid-cols-subgrid items-center rounded-lg px-2.5 font-normal outline-none",
+            "col-span-3 grid h-8 cursor-default grid-cols-subgrid items-center rounded-control px-2.5 font-normal outline-none",
             HOVER,
           )}
         >

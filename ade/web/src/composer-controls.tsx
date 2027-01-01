@@ -269,7 +269,7 @@ function OptionPicker({
     >
       <MenuGroup>
         {effort ? (
-          <MenuLabel className="mx-1.5 mb-1 flex h-[33px] items-center gap-4 border-b border-border/70 p-0 text-sm">
+          <MenuLabel className="mx-2 mb-1 flex h-[33px] items-center gap-4 border-b border-border/70 p-0">
             {title}
             {model && <span className="ml-auto min-w-0 truncate">{model}</span>}
           </MenuLabel>

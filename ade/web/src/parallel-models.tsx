@@ -70,7 +70,7 @@ export function ParallelSummary({ selection }: { selection: Parallel }) {
       <span role="status" className="min-w-0 flex-1 truncate" title={labels.join(", ")}>
         {running ? t("Running") : t("Separate worktrees")} · {labels.join(", ")}
       </span>
-      <Button type="button" size="sm" disabled={running} onClick={clear}>
+      <Button type="button" variant="ghost" size="xs" disabled={running} onClick={clear}>
         {t("Clear selection")}
       </Button>
     </div>

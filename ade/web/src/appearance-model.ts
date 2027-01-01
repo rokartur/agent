@@ -326,8 +326,8 @@ export const LEGIBLE_CONTRAST = 3;
  */
 export const TEXT_CONTRAST = 4.5;
 
-// What the interface is painted on. The window's own background comes first: it is under the other three.
-const GROUNDS = ["--background", "--surface", "--surface-raised", "--surface-muted"] as const;
+// What the interface is painted on. The window's own background comes first: it is under the others.
+const GROUNDS = ["--background", "--sidebar", "--surface-raised", "--surface-muted", "--surface"] as const;
 const [WINDOW, , RAISED] = GROUNDS;
 // What it writes with on any of them: its text, and the red of a button that deletes. Body text comes first.
 const INKS = ["--foreground", "--text-secondary", "--text-muted", "--danger"] as const;
@@ -584,10 +584,6 @@ export function rootStyle(settings: Settings, effective: Effective, env: Env): R
     "--appearance-font-size-terminal",
     settings.separateFonts ? `${settings.fontSizeTerminal}px` : "var(--appearance-font-size-code)",
   );
-
-  const accent = accentColors(settings.accent);
-  set("--window-primary", accent && accent.color);
-  set("--window-primary-foreground", accent && accent.label);
 
   set("-webkit-font-smoothing", env.mac && settings.fontSmoothing ? "antialiased" : null);
   set("--appearance-panel-duration", `${effective.panelMotionMs}ms`);

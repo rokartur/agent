@@ -22,7 +22,7 @@ export function PageCard({
   return (
     <section
       aria-label={`Page: ${page.title}`}
-      className="my-2 flex flex-col gap-2 rounded-lg border border-border px-3 py-2 text-sm"
+      className="my-2 flex flex-col gap-2 rounded-panel border border-border bg-surface px-3 py-2 text-sm"
     >
       <div className="flex items-center gap-2">
         <Icon name="file-text" className="text-secondary" />
@@ -62,7 +62,7 @@ export function PageCard({
       {page.answer && (
         <div className="flex flex-col gap-1">
           <h4 className="text-xs font-medium text-secondary">Answer</h4>
-          <pre className="max-h-60 overflow-auto rounded-md bg-surface-muted p-2 text-xs whitespace-pre-wrap">
+          <pre className="max-h-60 overflow-auto rounded-control bg-surface-muted p-2 text-xs whitespace-pre-wrap">
             {page.answer}
           </pre>
         </div>

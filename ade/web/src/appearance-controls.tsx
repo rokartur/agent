@@ -1,8 +1,10 @@
 // The small controls of the appearance page: a row, a range, a choice, a switch, a font field, a color field.
 import { Input } from "@rokartur/ui/input";
+import { motionTokens, prefersReducedMotion } from "@rokartur/ui/motion";
 import { SegmentedControlList, SegmentedControlRoot } from "@rokartur/ui/segmented-control";
 import { SelectControl, SelectPopup, SelectRoot, SelectTrigger } from "@rokartur/ui/select";
 import { Switch } from "@rokartur/ui/switch";
+import { motion } from "motion/react";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { sanitizeFontFamilies } from "./appearance-model";
 import { isThemeColor, resolveAccent } from "./appearance-themes";
@@ -42,6 +44,18 @@ export function Row({
       </div>
       <div className="appearance-control">{children}</div>
     </div>
+  );
+}
+
+/** The ring of the chosen card, drawn inside it. The cards of one `group` share it. */
+export function Ring({ group }: { group: string }) {
+  return (
+    <motion.span
+      layoutId={group}
+      className="appearance-ring"
+      aria-hidden="true"
+      transition={prefersReducedMotion() ? { duration: 0 } : motionTokens.spring.morph}
+    />
   );
 }
 
@@ -361,6 +375,7 @@ export function ColorField({
       <input
         id={id}
         type="text"
+        className="field border"
         value={value}
         placeholder={inherited || "inherited"}
         aria-invalid={invalid || undefined}

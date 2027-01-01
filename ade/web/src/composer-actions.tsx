@@ -1,4 +1,4 @@
-// The buttons that send, after T3 Code's `ComposerPrimaryActions.tsx` at 3f4e5a2: one round button whose action is
+// The buttons that send, after T3 Code's `ComposerPrimaryActions.tsx` at 3f4e5a2: one square button whose action is
 // what the composer would do now (send, steer, queue, stop, resume, update a queued message), a Stop beside it while
 // a turn runs and there is a message to send, and the served session's explicit Queue and Steer.
 import { Button as PlainButton } from "@rokartur/ui/button";
@@ -38,7 +38,7 @@ type Props = {
   onRetry: () => void;
 };
 
-function Round({
+function Square({
   label,
   tip,
   children,
@@ -51,7 +51,7 @@ function Round({
   return (
     <TooltipRoot>
       <TooltipTrigger>
-        <Button size="icon" shape="pill" aria-label={label} {...button} className="composer-primary">
+        <Button size="icon" aria-label={label} {...button} className="composer-primary">
           {children}
         </Button>
       </TooltipTrigger>
@@ -60,7 +60,7 @@ function Round({
   );
 }
 
-/** The round button, and Stop beside it while a message would follow up on a running turn. */
+/** The square button, and Stop beside it while a message would follow up on a running turn. */
 export function PrimaryAction({ action, working, hint, shortcut, onSend, onStop, onResume, onUpdate, onRetry }: Props) {
   const t = useTranslation();
   const { canSubmit, blockedReason, disabled } = usePromptInput("PrimaryAction");
@@ -68,29 +68,36 @@ export function PrimaryAction({ action, working, hint, shortcut, onSend, onStop,
   // The project is still being cloned, or no agent answers: the buttons the composer had for these.
   if (kind === "unavailable")
     return (
-      <button type="button" className="composer-retry" aria-label={label} title={label} disabled>
+      <Button type="button" size="icon" className="composer-retry" aria-label={label} title={label} disabled>
         <ToolbarGlyph name="arrow-up" />
-      </button>
+      </Button>
     );
   if (kind === "retry")
     return (
-      <button type="button" aria-label={label} className="composer-retry" title={label} onClick={onRetry}>
+      <Button type="button" size="icon" aria-label={label} className="composer-retry" title={label} onClick={onRetry}>
         <ToolbarGlyph name="arrow-up" />
-      </button>
+      </Button>
     );
   const stop = working && kind !== "stop" && (
-    <Round label={t("Stop")} tip={<>{t("Stop")}</>} variant="secondary" data-composer-stop="" onClick={onStop}>
+    <Square label={t("Stop")} tip={<>{t("Stop")}</>} variant="secondary" data-composer-stop="" onClick={onStop}>
       <Icon name="square" className="size-3.5" />
-    </Round>
+    </Square>
   );
   // A command goes through the form, where the session's own handling of it listens.
   if (kind === "run")
     return (
       <>
         {stop}
-        <button type="submit" className="composer-retry" aria-label={label} title={label} disabled={disabled}>
+        <Button
+          type="submit"
+          size="icon"
+          className="composer-retry"
+          aria-label={label}
+          title={label}
+          disabled={disabled}
+        >
           <ToolbarGlyph name="arrow-up" />
-        </button>
+        </Button>
       </>
     );
   const icon = <Icon name={ICONS[kind] ?? "arrow-up"} className={kind === "stop" ? "size-3.5" : "size-4"} />;
@@ -100,7 +107,7 @@ export function PrimaryAction({ action, working, hint, shortcut, onSend, onStop,
     return (
       <>
         {stop}
-        <Round
+        <Square
           label={label}
           tip={
             <>
@@ -117,7 +124,7 @@ export function PrimaryAction({ action, working, hint, shortcut, onSend, onStop,
           }}
         >
           {icon}
-        </Round>
+        </Square>
       </>
     );
   }
@@ -125,7 +132,7 @@ export function PrimaryAction({ action, working, hint, shortcut, onSend, onStop,
   return (
     <>
       {stop}
-      <Round
+      <Square
         label={label}
         tip={
           blockedReason ?? (
@@ -143,13 +150,13 @@ export function PrimaryAction({ action, working, hint, shortcut, onSend, onStop,
         onClick={(event: MouseEvent<HTMLButtonElement>) => onSend(working && (event.metaKey || event.ctrlKey))}
       >
         {icon}
-      </Round>
+      </Square>
     </>
   );
 }
 
 /**
- * The served session's two ways into a running turn, each by name. They are apart from the round button so that
+ * The served session's two ways into a running turn, each by name. They are apart from the square button so that
  * neither depends on a setting: Queue always queues on the server, Steer always steers.
  */
 export function MidTurn({ id, report }: { id: string; report: (error: unknown) => void }) {

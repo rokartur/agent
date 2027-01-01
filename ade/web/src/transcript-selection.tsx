@@ -1,5 +1,6 @@
 // The bar over a selection in a reply (CHAT-65, CHAT-66, CHAT-67), as T3 Code's AssistantSelectionToolbar: Cite,
 // Ask in side chat and Read from here, and Copy. A formula in the selection comes out as its TeX.
+import { Button } from "@rokartur/ui/button";
 import { useEffect, useRef, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { IconName } from "../icons";
@@ -146,7 +147,7 @@ export function SelectionToolbar({
       ref={ref}
       role="toolbar"
       aria-label="Selection actions"
-      className="fixed z-50 flex -translate-x-1/2 flex-wrap gap-0.5 rounded-lg border border-border bg-surface-raised p-1 text-foreground shadow-lg"
+      className="panel fixed z-50 flex -translate-x-1/2 flex-wrap gap-0.5 transition-[opacity,scale] duration-(--duration-standard) ease-spring starting:scale-96 starting:opacity-0"
       style={{
         left,
         top: above ? picked.rect.top - 8 : picked.rect.bottom + 8,
@@ -199,15 +200,9 @@ function ToolbarButton({
   onClick: () => void;
 }) {
   return (
-    <button
-      type="button"
-      aria-label={name}
-      disabled={disabled}
-      onClick={onClick}
-      className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs text-secondary hover:bg-surface-muted hover:text-foreground disabled:opacity-50"
-    >
+    <Button type="button" variant="ghost" size="xs" aria-label={name} disabled={disabled} onClick={onClick}>
       <Icon name={icon} className="size-3.5" />
       {label}
-    </button>
+    </Button>
   );
 }

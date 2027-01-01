@@ -4,9 +4,10 @@
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { Input } from "@rokartur/ui/input";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@rokartur/ui/tabs";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
-import { ENVIRONMENT_ICONS, EnvironmentIcon } from "./environment-icons";
+import { useRef, useState } from "react";
+import { EnvironmentIconPicker } from "./environment-icons";
 import {
   environmentAddRoute,
   environmentDescribe,
@@ -40,6 +41,7 @@ export function AddEnvironmentDialog({
     { kind: "ssh", label: "SSH" },
     ...(view.platform === "windows" ? [{ kind: "wsl" as const, label: "WSL" }] : []),
   ];
+  const field = useRef<HTMLInputElement>(null);
   const [kind, setKind] = useState<Kind>("tailscale");
   const [name, setName] = useState("");
   const [target, setTarget] = useState("");
@@ -83,28 +85,26 @@ export function AddEnvironmentDialog({
   const problem = kind === "tailscale" ? nameProblem(name) : kind === "ssh" ? targetProblem(target) : "";
   return (
     <Dialog open onOpenChange={(shown) => !shown && !saving && close()}>
-      <DialogPopup className="w-[34rem] max-w-[94vw]">
+      <DialogPopup size="lg" initialFocus={() => field.current}>
         <DialogHeader title="Add environment" />
         <DialogBody>
-          <div className="grid gap-3">
-            <div role="tablist" aria-label="How to reach it" className="flex gap-1">
+          <Tabs
+            value={kind}
+            onValueChange={(next) => {
+              const picked = kinds.find((option) => option.kind === next);
+              if (!picked) return;
+              setKind(picked.kind);
+              setError("");
+            }}
+          >
+            <TabsList aria-label="How to reach it">
               {kinds.map((option) => (
-                <Button
-                  key={option.kind}
-                  role="tab"
-                  aria-selected={kind === option.kind}
-                  size="sm"
-                  variant={kind === option.kind ? "secondary" : "ghost"}
-                  onClick={() => {
-                    setKind(option.kind);
-                    setError("");
-                  }}
-                >
+                <TabsTrigger key={option.kind} value={option.kind}>
                   {option.label}
-                </Button>
+                </TabsTrigger>
               ))}
-            </div>
-            {kind === "tailscale" && (
+            </TabsList>
+            <TabsContent value="tailscale" className="text-foreground">
               <form
                 className="grid gap-3"
                 onSubmit={(event) => {
@@ -141,6 +141,7 @@ export function AddEnvironmentDialog({
                   </ul>
                 )}
                 <Input
+                  ref={field}
                   label="Tailscale machine name"
                   placeholder="studio"
                   autoFocus
@@ -158,8 +159,8 @@ export function AddEnvironmentDialog({
                   </Button>
                 </div>
               </form>
-            )}
-            {kind === "ssh" && (
+            </TabsContent>
+            <TabsContent value="ssh" className="text-foreground">
               <form
                 className="grid gap-3"
                 onSubmit={(event) => {
@@ -211,8 +212,8 @@ export function AddEnvironmentDialog({
                   </Button>
                 </div>
               </form>
-            )}
-            {kind === "wsl" && (
+            </TabsContent>
+            <TabsContent value="wsl" className="text-foreground">
               <div className="grid gap-3">
                 <p className="text-xs text-secondary">
                   A WSL distribution of this computer. agent and its listener are installed inside it; with Tailscale
@@ -252,13 +253,13 @@ export function AddEnvironmentDialog({
                   </Button>
                 </div>
               </div>
-            )}
+            </TabsContent>
             {error && (
-              <p role="alert" className="text-sm break-words text-danger">
+              <p role="alert" className="mt-3 text-sm break-words text-danger">
                 {error}
               </p>
             )}
-          </div>
+          </Tabs>
         </DialogBody>
       </DialogPopup>
     </Dialog>
@@ -290,7 +291,7 @@ export function DescribeDialog({
   };
   return (
     <Dialog open onOpenChange={(shown) => !shown && close()}>
-      <DialogPopup className="w-[28rem] max-w-[94vw]">
+      <DialogPopup size="sm">
         <DialogHeader
           title={t("Rename {name}", { name: host.label })}
           description="A name and an icon on this device. The computer keeps its Tailscale name."
@@ -311,24 +312,11 @@ export function DescribeDialog({
               value={label}
               onChange={(event) => setLabel(event.target.value)}
             />
-            <div role="radiogroup" aria-label="Icon" className="flex flex-wrap gap-1">
-              {["", ...ENVIRONMENT_ICONS].map((name) => (
-                <button
-                  key={name || "default"}
-                  type="button"
-                  role="radio"
-                  aria-checked={icon === name}
-                  aria-label={name || "Default icon"}
-                  onClick={() => setIcon(name)}
-                  className="rounded-md border border-transparent p-2 hover:bg-surface-muted aria-checked:border-accent aria-checked:bg-surface-muted focus-visible:outline-2 focus-visible:outline-accent"
-                >
-                  <EnvironmentIcon
-                    name={name}
-                    fallback={host.kind === "tailnet" ? "desktop" : host.kind === "wsl" ? "box" : "terminal"}
-                  />
-                </button>
-              ))}
-            </div>
+            <EnvironmentIconPicker
+              value={icon}
+              fallback={host.kind === "tailnet" ? "desktop" : host.kind === "wsl" ? "box" : "terminal"}
+              onChange={setIcon}
+            />
             {error && (
               <p role="alert" className="text-sm break-words text-danger">
                 {error}

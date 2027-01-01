@@ -3,6 +3,7 @@
 // The bodies are plain views; the dialogs around them keep the state and answer once.
 import { Button } from "@rokartur/ui/button";
 import { AlertDialog, Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
+import { SegmentedControlList, SegmentedControlRoot } from "@rokartur/ui/segmented-control";
 import { cn } from "cn";
 import { useState, type FormEvent } from "react";
 import { ChoiceSelect } from "./choice-select";
@@ -51,28 +52,26 @@ export function CustomSnoozeBody({
   onChange: (form: SnoozeForm) => void;
 }) {
   const t = useTranslation();
-  const mode = (value: SnoozeForm["mode"], label: string) => (
-    <button
-      type="button"
-      aria-pressed={form.mode === value}
-      className="sb-toggle"
-      onClick={() => onChange({ ...form, mode: value })}
-    >
-      {t(label)}
-    </button>
-  );
   return (
     <div className="sb-dialog-body">
-      <div role="group" aria-label={t("Schedule type")} className="sb-toggles">
-        {mode("date", "Date and time")}
-        {mode("duration", "Duration")}
-      </div>
+      <SegmentedControlRoot
+        label={t("Schedule type")}
+        options={[
+          { value: "date", label: t("Date and time") },
+          { value: "duration", label: t("Duration") },
+        ]}
+        value={form.mode}
+        onValueChange={(mode) => onChange({ ...form, mode: mode === "date" ? "date" : "duration" })}
+        className="self-start"
+      >
+        <SegmentedControlList />
+      </SegmentedControlRoot>
       {form.mode === "date" ? (
         <div className="sb-dialog-row">
           <div className="sb-field">
             <span>{t("Date")}</span>
             <DateInput
-              className="sb-input"
+              className="sb-input field"
               kind="date"
               label={t("Date")}
               value={form.date}
@@ -82,7 +81,7 @@ export function CustomSnoozeBody({
           <div className="sb-field">
             <span>{t("Time")}</span>
             <DateInput
-              className="sb-input"
+              className="sb-input field"
               kind="time"
               label={t("Time")}
               value={form.time}
@@ -95,7 +94,7 @@ export function CustomSnoozeBody({
           <label className="sb-field">
             <span>{t("Snooze for")}</span>
             <input
-              className="sb-input sb-input-number"
+              className="sb-input field"
               type="number"
               min={1}
               value={Number.isFinite(form.amount) ? form.amount : ""}
@@ -353,7 +352,7 @@ export function ConfirmDialog({
                   )}
                 </p>
                 {request.trees.map((tree) => (
-                  <section key={tree.id} className="my-2 rounded-md border border-border p-2">
+                  <section key={tree.id} className="my-2 rounded-control border border-border bg-surface p-2">
                     <strong>{tree.branch}</strong>
                     <p>{tree.path}</p>
                     {tree.risk.length > 0 && (
@@ -384,7 +383,7 @@ export function ConfirmDialog({
               </Button>
               <Button
                 type="button"
-                variant={request.destructive ? "danger" : "primary"}
+                variant={request.destructive ? "danger-solid" : "primary"}
                 // oxlint-disable-next-line jsx-a11y/no-autofocus -- a confirmation answers the action that opened it.
                 autoFocus={!request.trees}
                 onClick={onConfirm}

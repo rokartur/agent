@@ -57,7 +57,7 @@ export function useFinish(id: string, onRemoved: (repo: string) => void) {
         if (!open && !pending) setPreview(undefined);
       }}
     >
-      <DialogPopup className="max-w-lg">
+      <DialogPopup>
         <DialogHeader
           title={preview?.merge ? "Merge and remove worktree?" : "Discard worktree?"}
           description={
@@ -80,7 +80,7 @@ export function useFinish(id: string, onRemoved: (repo: string) => void) {
                     tabIndex={0}
                     role="group"
                     aria-label="Changes that will be lost"
-                    className="max-h-28 overflow-auto text-xs"
+                    className="mt-1 max-h-28 overflow-auto rounded-control bg-surface-muted p-2 text-xs"
                   >
                     {preview.data.risk.join("\n")}
                   </pre>
@@ -93,7 +93,7 @@ export function useFinish(id: string, onRemoved: (repo: string) => void) {
                     tabIndex={0}
                     role="group"
                     aria-label="Ignored files that will be deleted"
-                    className="max-h-28 overflow-auto text-xs"
+                    className="mt-1 max-h-28 overflow-auto rounded-control bg-surface-muted p-2 text-xs"
                   >
                     {preview.data.ignored.join("\n")}
                   </pre>
@@ -106,7 +106,7 @@ export function useFinish(id: string, onRemoved: (repo: string) => void) {
                     tabIndex={0}
                     role="group"
                     aria-label="Cleanup script"
-                    className="max-h-40 overflow-auto rounded bg-background p-2 text-xs"
+                    className="mt-1 max-h-40 overflow-auto rounded-control bg-surface-muted p-2 text-xs"
                   >
                     {visibleScript(preview.data.cleanup)}
                   </pre>
@@ -116,7 +116,7 @@ export function useFinish(id: string, onRemoved: (repo: string) => void) {
                 <Button variant="ghost" disabled={pending} onClick={() => setPreview(undefined)}>
                   {t("Cancel")}
                 </Button>
-                <Button disabled={pending} onClick={confirm}>
+                <Button variant={preview.merge ? "primary" : "danger-solid"} disabled={pending} onClick={confirm}>
                   {preview.merge ? "Merge and remove" : "Discard and remove"}
                 </Button>
               </div>

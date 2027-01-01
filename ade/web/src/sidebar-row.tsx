@@ -483,7 +483,8 @@ export function ThreadCard(props: ThreadCardProps) {
     tabIndex: 0,
     "data-session": row.id,
     "data-section": section,
-    "data-recede": recede ?? undefined,
+    // Not `data-recede`: the kit blurs that behind an open dialog.
+    "data-dim": recede ?? undefined,
     "data-unsent": unsentDraft ? "true" : undefined,
     "data-sweeping": props.sweeping ? "true" : undefined,
     "data-drop": props.dropTarget ? "true" : undefined,

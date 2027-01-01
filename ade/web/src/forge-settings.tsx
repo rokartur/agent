@@ -136,7 +136,11 @@ export function ForgeSettingsSection({ project = "" }: { project?: string }) {
     };
     const logins = (status?.accounts ?? []).filter((account) => account.host.toLowerCase() === host.toLowerCase());
     return (
-      <li key={host} aria-label={host} className="flex flex-col gap-1 rounded-md border border-border p-2">
+      <li
+        key={host}
+        aria-label={host}
+        className="flex flex-col gap-2 rounded-panel border border-border bg-surface p-3"
+      >
         <span className="flex flex-wrap items-center gap-2 text-sm">
           <span className="font-medium">{PROVIDERS.find(([id]) => id === provider)?.[1]}</span>
           <span className="text-secondary">{host}</span>
@@ -169,7 +173,7 @@ export function ForgeSettingsSection({ project = "" }: { project?: string }) {
             {status.hint}{" "}
             {provider !== "bitbucket" && isWeb(status.link) && (
               // A web link needs no session: `open_link` hands it to the system's browser.
-              <button className="underline" onClick={() => void openLink("", status.link)}>
+              <button className="rounded-sm text-accent-ink underline" onClick={() => void openLink("", status.link)}>
                 Open the page
               </button>
             )}
@@ -185,7 +189,7 @@ export function ForgeSettingsSection({ project = "" }: { project?: string }) {
           .map((account) => (
             <p key={account.login} className="text-xs text-warning">{`${account.login}: ${account.error}`}</p>
           ))}
-        <span className="flex flex-wrap gap-2">
+        <span className="flex flex-wrap items-end gap-2">
           {provider === "github" && (
             <Pick
               label={`Account on ${host}`}
@@ -227,7 +231,7 @@ export function ForgeSettingsSection({ project = "" }: { project?: string }) {
                 set={(value) => change({ api_token: value }, value === "")}
               />
               {status && isWeb(status.link) && (
-                <button className="underline" onClick={() => void openLink("", status.link)}>
+                <button className="rounded-sm text-accent-ink underline" onClick={() => void openLink("", status.link)}>
                   Create an API token with the required scopes
                 </button>
               )}

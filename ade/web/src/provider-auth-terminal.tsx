@@ -25,9 +25,9 @@ export function ProviderAuthTerminal({
       }}
     >
       <DialogPopup
+        size="xl"
         ref={popup}
         initialFocus={() => popup.current?.querySelector<HTMLTextAreaElement>(".xterm-helper-textarea") ?? null}
-        className="w-[46rem] max-w-[94vw]"
       >
         {command && (
           <>
@@ -61,7 +61,7 @@ function AuthTerminal({ command, onClose }: { command: string[]; onClose: (succe
       <div
         ref={box}
         data-testid="provider-auth-terminal"
-        className="h-[clamp(96px,100dvh-200px,320px)] w-full overflow-hidden rounded-lg border border-border/60 bg-background sm:h-[clamp(96px,100dvh-200px,384px)]"
+        className="h-[clamp(96px,100dvh-200px,320px)] w-full overflow-hidden rounded-control border bg-background sm:h-[clamp(96px,100dvh-200px,384px)]"
         onKeyDown={(event) => {
           if (event.key === "Escape" && event.defaultPrevented) event.stopPropagation();
         }}

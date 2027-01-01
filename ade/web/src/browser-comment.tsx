@@ -84,7 +84,7 @@ export function BrowserCommentDialog({
         <DialogBody>
           <div className="flex flex-col gap-3">
             {pick && <code className="truncate text-xs">{pick.element.selector}</code>}
-            <div className="relative mx-auto w-fit overflow-hidden rounded-md">
+            <div className="relative mx-auto w-fit overflow-hidden rounded-control">
               <img
                 ref={image}
                 alt={t("Page preview")}
@@ -132,10 +132,14 @@ export function BrowserCommentDialog({
               value={comment}
               maxLength={4000}
               rows={2}
-              className="min-w-64 rounded-md border border-border-subtle bg-background p-2 text-sm"
+              className="field min-w-64 rounded-control border p-2 text-sm placeholder:text-muted"
               onChange={(event) => setComment(event.target.value)}
             />
-            {error && <span role="alert">{error}</span>}
+            {error && (
+              <span role="alert" className="text-sm text-danger">
+                {error}
+              </span>
+            )}
             <div className="flex items-center gap-2">
               <CommentVoice field={field} />
               <span className="flex-1 text-xs text-secondary" aria-live="polite">

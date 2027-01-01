@@ -1,5 +1,6 @@
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
+import { Textarea } from "@rokartur/ui/textarea";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { pendingRemoteDrafts, remoteDraftVersion, subscribeRemoteDrafts } from "./file-remote-drafts";
 import { useTranslation } from "./internationalization";
@@ -13,16 +14,17 @@ function RecoveryItem({ record, index }: { record: Draft; index: number }) {
   const text = visible ? record.reveal() : null;
   const label = t("Unsaved remote edit {number}", { number: index + 1 });
   return (
-    <section className="space-y-2 rounded-lg border border-border p-3" aria-label={label}>
+    <section className="space-y-2 rounded-panel border border-border p-3" aria-label={label}>
       <p className="text-sm font-medium">{label}</p>
       {text !== null && (
-        <textarea
-          aria-label={label}
+        <Textarea
+          label={label}
+          hideLabel
           value={text}
           readOnly
           spellCheck={false}
           autoComplete="off"
-          className="h-36 w-full resize-y rounded border border-border bg-background p-2 font-mono text-xs select-text"
+          className="h-36 font-mono text-xs select-text"
           onFocus={(event) => event.currentTarget.select()}
         />
       )}
@@ -73,7 +75,7 @@ function RecoveryDialog({ drafts }: { drafts: Draft[] }) {
       </Button>
       {open && (
         <Dialog open onOpenChange={setOpen}>
-          <DialogPopup className="w-[30rem] max-w-[94vw]" initialFocus={() => done.current}>
+          <DialogPopup initialFocus={() => done.current}>
             <DialogHeader
               title={t("Unsaved remote edits")}
               description={t(

@@ -263,7 +263,7 @@ export function UseInAnotherApp({
       )}
       {step === 2 && onReview && mcp.pending.length > 0 && (
         <div className="grid gap-2">
-          <h3 className="text-sm font-medium">Waiting for your approval</h3>
+          <h3 className="text-sm font-semibold">Waiting for your approval</h3>
           <PendingList pending={mcp.pending} now={mcp.now} onReview={onReview} />
         </div>
       )}
@@ -318,7 +318,7 @@ export function UseInAnotherAppDialog({
 }) {
   return (
     <Dialog open onOpenChange={(shown) => !shown && onClose()}>
-      <DialogPopup className="w-[34rem] max-w-[94vw]">
+      <DialogPopup size="lg">
         <DialogHeader title={WIZARD_TITLE} />
         <DialogBody>
           <UseInAnotherApp onDone={onClose} onManageAccess={onManageAccess} onReview={onReview} />
@@ -423,7 +423,7 @@ export function ExternalMcpSettings({ onManageAccess }: { onManageAccess?: () =>
       )}
       <div id="mcp-url" tabIndex={-1} className="flex flex-col gap-2 outline-none">
         <div className="flex flex-wrap items-center gap-2">
-          <h3 className="flex-1 text-sm font-medium">{WIZARD_TITLE}</h3>
+          <h3 className="flex-1 text-sm font-semibold">{WIZARD_TITLE}</h3>
           <Button size="sm" variant="primary" onClick={() => setWizard(true)}>
             Connect an app
           </Button>
@@ -476,7 +476,7 @@ export function ExternalMcpSettings({ onManageAccess }: { onManageAccess?: () =>
 
       {mcp.pending.length > 0 && (
         <div className="flex flex-col gap-2">
-          <h3 className="text-sm font-medium">Waiting for your approval</h3>
+          <h3 className="text-sm font-semibold">Waiting for your approval</h3>
           <PendingList pending={mcp.pending} now={mcp.now} onReview={review} />
           <p className="text-sm text-secondary">
             A sign-in waits {mcp.pending_minutes} minutes. It can also be approved on the page the app opened, with a
@@ -498,7 +498,7 @@ export function ExternalMcpSettings({ onManageAccess }: { onManageAccess?: () =>
       </details>
 
       <div className="flex flex-col gap-2">
-        <h3 className="text-sm font-medium">Event webhooks</h3>
+        <h3 className="text-sm font-semibold">Event webhooks</h3>
         <WebhooksPanel
           mcp={mcp}
           access={access}
@@ -530,7 +530,7 @@ export function ExternalMcpSettings({ onManageAccess }: { onManageAccess?: () =>
       )}
       {reviewing !== null && (
         <Dialog open onOpenChange={(shown) => !shown && setReviewing(null)}>
-          <DialogPopup className="w-[32rem] max-w-[94vw]">
+          <DialogPopup>
             <DialogHeader title="Agent sign-in" />
             <DialogBody>
               {decided ? (
@@ -546,7 +546,7 @@ export function ExternalMcpSettings({ onManageAccess }: { onManageAccess?: () =>
       )}
       {change && (
         <Dialog open onOpenChange={(shown) => !shown && !edit.isPending && setChange(null)}>
-          <DialogPopup className="w-[30rem] max-w-[94vw]">
+          <DialogPopup>
             <DialogHeader title={change.enabled ? "Send events to webhooks?" : "Stop sending events to webhooks?"} />
             <DialogBody>
               <Confirm

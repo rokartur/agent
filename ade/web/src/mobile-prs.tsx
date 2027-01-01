@@ -2,11 +2,13 @@
 // the shared detail view (forge-detail.tsx) of one. Reading works offline from what was read last, labelled stale.
 // What changes a pull request or an issue on its host shows only on a device paired with `source-control:write`.
 // Rerunning CI and the forge settings stay on the computer.
-import { Button } from "@rokartur/ui/button";
+import { Button, buttonClass } from "@rokartur/ui/button";
 import { SegmentedControlList, SegmentedControlRoot } from "@rokartur/ui/segmented-control";
 import { useToastStack } from "@rokartur/ui/toast-stack";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { cn } from "cn";
 import { useState } from "react";
+import { ChoiceSelect } from "./choice-select";
 import { Detail, type PullRequestRef } from "./forge-detail";
 import { forgeItem, forgeQuery, type ForgeKind, type ForgeRow } from "./forge-ipc";
 import { NewIssue } from "./forge-new-issue";
@@ -70,20 +72,12 @@ export function PrsScreen({ project }: { project: string | null }) {
         <span id="prs-title">Pull requests</span>
       </ScreenTitle>
       <div className="m-toolbar">
-        <label className="m-select-label">
-          <span className="m-visually-hidden">Project</span>
-          <select
-            className="m-select"
-            value={chosen ?? ""}
-            onChange={(event) => go({ name: "prs", project: event.target.value || null }, true)}
-          >
-            {(list.data ?? []).map((each) => (
-              <option key={each.path} value={each.path}>
-                {each.name}
-              </option>
-            ))}
-          </select>
-        </label>
+        <ChoiceSelect
+          label="Project"
+          value={chosen ?? ""}
+          options={(list.data ?? []).map((each) => ({ value: each.path, label: each.name }))}
+          onChange={(path) => go({ name: "prs", project: path || null }, true)}
+        />
         <SegmentedControlRoot
           label="Kind"
           options={KINDS}
@@ -171,7 +165,12 @@ function NoSession({ row, project, close }: { row: ForgeRow; project: string; cl
           Close
         </Button>
         {row.url.startsWith("https://") && (
-          <a className="m-link-button" href={row.url} target="_blank" rel="noreferrer noopener">
+          <a
+            className={cn(buttonClass({ variant: "secondary" }), "press")}
+            href={row.url}
+            target="_blank"
+            rel="noreferrer noopener"
+          >
             Open in browser
           </a>
         )}

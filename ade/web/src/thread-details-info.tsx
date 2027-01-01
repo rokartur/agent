@@ -57,7 +57,7 @@ export function DetailsServers({ id, open }: { id: string; open?: (url: string) 
             <li
               key={server.port}
               data-details-list={index >= SERVERS_SHOWN || undefined}
-              className="group relative flex items-center rounded-lg"
+              className="group relative flex items-center rounded-control"
             >
               <Tip label="Open in the browser panel">
                 <button
@@ -118,7 +118,7 @@ export function DetailsServers({ id, open }: { id: string; open?: (url: string) 
 }
 
 const STEP = {
-  completed: { label: "Completed", icon: "check", mark: "text-success", text: "text-muted/70" },
+  completed: { label: "Completed", icon: "check", mark: "text-success", text: "text-muted" },
   in_progress: { label: "Running", icon: "circle-dot", mark: "text-info", text: "text-foreground/90" },
   pending: { label: "Pending", icon: "circle", mark: "text-muted/40", text: "text-muted" },
 } as const;
@@ -157,7 +157,7 @@ export function DetailsTasks({ id, compact = false }: { id: string; compact?: bo
           type="button"
           aria-expanded={expanded}
           aria-label={`${expanded ? "Collapse" : "Expand"} tasks, ${done} of ${total} completed`}
-          className="flex h-6 items-center gap-1 rounded-md px-1.5 text-muted hover:bg-black/[0.035] dark:hover:bg-white/[0.08]"
+          className="press flex h-6 items-center gap-1 rounded-md px-1.5 text-muted hover:bg-hover"
           onClick={() => setExpanded(!expanded)}
         >
           {count}
@@ -169,7 +169,7 @@ export function DetailsTasks({ id, compact = false }: { id: string; compact?: bo
       }
     >
       <ul data-details-list className="flex max-h-48 flex-col overflow-y-auto text-xs font-normal">
-        {!expanded && !current && <li className="px-2.5 py-1 text-muted/70">All done</li>}
+        {!expanded && !current && <li className="px-2.5 py-1 text-muted">All done</li>}
         {shown.map((entry, index) => {
           const step = STEP[entry.status as keyof typeof STEP] ?? STEP.pending;
           return (
@@ -218,7 +218,7 @@ export function DetailsPace({ id }: { id: string }) {
   if (speed === null && cache === null) return null;
   const row = (label: string, value: string, title: string) => (
     <Tip label={title}>
-      <div className="flex h-8 items-center justify-between gap-3 rounded-lg px-2.5 text-[13px] hover:bg-black/[0.035] dark:hover:bg-white/[0.08]">
+      <div className="flex h-8 items-center justify-between gap-3 rounded-control px-2.5 text-sm hover:bg-hover">
         <span className="font-normal text-muted">{label}</span>
         <span className="tabular-nums">{value}</span>
       </div>
@@ -295,7 +295,7 @@ export function DetailsAutomations({ session, manage }: { session: SessionInfo; 
         {tasks.map((task) => {
           const line = taskLine(task, now);
           return (
-            <li key={task.id} className="flex items-center gap-2.5 rounded-lg px-2.5 py-1.5">
+            <li key={task.id} className="flex items-center gap-2.5 rounded-control px-2.5 py-1.5">
               <span className="relative inline-flex size-4 shrink-0 text-muted">
                 <Glyph name="calendar-clock" />
                 <span

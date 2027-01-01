@@ -108,7 +108,7 @@ export function AccountLimits({
               aria-valuemin={0}
               aria-valuemax={100}
               aria-valuenow={Math.min(used, 100)}
-              className="h-1.5 overflow-hidden rounded-full bg-surface-muted"
+              className="h-1.5 overflow-hidden rounded-full bg-foreground/10"
             >
               <div
                 className={cn(

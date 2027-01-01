@@ -60,8 +60,9 @@ export function SessionEffort({
             tabIndex={i === index ? 0 : -1}
             aria-checked={i === index}
             disabled={pending}
-            variant={i === index ? "primary" : "secondary"}
+            variant="ghost"
             size="sm"
+            className="aria-checked:bg-selected aria-checked:text-foreground"
             onClick={() => select(i)}
           >
             {name}

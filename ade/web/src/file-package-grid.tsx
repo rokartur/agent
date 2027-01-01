@@ -66,19 +66,19 @@ function Grid({ worker, sheet, info }: { worker: Worker; sheet: number; info: Wo
       aria-label={info.name}
       aria-colcount={columnCount + 1}
       aria-rowcount={rowCount + 1}
-      className="min-h-0 min-w-0 flex-1 overflow-auto text-xs selection:bg-accent/25 focus-visible:outline-accent"
+      className="min-h-0 min-w-0 flex-1 overflow-auto text-xs selection:bg-accent/25 [--focus-outline-offset:-2px]"
     >
       <div className="relative min-w-full" style={{ height: rows.getTotalSize(), width: columns.getTotalSize() }}>
         <div
           role="row"
           aria-rowindex={1}
-          className="sticky top-0 z-10 bg-surface-raised text-secondary"
+          className="sticky top-0 z-10 bg-surface-muted text-secondary"
           style={{ height: HEIGHT }}
         >
           <div
             role="columnheader"
             aria-colindex={1}
-            className="sticky left-0 z-10 border-r border-b border-border bg-surface-raised"
+            className="sticky left-0 z-10 border-r border-b border-border bg-surface-muted"
             style={{ width: GUTTER, height: HEIGHT }}
           />
           {visible.map((col) => (
@@ -98,13 +98,13 @@ function Grid({ worker, sheet, info }: { worker: Worker; sheet: number; info: Wo
             role="row"
             key={row.key}
             aria-rowindex={row.index + 2}
-            className="absolute left-0 w-full hover:bg-surface-muted"
+            className="absolute left-0 w-full hover:bg-hover"
             style={{ top: row.start, height: HEIGHT }}
           >
             <div
               role="rowheader"
               aria-colindex={1}
-              className="sticky left-0 z-[1] grid place-items-center border-r border-b border-border bg-surface-raised text-secondary tabular-nums"
+              className="sticky left-0 z-[1] grid place-items-center border-r border-b border-border bg-surface-muted text-secondary tabular-nums"
               style={{ width: GUTTER, height: HEIGHT }}
             >
               {row.index + 1}

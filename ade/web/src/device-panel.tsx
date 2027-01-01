@@ -80,17 +80,17 @@ function ToolButton({
   disabled?: boolean;
 }) {
   return (
-    <button
-      type="button"
+    <Button
+      variant="ghost"
+      size="icon-sm"
       aria-label={label}
       title={label}
       aria-pressed={pressed}
       disabled={disabled}
       onClick={onClick}
-      className="rounded-md p-1.5 text-secondary hover:bg-surface-muted hover:text-foreground disabled:opacity-40 aria-pressed:bg-surface-muted aria-pressed:text-foreground"
     >
       <Icon name={icon} />
-    </button>
+    </Button>
   );
 }
 
@@ -240,7 +240,7 @@ function HostHeader({ host, onRetry }: { host: HostSummary; onRetry: () => void 
   return (
     <div className="flex flex-col gap-1">
       <div className="flex items-center gap-2">
-        <h3 className="flex-1 truncate text-xs font-medium uppercase tracking-wide text-secondary">{host.label}</h3>
+        <h3 className="flex-1 truncate text-xs font-medium text-secondary">{host.label}</h3>
         <Badge tone={host.status === "failed" ? "danger" : host.status === "ready" ? "success" : "neutral"} size="sm">
           {hostStatus(host)}
         </Badge>
@@ -363,7 +363,7 @@ function DeviceRow({
 }) {
   const t = useTranslation();
   return (
-    <li className="flex items-center gap-2 rounded-md px-2 py-1 hover:bg-surface-muted">
+    <li className="flex min-h-9 items-center gap-2 rounded-md px-2 py-1 transition-colors hover:bg-hover">
       <span className="min-w-0 flex-1 truncate text-sm">
         {device.name}
         {device.version && <span className="ml-2 text-xs text-secondary">{device.version}</span>}
@@ -487,7 +487,7 @@ function OpenDevice({
               onValueChange={onPick}
             >
               <SelectControl>
-                <SelectTrigger aria-label={`Device: ${device.name}`} className="w-auto gap-1 px-2" />
+                <SelectTrigger size="sm" aria-label={`Device: ${device.name}`} className="w-auto" />
                 <SelectPopup />
               </SelectControl>
             </SelectRoot>
@@ -531,7 +531,7 @@ function OpenDevice({
           {saved}
         </p>
       )}
-      <div className="flex min-h-0 flex-1">
+      <div className="relative flex min-h-0 flex-1">
         <Screen
           device={device}
           thread={session.thread}
@@ -723,7 +723,7 @@ function StatusLine({
     line = (
       <>
         {status.reason ? `Stream failed. ${status.reason}` : "Stream stopped."}{" "}
-        <Button size="sm" variant="ghost" onClick={onReconnect}>
+        <Button size="xs" variant="ghost" onClick={onReconnect}>
           Reconnect
         </Button>
       </>

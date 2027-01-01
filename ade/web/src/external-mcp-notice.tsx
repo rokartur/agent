@@ -12,7 +12,10 @@ export function ExternalMcpNotice({ review }: { review: (request?: string) => vo
   const [first] = waiting;
   if (!first) return null;
   return (
-    <div role="status" className="flex flex-wrap items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm">
+    <div
+      role="status"
+      className="flex flex-wrap items-center gap-2 rounded-panel border border-border bg-surface px-3 py-2 text-sm"
+    >
       <span className="min-w-0 flex-1 break-words">{noticeLine(waiting)}</span>
       <Button size="sm" variant="primary" onClick={() => review(waiting.length === 1 ? first.id : undefined)}>
         {t("Review")}

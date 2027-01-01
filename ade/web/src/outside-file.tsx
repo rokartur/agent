@@ -42,7 +42,7 @@ export default function OutsideFilePreview({ target, close }: { target: OutsideF
         if (!open) close();
       }}
     >
-      <DialogPopup className={source ? "flex h-[84dvh] w-[90vw] max-w-5xl flex-col" : "max-w-md"}>
+      <DialogPopup size="sm" className={source ? "flex h-[84dvh] w-[90vw] max-w-5xl flex-col" : undefined}>
         <DialogHeader title={target.outside} />
         <DialogBody className="flex min-h-0 flex-1 flex-col gap-3">
           <p className="text-sm text-secondary">{t("Read-only · Outside the workspace")}</p>

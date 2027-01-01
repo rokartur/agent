@@ -1,4 +1,5 @@
 import { Button } from "@rokartur/ui/button";
+import { Checkbox } from "@rokartur/ui/checkbox";
 import { Input } from "@rokartur/ui/input";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
@@ -97,10 +98,7 @@ function Editor({ project, scope, data }: { project: string; scope: Scope; data:
     </label>
   );
   const toggle = (field: "worktreeOnMerge" | "worktreeOnDelete" | "worktreeUnchanged", label: string) => (
-    <label className="flex gap-2">
-      <input type="checkbox" checked={rules[field]} onChange={(event) => patch({ [field]: event.target.checked })} />
-      {label}
-    </label>
+    <Checkbox label={label} checked={rules[field]} onCheckedChange={(checked) => patch({ [field]: checked })} />
   );
   return (
     <form

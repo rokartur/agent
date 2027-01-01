@@ -1,4 +1,5 @@
 // What stands over a diff: what it compares, how it is drawn, and the menu of what is asked for less often.
+import { Button, buttonClass } from "@rokartur/ui/button";
 import { useDiffReviewSurface } from "@rokartur/ui/diff-review";
 import {
   Menu,
@@ -12,9 +13,11 @@ import {
   MenuSubTrigger,
   MenuTrigger,
 } from "@rokartur/ui/menu";
+import { motionTokens } from "@rokartur/ui/motion";
 import { cn } from "cn";
-import { useRef, type ComponentProps, type ReactNode } from "react";
-import { GlyphButton } from "./forge-panel-parts";
+import { motion, useReducedMotion } from "motion/react";
+import { useId, useRef, type ComponentProps, type ReactNode } from "react";
+import type { IconName } from "../icons";
 import { Icon } from "./icon";
 import { useTranslation } from "./internationalization";
 import { titledKey } from "./key-title";
@@ -53,11 +56,12 @@ type MoreProps = {
 
 export function DiffHeader({ snapshot, scope, onScope, checkouts, checkout, onCheckout, more, ...props }: Props) {
   const t = useTranslation();
+  const thumb = useId();
   const { state, actions } = useDiffReviewSurface();
   const { summary, files } = state.review;
   const many = checkouts.length > 1;
-  // Under 520 px what the toolbar can do without gives its room to the names.
-  const wide = (many || scope.kind === "branch") && "@max-[520px]/diff-review:hidden";
+  // Under 520 px, or 470 px with one name, what the toolbar can do without gives its room to the names.
+  const wide = many || scope.kind === "branch" ? "@max-[520px]/diff-review:hidden" : "@max-[470px]/diff-review:hidden";
   const split = state.layout === "split";
   const wrapped = state.wrap || split;
   return (
@@ -70,15 +74,15 @@ export function DiffHeader({ snapshot, scope, onScope, checkouts, checkout, onCh
           scope={scope}
           snapshot={snapshot}
           onScope={onScope}
-          className={scope.kind === "commit" || many ? undefined : "flex-none"}
+          className={scope.kind === "branch" && !many ? "flex-none" : undefined}
         />
         {scope.kind === "commit" && <span className="flex-none font-mono text-muted">{scope.sha.slice(0, 7)}</span>}
         {many && <CheckoutMenu checkouts={checkouts} checkout={checkout} onCheckout={onCheckout} />}
         {scope.kind === "branch" && <Compared against={scope.against} snapshot={snapshot} onScope={onScope} />}
       </div>
-      <div className="flex flex-none items-center gap-1">
+      <div className="flex flex-none items-center gap-0.5">
         {files.length > 0 && (
-          <span className={cn("mr-1 flex flex-none gap-1 font-mono text-[11px] tabular-nums", wide)}>
+          <span className={cn("mr-1 flex flex-none gap-1 font-mono text-2xs tabular-nums", wide)}>
             <span className="text-success">+{summary.added.toLocaleString()}</span>
             <span className="text-danger">−{summary.removed.toLocaleString()}</span>
           </span>
@@ -100,17 +104,19 @@ export function DiffHeader({ snapshot, scope, onScope, checkouts, checkout, onCh
         <div
           role="group"
           aria-label={t("Diff layout")}
-          className={cn("flex flex-none gap-0.5 rounded-md bg-surface-muted/60 p-0.5", wide)}
+          className={cn("track flex flex-none gap-0.5 rounded-control p-0.5", wide)}
         >
           <LayoutButton
             icon="rows-2"
             label="Stacked diff view"
+            thumb={thumb}
             pressed={!split}
             onClick={() => actions.setLayout("unified")}
           />
           <LayoutButton
             icon="columns-2"
             label="Split diff view"
+            thumb={thumb}
             pressed={split}
             disabled={!state.splitFits}
             title={state.splitFits ? "Split diff view" : "Split needs more room"}
@@ -155,9 +161,11 @@ export function DiffHeader({ snapshot, scope, onScope, checkouts, checkout, onCh
   );
 }
 
-function Tool(props: ComponentProps<typeof GlyphButton>) {
+function Tool({ icon, label, ...props }: ComponentProps<typeof Button> & { icon: IconName; label: string }) {
   return (
-    <GlyphButton {...props} className="size-7 min-h-7 aria-pressed:bg-surface-muted aria-pressed:text-foreground" />
+    <Button variant="ghost" size="icon-sm" aria-label={label} title={label} {...props}>
+      <Icon name={icon} className="size-3.5" />
+    </Button>
   );
 }
 
@@ -165,8 +173,10 @@ function LayoutButton({
   icon,
   label,
   pressed,
+  thumb,
   ...props
-}: ComponentProps<"button"> & { icon: "rows-2" | "columns-2"; label: string; pressed: boolean }) {
+}: ComponentProps<"button"> & { icon: "rows-2" | "columns-2"; label: string; pressed: boolean; thumb: string }) {
+  const reduced = useReducedMotion();
   return (
     <button
       type="button"
@@ -174,8 +184,17 @@ function LayoutButton({
       title={label}
       aria-pressed={pressed}
       {...props}
-      className="flex size-6 items-center justify-center rounded-sm text-muted enabled:hover:text-foreground disabled:opacity-50 aria-pressed:bg-background aria-pressed:text-foreground dark:aria-pressed:bg-foreground/12"
+      className="relative isolate flex size-6 items-center justify-center rounded-md text-muted transition-colors enabled:hover:text-foreground disabled:opacity-50 aria-pressed:text-foreground"
     >
+      {pressed && (
+        <motion.span
+          aria-hidden
+          layoutId={thumb}
+          layoutDependency={pressed}
+          transition={reduced ? { duration: 0 } : motionTokens.spring.snappy}
+          className="thumb absolute inset-0 -z-1"
+        />
+      )}
       <Icon name={icon} className="size-3.5" />
     </button>
   );
@@ -186,7 +205,7 @@ function NameTrigger({ className, children, ...props }: ComponentProps<typeof Me
     <MenuTrigger
       {...props}
       className={cn(
-        "flex h-6 min-w-14 items-center gap-1.5 rounded-md px-1.75 text-xs font-medium hover:bg-surface-muted aria-expanded:bg-surface-muted",
+        "flex h-6 min-w-14 items-center gap-1.5 rounded-md px-2 text-xs font-medium hover:bg-hover aria-expanded:bg-selected",
         className,
       )}
     >
@@ -220,7 +239,7 @@ function ScopeMenu({
   const name = t(scopeName(scope, snapshot.commits));
   return (
     <Menu>
-      <NameTrigger aria-label={t("Diff scope: {name}", { name })} className={cn("bg-surface-muted", className)}>
+      <NameTrigger aria-label={t("Diff scope: {name}", { name })} className={cn("bg-selected", className)}>
         {name}
       </NameTrigger>
       <MenuContent align="start">
@@ -331,7 +350,10 @@ function More({ onFind, markWhitespace, onMarkWhitespace, review, evalDisabled, 
         ref={trigger}
         aria-label={t("More diff actions")}
         title={t("More diff actions")}
-        className="flex size-7 flex-none items-center justify-center rounded-md text-secondary hover:bg-surface-muted hover:text-foreground aria-expanded:bg-surface-muted"
+        className={cn(
+          buttonClass({ variant: "ghost", size: "icon-sm" }),
+          "flex-none aria-expanded:bg-selected aria-expanded:text-foreground",
+        )}
       >
         <Icon name="ellipsis" className="size-3.5" />
       </MenuTrigger>

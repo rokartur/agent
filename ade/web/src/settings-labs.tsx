@@ -126,7 +126,9 @@ export function LabsSettings({
               className="settings-labs-warning"
             >
               <span className="settings-labs-mark">
-                <SettingsIcon name="flask-conical" />
+                <span className="grid glow">
+                  <SettingsIcon name="flask-conical" />
+                </span>
               </span>
               <h2 id="labs-warning-title">{t("Labs features are not stable")}</h2>
               <div id="labs-warning-description">

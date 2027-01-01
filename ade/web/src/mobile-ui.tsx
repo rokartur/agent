@@ -1,5 +1,6 @@
 // Small parts every screen of the paired device uses: the screen's heading with Back, the offline label of saved
 // answers, and copying where the clipboard API is missing.
+import { Button } from "@rokartur/ui/button";
 import { cn } from "cn";
 import { useEffect, useState, type ReactNode } from "react";
 import { Icon } from "./icon";
@@ -19,9 +20,9 @@ export function ScreenTitle({
   return (
     <div className="m-screen-head">
       {backable && (
-        <button type="button" className="m-icon-button" aria-label="Back" onClick={() => back(screen)}>
+        <Button variant="ghost" size="icon-sm" className="m-back" aria-label="Back" onClick={() => back(screen)}>
           <Icon name="arrow-left" />
-        </button>
+        </Button>
       )}
       <h1 className={cn("m-title", !backable && "m-title-root")}>{children}</h1>
       {actions && <div className="m-screen-actions">{actions}</div>}

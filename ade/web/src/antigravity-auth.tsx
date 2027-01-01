@@ -80,7 +80,7 @@ export function AntigravityAuth({ entry, account, auth, locked, onSignedIn, onAu
           onValueChange={(method) => edit({ method, project: "", location: "", key: "" })}
         >
           <SelectControl>
-            <SelectTrigger className="w-auto gap-1 px-2" aria-label="Antigravity sign-in method" />
+            <SelectTrigger className="w-auto" aria-label="Antigravity sign-in method" />
             <SelectPopup />
           </SelectControl>
         </SelectRoot>
@@ -131,6 +131,7 @@ export function AntigravityAuth({ entry, account, auth, locked, onSignedIn, onAu
         </p>
         <Button
           size="sm"
+          variant="secondary"
           className="self-start"
           loading={save.isPending}
           disabled={!draft}

@@ -71,13 +71,9 @@ export function BotsPages({
     >
       <div className="bots-close">
         <Tip label={t("Close")} keys="escape">
-          <button
-            aria-label={t("Close")}
-            onClick={close}
-            className="rounded-md p-1.5 text-secondary hover:bg-surface-muted hover:text-foreground"
-          >
+          <Button variant="ghost" size="icon-sm" aria-label={t("Close")} onClick={close}>
             <Icon name="close" />
-          </button>
+          </Button>
         </Tip>
       </div>
       <Page key={key} place={place} view={bots.data} now={now} go={go} close={close} openSession={openSession} />

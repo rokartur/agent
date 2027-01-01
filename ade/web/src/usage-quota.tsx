@@ -94,7 +94,7 @@ export function UsageProviders() {
       ))}
       {url !== null && (
         <form
-          className="grid gap-2 rounded-lg border border-border p-3"
+          className="grid gap-2 rounded-panel border border-border p-3"
           onSubmit={(event) => {
             event.preventDefault();
             if (!change.isPending) change.mutate(null);

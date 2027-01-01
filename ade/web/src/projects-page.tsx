@@ -3,6 +3,7 @@
 import { ProjectIconPicker } from "./project-icon-picker";
 import { Button } from "@rokartur/ui/button";
 import { Input } from "@rokartur/ui/input";
+import { RowLight } from "@rokartur/ui/row-light";
 import { invoke } from "@tauri-apps/api/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useState } from "react";
@@ -71,7 +72,7 @@ export function ProjectsPage({ selected: first, close }: { selected: string | un
       }}
     >
       <header className="flex items-end gap-2">
-        <h1 className="flex-1 text-lg font-medium">{t("Projects")}</h1>
+        <h1 className="flex-1 text-lg font-semibold">{t("Projects")}</h1>
         {/* shortcut: a typed path stands in for the folder picker until the Tauri app has a native dialog. */}
         <Input label="Folder" value={folder} onChange={(event) => setFolder(event.target.value)} className="w-96" />
         <Button variant="secondary" disabled={!folder.trim()} onClick={() => void add()}>
@@ -83,7 +84,8 @@ export function ProjectsPage({ selected: first, close }: { selected: string | un
       </header>
       {(error || shown?.error) && <p className="text-sm text-danger">{error || shown?.error}</p>}
       <div className="flex min-h-0 flex-1 gap-4">
-        <nav aria-label="Project list" className="flex w-56 flex-none flex-col gap-0.5 overflow-y-auto">
+        <nav aria-label="Project list" className="relative flex w-56 flex-none flex-col gap-0.5 overflow-y-auto">
+          <RowLight className="bg-selected" />
           {[list, archive].map((query, index) => (
             <div key={index} className="flex flex-col gap-0.5">
               {index === 1 && !!query.data?.length && (
@@ -94,8 +96,9 @@ export function ProjectsPage({ selected: first, close }: { selected: string | un
                 <button
                   key={project.path}
                   aria-current={project.path === selected ? "true" : undefined}
+                  data-active={project.path === selected || undefined}
                   onClick={() => setSelected(project.path)}
-                  className="flex flex-col rounded-md px-2 py-1 text-left aria-current:bg-surface-muted"
+                  className="relative flex flex-col rounded-md px-2 py-1 text-left not-data-active:hover:bg-hover focus-visible:[--focus-outline-offset:-2px]"
                 >
                   <span className="truncate text-sm">{project.name}</span>
                   <span className="truncate text-xs text-secondary">{project.path}</span>

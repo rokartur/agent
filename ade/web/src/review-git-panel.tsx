@@ -1,3 +1,4 @@
+import { Badge } from "@rokartur/ui/badge";
 import { Button } from "@rokartur/ui/button";
 import type { ReviewFile } from "@rokartur/ui/diff-review";
 import { cn } from "cn";
@@ -40,7 +41,7 @@ export function ReviewGitSidebar({
         <div className="flex items-center gap-1 px-1">
           <Button
             variant="ghost"
-            size="sm"
+            size="xs"
             disabled={busy || unstagedFiles.length === 0}
             onClick={() => onStageAll(true)}
           >
@@ -48,7 +49,7 @@ export function ReviewGitSidebar({
           </Button>
           <Button
             variant="ghost"
-            size="sm"
+            size="xs"
             disabled={busy || stagedFiles.length === 0}
             onClick={() => onStageAll(false)}
           >
@@ -59,7 +60,7 @@ export function ReviewGitSidebar({
 
       {stagedFiles.length > 0 && (
         <section aria-label="Staged files" className="flex flex-col gap-0.5">
-          <div className="flex items-center justify-between px-1 py-0.5 text-[11px] font-medium text-secondary">
+          <div className="flex items-center justify-between px-1 py-0.5 text-2xs font-medium text-muted">
             <span>Staged</span>
             <span>{stagedFiles.length}</span>
           </div>
@@ -86,7 +87,7 @@ export function ReviewGitSidebar({
 
       {unstagedFiles.length > 0 && (
         <section aria-label="Unstaged files" className="flex flex-col gap-0.5">
-          <div className="flex items-center justify-between px-1 py-0.5 text-[11px] font-medium text-secondary">
+          <div className="flex items-center justify-between px-1 py-0.5 text-2xs font-medium text-muted">
             <span>Unstaged</span>
             <span>{unstagedFiles.length}</span>
           </div>
@@ -149,10 +150,13 @@ function FileTree({
       {[...folders].map(([name, group]) => (
         <details key={name} open>
           <summary
-            className="flex min-w-0 list-none items-center gap-1 rounded-sm px-1 py-1 text-secondary"
+            className="flex min-w-0 list-none items-center gap-1 rounded-md px-1 py-1 text-secondary hover:bg-hover hover:text-foreground"
             title={name}
           >
-            <Icon name="chevron-right" className="size-3 flex-none in-[details[open]>summary]:rotate-90" />
+            <Icon
+              name="chevron-right"
+              className="size-3 flex-none transition-transform in-[details[open]>summary]:rotate-90"
+            />
             <span className="truncate">{name}</span>
           </summary>
           <div className="ms-2 border-s border-border ps-1">
@@ -194,7 +198,7 @@ function FileRow({
 }) {
   const t = useTranslation();
   const badge = file.conflicted
-    ? { text: "U", cls: "text-danger font-semibold" }
+    ? { text: "U", cls: "text-danger font-medium" }
     : file.untracked
       ? { text: "?", cls: "text-secondary" }
       : checked
@@ -202,7 +206,7 @@ function FileRow({
         : { text: file.worktree_status.trim() || "M", cls: "text-warning" };
 
   return (
-    <div className="group flex flex-col rounded px-1 py-1 hover:bg-surface-muted">
+    <div className="group flex flex-col rounded-md px-1 py-1 hover:bg-hover">
       <div className="flex items-center gap-1.5">
         <input
           type="checkbox"
@@ -210,9 +214,9 @@ function FileRow({
           checked={checked}
           disabled={busy || file.conflicted}
           onChange={onToggleStage}
-          className="size-3.5 shrink-0 accent-current"
+          className="shrink-0"
         />
-        <span className={`w-3 shrink-0 text-center font-mono text-[11px] ${badge.cls}`}>{badge.text}</span>
+        <span className={`w-3 shrink-0 text-center font-mono text-2xs ${badge.cls}`}>{badge.text}</span>
         <button
           type="button"
           onClick={onSelect}
@@ -223,34 +227,33 @@ function FileRow({
           {file.path.split("/").at(-1)}
         </button>
         {(additions > 0 || deletions > 0) && (
-          <span className="shrink-0 font-mono text-[10px] text-secondary">
+          <span className="shrink-0 font-mono text-2xs text-secondary">
             {additions > 0 ? `+${additions}` : ""}
             {additions > 0 && deletions > 0 ? " " : ""}
             {deletions > 0 ? `-${deletions}` : ""}
           </span>
         )}
         {onRequestDiscard && !file.conflicted && !confirmingDiscard && (
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="icon-2xs"
             disabled={busy}
             aria-label={`Discard ${file.path}`}
             title={file.untracked ? "Delete untracked file" : "Discard unstaged changes"}
             onClick={onRequestDiscard}
-            className="shrink-0 rounded p-0.5 text-muted opacity-0 hover:text-danger group-hover:opacity-100 focus:opacity-100"
+            className="-my-0.5 flex-none opacity-0 group-hover:opacity-100 hover:text-danger focus:opacity-100 not-group-hover:disabled:opacity-0"
           >
             <Icon name="undo-2" className="size-3" />
-          </button>
+          </Button>
         )}
       </div>
       {confirmingDiscard && onConfirmDiscard && onCancelDiscard && (
-        <div className="mt-1 flex items-center justify-end gap-1 pl-5">
-          <span className="mr-auto text-[11px] text-danger">
-            {file.untracked ? "Delete file?" : "Discard changes?"}
-          </span>
-          <Button variant="ghost" size="sm" onClick={onCancelDiscard}>
+        <div className="mt-1 flex items-center justify-end gap-1 pl-1">
+          <span className="mr-auto text-2xs text-danger">{file.untracked ? "Delete file?" : "Discard changes?"}</span>
+          <Button variant="ghost" size="xs" onClick={onCancelDiscard}>
             {t("Cancel")}
           </Button>
-          <Button variant="danger" size="sm" disabled={busy} onClick={onConfirmDiscard}>
+          <Button variant="danger-solid" size="xs" disabled={busy} onClick={onConfirmDiscard}>
             {t("Confirm")}
           </Button>
         </div>
@@ -262,7 +265,7 @@ function FileRow({
 const STATUS: Record<ReviewFile["status"], [IconName, string]> = {
   added: ["file-plus", "text-success"],
   deleted: ["file-minus", "text-danger"],
-  renamed: ["file-symlink", "text-accent"],
+  renamed: ["file-symlink", "text-accent-ink"],
   modified: ["diff", "text-muted"],
 };
 
@@ -324,15 +327,16 @@ export function ReviewFileActionsStrip({
           data-testid={`review-file-actions-${path}`}
           className="flex h-8 items-center gap-1.5 bg-background pr-3 pl-2 text-xs"
         >
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="icon-2xs"
             aria-expanded={expanded}
             aria-label={`${expanded ? "Collapse" : "Expand"} ${path}`}
             onClick={onToggle}
-            className="flex size-5 flex-none items-center justify-center rounded-md text-muted hover:bg-surface-muted"
+            className="flex-none text-muted"
           >
             <Icon name="chevron-right" className={cn("size-3.5 transition-transform", expanded && "rotate-90")} />
-          </button>
+          </Button>
           <span className="flex min-w-0 items-center gap-2">
             <Icon name={STATUS[file.status][0]} className={cn("size-4 flex-none", STATUS[file.status][1])} />
             <span className="flex min-w-0" title={path}>
@@ -346,26 +350,22 @@ export function ReviewFileActionsStrip({
             label={`Copy path ${path}`}
             title={copied ? t("Copied") : t("Copy path")}
             onClick={() => void copyPath()}
-            className="size-5 min-h-5 text-muted"
+            className="text-muted"
           />
           {fileStatus?.conflicted && (
-            <span className="flex-none rounded bg-danger/15 px-1.5 py-0.5 text-[11px] font-medium text-danger">
+            <Badge tone="danger" className="flex-none">
               Conflicted
-            </span>
+            </Badge>
           )}
-          {fileStatus?.staged && fileStatus.unstaged && (
-            <span className="flex-none rounded bg-surface-muted px-1.5 py-0.5 text-[11px] text-secondary">
-              Partially staged
-            </span>
-          )}
+          {fileStatus?.staged && fileStatus.unstaged && <Badge className="flex-none">Partially staged</Badge>}
           {agentLines && agentLines.length > 0 && (
-            <span
+            <Badge
               data-testid={`agent-attribution-${path}`}
-              className="flex-none rounded bg-surface-muted px-1.5 py-0.5 text-[11px] text-secondary"
+              className="flex-none"
               title={`Agent-authored lines: ${agentLines.join(", ")}`}
             >
-              Agent: {plural(agentLines.length, "line")}
-            </span>
+              {`Agent: ${plural(agentLines.length, "line")}`}
+            </Badge>
           )}
           <span className="flex-1" />
           {canStageWhole && (fileStatus?.unstaged || fileStatus?.untracked) && (
@@ -381,7 +381,7 @@ export function ReviewFileActionsStrip({
           {file.binary ? (
             <span className="flex-none text-muted">Binary</span>
           ) : (
-            <span className="flex flex-none gap-1 font-mono text-[11px] tabular-nums">
+            <span className="flex flex-none gap-1 font-mono text-2xs tabular-nums">
               <span className="text-success">+{file.added.toLocaleString()}</span>
               <span className="text-danger">−{file.removed.toLocaleString()}</span>
             </span>
@@ -390,65 +390,62 @@ export function ReviewFileActionsStrip({
       )}
       {hunk && (
         <div role="group" aria-label={`Hunk actions for ${path}`} className="flex px-3 py-1 text-xs">
-          <span className="inline-flex items-center gap-0.5 rounded border border-border bg-background px-1 py-0.5">
-            <span className="px-1 font-mono text-[10px] text-secondary">
+          <span className="inline-flex items-center gap-0.5 rounded-control border border-border bg-surface p-0.5">
+            <span className="px-1.5 font-mono text-2xs text-secondary">
               H{hunk.index + 1} (L{hunk.newStart})
             </span>
             {canStageHunk && (
-              <button
-                type="button"
+              <Button
+                variant="ghost"
+                size="xs"
                 disabled={busy}
                 aria-label={`Stage hunk ${hunk.index + 1} in ${path}`}
                 onClick={() => onApplyHunk(hunk.hunkPatch, "stage")}
-                className="rounded px-1.5 py-0.5 text-[11px] text-foreground hover:bg-surface-muted disabled:opacity-50"
               >
                 Stage
-              </button>
+              </Button>
             )}
             {canUnstageHunk && (
-              <button
-                type="button"
+              <Button
+                variant="ghost"
+                size="xs"
                 disabled={busy}
                 aria-label={`Unstage hunk ${hunk.index + 1} in ${path}`}
                 onClick={() => onApplyHunk(hunk.hunkPatch, "unstage")}
-                className="rounded px-1.5 py-0.5 text-[11px] text-foreground hover:bg-surface-muted disabled:opacity-50"
               >
                 Unstage
-              </button>
+              </Button>
             )}
             {canDiscardHunk &&
               (confirmDiscardHunk === hunk.index ? (
                 <>
-                  <button
-                    type="button"
+                  <Button
+                    variant="danger-solid"
+                    size="xs"
                     disabled={busy}
                     aria-label={`Confirm discard hunk ${hunk.index + 1} in ${path}`}
                     onClick={() => {
                       setConfirmDiscardHunk(null);
                       onApplyHunk(hunk.hunkPatch, "discard");
                     }}
-                    className="rounded bg-danger px-1.5 py-0.5 text-[11px] text-white"
                   >
                     {t("Confirm")}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDiscardHunk(null)}
-                    className="rounded px-1 py-0.5 text-[11px] text-secondary hover:bg-surface-muted"
-                  >
+                  </Button>
+                  <Button variant="ghost" size="xs" onClick={() => setConfirmDiscardHunk(null)}>
                     {t("Cancel")}
-                  </button>
+                  </Button>
                 </>
               ) : (
-                <button
-                  type="button"
+                <Button
+                  variant="ghost"
+                  size="xs"
                   disabled={busy}
                   aria-label={`Discard hunk ${hunk.index + 1} in ${path}`}
                   onClick={() => setConfirmDiscardHunk(hunk.index)}
-                  className="rounded px-1.5 py-0.5 text-[11px] text-danger hover:bg-danger/10 disabled:opacity-50"
+                  className="text-danger hover:bg-danger/10 hover:text-danger"
                 >
                   {t("Discard")}
-                </button>
+                </Button>
               ))}
           </span>
         </div>

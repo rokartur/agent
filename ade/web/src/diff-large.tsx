@@ -275,7 +275,7 @@ export function LargeDiffFiles({
             >
               {controls(file, block, () => setOpen((old) => new Map(old).set(file.id, !expanded)))}
               {gap > 0 && (
-                <p className="flex h-6 items-center bg-foreground/3 px-3 text-[11px] leading-4 text-foreground/50">
+                <p className="flex h-6 items-center bg-foreground/3 px-3 text-2xs text-muted">
                   {plural(gap, "unmodified line")}
                 </p>
               )}

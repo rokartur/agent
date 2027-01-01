@@ -13,6 +13,7 @@ import {
 } from "@rokartur/ui/command-palette";
 import { Dialog, DialogPopup, DialogTitle } from "@rokartur/ui/dialog";
 import { UiHostProvider } from "@rokartur/ui/host";
+import { motionTokens } from "@rokartur/ui/motion";
 import {
   ToastStackAction,
   ToastStackClose,
@@ -23,9 +24,22 @@ import {
   useToastStack,
 } from "@rokartur/ui/toast-stack";
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Component, StrictMode, Suspense, lazy, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { motion, useReducedMotion } from "motion/react";
+import {
+  Component,
+  StrictMode,
+  Suspense,
+  lazy,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { createRoot } from "react-dom/client";
-import { installAppearance } from "./appearance";
+import { appearanceSnapshot, installAppearance, subscribeAppearance } from "./appearance";
+import { setReducedMotion } from "./native";
 import { Icon } from "./icon";
 import type { IconName } from "../icons";
 import { searchSessions, sidebar, type Row } from "./ipc";
@@ -84,7 +98,7 @@ export function mount(root: HTMLElement) {
             <WidgetCardOnDevice value={ThreadWidgetCard}>
               <App />
             </WidgetCardOnDevice>
-            <ToastStackViewport label="Notifications">
+            <ToastStackViewport label="Notifications" className="m-toasts">
               <ToastStackIcon />
               <ToastStackText />
               <ToastStackAction />
@@ -99,6 +113,7 @@ export function mount(root: HTMLElement) {
 }
 
 function App() {
+  setReducedMotion(useSyncExternalStore(subscribeAppearance, () => appearanceSnapshot().reducedMotion));
   const connection = useConnection();
   const known = useKnown();
   const { code, crash } = useRuntime();
@@ -431,22 +446,36 @@ function Main({ screen, wide, create }: { screen: Screen; wide: boolean; create:
 function BottomNav({ screen }: { screen: Screen }) {
   return (
     <nav className="m-tabs" aria-label="Main">
-      {NAV.map((item) => {
-        const current = item.match.includes(screen.name);
-        return (
-          <button
-            key={item.label}
-            type="button"
-            className="m-tab"
-            aria-current={current ? "page" : undefined}
-            onClick={() => go(item.screen)}
-          >
-            <Icon name={item.icon} />
-            <span>{item.label}</span>
-          </button>
-        );
-      })}
+      {NAV.map((item) => (
+        <NavItem key={item.label} className="m-tab" item={item} current={item.match.includes(screen.name)} />
+      ))}
     </nav>
+  );
+}
+
+function NavItem({ className, item, current }: { className: string; item: (typeof NAV)[number]; current: boolean }) {
+  const reduced = useReducedMotion();
+  return (
+    <button
+      type="button"
+      className={className}
+      aria-current={current ? "page" : undefined}
+      onClick={() => go(item.screen)}
+    >
+      <span className="m-tab-icon">
+        {current && (
+          <motion.span
+            layoutId="m-tab-light"
+            className="m-tab-light"
+            transition={reduced ? { duration: 0 } : motionTokens.spring.snappy}
+          />
+        )}
+        <span className="m-tab-glyph">
+          <Icon name={item.icon} className="size-5" />
+        </span>
+      </span>
+      <span>{item.label}</span>
+    </button>
   );
 }
 
@@ -454,19 +483,14 @@ function Rail({ screen, openPalette }: { screen: Screen; openPalette: () => void
   return (
     <nav className="m-rail" aria-label="Main">
       {NAV.map((item) => (
-        <button
-          key={item.label}
-          type="button"
-          className="m-rail-item"
-          aria-current={item.match.includes(screen.name) ? "page" : undefined}
-          onClick={() => go(item.screen)}
-        >
-          <Icon name={item.icon} />
-          <span>{item.label}</span>
-        </button>
+        <NavItem key={item.label} className="m-rail-item" item={item} current={item.match.includes(screen.name)} />
       ))}
       <button type="button" className="m-rail-item" onClick={openPalette}>
-        <Icon name="search" />
+        <span className="m-tab-icon">
+          <span className="m-tab-glyph">
+            <Icon name="search" className="size-5" />
+          </span>
+        </span>
         <span>Search</span>
       </button>
     </nav>
@@ -499,7 +523,7 @@ function ConnectionBar() {
   } else if (connection.state === "connecting" && known) {
     lines.push(
       <div key="connecting" className="m-banner" data-tone="info" role="status">
-        <Icon name="loader" />
+        <Icon name="loader" className="animate-spin" />
         <span className="m-banner-text">Connecting to {known.host.name}…</span>
       </div>,
     );
@@ -621,7 +645,7 @@ function MobilePalette({ open, close, rows, apple, session, create }: PalettePro
   };
   return (
     <Dialog open={open} onOpenChange={(shown) => !shown && close()}>
-      <DialogPopup className="m-palette w-[36rem] max-w-[94vw] p-0">
+      <DialogPopup size="lg" className="p-0">
         <DialogTitle className="sr-only">Command palette</DialogTitle>
         {open && (
           <CommandPaletteRoot autoFocus items={items} onClose={close} onSelect={pick}>

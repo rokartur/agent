@@ -52,7 +52,7 @@ export function MicrophoneTests({ project, blocked }: { project?: string; blocke
   };
   return (
     <section className="flex flex-col gap-2" aria-label={t("Microphone tests")}>
-      <h2 className="text-sm font-medium">{t("Microphone priority")}</h2>
+      <h2 className="text-sm font-semibold">{t("Microphone priority")}</h2>
       <p className="text-xs text-secondary">
         {t(
           "Local models and audio recordings use the first connected microphone, then the system default. Apple Speech uses the system default.",
@@ -118,7 +118,11 @@ export function MicrophoneTests({ project, blocked }: { project?: string; blocke
             </Button>
           ))}
       </div>
-      {devices.error && <p role="alert">{String(devices.error)}</p>}
+      {devices.error && (
+        <p role="alert" className="text-sm break-words text-danger">
+          {String(devices.error)}
+        </p>
+      )}
       {devices.data?.length === 0 && <p role="status">{t("No microphones detected.")}</p>}
       <p className="text-xs text-secondary">
         {t("The 10-second microphone test stays on this device. Only the transcription test uses a speech engine.")}
@@ -156,7 +160,11 @@ export function MicrophoneTests({ project, blocked }: { project?: string; blocke
           </>
         )}
       </div>
-      {mine && state.error && <p role="alert">{state.error.message}</p>}
+      {mine && state.error && (
+        <p role="alert" className="text-sm break-words text-danger">
+          {state.error.message}
+        </p>
+      )}
       {text && <p role="status">{text}</p>}
       {playback && <audio controls src={playback} aria-label={t("Test recording")} />}
     </section>

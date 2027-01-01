@@ -3,7 +3,9 @@
 import { Badge } from "@rokartur/ui/badge";
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
+import { Input } from "@rokartur/ui/input";
 import { useHotkey } from "@tanstack/react-hotkeys";
+import { cn } from "cn";
 import { composing } from "./keys";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -126,8 +128,8 @@ export function EnvironmentPicker({
   };
 
   const data = view.data;
-  const row =
-    "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-surface-muted disabled:opacity-60 disabled:hover:bg-transparent";
+  const line = (on: boolean) =>
+    cn("row w-full text-left disabled:opacity-50", on ? "bg-selected opacity-100" : "enabled:hover:bg-hover");
   return (
     <Dialog
       open
@@ -140,10 +142,7 @@ export function EnvironmentPicker({
         } else close();
       }}
     >
-      <DialogPopup
-        className="w-[32rem] max-w-[94vw]"
-        initialFocus={current ? () => list.current?.querySelector("button:enabled") ?? null : undefined}
-      >
+      <DialogPopup initialFocus={current ? () => list.current?.querySelector("button:enabled") ?? null : undefined}>
         <DialogHeader title="Start a session on" description="Sessions reach your other computers over your tailnet." />
         <DialogBody>
           {error && (
@@ -159,16 +158,14 @@ export function EnvironmentPicker({
                 if (name.trim()) void save(name.trim(), false);
               }}
             >
-              <label className="grid flex-1 gap-1 text-sm">
-                Tailscale name
-                <input
-                  autoFocus
-                  className="rounded-md border border-border px-2 py-1"
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                  disabled={!!busy}
-                />
-              </label>
+              <Input
+                label="Tailscale name"
+                autoFocus
+                className="flex-1"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                disabled={!!busy}
+              />
               <Button type="submit" disabled={!!busy || !name.trim()}>
                 {t("Save")}
               </Button>
@@ -178,7 +175,7 @@ export function EnvironmentPicker({
             ref={list}
             aria-label={t("Environments")}
             hidden={name !== null}
-            className={name !== null ? "hidden" : "grid gap-1"}
+            className={name !== null ? "hidden" : "grid gap-0.5"}
             onBlur={() => arm(null)}
             onKeyDown={(event) => {
               if (event.key.toLowerCase() !== "d") arm(null);
@@ -207,7 +204,7 @@ export function EnvironmentPicker({
                 data-host={LOCAL}
                 aria-disabled={current === LOCAL}
                 onClick={() => void pick(LOCAL)}
-                className={row}
+                className={line(current === LOCAL)}
               >
                 <EnvironmentIcon name="" fallback="laptop" className="size-4 shrink-0" />
                 <span className="min-w-0 flex-1 truncate">{t("This computer")}</span>
@@ -234,7 +231,7 @@ export function EnvironmentPicker({
                       onClick={() => {
                         if (!asking && !view.isError && host.online) void pick(host.name ?? host.id);
                       }}
-                      className={row}
+                      className={line(!!current && current === host.name)}
                     >
                       <EnvironmentIcon name={host.icon} fallback="desktop" className="size-4 shrink-0" />
                       <span className="min-w-0 flex-1 truncate">{host.label}</span>
@@ -252,7 +249,7 @@ export function EnvironmentPicker({
               })}
             {data && (data.balancing || data.default_environment === AUTO) && (
               <li>
-                <button type="button" disabled={Boolean(busy)} onClick={() => void pick(AUTO)} className={row}>
+                <button type="button" disabled={Boolean(busy)} onClick={() => void pick(AUTO)} className={line(false)}>
                   <EnvironmentIcon name="cloud" fallback="cloud" className="size-4 shrink-0" />
                   <span className="min-w-0 flex-1 truncate">Least busy computer</span>
                   <span className="text-xs text-secondary">{busy === AUTO ? "Asking…" : "Load balancing"}</span>
@@ -263,7 +260,7 @@ export function EnvironmentPicker({
               <li>
                 <button
                   type="button"
-                  className={row}
+                  className={line(false)}
                   disabled={!!busy || asking}
                   onClick={() => {
                     setName("");

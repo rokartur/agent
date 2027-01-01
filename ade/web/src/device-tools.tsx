@@ -55,7 +55,7 @@ export function rotateDevice(host: string, device: string) {
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section aria-label={title} className="flex flex-col gap-2 border-b border-border py-3 last:border-b-0">
-      <h3 className="text-xs font-medium uppercase tracking-wide text-secondary">{title}</h3>
+      <h3 className="text-xs font-medium text-secondary">{title}</h3>
       {children}
     </section>
   );
@@ -124,15 +124,9 @@ export function DeviceTools({
     <aside aria-label="Device tools" className="device-tools">
       <header className="flex items-center gap-2 pb-1">
         <h2 className="flex-1 text-sm font-medium">{t("Tools")}</h2>
-        <button
-          type="button"
-          aria-label="Close tools"
-          title="Close tools"
-          onClick={onClose}
-          className="rounded-md p-1 text-secondary hover:bg-surface-muted"
-        >
+        <Button variant="ghost" size="icon-xs" aria-label="Close tools" title="Close tools" onClick={onClose}>
           <Icon name="close" />
-        </button>
+        </Button>
       </header>
       {error && (
         <p role="alert" className="text-xs text-danger">
@@ -252,7 +246,12 @@ function LocationSection({ act, clear }: { act: Act; clear: boolean }) {
         />
       </div>
       <div className="flex gap-2">
-        <Button size="sm" disabled={!parsed} onClick={() => parsed && void act({ type: "set_location", ...parsed })}>
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={!parsed}
+          onClick={() => parsed && void act({ type: "set_location", ...parsed })}
+        >
           Set
         </Button>
         {clear && (
@@ -327,7 +326,12 @@ function LinkSection({ act }: { act: Act }) {
         onChange={(event) => setUrl(event.target.value)}
       />
       <div>
-        <Button size="sm" disabled={!validUrl(url)} onClick={() => void act({ type: "open_url", url: url.trim() })}>
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={!validUrl(url)}
+          onClick={() => void act({ type: "open_url", url: url.trim() })}
+        >
           {t("Open")}
         </Button>
       </div>
@@ -351,6 +355,7 @@ function AppSection({ foreground, act }: { foreground: string; act: Act }) {
       <div className="flex gap-2">
         <Button
           size="sm"
+          variant="secondary"
           disabled={!validAppId(target)}
           onClick={() => void act({ type: "launch_app", app_id: target })}
         >
@@ -390,6 +395,7 @@ function PushSection({ foreground, act }: { foreground: string; act: Act }) {
       <div>
         <Button
           size="sm"
+          variant="secondary"
           disabled={!validAppId(target) || payload.trim() === ""}
           onClick={() => void act({ type: "send_push", app_id: target, payload })}
         >

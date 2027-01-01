@@ -1,4 +1,5 @@
 import { Dialog, DialogHeader, DialogBody, DialogPopup } from "@rokartur/ui/dialog";
+import { SearchField } from "@rokartur/ui/search-field";
 import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { sessionAction, type SessionReply } from "./ipc";
@@ -81,10 +82,7 @@ export function SessionAccounts({
         if (!shown) close();
       }}
     >
-      <DialogPopup
-        className="w-[36rem] max-w-[94vw]"
-        initialFocus={() => list.current?.querySelector("button") ?? null}
-      >
+      <DialogPopup size="lg" initialFocus={() => list.current?.querySelector("button") ?? null}>
         <DialogHeader
           title="/account"
           description="Enter selects for this session. Shift+↑ and Shift+↓ change priority. Tab refreshes usage."
@@ -96,6 +94,12 @@ export function SessionAccounts({
               if (composing(event.nativeEvent) || event.ctrlKey || event.metaKey || event.altKey) return;
               if (!["ArrowUp", "ArrowDown", "Tab", "Enter"].includes(event.key)) return;
               if (event.key === "Tab" && event.shiftKey) return;
+              if (
+                event.key === "Enter" &&
+                event.target instanceof HTMLButtonElement &&
+                !list.current?.contains(event.target)
+              )
+                return;
               event.preventDefault();
               event.stopPropagation();
               if (!row || pending || busy) return;
@@ -112,14 +116,13 @@ export function SessionAccounts({
               else focus(Math.max(0, Math.min(visible.length - 1, index + (up ? -1 : 1))));
             }}
           >
-            <input
-              type="search"
-              aria-label="Filter accounts"
-              className="w-full rounded-md border p-2 text-sm"
+            <SearchField
+              label="Filter accounts"
+              hideLabel
               placeholder="Filter accounts"
               value={query}
-              onChange={(event) => {
-                filter(event.target.value);
+              onValueChange={(value) => {
+                filter(value);
                 select(0);
               }}
             />
@@ -128,7 +131,7 @@ export function SessionAccounts({
                 <button
                   key={account.command}
                   tabIndex={i === index ? 0 : -1}
-                  className="block w-full rounded-md p-2 text-start text-sm hover:bg-surface-muted focus-visible:bg-surface-muted"
+                  className="block w-full rounded-md p-2 text-start text-sm [--focus-outline-offset:-2px] hover:bg-hover focus-visible:bg-selected active:bg-surface-pressed"
                   onFocus={() => select(i)}
                   onClick={() => {
                     if (!busy && !pending) run(account.command);

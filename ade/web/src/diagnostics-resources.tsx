@@ -113,8 +113,8 @@ function IconStat({
 }) {
   return (
     <div className="group min-w-0 px-4 py-4 sm:px-5">
-      <div className="diagnostics-3xs flex items-center gap-2 font-semibold uppercase tracking-widest text-muted/70">
-        <span className="flex text-muted/55 transition-colors group-hover:text-foreground/65">
+      <div className="text-2xs flex items-center gap-2 font-medium text-muted">
+        <span className="flex text-muted transition-colors group-hover:text-foreground/65">
           <DiagnosticsIcon name={icon} className="size-3.5" />
         </span>
         <span className="min-w-0 break-words">{label}</span>
@@ -128,7 +128,7 @@ function IconStat({
       >
         {value}
       </div>
-      {detail ? <div className="diagnostics-3xs mt-1.5 truncate text-muted/60">{detail}</div> : null}
+      {detail ? <div className="text-2xs mt-1.5 truncate text-muted">{detail}</div> : null}
     </div>
   );
 }
@@ -136,7 +136,7 @@ function IconStat({
 function MetricPair({ label, value }: { label: string; value: string }) {
   return (
     <div className="min-w-0">
-      <div className="diagnostics-3xs font-semibold uppercase tracking-widest text-muted/45">{label}</div>
+      <div className="text-2xs font-medium text-muted">{label}</div>
       <div className="truncate font-mono text-xs font-medium tabular-nums text-foreground/90">{value}</div>
     </div>
   );
@@ -157,10 +157,10 @@ function AggregateCard({
     <div className="relative overflow-hidden border-t border-border/60 px-4 py-4 first:border-t-0 sm:px-5 md:border-t-0 md:border-l md:first:border-l-0">
       <span className={cn("absolute inset-x-5 top-0 h-0.5 rounded-full opacity-75", accentClass)} />
       <div className="flex items-center justify-between gap-3">
-        <div className="diagnostics-3xs font-semibold uppercase tracking-widest text-muted/75">{label}</div>
-        <div className="diagnostics-3xs rounded-md bg-surface-muted/55 px-1.5 py-0.5 font-mono tabular-nums text-muted/70">
+        <div className="text-2xs font-medium text-muted">{label}</div>
+        <Badge size="sm" className="font-mono tabular-nums">
           {format.processes(aggregate.process_count)}
-        </div>
+        </Badge>
       </div>
       <div className="mt-3.5 grid grid-cols-2 gap-x-4 gap-y-2.5">
         <MetricPair label={t("CPU")} value={format.cpu(aggregate.cpu_percent)} />
@@ -200,16 +200,14 @@ export function ResourceMonitorSection({ snapshot }: { snapshot: Read<ResourceSn
     >
       <SettingsGroup>
         <div className="overflow-hidden rounded-[inherit]">
-          <div className="flex flex-col gap-3 border-b border-border/60 bg-linear-to-r from-surface-muted/45 via-surface-muted/20 to-transparent px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+          <div className="flex flex-col gap-3 border-b border-border/60 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
             <div>
-              <div className="diagnostics-3xs font-semibold uppercase tracking-widest text-muted/70">
-                {t("Agent system footprint")}
-              </div>
+              <div className="text-2xs font-medium text-muted">{t("Agent system footprint")}</div>
               <p className="mt-1 max-w-xl text-xs leading-relaxed text-muted">
                 {t("Live counters for the app, its agents, its terminals and its window processes.")}
               </p>
             </div>
-            <div className="diagnostics-3xs flex items-center gap-2 text-muted/65">
+            <div className="text-2xs flex items-center gap-2 text-muted">
               <span
                 className={cn(
                   "size-1.5 rounded-full",
@@ -290,7 +288,7 @@ export function ResourceMonitorSection({ snapshot }: { snapshot: Read<ResourceSn
             </div>
           ) : null}
           {data ? (
-            <div className="grid border-t border-border/60 bg-surface-muted/10 md:grid-cols-3">
+            <div className="grid border-t border-border/60 md:grid-cols-3">
               <AggregateCard
                 label={t("Backend + agents")}
                 accentClass="bg-success/80"
@@ -309,12 +307,9 @@ export function ResourceMonitorSection({ snapshot }: { snapshot: Read<ResourceSn
 function DetailRow({ label, value, valueClassName }: { label: string; value: ReactNode; valueClassName?: string }) {
   return (
     <div className="flex items-center justify-between gap-4 border-t border-border/50 py-2.5 first:border-t-0">
-      <span className="diagnostics-2xs text-muted/75">{label}</span>
+      <span className="text-2xs text-muted">{label}</span>
       <span
-        className={cn(
-          "diagnostics-2xs min-w-0 truncate text-right font-mono tabular-nums text-foreground/85",
-          valueClassName,
-        )}
+        className={cn("text-2xs min-w-0 truncate text-right font-mono tabular-nums text-foreground/85", valueClassName)}
       >
         {value}
       </span>
@@ -328,9 +323,7 @@ function HealthSource({ label, health }: { label: string; health: MonitorHealth 
     <div className="flex items-start justify-between gap-4 border-t border-border/50 py-3 first:border-t-0">
       <div className="min-w-0">
         <div className="text-sm font-medium text-foreground">{label}</div>
-        <div className="diagnostics-2xs mt-1 leading-relaxed text-muted/65">
-          {health.message ?? t("No reported errors")}
-        </div>
+        <div className="text-2xs mt-1 leading-relaxed text-muted">{health.message ?? t("No reported errors")}</div>
       </div>
       <MonitorBadge status={health.status} />
     </div>
@@ -339,8 +332,8 @@ function HealthSource({ label, health }: { label: string; health: MonitorHealth 
 
 function PanelTitle({ icon, children }: { icon: DiagnosticsIconName; children: ReactNode }) {
   return (
-    <div className="diagnostics-3xs mb-3 flex items-center gap-2 font-semibold uppercase tracking-widest text-muted/70">
-      <span className="flex size-6 items-center justify-center rounded-md bg-surface-muted/60">
+    <div className="text-2xs mb-3 flex items-center gap-2 font-medium text-muted">
+      <span className="flex size-6 items-center justify-center rounded-md bg-surface-muted">
         <DiagnosticsIcon name={icon} className="size-3.5" />
       </span>
       {children}
@@ -396,12 +389,12 @@ export function HostCollectionSection({
                 />
               </>
             ) : (
-              <div className="rounded-xl border border-dashed border-border/70 bg-surface-muted/20 px-4 py-5">
+              <div className="rounded-panel border border-dashed border-border px-4 py-5">
                 <div className="text-sm font-medium text-foreground">
                   {data ? t("Host power signals unavailable") : t("Waiting for host state.")}
                 </div>
                 {data ? (
-                  <p className="diagnostics-2xs mt-1.5 max-w-sm leading-relaxed text-muted/70">
+                  <p className="text-2xs mt-1.5 max-w-sm leading-relaxed text-muted">
                     {t(
                       "This system does not report its power source or CPU speed limit. Process telemetry remains fully active.",
                     )}
@@ -454,7 +447,7 @@ function ResourceHistoryChart({ buckets }: { buckets: readonly HistoryBucket[] }
   const maxIo = Math.max(1, ...buckets.map((bucket) => bucket.io_read_bytes + bucket.io_write_bytes));
   return (
     <div className="px-4 py-4 sm:px-5">
-      <div className="diagnostics-3xs mb-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-muted/65">
+      <div className="text-2xs mb-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-muted">
         <span className="inline-flex items-center gap-1.5">
           <span className="h-1.5 w-3 rounded-full bg-foreground/70" /> {t("CPU average")}
         </span>
@@ -465,7 +458,7 @@ function ResourceHistoryChart({ buckets }: { buckets: readonly HistoryBucket[] }
           <span className="h-1.5 w-3 rounded-full bg-warning/80" /> {t("I/O writes")}
         </span>
       </div>
-      <div className="flex h-32 items-end gap-1 overflow-hidden rounded-lg border border-border/40 bg-surface-muted/8 px-2 pt-3 pb-2">
+      <div className="flex h-32 items-end gap-1 overflow-hidden rounded-control bg-surface-muted/40 px-2 pt-3 pb-2">
         {buckets.map((bucket) => {
           const lines = [
             t("CPU avg {percent}", { percent: format.cpu(bucket.cpu_percent_average) }),
@@ -510,7 +503,7 @@ function ResourceHistoryChart({ buckets }: { buckets: readonly HistoryBucket[] }
   );
 }
 
-const HEAD = "diagnostics-thead diagnostics-3xs border-b border-border/60 uppercase tracking-widest text-muted/65";
+const HEAD = "diagnostics-thead text-2xs border-b border-border/60 text-muted";
 const NUMBER = "px-3 py-2 text-right font-mono tabular-nums";
 
 function HistoryProcessTable({ processes }: { processes: readonly ProcessSummary[] | null }) {
@@ -538,31 +531,31 @@ function HistoryProcessTable({ processes }: { processes: readonly ProcessSummary
           </colgroup>
           <thead className={HEAD}>
             <tr>
-              <th scope="col" className="px-4 py-2 font-semibold sm:pl-5">
+              <th scope="col" className="px-4 py-2 font-medium sm:pl-5">
                 {t("Process")}
               </th>
-              <th scope="col" className="px-3 py-2 font-semibold">
+              <th scope="col" className="px-3 py-2 font-medium">
                 {t("Category")}
               </th>
-              <th scope="col" className="px-3 py-2 text-right font-semibold">
+              <th scope="col" className="px-3 py-2 text-right font-medium">
                 {t("CPU Time")}
               </th>
-              <th scope="col" className="px-3 py-2 text-right font-semibold">
+              <th scope="col" className="px-3 py-2 text-right font-medium">
                 {t("Peak CPU")}
               </th>
-              <th scope="col" className="px-3 py-2 text-right font-semibold">
+              <th scope="col" className="px-3 py-2 text-right font-medium">
                 {t("Peak Mem")}
               </th>
-              <th scope="col" className="px-3 py-2 text-right font-semibold">
+              <th scope="col" className="px-3 py-2 text-right font-medium">
                 {t("Read")}
               </th>
-              <th scope="col" className="px-3 py-2 text-right font-semibold">
+              <th scope="col" className="px-3 py-2 text-right font-medium">
                 {t("Write")}
               </th>
-              <th scope="col" className="px-3 py-2 text-right font-semibold">
+              <th scope="col" className="px-3 py-2 text-right font-medium">
                 {t("Samples")}
               </th>
-              <th scope="col" className="px-3 py-2 text-right font-semibold sm:pr-5">
+              <th scope="col" className="px-3 py-2 text-right font-medium sm:pr-5">
                 {t("PID")}
               </th>
             </tr>
@@ -576,7 +569,7 @@ function HistoryProcessTable({ processes }: { processes: readonly ProcessSummary
               </tr>
             ) : null}
             {processes?.map((process) => (
-              <tr key={processKey(process)} className="hover:bg-surface-muted/20">
+              <tr key={processKey(process)} className="hover:bg-hover">
                 <td className="px-4 py-2 sm:pl-5">
                   <Tip label={process.command || process.name} code>
                     <span className="block truncate font-medium text-foreground">
@@ -584,7 +577,7 @@ function HistoryProcessTable({ processes }: { processes: readonly ProcessSummary
                     </span>
                   </Tip>
                 </td>
-                <td className="diagnostics-2xs truncate px-3 py-2 text-muted">{categoryLabel(process.category, t)}</td>
+                <td className="text-2xs truncate px-3 py-2 text-muted">{categoryLabel(process.category, t)}</td>
                 <td className={NUMBER}>{format.cpuTime(process.cpu_time_ms / 1_000)}</td>
                 <td className={NUMBER}>{format.cpu(process.cpu_percent_peak)}</td>
                 <td className={NUMBER}>{format.bytes(process.resident_bytes_peak)}</td>
@@ -670,15 +663,15 @@ function ProcessTreeName({
       style={{ paddingLeft: `${Math.min(process.depth, 7) * 10}px` }}
     >
       {folds ? (
-        <button
-          type="button"
+        <Button
+          variant="ghost"
+          size="icon-2xs"
           aria-expanded={!collapsed}
           aria-label={collapsed ? t("Expand {name}", { name }) : t("Collapse {name}", { name })}
-          className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted hover:bg-surface-muted hover:text-foreground"
           onClick={() => onToggle(process)}
         >
           <DiagnosticsIcon name={collapsed ? "chevron-right" : "chevron-down"} className="size-3.5" />
-        </button>
+        </Button>
       ) : (
         <span className="size-5" aria-hidden />
       )}
@@ -736,37 +729,37 @@ function ProcessTable({
           </colgroup>
           <thead className={HEAD}>
             <tr>
-              <th scope="col" className="px-4 py-2 font-semibold sm:pl-5">
+              <th scope="col" className="px-4 py-2 font-medium sm:pl-5">
                 {t("Process")}
               </th>
-              <th scope="col" className="px-3 py-2 font-semibold">
+              <th scope="col" className="px-3 py-2 font-medium">
                 {t("Category")}
               </th>
-              <th scope="col" className="px-3 py-2 text-right font-semibold">
+              <th scope="col" className="px-3 py-2 text-right font-medium">
                 {t("CPU")}
               </th>
-              <th scope="col" className="px-3 py-2 text-right font-semibold">
+              <th scope="col" className="px-3 py-2 text-right font-medium">
                 {t("CPU Time")}
               </th>
-              <th scope="col" className="px-3 py-2 text-right font-semibold">
+              <th scope="col" className="px-3 py-2 text-right font-medium">
                 {t("Memory")}
               </th>
-              <th scope="col" className="px-3 py-2 text-right font-semibold">
+              <th scope="col" className="px-3 py-2 text-right font-medium">
                 {t("Read/s")}
               </th>
-              <th scope="col" className="px-3 py-2 text-right font-semibold">
+              <th scope="col" className="px-3 py-2 text-right font-medium">
                 {t("Write/s")}
               </th>
-              <th scope="col" className="px-3 py-2 text-right font-semibold">
+              <th scope="col" className="px-3 py-2 text-right font-medium">
                 {t("Read Total")}
               </th>
-              <th scope="col" className="px-3 py-2 text-right font-semibold">
+              <th scope="col" className="px-3 py-2 text-right font-medium">
                 {t("Write Total")}
               </th>
-              <th scope="col" className="px-3 py-2 text-right font-semibold">
+              <th scope="col" className="px-3 py-2 text-right font-medium">
                 {t("PID")}
               </th>
-              <th scope="col" className="px-2 py-2 text-right font-semibold sm:pr-4">
+              <th scope="col" className="px-2 py-2 text-right font-medium sm:pr-4">
                 {t("Kill")}
               </th>
             </tr>
@@ -782,7 +775,7 @@ function ProcessTable({
             {visible.map((process) => {
               const key = processKey(process);
               return (
-                <tr key={key} className="hover:bg-surface-muted/20">
+                <tr key={key} className="hover:bg-hover">
                   <td className="px-4 py-2 sm:pl-5">
                     <ProcessTreeName
                       process={process}
@@ -791,9 +784,7 @@ function ProcessTable({
                       onToggle={toggle}
                     />
                   </td>
-                  <td className="diagnostics-2xs truncate px-3 py-2 text-muted">
-                    {categoryLabel(process.category, t)}
-                  </td>
+                  <td className="text-2xs truncate px-3 py-2 text-muted">{categoryLabel(process.category, t)}</td>
                   <td className={NUMBER}>{format.cpu(process.cpu_percent)}</td>
                   <td className={NUMBER}>{format.cpuTime(process.cpu_time_ms / 1_000)}</td>
                   <td className={NUMBER}>{format.bytes(process.resident_bytes)}</td>
@@ -809,7 +800,7 @@ function ProcessTable({
                         onSignal={(signal) => onSignal(process, signal)}
                       />
                     ) : (
-                      <span className="diagnostics-3xs text-muted/35">-</span>
+                      <span className="text-2xs text-muted/35">-</span>
                     )}
                   </td>
                 </tr>
@@ -838,7 +829,7 @@ export function ProcessTreeSection({
       title={<SectionTitle icon="cpu">{t("Live process tree")}</SectionTitle>}
       headerAction={
         snapshot ? (
-          <span className="diagnostics-3xs text-muted/55">
+          <span className="text-2xs text-muted">
             {t("Identity:")} <span className="font-mono">{t("PID + start time")}</span>
           </span>
         ) : null
@@ -871,24 +862,24 @@ function AttributionTable({ entries }: { entries: readonly IoAttribution[] | nul
           <col className="w-[10%]" />
           <col className="w-[12%]" />
         </colgroup>
-        <thead className="diagnostics-3xs border-b border-border/60 uppercase tracking-widest text-muted/65">
+        <thead className="text-2xs border-b border-border/60 text-muted">
           <tr>
-            <th scope="col" className="px-4 py-2 font-semibold sm:pl-5">
+            <th scope="col" className="px-4 py-2 font-medium sm:pl-5">
               {t("Component")}
             </th>
-            <th scope="col" className="px-3 py-2 font-semibold">
+            <th scope="col" className="px-3 py-2 font-medium">
               {t("Operation")}
             </th>
-            <th scope="col" className="px-3 py-2 text-right font-semibold">
+            <th scope="col" className="px-3 py-2 text-right font-medium">
               {t("Logical Read")}
             </th>
-            <th scope="col" className="px-3 py-2 text-right font-semibold">
+            <th scope="col" className="px-3 py-2 text-right font-medium">
               {t("Logical Write")}
             </th>
-            <th scope="col" className="px-3 py-2 text-right font-semibold">
+            <th scope="col" className="px-3 py-2 text-right font-medium">
               {t("Count")}
             </th>
-            <th scope="col" className="px-3 py-2 text-right font-semibold sm:pr-5">
+            <th scope="col" className="px-3 py-2 text-right font-medium sm:pr-5">
               {t("Time")}
             </th>
           </tr>
@@ -902,7 +893,7 @@ function AttributionTable({ entries }: { entries: readonly IoAttribution[] | nul
             </tr>
           ) : null}
           {entries?.map((entry) => (
-            <tr key={`${entry.component}:${entry.operation}`} className="hover:bg-surface-muted/20">
+            <tr key={`${entry.component}:${entry.operation}`} className="hover:bg-hover">
               <td className="truncate px-4 py-2 font-medium text-foreground sm:pl-5">{entry.component}</td>
               <td className="truncate px-3 py-2 text-muted">{entry.operation}</td>
               <td className={cn(NUMBER, "text-info")}>{format.bytes(entry.read_bytes)}</td>
@@ -925,11 +916,11 @@ export function AttributionSection({ snapshot }: { snapshot: ResourceSnapshot | 
   return (
     <SettingsSection
       title={<SectionTitle icon="database">{t("Instrumented application I/O")}</SectionTitle>}
-      headerAction={<span className="diagnostics-3xs text-muted/55">{t("Logical bytes by operation")}</span>}
+      headerAction={<span className="text-2xs text-muted">{t("Logical bytes by operation")}</span>}
     >
       <SettingsGroup>
         <div className="overflow-hidden rounded-[inherit]">
-          <div className="diagnostics-2xs bg-surface-muted/15 px-4 py-3 leading-relaxed text-muted sm:px-5">
+          <div className="text-2xs px-4 py-3 leading-relaxed text-muted sm:px-5">
             {t(
               "Native counters identify which process is reading or writing. These application-level counters identify known Agent operations so process spikes can be correlated with specific persistence and logging paths.",
             )}

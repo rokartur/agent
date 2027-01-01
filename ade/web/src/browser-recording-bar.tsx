@@ -53,17 +53,17 @@ export function useTabRecording(id: string, active: boolean, onError: (message: 
     <div
       role="group"
       aria-label={t("Tab recording")}
-      className="flex flex-none flex-wrap items-center gap-2 border-b border-border-subtle bg-surface px-3 py-1 text-xs"
+      className="flex flex-none flex-wrap items-center gap-2 border-b border-border-subtle px-3 py-1 text-xs transition-opacity duration-(--duration-standard) starting:opacity-0"
     >
       {progress ? (
         <>
           <span role="status" className="flex items-center gap-2 tabular-nums">
-            <span className="size-2 rounded-full bg-danger" />
+            <span className="size-2 animate-pulse rounded-full bg-current text-danger glow" />
             {saving ? t("Saving recording…") : progress.frames ? t("Recording") : t("Starting recording…")}{" "}
             {Math.floor(progress.seconds / 60)}:{String(progress.seconds % 60).padStart(2, "0")}
           </span>
           <Button
-            size="sm"
+            size="xs"
             variant="secondary"
             disabled={saving}
             onClick={() => {
@@ -81,7 +81,7 @@ export function useTabRecording(id: string, active: boolean, onError: (message: 
           </span>
           <Button
             variant="secondary"
-            size="sm"
+            size="xs"
             onClick={() =>
               void navigator.clipboard
                 .writeText(saved)
@@ -91,24 +91,24 @@ export function useTabRecording(id: string, active: boolean, onError: (message: 
           >
             {copied ? t("Copied") : t("Copy path")}
           </Button>
-          <Button variant="secondary" size="sm" onClick={() => void revealRecording(saved).catch(fail)}>
+          <Button variant="secondary" size="xs" onClick={() => void revealRecording(saved).catch(fail)}>
             {t("Show in folder")}
           </Button>
-          <Button variant="ghost" size="sm" onClick={() => setSaved("")}>
+          <Button variant="ghost" size="xs" onClick={() => setSaved("")}>
             {t("Record again")}
           </Button>
         </>
       ) : (
         <>
           <RecordingControls />
-          <Button size="sm" variant="primary" disabled={!active} onClick={start}>
+          <Button size="xs" variant="primary" disabled={!active} onClick={start}>
             {t("Start recording")}
           </Button>
         </>
       )}
       {!progress && (
         <Button
-          size="sm"
+          size="xs"
           variant="ghost"
           onClick={() => {
             setOpen(false);
@@ -148,6 +148,7 @@ export function RecordingControls() {
     <div className="flex flex-wrap items-center gap-2 text-xs">
       <ChoiceSelect
         small
+        className="min-h-control-xs rounded-md px-2 text-xs"
         label={t("Frames per second")}
         value={String(options.fps)}
         options={["30", "60"].map((fps) => ({ value: fps, label: `${fps} FPS` }))}

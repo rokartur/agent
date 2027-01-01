@@ -1,5 +1,6 @@
 // The backgrounds of an empty session on the appearance page: one card for each picture, and one for none.
 import { useRef } from "react";
+import { Ring } from "./appearance-controls";
 import type { Backdrop as Choice } from "./appearance-model";
 import { Backdrop } from "./backdrop";
 import { BACKDROPS, SCENE_IDS } from "./backdrops";
@@ -34,6 +35,7 @@ export function BackdropCards({ current, choose }: { current: Choice; choose: (i
             cards?.[(index + step + CARDS.length) % CARDS.length]?.focus();
           }}
         >
+          {id === current && <Ring group="backdrop" />}
           <span className="appearance-backdrop-picture" aria-hidden="true">
             {id !== "none" && <Backdrop scene={id} cell={0.5} />}
           </span>

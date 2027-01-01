@@ -191,7 +191,7 @@ export function UpdateSettingsFace({
         {cli && cli.output.length > 0 && (
           <pre
             aria-label="agent update output"
-            className="max-h-40 overflow-y-auto rounded-md bg-surface-muted p-2 text-xs whitespace-pre-wrap"
+            className="max-h-40 overflow-y-auto rounded-control bg-surface-muted p-2 text-xs whitespace-pre-wrap"
           >
             {cli.output.join("\n")}
           </pre>

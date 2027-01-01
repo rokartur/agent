@@ -122,9 +122,9 @@ export function ToolSettingsPage({
       className="tool-settings-page tool-settings-scroll min-h-0 flex-1 overflow-y-auto bg-background outline-none"
     >
       <div className="tool-settings-column">
-        <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <header className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 sm:px-4">
           <div className="min-w-0 flex-1">
-            <h1 className="truncate text-base font-medium">{t("Tools")}</h1>
+            <h1 className="truncate text-lg font-semibold">{t("Tools")}</h1>
             <p className="truncate text-xs text-secondary" title={project}>
               {project ? `This device and ${folderName(project)}` : t("This device")}
             </p>
@@ -147,7 +147,7 @@ export function ToolSettingsPage({
               <AlertTitle>Nothing was changed</AlertTitle>
               <AlertDescription>{failure}</AlertDescription>
             </AlertContent>
-            <Button variant="ghost" size="sm" aria-label={t("Dismiss")} onClick={() => setFailure(null)}>
+            <Button variant="ghost" size="icon-sm" aria-label={t("Dismiss")} onClick={() => setFailure(null)}>
               <Icon name="close" />
             </Button>
           </AlertRoot>
@@ -179,8 +179,8 @@ function Loading() {
     <div aria-busy="true" aria-label="Reading the Agent's files" className="flex flex-col gap-8">
       {[0, 1, 2].map((key) => (
         <div key={key} className="flex flex-col gap-3">
-          <SkeletonPlaceholder className="h-5 w-40 rounded" />
-          <SkeletonPlaceholder className="h-28 w-full rounded-xl" />
+          <SkeletonPlaceholder className="h-5 w-40 rounded-sm" />
+          <SkeletonPlaceholder className="h-28 w-full rounded-surface" />
         </div>
       ))}
     </div>
@@ -599,7 +599,7 @@ function ServerRow({
       control={
         <>
           {waiting && (
-            <Button variant="primary" size="sm" onClick={() => onAsk({ kind: "approve", row })}>
+            <Button variant="secondary" size="sm" onClick={() => onAsk({ kind: "approve", row })}>
               Review…
             </Button>
           )}

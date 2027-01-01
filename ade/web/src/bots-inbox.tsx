@@ -148,12 +148,7 @@ export function List({
 
 function MarkRead({ entries, acts }: PageProps & { entries: InboxEntry[] }) {
   return (
-    <Button
-      variant="secondary"
-      size="sm"
-      disabled={!entries.length || !!acts.busy}
-      onClick={() => void read(entries, acts)}
-    >
+    <Button variant="secondary" disabled={!entries.length || !!acts.busy} onClick={() => void read(entries, acts)}>
       Mark shown as read
     </Button>
   );

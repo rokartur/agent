@@ -191,7 +191,7 @@ export function ProviderMark({ entry, className }: { entry: ProviderEntry; class
       aria-hidden
       style={entry.accent ? { color: entry.accent, boxShadow: "inset 0 0 0 1px currentColor" } : undefined}
       className={cn(
-        "grid size-4 shrink-0 place-items-center rounded-md bg-foreground/10 text-[0.625rem] font-semibold uppercase",
+        "grid size-4 shrink-0 place-items-center rounded-sm bg-foreground/10 text-2xs font-semibold uppercase",
         className,
       )}
     >
@@ -266,7 +266,7 @@ function Group({ children, className }: { children: ReactNode; className?: strin
   return (
     <div
       className={cn(
-        "overflow-hidden rounded-xl border border-border/60 bg-surface *:not-first:border-t *:not-first:border-border/50",
+        "overflow-hidden rounded-panel border *:not-first:border-t *:not-first:border-border/60",
         className,
       )}
     >
@@ -425,11 +425,11 @@ function Accounts({
             <div
               key={listed || "\0default"}
               aria-current={listed === account ? "true" : undefined}
-              className="flex min-h-12 flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 aria-[current=true]:bg-foreground/[0.06]"
+              className="flex min-h-12 flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 transition-colors duration-(--duration-fast) aria-[current=true]:bg-selected"
             >
               <button
                 type="button"
-                className="min-w-0 flex-1 text-left outline-none focus-visible:underline"
+                className="min-w-0 flex-1 rounded-sm text-left"
                 aria-label={t("Show {label}", { label })}
                 onClick={() => onAccount(listed)}
               >
@@ -471,7 +471,7 @@ function Accounts({
                 {place >= 0 && (
                   <>
                     <Button
-                      size="sm"
+                      size="icon-sm"
                       variant="ghost"
                       aria-label={t("Move {name} up", { name: label })}
                       disabled={agentsLocked || place === 0}
@@ -480,7 +480,7 @@ function Accounts({
                       <Icon name="arrow-up" />
                     </Button>
                     <Button
-                      size="sm"
+                      size="icon-sm"
                       variant="ghost"
                       aria-label={t("Move {name} down", { name: label })}
                       disabled={agentsLocked || place === entry.accounts.length - 1}
@@ -585,12 +585,7 @@ function VirtualModels({ models }: { models: Model[] }) {
     overscan: 8,
   });
   return (
-    <div
-      ref={scroller}
-      role="list"
-      aria-label="Models"
-      className="max-h-96 overflow-y-auto rounded-xl border border-border/60 bg-surface"
-    >
+    <div ref={scroller} role="list" aria-label="Models" className="max-h-96 overflow-y-auto rounded-panel border">
       <div className="relative" style={{ height: rows.getTotalSize() }}>
         {rows.getVirtualItems().map((item) => (
           <div
@@ -598,7 +593,7 @@ function VirtualModels({ models }: { models: Model[] }) {
             role="listitem"
             data-index={item.index}
             ref={rows.measureElement}
-            className="absolute inset-x-0 top-0 border-b border-border/50"
+            className="absolute inset-x-0 top-0 border-b border-border/60"
             style={{ transform: `translateY(${item.start}px)` }}
           >
             <ModelRow model={models[item.index]} />
@@ -863,7 +858,7 @@ function AgentCli({
         <p className="text-xs whitespace-pre-wrap text-secondary">{panel.reply.text}</p>
       )}
       {panel?.kind === "usage" && (
-        <pre className="max-h-64 overflow-auto rounded-xl bg-surface-muted p-3 font-mono text-xs whitespace-pre-wrap">
+        <pre className="max-h-64 overflow-auto rounded-control border bg-background p-3 font-mono text-xs whitespace-pre-wrap">
           {panel.reply.text || "Agent reported no usage."}
         </pre>
       )}

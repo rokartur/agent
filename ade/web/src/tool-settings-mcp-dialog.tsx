@@ -77,7 +77,7 @@ export function McpServerDialog({
 
   return (
     <Dialog open onOpenChange={(open) => !open && !saving && onClose()}>
-      <DialogPopup className="w-[min(96vw,36rem)]">
+      <DialogPopup size="lg">
         <DialogHeader
           title={editing ? `Edit ${original?.name}` : "Add MCP server"}
           description={
@@ -120,7 +120,6 @@ export function McpServerDialog({
               </SelectRoot>
             )}
             <SegmentedControlRoot
-              className="[--text-muted:var(--text-secondary)]"
               label="How Agent reaches it"
               options={[
                 { value: "stdio", label: t("Command") },
@@ -228,7 +227,7 @@ export function McpServerDialog({
                   <Button
                     type="button"
                     variant="ghost"
-                    size="sm"
+                    size="icon-sm"
                     aria-label={http ? `Remove header ${pair.name}` : t("Remove variable {name}", { name: pair.name })}
                     onClick={() => setPairs(pairs.filter((_, at) => at !== index))}
                   >

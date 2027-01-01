@@ -1,5 +1,6 @@
 // The file tree of the Files tab (T3's FileBrowserPanel and FileExplorerPane): git status per row and rolled up per
 // folder, a filter, the file menu (Open, Reveal, Open with) and dragging a row into the composer as an `@` mention.
+import { Button } from "@rokartur/ui/button";
 import type { ContextMenuItem } from "@rokartur/ui/context-menu";
 import { Menu, MenuContent, MenuItem, MenuSub, MenuSubContent, MenuSubTrigger } from "@rokartur/ui/menu";
 import { createMenuController } from "@ui-sdk/react/menu";
@@ -343,15 +344,17 @@ export function FileExplorer({
     >
       {download.message}
       <div className="mb-1 flex h-9 shrink-0 items-center gap-1 px-2 text-sm font-medium">
-        <button
+        <Button
+          size="icon-xs"
+          variant="ghost"
           type="button"
-          className="grid size-6 shrink-0 place-items-center rounded-lg text-secondary hover:bg-surface-muted"
+          className="shrink-0"
           title={t("Refresh workspace files")}
           aria-label={t("Refresh workspace files")}
           onClick={onRefresh}
         >
           <Icon name="refresh-cw" className={cn("size-3.5", refreshing && "motion-safe:animate-spin")} />
-        </button>
+        </Button>
         <input
           type="text"
           role="searchbox"
@@ -368,13 +371,15 @@ export function FileExplorer({
               setQuery("");
             } else event.currentTarget.blur();
           }}
-          className="h-[26px] min-w-0 flex-1 bg-transparent px-[9px] text-sm font-normal outline-none placeholder:text-secondary focus-visible:rounded-md focus-visible:bg-surface-muted"
+          className="field h-6 min-w-0 flex-1 rounded-md border px-2 text-xs font-normal placeholder:text-muted"
         />
-        <button
+        <Button
+          size="icon-xs"
+          variant="ghost"
           type="button"
           title={toggleLabel}
           aria-label={toggleLabel}
-          className="grid size-6 shrink-0 place-items-center rounded-lg text-secondary hover:bg-surface-muted disabled:opacity-50"
+          className="shrink-0"
           disabled={!allFolders.length}
           onClick={() => {
             if (filtering) setQuery("");
@@ -382,7 +387,7 @@ export function FileExplorer({
           }}
         >
           <Icon name="chevrons-up-down" className="size-3.5" />
-        </button>
+        </Button>
       </div>
       {error ? (
         <p role="alert" className="p-4 text-sm text-danger">
@@ -420,8 +425,11 @@ export function FileExplorer({
                     >
                       {row.node.children ? (
                         <Icon
-                          name={row.expanded ? "chevron-down" : "chevron-right"}
-                          className="size-3.5 shrink-0 text-secondary"
+                          name="chevron-right"
+                          className={cn(
+                            "size-3.5 shrink-0 text-secondary transition-[rotate] duration-(--duration-standard) ease-standard",
+                            row.expanded && "rotate-90",
+                          )}
                         />
                       ) : (
                         <FileGlyph name={row.node.label} />
@@ -433,7 +441,7 @@ export function FileExplorer({
                     {status && (
                       <span
                         title={statusLabel(status)}
-                        className={cn("ml-auto pl-2 font-mono text-[10px]", STATUS_COLOR[status] ?? "text-secondary")}
+                        className={cn("ml-auto pl-2 font-mono text-2xs", STATUS_COLOR[status] ?? "text-secondary")}
                       >
                         {status}
                       </span>
@@ -532,7 +540,7 @@ export function ExplorerColumn({
     <aside
       ref={host}
       aria-label={label ?? t("File explorer")}
-      className="relative flex min-h-0 min-w-0 shrink-0 border-l border-border/60 bg-background"
+      className="relative flex min-h-0 min-w-0 shrink-0 border-l border-border-subtle bg-background"
       style={{ width }}
     >
       <div
@@ -543,7 +551,7 @@ export function ExplorerColumn({
         aria-valuemin={MIN_WIDTH}
         aria-valuemax={maxWidth}
         tabIndex={0}
-        className="absolute inset-y-0 left-0 z-10 w-1 touch-none cursor-col-resize focus-visible:bg-accent/40 hover:bg-border/60"
+        className="absolute inset-y-0 left-0 z-10 w-1 touch-none cursor-col-resize transition-colors hover:bg-border-strong focus-visible:bg-accent/40"
         onPointerDown={(event) => {
           if (!event.isPrimary || event.button !== 0) return;
           event.preventDefault();

@@ -40,7 +40,8 @@ export function ChoiceSelect<T extends string>({
         <SelectTrigger
           aria-label={label}
           aria-describedby={describedBy}
-          className={cn("w-auto", small && "h-7 min-h-7 gap-1 px-2 text-xs", className)}
+          size={small ? "sm" : "md"}
+          className={cn("w-auto", className)}
         />
         <SelectPopup />
       </SelectControl>

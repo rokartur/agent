@@ -69,7 +69,7 @@ export function UsageChart({
       <div className="flex gap-2">
         <div
           aria-hidden
-          className="flex w-12 shrink-0 flex-col justify-between pb-5 text-right text-[11px] text-muted tabular-nums"
+          className="flex w-12 shrink-0 flex-col justify-between pb-5 text-right text-2xs text-muted tabular-nums"
         >
           <span>{metric === "cost" ? formatUsd(top, locale) : formatTokens(top, locale)}</span>
           <span>{metric === "cost" ? formatUsd(top / 2, locale) : formatTokens(top / 2, locale)}</span>
@@ -111,7 +111,7 @@ export function UsageChart({
                   }}
                 >
                   <span
-                    className="flex w-full flex-col-reverse overflow-hidden rounded-t-[3px]"
+                    className="usage-bar flex w-full flex-col-reverse overflow-hidden rounded-t-sm"
                     style={{ height: `${(amount / top) * 100}%` }}
                   >
                     {providers.map((provider) => {
@@ -129,7 +129,7 @@ export function UsageChart({
               );
             })}
           </div>
-          <div aria-hidden className="relative h-4 text-[11px] text-muted tabular-nums">
+          <div aria-hidden className="relative h-4 text-2xs text-muted tabular-nums">
             {periods.map((_, index) =>
               index % stride === 0 ? (
                 <span

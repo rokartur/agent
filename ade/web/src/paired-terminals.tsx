@@ -59,15 +59,18 @@ export function PairedTerminals() {
   if (query.isPending) return <p role="status">{t("Reading device terminals…")}</p>;
   if (query.isError)
     return (
-      <p role="alert">
-        {t("Could not list device terminals.")} <Button onClick={() => void query.refetch()}>{t("Retry")}</Button>
+      <p role="alert" className="text-sm text-danger">
+        {t("Could not list device terminals.")}{" "}
+        <Button size="sm" variant="secondary" onClick={() => void query.refetch()}>
+          {t("Retry")}
+        </Button>
       </p>
     );
   const { terminals, idle_minutes } = query.data;
   return (
     <section aria-label={t("Device terminals")} className="grid gap-2">
       <div className="flex items-center justify-between gap-2">
-        <h3 className="text-sm font-medium">{t("Device terminals ({count})", { count: terminals.length })}</h3>
+        <h3 className="text-sm font-semibold">{t("Device terminals ({count})", { count: terminals.length })}</h3>
         {terminals.length > 1 && (
           <Button size="sm" variant="secondary" onClick={() => choose("all")}>
             {t("End all terminals")}

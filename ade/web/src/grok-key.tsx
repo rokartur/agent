@@ -24,7 +24,7 @@ export function GrokKey({ account, locked }: { account: string; locked: boolean 
   });
   return (
     <section className="space-y-3 border-t py-3" aria-label="Grok Build connection">
-      <h3 className="text-sm font-medium">Connection · {account || t("Default")}</h3>
+      <h3 className="text-sm font-semibold">Connection · {account || t("Default")}</h3>
       <p className="text-xs text-muted">
         {current.data
           ? "This account uses CURSOR_API_KEY. Remove the reference to sign in with a browser."
@@ -44,12 +44,20 @@ export function GrokKey({ account, locked }: { account: string; locked: boolean 
           }}
         />
         <SecretSource value={draft} set={setDraft} onlyReferences />
-        {reference && !valid && <p role="alert">Use a Keychain or 1Password reference. Do not paste a key.</p>}
+        {reference && !valid && (
+          <p role="alert" className="text-sm break-words text-danger">
+            Use a Keychain or 1Password reference. Do not paste a key.
+          </p>
+        )}
         <div className="flex gap-2">
           <Button disabled={!valid} onClick={() => save.mutate(reference)}>
             Save reference
           </Button>
-          {current.data && <Button onClick={() => save.mutate("")}>Remove reference</Button>}
+          {current.data && (
+            <Button variant="secondary" onClick={() => save.mutate("")}>
+              Remove reference
+            </Button>
+          )}
         </div>
         {!account && (
           <p className="text-xs text-muted">
@@ -57,7 +65,11 @@ export function GrokKey({ account, locked }: { account: string; locked: boolean 
           </p>
         )}
       </fieldset>
-      {(save.error || current.error) && <p role="alert">{String(save.error ?? current.error)}</p>}
+      {(save.error || current.error) && (
+        <p role="alert" className="text-sm break-words text-danger">
+          {String(save.error ?? current.error)}
+        </p>
+      )}
     </section>
   );
 }

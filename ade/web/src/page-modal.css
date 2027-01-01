@@ -14,7 +14,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-surface);
   background: var(--background);
-  box-shadow: 0 25px 50px -12px rgb(0 0 0 / 40%);
+  box-shadow: var(--shadow-floating);
   font: 400 14px/20px var(--window-font);
 }
 .page-modal:focus-visible {

@@ -963,7 +963,7 @@ export function BrowserTab({
         data-browser-profile={(opened && viewProfile) || undefined}
         data-browser-device={opened && shownDevice ? `${shownDevice.width}x${shownDevice.height}` : undefined}
       >
-        <div className="mb-3 flex h-7 flex-none items-center gap-1 px-2">
+        <div className="mt-1 mb-2 flex h-7 flex-none items-center gap-1 px-2">
           <div role="group" aria-label={t("Navigation")} className="flex flex-none gap-0.5">
             <ToolButton
               label={t("Back")}
@@ -992,7 +992,7 @@ export function BrowserTab({
             )}
           </div>
           <form
-            className="group/address relative min-w-0 flex-1"
+            className="group/address relative min-w-24 flex-1"
             onSubmit={(event) => {
               event.preventDefault();
               open(address);
@@ -1019,26 +1019,23 @@ export function BrowserTab({
                 else event.currentTarget.blur();
               }}
               className={cn(
-                "h-7 w-full rounded-control border border-transparent bg-transparent px-2 text-sm text-foreground outline-none placeholder:text-muted hover:bg-surface-muted/40 focus:border-ring focus:bg-background",
+                "field h-7 w-full rounded-control border px-2 text-sm text-foreground placeholder:text-muted",
                 outsideAddress && "pr-8",
               )}
             />
             {outsideAddress && (
-              <button
-                type="button"
-                aria-label={t("Open in system browser")}
-                title={t("Open in system browser")}
+              <GlyphButton
+                icon="external-link"
+                label={t("Open in system browser")}
                 onClick={() => outside(outsideAddress)}
-                className="absolute top-1/2 right-1 -translate-y-1/2 rounded-md p-1 text-secondary opacity-0 group-focus-within/address:opacity-100 group-hover/address:opacity-100 hover:bg-surface-muted hover:text-foreground focus-visible:opacity-100"
-              >
-                <Icon name="external-link" className="size-3.5" />
-              </button>
+                className="absolute top-0.5 right-0.5 opacity-0 group-focus-within/address:opacity-100 group-hover/address:opacity-100 focus-visible:opacity-100"
+              />
             )}
           </form>
           {opened && (zoomShown || currentZoom !== 1) && (
             <Button
               variant="ghost"
-              size="sm"
+              size="xs"
               aria-label={`${t("Reset zoom")} (${zoomLabel(currentZoom)})`}
               onClick={() => zoomTo(1)}
             >
@@ -1084,10 +1081,10 @@ export function BrowserTab({
         {error && (
           <div
             role="alert"
-            className="flex flex-none items-center gap-2 border-b border-border-subtle px-3 py-1 text-xs"
+            className="flex flex-none items-center gap-2 border-b border-border-subtle px-3 py-1 text-xs transition-opacity duration-(--duration-standard) starting:opacity-0"
           >
             <Icon name="circle-alert" className="size-3.5 text-danger" />
-            <span className="min-w-0 flex-1 truncate" title={error}>
+            <span className="line-clamp-2 min-w-0 flex-1" title={error}>
               {error}
             </span>
             <IconButton label={t("Dismiss")} icon="close" onClick={() => setError("")} />
@@ -1103,7 +1100,7 @@ export function BrowserTab({
         )}
         {overPage && <NoticeBar problem={overPage} onOpenOutside={outside} onDismiss={() => setDismissed(overPage)} />}
         {finding && opened && (
-          <div className="relative h-11 flex-none border-b border-border-subtle">
+          <div className="relative h-12 flex-none border-b border-border-subtle">
             <FindBar
               label="Find in page"
               inputRef={findField}
@@ -1120,7 +1117,7 @@ export function BrowserTab({
         )}
         <div
           ref={stage}
-          className={deviceLayout ? "relative min-h-0 flex-1 bg-surface-muted" : "relative min-h-0 flex-1"}
+          className={deviceLayout ? "relative min-h-0 flex-1 bg-sidebar" : "relative min-h-0 flex-1"}
           data-browser-viewport={opened ? id : undefined}
         >
           {deviceLayout && shownDevice && (
@@ -1233,7 +1230,6 @@ function ToolButton({
       aria-pressed={pressed}
       disabled={disabled}
       onClick={onClick}
-      className="aria-pressed:text-foreground"
     />
   );
 }

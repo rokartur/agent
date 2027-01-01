@@ -1,6 +1,7 @@
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { SearchField } from "@rokartur/ui/search-field";
+import { SegmentedControlItem, SegmentedControlList, SegmentedControlRoot } from "@rokartur/ui/segmented-control";
 import { useMutation } from "@tanstack/react-query";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
@@ -19,6 +20,7 @@ type Props = {
 };
 
 const scopes = ["Global", "Project", "Session"] as const;
+const scopeOptions = scopes.map((scope) => ({ value: scope, label: scope }));
 type Scope = (typeof scopes)[number];
 type Search = { scope: Scope; query: string; page: number; typed?: boolean };
 const insert = /^\/history insert \d+ \d+$/;
@@ -139,24 +141,24 @@ export function SessionHistoryPanel({ session, command, initial, run, pending, e
         if (!shown) close();
       }}
     >
-      <DialogPopup className="w-[42rem] max-w-[94vw]" initialFocus={() => document.getElementById(filterId)}>
+      <DialogPopup size="xl" initialFocus={() => document.getElementById(filterId)}>
         <DialogHeader title="/history" />
         <DialogBody>
           <div className="flex max-h-[72vh] flex-col gap-3 text-sm">
-            <div className="flex items-center gap-1" role="group" aria-label="History scope">
-              {scopes.map((scope) => (
-                <Button
-                  key={scope}
-                  size="sm"
-                  variant={scope === search.scope ? "secondary" : "ghost"}
-                  aria-pressed={scope === search.scope}
-                  disabled={pending}
-                  onClick={() => change({ scope, query: search.query, page: 0 })}
-                >
-                  {scope}
-                </Button>
-              ))}
-            </div>
+            <SegmentedControlRoot
+              className="self-start"
+              label="History scope"
+              options={scopeOptions}
+              value={search.scope}
+              onValueChange={(value) => {
+                const scope = scopes.find((item) => item === value);
+                if (scope) change({ scope, query: search.query, page: 0 });
+              }}
+            >
+              <SegmentedControlList
+                renderItem={(option) => <SegmentedControlItem key={option.value} option={option} disabled={pending} />}
+              />
+            </SegmentedControlRoot>
             <SearchField
               id={filterId}
               label="Filter choices"
@@ -195,7 +197,7 @@ export function SessionHistoryPanel({ session, command, initial, run, pending, e
                     >
                       <button
                         type="button"
-                        className="h-10 w-full truncate rounded-md px-2 text-start hover:bg-surface-muted aria-current:bg-surface-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+                        className="h-10 w-full truncate rounded-md px-2 text-start [--focus-outline-offset:-2px] hover:bg-hover active:bg-surface-pressed aria-current:bg-selected"
                         id={listId + "-" + item.index}
                         title={choice.label}
                         aria-current={active === item.index}

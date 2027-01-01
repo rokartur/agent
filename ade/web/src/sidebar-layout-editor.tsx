@@ -51,7 +51,7 @@ export function SidebarLayoutEditor() {
         />
       </SettingsGroup>
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogPopup className="w-[min(96vw,640px)]">
+        <DialogPopup size="xl">
           <DialogHeader title={title} description={description} />
           <DialogBody>
             <Fields stored={prefs.rowLayout} busy={busy} save={(value) => void save(value)} />
@@ -133,7 +133,7 @@ function Fields({ stored, busy, save }: { stored: StoredLayout; busy: boolean; s
                   onChange={(to) => save(moveLayoutItem(layout, line, index, to))}
                 />
                 <Button
-                  size="sm"
+                  size="icon-sm"
                   variant="secondary"
                   aria-label={t("Move up") + " · " + label}
                   disabled={!index}
@@ -142,7 +142,7 @@ function Fields({ stored, busy, save }: { stored: StoredLayout; busy: boolean; s
                   <Icon name="arrow-up" className="size-3.5" />
                 </Button>
                 <Button
-                  size="sm"
+                  size="icon-sm"
                   variant="secondary"
                   aria-label={t("Move down") + " · " + label}
                   disabled={index === layout[line].length - 1}
@@ -152,7 +152,7 @@ function Fields({ stored, busy, save }: { stored: StoredLayout; busy: boolean; s
                 </Button>
                 {id === "spacer" && (
                   <Button
-                    size="sm"
+                    size="icon-sm"
                     variant="secondary"
                     aria-label={t("Remove spacer")}
                     onClick={() => {

@@ -365,7 +365,7 @@ export function ActivityPage({ open, close }: { open: (id: string) => void; clos
                           }
                         }
                       }}
-                      className="flex h-full w-full items-start gap-2 border-l-2 border-transparent py-1.5 pr-3 pl-2.5 text-left hover:bg-surface-muted aria-current:border-accent aria-current:bg-surface-muted aria-pressed:bg-accent/10"
+                      className="flex h-full w-full items-start gap-2 border-l-2 border-transparent py-1.5 pr-3 pl-2.5 text-left transition-colors duration-(--duration-instant) hover:bg-hover aria-current:border-accent aria-current:bg-selected aria-pressed:bg-accent-subtle"
                     >
                       <ActivityRow entry={entry} />
                     </button>
@@ -404,7 +404,7 @@ export function ActivityPage({ open, close }: { open: (id: string) => void; clos
             <div className="flex items-center gap-2 border-b border-border px-3 py-2">
               <Button
                 ref={back}
-                size="sm"
+                size="icon-sm"
                 variant="ghost"
                 aria-label={t("Back to the list")}
                 className="md:hidden"

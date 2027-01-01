@@ -42,7 +42,7 @@ export function NewIssue({ scope, session, done }: { scope: ForgeScope; session:
       role="group"
       aria-label={t("New issue")}
       data-unsaved={title || body ? true : undefined}
-      className="flex flex-none flex-col gap-2 rounded-md border border-border p-2"
+      className="flex flex-none flex-col gap-2 rounded-panel border border-border bg-surface p-3"
     >
       {(templates.data?.length ?? 0) > 0 && (
         <Pick
@@ -73,7 +73,14 @@ export function NewIssue({ scope, session, done }: { scope: ForgeScope; session:
       )}
       {made && (
         <p role="status" className="text-sm text-secondary">
-          {isWeb(made) ? <button onClick={() => void openLink(session, made)}>{`Filed: ${made}`}</button> : made}
+          {isWeb(made) ? (
+            <button
+              className="rounded-sm text-accent-ink underline"
+              onClick={() => void openLink(session, made)}
+            >{`Filed: ${made}`}</button>
+          ) : (
+            made
+          )}
         </p>
       )}
       <span className="flex gap-2">

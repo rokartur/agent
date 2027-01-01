@@ -6,7 +6,7 @@ import { Textarea } from "@rokartur/ui/textarea";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { OpenVsxPanel } from "./open-vsx-panel";
-import { ColorField, Choice, Row, Toggle } from "./appearance-controls";
+import { ColorField, Choice, Ring, Row, Toggle } from "./appearance-controls";
 import { REMOVED_LABEL, sanitizeCss } from "./appearance-css";
 import { inspect, type Picked } from "./appearance-inspector";
 import { useTranslation } from "./internationalization";
@@ -147,6 +147,7 @@ export function ThemeCards({
               move(index, step);
             }}
           >
+            {theme.id === current && <Ring group={`theme-${mode}`} />}
             <Swatch theme={theme} mode={mode} />
             <span className="appearance-row-text">
               <span>{theme.name}</span>
@@ -230,7 +231,7 @@ export function ThemeCards({
       </div>
       {renaming && (
         <Dialog open onOpenChange={(open) => !open && setRenaming(null)}>
-          <DialogPopup className="w-[min(96vw,26rem)]">
+          <DialogPopup size="sm">
             <DialogHeader title="Rename theme" description="Up to 48 characters. The theme keeps its id." />
             <DialogBody>
               <form
@@ -362,7 +363,7 @@ export function ImportDialog({
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogPopup className="w-[min(96vw,38rem)]">
+      <DialogPopup size="lg">
         <DialogHeader
           title="Import a theme"
           description="Paste or choose a theme from Agent, T3 Code or VS Code (JSON, comments allowed), or a Ghostty theme. Colors must be literal; nothing in the file is run."
@@ -465,7 +466,7 @@ export function ExportDialog({
   };
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogPopup className="w-[min(96vw,38rem)]">
+      <DialogPopup size="lg">
         <DialogHeader
           title={`Export ${theme.name}`}
           description="A theme file that Agent imports back as the same theme."

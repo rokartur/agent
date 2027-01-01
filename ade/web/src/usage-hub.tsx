@@ -196,7 +196,7 @@ function HubLimits({ url }: Hub) {
     refetchOnWindowFocus: false,
   });
   return (
-    <section aria-label={"CLIProxyAPI " + url} className="space-y-2 border-t py-2 text-sm">
+    <section aria-label={"CLIProxyAPI " + url} className="space-y-2 py-2 text-sm not-first:border-t">
       <div className="flex items-center justify-between gap-2">
         <h3 className="break-all font-medium">CLIProxyAPI · {url}</h3>
         <Button size="sm" variant="ghost" disabled={limits.isFetching} onClick={() => void limits.refetch()}>

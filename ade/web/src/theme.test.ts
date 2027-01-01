@@ -8,6 +8,7 @@ test("an imported theme brings its mode and its colors as @rokartur/ui variables
     mode: "dark",
     colors: {
       background: "#002b36",
+      "sidebar.background": "#00212b",
       foreground: "#93a1a1",
       "selection.background": "ACCENT5c",
       "danger.background": "#dc322f",
@@ -18,6 +19,7 @@ test("an imported theme brings its mode and its colors as @rokartur/ui variables
   expect(theme.variables).toEqual({
     "--system-accent": "#0a84ff",
     "--background": "#002b36",
+    "--sidebar": "#00212b",
     "--foreground": "#93a1a1",
     "--selection": "#0a84ff5c",
     "--danger": "#dc322f",

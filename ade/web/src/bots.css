@@ -1,22 +1,10 @@
 /* The bots of the sidebar, in the sessions' own geometry: inside the list's 8 px inset, rounded as a session's.
    A face is a 38 px figure over a name, in columns of 80 px and more; what unfolds under it stands on a line in the
    bot's own color, `--bot`. As a row a bot is 44 px, its figure 22 px beside a name and one line of what it said. */
-.session-list {
-  --bots-blue: #2f6fe0;
-  --bots-green: #23744d;
-  --bots-amber: #8a5a00;
-  --bots-red: #b3332c;
-}
-:root[data-theme="dark"] .session-list {
-  --bots-blue: #5b9bff;
-  --bots-green: #5fc795;
-  --bots-amber: #e2b04a;
-  --bots-red: #f2827a;
-}
 .bots-panel,
 .bots-row,
 .bots-chat {
-  font: 400 13px/18px var(--window-font);
+  font: 400 14px/20px var(--window-font);
 }
 .bots-panel-inner,
 .bots-slot {
@@ -32,8 +20,8 @@
 .bots-heading[data-drop],
 .bots-slot[data-drop],
 [data-bot][data-drop] {
-  box-shadow: inset 0 0 0 1px var(--bots-blue);
-  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px var(--accent);
+  border-radius: var(--radius-control);
 }
 .bots-hover {
   height: 100%;
@@ -56,11 +44,9 @@
   align-items: center;
   gap: 6px;
   padding: 11px 4px 0;
-  border-radius: 12px;
-  outline: none;
+  border-radius: var(--radius-panel);
   user-select: none;
   -webkit-user-select: none;
-  transition: background-color 120ms;
 }
 /* A bot at work glows in its color. */
 .bots-face-tile::before {
@@ -69,7 +55,7 @@
   background: radial-gradient(closest-side, color-mix(in srgb, var(--bot) 42%, transparent), transparent);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 400ms;
+  transition: opacity var(--duration-considered) var(--ease-standard);
   content: "";
 }
 .bots-face[data-status="working"] > .bots-face-tile::before {
@@ -85,16 +71,15 @@
 .bots-face-tile[aria-current] {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bot) 45%, transparent);
 }
-.bots-face-tile:focus-visible {
-  box-shadow: inset 0 0 0 2px var(--sb-ring);
+:is(.bots-face-tile, .bots-talk, .bots-row, .bots-group, .bots-chat, .bots-tool) {
+  --focus-outline-offset: -2px;
 }
 .bots-face-tile .bots-marked {
-  transition: transform 180ms cubic-bezier(0.3, 1.6, 0.6, 1);
+  transition: transform var(--duration-spring) var(--ease-lively);
 }
 .bots-face-tile[data-drop] {
   background: color-mix(in srgb, var(--bot) 24%, transparent);
   box-shadow: inset 0 0 0 1.5px var(--bot);
-  border-radius: 12px;
 }
 .bots-face-tile[data-drop] .bots-marked {
   transform: scale(1.14);
@@ -111,31 +96,28 @@
   white-space: nowrap;
 }
 .bots-face-name[data-new] {
-  font-weight: 650;
+  font-weight: 600;
 }
 .bots-face-count {
   position: absolute;
-  top: 3px;
-  right: 3px;
+  top: 2px;
+  right: 2px;
   display: inline-flex;
-  height: 18px;
-  min-width: 18px;
+  height: 20px;
+  min-width: 20px;
   align-items: center;
   justify-content: center;
   padding: 0 2px 0 5px;
-  border-radius: 9px;
-  background: color-mix(in srgb, var(--foreground) 9%, var(--surface));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--foreground) 9%, var(--sidebar));
   color: var(--text-secondary);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
-  line-height: 18px;
-  outline: none;
+  line-height: 20px;
 }
 .bots-face-count:hover {
+  background: color-mix(in srgb, var(--foreground) 16%, var(--sidebar));
   color: var(--foreground);
-}
-.bots-face-count:focus-visible {
-  box-shadow: 0 0 0 2px var(--sb-ring);
 }
 /* Without conversations it only leads to the field for an order, so it waits for the pointer or the keys. */
 .bots-face-count[data-none] {
@@ -153,7 +135,7 @@
   align-items: center;
   gap: 8px;
   padding: 0 8px 0 22px;
-  font: 400 13px/18px var(--window-font);
+  font: 400 14px/20px var(--window-font);
 }
 :is(.bots-order, .bots-talk)::before {
   position: absolute;
@@ -165,16 +147,11 @@
 }
 .bots-talk {
   height: 30px;
-  outline: none;
   text-align: start;
 }
 .bots-talk:hover {
   background: linear-gradient(to right, transparent 16px, var(--sb-hover) 16px);
-  border-radius: 8px;
-}
-.bots-talk:focus-visible {
-  box-shadow: inset 0 0 0 2px var(--sb-ring);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
 }
 .bots-talk > .bots-time {
   margin-inline-start: 0;
@@ -184,33 +161,32 @@
   padding-inline-end: 2px;
 }
 .bots-order > input {
+  --focus-outline-offset: -1px;
   min-width: 0;
-  height: 30px;
+  height: 32px;
   flex: 1;
   padding: 0 34px 0 10px;
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  background: var(--surface);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-control);
+  background: var(--control-surface);
+  box-shadow: var(--bevel);
   color: var(--foreground);
-  outline: none;
 }
 .bots-order > input::placeholder {
   color: var(--text-secondary);
 }
-.bots-order > input:focus {
-  border-color: var(--bot);
-}
 .bots-order > button {
   position: absolute;
-  right: 7px;
+  right: 6px;
   display: inline-flex;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   align-items: center;
   justify-content: center;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: var(--bot);
-  color: #fff;
+  /* On the bot's own color, whatever the theme. */
+  color: white;
 }
 .bots-order > button:disabled {
   background: transparent;
@@ -222,7 +198,7 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
-  font: 400 13px/18px var(--window-font);
+  font: 400 14px/20px var(--window-font);
 }
 .bots-peek > header {
   display: flex;
@@ -281,11 +257,11 @@
   align-items: center;
   gap: 8px;
   padding: 4px 6px;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   text-align: start;
 }
 .bots-peek-talks > button:hover {
-  background: var(--surface-muted);
+  background: var(--state-hover);
 }
 .bots-peek-talks > button > span:first-child {
   min-width: 0;
@@ -307,11 +283,11 @@
   flex-direction: column;
   padding: 8px 12px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-panel);
   background: var(--surface-raised);
-  box-shadow: 0 10px 30px rgb(0 0 0 / 0.28);
+  box-shadow: var(--shadow-floating);
   color: var(--foreground);
-  font: 400 13px/18px var(--window-font);
+  font: 400 14px/20px var(--window-font);
   pointer-events: none;
   visibility: hidden;
 }
@@ -336,21 +312,19 @@
   width: 100%;
   align-items: center;
   padding: 0 8px;
-  border-radius: var(--radius-md, 8px);
-  outline: none;
+  border-radius: var(--radius-md);
   user-select: none;
   -webkit-user-select: none;
   text-align: start;
-}
-:is(.bots-row, .bots-group, .bots-chat, .bots-tool):focus-visible {
-  box-shadow: inset 0 0 0 2px var(--sb-ring);
+  transition:
+    color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard);
 }
 :is(.bots-row, .bots-group, .bots-chat):hover {
   background: var(--sb-hover);
 }
 :is(.bots-row, .bots-chat)[aria-current] {
   background: var(--sb-active);
-  box-shadow: 0 0 0 1px var(--sb-active-ring);
 }
 
 .bots-heading {
@@ -369,21 +343,23 @@
   position: relative;
   display: inline-flex;
   flex: none;
-  width: 26px;
-  height: 26px;
+  width: 24px;
+  height: 24px;
   align-items: center;
   justify-content: center;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   color: var(--text-secondary);
-  outline: none;
 }
-.bots-tool:hover,
-.bots-tool[aria-current] {
-  background: var(--surface-muted);
+.bots-tool:hover {
+  background: var(--state-hover);
+  color: var(--foreground);
+}
+.bots-tool:is([aria-current], [aria-expanded="true"]) {
+  background: var(--state-selected);
   color: var(--foreground);
 }
 .bots-tool[data-on] {
-  color: var(--bots-blue);
+  color: var(--accent-ink);
 }
 /* With a count beside its sign. */
 .bots-tool[data-count] {
@@ -394,10 +370,10 @@
   font-variant-numeric: tabular-nums;
 }
 .bots-tool[data-count="asks"] {
-  color: var(--bots-amber);
+  color: var(--warning);
 }
 .bots-tool[data-count="working"] {
-  color: var(--bots-green);
+  color: var(--success);
 }
 .bots-seen {
   display: flex;
@@ -439,19 +415,10 @@
 .bots-row-name[data-new] {
   font-weight: 600;
 }
-.bots-tag {
-  flex: none;
-  padding: 0 4px;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  color: var(--text-secondary);
-  font-size: 10px;
-  line-height: 13px;
-}
 .bots-time {
   flex: none;
   margin-inline-start: auto;
-  color: var(--sb-label, var(--text-muted));
+  color: var(--sb-label);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
@@ -461,17 +428,17 @@
   line-height: 16px;
 }
 .bots-row-line[data-tone="asks"] {
-  color: var(--bots-amber);
+  color: var(--warning);
 }
 .bots-row-line[data-tone="working"] {
-  color: var(--bots-green);
+  color: var(--success);
 }
 .bots-row-line[data-tone="failed"] {
-  color: var(--bots-red);
+  color: var(--danger);
 }
 
 .bots-group {
-  height: 30px;
+  height: 28px;
   gap: 6px;
   color: var(--text-secondary);
   font-size: 12px;
@@ -498,10 +465,10 @@
 }
 .bots-chevron {
   flex: none;
-  transition: transform 120ms;
+  transition: rotate var(--duration-standard) var(--ease-spring);
 }
 [aria-expanded="true"] > .bots-chevron {
-  transform: rotate(90deg);
+  rotate: 90deg;
 }
 .bots-chat {
   height: 32px;
@@ -518,12 +485,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.bots-more {
-  display: block;
-  padding: 4px 8px;
-}
 .bots-note {
-  padding: 8px;
+  display: flex;
+  height: 40px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 8px;
   color: var(--text-secondary);
   font-size: 12px;
 }
@@ -569,13 +537,16 @@
   width: 8px;
   height: 8px;
   flex: none;
-  border-radius: 4px;
+  border-radius: 999px;
   /* A ring of the panel's own color sets it off the figure. */
-  box-shadow: 0 0 0 1.5px var(--surface);
-  background: var(--bots-blue);
+  box-shadow: 0 0 0 1.5px var(--bots-ground, var(--sidebar));
+  background: var(--info);
+}
+.bots-peek {
+  --bots-ground: var(--surface-raised);
 }
 .bots-mark[data-status="working"] {
-  background: #2f9e6a;
+  background: var(--success);
 }
 /* Work types. Beside a small figure there is room for a dot only. */
 .bots-mark > i {
@@ -588,15 +559,13 @@
   align-items: center;
   justify-content: center;
   gap: 2px;
-  border-radius: 6px;
 }
 .bots-face .bots-mark {
   right: -5px;
   bottom: -2px;
   width: 10px;
   height: 10px;
-  border-radius: 5px;
-  box-shadow: 0 0 0 2px var(--surface);
+  box-shadow: 0 0 0 2px var(--sidebar);
 }
 .bots-face .bots-mark[data-status="working"] {
   right: -9px;
@@ -607,7 +576,7 @@
   height: 3px;
   border-radius: 50%;
   animation: bots-type 1.2s infinite;
-  background: #fff;
+  background: var(--sidebar);
 }
 .bots-mark > i:nth-child(2) {
   animation-delay: 0.15s;
@@ -628,17 +597,17 @@
   }
 }
 .bots-mark[data-status="asks"] {
-  background: #d9961f;
+  background: var(--warning);
 }
 .bots-mark[data-status="failed"] {
-  background: #d8453d;
+  background: var(--danger);
 }
 .bots-dot {
   width: 8px;
   height: 8px;
   flex: none;
-  border-radius: 4px;
-  background: var(--bots-blue, #3d7dea);
+  border-radius: 999px;
+  background: var(--info);
 }
 .bots-filter {
   display: flex;
@@ -657,12 +626,17 @@
   align-items: center;
   gap: 6px;
   padding: 0 8px;
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   color: var(--text-secondary);
   font: 400 12px/16px var(--window-font);
 }
 .bots-chip:hover {
-  background: var(--surface-muted);
+  background: var(--state-hover);
+  color: var(--foreground);
+}
+.bots-chip[aria-expanded="true"] {
+  background: var(--state-selected);
+  color: var(--foreground);
 }
 .bots-chip span {
   overflow: hidden;
@@ -672,8 +646,7 @@
 
 /* The pages. */
 .bots-pages {
-  /* Unselected segments are small text on a tinted surface. */
-  --text-muted: var(--text-secondary);
+  --bots-ground: var(--background);
   position: relative;
   display: flex;
   min-width: 0;
@@ -723,7 +696,9 @@
   flex-direction: column;
   gap: 12px;
   overflow-y: auto;
-  padding-bottom: 32px;
+  /* The scroll box clips the light around a primary button and a focused field. */
+  margin-inline: -24px;
+  padding: 0 24px 32px;
 }
 .bots-list {
   position: relative;
@@ -747,8 +722,8 @@
   gap: 8px;
   padding: 12px 14px;
   border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface-raised, var(--background));
+  border-radius: var(--radius-panel);
+  background: var(--surface);
   overflow-wrap: anywhere;
 }
 .bots-card[data-depth="1"] {
@@ -807,7 +782,7 @@
   align-items: center;
   gap: 10px;
   padding: 6px 4px;
-  border-bottom: 1px solid var(--border-subtle, var(--border));
+  border-bottom: 1px solid var(--border-subtle);
 }
 .bots-line-row > .bots-link {
   flex: 1;
@@ -833,9 +808,9 @@ div.bots-subhead {
   align-items: center;
   gap: 8px;
   padding: 4px 4px 4px 12px;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: var(--surface-muted);
-  font-size: 13px;
+  font-size: 14px;
 }
 .bots-notice[data-tone="danger"] {
   /* The danger colour alone is too light for small text on this surface. */
@@ -856,7 +831,7 @@ div.bots-subhead {
   gap: 4px;
 }
 .bots-field > span {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 500;
 }
 .bots-form {
@@ -901,15 +876,18 @@ div.bots-subhead {
   gap: 2px;
   padding: 8px 10px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-panel);
+  background: var(--surface);
   text-align: start;
-  font-size: 13px;
+  font-size: 12px;
 }
 .bots-starts button:hover {
-  background: var(--surface-muted);
+  border-color: var(--border-strong);
+  background: linear-gradient(var(--state-hover), var(--state-hover)), var(--surface);
 }
 .bots-starts strong {
-  font-weight: 600;
+  font-size: 14px;
+  font-weight: 500;
 }
 .bots-starts span {
   color: var(--text-secondary);
@@ -946,11 +924,11 @@ div.bots-subhead {
   flex: none;
   align-items: center;
   justify-content: center;
-  border-radius: 28px;
+  border-radius: var(--radius-surface);
   background: radial-gradient(closest-side, color-mix(in srgb, var(--bot) 26%, transparent), transparent);
 }
 .bots-look-now:hover {
-  background-color: var(--surface-muted);
+  background-color: var(--state-hover);
 }
 .bots-look-choice {
   display: flex;
@@ -986,28 +964,28 @@ div.bots-subhead {
 }
 .bots-figures button {
   display: inline-flex;
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   align-items: center;
   justify-content: center;
-  border-radius: 9px;
+  border-radius: var(--radius-control);
 }
 .bots-figures button:hover {
-  background: var(--surface-muted);
+  background: var(--state-hover);
 }
 .bots-figures button[aria-checked="true"] {
   background: color-mix(in srgb, var(--bot) 20%, transparent);
   box-shadow: inset 0 0 0 1.5px var(--bot);
 }
 .bots-colors button {
-  width: 26px;
-  height: 26px;
-  border-radius: 13px;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
 }
 .bots-swatch {
   width: 16px;
   height: 16px;
-  border-radius: 8px;
+  border-radius: 999px;
 }
 
 .bots-week {
@@ -1023,7 +1001,8 @@ div.bots-subhead {
   gap: 4px;
   padding: 6px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-panel);
+  background: var(--surface);
 }
 .bots-week > li[data-today] {
   border-color: var(--accent);
@@ -1037,14 +1016,17 @@ div.bots-subhead {
   min-width: 0;
   flex-direction: column;
   padding: 3px 6px;
-  border-radius: 5px;
-  background: var(--surface-muted);
+  border-radius: var(--radius-sm);
+  background: var(--accent-subtle);
   font-size: 12px;
   line-height: 16px;
   text-align: start;
 }
 .bots-event[data-past] {
   background: transparent;
+}
+.bots-event:hover {
+  background: var(--state-selected);
 }
 .bots-event time {
   font-variant-numeric: tabular-nums;
@@ -1058,7 +1040,7 @@ div.bots-subhead {
 }
 .bots-messages > li {
   padding: 8px 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-panel);
   overflow-wrap: anywhere;
 }
 .bots-messages > li[data-mine] {
@@ -1083,30 +1065,16 @@ div.bots-subhead {
 .bots-mentions {
   position: absolute;
   z-index: 2;
-  bottom: 100%;
+  bottom: calc(100% + 4px);
   left: 0;
   width: min(100%, 22rem);
-  padding: 4px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface-raised);
-}
-.bots-mentions li {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 8px;
-  border-radius: 5px;
-}
-.bots-mentions li[aria-selected="true"] {
-  background: var(--surface-muted);
 }
 .bots-pre,
 .bots-diff pre {
   max-height: 18rem;
   overflow: auto;
   padding: 8px 10px;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--surface-muted);
   font: 12px/17px var(--font-mono);
   white-space: pre-wrap;
@@ -1116,7 +1084,7 @@ div.bots-subhead {
   flex-direction: column;
   gap: 6px;
   padding-top: 8px;
-  border-top: 1px solid var(--border-subtle, var(--border));
+  border-top: 1px solid var(--border-subtle);
 }
 .bots-diff pre[data-side="old"] {
   background: color-mix(in srgb, var(--danger) 9%, transparent);
@@ -1143,7 +1111,7 @@ div.bots-subhead {
   min-height: 200px;
   flex: 1;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-panel);
 }
 .bots-device {
   display: flex;

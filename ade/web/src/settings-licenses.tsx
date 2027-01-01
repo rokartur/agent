@@ -6,6 +6,7 @@
 // T3 Code reads a manifest its build writes for every dependency. ADE's build writes none, so the page lists the
 // notices kept in public/licenses and reads each text from there.
 import "./settings-page.css";
+import { Badge } from "@rokartur/ui/badge";
 import { Button } from "@rokartur/ui/button";
 import { useQuery } from "@tanstack/react-query";
 import { useId, useState } from "react";
@@ -120,7 +121,9 @@ function LicenseNotice({ notice, open, toggle }: { notice: Notice; open: boolean
       >
         <SettingsIcon name="chevron-right" />
         <span className="settings-license-name">{notice.name}</span>
-        <span className="settings-license-kind">{notice.license}</span>
+        <Badge size="sm" className="settings-license-kind">
+          {notice.license}
+        </Badge>
       </button>
       <p>{t(notice.use)}</p>
       {open && (
@@ -130,9 +133,9 @@ function LicenseNotice({ notice, open, toggle }: { notice: Notice; open: boolean
           ) : text.isError ? (
             <div className="settings-license-failed">
               <p role="alert">{t("Open-source notices are unavailable")}</p>
-              <button type="button" className="settings-link" onClick={() => void text.refetch()}>
+              <Button variant="secondary" size="xs" onClick={() => void text.refetch()}>
                 {t("Try again")}
-              </button>
+              </Button>
             </div>
           ) : (
             <p role="status">{t("Loading open-source notices…")}</p>

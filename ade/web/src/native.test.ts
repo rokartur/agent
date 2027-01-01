@@ -49,6 +49,14 @@ test("Return presses the one filled button of a dialog", () => {
   expect(click).toHaveBeenCalledTimes(1);
 });
 
+test("Return in a key name field does not run the bulk action in a dialog without a default", () => {
+  const click = vi.fn();
+  const field = new Field(["[data-no-default]"]);
+  field.inside = { querySelectorAll: () => [{ click }] };
+  pressDefaultButton(key("Enter", field));
+  expect(click).not.toHaveBeenCalled();
+});
+
 test("Return stays with a button reached by the keyboard and with a text area", () => {
   const click = vi.fn();
   for (const target of [new Fake(["button", ":focus-visible"]), new Fake(["textarea"])]) {
@@ -117,6 +125,7 @@ test("a held press picks the row it ends on, a quick click leaves the menu open"
   expect(isDragRelease({ x: 0, y: 0 }, up(2, 30))).toBe(true);
   expect(isDragRelease({ x: 0, y: 0 }, up(2, 2))).toBe(false);
   expect(isDragRelease({ x: 0, y: 0 }, up(0, 30))).toBe(false);
+  expect(isDragRelease({ x: 0, y: 0 }, up(1, 30))).toBe(false);
 });
 
 test("a link nobody took opens outside, and an anchor of the page stays", () => {

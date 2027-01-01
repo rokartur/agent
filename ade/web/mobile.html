@@ -6,8 +6,8 @@
       name="viewport"
       content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
     />
-    <meta name="theme-color" content="#17171a" media="(prefers-color-scheme: dark)" />
-    <meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f5f5f5" media="(prefers-color-scheme: light)" />
     <meta name="color-scheme" content="light dark" />
     <meta name="referrer" content="no-referrer" />
     <meta name="format-detection" content="telephone=no" />
@@ -18,10 +18,26 @@
     <link rel="icon" href="/mobile-icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/mobile-icon-180.png" />
     <title>Agent</title>
+    <style>
+      html:not([data-theme]) {
+        background: #fcfcfc;
+      }
+      @media (prefers-color-scheme: dark) {
+        html:not([data-theme]) {
+          background: #0a0a0a;
+        }
+      }
+      noscript p {
+        margin: max(24px, env(safe-area-inset-top)) 20px;
+        font:
+          1rem/1.5 system-ui,
+          sans-serif;
+      }
+    </style>
   </head>
   <body>
     <div id="root"></div>
-    <noscript>Agent needs JavaScript to reach your computer.</noscript>
+    <noscript><p>Agent needs JavaScript to reach your computer.</p></noscript>
     <script type="module" src="/src/mobile-main.tsx"></script>
   </body>
 </html>

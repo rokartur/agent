@@ -67,11 +67,11 @@ export function GlyphButton({
   return (
     <Button
       variant="ghost"
-      size="sm"
+      size="icon-xs"
       title={label}
       aria-label={label}
       {...props}
-      className={cn("size-6 min-h-6! flex-none px-0", className)}
+      className={cn("flex-none", className)}
     >
       <Icon name={icon} className={size === 14 ? "size-3.5" : "size-4"} />
     </Button>
@@ -86,7 +86,7 @@ export function SmallButton({
   ...props
 }: ComponentProps<typeof Button> & { icon: IconName }) {
   return (
-    <Button variant="ghost" size="sm" {...props} className={cn("h-6 min-h-6 gap-1 px-1.5 text-xs", className)}>
+    <Button variant="ghost" size="xs" {...props} className={className}>
       <Icon name={icon} className="size-3.5" />
       {children}
     </Button>

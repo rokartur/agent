@@ -338,7 +338,7 @@ export function CliSessionDialog({ close, open, mode = "open", source }: Options
               >
                 <button
                   type="button"
-                  className="grid h-full min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 rounded-md px-2 py-1 text-left hover:bg-surface-muted aria-current:bg-surface-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+                  className="grid h-full min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 rounded-md px-2 py-1 text-left hover:bg-hover aria-current:bg-selected focus-visible:[--focus-outline-offset:-2px]"
                   id={listId + "-" + index}
                   aria-current={index === active}
                   tabIndex={index === active ? 0 : -1}
@@ -365,9 +365,8 @@ export function CliSessionDialog({ close, open, mode = "open", source }: Options
                 {manage && index === active && (
                   <span className="flex flex-none items-center">
                     <Button
-                      size="sm"
+                      size="icon-sm"
                       variant="ghost"
-                      className="size-7 p-0"
                       disabled={pending}
                       title={t("Preview")}
                       aria-label={t("Preview {name}", { name: row.title || "Untitled session" })}
@@ -378,9 +377,8 @@ export function CliSessionDialog({ close, open, mode = "open", source }: Options
                       <Icon name="eye" className="size-4" />
                     </Button>
                     <Button
-                      size="sm"
+                      size="icon-sm"
                       variant="ghost"
-                      className="size-7 p-0"
                       disabled={pending}
                       title={t("Rename")}
                       aria-label={t("Rename {name}", { name: row.title || "Untitled session" })}
@@ -390,9 +388,8 @@ export function CliSessionDialog({ close, open, mode = "open", source }: Options
                       <Icon name="pencil" className="size-4" />
                     </Button>
                     <Button
-                      size="sm"
+                      size={deleting === row.session ? "sm" : "icon-sm"}
                       variant="ghost"
-                      className={deleting === row.session ? undefined : "size-7 p-0"}
                       disabled={pending}
                       title="Delete"
                       aria-label={
@@ -430,7 +427,7 @@ export function CliSessionDialog({ close, open, mode = "open", source }: Options
         <section
           aria-label="Session preview"
           aria-busy={preview.isFetching}
-          className="grid max-h-40 gap-1 overflow-auto rounded-md border border-border p-2 text-xs"
+          className="grid max-h-40 gap-1 overflow-auto rounded-control border bg-background p-2 text-xs"
         >
           {preview.isError ? (
             <p role="alert" className="text-danger">
@@ -491,7 +488,7 @@ export function CliSessionDialog({ close, open, mode = "open", source }: Options
         close();
       }}
     >
-      <DialogPopup className="w-[36rem] max-w-[94vw]" initialFocus={() => search.current}>
+      <DialogPopup size="lg" initialFocus={() => search.current}>
         <DialogHeader title="Agent CLI sessions" />
         <DialogBody>
           <div className="grid gap-3" onKeyDown={keys} data-saved-sessions={manage ? "" : undefined}>
@@ -583,14 +580,10 @@ export function CliSessionDialog({ close, open, mode = "open", source }: Options
                 }}
               >
                 <TabsList aria-label="Session scope">
-                  <TabsTrigger
-                    value="current"
-                    className="text-secondary"
-                    disabled={pending || host !== sessionHost(source)}
-                  >
+                  <TabsTrigger value="current" disabled={pending || host !== sessionHost(source)}>
                     Current workspace
                   </TabsTrigger>
-                  <TabsTrigger value="all" className="text-secondary" disabled={pending}>
+                  <TabsTrigger value="all" disabled={pending}>
                     All workspaces
                   </TabsTrigger>
                 </TabsList>

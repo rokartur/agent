@@ -17,7 +17,7 @@ export function ProviderSessions({ provider, account, project, openSession }: Pr
   const cwd = list.data?.find((row) => row.path === picked)?.path ?? list.data?.[0]?.path;
   return (
     <section aria-label="Native sessions" className="space-y-2">
-      <h4 className="text-sm font-semibold">Native sessions</h4>
+      <h4 className="text-sm font-medium">Native sessions</h4>
       <p className="text-xs text-secondary">
         List sessions starts this agent in the selected project. Import a conversation to continue it here.
       </p>
@@ -136,13 +136,7 @@ function SessionList({ provider, account, cwd, openSession }: Props & { cwd: str
                       <Button size="sm" variant="secondary" disabled={busy} onClick={() => setConfirm(undefined)}>
                         {t("Cancel")}
                       </Button>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        className="text-danger"
-                        disabled={busy}
-                        onClick={() => void request(row, true)}
-                      >
+                      <Button size="sm" variant="danger" disabled={busy} onClick={() => void request(row, true)}>
                         Permanently delete
                       </Button>
                     </>

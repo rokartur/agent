@@ -2,6 +2,7 @@
 // project in their groups, as faces side by side (`bots-faces.tsx`) or as rows like a list of chats. The bots of a project stand in its folder, over its sessions, in the same
 // scrolling list (`sidebar-list.tsx`). Turning bots off in Settings → Bots shows the sessions alone again; the
 // sessions, their pins and folders are the sidebar's own and are not touched here.
+import { Badge } from "@rokartur/ui/badge";
 import { Button } from "@rokartur/ui/button";
 import { PopoverContent, Popover, PopoverTrigger } from "@rokartur/ui/popover";
 import { useQueryClient } from "@tanstack/react-query";
@@ -359,9 +360,15 @@ export function BotRooms({ bots, now }: { bots: BotsInList; now: number }) {
         </button>
       ))}
       {rooms.length > 5 && (
-        <button type="button" className="sb-text-button bots-more" onClick={() => setAll(!all)}>
+        <Button
+          type="button"
+          variant="ghost"
+          size="xs"
+          className="sb-text-button bots-more"
+          onClick={() => setAll(!all)}
+        >
           {all ? t("Show fewer") : `Show all ${rooms.length} group conversations`}
-        </button>
+        </Button>
       )}
     </>
   );
@@ -387,9 +394,9 @@ export function BotsPanel(props: Props) {
   return failed ? (
     <p role="alert" className="sb-message">
       <span className="sb-grow">The bots could not be read. {errorText(failed)}</span>
-      <button type="button" className="sb-text-button" onClick={retry}>
+      <Button type="button" variant="ghost" size="xs" className="sb-text-button" onClick={retry}>
         {t("Retry")}
-      </button>
+      </Button>
     </p>
   ) : (
     <p role="status" className="sb-message">
@@ -605,9 +612,15 @@ export function Panel({ bots, view, width, scroll, projects, open, seen }: Props
           <p className="bots-note">
             {item.text}
             {!unread && !filtering(prefs.filter) && (
-              <button type="button" className="sb-text-button" onClick={() => go({ page: "edit", id: "" })}>
+              <Button
+                type="button"
+                variant="secondary"
+                size="xs"
+                className="sb-text-button"
+                onClick={() => go({ page: "edit", id: "" })}
+              >
                 Make the first one
-              </button>
+              </Button>
             )}
           </p>
         );
@@ -620,7 +633,7 @@ export function Panel({ bots, view, width, scroll, projects, open, seen }: Props
         <h2>{t("Bots")}</h2>
         <button
           type="button"
-          className="bots-tool"
+          className="bots-tool press"
           aria-label={waiting ? `Inbox, ${waiting}` : "Inbox"}
           title="Inbox and active work"
           data-count={waiting ? "asks" : undefined}
@@ -633,7 +646,7 @@ export function Panel({ bots, view, width, scroll, projects, open, seen }: Props
         {running > 0 && (
           <button
             type="button"
-            className="bots-tool"
+            className="bots-tool press"
             aria-label={`Active work, ${running}`}
             title="Active work"
             data-count="working"
@@ -646,7 +659,7 @@ export function Panel({ bots, view, width, scroll, projects, open, seen }: Props
         )}
         <button
           type="button"
-          className="bots-tool"
+          className="bots-tool press"
           aria-label="Calendar"
           title="Calendar"
           aria-current={modal?.page === "calendar" || undefined}
@@ -656,7 +669,7 @@ export function Panel({ bots, view, width, scroll, projects, open, seen }: Props
         </button>
         <button
           type="button"
-          className="bots-tool"
+          className="bots-tool press"
           aria-label="Add a bot or a conversation"
           title="Add a bot or a conversation"
           aria-haspopup="menu"
@@ -675,21 +688,23 @@ export function Panel({ bots, view, width, scroll, projects, open, seen }: Props
         <p role="status" className="bots-lock">
           <Icon name="mode-supervised" className="size-3.5" />
           <span className="sb-grow">Bots are read-only</span>
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="xs"
             className="sb-text-button"
             onClick={() => void run(changeBots(client, { type: "read_only", on: false }))}
           >
             Let them work
-          </button>
+          </Button>
         </p>
       )}
       {bots.error && (
         <p role="alert" className="sb-message">
           <span className="sb-grow">{bots.error}</span>
-          <button type="button" className="sb-text-button" onClick={bots.dismiss}>
+          <Button type="button" variant="ghost" size="xs" className="sb-text-button" onClick={bots.dismiss}>
             {t("Dismiss")}
-          </button>
+          </Button>
         </p>
       )}
       <div ref={inner} className="bots-panel-inner" style={{ height: virtual.getTotalSize() }}>
@@ -739,7 +754,11 @@ function BotRow({
             <span className="bots-row-name" data-new={status === "unread" || undefined}>
               {bot.name}
             </span>
-            {bot.captain && <span className="bots-tag">captain</span>}
+            {bot.captain && (
+              <Badge size="sm" className="bots-tag flex-none">
+                captain
+              </Badge>
+            )}
             <span className="bots-time">{age(lastActive(of), now)}</span>
           </span>
           <span className="bots-row-line" data-tone={line.tone || undefined}>

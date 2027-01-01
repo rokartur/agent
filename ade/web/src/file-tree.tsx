@@ -1,6 +1,7 @@
 // The rows of the Files tab's tree. The kit's TreeView mounts every row, and a filter opens every folder: with 20,000
 // files its first key froze the window for 14 s.
 import { rowForText } from "@rokartur/ui/context-menu";
+import { RowLight } from "@rokartur/ui/row-light";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
@@ -31,6 +32,7 @@ export function FileTree({
   const typed = useRef({ text: "", at: 0 });
   const [focusedId, setFocusedId] = useState<string>();
   const [draggedId, setDraggedId] = useState<string>();
+  const [highlightedId, setHighlightedId] = useState<string>();
   const lastFocused = useMemo(() => rows.findIndex((row) => row.node.id === focusedId), [rows, focusedId]);
   const focused = Math.max(lastFocused, 0);
   const dragged = useMemo(() => rows.findIndex((row) => row.node.id === draggedId), [rows, draggedId]);
@@ -90,7 +92,12 @@ export function FileTree({
       className="relative"
       style={{ height: list.getTotalSize() }}
       onDragEnd={() => setDraggedId(undefined)}
+      onPointerLeave={() => setHighlightedId(undefined)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setHighlightedId(undefined);
+      }}
     >
+      <RowLight />
       {list.getVirtualItems().map(({ index, start }) => {
         const row = rows[index]!;
         const { id, children } = row.node;
@@ -104,10 +111,15 @@ export function FileTree({
             aria-setsize={row.setSize}
             aria-expanded={children?.length ? row.expanded : undefined}
             aria-selected={picked.has(id)}
+            data-highlighted={id === highlightedId || undefined}
             tabIndex={index === focused ? 0 : -1}
             style={{ top: start, "--tree-depth": row.depth } as CSSProperties}
-            className="absolute left-0 flex w-full min-w-0 items-center text-left leading-none transition-[color,background-color] duration-(--duration-fast) ease-standard hover:bg-surface-muted"
-            onFocus={() => setFocusedId(id)}
+            className="absolute left-0 flex w-full min-w-0 items-center text-left leading-4 active:bg-surface-pressed"
+            onFocus={() => {
+              setFocusedId(id);
+              setHighlightedId(id);
+            }}
+            onPointerEnter={() => setHighlightedId(id)}
             onKeyDown={(event) => onKeyDown(event, index)}
             onClick={() => {
               setFocusedId(id);

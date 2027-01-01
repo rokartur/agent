@@ -36,7 +36,7 @@ export function DiffFindBar({ query, onQueryChange, matches, activeIndex, onStep
     <div
       role="search"
       aria-label="Find in diff"
-      className="flex flex-none items-center gap-1.5 border-b border-border bg-surface px-3 py-1.5 text-xs"
+      className="flex flex-none items-center gap-1.5 border-b border-border-subtle px-3 py-1.5 text-xs"
     >
       <Icon name="search" className="size-3.5 shrink-0 text-muted" />
       <input
@@ -56,7 +56,7 @@ export function DiffFindBar({ query, onQueryChange, matches, activeIndex, onStep
             onClose();
           }
         }}
-        className="min-w-0 flex-1 rounded border border-border bg-background px-2 py-1 text-xs text-foreground outline-none focus:border-foreground/40"
+        className="field h-7 min-w-0 flex-1 rounded-control border px-2 text-xs text-foreground placeholder:text-muted"
       />
       <span className="shrink-0 tabular-nums text-secondary" aria-live="polite">
         {counter}
@@ -69,7 +69,7 @@ export function DiffFindBar({ query, onQueryChange, matches, activeIndex, onStep
       )}
       <Button
         variant="ghost"
-        size="sm"
+        size="icon-sm"
         aria-label="Previous match"
         title={titledKey("Previous match", "shift+enter")}
         disabled={matches.length === 0}
@@ -79,7 +79,7 @@ export function DiffFindBar({ query, onQueryChange, matches, activeIndex, onStep
       </Button>
       <Button
         variant="ghost"
-        size="sm"
+        size="icon-sm"
         aria-label="Next match"
         title={titledKey("Next match", "enter")}
         disabled={matches.length === 0}
@@ -89,7 +89,7 @@ export function DiffFindBar({ query, onQueryChange, matches, activeIndex, onStep
       </Button>
       <Button
         variant="ghost"
-        size="sm"
+        size="icon-sm"
         aria-label={t("Close find")}
         title={titledKey(t("Close find"), "escape")}
         onClick={onClose}

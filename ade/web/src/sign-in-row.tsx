@@ -194,11 +194,12 @@ export function RunningSignIn({
             {t("Open sign-in page")}
             <Icon name="external-link" className="size-3.5" />
           </Button>
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="icon-sm"
             aria-label={copied ? t("Copied") : t("Copy sign-in link")}
             title={t("Copy sign-in link")}
-            className="grid size-7 shrink-0 place-items-center rounded-md text-secondary hover:bg-foreground/[0.06] hover:text-foreground"
             onClick={() =>
               void navigator.clipboard.writeText(url).then(
                 () => setCopied(true),
@@ -207,7 +208,7 @@ export function RunningSignIn({
             }
           >
             <Icon name={copied ? "check" : "copy"} className="size-4" />
-          </button>
+          </Button>
         </>
       )}
       <Button type="button" size="sm" variant="ghost" aria-label={t("Cancel sign-in")} onClick={cancel}>

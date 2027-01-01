@@ -8,8 +8,10 @@ import { Badge } from "@rokartur/ui/badge";
 import { Button } from "@rokartur/ui/button";
 import { Checkbox } from "@rokartur/ui/checkbox";
 import { Input } from "@rokartur/ui/input";
+import { motionTokens } from "@rokartur/ui/motion";
 import { Switch } from "@rokartur/ui/switch";
 import { Textarea } from "@rokartur/ui/textarea";
+import { motion } from "motion/react";
 import { useId, type ReactNode } from "react";
 import { ChoiceSelect } from "./choice-select";
 import { pairingLink } from "./desktop-prompt-link";
@@ -55,6 +57,15 @@ import {
 } from "./linked-hosts-model";
 import { PanelText } from "./panel-text";
 
+// A row makes room for a new one and glides over the place of one that left.
+const ROW = {
+  layout: "position",
+  initial: { opacity: 0, y: -4 },
+  animate: { opacity: 1, y: 0 },
+  exit: { opacity: 0, transition: { duration: motionTokens.duration.exit } },
+  transition: motionTokens.spring.smooth,
+} as const;
+
 /** A part of the page: its title, what it does, a control beside the title, and what it holds. */
 export function Part({
   title,
@@ -71,7 +82,7 @@ export function Part({
     <section aria-label={title} className="grid gap-2">
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
-          <h2 className="text-sm font-medium">{title}</h2>
+          <h2 className="text-sm font-semibold">{title}</h2>
           <p className="text-xs text-secondary">{description}</p>
         </div>
         {control}
@@ -151,19 +162,19 @@ export function AccessPicker({
   const group = useId();
   return (
     <fieldset className="grid gap-2" disabled={busy}>
-      <legend className="text-sm font-medium">{legend}</legend>
+      <legend className="mb-2 text-sm font-medium">{legend}</legend>
       <div className="flex flex-col gap-1">
         {accessOptions(options).map((option) => (
           <label
             key={option.access}
-            className={`flex cursor-pointer items-start gap-2 rounded-md border px-3 py-1.5 hover:bg-surface-muted ${value === option.access ? "border-accent bg-surface-muted" : "border-border"}`}
+            className={`flex cursor-pointer items-start gap-2 rounded-panel border px-3 py-2 press ${value === option.access ? "border-accent-ink bg-accent-subtle" : "border-border hover:bg-hover"}`}
           >
             <input
               type="radio"
               name={group}
               value={option.access}
               checked={value === option.access}
-              className="mt-0.5 size-4 shrink-0 appearance-none rounded-full border border-border-strong bg-background transition-[border-width,border-color] checked:border-[5px] checked:border-control-on checked:bg-control-glyph"
+              className="mt-0.5 size-4 shrink-0 appearance-none rounded-full border border-border-control bg-control-surface transition-[border-width,border-color] checked:border-[5px] checked:border-control-on checked:bg-control-glyph"
               onChange={() => onChange(option.access)}
             />
             <span className="flex min-w-0 flex-col">
@@ -246,7 +257,7 @@ export function LinkRow({
   const hint = route.trim() ? addressProblem(route) : "";
   const sharing = prSharing(link);
   return (
-    <li aria-label={link.label} className="flex flex-col gap-2 px-3 py-2">
+    <motion.li {...ROW} aria-label={link.label} className="flex flex-col gap-2 px-3 py-2">
       <div className="flex flex-wrap items-center gap-2">
         <EnvironmentIcon name={link.icon} fallback="desktop" />
         <span className="min-w-0 flex-1 truncate text-sm font-medium">
@@ -343,7 +354,7 @@ export function LinkRow({
               error={routeError || hint || undefined}
               onChange={(event) => onRouteText(event.target.value)}
             />
-            <Button type="submit" size="sm" variant="secondary" disabled={off || !route.trim() || !!hint}>
+            <Button type="submit" variant="secondary" disabled={off || !route.trim() || !!hint}>
               Add route
             </Button>
           </form>
@@ -364,7 +375,7 @@ export function LinkRow({
       )}
       <div className="flex flex-wrap gap-2">
         {gone ? (
-          <Button size="sm" variant="primary" disabled={off} onClick={onRelink}>
+          <Button size="sm" variant="secondary" disabled={off} onClick={onRelink}>
             Link again
           </Button>
         ) : (
@@ -391,7 +402,7 @@ export function LinkRow({
           Forget
         </Button>
       </div>
-    </li>
+    </motion.li>
   );
 }
 
@@ -414,7 +425,7 @@ export function InboundRow({
   const t = useTranslation();
   const locked = busy || !!view.locked;
   return (
-    <li aria-label={inbound.label} className="flex flex-col gap-1 px-3 py-2">
+    <motion.li {...ROW} aria-label={inbound.label} className="flex flex-col gap-1 px-3 py-2">
       <div className="flex flex-wrap items-center gap-2">
         <EnvironmentIcon name="" fallback="laptop" />
         <span className="min-w-0 flex-1 truncate text-sm font-medium">{inbound.label}</span>
@@ -450,7 +461,7 @@ export function InboundRow({
           </Button>
         </div>
       )}
-    </li>
+    </motion.li>
   );
 }
 
@@ -469,7 +480,7 @@ export function InvitationRow({
   const t = useTranslation();
   const name = invitation.label || "Pairing code";
   return (
-    <li aria-label={name} className="flex flex-wrap items-center gap-2 px-3 py-2">
+    <motion.li {...ROW} aria-label={name} className="flex flex-wrap items-center gap-2 px-3 py-2">
       <span className="min-w-0 flex-1 truncate text-sm font-medium">{name}</span>
       <Badge tone="info" size="sm">
         {t("Waiting")}
@@ -481,7 +492,7 @@ export function InvitationRow({
       <Button size="sm" variant="ghost" disabled={busy} aria-label={`Cancel ${name}`} onClick={onCancel}>
         {t("Cancel")}
       </Button>
-    </li>
+    </motion.li>
   );
 }
 
@@ -1006,7 +1017,7 @@ export function RequestCard({
     <div
       role="group"
       aria-label={requestTitle(request)}
-      className="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-surface p-4"
+      className="flex min-w-0 flex-col gap-3 rounded-panel border border-border bg-surface p-3"
     >
       <div className="flex min-w-0 flex-col gap-1">
         <p className="text-sm font-medium">{requestTitle(request)}</p>

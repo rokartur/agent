@@ -1,48 +1,20 @@
-/* The window uses the same kit variables as popovers and detached tabs.
-   An imported theme can override each one on the document element. */
+/* The window keeps the kit's colors. These are the ones only ADE has. A theme names the page and what floats over it, so
+   a card takes its color from the two. */
 :root[data-theme="light"] {
-  --background: oklch(0.992 0 0);
-  --foreground: oklch(0.21 0.006 285.885);
-  --surface: oklch(0.985 0 0);
-  --surface-raised: white;
-  --composer-outline: #00000014;
+  --surface: var(--surface-raised);
   --composer-backdrop: blur(12px) saturate(1.14);
-  --composer-shadow: 0 1px 2px rgb(0 0 0 / 5%);
-  --details-surface: var(--surface-raised);
-  --surface-muted: oklch(0.967 0.001 286.375);
-  --text-muted: oklch(0.552 0.016 285.938);
-  --text-secondary: oklch(0.442 0.017 285.786);
-  --border: oklch(0.92 0.004 286.32);
-  --border-strong: oklch(0.871 0.006 286.286);
-  --window-heading: rgb(38 38 38);
-  --window-primary: oklch(0.488 0.217 264);
-  --window-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 16%), 0 1px 2px color-mix(in oklab, var(--window-primary) 24%, transparent);
-  --window-secondary: color-mix(in oklab, var(--surface-muted) 50%, transparent);
+  --composer-shadow: var(--shadow-resting);
 }
 
 :root[data-theme="dark"] {
-  --background: black;
-  --foreground: oklch(0.97 0 0);
-  --surface: black;
-  --surface-raised: color-mix(in srgb, oklch(0.145 0 0) 97%, white);
-  --composer-outline: rgb(255 255 255 / 5%);
+  --surface: color-mix(in srgb, var(--surface-raised) 55%, var(--background));
   --composer-backdrop: blur(16px) saturate(1.08);
-  --composer-shadow: inset 0 1px 0 rgb(255 255 255 / 3%);
-  --details-surface: color-mix(in srgb, var(--surface-raised) 88%, var(--background));
-  --surface-muted: oklch(0.269 0 0);
-  --text-muted: oklch(0.708 0 0);
-  --text-secondary: oklch(0.87 0 0);
-  --border: rgb(255 255 255 / 8%);
-  --border-strong: rgb(255 255 255 / 14%);
-  --window-heading: rgb(245 245 245);
-  --window-primary: oklch(0.571 0.21 264);
-  --window-shadow: inset 0 1px 0 rgb(255 255 255 / 12%), 0 1px 2px rgb(0 0 0 / 24%);
-  --window-secondary: rgb(255 255 255 / 5%);
+  --composer-shadow: inset 0 1px 0 var(--border-subtle);
 }
 
-/* The lights of a macOS window need more of it (native.css). */
 :root {
+  --composer-outline: var(--border);
+  /* The lights of a macOS window need more of it (native.css). */
   --window-inset: 12px;
 }
 .workspace {
@@ -99,7 +71,7 @@
   position: fixed;
   inset: 0;
   display: flex;
-  background: rgb(0 0 0 / 32%);
+  background: var(--scrim);
   z-index: 30;
 }
 [data-slides] .sidebar-overlay {
@@ -128,7 +100,7 @@
   min-height: 0;
   /* T3 Code 6517, MIT, public/licenses/t3-code-MIT.txt. Keep the theme's colour underneath the grain. */
   --surface-grain: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.035'/%3E%3C/svg%3E");
-  background-color: var(--surface);
+  background-color: var(--sidebar);
   background-image: var(--surface-grain);
   background-size: 256px 256px;
   color: var(--foreground);
@@ -177,28 +149,29 @@
   margin-inline-end: 0.21px;
 }
 .window-tool {
+  @apply press;
   display: inline-flex;
   flex: none;
   align-items: center;
   justify-content: center;
   width: 28px;
   height: 28px;
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   color: inherit;
-  transition:
-    background-color 120ms,
-    color 120ms;
 }
 .window-tool:disabled {
   opacity: 0.5;
 }
-.window-tool:enabled:hover,
+.window-tool:enabled:hover {
+  color: var(--foreground);
+  background: var(--state-hover);
+}
 .window-tool:is([aria-pressed="true"], [aria-expanded="true"]) {
   color: var(--foreground);
-  background: color-mix(in srgb, var(--foreground) 7%, transparent);
+  background: var(--state-selected);
 }
 .window-tool:enabled:active {
-  background: color-mix(in srgb, currentColor 12%, transparent);
+  background: var(--surface-pressed);
 }
 .sidebar-rail {
   position: fixed;
@@ -222,10 +195,10 @@
   position: absolute;
   inset: 0 7px;
   background: transparent;
-  transition: background-color 150ms;
+  transition: background-color var(--duration-standard) var(--ease-standard);
 }
 .sidebar-rail:is(:hover, :focus-visible, :active)::before {
-  background: var(--system-accent);
+  background: var(--accent);
 }
 .session-search {
   position: relative;
@@ -243,44 +216,8 @@
   align-items: center;
   gap: 8px;
   padding-top: 24px;
-  color: color-mix(in oklab, var(--text-muted) 60%, transparent);
-  font: 400 12px/16px var(--window-font);
-}
-.sidebar-empty button,
-.home-actions button {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  min-height: 0;
-  gap: 6px;
-  padding: 0 9px;
-  color: var(--foreground);
-  border: 1px solid var(--border-strong);
-  border-radius: 8px;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 5%);
-  background: var(--surface-raised);
-  font: 500 14px/20px var(--window-font);
-  letter-spacing: normal;
-  height: 28px;
-}
-.sidebar-empty button {
-  height: 26px;
-  padding: 0 10px;
-  border-radius: 6px;
-  font-size: 11px;
-  line-height: 16px;
-}
-.sidebar-empty button {
   color: var(--text-muted);
-  border-color: var(--border);
-  box-shadow: none;
-  background: transparent;
-}
-.sidebar-empty button .toolbar-glyph {
-  width: 12px;
-  height: 12px;
-  margin-inline-start: -4px;
+  font: 400 12px/16px var(--window-font);
 }
 .home-actions button .toolbar-glyph {
   width: 16px;
@@ -330,9 +267,6 @@
   gap: 12px;
   color: var(--text-muted);
 }
-.window-crumbs button {
-  line-height: 14px;
-}
 .thread-details {
   position: absolute;
   top: 8px;
@@ -342,10 +276,20 @@
   max-height: calc(100% - 20px);
   overflow: auto;
   border: 1px solid var(--border);
-  border-radius: 16px;
-  background: var(--details-surface);
+  border-radius: var(--radius-surface);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-raised);
   color: color-mix(in srgb, var(--foreground) 80%, transparent);
-  font: 500 0.8125rem/1.125rem var(--window-font);
+  font: 500 0.875rem/1.25rem var(--window-font);
+  transform-origin: top right;
+  transition:
+    opacity var(--duration-fast) var(--ease-enter),
+    scale var(--duration-standard) var(--ease-spring);
+
+  @starting-style {
+    opacity: 0;
+    scale: 0.96;
+  }
 }
 .thread-details[data-inline="true"] {
   top: 12px;
@@ -382,7 +326,7 @@
   height: 2rem;
   align-items: center;
   justify-content: center;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   color: color-mix(in srgb, var(--text-muted) 70%, transparent);
   cursor: grab;
   opacity: 0;
@@ -445,25 +389,20 @@
   align-items: center;
   gap: 10px;
   height: 2rem;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   padding-inline: 10px;
 }
 .thread-location-folder {
   justify-content: center;
   width: 2rem;
 }
-.thread-action {
-  transition: scale 150ms;
-}
-.thread-action:active {
-  scale: 0.97;
+.thread-action,
+.thread-location-folder {
+  @apply press;
 }
 .thread-action:hover,
 .thread-location-folder:hover {
-  background: rgb(0 0 0 / 3.5%);
-}
-:root[data-theme="dark"] :is(.thread-action, .thread-location-folder):hover {
-  background: rgb(255 255 255 / 8%);
+  background: var(--state-hover);
 }
 .thread-details .toolbar-glyph {
   color: var(--text-muted);
@@ -477,6 +416,7 @@
   font-weight: 400;
 }
 .thread-heading {
+  container: thread-heading / inline-size;
   display: flex;
   flex: 1;
   min-width: 0;
@@ -492,19 +432,18 @@
   display: inline-flex;
   align-items: center;
   min-width: 0;
-  max-width: 100%;
+  max-width: calc(100% + 4px);
   gap: 4px;
+  margin-inline-start: -4px;
+  padding-inline: 4px;
   border-radius: var(--radius-sm);
   text-align: start;
-}
-.thread-title-button:focus-visible {
-  --focus-outline-offset: -2px;
 }
 [data-thread-title-chevron] {
   flex: none;
   color: var(--text-muted);
   opacity: 0;
-  transition: opacity 0.15s;
+  transition: opacity var(--duration-standard) var(--ease-standard);
 }
 .thread-title-button:is(:hover, :focus-visible) [data-thread-title-chevron] {
   opacity: 1;
@@ -530,7 +469,7 @@
 .home-title {
   width: fit-content;
   margin-inline: auto;
-  color: var(--window-heading);
+  color: var(--foreground);
   font: 600 30px/36px var(--window-font);
   letter-spacing: normal;
   margin-block: 0;
@@ -546,19 +485,6 @@
   gap: 8px;
   margin-top: 24px;
 }
-.home-actions .home-primary {
-  background: var(--window-primary);
-  color: var(--window-primary-foreground, white);
-  border-color: var(--window-primary);
-  box-shadow: var(--window-shadow);
-}
-.home-actions .home-primary:hover {
-  background: color-mix(in srgb, var(--window-primary) 93%, black);
-}
-.home-actions .home-secondary:hover,
-.sidebar-empty button:hover {
-  background: var(--surface-muted);
-}
 @media (hover: none) {
   .title-tools .window-tool:first-child {
     opacity: 1;
@@ -572,12 +498,19 @@
     animation-duration: 0s;
   }
 }
+/* Below this the crumbs shrink to their slashes. */
+@container thread-heading (width < 24rem) {
+  .window-crumbs,
+  [data-thread-title-chevron] {
+    display: none;
+  }
+}
 @media (max-width: 560px) {
   .window-titlebar {
     --gap: 6px;
     padding-right: 62px;
   }
-  .window-titlebar > .panel-controls {
+  .workspace .window-titlebar > .panel-controls {
     right: 6px;
     gap: 0;
   }
@@ -673,7 +606,7 @@
     inset: 0 0 0 auto;
     z-index: 21;
     margin-top: 0;
-    box-shadow: -2px 0 12px rgb(0 0 0 / 4%);
+    box-shadow: var(--shadow-floating);
   }
   .window-content:not([data-panel-mode="maximized"]) [data-panel-content] {
     z-index: 22;
@@ -683,6 +616,11 @@
 @media (width <= 760px) {
   .window-content:not([data-panel-mode="maximized"]) [data-dock="right"] {
     --panel-width: min(88vw, 384px);
+
+    /* Past the lights of a macOS window, which the sheet reaches under. */
+    [data-panel-header] {
+      padding-inline-start: max(8px, calc(var(--window-inset) + var(--panel-width) - 100vw));
+    }
   }
 }
 .panel-backdrop {

@@ -66,7 +66,7 @@ function NoticeText({ title = false }: { title?: boolean }) {
             ref={trigger}
             type="button"
             aria-label={label}
-            className="flex size-6 shrink-0 items-center justify-center self-center rounded-md text-secondary hover:text-foreground"
+            className="flex size-6 shrink-0 items-center justify-center self-center rounded-md text-secondary hover:bg-hover hover:text-foreground"
           >
             <Icon name="info" className="size-3.5" />
           </PopoverTrigger>
@@ -257,7 +257,7 @@ export function useFreshStart(
 
   const banner = !armed ? null : (
     <div
-      className="@container mx-[22px] -mb-[25px] flex shrink-0 items-center gap-1 rounded-t-[16px] border border-b-0 border-[var(--composer-outline)] bg-surface-raised px-[3px] pt-1 pb-[22px] text-xs/4"
+      className="@container mx-[22px] -mb-[25px] flex shrink-0 items-center gap-1 rounded-t-surface border border-b-0 border-[var(--composer-outline)] bg-surface-raised px-[3px] pt-1 pb-[22px] text-xs/4"
       data-composer-banner-stack
     >
       <span className="flex size-6 shrink-0 items-center justify-center">
@@ -270,11 +270,11 @@ export function useFreshStart(
       <div className="flex w-12 shrink-0 justify-end">
         <Button
           variant="ghost"
-          size="sm"
+          size="icon-xs"
           type="button"
           aria-label="Keep the current session"
           title="Keep the current session"
-          className="size-6 min-h-0! shrink-0 rounded-xl p-0 text-secondary"
+          className="shrink-0"
           disabled={!!held}
           onClick={() => change(null)}
         >

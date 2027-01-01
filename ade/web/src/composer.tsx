@@ -287,8 +287,8 @@ function ComposerTodos({ rows }: { rows?: readonly Row[] }) {
   const next =
     entries.find((entry) => entry.status === "in_progress") ?? entries.find((entry) => entry.status !== "completed");
   return (
-    <details data-slot="composer-todos" className="mx-3 mb-1 text-[13px] text-secondary">
-      <summary className="cursor-pointer truncate rounded px-2 py-1 hover:bg-surface-muted">
+    <details data-slot="composer-todos" className="mx-3 mb-1 text-sm text-secondary">
+      <summary className="cursor-pointer truncate rounded-md px-2 py-1 transition-colors duration-(--duration-fast) hover:bg-hover">
         <span className="font-medium tabular-nums">
           {t("Tasks")} {completed}/{entries.length}
         </span>
@@ -1689,7 +1689,7 @@ export function Composer({
     // `submit` has called `deliver` by now, or has refused an empty or unfinished message.
     sendIntent.current = null;
   };
-  /** A click on the round button, before the form submits: the command key asks for the other follow-up. */
+  /** A click on the send button, before the form submits: the command key asks for the other follow-up. */
   const armIntent = (alternate: boolean) => {
     sendIntent.current = alternate ? "alternate" : null;
     // A recording or a command may take the submit instead: the intent does not outlive this click.
@@ -2744,7 +2744,7 @@ function Surface({
         <PromptInputActions>
           {working && served && <MidTurn id={id} report={report} />}
           {missingAgent && providers && (
-            <button className="provider-settings" type="button" onClick={providers}>
+            <button className="provider-settings press" type="button" onClick={providers}>
               <ToolbarGlyph name="circle-alert" className="size-4" />
               {t("Open provider settings")}
             </button>

@@ -1,4 +1,5 @@
-import { Button } from "@rokartur/ui/button";
+import { buttonClass } from "@rokartur/ui/button";
+import { cn } from "cn";
 import { useLayoutEffect, useRef } from "react";
 import { useTranslation } from "./internationalization";
 import { sessionAction, type SessionReply } from "./ipc";
@@ -76,12 +77,10 @@ export function ComposerBackground({ rows, close, open, stop }: Props) {
       }}
     >
       {rows.map(({ label, target, stop: command }, index) => (
-        <Button
+        <button
           key={index}
           type="button"
-          size="sm"
-          variant="secondary"
-          className="min-w-0 max-w-full"
+          className={cn(buttonClass({ variant: "secondary", size: "sm" }), "press max-w-full min-w-0")}
           onClick={() => open(target())}
           onKeyDown={(event) => {
             if (composing(event.nativeEvent) || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
@@ -104,7 +103,7 @@ export function ComposerBackground({ rows, close, open, stop }: Props) {
           }}
         >
           <span className="truncate">{label}</span>
-        </Button>
+        </button>
       ))}
     </div>
   );

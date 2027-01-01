@@ -8,7 +8,7 @@ export function Home() {
   const version = useQuery({ queryKey: ["version"], queryFn: appVersion });
   return (
     <main className="flex h-screen flex-col items-center justify-center gap-1">
-      <h1 className="text-lg font-medium">
+      <h1 className="text-lg font-semibold">
         {t("Agent")} {version.data}
       </h1>
       <p className="text-sm text-secondary">{webView(navigator.userAgent)}</p>

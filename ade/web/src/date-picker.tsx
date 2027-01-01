@@ -1,5 +1,7 @@
 // What a date or time field opens: a calendar with its list of months, and columns of times. They have the sizes and
 // keys of Chromium's own, in the colors of the interface.
+import { motionTokens } from "@rokartur/ui/motion";
+import { motion } from "motion/react";
 import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import {
@@ -133,7 +135,7 @@ function Calendar(props: Shown & { commits: boolean; onClear: () => void }) {
     <button
       type="button"
       aria-label={t(name)}
-      className="date-button date-turn"
+      className="date-button date-turn press"
       style={{ visibility: picker.years ? "hidden" : undefined }}
       onClick={() => onPick(turn(picker, by), true)}
     >
@@ -202,6 +204,16 @@ function Calendar(props: Shown & { commits: boolean; onClear: () => void }) {
                     className="date-cell date-day"
                     onClick={() => pick(day)}
                   >
+                    {day === picker.day && (
+                      // Inline, so Motion keeps the corners round while the mark moves.
+                      <motion.span
+                        aria-hidden
+                        layoutId={`${id}mark`}
+                        transition={motionTokens.spring.snappy}
+                        style={{ borderRadius: 6 }}
+                        className="date-mark"
+                      />
+                    )}
                     {Number(day.slice(8))}
                   </div>
                 ))}
@@ -210,7 +222,7 @@ function Calendar(props: Shown & { commits: boolean; onClear: () => void }) {
           </div>
           <button
             type="button"
-            className="date-button date-foot date-clear"
+            className="date-button date-foot date-clear press"
             onClick={() => {
               onClear();
               onClose();
@@ -218,7 +230,7 @@ function Calendar(props: Shown & { commits: boolean; onClear: () => void }) {
           >
             {t("Clear")}
           </button>
-          <button type="button" className="date-button date-foot date-today" onClick={() => pick(today)}>
+          <button type="button" className="date-button date-foot date-today press" onClick={() => pick(today)}>
             {t("Today")}
           </button>
         </>

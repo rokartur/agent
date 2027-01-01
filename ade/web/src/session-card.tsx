@@ -25,7 +25,7 @@ type Preview = Pick<SessionInfo, "id" | "cwd" | "title" | "project"> & {
 };
 
 export const CARD_DELAY = 600;
-export const CARD_CLASS = "w-auto max-w-80 rounded-md";
+export const CARD_CLASS = "w-auto max-w-80";
 const LISTED = 8;
 
 export function SessionCard({ id, cwd, title, project, label, agent, host, failed }: Preview) {

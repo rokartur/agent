@@ -60,13 +60,13 @@ export function LinkedSessions({ link }: { link: Pick<LinkView, "id" | "label" |
   return (
     <ul
       aria-label={`Sessions on ${link.label}`}
-      className="flex max-h-96 flex-col divide-y divide-border overflow-y-auto rounded-lg border border-border"
+      className="flex max-h-96 flex-col divide-y divide-border overflow-y-auto rounded-panel border border-border"
     >
       {sessions.data.map((session) => (
         <li key={session.id}>
           <button
             type="button"
-            className="flex w-full flex-col items-start gap-0.5 px-3 py-2 text-left hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-accent"
+            className="flex w-full flex-col items-start gap-0.5 px-3 py-2 text-left [--focus-outline-offset:-2px] hover:bg-hover active:bg-surface-pressed"
             onClick={() => setOpen(session)}
           >
             <span className="flex w-full items-center gap-2">
@@ -143,11 +143,11 @@ export function LinkedSessionPane({
   };
   return (
     <section aria-label={`${title} on ${link.label}`} className="flex min-h-0 flex-col gap-2">
-      <h3 className="truncate text-sm font-medium">{title}</h3>
+      <h3 className="truncate text-sm font-semibold">{title}</h3>
       <div
         role="log"
         aria-label={`Session on ${link.label}`}
-        className="flex max-h-96 min-h-24 flex-col gap-2 overflow-y-auto rounded-lg border border-border p-3"
+        className="flex max-h-96 min-h-24 flex-col gap-2 overflow-y-auto rounded-panel border border-border p-3"
       >
         {transcript.isError ? (
           <p role="alert" className="text-sm text-danger">
@@ -178,7 +178,7 @@ export function LinkedSessionPane({
           </Button>
         </p>
       )}
-      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-surface-muted px-3 py-2">
+      <div className="flex flex-wrap items-center gap-2 rounded-panel border border-border bg-surface-muted px-3 py-2">
         <span className="text-sm font-medium">{t("Read-only")}</span>
         <span role="status" className="min-w-0 flex-1 truncate text-xs text-secondary">
           {t("On")} {link.label}

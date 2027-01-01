@@ -10,7 +10,8 @@ import { ChoiceSelect } from "./choice-select";
 import type { ReviewDraft } from "./forge-drafts";
 import { isWeb, lineComments } from "./forge-model";
 import { can, itemOf } from "./forge-panel-model";
-import { GlyphButton, type Shown } from "./forge-panel-parts";
+import type { Shown } from "./forge-panel-parts";
+import { Icon } from "./icon";
 import { useTranslation } from "./internationalization";
 import { openLink } from "./ipc";
 import { CommentVoice } from "./review-voice";
@@ -35,11 +36,19 @@ export function Composer(props: Shown & { review: Review }) {
   const waits = lineComments(review.draft.comments).length;
   const url = itemOf(shown).url ?? "";
   return (
-    <div className="absolute right-3 bottom-3 z-10 rounded-lg border border-border/60 bg-[color-mix(in_oklab,var(--surface-raised)_var(--appearance-glass,80%),transparent)] backdrop-blur-md">
+    <div className="absolute right-3 bottom-3 z-10 rounded-control border border-border shadow-raised bg-[color-mix(in_oklab,var(--surface-raised)_var(--appearance-glass,80%),transparent)] backdrop-blur-md">
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger
           render={
-            <GlyphButton icon="message-circle" size={16} label={t("Comment or review")} className="size-8 min-h-8" />
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={t("Comment or review")}
+              title={t("Comment or review")}
+              className="aria-expanded:bg-selected aria-expanded:text-foreground"
+            >
+              <Icon name="message-circle" className="size-4" />
+            </Button>
           }
         />
         <PopoverContent side="top" align="end" sideOffset={8} className="w-90 max-w-(--available-width) p-3">
@@ -60,7 +69,7 @@ export function Composer(props: Shown & { review: Review }) {
       {waits > 0 && (
         <span
           aria-hidden
-          className="pointer-events-none absolute -top-1 -right-1 flex h-4 min-w-4 justify-center rounded-full bg-accent px-1 text-[10px] leading-4 font-semibold text-accent-foreground"
+          className="pointer-events-none absolute -top-1 -right-1 flex h-4 min-w-4 justify-center rounded-full bg-accent px-1 text-2xs font-medium text-accent-foreground tabular-nums"
         >
           {waits}
         </span>

@@ -52,13 +52,13 @@ export function MentionChip({ chip, onOpen, onRemove }: ChipProps) {
       data-chip={chip.kind}
       data-unavailable={chip.unavailable ? "" : undefined}
       title={title}
-      className="composer-chip inline-flex h-6 max-w-56 min-w-0 items-center gap-1 rounded-full border border-border px-2 align-middle text-xs text-secondary"
+      className="composer-chip inline-flex h-6 max-w-56 min-w-0 items-center gap-1 rounded-md bg-selected px-2 align-middle text-xs text-secondary"
     >
       {onOpen && !chip.unavailable ? (
         <button
           type="button"
           aria-label={`Open ${NAMES[chip.kind]} ${chip.label}`}
-          className="inline-flex min-w-0 items-center gap-1 hover:text-foreground"
+          className="press inline-flex min-w-0 items-center gap-1 hover:text-foreground"
           onClick={() => onOpen(chip)}
         >
           {face}
@@ -70,7 +70,7 @@ export function MentionChip({ chip, onOpen, onRemove }: ChipProps) {
         <button
           type="button"
           aria-label={`Remove ${NAMES[chip.kind]} ${chip.label}`}
-          className="-me-1 inline-flex size-4 shrink-0 items-center justify-center rounded-full hover:bg-surface-muted hover:text-foreground"
+          className="press -me-1 inline-flex size-4 shrink-0 items-center justify-center rounded-sm hover:bg-hover hover:text-foreground"
           onClick={() => onRemove(chip)}
         >
           <Icon name="close" className="size-3" />

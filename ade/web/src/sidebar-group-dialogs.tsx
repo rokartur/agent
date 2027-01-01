@@ -1,5 +1,5 @@
 // Thread groups (BAR-58, BAR-59): the picker that adds threads to a group or makes one, and the editor of its look.
-import { Button } from "@rokartur/ui/button";
+import { Button, buttonClass } from "@rokartur/ui/button";
 import {
   CommandPaletteClear,
   CommandPaletteHeader,
@@ -138,7 +138,7 @@ export function GroupEditor({
   const [unnamed, setUnnamed] = useState(false);
   return (
     <Dialog open onOpenChange={(next) => !next && onClose()}>
-      <DialogPopup className="w-[min(100%-2rem,35rem)]">
+      <DialogPopup size="lg">
         <form
           onSubmit={(event) => {
             event.preventDefault();
@@ -203,7 +203,7 @@ export function GroupEditor({
                 <input
                   aria-label="Group monogram"
                   placeholder={t("Up to two letters")}
-                  className="sb-input"
+                  className="sb-input field"
                   value={tabOf(icon) === "monogram" ? (icon ?? "") : ""}
                   onChange={(event) =>
                     setIcon([...event.target.value.replace(/[^\p{L}\p{N}]/gu, "")].slice(0, 2).join("") || null)
@@ -235,7 +235,7 @@ function ColorMenu({ color, onChange }: { color: string | null; onChange: (color
       <PopoverTrigger
         type="button"
         aria-label={t("Group color: {named}", { named: color ?? "none" })}
-        className="flex items-center gap-2 rounded-control border border-border px-2.5 py-1.5 text-sm capitalize"
+        className={cn(buttonClass({ variant: "secondary" }), "gap-2 capitalize")}
       >
         <span className="sb-color size-3" data-color={color ?? undefined} style={customColor(color)} />
         {customColor(color) ? color?.toUpperCase() : (color ?? t("No color"))}
@@ -288,7 +288,7 @@ function GlyphPicker({ icon, onPick }: { icon: string | null; onPick: (icon: str
             key={each ?? "All"}
             type="button"
             aria-pressed={!words && category === each}
-            className="rounded-control px-2 py-1.5 text-start text-muted hover:text-foreground aria-pressed:bg-surface-muted aria-pressed:text-foreground"
+            className="row press w-full text-start text-muted hover:bg-hover hover:text-foreground aria-pressed:bg-selected aria-pressed:text-foreground"
             onClick={() => {
               setCategory(each);
               setQuery("");
@@ -313,7 +313,7 @@ function GlyphPicker({ icon, onPick }: { icon: string | null; onPick: (icon: str
               type="button"
               aria-label={`Use ${name} icon`}
               aria-pressed={icon === "iconly:" + name}
-              className="grid size-9 place-items-center rounded-control text-muted hover:bg-surface-muted hover:text-foreground aria-pressed:bg-surface-muted aria-pressed:text-foreground"
+              className="press grid size-9 place-items-center rounded-control text-muted hover:bg-hover hover:text-foreground aria-pressed:bg-selected aria-pressed:text-foreground"
               onClick={() => onPick("iconly:" + name)}
             >
               <Icon name={name} className="size-4.5" />

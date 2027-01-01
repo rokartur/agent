@@ -1,6 +1,7 @@
 // The messages an outside app, or this computer's own command line, left for a session to take when its turn ends
 // (`ade/host/src/client_access/queue.rs`). The app sends them whether or not this window is open; here the person
 // sees whose they are, sends one on, or takes it out. The composer's own queue is another one and goes first.
+import { Badge } from "@rokartur/ui/badge";
 import { Button } from "@rokartur/ui/prompt-input";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
@@ -33,9 +34,7 @@ export function HostQueueList({
     <section aria-label={waiting} data-host-queue="" className="composer-queue flex min-w-0 flex-col gap-1 px-1 pt-1">
       <div className="flex min-h-6 items-center gap-2 px-2 text-xs text-muted">
         <span aria-live="polite">{waiting}</span>
-        {messages.some((message) => message.held) && (
-          <span className="rounded-full border border-border px-1.5 text-secondary">{t("Paused")}</span>
-        )}
+        {messages.some((message) => message.held) && <Badge size="sm">{t("Paused")}</Badge>}
       </div>
       <ol aria-label={t("Messages waiting from outside")} className="flex min-w-0 flex-col gap-1">
         {messages.map((message) => (

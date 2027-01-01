@@ -1,5 +1,7 @@
 // The messages that wait for the agent, above the composer, after T3 Code's `QueuedRunsControl.tsx` at 3f4e5a2: each
 // can go now, be opened in the composer, move or leave; a held queue says so and has Resume; a long one folds.
+import { Badge } from "@rokartur/ui/badge";
+import { Button as PlainButton } from "@rokartur/ui/button";
 import { Button, KbdGroup } from "@rokartur/ui/prompt-input";
 import { useId, useState } from "react";
 import type { IconName } from "../icons";
@@ -92,9 +94,9 @@ export function QueueList<F>({
         <span aria-live="polite">{queueHeader(total, t)}</span>
         {state.paused && (
           <>
-            <span data-queue-paused="" className="rounded-full border border-border px-1.5 text-secondary">
+            <Badge tone="warning" data-queue-paused="">
               {t("Paused")}
-            </span>
+            </Badge>
             <Button size="xs" variant="ghost" className="ms-auto" onClick={onResume}>
               {t("Resume")}
             </Button>
@@ -114,7 +116,7 @@ export function QueueList<F>({
               aria-current={editing ? "true" : undefined}
               data-editing={editing ? "" : undefined}
               data-failed={entry.error === undefined ? undefined : ""}
-              className="composer-queued flex min-w-0 items-start gap-2 rounded-panel py-1 ps-3 pe-1 text-sm"
+              className="composer-queued flex min-w-0 items-start gap-2 rounded-panel py-1 ps-3 pe-1 text-sm transition-[opacity,translate] duration-(--duration-standard) ease-enter starting:translate-y-1 starting:opacity-0"
             >
               <span className="shrink-0 pt-1 text-xs text-muted tabular-nums">{position}</span>
               <div className="min-w-0 flex-1 py-0.5">
@@ -187,17 +189,19 @@ export function QueueList<F>({
         })}
       </ol>
       {foldsQueue(total) && (
-        <button
+        <PlainButton
           type="button"
+          variant="ghost"
+          size="xs"
           aria-expanded={open}
           aria-controls={listId}
           // The fold cannot close over the message being edited.
           disabled={open && !unfolded}
-          className="self-start rounded-md px-2 py-0.5 text-xs text-secondary hover:bg-surface-muted hover:text-foreground disabled:opacity-50"
+          className="self-start"
           onClick={() => unfold(!open)}
         >
           {foldLabel(total, open, t)}
-        </button>
+        </PlainButton>
       )}
     </section>
   );

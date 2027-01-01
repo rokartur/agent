@@ -46,6 +46,10 @@
     -webkit-backdrop-filter: var(--composer-backdrop, blur(12px) saturate(1.14));
     backdrop-filter: var(--composer-backdrop, blur(12px) saturate(1.14));
   }
+  /* Over the picture of a web page, white in dark mode, glass takes muted text to 3.7:1. */
+  body:has([data-browser-viewport] > img) :is([data-presentation], [role="menu"]) {
+    --appearance-glass: 100%;
+  }
 }
 
 /* Reduced motion, from the system or from the setting: nothing animates, everything still arrives. */
@@ -95,10 +99,10 @@
   font-weight: 600;
 }
 .appearance-card {
-  border: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--surface-raised) 40%, transparent);
-  box-shadow: 0 1px 2px 0 rgb(0 0 0 / 5%);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-surface);
+  background: var(--surface);
+  box-shadow: var(--shadow-resting);
 }
 .appearance-row {
   display: flex;
@@ -110,10 +114,10 @@
   min-height: 56px;
 }
 .appearance-row + .appearance-row {
-  border-top: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
+  border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
 }
 .appearance-row[data-stack="true"] {
-  flex-direction: column;
+  flex-flow: column nowrap;
   align-items: stretch;
   gap: 10px;
 }
@@ -161,23 +165,30 @@
   background: transparent;
 }
 .appearance-range::-webkit-slider-runnable-track {
-  height: 4px;
-  border-radius: 2px;
-  background: linear-gradient(to right, var(--accent) var(--fill), var(--surface-muted) var(--fill));
-  box-shadow: inset 0 0 0 1px var(--border);
+  height: 6px;
+  border-radius: 9999px;
+  background: linear-gradient(to right, var(--accent) var(--fill), var(--control-track) var(--fill));
 }
 .appearance-range::-webkit-slider-thumb {
   -webkit-appearance: none;
   width: 16px;
   height: 16px;
-  margin-top: -6px;
+  margin-top: -5px;
   border-radius: 50%;
-  background: var(--surface-raised);
-  border: 2px solid var(--accent);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 20%);
+  background: var(--control-thumb);
+  border: 1px solid var(--border-control);
+  box-shadow: var(--control-thumb-shadow);
+  transition: box-shadow var(--duration-standard) var(--ease-standard);
 }
-.appearance-range:focus-visible {
-  outline: none;
+.appearance-range:enabled:hover::-webkit-slider-thumb {
+  box-shadow:
+    var(--control-thumb-shadow),
+    0 0 0 4px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.appearance-range:enabled:active::-webkit-slider-thumb {
+  box-shadow:
+    var(--control-thumb-shadow),
+    0 0 0 6px color-mix(in srgb, var(--accent) 14%, transparent);
 }
 .appearance-range:focus-visible::-webkit-slider-thumb {
   outline: 2px solid var(--focus-outline, var(--accent));
@@ -191,8 +202,17 @@
   min-width: 52px;
   text-align: right;
   font-variant-numeric: tabular-nums;
-  font-size: 13px;
+  font-size: 12px;
   color: var(--text-secondary);
+}
+
+/* <Ring />: one for each group, it glides to the card that is chosen. */
+.appearance-ring {
+  position: absolute;
+  inset: -1px;
+  border: 2px solid var(--accent);
+  border-radius: inherit;
+  pointer-events: none;
 }
 
 /* Theme cards */
@@ -207,27 +227,19 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 10px;
+  padding: 8px;
   text-align: left;
   border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface-raised);
+  border-radius: var(--radius-panel);
 }
 .appearance-theme:hover {
   border-color: var(--border-strong);
-}
-.appearance-theme[aria-checked="true"] {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent);
-}
-.appearance-theme:focus-visible {
-  outline: 2px solid var(--focus-outline, var(--accent));
-  outline-offset: 2px;
+  background: var(--state-hover);
 }
 .appearance-swatch {
   display: flex;
   height: 44px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   overflow: hidden;
   border: 1px solid var(--border);
   forced-color-adjust: none;
@@ -253,35 +265,28 @@
   padding: 0 16px 16px;
 }
 .appearance-backdrop {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 8px;
   min-width: 0;
   padding: 6px 6px 8px;
-  font-size: 13px;
-  line-height: 18px;
+  font-size: 12px;
+  line-height: 16px;
   font-weight: 500;
   text-align: center;
   border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface-raised);
+  border-radius: var(--radius-panel);
 }
 .appearance-backdrop:hover {
   border-color: var(--border-strong);
-}
-.appearance-backdrop[aria-checked="true"] {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent);
-}
-.appearance-backdrop:focus-visible {
-  outline: 2px solid var(--focus-outline, var(--accent));
-  outline-offset: 2px;
+  background: var(--state-hover);
 }
 .appearance-backdrop-picture {
   display: block;
   height: 88px;
   overflow: hidden;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--background);
   color: var(--foreground);
   forced-color-adjust: none;
@@ -293,18 +298,18 @@
   gap: 4px;
 }
 .appearance-icons button {
+  position: relative;
   padding: 5px;
-  border-radius: 20px;
+  border-radius: var(--radius-surface);
+}
+.appearance-icons button:has(.appearance-icon-tone, .appearance-icon-face) {
+  border-radius: 50%;
 }
 .appearance-icons button:hover {
-  background: var(--surface-muted);
+  background: var(--state-hover);
 }
-.appearance-icons button[aria-checked="true"] {
-  box-shadow: inset 0 0 0 2px var(--accent);
-}
-.appearance-icons button:focus-visible {
-  outline: 2px solid var(--focus-outline, var(--accent));
-  outline-offset: 2px;
+.appearance-icons .appearance-ring {
+  inset: 0;
 }
 .appearance-icon {
   position: relative;
@@ -345,7 +350,7 @@
   grid-template-rows: auto auto;
   column-gap: 10px;
   align-items: center;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   padding: 4px;
 }
 .appearance-token[data-picked="true"] {
@@ -360,11 +365,9 @@
 .appearance-token > input[type="text"] {
   grid-column: 2;
   min-width: 0;
-  height: 28px;
+  height: var(--spacing-control-sm);
   padding: 0 8px;
-  border-radius: 6px;
-  border: 1px solid var(--border-strong);
-  background: var(--background);
+  border-radius: var(--radius-md);
   color: var(--foreground);
   font: 12px/16px var(--font-mono, monospace);
 }
@@ -376,7 +379,7 @@
   grid-row: 1 / span 2;
   width: 28px;
   height: 28px;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-strong);
   forced-color-adjust: none;
   position: relative;
@@ -394,8 +397,6 @@
 }
 .appearance-chip > input[type="color"]:focus-visible {
   opacity: 1;
-  outline: 2px solid var(--focus-outline);
-  outline-offset: 1px;
 }
 /* Custom CSS says itself when it is paused: appearance-css.ts keeps the switch this asks about. */
 .appearance-css-paused {
@@ -419,9 +420,7 @@
   min-height: 160px;
   resize: vertical;
   padding: 10px;
-  border-radius: 8px;
-  border: 1px solid var(--border-strong);
-  background: var(--background);
+  border-radius: var(--radius-control);
   color: var(--foreground);
   font: 12px/18px var(--font-mono, monospace);
   tab-size: 2;
@@ -430,7 +429,7 @@
 /* Typography previews */
 .appearance-sample {
   padding: 10px 12px;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   border: 1px dashed var(--border-strong);
   background: var(--background);
   overflow-wrap: anywhere;
@@ -454,15 +453,13 @@
   font-size: var(--appearance-font-size-terminal, 12px);
   white-space: pre;
   overflow-x: auto;
-  background: #101014;
-  color: #e6e6ea;
 }
 
 /* The panel animation preview */
 .appearance-stage {
   position: relative;
   height: 56px;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   border: 1px solid var(--border);
   background: var(--background);
   overflow: hidden;
@@ -471,9 +468,10 @@
   position: absolute;
   inset: 6px auto 6px 6px;
   width: 38%;
-  border-radius: 6px;
-  background: var(--surface-muted);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
   border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-resting);
   transform: translateX(0);
   transition: transform var(--appearance-panel-duration, 0ms) var(--ease-standard);
 }
@@ -494,11 +492,4 @@
   :is(.appearance-theme, .appearance-backdrop, .appearance-icons button)[aria-checked="true"] {
     outline: 2px solid Highlight;
   }
-}
-
-/* The kit draws an unselected segment in its muted gray, which is 4.39:1 on the segment track in the light theme:
-   a shade short of 4.5:1. On this page it takes the secondary text color. */
-.appearance-page button[data-value][aria-pressed="false"],
-.appearance-page button[data-value][aria-pressed="false"] span {
-  color: var(--text-secondary);
 }

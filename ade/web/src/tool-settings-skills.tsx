@@ -82,7 +82,6 @@ export function ToolSkills({
           description="Agent loads one of the two. This is its conflict_priority."
           control={
             <SegmentedControlRoot
-              className="[--text-muted:var(--text-secondary)]"
               label="Skill name clashes"
               options={PRIORITY}
               value={view.conflict_priority}
@@ -327,7 +326,7 @@ function ProfileSkills({
   const shown = view.skills.filter((skill) => matchesSkill(skill, query));
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogPopup className="w-[min(96vw,36rem)]">
+      <DialogPopup size="lg">
         <DialogHeader
           title={`Skills in ${profile.name}`}
           description="A repo entry covers every skill from it, including ones installed later."
@@ -420,7 +419,7 @@ function RenameDialog({
   };
   return (
     <Dialog open onOpenChange={(open) => !open && !working && onClose()}>
-      <DialogPopup className="w-[min(96vw,28rem)]">
+      <DialogPopup size="sm">
         <DialogHeader
           title={t("Rename {name}", { name: from })}
           description="Active profiles keep their state under the new name."

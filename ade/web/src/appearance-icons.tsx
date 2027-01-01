@@ -15,7 +15,7 @@ import {
   type IconParts,
   type IconTone,
 } from "./app-icons";
-import { Choice, Row } from "./appearance-controls";
+import { Choice, Ring, Row } from "./appearance-controls";
 import { ACCENTS, type Accent } from "./appearance-model";
 import { useTranslation } from "./internationalization";
 
@@ -61,6 +61,7 @@ function Radios<Id extends string>({
             radios?.[(index + step + options.length) % options.length]?.focus();
           }}
         >
+          {id === current && <Ring group={label} />}
           {children(id)}
         </button>
       ))}

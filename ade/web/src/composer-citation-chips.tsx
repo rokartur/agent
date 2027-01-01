@@ -17,7 +17,7 @@ type ChipProps = {
 };
 
 const ACTION =
-  "inline-flex size-4 shrink-0 items-center justify-center rounded-full hover:bg-surface-muted hover:text-foreground";
+  "press inline-flex size-4 shrink-0 items-center justify-center rounded-sm hover:bg-hover hover:text-foreground";
 
 export function CitationChip({ quote, onOpen, onComment, onRemove }: ChipProps) {
   const t = useTranslation();
@@ -38,13 +38,13 @@ export function CitationChip({ quote, onOpen, onComment, onRemove }: ChipProps) 
     <span
       data-chip="citation"
       data-reply={reply ? "" : undefined}
-      className="composer-chip inline-flex h-6 max-w-72 min-w-0 items-center gap-1 rounded-full border border-border px-2 align-middle text-xs text-secondary"
+      className="composer-chip inline-flex h-6 max-w-72 min-w-0 items-center gap-1 rounded-md bg-selected px-2 align-middle text-xs text-secondary"
     >
       {onOpen ? (
         <button
           type="button"
           aria-label={reply ? `Go to the response this replies to: ${label}` : `View cited assistant text: ${label}`}
-          className="inline-flex min-w-0 items-center gap-1 hover:text-foreground"
+          className="press inline-flex min-w-0 items-center gap-1 hover:text-foreground"
           onClick={() => onOpen(quote)}
         >
           {face}

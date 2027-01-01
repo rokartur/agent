@@ -59,7 +59,7 @@ export function SpeechDictionary({ project }: { project?: string }) {
           value={aliases}
           onChange={(event) => setAliases(event.target.value)}
         />
-        <Button type="submit" disabled={!term.trim()}>
+        <Button type="submit" variant="secondary" disabled={!term.trim()}>
           {edit ? t("Save") : t("Add")}
         </Button>
         {edit && (
@@ -78,7 +78,7 @@ export function SpeechDictionary({ project }: { project?: string }) {
           <li key={item.term} className="flex items-center gap-2 text-sm">
             <button
               type="button"
-              className="min-w-0 flex-1 text-left break-words hover:underline"
+              className="min-h-control-sm min-w-0 flex-1 rounded-md px-2 text-left break-words hover:bg-hover active:bg-surface-pressed"
               aria-label={t("Edit spelling {term}", { term: item.term })}
               onClick={() => {
                 setTerm(item.term);

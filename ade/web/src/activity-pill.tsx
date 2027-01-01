@@ -66,7 +66,13 @@ export function ActivityPill({
           onClick={onToggle ?? (() => setUnfolded(!unfolded))}
         >
           {summary}
-          <Icon name="chevron-down" className={cn("size-3 text-muted", open === drops && "rotate-180")} />
+          <Icon
+            name="chevron-down"
+            className={cn(
+              "size-3 text-muted transition-[rotate] duration-(--duration-standard) ease-spring",
+              open === drops && "rotate-180",
+            )}
+          />
         </button>
       ) : (
         <div data-status-line="" className="activity-pill-summary">

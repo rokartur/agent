@@ -1,0 +1,187 @@
+/* Pairing and sign-in can run without the web bundle. Keep this subset in sync with @rokartur/ui/styles.css. */
+:root {
+  color-scheme: light dark;
+  --background: #fcfcfc;
+  --surface: #fff;
+  --foreground: #0a0a0a;
+  --text-secondary: #525252;
+  --border: #e5e5e5;
+  --border-control: #cfcfcf;
+  --accent: #155dfc;
+  --accent-ink: #1856e1;
+  --danger: #c10007;
+  --bevel: inset 0 -1px 0 rgb(0 0 0 / 5%), 0 1px 2px rgb(0 0 0 / 5%);
+  --lit-shade: linear-gradient(rgb(255 255 255 / 8%), transparent 68%);
+  --lit-glow: rgb(21 93 252 / 26%);
+  font:
+    1rem/1.5 system-ui,
+    sans-serif;
+  background: var(--background);
+  color: var(--foreground);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #0a0a0a;
+    --surface: #111;
+    --foreground: #fafafa;
+    --text-secondary: #d4d4d4;
+    --border: rgb(255 255 255 / 8%);
+    --border-control: rgb(255 255 255 / 16%);
+    --accent: #346bf1;
+    --accent-ink: #81a9fd;
+    --danger: #fd7f7e;
+    --bevel: inset 0 1px 0 rgb(255 255 255 / 8%), 0 1px 2px rgb(0 0 0 / 30%);
+    --lit-shade: linear-gradient(transparent, rgb(0 0 0 / 10%) 68%);
+    --lit-glow: rgb(52 107 241 / 34%);
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  padding: max(24px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+    max(24px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+}
+
+main {
+  max-width: 34rem;
+  margin: 0 auto;
+  padding: clamp(16px, 4vw, 24px);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  overflow-wrap: anywhere;
+}
+
+h1 {
+  margin: 0 0 12px;
+  font-size: 1.25rem;
+  line-height: 1.3;
+  font-weight: 600;
+}
+
+p,
+dl {
+  margin: 0 0 16px;
+}
+
+dt,
+small,
+.hint {
+  display: block;
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+}
+
+dt {
+  margin-top: 12px;
+}
+
+dd {
+  margin: 2px 0 0;
+}
+
+[role="alert"] {
+  color: var(--danger);
+}
+
+label {
+  display: block;
+  font-size: 0.875rem;
+  font-weight: 500;
+  margin-bottom: 6px;
+}
+
+input,
+button {
+  appearance: none;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-control);
+  border-radius: 8px;
+  font: inherit;
+  color: inherit;
+  background: var(--background);
+  box-shadow: var(--bevel);
+}
+
+input {
+  width: 100%;
+}
+
+#code {
+  font:
+    1.125rem/1.2 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Consolas,
+    monospace;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+::placeholder {
+  color: var(--text-secondary);
+  opacity: 0.8;
+}
+
+input:focus-visible,
+button:focus-visible {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: 2px;
+}
+
+button {
+  font-size: 0.875rem;
+  font-weight: 500;
+  padding-inline: 18px;
+  cursor: pointer;
+}
+
+button[type="submit"] {
+  background: var(--lit-shade) var(--accent);
+  border-color: var(--accent);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 42%),
+    inset 0 0 0 1px rgb(255 255 255 / 14%),
+    0 5px 21px var(--lit-glow);
+  color: white;
+}
+
+button:disabled {
+  opacity: 0.5;
+  box-shadow: none;
+  cursor: default;
+}
+
+@media (hover: hover) {
+  button:enabled:hover {
+    filter: brightness(0.94);
+  }
+  input:enabled:hover {
+    border-color: var(--text-secondary);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  input,
+  button {
+    transition:
+      opacity 130ms ease-out,
+      border-color 130ms ease-out,
+      filter 130ms ease-out,
+      scale 170ms ease-out;
+  }
+  button:enabled:active {
+    scale: 0.97;
+    transition-duration: 75ms;
+  }
+}
+
+[hidden] {
+  display: none !important;
+}

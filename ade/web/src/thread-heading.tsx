@@ -118,7 +118,7 @@ export function ThreadHeading({ session, menu, inline, create, actions, children
             autoFocus
             dir="auto"
             aria-label={t("Thread title")}
-            className="min-w-0 w-full rounded-sm bg-transparent text-sm font-medium outline-none ring-1 ring-inset ring-ring/50 focus:ring-ring"
+            className="field h-control-xs min-w-0 w-full rounded-md border px-1.5 text-sm font-medium"
             value={editing.value}
             onChange={(event) => setEditing({ ...editing, value: event.currentTarget.value })}
             onFocus={(event) => event.currentTarget.select()}

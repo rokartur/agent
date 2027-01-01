@@ -94,7 +94,7 @@ export function FrontendPickerBody({
         For a development server, run <code>bun run dev</code> in <code>ade/web</code> and enter the address it prints.
         For a build, enter the folder that holds <code>index.html</code>.
       </p>
-      <div role="note" className="grid gap-1 rounded-md border border-border bg-surface-muted p-3 text-xs">
+      <div role="note" className="grid gap-1 rounded-panel bg-warning/8 p-3 text-xs dark:bg-warning/16">
         <p className="font-medium">Only use code you trust.</p>
         <p>{TRUST_WARNING}</p>
       </div>
@@ -214,7 +214,7 @@ export function FrontendPicker({ saved, close }: { saved: Selection | null; clos
   return (
     <Dialog open onOpenChange={(shown) => !shown && !busy && close()}>
       {/* The dialog would start at its close button, the first thing it holds; typing belongs in the address. */}
-      <DialogPopup className="w-[34rem] max-w-[94vw]" initialFocus={() => field.current}>
+      <DialogPopup size="lg" initialFocus={() => field.current}>
         <DialogHeader title={asking ? trustTitle(asking.trust) : "Custom frontend"} />
         <DialogBody>
           {asking ? (
@@ -303,7 +303,7 @@ export function FrontendBar({
   return (
     <header
       data-tauri-drag-region="deep"
-      className="flex h-10 flex-none items-center gap-3 border-b border-border bg-surface pr-3 text-xs"
+      className="flex h-10 flex-none items-center gap-3 border-b border-border bg-sidebar pr-3 text-xs"
       style={{ paddingLeft: "var(--window-inset)" }}
     >
       <span className="font-medium">Custom frontend</span>
@@ -410,7 +410,7 @@ function FrontendFrame({
       {phase === "slow" && (
         <div
           role="status"
-          className="flex flex-none items-center justify-center gap-3 border-b border-border bg-surface px-3 py-2 text-sm"
+          className="flex flex-none items-center justify-center gap-3 border-b border-border px-3 py-2 text-sm"
         >
           <span>{t("Still waiting for the custom frontend to load.")}</span>
           <Button size="sm" variant="secondary" disabled={busy} onClick={onRetry}>

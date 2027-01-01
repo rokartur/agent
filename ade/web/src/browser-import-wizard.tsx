@@ -108,7 +108,7 @@ function FullDiskAccessStep({
         </>
       }
     >
-      <div className="flex items-center justify-between gap-3 rounded-lg border border-border-subtle px-3 py-2.5">
+      <div className="flex items-center justify-between gap-3 rounded-panel border border-border-subtle px-3 py-2.5">
         <span className="min-w-0">
           <span className="block text-sm font-medium">{t("Full Disk Access")}</span>
           <span className="block text-xs text-secondary">
@@ -117,7 +117,7 @@ function FullDiskAccessStep({
         </span>
         {granted ? (
           <span role="status" className="flex items-center gap-1.5 text-sm text-secondary">
-            <Icon name="check" className="size-4" />
+            <Icon name="check" className="size-4 text-success glow" />
             {t("Allowed")}
           </span>
         ) : (
@@ -250,7 +250,7 @@ function DoneStep({ step, onClose }: { step: Extract<ImportStep, { step: "done" 
       }
     >
       {skippedDomains.length > 0 && (
-        <div className="rounded-lg border border-border-subtle px-3 py-2.5">
+        <div className="rounded-panel border border-border-subtle px-3 py-2.5">
           <p className="text-xs font-medium text-secondary">{t("Skipped")}</p>
           <p className="mt-1 text-sm break-words">
             {more > 0 ? t("{sites} and {count} more", { sites: named, count: number(more) }) : named}
@@ -383,7 +383,7 @@ export function BrowserImportWizard({ initial, onClose }: { initial: BrowserImpo
   return (
     // The import cannot be called back once it runs, so the wizard stays to say how it ended.
     <Dialog open onOpenChange={(open) => !open && step.step !== "importing" && onClose()}>
-      <DialogPopup className="w-[min(96vw,36rem)]">{content()}</DialogPopup>
+      <DialogPopup size="lg">{content()}</DialogPopup>
     </Dialog>
   );
 }

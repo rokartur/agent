@@ -1,5 +1,6 @@
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
+import { Input } from "@rokartur/ui/input";
 import { invoke } from "@tauri-apps/api/core";
 import { useState, useRef, type ClipboardEvent } from "react";
 import { useTranslation } from "./internationalization";
@@ -74,7 +75,7 @@ export function usePastedKeys(session: string, insert: (text: string) => void) {
           if (!open && !busy) clear();
         }}
       >
-        <DialogPopup>
+        <DialogPopup data-no-default={pending.length > 1 || undefined}>
           <DialogHeader
             title={confirm ? "Paste unprotected keys?" : t("Secure pasted keys")}
             description={
@@ -87,19 +88,21 @@ export function usePastedKeys(session: string, insert: (text: string) => void) {
             {!confirm && (
               <div className="flex max-h-[45vh] flex-col gap-2 overflow-auto">
                 {pending.map((key, index) => (
-                  <div key={index} className="flex flex-wrap items-center gap-2 rounded-lg border p-2 text-xs">
-                    <input
-                      aria-label={t("Key name")}
-                      disabled={busy}
-                      className="min-w-0 flex-1"
-                      value={key.name}
-                      maxLength={64}
-                      onChange={(event) => {
-                        const name = event.target.value;
-                        reveal(null);
-                        setPending((old) => old.map((k) => (k === key ? { ...key, name } : k)));
-                      }}
-                    />
+                  <div key={index} className="flex flex-wrap items-center gap-2 rounded-panel border p-2 text-xs">
+                    <div className="min-w-40 flex-1">
+                      <Input
+                        label={t("Key name")}
+                        hideLabel
+                        disabled={busy}
+                        value={key.name}
+                        maxLength={64}
+                        onChange={(event) => {
+                          const name = event.target.value;
+                          reveal(null);
+                          setPending((old) => old.map((k) => (k === key ? { ...key, name } : k)));
+                        }}
+                      />
+                    </div>
                     <Button
                       type="button"
                       disabled={busy}
@@ -108,7 +111,12 @@ export function usePastedKeys(session: string, insert: (text: string) => void) {
                     >
                       {revealed === key ? t("Hide") : t("Preview")}
                     </Button>
-                    <Button type="button" disabled={busy} onClick={() => void secure([key])}>
+                    <Button
+                      type="button"
+                      variant={pending.length > 1 ? "secondary" : "primary"}
+                      disabled={busy}
+                      onClick={() => void secure([key])}
+                    >
                       {t("Secure key")}
                     </Button>
                     {revealed === key && <code className="w-full break-all">{key.value}</code>}

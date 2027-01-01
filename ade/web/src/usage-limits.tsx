@@ -101,12 +101,12 @@ export function LimitsView({
                 aria-label={label}
                 aria-valuenow={display.percent}
                 aria-valuetext={display.label}
-                className="usage-meter h-2 overflow-hidden rounded-full bg-surface-muted"
+                className="usage-meter h-2 overflow-hidden rounded-full bg-control-track"
               >
                 <div
                   className={cn(
                     "h-full rounded-full",
-                    pool.used >= 90 ? "bg-danger" : pool.used >= 70 ? "bg-warning" : "bg-accent",
+                    pool.used >= 90 ? "bg-danger-fill" : pool.used >= 70 ? "bg-warning" : "bg-accent",
                   )}
                   style={{ width: `${display.width}%` }}
                 />
@@ -153,7 +153,7 @@ function Group({
   return (
     <article
       aria-label={[`${providerLabel(group.provider)} limits`, group.account].filter(Boolean).join(" ")}
-      className="flex min-w-0 flex-col gap-3 rounded-lg border border-border bg-surface p-4"
+      className="flex min-w-0 flex-col gap-3 rounded-surface border border-border bg-surface p-4 shadow-resting"
     >
       <header className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <h3 className="min-w-0 truncate text-sm font-medium text-foreground">{providerLabel(group.provider)}</h3>
@@ -190,12 +190,12 @@ function Group({
                   aria-valuemax={100}
                   aria-valuenow={display.percent}
                   aria-valuetext={`${display.label}${outdated ? ", reset since this report" : ""}`}
-                  className="usage-meter relative h-2 overflow-hidden rounded-full bg-surface-muted"
+                  className="usage-meter relative h-2 overflow-hidden rounded-full bg-control-track"
                 >
                   <span
                     className={cn(
                       "absolute inset-y-0 left-0 rounded-full",
-                      outdated ? "bg-muted" : used >= 90 ? "bg-danger" : used >= 70 ? "bg-warning" : "bg-accent",
+                      outdated ? "bg-muted" : used >= 90 ? "bg-danger-fill" : used >= 70 ? "bg-warning" : "bg-accent",
                     )}
                     style={{ width: `${display.width}%` }}
                   />
@@ -226,7 +226,7 @@ function Group({
       {!group.session && group.title ? <p className="truncate text-xs text-secondary">{group.title}</p> : null}
       {group.session ? (
         <footer>
-          <Button size="sm" variant="ghost" onClick={() => openSession(group.session)}>
+          <Button size="sm" variant="ghost" className="-ml-2.5" onClick={() => openSession(group.session)}>
             {t("Open {name}", { name: group.title || "session" })}
           </Button>
         </footer>
@@ -277,7 +277,7 @@ function LocalUse({ rows, now }: { rows: UsageLocalRow[]; now: number }) {
           </thead>
           <tbody>
             {rows.map((row) => (
-              <tr key={row.provider} className="border-b border-border/50 hover:bg-surface-muted">
+              <tr key={row.provider} className="border-b border-border/50 hover:bg-hover">
                 <td className="py-2 pl-2 text-foreground">
                   <span className="flex items-center gap-2">
                     <ProviderMark provider={row.provider} className="size-4" />
@@ -346,7 +346,7 @@ function Accounts({ accounts, now }: { accounts: UsageAccountRow[]; now: number 
             </thead>
             <tbody>
               {accounts.map((row) => (
-                <tr key={`${row.provider}:${row.account}`} className="border-b border-border/50 hover:bg-surface-muted">
+                <tr key={`${row.provider}:${row.account}`} className="border-b border-border/50 hover:bg-hover">
                   <td className="py-2 pl-2 text-foreground">{providerLabel(row.provider)}</td>
                   <td className="py-2 pl-4 font-mono text-secondary">{row.account}</td>
                   <td className="py-2 pl-4 text-right tabular-nums">{formatCount(row.requests_5h)}</td>

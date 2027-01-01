@@ -16,7 +16,7 @@ export function CollapsedComposer({
   /** What an empty composer says: the placeholder, or the prompt it suggests. */
   placeholder: string;
   known: KnownMentions;
-  /** The round button the open composer has: Send, Stop or Resume. */
+  /** The send button the open composer has: Send, Stop or Resume. */
   action: ReactNode;
   onExpand: () => void;
 }) {

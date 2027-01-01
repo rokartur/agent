@@ -36,7 +36,7 @@ import { pushHooks } from "./push-hooks";
 import { secretOutcome, secretRequest } from "./secret-request";
 import { sessions, type Tokens } from "./ipc";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button } from "@rokartur/ui/button";
+import { Button, buttonClass } from "@rokartur/ui/button";
 import { answerForgeLink } from "./forge-ipc";
 import { mediaKind } from "./media";
 import { MediaAttachment, MediaImage } from "./media-view";
@@ -812,10 +812,10 @@ export function ThreadView(props: Props) {
                 >
                   <div
                     className={cn(
-                      "group relative mx-auto w-full rounded-lg transition-[background-color] duration-500",
+                      "group relative mx-auto w-full rounded-control transition-[background-color] duration-(--duration-considered) ease-standard",
                       (row.kind !== "html" || row.app) && "max-w-[46rem]",
                       rowPad(row, actions !== null),
-                      flash === row.id && "bg-surface-muted",
+                      flash === row.id && "bg-selected",
                     )}
                   >
                     <RowView
@@ -886,14 +886,12 @@ export function ThreadView(props: Props) {
           />
         )}
         {behind && !anchor?.held && (
-          <button
-            type="button"
-            onClick={toEnd}
-            className="absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-full border border-border bg-surface px-3 py-1 text-xs shadow-sm"
-          >
-            <Icon name="arrow-down" />
-            {t("Scroll to bottom")}
-          </button>
+          <div className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-control bg-surface-raised shadow-raised transition-[opacity,translate] duration-(--duration-standard) ease-enter starting:translate-y-2 starting:opacity-0">
+            <Button type="button" variant="secondary" size="sm" onClick={toEnd}>
+              <Icon name="arrow-down" />
+              {t("Scroll to bottom")}
+            </Button>
+          </div>
         )}
         {picked && pickedRow && (
           <SelectionToolbar
@@ -975,7 +973,7 @@ export function ThreadView(props: Props) {
             <MenuTrigger
               aria-label={t("More actions")}
               title={t("More actions")}
-              className="flex size-6 items-center justify-center rounded-md text-secondary hover:bg-surface-muted hover:text-foreground"
+              className={buttonClass({ variant: "ghost", size: "icon-xs" })}
             >
               <Icon name="ellipsis" className="size-3.5" />
             </MenuTrigger>
@@ -1033,8 +1031,10 @@ function RowActions({ side, at, children }: { side: "start" | "end"; at?: number
     <div
       data-find-ignore=""
       className={cn(
-        "flex items-center text-xs tabular-nums opacity-0 transition-opacity duration-200 group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100",
-        side === "end" ? "ms-auto mt-1 w-full max-w-[80%] justify-end gap-0.5 pe-1" : "mt-1.5 gap-2 px-1",
+        "flex items-center text-xs tabular-nums opacity-0 transition-opacity duration-(--duration-fast) ease-standard group-hover:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100",
+        side === "end"
+          ? "ms-auto mt-1 w-full max-w-[80%] justify-end gap-0.5 pe-1 pointer-coarse:max-w-full pointer-coarse:flex-wrap pointer-coarse:whitespace-nowrap"
+          : "mt-1.5 gap-2 px-1",
       )}
     >
       {at !== undefined && <span className="px-1 text-muted">{clock(at, locale)}</span>}
@@ -1086,7 +1086,7 @@ function ActionButton({ label, icon, onClick }: { label: string; icon: IconName;
       aria-label={label}
       title={label}
       onClick={onClick}
-      className="flex size-6 items-center justify-center rounded-md text-secondary hover:bg-surface-muted hover:text-foreground"
+      className={cn(buttonClass({ variant: "ghost", size: "icon-xs" }), "press")}
     >
       <Icon name={icon} className="size-3.5" />
     </button>
@@ -1151,7 +1151,8 @@ function TurnRail({
     <div
       className={cn(
         "pointer-events-none absolute left-0 z-10 w-18 select-none",
-        gutter < 48 && "opacity-0 transition-opacity duration-150 hover:opacity-100 focus-within:opacity-100",
+        gutter < 48 &&
+          "opacity-0 transition-opacity duration-(--duration-fast) ease-standard hover:opacity-100 focus-within:opacity-100",
       )}
       style={frame}
     >
@@ -1202,7 +1203,7 @@ function TurnRail({
               >
                 <span
                   className={cn(
-                    "h-0.5 w-6 origin-left scale-x-[0.333] rounded-full transition-transform duration-150 group-hover/tick:scale-x-100",
+                    "h-0.5 w-6 origin-left scale-x-[0.333] rounded-full transition-transform duration-(--duration-fast) ease-standard group-hover/tick:scale-x-100",
                     lit ? "bg-foreground/55" : "bg-muted/25 group-hover/tick:bg-muted/60",
                   )}
                 />
@@ -1246,7 +1247,7 @@ function StepButton({
       disabled={target === null}
       onClick={() => target !== null && onPick(target)}
       className={cn(
-        "absolute left-1 z-10 flex size-5 -translate-x-1/2 items-center justify-center rounded-md text-foreground/90 opacity-0 transition-opacity duration-150 hover:bg-surface-muted hover:opacity-100 focus-visible:opacity-100 disabled:text-muted",
+        "press absolute left-1 z-10 flex size-5 -translate-x-1/2 items-center justify-center rounded-sm text-secondary opacity-0 hover:bg-hover hover:text-foreground hover:opacity-100 focus-visible:opacity-100 disabled:text-muted",
         reach ? "pointer-events-auto" : "pointer-events-none",
         className,
       )}
@@ -1393,7 +1394,7 @@ const RowView = memo(function RowView({
       <div>
         <Disclosure open={isOpen()} icon="inbox" label={sender} onClick={() => flip()} />
         {isOpen() && (
-          <p className="ps-5 text-[13px] break-words whitespace-pre-wrap text-secondary">
+          <p className="ps-6 text-sm break-words whitespace-pre-wrap text-secondary">
             <PanelText text={row.text} />
           </p>
         )}
@@ -1427,7 +1428,7 @@ const RowView = memo(function RowView({
       return (
         <div>
           <Disclosure open={isOpen()} label="Thinking" onClick={() => flip()} />
-          <p className={cn("ps-5 text-[13px] whitespace-pre-wrap text-secondary", !isOpen() && "line-clamp-2")}>
+          <p className={cn("ps-6 text-sm whitespace-pre-wrap text-secondary", !isOpen() && "line-clamp-2")}>
             {isOpen() ? row.text : row.text.split("\n", 2).join("\n")}
           </p>
         </div>
@@ -1501,7 +1502,7 @@ const RowView = memo(function RowView({
             ? ["inbox", `Kept for the next prompt (${row.trigger})`]
             : ["bell", `Woke on ${row.trigger}`];
       return (
-        <div className="flex items-center gap-2 text-[13px] text-secondary">
+        <div className="flex items-center gap-2 text-sm text-secondary">
           <Icon name={icon} />
           <span className="shrink-0 font-medium">{lead}</span>
           <span className="min-w-0 truncate">{row.text}</span>
@@ -1512,7 +1513,7 @@ const RowView = memo(function RowView({
       const noun = row.link === "pr" ? "pull request" : "issue";
       return (
         <Card>
-          <div className="flex items-center gap-2 text-[13px]">
+          <div className="flex items-center gap-2 text-sm">
             <Icon name="github" className="text-secondary" />
             <span className="min-w-0 flex-1">
               The agent asks to link {noun} #{row.number} to this session
@@ -1556,7 +1557,7 @@ const RowView = memo(function RowView({
           <p className={cn("text-xs", status === "failed" ? "text-danger" : "text-secondary")}>
             Subagent, {steps}, {status}
           </p>
-          {report && <p className="text-[13px] text-secondary">{report}</p>}
+          {report && <p className="text-sm text-secondary">{report}</p>}
         </Card>
       );
     }
@@ -1564,9 +1565,9 @@ const RowView = memo(function RowView({
       return (
         <Card>
           <div data-cite-source="" className="flex flex-col gap-2">
-            <p className="text-[13px] font-medium">{t("Tasks")}</p>
+            <p className="text-sm font-medium">{t("Tasks")}</p>
             {row.entries.map((entry, ix) => (
-              <div key={ix} className="flex items-center gap-2 text-[13px]">
+              <div key={ix} className="flex items-center gap-2 text-sm">
                 <Icon
                   name={
                     entry.status === "completed"
@@ -1577,7 +1578,7 @@ const RowView = memo(function RowView({
                   }
                   className={
                     entry.status === "completed"
-                      ? "text-success"
+                      ? "text-success glow"
                       : entry.status === "in_progress"
                         ? ""
                         : "text-secondary"
@@ -1648,10 +1649,7 @@ const RowView = memo(function RowView({
       const match = /^\[([^\]]+)\] /.exec(row.text);
       return (
         <p
-          className={cn(
-            "text-[13px] whitespace-pre-wrap",
-            /error|fail/i.test(row.text) ? "text-danger" : "text-secondary",
-          )}
+          className={cn("text-sm whitespace-pre-wrap", /error|fail/i.test(row.text) ? "text-danger" : "text-secondary")}
         >
           <span className="font-medium">* {match?.[1] ?? "agent"}: </span>
           <span>{row.text.slice(match?.[0].length ?? 0)}</span>
@@ -1667,21 +1665,17 @@ const RowView = memo(function RowView({
             <span className="flex size-6 shrink-0 items-center justify-center">
               <Icon
                 name={row.rateLimit ? "triangle-alert" : "circle-alert"}
-                className={cn("size-4", row.rateLimit ? "text-warning" : "text-danger")}
+                className={cn("size-4 glow", row.rateLimit ? "text-warning" : "text-danger")}
               />
             </span>
             <span className={cn("min-w-0 flex-1 font-medium", row.rateLimit ? "text-warning" : "text-danger")}>
               {row.rateLimit ? "Rate limited" : "Provider error"}
             </span>
             {onRetry && (
-              <button
-                type="button"
-                onClick={onRetry}
-                className="flex h-6 shrink-0 items-center gap-1 rounded-md px-2 text-xs text-foreground hover:bg-surface-muted"
-              >
+              <Button type="button" variant="secondary" size="xs" className="shrink-0" onClick={onRetry}>
                 <Icon name="refresh-cw" className="size-3.5" />
                 {t("Retry")}
-              </button>
+              </Button>
             )}
             {row.at !== undefined && (
               <span className="shrink-0 pt-0.5 text-xs text-muted tabular-nums">{clock(row.at, locale)}</span>
@@ -1727,7 +1721,7 @@ function UserRow({
   let imageNumber = 0;
   return (
     <div className="flex flex-col items-end gap-1">
-      <div className="relative max-w-[80%] min-w-0 rounded-2xl bg-(--transcript-message-surface) p-3 text-sm leading-[1.625] [overflow-wrap:anywhere] text-foreground">
+      <div className="relative max-w-[80%] min-w-0 rounded-surface bg-(--transcript-message-surface) p-3 text-sm leading-[1.625] [overflow-wrap:anywhere] text-foreground">
         {comments ? (
           <div className="flex flex-col gap-2">
             <p className="text-xs text-secondary">Review comments</p>
@@ -1742,7 +1736,11 @@ function UserRow({
           <>
             <p className="whitespace-pre-wrap">{long && !open ? lines.slice(0, FOLDED_LINES).join("\n") : text}</p>
             {long && (
-              <button type="button" onClick={onFold} className="pt-1 text-xs text-secondary">
+              <button
+                type="button"
+                onClick={onFold}
+                className="press pt-1 text-xs text-secondary hover:text-foreground"
+              >
                 {open ? t("Show less") : t("Show more")}
               </button>
             )}
@@ -1805,7 +1803,7 @@ function SessionMention({ id }: { id: string }) {
 
 function Chip({ icon, label }: { icon: IconName; label: string }) {
   return (
-    <span className="inline-flex h-7 items-center gap-1 rounded-full border border-border px-2 text-xs text-secondary">
+    <span className="inline-flex h-6 items-center gap-1 rounded-md bg-selected px-2 text-xs text-secondary">
       <Icon name={icon} />
       {label}
     </span>
@@ -1885,7 +1883,7 @@ function ToolProgress({ call, now }: { call: Call; now: number }) {
   // One line: the newest thing the call said. All of its output is under the open call.
   const progress = typeof text === "string" ? text.trimEnd().split("\n").at(-1) : "";
   return (
-    <p data-tool-progress={call.id} className="truncate ps-5 text-xs text-secondary tabular-nums">
+    <p data-tool-progress={call.id} className="truncate ps-6 text-xs text-secondary tabular-nums">
       {call.started !== undefined && Math.max(0, Math.floor((now - call.started) / 1000)) + "s"}
       {progress && (call.started === undefined ? progress : " · " + progress)}
     </p>
@@ -1951,7 +1949,7 @@ function ToolsRow({
               label={call.title}
               running={isRunning(call)}
               className={cn(
-                "ps-5",
+                "ps-6",
                 call.status === "failed" ? "text-danger" : call.status === "completed" ? "" : "text-secondary",
               )}
               onClick={() => flip(ix)}
@@ -1980,7 +1978,7 @@ function InlineDiffs({
   const diffs = recorded.length > 0 ? recorded.map((diff) => ({ diff, lines: undefined })) : editOutput(call);
   if (diffs.length === 0) return null;
   return (
-    <div data-inline-diff={call.id} className="flex flex-col gap-1 ps-5">
+    <div data-inline-diff={call.id} className="flex flex-col gap-1 ps-6">
       {diffs.map(({ diff, lines }, ix) => (
         <DiffPreview
           key={ix}
@@ -2039,9 +2037,15 @@ function Disclosure({
       type="button"
       aria-expanded={open}
       onClick={onClick}
-      className={cn("flex w-full min-w-0 items-center gap-1.5 text-start text-[13px]", className)}
+      className={cn(
+        "flex w-full min-w-0 items-center gap-1.5 rounded-md px-1 py-0.5 text-start text-sm transition-colors duration-(--duration-fast) hover:bg-hover",
+        className,
+      )}
     >
-      <Icon name="chevron-right" className={cn("transition-transform", open && "rotate-90")} />
+      <Icon
+        name="chevron-right"
+        className={cn("transition-transform duration-(--duration-spring) ease-spring", open && "rotate-90")}
+      />
       {icon && <Icon name={icon} />}
       <span className="min-w-0 truncate">{running ? <TextShimmer active>{label}</TextShimmer> : label}</span>
     </button>
@@ -2093,7 +2097,7 @@ function CallDetail({ call, onOpenDiff }: { call: Call; onOpenDiff?: (path: stri
 }
 
 function Card({ children }: { children: ReactNode }) {
-  return <div className="flex flex-col gap-2 rounded-xl border border-border bg-surface p-3">{children}</div>;
+  return <div className="flex flex-col gap-2 rounded-panel border border-border bg-surface p-3">{children}</div>;
 }
 
 function CardHead({
@@ -2106,7 +2110,7 @@ function CardHead({
   children: ReactNode;
 }) {
   return (
-    <div className="flex items-center gap-2 text-[13px]">
+    <div className="flex items-center gap-2 text-sm">
       <Icon name={icon} className={iconClass} />
       <span className="min-w-0 flex-1 truncate font-medium">{children}</span>
     </div>
@@ -2178,7 +2182,13 @@ function FooterRow({
             className={cn(head, "cursor-pointer text-start select-none hover:text-foreground")}
           >
             <span className="min-w-0 truncate">{label}</span>
-            <Icon name={folded ? "chevron-right" : "chevron-down"} className="size-3.5 shrink-0" />
+            <Icon
+              name="chevron-right"
+              className={cn(
+                "size-3.5 shrink-0 transition-transform duration-(--duration-spring) ease-spring",
+                !folded && "rotate-90",
+              )}
+            />
           </button>
         ) : (
           <span className={head}>{label}</span>
@@ -2186,7 +2196,8 @@ function FooterRow({
         <span
           className={cn(
             "ms-auto flex flex-wrap items-center gap-2 text-xs text-muted tabular-nums",
-            !timing && "opacity-0 transition-opacity duration-200 group-hover:opacity-100 pointer-coarse:opacity-100",
+            !timing &&
+              "opacity-0 transition-opacity duration-(--duration-fast) ease-standard group-hover:opacity-100 pointer-coarse:opacity-100",
           )}
         >
           {ended.tokens && (

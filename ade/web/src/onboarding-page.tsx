@@ -77,6 +77,8 @@ import {
 import { brandOf } from "./providers";
 import { setUsageAccess, usageAccess, type UsageAgent } from "./usage-ipc";
 
+const CHEVRON = "size-3.5 shrink-0 text-secondary transition-[rotate] duration-(--duration-spring) ease-lively";
+
 const SCAN_LIMIT_MESSAGE = "Scan limit reached. Some projects or conversations may be missing.";
 /** A scan stays this fresh: reopening the list within it does not read the history again. */
 const SCAN_FRESH_MS = 30_000;
@@ -310,7 +312,7 @@ function WelcomeContent({ stored }: { readonly stored: OnboardingState }) {
             {projectsOpen ? (
               <span />
             ) : (
-              <span className="text-sm text-secondary/60">Projects · after your first agent is ready</span>
+              <span className="text-sm text-muted">Projects · after your first agent is ready</span>
             )}
             <div className="flex items-center gap-3">
               {back ? (
@@ -588,7 +590,7 @@ function ProjectsSection({
         </div>
         <Button variant="ghost" size="sm" aria-expanded={reviewing} onClick={() => setReviewing((open) => !open)}>
           {reviewing ? t("Hide") : `Review all ${candidates.length}`}
-          <Icon name="chevron-down" className={cn("size-3.5", reviewing && "rotate-180")} />
+          <Icon name="chevron-down" className={cn(CHEVRON, reviewing && "rotate-180")} />
         </Button>
       </div>
       {reviewing ? (
@@ -668,7 +670,7 @@ export function CandidateList({
       ))}
       {other.length > 0 ? (
         <div>
-          <div className="flex items-center gap-2.5 rounded-md px-2 py-1.5 hover:bg-surface-muted">
+          <div className="flex items-center gap-2.5 rounded-md px-2 py-1.5 hover:bg-hover">
             <Checkbox
               aria-labelledby={otherId}
               checked={otherSelected === other.length}
@@ -686,7 +688,7 @@ export function CandidateList({
               onClick={() => setOtherOpen(!otherOpen)}
               className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
             >
-              <Icon name="chevron-right" className={cn("size-3.5 shrink-0 text-secondary", otherOpen && "rotate-90")} />
+              <Icon name="chevron-right" className={cn(CHEVRON, otherOpen && "rotate-90")} />
               <span id={otherId} className="truncate text-sm text-secondary">
                 Other folders
               </span>
@@ -739,7 +741,7 @@ function RepositoryGroup({
   }
   return (
     <div>
-      <div className="flex items-center gap-2.5 rounded-md px-2 py-1.5 hover:bg-surface-muted">
+      <div className="flex items-center gap-2.5 rounded-md px-2 py-1.5 hover:bg-hover">
         <Checkbox
           aria-label={group.label}
           checked={selectedCount === keys.length}
@@ -752,7 +754,7 @@ function RepositoryGroup({
           onClick={() => setOpen(!open)}
           className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
         >
-          <Icon name="chevron-right" className={cn("size-3.5 shrink-0 text-secondary", open && "rotate-90")} />
+          <Icon name="chevron-right" className={cn(CHEVRON, open && "rotate-90")} />
           <span className="truncate text-sm font-medium">{group.label}</span>
           <RowMeta
             sources={[...new Set(group.candidates.flatMap((candidate) => candidate.sources))]}
@@ -806,7 +808,7 @@ function CandidateRow({
   return (
     <label
       className={cn(
-        "flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 hover:bg-surface-muted has-disabled:cursor-default",
+        "flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 hover:bg-hover has-disabled:cursor-default",
         nested && "pl-8",
       )}
     >
@@ -821,7 +823,7 @@ function CandidateRow({
             {label !== undefined ? <span className="truncate text-sm font-medium">{label}</span> : null}
             <ProjectPath
               path={candidate.path}
-              className={label === undefined ? "text-xs" : "text-[0.6875rem] text-secondary"}
+              className={label === undefined ? "text-xs" : "text-2xs text-secondary"}
             />
           </span>
         </TooltipTrigger>
@@ -869,7 +871,7 @@ function SourceMark({ id }: { readonly id: string }): ReactNode {
       {brand ? (
         <Brand name={brand} className="size-3" />
       ) : (
-        <span className="text-[0.625rem] font-semibold uppercase">{sourceName(id).slice(0, 1)}</span>
+        <span className="text-2xs font-semibold uppercase">{sourceName(id).slice(0, 1)}</span>
       )}
     </span>
   );

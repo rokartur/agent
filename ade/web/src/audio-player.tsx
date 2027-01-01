@@ -1,5 +1,6 @@
 // The player of an audio attachment: play and pause, the waveform to seek in, and the time. The sound is decoded from
 // the file's bytes on the first play (audio.ts), so nothing is loaded for a recording nobody listens to.
+import { Button } from "@rokartur/ui/button";
 import { cn } from "cn";
 import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from "react";
 import { createAudioPlayer, webAudioEngine, type AudioPlayer, type AudioPlayerState } from "./audio";
@@ -50,18 +51,20 @@ export function AudioPlayerFace({
     <div
       role="group"
       aria-label={`Audio ${name}`}
-      className="flex w-72 max-w-full flex-col gap-1 rounded-xl bg-surface-muted px-2.5 py-2 text-xs"
+      className="flex w-72 max-w-full flex-col gap-1 rounded-panel bg-surface-muted px-2.5 py-2 text-xs"
     >
       <span className="truncate text-secondary" title={name}>
         {name}
       </span>
       <div className="flex items-center gap-2">
-        <button
+        <Button
           type="button"
+          variant="secondary"
+          size="icon-sm"
           aria-label={playing ? `Pause ${name}` : `Play ${name}`}
           disabled={loading}
           onClick={onToggle}
-          className="inline-flex size-7 shrink-0 items-center justify-center rounded-full bg-surface text-foreground hover:bg-surface-raised disabled:opacity-60"
+          className="shrink-0"
         >
           {loading ? (
             <Icon name="loader-circle" className="size-4 animate-spin motion-reduce:animate-none" />
@@ -70,7 +73,7 @@ export function AudioPlayerFace({
           ) : (
             <Icon name="play" className="size-4" />
           )}
-        </button>
+        </Button>
         <div
           role="slider"
           tabIndex={0}

@@ -6,14 +6,18 @@
 import { Tip } from "./tooltip";
 import { AlertContent, AlertDescription, AlertIcon, AlertRoot, AlertTitle } from "@rokartur/ui/alert";
 import { Badge } from "@rokartur/ui/badge";
-import { Button } from "@rokartur/ui/button";
-import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
+import { Button, buttonClass } from "@rokartur/ui/button";
+import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { Input } from "@rokartur/ui/input";
 import { Kbd } from "@rokartur/ui/kbd";
+import { motionTokens } from "@rokartur/ui/motion";
+import { RowLight } from "@rokartur/ui/row-light";
 import { Switch } from "@rokartur/ui/switch";
+import { Tabs, TabsList, TabsTrigger } from "@rokartur/ui/tabs";
 import { Textarea } from "@rokartur/ui/textarea";
 import { useHotkeys } from "@tanstack/react-hotkeys";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { AnimatePresence, motion } from "motion/react";
 import { useLocale, useTranslation } from "./internationalization";
 import { sessionRecords } from "./ipc";
 import { readTranscript } from "./linked-hosts-model";
@@ -160,8 +164,12 @@ export function WorkflowsPage({
       else close();
       return;
     }
-    if (typing) return;
-    if (shown === "definitions") return;
+    if (typing || shown === "definitions") return;
+    if (event.target instanceof Element) {
+      // A click leaves the focus on its tab, and Enter there still opens the chosen run.
+      if (event.key === "Enter" && event.target.closest('button:not([role="tab"]), a[href], summary')) return;
+      if ((event.key === "Home" || event.key === "End") && event.target.closest('[role="tablist"]')) return;
+    }
     const at = current ? listed.findIndex((run) => run.id === current.id) : -1;
     const moved = moveSelection(at, /^[JK]$/.test(event.key) ? event.key.toLowerCase() : event.key, listed.length);
     if (moved !== at && listed[moved]) {
@@ -387,13 +395,22 @@ export function WorkflowsFace(props: FaceProps) {
           </Button>
         </AlertRoot>
       )}
-      <div role="tablist" aria-label={t("Workflows")} className="automations-tabs">
-        {tabs.map(({ id, label }) => (
-          <button key={id} role="tab" aria-selected={tab === id} onClick={() => props.onTab(id)}>
-            {label}
-          </button>
-        ))}
-      </div>
+      <Tabs
+        className="automations-tabs"
+        value={tab}
+        onValueChange={(value) => {
+          const next = tabs.find(({ id }) => id === value);
+          if (next) props.onTab(next.id);
+        }}
+      >
+        <TabsList aria-label={t("Workflows")}>
+          {tabs.map(({ id, label }) => (
+            <TabsTrigger key={id} value={id}>
+              {label}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </Tabs>
 
       {tab === "definitions" ? (
         <DefinitionList {...props} />
@@ -410,18 +427,20 @@ export function WorkflowsFace(props: FaceProps) {
               </p>
             )}
             {listed.length > 0 && (
-              <ul
+              <div
                 role="listbox"
                 aria-label={tab === "needs" ? "Runs that need you" : "Runs"}
                 className="automations-list"
               >
+                <RowLight className="rounded-panel bg-selected" />
                 {listed.map((run) => {
                   const status = workflowStatus(run);
                   return (
-                    <li
+                    <div
                       key={run.id}
                       role="option"
                       aria-selected={current?.id === run.id}
+                      data-active={current?.id === run.id || undefined}
                       data-run={run.id}
                       data-status={run.status}
                       onClick={() => props.onSelect(run.id)}
@@ -433,10 +452,10 @@ export function WorkflowsFace(props: FaceProps) {
                       <Badge tone={status.tone} size="sm">
                         {status.label}
                       </Badge>
-                    </li>
+                    </div>
                   );
                 })}
-              </ul>
+              </div>
             )}
           </div>
           {current && <RunDetail run={current} {...props} />}
@@ -615,7 +634,7 @@ function RunDetail({ run, pick, now, ...on }: FaceProps & { run: Run }) {
                     key={option.value}
                     type="button"
                     aria-pressed={picked?.choice === option.value}
-                    className="automations-choice"
+                    className="automations-choice press"
                     onClick={() => on.onPick({ run: run.id, choice: option.value, reason: picked?.reason ?? "" })}
                   >
                     {index < 9 && <Kbd keys={String(index + 1)} size="sm" />}
@@ -696,44 +715,56 @@ function DefinitionList({ settings, definitions, ...on }: FaceProps) {
       </div>
       <div className="automations-group">
         {definitions.length === 0 && <p className="automations-note">No workflow is saved yet.</p>}
-        {definitions.map((definition) => (
-          <div key={definition.file} role="group" aria-label={definition.file} className="automations-row">
-            <div className="automations-row-main">
-              <div className="automations-row-text">
-                <h3>{definition.name || definition.file}</h3>
-                <p>
-                  {definition.description || "No description"}
-                  {definition.phases?.length ? ` · ${definition.phases.join(" → ")}` : ""}
-                </p>
-                <p className="automations-quiet">
-                  <code className="automations-mono">{definition.file}</code>
-                </p>
-                {definition.problem && (
-                  <p role="alert" className="automations-status" data-tone="danger">
-                    It cannot run. {definition.problem}
+        <AnimatePresence initial={false}>
+          {definitions.map((definition) => (
+            <motion.div
+              key={definition.file}
+              layout="position"
+              role="group"
+              aria-label={definition.file}
+              className="automations-row"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0, transition: { duration: motionTokens.duration.exit } }}
+              transition={motionTokens.spring.smooth}
+            >
+              <div className="automations-row-main">
+                <div className="automations-row-text">
+                  <h3>{definition.name || definition.file}</h3>
+                  <p>
+                    {definition.description || "No description"}
+                    {definition.phases?.length ? ` · ${definition.phases.join(" → ")}` : ""}
                   </p>
-                )}
+                  <p className="automations-quiet">
+                    <code className="automations-mono">{definition.file}</code>
+                  </p>
+                  {definition.problem && (
+                    <p role="alert" className="automations-status" data-tone="danger">
+                      It cannot run. {definition.problem}
+                    </p>
+                  )}
+                </div>
+                <div className="automations-row-control">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={!settings.workflows || !!definition.problem}
+                    title={settings.workflows ? undefined : "Workflows are off"}
+                    onClick={() => on.onStart(definition)}
+                  >
+                    {t("Run")}
+                  </Button>
+                  <Button variant="ghost" size="sm" onClick={() => on.onEdit(definition)}>
+                    {t("Edit")}
+                  </Button>
+                  <Button variant="ghost" size="sm" onClick={() => on.onDelete(definition)}>
+                    Delete
+                  </Button>
+                </div>
               </div>
-              <div className="automations-row-control">
-                <Button
-                  variant="primary"
-                  size="sm"
-                  disabled={!settings.workflows || !!definition.problem}
-                  title={settings.workflows ? undefined : "Workflows are off"}
-                  onClick={() => on.onStart(definition)}
-                >
-                  {t("Run")}
-                </Button>
-                <Button variant="ghost" size="sm" onClick={() => on.onEdit(definition)}>
-                  {t("Edit")}
-                </Button>
-                <Button variant="ghost" size="sm" onClick={() => on.onDelete(definition)}>
-                  Delete
-                </Button>
-              </div>
-            </div>
-          </div>
-        ))}
+            </motion.div>
+          ))}
+        </AnimatePresence>
       </div>
     </div>
   );
@@ -763,19 +794,18 @@ function StartDialog({
   };
   return (
     <Dialog open onOpenChange={(open) => !open && !working && onClose()}>
-      <DialogPopup className="w-[min(96vw,36rem)]">
+      <DialogPopup size="lg" className="scroll-pb-16">
         <DialogHeader
           title={t("Run {name}", { name: definition.name || definition.file })}
           description={definition.description || "Starts a new session that runs the script."}
         />
-        <DialogBody>
-          <form
-            className="flex flex-col gap-4"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void start();
-            }}
-          >
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            void start();
+          }}
+        >
+          <DialogBody className="flex flex-col gap-4">
             <Textarea
               label="Input"
               value={input}
@@ -801,16 +831,16 @@ function StartDialog({
               description="A second start with the same key opens the first run instead of making another."
               onChange={(event) => setKey(event.target.value)}
             />
-            <div className="flex justify-end gap-2 pt-1">
-              <Button type="button" variant="ghost" onClick={onClose} disabled={working}>
-                {t("Cancel")}
-              </Button>
-              <Button type="submit" variant="primary" loading={working}>
-                Start run
-              </Button>
-            </div>
-          </form>
-        </DialogBody>
+          </DialogBody>
+          <DialogFooter className="z-10 flex-wrap">
+            <Button type="button" variant="ghost" onClick={onClose} disabled={working}>
+              {t("Cancel")}
+            </Button>
+            <Button type="submit" variant="primary" loading={working}>
+              Start run
+            </Button>
+          </DialogFooter>
+        </form>
       </DialogPopup>
     </Dialog>
   );
@@ -853,7 +883,7 @@ function ImportDialog({ definitions, act, onClose }: { definitions: Definition[]
   };
   return (
     <Dialog open onOpenChange={(open) => !open && !working && onClose()}>
-      <DialogPopup className="w-[min(96vw,52rem)]">
+      <DialogPopup size="2xl">
         <DialogHeader
           title="Import from T3 Code"
           description="Review a TypeScript file from ~/.t3/workflows. Agent saves a separate copy with triggers off and leaves the original unchanged."
@@ -865,10 +895,11 @@ function ImportDialog({ definitions, act, onClose }: { definitions: Definition[]
             {candidates.data?.length === 0 && <p>No TypeScript workflows found.</p>}
             <div className="flex max-h-32 flex-wrap gap-1 overflow-auto" role="group" aria-label="Available workflows">
               {candidates.data?.map((name) => (
-                <Button
+                <button
                   key={name}
-                  variant={file === name ? "secondary" : "ghost"}
-                  size="sm"
+                  type="button"
+                  title={name}
+                  className={`${buttonClass({ variant: "ghost", size: "sm" })} press min-w-0 max-w-full [--focus-outline-offset:-2px]`}
                   aria-pressed={file === name}
                   disabled={working}
                   onClick={() => {
@@ -876,8 +907,8 @@ function ImportDialog({ definitions, act, onClose }: { definitions: Definition[]
                     setProblem(null);
                   }}
                 >
-                  {name}
-                </Button>
+                  <span className="truncate">{name}</span>
+                </button>
               ))}
             </div>
             {file && (
@@ -966,7 +997,7 @@ function DefinitionDialog({ file, act, onClose }: { file: string | null; act: Ac
   };
   return (
     <Dialog open onOpenChange={(open) => !open && !working && onClose()}>
-      <DialogPopup className="w-[min(96vw,52rem)]">
+      <DialogPopup size="2xl" className="scroll-pb-16">
         <DialogHeader
           title={file ? `Edit ${file}` : "New workflow"}
           description={
@@ -975,14 +1006,13 @@ function DefinitionDialog({ file, act, onClose }: { file: string | null; act: Ac
               : "Use a .ts name for TypeScript, or start a JavaScript workflow with export const meta = { name, description, phases }."
           }
         />
-        <DialogBody>
-          <form
-            className="flex flex-col gap-4"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void save();
-            }}
-          >
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            void save();
+          }}
+        >
+          <DialogBody className="flex flex-col gap-4">
             {file === null && (
               <Input
                 label={t("Name")}
@@ -1009,26 +1039,26 @@ function DefinitionDialog({ file, act, onClose }: { file: string | null; act: Ac
                 {problem}
               </p>
             )}
-            <div className="flex justify-end gap-2 pt-1">
-              <Button type="button" variant="ghost" onClick={onClose} disabled={working}>
-                {t("Cancel")}
+          </DialogBody>
+          <DialogFooter className="z-10 flex-wrap">
+            <Button type="button" variant="ghost" onClick={onClose} disabled={working}>
+              {t("Cancel")}
+            </Button>
+            {target.endsWith(".ts") && (
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={working || (file !== null && !saved.data)}
+                onClick={() => void save(true)}
+              >
+                Save and enable triggers
               </Button>
-              {target.endsWith(".ts") && (
-                <Button
-                  type="button"
-                  variant="secondary"
-                  disabled={working || (file !== null && !saved.data)}
-                  onClick={() => void save(true)}
-                >
-                  Save and enable triggers
-                </Button>
-              )}
-              <Button type="submit" variant="primary" loading={working} disabled={file !== null && !saved.data}>
-                Save workflow
-              </Button>
-            </div>
-          </form>
-        </DialogBody>
+            )}
+            <Button type="submit" variant="primary" loading={working} disabled={file !== null && !saved.data}>
+              Save workflow
+            </Button>
+          </DialogFooter>
+        </form>
       </DialogPopup>
     </Dialog>
   );

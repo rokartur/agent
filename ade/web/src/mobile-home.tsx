@@ -6,11 +6,13 @@ import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { EmptyStateBody, EmptyStateDescription, EmptyStateRoot, EmptyStateTitle } from "@rokartur/ui/empty-state";
 import { Input } from "@rokartur/ui/input";
+import { motionTokens } from "@rokartur/ui/motion";
 import { SearchField } from "@rokartur/ui/search-field";
 import { Textarea } from "@rokartur/ui/textarea";
 import { useToastStack } from "@rokartur/ui/toast-stack";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   memo,
   useCallback,
@@ -22,6 +24,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
+import { ChoiceSelect } from "./choice-select";
 import { Icon } from "./icon";
 import {
   projects,
@@ -130,7 +133,7 @@ export function HomeScreen({ compact = false, create }: { compact?: boolean; cre
       {!compact && (
         <ScreenTitle
           actions={
-            <Button size="sm" variant="primary" disabled={!canOperate(known, "start_session")} onClick={create}>
+            <Button size="sm" variant="secondary" disabled={!canOperate(known, "start_session")} onClick={create}>
               <Icon name="plus" />
               New
             </Button>
@@ -154,32 +157,39 @@ export function HomeScreen({ compact = false, create }: { compact?: boolean; cre
         />
         <div className="m-chips" role="group" aria-label="Filter by status">
           {CHIPS.map((chip) => (
-            <button
+            <Button
               key={chip}
-              type="button"
+              variant="ghost"
+              size="sm"
               className="m-chip"
               aria-pressed={state.status === chip}
               onClick={() => setHomeView({ status: state.status === chip ? null : chip })}
             >
               {chip}
-            </button>
+            </Button>
           ))}
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="sm"
             className="m-chip"
             aria-pressed={state.archived}
             onClick={() => setHomeView({ archived: !state.archived })}
           >
             Archived
-          </button>
+          </Button>
         </div>
       </div>
       <StaleNote at={stale} what="the session list" />
       {outbox.length > 0 && (
-        <button type="button" className="m-outbox-line" onClick={() => go({ name: "session", id: outbox[0]!.session })}>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="m-outbox-line"
+          onClick={() => go({ name: "session", id: outbox[0]!.session })}
+        >
           <Icon name="send" />
           {outbox.length} message{outbox.length === 1 ? "" : "s"} waiting to send
-        </button>
+        </Button>
       )}
       {!compact && !state.query && !state.status && !state.archived && <HomeWidgets />}
       {listing.isError && (
@@ -187,12 +197,16 @@ export function HomeScreen({ compact = false, create }: { compact?: boolean; cre
           {String(listing.error)}
         </p>
       )}
-      {listing.isPending && <p role="status">Loading sessions…</p>}
+      {listing.isPending && (
+        <p role="status" className="m-loading">
+          Loading sessions…
+        </p>
+      )}
       {(listing.data?.notices.length ?? 0) > 0 && (
         <ul className="m-notices" aria-label="Needs a look">
           {listing.data!.notices.map((notice) => (
             <li key={notice.id + notice.text}>
-              <button type="button" onClick={() => go({ name: "session", id: notice.id })}>
+              <button type="button" className="m-notice" onClick={() => go({ name: "session", id: notice.id })}>
                 <Icon name="circle-alert" />
                 <span>{notice.text}</span>
               </button>
@@ -232,15 +246,15 @@ export function HomeScreen({ compact = false, create }: { compact?: boolean; cre
         />
       )}
       {!compact && (
-        <button
-          type="button"
+        <Button
+          variant="primary"
           className="m-fab"
           aria-label="New session"
           disabled={!canOperate(known, "start_session")}
           onClick={create}
         >
-          <Icon name="plus" />
-        </button>
+          <Icon name="plus" className="size-6" />
+        </Button>
       )}
     </section>
   );
@@ -265,6 +279,7 @@ export function SessionRows({
   pending: Set<string>;
   openSheet: (id: string) => void;
 }) {
+  const reduced = useReducedMotion();
   const list = useRef<HTMLUListElement>(null);
   const [margin, setMargin] = useState(0);
   const rowHeight = useRef(62.5);
@@ -317,20 +332,30 @@ export function SessionRows({
 
   const render = (index: number, top?: number) => {
     const row = rows[index]!;
+    const item = {
+      className: "m-row-wrap",
+      "data-nested": row.nested || undefined,
+      "data-index": index,
+      "aria-posinset": index + 1,
+      "aria-setsize": rows.length,
+      onFocus: () => setFocus(row.id),
+      children: <SessionRow row={row} minutes={minutes} pending={pending.has(row.id)} openSheet={openSheet} />,
+    };
+    if (top !== undefined)
+      return (
+        <li key={row.id} {...item} ref={virtual.measureElement} style={{ position: "absolute", insetInline: 0, top }} />
+      );
     return (
-      <li
+      <motion.li
         key={row.id}
-        className="m-row-wrap"
-        data-nested={row.nested || undefined}
-        data-index={index}
-        aria-posinset={index + 1}
-        aria-setsize={rows.length}
-        ref={windowed ? virtual.measureElement : undefined}
-        style={top === undefined ? undefined : { position: "absolute", insetInline: 0, top }}
-        onFocus={() => setFocus(row.id)}
-      >
-        <SessionRow row={row} minutes={minutes} pending={pending.has(row.id)} openSheet={openSheet} />
-      </li>
+        {...item}
+        layout={reduced ? false : "position"}
+        layoutDependency={index}
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0, transition: { duration: motionTokens.duration.exit } }}
+        transition={reduced ? { duration: 0 } : motionTokens.spring.smooth}
+      />
     );
   };
   return (
@@ -340,9 +365,11 @@ export function SessionRows({
       ref={list}
       style={windowed ? { position: "relative", height: virtual.getTotalSize() } : undefined}
     >
-      {windowed
-        ? virtual.getVirtualItems().map((item) => render(item.index, item.start - margin))
-        : rows.map((_, index) => render(index))}
+      {windowed ? (
+        virtual.getVirtualItems().map((item) => render(item.index, item.start - margin))
+      ) : (
+        <AnimatePresence initial={false}>{rows.map((_, index) => render(index))}</AnimatePresence>
+      )}
     </ul>
   );
 }
@@ -434,15 +461,15 @@ const SessionRow = memo(function SessionRow({
         <Badge tone={STATUS_TONES[row.status] ?? "neutral"} size="sm">
           {STATUS_LABELS[row.status]}
         </Badge>
-        <button
-          type="button"
-          className="m-icon-button"
+        <Button
+          variant="ghost"
+          size="icon-sm"
           aria-label={`Actions for ${row.title || "New session"}`}
           aria-haspopup="dialog"
           onClick={() => openSheet(row.id)}
         >
           <Icon name="ellipsis" />
-        </button>
+        </Button>
       </div>
     </>
   );
@@ -728,17 +755,19 @@ export function NewSession({ open, close }: { open: boolean; close: () => void }
                 Use last project: {lastProject.name}
               </Button>
             )}
-            <label className="m-field">
-              <span>Project</span>
-              <select className="m-select" value={project} onChange={(event) => setPicked(event.currentTarget.value)}>
-                {(list.data ?? []).map((each) => (
-                  <option key={each.path} value={each.path}>
-                    {each.name}
-                    {each.path === last ? " (last used)" : ""}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <div className="flex flex-col gap-1.5">
+              <span className="text-sm font-medium">Project</span>
+              <ChoiceSelect
+                label="Project"
+                value={project}
+                options={(list.data ?? []).map((each) => ({
+                  value: each.path,
+                  label: each.path === last ? `${each.name} (last used)` : each.name,
+                }))}
+                onChange={setPicked}
+                className="w-full"
+              />
+            </div>
             <Textarea
               label="First message (optional)"
               value={first}

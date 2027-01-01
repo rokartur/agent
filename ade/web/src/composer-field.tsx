@@ -1,6 +1,7 @@
 // The message field and what its keys do, after T3 Code's `ChatComposer.tsx` and `ComposerPromptEditorTiptap.tsx` at
 // 3f4e5a2: Enter by the send key in effect, Markdown as it is typed, the prompt history on the arrows, the stash and
 // the queue on their keys, a predicted prompt as ghost text, and a large paste as a text attachment.
+import { Kbd } from "@rokartur/ui/kbd";
 import { usePromptInput } from "@rokartur/ui/prompt-input";
 import { useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { CodeLanguagePicker } from "./composer-code-language";
@@ -500,7 +501,7 @@ export function ComposerField({
               onPointerDown={(event) => event.preventDefault()}
               onClick={accept}
             >
-              <kbd aria-hidden="true">⇥ Tab</kbd>
+              <Kbd aria-hidden="true">⇥ Tab</Kbd>
             </button>
           </div>
         )}

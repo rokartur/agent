@@ -2,7 +2,7 @@
 // the card of a widget an agent set in the conversation, and the taps on checklists and counters. A tap shows at once,
 // waits on the device until a list from the computer shows it (T3's mobile sync), and reaches the computer's widget
 // by the rule of T3's apply-edits (mobile-widgets.ts).
-import { Button } from "@rokartur/ui/button";
+import { Button, buttonClass } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { useToastStack } from "@rokartur/ui/toast-stack";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -364,23 +364,23 @@ export function WidgetCard({ widget, host, stale }: { widget: Widget; host: stri
         </h3>
         <div className="m-widget-tools">
           {index > 0 && (
-            <button
-              type="button"
-              className="m-icon-button"
+            <Button
+              variant="ghost"
+              size="icon-sm"
               aria-label={`Move ${shown.title} up`}
               onClick={() => prefs.update((current) => move(current, host, widget.id, -1))}
             >
               <Icon name="chevron-up" />
-            </button>
+            </Button>
           )}
-          <button
-            type="button"
-            className="m-icon-button"
+          <Button
+            variant="ghost"
+            size="icon-sm"
             aria-label={`Remove ${shown.title} from Home`}
             onClick={() => prefs.update((current) => unplace(current, host, widget.id))}
           >
             <Icon name="close" />
-          </button>
+          </Button>
         </div>
       </header>
       <StaleNote at={stale} what="this widget" />
@@ -509,27 +509,27 @@ function Element({
       return (
         <div className="m-widget-counter" data-tone={element.tone}>
           <span className="m-widget-label">{element.label}</span>
-          <button
-            type="button"
-            className="m-icon-button"
+          <Button
+            variant="secondary"
+            size="icon-sm"
             aria-label={`Decrease ${element.label}`}
             disabled={!onTap}
             onClick={() => set(element.value - step)}
           >
             <Icon name="minus" />
-          </button>
+          </Button>
           <output className="m-widget-count" aria-live="polite">
-            {element.value}
+            <span key={element.value}>{element.value}</span>
           </output>
-          <button
-            type="button"
-            className="m-icon-button"
+          <Button
+            variant="secondary"
+            size="icon-sm"
             aria-label={`Increase ${element.label}`}
             disabled={!onTap}
             onClick={() => set(element.value + step)}
           >
             <Icon name="plus" />
-          </button>
+          </Button>
         </div>
       );
     }
@@ -537,6 +537,12 @@ function Element({
       return null;
   }
 }
+
+const BUTTONS: Partial<Record<NonNullable<WidgetButton["tone"]>, "primary" | "danger">> = {
+  primary: "primary",
+  accent: "primary",
+  danger: "danger",
+};
 
 function Leaf({
   element,
@@ -578,9 +584,10 @@ function Leaf({
       </div>
     );
   }
+  const variant = (element.tone && BUTTONS[element.tone]) ?? "secondary";
   if (preview) {
     return (
-      <span className="m-widget-button" data-tone={element.tone}>
+      <span className={cn(buttonClass({ variant }), "m-widget-button")} data-tone={element.tone}>
         {element.label}
       </span>
     );
@@ -589,7 +596,7 @@ function Leaf({
   if (action.type === "url") {
     return (
       <a
-        className="m-widget-button"
+        className={cn(buttonClass({ variant }), "press m-widget-button")}
         data-tone={element.tone}
         href={action.url}
         target="_blank"
@@ -602,20 +609,25 @@ function Leaf({
   }
   if (action.type === "prompt") {
     return (
-      <button
-        type="button"
+      <Button
+        variant={variant}
         className="m-widget-button"
         data-tone={element.tone}
         disabled={!widget.threadId}
         onClick={() => onPrompt(action.text)}
       >
         {element.label}
-      </button>
+      </Button>
     );
   }
   return (
-    <button type="button" className="m-widget-button" disabled title="Scheduled tasks run from Agent on the computer.">
+    <Button
+      variant="secondary"
+      className="m-widget-button"
+      disabled
+      title="Scheduled tasks run from Agent on the computer."
+    >
       {element.label}
-    </button>
+    </Button>
   );
 }

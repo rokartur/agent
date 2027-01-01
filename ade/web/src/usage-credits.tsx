@@ -165,7 +165,7 @@ export function UsageCredits() {
   });
   if (!data || access?.locked || !allowed.length || (!data.codex.length && !data.claude)) return null;
   return (
-    <section aria-label={t("Plan and reset credits")} className="space-y-2 border-t py-2 text-sm">
+    <section aria-label={t("Plan and reset credits")} className="space-y-2 py-2 text-sm not-first:border-t">
       <h3 className="font-medium">{t("Plan and reset credits")}</h3>
       <p>
         {t(

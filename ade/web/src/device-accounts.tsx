@@ -83,7 +83,7 @@ function SavedAccounts({ mode, session, close }: Props) {
         if (!shown && !busy) close();
       }}
     >
-      <DialogPopup initialFocus={first} className="w-[36rem] max-w-[94vw]">
+      <DialogPopup size="lg" initialFocus={first}>
         <DialogHeader title={mode} description="Agent accounts on this device" />
         <DialogBody>
           <div

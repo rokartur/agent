@@ -53,7 +53,7 @@ function Rows({
   onToggle: (agent: AccessAgent, on: boolean) => void;
 }) {
   return (
-    <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface">
+    <ul className="divide-y divide-border overflow-hidden rounded-surface border border-border bg-surface">
       {agents.map((agent) => (
         <li key={agent.agent} className="flex items-center gap-3 px-3.5 py-3">
           <ProviderMark provider={agent.agent} className="size-4 shrink-0" />
@@ -220,7 +220,7 @@ export function UsageAccessPanel() {
 export function UsageAccessDialog({ onClose }: { onClose: () => void }) {
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogPopup className="w-[min(96vw,30rem)]">
+      <DialogPopup>
         <DialogHeader
           title="Usage access"
           description="Which agents' own history Usage may read. Turn one off to stop reading it."

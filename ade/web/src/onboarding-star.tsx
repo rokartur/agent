@@ -14,6 +14,7 @@ import {
   useToastStackItem,
   type ToastOptions,
 } from "@rokartur/ui/toast-stack";
+import { Button } from "@rokartur/ui/button";
 import { useEffect, useRef } from "react";
 import { useTranslation } from "./internationalization";
 import { onboardingError, onboardingState, starPrompt } from "./onboarding-ipc";
@@ -96,13 +97,9 @@ function DismissButton() {
   const { toast, dismiss } = useToastStackItem();
   if (toast.id !== TOAST_ID || toast.type !== "info") return null;
   return (
-    <button
-      type="button"
-      onClick={dismiss}
-      className="-mt-1 h-7 flex-none rounded-full px-2.5 text-sm font-medium whitespace-nowrap text-secondary hover:bg-surface-muted hover:text-foreground"
-    >
+    <Button variant="ghost" size="sm" className="-mt-1 flex-none" onClick={dismiss}>
       {t("Dismiss")}
-    </button>
+    </Button>
   );
 }
 

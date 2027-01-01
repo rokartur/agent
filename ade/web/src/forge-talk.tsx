@@ -217,9 +217,9 @@ function Event({ session, event }: { session: string; event: ForgeEvent }) {
   if (event.kind === "commit")
     return (
       <div className="flex min-h-7 items-center gap-2 text-xs">
-        <span className="min-w-0 truncate font-semibold">{event.text}</span>
+        <span className="min-w-0 truncate font-medium">{event.text}</span>
         <span className="flex-1" />
-        <span className="flex-none font-mono text-[10px] leading-4 text-muted">{event.id.slice(0, 7)}</span>
+        <span className="flex-none font-mono text-2xs text-muted">{event.id.slice(0, 7)}</span>
         {when}
       </div>
     );
@@ -232,7 +232,7 @@ function Event({ session, event }: { session: string; event: ForgeEvent }) {
         {when}
       </div>
       {event.text && (
-        <div className="rounded-lg border border-border px-3 py-2">
+        <div className={cn(CARD, "px-3 py-2")}>
           <Body session={session} text={event.text} />
         </div>
       )}
@@ -240,7 +240,7 @@ function Event({ session, event }: { session: string; event: ForgeEvent }) {
   );
 }
 
-const CARD = "overflow-hidden rounded-lg border border-border/60";
+const CARD = "overflow-hidden rounded-panel border border-border bg-surface";
 function Card({ said, ...props }: Shown & { said: Said }) {
   if (said.type === "thread") return <Thread {...props} thread={said.thread} />;
   return (
@@ -270,7 +270,7 @@ function Thread({ thread, ...props }: Shown & { thread: GhThread }) {
   const resolved = thread.isResolved;
   return (
     <div className={cn(CARD, "flex flex-col", resolved && "opacity-60")}>
-      <div className="flex items-center gap-2 border-b border-border/60 px-3 py-1.5 text-xs text-muted">
+      <div className="flex items-center gap-2 border-b border-border-subtle px-3 py-1.5 text-xs text-muted">
         <Icon name="file-code" className="size-3.5" />
         <span className="min-w-0 flex-1 truncate font-mono">
           {thread.line ? `${thread.path}:${thread.line}` : thread.path}
@@ -278,8 +278,7 @@ function Thread({ thread, ...props }: Shown & { thread: GhThread }) {
         {can(shown, "resolve") ? (
           <Button
             variant="ghost"
-            size="sm"
-            className="h-6 min-h-6 text-xs"
+            size="xs"
             disabled={busy}
             onClick={() => void act({ type: resolved ? "unresolve" : "resolve", thread: thread.id })}
           >
@@ -411,8 +410,8 @@ function Comment({
               aria-pressed={mine}
               disabled={idle || !can(shown, "reactions")}
               className={cn(
-                "flex h-6 items-center gap-1 rounded-full border px-2",
-                mine ? "border-accent/60 bg-accent/12" : "border-border",
+                "flex h-6 items-center gap-1 rounded-md press px-2 enabled:hover:bg-hover",
+                mine ? "bg-accent-subtle text-accent-ink" : "bg-selected",
               )}
               onClick={() => react(content, mine)}
             >

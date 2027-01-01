@@ -491,8 +491,12 @@ export function RestoreDeviceDefaults() {
   };
   return (
     <Popover>
-      <PopoverTrigger disabled={changed.length === 0} className="settings-header-button">
-        <SettingsIcon name="rotate-ccw" />
+      <PopoverTrigger
+        render={<Button variant="ghost" size="sm" />}
+        disabled={changed.length === 0}
+        className="settings-header-button"
+      >
+        <SettingsIcon name="rotate-ccw" className="size-3.5" />
         {t("Restore device defaults")}
       </PopoverTrigger>
       <PopoverContent align="end" className="flex w-72 flex-col gap-2">

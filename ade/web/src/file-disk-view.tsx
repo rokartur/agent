@@ -1,3 +1,4 @@
+import { Button } from "@rokartur/ui/button";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArchiveEntryPreview, ArchiveRows } from "./file-archive";
 import { diskSource, DISK_IMAGE_REQUEST_LIMIT } from "./file-disk-source";
@@ -113,9 +114,9 @@ export default function DiskImageView({ session, stat, hex }: { session: string;
         <p role="alert" className="text-danger">
           {error}
         </p>
-        <button className="mt-2 rounded-md p-1 hover:bg-surface-muted" type="button" onClick={() => setShowHex(true)}>
+        <Button className="mt-2" size="sm" variant="secondary" type="button" onClick={() => setShowHex(true)}>
           {t("Show bytes")}
-        </button>
+        </Button>
       </div>
     );
   if (!listing)

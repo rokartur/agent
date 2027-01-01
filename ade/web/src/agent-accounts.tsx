@@ -158,7 +158,7 @@ export function ProviderAccounts({
       <div
         role="group"
         aria-label={accountProvider(provider)}
-        className="overflow-hidden rounded-xl border border-border/60 bg-surface *:not-first:border-t *:not-first:border-border/50"
+        className="overflow-hidden rounded-panel border *:not-first:border-t *:not-first:border-border/60"
       >
         {rows.map((account, place) => {
           const id = `${account.provider}/${account.name}`;
@@ -234,9 +234,9 @@ export function ProviderAccounts({
                 ) : (
                   <Menu>
                     <MenuTrigger
+                      render={<Button variant="ghost" size="icon-sm" />}
                       disabled={locked || busy}
                       aria-label={t("Actions for {command}", { command: account.name })}
-                      className="grid size-7 place-items-center rounded-md text-secondary hover:bg-surface-muted hover:text-foreground"
                     >
                       <Icon name="ellipsis" className="size-4" />
                     </MenuTrigger>

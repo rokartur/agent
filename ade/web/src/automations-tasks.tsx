@@ -6,13 +6,16 @@
 import { AlertContent, AlertDescription, AlertIcon, AlertRoot, AlertTitle } from "@rokartur/ui/alert";
 import { Badge } from "@rokartur/ui/badge";
 import { Button } from "@rokartur/ui/button";
-import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
+import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { Input } from "@rokartur/ui/input";
 import { SelectControl, SelectLabel, SelectPopup, SelectRoot, SelectTrigger } from "@rokartur/ui/select";
 import { Switch } from "@rokartur/ui/switch";
+import { motionTokens } from "@rokartur/ui/motion";
 import { Textarea } from "@rokartur/ui/textarea";
+import { ToggleGroup, ToggleGroupItem } from "@rokartur/ui/toggle-group";
 import { sessionAction, type SessionReply } from "./ipc";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { useTranslation } from "./internationalization";
 import {
@@ -372,9 +375,11 @@ export function TasksFace(props: FaceProps) {
               address.
             </p>
           )}
-          {view.tasks.map((task) => (
-            <TaskRow key={task.id} task={task} {...props} open={props.expanded === task.id} />
-          ))}
+          <AnimatePresence initial={false}>
+            {view.tasks.map((task) => (
+              <TaskRow key={task.id} task={task} {...props} open={props.expanded === task.id} />
+            ))}
+          </AnimatePresence>
         </div>
       )}
 
@@ -452,7 +457,7 @@ export function PostponeDialog({
   const chosen = Date.parse(at);
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogPopup className="w-[min(96vw,26rem)]">
+      <DialogPopup size="sm">
         <DialogHeader
           title={t("Postpone {title}", { title: task.title })}
           description={t("Only the next run moves.")}
@@ -540,7 +545,17 @@ function TaskRow({ task, now, open, ...on }: FaceProps & { task: Task; open: boo
           ? { label: "Last run done", tone: "success" as const }
           : { label: task.last_status === "running" ? t("Running") : t("Queued"), tone: "info" as const };
   return (
-    <div role="group" aria-labelledby={titleId} className="automations-row" data-task={task.id}>
+    <motion.div
+      layout="position"
+      role="group"
+      aria-labelledby={titleId}
+      className="automations-row"
+      data-task={task.id}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0, transition: { duration: motionTokens.duration.exit } }}
+      transition={motionTokens.spring.smooth}
+    >
       <div className="automations-row-main">
         <div className="automations-row-text">
           <h3 id={titleId}>{task.title}</h3>
@@ -629,7 +644,7 @@ function TaskRow({ task, now, open, ...on }: FaceProps & { task: Task; open: boo
         </Button>
       </div>
       {open && on.runsOf(task)}
-    </div>
+    </motion.div>
   );
 }
 
@@ -737,14 +752,14 @@ export function Confirm({
   };
   return (
     <Dialog open onOpenChange={(open) => !open && !working && onClose()}>
-      <DialogPopup className="w-[min(96vw,30rem)]">
+      <DialogPopup>
         <DialogHeader title={title} description={description} />
         <DialogBody>
           <div className="flex justify-end gap-2">
             <Button type="button" variant="ghost" onClick={onClose} disabled={working}>
               {t("Cancel")}
             </Button>
-            <Button type="button" variant="danger" loading={working} onClick={() => void confirm()}>
+            <Button type="button" variant="danger-solid" loading={working} onClick={() => void confirm()}>
               {confirmLabel}
             </Button>
           </div>
@@ -782,30 +797,29 @@ function TaskDialog({
   };
   return (
     <Dialog open onOpenChange={(open) => !open && !saving && onClose()}>
-      <DialogPopup className="w-[min(96vw,40rem)]">
+      <DialogPopup size="xl" className="scroll-pb-16">
         <DialogHeader
           title={initial.id ? `Edit ${initial.title}` : "New task"}
           description="The session it runs in uses your settings and permission mode, as one you start yourself."
         />
-        <DialogBody>
-          <form
-            className="flex flex-col gap-4"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void submit();
-            }}
-          >
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            void submit();
+          }}
+        >
+          <DialogBody className="flex flex-col gap-4">
             <TaskFields form={form} problem={problem} session={session} definitions={definitions} change={setForm} />
-            <div className="flex justify-end gap-2 pt-1">
-              <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
-                {t("Cancel")}
-              </Button>
-              <Button type="submit" variant="primary" loading={saving}>
-                {initial.id ? "Save task" : "Add task"}
-              </Button>
-            </div>
-          </form>
-        </DialogBody>
+          </DialogBody>
+          <DialogFooter className="z-10 flex-wrap">
+            <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
+              {t("Cancel")}
+            </Button>
+            <Button type="submit" variant="primary" loading={saving}>
+              {initial.id ? "Save task" : "Add task"}
+            </Button>
+          </DialogFooter>
+        </form>
       </DialogPopup>
     </Dialog>
   );
@@ -917,24 +931,19 @@ export function TaskFields({
           />
           <fieldset className="flex flex-col gap-1.5">
             <legend className="text-sm font-medium">{t("Days")}</legend>
-            <div className="flex flex-wrap gap-1.5">
-              {WEEK.map(({ day, label }) => {
-                const on = form.weekdays.includes(day);
-                return (
-                  <button
-                    key={day}
-                    type="button"
-                    aria-pressed={on}
-                    className="automations-day"
-                    onClick={() =>
-                      set({ weekdays: on ? form.weekdays.filter((other) => other !== day) : [...form.weekdays, day] })
-                    }
-                  >
-                    {label}
-                  </button>
-                );
-              })}
-            </div>
+            <ToggleGroup
+              type="multiple"
+              label={t("Days")}
+              value={form.weekdays.map(String)}
+              onValueChange={(days) => set({ weekdays: days.map(Number) })}
+              className="self-start"
+            >
+              {WEEK.map(({ day, label }) => (
+                <ToggleGroupItem key={day} value={String(day)}>
+                  {label}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
             <p className="text-xs text-secondary">
               {form.weekdays.length ? "Only on the days picked." : "No day picked: every day."}
             </p>
@@ -1209,7 +1218,7 @@ function AddressDialog({ task, onClose }: { task: Task; onClose: () => void }) {
   };
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogPopup className="w-[min(96vw,40rem)]">
+      <DialogPopup size="xl">
         <DialogHeader
           title={`Address of ${task.title}`}
           description="Whoever can send a request to it can start the task. It works on this computer only."
@@ -1300,7 +1309,7 @@ export function AddressFace({
           <Button type="button" variant="ghost" size="sm" onClick={onKeep}>
             Keep it
           </Button>
-          <Button type="button" variant="danger" size="sm" onClick={onRotate}>
+          <Button type="button" variant="danger-solid" size="sm" onClick={onRotate}>
             Replace the address
           </Button>
         </div>
@@ -1323,7 +1332,7 @@ function DeliveriesDialog({ task, now, onClose }: { task: Task; now: number; onC
   });
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogPopup className="w-[min(96vw,44rem)]">
+      <DialogPopup size="xl">
         <DialogHeader
           title={`Deliveries to ${task.title}`}
           description="The last 50 requests and what became of each. Credentials in headers and the query are left out."

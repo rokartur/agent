@@ -65,7 +65,7 @@ function Row({
     onOpen?.(event);
   };
   return (
-    <li className="group relative flex h-8 items-center rounded-lg">
+    <li className="group relative flex h-8 items-center rounded-control">
       <Tip label={tip}>
         <button
           type="button"
@@ -84,10 +84,7 @@ function Row({
             {dot && (
               <span
                 aria-hidden
-                className={cn(
-                  "absolute -right-1 -bottom-1 size-1.5 rounded-full ring-1 ring-[var(--details-surface)]",
-                  DOT[dot],
-                )}
+                className={cn("absolute -right-1 -bottom-1 size-1.5 rounded-full ring-1 ring-surface-raised", DOT[dot])}
               />
             )}
           </span>

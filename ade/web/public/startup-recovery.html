@@ -7,9 +7,25 @@
     <style>
       :root {
         color-scheme: light dark;
+        --background: #fcfcfc;
+        --foreground: #0a0a0a;
+        --text-secondary: #525252;
+        --accent: #155dfc;
+        --ring: #1856e1;
         font:
           14px/1.5 system-ui,
           sans-serif;
+        background: var(--background);
+        color: var(--foreground);
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --background: #0a0a0a;
+          --foreground: #fafafa;
+          --text-secondary: #d4d4d4;
+          --accent: #346bf1;
+          --ring: #81a9fd;
+        }
       }
       body {
         margin: 0;
@@ -17,19 +33,52 @@
       main {
         max-width: 34rem;
         margin: auto;
-        padding: 3.5rem 2rem 1rem;
+        padding: 56px 24px 20px;
       }
       h1 {
         font-size: 1.25rem;
+        font-weight: 600;
         margin: 0;
         line-height: 1.3;
       }
+      p,
+      [role="status"] {
+        color: var(--text-secondary);
+      }
       code {
+        color: var(--foreground);
         overflow-wrap: anywhere;
       }
       button {
         font: inherit;
-        padding: 0.3rem 0.8rem;
+        font-weight: 500;
+        min-height: 32px;
+        padding: 4px 12px;
+        background: var(--accent);
+        color: white;
+        border: 1px solid var(--accent);
+        border-radius: 8px;
+        box-shadow:
+          inset 0 1px 0 rgb(255 255 255 / 42%),
+          0 5px 21px color-mix(in srgb, var(--accent) 26%, transparent);
+      }
+      button:focus-visible {
+        outline: 2px solid var(--ring);
+        outline-offset: 2px;
+      }
+      button:hover {
+        filter: brightness(0.94);
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        button {
+          transition:
+            filter 130ms ease-out,
+            scale 170ms ease-out;
+        }
+        button:active {
+          scale: 0.97;
+          transition-duration: 75ms;
+        }
       }
       [role="status"] {
         margin-left: 0.5rem;

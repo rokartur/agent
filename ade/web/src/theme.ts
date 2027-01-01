@@ -8,7 +8,7 @@ type KitTheme = { mode: "light" | "dark"; colors: Record<string, string> };
 const VARIABLES: [kit: string, css: string][] = [
   ["background", "--background"],
   ["foreground", "--foreground"],
-  ["sidebar.background", "--surface"],
+  ["sidebar.background", "--sidebar"],
   ["popover.background", "--surface-raised"],
   ["muted.background", "--surface-muted"],
   ["secondary.foreground", "--text-secondary"],

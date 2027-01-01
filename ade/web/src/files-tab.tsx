@@ -356,7 +356,7 @@ function OpenedFile({
                   ) : (
                     <button
                       type="button"
-                      className="truncate rounded px-0.5 text-secondary hover:bg-surface-muted hover:text-foreground"
+                      className="truncate rounded-sm px-0.5 text-secondary hover:bg-hover hover:text-foreground active:bg-surface-pressed"
                       onClick={() => onFolder(crumb.path)}
                     >
                       {crumb.label}

@@ -2298,7 +2298,7 @@ export function WorkspacePage() {
         {issue && (
           <div
             role="alert"
-            className="fixed inset-x-4 bottom-4 z-50 flex items-center gap-2 rounded-lg border border-border bg-surface-raised p-3 text-sm shadow-lg"
+            className="panel fixed inset-x-4 bottom-4 z-50 flex items-center gap-2 p-3 text-sm shadow-floating"
           >
             <span className="flex-1">{issue.message}</span>
             {issue.kind === "quit" && (
@@ -2495,7 +2495,7 @@ export function WorkspacePage() {
               if (!open) setSettingsProject(undefined);
             }}
           >
-            <DialogPopup className="w-[min(96vw,44rem)]">
+            <DialogPopup size="xl">
               <DialogHeader title="Project settings" description={settingsProject.project} />
               <DialogBody>
                 <RenderErrorBoundary resetKey={settingsProject.project}>

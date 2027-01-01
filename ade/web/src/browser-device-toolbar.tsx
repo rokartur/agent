@@ -41,7 +41,7 @@ import {
   type ViewportSetting,
   type ViewportSize,
 } from "./browser-viewport";
-import { Icon } from "./icon";
+import { GlyphButton } from "./forge-panel-parts";
 import { useTranslation } from "./internationalization";
 
 const RESPONSIVE = "responsive";
@@ -120,10 +120,8 @@ export const selectedPreset = (setting: DeviceViewport): string =>
     ? setting.preset
     : RESPONSIVE;
 
-const TOOL_BUTTON =
-  "flex size-6 shrink-0 items-center justify-center rounded-md text-secondary hover:bg-surface-muted hover:text-foreground disabled:opacity-40 aria-pressed:bg-surface-muted aria-pressed:text-foreground";
 const SIZE_FIELD =
-  "h-6 rounded-md border border-border-subtle bg-transparent px-1 text-center font-mono text-xs tabular-nums text-foreground [appearance:textfield] aria-invalid:border-danger [&::-webkit-inner-spin-button]:appearance-none";
+  "field h-6 rounded-md border px-1 text-center font-mono text-xs tabular-nums text-foreground [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none";
 
 export function DeviceToolbar({
   setting,
@@ -189,7 +187,7 @@ export function DeviceToolbar({
         applyTyped();
       }}
     >
-      {width >= 560 && <span className="mr-0.5 shrink-0 text-[11px] font-medium text-muted">{t("Dimensions")}</span>}
+      {width >= 560 && <span className="mr-0.5 shrink-0 text-2xs font-medium text-muted">{t("Dimensions")}</span>}
       <SelectRoot
         label={t("Browser device preset")}
         options={options}
@@ -199,12 +197,12 @@ export function DeviceToolbar({
       >
         <SelectLabel className="sr-only" />
         <SelectControl>
-          <SelectTrigger className="min-h-6 border-0 bg-transparent px-1.5 py-0 text-xs dark:bg-transparent" />
+          <SelectTrigger size="xs" className="border-transparent bg-transparent px-1.5 shadow-none hover:bg-hover" />
           <SelectPopup>
             <SelectList>
               <SelectItem option={options[0]!} />
               <SelectGroup>
-                <SelectGroupLabel className="px-2.5 pt-1.5 pb-1 text-xs text-muted">{t("Standard")}</SelectGroupLabel>
+                <SelectGroupLabel className="px-2 pt-1.5 pb-1 text-xs text-muted">{t("Standard")}</SelectGroupLabel>
                 {VIEWPORT_PRESETS.map((preset) => (
                   <SelectItem key={preset.id} label={preset.label} option={{ value: preset.id, label: preset.label }}>
                     {`${preset.label}  ${preset.detail}`}
@@ -245,38 +243,19 @@ export function DeviceToolbar({
         <button type="submit" tabIndex={-1} aria-hidden className="sr-only" />
       </form>
 
-      <button
-        type="button"
-        aria-label={aspectRatio === null ? "Lock viewport aspect ratio" : "Unlock viewport aspect ratio"}
+      <GlyphButton
+        icon={aspectRatio === null ? "link-2-off" : "link-2"}
+        label={aspectRatio === null ? "Lock viewport aspect ratio" : "Unlock viewport aspect ratio"}
         title={aspectRatio === null ? "Lock aspect ratio" : "Unlock aspect ratio"}
         aria-pressed={aspectRatio !== null}
         disabled={!custom.valid}
         // The press must not take the focus from a size field, which would apply what is half typed there.
         onPointerDown={(event) => event.preventDefault()}
         onClick={() => onAspectRatioChange(aspectRatio === null ? custom.width / custom.height : null)}
-        className={TOOL_BUTTON}
-      >
-        <Icon name={aspectRatio === null ? "link-2-off" : "link-2"} className="size-3.5" />
-      </button>
-      <button
-        type="button"
-        aria-label="Rotate viewport"
-        title="Rotate viewport"
-        onClick={rotate}
-        className={TOOL_BUTTON}
-      >
-        <Icon name="rotate-cw-square" className="size-3.5" />
-      </button>
+      />
+      <GlyphButton icon="rotate-cw-square" label="Rotate viewport" onClick={rotate} />
       <span className="sticky right-0 ml-auto flex bg-background">
-        <button
-          type="button"
-          aria-label="Close device toolbar"
-          title="Close device toolbar"
-          onClick={() => apply(FILL_VIEWPORT, null)}
-          className={TOOL_BUTTON}
-        >
-          <Icon name="close" className="size-3.5" />
-        </button>
+        <GlyphButton icon="close" label="Close device toolbar" onClick={() => apply(FILL_VIEWPORT, null)} />
       </span>
     </div>
   );

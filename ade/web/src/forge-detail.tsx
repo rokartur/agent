@@ -13,6 +13,7 @@ import {
 } from "@rokartur/ui/diff-review";
 import { DropdownMenuPanel, DropdownMenuRoot, DropdownMenuTrigger } from "@rokartur/ui/dropdown-menu";
 import { Markdown } from "@rokartur/ui/markdown";
+import { Tabs, TabsList, TabsTrigger } from "@rokartur/ui/tabs";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { DiffVoice } from "./review-voice";
 import { useEffect, useMemo, useState, useRef, type ReactNode, type UIEvent } from "react";
@@ -177,9 +178,9 @@ export function Detail({
         </p>
       )}
       {stale && (
-        <div role="alert" className="flex items-center gap-2 rounded-md border border-border p-2 text-sm">
+        <div role="alert" className="flex items-center gap-2 rounded-panel bg-accent-subtle p-2 pl-3 text-sm">
           <span className="flex-1">{t("New commits were pushed. Load them before you merge or send a review.")}</span>
-          <Button variant="secondary" onClick={() => setShown(read.data)}>
+          <Button variant="secondary" size="sm" onClick={() => setShown(read.data)}>
             {t("Load new commits")}
           </Button>
         </div>
@@ -216,15 +217,9 @@ export function Detail({
     else if (view.scrollTop < 4) setScrolled(false);
   };
   const segment = (id: Tab, name: string) => (
-    <button
-      type="button"
-      role="tab"
-      aria-selected={tab === id}
-      className="h-6 rounded-md px-2.25 text-xs font-medium text-muted transition-colors hover:text-foreground aria-selected:bg-surface-muted aria-selected:text-foreground"
-      onClick={() => setTab(id)}
-    >
+    <TabsTrigger value={id} onClick={() => setTab(id)}>
       {t(name)}
-    </button>
+    </TabsTrigger>
   );
   return (
     <article aria-label={`#${number}`} className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background">
@@ -245,14 +240,16 @@ export function Detail({
         handOff={handOff}
       />
       <div className="flex flex-none flex-col gap-2 px-4 not-empty:pb-3">{bars}</div>
-      <div className="flex flex-none items-center justify-between gap-2 border-t border-border/60 px-4 py-2">
-        <div role="tablist" aria-label={t("View")} className="-ml-0.5 flex gap-0.5">
-          {segment("summary", "Summary")}
-          {segment("timeline", "Timeline")}
-          {segment("code", "Code")}
-          {segment("artifacts", "Artifacts")}
-          {settings?.review_guides && segment("guide", "Guide")}
-        </div>
+      <div className="flex flex-none items-center justify-between gap-2 border-t border-border-subtle px-4 py-2">
+        <Tabs value={tab} className="flex min-w-0">
+          <TabsList aria-label={t("View")}>
+            {segment("summary", "Summary")}
+            {segment("timeline", "Timeline")}
+            {segment("code", "Code")}
+            {segment("artifacts", "Artifacts")}
+            {settings?.review_guides && segment("guide", "Guide")}
+          </TabsList>
+        </Tabs>
         {tab === "summary" && <ChecksLine shown={shown} onClick={() => openChecks(!checksOpen)} />}
         {tab === "timeline" && <TimelineLine shown={shown} newest={newest} turn={() => setNewest(!newest)} />}
       </div>
@@ -337,7 +334,7 @@ function Issue({
       <header className="flex flex-wrap items-center gap-2">
         {back && <GlyphButton icon="arrow-left" size={16} label={t("Back to the list")} onClick={back} />}
         <span className="text-secondary">#{number}</span>
-        <h2 className="min-w-0 flex-1 truncate text-lg font-semibold">{fields.title}</h2>
+        <h2 className="min-w-48 flex-1 truncate text-lg font-semibold">{fields.title}</h2>
         {closed && <Badge>{t("Closed")}</Badge>}
         <Button variant="secondary" onClick={link} disabled={shown.linked}>
           {t(shown.linked ? "Linked to this session" : "Link to this session")}
@@ -605,7 +602,11 @@ function GuideTab({
       <ol aria-label={t("Guide")} className="flex flex-col gap-1 text-sm">
         {guide.map((stop, at) => (
           <li key={at}>
-            <button className="text-left" disabled={stale} onClick={() => go(at)}>
+            <button
+              className="w-full rounded-md px-2 py-1 text-left transition-colors enabled:hover:bg-hover enabled:active:bg-surface-pressed disabled:opacity-50"
+              disabled={stale}
+              onClick={() => go(at)}
+            >
               <span className="text-xs text-secondary">{`${stop.path}:${stop.line}`}</span>
               <br />
               {/^Look closely:/i.test(stop.note) ? (
@@ -653,17 +654,17 @@ function Artifact({ session, number, path }: { session: string; number: number; 
     enabled: open,
   });
   return (
-    <li className="flex flex-col gap-1 rounded-md border border-border p-2">
+    <li className="flex flex-col gap-1 rounded-panel border border-border bg-surface p-2">
       <span className="flex items-center gap-2 text-sm">
         <button className="flex-1 truncate text-left" aria-expanded={open} onClick={() => setOpen(!open)}>
           {path}
         </button>
         {open && (
           <span role="group" aria-label={path} className="flex gap-1">
-            <Button variant="ghost" size="sm" aria-pressed={!preview} onClick={() => setPreview(false)}>
+            <Button variant="ghost" size="xs" aria-pressed={!preview} onClick={() => setPreview(false)}>
               Source
             </Button>
-            <Button variant="ghost" size="sm" aria-pressed={preview} onClick={() => setPreview(true)}>
+            <Button variant="ghost" size="xs" aria-pressed={preview} onClick={() => setPreview(true)}>
               {t("Preview")}
             </Button>
           </span>
@@ -684,7 +685,7 @@ function Artifact({ session, number, path }: { session: string; number: number; 
           sandbox="allow-scripts"
           referrerPolicy="no-referrer"
           srcDoc={artifactDocument(read.data, preview)}
-          className="h-96 w-full rounded-md border border-border"
+          className="h-96 w-full rounded-control border border-border"
         />
       )}
     </li>

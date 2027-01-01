@@ -215,7 +215,9 @@ export function ClientAccessSettings({ review, close }: { review?: PairReview; c
             <DialogHeader title="Review pairing request" />
             <DialogBody>
               {state.isPending ? t("Reading client access…") : String(state.error)}
-              <Button onClick={closePairing}>{t("Cancel")}</Button>
+              <Button variant="secondary" onClick={closePairing}>
+                {t("Cancel")}
+              </Button>
             </DialogBody>
           </DialogPopup>
         </Dialog>
@@ -310,7 +312,7 @@ export function ClientAccessSettings({ review, close }: { review?: PairReview; c
 
   const pairingDialog = pairing && (
     <Dialog open onOpenChange={(shown) => !shown && !busy && closePairing()}>
-      <DialogPopup className="w-[32rem] max-w-[94vw]">
+      <DialogPopup>
         <DialogHeader
           title={
             pairing.step === "form"
@@ -486,7 +488,7 @@ export function ClientAccessSettings({ review, close }: { review?: PairReview; c
         ) : (
           <ul
             aria-label={t("Authorized clients")}
-            className="flex flex-col divide-y divide-border rounded-lg border border-border"
+            className="flex flex-col divide-y divide-border rounded-panel border border-border bg-surface"
           >
             {view.pairings.map((waiting) => (
               <PairingRow
@@ -524,7 +526,7 @@ export function ClientAccessSettings({ review, close }: { review?: PairReview; c
       </div>
       {change && question && (
         <Dialog open onOpenChange={(shown) => !shown && !busy && setChange(null)}>
-          <DialogPopup className="w-[30rem] max-w-[94vw]">
+          <DialogPopup>
             <DialogHeader title={question.title} />
             <DialogBody>
               <Confirm

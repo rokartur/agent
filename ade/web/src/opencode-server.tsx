@@ -47,7 +47,12 @@ export function OpenCodeServer({ locked, onUpdate }: { locked: boolean; onUpdate
     },
   });
   const form = draft ?? current.data;
-  if (current.error) return <p role="alert">{String(current.error)}</p>;
+  if (current.error)
+    return (
+      <p role="alert" className="text-sm break-words text-danger">
+        {String(current.error)}
+      </p>
+    );
   if (!form) return null;
   const edit = (change: Partial<Connection>) => {
     setConfirm(false);
@@ -59,7 +64,7 @@ export function OpenCodeServer({ locked, onUpdate }: { locked: boolean; onUpdate
   const external = form.transport === "external";
   return (
     <section aria-label="OpenCode connection" className="space-y-3 border-t py-3">
-      <h3 className="text-sm font-medium">OpenCode connection</h3>
+      <h3 className="text-sm font-semibold">OpenCode connection</h3>
       <fieldset disabled={locked || save.isPending || install.isPending} className="flex flex-col gap-3">
         <SelectRoot
           label="Transport"
@@ -115,6 +120,7 @@ export function OpenCodeServer({ locked, onUpdate }: { locked: boolean; onUpdate
             />
             {form.configured && password === undefined && (
               <Button
+                variant="secondary"
                 onClick={() => {
                   edit({});
                   setPassword("");
@@ -123,7 +129,11 @@ export function OpenCodeServer({ locked, onUpdate }: { locked: boolean; onUpdate
                 Remove password reference
               </Button>
             )}
-            {!valid && <p role="alert">Use a secret reference. Do not paste the password.</p>}
+            {!valid && (
+              <p role="alert" className="text-sm break-words text-danger">
+                Use a secret reference. Do not paste the password.
+              </p>
+            )}
             <p className="text-xs text-muted">
               {external
                 ? "Only this server’s reference is used. Setting a different URL clears it. External servers manage their own compaction policy."
@@ -169,7 +179,11 @@ export function OpenCodeServer({ locked, onUpdate }: { locked: boolean; onUpdate
           </>
         )}
         {save.isSuccess && !draft && <p role="status">Connection saved.</p>}
-        {(save.error || install.error) && <p role="alert">{String(save.error ?? install.error)}</p>}
+        {(save.error || install.error) && (
+          <p role="alert" className="text-sm break-words text-danger">
+            {String(save.error ?? install.error)}
+          </p>
+        )}
       </fieldset>
     </section>
   );

@@ -309,24 +309,24 @@ function OpenedTerminal({
       {exited && !command && (
         <div
           role="status"
-          className="flex flex-none items-center gap-2 bg-surface-raised px-3 py-1 text-xs text-secondary"
+          className="flex flex-none items-center gap-2 border-b border-border-subtle px-3 py-1 text-xs text-secondary"
         >
           <span className="flex-1">{exited}</span>
           {agentSession ? (
             <>
               {onAgentResume && (
-                <Button size="sm" variant="secondary" disabled={agentBusy} onClick={onAgentResume}>
+                <Button size="xs" variant="secondary" disabled={agentBusy} onClick={onAgentResume}>
                   {t("Resume in chat")}
                 </Button>
               )}
-              <Button size="sm" variant="secondary" disabled={agentBusy} onClick={onAgentRestart}>
+              <Button size="xs" variant="secondary" disabled={agentBusy} onClick={onAgentRestart}>
                 {t("Restart")}
               </Button>
             </>
           ) : (
             (shown.viewer || shown.pty !== 0) && (
               <Button
-                size="sm"
+                size="xs"
                 variant="secondary"
                 onClick={() => {
                   if (shown.viewer) shown.viewer.restart();

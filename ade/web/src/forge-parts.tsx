@@ -110,7 +110,7 @@ export function ConfirmBar({ state }: { state: Confirmed }) {
           role="alertdialog"
           data-takes-escape
           aria-label={ask.title}
-          className="flex flex-wrap items-center gap-2 rounded-md border border-border p-2"
+          className="flex flex-wrap items-center gap-2 rounded-panel border border-border bg-surface p-2 pl-3"
         >
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="text-sm font-medium">{ask.title}</span>
@@ -148,7 +148,7 @@ export function Field({
   const [text, setText] = useState(initial);
   useEffect(() => setText(initial), [initial]);
   return (
-    <div className="flex gap-2">
+    <div className="flex items-end gap-2">
       <Input label={label} value={text} onChange={(event) => setText(event.target.value)} className="flex-1" />
       <Button
         variant="secondary"
@@ -180,19 +180,6 @@ export function Body({ session, text }: { session: string; text: string }) {
     <div onClick={click} className="text-sm">
       <Markdown text={text} smooth={false} />
     </div>
-  );
-}
-
-export function KindTab({ label, selected, onSelect }: { label: string; selected: boolean; onSelect: () => void }) {
-  return (
-    <button
-      role="tab"
-      aria-selected={selected}
-      onClick={onSelect}
-      className="rounded-md px-2 py-1 text-sm text-secondary aria-selected:bg-surface-muted aria-selected:text-foreground"
-    >
-      {label}
-    </button>
   );
 }
 

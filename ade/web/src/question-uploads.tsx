@@ -272,9 +272,9 @@ export function AnswerFileButton({
       )}
       <Button
         type="button"
-        size="sm"
+        size="icon-sm"
         variant="ghost"
-        className="size-7 p-0 text-secondary"
+        className="text-secondary"
         aria-label={label}
         title={uploads.enabled ? label : unavailable}
         disabled={disabled}

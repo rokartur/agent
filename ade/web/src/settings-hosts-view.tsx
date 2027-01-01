@@ -4,6 +4,7 @@
 // 3f4e5a218213c8885d9fe10f2c4478829385e5fc.
 // Copyright (c) 2026 T3 Tools Inc. MIT license in public/licenses/t3-code-MIT.txt.
 import "./settings-page.css";
+import { Button } from "@rokartur/ui/button";
 import { useQueries, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { ChoiceSelect } from "./choice-select";
@@ -254,9 +255,9 @@ export function HostNotes({ scopes }: { scopes: HostScopes }) {
             </li>
           ))}
           <li>
-            <button type="button" className="settings-link" onClick={scopes.again}>
+            <Button variant="secondary" size="xs" onClick={scopes.again}>
               {t("Try again")}
-            </button>
+            </Button>
           </li>
         </ul>
       )}
@@ -282,9 +283,9 @@ export function HostScopeNotice({ text, device }: { text: string; device: () => 
   return (
     <div className="settings-hosts-note">
       <p>{text}</p>
-      <button type="button" className="settings-link" onClick={device}>
+      <Button variant="secondary" size="xs" className="self-start" onClick={device}>
         {t("Show this device")}
-      </button>
+      </Button>
     </div>
   );
 }

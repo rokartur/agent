@@ -1,11 +1,17 @@
+import { Button, buttonClass } from "@rokartur/ui/button";
+import { Kbd } from "@rokartur/ui/kbd";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@rokartur/ui/menu";
+import { motionTokens } from "@rokartur/ui/motion";
 import { Popover, PopoverContent, PopoverTrigger } from "@rokartur/ui/popover";
 import { usePromptInput } from "@rokartur/ui/prompt-input";
+import { RowLight } from "@rokartur/ui/row-light";
 import { matchesKeyboardEvent } from "@tanstack/react-hotkeys";
 import { cn } from "cn";
+import { motion, useReducedMotion } from "motion/react";
 import {
   Fragment,
   useContext,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -121,21 +127,18 @@ export function ModelPicker(props: Props) {
   );
 }
 
-const ROW = 34;
 const HEADING = 26;
-const TAB = 40;
-/** The search with the line under it, and the padding of the list. */
-const HEAD = 43 + 16;
 const HIGHEST = 346;
-
-/** Where the mark beside the rail's tab at `place` starts. A line stands under the favorites. */
-const markTop = (place: number) => 12 + place * TAB + (place > 0 ? 5 : 0);
+/** `head`: the search with the line under it, and the padding of the list. `mark`: where the first tab's mark starts. */
+const MOUSE = { row: 34, tab: 40, head: 43 + 16, mark: 12 };
+/** The `pointer-coarse` sizes below. */
+const TOUCH = { row: 46, tab: 48, head: 55 + 16, mark: 16 };
 
 type Listed = { recent: Choice[]; rest: Choice[]; hidden: Choice[]; more: boolean };
 
-function listHeight({ recent, rest, hidden, more }: Listed) {
+function listHeight({ recent, rest, hidden, more }: Listed, row: number) {
   const headings = recent.length ? 1 + Number(rest.length > 0) : 0;
-  return (recent.length + rest.length + hidden.length + Number(more)) * ROW + headings * HEADING;
+  return (recent.length + rest.length + hidden.length + Number(more)) * row + headings * HEADING;
 }
 
 const plain = (event: KeyboardEvent) => !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
@@ -207,8 +210,11 @@ function ModelBrowser({
   const at = gone !== null && gone < count ? gone : Math.max(0, currentAt);
   const twins = twinNames(models);
   // As high as its longest tab, so that going through them does not move it.
-  const longest = Math.max(ROW, ...tabs.map((name) => listHeight(tabOf(name))));
-  const height = Math.min(HIGHEST, Math.max(HEAD + longest, markTop(tabs.length) + TAB));
+  const size = matchMedia("(pointer: coarse)").matches ? TOUCH : MOUSE;
+  /** Where the mark beside the rail's tab at `place` starts. A line stands under the favorites. */
+  const markTop = (place: number) => size.mark + place * size.tab + (place > 0 ? 5 : 0);
+  const longest = Math.max(size.row, ...tabs.map((name) => listHeight(tabOf(name), size.row)));
+  const height = Math.min(HIGHEST, Math.max(size.head + longest, markTop(tabs.length) + size.tab));
 
   // The pointer moves the row without moving the list.
   const follows = useRef(true);
@@ -372,7 +378,11 @@ function ModelBrowser({
               <Icon name={favorite ? "star-fill" : "star"} className="size-3.5" />
             </SmallButton>
           </Tip>
-          {jump && <kbd className="font-sans text-xs text-muted">{labelParts(jump).join("")}</kbd>}
+          {jump && (
+            <Kbd size="sm" className="pointer-coarse:hidden">
+              {labelParts(jump).join("")}
+            </Kbd>
+          )}
         </span>
       </div>
     );
@@ -380,12 +390,12 @@ function ModelBrowser({
   const rowProps = (chosen: boolean, place: number) => ({
     "data-highlighted": chosen ? "" : undefined,
     className:
-      "flex min-h-8 shrink-0 scroll-my-2 items-center gap-2 rounded-control px-2 data-highlighted:bg-foreground/9",
+      "relative flex min-h-8 shrink-0 scroll-my-2 items-center gap-2 rounded-control px-2 pointer-coarse:min-h-11",
     onPointerMove: () => {
       if (place !== at && managed === null) setGone(place);
     },
   });
-  const heading = (words: string) => <div className="h-[26px] shrink-0 px-2 pt-1.5 text-xs text-muted">{t(words)}</div>;
+  const heading = (words: string) => <div className="h-6.5 shrink-0 px-2 pt-1.5 text-xs text-muted">{t(words)}</div>;
 
   const limited = rows.some(limits.shows);
   const limitOf = models[at] ?? option.choices.find((choice) => choice.value === option.current);
@@ -393,7 +403,7 @@ function ModelBrowser({
   return (
     <div data-model-picker-content="" className="flex min-h-0 flex-col text-sm">
       <div className="flex min-h-0" style={{ height }}>
-        <div className="flex w-11 shrink-0 flex-col bg-surface-muted/30" onKeyDown={onRailKey}>
+        <div className="flex w-11 shrink-0 flex-col bg-surface-muted/30 pointer-coarse:w-13" onKeyDown={onRailKey}>
           <div
             ref={rail}
             role="toolbar"
@@ -423,7 +433,7 @@ function ModelBrowser({
             {!match && tabs.includes(provider) && (
               <span
                 aria-hidden
-                className="absolute top-0 right-1 h-5 w-[3px] rounded-full bg-accent transition-transform duration-200 ease-out motion-reduce:transition-none"
+                className="absolute top-0 right-1 h-5 w-[3px] rounded-full bg-accent transition-transform duration-(--duration-spring) ease-spring motion-reduce:transition-none"
                 style={{ transform: `translateY(${markTop(tabs.indexOf(provider))}px)` }}
               />
             )}
@@ -446,7 +456,7 @@ function ModelBrowser({
           )}
         </div>
         <div className="flex min-w-0 flex-1 flex-col border-l border-border/70">
-          <label className="mx-3 mt-[9px] flex h-[33px] shrink-0 items-center gap-1.5 border-b border-border/70 focus-within:border-ring">
+          <label className="mx-3 mt-2.5 flex h-8 shrink-0 items-center gap-1.5 border-b border-border/70 focus-within:border-ring pointer-coarse:h-11">
             <ToolbarGlyph name="search" className="size-4 text-muted" />
             <input
               ref={search}
@@ -456,7 +466,7 @@ function ModelBrowser({
               autoComplete="off"
               autoCorrect="off"
               spellCheck={false}
-              className="min-w-0 flex-1 bg-transparent placeholder:text-foreground/50 focus-visible:[--focus-outline-width:0px]"
+              className="min-w-0 flex-1 bg-transparent placeholder:text-muted focus-visible:[--focus-outline-width:0px]"
               value={query}
               onChange={(event) => {
                 setQuery(event.target.value);
@@ -474,8 +484,9 @@ function ModelBrowser({
             ref={list}
             role="menu"
             aria-label={t("Model")}
-            className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-2 pr-3"
+            className="relative flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-2 pr-3"
           >
+            <RowLight className="rounded-control" />
             {!count && (
               <p role="status" className="p-2 text-muted">
                 {t(match ? "No models found" : "No favorites yet")}
@@ -497,7 +508,7 @@ function ModelBrowser({
         </div>
       </div>
       {(speed || chatgpt || parallel?.enabled || limited) && (
-        <div className="flex min-h-[41px] shrink-0 flex-wrap items-center gap-2 border-t border-border/70 bg-surface-muted/40 px-3 py-2 text-xs">
+        <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-2 border-t border-border/70 px-3 py-2 text-xs">
           {limited && limitOf && (
             // Beside three speeds there is no room for it.
             <div className={speed && speed.choices.length > 2 ? "flex h-6 w-full items-center" : "contents"}>
@@ -508,8 +519,10 @@ function ModelBrowser({
           {chatgpt && (
             <div className="flex flex-1 items-center justify-between gap-2">
               <PlanLabel />
-              <SmallButton
-                className="w-auto gap-1 px-1.5 text-muted"
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
                 onClick={() => {
                   openUsage();
                   close();
@@ -517,7 +530,7 @@ function ModelBrowser({
               >
                 <Icon name="external-link" className="size-3" />
                 {t("Manage usage")}
-              </SmallButton>
+              </Button>
             </div>
           )}
           {parallel?.enabled && (
@@ -534,7 +547,7 @@ function RailButton({ className, ...props }: ComponentProps<"button">) {
     <button
       type="button"
       className={cn(
-        "flex size-9 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-foreground/10 focus-visible:[--focus-outline-offset:-2px]",
+        "press flex size-9 shrink-0 items-center justify-center rounded-control hover:bg-hover focus-visible:[--focus-outline-offset:-2px] pointer-coarse:size-11",
         className,
       )}
       {...props}
@@ -546,10 +559,7 @@ function SmallButton({ className, ...props }: ComponentProps<"button">) {
   return (
     <button
       type="button"
-      className={cn(
-        "flex size-6 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-foreground/10 hover:text-foreground",
-        className,
-      )}
+      className={cn(buttonClass({ variant: "ghost", size: "icon-xs" }), "press shrink-0", className)}
       {...props}
     />
   );
@@ -558,8 +568,10 @@ function SmallButton({ className, ...props }: ComponentProps<"button">) {
 /** The speeds side by side. */
 function Speeds({ option, onPick }: { option: ConfigOption; onPick: (value: string) => void }) {
   const t = useTranslation();
+  const thumb = useId();
+  const reduced = useReducedMotion();
   return (
-    <div role="radiogroup" aria-label={t("Speed")} className="flex shrink-0 rounded-lg bg-surface-muted p-0.5">
+    <div role="radiogroup" aria-label={t("Speed")} className="track isolate flex shrink-0 p-0.5">
       {option.choices.map((choice) => {
         const chosen = choice.value === option.current;
         const segment = (
@@ -569,8 +581,16 @@ function Speeds({ option, onPick }: { option: ConfigOption; onPick: (value: stri
             role="radio"
             aria-checked={chosen}
             onClick={() => onPick(choice.value)}
-            className="flex h-6 items-center gap-1 rounded-md px-2 text-muted hover:text-foreground aria-checked:bg-foreground/12 aria-checked:text-foreground"
+            className="press relative flex h-6 items-center gap-1 rounded-md px-2 text-muted hover:text-foreground aria-checked:text-foreground pointer-coarse:h-11"
           >
+            {chosen && (
+              <motion.span
+                aria-hidden
+                layoutId={thumb}
+                className="thumb absolute inset-0 -z-1"
+                transition={reduced ? { duration: 0 } : motionTokens.spring.snappy}
+              />
+            )}
             <Bolts speed={choice.value} />
             {choiceLabel(choice)}
           </button>

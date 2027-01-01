@@ -12,6 +12,7 @@ import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { Input } from "@rokartur/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@rokartur/ui/popover";
+import { ToggleGroup, ToggleGroupItem } from "@rokartur/ui/toggle-group";
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "./internationalization";
@@ -86,26 +87,24 @@ export function WorkspaceModePicker({
   /** Why the choice cannot change now; shown as the tooltip of every button. */
   locked?: string | null;
 }) {
+  const modes = availableModes(options);
   return (
-    <div
-      role="radiogroup"
-      aria-label="Where the session works"
-      className="flex items-center gap-1"
-      title={locked ?? undefined}
-    >
-      {availableModes(options).map((each) => (
-        <Button
-          key={each}
-          role="radio"
-          aria-checked={each === mode}
-          size="sm"
-          variant={each === mode ? "secondary" : "ghost"}
-          disabled={Boolean(locked)}
-          onClick={() => onChange(each)}
-        >
-          {MODE_LABELS[each]}
-        </Button>
-      ))}
+    <div className="flex" title={locked ?? undefined}>
+      <ToggleGroup
+        label="Where the session works"
+        value={mode}
+        disabled={Boolean(locked)}
+        onValueChange={(next) => {
+          const picked = modes.find((each) => each === next);
+          if (picked) onChange(picked);
+        }}
+      >
+        {modes.map((each) => (
+          <ToggleGroupItem key={each} value={each}>
+            {MODE_LABELS[each]}
+          </ToggleGroupItem>
+        ))}
+      </ToggleGroup>
     </div>
   );
 }
@@ -150,7 +149,7 @@ export function RefList({
           <button
             type="button"
             onClick={() => onSelect(ref.name)}
-            className="flex w-full items-center justify-between gap-3 rounded-md px-2 py-1 text-left text-sm hover:bg-surface-muted aria-pressed:bg-surface-muted"
+            className="flex w-full items-center justify-between gap-3 rounded-md px-2 py-1 text-left text-sm hover:bg-hover aria-pressed:bg-selected"
             aria-pressed={ref.name === selected}
           >
             <span className="truncate font-mono">{ref.name}</span>
@@ -334,7 +333,7 @@ export function PreviousWorktreeList({
             disabled={worktree.in_use || worktree.prunable}
             onClick={() => onSelect(worktree.path)}
             title={worktree.path}
-            className="flex w-full flex-col gap-0.5 rounded-md px-2 py-1 text-left text-sm hover:bg-surface-muted disabled:opacity-50 aria-pressed:bg-surface-muted"
+            className="flex w-full flex-col gap-0.5 rounded-md px-2 py-1 text-left text-sm enabled:hover:bg-hover disabled:opacity-50 aria-pressed:bg-selected"
             aria-pressed={worktree.path === selected}
           >
             <span className="flex items-center justify-between gap-3">
@@ -445,7 +444,7 @@ export function ScriptApprovalBody({
       </p>
       <pre
         aria-label="Script to run"
-        className="max-h-72 overflow-auto rounded border border-border bg-surface p-2 font-mono text-xs whitespace-pre-wrap text-foreground"
+        className="max-h-72 overflow-auto rounded-control border border-border bg-surface-muted p-2 font-mono text-xs whitespace-pre-wrap text-foreground"
       >
         {visibleScript(script.script)}
       </pre>
@@ -478,7 +477,7 @@ export function ScriptApprovalDialog({
 }) {
   return (
     <Dialog open={script !== null} onOpenChange={(open) => !open && onCancel()}>
-      <DialogPopup className="max-w-xl">
+      <DialogPopup size="lg">
         <DialogHeader title="Run the setup script?" description="Approve the script before it runs." />
         <DialogBody>
           {script && <ScriptApprovalBody script={script} onApprove={onApprove} onSkip={onSkip} onCancel={onCancel} />}
@@ -562,13 +561,13 @@ export function JobView({
           role="log"
           aria-live="polite"
           aria-label="Script output"
-          className="max-h-60 overflow-auto rounded border border-border bg-surface p-2 font-mono text-xs whitespace-pre-wrap"
+          className="max-h-60 overflow-auto rounded-control border border-border bg-surface-muted p-2 font-mono text-xs whitespace-pre-wrap"
         >
           {state.lines.join("\n")}
         </pre>
       )}
       {described && (
-        <div role="alert" className="flex flex-col gap-1 rounded border border-danger/40 p-2">
+        <div role="alert" className="flex flex-col gap-1 rounded-control bg-danger/8 p-2">
           <p className="font-medium text-danger">{described.title}</p>
           {failure && failure.stage === "setup" && described.detail.length > 0 && state.lines.length === 0 && (
             <pre className="font-mono text-xs whitespace-pre-wrap">{described.detail.join("\n")}</pre>
@@ -620,7 +619,7 @@ export function InventoryView({
           return (
             <li
               key={`${entry.kind}:${entry.path}:${entry.branch}`}
-              className="flex items-center justify-between gap-3 rounded-md border border-border p-2 text-sm"
+              className="flex items-center justify-between gap-3 rounded-panel border border-border px-3 py-2 text-sm"
             >
               <div className="min-w-0">
                 <p className="truncate font-mono" title={entry.path}>
@@ -675,7 +674,7 @@ export function RemoveConfirm({
 }) {
   return (
     <Dialog open={entry !== null} onOpenChange={(open) => !open && onCancel()}>
-      <DialogPopup className="max-w-lg">
+      <DialogPopup>
         <DialogHeader title="Remove this worktree?" description={entry ? entry.branch || tail(entry.path) : ""} />
         <DialogBody>
           <div className="flex flex-col gap-3">
@@ -689,7 +688,7 @@ export function RemoveConfirm({
               <Button size="sm" onClick={onCancel} autoFocus>
                 Keep it
               </Button>
-              <Button size="sm" variant="ghost" onClick={onConfirm}>
+              <Button size="sm" variant="danger" onClick={onConfirm}>
                 Remove and lose these
               </Button>
             </div>
@@ -717,7 +716,7 @@ export function ApprovalsView({
       {scripts.map((script) => (
         <li
           key={`${script.kind}:${script.name}:${script.hash}`}
-          className="flex flex-col gap-1 rounded-md border border-border p-2 text-sm"
+          className="flex flex-col gap-1 rounded-panel border border-border px-3 py-2 text-sm"
         >
           <div className="flex items-center justify-between gap-2">
             <span>
@@ -771,7 +770,7 @@ export function ProjectActionsView({ actions, onRun }: { actions: Action[]; onRu
                 <li key={action.id}>
                   <button
                     type="button"
-                    className="flex w-full flex-col rounded-md px-2 py-1 text-left text-sm hover:bg-surface-muted"
+                    className="flex w-full flex-col rounded-md px-2 py-1 text-left text-sm hover:bg-hover"
                     onClick={() => onRun(action)}
                   >
                     <span>{action.name}</span>
@@ -920,7 +919,7 @@ export function WorktreeJobPanel({
         <pre
           role="log"
           aria-label="Saved log"
-          className="max-h-60 overflow-auto rounded border border-border bg-surface p-2 font-mono text-xs whitespace-pre-wrap"
+          className="max-h-60 overflow-auto rounded-control border border-border bg-surface-muted p-2 font-mono text-xs whitespace-pre-wrap"
         >
           {log}
         </pre>
@@ -1132,7 +1131,12 @@ function CleanupReview({ project, busy, refresh }: { project: string; busy: bool
                 </Button>
               )}
               {stage === "confirm" && !sweep.isError && (
-                <Button size="sm" disabled={sweep.isPending} onClick={() => sweep.mutate(selected)}>
+                <Button
+                  size="sm"
+                  className="[--lit:var(--danger-fill)]"
+                  disabled={sweep.isPending}
+                  onClick={() => sweep.mutate(selected)}
+                >
                   Delete selected
                 </Button>
               )}

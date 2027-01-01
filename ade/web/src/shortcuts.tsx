@@ -1,6 +1,7 @@
 // The shortcut sheet (#510): every command with its key, and a recorder that rebinds it in keybindings.json.
 import { useQueryClient } from "@tanstack/react-query";
 import { useHotkeyRecorder } from "@tanstack/react-hotkeys";
+import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { useRef, useState } from "react";
 import { useTranslation } from "./internationalization";
@@ -118,7 +119,7 @@ export function ShortcutSheet({
 
   return (
     <Dialog open={open} onOpenChange={(next) => !next && close()}>
-      <DialogPopup className="w-[40rem] max-w-[90vw]">
+      <DialogPopup size="xl">
         <DialogHeader title="Keyboard shortcuts" description="Saved to ~/.agents/app/keybindings.json." />
         <DialogBody>
           {error && (
@@ -136,29 +137,33 @@ export function ShortcutSheet({
                 <li key={command.id} aria-label={command.title} className="flex items-center gap-2 py-1 text-sm">
                   <span className="flex-1 truncate">{command.title}</span>
                   {/* One button that records in place, so the keys stay in the dialog after a key lands. */}
-                  <button
+                  <Button
+                    size="xs"
+                    variant="secondary"
                     data-recording={active || undefined}
                     title="Change"
                     onClick={() => (active ? stop() : record(command.id))}
                     onBlur={() => active && stop()}
-                    className="min-w-20 rounded-md border border-border px-2 py-0.5 text-xs text-secondary hover:text-foreground data-recording:border-accent data-recording:text-foreground"
+                    className="min-w-20 data-recording:border-accent-ink data-recording:text-accent-ink"
                   >
                     {active ? "Press a key..." : shown}
-                  </button>
-                  <button
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="ghost"
                     disabled={!strokes.length}
                     onClick={() => void save(command.id, null, !defaultStrokes(command.id, context).length)}
-                    className="rounded-md px-1.5 py-0.5 text-xs text-secondary hover:text-foreground disabled:opacity-40"
                   >
                     {t("Remove")}
-                  </button>
-                  <button
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="ghost"
                     disabled={!changed}
                     onClick={() => void save(command.id, null, true)}
-                    className="rounded-md px-1.5 py-0.5 text-xs text-secondary hover:text-foreground disabled:opacity-40"
                   >
                     Reset
-                  </button>
+                  </Button>
                 </li>
               );
             })}

@@ -36,7 +36,7 @@ export default function FloatingBrowser({
     <section
       aria-label={t("Floating browser preview")}
       hidden={covered}
-      className="fixed bottom-4 z-20 flex flex-col overflow-hidden rounded-xl border border-border bg-background shadow-xl"
+      className="fixed bottom-4 z-20 flex flex-col overflow-hidden rounded-surface border border-border bg-background shadow-floating transition-opacity duration-(--duration-standard) starting:opacity-0"
       style={{
         [left ? "left" : "right"]: 16,
         width: expanded ? "calc(100vw - 32px)" : "min(32rem, 100vw - 32px)",
@@ -61,7 +61,8 @@ export default function FloatingBrowser({
         {openInPanel && <IconButton label={t("Open in right panel")} icon="panel-right" onClick={openInPanel} />}
         <IconButton label={t("Close floating preview")} icon="close" onClick={close} />
       </div>
-      <div className="min-h-0 flex-1">
+      {/* The native page has square corners: 6 px in, they stay inside the round ones. */}
+      <div className="min-h-0 flex-1 px-1.5 pb-1.5">
         {agent ? (
           <BrowserTab
             key={agent.tab}

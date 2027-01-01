@@ -9,10 +9,10 @@ export function UsageMeter({ name, percent, used }: { name: string; percent: num
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={percent}
-      className="h-2 overflow-hidden rounded-full bg-surface-muted"
+      className="usage-meter h-2 overflow-hidden rounded-full bg-control-track"
     >
       <div
-        className={cn("h-full rounded-full", used >= 90 ? "bg-danger" : used >= 70 ? "bg-warning" : "bg-accent")}
+        className={cn("h-full rounded-full", used >= 90 ? "bg-danger-fill" : used >= 70 ? "bg-warning" : "bg-accent")}
         style={{ width: `${percent}%` }}
       />
     </div>

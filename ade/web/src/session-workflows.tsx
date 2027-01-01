@@ -214,8 +214,8 @@ export function SessionWorkflowsPanel({ session, initial, close }: Props) {
       }}
     >
       <DialogPopup
+        size="xl"
         ref={popup}
-        className="w-[45rem] max-w-[94vw]"
         initialFocus={() => list.current?.querySelector<HTMLElement>("[data-run]") ?? list.current}
         onKeyDown={navigate}
       >
@@ -248,7 +248,7 @@ export function SessionWorkflowsPanel({ session, initial, close }: Props) {
                       data-run={run.id}
                       aria-label={run.name + " " + run.id}
                       aria-busy={update.isPending}
-                      className="space-y-2 rounded-lg border border-border p-3 break-words"
+                      className="space-y-2 rounded-panel border border-border p-3 break-words"
                       onFocus={(event) => {
                         const agent = event.target.closest<HTMLElement>("[data-agent]")?.dataset.agent;
                         select({ run: run.id, agent: agent ?? (event.target.closest("[data-step]") ? "" : undefined) });

@@ -1,3 +1,4 @@
+import { Button } from "@rokartur/ui/button";
 import { ContextMenuPanel, ContextMenuRoot, type ContextMenuItem } from "@rokartur/ui/context-menu";
 import type { Terminal } from "@xterm/xterm";
 import { useState, type ReactNode } from "react";
@@ -35,18 +36,18 @@ export function TerminalContextInlineChip({ text, remove }: { text: string; remo
       <span
         key={block.start}
         data-chip="terminal"
-        className="composer-chip inline-flex h-6 items-center gap-1 rounded-full border border-border px-2 text-xs text-secondary"
+        className="composer-chip inline-flex h-6 items-center gap-1 rounded-md border border-border pr-0.5 pl-1.5 text-xs text-secondary"
       >
         <Icon name="square-terminal" className="size-3.5" />
         {label}
-        <button
-          type="button"
+        <Button
+          variant="ghost"
+          size="icon-2xs"
           aria-label={t("Remove {label}", { label })}
-          className="rounded-full hover:bg-surface-muted"
           onClick={() => remove(block)}
         >
           <Icon name="close" className="size-3" />
-        </button>
+        </Button>
       </span>
     );
   });

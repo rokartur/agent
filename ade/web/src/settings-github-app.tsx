@@ -37,7 +37,7 @@ export function GithubAppLogin() {
           <button
             type="button"
             title={t("Copy")}
-            className="cursor-text select-text"
+            className="cursor-text rounded-sm bg-selected px-1.5 py-0.5 text-sm select-text"
             onClick={() => {
               setLinkError("");
               void navigator.clipboard.writeText(result.code).catch((reason) => setLinkError(String(reason)));

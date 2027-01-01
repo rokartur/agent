@@ -83,7 +83,7 @@ function Virtual<Row>({
             aria-rowindex={item.index + 2}
             aria-label={rowLabel?.(rows[item.index])}
             className={cn(
-              "absolute inset-x-0 grid items-center border-b border-border/50 text-sm tabular-nums transition-colors hover:bg-surface-muted has-focus-visible:bg-surface-muted",
+              "absolute inset-x-0 grid items-center border-b border-border/50 text-sm tabular-nums transition-colors hover:bg-hover has-focus-visible:bg-hover",
               template,
             )}
             style={{ height: item.size, transform: `translateY(${item.start}px)` }}
@@ -327,7 +327,7 @@ export function TimeTable({
         </thead>
         <tbody>
           {rows.map(({ period, index }) => (
-            <tr key={window.keys[index] ?? index} className="border-b border-border/50 hover:bg-surface-muted">
+            <tr key={window.keys[index] ?? index} className="border-b border-border/50 hover:bg-hover">
               <th scope="row" className="py-2 pl-2 text-left font-normal text-foreground">
                 {bucketLabel(window, index, locale)}
               </th>

@@ -143,7 +143,7 @@ export function PdfPage({
   }, [painted, query]);
 
   return (
-    <div className="relative overflow-hidden bg-white shadow-sm" style={{ width, height }}>
+    <div className="relative overflow-hidden bg-white shadow-resting outline outline-border" style={{ width, height }}>
       <div className="absolute inset-0" ref={canvas} />
       <div className="pdf-text" data-row-text="" ref={text} />
       {targets.map(({ left, top, width: w, height: h, ...target }, i) => (
@@ -151,7 +151,7 @@ export function PdfPage({
           key={i}
           type="button"
           role={"href" in target ? "link" : undefined}
-          className="absolute cursor-pointer hover:bg-blue-500/10 focus-visible:outline-2 focus-visible:outline-blue-500"
+          className="absolute cursor-pointer rounded-sm hover:bg-accent/10"
           style={{ left, top, width: w, height: h }}
           aria-label={"href" in target ? target.href : t("Go to page {page}", { page: target.page + 1 })}
           onClick={() => {

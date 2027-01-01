@@ -249,7 +249,7 @@ export function LinkedMap({
       : null;
   const over = drag?.kind === "link" && drag.moved ? nodeAt(drag.at) : null;
   return (
-    <div className="grid overflow-hidden rounded-xl border border-border">
+    <div className="grid overflow-hidden rounded-panel border border-border bg-surface">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-border px-3 py-1.5">
         <div className="w-48">
           <SearchField
@@ -351,7 +351,7 @@ export function LinkedMap({
             type="button"
             aria-label="Link a computer to this one"
             title="Drag onto a computer to link it, or click to link one not on the map"
-            className="absolute flex size-6 -translate-1/2 cursor-crosshair items-center justify-center rounded-full border border-border bg-surface text-sm shadow-sm hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-accent"
+            className="absolute flex size-6 -translate-1/2 cursor-crosshair items-center justify-center rounded-full border border-border-strong bg-surface-raised text-secondary shadow-resting press hover:border-accent-ink hover:text-accent-ink"
             style={{ left: localX + 30, top: localY + 22 }}
             onPointerDown={(event) => {
               if (event.button !== 0) return;
@@ -380,15 +380,15 @@ export function LinkedMap({
         </p>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-3 py-1">
-        <p className="text-xs text-secondary">
+        <p className="min-w-64 flex-1 text-xs text-secondary">
           A line goes from the computer that works to the one it works on, thicker for more access; dashed when it does
           not answer or ended. A link reaches one computer and stops there.
         </p>
         <div className="flex shrink-0 items-center gap-1">
-          <Button size="sm" variant="ghost" aria-label="Zoom out" onClick={() => zoomBy(0.8)}>
+          <Button size="icon-sm" variant="ghost" aria-label="Zoom out" onClick={() => zoomBy(0.8)}>
             <Icon name="minus" className="size-3.5" />
           </Button>
-          <Button size="sm" variant="ghost" aria-label="Zoom in" onClick={() => zoomBy(1.25)}>
+          <Button size="icon-sm" variant="ghost" aria-label="Zoom in" onClick={() => zoomBy(1.25)}>
             <Icon name="plus" className="size-3.5" />
           </Button>
           <Button
@@ -488,8 +488,12 @@ function Node({
       aria-current={focused ? "true" : undefined}
       aria-label={`${node.label}. ${role}. ${node.detail}`}
       title={node.detail}
-      className={`absolute flex max-w-40 -translate-1/2 flex-col items-center gap-0.5 rounded-lg border bg-surface px-2 py-1 text-xs shadow-sm hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-accent ${
-        ticked || target ? "border-accent ring-2 ring-accent" : focused ? "border-foreground" : "border-border"
+      className={`absolute flex max-w-40 -translate-1/2 flex-col items-center gap-0.5 rounded-control border bg-surface-raised px-2 py-1 text-xs shadow-resting press ${
+        ticked || target
+          ? "border-accent ring-1 ring-accent"
+          : focused
+            ? "border-foreground"
+            : "border-border hover:border-border-strong"
       } ${dimmed ? "opacity-40" : ""}`}
       style={{ left: x, top: y }}
       onClick={(event) => onClick(event.shiftKey)}

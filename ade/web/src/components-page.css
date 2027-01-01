@@ -1,3 +1,87 @@
 /* The app's styles plus every demo's classes, 2.4 MB, which load with the component page only. */
 @import "./index.css";
 @import "@rokartur/ui/sources/demos.css";
+
+.components-page {
+  --gallery-gutter: clamp(12px, 3vw, 32px);
+  min-height: 100dvh;
+  background: var(--background);
+  color: var(--foreground);
+}
+
+.components-bar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: grid;
+  grid-template-columns: 1fr minmax(0, 22rem) auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 10px var(--gallery-gutter) 10px max(var(--window-inset), var(--gallery-gutter));
+  border-bottom: 1px solid var(--border);
+  background: var(--sidebar);
+}
+
+@media (max-width: 760px) {
+  .components-bar {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+    padding-inline-start: var(--gallery-gutter);
+  }
+  .components-bar h1 {
+    padding-inline-start: max(0px, var(--window-inset) - var(--gallery-gutter));
+  }
+  .components-bar > div {
+    grid-area: 2 / 1 / auto / -1;
+  }
+}
+
+.components-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  max-width: 1280px;
+  margin-inline: auto;
+  padding: var(--gallery-gutter);
+}
+
+.components-surface {
+  scroll-margin-block-start: 108px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-surface);
+  background: var(--surface);
+  box-shadow: var(--shadow-resting);
+}
+
+.components-glyphs {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(32px, 1fr));
+  gap: 4px;
+}
+
+.components-glyphs > span {
+  display: grid;
+  height: 32px;
+  place-items: center;
+  border-radius: var(--radius-control);
+  color: var(--text-secondary);
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+@media (hover: hover) {
+  .components-glyphs > span:hover {
+    background: var(--state-hover);
+    color: var(--foreground);
+    transition-duration: 0s;
+  }
+}
+.components-glyphs > span > span {
+  transition: scale var(--duration-spring) var(--ease-lively);
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduced-motion="true"]) .components-glyphs > span:hover > span {
+    scale: 1.15;
+  }
+}

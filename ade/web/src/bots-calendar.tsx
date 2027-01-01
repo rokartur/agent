@@ -101,10 +101,10 @@ export function CalendarPage(props: PageProps & { bot?: string }) {
   const body = (
     <>
       <div className="bots-bar">
-        <Button size="sm" variant="ghost" disabled={offset === 0} onClick={() => setOffset(offset - 1)}>
+        <Button variant="ghost" disabled={offset === 0} onClick={() => setOffset(offset - 1)}>
           {t("Previous")}
         </Button>
-        <Button size="sm" variant="ghost" onClick={() => setOffset(offset + 1)}>
+        <Button variant="ghost" onClick={() => setOffset(offset + 1)}>
           Next week
         </Button>
         <span className="flex-1" />
@@ -114,7 +114,7 @@ export function CalendarPage(props: PageProps & { bot?: string }) {
           options={zoneOptions(["", `This computer's (${HERE})`])}
           onChange={(next) => setBotPrefs({ zone: next })}
         />
-        <Button size="sm" disabled={!view.bots.length} onClick={() => setOpen({ kind: "edit", task: null })}>
+        <Button disabled={!view.bots.length} onClick={() => setOpen({ kind: "edit", task: null })}>
           New routine
         </Button>
       </div>
@@ -135,7 +135,7 @@ export function CalendarPage(props: PageProps & { bot?: string }) {
                 <button
                   key={key}
                   type="button"
-                  className="bots-event"
+                  className="bots-event press"
                   data-past={!!run || undefined}
                   title={`${task.title}: ${run ? RUN_STATUS[run.status].label : describeTrigger(task.trigger)}`}
                   onClick={() => (run?.session ? props.openSession(run.session) : setOpen({ kind: "edit", task }))}
@@ -361,7 +361,7 @@ function RoutineDialog({
   const hook = form.kind === "webhook";
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogPopup className="w-[min(96vw,36rem)]">
+      <DialogPopup size="lg">
         <DialogHeader
           title={task ? `Edit ${task.title}` : "New routine"}
           description="Each run is a job of the bot, with its access and its limits."

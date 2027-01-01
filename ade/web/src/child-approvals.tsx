@@ -38,7 +38,7 @@ function Feedback({ item, parent, refresh }: { item: ChildApproval; parent: stri
     <div data-consent="" className="flex flex-col gap-1">
       <div className="flex flex-wrap items-center gap-2">
         <textarea
-          className="min-w-40 flex-1 resize-y rounded border border-border p-2 text-sm"
+          className="field min-w-40 flex-1 resize-y rounded-control border px-2.5 py-1.5 text-sm"
           rows={1}
           aria-label={t("Feedback for {name}", { name: item.name })}
           placeholder={t("Explain why Claude should not do this…")}
@@ -92,14 +92,14 @@ function Approval({
       data-consent=""
       role="group"
       aria-label={name + " · " + title}
-      className="flex flex-col gap-1 rounded-lg border border-border p-2 text-sm"
+      className="flex flex-col gap-1 rounded-panel border border-border bg-surface p-2 text-sm"
     >
       <strong className="break-words">
         <bdi>{name}</bdi>
       </strong>
       <div className="break-words">{title}</div>
       {command && (
-        <pre dir="ltr" className="max-h-28 overflow-auto rounded bg-surface-muted p-2 text-xs whitespace-pre-wrap">
+        <pre dir="ltr" className="max-h-28 overflow-auto rounded-md bg-surface-muted p-2 text-xs whitespace-pre-wrap">
           {command}
         </pre>
       )}

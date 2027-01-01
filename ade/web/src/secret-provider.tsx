@@ -120,7 +120,7 @@ function Secrets() {
                   Clear 1Password references from device agent variables, accounts, text generators, source control and
                   issue trackers? Vault items, project overrides and existing sessions stay unchanged.
                 </p>
-                <Button size="sm" onClick={() => void update(true)}>
+                <Button size="sm" variant="danger" onClick={() => void update(true)}>
                   Remove and clear references
                 </Button>
                 <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>

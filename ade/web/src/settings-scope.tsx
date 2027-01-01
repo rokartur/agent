@@ -7,8 +7,10 @@
 // chat's project alone, so the two are tabs, as the page had them. With linked computers the scopes are one menu
 // (settings-hosts-view.tsx), handed in as `menu`.
 import "./settings-page.css";
+import { Button } from "@rokartur/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@rokartur/ui/popover";
-import type { KeyboardEvent, ReactNode } from "react";
+import { Tabs, TabsList, TabsTrigger } from "@rokartur/ui/tabs";
+import type { ReactNode } from "react";
 import { useTranslation } from "./internationalization";
 import { SettingsIcon } from "./settings-icons";
 import type { FieldInheritance } from "./settings-inheritance";
@@ -35,40 +37,27 @@ export function SettingsScope({
   menu?: ReactNode;
 }) {
   const t = useTranslation();
-  const move = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight" && event.key !== "Home" && event.key !== "End") return;
-    const tabs = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
-    const at = tabs.indexOf(event.target as HTMLButtonElement);
-    if (at < 0 || tabs.length < 2) return;
-    const next =
-      event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : event.key === "ArrowLeft" ? at - 1 : at + 1;
-    const tab = tabs[(next + tabs.length) % tabs.length];
-    event.preventDefault();
-    event.stopPropagation();
-    tab?.focus();
-    tab?.click();
-  };
   return (
     <div className="settings-scope">
       <div className="settings-scope-sentence">
         <span>{t("Applying settings for")}</span>
         {menu ?? (
-          <span role="tablist" aria-label={t("Scope")} className="settings-scope-tabs" onKeyDown={move}>
-            <ScopeTab label={t("This device")} selected={!projectScope} onSelect={() => select(false)} />
-            {project && <ScopeTab label={folderName(project)} selected={projectScope} onSelect={() => select(true)} />}
-          </span>
+          <Tabs value={projectScope ? "project" : "device"} onValueChange={(next) => select(next === "project")}>
+            <TabsList aria-label={t("Scope")} className="settings-scope-tabs">
+              <TabsTrigger value="device" className="settings-scope-tab">
+                {t("This device")}
+              </TabsTrigger>
+              {project && (
+                <TabsTrigger value="project" className="settings-scope-tab">
+                  {folderName(project)}
+                </TabsTrigger>
+              )}
+            </TabsList>
+          </Tabs>
         )}
       </div>
       <p className="settings-scope-notice">{notice}</p>
     </div>
-  );
-}
-
-function ScopeTab({ label, selected, onSelect }: { label: string; selected: boolean; onSelect: () => void }) {
-  return (
-    <button type="button" role="tab" aria-selected={selected} className="settings-scope-tab" onClick={onSelect}>
-      <span>{label}</span>
-    </button>
   );
 }
 
@@ -95,6 +84,7 @@ export function SettingInheritance({
   return (
     <Popover>
       <PopoverTrigger
+        render={<Button variant="ghost" size="icon-2xs" />}
         aria-label={t("{overrideSummary}. Show where this value comes from", { overrideSummary: summary })}
         aria-describedby={describedBy}
         title={summary}
@@ -127,9 +117,9 @@ export function SettingInheritance({
             <div className="settings-inheritance-overridden">
               <span>{t("Overridden by")}</span>
               {resetOverride && (
-                <button type="button" className="settings-link" onClick={resetOverride}>
+                <Button variant="ghost" size="xs" onClick={resetOverride}>
                   {overriddenBy.length === 1 ? t("Reset it") : t("Reset all")}
-                </button>
+                </Button>
               )}
             </div>
             <ul className="settings-inheritance-projects">

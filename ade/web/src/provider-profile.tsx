@@ -165,7 +165,7 @@ function ProfileForm({ id, account, locked, launchLocked, view }: Props & { view
                   onValueChange={(value) => edit({ preset: value === "default" ? "" : value })}
                 >
                   <SelectControl disabled={launchLocked}>
-                    <SelectTrigger aria-label="Router preset" className="w-auto gap-1 px-2" />
+                    <SelectTrigger aria-label="Router preset" className="w-auto" />
                     <SelectPopup />
                   </SelectControl>
                 </SelectRoot>
@@ -193,7 +193,7 @@ function ProfileForm({ id, account, locked, launchLocked, view }: Props & { view
                   onValueChange={(value) => edit({ detectChrome: value === "detect" })}
                 >
                   <SelectControl disabled={launchLocked}>
-                    <SelectTrigger aria-label="Claude in Chrome" className="w-auto gap-1 px-2" />
+                    <SelectTrigger aria-label="Claude in Chrome" className="w-auto" />
                     <SelectPopup />
                   </SelectControl>
                 </SelectRoot>
@@ -215,7 +215,7 @@ function ProfileForm({ id, account, locked, launchLocked, view }: Props & { view
                   onValueChange={(idleCompaction) => edit({ idleCompaction })}
                 >
                   <SelectControl>
-                    <SelectTrigger aria-label="Compact idle threads" className="w-auto gap-1 px-2" />
+                    <SelectTrigger aria-label="Compact idle threads" className="w-auto" />
                     <SelectPopup />
                   </SelectControl>
                 </SelectRoot>
@@ -245,7 +245,7 @@ function ProfileForm({ id, account, locked, launchLocked, view }: Props & { view
           </p>
         )}
         {saved && <p role="status">Saved. New launches use this profile.</p>}
-        <Button size="sm" type="submit" className="self-start">
+        <Button size="sm" type="submit" variant="secondary" className="self-start">
           Save profile
         </Button>
       </fieldset>

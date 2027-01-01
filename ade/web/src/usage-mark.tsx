@@ -27,7 +27,7 @@ export function ProviderMark({ provider, className }: { provider: string; classN
     <span
       aria-hidden
       className={cn(
-        "grid place-items-center rounded-sm bg-surface-muted text-[9px] font-medium text-secondary uppercase",
+        "grid place-items-center rounded-sm bg-surface-muted text-2xs/none font-medium text-secondary uppercase",
         className,
       )}
     >

@@ -260,20 +260,14 @@ function Checks({ session, number, shown }: Shown) {
         {shown.checks.map((check, at) => {
           const failed = outcomes[at] === "Failed";
           const act = (label: string, action: Parameters<typeof forgeCi>[2]) => (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-5 min-h-5 px-1.5 text-xs"
-              disabled={busy}
-              onClick={() => void ci(check.name, action)}
-            >
+            <Button variant="ghost" size="xs" disabled={busy} onClick={() => void ci(check.name, action)}>
               {t(label)}
             </Button>
           );
           return (
             <li
               key={at}
-              className="flex min-h-9 items-center gap-2 rounded-md px-2 hover:bg-[color-mix(in_srgb,var(--surface-muted)_60%,transparent)]"
+              className="flex min-h-9 items-center gap-2 rounded-control px-2 transition-colors hover:bg-hover"
             >
               <OutcomeIcon outcome={outcomes[at]!} />
               {check.url ? (
@@ -302,7 +296,7 @@ function Checks({ session, number, shown }: Shown) {
         <pre
           tabIndex={0}
           aria-label={t("Log of {name}", { name: log.name })}
-          className="mt-2 max-h-80 w-full overflow-auto rounded-md bg-surface-muted p-2 font-mono text-xs whitespace-pre-wrap"
+          className="mt-2 max-h-80 w-full overflow-auto rounded-control bg-surface-muted p-2 font-mono text-xs whitespace-pre-wrap"
         >
           {log.text}
         </pre>
@@ -342,7 +336,7 @@ export function StackMenu({
     <Popover>
       <PopoverTrigger
         render={
-          <Button variant="ghost" size="sm" className="h-6 min-h-6 flex-none gap-1 px-1.5 text-xs">
+          <Button variant="ghost" size="xs" className="flex-none">
             <Icon name="layers" className="size-3.5" />
             {`${stack.indexOf(number) + 1}/${stack.length}`}
           </Button>
@@ -350,7 +344,7 @@ export function StackMenu({
       />
       <PopoverContent className="w-90 max-w-(--available-width)">
         <div className="flex flex-col gap-2 text-sm">
-          <ol aria-label={t("Stack")} className="flex flex-col gap-1">
+          <ol aria-label={t("Stack")} className="-mx-1 flex flex-col">
             {stack.map((layer) => {
               const row = rows.find((each) => each.number === layer);
               const result = outcome?.layers.find((each) => each.number === layer);
@@ -358,7 +352,7 @@ export function StackMenu({
                 <li key={layer} aria-current={layer === number ? "true" : undefined}>
                   <button
                     type="button"
-                    className="text-left"
+                    className="w-full rounded-md px-2 py-1 text-left transition-colors hover:bg-hover in-aria-[current=true]:bg-selected"
                     onClick={() => open(layer)}
                   >{`#${layer} ${row?.title ?? ""} onto ${row?.base ?? ""}`}</button>
                   {result && result.result !== "waiting" && (

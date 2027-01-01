@@ -1,8 +1,10 @@
 // The head of a side chat's thread, beside its source or in the main view: what it is, the link back to the session
 // its context came from, "Add to chat", "Open in main view", "Delete side chat" and "Close side chat". T3 Code's
 // `SideThreadPane.tsx`. A fork's thread shows the same link back, as "Forked from".
+import { buttonClass } from "@rokartur/ui/button";
 import { TooltipContent, TooltipRoot, TooltipTrigger } from "@rokartur/ui/tooltip";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { cn } from "cn";
 import { useState, type MouseEvent, type ReactNode } from "react";
 import type { IconName } from "../icons";
 import { notify } from "./add-project-toasts";
@@ -84,7 +86,10 @@ function HeadButton({
       onClick={() => {
         if (!unavailable) onClick();
       }}
-      className="flex size-6 flex-none items-center justify-center rounded-md text-secondary hover:bg-surface-muted hover:text-foreground aria-disabled:opacity-50 aria-disabled:hover:bg-transparent"
+      className={cn(
+        buttonClass({ variant: "ghost", size: "icon-xs" }),
+        "press flex-none aria-disabled:opacity-50 aria-disabled:hover:bg-transparent",
+      )}
     >
       <Icon name={icon} className="size-3.5" />
     </button>

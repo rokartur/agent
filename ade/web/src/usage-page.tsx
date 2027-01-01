@@ -4,7 +4,7 @@ import { QuotaLimits } from "./usage-quota";
 // Tokens show the period; Limits shows what agents last reported about their windows. Nothing here is estimated from
 // anything but a record: a request with no price counts its tokens and is shown as unpriced, never as $0.
 import { AlertContent, AlertDescription, AlertIcon, AlertRoot, AlertTitle } from "@rokartur/ui/alert";
-import { Button, buttonClass } from "@rokartur/ui/button";
+import { Button } from "@rokartur/ui/button";
 import { Checkbox } from "@rokartur/ui/checkbox";
 import {
   EmptyStateBody,
@@ -447,7 +447,7 @@ function ProviderFilter({
       <PopoverTrigger
         aria-label={`Providers, ${count} of ${all.length} shown`}
         title={t("Choose the providers shown")}
-        className={cn(buttonClass({ variant: "secondary", size: "sm" }), "flex items-center gap-1.5")}
+        render={<Button variant="secondary" size="sm" />}
       >
         <Icon name="funnel" />
         <span className="hidden @2xl:inline">
@@ -623,12 +623,12 @@ function Overview({
             </p>
           </div>
           {totals.unpricedRecords > 0 ? (
-            <div className="flex flex-col items-start gap-1.5 rounded-md border border-border bg-surface-muted/40 p-2.5 text-xs text-secondary">
+            <div className="flex flex-col items-start gap-1.5 rounded-panel border border-border bg-surface p-2.5 text-xs text-secondary">
               <p>
                 {formatTokens(totals.unpricedTokens)} tokens ({formatPercent(merged.unpricedShare)}) have no price, so
                 their cost is unknown, not zero.
               </p>
-              <Button variant="ghost" size="sm" onClick={onSetPrices}>
+              <Button variant="secondary" size="sm" onClick={onSetPrices}>
                 Set a price
               </Button>
             </div>
@@ -737,7 +737,7 @@ function ProviderRow({ row, shown, slot }: { row: ProviderTotals; shown: "cost" 
   return (
     <li className="flex flex-col gap-1">
       <div className="flex items-center gap-2 text-sm">
-        <ProviderMark provider={row.provider} />
+        <ProviderMark provider={row.provider} className="size-4 shrink-0" />
         <span className="min-w-0 flex-1 truncate">{providerLabel(row.provider)}</span>
         <span className="shrink-0 tabular-nums">
           {shown === "tokens"
@@ -748,7 +748,7 @@ function ProviderRow({ row, shown, slot }: { row: ProviderTotals; shown: "cost" 
         </span>
       </div>
       <div className="flex items-center gap-2">
-        <div className="usage-meter h-1.5 flex-1 overflow-hidden rounded-full bg-surface-muted" aria-hidden>
+        <div className="usage-meter h-1.5 flex-1 overflow-hidden rounded-full bg-control-track" aria-hidden>
           <div
             className="h-full rounded-full"
             style={{ width: `${Math.max(share > 0 ? 2 : 0, share * 100)}%`, background: `var(--usage-c${slot})` }}

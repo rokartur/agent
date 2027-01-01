@@ -53,7 +53,7 @@ function StartFrom({ bot, fill, acts }: { bot: Bot; fill: (from: Partial<Bot>) =
     <>
       <div role="group" aria-label="Templates" className="bots-starts bots-roles">
         {TEMPLATES.map((one) => (
-          <button key={one.name} type="button" onClick={() => fill(one)}>
+          <button key={one.name} type="button" className="press" onClick={() => fill(one)}>
             <Figure avatar={one.avatar} size={26} status="idle" />
             <span>
               <strong>{one.name}</strong>
@@ -90,6 +90,7 @@ function StartFrom({ bot, fill, acts }: { bot: Bot; fill: (from: Partial<Bot>) =
             <button
               key={one.name}
               type="button"
+              className="press"
               onClick={() => {
                 const { name, role, instructions, avatar, captain, group, skills, model, effort, worktree } = one;
                 fill({ name, role, instructions, avatar, captain, group, skills, model, effort, worktree });
@@ -125,6 +126,7 @@ function Look({ avatar, onPick }: { avatar: number; onPick: (avatar: number) => 
   };
   const option = (next: number, name: string, on: boolean) => ({
     type: "button" as const,
+    className: "press",
     role: "radio",
     "aria-label": name,
     "aria-checked": on,

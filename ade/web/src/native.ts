@@ -119,7 +119,9 @@ export function pressDefaultButton(event: KeyboardEvent) {
   );
   if (
     !dialog ||
-    target.closest("form, textarea, select, summary, a[href], [contenteditable], [role='menu'], [role='listbox']")
+    target.closest(
+      "[data-no-default], form, textarea, select, summary, a[href], [contenteditable], [role='menu'], [role='listbox']",
+    )
   )
     return;
   if (

@@ -237,7 +237,9 @@ export function RecordingFace({
   return (
     <div className="flex flex-col gap-3">
       <div role="group" aria-label="Screen recording" className="flex items-center gap-2 text-sm">
-        <Icon name="circle-dot" className="size-4 shrink-0 text-[#ef4444]" />
+        <span className="glow flex text-danger">
+          <Icon name="circle-dot" className="size-4 shrink-0" />
+        </span>
         <span role="status">{saving ? t("Saving the recording…") : t("Recording…")}</span>
         <span className="truncate text-secondary" title={name}>
           {name}

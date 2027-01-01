@@ -13,6 +13,7 @@ import { AgentDefaults } from "./agent-defaults";
 // Nothing of T3 Connect is here. Diagnostics is the app's own section (diagnostics-settings.tsx), with Doctor's
 // report under it (settings-doctor.tsx); the window adds more through `sections` (settings-sections.ts).
 import "./settings-page.css";
+import { Button } from "@rokartur/ui/button";
 import type { Value } from "./linked-hosts-bindings";
 import { refreshOwnSettings } from "./linked-hosts-ipc";
 import type { SkillScope } from "./skill-visibility";
@@ -807,15 +808,16 @@ export function SettingsPage({
         <header className="settings-header">
           {parent && (
             <SettingsTooltip label={t("Back to {section}", { section: t(parent.title) })}>
-              <button
-                type="button"
+              <Button
+                variant="ghost"
+                size="icon-sm"
                 aria-label={t("Back to {section}", { section: t(parent.title) })}
                 className="settings-header-button settings-close"
                 // Back on the row that led here; a page opened by a link lands on the row named as the page is.
                 onClick={() => open(parent.id, openers.current.get(section.id) ?? section.id)}
               >
                 <SettingsIcon name="arrow-left" />
-              </button>
+              </Button>
             </SettingsTooltip>
           )}
           <nav aria-label={t("Settings breadcrumb")} className="settings-breadcrumb">
@@ -832,14 +834,15 @@ export function SettingsPage({
           <div className="settings-header-actions">
             {section.id === GENERAL_SECTION && <RestoreDeviceDefaults />}
             <SettingsTooltip label={t("Done (Esc)")}>
-              <button
-                type="button"
+              <Button
+                variant="ghost"
+                size="icon-sm"
                 aria-label={t("Done")}
                 className="settings-header-button settings-close"
                 onClick={close}
               >
                 <SettingsIcon name="x" />
-              </button>
+              </Button>
             </SettingsTooltip>
           </div>
         </header>

@@ -28,17 +28,36 @@ export function ArchiveSettings() {
       );
     },
   });
-  if (archive.isPending) return <p role="status">{t("Loading…")}</p>;
-  if (archive.isError) return <p role="alert">{String(archive.error)}</p>;
-  if (!archive.data.length) return <p role="status">{t("No archived sessions.")}</p>;
+  if (archive.isPending)
+    return (
+      <p role="status" className="settings-waiting">
+        {t("Loading…")}
+      </p>
+    );
+  if (archive.isError)
+    return (
+      <p role="alert" className="settings-alert">
+        {String(archive.error)}
+      </p>
+    );
+  if (!archive.data.length)
+    return (
+      <p role="status" className="settings-waiting">
+        {t("No archived sessions.")}
+      </p>
+    );
   return (
     <>
-      {restore.isError && <p role="alert">{String(restore.error)}</p>}
-      <ul className="divide-y divide-border-subtle" aria-label={t("Archived sessions")}>
+      {restore.isError && (
+        <p role="alert" className="settings-alert">
+          {String(restore.error)}
+        </p>
+      )}
+      <ul className="settings-group" aria-label={t("Archived sessions")}>
         {archive.data.map((row) => {
           const unarchive = () => restore.mutate(row.id);
           return (
-            <li key={row.id} className="flex flex-wrap items-center gap-3 py-3">
+            <li key={row.id} className="flex flex-wrap items-center gap-3 px-3 py-3 sm:px-4">
               <ContextMenuRoot
                 label={row.title}
                 items={[{ id: "unarchive", label: t("Unarchive"), onSelect: unarchive, disabled: restore.isPending }]}

@@ -1,23 +1,17 @@
 import { Button } from "@rokartur/ui/button";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
-import { Icon } from "./icon";
+import { Icon, IconButton } from "./icon";
 
-// The kit gets this from patches/@rokartur%2Fui, which an upgrade of the kit can drop.
-it("makes a kit button square only when an icon is all it shows", () => {
-  const square = (button: React.ReactElement) => renderToStaticMarkup(button).includes("aspect-square");
-  expect(
-    square(
-      <Button aria-label="Close">
-        <Icon name="close" />
-      </Button>,
-    ),
-  ).toBe(true);
-  expect(
-    square(
-      <Button aria-label="Close the tab">
-        <Icon name="close" /> Close
-      </Button>,
-    ),
-  ).toBe(false);
+it("keeps toolbar icons square and lets a labelled action fit its content", () => {
+  const close = renderToStaticMarkup(<IconButton label="Close" icon="close" onClick={() => {}} />);
+  expect(close).toContain('aria-label="Close"');
+  expect(close).toContain("size-control-sm");
+  const action = renderToStaticMarkup(
+    <Button aria-label="Close the tab" size="sm">
+      <Icon name="close" /> Close
+    </Button>,
+  );
+  expect(action).toContain("min-h-control-sm");
+  expect(action).not.toContain("size-control-sm");
 });

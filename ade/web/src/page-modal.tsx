@@ -1,5 +1,6 @@
 // A page over the window that asked for it, after T3 Code's AppRouteModal. It is no modal dialog: the window's
 // shortcuts go on in it, and dialogs and toasts open above it.
+import { motionTokens } from "@rokartur/ui/motion";
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import "./page-modal.css";
@@ -31,16 +32,17 @@ function Panel({ name, close, children }: Props) {
       .filter((control) => control.checkVisibility() && !control.closest("[inert]"))
       .at(end)
       ?.focus();
-  const seconds = (time: number) => ({ duration: still ? 0 : time });
+  const { duration, spring } = motionTokens;
+  const leave = { duration: still ? 0 : duration.exit };
   return (
     <>
       <motion.div
         aria-hidden
-        className="fixed inset-0 z-40 bg-background/46 backdrop-blur-[7px]"
+        className="fixed inset-0 z-40 bg-(--scrim) backdrop-blur-[7px]"
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
-        exit={{ opacity: 0, pointerEvents: "none" }}
-        transition={seconds(0.2)}
+        exit={{ opacity: 0, pointerEvents: "none", transition: leave }}
+        transition={{ duration: still ? 0 : duration.standard }}
         onClick={close}
       />
       <span tabIndex={0} className="fixed" onFocus={wrap(-1)} />
@@ -51,10 +53,10 @@ function Panel({ name, close, children }: Props) {
         tabIndex={-1}
         inert={!present}
         className="page-modal"
-        initial={still ? false : { opacity: 0, scale: 0.985 }}
-        animate={{ opacity: 1, scale: 1 }}
-        exit={{ opacity: 0, scale: 0.985 }}
-        transition={seconds(0.15)}
+        initial={still ? false : { opacity: 0, scale: 0.97, y: 8 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={{ opacity: 0, scale: 0.985, transition: leave }}
+        transition={{ ...spring.smooth, opacity: { duration: duration.fast } }}
         onKeyDown={(event) => {
           if (event.key === "Escape" && event.target === event.currentTarget) close();
         }}

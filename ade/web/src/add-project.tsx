@@ -7,6 +7,8 @@ import { hostCloneUrl, PROVIDERS, publishHosts } from "./forge-offers";
 // registers the project and hands its path to `added`; trust and sessions stay with the caller.
 import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "@rokartur/ui/dialog";
+import { Kbd } from "@rokartur/ui/kbd";
+import { RowLight } from "@rokartur/ui/row-light";
 import { TooltipContent, TooltipRoot, TooltipTrigger } from "@rokartur/ui/tooltip";
 import { HotkeysProvider, useHotkey } from "@tanstack/react-hotkeys";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -828,9 +830,16 @@ function AddProjectPalette({ close, back, added, cwd = null, openSourceControlSe
         <DialogTitle className="sr-only">{t("Add project")}</DialogTitle>
         <div className="ap-input-row">
           <span className="ap-input-start">
-            <button type="button" className="ap-back" aria-label={t("Back")} onClick={goBack}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              className="ap-back"
+              aria-label={t("Back")}
+              onClick={goBack}
+            >
               <Icon name="arrow-left" />
-            </button>
+            </Button>
           </span>
           <input
             ref={inputRef}
@@ -889,6 +898,7 @@ function AddProjectPalette({ close, back, added, cwd = null, openSourceControlSe
           ) : null}
           {rows.length > 0 ? (
             <div ref={listRef} className="ap-list" id={listId} role="listbox" aria-label={groupLabel || "New project"}>
+              <RowLight />
               {groupLabel ? (
                 <div className="ap-group-label" aria-hidden>
                   {groupLabel}
@@ -902,7 +912,8 @@ function AddProjectPalette({ close, back, added, cwd = null, openSourceControlSe
                     <div
                       key={virtual.key}
                       className="ap-row-slot"
-                      style={{ transform: `translateY(${virtual.start - scrollMargin}px)` }}
+                      // `top`, not a transform: the sliding highlight reads the row's offsetTop.
+                      style={{ top: virtual.start - scrollMargin }}
                       data-index={virtual.index}
                       ref={list.measureElement}
                     >
@@ -942,7 +953,7 @@ function AddProjectPalette({ close, back, added, cwd = null, openSourceControlSe
                 {flow.kind === "folder" && wslRoot && (
                   <Button
                     variant="ghost"
-                    size="sm"
+                    size="xs"
                     className="ap-footer-action"
                     disabled={pick.isPending}
                     onClick={() => void openFileManager(wslRoot)}
@@ -952,7 +963,7 @@ function AddProjectPalette({ close, back, added, cwd = null, openSourceControlSe
                 )}
                 <Button
                   variant="ghost"
-                  size="sm"
+                  size="xs"
                   className="ap-footer-action"
                   disabled={pick.isPending}
                   onClick={() => void openFileManager()}
@@ -1047,6 +1058,13 @@ export function footerActionLabel(input: {
   return !input.canSubmitBrowsePath || input.hasHighlightedBrowseItem ? "Select" : undefined;
 }
 
+// A fragment, as the kit draws a plain "Enter" as its symbol.
+const Cap = ({ children }: { children: string }) => (
+  <Kbd className="ap-kbd">
+    <>{children}</>
+  </Kbd>
+);
+
 export function SubmitButton({
   id,
   label,
@@ -1058,9 +1076,11 @@ export function SubmitButton({
   return (
     <TooltipRoot>
       <TooltipTrigger>
-        <button
+        <Button
           id={id}
           type="button"
+          variant="secondary"
+          size="sm"
           className="ap-submit"
           aria-label={tooltip}
           disabled={disabled}
@@ -1068,8 +1088,8 @@ export function SubmitButton({
           onClick={onSubmit}
         >
           <span>{label}</span>
-          <kbd className="ap-kbd">{shortcut}</kbd>
-        </button>
+          <Cap>{shortcut}</Cap>
+        </Button>
       </TooltipTrigger>
       <TooltipContent side="top">{tooltip}</TooltipContent>
     </TooltipRoot>
@@ -1155,7 +1175,7 @@ function SetupRequired({ hint, onSetup }: { hint: string | null; onSetup?: () =>
         <TooltipTrigger>
           <button
             type="button"
-            className="ap-setup"
+            className="ap-setup press"
             aria-label={`Setup Required: ${text}`}
             onMouseDown={(event) => {
               event.preventDefault();
@@ -1230,27 +1250,27 @@ export function PaletteFooter({ actionLabel, trailing }: { actionLabel: string |
       <div className="ap-hints">
         <span className="ap-hint">
           <span className="ap-kbd-group">
-            <kbd className="ap-kbd" aria-label="Arrow Up">
+            <Kbd className="ap-kbd" aria-label="Arrow Up">
               <Icon name="arrow-up" className="ap-kbd-icon" />
-            </kbd>
-            <kbd className="ap-kbd" aria-label="Arrow Down">
+            </Kbd>
+            <Kbd className="ap-kbd" aria-label="Arrow Down">
               <Icon name="arrow-down" className="ap-kbd-icon" />
-            </kbd>
+            </Kbd>
           </span>
           Navigate
         </span>
         {actionLabel ? (
           <span className="ap-hint">
-            <kbd className="ap-kbd">Enter</kbd>
+            <Cap>Enter</Cap>
             {actionLabel}
           </span>
         ) : null}
         <span className="ap-hint">
-          <kbd className="ap-kbd">Backspace</kbd>
+          <Cap>Backspace</Cap>
           {t("Back")}
         </span>
         <span className="ap-hint">
-          <kbd className="ap-kbd">Esc</kbd>
+          <Cap>Esc</Cap>
           {t("Back")}
         </span>
       </div>

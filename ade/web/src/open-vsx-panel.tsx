@@ -61,7 +61,7 @@ export function OpenVsxPanel({ existing, install }: { existing: Theme[]; install
             }
           }}
         />
-        <Button variant="secondary" size="sm" disabled={!text.trim() || !!busy || search.isFetching} onClick={submit}>
+        <Button variant="secondary" disabled={!text.trim() || !!busy || search.isFetching} onClick={submit}>
           {search.isFetching ? "Searching…" : t("Search")}
         </Button>
       </div>

@@ -1055,7 +1055,7 @@ function SessionThread({
           <div className="pointer-events-none absolute inset-x-0 top-2 z-10 flex justify-center">
             <div
               role="status"
-              className="pointer-events-auto flex items-center gap-2 rounded-full border border-border bg-surface px-3 py-1 text-xs text-secondary"
+              className="pointer-events-auto flex items-center gap-2 rounded-control border border-border bg-surface-raised px-3 py-1 text-xs text-secondary shadow-raised"
             >
               {records.isFetching ? "Loading earlier messages…" : "Earlier messages did not load."}
               {!records.isFetching && (
@@ -1224,7 +1224,11 @@ function SessionThread({
                         <Button variant="secondary" onClick={() => setDiscarding(undefined)}>
                           {t("Cancel")}
                         </Button>
-                        <Button disabled={changingClone} onClick={() => void changeClone(true)}>
+                        <Button
+                          className="[--lit:var(--danger-fill)]"
+                          disabled={changingClone}
+                          onClick={() => void changeClone(true)}
+                        >
                           Discard clone
                         </Button>
                       </div>

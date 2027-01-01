@@ -55,7 +55,7 @@
   -webkit-text-stroke: 0.035em currentColor;
 }
 .composer-highlight-text [data-md="em"] {
-  color: color-mix(in srgb, var(--foreground) 82%, var(--system-accent));
+  color: color-mix(in srgb, var(--foreground) 82%, var(--accent));
 }
 /* Slanted only where the font's italic is as wide as its upright; composer-editor.tsx measures it. */
 .composer-editor[data-italic="slant"] .composer-highlight-text [data-md="em"] {
@@ -68,7 +68,7 @@
 }
 .composer-highlight-text [data-md="code"],
 .composer-highlight-text [data-md="code-block"] {
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--foreground) 9%, transparent);
 }
 .composer-highlight-text [data-md="fence"],
@@ -97,9 +97,9 @@
     [data-md="model"],
     [data-md="environment"]
   ) {
-  border-radius: 5px;
-  background: color-mix(in srgb, var(--system-accent) 16%, transparent);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--system-accent) 16%, transparent);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 16%, transparent);
 }
 
 /* What sits on the composer's top edge: the menu of a trigger, the stash and its tab, after T3 Code's
@@ -113,7 +113,7 @@
   min-width: 0;
   overflow: hidden;
   border: 0;
-  border-radius: 16px 16px 0 0;
+  border-radius: var(--radius-surface) var(--radius-surface) 0 0;
   background: color-mix(in oklab, var(--surface-raised) var(--appearance-glass, 80%), transparent);
   backdrop-filter: var(--composer-backdrop);
   box-shadow:
@@ -149,7 +149,7 @@
   line-height: 16px;
 }
 .composer-stash-row[data-highlighted] {
-  background: var(--surface-muted);
+  background: var(--row-fill, var(--state-hover));
   color: var(--foreground);
 }
 @media (forced-colors: active) {
@@ -173,7 +173,7 @@
   padding: 5px 4px;
 }
 .composer-menu-row[aria-selected="true"] {
-  background: var(--surface-muted);
+  background: var(--row-fill, var(--state-hover));
 }
 .composer-menu-row[aria-disabled="true"] {
   opacity: 0.55;
@@ -185,11 +185,11 @@
   color: var(--text-secondary, var(--text-muted));
 }
 .composer-queued[data-editing] {
-  border-color: color-mix(in srgb, var(--system-accent) 70%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 70%, transparent);
   color: var(--foreground);
 }
 .composer-queued[data-failed] {
-  border-color: color-mix(in srgb, var(--color-danger, #d33) 70%, transparent);
+  border-color: color-mix(in srgb, var(--danger) 70%, transparent);
 }
 
 .composer-primary {
@@ -199,10 +199,11 @@
   width: 32px;
   height: 32px;
 }
-.composer-primary:is([data-mode="stop"], [data-composer-stop]) {
-  border-color: transparent;
-  background: var(--composer-stop);
-  color: white;
+.composer-primary[data-mode="stop"] {
+  --lit: var(--danger-fill);
+}
+.composer-primary[data-composer-stop] {
+  color: var(--danger);
 }
 .composer-collapsed {
   display: flex;
@@ -223,7 +224,7 @@
   min-width: 0;
   margin: 4px 4px 0;
   padding: 6px 8px;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   box-shadow: 0 0 0 1px var(--composer-outline);
   font: 400 12px/18px var(--window-font, system-ui);
   color: var(--text-muted);
@@ -247,7 +248,7 @@
   inset-block-start: 0;
   inset-inline-end: 0;
   z-index: 2;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--surface-raised);
   box-shadow: 0 0 0 1px var(--composer-outline);
 }
@@ -275,15 +276,8 @@
   top: -1px;
   display: inline-flex;
   margin-inline-start: 8px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   pointer-events: auto;
-}
-.composer-suggestion kbd {
-  padding: 0 5px;
-  border: 1px solid color-mix(in srgb, var(--foreground) 15%, transparent);
-  border-radius: 5px;
-  font: 500 11px/18px var(--window-font, system-ui);
-  color: var(--text-muted);
 }
 .composer-suggestion > button:hover kbd {
   color: var(--foreground);

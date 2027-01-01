@@ -151,14 +151,14 @@ export function ReviewCommitBar({ snapshot, busy, onCommit, onRefresh }: ReviewC
 
   return (
     <div
-      className="flex flex-none flex-col gap-2 border-t border-border bg-surface px-3 py-2 text-xs"
+      className="flex flex-none flex-col gap-2 border-t border-border-subtle px-3 py-2 text-xs"
       data-testid="review-commit-bar"
     >
       {commitError && (
         <div
           role="alert"
           data-testid="review-commit-error"
-          className="flex flex-col gap-1.5 rounded border border-danger/40 bg-danger/10 p-2.5 text-xs"
+          className="flex flex-col gap-1.5 rounded-panel bg-danger/8 p-2.5 text-xs dark:bg-danger/16"
         >
           <div className="flex items-start gap-2">
             <Icon name="circle-alert" className="mt-0.5 size-4 shrink-0 text-danger" />
@@ -170,7 +170,7 @@ export function ReviewCommitBar({ snapshot, busy, onCommit, onRefresh }: ReviewC
           </div>
 
           {commitError.conflicted_files.length > 0 && (
-            <ul className="list-disc pl-6 font-mono text-[11px] text-danger">
+            <ul className="list-disc pl-6 font-mono text-2xs text-danger">
               {commitError.conflicted_files.map((file) => (
                 <li key={file}>{file}</li>
               ))}
@@ -179,19 +179,15 @@ export function ReviewCommitBar({ snapshot, busy, onCommit, onRefresh }: ReviewC
 
           {commitError.detail && (
             <div>
-              <button
-                type="button"
-                onClick={() => setShowDetail((v) => !v)}
-                className="text-[11px] font-medium text-secondary underline"
-              >
+              <Button variant="ghost" size="xs" onClick={() => setShowDetail((v) => !v)}>
                 {showDetail ? "Hide git output" : "Show git output"}
-              </button>
+              </Button>
               {showDetail && (
                 <pre
                   tabIndex={0}
                   role="group"
                   aria-label="Git output"
-                  className="mt-1 max-h-32 overflow-auto rounded bg-background p-2 font-mono text-[11px] whitespace-pre-wrap text-foreground"
+                  className="mt-1 max-h-32 overflow-auto rounded-control bg-background p-2 font-mono text-2xs whitespace-pre-wrap text-foreground"
                 >
                   {commitError.detail}
                 </pre>
@@ -202,7 +198,8 @@ export function ReviewCommitBar({ snapshot, busy, onCommit, onRefresh }: ReviewC
           <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
             {commitError.kind === "branch_mismatch" ? (
               <Button
-                size="sm"
+                variant="secondary"
+                size="xs"
                 onClick={() => {
                   setCommitError(null);
                   onRefresh();
@@ -211,14 +208,14 @@ export function ReviewCommitBar({ snapshot, busy, onCommit, onRefresh }: ReviewC
                 Refresh on {commitError.current_branch || "current HEAD"}
               </Button>
             ) : (
-              <Button size="sm" disabled={submitting} onClick={handleCommitClick}>
+              <Button variant="secondary" size="xs" disabled={submitting} onClick={handleCommitClick}>
                 Retry commit
               </Button>
             )}
-            <Button variant="ghost" size="sm" onClick={onRefresh}>
+            <Button variant="ghost" size="xs" onClick={onRefresh}>
               Refresh status
             </Button>
-            <Button variant="ghost" size="sm" onClick={() => setCommitError(null)}>
+            <Button variant="ghost" size="xs" onClick={() => setCommitError(null)}>
               {t("Dismiss")}
             </Button>
           </div>
@@ -229,20 +226,21 @@ export function ReviewCommitBar({ snapshot, busy, onCommit, onRefresh }: ReviewC
         <div
           role="status"
           data-testid="review-commit-success"
-          className="flex items-center gap-2 rounded border border-border bg-background px-2.5 py-1.5 text-xs"
+          className="flex items-center gap-2 rounded-panel bg-success/8 px-2.5 py-1.5 text-xs dark:bg-success/16"
         >
-          <Icon name="circle-check" className="size-3.5 shrink-0 text-success" />
+          <Icon name="circle-check" className="size-3.5 shrink-0 text-success glow" />
           <span className="truncate">
             Committed <span className="font-mono font-medium">{lastOutcome.short_sha}</span>: {lastOutcome.subject}
           </span>
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="icon-2xs"
             aria-label="Dismiss commit notice"
             onClick={() => setLastOutcome(null)}
-            className="ml-auto text-secondary hover:text-foreground"
+            className="ml-auto flex-none"
           >
             <Icon name="close" className="size-3" />
-          </button>
+          </Button>
         </div>
       )}
 
@@ -280,7 +278,7 @@ export function ReviewCommitBar({ snapshot, busy, onCommit, onRefresh }: ReviewC
               if (!disabled) handleCommitClick();
             }
           }}
-          className="field-sizing-content max-h-40 min-h-8 min-w-48 flex-1 resize-none rounded-md border border-border bg-background px-2.5 py-1.75 text-xs text-foreground outline-none focus:border-foreground/40"
+          className="field field-sizing-content max-h-40 min-h-8 min-w-48 flex-1 resize-none rounded-control border px-2.5 py-1.75 text-xs text-foreground placeholder:text-muted"
         />
         <div className="flex flex-none items-center gap-2">
           <ChoiceSelect
@@ -288,14 +286,14 @@ export function ReviewCommitBar({ snapshot, busy, onCommit, onRefresh }: ReviewC
             value={effectiveMode.kind}
             disabled={submitting}
             onChange={setModeChoice}
-            className="h-8 min-h-8 text-xs"
+            className="text-xs"
             options={[
               { value: "staged", label: `Staged (${counts.staged})`, disabled: counts.staged === 0 },
               { value: "paths", label: `Selected files (${selected.length})` },
               { value: "all", label: `All changes (${counts.total})` },
             ]}
           />
-          <Button disabled={disabled} onClick={handleCommitClick} className="h-8 min-h-8 text-xs">
+          <Button disabled={disabled} onClick={handleCommitClick} className="text-xs">
             <Icon name="git-commit-horizontal" className="size-3.5" />
             {submitting ? "Committing…" : primaryLabel}
           </Button>
@@ -303,11 +301,11 @@ export function ReviewCommitBar({ snapshot, busy, onCommit, onRefresh }: ReviewC
       </div>
 
       <AlertDialog open={confirming !== null} onOpenChange={(open) => !open && setConfirming(null)}>
-        <DialogPopup className="max-w-md">
+        <DialogPopup size="sm">
           <DialogHeader title={confirming?.title ?? "Confirm commit"} description={confirming?.description ?? ""} />
           <DialogBody>
             <div className="flex flex-col gap-3">
-              <div className="rounded border border-border bg-surface p-2 font-mono text-xs whitespace-pre-wrap text-foreground">
+              <div className="rounded-control bg-surface-muted p-2 font-mono text-xs whitespace-pre-wrap text-foreground">
                 {message.trim()}
               </div>
               <div className="flex items-center justify-end gap-2">

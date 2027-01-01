@@ -85,7 +85,7 @@ export function StartPage({
         aria-label={t("Browser start page")}
         className="flex h-full flex-col items-center justify-center p-6 text-center"
       >
-        <div className="relative mb-6 size-9 *:absolute *:size-9 *:rounded-md *:border *:border-border *:bg-surface">
+        <div className="relative mb-6 size-9 *:absolute *:size-9 *:rounded-control *:border *:border-border *:bg-surface">
           <span className="bottom-0.5 -left-1.5 scale-84" />
           <span className="bottom-0.5 left-1.5 scale-84" />
           <span className="bottom-0 left-0 flex items-center justify-center text-muted">
@@ -177,7 +177,7 @@ function Listed({
         </h2>
         {action}
       </div>
-      <ul className="divide-y divide-border/60 overflow-hidden rounded-xl border border-border/70 bg-background">
+      <ul className="divide-y divide-border-subtle overflow-hidden rounded-panel border border-border bg-surface">
         {children}
       </ul>
       {note && <p className="px-1 text-xs text-muted">{note}</p>}
@@ -191,7 +191,7 @@ function Opens({ name, detail, title, onOpen }: { name: string; detail: string; 
       type="button"
       title={title}
       onClick={onOpen}
-      className="flex w-full min-w-0 items-center gap-3 p-3 text-left group-hover/visited:pr-10 hover:bg-surface-muted/40"
+      className="flex w-full min-w-0 items-center gap-3 p-3 text-left [--focus-outline-offset:-2px] group-hover/visited:pr-10 hover:bg-hover active:bg-surface-pressed"
     >
       <Icon name="globe" className="size-4 flex-none text-muted" />
       <span className="flex min-w-0 flex-1 flex-col">
@@ -238,13 +238,16 @@ export function NoticeBar({
   const t = useTranslation();
   const copy = problemCopy(problem);
   return (
-    <div role="status" className="flex flex-none items-center gap-2 border-b border-border-subtle px-3 py-1 text-xs">
+    <div
+      role="status"
+      className="flex flex-none items-center gap-2 border-b border-border-subtle px-3 py-1 text-xs transition-opacity duration-(--duration-standard) starting:opacity-0"
+    >
       <Icon name={problem.kind === "download" ? "info" : "triangle-alert"} className="size-3.5 text-secondary" />
-      <span className="min-w-0 flex-1 truncate" title={problem.url}>
+      <span className="min-w-0 flex-1" title={problem.url}>
         <span className="font-medium">{t(copy.title)}.</span> {t(copy.description)}
       </span>
       {problem.kind === "download" && isWeb(problem.url) && (
-        <Button variant="ghost" size="sm" onClick={() => onOpenOutside(problem.url)}>
+        <Button variant="ghost" size="xs" onClick={() => onOpenOutside(problem.url)}>
           {t("Open in your browser")}
         </Button>
       )}
@@ -267,24 +270,27 @@ export function PickBar({
 }) {
   const t = useTranslation();
   return (
-    <div role="status" className="flex flex-none items-center gap-2 border-b border-border-subtle px-3 py-1 text-xs">
-      <Icon name="inspector" className="size-3.5 text-secondary" />
-      <span className="min-w-0 flex-1 truncate">
+    <div
+      role="status"
+      className="flex flex-none items-center gap-2 border-b border-border-subtle px-3 py-1 text-xs transition-opacity duration-(--duration-standard) starting:opacity-0"
+    >
+      <Icon name="inspector" className="size-3.5 text-accent-ink glow" />
+      <span className="min-w-0 flex-1">
         {commenting
           ? t("Click an element to comment. Escape cancels.")
           : t("Click an element to attach it to the message. Escape cancels.")}
       </span>
       {onComment && (
-        <Button variant="ghost" size="sm" aria-pressed={commenting} onClick={onComment}>
+        <Button variant="ghost" size="xs" aria-pressed={commenting} onClick={onComment}>
           {t("Comment")}
         </Button>
       )}
       {onArea && (
-        <Button variant="ghost" size="sm" onClick={onArea}>
+        <Button variant="ghost" size="xs" onClick={onArea}>
           {t("Select area")}
         </Button>
       )}
-      <Button variant="ghost" size="sm" onClick={onCancel}>
+      <Button variant="ghost" size="xs" onClick={onCancel}>
         {t("Cancel")}
       </Button>
     </div>

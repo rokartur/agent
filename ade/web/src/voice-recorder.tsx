@@ -48,7 +48,7 @@ export function RecorderFace({
       {error && error.message !== error.label && <p className="text-sm text-secondary">{error.message}</p>}
       {recording && (
         <div className="flex items-center gap-3 text-sm" role="group" aria-label={t("Audio recording")}>
-          <LevelMeter levels={levels} className="text-[#ef4444]" />
+          <LevelMeter levels={levels} className="text-danger" />
           <span role="status">{phase === "preparing" ? t("Starting…") : t("Recording…")}</span>
           <span className="tabular-nums text-secondary">{formatDuration(elapsed)}</span>
         </div>

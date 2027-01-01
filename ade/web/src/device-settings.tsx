@@ -105,7 +105,7 @@ export function DeviceSettings() {
             </Button>
           )}
         </div>
-        <ul className="flex flex-col divide-y divide-border rounded-lg border border-border">
+        <ul className="flex flex-col divide-y divide-border rounded-panel border border-border bg-surface">
           {local && (
             <SourceRow
               host={local}
@@ -247,7 +247,7 @@ function SshSourceEditor({
   return (
     <form
       aria-label={source ? "Edit device host" : "Add device host"}
-      className="flex flex-col gap-3 rounded-lg border border-border p-3"
+      className="flex flex-col gap-3 rounded-panel border border-border bg-surface p-3"
       onSubmit={(event) => {
         event.preventDefault();
         void run();

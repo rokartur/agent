@@ -129,7 +129,7 @@ export function SessionTasks({ initialScope, reply, run, pending }: Props) {
                     tabIndex={-1}
                     onKeyDown={(event) => keys(event, item.index)}
                     aria-label={task.label + " " + task.id}
-                    className="rounded-lg border border-border p-3"
+                    className="rounded-panel border border-border p-3"
                   >
                     <span className="text-xs font-medium text-secondary">{task.label}</span>
                     <pre className="mt-1 whitespace-pre-wrap break-words font-mono text-xs leading-5 select-text">

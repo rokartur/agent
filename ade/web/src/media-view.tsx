@@ -61,9 +61,6 @@ function useNotice() {
   return { notice, report };
 }
 
-const zoomButton =
-  "inline-flex size-7 items-center justify-center rounded-md text-secondary hover:bg-surface-muted hover:text-foreground disabled:opacity-40";
-
 /** The controls of the picture viewer. */
 export function ViewerBar({
   zoom,
@@ -76,29 +73,31 @@ export function ViewerBar({
 }) {
   return (
     <div role="toolbar" aria-label="Image viewer" className="flex items-center gap-1 text-xs text-secondary">
-      <button
+      <Button
+        size="icon-sm"
+        variant="ghost"
         type="button"
         aria-label="Zoom out"
         title="Zoom out (-)"
         disabled={nextZoom(zoom, -1) === zoom}
         onClick={() => onZoom(nextZoom(zoom, -1))}
-        className={zoomButton}
       >
         <Icon name="zoom-out" className="size-4" />
-      </button>
+      </Button>
       <span role="status" className="w-12 text-center tabular-nums">
         {Math.round(zoom * 100)}%
       </span>
-      <button
+      <Button
+        size="icon-sm"
+        variant="ghost"
         type="button"
         aria-label="Zoom in"
         title="Zoom in (+)"
         disabled={nextZoom(zoom, 1) === zoom}
         onClick={() => onZoom(nextZoom(zoom, 1))}
-        className={zoomButton}
       >
         <Icon name="zoom-in" className="size-4" />
-      </button>
+      </Button>
       <Button variant="ghost" size="sm" disabled={zoom === 1} onClick={() => onZoom(1)}>
         Fit
       </Button>
@@ -245,7 +244,7 @@ export function Lightbox({ src, name, onClose }: { src: string; name: string; on
               style={{ cursor: !zoomed ? "zoom-in" : dragging ? "grabbing" : "grab" }}
               tabIndex={0}
               aria-label={`${name}, zoomable image`}
-              className="mx-auto max-h-[76vh] max-w-[92vw] overflow-auto overscroll-contain rounded-md"
+              className="mx-auto max-h-[76vh] max-w-[92vw] overflow-auto overscroll-contain rounded-control [--focus-outline-offset:-2px]"
             >
               <img
                 draggable={false}
@@ -271,7 +270,7 @@ export function Lightbox({ src, name, onClose }: { src: string; name: string; on
 /** A file that has no preview: its icon and name. */
 export function FileChip({ name, icon, children }: { name: string; icon?: ReactNode; children?: ReactNode }) {
   return (
-    <span className="inline-flex max-w-64 items-center gap-1 rounded-md bg-surface-muted px-2 py-1 text-xs text-secondary">
+    <span className="inline-flex min-h-control-sm max-w-64 items-center gap-1.5 rounded-control bg-selected px-2 text-xs text-secondary has-[button]:pr-0.5">
       {icon ?? <Icon name="file" className="size-3.5 shrink-0" />}
       <span className="truncate" title={name}>
         {name}
@@ -287,8 +286,13 @@ export function MediaImage({ src, name = "image.png", className }: { src: string
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button type="button" aria-label={t("Open {name}", { name })} onClick={() => setOpen(true)}>
-        <img src={src} alt={name} className={className ?? "max-h-[360px] max-w-[480px] rounded-md"} />
+      <button
+        type="button"
+        className="press rounded-control"
+        aria-label={t("Open {name}", { name })}
+        onClick={() => setOpen(true)}
+      >
+        <img src={src} alt={name} className={className ?? "max-h-[360px] max-w-[480px] rounded-control"} />
       </button>
       {open && <Lightbox src={src} name={name} onClose={() => setOpen(false)} />}
     </>
@@ -326,7 +330,7 @@ function VideoPreview({ name, path, onOpen }: { name: string; path: string; onOp
         controls
         autoPlay
         aria-label={name}
-        className="max-h-[360px] max-w-[480px] rounded-md bg-black"
+        className="max-h-[360px] max-w-[480px] rounded-control bg-black"
         onPlay={(event) => {
           const video = event.currentTarget;
           release.current = claimPlayback(() => video.pause());
@@ -341,12 +345,12 @@ function VideoPreview({ name, path, onOpen }: { name: string; path: string; onOp
       {state === "refused" ? (
         <>
           <span role="status">cannot be played here</span>
-          <Button variant="ghost" size="sm" onClick={onOpen}>
+          <Button variant="ghost" size="xs" onClick={onOpen}>
             {t("Open")}
           </Button>
         </>
       ) : (
-        <Button variant="ghost" size="sm" loading={state === "loading"} onClick={load}>
+        <Button variant="ghost" size="xs" loading={state === "loading"} onClick={load}>
           Play
         </Button>
       )}
@@ -359,8 +363,13 @@ function ImageThumb({ name, src }: { name: string; src: string }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button type="button" aria-label={t("Open {name}", { name })} onClick={() => setOpen(true)}>
-        <img src={src} alt={name} className="size-16 rounded-lg object-cover" />
+      <button
+        type="button"
+        className="press rounded-control"
+        aria-label={t("Open {name}", { name })}
+        onClick={() => setOpen(true)}
+      >
+        <img src={src} alt={name} className="size-16 rounded-control object-cover" />
       </button>
       {open && <Lightbox src={src} name={name} onClose={() => setOpen(false)} />}
     </>

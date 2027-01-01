@@ -5,7 +5,9 @@
 // (BrowserSettingsPanel, BrowserProfilesSetting, BrowserSearchEngineSetting, BrowserViewportSetting,
 // BrowserZoomSetting, BrowserAppearanceSetting) and settingsSearch.ts at 3f4e5a218213c8885d9fe10f2c4478829385e5fc.
 // Copyright (c) 2026 T3 Tools Inc. MIT license in public/licenses/t3-code-MIT.txt.
+import { Badge } from "@rokartur/ui/badge";
 import { Button, buttonClass } from "@rokartur/ui/button";
+import { cn } from "cn";
 import { Switch } from "@rokartur/ui/switch";
 import { Input } from "@rokartur/ui/input";
 import { Menu, MenuContent, MenuGroup, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from "@rokartur/ui/menu";
@@ -425,9 +427,7 @@ function BrowserViewportSetting({ guard, readOnly }: { guard: Guard; readOnly: b
                   <SelectItem option={options[0]!} />
                   <SelectItem option={options[1]!} />
                   <SelectGroup>
-                    <SelectGroupLabel className="px-2.5 pt-1.5 pb-1 text-xs text-muted">
-                      {t("Standard")}
-                    </SelectGroupLabel>
+                    <SelectGroupLabel className="px-2 pt-1.5 pb-1 text-xs text-muted">{t("Standard")}</SelectGroupLabel>
                     {VIEWPORT_PRESETS.map((preset) => (
                       <SelectItem
                         key={preset.id}
@@ -661,7 +661,7 @@ function BrowserProfilesSetting({ readOnly }: { readOnly: boolean }) {
         </Menu>
       }
     >
-      <ul aria-labelledby={title} className="mt-2 overflow-hidden rounded-lg border border-border-subtle">
+      <ul aria-labelledby={title} className="mt-2 overflow-hidden rounded-panel border border-border-subtle">
         {profiles.map((profile, index) => {
           const builtIn = isBuiltInProfile(profile.id);
           const isDefault = profile.id === preferences.defaultProfileId;
@@ -688,17 +688,16 @@ function BrowserProfilesSetting({ readOnly }: { readOnly: boolean }) {
                     />
                   </span>
                 )}
-                {isDefault && (
-                  <span className="rounded-md bg-surface-muted px-1.5 py-0.5 text-xs text-secondary">
-                    {t("Default")}
-                  </span>
-                )}
+                {isDefault && <Badge>{t("Default")}</Badge>}
               </span>
               <Menu>
                 <MenuTrigger
                   aria-label={t("{name} options", { name })}
                   disabled={readOnly}
-                  className="rounded-md p-1.5 text-secondary hover:bg-surface-muted hover:text-foreground disabled:opacity-40"
+                  className={cn(
+                    buttonClass({ variant: "ghost", size: "icon-sm" }),
+                    "aria-expanded:bg-selected aria-expanded:text-foreground",
+                  )}
                 >
                   <Icon name="ellipsis-vertical" />
                 </MenuTrigger>

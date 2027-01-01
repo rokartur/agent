@@ -112,7 +112,7 @@ export default function FileMermaid({ text }: { text: string }) {
       <button
         type="button"
         aria-label={t("Expand diagram")}
-        className="block max-w-full cursor-zoom-in"
+        className="press block max-w-full cursor-zoom-in rounded-control"
         onClick={() => setExpanded(true)}
       >
         <img

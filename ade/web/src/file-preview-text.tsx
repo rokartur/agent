@@ -330,10 +330,7 @@ export function LargeTextViewer({
     >
       <PreviewStatus count={count} size={size} />
       {source.meta.truncated && (
-        <p
-          role="note"
-          className="flex-none border-b border-border-subtle bg-surface-muted px-3 py-1.5 text-xs text-secondary"
-        >
+        <p role="note" className="flex-none border-b border-border-subtle px-3 py-1.5 text-xs text-secondary">
           Showing the first {count.toLocaleString("en-US")} lines. Open the file in an editor for the rest.
         </p>
       )}
@@ -355,7 +352,7 @@ export function LargeTextViewer({
         tabIndex={0}
         role="document"
         aria-label={`${path}, ${source.meta.count.toLocaleString("en-US")} lines`}
-        className="min-h-0 flex-1 overflow-auto font-mono text-xs outline-none"
+        className="min-h-0 flex-1 overflow-auto font-mono text-xs [--focus-outline-offset:-2px]"
       >
         <div className="relative w-max min-w-full" style={{ height: trackSize }}>
           {items.map((item) => {
@@ -366,7 +363,7 @@ export function LargeTextViewer({
                 data-index={item.index}
                 data-row={item.index}
                 data-preview-reveal={line && Math.min(count, line) === item.index + 1 ? "true" : undefined}
-                className="absolute left-0 flex w-max min-w-full whitespace-pre data-[preview-reveal=true]:bg-primary/10"
+                className="absolute left-0 flex w-max min-w-full whitespace-pre data-[preview-reveal=true]:bg-accent-subtle"
                 style={{ top: item.start, height: ROW_PX }}
               >
                 <span
@@ -521,10 +518,7 @@ export function TableViewer({
         </div>
       )}
       {source.meta.truncated && (
-        <p
-          role="note"
-          className="flex-none border-b border-border-subtle bg-surface-muted px-3 py-1.5 text-xs text-secondary"
-        >
+        <p role="note" className="flex-none border-b border-border-subtle px-3 py-1.5 text-xs text-secondary">
           The table is larger than the preview shows. Switch to the source to see all of it.
         </p>
       )}
@@ -549,7 +543,7 @@ export function TableViewer({
         aria-label={path}
         aria-rowcount={source.meta.count}
         aria-colcount={columns}
-        className="min-h-0 flex-1 overflow-auto text-xs outline-none"
+        className="min-h-0 flex-1 overflow-auto text-xs [--focus-outline-offset:-2px]"
       >
         <div
           className="relative min-w-full"

@@ -37,6 +37,8 @@
 @import "@rokartur/ui/sources/tabs.css";
 @import "@rokartur/ui/sources/combobox.css";
 @import "@rokartur/ui/sources/radio-cards.css";
+@import "@rokartur/ui/sources/row-light.css";
+@import "@rokartur/ui/sources/toggle-group.css";
 @import "./window.css";
 @import "./focus.css";
 @import "./raw-controls.css";
@@ -47,7 +49,7 @@
    media features so the negation covers the entire feature condition. */
 @custom-variant hover {
   @media ((hover: hover) and (pointer: fine)) {
-    &:hover:where(:not(:disabled, [data-disabled])) {
+    &:hover:where(:not(:disabled, [aria-disabled="true"], [data-disabled])) {
       @slot;
     }
   }
@@ -65,12 +67,6 @@
   /* @rokartur/ui resets the colors too, which leaves `bg-black/5` and `bg-white/10` without a rule. */
   --color-black: #000;
   --color-white: #fff;
-  /* @rokartur/ui resets Tailwind's radius scale (--radius-*: initial) and its components use none of these names. */
-  --radius-sm: 0.25rem;
-  --radius-md: 0.375rem;
-  --radius-lg: 0.5rem;
-  --radius-xl: 0.75rem;
-  --radius-2xl: 1rem;
 }
 
 /* Reduced motion gives every element a transition of 0.01 ms (@rokartur/ui, appearance.css), and an element that names
@@ -97,15 +93,17 @@
   flex-basis: auto;
 }
 
-/* The chosen accent, or the OS's, tints the text selection, at 0x5c alpha; theme.ts sets
-   --system-accent. */
+/* The chosen accent, or the OS's, tints the text selection; theme.ts sets --system-accent. */
 :root {
   --selection: color-mix(in srgb, var(--system-accent) 36%, transparent);
-  --accent-ink: var(--system-accent);
 }
-/* Yellow, green and teal have under 3:1 on a light window, so text and the focus ring take a darker shade. */
+/* Text, icons and the focus ring in the accent, whatever accent or theme it is: dark enough for a light window, where
+   yellow, green and teal have under 3:1, and light enough for a dark one. */
 :root[data-theme="light"] {
-  --accent-ink: oklch(from var(--system-accent) min(l, 0.6) c h);
+  --accent-ink: oklch(from var(--accent) min(l, 0.51) c h);
+}
+:root[data-theme="dark"] {
+  --accent-ink: oklch(from var(--accent) max(l, 0.74) min(c, 0.15) h);
 }
 
 ::selection {
@@ -147,17 +145,8 @@ input[type="number"]::-webkit-outer-spin-button {
   background-color: color-mix(in srgb, var(--color-warning) 60%, transparent);
 }
 
-.session-mark {
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
-  color: var(--foreground);
-  background: color-mix(in srgb, var(--foreground) 7%, transparent);
-}
 main header button[aria-pressed="true"] {
-  background: color-mix(in srgb, var(--foreground) 9%, transparent);
+  background: var(--state-selected);
 }
 [data-testid="chat"],
 [data-testid^="lane-"] {
@@ -244,7 +233,7 @@ main header button[aria-pressed="true"] {
 .welcome :is(button, span) {
   max-width: 100%;
   font: 500 14px/20px var(--window-font, system-ui);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 }
 .welcome-group {
   display: flex;
@@ -253,12 +242,11 @@ main header button[aria-pressed="true"] {
   color: var(--text-secondary);
 }
 .welcome button:hover {
-  background: var(--surface-muted);
+  background: var(--state-hover);
 }
 /* Neutral, so that no accent here reads as the action to take. */
 .composer-wrap,
 .activity-pill {
-  --composer-stop: #d64545;
   --focus-outline: color-mix(in srgb, var(--foreground) 45%, transparent);
 }
 .composer-wrap {
@@ -280,7 +268,7 @@ main header button[aria-pressed="true"] {
   gap: 0;
   padding: 6px;
   border: 1px solid var(--composer-outline);
-  border-radius: 16px;
+  border-radius: var(--radius-surface);
   background: color-mix(in oklab, var(--surface-raised) var(--appearance-glass, 80%), transparent);
   backdrop-filter: var(--composer-backdrop);
   box-shadow: var(--composer-shadow);
@@ -292,15 +280,14 @@ main header button[aria-pressed="true"] {
     background: var(--surface-raised);
   }
 }
-:root[data-high-contrast="true"] .composer-wrap [data-slot="prompt-input"] {
+:root[data-high-contrast="true"] .composer-wrap [data-slot="prompt-input"]:not(:focus-within) {
   border-color: var(--border-strong);
 }
-:root[data-high-contrast="true"] .composer-wrap [data-slot="prompt-input"]:focus-within {
-  border-color: var(--foreground);
-}
-/* The caret shows where the focus is. */
+/* The caret shows where the focus is: neither a ring nor a border, also not the kit's. */
 .composer-wrap [data-slot="prompt-input"]:focus-within {
   border-color: transparent;
+  outline: none;
+  box-shadow: var(--composer-shadow);
 }
 .composer-wrap [data-slot="prompt-input-textarea"] {
   --focus-outline-width: 0px;
@@ -311,6 +298,8 @@ main header button[aria-pressed="true"] {
 .composer-wrap [data-slot="prompt-input-body"] {
   grid-area: 3 / 2 / auto / 3;
   align-self: center;
+  border: 0;
+  outline: none;
   background: transparent;
   box-shadow: none;
   padding: 0 4px;
@@ -348,8 +337,8 @@ main header button[aria-pressed="true"] {
 .composer-send-group {
   display: flex;
   align-items: center;
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--foreground) 7%, transparent);
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--foreground) 6%, transparent);
 }
 .composer-send-group:empty {
   display: none;
@@ -357,12 +346,11 @@ main header button[aria-pressed="true"] {
 .composer-send-group button {
   width: 32px;
   height: 32px;
-  border-radius: 12px;
 }
 .composer-wrap [data-slot="prompt-input-add"] {
   width: 32px;
   height: 32px;
-  border-radius: 9px;
+  border-radius: var(--radius-control);
   color: color-mix(in srgb, var(--foreground) 80%, transparent);
 }
 .composer-wrap [data-slot="prompt-input-add"] > svg {
@@ -376,14 +364,13 @@ main header button[aria-pressed="true"] {
   mask: var(--attach-icon) center/contain no-repeat;
 }
 .provider-settings,
-.composer-meta button,
-.composer-retry {
+.composer-meta button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 4px;
   color: color-mix(in oklab, var(--foreground) 80%, transparent);
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   padding: 0 8px;
   height: 28px;
   font: 500 14px/20px var(--window-font, system-ui);
@@ -393,15 +380,7 @@ main header button[aria-pressed="true"] {
 }
 .provider-settings:hover,
 .composer-meta button:hover {
-  background: var(--surface-muted);
-}
-.composer-retry {
-  border-radius: 50%;
-  color: white;
-  width: 32px;
-  height: 32px;
-  background: linear-gradient(150deg, #0b0c2b 30%, #27245c 75%, #9f96ea);
-  opacity: 0.6;
+  background: var(--state-hover);
 }
 /* Where the thread runs and how, under the field: the workspace on the left, the pickers on the right. It reaches under
    the field's rounded corners. The wrap spaces its children by 8px. */
@@ -414,7 +393,7 @@ main header button[aria-pressed="true"] {
   padding: 23px 8px 5px 7px;
   border: 1px solid var(--composer-outline);
   border-top: 0;
-  border-radius: 0 0 16px 16px;
+  border-radius: 0 0 var(--radius-surface) var(--radius-surface);
   background: color-mix(in srgb, var(--background) 95%, var(--foreground));
 }
 .composer-tray:not(:has(button, [role="button"])) {
@@ -463,7 +442,7 @@ main header button[aria-pressed="true"] {
   align-self: stretch;
   min-height: 120px;
   padding: 4px 4px 0 8px;
-  animation: voice-field 220ms ease-out;
+  animation: voice-field var(--duration-layout) var(--ease-enter);
 }
 .composer-wrap [data-slot="prompt-input"]:has(> .voice-field) {
   [data-slot="prompt-input-body"] {
@@ -480,7 +459,7 @@ main header button[aria-pressed="true"] {
     min-height: 32px;
   }
 }
-.voice-field > :not(.voice-mound) {
+.voice-field > :not(.voice-mound, .sr-only) {
   position: relative;
   line-height: 24px;
 }
@@ -496,12 +475,14 @@ main header button[aria-pressed="true"] {
   font-size: 14px;
 }
 .voice-words > span {
+  padding-top: 2px;
   line-height: 20px;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
 .voice-words [data-word] {
-  animation: voice-word 360ms ease-out 420ms backwards;
+  /* Keep the reveal in sync with the dots in voice-mound.tsx. */
+  animation: voice-word 360ms var(--ease-enter) 420ms backwards;
 }
 .voice-mound {
   position: absolute;
@@ -523,6 +504,7 @@ main header button[aria-pressed="true"] {
 .composer-meta button:not(:where([data-slot$="-content"] *)) {
   height: 24px;
   padding: 0 7px;
+  border-radius: var(--radius-md);
   font: 400 12px/16px var(--window-font, system-ui);
   color: color-mix(in oklab, var(--foreground) 70%, transparent);
 }
@@ -548,16 +530,16 @@ main header button[aria-pressed="true"] {
   height: 24px;
   gap: 6px;
   padding-inline: 7px;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   color: var(--text-secondary);
   font: 400 12px/16px var(--window-font, system-ui);
-  transition:
-    color var(--duration-fast),
-    background-color var(--duration-fast);
 }
 [data-slot="composer-picker"]:is(:hover, [aria-expanded="true"]):not(:disabled) {
-  background: var(--surface-muted);
+  background: var(--state-hover);
   color: var(--foreground);
+}
+[data-slot="composer-picker"][aria-expanded="true"] {
+  background: var(--state-selected);
 }
 [data-slot="composer-picker"]:disabled {
   opacity: 0.45;

@@ -94,7 +94,8 @@ export function SessionPlan({
       }}
     >
       <DialogPopup
-        className="w-[42rem] max-w-[94vw]"
+        size="xl"
+        data-no-default={step === "fresh" || undefined}
         initialFocus={() => buttons()[row.current] ?? body.current}
         onKeyDownCapture={(event) => {
           if (busy || composing(event.nativeEvent) || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey)
@@ -197,7 +198,11 @@ export function SessionPlan({
                   {t("Copy")}
                 </Button>
               )}
-              <Button disabled={busy} onClick={ready ? close : back}>
+              <Button
+                variant={step === "fresh" ? "secondary" : "primary"}
+                disabled={busy}
+                onClick={ready ? close : back}
+              >
                 {ready ? t("Done") : t("Back")}
               </Button>
             </div>

@@ -74,12 +74,12 @@
   display: flex;
   flex-direction: column;
   border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--surface-raised, var(--background));
-  overflow: hidden;
+  border-radius: var(--radius-surface);
+  background: var(--surface);
+  box-shadow: var(--shadow-resting);
 }
 .tool-settings-group > * + * {
-  border-top: 1px solid color-mix(in oklab, var(--border) 70%, transparent);
+  border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
 }
 
 .tool-settings-row {
@@ -90,9 +90,6 @@
   .tool-settings-row {
     padding-inline: 16px;
   }
-}
-.tool-settings-row:focus-within {
-  background: color-mix(in oklab, var(--foreground) 2%, transparent);
 }
 .tool-settings-row-main {
   display: flex;
@@ -189,8 +186,9 @@
   overflow: auto;
   margin-top: 8px;
   padding: 8px 10px;
-  border-radius: 8px;
-  background: color-mix(in oklab, var(--foreground) 4%, transparent);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--background);
   font-family: var(--font-mono);
   font-size: 12px;
   line-height: 18px;
@@ -203,16 +201,4 @@
   grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto;
   align-items: end;
   gap: 8px;
-}
-
-.tool-settings-chip-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .tool-settings-row:focus-within {
-    transition: none;
-  }
 }

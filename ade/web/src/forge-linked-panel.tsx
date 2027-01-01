@@ -1,6 +1,6 @@
 // The pull requests and issues linked to a session as a surface of the right panel, after T3 Code's
 // ThreadPullRequestsPanel.tsx (MIT, public/licenses/t3-code-MIT.txt), and the dialog that links one.
-import { Button } from "@rokartur/ui/button";
+import { Button, buttonClass } from "@rokartur/ui/button";
 import { ContextMenuPanel, ContextMenuRoot, ContextMenuTrigger } from "@rokartur/ui/context-menu";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { Input } from "@rokartur/ui/input";
@@ -20,7 +20,7 @@ import { openLink } from "./ipc";
 import { CheckIcon } from "./thread-links";
 import { checksState, checksText, linkState } from "./thread-links-model";
 
-const TINY = "text-[11px] leading-4 text-muted";
+const TINY = "text-2xs text-muted";
 const kindOf = (link: ForgeLink): ForgeKind => (link.kind === "pr" ? "pull_requests" : "issues");
 
 export function LinkedPanel({ session, open }: { session: string; open: (kind: ForgeKind, number: number) => void }) {
@@ -75,14 +75,17 @@ export function LinkedPanel({ session, open }: { session: string; open: (kind: F
         {issues.length > 0 ? (
           <>
             {section("Issues", issues)}
-            {pulls.length > 0 && section("Pull requests", pulls, "mt-2 border-t border-border/60 pt-1")}
+            {pulls.length > 0 && section("Pull requests", pulls, "mt-2 border-t border-border-subtle pt-1")}
           </>
         ) : (
           <ul aria-label={t("Linked pull requests and issues")}>{rows(pulls)}</ul>
         )}
       </div>
       <footer
-        className={cn("flex flex-none items-center justify-between gap-2 border-t border-border/60 px-2 py-1.5", TINY)}
+        className={cn(
+          "flex flex-none items-center justify-between gap-2 border-t border-border-subtle px-2 py-1.5",
+          TINY,
+        )}
       >
         <span className="flex min-w-0 gap-2 tabular-nums">
           {pulls.length > 0 && (
@@ -92,7 +95,7 @@ export function LinkedPanel({ session, open }: { session: string; open: (kind: F
             </>
           )}
         </span>
-        <Button variant="ghost" size="sm" className="min-h-6 gap-1 px-2 text-xs" onClick={() => setLinking(true)}>
+        <Button variant="ghost" size="xs" onClick={() => setLinking(true)}>
           <Icon name="plus" className="size-3.5" />
           {t("Link pull request")}
         </Button>
@@ -180,7 +183,7 @@ function LinkedRow({
           onSelect,
         }))}
       >
-        <ContextMenuTrigger className="group relative flex w-full items-center gap-2 rounded-md py-1 pr-1 pl-2 hover:bg-[var(--panel-hover)]">
+        <ContextMenuTrigger className="group relative flex w-full items-center gap-2 rounded-control py-1 pr-1 pl-2 transition-colors hover:bg-hover">
           <button
             type="button"
             aria-label={`${isPull ? "PR" : t("Issue")} #${number} ${link.title}`}
@@ -226,7 +229,7 @@ function LinkedRow({
                       added: pull.additions,
                       removed: pull.deletions,
                     })}
-                    className="ml-auto flex flex-none gap-1 font-mono text-[11px] leading-4 tabular-nums"
+                    className="ml-auto flex flex-none gap-1 font-mono text-2xs tabular-nums"
                   >
                     <span className="text-success">+{pull.additions}</span>
                     <span className="text-danger">-{pull.deletions}</span>
@@ -239,7 +242,10 @@ function LinkedRow({
           <Menu>
             <MenuTrigger
               aria-label={`${t("Actions for")} #${number}`}
-              className="absolute right-1 bottom-1 flex size-5 items-center justify-center rounded-md opacity-0 group-hover:opacity-100 hover:bg-surface-muted focus-visible:opacity-100 aria-expanded:opacity-100"
+              className={cn(
+                buttonClass({ variant: "ghost", size: "icon-2xs" }),
+                "absolute right-1 bottom-1 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 aria-expanded:bg-selected aria-expanded:opacity-100",
+              )}
             >
               <Icon name="ellipsis" className="size-3.5" />
             </MenuTrigger>
@@ -265,11 +271,11 @@ function LinkedRow({
         </p>
       )}
       {problem && (
-        <p role="alert" className="pr-2 pb-1 pl-8 text-[11px] leading-4 whitespace-pre-wrap text-warning">
+        <p role="alert" className="pr-2 pb-1 pl-8 text-2xs whitespace-pre-wrap text-warning">
           {problem}
         </p>
       )}
-      {link.error && <p className="pr-2 pb-1 pl-8 text-[11px] leading-4 text-warning">{link.error}</p>}
+      {link.error && <p className="pr-2 pb-1 pl-8 text-2xs text-warning">{link.error}</p>}
     </li>
   );
 }
@@ -286,7 +292,7 @@ function LinkDialog({
   const t = useTranslation();
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogPopup aria-label={t("Link pull request")} className="w-110 max-w-[calc(100vw-2rem)]">
+      <DialogPopup size="sm" aria-label={t("Link pull request")}>
         <DialogHeader title={t("Link pull request")} description={t("Paste a pull request URL or enter 123 / #123.")} />
         <DialogBody>
           <LinkForm session={session} close={() => onOpenChange(false)} />

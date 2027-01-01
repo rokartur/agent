@@ -390,7 +390,7 @@ export function UpdateEverythingFace({
               : t("Everything is up to date");
   return (
     <Dialog open={open} onOpenChange={(shown) => !shown && onClose()}>
-      <DialogPopup className="w-[40rem] max-w-[94vw]">
+      <DialogPopup size="xl">
         <DialogHeader
           title={title}
           description={phase === "ready" && total > 0 ? t("Nothing changes until you choose Update.") : ""}
@@ -409,7 +409,7 @@ export function UpdateEverythingFace({
                   <li
                     key={machine.id}
                     aria-label={machine.label}
-                    className="grid gap-1 rounded-md border border-border p-2 text-sm"
+                    className="grid gap-1 rounded-panel border border-border p-3 text-sm"
                   >
                     <span className="truncate font-medium">{machine.label}</span>
                     {machine.items.map((item) => (

@@ -16,7 +16,7 @@ export function WidgetCallCard({ widget }: { widget: WidgetCall }) {
   return (
     <section
       aria-label="Home Screen widget"
-      className="my-2 flex items-center gap-3 rounded-lg border border-border px-3 py-2 text-sm"
+      className="my-2 flex items-center gap-3 rounded-panel border border-border bg-surface px-3 py-2 text-sm"
     >
       <Icon name="layout-dashboard" className="shrink-0 text-secondary" />
       <div className="min-w-0">

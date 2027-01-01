@@ -4,6 +4,7 @@
 // `/voice` starts the same recording through the controls' ref, with the CLI's keys: Enter ends it and leaves the
 // words in the draft, Esc or Ctrl+C drops it. Given a `target`, the same controls stand under an agent's question and
 // write into its answer instead: only into the field the recording started in, and never into the message.
+import { Button, buttonClass } from "@rokartur/ui/button";
 import { insertText, matchesHotkey, usePromptInput } from "@rokartur/ui/prompt-input";
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "cn";
@@ -247,20 +248,17 @@ export function LevelMeter({ levels, className }: { levels: number[]; className?
   const bars = [...quiet, ...levels.slice(-LEVEL_BARS)];
   return (
     <span aria-hidden className={cn("flex h-4 items-center", className)}>
-      <span className="flex h-full items-center gap-[3px] motion-reduce:hidden">
+      <span className="flex h-full items-center gap-[3px] in-data-[reduced-motion=true]:hidden">
         {bars.map((level, ix) => (
           <span key={ix} className="w-0.5 rounded-full bg-current" style={{ height: `${barHeight(level)}%` }} />
         ))}
       </span>
-      <span className="hidden size-2 rounded-full bg-current motion-reduce:inline-block" />
+      <span className="hidden size-2 rounded-full bg-current in-data-[reduced-motion=true]:inline-block" />
     </span>
   );
 }
 
 const glyph = "size-4 shrink-0";
-/** T3 Code's composer buttons are 28 px with a 16 px glyph. */
-const iconButton =
-  "inline-flex size-7 shrink-0 items-center justify-center rounded-full text-secondary hover:bg-surface-muted hover:text-foreground disabled:opacity-50 disabled:hover:bg-transparent";
 
 export function VoiceButton({
   phase,
@@ -292,7 +290,11 @@ export function VoiceButton({
         aria-pressed={recording}
         disabled={disabled || busy || phase === "transcribing"}
         onClick={onClick}
-        className={cn(iconButton, recording && "bg-[color-mix(in_srgb,#ef4444_18%,transparent)] text-[#ef4444]")}
+        className={cn(
+          buttonClass({ variant: "ghost", size: "icon-sm" }),
+          "press shrink-0",
+          recording && "aria-pressed:bg-danger/16 aria-pressed:text-danger aria-pressed:hover:bg-danger/22",
+        )}
       >
         {phase === "transcribing" ? (
           <Icon name="loader-circle" className={cn(glyph, "animate-spin motion-reduce:animate-none")} />
@@ -344,11 +346,13 @@ export function VoicePill({
       aria-label={state.mode === "audio" ? t("Audio recording") : t("Voice input")}
       className={cn(
         "flex min-w-0 gap-2 text-xs text-secondary",
-        look ? "voice-field" : "items-center rounded-full bg-surface-muted py-1 pr-1 pl-3",
+        look
+          ? "voice-field"
+          : "items-center rounded-control bg-surface-raised py-1 pr-1 pl-3 shadow-raised transition-[opacity,translate] duration-(--duration-standard) ease-enter starting:translate-y-2 starting:opacity-0",
       )}
     >
       {look && <VoiceMound look={look} level={recording ? (state.levels.at(-1) ?? 0) : 0} words={words} />}
-      {!look && recording && <LevelMeter levels={state.levels} className="text-[#ef4444]" />}
+      {!look && recording && <LevelMeter levels={state.levels} className="text-danger" />}
       {heard || before ? (
         <>
           <span role="status" className="sr-only">
@@ -381,21 +385,16 @@ export function VoicePill({
       )}
       {recording && <span className="tabular-nums">{formatDuration(elapsed)}</span>}
       {state.skipCleanup && (
-        <button type="button" className="font-medium underline" onClick={state.skipCleanup}>
+        <Button type="button" variant="ghost" size="xs" onClick={state.skipCleanup}>
           {t("Skip")}
-        </button>
+        </Button>
       )}
       {hint && state.phase !== "transcribing" && <span className="whitespace-nowrap text-muted">{hint}</span>}
       {state.phase !== "transcribing" && (
         <Tip label={t("Discard recording")} keys="escape">
-          <button
-            type="button"
-            aria-label={t("Discard recording")}
-            onClick={onCancel}
-            className="inline-flex size-6 items-center justify-center rounded-full hover:bg-surface hover:text-foreground"
-          >
+          <Button type="button" variant="ghost" size="icon-xs" aria-label={t("Discard recording")} onClick={onCancel}>
             <Icon name="close" className="size-3.5" />
-          </button>
+          </Button>
         </Tip>
       )}
     </div>
@@ -430,16 +429,13 @@ export function VoiceNote({
   onDismiss: () => void;
 }) {
   const t = useTranslation();
-  const link = "rounded px-1 font-medium text-foreground underline-offset-2 hover:underline";
+
   const full = explain || NAMED.includes(error.code);
   return (
     <div
       role="alert"
       title={error.message}
-      className={cn(
-        "flex min-w-0 items-center gap-1.5 bg-surface-muted py-1 pr-1 pl-3 text-xs text-secondary",
-        full ? "rounded-lg" : "rounded-full",
-      )}
+      className="flex min-w-0 items-center gap-1.5 rounded-control bg-surface-raised py-1 pr-1 pl-3 text-xs text-secondary shadow-raised transition-[opacity,translate] duration-(--duration-standard) ease-enter starting:translate-y-2 starting:opacity-0"
     >
       <Icon name="triangle-alert" className="size-3.5 shrink-0" />
       <span className={full ? "min-w-0 break-words" : "truncate"}>
@@ -447,23 +443,18 @@ export function VoiceNote({
         {error.message !== error.label && <span className={full ? undefined : "sr-only"}>. {error.message}</span>}
       </span>
       {onRetry && RETRIABLE.includes(error.code) && (
-        <button type="button" className={link} onClick={onRetry}>
+        <Button type="button" variant="ghost" size="xs" onClick={onRetry}>
           {error.code === "transcription-failed" ? t("Retry") : t("Try again")}
-        </button>
+        </Button>
       )}
       {onSettings && BLOCKED[error.code] && (
-        <button type="button" className={link} onClick={onSettings}>
+        <Button type="button" variant="ghost" size="xs" onClick={onSettings}>
           {t("Open settings")}
-        </button>
+        </Button>
       )}
-      <button
-        type="button"
-        aria-label={t("Dismiss")}
-        onClick={onDismiss}
-        className="inline-flex size-6 items-center justify-center rounded-full hover:bg-surface hover:text-foreground"
-      >
+      <Button type="button" variant="ghost" size="icon-xs" aria-label={t("Dismiss")} onClick={onDismiss}>
         <Icon name="close" className="size-3.5" />
-      </button>
+      </Button>
     </div>
   );
 }

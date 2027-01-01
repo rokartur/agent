@@ -79,7 +79,7 @@ export function Face({
       <div className="bots-face" style={tint(bot)} data-status={status} data-unfolded={unfolded || undefined}>
         <button
           type="button"
-          className="bots-face-tile"
+          className="bots-face-tile press"
           aria-label={[
             bot.name,
             bot.captain ? "captain" : "",
@@ -263,7 +263,7 @@ export function Order({
         onChange={(event) => onText(event.target.value)}
         {...field}
       />
-      <button type="submit" aria-label="Start the job" disabled={!text.trim() || locked || sending}>
+      <button type="submit" aria-label="Start the job" className="press" disabled={!text.trim() || locked || sending}>
         <Icon name="arrow-up" className="size-3.5" />
       </button>
     </form>

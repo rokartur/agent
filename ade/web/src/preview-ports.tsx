@@ -91,7 +91,7 @@ export function ForwardedPorts({
         if (!shown && !busy) close();
       }}
     >
-      <DialogPopup className="w-[30rem] max-w-[94vw]">
+      <DialogPopup>
         <DialogHeader
           title={t("Forwarded ports")}
           description={t(
@@ -137,17 +137,21 @@ export function ForwardedPorts({
                   <span className="flex-1 text-sm">
                     :{item.port} → 127.0.0.1:{item.local}
                   </span>
-                  <Button size="sm" disabled={busy} onClick={() => show(item)}>
+                  <Button size="sm" variant="secondary" disabled={busy} onClick={() => show(item)}>
                     {t("Open")}
                   </Button>
-                  <Button size="sm" variant="secondary" disabled={busy} onClick={() => void change("stop", item.port)}>
+                  <Button size="sm" variant="ghost" disabled={busy} onClick={() => void change("stop", item.port)}>
                     {t("Stop")}
                   </Button>
                 </div>
               ))}
             </>
           )}
-          {problem && <p role="alert">{problem}</p>}
+          {problem && (
+            <p role="alert" className="mt-3 text-sm break-words text-danger">
+              {problem}
+            </p>
+          )}
         </DialogBody>
       </DialogPopup>
     </Dialog>

@@ -308,7 +308,7 @@ export function DateField({ hideLabel, description, error, describedBy, classNam
         invalid={!!error}
         describedBy={[describedBy, hintId, errorId].filter(Boolean).join(" ") || undefined}
         className={cn(
-          "date-box min-h-control-md w-full rounded-control border bg-control-surface px-3 text-sm text-foreground",
+          "date-box field min-h-control-md w-full rounded-control border px-3 text-sm text-foreground",
           className,
         )}
       />

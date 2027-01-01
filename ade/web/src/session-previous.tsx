@@ -50,7 +50,7 @@ export function usePreviousSession(id: string, earlier: string | null | undefine
           </Button>
           {shown && (
             <Dialog open onOpenChange={show}>
-              <DialogPopup className="w-[50rem] max-w-[94vw]">
+              <DialogPopup size="2xl">
                 <DialogHeader
                   title="Previous changes"
                   description="Read-only changes saved before the new conversation."

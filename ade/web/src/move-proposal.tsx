@@ -103,7 +103,7 @@ export function MoveProposal({ session, onOpen, onError }: Props) {
   return (
     <section
       aria-label="Suggested move"
-      className="mx-4 my-2 flex flex-wrap items-center gap-2 rounded-lg border border-border p-3 text-sm"
+      className="mx-4 my-2 flex flex-wrap items-center gap-2 rounded-panel border border-border bg-surface p-3 text-sm"
     >
       <span role="status" className="flex-1">
         {step === "moving"

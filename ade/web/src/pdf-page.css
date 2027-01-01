@@ -34,7 +34,7 @@
 }
 .pdf-text ::selection {
   color: transparent;
-  background: #368bfa55;
+  background: var(--selection);
 }
 .pdf-text [data-hit] {
   background: #ffd50066;

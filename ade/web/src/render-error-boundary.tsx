@@ -7,18 +7,22 @@ export function RenderFailure({ error, reset }: { error: unknown; reset: () => v
   const t = useTranslation();
   const detail = error instanceof Error ? error.message : typeof error === "string" ? error : "";
   return (
-    <section role="alert" className="flex h-full flex-col items-start justify-center gap-3 overflow-auto p-5 text-sm">
-      <h2 className="font-medium">{t("Could not display this view")}</h2>
-      <p className="text-secondary">{t("Try opening this view again. You can still use the other panels.")}</p>
-      {detail && (
-        <details className="w-full">
-          <summary className="cursor-pointer">{t("Error details")}</summary>
-          <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words">{detail}</pre>
-        </details>
-      )}
-      <Button size="sm" onClick={reset}>
-        {t("Try again")}
-      </Button>
+    <section role="alert" className="h-full overflow-auto p-5 text-sm text-foreground">
+      <div className="mx-auto flex min-h-full max-w-md flex-col items-start justify-center gap-3">
+        <h2 className="text-base font-semibold">{t("Could not display this view")}</h2>
+        <p className="text-secondary">{t("Try opening this view again. You can still use the other panels.")}</p>
+        {detail && (
+          <details className="w-full">
+            <summary className="w-fit cursor-pointer rounded-md font-medium hover:text-accent-ink">
+              {t("Error details")}
+            </summary>
+            <pre className="mt-2 max-h-48 overflow-auto rounded-panel border border-border bg-surface-muted p-3 text-xs whitespace-pre-wrap [overflow-wrap:anywhere]">
+              {detail}
+            </pre>
+          </details>
+        )}
+        <Button onClick={reset}>{t("Try again")}</Button>
+      </div>
     </section>
   );
 }

@@ -257,7 +257,7 @@ function PullRow({
       )}
       {state.ask && (
         <AlertDialog open onOpenChange={(shown) => !shown && !state.busy && state.cancel()}>
-          <DialogPopup className="max-w-md">
+          <DialogPopup size="sm">
             <DialogHeader title={state.ask.title} description={state.ask.detail} />
             <DialogBody>
               <div className="flex items-center justify-end gap-2">
@@ -285,7 +285,7 @@ function Checks({ session, checks }: { session: string; checks: NonNullable<Forg
       <PopoverTrigger
         aria-label={`Open checks: ${checksText(checks)}`}
         className={cn(
-          "flex h-6 min-w-0 items-center gap-1 rounded-md border-0 bg-transparent px-1.5 text-xs font-normal shadow-none hover:bg-black/[0.035] dark:bg-transparent dark:hover:bg-white/[0.08]",
+          "press flex h-6 min-w-0 items-center gap-1 rounded-md px-1.5 text-xs font-normal hover:bg-hover aria-expanded:bg-selected",
           state === "failing" ? "text-danger" : "text-muted",
         )}
       >
@@ -400,7 +400,7 @@ function IssueRow({ link, open }: { link: ForgeLink; open: (event: MouseEvent) =
           <Glyph
             name={closed ? "check" : "circle-dot"}
             label={closed ? t("Closed") : t("Open")}
-            className={cn("mt-px", closed ? "text-[#8250df] dark:text-[#a371f7]" : "text-muted")}
+            className={cn("mt-px", closed ? "text-tone-violet" : "text-muted")}
           />
           <span className={TITLE}>{link.title || `#${link.number}`}</span>
         </button>
@@ -414,7 +414,7 @@ function IssueRow({ link, open }: { link: ForgeLink; open: (event: MouseEvent) =
               {link.assignees.slice(0, 3).map((login) => (
                 <span
                   key={login}
-                  className="grid size-4 place-items-center rounded-full bg-surface-muted text-[9px] font-medium text-secondary uppercase ring-1 ring-[var(--details-surface)]"
+                  className="grid size-4 place-items-center rounded-full bg-surface-muted text-2xs font-medium text-secondary uppercase ring-1 ring-surface-raised"
                 >
                   {login.slice(0, 1)}
                 </span>

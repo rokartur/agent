@@ -466,7 +466,8 @@ export function Palette({
       )}
       <Dialog open={kind !== null} onOpenChange={(open) => !open && close()}>
         <DialogPopup
-          className="w-[36rem] max-w-[90vw] rounded-2xl border-0 p-0"
+          size="lg"
+          className="border-0 p-0"
           // The page a command opened in a modal keeps the focus: it closes after the modal has taken it.
           finalFocus=".page-modal:not([inert])"
           onKeyDownCapture={(event) => {
@@ -478,7 +479,7 @@ export function Palette({
           {kind && (
             <CommandPaletteRoot
               key={menu?.id ?? kind}
-              className="palette rounded-2xl"
+              className="palette"
               autoFocus
               items={items[kind] as CommandItem[]}
               onClose={close}
@@ -562,7 +563,7 @@ function JumpChips({
                 setActiveIndex(0);
                 inputRef.current?.focus();
               }}
-              className="rounded px-2 py-1 text-xs text-secondary aria-pressed:bg-surface-muted aria-pressed:text-foreground"
+              className="press h-control-xs rounded-md px-2 text-xs font-medium text-secondary hover:bg-hover hover:text-foreground aria-pressed:bg-selected aria-pressed:text-foreground"
             >
               {name}
             </button>

@@ -104,7 +104,8 @@ const ADVANCE_MS = 200;
 const TYPED = "•";
 
 /** An option of a question, and of the review after the last one. */
-const OPTION = "flex w-full items-start gap-2.5 rounded-md py-1.5 ps-1.5 text-start transition-colors";
+const OPTION =
+  "flex w-full items-start gap-2.5 rounded-md p-1.5 text-start transition-colors duration-(--duration-fast)";
 const mac = () => /mac/i.test(navigator.platform);
 
 /** `text-danger` is 4.3:1 on the answer card's tint in the light theme; a little of the foreground clears 4.5:1 in
@@ -500,7 +501,7 @@ function Form({
             type="button"
             disabled={busy}
             onClick={() => change(question, restore(draft!))}
-            className="rounded-sm font-medium text-foreground underline underline-offset-2"
+            className="press rounded-sm font-medium text-foreground underline underline-offset-2"
           >
             Use it instead
           </button>
@@ -524,26 +525,26 @@ function Form({
           </Button>
           <Button
             type="button"
-            size="sm"
+            size="icon-sm"
             variant="ghost"
             aria-label="Dismiss question without answering"
             title="Dismiss question without answering"
             disabled={busy}
             onClick={() => send(CANCEL, "The question was not dismissed.")}
-            className="size-7 p-0 text-secondary"
+            className="text-secondary"
           >
             <Icon name="close" className="size-3.5" />
           </Button>
           {custom && (
             <Button
               type="button"
-              size="sm"
+              size="icon-sm"
               variant="ghost"
               disabled={busy}
               onClick={switchEditor}
               aria-label={following ? "Return to the answer" : "Write a follow-up"}
               title={following ? "Return to the answer" : "Write a follow-up"}
-              className="size-7 p-0 text-secondary"
+              className="text-secondary"
             >
               <ToolbarGlyph name={following ? "arrow-left" : "message-square-dashed"} className="size-4" />
             </Button>
@@ -569,10 +570,10 @@ function Form({
         )}
         {editor && onStop && (
           <Button
-            size="sm"
-            variant="primary"
+            size="icon-sm"
+            variant="danger"
             type="button"
-            className="question-stop size-7 p-0"
+            className="question-stop"
             aria-label={t("Stop")}
             title="Stop generation"
             disabled={busy}
@@ -742,7 +743,7 @@ function Form({
                         onKeyDown={onOptionKey}
                         className={cn(
                           OPTION,
-                          "text-foreground/70 hover:bg-surface-muted/60",
+                          "text-secondary hover:bg-hover hover:text-foreground",
                           busy ? "cursor-not-allowed opacity-50" : "cursor-pointer",
                         )}
                       >
@@ -786,7 +787,9 @@ function Form({
                         onKeyDown={onOptionKey}
                         className={cn(
                           OPTION,
-                          selected ? "text-foreground" : "text-foreground/70 hover:bg-surface-muted/60",
+                          selected
+                            ? "bg-selected text-foreground"
+                            : "text-secondary hover:bg-hover hover:text-foreground",
                           busy ? "cursor-not-allowed opacity-50" : "cursor-pointer",
                         )}
                       >
@@ -798,13 +801,11 @@ function Form({
                           <span dir="auto" className="text-sm font-medium">
                             {choice.label}
                           </span>
-                          {choice.description && (
-                            <span className="text-[11px]/4 text-secondary">{choice.description}</span>
-                          )}
+                          {choice.description && <span className="text-2xs text-secondary">{choice.description}</span>}
                           {choice.preview && (
                             <span
                               dir="auto"
-                              className="max-h-32 overflow-auto rounded bg-surface-muted p-2 font-mono text-xs whitespace-pre-wrap wrap-anywhere"
+                              className="max-h-32 overflow-auto rounded-sm bg-surface-muted p-2 font-mono text-xs whitespace-pre-wrap wrap-anywhere"
                             >
                               {choice.preview}
                             </span>
@@ -860,7 +861,7 @@ function Form({
           <Icon name="chevron-down" className={cn("size-3 text-muted", collapsed && "rotate-180")} />
         </button>
       </div>
-      {typed && <div className="question-composer relative rounded-2xl border px-1 pt-1 pb-2">{answer}</div>}
+      {typed && <div className="question-composer relative border px-1 pt-1 pb-2">{answer}</div>}
     </section>
   );
 }
@@ -900,9 +901,9 @@ function Answer({
     "aria-required": question.required || undefined,
     onKeyDown,
     className:
-      "border-0 bg-transparent px-3 text-[15px] shadow-none outline-none hover:border-transparent focus-visible:border-transparent",
+      "border-0 bg-transparent px-3 text-sm shadow-none outline-none hover:border-transparent focus-visible:border-transparent",
   };
-  const line = cn(shared.className, "min-h-[46px]");
+  const line = cn(shared.className, "min-h-11");
   // An uncontrolled field: React writes a controlled one's value into the DOM as an attribute.
   if (question.secret)
     return (
@@ -939,7 +940,7 @@ function Answer({
           error={shared.error}
           describedBy={describedBy}
           onKeyDown={onKeyDown}
-          className="min-h-[46px] rounded-none border-0 bg-transparent text-[15px]/[22px]"
+          className="min-h-11 rounded-none border-0 bg-transparent text-sm"
         />
       </div>
     );
@@ -973,7 +974,7 @@ function Answer({
         }
         value={draft.text}
         onChange={(event) => onType(event.currentTarget.value)}
-        className={cn(shared.className, "field-sizing-content max-h-40 min-h-[46px] resize-none py-3")}
+        className={cn(shared.className, "field-sizing-content max-h-40 min-h-11 resize-none py-3")}
       />
     </div>
   );
@@ -994,8 +995,8 @@ function Mark({ box, checked }: { box: boolean; checked: boolean }) {
       aria-hidden
       className={cn(
         "grid size-4 flex-none place-items-center border",
-        box ? "rounded-[4px]" : "rounded-full",
-        checked ? "border-control-on bg-control-on text-control-glyph" : "border-foreground/55 bg-background",
+        box ? "rounded-sm" : "rounded-full",
+        checked ? "lit text-control-glyph" : "border-foreground/55 bg-background",
       )}
     >
       {checked &&

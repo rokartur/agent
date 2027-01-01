@@ -1,3 +1,4 @@
+import { Button } from "@rokartur/ui/button";
 import { useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useId, useState, useSyncExternalStore, type ReactNode } from "react";
 import { OpenInPicker } from "./external-editor";
@@ -130,7 +131,6 @@ function RemoteDocument({
   const pending = pendingRemoteDrafts(scope);
   if (offered === undefined && !source.isPending) setOffered(pending[0]?.id ?? null);
   const draft = pending.find((entry) => entry.id === offered);
-  const button = "mt-2 rounded-md border border-border-subtle px-3 py-1 text-foreground hover:bg-surface-muted";
   if (draft && !source.isPending && (!revision || disclosed === undefined)) {
     const text = visible && disclosed === draft.id ? draft.reveal() : null;
     const large = source.data?.large;
@@ -143,41 +143,42 @@ function RemoteDocument({
             : !revision
               ? t("Reconnect with write permission to resume editing.")
               : ""}
-          <div className="flex flex-wrap gap-2">
+          <div className="mt-2 flex flex-wrap gap-2">
             {discarding === draft.id ? (
               <>
                 <p className="w-full">{t("Discard the only copy of this edit? This cannot be undone.")}</p>
-                <button type="button" className={button} onClick={() => setDiscarding(undefined)}>
+                <Button size="sm" variant="secondary" type="button" onClick={() => setDiscarding(undefined)}>
                   Keep edit
-                </button>
-                <button type="button" className={button} onClick={draft.discard}>
+                </Button>
+                <Button size="sm" variant="danger" type="button" onClick={draft.discard}>
                   Confirm discard
-                </button>
+                </Button>
               </>
             ) : (
               <>
-                <button
+                <Button
+                  size="sm"
+                  variant="secondary"
                   type="button"
-                  className={button}
                   onClick={() => setDisclosed(text === null ? draft.id : undefined)}
                 >
                   {revision ? "Resume editing" : text === null ? "Show unsaved edit" : "Hide unsaved edit"}
-                </button>
+                </Button>
                 {large ? (
-                  <button type="button" className={button} onClick={() => setAllowLarge(true)}>
+                  <Button size="sm" variant="secondary" type="button" onClick={() => setAllowLarge(true)}>
                     Load anyway
-                  </button>
+                  </Button>
                 ) : (
                   !revision && (
-                    <button type="button" className={button} onClick={() => void source.refetch()}>
+                    <Button size="sm" variant="secondary" type="button" onClick={() => void source.refetch()}>
                       {t("Retry")}
-                    </button>
+                    </Button>
                   )
                 )}
                 {text !== null && (
-                  <button type="button" className={button} onClick={() => setDiscarding(draft.id)}>
+                  <Button size="sm" variant="danger" type="button" onClick={() => setDiscarding(draft.id)}>
                     Discard unsaved edit
-                  </button>
+                  </Button>
                 )}
               </>
             )}
@@ -200,9 +201,9 @@ function RemoteDocument({
     return (
       <div role="alert" className="p-4 text-sm">
         <p className="text-danger">{String(source.error)}</p>
-        <button type="button" className={button} onClick={() => void source.refetch()}>
+        <Button className="mt-2" size="sm" variant="secondary" type="button" onClick={() => void source.refetch()}>
           {t("Retry")}
-        </button>
+        </Button>
       </div>
     );
   if (!source.data)
@@ -220,9 +221,9 @@ function RemoteDocument({
             size: Math.ceil(size / 1024).toLocaleString("en-US"),
           })}
         </p>
-        <button type="button" className={button} onClick={() => setAllowLarge(true)}>
+        <Button className="mt-2" size="sm" variant="secondary" type="button" onClick={() => setAllowLarge(true)}>
           Load anyway
-        </button>
+        </Button>
       </div>
     );
   if (text === null)

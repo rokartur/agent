@@ -143,7 +143,7 @@ export function HostWarnings({ local, rows, stop }: Props) {
         aria-label={label}
         title={label}
         data-host-pressure=""
-        className="inline-flex size-7 items-center justify-center rounded-lg text-warning hover:bg-surface-muted"
+        render={<Button variant="ghost" size="icon-sm" className="text-warning hover:text-warning [&_svg]:glow" />}
       >
         <Icon name="triangle-alert" />
       </PopoverTrigger>
@@ -173,8 +173,7 @@ export function HostWarnings({ local, rows, stop }: Props) {
                       </div>
                       <Button
                         size="sm"
-                        variant="ghost"
-                        className="text-danger"
+                        variant="danger"
                         onClick={() => {
                           setOpen(false);
                           stop(row, agent.turn);

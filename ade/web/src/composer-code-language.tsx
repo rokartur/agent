@@ -1,6 +1,7 @@
 // The language of the code block the caret is in, after T3 Code's `ComposerCodeBlockLanguagePicker.tsx` at 3f4e5a2:
 // a button that names it and a searchable list that rewrites the block's opening fence.
 import { Popover, PopoverContent, PopoverTrigger } from "@rokartur/ui/popover";
+import { RowLight } from "@rokartur/ui/row-light";
 import { SearchField } from "@rokartur/ui/search-field";
 import { useId, useState } from "react";
 import { CODE_LANGUAGES, codeLanguageEntry, codeLanguageLabel, filterCodeLanguages } from "./composer-markdown";
@@ -57,7 +58,7 @@ export function CodeLanguagePicker({
         disabled={disabled}
         aria-label={t("Code language: {label}", { label })}
         title={t("Code language")}
-        className="composer-code-language inline-flex h-6 max-w-48 items-center gap-1 rounded-md px-1.5 text-xs text-secondary hover:text-foreground"
+        className="composer-code-language inline-flex h-6 max-w-48 items-center gap-1 rounded-md px-1.5 text-xs text-secondary hover:bg-hover hover:text-foreground aria-expanded:bg-selected"
       >
         <span className="min-w-0 truncate">{label}</span>
         <Icon name="chevron-down" className="size-3 shrink-0 opacity-60" />
@@ -98,16 +99,18 @@ export function CodeLanguagePicker({
             id={listId}
             role="listbox"
             aria-label={t("Code languages")}
-            className="max-h-56 overflow-y-auto overscroll-contain"
+            className="relative max-h-56 overflow-y-auto overscroll-contain"
           >
+            <RowLight />
             {items.map((entry, at) => (
               <div
                 id={`${listId}-${at}`}
                 key={entry.id || "plain"}
                 role="option"
                 aria-selected={at === active}
+                data-highlighted={at === active ? "" : undefined}
                 data-current={entry.id === current ? "" : undefined}
-                className="composer-menu-row flex h-7 cursor-pointer items-center gap-2 rounded-md px-2 text-xs select-none"
+                className="composer-menu-row relative flex h-7 cursor-pointer items-center gap-2 rounded-md px-2 text-xs select-none"
                 onMouseMove={() => {
                   if (at !== active) pick(at);
                 }}

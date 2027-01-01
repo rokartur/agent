@@ -1,5 +1,16 @@
+import { buttonClass } from "@rokartur/ui/button";
+import { SearchField } from "@rokartur/ui/search-field";
 import { Link, useLoaderData, useSearch } from "@tanstack/react-router";
-import { Component, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
+import {
+  Component,
+  startTransition,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentType,
+  type ReactNode,
+} from "react";
 import { brands } from "./brands";
 import { Brand, Icon } from "./icon";
 import { iconSet, icons } from "virtual:icons";
@@ -26,7 +37,7 @@ export const loadDemos = __ADE_GALLERY__
     };
 
 /** Every @rokartur/ui item through its gallery demo, ADE's icons and brand marks, all in one theme. A demo runs only
- * while on screen: with all 412 mounted, a theme switch kept the main thread busy for over 30 s. */
+ * while on screen: with all demos mounted, a theme switch kept the main thread busy for over 30 s. */
 export function ComponentsPage() {
   const { theme } = useSearch({ from: "/components" });
   const loaded = useLoaderData({ from: "/components" });
@@ -35,44 +46,103 @@ export function ComponentsPage() {
     return () => showTheme("system");
   }, [theme]);
   const other = theme === "light" ? "dark" : "light";
+  const [filter, setFilter] = useState("");
+  const matches = (name: string) => name.toLowerCase().includes(filter);
+  const demos = loaded.filter(({ folder, id }) => matches(`${folder}/${id}`));
+  const glyphs = Object.keys(icons).filter(matches);
+  const marks = Object.keys(brands).filter(matches);
+
   return (
-    <main className="flex flex-col gap-6 p-6">
-      <header className="flex items-center gap-4">
-        <h1 className="text-lg font-medium">{loaded.length} components</h1>
-        <Link to="/components" search={{ theme: other }} className="text-sm text-secondary underline">
-          Show in {other}
+    <main className="components-page">
+      <header className="components-bar" data-tauri-drag-region>
+        <h1 className="text-base font-semibold tabular-nums" aria-live="polite">
+          {demos.length} {demos.length === 1 ? "component" : "components"}
+        </h1>
+        <GallerySearch onFilter={setFilter} />
+        <Link
+          to="/components"
+          search={{ theme: other }}
+          resetScroll={false}
+          className={`${buttonClass({ variant: "secondary" })} press`}
+        >
+          <Icon name={other === "light" ? "sun" : "moon"} />
+          <span className="max-[400px]:sr-only">Show in {other}</span>
         </Link>
       </header>
-      <section aria-label={`${iconSet} icons`} className="flex flex-wrap gap-3">
-        {Object.keys(icons).map((name) => (
-          <span key={name} title={name} data-icon={name}>
-            <Icon name={name as IconName} />
-          </span>
+      <div className="components-list">
+        {(glyphs.length > 0 || marks.length > 0) && (
+          <section aria-label={`${iconSet} icons`} className="components-surface divide-y divide-border">
+            {glyphs.length > 0 && (
+              <div className="p-4">
+                <h2 className="mb-2 text-sm font-medium">
+                  {iconSet === "iconly" ? "Iconly" : "Lucide"} icons
+                  <span className="ml-2 text-xs text-muted tabular-nums">{glyphs.length}</span>
+                </h2>
+                <div className="components-glyphs">
+                  {glyphs.map((name) => (
+                    <span key={name} title={name} role="img" aria-label={name} data-icon={name}>
+                      <Icon name={name as IconName} />
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+            {marks.length > 0 && (
+              <div className="p-4">
+                <h2 className="mb-2 text-sm font-medium">
+                  Brand marks
+                  <span className="ml-2 text-xs text-muted tabular-nums">{marks.length}</span>
+                </h2>
+                <div className="components-glyphs">
+                  {marks.map((name) => (
+                    <span key={name} title={name} role="img" aria-label={name} data-brand={name}>
+                      <Brand name={name} className="size-5" />
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </section>
+        )}
+        {demos.map(({ folder, id, Demo }) => (
+          <section key={id} aria-label={id} data-demo={id} className="components-surface [contain:layout_paint]">
+            <h2 className="border-b border-border px-4 py-2.5 text-sm font-medium select-text">
+              <span className="text-secondary">{folder}</span>
+              <span className="mx-2 text-muted">/</span>
+              {id}
+            </h2>
+            <OnScreen>
+              <Failed id={id}>
+                <Demo />
+              </Failed>
+            </OnScreen>
+          </section>
         ))}
-        {Object.keys(brands).map((name) => (
-          <span key={name} title={name} data-brand={name}>
-            <Brand name={name} />
-          </span>
-        ))}
-      </section>
-      {loaded.map(({ folder, id, Demo }) => (
-        <section
-          key={id}
-          aria-label={id}
-          data-demo={id}
-          className="flex flex-col gap-2 rounded-panel border border-border p-4 [contain:layout_paint]"
-        >
-          <h2 className="text-sm text-muted">
-            {folder}/{id}
-          </h2>
-          <OnScreen>
-            <Failed id={id}>
-              <Demo />
-            </Failed>
-          </OnScreen>
-        </section>
-      ))}
+        {!demos.length && !glyphs.length && !marks.length && (
+          <p role="status" className="py-12 text-center text-sm text-secondary">
+            No components, icons or brands match your search.
+          </p>
+        )}
+      </div>
     </main>
+  );
+}
+
+/** Keep the keystroke local while React updates the list of several hundred demos. */
+function GallerySearch({ onFilter }: { onFilter: (filter: string) => void }) {
+  const [query, setQuery] = useState("");
+  return (
+    <SearchField
+      label="Search components, icons and brands"
+      hideLabel
+      placeholder="Search components, icons, brands"
+      value={query}
+      onValueChange={(value) => {
+        setQuery(value);
+        window.scrollTo(0, 0);
+        startTransition(() => onFilter(value.trim().toLowerCase().replace(/\s+/g, "-")));
+      }}
+    />
   );
 }
 
@@ -93,7 +163,12 @@ function OnScreen({ children }: { children: ReactNode }) {
     return () => observer.disconnect();
   }, []);
   return (
-    <div ref={ref} data-on-screen={shown || undefined} style={{ minHeight: shown ? undefined : height || 96 }}>
+    <div
+      ref={ref}
+      className="min-w-0 overflow-x-auto p-3 sm:p-4"
+      data-on-screen={shown || undefined}
+      style={{ minHeight: shown ? undefined : height || 96 }}
+    >
       {shown && children}
     </div>
   );

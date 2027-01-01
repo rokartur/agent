@@ -122,7 +122,7 @@ export function ConfirmDialog({
   };
   return (
     <Dialog open onOpenChange={(open) => !open && !working && onClose()}>
-      <DialogPopup className="w-[min(96vw,32rem)]">
+      <DialogPopup>
         <DialogHeader title={title} description={description} />
         <DialogBody>
           <div className="flex flex-col gap-3">

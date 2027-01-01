@@ -114,14 +114,16 @@ export function BotPage(props: PageProps & { id: string; tab: BotTab }) {
         )}
       </header>
       <Notices acts={acts} />
-      <SegmentedControlRoot
-        label="Show"
-        options={TABS}
-        value={tab}
-        onValueChange={(next) => go({ page: "bot", id, tab: next as BotTab })}
-      >
-        <SegmentedControlList />
-      </SegmentedControlRoot>
+      <div className="bots-places">
+        <SegmentedControlRoot
+          label="Show"
+          options={TABS}
+          value={tab}
+          onValueChange={(next) => go({ page: "bot", id, tab: next as BotTab })}
+        >
+          <SegmentedControlList />
+        </SegmentedControlRoot>
+      </div>
       {tab === "computer" ? (
         <BotComputer key={id} bot={bot} acts={acts} />
       ) : (

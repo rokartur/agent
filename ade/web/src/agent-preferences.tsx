@@ -61,34 +61,36 @@ export function AgentPreferences({ locked }: { locked: boolean }) {
     </p>
   );
   return (
-    <section aria-label={t("Agent preferences")} className="space-y-2 px-3 pb-3 sm:px-4">
-      <h2 className="text-base font-semibold">{t("Agent preferences")}</h2>
-      <p className="text-sm text-secondary">Changes apply to new sessions on this device.</p>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button disabled={locked || pending} variant="secondary" size="sm" onClick={() => show("order")}>
-          Provider order
-        </Button>
-        <Button disabled={locked || pending} variant="secondary" size="sm" onClick={() => show("windows")}>
-          Context windows
-        </Button>
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <Switch
-          aria-label="Use Headroom"
-          checked={data.headroom}
-          disabled={locked || pending}
-          onCheckedChange={(enabled) => void save({ type: "headroom", enabled })}
-        />
-        <span className="text-sm">Use Headroom</span>
-        <Button disabled={locked || pending} variant="secondary" size="sm" onClick={() => show("url")}>
-          Headroom URL
-        </Button>
-        <Button disabled={locked || pending} variant="secondary" size="sm" onClick={() => show("token")}>
-          Headroom token
-        </Button>
-        <span className="min-w-0 text-xs break-all text-secondary">
-          {data.url || "Local proxy"} · {data.has_token ? "Token saved" : "No token"}
-        </span>
+    <section aria-label={t("Agent preferences")} className="space-y-4 pb-3">
+      <div className="space-y-2 px-3 sm:px-4">
+        <h2 className="text-base font-semibold">{t("Agent preferences")}</h2>
+        <p className="text-sm text-secondary">Changes apply to new sessions on this device.</p>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button disabled={locked || pending} variant="secondary" size="sm" onClick={() => show("order")}>
+            Provider order
+          </Button>
+          <Button disabled={locked || pending} variant="secondary" size="sm" onClick={() => show("windows")}>
+            Context windows
+          </Button>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Switch
+            aria-label="Use Headroom"
+            checked={data.headroom}
+            disabled={locked || pending}
+            onCheckedChange={(enabled) => void save({ type: "headroom", enabled })}
+          />
+          <span className="text-sm">Use Headroom</span>
+          <Button disabled={locked || pending} variant="secondary" size="sm" onClick={() => show("url")}>
+            Headroom URL
+          </Button>
+          <Button disabled={locked || pending} variant="secondary" size="sm" onClick={() => show("token")}>
+            Headroom token
+          </Button>
+          <span className="min-w-0 text-xs break-all text-secondary">
+            {data.url || "Local proxy"} · {data.has_token ? "Token saved" : "No token"}
+          </span>
+        </div>
       </div>
       <AgentDefaults area="providers" locked={locked} />
       <SessionLimits group="accounts" locked={locked} />
@@ -112,7 +114,7 @@ export function AgentPreferences({ locked }: { locked: boolean }) {
           }}
         >
           <DialogPopup
-            className="w-[36rem] max-w-[94vw]"
+            size="lg"
             initialFocus={() => document.querySelector<HTMLInputElement>("[data-agent-preference]")}
           >
             <DialogHeader title={panels[panel]} />
@@ -207,6 +209,7 @@ function RoutingList({
     <div className="flex flex-col gap-3">
       {order && (
         <SegmentedControlRoot
+          className="self-start"
           label="Provider sort"
           options={sorts}
           value={data.sort}
@@ -215,30 +218,26 @@ function RoutingList({
           <SegmentedControlList />
         </SegmentedControlRoot>
       )}
-      <div className="flex gap-2">
-        {labels.map((label, i) => (
-          <Button
-            key={label}
-            size="sm"
-            aria-pressed={second === !!i}
-            variant={second === !!i ? "secondary" : "ghost"}
-            onClick={() => {
-              tab(!!i);
-              document.querySelector<HTMLInputElement>("[data-agent-preference]")?.focus();
-            }}
-          >
-            {t(label)}
-          </Button>
-        ))}
-      </div>
-      <input
+      <SegmentedControlRoot
+        className="self-start"
+        label={order ? panels.order : panels.windows}
+        options={labels.map((label, index) => ({ value: String(index), label: t(label) }))}
+        value={second ? "1" : "0"}
+        onValueChange={(value) => {
+          tab(value === "1");
+          document.querySelector<HTMLInputElement>("[data-agent-preference]")?.focus();
+        }}
+      >
+        <SegmentedControlList />
+      </SegmentedControlRoot>
+      <Input
+        hideLabel
         data-agent-preference=""
         role="combobox"
         aria-controls={list}
         aria-expanded="true"
-        aria-label={search ? "Filter models" : "Navigate " + labels[Number(second)]}
+        label={search ? "Filter models" : "Navigate " + labels[Number(second)]}
         aria-activedescendant={target ? list + "-" + selected : undefined}
-        className="rounded-md border p-2 text-sm"
         readOnly={!search}
         value={search ? query : (target ?? "")}
         placeholder={search ? "Filter models" : "Select an entry"}
@@ -283,7 +282,7 @@ function RoutingList({
                 key={item.key}
                 data-index={item.index}
                 ref={virtual.measureElement}
-                className="absolute inset-x-0 top-0 flex cursor-pointer justify-between gap-2 rounded-md p-2 text-sm break-all hover:bg-surface-muted aria-selected:bg-surface-muted"
+                className="absolute inset-x-0 top-0 flex cursor-pointer justify-between gap-2 rounded-md p-2 text-sm break-all hover:bg-hover aria-selected:bg-selected"
                 style={{ transform: "translateY(" + item.start + "px)" }}
                 onClick={() => select(item.index)}
               >

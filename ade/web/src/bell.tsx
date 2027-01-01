@@ -1,8 +1,9 @@
 // The bell in the sidebar footer: how many sessions wait on the user, and a list of them, each one click from its
 // session, with Mark all read and the way to the activity page. Needs you comes first.
-import { Button } from "@rokartur/ui/button";
+import { Button, buttonClass } from "@rokartur/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@rokartur/ui/popover";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { cn } from "cn";
 import { useState } from "react";
 import { Icon } from "./icon";
 import { useTranslation } from "./internationalization";
@@ -35,7 +36,7 @@ export function Bell({ open, showActivity }: { open: (id: string) => void; showA
       <PopoverTrigger
         aria-label={count === 0 ? t("Notifications") : t("Notifications, {count} waiting", { count })}
         title={t("Notifications")}
-        className="flex h-7 items-center gap-0.5 rounded-lg px-1.5 text-xs text-secondary hover:bg-surface-muted hover:text-foreground"
+        className={cn(buttonClass({ variant: "ghost", size: "sm" }), "gap-0.5 px-1.5 text-xs tabular-nums")}
       >
         <Icon name="bell" />
         {count > 0 && <span>{count > 9 ? "9+" : count}</span>}
@@ -51,7 +52,7 @@ export function Bell({ open, showActivity }: { open: (id: string) => void; showA
                     setShown(false);
                     open(entry.id);
                   }}
-                  className="flex w-full flex-col rounded-md px-2 py-1 text-left hover:bg-surface-muted"
+                  className="flex w-full flex-col rounded-md px-2 py-1 text-left hover:bg-hover active:bg-surface-pressed"
                 >
                   <span className="truncate text-sm">{entry.title}</span>
                   <span className="flex items-center gap-1 text-xs text-secondary">
@@ -73,11 +74,12 @@ export function Bell({ open, showActivity }: { open: (id: string) => void; showA
             ))}
           </ul>
           <div className="flex gap-1 pt-1">
-            <Button variant="ghost" disabled={finished.length === 0} onClick={() => void markAllRead()}>
+            <Button size="sm" variant="ghost" disabled={finished.length === 0} onClick={() => void markAllRead()}>
               {t("Mark all read")}
             </Button>
             <span className="flex-1" />
             <Button
+              size="sm"
               variant="ghost"
               onClick={() => {
                 setShown(false);

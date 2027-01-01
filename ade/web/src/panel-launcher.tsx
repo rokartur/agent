@@ -1,6 +1,8 @@
 // What the right panel can open: the menu of its plus and what it shows without a tab, after T3 Code's `RightPanelTabs`
 // (MIT, public/licenses/t3-code-MIT.txt).
 import { cn } from "cn";
+import { Kbd } from "@rokartur/ui/kbd";
+import { RowLight } from "@rokartur/ui/row-light";
 import {
   Menu,
   MenuContent,
@@ -26,7 +28,7 @@ type Props = { items: LaunchItem[]; profiles: readonly Profile[]; openProfile: (
 
 function ProfileRows({ profiles, openProfile }: Pick<Props, "profiles" | "openProfile">) {
   return profiles.map((profile) => (
-    <MenuItem key={profile.id} className="min-h-7" onSelect={() => openProfile(profile.id)}>
+    <MenuItem key={profile.id} onSelect={() => openProfile(profile.id)}>
       <span className="truncate">{profile.name}</span>
     </MenuItem>
   ));
@@ -52,7 +54,7 @@ export function PanelMenu({
       <MenuTrigger
         aria-label={label}
         title={titled(label, useKeys().get("ade::NewPanelTab"))}
-        className="panel-button text-muted hover:text-foreground"
+        className="panel-button text-muted"
       >
         <Icon name="plus" className="size-3.5" />
       </MenuTrigger>
@@ -61,7 +63,7 @@ export function PanelMenu({
           if (item.key === "B")
             return (
               <MenuSub key={item.key}>
-                <MenuSubTrigger className="min-h-7">{row(item)}</MenuSubTrigger>
+                <MenuSubTrigger>{row(item)}</MenuSubTrigger>
                 <MenuSubContent className="max-w-56">
                   <ProfileRows profiles={profiles} openProfile={openProfile} />
                 </MenuSubContent>
@@ -69,7 +71,7 @@ export function PanelMenu({
             );
           return (
             <div key={item.key} title={item.off && t(item.off.menu)}>
-              <MenuItem className="min-h-7 data-disabled:opacity-64" disabled={!!item.off} onSelect={item.onSelect}>
+              <MenuItem disabled={!!item.off} onSelect={item.onSelect}>
                 {row(item)}
                 <MenuShortcut>{item.key}</MenuShortcut>
               </MenuItem>
@@ -126,25 +128,32 @@ export function PanelLauncher({ items, profiles, openProfile, covered }: Props &
       onKeyDown={byArrow}
     >
       <div className="w-full max-w-80 py-6">
-        <h2 className="mb-3 text-center font-medium">{t("Open a surface")}</h2>
-        <div className="flex flex-col gap-0.5">
+        <h2 className="mb-3 text-center font-semibold">{t("Open a surface")}</h2>
+        <div
+          className="relative flex flex-col gap-0.5"
+          onPointerLeave={() => point(undefined)}
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) point(undefined);
+          }}
+        >
+          <RowLight className="rounded-control" />
           {items.map((item) => (
             <div key={item.key} className="relative" title={item.off && t(item.off.empty)}>
               <button
                 type="button"
                 data-launch={item.key}
                 aria-disabled={!!item.off || undefined}
-                data-lit={pointed === item.key || undefined}
-                className="panel-launch"
+                data-active={(pointed === item.key && !item.off) || undefined}
+                className="panel-launch press"
                 onPointerEnter={() => point(item.key)}
-                onPointerLeave={() => point(undefined)}
+                onFocus={() => point(item.key)}
                 onClick={item.off ? undefined : item.onSelect}
               >
                 <Icon name={item.icon} />
                 <span className={cn("min-w-0 flex-1 truncate text-start", several && item.key === "B" && "pe-7")}>
                   {t(item.label)}
                 </span>
-                <kbd>{item.key}</kbd>
+                <Kbd>{item.key}</Kbd>
               </button>
               {several && item.key === "B" && (
                 <Menu>

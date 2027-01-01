@@ -1858,17 +1858,23 @@ export function Sidebar(props: Props) {
       {message && (
         <p role="alert" className="sb-message">
           <span className="sb-grow">{message}</span>
-          <button type="button" className="sb-text-button" onClick={() => setMessage("")}>
+          <Button type="button" variant="ghost" size="xs" className="sb-text-button" onClick={() => setMessage("")}>
             {t("Dismiss")}
-          </button>
+          </Button>
         </p>
       )}
       {listing.isError && (
         <p role="alert" className="sb-message">
           {String(listing.error)}{" "}
-          <button type="button" className="sb-text-button" onClick={() => void listing.refetch()}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            className="sb-text-button"
+            onClick={() => void listing.refetch()}
+          >
             {t("Retry")}
-          </button>
+          </Button>
         </p>
       )}
       {listing.isSuccess && !anyRows && (

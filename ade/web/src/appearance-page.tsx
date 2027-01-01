@@ -176,8 +176,8 @@ export function AppearancePage({
         if (leaves(event.nativeEvent)) leave(event);
       }}
     >
-      <header className="flex flex-wrap items-center gap-2">
-        <h1 ref={heading} tabIndex={-1} className="text-lg font-medium">
+      <header className="flex flex-wrap items-center gap-2 pl-4">
+        <h1 ref={heading} tabIndex={-1} className="text-lg font-semibold">
           {t("Appearance")}
         </h1>
         <div className="flex-1" />

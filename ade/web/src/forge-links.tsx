@@ -57,7 +57,7 @@ export function ForgeLinkedItems({
         return (
           <li key={`${link.kind}-${link.number}`} className="flex flex-wrap items-center gap-2">
             <button
-              className="min-w-0 flex-1 truncate text-left"
+              className="min-w-0 flex-1 truncate rounded-sm text-left enabled:hover:underline"
               disabled={link.kind === "issue" && !!link.error && !link.url}
               onClick={(event) => {
                 // The setting sends a pull request link to the app's own page; Cmd or Ctrl, to the browser.
@@ -74,7 +74,7 @@ export function ForgeLinkedItems({
             {link.kind === "pr" && (link.state === "OPEN" || link.watching) && (
               <Button
                 variant="ghost"
-                size="sm"
+                size="xs"
                 aria-pressed={link.watching}
                 aria-label={`${link.watching ? t("Stop watching") : "Watch"} #${link.number}`}
                 onClick={() => void watch(link)}
@@ -84,7 +84,7 @@ export function ForgeLinkedItems({
             )}
             <Button
               variant="ghost"
-              size="sm"
+              size="xs"
               aria-label={`Unlink #${link.number}`}
               onClick={() => void unlinkSession(session, kindOf(link), link.number).then(refresh)}
             >

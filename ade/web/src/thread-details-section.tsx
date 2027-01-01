@@ -2,6 +2,7 @@
 // Markup, sizes and behavior are ported from T3 Code (ThreadDetailsSection.tsx, ThreadDetailsControl.tsx and
 // threadDetailsPanelStyles.ts at 146d4b69). Copyright (c) 2026 T3 Tools Inc. MIT license in
 // public/licenses/t3-code-MIT.txt.
+import { Button } from "@rokartur/ui/button";
 import { TooltipContent, TooltipRoot, TooltipTrigger } from "@rokartur/ui/tooltip";
 import { cn } from "cn";
 import type { ComponentProps, ReactElement, ReactNode } from "react";
@@ -10,23 +11,20 @@ import type { SurfaceIcon } from "../icons";
 import { Icon } from "./icon";
 import { useTranslation } from "./internationalization";
 
-const HOVER = "hover:bg-black/[0.035] dark:hover:bg-white/[0.08]";
 const FOCUS = "focus-visible:[--focus-outline-offset:-2px]";
 export const ROW = cn(
-  "flex h-8 w-full min-w-0 items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] font-medium text-foreground/80 transition-[scale] active:scale-[0.97] motion-reduce:transition-none",
-  HOVER,
+  "press flex h-8 w-full min-w-0 items-center gap-2.5 rounded-control px-2.5 text-left text-sm font-medium text-foreground/80 hover:bg-hover",
   FOCUS,
 );
 /** The first line of a row that has a second one under it. */
 export const TITLE_ROW = cn(ROW, "h-auto min-h-8 items-start pt-1.5 pb-0");
 export const META_LINE = "flex h-5 min-w-0 items-center ps-9 pe-2.5 text-xs text-muted";
 export const PILL = cn(
-  "flex h-5 shrink-0 items-center gap-1 rounded-md bg-black/[0.035] px-1.5 text-xs font-medium text-foreground/80 hover:text-foreground disabled:opacity-60 dark:bg-white/[0.08]",
+  "press flex h-5 shrink-0 items-center gap-1 rounded-sm bg-selected px-1.5 text-xs font-medium text-foreground/80 hover:text-foreground disabled:opacity-50",
   FOCUS,
 );
-export const PILL_DANGER = cn(PILL, "bg-danger/10 text-danger hover:bg-danger/15 hover:text-danger dark:bg-danger/10");
-const SMALL = "text-[0.6875rem]";
-export const SMALL_TEXT = cn(SMALL, "text-muted");
+export const PILL_DANGER = cn(PILL, "bg-danger/10 text-danger hover:bg-danger/15 hover:text-danger");
+export const SMALL_TEXT = "text-2xs text-muted";
 
 /** One of the glyphs Lucide draws for what the app's own set lacks. */
 export function Glyph({ name, className, label }: { name: SurfaceIcon; className?: string; label?: string }) {
@@ -72,10 +70,7 @@ export function Tip({ label, children }: { label: ReactNode; children: ReactElem
   return (
     <TooltipRoot>
       <TooltipTrigger>{children}</TooltipTrigger>
-      <TooltipContent
-        side="left"
-        className="max-w-80 border-border bg-[var(--surface-raised)] px-2 py-1 text-foreground"
-      >
+      <TooltipContent side="left" className="max-w-80">
         {label}
       </TooltipContent>
     </TooltipRoot>
@@ -86,25 +81,18 @@ export function IconAction({
   label,
   danger = false,
   className,
-  children,
   ...props
-}: Omit<ComponentProps<"button">, "aria-label"> & { label: string; danger?: boolean }) {
+}: Omit<ComponentProps<typeof Button>, "aria-label" | "variant"> & { label: string; danger?: boolean }) {
   return (
     <Tip label={label}>
-      <button
+      <Button
         type="button"
+        variant="ghost"
+        size="icon-xs"
         {...props}
         aria-label={label}
-        className={cn(
-          "flex size-6 shrink-0 items-center justify-center rounded-md disabled:opacity-50",
-          HOVER,
-          FOCUS,
-          danger ? "text-danger" : "text-foreground/80",
-          className,
-        )}
-      >
-        {children}
-      </button>
+        className={cn("shrink-0", danger && "text-danger hover:text-danger", className)}
+      />
     </Tip>
   );
 }
@@ -124,12 +112,7 @@ export function StopAction({ label, ...props }: { label: string; disabled?: bool
 export function MoreRow({ hidden, onClick }: { hidden: number; onClick: () => void }) {
   const t = useTranslation();
   return (
-    <button
-      type="button"
-      aria-expanded={hidden === 0}
-      className={cn(ROW, "text-muted active:scale-100")}
-      onClick={onClick}
-    >
+    <button type="button" aria-expanded={hidden === 0} className={cn(ROW, "text-muted")} onClick={onClick}>
       <Icon name={hidden ? "chevron-down" : "chevron-up"} />
       {hidden ? t("Show {count} more", { count: hidden }) : t("Show less")}
     </button>

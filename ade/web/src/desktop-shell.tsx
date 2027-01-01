@@ -629,7 +629,7 @@ export function Desktop(props: DesktopProps) {
       {picker && <FrontendPicker saved={frontend?.saved ?? null} close={() => setPicker(false)} />}
       {asked && shown && (
         <Dialog open onOpenChange={(open) => !open && asked.answer(null)}>
-          <DialogPopup className="w-[30rem] max-w-[94vw]">
+          <DialogPopup>
             <DialogHeader title={shown.title} />
             <DialogBody>
               <LinkQuestionBody body={shown.body} actions={shown.actions} onAnswer={asked.answer} />
