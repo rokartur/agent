@@ -155,6 +155,52 @@ describe("transport", () => {
     transport.stop();
   });
 
+  it.each([200, 401])("ignores a late /me response (%i) from a previous connection", async (status) => {
+    const store = memory();
+    const stream = new FakeStream();
+    const replies: ((response: Response) => void)[] = [];
+    const transport = createTransport({
+      origin: "https://computer.test",
+      memory: store,
+      fetch: (() => new Promise<Response>((resolve) => replies.push(resolve))) as unknown as typeof fetch,
+      events: () => stream,
+    });
+    const latest = { ...ME, host: { ...ME.host, features: ["known-records"] } };
+    try {
+      transport.start();
+      transport.wake();
+      expect(replies).toHaveLength(2);
+      replies[1]?.(json({ result: latest }));
+      await settle();
+      stream.send("hello", { ...latest, epoch: "current" });
+      replies[0]?.(json(status === 200 ? { result: ME } : { error: { code: "expired" } }, status));
+      await settle();
+      expect(transport.connection.state).toBe("online");
+      expect(transport.known).toEqual(latest);
+      expect(store.getItem("agent-mobile:me")).toBe(JSON.stringify(latest));
+      expect(stream.closed).toBe(false);
+    } finally {
+      transport.stop();
+    }
+  });
+
+  it("clears the stored pairing on a 401 from the current connection attempt", async () => {
+    const store = memory();
+    store.setItem("agent-mobile:me", JSON.stringify(ME));
+    const transport = createTransport({
+      origin: "https://computer.test",
+      memory: store,
+      fetch: (async () => json({ error: { code: "expired" } }, 401)) as unknown as typeof fetch,
+      events: () => new FakeStream(),
+    });
+    transport.start();
+    await settle();
+    transport.stop();
+    expect(transport.connection).toEqual({ state: "unpaired", reason: "expired" });
+    expect(transport.known).toBeNull();
+    expect(store.getItem("agent-mobile:me")).toBeNull();
+  });
+
   it("does not trust a stream that went quiet once the page is back in front", async () => {
     vi.useFakeTimers();
     try {
