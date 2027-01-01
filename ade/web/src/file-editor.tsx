@@ -8,6 +8,7 @@ import { editorAppearance } from "./editor-appearance";
 import { recoveryWriter } from "./editor-drafts";
 import { openRemoteDraft } from "./file-remote-drafts";
 import { languageOf } from "./file-language";
+import { noteRead } from "./file-preview-ipc";
 import { sourceReview } from "./file-comments";
 import { FileReview } from "./file-review";
 import { fileBlame, formatFile, readEditorDraft, readTextFile, writeTextFile } from "./ipc";
@@ -122,7 +123,7 @@ export function FileEditor({
   }, [ready, wrapping, wrap]);
 
   const read = async (): Promise<{ text: string | null; revision?: string }> =>
-    remote ? remote.read() : { text: await readTextFile(session, path) };
+    remote ? remote.read() : { text: await noteRead(session, path, readTextFile(session, path)) };
 
   const save = (): Promise<void> => {
     const open = editor.current;
@@ -198,8 +199,11 @@ export function FileEditor({
   const reading = useRef(0);
   const reread = async () => {
     const open = editor.current;
-    if (!open || open.saving) return;
+    if (!open) return;
     const request = ++reading.current;
+    // No later event brings back a change that came during the save.
+    while (open.saving) await open.saving;
+    if (request !== reading.current || open !== editor.current) return;
     let source: Awaited<ReturnType<typeof read>>;
     try {
       source = await read();

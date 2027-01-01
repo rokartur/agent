@@ -1,6 +1,6 @@
 import { skipToken, useQuery, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { coalesceRefresh } from "./diff-request";
-import { remoteWorkspace, type PreviewStat } from "./file-preview-ipc";
+import { remoteWorkspace } from "./file-preview-ipc";
 import { sessionListing, type SessionInfo } from "./ipc";
 
 /** Reads the queries under `queryKey` again, one read at a time. A call during a read gets another one after it. */
@@ -15,8 +15,8 @@ export function refresher(client: QueryClient, queryKey: QueryKey) {
 
 /** What an open file's viewer reads again for. An event may be about another file, and reading this one again would
  *  blank its text, reset playback or ask for the PDF password again. A file that cannot be read tries at each event. */
-export const fileVersion = (stat: { isError: boolean; data?: Pick<PreviewStat, "changed_ms"> }, event: number) =>
-  stat.isError ? event : (stat.data?.changed_ms ?? event);
+export const fileVersion = (failed: boolean, changed: number | null | undefined, event: number) =>
+  failed ? event : (changed ?? event);
 
 // The file picker and explorer observe the same query. In particular a hidden
 // picker must not reinstate retries on a missing workspace, leaving stale
