@@ -20,7 +20,7 @@ import {
   type OpenPath,
 } from "./file-preview";
 import { previewReadAll, previewStat, type PreviewStat } from "./file-preview-ipc";
-import { oneAtATime, useSessionListing } from "./file-listing";
+import { fileVersion, refresher, useSessionListing } from "./file-listing";
 import { RemoteFiles } from "./file-remote";
 import {
   delimiterOf,
@@ -149,10 +149,10 @@ export function FilesTab({
     if (!visible || remote || listing.isError) return;
     // A hidden editor can miss changes while its root has no listeners.
     setRevision((n) => n + 1);
-    const list = oneAtATime(() => client.invalidateQueries({ queryKey: ["listing", session.id] }));
+    const list = refresher(client, ["listing", session.id]);
     return watchFiles(session.id, (listed) => {
       setRevision((n) => n + 1);
-      if (listed) void list();
+      if (listed) list();
     });
   }, [session.id, client, visible, listing.isError, remote, cwd]);
   useEffect(() => {
@@ -282,15 +282,21 @@ function OpenedFile({
     queryFn: () => previewStat(session.id, file.path),
     retry: false,
     gcTime: 0,
+    // The viewers read again only after this answers, and TanStack would hold it back while the computer is offline.
+    networkMode: "always",
   });
   // Keep the editor mounted when a previously readable file disappears. Losing the
   // last successful stat here would also drop its undo history and conflict actions.
   const previous = useRef(revision);
-  const refresh = stat.refetch;
+  const client = useQueryClient();
+  const refresh = useMemo(
+    () => refresher(client, ["preview-stat", session.id, file.path]),
+    [client, session.id, file.path],
+  );
   useEffect(() => {
     if (previous.current === revision) return;
     previous.current = revision;
-    void refresh();
+    refresh();
   }, [revision, refresh]);
   const mode = renderedModeOf(file.path);
   const [renderPreferred, setRenderPreferred] = useRenderPreference(mode, inDialog);
@@ -309,9 +315,6 @@ function OpenedFile({
     if (data?.directory) onFolder(data.path);
   }, [data, onFolder]);
   const kind = previewKind(file.path);
-  // A directory notification might concern a different file. Recreating these
-  // viewers unnecessarily would reset playback or ask for the PDF password again.
-  const keepMedia = !stat.isError && ["audio", "video", "pdf", "font", "archive", "sqlite"].includes(kind);
   const wantsRender =
     view?.target === file ? view.render : file.preview || (renderPreferred && file.line === undefined);
   const rendered = mode !== null && !!wantsRender && data !== undefined && isRenderable(file.path, data.size);
@@ -457,7 +460,8 @@ function OpenedFile({
               kind={kind}
               rendered={rendered}
               wrap={wrap}
-              revision={keepMedia ? (data?.modified_ms ?? revision) : revision}
+              revision={fileVersion(stat, revision)}
+              event={revision}
               onOpenPath={onOpenPath}
               onClose={onBack}
             />
@@ -478,6 +482,7 @@ function Viewer({
   rendered,
   wrap,
   revision,
+  event,
   onOpenPath,
   onClose,
 }: {
@@ -489,6 +494,7 @@ function Viewer({
   rendered: boolean;
   wrap: boolean;
   revision: number;
+  event: number;
   onOpenPath: OpenPath;
   onClose: () => void;
 }) {
@@ -544,7 +550,9 @@ function Viewer({
       file={file}
       uncommitted={uncommitted}
       wrap={wrap}
-      revision={revision}
+      // Windows can keep a file's old time while a program writes it. The other viewers compare the size too.
+      revision={`${revision}:${stat.size}`}
+      event={event}
       onClose={onClose}
     />
   );

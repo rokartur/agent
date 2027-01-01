@@ -52,7 +52,8 @@ pub struct PreviewStat {
     pub size: u64,
     /// A NUL or bytes that are not UTF-8 in the first 8 KiB.
     pub binary: bool,
-    pub modified_ms: Option<f64>,
+    /// When the file last changed: a Unix kernel sets it, so a program that puts back an old modification time shows too.
+    pub changed_ms: Option<f64>,
     pub executable: bool,
 }
 
@@ -152,9 +153,20 @@ fn stat(root: &Path, path: &str) -> Result<PreviewStat, String> {
         directory,
         size: if directory { 0 } else { metadata.len() },
         binary,
-        modified_ms: metadata.modified().ok().and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok()).map(|age| age.as_secs_f64() * 1000.0),
+        changed_ms: changed_ms(&metadata),
         executable: editors::runs_when_opened(&located.absolute, directory, !directory && is_executable(&metadata)),
     })
+}
+
+#[cfg(unix)]
+fn changed_ms(metadata: &std::fs::Metadata) -> Option<f64> {
+    use std::os::unix::fs::MetadataExt;
+    Some(metadata.ctime() as f64 * 1e3 + metadata.ctime_nsec() as f64 / 1e6)
+}
+
+#[cfg(not(unix))]
+fn changed_ms(metadata: &std::fs::Metadata) -> Option<f64> {
+    metadata.modified().ok().and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok()).map(|age| age.as_secs_f64() * 1000.0)
 }
 
 #[cfg(unix)]
@@ -384,6 +396,24 @@ pub async fn open_in_editor(app: crate::shell::AppHandle, store: State<'_, Mutex
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_rewrite_of_the_same_size_and_modification_time_still_changes_the_stat() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("notes.txt");
+        std::fs::write(&path, "one").unwrap();
+        let before = stat(dir.path(), "notes.txt").unwrap();
+        let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+        assert_eq!(stat(dir.path(), "notes.txt").unwrap().changed_ms, before.changed_ms);
+        // Linux moves the time it gives a file in steps of 1 to 10 ms.
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        std::fs::write(&path, "two").unwrap();
+        std::fs::File::options().write(true).open(&path).unwrap().set_modified(modified).unwrap();
+        let after = stat(dir.path(), "notes.txt").unwrap();
+        assert_eq!(after.size, before.size);
+        assert_ne!(after.changed_ms, before.changed_ms);
+    }
 
     #[test]
     fn a_preview_copy_refuses_a_replaced_file_and_keeps_a_concurrent_destination() {

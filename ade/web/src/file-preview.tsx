@@ -439,7 +439,7 @@ export function WorkspaceHtmlDocument({ session, path }: { session: string; path
       key={session + "\0" + path}
       session={session}
       stat={stat.data}
-      revision={stat.data.modified_ms ?? stat.dataUpdatedAt}
+      revision={stat.data.changed_ms ?? stat.dataUpdatedAt}
     />
   );
 }
@@ -548,7 +548,7 @@ export function DatabaseViewer(props: ArchiveProps) {
   return (
     <Suspense fallback={<Loading />}>
       <DatabaseView
-        key={JSON.stringify([props.session, props.stat.path, props.stat.size, props.stat.modified_ms, props.revision])}
+        key={JSON.stringify([props.session, props.stat.path, props.stat.size, props.stat.changed_ms, props.revision])}
         session={props.session}
         stat={props.stat}
         hex={<HexViewer {...props} />}
@@ -562,13 +562,7 @@ export function ArchiveViewer(props: ArchiveProps) {
     return (
       <Suspense fallback={<Loading />}>
         <DiskImageView
-          key={JSON.stringify([
-            props.session,
-            props.stat.path,
-            props.stat.size,
-            props.stat.modified_ms,
-            props.revision,
-          ])}
+          key={JSON.stringify([props.session, props.stat.path, props.stat.size, props.stat.changed_ms, props.revision])}
           session={props.session}
           stat={props.stat}
           hex={<HexViewer {...props} />}
