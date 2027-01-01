@@ -2069,21 +2069,16 @@ export function mayAutoSettle(row: ThreadRow) {
   );
 }
 
-/** A missing or unreadable pull request is not evidence that the thread is finished. */
-export function allPullRequestsClosed(
-  numbers: number[],
-  links: { kind: string; number: number; state: string; error: string }[],
-) {
-  const prs = links.filter((link) => link.kind === "pr");
-  return (
-    numbers.length > 0 &&
-    prs.length === numbers.length &&
-    numbers.every((number) =>
-      prs.some(
-        (link) => link.number === number && !link.error && ["CLOSED", "MERGED"].includes(link.state.toUpperCase()),
-      ),
-    )
-  );
+export type LinkedPulls = Pick<ThreadRow, "id" | "cwd" | "project" | "version"> & { numbers: number[] };
+
+/** A new turn, a move or a changed link invalidates the read. A remote checkout is never opened on this computer. */
+export function pullsToCheck(rows: ThreadRow[], current?: string): LinkedPulls[] {
+  return rows.flatMap((row) => {
+    if (!mayAutoSettle(row) || !row.info || row.info.host !== null || row.id === current) return [];
+    const numbers = row.info.links.flatMap(([kind, number]) => (kind === "pr" ? [number] : []));
+    const { id, cwd, project, version } = row;
+    return numbers.length ? [{ id, cwd, project, version, numbers }] : [];
+  });
 }
 
 /** Count inactivity from the first run on this device so an upgrade does not settle old threads immediately.

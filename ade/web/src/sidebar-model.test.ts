@@ -4,8 +4,10 @@
 import { describe, expect, it } from "vitest";
 import type { Row } from "./ipc";
 import {
+  autoSettleCandidates,
   normalizePrefs,
   prefsPatch,
+  pullsToCheck,
   sectionOf,
   snoozeWakeLabel,
   type SessionView,
@@ -96,6 +98,45 @@ describe("sections", () => {
       const untimed = thread("b", { section: "snoozed", status }, { updated: NOW });
       expect(sectionOf(untimed, NOW, false)).toBe("snoozed");
     }
+  });
+});
+
+describe("automatic settlement", () => {
+  const links: SessionView["links"] = [
+    ["pr", 7],
+    ["issue", 4],
+    ["pr", 8],
+  ];
+
+  it("checks only idle, local, eligible threads and keys the read by the checkout, turn and exact PRs", () => {
+    const rows = [
+      thread("ok", { version: "first", cwd: "/trees/one" }, { links }),
+      thread("current", {}, { links }),
+      thread("remote", {}, { links, host: "elsewhere" }),
+      thread("opted-out", {}, { links, sidebar: { autoSettle: "never" } }),
+      thread("archived", { archived: true }, { links }),
+      thread("pinned", { section: "pinned" }, { links }),
+      thread("issue", {}, { links: [["issue", 7]] }),
+      { ...thread("draft", {}, { links }), draft: true },
+      ...(["waiting", "working", "needs_you", "starting"] as const).map((status) =>
+        thread(status, { status }, { links }),
+      ),
+    ];
+    expect(pullsToCheck(rows, "current")).toEqual([
+      { id: "ok", project: "/work/repo", cwd: "/trees/one", version: "first", numbers: [7, 8] },
+    ]);
+  });
+
+  it("rechecks the row after a read and keeps the separate inactivity rule", () => {
+    const prefs = normalizePrefs({});
+    const choices = [
+      thread("ready", {}, { links }),
+      thread("busy", { status: "working" }, { links }),
+      thread("unlinked"),
+      thread("unreadable", {}, { links }),
+      thread("old", {}, { updated: NOW - 10 * 86_400_000 }),
+    ];
+    expect(autoSettleCandidates(choices, prefs, NOW, 0, ["ready", "busy", "unlinked"])).toEqual(["ready", "old"]);
   });
 });
 

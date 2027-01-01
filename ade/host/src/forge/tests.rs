@@ -89,7 +89,7 @@ impl Lab {
     }
 
     /// A shell script at `path`, copied into place as `fake` does.
-    fn script(&self, path: &Path, text: &str) {
+    pub(super) fn script(&self, path: &Path, text: &str) {
         let from = self.bin.join("script");
         std::fs::write(&from, format!("#!/bin/sh\n{text}\n")).unwrap();
         std::fs::set_permissions(&from, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();

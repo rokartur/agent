@@ -489,6 +489,8 @@ macro_rules! all {
             ade_host::forge::forge_query,
             ade_host::forge::unlink_session,
             ade_host::forge::forge_links,
+            ade_host::forge::settle::forge_closed_pulls,
+            ade_host::forge::settle::forge_cancel_closed_pulls,
             ade_host::ipc::forge_answer_link,
             ade_host::forge::forge_hosts,
             ade_host::forge::forge_github_app,

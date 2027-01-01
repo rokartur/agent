@@ -4,7 +4,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Section } from "./ipc";
 import type { Previous_Serialize, Value, ViewsState_Serialize } from "./sidebar-bindings";
-import type { SessionView } from "./sidebar-model";
+import type { LinkedPulls, SessionView } from "./sidebar-model";
 
 export type ViewsState = Omit<ViewsState_Serialize, "prefs" | "sessions"> & {
   prefs: Record<string, unknown>;
@@ -67,11 +67,38 @@ export async function setPref(key: string, value: unknown) {
   }
 }
 
+/** Filing a thread changes the query key. Spare the remaining threads another poll for 30 s, but never
+ * reuse a positive answer or put partial details in the links panel's cache. */
+export async function closedPulls(linked: LinkedPulls[], signal: AbortSignal, recent: Map<string, number>) {
+  const now = Date.now();
+  for (const [key, until] of recent) if (until <= now) recent.delete(key);
+  const pending = linked.filter((row) => !recent.has(JSON.stringify(row)));
+  if (!pending.length || signal.aborted) return [];
+  const ticket = crypto.randomUUID();
+  const cancel = () => void invoke("forge_cancel_closed_pulls", { ticket }).catch(() => {});
+  signal.addEventListener("abort", cancel);
+  try {
+    const closed: string[] = [];
+    for (let at = 0; at < pending.length && !signal.aborted; at += 100) {
+      const batch = pending.slice(at, at + 100);
+      const ids = await invoke<unknown>("forge_closed_pulls", { linked: batch, ticket }).catch(() => null);
+      if (signal.aborted) return [];
+      for (const row of batch) {
+        if (Array.isArray(ids) && ids.includes(row.id)) closed.push(row.id);
+        else recent.set(JSON.stringify(row), Date.now() + 30_000);
+      }
+    }
+    return signal.aborted ? [] : closed;
+  } finally {
+    signal.removeEventListener("abort", cancel);
+  }
+}
+
 /** Files sessions and merges `patch` into their sidebar state (null removes a key); resolves with how they were. */
 export const updateViews = (
   ids: string[],
   patch: Record<string, unknown>,
-  change: { section?: Section; archived?: boolean; unread?: boolean } = {},
+  change: { section?: Section; archived?: boolean; unread?: boolean; checked?: LinkedPulls[] } = {},
 ) =>
   invoke<Previous[]>("sidebar_views_update", {
     ids,
@@ -79,6 +106,7 @@ export const updateViews = (
     section: change.section ?? null,
     archived: change.archived ?? null,
     unread: change.unread ?? null,
+    ...(change.checked?.length ? { checked: change.checked } : {}),
   });
 
 export const restoreViews = (previous: Previous[]) => invoke("sidebar_views_restore", { previous });

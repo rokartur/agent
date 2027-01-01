@@ -21,6 +21,7 @@ mod pr;
 mod push_hooks;
 mod run;
 mod settings;
+pub mod settle;
 pub(crate) use settings::remove_onepassword;
 #[cfg(all(test, unix))]
 mod host_tests;

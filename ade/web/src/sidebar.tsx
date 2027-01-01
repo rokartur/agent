@@ -10,7 +10,6 @@ import { Button } from "@rokartur/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogPopup } from "@rokartur/ui/dialog";
 import { Menu, MenuCheckboxItem, MenuContent, MenuItem, MenuShortcut, MenuTrigger } from "@rokartur/ui/menu";
 import { useProbeInterval } from "./background-probe";
-import { forgeLinks } from "./forge-ipc";
 import { SegmentedControlList, SegmentedControlRoot } from "@rokartur/ui/segmented-control";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -94,6 +93,7 @@ import {
 import { GroupEditor, GroupPicker, type GroupRequest } from "./sidebar-group-dialogs";
 import {
   attachToDraft,
+  closedPulls,
   deleteSessions,
   previewDeletion,
   isMissingCommand,
@@ -113,8 +113,7 @@ import {
   SETTLED_PAGE_COUNT,
   UNDO_MS,
   adjacentThread,
-  allPullRequestsClosed,
-  mayAutoSettle,
+  pullsToCheck,
   autoSettleCandidates,
   buildItems,
   buildProjectItems,
@@ -1521,34 +1520,20 @@ export function Sidebar(props: Props) {
   }, [parts.nextWakeAt, setNow]);
 
   const since = typeof prefs.extra.sidebarAutoSettleSince === "number" ? prefs.extra.sidebarAutoSettleSince : null;
-  // Key the read by the actual associations. Unlinking or adding a PR while gh runs invalidates that decision.
   const linked = useMemo(() => {
-    if (local || !prefs.autoSettleOnMerge) return [];
-    return [...rowById.values()].flatMap((row) => {
-      if (!mayAutoSettle(row) || !row.info || row.id === current) return [];
-      const numbers = row.info.links.flatMap(([kind, number]) => (kind === "pr" ? [number] : []));
-      return numbers.length ? [{ id: row.id, numbers }] : [];
-    });
-  }, [local, prefs.autoSettleOnMerge, rowById, current]);
+    if (local || props.readOnly || !platformContext().isDesktop || !prefs.autoSettleOnMerge) return [];
+    return pullsToCheck([...rowById.values()], current);
+  }, [local, props.readOnly, prefs.autoSettleOnMerge, rowById, current]);
   const key = ["sidebar-merged", linked];
+  const recent = useRef(new Map<string, number>());
   const interval = useProbeInterval(key, 120_000);
   const closed = useQuery({
     queryKey: key,
     enabled: linked.length > 0,
     refetchInterval: interval,
     gcTime: 0,
-    queryFn: async ({ signal }) => {
-      const completed: string[] = [];
-      // Avoid launching a process per thread all at once. Share recent reads with the links panel.
-      for (const { id, numbers } of linked) {
-        if (signal.aborted) break;
-        const links = await client
-          .fetchQuery({ queryKey: ["forge-links", id], queryFn: () => forgeLinks(id), staleTime: 30_000 })
-          .catch(() => []);
-        if (allPullRequestsClosed(numbers, links)) completed.push(id);
-      }
-      return completed;
-    },
+    retry: false,
+    queryFn: ({ signal }) => closedPulls(linked, signal, recent.current),
   });
   const settling = useRef(new Set<string>());
   const marking = useRef(false);
@@ -1569,14 +1554,20 @@ export function Sidebar(props: Props) {
     );
     if (!ids.length) return;
     for (const id of ids) settling.current.add(id);
-    void updateViews(ids, { settledAt: iso(), autoSettled: true }, { section: "settled" }).then(
-      () => {
-        props.onSettled?.(ids);
+    const checked = linked.filter(({ id }) => ids.includes(id) && closed.data?.includes(id));
+    void updateViews(ids, { settledAt: iso(), autoSettled: true }, { section: "settled", checked }).then(
+      (saved) => {
+        const applied = saved.map(({ id }) => id);
+        if (applied.length !== ids.length) {
+          client.setQueryData(["sidebar-merged", linked], []);
+          for (const id of ids) if (!applied.includes(id)) settling.current.delete(id);
+        }
+        if (applied.length) props.onSettled?.(applied);
         return refresh();
       },
       (error) => setMessage(String(error)),
     );
-  }, [local, prefs, since, rowById, now, current, client, refresh, closed.data, props.onSettled]);
+  }, [local, prefs, since, rowById, now, current, client, refresh, linked, closed.data, props.onSettled]);
 
   const finishing = useRef(new Set<string>());
   useEffect(() => {

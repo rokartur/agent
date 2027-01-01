@@ -478,6 +478,8 @@
     "allow-forge-query",
     "allow-unlink-session",
     "allow-forge-links",
+    "allow-forge-closed-pulls",
+    "allow-forge-cancel-closed-pulls",
     "allow-forge-answer-link",
     "allow-forge-hosts",
     "allow-forge-github-app",
