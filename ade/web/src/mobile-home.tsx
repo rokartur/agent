@@ -10,7 +10,18 @@ import { SearchField } from "@rokartur/ui/search-field";
 import { Textarea } from "@rokartur/ui/textarea";
 import { useToastStack } from "@rokartur/ui/toast-stack";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { Icon } from "./icon";
 import {
   projects,
@@ -107,7 +118,11 @@ export function HomeScreen({ compact = false, create }: { compact?: boolean; cre
   const pending = new Set(useFilings(known?.host.id).map((filing) => filing.session));
   const groups = listing.data?.groups ?? [];
   const [sheet, setSheet] = useState({ id: "", open: false });
-  const sheetRow = rowsOf(listing.data).find((row) => row.id === sheet.id);
+  const openSheet = useCallback((id: string) => setSheet({ id, open: true }), []);
+  const sheetRow = useMemo(
+    () => (sheet.id ? rowsOf(listing.data).find((row) => row.id === sheet.id) : undefined),
+    [listing.data, sheet.id],
+  );
   if (sheet.open && !sheetRow) setSheet({ id: "", open: false });
   const empty = listing.isSuccess && groups.every((group) => !group.rows.length);
   return (
@@ -202,16 +217,7 @@ export function HomeScreen({ compact = false, create }: { compact?: boolean; cre
           group.rows.length > 0 && (
             <section key={group.title} className="m-group" aria-label={group.title || "Sessions"}>
               {group.title && <h2 className="m-group-title">{group.title}</h2>}
-              <ul className="m-rows">
-                {group.rows.map((row) => (
-                  <SessionRow
-                    key={row.id}
-                    row={{ ...row, ago: aged(row.ago, minutes) }}
-                    pending={pending.has(row.id)}
-                    openSheet={() => setSheet({ id: row.id, open: true })}
-                  />
-                ))}
-              </ul>
+              <SessionRows rows={group.rows} minutes={minutes} pending={pending} openSheet={openSheet} />
             </section>
           ),
       )}
@@ -240,6 +246,107 @@ export function HomeScreen({ compact = false, create }: { compact?: boolean; cre
   );
 }
 
+/** Keep both entry points and the focused row's neighbours so Tab and Shift+Tab still work after scrolling away. */
+export function sessionRange(range: Range, focused: number) {
+  const keep = [0, range.count - 1, focused - 1, focused, focused + 1];
+  return [...new Set([...defaultRangeExtractor(range), ...keep])]
+    .filter((index) => index >= 0 && index < range.count)
+    .sort((a, b) => a - b);
+}
+
+export function SessionRows({
+  rows,
+  minutes,
+  pending,
+  openSheet,
+}: {
+  rows: Row[];
+  minutes: number;
+  pending: Set<string>;
+  openSheet: (id: string) => void;
+}) {
+  const list = useRef<HTMLUListElement>(null);
+  const [margin, setMargin] = useState(0);
+  const rowHeight = useRef(62.5);
+  const [focus, setFocus] = useState<string>();
+  const focused = useMemo(() => (focus ? rows.findIndex((row) => row.id === focus) : -1), [focus, rows]);
+  const windowed = rows.length > 40;
+  const virtual = useVirtualizer({
+    enabled: windowed,
+    count: rows.length,
+    getScrollElement: () => list.current?.closest<HTMLElement>(".m-main, .m-split-list") ?? null,
+    getItemKey: useCallback((index: number) => rows[index]!.id, [rows]),
+    estimateSize: () => rowHeight.current,
+    // Keep fractional line heights. A half-pixel rounded up on every row leaves a gap at every divider.
+    measureElement: (node, entry) => entry?.borderBoxSize?.[0]?.blockSize ?? node.getBoundingClientRect().height,
+    useAnimationFrameWithResizeObserver: true,
+    initialRect: { width: 0, height: 640 },
+    scrollMargin: margin,
+    overscan: 6,
+    rangeExtractor: (range) => sessionRange(range, focused),
+  });
+
+  // The search, widgets, offline notices and earlier groups all scroll with the list. Their height can change
+  // without a resize of the viewport, including while a session is open beside the list on a wide screen.
+  useLayoutEffect(() => {
+    const element = list.current;
+    const scroll = virtual.scrollElement;
+    const home = element?.closest(".m-home");
+    if (!element || !scroll || !home) return;
+    const measure = () => {
+      setMargin(element.getBoundingClientRect().top - scroll.getBoundingClientRect().top + scroll.scrollTop);
+      // Both ends stay mounted. When a font change resizes them together, update the unseen rows as well,
+      // or a jump to the bottom stops short as the taller rows come into view.
+      const height = element.firstElementChild?.getBoundingClientRect().height;
+      if (
+        height &&
+        height !== rowHeight.current &&
+        height === element.lastElementChild?.getBoundingClientRect().height
+      ) {
+        rowHeight.current = height;
+        virtual.measure();
+      }
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(home);
+    if (element.firstElementChild) observer.observe(element.firstElementChild);
+    for (const part of home.children) observer.observe(part);
+    return () => observer.disconnect();
+  }, [virtual, rows]);
+
+  const render = (index: number, top?: number) => {
+    const row = rows[index]!;
+    return (
+      <li
+        key={row.id}
+        className="m-row-wrap"
+        data-nested={row.nested || undefined}
+        data-index={index}
+        aria-posinset={index + 1}
+        aria-setsize={rows.length}
+        ref={windowed ? virtual.measureElement : undefined}
+        style={top === undefined ? undefined : { position: "absolute", insetInline: 0, top }}
+        onFocus={() => setFocus(row.id)}
+      >
+        <SessionRow row={row} minutes={minutes} pending={pending.has(row.id)} openSheet={openSheet} />
+      </li>
+    );
+  };
+  return (
+    <ul
+      className="m-rows"
+      role="list"
+      ref={list}
+      style={windowed ? { position: "relative", height: virtual.getTotalSize() } : undefined}
+    >
+      {windowed
+        ? virtual.getVirtualItems().map((item) => render(item.index, item.start - margin))
+        : rows.map((_, index) => render(index))}
+    </ul>
+  );
+}
+
 /** How far a row moves before letting go archives it. */
 const SWIPE = 96;
 
@@ -259,13 +366,23 @@ export function PendingBadge() {
 const archiveRow = (file: ReturnType<typeof useFiling>, row: Row) =>
   file(row, { archived: !row.archived }, row.archived ? "Restored" : "Archived");
 
-function SessionRow({ row, pending, openSheet }: { row: Row; pending: boolean; openSheet: () => void }) {
+const SessionRow = memo(function SessionRow({
+  row,
+  minutes,
+  pending,
+  openSheet,
+}: {
+  row: Row;
+  minutes: number;
+  pending: boolean;
+  openSheet: (id: string) => void;
+}) {
   const canFile = canOperate(useKnown(), "file_sessions");
   const [dx, setDx] = useState(0);
   const drag = useRef<{ x: number; y: number; id: number; horizontal: boolean | null } | null>(null);
   const file = useFiling();
   return (
-    <li className="m-row-wrap" data-nested={row.nested || undefined}>
+    <>
       <div className="m-row-under" aria-hidden data-shown={dx < -8 || undefined}>
         <Icon name={row.archived ? "archive-restore" : "archive"} />
         {row.archived ? "Restore" : "Archive"}
@@ -310,7 +427,7 @@ function SessionRow({ row, pending, openSheet }: { row: Row; pending: boolean; o
         >
           <span className="m-row-title">{row.title || "New session"}</span>
           <span className="m-row-meta">
-            {row.project_label} · {row.agent} · {row.ago}
+            {row.project_label} · {row.agent} · {aged(row.ago, minutes)}
           </span>
         </button>
         {pending && <PendingBadge />}
@@ -322,14 +439,14 @@ function SessionRow({ row, pending, openSheet }: { row: Row; pending: boolean; o
           className="m-icon-button"
           aria-label={`Actions for ${row.title || "New session"}`}
           aria-haspopup="dialog"
-          onClick={openSheet}
+          onClick={() => openSheet(row.id)}
         >
           <Icon name="ellipsis" />
         </button>
       </div>
-    </li>
+    </>
   );
-}
+});
 
 function RowSheet({
   row,
