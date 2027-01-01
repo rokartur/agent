@@ -2852,15 +2852,20 @@ fn a_call_that_was_refused_or_stopped_runs_no_post_tool_use_hook() {
     refused(&mut agent, "Write", write.clone(), None);
     *agent.plan.lock().unwrap() = Plan::Off;
     let (abort, started) = (agent.abort.clone(), agent.cwd.join("started"));
+    if started.try_exists().unwrap() {
+        std::fs::remove_file(&started).unwrap();
+    }
     let esc = std::thread::spawn(move || {
-        while !started.exists() {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !started.is_file() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }
+        let running = started.is_file();
         abort.store(true, Ordering::Relaxed);
+        running
     });
-    refused(&mut agent, "Bash", json!({"command": "touch started; tail -f /dev/null"}), None);
-    assert!(agent.cwd.join("started").exists(), "the command ran until Esc");
-    esc.join().unwrap();
+    refused(&mut agent, "Bash", json!({"command": "touch started && tail -f /dev/null"}), None);
+    assert!(esc.join().unwrap(), "the command started before Esc");
     refused(&mut agent, "Write", write, None);
     drop(agent);
     std::fs::remove_dir_all(&home).unwrap();
