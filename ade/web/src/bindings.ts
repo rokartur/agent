@@ -3996,7 +3996,8 @@ export type PreviewStat_Deserialize = {
 	size: number,
 	/**  A NUL or bytes that are not UTF-8 in the first 8 KiB. */
 	binary: boolean,
-	modified_ms?: number | null,
+	/**  When the file last changed: a Unix kernel sets it, so a program that puts back an old modification time shows too. */
+	changed_ms?: number | null,
 	executable: boolean,
 };
 
@@ -4008,7 +4009,8 @@ export type PreviewStat_Serialize = {
 	size: number,
 	/**  A NUL or bytes that are not UTF-8 in the first 8 KiB. */
 	binary: boolean,
-	modified_ms: number | null,
+	/**  When the file last changed: a Unix kernel sets it, so a program that puts back an old modification time shows too. */
+	changed_ms: number | null,
 	executable: boolean,
 };
 

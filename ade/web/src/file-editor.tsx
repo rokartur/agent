@@ -67,6 +67,7 @@ export function FileEditor({
   uncommitted = false,
   wrap = true,
   revision,
+  event,
   remote,
   onClose,
 }: {
@@ -74,7 +75,9 @@ export function FileEditor({
   file: OpenFile;
   uncommitted?: boolean;
   wrap?: boolean;
-  revision: number;
+  revision: number | string;
+  /** Any change in the folder: a commit leaves the file as it is but not who wrote its lines. */
+  event?: number;
   remote?: RemoteSource;
   onClose: () => void;
 }) {
@@ -109,7 +112,7 @@ export function FileEditor({
       active = false;
       clearTimeout(timer);
     };
-  }, [line, path, ready, revision, session, status, uncommitted, remote, t]);
+  }, [line, path, ready, event, session, status, uncommitted, remote, t]);
   const host = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
   const editor = useRef<OpenEditor | null>(null);
@@ -349,7 +352,7 @@ export function FileEditor({
 
   useEffect(() => {
     if (revision) void reread();
-    // Only a new filesystem event schedules this read.
+    // Only a new version of the file schedules this read.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [revision, ready]);
 
