@@ -210,7 +210,7 @@ impl Provider {
 }
 
 /// Where a remote points: `owner` holds GitLab's nested groups and Azure's `org/project`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, specta::Type)]
 pub struct Remote {
     pub host: String,
     pub owner: String,
@@ -386,11 +386,16 @@ pub fn github_credential(settings: &ForgeSettings, remote: &Remote, var: &dyn Fn
 /// `cli` set up for the repository of `dir`: with the token of the saved reference or of the chosen `gh` login.
 pub fn cli_for(cli: &Cli, dir: &Path, settings: &ForgeSettings) -> Result<Cli, String> {
     let Some(remote) = remote_of(cli, dir) else { return Ok(cli.clone()) };
+    cli_for_remote(cli, dir, settings, &remote)
+}
+
+/// Use the same remote for the account choice and the request, even if the checkout changes meanwhile.
+pub(super) fn cli_for_remote(cli: &Cli, dir: &Path, settings: &ForgeSettings, remote: &Remote) -> Result<Cli, String> {
     if provider_of(&remote.host, settings) != Some(Provider::Github) {
         return Ok(cli.clone());
     }
     let variable = if remote.host == "github.com" || remote.host.ends_with(".ghe.com") { "GH_TOKEN" } else { "GH_ENTERPRISE_TOKEN" };
-    match github_credential(settings, &remote, &|name| cli.var(name), None) {
+    match github_credential(settings, remote, &|name| cli.var(name), None) {
         Credential::Saved(reference) => Ok(cli.with_env(variable, secret(cli, &reference)?)),
         Credential::Account(login) => match account_token(cli, dir, &remote.host, &login) {
             Some(token) => Ok(cli.with_env(variable, token)),

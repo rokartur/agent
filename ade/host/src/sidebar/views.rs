@@ -543,15 +543,21 @@ pub fn sidebar_views_set_pref(store: State<Mutex<Store>>, key: String, value: Va
 #[tauri::command]
 pub fn sidebar_views_update(
     app: AppHandle,
-    store: State<Mutex<Store>>,
-    ids: Vec<String>,
+    mut ids: Vec<String>,
     patch: Map<String, Value>,
     section: Option<Section>,
     archived: Option<bool>,
     unread: Option<bool>,
+    checked: Option<Vec<crate::forge::settle::LinkedPulls>>,
 ) -> Result<Vec<Previous>, String> {
     let (root, before) = {
+        let store = app.state::<Mutex<Store>>();
         let mut store = store.lock().unwrap();
+        if let Some(checked) = checked.filter(|rows| !rows.is_empty()) {
+            // Only the merge rule depends on a forge read. Leave manual filing and the inactivity timer alone.
+            let current = crate::forge::settle::current(&store, &app.state::<crate::ipc::Sessions>(), &checked);
+            ids.retain(|id| !checked.iter().any(|row| row.id == *id) || current.iter().any(|row| row.id == *id));
+        }
         let before = update(&mut store, &ids, &patch, section, archived, unread)?;
         (store.root.clone(), before)
     };
