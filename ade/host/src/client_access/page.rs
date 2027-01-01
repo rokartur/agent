@@ -104,7 +104,7 @@ pub fn serve(context: &Context, head: &Head) -> Response {
                 let hashed = path.starts_with("assets/");
                 let response = Response::bytes(&mime_of(&path, &guessed), bytes)
                     .with("Cache-Control", if hashed { HASHED } else { "no-cache" })
-                    .packed(head, |body| if hashed { context.packed(&path, body) } else { gzip(body) });
+                    .packed(head, |body| if hashed { context.packed(body) } else { gzip(body) });
                 // A page of the bundle gets the page's rules, whichever name it has.
                 if path.ends_with(".html") { response.with("Content-Security-Policy", MOBILE_CSP) } else { response }
             }
@@ -224,7 +224,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let context = context(root.path(), &[("mobile.html", PAIR_JS), ("mobile-sw.js", PAIR_JS), ("assets/a-1.js", PAIR_JS), ("assets/b-1.js", PAIR_CSS), ("assets/a-1.woff2", PAIR_JS)]);
         let gzip = "Accept-Encoding: gzip, br\r\n";
-        // Twice: a hashed file is kept from its first use, under its own name.
+        // Twice, to check both the first response and the cached one.
         for (path, text) in [("/", PAIR_JS), ("/mobile-sw.js", PAIR_JS), ("/client-access/pair.css", PAIR_CSS), ("/assets/a-1.js", PAIR_JS), ("/assets/b-1.js", PAIR_CSS)].repeat(2) {
             let (plain, packed, head) = (get(&context, path), ask(&context, "GET", path, gzip), ask(&context, "HEAD", path, gzip));
             assert_eq!((plain.header("Content-Encoding"), plain.header("Vary")), (None, Some("Accept-Encoding")), "{path}");

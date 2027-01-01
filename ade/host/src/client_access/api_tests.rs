@@ -15,6 +15,25 @@ const HOST: &str = "127.0.0.1:4000";
 const DAY: u64 = 24 * 60 * 60 * 1000;
 const ALL: [Scope; 5] = Scope::ALL;
 
+#[test]
+fn the_bundle_keeps_one_compressed_copy_of_each_distinct_body() {
+    let lab = Lab::new();
+    *lab.context.assets.write().unwrap() = Some(Box::new(|path| {
+        let byte = if path == "assets/B.js" { b'b' } else { b'a' };
+        Some((vec![byte; 4096], "text/javascript".into()))
+    }));
+    let get = |path| {
+        let (status, _, response) = lab.send(request("GET", path).header("Accept-Encoding", "gzip"));
+        assert_eq!(status, 200);
+        assert_eq!(response.header("Content-Encoding"), Some("gzip"));
+        response.body
+    };
+    let first = get("/assets/a.js");
+    assert_eq!(get("/assets/b.js"), first);
+    assert_ne!(get("/assets/B.js"), first);
+    assert_eq!(lab.context.packed.lock().unwrap().len(), 2);
+}
+
 pub(crate) struct Turn {
     id: String,
     text: String,

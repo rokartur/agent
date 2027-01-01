@@ -249,8 +249,8 @@ pub struct Context {
     privacy: Mutex<HashMap<String, bool>>,
     backend: RwLock<Option<Arc<dyn Backend>>>,
     assets: RwLock<Option<Assets>>,
-    /// The bundle's hashed files as they are sent compressed, each made once: at most what the bundle holds of them.
-    packed: Mutex<HashMap<String, Vec<u8>>>,
+    /// One compressed copy per distinct file body in the bundle.
+    packed: Mutex<HashMap<[u8; 32], Vec<u8>>>,
     routes: RwLock<Vec<Arc<dyn Routes>>>,
     /// Told when what the owner's settings show changed: a device paired, connected, left or expired.
     changed: RwLock<Option<Box<dyn Fn() + Send + Sync>>>,
@@ -352,9 +352,11 @@ impl Context {
         self.assets.read().unwrap().as_ref().and_then(|assets| assets(path))
     }
 
-    /// Hashed file `path` of the bundle, compressed. Its name changes with its content, so one kept never goes stale.
-    pub fn packed(&self, path: &str, body: &[u8]) -> Vec<u8> {
-        self.packed.lock().unwrap().entry(path.to_string()).or_insert_with(|| http::gzip(body)).clone()
+    /// The filesystem may accept several names for one file. Only the bytes the bundle supplied matter here.
+    pub fn packed(&self, body: &[u8]) -> Vec<u8> {
+        let digest = ring::digest::digest(&ring::digest::SHA256, body);
+        let key = digest.as_ref().try_into().expect("SHA-256 has 32 bytes");
+        self.packed.lock().unwrap().entry(key).or_insert_with(|| http::gzip(body)).clone()
     }
 
     /// Whether `session` is private, or unknown, which is the same from outside. A private session stays private;
