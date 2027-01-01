@@ -24,6 +24,7 @@ const START_TIMEOUT: Duration = Duration::from_secs(60);
 /// The server pings after 5 s without another line; three missed pings mean the connection is gone.
 const SILENCE: Duration = Duration::from_secs(15);
 const OFFLINE: &str = "The session is offline. Reconnect and try again.";
+const STILL_STOPPING: &str = "The session server is still stopping. Try again in a moment.";
 // An answer accepted by the writer may have reached the server even when its resolution never reaches the window.
 const LOST_ANSWER_ACK: &str = "The connection was lost before the agent confirmed your answer. Check whether the question is still open before trying again.";
 
@@ -85,6 +86,8 @@ struct State {
     replaying: bool,
     /// The window let go; the reader stops instead of reconnecting.
     closed: bool,
+    /// An idle stop was acknowledged, but the server outlived the exit deadline.
+    exit_pending: bool,
     /// Held while `stop_if_idle` waits for its answer. The state itself stays free: a server that hangs takes 2 s.
     asking: Arc<Mutex<()>>,
 }
@@ -362,6 +365,15 @@ impl Attach {
         self.state.lock().unwrap().closed
     }
 
+    /// A closed connection can be replaced unless a new start could rediscover the retiring server.
+    pub fn ready_to_restart(&self) -> Result<bool, String> {
+        let state = self.state.lock().unwrap();
+        if state.exit_pending && alive(state.server as u32) {
+            return Err(STILL_STOPPING.into());
+        }
+        Ok(state.closed)
+    }
+
     /// Whether the history the server sent on connecting is over, so what comes now is new.
     pub fn follows(&self) -> Result<bool, String> {
         let state = self.state.lock().unwrap();
@@ -485,10 +497,10 @@ impl Attach {
     /// until then the next start would find it by its card. Gives the hash of the journal when this window has all of it,
     /// so that the next server need not send the history again.
     pub fn stop_if_idle(&self, session: &str) -> Result<Option<String>, String> {
-        self.stop_idle_in(&std::env::home_dir().ok_or("No home directory.")?, session)
+        self.stop_idle_in(&std::env::home_dir().ok_or("No home directory.")?, session, START_TIMEOUT)
     }
 
-    fn stop_idle_in(&self, home: &Path, session: &str) -> Result<Option<String>, String> {
+    fn stop_idle_in(&self, home: &Path, session: &str, exit_timeout: Duration) -> Result<Option<String>, String> {
         let asking = self.state.lock().unwrap().asking.clone();
         let answer = asking.lock().unwrap();
         let (pid, resume) = self.ask_to_stop(home, "stop_if_idle", session)?;
@@ -501,8 +513,12 @@ impl Attach {
             resume["journal"].as_str().filter(|_| state.seq.is_some() && state.seq == resume["seq"].as_u64()).map(String::from)
         };
         drop(answer);
-        let deadline = Instant::now() + START_TIMEOUT;
-        while alive(pid) && Instant::now() < deadline {
+        let deadline = Instant::now() + exit_timeout;
+        while alive(pid) {
+            if Instant::now() >= deadline {
+                self.state.lock().unwrap().exit_pending = true;
+                return Err(STILL_STOPPING.into());
+            }
             std::thread::sleep(Duration::from_millis(10));
         }
         Ok(journal)
@@ -1504,7 +1520,8 @@ mod tests {
         std::fs::create_dir_all(home.path().join(".agents/serve")).unwrap();
         let attach = Attach::unanswered("s1");
         let pid = attach.server();
-        assert!(attach.stop_idle_in(home.path(), "s1").is_err() && !attach.closed(), "no server");
+        assert!(attach.stop_idle_in(home.path(), "s1", START_TIMEOUT).is_err() && !attach.closed(), "no server");
+        assert_eq!(attach.ready_to_restart(), Ok(false));
         let listener = local_socket::bind(&socket(home.path(), pid)).unwrap();
         let ask = |reply: &'static str| {
             let listener = listener.try_clone().unwrap();
@@ -1515,7 +1532,7 @@ mod tests {
                 let _ = writeln!(&stream, "{reply}");
                 serde_json::from_str::<Value>(&hello).unwrap()
             });
-            (attach.stop_idle_in(home.path(), "s1"), server.join().unwrap())
+            (attach.stop_idle_in(home.path(), "s1", START_TIMEOUT), server.join().unwrap())
         };
         // An older server answers the unknown hello with an error; one that crashes says nothing.
         for reply in [r#"{"error":"The hello carries no terminal size."}"#, "", r#"{"stopped":{"session":"s2","pid":1}}"#] {
@@ -1528,6 +1545,7 @@ mod tests {
         attach.state.lock().unwrap().pending.clear();
         let (stopped, hello) = ask(STOPPED);
         assert_eq!((stopped, attach.closed()), (Ok(None), true));
+        assert_eq!(attach.ready_to_restart(), Ok(true));
         assert_eq!(hello, json!({"protocol":PROTOCOL,"stop_if_idle":{"session":"s1","pid":pid},"client":0,"generation":7}));
 
         // The last line the server sent is not the last one this window has.
@@ -1541,6 +1559,81 @@ mod tests {
     }
 
     #[test]
+    fn a_server_that_acknowledges_a_stop_but_stays_alive_cannot_be_reattached() {
+        let home = tempfile::tempdir().unwrap();
+        let attach = Attach::unanswered("stopping");
+        // The child stays alive until wait closes its input. Keep the card and socket through both checks.
+        let mut child = Command::new("cat").stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+        let pid = child.id();
+        attach.state.lock().unwrap().server = u64::from(pid);
+        let target = json!({"session":"stopping","pid":pid});
+        std::fs::create_dir_all(home.path().join(".agents/serve")).unwrap();
+        let peers = home.path().join(".agents/peers");
+        std::fs::create_dir_all(&peers).unwrap();
+        std::fs::write(peers.join("worker.json"), target.to_string()).unwrap();
+        let listener = local_socket::bind(&socket(home.path(), pid)).unwrap();
+        let stopped = std::thread::scope(|scope| {
+            let question = scope.spawn(|| attach.stop_idle_in(home.path(), "stopping", Duration::ZERO));
+            let (stream, _) = listener.accept().unwrap();
+            let mut hello = String::new();
+            BufReader::new(&stream).read_line(&mut hello).unwrap();
+            assert_eq!(serde_json::from_str::<Value>(&hello).unwrap()["stop_if_idle"], target);
+            writeln!(&stream, "{}", json!({"stopped":target})).unwrap();
+            question.join().unwrap()
+        });
+        assert_eq!(running(home.path(), "stopping"), Some(pid));
+        assert_eq!(stopped, Err(STILL_STOPPING.into()));
+        assert!(attach.closed());
+        assert_eq!(attach.ready_to_restart(), Err(STILL_STOPPING.into()));
+        assert!(child.wait().unwrap().success());
+        assert_eq!(running(home.path(), "stopping"), None);
+        assert_eq!(attach.ready_to_restart(), Ok(true));
+    }
+
+    /// A phone gets every record the window gets, so a history that came again would hold up the first reply on it.
+    #[test]
+    fn a_window_that_has_the_journal_gets_a_turn_that_began_meanwhile_and_no_history() {
+        let home = tempfile::tempdir().unwrap();
+        for folder in ["serve", "peers"] {
+            std::fs::create_dir_all(home.path().join(".agents").join(folder)).unwrap();
+        }
+        let pid = std::process::id();
+        std::fs::write(home.path().join(format!(".agents/peers/{pid}.json")), json!({"pid": pid, "session": "s1"}).to_string()).unwrap();
+        let listener = local_socket::bind(&socket(home.path(), pid)).unwrap();
+        let (events, received) = async_channel::unbounded();
+        std::thread::scope(|scope| {
+            let server = scope.spawn(|| {
+                let (stream, _) = listener.accept().unwrap();
+                let mut hello = String::new();
+                BufReader::new(&stream).read_line(&mut hello).unwrap();
+                for line in [
+                    json!({"server": pid, "client": 1, "generation": 7, "capabilities": ["events", "session_controls"]}),
+                    json!({"session": "s1", "replay": false}),
+                    json!({"seq": 5}),
+                    json!({"seq": 6, "update": {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "now"}}}),
+                    json!({"seq": 7, "turn": "start"}),
+                    json!({"live": true}),
+                ] {
+                    writeln!(&stream, "{line}").unwrap();
+                }
+                (stream, serde_json::from_str::<Value>(&hello).unwrap())
+            });
+            let command = ["agent".to_string(), "serve".to_string()];
+            let client = Client { mirror: true, journal: Some("sha256:a"), ..Client::default() };
+            let attach = start_in(home.path().into(), &command, "/tmp", "s1", events, client).unwrap();
+            let (_stream, hello) = server.join().unwrap();
+            assert_eq!(hello["resume"], json!({"journal": "sha256:a"}));
+            let mut seen = Vec::new();
+            while !matches!(seen.last(), Some(Event::Link { up: true })) {
+                seen.push(received.recv_blocking().unwrap());
+            }
+            assert!(matches!(&seen[..], [Event::Started { .. }, Event::User { text, .. }, Event::TurnStart, Event::Link { .. }] if text == "now"), "{seen:?}");
+            assert_eq!(attach.state.lock().unwrap().seq, Some(7), "the next stop compares it");
+            attach.close();
+        });
+    }
+
+    #[test]
     fn a_server_that_hangs_holds_up_only_the_question() {
         let home = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(home.path().join(".agents/serve")).unwrap();
@@ -1548,7 +1641,7 @@ mod tests {
         // Connects through the backlog, as to a stopped process, and never answers.
         let _hung = local_socket::bind(&socket(home.path(), attach.server())).unwrap();
         std::thread::scope(|scope| {
-            let question = scope.spawn(|| attach.stop_idle_in(home.path(), "s1"));
+            let question = scope.spawn(|| attach.stop_idle_in(home.path(), "s1", START_TIMEOUT));
             let mut slowest = Duration::ZERO;
             let mut looks = 0;
             while !question.is_finished() {
