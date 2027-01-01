@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ring::digest::{Context, Digest, SHA256};
@@ -10,6 +10,8 @@ use ring::digest::{Context, Digest, SHA256};
 const KEEP_DAYS: u64 = 30;
 /// Index bytes, about 1,600 files: below that, hashing every file costs less than the checks of a kept index.
 const KEEP_INDEX_FROM: u64 = if cfg!(test) { 1 } else { 128 * 1024 };
+/// A filter such as Git LFS can write more to the disk than git stores.
+const SPARE_ROOM: u64 = 1 << 30;
 /// FAT rounds an mtime down to 2 s.
 const MTIME_STEP: Duration = Duration::from_secs(2);
 
@@ -34,6 +36,8 @@ pub struct Snapshots {
 pub struct Change {
     pub before: Option<String>,
     pub after: Option<String>,
+    /// Git's mode of `before`, empty where there is none.
+    pub before_mode: String,
     /// False when it is a folder on both sides.
     file: bool,
 }
@@ -338,6 +342,7 @@ impl Snapshots {
                 let change = files.entry(path.to_string()).or_default();
                 if from_mode != "000000" {
                     change.before = Some(from_id.to_string());
+                    change.before_mode = from_mode.to_string();
                 }
                 if to_mode != "000000" {
                     change.after = Some(to_id.to_string());
@@ -352,7 +357,37 @@ impl Snapshots {
 
     /// The unified diff of `path` between two trees, empty when it is the same in both.
     pub fn diff(&self, from: &str, to: &str, path: &str) -> Result<String, String> {
-        self.git(&["diff", "--no-color", "--no-ext-diff", "--no-renames", from, to, "--", path])
+        self.git(&["--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", "--no-renames", from, to, "--", path])
+    }
+
+    /// The diff `diff` gives, for every file that differs between two trees at once, by path.
+    /// An error when the answer has another number of patches than files, as when a textconv hides a change.
+    pub fn diffs(&self, from: &str, to: &str) -> Result<HashMap<String, String>, String> {
+        // A submodule named by the user's `diff.submodule` would add lines that belong to no patch.
+        let output = self.git(&["diff", "--no-color", "--no-ext-diff", "--no-renames", "--submodule=short", "--raw", "-p", "-z", from, to])?;
+        let mut rest = output.as_str();
+        let mut files = Vec::new();
+        while let Some(record) = rest.strip_prefix(':') {
+            let [fields, path, next] = record.splitn(3, '\0').collect::<Vec<_>>()[..] else { return Err("git diff stopped halfway".into()) };
+            // A file that became a symlink has two patches: a deletion and a creation.
+            files.push((path, if fields.ends_with('T') { 2 } else { 1 }));
+            rest = next;
+        }
+        // A patch starts every line of a file's text with a space, `+`, `-` or `\`, and escapes a line break in a name.
+        let text = rest.replacen('\0', "\n", 1);
+        let mut patches = text.split("\ndiff --git ").skip(1);
+        let mut diffs = HashMap::new();
+        for (path, count) in files {
+            let patches: Vec<String> = patches.by_ref().take(count).map(|patch| format!("diff --git {patch}")).collect();
+            if patches.len() < count {
+                return Err(format!("git diff has no patch for {path}"));
+            }
+            diffs.insert(path.to_string(), patches.join("\n").trim_end_matches('\n').to_string());
+        }
+        if patches.next().is_some() {
+            return Err("git diff has more patches than files".into());
+        }
+        Ok(diffs)
     }
 
     /// The id of each of `paths` that `tree` holds.
@@ -376,17 +411,44 @@ impl Snapshots {
         command
     }
 
-    /// Whether the work tree's ignore rules, as they are on disk now, ignore `path`.
-    pub fn ignored(&self, path: &str) -> Result<bool, String> {
-        let output = self.command(&["check-ignore", "-q", "--no-index", "--", path]).output().map_err(|e| format!("Cannot run git: {e}"))?;
-        match output.status.code() {
-            Some(0) => Ok(true),
-            Some(1) => Ok(false),
-            _ => Err(String::from_utf8_lossy(&output.stderr).trim().to_string()),
+    /// Those of `paths` that the work tree's ignore rules, as they are on disk now, ignore.
+    pub fn ignored(&self, paths: &[&str]) -> Result<HashSet<String>, String> {
+        let input: String = paths.iter().flat_map(|path| [*path, "\0"]).collect();
+        let output = output_with_input(&mut self.command(&["check-ignore", "--no-index", "-z", "--stdin"]), input.as_bytes())?;
+        // 1: it ignores none of them.
+        if !matches!(output.status.code(), Some(0 | 1)) {
+            return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
         }
+        Ok(String::from_utf8_lossy(&output.stdout).split_terminator('\0').map(String::from).collect())
     }
 
-    /// Writes `path` as it is in `tree`.
+    /// Whether `path` is a folder on disk, not a link to one.
+    pub fn is_folder(&self, path: &str) -> bool {
+        self.work_tree.join(path).symlink_metadata().is_ok_and(|file| file.is_dir())
+    }
+
+    /// Stores a tree of `entries`, lines of `update-index --index-info` that end in a NUL: alone, or put in place in what `take` stored last.
+    pub fn tree(&self, entries: &str, in_last: bool) -> Result<String, String> {
+        let index = self.index.with_extension("entries");
+        let _ = std::fs::remove_file(&index);
+        if in_last {
+            std::fs::copy(&self.index, &index).map_err(|e| format!("Cannot copy {}: {e}", self.index.display()))?;
+        }
+        run_with_input(self.command(&["update-index", "-z", "--index-info"]).env("GIT_INDEX_FILE", &index), entries.as_bytes())?;
+        run(self.command(&["write-tree"]).env("GIT_INDEX_FILE", &index))
+    }
+
+    pub fn free_space(&self) -> Option<u64> {
+        crate::process::free_space(&self.work_tree)
+    }
+
+    /// Whether `free` bytes hold every file of `tree`, with `SPARE_ROOM` left.
+    pub fn fits(&self, tree: &str, free: Option<u64>) -> bool {
+        let (Some(free), Ok(files)) = (free, self.git(&["ls-tree", "-r", "-l", tree])) else { return false };
+        files.lines().filter_map(|file| file.split_whitespace().nth(3)?.parse::<u64>().ok()).sum::<u64>() + SPARE_ROOM <= free
+    }
+
+    /// Writes `path` as it is in `tree`; git goes on after a file it cannot write, and then this names every such file.
     pub fn checkout(&self, tree: &str, path: &str) -> Result<(), String> {
         self.git(&["--literal-pathspecs", "checkout", tree, "--", path]).map(|_| ())
     }
@@ -405,7 +467,7 @@ impl Snapshots {
         // Asked before the first `take`, which would make the store.
         self.init()?;
         self.copy_exclude()?;
-        Ok(!self.ignored(&relative.to_string_lossy())?)
+        Ok(self.ignored(&[&relative.to_string_lossy()])?.is_empty())
     }
 
     /// Stores one file `take` leaves out and returns its blob id, None when it does not exist.
@@ -579,14 +641,18 @@ fn ids(git: impl Fn() -> Command, tree: &str, paths: &[&str]) -> Result<HashMap<
 }
 
 /// The input goes in from its own thread: git answers before it has read all of it, and both pipes can fill up.
-fn run_with_input(command: &mut Command, input: &[u8]) -> Result<Vec<u8>, String> {
+fn output_with_input(command: &mut Command, input: &[u8]) -> Result<Output, String> {
     let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("Cannot run git: {e}"))?;
     let mut stdin = child.stdin.take().expect("stdin is piped");
     let output = std::thread::scope(|scope| {
         scope.spawn(move || stdin.write_all(input));
         child.wait_with_output()
     });
-    let output = output.map_err(|e| format!("Cannot run git: {e}"))?;
+    output.map_err(|e| format!("Cannot run git: {e}"))
+}
+
+fn run_with_input(command: &mut Command, input: &[u8]) -> Result<Vec<u8>, String> {
+    let output = output_with_input(command, input)?;
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
     }
@@ -637,6 +703,20 @@ pub(super) mod tests {
         let state = [std::fs::read_to_string(work.join("a[b].txt")).unwrap(), std::fs::read_to_string(work.join("ab.txt")).unwrap()];
         std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(state, ["v1", "user"]);
+    }
+
+    #[test]
+    fn a_tree_fits_only_with_room_to_spare() {
+        let _index = SNAPSHOT_INDEX.lock().unwrap();
+        let (root, work) = git_work("agent-snapshot-room");
+        std::fs::create_dir(work.join("d")).unwrap();
+        std::fs::write(work.join("a b"), "12345").unwrap();
+        std::fs::write(work.join("d/c"), "123").unwrap();
+        let snapshots = Snapshots::open(&root, &work).unwrap();
+        let tree = snapshots.take().unwrap();
+        let fits = [None, Some(SPARE_ROOM + 7), Some(SPARE_ROOM + 8)].map(|free| snapshots.fits(&tree, free));
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(fits, [false, false, true]);
     }
 
     #[test]

@@ -2,6 +2,11 @@ use super::*;
 
 const SNAPSHOT_FAILED: &str = "File snapshot failed, a rewind will not restore files from this tool call";
 
+/// Git's mode of a folder.
+const FOLDER: &str = "040000";
+/// Making and using one tree takes up to four git processes, so fewer files than this are not slower with one process each.
+const ONE_TREE_FROM: usize = 5;
+
 /// A user prompt the conversation can go back to.
 #[derive(Debug, PartialEq)]
 pub struct RewindPoint {
@@ -180,14 +185,40 @@ pub(super) fn session_changes(snapshots: &Snapshots, checkpoints: &[Checkpoint])
         return Ok(Vec::new());
     }
     let now = snapshots.take()?;
+    // Any file it leaves out, all of them after an error, gets its own `git diff` below.
+    let mut diffs = diffs_at_once(snapshots, &changed, &now).unwrap_or_default();
     let mut changes = Vec::new();
     for (path, change) in changed {
-        let diff = snapshots.diff(change.tree, &now, &path)?;
+        let diff = match diffs.remove(&path) {
+            Some(diff) => diff,
+            None => snapshots.diff(change.tree, &now, &path)?,
+        };
         if !diff.is_empty() {
             changes.push(FileChange { path, diff });
         }
     }
     Ok(changes)
+}
+
+/// The diffs of the paths that are plain files before and `now`: git shows a folder's files under the folder's own path too, and a submodule as the user set it.
+fn diffs_at_once(snapshots: &Snapshots, changed: &BTreeMap<String, ChangedPath>, now: &str) -> Result<HashMap<String, String>, String> {
+    // The paths come from different trees, so one can be a file in its own and a folder in another's.
+    let folders: HashSet<&Path> = changed.keys().flat_map(|path| Path::new(path).ancestors().skip(1)).collect();
+    let files: Vec<_> = changed.iter().filter(|(path, change)| !matches!(change.before_mode.as_str(), FOLDER | "160000") && !folders.contains(Path::new(path)) && !snapshots.is_folder(path)).collect();
+    if files.len() < ONE_TREE_FROM {
+        return Ok(HashMap::new());
+    }
+    let entries: String = files.iter().map(index_entry).collect();
+    let mut diffs = snapshots.diffs(&snapshots.tree(&entries, true)?, now)?;
+    Ok(files.into_iter().map(|(path, _)| (path.clone(), diffs.remove(path).unwrap_or_default())).collect())
+}
+
+/// The path as it was before, for `Snapshots::tree`; mode 0 takes it out.
+fn index_entry((path, change): &(&String, &ChangedPath)) -> String {
+    match &change.before {
+        Some(id) => format!("{} {id}\t{path}\0", change.before_mode),
+        None => format!("0 {}\t{path}\0", "0".repeat(change.tree.len())),
+    }
 }
 
 /// Files a rewind put back, and files it left alone: changed after the agent last wrote them, or moved by a commit HEAD still points at.
@@ -213,8 +244,9 @@ pub(super) fn restore_files(snapshots: &Snapshots, checkpoints: &[Checkpoint], f
         _ => None,
     };
     let current = snapshots.ids(&snapshots.take()?, &paths)?;
-    let mut deletions = Vec::new();
-    for (path, ChangedPath { tree, before, after }) in &changed {
+    let (mut restores, mut deletions) = (Vec::new(), Vec::new());
+    for (path, change) in &changed {
+        let ChangedPath { before, after, .. } = change;
         let current = current.get(path);
         if current != after.as_ref() {
             files.kept.push(path.clone());
@@ -226,23 +258,52 @@ pub(super) fn restore_files(snapshots: &Snapshots, checkpoints: &[Checkpoint], f
         if head_move.as_ref().is_some_and(|(old, new)| before.as_ref() == old.get(path) && current == new.get(path)) {
             files.kept.push(path.clone());
         } else if before.is_none() {
-            deletions.push(path);
+            deletions.push(path.as_str());
         } else {
-            snapshots.checkout(tree, path)?;
-            files.restored.push(path.clone());
+            restores.push((path, change));
         }
+    }
+    // One git process reads `.gitattributes` once, and those of a folder's tree come with the folder.
+    let alone = |(path, change): &(&String, &ChangedPath)| change.before_mode == FOLDER || is_named(path, ".gitattributes");
+    for batch in restores.chunk_by(|a, b| !alone(a) && !alone(b)) {
+        let entries: String = batch.iter().map(index_entry).collect();
+        let tree = if batch.len() < ONE_TREE_FROM { None } else { Some(snapshots.tree(&entries, false)?) };
+        // Git goes on when a write fails, so a disk that fills up would leave every later file cut short, not only one.
+        match tree.filter(|tree| snapshots.fits(tree, snapshots.free_space())) {
+            Some(tree) => snapshots.checkout(&tree, ".")?,
+            None => {
+                for (path, change) in batch {
+                    snapshots.checkout(change.tree, path)?;
+                }
+            }
+        }
+        files.restored.extend(batch.iter().map(|(path, _)| path.to_string()));
     }
     // Snapshots skip ignored files, so a path missing from `before` may have been ignored then (an unignored `.env`).
     // Asked after the restores above, so the ignore files are as they were before.
-    for path in deletions {
-        if snapshots.ignored(path)? {
-            files.kept.push(path.clone());
-        } else {
-            snapshots.delete(path)?;
-            files.restored.push(path.clone());
+    // A deleted `.gitignore` no longer rules the paths after it.
+    for batch in deletions.split_inclusive(|path| is_named(path, ".gitignore")) {
+        let all = snapshots.ignored(batch);
+        for path in batch {
+            // One path git gives no answer for, as one behind a link, leaves the others without theirs.
+            let ignored = match &all {
+                Ok(all) => all.contains(*path),
+                Err(_) => !snapshots.ignored(&[path])?.is_empty(),
+            };
+            if ignored {
+                files.kept.push(path.to_string());
+            } else {
+                snapshots.delete(path)?;
+                files.restored.push(path.to_string());
+            }
         }
     }
     Ok(files)
+}
+
+/// A disk that ignores case reads `.GITIGNORE` as `.gitignore`.
+fn is_named(path: &str, name: &str) -> bool {
+    path.rsplit('/').next().is_some_and(|file| file.eq_ignore_ascii_case(name))
 }
 
 /// Saves each target the work tree snapshots leave out, with its blob id from before the tool call.
@@ -280,6 +341,7 @@ fn restore_files_left_out(snapshots: &Snapshots, file_checkpoints: &[FileCheckpo
 struct ChangedPath<'a> {
     tree: &'a str,
     before: Option<String>,
+    before_mode: String,
     after: Option<String>,
 }
 
@@ -288,7 +350,7 @@ fn changed_paths<'a>(snapshots: &Snapshots, checkpoints: impl IntoIterator<Item 
     let mut changed = BTreeMap::new();
     for ((tree, _), files) in pairs.iter().zip(snapshots.changed(&pairs)?) {
         for (path, change) in files {
-            let first = changed.entry(path).or_insert(ChangedPath { tree, before: change.before, after: None });
+            let first = changed.entry(path).or_insert(ChangedPath { tree, before: change.before, before_mode: change.before_mode, after: None });
             first.after = change.after;
         }
     }
@@ -335,6 +397,167 @@ mod tests {
         });
         std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(started[0], started[1]);
+    }
+
+    #[test]
+    fn many_changed_files_start_no_more_git_processes_than_a_few() {
+        let _index = SNAPSHOT_INDEX.lock().unwrap();
+        let started = [10, 40].map(|count| {
+            let (root, work) = git_work("agent-rewind-wide");
+            let names: Vec<String> = (10..10 + count).map(|n| format!("{n}.txt")).collect();
+            let (old, new) = names.split_at(count / 2);
+            old.iter().for_each(|name| std::fs::write(work.join(name), "v1").unwrap());
+            let snapshots = Snapshots::open(&root, &work).unwrap();
+            let edits = [old, new].map(|names| tool_call(&snapshots, || names.iter().for_each(|name| std::fs::write(work.join(name), "v2").unwrap())));
+            STARTED.set(0);
+            let changes = session_changes(&snapshots, &edits).unwrap();
+            let outcome = restore_files(&snapshots, &edits, &[], 0).unwrap();
+            let started = STARTED.get();
+            let texts: Vec<_> = names.iter().map(|name| std::fs::read_to_string(work.join(name)).ok()).collect();
+            std::fs::remove_dir_all(&root).unwrap();
+            assert_eq!(changes.iter().map(|change| &change.path).collect::<Vec<_>>(), names.iter().collect::<Vec<_>>());
+            assert_eq!(outcome, RestoredFiles { restored: names.clone(), kept: Vec::new() });
+            assert!(texts[..count / 2].iter().all(|text| text.as_deref() == Some("v1")) && texts[count / 2..].iter().all(Option::is_none));
+            started
+        });
+        assert_eq!(started[0], started[1]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn changes_shows_for_each_of_many_files_the_diff_git_gives_for_it_alone() {
+        let _index = SNAPSHOT_INDEX.lock().unwrap();
+        let (root, work) = git_work("agent-changes-many");
+        let write = |name: &str, text: &str| std::fs::write(work.join(name), text).unwrap();
+        for name in ["*.txt", "a.txt", "binary", "file", "gone", "link", "mode", "new\nline", "patch", "swap"] {
+            write(name, "v1\n\n\n");
+        }
+        write(".gitattributes", "a.txt diff=hide\n");
+        let folder = |name: &str| std::fs::create_dir(work.join(name)).unwrap();
+        folder("folder");
+        write("folder/f", "v1");
+        folder("sub");
+        assert!(crate::process::command("git").arg("-C").arg(work.join("sub")).args(["init", "-q"]).status().unwrap().success());
+        write("sub/s", "v1");
+        commit(&work.join("sub"), "v1");
+        let snapshots = Snapshots::open(&root, &work).unwrap();
+        let first = tool_call(&snapshots, || {
+            write("*.txt", "v2\n\n\n");
+            write("a.txt", "v2");
+            write("binary", "\0");
+            write("new\nline", "v2");
+            write("patch", "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n");
+            write("created", "v2");
+            write("turned", "v2");
+            std::fs::remove_file(work.join("swap")).unwrap();
+        });
+        // The user's own: "swap" is a file before the first call and a folder before the second.
+        folder("swap");
+        write("swap/u", "user");
+        let second = tool_call(&snapshots, || {
+            for name in ["file", "gone", "link", "folder/f"] {
+                std::fs::remove_file(work.join(name)).unwrap();
+            }
+            for name in ["folder", "sub", "swap"] {
+                std::fs::remove_dir_all(work.join(name)).unwrap();
+            }
+            write("folder", "v2");
+            folder("file");
+            write("file/f", "v2");
+            std::os::unix::fs::symlink("a.txt", work.join("link")).unwrap();
+            crate::process::make_executable(&work.join("mode")).unwrap();
+        });
+        std::fs::remove_file(work.join("turned")).unwrap();
+        folder("turned");
+        write("turned/u", "user");
+        let edits = [first, second];
+        let both = || {
+            let now = snapshots.take().unwrap();
+            let alone = changed_paths(&snapshots, &edits).unwrap().into_iter().map(|(path, change)| (snapshots.diff(change.tree, &now, &path).unwrap(), path)).filter(|(diff, _)| !diff.is_empty());
+            let shown = session_changes(&snapshots, &edits).unwrap().into_iter().map(|change| (change.diff, change.path));
+            (shown.collect::<Vec<_>>(), alone.collect::<Vec<_>>())
+        };
+        let mut results = vec![both()];
+        let store = std::fs::read_dir(root.join(".agents/snapshots")).unwrap().next().unwrap().unwrap().path();
+        // The user's: the first gives a submodule a line and no patch, the second hides that a.txt changed.
+        for setting in [["diff.submodule", "log"], ["diff.hide.textconv", "true"]] {
+            assert!(crate::process::command("git").arg("--git-dir").arg(&store).arg("config").args(setting).status().unwrap().success());
+            results.push(both());
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!([0, 1, 2].map(|n| results[n].0.len()), [17, 17, 16]);
+        for (shown, alone) in results {
+            assert_eq!(shown, alone);
+        }
+    }
+
+    #[test]
+    fn rewind_of_many_files_follows_the_rule_files_it_puts_back_or_deletes() {
+        let _index = SNAPSHOT_INDEX.lock().unwrap();
+        let (root, work) = git_work("agent-rewind-rules");
+        let texts = ["1.txt", "2.txt", "3.txt", "4.txt", "5.txt"];
+        let write = |name: &str, text: &str| std::fs::write(work.join(name), text).unwrap();
+        texts.iter().chain(&["!first"]).for_each(|name| write(name, "v1\n"));
+        write(".gitattributes", "# nothing\n");
+        let snapshots = Snapshots::open(&root, &work).unwrap();
+        let edits = [
+            tool_call(&snapshots, || write("new.log", "x")),
+            tool_call(&snapshots, || {
+                texts.iter().chain(&["!first"]).for_each(|name| write(name, "v2\n"));
+                write(".gitattributes", "*.txt eol=crlf\n");
+                write(".gitignore", "*.log\n");
+            }),
+        ];
+        let outcome = restore_files(&snapshots, &edits, &[], 0).unwrap();
+        let restored = texts.map(|name| std::fs::read_to_string(work.join(name)).unwrap());
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(outcome, files(&["!first", ".gitattributes", "1.txt", "2.txt", "3.txt", "4.txt", "5.txt", ".gitignore", "new.log"], &[]));
+        assert_eq!(restored, ["v1\n"; 5]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rewind_puts_back_the_other_files_when_one_folder_cannot_be_written() {
+        use std::os::unix::fs::PermissionsExt;
+        let _index = SNAPSHOT_INDEX.lock().unwrap();
+        let (root, work) = git_work("agent-rewind-denied");
+        let names = ["a", "b", "locked/f", "y", "z"];
+        std::fs::create_dir(work.join("locked")).unwrap();
+        let write = |text: &str| names.iter().for_each(|name| std::fs::write(work.join(name), text).unwrap());
+        write("v1");
+        let snapshots = Snapshots::open(&root, &work).unwrap();
+        let edit = tool_call(&snapshots, || write("v2"));
+        let lock = |mode: u32| std::fs::set_permissions(work.join("locked"), std::fs::Permissions::from_mode(mode)).unwrap();
+        lock(0o555);
+        let error = restore_files(&snapshots, &[edit], &[], 0).unwrap_err();
+        lock(0o755);
+        let texts = names.map(|name| std::fs::read_to_string(work.join(name)).unwrap());
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(error.contains("locked/f"), "{error}");
+        assert_eq!(texts, ["v1", "v1", "v2", "v1", "v1"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rewind_deletes_the_other_new_files_and_nothing_behind_a_link_it_put_back() {
+        let _index = SNAPSHOT_INDEX.lock().unwrap();
+        let (root, work) = git_work("agent-rewind-link");
+        let (outside, link) = (root.join("outside"), work.join("link"));
+        std::fs::create_dir(&outside).unwrap();
+        std::fs::write(outside.join("f"), "outside").unwrap();
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        let snapshots = Snapshots::open(&root, &work).unwrap();
+        let edit = tool_call(&snapshots, || {
+            std::fs::remove_file(&link).unwrap();
+            std::fs::create_dir(&link).unwrap();
+            std::fs::write(link.join("f"), "agent").unwrap();
+            std::fs::write(work.join("a"), "agent").unwrap();
+        });
+        let error = restore_files(&snapshots, &[edit], &[], 0).unwrap_err();
+        let (target, text, new) = (std::fs::read_link(&link), std::fs::read_to_string(outside.join("f")), work.join("a").exists());
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(error.contains("link/f"), "{error}");
+        assert_eq!((target.unwrap(), text.unwrap(), new), (outside, "outside".to_string(), false));
     }
 
     #[cfg(unix)]
@@ -390,17 +613,21 @@ mod tests {
         let _index = SNAPSHOT_INDEX.lock().unwrap();
         let (root, work) = git_work("agent-rewind-file");
         std::fs::create_dir(work.join("a")).unwrap();
-        std::fs::write(work.join("a/b"), "x").unwrap();
+        let names = ["a/b", "1", "2", "3", "z"];
+        names.iter().for_each(|name| std::fs::write(work.join(name), "x").unwrap());
         let snapshots = Snapshots::open(&root, &work).unwrap();
+        let add = tool_call(&snapshots, || std::fs::write(work.join("a/new"), "x").unwrap());
         let replace = tool_call(&snapshots, || {
             std::fs::remove_dir_all(work.join("a")).unwrap();
-            std::fs::write(work.join("a"), "file").unwrap();
+            ["a", "1", "2", "3", "z"].iter().for_each(|name| std::fs::write(work.join(name), "file").unwrap());
         });
-        let outcome = restore_files(&snapshots, &[replace], &[], 0);
-        let text = std::fs::read_to_string(work.join("a/b"));
+        let outcome = restore_files(&snapshots, &[add, replace], &[], 0);
+        let texts = names.map(|name| std::fs::read_to_string(work.join(name)).unwrap_or_default());
+        let new = work.join("a/new").exists();
         std::fs::remove_dir_all(&root).unwrap();
-        assert_eq!(outcome, Ok(files(&["a", "a/b"], &[])));
-        assert_eq!(text.unwrap(), "x");
+        assert_eq!(outcome, Ok(files(&["1", "2", "3", "a", "a/b", "z"], &[])));
+        assert!(new, "the folder comes back as it was before the call that replaced it");
+        assert_eq!(texts, ["x"; 5]);
     }
 
     #[test]
