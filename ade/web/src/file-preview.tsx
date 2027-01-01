@@ -23,6 +23,7 @@ import {
 import { formatBytes, hexRow, readZipEntries, type ZipListing } from "./file-preview-binary";
 import { clearMatches, findCount, paintMatches, rangesIn, stepMatch } from "./file-preview-find";
 import { previewRead, previewReadAll, previewStat, type PreviewStat } from "./file-preview-ipc";
+import { useRetry } from "./file-listing";
 import {
   maskFrontmatter,
   mimeOf,
@@ -68,6 +69,7 @@ function Loading({ label }: { label?: string }) {
 /** The whole file as bytes (≤ `max`), read again on `revision`. */
 function useBytes(session: string, path: string, size: number, revision: number, max: number) {
   const [state, setState] = useState<{ bytes?: Uint8Array; error?: string }>({});
+  const retry = useRetry(!!state.error);
   useEffect(() => {
     const abort = new AbortController();
     setState({});
@@ -82,7 +84,7 @@ function useBytes(session: string, path: string, size: number, revision: number,
       (error) => !abort.signal.aborted && setState({ error: String(error) }),
     );
     return () => abort.abort();
-  }, [session, path, size, revision, max]);
+  }, [session, path, size, revision, max, retry]);
   return state;
 }
 
@@ -617,6 +619,7 @@ export function HexViewer({ session, stat, revision }: { session: string; stat: 
   const scroller = useRef<HTMLDivElement>(null);
   const [range, setRange] = useState<{ offset: number; bytes: Uint8Array }>();
   const [error, setError] = useState("");
+  const retry = useRetry(!!error);
   const count = Math.min(Math.ceil(stat.size / 16), Math.floor(30_000_000 / 18));
   const rows = useVirtualizer({
     count,
@@ -641,7 +644,7 @@ export function HexViewer({ session, stat, revision }: { session: string; stat: 
     return () => {
       live = false;
     };
-  }, [session, stat.path, stat.size, first, last, revision]);
+  }, [session, stat.path, stat.size, first, last, revision, retry]);
   const line = (row: number) => {
     if (!range || row * 16 < range.offset || row * 16 >= range.offset + range.bytes.length) return "";
     return hexRow(range.bytes, row - range.offset / 16, range.offset);

@@ -19,8 +19,8 @@ import {
   PdfViewer,
   type OpenPath,
 } from "./file-preview";
-import { previewReadAll, previewStat, readFailed, type PreviewStat } from "./file-preview-ipc";
-import { fileVersion, refresher, useSessionListing } from "./file-listing";
+import { previewReadAll, previewStat, type PreviewStat } from "./file-preview-ipc";
+import { FileEvent, fileVersion, refresher, useSessionListing } from "./file-listing";
 import { RemoteFiles } from "./file-remote";
 import {
   delimiterOf,
@@ -315,8 +315,6 @@ function OpenedFile({
     if (data?.directory) onFolder(data.path);
   }, [data, onFolder]);
   const kind = previewKind(file.path);
-  // The editor reads by the path it was asked for, the other viewers by the one the host answered with.
-  const unread = stat.isError || readFailed(session.id, file.path) || (!!data && readFailed(session.id, data.path));
   const wantsRender =
     view?.target === file ? view.render : file.preview || (renderPreferred && file.line === undefined);
   const rendered = mode !== null && !!wantsRender && data !== undefined && isRenderable(file.path, data.size);
@@ -454,19 +452,20 @@ function OpenedFile({
               {t("Loading…")}
             </p>
           ) : (
-            <Viewer
-              session={session.id}
-              stat={data}
-              file={file}
-              uncommitted={uncommitted}
-              kind={kind}
-              rendered={rendered}
-              wrap={wrap}
-              revision={fileVersion(unread, data?.changed_ms, revision)}
-              event={revision}
-              onOpenPath={onOpenPath}
-              onClose={onBack}
-            />
+            <FileEvent.Provider value={revision}>
+              <Viewer
+                session={session.id}
+                stat={data}
+                file={file}
+                uncommitted={uncommitted}
+                kind={kind}
+                rendered={rendered}
+                wrap={wrap}
+                revision={fileVersion(stat.isError, data?.changed_ms, revision)}
+                onOpenPath={onOpenPath}
+                onClose={onBack}
+              />
+            </FileEvent.Provider>
           )}
         </div>
         {explorer && <ExplorerColumn>{explorer}</ExplorerColumn>}
@@ -484,7 +483,6 @@ function Viewer({
   rendered,
   wrap,
   revision,
-  event,
   onOpenPath,
   onClose,
 }: {
@@ -496,7 +494,6 @@ function Viewer({
   rendered: boolean;
   wrap: boolean;
   revision: number;
-  event: number;
   onOpenPath: OpenPath;
   onClose: () => void;
 }) {
@@ -554,7 +551,6 @@ function Viewer({
       wrap={wrap}
       // Windows can keep a file's old time while a program writes it. The other viewers compare the size too.
       revision={`${revision}:${stat.size}`}
-      event={event}
       onClose={onClose}
     />
   );

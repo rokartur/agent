@@ -3,12 +3,12 @@ import { indentUnit } from "@codemirror/language";
 import { Compartment, EditorState, findClusterBreak, type Text } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { basicSetup } from "codemirror";
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { editorAppearance } from "./editor-appearance";
 import { recoveryWriter } from "./editor-drafts";
 import { openRemoteDraft } from "./file-remote-drafts";
 import { languageOf } from "./file-language";
-import { noteRead } from "./file-preview-ipc";
+import { FileEvent, useRetry } from "./file-listing";
 import { sourceReview } from "./file-comments";
 import { FileReview } from "./file-review";
 import { fileBlame, formatFile, readEditorDraft, readTextFile, writeTextFile } from "./ipc";
@@ -55,6 +55,15 @@ type OpenEditor = {
   hostRevision?: string;
 };
 
+/** What `read` gives while no save runs. An event is not repeated, so a change that met a save must not be dropped. */
+export async function readBetweenSaves<T>(open: Pick<OpenEditor, "saving">, read: () => Promise<T>) {
+  for (;;) {
+    while (open.saving) await open.saving;
+    const source = await read();
+    if (!open.saving) return source;
+  }
+}
+
 function contents(open: OpenEditor) {
   const text = open.view.state.doc.toString();
   return open.crlf ? text.replaceAll("\n", "\r\n") : text;
@@ -68,7 +77,6 @@ export function FileEditor({
   uncommitted = false,
   wrap = true,
   revision,
-  event,
   remote,
   onClose,
 }: {
@@ -77,8 +85,6 @@ export function FileEditor({
   uncommitted?: boolean;
   wrap?: boolean;
   revision: number | string;
-  /** Any change in the folder: a commit leaves the file as it is but not who wrote its lines. */
-  event?: number;
   remote?: RemoteSource;
   onClose: () => void;
 }) {
@@ -91,6 +97,8 @@ export function FileEditor({
   const [recovered, setRecovered] = useState(false);
   const [line, setLine] = useState(1);
   const [attribution, setAttribution] = useState("");
+  // A commit leaves the file as it is but not who wrote its lines.
+  const event = useContext(FileEvent);
   useEffect(() => {
     let active = true;
     setAttribution("");
@@ -123,7 +131,7 @@ export function FileEditor({
   }, [ready, wrapping, wrap]);
 
   const read = async (): Promise<{ text: string | null; revision?: string }> =>
-    remote ? remote.read() : { text: await noteRead(session, path, readTextFile(session, path)) };
+    remote ? remote.read() : { text: await readTextFile(session, path) };
 
   const save = (): Promise<void> => {
     const open = editor.current;
@@ -197,21 +205,24 @@ export function FileEditor({
 
   /** Takes the disk's text when the editor holds nothing unsaved; with unsaved text, marks the conflict. */
   const reading = useRef(0);
+  const [unread, setUnread] = useState(false);
+  const retry = useRetry(unread);
   const reread = async () => {
     const open = editor.current;
     if (!open) return;
     const request = ++reading.current;
-    // No later event brings back a change that came during the save.
-    while (open.saving) await open.saving;
-    if (request !== reading.current || open !== editor.current) return;
     let source: Awaited<ReturnType<typeof read>>;
     try {
-      source = await read();
+      source = await readBetweenSaves(open, read);
     } catch (failure) {
-      if (request === reading.current) setError(String(failure));
+      if (request === reading.current) {
+        setError(String(failure));
+        setUnread(true);
+      }
       return;
     }
-    if (request !== reading.current || open !== editor.current || open.saving) return;
+    if (request !== reading.current || open !== editor.current) return;
+    setUnread(false);
     const disk = source.text;
     setDeleted(disk === null);
     if (disk === null || (disk !== open.saved && open.dirty)) {
@@ -356,9 +367,9 @@ export function FileEditor({
 
   useEffect(() => {
     if (revision) void reread();
-    // Only a new version of the file schedules this read.
+    // Only a new version of the file, or a failed read, schedules this read.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [revision, ready]);
+  }, [revision, ready, retry]);
 
   useEffect(() => {
     const view = editor.current?.view;
