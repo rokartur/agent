@@ -3,7 +3,7 @@
 //! `deliveries/<task>.json` and the `workflows/` scripts. Every write goes through a temporary file and a rename and
 //! is readable by the user only. A file this version cannot read is an error and is never written over.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use ade_core::store::{edit_guard, read_json, write_json};
@@ -153,16 +153,28 @@ impl Files {
         let path = self.path(name);
         let _guard = edit_guard(&path)?;
         let existing = read_json::<Vec<Value>>(&path)?.unwrap_or_default();
+        let mut by_id = HashMap::with_capacity(existing.len());
+        for saved in &existing {
+            // Keep the first match. Indexing a missing id still yields JSON null.
+            by_id.entry(&saved["id"]).or_insert(saved);
+        }
         let mut next = Vec::with_capacity(records.len());
         for record in records {
-            let fields = serde_json::to_value(record).map_err(|error| error.to_string())?;
-            let mut saved = existing.iter().find(|saved| saved["id"] == fields["id"]).cloned().unwrap_or(Value::Null);
-            match (&mut saved, &fields) {
-                (Value::Object(saved), Value::Object(fields)) => saved.extend(fields.clone()),
-                _ => saved = fields,
+            let mut fields = serde_json::to_value(record).map_err(|error| error.to_string())?;
+            if let Some(Value::Object(saved)) = by_id.get(&fields["id"])
+                && let Value::Object(current) = &mut fields
+            {
+                for (key, value) in saved {
+                    if !current.contains_key(key) {
+                        current.insert(key.clone(), value.clone());
+                    }
+                }
             }
-            next.push(saved);
+            next.push(fields);
         }
+        // Release the old history before write_json allocates the formatted copy.
+        drop(by_id);
+        drop(existing);
         write_json(&path, &Value::Array(next))
     }
 
@@ -282,6 +294,7 @@ pub fn scratch(name: &str) -> PathBuf {
 mod tests {
     use super::*;
     use crate::automations::model::{SendMode, TaskStatus, ThreadMode, Trigger};
+    use serde_json::json;
 
     fn task(id: &str) -> Task {
         Task {
@@ -331,6 +344,79 @@ mod tests {
             assert_eq!(mode(&root.join("automations/secrets.json")), 0o600);
             assert_eq!(mode(&root.join("automations/tasks.json")), 0o600);
         }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn saving_runs_keeps_newer_fields_from_the_first_match_in_the_requested_order() {
+        let root = scratch("save-runs");
+        let files = Files::new(&root);
+        let path = files.path("runs.json");
+        let run = |id: &str, title: &str| {
+            serde_json::from_value::<Run>(json!({"id": id, "task": "t", "title": title, "cause": "manual", "status": "succeeded", "prompt": "Check", "created_at": 1})).unwrap()
+        };
+        files.save_runs(&[run("a", "Old"), run("b", "Other"), run("gone", "Delete")]).unwrap();
+        let runs = [run("b", "Other"), run("a", "Changed"), run("new", "New"), run("a", "Again")];
+
+        // A newer Agent edited the file after the runs were loaded.
+        let mut disk = read_json::<Vec<Value>>(&path).unwrap().unwrap();
+        disk[0]["future"] = json!({"steps": [1, null, "done"]});
+        disk[1]["future"] = json!(false);
+        disk.push(json!({"id": "a", "future": "later duplicate", "other": true}));
+        write_json(&path, &Value::Array(disk)).unwrap();
+        files.save_runs(&runs).unwrap();
+        assert_eq!(files.runs().unwrap(), runs);
+        let mut expected = serde_json::to_value(&runs).unwrap();
+        expected[0]["future"] = json!(false);
+        for index in [1, 3] {
+            expected[index]["future"] = json!({"steps": [1, null, "done"]});
+        }
+        assert_eq!(read_json::<Value>(&path).unwrap().unwrap(), expected);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn saving_records_matches_json_ids_without_coercing_them_to_strings() {
+        let root = scratch("record-ids");
+        let files = Files::new(&root);
+        let name = "tasks.json";
+        let old = json!([
+            {"missing": true}, {"id": null, "later": true},
+            {"id": 1, "number": true}, {"id": "1", "string": true}, {"id": [1], "array": true}
+        ]);
+        files.save_records(name, old.as_array().unwrap()).unwrap();
+        let records = json!([{"id": "1"}, {"id": 1}, {"id": [1]}, {}, {"id": null}, false]);
+        files.save_records(name, records.as_array().unwrap()).unwrap();
+        let saved = read_json::<Value>(&files.path(name)).unwrap().unwrap();
+        let expected = json!([
+            {"id": "1", "string": true}, {"id": 1, "number": true}, {"id": [1], "array": true},
+            {"missing": true}, {"id": null, "missing": true}, false
+        ]);
+        assert_eq!(saved, expected);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn saving_tasks_respects_the_lock_and_leaves_unreadable_files_and_stale_temporaries_alone() {
+        let root = scratch("save-tasks");
+        let files = Files::new(&root);
+        let path = files.path("tasks.json");
+        files.save_tasks(&[task("a")]).unwrap();
+        let guard = edit_guard(&path).unwrap();
+        assert!(files.save_tasks(&[]).unwrap_err().contains("Cannot lock"));
+        assert_eq!(files.tasks().unwrap(), [task("a")]);
+        drop(guard);
+        for invalid in ["[{", "{}"] {
+            std::fs::write(&path, invalid).unwrap();
+            assert!(files.save_tasks(&[]).is_err());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), invalid);
+        }
+        std::fs::write(&path, "[]").unwrap();
+        let stale = files.path("tasks.json.tmp");
+        std::fs::write(&stale, "stale").unwrap();
+        files.save_tasks(&[task("b")]).unwrap();
+        assert_eq!(files.tasks().unwrap(), [task("b")]);
+        assert_eq!(std::fs::read_to_string(stale).unwrap(), "stale");
         std::fs::remove_dir_all(root).unwrap();
     }
 }
