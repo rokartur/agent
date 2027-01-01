@@ -294,10 +294,14 @@ mod tests {
     fn a_rewritten_log_is_read_whole() {
         let (_dir, store, path) = store_with("codex-acp");
         let mut kept = Kept::new();
+        let mut written = std::time::UNIX_EPOCH;
         let mut write = |reply: &str| {
             // Kept aside: Linux gives a deleted file's inode to the next one.
             let _ = std::fs::rename(&path, path.with_extension(reply));
             Log::open::<Record>(&path).unwrap().0.append(&records(vec![text(reply), end()])).unwrap();
+            // Windows gives the new file the old one's creation time, and both writes can fall in one 15 ms clock tick.
+            written += std::time::Duration::from_secs(1);
+            std::fs::File::options().write(true).open(&path).unwrap().set_modified(written).unwrap();
             read(&store, &mut kept)
         };
         assert_eq!(write("One"), [(1, "One".into())]);
