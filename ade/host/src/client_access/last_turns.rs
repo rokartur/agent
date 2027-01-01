@@ -184,6 +184,15 @@ mod tests {
     }
 
     #[test]
+    fn the_last_turn_comes_whole_with_the_prompt_sent_into_it() {
+        let mut events: Vec<Value> = (0..20).flat_map(|_| turn("go", 40 << 10)).collect();
+        let last = events.len() as u64;
+        let text = json!({"type": "agent_text", "text": "x".repeat(90 << 10)});
+        events.extend([json!({"type": "user", "text": "last"}), json!({"type": "turn_start"}), text.clone(), json!({"type": "user", "text": "and"}), text]);
+        assert_eq!(seqs(&of(&records(&events), 0).unwrap().0), (last..last + 5).collect::<Vec<_>>());
+    }
+
+    #[test]
     fn a_long_output_of_the_last_turn_comes_cut() {
         let long = "ż".repeat(1 << 20);
         let events = [
