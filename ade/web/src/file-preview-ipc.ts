@@ -28,9 +28,11 @@ export const readFailed = (id: string, path: string) => failedReads.has(`${id}\0
 
 export async function noteRead<T>(id: string, path: string, read: Promise<T>) {
   const file = `${id}\0${path}`;
+  const retry = failedReads.has(file);
   try {
     const content = await read;
-    failedReads.delete(file);
+    // A read of another page that began before the failure proves nothing about it.
+    if (retry) failedReads.delete(file);
     return content;
   } catch (failure) {
     failedReads.add(file);

@@ -43,11 +43,18 @@ test("an open file is read again when it changed, and at each event while it can
   expect(fileVersion(false, null, 3)).not.toBe(fileVersion(false, null, 2));
 });
 
-test("a failed read counts until the file is read", async () => {
-  vi.mocked(invoke).mockRejectedValueOnce("locked").mockResolvedValueOnce(new ArrayBuffer(3));
-  await expect(previewRead("s", "pic.png", 0, 3)).rejects.toBe("locked");
+test("a failed read counts until a read that began after it works", async () => {
+  let end!: (bytes: ArrayBuffer) => void;
+  vi.mocked(invoke)
+    .mockReturnValueOnce(new Promise((resolve) => (end = resolve)))
+    .mockRejectedValueOnce("locked")
+    .mockResolvedValueOnce(new ArrayBuffer(3));
+  const older = previewRead("s", "pic.png", 0, 3);
+  await expect(previewRead("s", "pic.png", 3, 3)).rejects.toBe("locked");
+  end(new ArrayBuffer(3));
+  await older;
   expect(readFailed("s", "pic.png")).toBe(true);
   expect(readFailed("other", "pic.png")).toBe(false);
-  expect(await previewRead("s", "pic.png", 0, 3)).toHaveLength(3);
+  expect(await previewRead("s", "pic.png", 3, 3)).toHaveLength(3);
   expect(readFailed("s", "pic.png")).toBe(false);
 });
