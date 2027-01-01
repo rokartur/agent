@@ -242,7 +242,7 @@ export function createTransport(options: TransportOptions = {}) {
   }
 
   /** The body of an answer, or the error it carries. A 401 also ends the pairing on this device. */
-  async function read(response: Response): Promise<unknown> {
+  async function read(response: Response, current = () => true): Promise<unknown> {
     const type = response.headers.get("Content-Type") ?? "";
     if (response.ok && type.startsWith("application/octet-stream")) return response.arrayBuffer();
     let body: { result?: unknown; error?: { code?: string; message?: string; scope?: string } } = {};
@@ -254,7 +254,7 @@ export function createTransport(options: TransportOptions = {}) {
     if (response.ok && !body.error) return body.result ?? null;
     const code = body.error?.code ?? (response.status === 401 ? "unpaired" : "failed");
     const message = body.error?.message || messageFor(code, response.status, body.error?.scope);
-    if (response.status === 401) lose(unauthorized(code));
+    if (response.status === 401 && current()) lose(unauthorized(code));
     throw new TransportError(code, message, response.status, body.error?.scope);
   }
 
@@ -270,9 +270,9 @@ export function createTransport(options: TransportOptions = {}) {
     body: JSON.stringify(body ?? {}),
   });
 
-  async function me(): Promise<Me> {
-    const result = (await read(await send("/me", { method: "GET" }))) as Me;
-    remember(result);
+  async function me(current = () => true): Promise<Me> {
+    const result = (await read(await send("/me", { method: "GET" }), current)) as Me;
+    if (current()) remember(result);
     return result;
   }
 
@@ -307,16 +307,17 @@ export function createTransport(options: TransportOptions = {}) {
     if (!running) return;
     clearTimeout(retry);
     closeStream();
+    // Visibility and network changes can wake the page twice. Only the latest answer can change the pairing.
     const own = ++connects;
+    const current = () => running && own === connects;
     if (connection.state !== "offline") set({ state: "connecting", me: known });
     let problem = "";
     try {
-      await me();
+      await me(current);
     } catch (error) {
       problem = error instanceof Error ? error.message : String(error);
     }
-    // A page coming back can wake twice, for its visibility and for its network: only the last try goes on.
-    if (!running || own !== connects) return;
+    if (!current()) return;
     if (problem) return schedule(problem);
     const events = openEvents(base + "/events");
     stream = events;
@@ -434,7 +435,7 @@ export function createTransport(options: TransportOptions = {}) {
     lost() {
       if (running && connection.state === "online") schedule("This device has no network connection.");
     },
-    me,
+    me: () => me(),
     async pair(code: string, label: string): Promise<Me> {
       const result = (await read(await send("/pair", json({ code, label })))) as Me;
       remember(result);
