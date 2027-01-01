@@ -76,6 +76,36 @@ fn closing_a_quiet_tab_frees_its_stream_but_a_client_that_only_reads_keeps_its_o
 }
 
 #[test]
+fn a_reader_that_closes_after_two_pings_gives_back_its_slot_before_the_heartbeat() {
+    let lab = Lab::new();
+    let server = Server::start(lab.context.clone(), 0).unwrap();
+    let mut socket = connect(server.port());
+    socket.write_all(&request("GET", "events").cookie(&lab.browser(&[Scope::Read])).wire()).unwrap();
+    socket.shutdown(Shutdown::Write).unwrap();
+    socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut reader = BufReader::new(socket);
+    let mut event = || {
+        let mut text = String::new();
+        while !text.ends_with("\n\n") {
+            assert_ne!(reader.read_line(&mut text).unwrap(), 0);
+        }
+        text
+    };
+    assert!(event().contains("event: hello\n"));
+    // A forwarder can keep reading after FIN. Even an ordinary update can succeed before it closes.
+    assert!(event().starts_with("event: ping\n"));
+    assert!(event().starts_with("event: ping\n"));
+    lab.context.hub.sessions_changed();
+    assert!(event().starts_with("event: sessions\n"));
+    drop(reader);
+    let started = Instant::now();
+    while !lab.context.hub.is_empty() {
+        assert!(started.elapsed() < Duration::from_secs(5), "the closed reader still counts against the limit");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
 fn what_does_not_read_as_a_request_is_refused_and_the_listener_goes_on() {
     let lab = Lab::new();
     let server = Server::start(lab.context.clone(), 0).unwrap();

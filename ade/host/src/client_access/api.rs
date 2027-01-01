@@ -900,15 +900,21 @@ fn write_records(out: &mut dyn Write, records: &mut Vec<Arc<str>>) -> std::io::R
 fn write_events(context: &Arc<Context>, stream: &hub::Stream, client: &str, hello: &str, out: &mut dyn Write, ping: Duration) -> std::io::Result<()> {
     http::start_events(out)?;
     http::write_event(out, "hello", hello)?;
-    let mut wait = ping;
+    // A slow forwarder can read the first two pings before closing. Even the next write can succeed.
+    // Fit two more checks inside the usual heartbeat so a later reset is still found on time.
+    let step = Duration::from_millis(400);
+    let after_close = [ping.min(Duration::from_millis(100)), step, step, ping.saturating_sub(step * 2)];
+    let mut checks: &[Duration] = &[];
     loop {
         if let Some(end) = stream.ended() {
             return bye(out, end);
         }
-        let timeout = std::mem::replace(&mut wait, ping);
+        let timeout = checks.first().copied().unwrap_or(ping);
         let first = match stream.items.recv_timeout(timeout) {
             Ok(item) => item,
             Err(RecvTimeoutError::Timeout) => {
+                // An update before the timeout can beat the close too. Only a quiet interval counts.
+                checks.split_off_first();
                 // An open stream is use, and a client that is gone from the list gets no further byte.
                 let touched = context.access.lock().unwrap().touch(client, context.now());
                 match touched {
@@ -938,9 +944,7 @@ fn write_events(context: &Arc<Context>, stream: &hub::Stream, client: &str, hell
                         }
                         http::write_event(out, name, "{}")?;
                         if name == "ping" {
-                            // The first write after a close can succeed. Allow time for the reset, then write
-                            // again even if there are no records to send.
-                            wait = ping.min(Duration::from_millis(100));
+                            checks = if ping > step * 2 { &after_close } else { &after_close[..1] };
                         }
                     }
                 }
