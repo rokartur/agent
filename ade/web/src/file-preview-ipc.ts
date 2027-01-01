@@ -21,8 +21,27 @@ export const remoteRead = (id: string, path: string, allowLarge: boolean) =>
 export const remoteWrite = (id: string, path: string, revision: string, text: string) =>
   invoke<string>("remote_write", { id, path, revision, text });
 
-export const previewRead = async (id: string, path: string, offset: number, length: number) =>
-  new Uint8Array(await invoke<ArrayBuffer>("preview_read", { id, path, offset, length: Math.min(length, READ_LIMIT) }));
+const failedReads = new Set<string>();
+
+/** Whether the last read of `path` failed. Its viewer then tries again at the next event (`fileVersion`). */
+export const readFailed = (id: string, path: string) => failedReads.has(`${id}\0${path}`);
+
+export async function noteRead<T>(id: string, path: string, read: Promise<T>) {
+  const file = `${id}\0${path}`;
+  try {
+    const content = await read;
+    failedReads.delete(file);
+    return content;
+  } catch (failure) {
+    failedReads.add(file);
+    throw failure;
+  }
+}
+
+export const previewRead = async (id: string, path: string, offset: number, length: number) => {
+  const read = invoke<ArrayBuffer>("preview_read", { id, path, offset, length: Math.min(length, READ_LIMIT) });
+  return new Uint8Array(await noteRead(id, path, read));
+};
 
 export const previewSave = (id: string, path: string) => invoke<string>("preview_save", { id, path });
 

@@ -19,7 +19,7 @@ import {
   PdfViewer,
   type OpenPath,
 } from "./file-preview";
-import { previewReadAll, previewStat, type PreviewStat } from "./file-preview-ipc";
+import { previewReadAll, previewStat, readFailed, type PreviewStat } from "./file-preview-ipc";
 import { fileVersion, refresher, useSessionListing } from "./file-listing";
 import { RemoteFiles } from "./file-remote";
 import {
@@ -315,6 +315,8 @@ function OpenedFile({
     if (data?.directory) onFolder(data.path);
   }, [data, onFolder]);
   const kind = previewKind(file.path);
+  // The editor reads by the path it was asked for, the other viewers by the one the host answered with.
+  const unread = stat.isError || readFailed(session.id, file.path) || (!!data && readFailed(session.id, data.path));
   const wantsRender =
     view?.target === file ? view.render : file.preview || (renderPreferred && file.line === undefined);
   const rendered = mode !== null && !!wantsRender && data !== undefined && isRenderable(file.path, data.size);
@@ -460,7 +462,7 @@ function OpenedFile({
               kind={kind}
               rendered={rendered}
               wrap={wrap}
-              revision={fileVersion(stat, revision)}
+              revision={fileVersion(unread, data?.changed_ms, revision)}
               event={revision}
               onOpenPath={onOpenPath}
               onClose={onBack}

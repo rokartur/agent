@@ -1,6 +1,10 @@
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { invoke } from "@tauri-apps/api/core";
 import { expect, test, vi } from "vitest";
 import { fileVersion, refresher } from "./file-listing";
+import { previewRead, readFailed } from "./file-preview-ipc";
+
+vi.mock("@tauri-apps/api/core", async (load) => ({ ...(await load<object>()), invoke: vi.fn() }));
 
 test("events during a listing, the first one included, let it end and get one more", async () => {
   const ends: ((listed: string) => void)[] = [];
@@ -30,13 +34,20 @@ test("events during a listing, the first one included, let it end and get one mo
 });
 
 test("an open file is read again when it changed, and at each event while it cannot be read", () => {
-  const read = (changed_ms: number | null) => ({ isError: false, data: { changed_ms } });
-  expect(fileVersion(read(5_000), 2)).toBe(fileVersion(read(5_000), 1));
-  expect(fileVersion(read(4_000), 2)).not.toBe(fileVersion(read(5_000), 1));
-  // Deleted: the last answer stays beside the error.
-  const gone = { isError: true, data: { changed_ms: 5_000 } };
-  expect(fileVersion(gone, 2)).not.toBe(fileVersion(read(5_000), 1));
-  expect(fileVersion(gone, 3)).not.toBe(fileVersion(gone, 2));
+  expect(fileVersion(false, 5_000, 2)).toBe(fileVersion(false, 5_000, 1));
+  expect(fileVersion(false, 4_000, 2)).not.toBe(fileVersion(false, 5_000, 1));
+  // Deleted: the last time stays beside the error.
+  expect(fileVersion(true, 5_000, 2)).not.toBe(fileVersion(false, 5_000, 1));
+  expect(fileVersion(true, 5_000, 3)).not.toBe(fileVersion(true, 5_000, 2));
   // A network folder without times.
-  expect(fileVersion(read(null), 3)).not.toBe(fileVersion(read(null), 2));
+  expect(fileVersion(false, null, 3)).not.toBe(fileVersion(false, null, 2));
+});
+
+test("a failed read counts until the file is read", async () => {
+  vi.mocked(invoke).mockRejectedValueOnce("locked").mockResolvedValueOnce(new ArrayBuffer(3));
+  await expect(previewRead("s", "pic.png", 0, 3)).rejects.toBe("locked");
+  expect(readFailed("s", "pic.png")).toBe(true);
+  expect(readFailed("other", "pic.png")).toBe(false);
+  expect(await previewRead("s", "pic.png", 0, 3)).toHaveLength(3);
+  expect(readFailed("s", "pic.png")).toBe(false);
 });
