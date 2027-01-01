@@ -91,6 +91,11 @@ incremental = true
 panic = "unwind"
 strip = true
 
+# Session search fingerprints every file it reads. With "s", reading and hashing 100 MiB on an M1 Max
+# took 22 ms. With this crate optimized for speed it took 12 ms.
+[profile.release.package.xxhash-rust]
+opt-level = 3
+
 [profile.dev]
 debug = "line-tables-only"
 

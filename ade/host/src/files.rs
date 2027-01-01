@@ -98,11 +98,11 @@ pub struct SessionHit {
 /// journals for the sessions it serves.
 #[tauri::command]
 pub async fn search_sessions(store: State<'_, Mutex<Store>>, query: String) -> Result<Vec<SessionHit>, String> {
-    let (root, journals) = {
+    let (search, journals) = {
         let store = store.lock().unwrap();
-        (store.root.clone(), ade_core::cli_journal::all(&store.sessions()))
+        (store.search.clone(), ade_core::cli_journal::all(&store.sessions()))
     };
-    let hits = crate::shell::task::spawn_blocking(move || ade_core::store::search_sessions(&root, &journals, &query)).await.map_err(|error| error.to_string())?;
+    let hits = crate::shell::task::spawn_blocking(move || search.sessions(&journals, &query)).await.map_err(|error| error.to_string())?;
     Ok(hits.into_iter().map(|(id, line)| SessionHit { id, line }).collect())
 }
 

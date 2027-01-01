@@ -2,6 +2,7 @@
 //! `sessions/<id>.log` holds one session's records; `index.log` holds last-write-wins session metadata.
 
 mod coordinator;
+mod search;
 pub mod tail;
 mod thread_groups;
 
@@ -17,7 +18,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::event::{Event, Record};
+use crate::event::Record;
+pub use search::SessionSearch;
 
 /// Logs, settings and their backups may hold prompts and local credentials.
 pub(crate) fn private_file() -> OpenOptions {
@@ -350,59 +352,6 @@ fn parse<T: DeserializeOwned>(bytes: &[u8]) -> (Vec<T>, Vec<Unknown>, usize) {
         at += 8 + payload.len();
     }
     (records, unknown, at)
-}
-
-/// Each session under `root` whose prompts or replies hold `query`, case aside, with the first line that does. A scan of
-/// every `sessions/<id>.log`, read only: its cost is in "Baseline" of `plans/ade.md`. `journals` are the sessions whose
-/// messages the Agent CLI keeps, each with its file (`cli_journal`).
-pub fn search_sessions(root: &Path, journals: &[(String, PathBuf)], query: &str) -> Vec<(String, String)> {
-    settle();
-    let query = query.trim().to_lowercase();
-    let mut hits = Vec::new();
-    if query.is_empty() {
-        return hits;
-    }
-    let logs = fs::read_dir(root.join("sessions"));
-    for entry in logs.into_iter().flatten().flatten() {
-        let path = entry.path();
-        let Some(id) = path.file_name().and_then(|name| name.to_str()?.strip_suffix(".log")) else { continue };
-        // A session deleted during the scan is no longer there to find.
-        let Ok(bytes) = fs::read(&path) else { continue };
-        if let Some(line) = first_line_holding(&crate::event::retire(parse::<Record>(&bytes).0), &query) {
-            hits.push((id.to_string(), line));
-        }
-    }
-    for (id, path) in journals {
-        if !hits.iter().any(|(found, _)| found == id)
-            && let Ok(said) = crate::cli_journal::said(path)
-            && let Some(line) = first_line_holding(&said, &query)
-        {
-            hits.push((id.clone(), line));
-        }
-    }
-    hits
-}
-
-/// A reply streams as many `AgentText` records, so they are joined before the match: a word may span two.
-fn first_line_holding(records: &[Record], query: &str) -> Option<String> {
-    let holding = |text: &str| text.lines().find(|line| line.to_lowercase().contains(query)).map(|line| line.trim().to_string());
-    let mut reply = String::new();
-    for record in records {
-        if let Event::AgentText { text } = &record.event {
-            reply.push_str(text);
-            continue;
-        }
-        if let Some(line) = holding(&reply) {
-            return Some(line);
-        }
-        reply.clear();
-        if let Event::User { text, .. } = &record.event
-            && let Some(line) = holding(text)
-        {
-            return Some(line);
-        }
-    }
-    holding(&reply)
 }
 
 /// A session as the index knows it: enough to list it and to start its agent again.
@@ -1350,6 +1299,7 @@ pub type PrivateEditorDrafts = Arc<std::sync::Mutex<EditorDrafts>>;
 
 pub struct Store {
     pub root: PathBuf,
+    pub search: Arc<SessionSearch>,
     /// `settings.json` as written: only the keys the user set, so the layers under it still show through.
     user: Value,
     index: Log,
@@ -1450,6 +1400,7 @@ impl Store {
         let policy = crate::policy::read(&crate::policy::file())?;
         let mut store = Store {
             root: root.to_path_buf(),
+            search: Arc::new(SessionSearch::new(root)),
             user,
             index,
             incompatible,

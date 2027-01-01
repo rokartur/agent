@@ -32,7 +32,10 @@ pub fn path_of(sessions: &Path, meta: &SessionMeta) -> Option<PathBuf> {
 /// The prompts and replies in the journal at `path`, in order and without the ones a rewind took back. A line still
 /// being written, or one that is not the CLI's, is left out.
 pub fn said(path: &Path) -> std::io::Result<Vec<Record>> {
-    let bytes = std::fs::read(path)?;
+    Ok(said_in(&std::fs::read(path)?))
+}
+
+pub(crate) fn said_in(bytes: &[u8]) -> Vec<Record> {
     // By the CLI's own message index: a rewind names the first message it takes back, and tool results count.
     let mut messages: Vec<Vec<Event>> = Vec::new();
     let mut times: Vec<u64> = Vec::new();
@@ -62,7 +65,7 @@ pub fn said(path: &Path) -> std::io::Result<Vec<Record>> {
         }
         records.push(Record { seq: records.len() as u64, at, event });
     }
-    Ok(records)
+    records
 }
 
 /// What a person or the agent said in one message. The rest of a user's message is what the CLI added for the model.

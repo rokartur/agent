@@ -1160,6 +1160,34 @@ mod tests {
     }
 
     #[test]
+    fn a_phone_search_after_a_window_search_still_checks_what_is_private_now() {
+        let root = tempfile::tempdir().unwrap();
+        let (store, _, _) = store(root.path());
+        for id in ["open", "child"] {
+            let (mut log, _) = store.open_session(id).unwrap();
+            let records = [
+                Record { seq: 0, at: 1, event: ade_core::event::Event::Thought { text: "x".repeat(4096) } },
+                Record { seq: 1, at: 2, event: ade_core::event::Event::AgentText { text: format!("Project of {id}") } },
+            ];
+            log.append(&records).unwrap();
+        }
+        let (app, _) = crate::shell::app();
+        app.manage(Mutex::new(store));
+        let client = App::new(&app);
+        let local = crate::shell::task::block_on(crate::files::search_sessions(app.state(), "pro".into())).unwrap();
+        assert_eq!(local.len(), 2);
+        // Making the session private leaves its saved log intact.
+        {
+            let store = client.store();
+            let mut store = store.lock().unwrap();
+            let mut meta = store.session("open").unwrap();
+            meta.private = true;
+            store.save_session(meta).unwrap();
+        }
+        assert_eq!(client.call("search_sessions", json!({"query":"project"})), Ok(Reply::Json(json!([{"id":"child","line":"Project of child"}]))));
+    }
+
+    #[test]
     fn a_session_runs_only_a_known_agent() {
         assert!(known_command(&known(), &[]).is_ok(), "the app's default agent");
         assert!(known_command(&known(), &words(&["agent", "serve"])).is_ok());
