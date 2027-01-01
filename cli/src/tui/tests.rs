@@ -26,6 +26,7 @@ pub(super) fn test_app(home: &Path) -> App {
         plugin_updates: Vec::new(),
         missing_cwd: None,
         placed: None,
+        journal: String::new(),
     };
     App::new(&agent, setup, mpsc::channel().0, mpsc::channel().0)
 }

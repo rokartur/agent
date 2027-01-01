@@ -397,7 +397,9 @@ impl Session {
             Ok(()) => {
                 // Read under the journal lock. A stale message count could
                 // remove a file accepted just before the old process closed.
-                let saved = Session::history(&path)?;
+                let text = std::fs::read_to_string(&path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
+                let mut saved = Session::decode_history(&path, &text)?;
+                saved.journal = crate::process::hash(&text);
                 mark_store(dir)?;
                 answer_files::clean(&path, saved.history.messages.len());
                 Ok((Session { id, path: Some(path), forked_from: None, lock: Some(Arc::new(SessionLock(file))) }, saved))
@@ -672,6 +674,14 @@ impl Session {
     /// Like a rename, a manual edit is saved immediately, even while the worker is waiting for input.
     pub(crate) fn save_todos_at(path: PathBuf, todos: &Todos) -> Result<(), String> {
         Self::existing(path)?.append(&todos.entry())
+    }
+
+    /// The file keeps its time, by which `agent -c` and /resume find the session used last.
+    pub(crate) fn save_config_at(path: &Path, mode: Mode, model: &str, effort: &str) -> Result<(), String> {
+        let session = Self::existing(path.to_path_buf())?;
+        let used = path.metadata().and_then(|file| file.modified()).map_err(|e| e.to_string())?;
+        session.save_options(mode, model, effort, None)?;
+        std::fs::File::options().append(true).open(path).and_then(|file| file.set_modified(used)).map_err(|e| e.to_string())
     }
 
     fn existing(path: PathBuf) -> Result<Self, String> {

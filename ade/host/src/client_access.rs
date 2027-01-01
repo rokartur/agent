@@ -235,6 +235,11 @@ impl ClientAccess {
         self.context.access.lock().unwrap().restrict(self.context.now(), policy.allows("local-browser"), policy.allows("remote"), &policy.owner())
     }
 
+    /// Whether a paired device has this thread on its screen.
+    pub fn shows(&self, session: &str) -> bool {
+        self.context.hub.is_viewed(session)
+    }
+
     fn view(&self) -> ClientAccessView {
         let (running, network_problem) = {
             let running = self.running.lock().unwrap();

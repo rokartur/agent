@@ -85,6 +85,8 @@ struct State {
     replaying: bool,
     /// The window let go; the reader stops instead of reconnecting.
     closed: bool,
+    /// Held while `stop_if_idle` waits for its answer. The state itself stays free: a server that hangs takes 2 s.
+    asking: Arc<Mutex<()>>,
 }
 
 #[derive(Clone, Copy)]
@@ -96,6 +98,16 @@ struct Cursor {
 struct Answer {
     sent: Instant,
     reply: async_channel::Sender<Result<(), String>>,
+}
+
+impl Cursor {
+    fn of(self, pid: u32) -> Value {
+        let mut from = json!({"server": pid, "seq": self.seq});
+        if let Some(generation) = self.generation {
+            from["generation"] = json!(generation);
+        }
+        from
+    }
 }
 
 impl From<async_channel::Sender<Result<(), String>>> for Answer {
@@ -134,6 +146,8 @@ struct Client<'a> {
     env: &'a [(String, String)],
     /// MCP servers of the window that the session offers its model while this window is attached.
     tools: &'a [Value],
+    /// What `stop_if_idle` gave for the history this window shows.
+    journal: Option<&'a str>,
 }
 
 struct Server {
@@ -152,7 +166,7 @@ pub fn start_window(command: &[String], cwd: &str, resume: &str, events: async_c
         "bypassPermissions" => "full-access",
         other => other,
     };
-    start_in(home, command, cwd, resume, events, Client { mirror: true, max_mode, env: &launch.env, tools: &launch.mcp_servers })
+    start_in(home, command, cwd, resume, events, Client { mirror: true, max_mode, env: &launch.env, tools: &launch.mcp_servers, journal: launch.journal.as_deref() })
 }
 
 fn start_in(home: PathBuf, command: &[String], cwd: &str, resume: &str, events: async_channel::Sender<Event>, client: Client<'_>) -> Result<Attach, String> {
@@ -170,7 +184,7 @@ fn start_in(home: PathBuf, command: &[String], cwd: &str, resume: &str, events: 
                 None if private_command(command) && !resume.is_empty() => return Err("The private session is no longer running. Start a new session. No conversation was saved.".into()),
                 None => launch(&home, command, cwd, resume, client.env)?,
             };
-            let connected = connect(&home, pid, None, client.max_mode, client.mirror, client.tools)?;
+            let connected = connect(&home, pid, client.journal.map(|journal| json!({"journal": journal})), client.max_mode, client.mirror, client.tools)?;
             (Link::Here(home), connected)
         }
     };
@@ -463,6 +477,45 @@ impl Attach {
     /// The CLI checks all terminals and event clients on its app loop. Old servers reject
     /// this distinct hello (no capabilities or terminal size) without stopping anything.
     pub fn stop_if_alone(&self, session: &str) -> Result<(), String> {
+        let home = std::env::home_dir().ok_or("No home directory.")?;
+        self.ask_to_stop(&home, "stop_if_alone", session).map(drop)
+    }
+
+    /// `stop_if_alone` that a server also refuses while a stop would lose anything. Returns once its process is gone:
+    /// until then the next start would find it by its card. Gives the hash of the journal when this window has all of it,
+    /// so that the next server need not send the history again.
+    pub fn stop_if_idle(&self, session: &str) -> Result<Option<String>, String> {
+        self.stop_idle_in(&std::env::home_dir().ok_or("No home directory.")?, session)
+    }
+
+    fn stop_idle_in(&self, home: &Path, session: &str) -> Result<Option<String>, String> {
+        let asking = self.state.lock().unwrap().asking.clone();
+        let answer = asking.lock().unwrap();
+        let (pid, resume) = self.ask_to_stop(home, "stop_if_idle", session)?;
+        let journal = {
+            let mut state = self.state.lock().unwrap();
+            if state.server != u64::from(pid) || state.session != session || state.prompt.is_some() || !state.pending.is_empty() {
+                return Err("The session was used while its server stopped.".into());
+            }
+            state.closed = true;
+            resume["journal"].as_str().filter(|_| state.seq.is_some() && state.seq == resume["seq"].as_u64()).map(String::from)
+        };
+        drop(answer);
+        let deadline = Instant::now() + START_TIMEOUT;
+        while alive(pid) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Ok(journal)
+    }
+
+    /// Attached to `session` of a server that does not run.
+    #[cfg(all(unix, any(test, feature = "test-support")))]
+    pub fn unanswered(session: &str) -> Attach {
+        let state = State { panels: true, controls: true, server: u64::from(u32::MAX / 2), generation: Some(7), session: session.into(), ..State::default() };
+        Attach { writer: Arc::new(Mutex::new(Connection::Socket(local_socket::pair().0))), state: Arc::new(Mutex::new(state)) }
+    }
+
+    fn ask_to_stop(&self, home: &Path, hello: &str, session: &str) -> Result<(u32, Value), String> {
         const REFUSED: &str = "Cannot confirm exclusive access to this local session. Update Agent CLI or use /detach to leave it running.";
         let (pid, client, generation) = {
             let state = self.state.lock().unwrap();
@@ -471,21 +524,21 @@ impl Attach {
             }
             (u32::try_from(state.server).map_err(|_| REFUSED)?, state.client, state.generation.ok_or(REFUSED)?)
         };
-        let home = std::env::home_dir().ok_or(REFUSED)?;
-        let stream = local_socket::connect(&socket(&home, pid)).map_err(|_| REFUSED)?;
+        let stream = local_socket::connect(&socket(home, pid)).map_err(|_| REFUSED)?;
         let timeout = Some(Duration::from_secs(2));
         stream.set_read_timeout(timeout).map_err(|_| REFUSED)?;
         stream.set_write_timeout(timeout).map_err(|_| REFUSED)?;
         let target = json!({"session":session,"pid":pid});
-        let request = json!({"protocol":PROTOCOL,"stop_if_alone":target,"client":client,"generation":generation});
+        let mut request = json!({"protocol":PROTOCOL,"client":client,"generation":generation});
+        request[hello] = target.clone();
         writeln!(&stream, "{request}").map_err(|_| REFUSED)?;
         let mut line = String::new();
         BufReader::new(stream.take(4096)).read_line(&mut line).map_err(|_| REFUSED)?;
-        let reply: Value = serde_json::from_str(&line).map_err(|_| REFUSED)?;
+        let mut reply: Value = serde_json::from_str(&line).map_err(|_| REFUSED)?;
         if reply["stopped"] != target {
             return Err(REFUSED.into());
         }
-        Ok(())
+        Ok((pid, reply["resume"].take()))
     }
 
     /// Lets go of the session, which keeps running in its server.
@@ -761,16 +814,16 @@ pub(super) fn start_server(program: &str, args: &[&str], cwd: &str, env: Vec<(St
     Ok(child.id())
 }
 
-/// Says hello for events, resuming after `seq` of server `pid` when given.
-fn connect(home: &Path, pid: u32, cursor: Option<Cursor>, max_mode: &str, panels: bool, tools: &[Value]) -> Result<(Connection, Reader), String> {
+/// Says hello for events, resuming from `resume` when given.
+fn connect(home: &Path, pid: u32, resume: Option<Value>, max_mode: &str, panels: bool, tools: &[Value]) -> Result<(Connection, Reader), String> {
     let stream = local_socket::connect(&socket(home, pid)).map_err(|error| format!("Cannot reach session server {pid}: {error}"))?;
-    writeln!(&stream, "{}", hello(pid, cursor, max_mode, panels, tools)).map_err(|error| format!("Cannot reach session server {pid}: {error}"))?;
+    writeln!(&stream, "{}", hello(resume, max_mode, panels, tools)).map_err(|error| format!("Cannot reach session server {pid}: {error}"))?;
     stream.set_read_timeout(Some(SILENCE)).map_err(|error| error.to_string())?;
     let reader: Reader = BufReader::new(Box::new(stream.try_clone().map_err(|error| error.to_string())?));
     Ok((Connection::Socket(stream), reader))
 }
 
-fn hello(pid: u32, cursor: Option<Cursor>, max_mode: &str, panels: bool, tools: &[Value]) -> Value {
+fn hello(resume: Option<Value>, max_mode: &str, panels: bool, tools: &[Value]) -> Value {
     let mut caps = vec!["events", "session_controls", "mode_guard", "workspace_paths", "workspace_files", "workspace_write", "thread_handoff", "previous_history", "question_attachments"];
     if !max_mode.is_empty() {
         caps.push("mode_limit");
@@ -796,11 +849,8 @@ fn hello(pid: u32, cursor: Option<Cursor>, max_mode: &str, panels: bool, tools: 
     if !max_mode.is_empty() {
         hello["max_mode"] = json!(max_mode);
     }
-    if let Some(cursor) = cursor {
-        hello["resume"] = json!({"server": pid, "seq": cursor.seq});
-        if let Some(generation) = cursor.generation {
-            hello["resume"]["generation"] = json!(generation);
-        }
+    if let Some(resume) = resume {
+        hello["resume"] = resume;
     }
     hello
 }
@@ -817,9 +867,8 @@ fn relay(link: &Link, target: &[&str], resume: Option<(u32, Cursor)>, max_mode: 
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|error| format!("Cannot start {program} connect: {error}"))?;
-    let (pid, seq) = resume.map_or((0, None), |(pid, seq)| (pid, Some(seq)));
     let stdin = child.stdin.as_mut().expect("the relay's stdin is piped");
-    let _ = writeln!(stdin, "{}", hello(pid, seq, max_mode, false, &[]));
+    let _ = writeln!(stdin, "{}", hello(resume.map(|(pid, cursor)| cursor.of(pid)), max_mode, false, &[]));
     let mut reader: Reader = BufReader::new(Box::new(child.stdout.take().expect("the relay's stdout is piped")));
     // An empty first read is a relay that could not reach the host; its stderr says why.
     if reader.fill_buf().map_or(true, |buffer| buffer.is_empty()) {
@@ -852,6 +901,9 @@ fn read(server: &Server, mut reader: Reader, writer: &Mutex<Connection>, state: 
                 break;
             }
         }
+        // A server that agreed to stop may be gone before `closed` is set.
+        let asking = state.lock().unwrap().asking.clone();
+        drop(asking.lock().unwrap());
         let (pid, cursor, expected, closed, private) = {
             let mut state = state.lock().unwrap();
             state.disconnect();
@@ -926,7 +978,7 @@ fn reconnect(server: &Server, mut pid: u32, seq: Option<Cursor>, state: &Mutex<S
                     None if running => {}
                     None => return None,
                 }
-                connect(home, pid, seq, &server.max_mode, server.panels, &server.tools)
+                connect(home, pid, seq.map(|cursor| cursor.of(pid)), &server.max_mode, server.panels, &server.tools)
             }
             // shortcut: a host whose server has stopped is retried until the deadline, as the relay's exit does not
             // tell a refusal from a dropped network; give `agent connect` an exit code for refusals if that wait bites.
@@ -1444,6 +1496,88 @@ mod tests {
         assert!(state.check_request(&request).is_err());
         apply(&mut state, &json!({"server":3,"capabilities":["session_controls","workspace_write"]}));
         assert!(state.check_request(&request).is_err());
+    }
+
+    #[test]
+    fn a_server_that_does_not_confirm_the_stop_keeps_its_window() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(home.path().join(".agents/serve")).unwrap();
+        let attach = Attach::unanswered("s1");
+        let pid = attach.server();
+        assert!(attach.stop_idle_in(home.path(), "s1").is_err() && !attach.closed(), "no server");
+        let listener = local_socket::bind(&socket(home.path(), pid)).unwrap();
+        let ask = |reply: &'static str| {
+            let listener = listener.try_clone().unwrap();
+            let server = std::thread::spawn(move || {
+                let (stream, _) = listener.accept().unwrap();
+                let mut hello = String::new();
+                BufReader::new(&stream).read_line(&mut hello).unwrap();
+                let _ = writeln!(&stream, "{reply}");
+                serde_json::from_str::<Value>(&hello).unwrap()
+            });
+            (attach.stop_idle_in(home.path(), "s1"), server.join().unwrap())
+        };
+        // An older server answers the unknown hello with an error; one that crashes says nothing.
+        for reply in [r#"{"error":"The hello carries no terminal size."}"#, "", r#"{"stopped":{"session":"s2","pid":1}}"#] {
+            assert!(ask(reply).0.is_err() && !attach.closed(), "{reply}");
+        }
+        const STOPPED: &str = r#"{"stopped":{"session":"s1","pid":2147483647}}"#;
+        let (reply, _result) = async_channel::bounded(1);
+        attach.state.lock().unwrap().pending.insert(1, Pending::command(reply));
+        assert!(ask(STOPPED).0.is_err() && !attach.closed(), "a command was sent meanwhile");
+        attach.state.lock().unwrap().pending.clear();
+        let (stopped, hello) = ask(STOPPED);
+        assert_eq!((stopped, attach.closed()), (Ok(None), true));
+        assert_eq!(hello, json!({"protocol":PROTOCOL,"stop_if_idle":{"session":"s1","pid":pid},"client":0,"generation":7}));
+
+        // The last line the server sent is not the last one this window has.
+        const RESUME: &str = r#"{"stopped":{"session":"s1","pid":2147483647},"resume":{"seq":5,"journal":"sha256:a"}}"#;
+        for (seq, journal) in [(4, None), (5, Some("sha256:a".to_string()))] {
+            let mut state = attach.state.lock().unwrap();
+            (state.closed, state.seq) = (false, Some(seq));
+            drop(state);
+            assert_eq!(ask(RESUME).0, Ok(journal), "{seq}");
+        }
+    }
+
+    #[test]
+    fn a_server_that_hangs_holds_up_only_the_question() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(home.path().join(".agents/serve")).unwrap();
+        let attach = Attach::unanswered("s1");
+        // Connects through the backlog, as to a stopped process, and never answers.
+        let _hung = local_socket::bind(&socket(home.path(), attach.server())).unwrap();
+        std::thread::scope(|scope| {
+            let question = scope.spawn(|| attach.stop_idle_in(home.path(), "s1"));
+            let mut slowest = Duration::ZERO;
+            let mut looks = 0;
+            while !question.is_finished() {
+                let start = Instant::now();
+                assert!(!attach.closed());
+                slowest = slowest.max(start.elapsed());
+                looks += 1;
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(question.join().unwrap().is_err());
+            assert!(looks > 10 && slowest < Duration::from_secs(1), "{looks} looks, the slowest took {slowest:?}");
+        });
+    }
+
+    #[test]
+    fn a_connection_that_ends_during_the_question_is_not_lost_when_the_server_agreed() {
+        let home = tempfile::tempdir().unwrap();
+        let attach = Attach::unanswered("s1");
+        let server = Server { link: Link::Here(home.path().into()), panels: true, max_mode: String::new(), tools: Vec::new() };
+        let (events, received) = async_channel::unbounded();
+        let asking = attach.state.lock().unwrap().asking.clone();
+        let answer = asking.lock().unwrap();
+        std::thread::scope(|scope| {
+            scope.spawn(|| read(&server, BufReader::new(Box::new(std::io::empty())), &attach.writer, &attach.state, &events));
+            std::thread::sleep(Duration::from_millis(50));
+            attach.state.lock().unwrap().closed = true;
+            drop(answer);
+        });
+        assert!(received.try_recv().is_err(), "the window reports a lost server");
     }
 
     #[test]

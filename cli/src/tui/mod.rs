@@ -791,6 +791,8 @@ struct App {
     plan: Arc<Mutex<Plan>>,
     extra_dirs: Vec<PathBuf>,
     follow_ups: Arc<Mutex<Vec<FollowUp>>>,
+    at_rest: Arc<AtomicBool>,
+    stopping: Arc<AtomicBool>,
     terminals: Arc<Mutex<Terminals>>,
     crons: Arc<Mutex<crate::tools::cron::Crons>>,
     subagents: Arc<Mutex<Runs>>,
@@ -833,6 +835,8 @@ pub struct Setup {
     pub missing_cwd: Option<PathBuf>,
     /// A line shown at start: why `--on auto` started the session on this computer, or what /reload installed.
     pub placed: Option<String>,
+    /// The hash of the journal the session was resumed from.
+    pub journal: String,
 }
 
 /// Runs the session for the terminals that attach on `socket`, until one quits or it idles unattached past
@@ -1127,7 +1131,7 @@ impl App {
     }
 
     fn new(agent: &Agent, setup: Setup, commands: Sender<Command>, events: Sender<Msg>) -> App {
-        let Setup { home, settings, startup_errors, plugin_updates, missing_cwd, placed, .. } = setup;
+        let Setup { home, settings, startup_errors, plugin_updates, missing_cwd, placed, journal, .. } = setup;
         let full_access_in_cycle = settings.permission_mode == Mode::FullAccess;
         diff::set_syntax_theme(&settings.syntax_theme);
         let mut recent_prompts: Vec<String> = history::load(&home.join(".agents")).into_iter().map(|entry| entry.prompt).collect();
@@ -1255,6 +1259,8 @@ impl App {
             plan: agent.plan.clone(),
             extra_dirs: agent.extra_dirs.clone(),
             follow_ups: agent.follow_ups.clone(),
+            at_rest: agent.at_rest.clone(),
+            stopping: agent.stopping.clone(),
             terminals: agent.terminals.clone(),
             crons: agent.crons.clone(),
             subagents: agent.subagents.clone(),
@@ -1308,6 +1314,7 @@ impl App {
         let messages = agent.history.display_messages();
         app.push_history(&messages);
         app.replay_windows(&messages, agent.last_context_tokens);
+        app.stream.journal = journal;
         if let Some(notice) = agent.session.fork_notice(&agent.home) {
             app.warn("session", notice);
         }
@@ -1369,6 +1376,55 @@ impl App {
         let minutes = self.settings.unload_idle_sessions_after_minutes;
         let managed = self.started_by.is_some() && !self.delegated;
         (minutes > 0 && !managed).then(|| Duration::from_secs(minutes.saturating_mul(60)))
+    }
+
+    /// What a window resumes from when a stop now loses nothing: no work, no draft, and a resume that opens the same
+    /// session. What only this process holds keeps it running, down to a "don't ask again". Saves the model and effort
+    /// for that resume.
+    fn sleep(&self) -> Option<Value> {
+        let quiet = self.working.is_none()
+            && self.at_rest.load(Ordering::SeqCst)
+            && !self.background_running()
+            && self.crons.lock().unwrap().jobs().is_empty()
+            && self.follow_ups.lock().unwrap().is_empty()
+            && self.deferred_commands.is_empty()
+            && self.pending_control.is_none()
+            && self.window_jobs.is_empty()
+            && self.recording.is_none()
+            && self.transcribing.is_none()
+            && self.goal.lock().unwrap().as_ref().is_none_or(|goal| goal.status != GoalStatus::Active);
+        let drafted = !self.editor.is_empty() || !self.images.is_empty() || self.stashed_draft.is_some() || self.btw.is_some();
+        // The offers of a start: the next one makes them again.
+        let answered = matches!(self.panel, None | Some(Panel::Trust { .. } | Panel::ExternalImports { .. }));
+        // A session on another computer reports only while the process that started it runs.
+        let awaits = self
+            .entries
+            .iter()
+            .any(|entry| matches!(&entry.item, Item::Tool { name, input, started: Some(_), .. } if matches!(name.as_str(), "StartSession" | "delegate_task") && !input["on"].is_null()));
+        let path = self.sessions_dir.join(format!("{}.jsonl", self.session_id));
+        let stops = quiet
+            && !drafted
+            && answered
+            && !awaits
+            && self.check_reload().is_ok()
+            && self.started_by.is_none()
+            && self.unload_after().is_some()
+            && self.grants.lock().unwrap().is_empty()
+            && self.resumes_alike()
+            && !crate::serve::live(&self.home).iter().any(|peer| peer.started_by == self.first_session)
+            && Session::save_config_at(&path, *self.permission_mode.lock().unwrap(), &self.settings.model, &self.settings.thinking).is_ok();
+        let text = stops.then(|| std::fs::read_to_string(path).ok())??;
+        Some(json!({"seq": self.stream.last_seq(), "journal": crate::process::hash(&text)}))
+    }
+
+    /// Whether the settings on disk give a resumed session what this one has. A resume never raises the permission mode.
+    fn resumes_alike(&self) -> bool {
+        let Ok(resumed) = settings::load_in(&self.home, &self.cwd, false) else { return false };
+        let rank = |mode: Mode| crate::agent::permissions::MODES.iter().position(|m| *m == mode);
+        self.trust_for_run.is_none()
+            && rank(*self.permission_mode.lock().unwrap()) <= rank(resumed.permission_mode)
+            && self.settings.speed == resumed.speed
+            && self.settings.cyber_access == resumed.cyber_access
     }
 
     /// Changes, saves and applies settings; the agent thread picks them up before its next request.

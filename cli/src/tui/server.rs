@@ -34,20 +34,25 @@ const OUTDATED: u8 = 2;
 pub(super) struct StopSession {
     target: Value,
     only_client: Option<u64>,
+    /// The window's user did not ask: the session has to be one that a stop loses nothing of.
+    pub(super) idle: bool,
     stream: crate::local_socket::Stream,
 }
 
 impl StopSession {
-    pub(super) fn confirm(mut self, session: &str, can_stop: impl FnOnce(u64) -> bool) -> bool {
-        if let Some(client) = self.only_client
-            && !can_stop(client)
-        {
-            let _ = writeln!(self.stream, "{}", json!({"error":"This session is shared or restricted. Use /detach to leave it running."}));
-            return false;
+    /// `can_stop` gives what the window can resume from, null for a session that it lets go.
+    pub(super) fn confirm(mut self, session: &str, can_stop: impl FnOnce(u64) -> Option<Value>) -> bool {
+        let mut resume = Value::Null;
+        if let Some(client) = self.only_client {
+            let Some(from) = can_stop(client) else {
+                let _ = writeln!(self.stream, "{}", json!({"error":"This session is shared or restricted. Use /detach to leave it running."}));
+                return false;
+            };
+            resume = from;
         }
         let expected = json!({"session":session,"pid":std::process::id()});
         let matches = !session.is_empty() && self.target == expected;
-        let reply = if matches { json!({"stopped":expected}) } else { json!({"error":"The selected session no longer matches this server. Refresh the list."}) };
+        let reply = if matches { json!({"stopped":expected,"resume":resume}) } else { json!({"error":"The selected session no longer matches this server. Refresh the list."}) };
         writeln!(self.stream, "{reply}").is_ok() && matches
     }
 }
@@ -102,6 +107,8 @@ pub struct Watcher {
     pub limit: Option<Limit>,
     /// The MCP servers it lends the session, in the shape of an ACP `session/new`.
     pub tools: Option<Value>,
+    /// The hash of the journal whose whole history it shows; empty for none.
+    pub journal: String,
     mode_guard: Option<String>,
     /// Dropping it ends the connection's writer thread.
     lines: Sender<String>,
@@ -145,6 +152,7 @@ impl Watcher {
                 thread_handoff: false,
                 limit: None,
                 tools: None,
+                journal: String::new(),
                 mode_guard: None,
                 drained: mpsc::channel().1,
             },
@@ -327,11 +335,11 @@ fn serve_client(id: u64, generation: u64, stream: crate::local_socket::Stream, e
     let _ = stream.set_read_timeout(None);
     if hello["protocol"] == wire::PROTOCOL
         && hello.get("max_mode").is_none()
-        && let Some(target) = hello.get("stop_if_alone").or_else(|| hello.get("stop_session"))
+        && let Some((kind, target)) = ["stop_if_alone", "stop_if_idle", "stop_session"].into_iter().find_map(|kind| Some((kind, hello.get(kind)?)))
     {
         // Never downgrade the guarded operation to a regular stop. A reload can reuse
         // both the PID and the client number, so bind the request to this generation.
-        let only_client = if hello.get("stop_if_alone").is_some() {
+        let only_client = if kind != "stop_session" {
             let Some(client) = hello["client"].as_u64().filter(|_| hello["generation"].as_u64() == Some(generation)) else { return };
             Some(client)
         } else {
@@ -340,7 +348,7 @@ fn serve_client(id: u64, generation: u64, stream: crate::local_socket::Stream, e
         // The socket has sent nothing yet. Only the small acknowledgement is written from the
         // event loop, with a bound even if the caller disappears before reading it.
         if stream.set_write_timeout(Some(Duration::from_millis(100))).is_ok() {
-            let _ = events.send(Msg::StopSession(StopSession { target: target.clone(), only_client, stream }));
+            let _ = events.send(Msg::StopSession(StopSession { target: target.clone(), only_client, idle: kind == "stop_if_idle", stream }));
         }
         return;
     }
@@ -463,6 +471,7 @@ fn serve_client(id: u64, generation: u64, stream: crate::local_socket::Stream, e
                     thread_handoff,
                     limit,
                     tools,
+                    journal: hello["resume"]["journal"].as_str().unwrap_or_default().to_string(),
                     mode_guard,
                     lines: lines_out,
                     drained,

@@ -4,6 +4,7 @@
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -59,7 +60,7 @@ pub fn remove_files(home: &Path, pid: u32) {
 }
 
 /// Binds this process's socket; each message becomes a follow-up, which starts a turn when idle.
-pub fn open(home: &Path, follow_ups: &Arc<Mutex<Vec<FollowUp>>>) -> Result<Inbox, String> {
+pub fn open(home: &Path, follow_ups: &Arc<Mutex<Vec<FollowUp>>>, stopping: &Arc<AtomicBool>) -> Result<Inbox, String> {
     let dir = dir(home);
     std::fs::create_dir_all(home.join(".agents")).map_err(|e| format!("Cannot create {}: {e}", home.display()))?;
     // Only this user may connect: a message reaches the model.
@@ -69,17 +70,17 @@ pub fn open(home: &Path, follow_ups: &Arc<Mutex<Vec<FollowUp>>>) -> Result<Inbox
     let _ = std::fs::remove_file(&socket);
     let listener = local_socket::bind(&socket).map_err(|e| format!("Cannot listen on {}: {e}", socket.display()))?;
     let inbox = Inbox { dir, pid, subscribers: Arc::default() };
-    let (follow_ups, subscribers) = (follow_ups.clone(), inbox.subscribers.clone());
+    let (follow_ups, stopping, subscribers) = (follow_ups.clone(), stopping.clone(), inbox.subscribers.clone());
     std::thread::spawn(move || {
         for stream in listener.incoming().map_while(Result::ok) {
-            let reply = receive(&stream, &follow_ups, &subscribers);
+            let reply = receive(&stream, &follow_ups, &stopping, &subscribers);
             let _ = writeln!(&stream, "{}", json!({"ok": reply.is_ok(), "message": reply.unwrap_or_else(|e| e)}));
         }
     });
     Ok(inbox)
 }
 
-fn receive(stream: &Stream, follow_ups: &Mutex<Vec<FollowUp>>, subscribers: &Mutex<Vec<String>>) -> Result<String, String> {
+fn receive(stream: &Stream, follow_ups: &Mutex<Vec<FollowUp>>, stopping: &AtomicBool, subscribers: &Mutex<Vec<String>>) -> Result<String, String> {
     stream.set_read_timeout(Some(Duration::from_secs(5))).map_err(|e| e.to_string())?;
     let mut line = String::new();
     BufReader::new(Read::take(stream, MAX_MESSAGE_CHARS as u64 * 4 + 4096)).read_line(&mut line).map_err(|e| format!("Cannot read the message: {e}"))?;
@@ -109,6 +110,10 @@ fn receive(stream: &Stream, follow_ups: &Mutex<Vec<FollowUp>>, subscribers: &Mut
         }
     };
     let mut queued = follow_ups.lock().unwrap();
+    // Read under the lock: the stop looks at the queue after it sets this.
+    if stopping.load(Ordering::SeqCst) {
+        return Err("this session is stopping, send the message again".into());
+    }
     if queued.iter().filter(|f| f.source.starts_with("peer:")).count() >= MAX_QUEUED {
         return Err("too many messages to this session just now".into());
     }
@@ -292,7 +297,8 @@ mod tests {
     fn a_message_reaches_the_other_session_as_a_follow_up_and_idle_notifies_the_sender() {
         let home = std::env::temp_dir().join(format!("agent-peers-{}", std::process::id()));
         let follow_ups = Arc::new(Mutex::new(Vec::new()));
-        let inbox = open(&home, &follow_ups).unwrap();
+        let stopping = Arc::default();
+        let inbox = open(&home, &follow_ups, &stopping).unwrap();
         inbox.describe("abc123", "abc123", Some("api"), Path::new("/repo"), true, None);
         // list() skips this process, so build the peer as find would.
         let peer = Peer {
@@ -314,6 +320,9 @@ mod tests {
         assert_eq!(follow_ups.lock().unwrap()[1].text, "Session abc123 (/repo) went idle.");
         let huge = "x".repeat(MAX_MESSAGE_CHARS + 1);
         assert_eq!(send(&peer, "other", Path::new("/e"), &huge, None).unwrap_err(), "Not sent: message too large for cross-session delivery.");
+        stopping.store(true, Ordering::SeqCst);
+        let refused = send(&peer, "other", Path::new("/e"), "too late", None).unwrap_err();
+        assert_eq!((refused.as_str(), follow_ups.lock().unwrap().len()), ("Not sent: this session is stopping, send the message again.", 2));
         drop(inbox);
         std::fs::remove_dir_all(&home).unwrap();
     }
@@ -354,7 +363,7 @@ mod tests {
     #[test]
     fn a_card_being_rewritten_always_reads_whole() {
         let home = std::env::temp_dir().join(format!("agent-peers-rewrite-{}", std::process::id()));
-        let inbox = open(&home, &Arc::default()).unwrap();
+        let inbox = open(&home, &Arc::default(), &Arc::default()).unwrap();
         let describe = |busy| inbox.describe("abc123", "abc123", Some("api"), Path::new("/repo"), busy, None);
         describe(false);
         let card = dir(&home).join(format!("{}.json", inbox.pid));

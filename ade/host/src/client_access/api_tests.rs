@@ -507,6 +507,32 @@ fn every_method_needs_its_scope_before_its_body_is_read_or_the_app_is_asked() {
     assert_eq!(lab.app.turns.lock().unwrap().len(), 1);
 }
 
+/// A thread on the screen of a phone is not put to sleep.
+#[test]
+fn a_device_shows_the_thread_it_read_until_it_leaves_or_disconnects() {
+    let lab = Lab::new();
+    let token = lab.paired(&ALL);
+    let client = lab.context.access.lock().unwrap().clients()[0].id.clone();
+    let hub = &lab.context.hub;
+    let read = |id: &str| assert_eq!(lab.call(&token, "session_records", json!({"id": id})).0, 200);
+    read("open");
+    assert!(!hub.is_viewed("open"), "no stream, no screen");
+    let stream = hub.open(&client, hub::Follow::All, true).unwrap();
+    read("open");
+    assert!(hub.is_viewed("open") && !hub.is_viewed("other"));
+    hub.view(&client, "other", true);
+    lab.call(&token, "mark_seen", json!({"id": "open", "seq": 1}));
+    assert!(hub.is_viewed("other"), "the thread it left is not the one it shows now");
+    read("open");
+    lab.call(&token, "mark_seen", json!({"id": "open", "seq": 1}));
+    assert!(!hub.is_viewed("open"));
+    read("open");
+    drop(stream);
+    assert!(!hub.is_viewed("open"));
+    let _named = hub.open(&client, hub::Follow::Sessions(HashSet::from(["open".to_string()])), false).unwrap();
+    assert!(hub.is_viewed("open"));
+}
+
 /// The page reads its list again only on this word, so streamed text must not say it and a changed row must.
 #[test]
 fn a_record_tells_the_list_changed_only_when_a_row_did() {

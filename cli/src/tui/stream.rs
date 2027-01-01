@@ -71,6 +71,10 @@ pub struct Stream {
     /// Every line since the last reset; `first` is the seq of `lines[0]`.
     lines: Vec<String>,
     first: u64,
+    /// The seq after the lines that the last reset read from the history.
+    replayed: u64,
+    /// The hash of the journal that history came from, when it is all of the journal.
+    pub journal: String,
     watchers: Vec<Watcher>,
     typing_window: Option<u64>,
     /// The window can review the scope during a turn, but may confirm only after it succeeds.
@@ -104,6 +108,8 @@ impl Stream {
             workspace_scope: None,
             lines: Vec::new(),
             first: 0,
+            replayed: 0,
+            journal: String::new(),
             watchers: Vec::new(),
             proposal: None,
             typing_window: None,
@@ -250,6 +256,7 @@ impl Stream {
         }
         self.first += self.lines.len() as u64;
         self.lines.clear();
+        self.journal.clear();
         self.session = session.to_string();
         self.private = private;
         self.plugin_status = None;
@@ -289,6 +296,7 @@ impl Stream {
         if open {
             self.record(json!({"turn": "end", "stopReason": "end_turn"}));
         }
+        self.replayed = self.first + self.lines.len() as u64;
         // The replacement session may have a different mode. Invalidate both snapshots so the
         // next refresh publishes current values after live, even when one happens to match.
         self.controls = Default::default();
@@ -297,8 +305,9 @@ impl Stream {
         }
     }
 
-    /// A window that names this process and a seq of the lines since the last reset gets the lines after it; any
-    /// other gets the replay, so one that missed a reset draws it.
+    /// A window that names this process and a seq of the lines since the last reset gets the lines after it, and one that
+    /// names the journal this process started from gets the lines since the start. Any other gets the replay, so one
+    /// that missed a reset draws it.
     pub fn watch(&mut self, watcher: Watcher, resume: Option<(u64, u64)>) {
         let next = self.first + self.lines.len() as u64;
         match resume {
@@ -307,9 +316,19 @@ impl Stream {
                 self.send_from(&watcher, (seq + 1 - self.first) as usize);
                 watcher.send(&json!({"live": true}).to_string());
             }
+            _ if !self.journal.is_empty() && watcher.journal == self.journal => {
+                self.send_session(&watcher, false);
+                watcher.send(&json!({"seq": self.replayed.checked_sub(1)}).to_string());
+                self.send_from(&watcher, (self.replayed - self.first) as usize);
+                watcher.send(&json!({"live": true}).to_string());
+            }
             _ => self.replay_to(&watcher),
         }
         self.watchers.push(watcher);
+    }
+
+    pub fn last_seq(&self) -> Option<u64> {
+        (self.first + self.lines.len() as u64).checked_sub(1)
     }
 
     pub fn unwatch(&mut self, id: u64) {
@@ -622,6 +641,30 @@ mod tests {
         let messages = [json!({"role": "user", "content": "hi"}), json!({"role": "assistant", "content": [{"type": "text", "text": "hello"}]})];
         stream.reset("s1", false, &messages, PathBuf::from("/tmp"), 0);
         stream
+    }
+
+    #[test]
+    fn a_window_that_has_the_journal_gets_only_what_came_after_it() {
+        let mut stream = stream_with_history();
+        stream.journal = "same".into();
+        let watch = |stream: &mut Stream, journal: &str| {
+            let (mut watcher, lines) = Watcher::fake(1);
+            watcher.journal = journal.into();
+            stream.watch(watcher, None);
+            stream.unwatch(1);
+            received(&lines)
+        };
+        let whole = watch(&mut stream, "");
+        let last = whole[whole.len() - 2]["seq"].clone();
+        let lines = watch(&mut stream, "same");
+        assert_eq!((&lines[0]["replay"], &lines[1..]), (&json!(false), &[json!({"seq": last}), json!({"live": true})][..]));
+        stream.turn_start(Some("now"), None, &[]);
+        let lines = watch(&mut stream, "same");
+        assert_eq!(lines[2]["seq"].as_u64(), last.as_u64().map(|seq| seq + 1), "the turn that began before the window came");
+        assert!(lines.len() > 3);
+        assert_eq!(watch(&mut stream, "changed")[0]["replay"], true);
+        stream.reset("s1", false, &[], PathBuf::from("/tmp"), 0);
+        assert_eq!(watch(&mut stream, "same")[0]["replay"], true, "a rewind");
     }
 
     #[test]
