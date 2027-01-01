@@ -183,8 +183,9 @@ pub fn read(cwd: &Path) -> Result<Listing, String> {
         })
         .collect();
     let ignored = workspace::git(cwd, &["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"])?;
-    // `--no-index`: no tracked file is among them, and Git would look for each in the whole index.
-    let by_rule = workspace::run(workspace::git_command(cwd, &["check-ignore", "--no-index", "-z", "--stdin"]), Some(ignored.as_bytes()), workspace::LOCAL_LIMIT)?;
+    // `--no-index`: no tracked file is among them, and Git would look for each in the whole index. Without its last `/`,
+    // or `star/` matches `star/*` although `!star/*.rs` lets a new file in.
+    let by_rule = workspace::run(workspace::git_command(cwd, &["check-ignore", "--no-index", "-z", "--stdin"]), Some(ignored.replace("/\0", "\0").as_bytes()), workspace::LOCAL_LIMIT)?;
     let names = |listed: &str| listed.split('\0').filter(|path| !path.is_empty()).map(String::from).collect();
     Ok(Listing { paths, changes, ignored: names(&ignored), by_rule: names(&String::from_utf8_lossy(&by_rule.stdout)) })
 }
