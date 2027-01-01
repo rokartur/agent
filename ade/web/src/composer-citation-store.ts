@@ -4,7 +4,8 @@
 // session's quote is kept in memory only.
 import { citationKey, type QuoteSource } from "./composer-citations";
 
-export const CITATIONS_STORAGE_KEY = "ade:composer-citations:v1";
+// v1 named rows by their count in the thread: read now, such an id can be another row's.
+export const CITATIONS_STORAGE_KEY = "ade:composer-citations:v2";
 /** The newest quotes are remembered; an older one is then only its text. */
 export const MAX_REMEMBERED_QUOTES = 400;
 
