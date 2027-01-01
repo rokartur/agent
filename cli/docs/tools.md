@@ -118,7 +118,9 @@ A rule is `Tool` or `Tool(pattern)`; `*` in the tool name matches any run of cha
 
 `PostToolUse` under `hooks` in `settings.json`, in Claude Code's format, runs a command after each tool call that ran (`Agent::post_tool_hooks`). It gets the call as JSON on stdin; `tool_response` holds `output` and `is_error`, because it also runs after a call that failed. It does not run after a call that a rule, a hook, plan mode or the user refused, nor once Esc stopped the turn. A background command counts as done when it starts. A `cat FILE` that runs as `Read` is `Read` to both `PreToolUse` and `PostToolUse`.
 
-The hook's `additionalContext`, its stderr on exit 2 and the `reason` of `"decision": "block"` go to the model after the tool result. For a call inside a `Code` script they follow the result of the script, so the script parses only what the tool returned. What a hook changes after a `Bash` or edit call is inside that call's rewind snapshots, so a rewind undoes it too. `cd DIR` and tools that change no files, such as `Read`, take no snapshots, so a rewind leaves what their hooks change.
+The hook's `additionalContext`, its stderr on exit 2 and the `reason` of `"decision": "block"` go to the model after the tool result. For a call inside a `Code` script they follow the result of the script, so the script parses only what the tool returned.
+
+A rewind can undo changes a hook makes inside the snapshots of a `Bash` or edit call. This includes `cat a.txt` run through `Bash` as `Read` when a hook matches `Read`. A direct `Read` call and `cd DIR` take no snapshots, so a rewind leaves their hooks' changes in place.
 
 ## Edit hooks and language servers
 
