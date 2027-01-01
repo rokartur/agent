@@ -2,6 +2,9 @@
 
 use super::*;
 use crate::client_access::api::tests::{Lab, Request, request};
+use crate::client_access::{Scope, hub};
+use std::io::{BufRead, BufReader};
+
 struct Answer {
     status: u16,
 }
@@ -28,6 +31,48 @@ fn exchange(port: u16, request: Request) -> Answer {
     let mut bytes = Vec::new();
     stream.read_to_end(&mut bytes).expect("the answer arrives whole, and the connection is closed, not reset");
     Answer::of(&bytes)
+}
+
+#[test]
+fn closing_a_quiet_tab_frees_its_stream_but_a_client_that_only_reads_keeps_its_own() {
+    let lab = Lab::new();
+    let server = Server::start(lab.context.clone(), 0).unwrap();
+    let cookie = lab.browser(&[Scope::Read]);
+    let open = |status| {
+        let mut stream = connect(server.port());
+        stream.write_all(&request("GET", "events").cookie(&cookie).wire()).unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut answer = String::new();
+        while !answer.ends_with("\r\n\r\n") {
+            assert_ne!(reader.read_line(&mut answer).unwrap(), 0);
+        }
+        assert_eq!(Answer::of(answer.as_bytes()).status, status);
+        if status == 200 {
+            // Read the whole hello so closing the tab sends a FIN, without resetting unread data.
+            while !answer.ends_with("\n\n") {
+                assert_ne!(reader.read_line(&mut answer).unwrap(), 0);
+            }
+            assert!(answer.contains("event: hello\n"));
+        }
+        reader
+    };
+    let mut tabs: Vec<_> = (0..hub::MAX_STREAMS_PER_CLIENT).map(|_| open(200)).collect();
+    tabs[0].get_ref().shutdown(Shutdown::Write).unwrap();
+    drop(open(429));
+    drop(tabs.pop());
+    let started = Instant::now();
+    while lab.context.hub.connected().values().sum::<u32>() as usize > tabs.len() {
+        assert!(started.elapsed() < Duration::from_secs(5), "the closed tab still counts against the limit");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    tabs.push(open(200));
+    drop(open(429));
+    lab.context.stopped();
+    for mut tab in tabs {
+        let mut rest = String::new();
+        tab.read_to_string(&mut rest).unwrap();
+        assert!(rest.contains(r#"{"reason":"stopped"}"#), "an open tab stopped early: {rest}");
+    }
 }
 
 #[test]

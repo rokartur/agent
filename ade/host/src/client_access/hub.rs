@@ -8,6 +8,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex};
+use std::task::{Wake, Waker};
 
 /// Records a stream may have waiting; past it the stream is too slow.
 const QUEUE: usize = 4096;
@@ -38,7 +39,7 @@ impl Follow {
 pub enum Item {
     /// A record of a session the stream follows, as the JSON of `{"session": …, "record": …}`.
     Record(Arc<str>),
-    /// One or more lists changed. Take their names with `Stream::changes`.
+    /// One or more notifications without payloads. Take their names with `Stream::changes`.
     Sessions,
     /// A prompt this client sent ended, as JSON.
     Prompt(Arc<str>),
@@ -72,7 +73,7 @@ impl End {
 #[derive(Default)]
 struct Shared {
     end: Mutex<Option<End>>,
-    /// One wake-up per batch of list invalidations. Only names, never widget content.
+    /// One wake-up per batch of notifications. Only names, never widget content.
     pending: Mutex<BTreeSet<&'static str>>,
 }
 
@@ -101,6 +102,22 @@ pub struct Stream {
 }
 
 impl Stream {
+    /// Wake just this writer for a ping. Keeping a sender here would keep the writer waiting after revocation.
+    pub(super) fn ping_waker(&self) -> Waker {
+        struct Ping {
+            hub: Arc<Hub>,
+            id: u64,
+        }
+        impl Wake for Ping {
+            fn wake(self: Arc<Self>) {
+                if let Some(entry) = self.hub.streams.lock().unwrap().iter().find(|entry| entry.id == self.id) {
+                    notify(entry, "ping");
+                }
+            }
+        }
+        Waker::from(Arc::new(Ping { hub: self.hub.clone(), id: self.id }))
+    }
+
     /// Why the hub ended the stream, once it has.
     pub fn ended(&self) -> Option<End> {
         *self.shared.end.lock().unwrap()

@@ -900,11 +900,13 @@ fn write_records(out: &mut dyn Write, records: &mut Vec<Arc<str>>) -> std::io::R
 fn write_events(context: &Arc<Context>, stream: &hub::Stream, client: &str, hello: &str, out: &mut dyn Write, ping: Duration) -> std::io::Result<()> {
     http::start_events(out)?;
     http::write_event(out, "hello", hello)?;
+    let mut wait = ping;
     loop {
         if let Some(end) = stream.ended() {
             return bye(out, end);
         }
-        let first = match stream.items.recv_timeout(ping) {
+        let timeout = std::mem::replace(&mut wait, ping);
+        let first = match stream.items.recv_timeout(timeout) {
             Ok(item) => item,
             Err(RecvTimeoutError::Timeout) => {
                 // An open stream is use, and a client that is gone from the list gets no further byte.
@@ -935,6 +937,11 @@ fn write_events(context: &Arc<Context>, stream: &hub::Stream, client: &str, hell
                             return bye(out, end);
                         }
                         http::write_event(out, name, "{}")?;
+                        if name == "ping" {
+                            // The first write after a close can succeed. Allow time for the reset, then write
+                            // again even if there are no records to send.
+                            wait = ping.min(Duration::from_millis(100));
+                        }
                     }
                 }
                 Item::Prompt(outcome) => {

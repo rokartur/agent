@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use super::address::Door;
 use super::api::{self, Context, Outcome};
 use super::http::{self, Response};
+use super::hub;
 
 /// Requests being answered at once, the event streams among them.
 pub const MAX_CONNECTIONS: usize = 64;
@@ -264,6 +265,20 @@ impl Read for Body<'_> {
     }
 }
 
+/// A client closing its end after the GET makes the socket readable. It may still be reading the answer, so
+/// let the writer check. Wait just once since a half-closed socket stays readable. The usual heartbeat still
+/// covers a missed signal or a socket we could not watch.
+fn watch_close<'a>(socket: &'a TcpStream, events: &hub::Stream) -> std::io::Result<smol::Async<&'a TcpStream>> {
+    // Register for readiness without changing the writer's blocking mode or timeout.
+    let watch = smol::Async::new_nonblocking(socket)?;
+    let ping = events.ping_waker();
+    if let std::task::Poll::Ready(result) = watch.poll_readable(&mut std::task::Context::from_waker(&ping)) {
+        result?;
+        ping.wake();
+    }
+    Ok(watch)
+}
+
 fn serve(context: &Arc<Context>, door: &Door, stream: &TcpStream, stop: &AtomicBool, ping: Duration) {
     let _ = stream.set_nodelay(true);
     let _ = stream.set_write_timeout(Some(IDLE_LIMIT));
@@ -282,7 +297,10 @@ fn serve(context: &Arc<Context>, door: &Door, stream: &TcpStream, stop: &AtomicB
         Outcome::Answer(response) => {
             let _ = http::write_response(&mut out, &response, head_only);
         }
-        Outcome::Events { stream: events, client, hello } => api::run_events(context, events, &client, &hello, &mut out, ping),
+        Outcome::Events { stream: events, client, hello } => {
+            let _watch = watch_close(stream, &events).ok();
+            api::run_events(context, events, &client, &hello, &mut out, ping);
+        }
         Outcome::Stream { content_type, headers, write } => {
             if http::start_stream(&mut out, content_type, &headers).is_ok() {
                 write(&mut out);
