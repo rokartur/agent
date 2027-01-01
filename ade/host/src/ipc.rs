@@ -3095,7 +3095,7 @@ async fn start_or_get(live: &Arc<Live>, meta: &SessionMeta, launch: &Launch, war
                 return Err(reason);
             }
             if let Some(agent) = live.agent.lock().unwrap().clone()
-                && !matches!(&*agent,Agent::Attach(attach) if attach.closed())
+                && !matches!(&*agent,Agent::Attach(attach) if attach.ready_to_restart()?)
             {
                 return Ok(agent);
             }
