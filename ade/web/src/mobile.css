@@ -411,6 +411,10 @@ body {
 .m-app[data-wide] .m-fab {
   bottom: calc(24px + env(safe-area-inset-bottom));
 }
+/* Leave room to scroll the last row's Actions button clear of New session. The split list has no floating button. */
+.m-home:has(> .m-fab) > .m-group:last-of-type {
+  padding-bottom: 72px;
+}
 
 /* Notes and banners. */
 .m-banner,
