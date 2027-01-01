@@ -3,6 +3,7 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { FindBar } from "./find-bar";
+import { useRetry } from "./file-listing";
 import { previewSize } from "./file-preview-binary";
 import { findCount, rangesIn, paintMatches, clearMatches, stepMatch } from "./file-preview-find";
 import { previewRead, READ_LIMIT } from "./file-preview-ipc";
@@ -58,6 +59,7 @@ export function useTextSource(
   const [meta, setMeta] = useState<Meta | null>(null);
   const [loaded, setLoaded] = useState(0);
   const [error, setError] = useState("");
+  const retry = useRetry(!!error);
   const [, setTick] = useState(0);
   useEffect(() => {
     const next = new Worker(new URL("./file-preview-text.worker.ts", import.meta.url), { type: "module" });
@@ -120,7 +122,7 @@ export function useTextSource(
       next.terminate();
       worker.current = null;
     };
-  }, [session, path, size, mode, delimiter, revision, suppliedText]);
+  }, [session, path, size, mode, delimiter, revision, suppliedText, retry]);
   const row = useCallback((index: number) => {
     const page = Math.floor(index / PAGE_ROWS);
     const rows = pages.current.get(page);

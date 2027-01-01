@@ -1,10 +1,6 @@
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
-import { invoke } from "@tauri-apps/api/core";
 import { expect, test, vi } from "vitest";
-import { fileVersion, refresher } from "./file-listing";
-import { previewRead, readFailed } from "./file-preview-ipc";
-
-vi.mock("@tauri-apps/api/core", async (load) => ({ ...(await load<object>()), invoke: vi.fn() }));
+import { countRetry, fileVersion, refresher } from "./file-listing";
 
 test("events during a listing, the first one included, let it end and get one more", async () => {
   const ends: ((listed: string) => void)[] = [];
@@ -43,18 +39,14 @@ test("an open file is read again when it changed, and at each event while it can
   expect(fileVersion(false, null, 3)).not.toBe(fileVersion(false, null, 2));
 });
 
-test("a failed read counts until a read that began after it works", async () => {
-  let end!: (bytes: ArrayBuffer) => void;
-  vi.mocked(invoke)
-    .mockReturnValueOnce(new Promise((resolve) => (end = resolve)))
-    .mockRejectedValueOnce("locked")
-    .mockResolvedValueOnce(new ArrayBuffer(3));
-  const older = previewRead("s", "pic.png", 0, 3);
-  await expect(previewRead("s", "pic.png", 3, 3)).rejects.toBe("locked");
-  end(new ArrayBuffer(3));
-  await older;
-  expect(readFailed("s", "pic.png")).toBe(true);
-  expect(readFailed("other", "pic.png")).toBe(false);
-  expect(await previewRead("s", "pic.png", 3, 3)).toHaveLength(3);
-  expect(readFailed("s", "pic.png")).toBe(false);
+test("a view reads again once at each event that finds its last read failed, and never while it works", () => {
+  const opened = { event: 1, tries: 0 };
+  expect(countRetry(opened, 2, false).tries).toBe(0);
+  // The view draws its error between two events: no read on its own.
+  expect(countRetry(opened, 1, true)).toBe(opened);
+  const second = countRetry(opened, 2, true);
+  expect(second.tries).toBe(1);
+  expect(countRetry(second, 2, true)).toBe(second);
+  expect(countRetry(second, 3, true).tries).toBe(2);
+  expect(countRetry(second, 3, false).tries).toBe(1);
 });

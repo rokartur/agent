@@ -1,7 +1,7 @@
 import { getIndentUnit, indentString } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
 import { beforeEach, expect, test, vi } from "vitest";
-import { flushEditorDrafts, indentation, recoveryWriter } from "./file-editor";
+import { flushEditorDrafts, indentation, readBetweenSaves, recoveryWriter } from "./file-editor";
 import { readEditorDraft, saveEditorDraft } from "./ipc";
 
 vi.mock("./ipc", () => ({ saveEditorDraft: vi.fn(), readEditorDraft: vi.fn() }));
@@ -10,6 +10,34 @@ const save = vi.mocked(saveEditorDraft);
 beforeEach(() => {
   save.mockReset();
   vi.mocked(readEditorDraft).mockReset();
+});
+
+test("a change that comes during a save, or a read that a save interrupts, is read after the save", async () => {
+  const open: { saving: Promise<void> | null } = { saving: null };
+  const saves = () => {
+    let end!: () => void;
+    open.saving = new Promise<void>((resolve) => (end = resolve)).then(() => {
+      open.saving = null;
+    });
+    return end;
+  };
+  const answers: ((text: string) => void)[] = [];
+  const read = vi.fn(() => new Promise<string>((resolve) => answers.push(resolve)));
+
+  const first = saves();
+  const text = readBetweenSaves(open, read);
+  await Promise.resolve();
+  expect(read).not.toHaveBeenCalled();
+  first();
+  await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+
+  const second = saves();
+  answers[0]!("before the save");
+  await new Promise((resolve) => setTimeout(resolve));
+  second();
+  await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  answers[1]!("after the save");
+  expect(await text).toBe("after the save");
 });
 
 test("a file indented with tabs goes on with tabs", () => {
