@@ -287,11 +287,14 @@ describe("the paired device's IPC", () => {
 
   it("takes the last turns alone, keeps no copy of them, and never puts an older copy in their place", async () => {
     const computer = growing();
+    computer.add("second words");
+    // The start of the session is there, so the device knows that it may keep a copy.
+    const end = () => [computer.records[0], computer.records.at(-1)];
     let last = true;
     const answers = {
       session_records: (args: Record<string, unknown>) =>
         args.last_turns && last
-          ? { ...transcript(PUBLIC, false, ""), records: computer.records.slice(-1), turns_from: 0 }
+          ? { ...transcript(PUBLIC, false, ""), records: end(), turns_from: 1 }
           : computer.session_records(args),
     };
     const { ipc, calls, offline, ...fake } = setup(answers, me(["known-records", "last-turns"]));
@@ -301,7 +304,7 @@ describe("the paired device's IPC", () => {
       return shown;
     };
     const copy = () => offline.cached<Read>(HOST, "session_records", { id: PUBLIC });
-    expect(await read({ lastTurns: true })).toMatchObject({ records: computer.records.slice(-1), turns_from: 0 });
+    expect(await read({ lastTurns: true })).toMatchObject({ records: end(), turns_from: 1 });
     expect(await copy()).toBeUndefined();
     expect((await read({ fresh: true })).turns_from).toBeUndefined();
     expect((await copy())!.value.records).toEqual(computer.records);
