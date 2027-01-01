@@ -2851,12 +2851,15 @@ fn a_call_that_was_refused_or_stopped_runs_no_post_tool_use_hook() {
     *agent.plan.lock().unwrap() = Plan::Drafting;
     refused(&mut agent, "Write", write.clone(), None);
     *agent.plan.lock().unwrap() = Plan::Off;
-    let abort = agent.abort.clone();
+    let (abort, started) = (agent.abort.clone(), agent.cwd.join("started"));
     let esc = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(500));
+        while !started.exists() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
         abort.store(true, Ordering::Relaxed);
     });
-    refused(&mut agent, "Bash", json!({"command": "sleep 30"}), None);
+    refused(&mut agent, "Bash", json!({"command": "touch started; tail -f /dev/null"}), None);
+    assert!(agent.cwd.join("started").exists(), "the command ran until Esc");
     esc.join().unwrap();
     refused(&mut agent, "Write", write, None);
     drop(agent);
